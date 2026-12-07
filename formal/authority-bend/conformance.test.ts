@@ -40,15 +40,6 @@ import {
   type PackSender,
 } from "../../shared/pack-fit.ts";
 import {
-  AGENT_CAPABILITIES,
-  API_CAPABILITIES,
-  APP_CAPABILITIES,
-  APP_NEVER_INHERITED,
-  PRIVILEGED_AGENT_CAPABILITIES,
-  RUN_CAPABILITIES,
-  USER_CAPABILITIES,
-  agentCapabilities,
-  appCapabilities,
   identityHasCapability,
   type Capability,
 } from "../../server/identity/index.ts";
@@ -79,6 +70,40 @@ import {
   type TargetSpec,
   type TokenLimitsSpec,
 } from "../guard-calls.ts";
+import {
+  userCapabilities,
+  apiCapabilities,
+  agentCapabilities,
+  runCapabilities,
+  appCapabilities,
+} from "../../server/policy/capabilities.ts";
+
+// The never list has no list of its own in the code (slice 23 of task
+// 00d83732: rules/capability.cedar). What the code shows of it is the
+// composition: for each owner flag, an app's set is its owner agent's set
+// without the list, plus the app's own set; and the app's own set holds none
+// of it. A name on the list that no agent holds (secret:show) changes no set;
+// the capability.hold properties cover it.
+function neverListMismatches(never: readonly string[]): string[] {
+  const own = appCapabilities(null);
+  const wrong = own
+    .filter((c) => never.includes(c))
+    .map((c) => `the app's own set holds ${c}`);
+  for (const privileged of [false, true]) {
+    const want = [
+      ...new Set([
+        ...agentCapabilities(privileged).filter((c) => !never.includes(c)),
+        ...own,
+      ]),
+    ].sort();
+    const got = [...appCapabilities(privileged)].sort();
+    if (JSON.stringify(got) !== JSON.stringify(want))
+      wrong.push(
+        `owner privileged=${privileged}: ${JSON.stringify(got)} != ${JSON.stringify(want)}`,
+      );
+  }
+  return wrong;
+}
 
 // The token-area rule (server/policy/rules/route.cedar) for one route. A
 // replies-only identity holds its full-access areas at read at most
@@ -571,15 +596,13 @@ describe("capabilities", () => {
     [...new Set(xs)].sort();
 
   it("each capability set copies its constant", () => {
-    expect(setOf("Caps.user")).toEqual(sorted(USER_CAPABILITIES));
-    expect(setOf("Caps.agent")).toEqual(sorted(AGENT_CAPABILITIES));
-    expect(setOf("Caps.privileged")).toEqual(
-      sorted(PRIVILEGED_AGENT_CAPABILITIES),
-    );
-    expect(setOf("Caps.run")).toEqual(sorted(RUN_CAPABILITIES));
-    expect(setOf("Caps.api")).toEqual(sorted(API_CAPABILITIES));
-    expect(setOf("Caps.app_own")).toEqual(sorted(APP_CAPABILITIES));
-    expect(setOf("Caps.never_inherited")).toEqual(sorted(APP_NEVER_INHERITED));
+    expect(setOf("Caps.user")).toEqual(sorted(userCapabilities()));
+    expect(setOf("Caps.agent")).toEqual(sorted(agentCapabilities(false)));
+    expect(setOf("Caps.privileged")).toEqual(sorted(agentCapabilities(true)));
+    expect(setOf("Caps.run")).toEqual(sorted(runCapabilities()));
+    expect(setOf("Caps.api")).toEqual(sorted(apiCapabilities()));
+    expect(setOf("Caps.app_own")).toEqual(sorted(appCapabilities(null)));
+    expect(neverListMismatches(setOf("Caps.never_inherited"))).toEqual([]);
   });
 
   it("an agent's and an app's set follow the agent's stop", () => {
@@ -587,10 +610,10 @@ describe("capabilities", () => {
       const own = agentCapabilities(s === "privileged");
       expect(setOf("Caps.of_agent", stop(s))).toEqual(sorted(own));
       expect(setOf("Caps.app", some(stop(s)))).toEqual(
-        sorted(appCapabilities(own)),
+        sorted(appCapabilities(s === "privileged")),
       );
     }
-    expect(setOf("Caps.app", none())).toEqual(sorted(APP_CAPABILITIES));
+    expect(setOf("Caps.app", none())).toEqual(sorted(appCapabilities(null)));
   });
 });
 

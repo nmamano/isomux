@@ -27,16 +27,7 @@ import type { UserRecord } from "../../shared/types.ts";
 import { AppRegistryError } from "../app-registry.ts";
 import { passesRouteStageOne } from "../identity/dispatch.ts";
 import { ALLOW, FORBIDDEN, type GuardDeps } from "../identity/guards.ts";
-import {
-  agentCapabilities,
-  API_CAPABILITIES,
-  APP_CAPABILITIES,
-  appCapabilities,
-  identityFromSession,
-  RUN_CAPABILITIES,
-  type Capability,
-  type Identity,
-} from "../identity/index.ts";
+import { type Capability, type Identity } from "../identity/index.ts";
 import { withMemberPack } from "../identity/member-pack.ts";
 import { runAuthorize } from "../routes/executor.ts";
 import { ALL_ROUTES, type RouteAuth } from "../routes/table.ts";
@@ -71,6 +62,13 @@ import {
   type GuardId,
 } from "./route-guard.ts";
 import { WebhookRegistryError } from "../webhooks/registry.ts";
+import {
+  apiCapabilities,
+  agentCapabilities,
+  runCapabilities,
+  appCapabilities,
+} from "./capabilities.ts";
+import { identityFromSession } from "../identity/session.ts";
 
 beforeAll(() => {
   loadCedarPolicies();
@@ -293,7 +291,7 @@ function cronRun(userId: string | null): Identity {
     cronjobId: "c1",
     runId: "r1",
     role: "member",
-    capabilities: RUN_CAPABILITIES,
+    capabilities: runCapabilities(),
   };
 }
 
@@ -303,7 +301,7 @@ function api(owner: boolean, tokenLimits?: ApiTokenLimits): Identity {
     scope: "api",
     userId: owner ? OWNER : MEMBER,
     role: owner ? "owner" : "member",
-    capabilities: API_CAPABILITIES,
+    capabilities: apiCapabilities(),
     apiTokenId: "t1",
     apiTokenName: "token",
     ...(tokenLimits ? { apiTokenLimits: tokenLimits } : {}),
@@ -321,8 +319,8 @@ function app(userId: string | null, ownerPrivileged?: boolean): Identity {
     role: "member",
     ...(reach ? { ownerAgentId: "a9" } : {}),
     capabilities: reach
-      ? appCapabilities(agentCapabilities(ownerPrivileged))
-      : APP_CAPABILITIES,
+      ? appCapabilities(ownerPrivileged)
+      : appCapabilities(null),
   };
 }
 
@@ -1340,8 +1338,8 @@ describe("agent routes: the guard admits only an agent with an agent id", () => 
 
   // pager.raise moved from and(notApp,operationalAuthenticated) to
   // agentTokenSender, and the view routes that need view:manage from
-  // authenticated to userScope: only AGENT_CAPABILITIES (and an app, which
-  // the old guard refused) hold pager:raise, and only USER_CAPABILITIES hold
+  // authenticated to userScope: only the agent set (and an app, which
+  // the old guard refused) hold pager:raise, and only the user set holds
   // view:manage. MUTANT: a moved route on a guard that admits more or fewer
   // callers (dies on the comparison, naming the caller).
   test("the moved routes answer every caller as their old guard did", () => {

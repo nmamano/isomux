@@ -35,14 +35,10 @@ import { join, resolve } from "path";
 import { createHash, randomBytes, timingSafeEqual } from "crypto";
 import { STATE_ROOT } from "./config.ts";
 import { atomicWriteFileSync } from "./persistence.ts";
-import {
-  agentCapabilities,
-  APP_CAPABILITIES,
-  appCapabilities,
-  type Identity,
-} from "./identity/index.ts";
+import { type Identity } from "./identity/index.ts";
 import { appRegistry } from "./app-registry.ts";
 import { agentLimitsAt, type AgentAccess } from "../shared/agent-access.ts";
+import { appCapabilities } from "./policy/capabilities.ts";
 
 // 256 bits, matching the agent/cron-run tokens and auth.ts's session tokens.
 const TOKEN_BYTES = 32;
@@ -261,7 +257,7 @@ export const appTokens: AppTokenStore = createAppTokenStore();
 // owner agent's capabilities, and below Standard its stop and token limits,
 // only while that agent is live and its manager is the app owner. A killed
 // agent, a mismatch (an app moved to another member's agent), or no owner at
-// all gives APP_CAPABILITIES. Nothing about the owner is
+// all gives the app's own set. Nothing about the owner is
 // cached on the token or the identity, so a demotion, a kill or a lost room
 // grant takes effect on the next request.
 //
@@ -310,8 +306,8 @@ export function appIdentityFromToken(
       ? { ownerAgent: { access: reach.access, limits: ownerLimits } }
       : {}),
     capabilities: reach
-      ? appCapabilities(agentCapabilities(reach.access === "privileged"))
-      : APP_CAPABILITIES,
+      ? appCapabilities(reach.access === "privileged")
+      : appCapabilities(null),
   };
 }
 

@@ -1,10 +1,7 @@
 import { API_ROUTES } from "../../routes/table.ts";
 import { matchRoute } from "../../routes/match.ts";
 import { passesRouteStageOne } from "../../identity/dispatch.ts";
-import {
-  PRIVILEGED_AGENT_CAPABILITIES,
-  type Identity,
-} from "../../identity/index.ts";
+import { type Identity } from "../../identity/index.ts";
 import { randomBytes } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
@@ -35,6 +32,10 @@ import {
   StreamingRequestBody,
   type RequestHead,
 } from "./authority-request.ts";
+import {
+  agentCapabilities,
+  capabilityFailureCode,
+} from "../../policy/capabilities.ts";
 
 interface TurnBinding {
   owner: symbol;
@@ -90,12 +91,16 @@ const PORT = process.env.PORT || "4000";
 
 // This ceiling admits every route available to an agent. The executor resolves
 // the actual token and applies its capabilities and all live resource guards.
-const AGENT_CEILING: Identity = {
-  scope: "agent",
-  userId: null,
-  role: "member",
-  capabilities: PRIVILEGED_AGENT_CAPABILITIES,
-};
+// Built at use, not at import: the set is the policy core's
+// (server/policy/capabilities.ts), memoised there.
+function agentCeiling(): Identity {
+  return {
+    scope: "agent",
+    userId: null,
+    role: "member",
+    capabilities: agentCapabilities(true),
+  };
+}
 
 export class OpenCodeAuthorityBroker {
   private readonly turns = new Map<string, TurnBinding>();
@@ -360,7 +365,17 @@ export class OpenCodeAuthorityBroker {
       request.method,
       request.url.pathname,
     );
-    if (!matched || !passesRouteStageOne(matched.route.auth, AGENT_CEILING))
+    let ceiling: Identity;
+    try {
+      ceiling = agentCeiling();
+    } catch (err) {
+      // The policy core could not build the set: 500 with its code, not the
+      // 502 of a failed proxy.
+      const failure = capabilityFailureCode(err);
+      if (failure === null) throw err;
+      return httpResponse(500, failure);
+    }
+    if (!matched || !passesRouteStageOne(matched.route.auth, ceiling))
       return httpResponse(
         403,
         "This Isomux API route is not available through OpenCode.",

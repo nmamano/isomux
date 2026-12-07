@@ -30,16 +30,14 @@ import type {
   HandlerResult,
   RouteHandlerContext,
 } from "../../server/routes/executor.ts";
-import {
-  USER_CAPABILITIES,
-  type Identity,
-} from "../../server/identity/index.ts";
+import { type Identity } from "../../server/identity/index.ts";
 import { serverAllows, type MemberSpec } from "../guard-calls.ts";
 import {
   parseConformanceBlock,
   strings,
   type TlaValue,
 } from "../tla-literal.ts";
+import { userCapabilities } from "../../server/policy/capabilities.ts";
 
 const SPEC = readFileSync(join(import.meta.dir, "Lifecycle.tla"), "utf8");
 const DEFS = parseConformanceBlock(SPEC);
@@ -325,7 +323,7 @@ const OWNER: Identity = {
   scope: "user",
   userId: "m",
   role: "owner",
-  capabilities: USER_CAPABILITIES,
+  capabilities: userCapabilities(),
 };
 
 function handlers(state: OfficeState) {

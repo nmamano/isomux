@@ -902,9 +902,9 @@ describe("CronjobManager RUN token lifecycle (Phase 2.1)", () => {
     expect(id.scope).toBe("cron-run");
     expect(id.cronjobId).toBe(job.id);
     expect(id.runId).toBe(run!.id);
-    expect([...id.capabilities]).toEqual([
-      "self:affordance",
+    expect([...id.capabilities].sort()).toEqual([
       "agent:send-as-cron",
+      "self:affordance",
       "task:read",
       "task:write",
     ]);
@@ -1157,9 +1157,9 @@ describe("CronjobManager RUN token lifecycle on RESUMED turns (Follow-up #11)", 
     expect(id.scope).toBe("cron-run");
     expect(id.cronjobId).toBe(job.id);
     expect(id.runId).toBe(run.id);
-    expect([...id.capabilities]).toEqual([
-      "self:affordance",
+    expect([...id.capabilities].sort()).toEqual([
       "agent:send-as-cron",
+      "self:affordance",
       "task:read",
       "task:write",
     ]);

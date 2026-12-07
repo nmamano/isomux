@@ -310,7 +310,7 @@ can pass it straight to its listen call.
 | Write to its own data directory | - | yes |
 | Survives an isomux restart | no (in memory) | yes (persisted, hashed at rest) |
 
-The app column is an app without a live owner agent. While its `createdByAgentId` agent is live and its manager is the app owner, the app token also has that agent's capabilities, minus `APP_NEVER_INHERITED` (`appIdentityFromToken`), and below Standard its limits.
+The app column is an app without a live owner agent. While its `createdByAgentId` agent is live and its manager is the app owner, the app token also has that agent's capabilities, minus what the `capability-app-never` forbid in `server/policy/rules/capability.cedar` keeps from an app (`appIdentityFromToken`), and below Standard its limits.
 
 An app has no per-feature permission. An app that must act as its member (task 4dce5b39, which removed the asks-only `inboxAccess` switch of task 4a1e58c9) holds the member's API token, given through an app secret request; the member revokes it in Settings. The registry drops a stale `inboxAccess` key from a v2026.10.29 record on load.
 

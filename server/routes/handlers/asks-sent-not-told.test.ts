@@ -12,15 +12,16 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { askHandlers, type AsksDeps } from "./asks.ts";
 import { createAskStore } from "../../asks.ts";
 import type { RouteHandlerContext } from "../executor.ts";
-import { USER_CAPABILITIES, type Identity } from "../../identity/index.ts";
+import { type Identity } from "../../identity/index.ts";
 import type { MessagingAnswerResult } from "../../messaging/replies.ts";
 import type { UserSendAcceptance } from "../../internal-types.ts";
+import { userCapabilities } from "../../policy/capabilities.ts";
 
 const member: Identity = {
   scope: "user",
   userId: "u1",
   role: "member",
-  capabilities: USER_CAPABILITIES,
+  capabilities: userCapabilities(),
 };
 
 const DRAFT = { app: "whatsapp", routeId: "r1", text: "see you at 5" };

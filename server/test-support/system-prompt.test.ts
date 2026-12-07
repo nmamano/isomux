@@ -25,11 +25,7 @@ import {
   type AgentReferenceTopic,
   agentReferenceContent,
 } from "../agent-reference.ts";
-import {
-  AGENT_CAPABILITIES,
-  PRIVILEGED_AGENT_CAPABILITIES,
-  type Identity,
-} from "../identity/index.ts";
+import { type Identity } from "../identity/index.ts";
 import type { SupportedLanguageCode } from "../../shared/languages.ts";
 import { LOBBY_ROOM_ID } from "../../shared/types.ts";
 import {
@@ -45,6 +41,7 @@ import type { IsolationForm } from "../process-isolation.ts";
 import { BACK_SEAT_BASE, DESK_COUNT, isBackSeat } from "../../shared/desks.ts";
 import { AGENT_ACCESS_STOPS } from "../../shared/agent-access.ts";
 import { NO_UPDATE } from "../../shared/no-update.ts";
+import { agentCapabilities } from "../policy/capabilities.ts";
 
 function build(
   agentType: "claude" | "codex" | "opencode" = "codex",
@@ -189,7 +186,7 @@ describe("system prompt pointer contract", () => {
       capabilities,
     });
     const messaging =
-      agentReferenceContent(agent(AGENT_CAPABILITIES), "messaging") ?? "";
+      agentReferenceContent(agent(agentCapabilities(false)), "messaging") ?? "";
     expect(messaging).toMatch(sameManagerTrust);
     expect(messaging).not.toMatch(privilegedSender);
     expect(messaging).not.toContain("not member authority");
@@ -211,7 +208,7 @@ describe("system prompt pointer contract", () => {
       Object.keys(AGENT_REFERENCE_TOPICS) as AgentReferenceTopic[]
     ).map((topic) => ({
       topic,
-      page: agentReferenceContent(agent(PRIVILEGED_AGENT_CAPABILITIES), topic),
+      page: agentReferenceContent(agent(agentCapabilities(true)), topic),
     }));
     // A privileged agent reads every page, so none may be missing here.
     expect(pages.filter((p) => typeof p.page !== "string")).toEqual([]);
@@ -452,7 +449,7 @@ describe("spawning steer", () => {
       agentId: "a1",
       userId: "u1",
       role: "member",
-      capabilities: AGENT_CAPABILITIES,
+      capabilities: agentCapabilities(false),
     };
     const page = agentReferenceContent(identity, "spawning") ?? "";
     const paragraphs = page.split("\n\n");
@@ -569,7 +566,7 @@ describe("spawning a member's agent", () => {
       agentId: "a1",
       userId: "u1",
       role: "member",
-      capabilities: AGENT_CAPABILITIES,
+      capabilities: agentCapabilities(false),
     };
     const page = agentReferenceContent(identity, "spawning") ?? "";
     const paragraphs = page.split("\n\n");
@@ -934,7 +931,7 @@ describe("keeping a process past the session", () => {
       agentId: "a1",
       userId: "u1",
       role: "member",
-      capabilities: AGENT_CAPABILITIES,
+      capabilities: agentCapabilities(false),
     };
     for (const form of ["session", "shared_server"] as const) {
       const line = processIsolationPromptLine(form);
@@ -1093,7 +1090,7 @@ describe("an agent whose manager has their own OS user", () => {
       agentId: "agent-1",
       userId: "u1",
       role: "owner",
-      capabilities: PRIVILEGED_AGENT_CAPABILITIES,
+      capabilities: agentCapabilities(true),
     };
     const topics = Object.keys(AGENT_REFERENCE_TOPICS) as AgentReferenceTopic[];
     for (const topic of topics) {

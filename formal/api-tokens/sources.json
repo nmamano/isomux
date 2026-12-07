@@ -41,7 +41,7 @@
     {
       "path": "server/auth-middleware.ts",
       "symbols": {
-        "resolveBearerIdentityUncapped": "0677257d5246fe8be09328c424d4b46c10910d495960efabf66e041e8411ccb0",
+        "resolveBearerIdentityUncapped": "ea017ada22159f21442cc07854005f74eee3d3dbc355d7005d2e05af6d8dfeff",
         "authenticateAgain": "955874b12d9aa456cd280fb31c6de54184010d39cde978c6eda1c359ea7287d9"
       }
     },

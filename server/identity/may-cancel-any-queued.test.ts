@@ -7,16 +7,15 @@
 
 import { expect, test } from "bun:test";
 import { mayCancelAnyQueued, type GuardDeps } from "./guards.ts";
-import {
-  agentCapabilities,
-  API_CAPABILITIES,
-  APP_CAPABILITIES,
-  appCapabilities,
-  identityFromSession,
-  RUN_CAPABILITIES,
-  type Identity,
-} from "./index.ts";
+import { type Identity } from "./index.ts";
 import { queueCancelAny } from "../test-support/guards-frozen.ts";
+import {
+  apiCapabilities,
+  agentCapabilities,
+  runCapabilities,
+  appCapabilities,
+} from "../policy/capabilities.ts";
+import { identityFromSession } from "./session.ts";
 
 const IDENTITIES: [string, Identity][] = [
   ["user owner", identityFromSession({ userId: "u-owner", role: "owner" })],
@@ -40,7 +39,7 @@ const IDENTITIES: [string, Identity][] = [
       cronjobId: "c1",
       runId: "r1",
       role: "member",
-      capabilities: RUN_CAPABILITIES,
+      capabilities: runCapabilities(),
     },
   ],
   [
@@ -50,7 +49,7 @@ const IDENTITIES: [string, Identity][] = [
       userId: "u-member",
       appName: "app1",
       role: "member",
-      capabilities: APP_CAPABILITIES,
+      capabilities: appCapabilities(null),
     },
   ],
   ...[false, true].map((privileged): [string, Identity] => [
@@ -61,7 +60,7 @@ const IDENTITIES: [string, Identity][] = [
       appName: "app1",
       role: "member",
       ownerAgentId: "a9",
-      capabilities: appCapabilities(agentCapabilities(privileged)),
+      capabilities: appCapabilities(privileged),
     },
   ]),
   [
@@ -70,7 +69,7 @@ const IDENTITIES: [string, Identity][] = [
       scope: "api",
       userId: "u-member",
       role: "member",
-      capabilities: API_CAPABILITIES,
+      capabilities: apiCapabilities(),
       apiTokenId: "t1",
       apiTokenName: "token",
     },

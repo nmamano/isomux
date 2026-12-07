@@ -6,11 +6,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { voiceHandlers, type VoiceDeps } from "./voice.ts";
 import type { RouteHandlerContext } from "../executor.ts";
-import {
-  AGENT_CAPABILITIES,
-  USER_CAPABILITIES,
-  type Identity,
-} from "../../identity/index.ts";
+import { type Identity } from "../../identity/index.ts";
 import type { VoiceKey } from "../../voice-key.ts";
 import {
   DEFAULT_VOICE_NAME,
@@ -19,6 +15,10 @@ import {
   VOICE_SPEAK_MODEL,
   VOICE_TRANSCRIBE_MODEL,
 } from "../../../shared/voice.ts";
+import {
+  userCapabilities,
+  agentCapabilities,
+} from "../../policy/capabilities.ts";
 
 const KEY = "sk-proj-VoIcEtEsTkEy4481e64b";
 const OPENAI_URL = "https://api.openai.com/v1/audio/transcriptions";
@@ -27,7 +27,7 @@ const member: Identity = {
   scope: "user",
   userId: "u-member",
   role: "member",
-  capabilities: USER_CAPABILITIES,
+  capabilities: userCapabilities(),
 };
 
 function ctx(
@@ -275,7 +275,7 @@ describe("voice.transcribe: the OpenAI call", () => {
       userId: "u-manager",
       agentId: "a-1",
       role: "member",
-      capabilities: AGENT_CAPABILITIES,
+      capabilities: agentCapabilities(false),
     };
     const res = await handlers["voice.transcribe"](
       ctx(agent, transcribeReq({ audio: clip() })),

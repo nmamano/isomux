@@ -1,7 +1,7 @@
 // Privileged-agent route authorization matrix (task 98d63ef7).
 //
 // The CRUX of the audit, pinned against the REAL route table. For a privileged
-// agent (scope STILL "agent", carrying PRIVILEGED_AGENT_CAPABILITIES) we run the
+// agent (scope STILL "agent", carrying the privileged agent set) we run the
 // table's own runAuthorize() and assert, route by route:
 //
 //   INTENDED-REACHABLE  the room-scoped operator routes open up (resume,
@@ -20,15 +20,13 @@ import { describe, it, expect } from "bun:test";
 import { API_ROUTES, type RouteAuth } from "../routes/table.ts";
 import { runAuthorize } from "../routes/executor.ts";
 import type { GuardDeps } from "../identity/guards.ts";
+import { type Identity } from "../identity/index.ts";
 import {
-  USER_CAPABILITIES,
-  AGENT_CAPABILITIES,
-  PRIVILEGED_AGENT_CAPABILITIES,
-  API_CAPABILITIES,
-  APP_CAPABILITIES,
+  userCapabilities,
+  apiCapabilities,
+  agentCapabilities,
   appCapabilities,
-  type Identity,
-} from "../identity/index.ts";
+} from "../policy/capabilities.ts";
 
 // --- Identities -------------------------------------------------------------
 const SPAWNER = "u-spawn";
@@ -37,26 +35,26 @@ const privilegedAgent: Identity = {
   userId: SPAWNER,
   agentId: "a-1",
   role: "member",
-  capabilities: PRIVILEGED_AGENT_CAPABILITIES,
+  capabilities: agentCapabilities(true),
 };
 const normalAgent: Identity = {
   scope: "agent",
   userId: SPAWNER,
   agentId: "a-1",
   role: "member",
-  capabilities: AGENT_CAPABILITIES,
+  capabilities: agentCapabilities(false),
 };
 const owner: Identity = {
   scope: "user",
   userId: "u-owner",
   role: "owner",
-  capabilities: USER_CAPABILITIES,
+  capabilities: userCapabilities(),
 };
 const member: Identity = {
   scope: "user",
   userId: "u-mem",
   role: "member",
-  capabilities: USER_CAPABILITIES,
+  capabilities: userCapabilities(),
 };
 
 // --- Guard deps -------------------------------------------------------------
@@ -519,22 +517,21 @@ describe("agents.setManager: an office owner's reach", () => {
     userId,
     role,
     apiTokenId: "t-1",
-    capabilities: API_CAPABILITIES,
+    capabilities: apiCapabilities(),
   });
-  // An app with a live owner agent has that agent's set (appCapabilities);
-  // without one it has APP_CAPABILITIES and no ownerAgentId.
+  // An app with a live owner agent has that agent's set (appCapabilities,
+  // by the owner's privileged flag); without one it has the app's own set
+  // and no ownerAgentId.
   const appOf = (
     userId: string,
-    ownerAgentSet: Identity["capabilities"] | null,
+    ownerPrivileged: boolean | null,
   ): Identity => ({
     scope: "app",
     userId,
     appName: "ops",
     role: "member",
-    capabilities: ownerAgentSet
-      ? appCapabilities(ownerAgentSet)
-      : APP_CAPABILITIES,
-    ...(ownerAgentSet ? { ownerAgentId: "a-2" } : {}),
+    capabilities: appCapabilities(ownerPrivileged),
+    ...(ownerPrivileged !== null ? { ownerAgentId: "a-2" } : {}),
   });
   const verdicts = (cases: [string, Identity, GuardDeps][]) =>
     cases.map(([label, identity, d]) => [
@@ -548,12 +545,12 @@ describe("agents.setManager: an office owner's reach", () => {
       ["owner cookie, agent with no manager", owner, managedBy(null)],
       [
         "owner's privileged agent",
-        agentOf(OWNER, PRIVILEGED_AGENT_CAPABILITIES),
+        agentOf(OWNER, agentCapabilities(true)),
         managedBy("u-x"),
       ],
       [
         "app of owner's live privileged agent",
-        appOf(OWNER, PRIVILEGED_AGENT_CAPABILITIES),
+        appOf(OWNER, true),
         managedBy("u-x"),
       ],
       ["owner's API token", tokenOf(OWNER, "owner"), managedBy("u-x")],
@@ -567,7 +564,7 @@ describe("agents.setManager: an office owner's reach", () => {
       ["member cookie, own agent", member, managedBy(MEMBER)],
       [
         "member's privileged agent, own manager's agent",
-        agentOf(MEMBER, PRIVILEGED_AGENT_CAPABILITIES),
+        agentOf(MEMBER, agentCapabilities(true)),
         managedBy(MEMBER),
       ],
       [
@@ -577,14 +574,10 @@ describe("agents.setManager: an office owner's reach", () => {
       ],
       [
         "owner's ordinary agent",
-        agentOf(OWNER, AGENT_CAPABILITIES),
+        agentOf(OWNER, agentCapabilities(false)),
         managedBy(OWNER),
       ],
-      [
-        "app of owner's ordinary agent",
-        appOf(OWNER, AGENT_CAPABILITIES),
-        managedBy(OWNER),
-      ],
+      ["app of owner's ordinary agent", appOf(OWNER, false), managedBy(OWNER)],
       ["owner's app with no live agent", appOf(OWNER, null), managedBy(OWNER)],
       // The owner role is read live, never from the identity: a manager who
       // lost the owner role takes the reach with them.
@@ -592,7 +585,7 @@ describe("agents.setManager: an office owner's reach", () => {
         "privileged agent whose manager is no longer an owner",
         // An agent's role is always "member" (tokens.ts); an "owner" one is
         // facts-invalid.
-        agentOf(OWNER, PRIVILEGED_AGENT_CAPABILITIES),
+        agentOf(OWNER, agentCapabilities(true)),
         managedBy(OWNER, []),
       ],
       [

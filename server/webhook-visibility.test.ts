@@ -5,13 +5,13 @@ import {
   type WebhookViewer,
   type WebhookVisibilityFacts,
 } from "./webhook-visibility.ts";
+import { type Identity } from "./identity/index.ts";
 import {
-  AGENT_CAPABILITIES,
-  API_CAPABILITIES,
-  RUN_CAPABILITIES,
-  USER_CAPABILITIES,
-  type Identity,
-} from "./identity/index.ts";
+  userCapabilities,
+  apiCapabilities,
+  agentCapabilities,
+  runCapabilities,
+} from "./policy/capabilities.ts";
 
 const ROOM = "a1a1a1a1";
 const OTHER_ROOM = "b2b2b2b2";
@@ -81,7 +81,7 @@ describe("webhookViewerForIdentity", () => {
     scope: "user",
     userId: "u-1",
     role: "member",
-    capabilities: USER_CAPABILITIES,
+    capabilities: userCapabilities(),
     ...over,
   });
   const owners = (userId: string) => userId === "u-morgan";
@@ -90,15 +90,15 @@ describe("webhookViewerForIdentity", () => {
     const at = (i: Identity) =>
       webhookViewerForIdentity(i, owners, () => false).participates;
     expect(at(identity({}))).toBe(true);
-    expect(at(identity({ scope: "api", capabilities: API_CAPABILITIES }))).toBe(
-      true,
-    );
+    expect(
+      at(identity({ scope: "api", capabilities: apiCapabilities() })),
+    ).toBe(true);
     expect(
       at(
         identity({
           scope: "agent",
           agentId: "agent-1",
-          capabilities: AGENT_CAPABILITIES,
+          capabilities: agentCapabilities(false),
         }),
       ),
     ).toBe(true);
@@ -107,12 +107,14 @@ describe("webhookViewerForIdentity", () => {
         identity({
           scope: "agent",
           agentId: "agent-1",
-          capabilities: AGENT_CAPABILITIES.filter((c) => c !== "webhook:read"),
+          capabilities: agentCapabilities(false).filter(
+            (c) => c !== "webhook:read",
+          ),
         }),
       ),
     ).toBe(false);
     expect(
-      at(identity({ scope: "cron-run", capabilities: RUN_CAPABILITIES })),
+      at(identity({ scope: "cron-run", capabilities: runCapabilities() })),
     ).toBe(false);
   });
 
@@ -130,7 +132,7 @@ describe("webhookViewerForIdentity", () => {
           scope: "agent",
           agentId: "agent-1",
           userId: "u-morgan",
-          capabilities: AGENT_CAPABILITIES,
+          capabilities: agentCapabilities(false),
         }),
         owners,
         () => false,

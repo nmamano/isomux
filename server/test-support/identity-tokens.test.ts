@@ -11,12 +11,6 @@
 
 import { describe, it, expect, afterEach } from "bun:test";
 import {
-  USER_CAPABILITIES,
-  AGENT_CAPABILITIES,
-  PRIVILEGED_AGENT_CAPABILITIES,
-  RUN_CAPABILITIES,
-  APP_CAPABILITIES,
-  API_CAPABILITIES,
   identityHasCapability,
   readBearerToken,
   type Capability,
@@ -31,6 +25,13 @@ import {
   redactTokens,
   _testResetTokens,
 } from "../identity/tokens.ts";
+import {
+  userCapabilities,
+  apiCapabilities,
+  agentCapabilities,
+  runCapabilities,
+  appCapabilities,
+} from "../policy/capabilities.ts";
 
 afterEach(() => _testResetTokens());
 
@@ -86,14 +87,14 @@ const AGENT_EXACT: Capability[] = [
   "device:manage",
 ];
 const EXACT_SETS: Array<[string, readonly Capability[], Capability[]]> = [
-  ["AGENT", AGENT_CAPABILITIES, AGENT_EXACT],
+  ["AGENT", agentCapabilities(false), AGENT_EXACT],
   [
     // The AGENT base plus the curated operator delta (Nil-locked, task
     // 98d63ef7). The escalation caps (invite:manage, secret:show, user:env,
     // session:manage, user:self, user:admin, office:admin, view:manage,
     // terminal:use, agent:privilege) never reach a privileged agent.
     "PRIVILEGED_AGENT",
-    PRIVILEGED_AGENT_CAPABILITIES,
+    agentCapabilities(true),
     [
       ...AGENT_EXACT,
       "audit:read",
@@ -120,7 +121,7 @@ const EXACT_SETS: Array<[string, readonly Capability[], Capability[]]> = [
     // A run has no room, no chat and no history: self-affordances, cron
     // messaging, and the office-global task board its prompt hands it.
     "RUN",
-    RUN_CAPABILITIES,
+    runCapabilities(),
     ["self:affordance", "agent:send-as-cron", "task:read", "task:write"],
   ],
   [
@@ -128,14 +129,14 @@ const EXACT_SETS: Array<[string, readonly Capability[], Capability[]]> = [
     // the app pager routes.
     // An app manages nothing, INCLUDING itself.
     "APP",
-    APP_CAPABILITIES,
+    appCapabilities(null),
     ["app:message", "app:ask", "pager:raise"],
   ],
   [
     // A human is not an agent or a cron run and has no own-chat; only a user
     // can clear stage 1 of agents.setPrivileged (agent:privilege).
     "USER",
-    USER_CAPABILITIES,
+    userCapabilities(),
     [
       "audit:read",
       "office:read",
@@ -180,7 +181,7 @@ const EXACT_SETS: Array<[string, readonly Capability[], Capability[]]> = [
   [
     // The explicit remote-member operational capabilities.
     "API",
-    API_CAPABILITIES,
+    apiCapabilities(),
     [
       "audit:read",
       "user:env",
@@ -306,7 +307,7 @@ describe("identity: privileged agent tokens (task 98d63ef7)", () => {
     expect(id.scope).toBe("agent"); // privilege never changes scope (no impersonation)
     expect(id.agentId).toBe("agent-p");
     expect([...id.capabilities].sort()).toEqual(
-      [...PRIVILEGED_AGENT_CAPABILITIES].sort(),
+      [...agentCapabilities(true)].sort(),
     );
     // Operator caps present; the toggle cap + escalation caps absent.
     expect(identityHasCapability(id, "agent:manage")).toBe(true);
@@ -322,8 +323,12 @@ describe("identity: privileged agent tokens (task 98d63ef7)", () => {
     expect(a.scope).toBe("agent");
     expect(a.userId).toBe("user-1");
     expect(a.role).toBe("member"); // inert filler for non-user scope
-    expect([...a.capabilities].sort()).toEqual([...AGENT_CAPABILITIES].sort());
-    expect([...b.capabilities].sort()).toEqual([...AGENT_CAPABILITIES].sort());
+    expect([...a.capabilities].sort()).toEqual(
+      [...agentCapabilities(false)].sort(),
+    );
+    expect([...b.capabilities].sort()).toEqual(
+      [...agentCapabilities(false)].sort(),
+    );
   });
 });
 

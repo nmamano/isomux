@@ -51,12 +51,13 @@ import {
   type SkillsDeps,
 } from "../routes/handlers/skills.ts";
 import type { HandlerResult, RouteHandlerContext } from "../routes/executor.ts";
-import { USER_CAPABILITIES, type Identity } from "../identity/index.ts";
+import { type Identity } from "../identity/index.ts";
 import type {
   SkillCatalogEntry,
   SkillEngine,
 } from "../../shared/contract-shapes.ts";
 import { removeStateDir } from "./temp-state.ts";
+import { userCapabilities } from "../policy/capabilities.ts";
 
 const scratch: string[] = [];
 function tmp(prefix: string): string {
@@ -169,7 +170,7 @@ const ALICE: Identity = {
   scope: "user",
   userId: "u-alice",
   role: "member",
-  capabilities: USER_CAPABILITIES,
+  capabilities: userCapabilities(),
 };
 const BOB: Identity = { ...ALICE, userId: "u-bob" };
 

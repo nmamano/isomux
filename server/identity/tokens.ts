@@ -18,13 +18,14 @@
 // keeping this leaf-like (no auth-middleware / manager imports).
 
 import { randomBytes, createHash, timingSafeEqual } from "crypto";
-import { agentCapabilities, RUN_CAPABILITIES, type Identity } from "./index.ts";
+import { type Identity } from "./index.ts";
 import {
   belowStandard,
   type AgentAccess,
   type AgentAccessGrant,
 } from "../../shared/agent-access.ts";
 import type { ApiTokenLimits } from "../../shared/api-token-limits.ts";
+import { agentCapabilities, runCapabilities } from "../policy/capabilities.ts";
 
 const TOKEN_BYTES = 32; // 256 bits of entropy, matching auth.ts session/invite tokens
 
@@ -229,7 +230,7 @@ export function resolveToken(raw: string): Identity | null {
     capabilities:
       token.scope === "agent"
         ? agentCapabilities(token.privileged)
-        : RUN_CAPABILITIES,
+        : runCapabilities(),
     ...(token.scope === "agent" && token.access
       ? { agentAccess: token.access }
       : {}),

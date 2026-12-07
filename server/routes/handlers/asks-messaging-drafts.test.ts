@@ -8,14 +8,14 @@ import type { AsksDeps } from "./asks.ts";
 import { createAskStore } from "../../asks.ts";
 import type { AskHistory } from "../../ask-history.ts";
 import type { RouteHandlerContext } from "../executor.ts";
-import {
-  AGENT_CAPABILITIES,
-  API_CAPABILITIES,
-  type Identity,
-} from "../../identity/index.ts";
+import { type Identity } from "../../identity/index.ts";
 import type { MessagingAnswerResult } from "../../messaging/replies.ts";
 import type { AskClosure, AskEntry } from "../../../shared/types.ts";
 import { member, rig } from "../../test-support/ask-routes-fixture.ts";
+import {
+  apiCapabilities,
+  agentCapabilities,
+} from "../../policy/capabilities.ts";
 
 // A WhatsApp reply draft (task d03a61d8, slice 2b): only the row's member,
 // signed in, answers it, and the answer goes to the replies module before the
@@ -46,14 +46,14 @@ describe("a WhatsApp reply draft", () => {
     role: "member",
     apiTokenId: "tok1",
     apiTokenName: "laptop",
-    capabilities: API_CAPABILITIES,
+    capabilities: apiCapabilities(),
   };
   const agent: Identity = {
     scope: "agent",
     userId: "u1",
     agentId: "a1",
     role: "member",
-    capabilities: AGENT_CAPABILITIES,
+    capabilities: agentCapabilities(false),
   };
 
   function draftRig() {

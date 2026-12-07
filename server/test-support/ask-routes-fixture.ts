@@ -5,14 +5,15 @@
 import { askHandlers, type AsksDeps } from "../routes/handlers/asks.ts";
 import { createAskStore, type AskStoreDeps } from "../asks.ts";
 import type { RouteHandlerContext } from "../routes/executor.ts";
-import { USER_CAPABILITIES, type Identity } from "../identity/index.ts";
+import { type Identity } from "../identity/index.ts";
 import type { UserSendAcceptance } from "../internal-types.ts";
+import { userCapabilities } from "../policy/capabilities.ts";
 
 export const member: Identity = {
   scope: "user",
   userId: "u1",
   role: "member",
-  capabilities: USER_CAPABILITIES,
+  capabilities: userCapabilities(),
 };
 
 // `storeDeps`: the store's file and history, for a test that boots a

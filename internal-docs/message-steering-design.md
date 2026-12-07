@@ -30,7 +30,7 @@ explicitly rejected for agent scope in `server/routes/handlers/conversation.ts:2
 
 **Agent-initiated steering already works, for privileged agents, and they are already told how.** `send-now` and
 `cancelQueued` are guarded by `cap("agent:converse", agentParam("id"))` (`server/routes/table.ts:391-403`);
-`agent:converse` is in `PRIVILEGED_AGENT_CAPABILITIES` (`server/identity/index.ts:153`); `agentParam` resolves to
+`agent:converse` is in the privileged agent set (`capability-privileged-agent` in `server/policy/rules/capability.cedar`); `agentParam` resolves to
 room access keyed on the spawning user. The privileged-operator section of the system prompt documents both curl
 invocations verbatim (`server/system-prompt.ts:170-171`). So the gap in task 0da22912 is narrower than it reads:
 

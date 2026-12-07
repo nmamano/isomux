@@ -21,10 +21,8 @@ import {
   AGENT_REFERENCE_USAGE_LOG,
   agentReferenceUsageEvent,
 } from "../agent-reference-telemetry.ts";
-import {
-  PRIVILEGED_AGENT_CAPABILITIES,
-  type Identity,
-} from "../identity/index.ts";
+import { type Identity } from "../identity/index.ts";
+import { agentCapabilities } from "../policy/capabilities.ts";
 
 let server: TestServer | null = null;
 afterEach(async () => {
@@ -296,7 +294,7 @@ describe("agent reference usage events", () => {
     agentId: "a1",
     userId: "u1",
     role: "owner",
-    capabilities: PRIVILEGED_AGENT_CAPABILITIES,
+    capabilities: agentCapabilities(true),
   };
 
   it("keeps a plain send under messaging", () => {

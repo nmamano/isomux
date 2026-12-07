@@ -27,12 +27,7 @@ import {
 import type { ApiTokenAreaLevels } from "../../shared/api-token-limits.ts";
 import type { MemberPack } from "../../shared/pack-fit.ts";
 import type { UserRecord } from "../../shared/types.ts";
-import {
-  APP_CAPABILITIES,
-  APP_NEVER_INHERITED,
-  agentCapabilities,
-  type Identity,
-} from "../../server/identity/index.ts";
+import { type Identity } from "../../server/identity/index.ts";
 import { mintAgentToken, resolveToken } from "../../server/identity/tokens.ts";
 import { withMemberPack } from "../../server/identity/member-pack.ts";
 import { appIdentityFromToken } from "../../server/app-tokens.ts";
@@ -50,6 +45,37 @@ import {
   stringSet,
   type TlaValue,
 } from "../tla-literal.ts";
+import {
+  agentCapabilities,
+  appCapabilities,
+} from "../../server/policy/capabilities.ts";
+
+// The never list has no list of its own in the code (slice 23 of task
+// 00d83732: rules/capability.cedar). What the code shows of it is the
+// composition: for each owner flag, an app's set is its owner agent's set
+// without the list, plus the app's own set; and the app's own set holds none
+// of it. A name on the list that no agent holds (secret:show) changes no set;
+// the capability.hold properties cover it.
+function neverListMismatches(never: readonly string[]): string[] {
+  const own = appCapabilities(null);
+  const wrong = own
+    .filter((c) => never.includes(c))
+    .map((c) => `the app's own set holds ${c}`);
+  for (const privileged of [false, true]) {
+    const want = [
+      ...new Set([
+        ...agentCapabilities(privileged).filter((c) => !never.includes(c)),
+        ...own,
+      ]),
+    ].sort();
+    const got = [...appCapabilities(privileged)].sort();
+    if (JSON.stringify(got) !== JSON.stringify(want))
+      wrong.push(
+        `owner privileged=${privileged}: ${JSON.stringify(got)} != ${JSON.stringify(want)}`,
+      );
+  }
+  return wrong;
+}
 
 const SPEC = readFileSync(join(import.meta.dir, "Apps.tla"), "utf8");
 const DEFS = parseConformanceBlock(SPEC);
@@ -284,11 +310,11 @@ const opsOf = (scope: string) => (scope === "agent" ? AGENT_OPS : APP_OPS);
 describe("Apps.tla conformance block", () => {
   it("copies the capability sets of an app and of an agent", () => {
     expect(sorted(stringSet(def("APP_CAPABILITIES"), "APP"))).toEqual(
-      sorted(APP_CAPABILITIES),
+      sorted(appCapabilities(null)),
     );
-    expect(sorted(stringSet(def("APP_NEVER_INHERITED"), "NEVER"))).toEqual(
-      sorted(APP_NEVER_INHERITED),
-    );
+    expect(
+      neverListMismatches(stringSet(def("APP_NEVER_INHERITED"), "NEVER")),
+    ).toEqual([]);
     expect(sorted(stringSet(def("AGENT_CAPABILITIES"), "AGENT"))).toEqual(
       sorted(agentCapabilities(false)),
     );

@@ -16,17 +16,23 @@
     {
       "path": "server/identity/index.ts",
       "symbols": {
-        "AGENT_CAPABILITIES": "ae08a2c69d8c7d64d40e5a7382b3774981339887407183c18040740c285a339c",
-        "API_CAPABILITIES": "859717fec3ed9181816779516de85c49cbb280722e546e0de5cc423db83a7ebe",
-        "APP_CAPABILITIES": "b5d19e8531978ac885f00fb090438c254ac8eed1117291f14b248619aa01b196",
-        "APP_NEVER_INHERITED": "b664e46bb2e73acbaf71a391677508a3eac44656a0a06c62c616597a5822a757",
-        "PRIVILEGED_AGENT_CAPABILITIES": "3e884a0c1912f80b657cf511bd7368b18a002575b13ca4e39b96c87651f2516a",
-        "RUN_CAPABILITIES": "dcc19baa56db0329836fe38dbdcd716191c184137d47f3bdddf5ffbbd1bd016e",
-        "USER_CAPABILITIES": "305e3dcb3fa9d9097366ab99365a33ef4884ed4a39467a149590dcd6d3134bbb",
-        "agentCapabilities": "a79e3270526f6159990d770f8c2cea321431d11c5d1e1191fdf44d8f94bb8448",
-        "appCapabilities": "c8b7e6cf2ce8bb9be4346a991df1c0fa5103a29308d25eda86cc874192227a74",
         "identityHasCapability": "64343d5fb3ee4501eb00b61d48f4548d32409493e6f5e7a8ce4ad0f707959480"
       }
+    },
+    {
+      "path": "server/policy/capabilities.ts",
+      "symbols": {
+        "capabilitySet": "5467df6c56e92389fe17369cb4c789903424370e32a2dc6eda38a902d8e8a46d",
+        "userCapabilities": "df0af23d7abd7dc3206255e1c3920510a5c8d6f9a2590bc55e5ee7ba1d04410f",
+        "apiCapabilities": "61c1955f42b708730a17f49264f03b4f490bdde244e22d34ccd03b9aa810dcfa",
+        "agentCapabilities": "1564663efabb157ef6c15c7d644013b4183147f86e38732303bab5ed24f116ac",
+        "runCapabilities": "b2fc591f9122ebfdd120a645ae1724f962faf50be010bc91210384882af629e2",
+        "appCapabilities": "fd4b7c0f3b9ca1e82e58c9aaf873c932d5bc97332331dd46315df736c7869ea7"
+      }
+    },
+    {
+      "path": "server/policy/rules/capability.cedar",
+      "file": "394291bda0dd43b90530860616ab44df405efb9f3ae02a732e562217df551715"
     },
     {
       "path": "server/identity/agent-fit.ts",

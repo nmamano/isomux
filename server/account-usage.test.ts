@@ -17,11 +17,11 @@ import { normalizeCodexSubscriptionUsage } from "./backends/codex/adapter.ts";
 import { accountUsageHandlers } from "./routes/handlers/account-usage.ts";
 import type { HandlerResult, RouteHandlerContext } from "./routes/executor.ts";
 import type { Identity } from "./identity/index.ts";
-import { USER_CAPABILITIES } from "./identity/index.ts";
 import type {
   AccountUsageListRes,
   AccountUsageRowWire,
 } from "../shared/contract-shapes.ts";
+import { userCapabilities } from "./policy/capabilities.ts";
 
 const NOW = Date.parse("2026-11-19T12:00:00Z");
 const settled = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -763,7 +763,7 @@ describe("accountUsageHandlers", () => {
     scope: "user",
     userId: "u1",
     role: "owner",
-    capabilities: USER_CAPABILITIES,
+    capabilities: userCapabilities(),
   };
   const ctx = (
     params: Record<string, string>,

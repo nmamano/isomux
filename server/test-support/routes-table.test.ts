@@ -22,18 +22,7 @@ import { isEventId, type EventId } from "../events/registry.ts";
 import { passesRouteStageOne } from "../identity/dispatch.ts";
 import { GUARD_FACTS } from "../policy/route-guard.ts";
 import { runAuthorize } from "../routes/executor.ts";
-import {
-  USER_CAPABILITIES,
-  AGENT_CAPABILITIES,
-  PRIVILEGED_AGENT_CAPABILITIES,
-  RUN_CAPABILITIES,
-  APP_CAPABILITIES,
-  API_CAPABILITIES,
-  agentCapabilities,
-  appCapabilities,
-  type Capability,
-  type Identity,
-} from "../identity/index.ts";
+import { type Capability, type Identity } from "../identity/index.ts";
 import type { GuardDeps } from "../identity/guards.ts";
 import { AGENT_WRITE_FIT_TABLE } from "../identity/agent-fit.ts";
 import { decide } from "../policy/core.ts";
@@ -55,17 +44,24 @@ import {
   AGENT_ROUTE_REFERENCE_TOPICS,
   agentReferenceContent,
 } from "../agent-reference.ts";
+import {
+  userCapabilities,
+  apiCapabilities,
+  agentCapabilities,
+  runCapabilities,
+  appCapabilities,
+} from "../policy/capabilities.ts";
 
 const ALL_CAPS = new Set<Capability>([
-  ...USER_CAPABILITIES,
-  ...AGENT_CAPABILITIES,
-  ...PRIVILEGED_AGENT_CAPABILITIES,
-  ...RUN_CAPABILITIES,
+  ...userCapabilities(),
+  ...agentCapabilities(false),
+  ...agentCapabilities(true),
+  ...runCapabilities(),
   // app:message, app:ask and pager:raise today; listed so a capability added to the APP
   // set has to be a real Capability, and so this union does not quietly go
   // stale.
-  ...APP_CAPABILITIES,
-  ...API_CAPABILITIES,
+  ...appCapabilities(null),
+  ...apiCapabilities(),
 ]);
 
 function capsOf(auth: RouteAuth): readonly Capability[] {
@@ -94,7 +90,7 @@ describe("provider account routes", () => {
       role: "member",
       userId: "u1",
       agentId: "a1",
-      capabilities: AGENT_CAPABILITIES,
+      capabilities: agentCapabilities(false),
     };
     const result = runAuthorize(
       route.auth,
@@ -148,7 +144,7 @@ describe("provider account routes", () => {
           scope: "user",
           role: "member",
           userId: "u1",
-          capabilities: USER_CAPABILITIES,
+          capabilities: userCapabilities(),
         },
         memberId: "u1",
         params: { provider: "claude" },
@@ -187,7 +183,7 @@ describe("provider account routes", () => {
           scope: "user",
           role,
           userId: "u1",
-          capabilities: USER_CAPABILITIES,
+          capabilities: userCapabilities(),
         },
         memberId: "u1",
         params: { provider: "codex" },
@@ -233,7 +229,7 @@ describe("provider account routes", () => {
           scope: "user",
           role,
           userId: "u1",
-          capabilities: USER_CAPABILITIES,
+          capabilities: userCapabilities(),
         },
         memberId: "u1",
         params: { provider: "claude" },
@@ -278,7 +274,7 @@ describe("provider account routes", () => {
         scope: "user",
         role: "owner",
         userId: "u2",
-        capabilities: USER_CAPABILITIES,
+        capabilities: userCapabilities(),
       },
       memberId: "u2",
       params: { provider: "claude" },
@@ -312,7 +308,7 @@ describe("provider account routes", () => {
         scope: "user",
         role: "member",
         userId: "u1",
-        capabilities: USER_CAPABILITIES,
+        capabilities: userCapabilities(),
       },
       memberId: "u1",
       params: { provider: "codex" },
@@ -483,7 +479,7 @@ describe("route table: managed env values are self-only", () => {
       scope: "user",
       userId: "u1",
       role: "member",
-      capabilities: USER_CAPABILITIES,
+      capabilities: userCapabilities(),
     },
     api: {
       scope: "api",
@@ -491,21 +487,21 @@ describe("route table: managed env values are self-only", () => {
       role: "member",
       apiTokenId: "p1",
       apiTokenName: "API",
-      capabilities: API_CAPABILITIES,
+      capabilities: apiCapabilities(),
     },
     agent: {
       scope: "agent",
       userId: "u1",
       role: "member",
       agentId: "a1",
-      capabilities: AGENT_CAPABILITIES,
+      capabilities: agentCapabilities(false),
     },
     privilegedAgent: {
       scope: "agent",
       userId: "u1",
       role: "member",
       agentId: "a2",
-      capabilities: PRIVILEGED_AGENT_CAPABILITIES,
+      capabilities: agentCapabilities(true),
     },
   };
 
@@ -858,39 +854,35 @@ describe("route table: managed office env is owner-only", () => {
       const allowed = (candidate: Identity) =>
         runAuthorize(route.auth, candidate, {}, undefined, deps).ok;
       expect(
-        allowed(identity("user", "owner", "owner", USER_CAPABILITIES)),
+        allowed(identity("user", "owner", "owner", userCapabilities())),
       ).toBe(true);
       expect(
-        allowed(identity("user", "member", "member", USER_CAPABILITIES)),
-      ).toBe(false);
-      expect(allowed(identity("api", "owner", "owner", API_CAPABILITIES))).toBe(
-        true,
-      );
-      expect(
-        allowed(identity("api", "member", "member", API_CAPABILITIES)),
+        allowed(identity("user", "member", "member", userCapabilities())),
       ).toBe(false);
       expect(
-        allowed(identity("agent", "owner", "member", AGENT_CAPABILITIES)),
+        allowed(identity("api", "owner", "owner", apiCapabilities())),
+      ).toBe(true);
+      expect(
+        allowed(identity("api", "member", "member", apiCapabilities())),
+      ).toBe(false);
+      expect(
+        allowed(identity("agent", "owner", "member", agentCapabilities(false))),
       ).toBe(false);
       const integration =
         route.auth.kind === "capability" &&
         route.auth.requiredCapability === "integration:manage";
       expect([
         opId,
-        allowed(
-          identity("agent", "owner", "member", PRIVILEGED_AGENT_CAPABILITIES),
-        ),
+        allowed(identity("agent", "owner", "member", agentCapabilities(true))),
       ]).toEqual([opId, integration]);
       expect(
-        allowed(
-          identity("agent", "member", "member", PRIVILEGED_AGENT_CAPABILITIES),
-        ),
+        allowed(identity("agent", "member", "member", agentCapabilities(true))),
       ).toBe(false);
       expect(
-        allowed(identity("app", "owner", "member", APP_CAPABILITIES)),
+        allowed(identity("app", "owner", "member", appCapabilities(null))),
       ).toBe(false);
       expect(
-        allowed(identity("cron-run", "owner", "member", RUN_CAPABILITIES)),
+        allowed(identity("cron-run", "owner", "member", runCapabilities())),
       ).toBe(false);
     }
   });
@@ -908,12 +900,12 @@ describe("route table: managed office env is owner-only", () => {
       const allowed = (candidate: Identity) =>
         runAuthorize(route.auth, candidate, {}, undefined, deps).ok;
       for (const who of [
-        identity("user", "owner", "owner", USER_CAPABILITIES),
-        identity("user", "member", "member", USER_CAPABILITIES),
-        identity("api", "owner", "owner", API_CAPABILITIES),
-        identity("api", "member", "member", API_CAPABILITIES),
-        identity("agent", "owner", "member", PRIVILEGED_AGENT_CAPABILITIES),
-        identity("agent", "member", "member", PRIVILEGED_AGENT_CAPABILITIES),
+        identity("user", "owner", "owner", userCapabilities()),
+        identity("user", "member", "member", userCapabilities()),
+        identity("api", "owner", "owner", apiCapabilities()),
+        identity("api", "member", "member", apiCapabilities()),
+        identity("agent", "owner", "member", agentCapabilities(true)),
+        identity("agent", "member", "member", agentCapabilities(true)),
       ])
         expect([opId, who.scope, who.role, allowed(who)]).toEqual([
           opId,
@@ -922,9 +914,9 @@ describe("route table: managed office env is owner-only", () => {
           true,
         ]);
       for (const who of [
-        identity("agent", "owner", "member", AGENT_CAPABILITIES),
-        identity("app", "owner", "member", APP_CAPABILITIES),
-        identity("cron-run", "owner", "member", RUN_CAPABILITIES),
+        identity("agent", "owner", "member", agentCapabilities(false)),
+        identity("app", "owner", "member", appCapabilities(null)),
+        identity("cron-run", "owner", "member", runCapabilities()),
       ])
         expect([opId, who.scope, allowed(who)]).toEqual([
           opId,
@@ -972,13 +964,13 @@ describe("route table: users.create admits an owner's proxies for a plain member
   const allowed = (candidate: Identity, body: unknown) =>
     runAuthorize(route.auth, candidate, {}, body, deps).ok;
   const plain = { name: "Yu", role: "member" };
-  const ownerUser = identity("user", "owner", "owner", USER_CAPABILITIES);
-  const ownerApi = identity("api", "owner", "owner", API_CAPABILITIES);
+  const ownerUser = identity("user", "owner", "owner", userCapabilities());
+  const ownerApi = identity("api", "owner", "owner", apiCapabilities());
   const ownerPrivileged = identity(
     "agent",
     "owner",
     "member",
-    PRIVILEGED_AGENT_CAPABILITIES,
+    agentCapabilities(true),
   );
 
   it("a human owner keeps the full create: owner role and room grants", () => {
@@ -1024,12 +1016,12 @@ describe("route table: users.create admits an owner's proxies for a plain member
 
   it("refuses a member's proxies, ordinary agents, members, apps and runs", () => {
     for (const who of [
-      identity("user", "member", "member", USER_CAPABILITIES),
-      identity("api", "member", "member", API_CAPABILITIES),
-      identity("agent", "member", "member", PRIVILEGED_AGENT_CAPABILITIES),
-      identity("agent", "owner", "member", AGENT_CAPABILITIES),
-      identity("app", "owner", "member", APP_CAPABILITIES),
-      identity("cron-run", "owner", "member", RUN_CAPABILITIES),
+      identity("user", "member", "member", userCapabilities()),
+      identity("api", "member", "member", apiCapabilities()),
+      identity("agent", "member", "member", agentCapabilities(true)),
+      identity("agent", "owner", "member", agentCapabilities(false)),
+      identity("app", "owner", "member", appCapabilities(null)),
+      identity("cron-run", "owner", "member", runCapabilities()),
     ]) {
       expect({ who, ok: allowed(who, plain) }).toEqual({ who, ok: false });
     }
@@ -1062,14 +1054,14 @@ describe("route table: agent reference coverage", () => {
       agentId: "a1",
       userId: "u1",
       role: "member",
-      capabilities: AGENT_CAPABILITIES,
+      capabilities: agentCapabilities(false),
     },
     {
       scope: "agent",
       agentId: "a1",
       userId: "u1",
       role: "member",
-      capabilities: PRIVILEGED_AGENT_CAPABILITIES,
+      capabilities: agentCapabilities(true),
     },
   ];
   const params = {
@@ -2248,7 +2240,7 @@ describe("route table: an APP identity authorizes exactly the app-self routes", 
     userId: "u-owner",
     appName: "hello",
     role: "member",
-    capabilities: APP_CAPABILITIES,
+    capabilities: appCapabilities(null),
   };
   // Every OTHER scope, each carrying its real capability set and the SAME owner
   // id the app has - so a pass below could only ever come from scope or
@@ -2257,27 +2249,27 @@ describe("route table: an APP identity authorizes exactly the app-self routes", 
     scope: "user",
     userId: "u-owner",
     role: "owner",
-    capabilities: USER_CAPABILITIES,
+    capabilities: userCapabilities(),
   };
   const memberIdentity: Identity = {
     scope: "user",
     userId: "u-owner",
     role: "member",
-    capabilities: USER_CAPABILITIES,
+    capabilities: userCapabilities(),
   };
   const agentIdentity: Identity = {
     scope: "agent",
     userId: "u-owner",
     agentId: "a-1",
     role: "member",
-    capabilities: AGENT_CAPABILITIES,
+    capabilities: agentCapabilities(false),
   };
   const privilegedAgentIdentity: Identity = {
     scope: "agent",
     userId: "u-owner",
     agentId: "a-1",
     role: "member",
-    capabilities: PRIVILEGED_AGENT_CAPABILITIES,
+    capabilities: agentCapabilities(true),
   };
   const runIdentity: Identity = {
     scope: "cron-run",
@@ -2285,7 +2277,7 @@ describe("route table: an APP identity authorizes exactly the app-self routes", 
     cronjobId: "j1",
     runId: "run-1",
     role: "member",
-    capabilities: RUN_CAPABILITIES,
+    capabilities: runCapabilities(),
   };
 
   it("denies every API route but the app-self routes", () => {
@@ -2598,21 +2590,19 @@ describe("route table: an APP has its live owner agent's reach", () => {
       ownerAgent(true, null),
     )!;
     expect(orphan.ownerAgentId).toBeUndefined();
-    expect(orphan.capabilities).toEqual(APP_CAPABILITIES);
+    expect(orphan.capabilities).toEqual(appCapabilities(null));
   });
 
-  it("never holds secret:show, even from an owner set that has it", () => {
+  // For every owner set, the property in rules/capability.cedar (slice 23).
+  it("never holds secret:show", () => {
     expect(appWith(ownerAgent(true)).capabilities).not.toContain("secret:show");
-    expect(
-      appCapabilities([...PRIVILEGED_AGENT_CAPABILITIES, "secret:show"]),
-    ).not.toContain("secret:show");
   });
 
   // Task 1901f7af: `authenticated` already refuses an app on the device
   // routes; the set keeps it out as well, so a later guard change does not
   // hand a member's devices to app code.
   it("never holds device:manage, though its owner agent does", () => {
-    expect(AGENT_CAPABILITIES).toContain("device:manage");
+    expect(agentCapabilities(false)).toContain("device:manage");
     expect(appWith(ownerAgent(false)).capabilities).not.toContain(
       "device:manage",
     );
@@ -2660,14 +2650,14 @@ describe("agents.listSessions / readQueue / cancelQueued / terminal non-agent se
       role: "member",
       cronjobId: "job-1",
       runId: "run-1",
-      capabilities: RUN_CAPABILITIES,
+      capabilities: runCapabilities(),
     };
     const app: Identity = {
       scope: "app",
       userId: "owner-1",
       role: "member",
       appName: "hello",
-      capabilities: APP_CAPABILITIES,
+      capabilities: appCapabilities(null),
     };
     expect(
       runAuthorize(route.auth, run, { id: "agent-1" }, undefined, deps).ok,
@@ -2939,7 +2929,7 @@ describe("route table: usage checks use log-read scope", () => {
       scope: "user",
       userId: "u-owner",
       role: "member",
-      capabilities: USER_CAPABILITIES,
+      capabilities: userCapabilities(),
     },
     {
       scope: "api",
@@ -2947,14 +2937,14 @@ describe("route table: usage checks use log-read scope", () => {
       role: "member",
       apiTokenId: "pat-1",
       apiTokenName: "Remote",
-      capabilities: API_CAPABILITIES,
+      capabilities: apiCapabilities(),
     },
     {
       scope: "agent",
       userId: "u-owner",
       role: "member",
       agentId: "a-caller",
-      capabilities: AGENT_CAPABILITIES,
+      capabilities: agentCapabilities(false),
     },
     {
       scope: "cron-run",
@@ -2962,14 +2952,14 @@ describe("route table: usage checks use log-read scope", () => {
       role: "member",
       cronjobId: "job-1",
       runId: "run-1",
-      capabilities: RUN_CAPABILITIES,
+      capabilities: runCapabilities(),
     },
     {
       scope: "app",
       userId: "u-owner",
       role: "member",
       appName: "hello",
-      capabilities: APP_CAPABILITIES,
+      capabilities: appCapabilities(null),
     },
   ];
 
@@ -2992,7 +2982,7 @@ describe("route table: an API identity authorizes exactly the remote-member surf
     role: "owner",
     apiTokenId: "pat-1",
     apiTokenName: "Laptop",
-    capabilities: API_CAPABILITIES,
+    capabilities: apiCapabilities(),
   };
   const deps: GuardDeps = {
     hasRoomAccess: () => true,
@@ -3066,7 +3056,7 @@ describe("member prompt route authority", () => {
       agentId: "a1",
       userId: "u1",
       role: "member",
-      capabilities: PRIVILEGED_AGENT_CAPABILITIES,
+      capabilities: agentCapabilities(true),
     };
     const reachable = API_ROUTES.filter(
       (route) =>
@@ -3138,7 +3128,7 @@ it("audit and restore reject member-owned API tokens and admit owner proxies", (
         userId: "member",
         role: "member",
         capabilities:
-          scope === "api" ? API_CAPABILITIES : PRIVILEGED_AGENT_CAPABILITIES,
+          scope === "api" ? apiCapabilities() : agentCapabilities(true),
         ...(scope === "api" ? { apiTokenId: "token" } : { agentId: "agent" }),
       };
       const deps: GuardDeps = {
@@ -3175,7 +3165,11 @@ it("audit and restore reject member-owned API tokens and admit owner proxies", (
         expect(
           runAuthorize(
             route.auth,
-            { ...identity, userId: "owner", capabilities: AGENT_CAPABILITIES },
+            {
+              ...identity,
+              userId: "owner",
+              capabilities: agentCapabilities(false),
+            },
             {},
             undefined,
             deps,
@@ -3281,7 +3275,7 @@ for (const opId of ["agents.discovery", "agents.avatar"]) {
           scope: "user",
           userId: "u1",
           role: "member",
-          capabilities: USER_CAPABILITIES,
+          capabilities: userCapabilities(),
         }),
       ).toBe(true);
       expect(
@@ -3290,7 +3284,7 @@ for (const opId of ["agents.discovery", "agents.avatar"]) {
           userId: "u1",
           role: "member",
           agentId: "a1",
-          capabilities: AGENT_CAPABILITIES,
+          capabilities: agentCapabilities(false),
         }),
       ).toBe(true);
       expect(
@@ -3300,18 +3294,18 @@ for (const opId of ["agents.discovery", "agents.avatar"]) {
           role: "member",
           cronjobId: "job-1",
           runId: "run-1",
-          capabilities: RUN_CAPABILITIES,
+          capabilities: runCapabilities(),
         }),
       ).toBe(true);
     });
 
     it("admits an API token only while it holds api:discover-agents", () => {
       // The enabling condition: the full API set holds it.
-      expect(API_CAPABILITIES).toContain("api:discover-agents");
-      expect(allowed(api(API_CAPABILITIES))).toBe(true);
+      expect(apiCapabilities()).toContain("api:discover-agents");
+      expect(allowed(api(apiCapabilities()))).toBe(true);
       expect(
         allowed(
-          api(API_CAPABILITIES.filter((c) => c !== "api:discover-agents")),
+          api(apiCapabilities().filter((c) => c !== "api:discover-agents")),
         ),
       ).toBe(false);
     });
@@ -3346,7 +3340,7 @@ describe("route table: voice routes reach", () => {
       scope: "user",
       userId: "u1",
       role: "member",
-      capabilities: USER_CAPABILITIES,
+      capabilities: userCapabilities(),
     },
     api: {
       scope: "api",
@@ -3354,21 +3348,21 @@ describe("route table: voice routes reach", () => {
       role: "member",
       apiTokenId: "pat-1",
       apiTokenName: "Laptop",
-      capabilities: API_CAPABILITIES,
+      capabilities: apiCapabilities(),
     },
     agent: {
       scope: "agent",
       userId: "u1",
       agentId: "a1",
       role: "member",
-      capabilities: AGENT_CAPABILITIES,
+      capabilities: agentCapabilities(false),
     },
     privilegedAgent: {
       scope: "agent",
       userId: "u1",
       agentId: "a1",
       role: "member",
-      capabilities: PRIVILEGED_AGENT_CAPABILITIES,
+      capabilities: agentCapabilities(true),
     },
     cronRun: {
       scope: "cron-run",
@@ -3376,14 +3370,14 @@ describe("route table: voice routes reach", () => {
       cronjobId: "job-1",
       runId: "run-1",
       role: "member",
-      capabilities: RUN_CAPABILITIES,
+      capabilities: runCapabilities(),
     },
     app: {
       scope: "app",
       userId: "u1",
       appName: "hello",
       role: "member",
-      capabilities: APP_CAPABILITIES,
+      capabilities: appCapabilities(null),
     },
   };
 
@@ -3425,7 +3419,7 @@ describe("route table: API token areas", () => {
     role: "owner",
     apiTokenId: "pat-1",
     apiTokenName: "Laptop",
-    capabilities: API_CAPABILITIES,
+    capabilities: apiCapabilities(),
   };
   const apiStageOne = API_ROUTES.filter((route) =>
     passesRouteStageOne(route.auth, apiIdentity),
@@ -3439,7 +3433,7 @@ describe("route table: API token areas", () => {
       userId: "u-owner",
       agentId: "a-1",
       role: "member",
-      capabilities: PRIVILEGED_AGENT_CAPABILITIES,
+      capabilities: agentCapabilities(true),
     });
   const byOpId = (opId: string) => {
     const route = API_ROUTES.find((r) => r.opId === opId);
@@ -3527,9 +3521,9 @@ describe("route table: API token areas", () => {
       expect([
         opId,
         passesRouteStageOne(auth, apiIdentity),
-        passesRouteStageOne(auth, agent(AGENT_CAPABILITIES)),
-        passesRouteStageOne(auth, app(appCapabilities(AGENT_CAPABILITIES))),
-        passesRouteStageOne(auth, agent(PRIVILEGED_AGENT_CAPABILITIES)),
+        passesRouteStageOne(auth, agent(agentCapabilities(false))),
+        passesRouteStageOne(auth, app(appCapabilities(false))),
+        passesRouteStageOne(auth, agent(agentCapabilities(true))),
       ]).toEqual([opId, false, false, false, true]);
     }
   });
@@ -3618,7 +3612,7 @@ describe("route table: API token areas", () => {
       userId: "u-owner",
       agentId: "a-1",
       role: "member",
-      capabilities: AGENT_CAPABILITIES,
+      capabilities: agentCapabilities(false),
     };
     const agentStageOne = API_ROUTES.filter((route) =>
       passesRouteStageOne(route.auth, agentIdentity),

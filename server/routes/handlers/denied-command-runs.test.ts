@@ -11,15 +11,15 @@ import {
 } from "./denied-command-runs.ts";
 import type { Identity } from "../../identity/index.ts";
 import type { CommandRunRefusal } from "../../identity/member-reach.ts";
-import { USER_CAPABILITIES } from "../../identity/index.ts";
 import type { AskRunResult } from "../../ask-command-runner.ts";
 import type { LogEntry } from "../../../shared/types.ts";
+import { userCapabilities } from "../../policy/capabilities.ts";
 
 const member: Identity = {
   scope: "user",
   userId: "u1",
   role: "member",
-  capabilities: USER_CAPABILITIES,
+  capabilities: userCapabilities(),
 };
 
 const OK: AskRunResult = {

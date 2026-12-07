@@ -26,11 +26,7 @@ import {
 } from "../../shared/agent-access.ts";
 import type { MemberPack } from "../../shared/pack-fit.ts";
 import type { UserRecord } from "../../shared/types.ts";
-import {
-  API_CAPABILITIES,
-  USER_CAPABILITIES,
-  type Identity,
-} from "../../server/identity/index.ts";
+import { type Identity } from "../../server/identity/index.ts";
 import { mintAgentToken, resolveToken } from "../../server/identity/tokens.ts";
 import { withMemberPack } from "../../server/identity/member-pack.ts";
 import { appIdentityFromToken } from "../../server/app-tokens.ts";
@@ -58,6 +54,10 @@ import {
   strings,
   type TlaValue,
 } from "../tla-literal.ts";
+import {
+  userCapabilities,
+  apiCapabilities,
+} from "../../server/policy/capabilities.ts";
 
 const SPEC = readFileSync(join(import.meta.dir, "Terminals.tla"), "utf8");
 const DEFS = parseConformanceBlock(SPEC);
@@ -211,7 +211,7 @@ function identity(scope: Scope, row: Row): Identity {
           scope: "user",
           userId: M,
           role: row.role,
-          capabilities: USER_CAPABILITIES,
+          capabilities: userCapabilities(),
         },
         get,
       );
@@ -221,7 +221,7 @@ function identity(scope: Scope, row: Row): Identity {
           scope: "api",
           userId: M,
           role: row.role,
-          capabilities: API_CAPABILITIES,
+          capabilities: apiCapabilities(),
           apiTokenId: "tok",
           apiTokenName: "tok",
         } as Identity,

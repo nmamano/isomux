@@ -4,10 +4,11 @@
 
 import { describe, expect, it } from "bun:test";
 import type { AsksDeps } from "./asks.ts";
-import { AGENT_CAPABILITIES, type Identity } from "../../identity/index.ts";
+import { type Identity } from "../../identity/index.ts";
 import type { AskRunResult } from "../../ask-command-runner.ts";
 import type { AskEntry } from "../../../shared/types.ts";
 import { member, rig } from "../../test-support/ask-routes-fixture.ts";
+import { agentCapabilities } from "../../policy/capabilities.ts";
 
 // Step asks (task c71cb60f): the create hands the step to the step check
 // and stores the step and the link it gives; the agent sends no link with
@@ -282,7 +283,7 @@ describe("an action step run from the card", () => {
       userId: "u1",
       agentId: "a1",
       role: "member",
-      capabilities: AGENT_CAPABILITIES,
+      capabilities: agentCapabilities(false),
     };
     const OFFICE = { ...ACTION, access: "office" as const };
     function editRig(check: AsksDeps["steps"]["check"]) {

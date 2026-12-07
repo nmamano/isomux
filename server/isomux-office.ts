@@ -239,6 +239,7 @@ import { homedir, hostname as osHostname, userInfo } from "os";
 import type { FileWatcher } from "./file-editor.ts";
 import { isCredentialStorePath } from "./credential-store-paths.ts";
 import { isMemberChangeFailure, memberChange } from "./policy/members.ts";
+import { warmCapabilities } from "./policy/capabilities.ts";
 import { httpContentTypeForFilename } from "./mime-types.ts";
 import { join } from "path";
 import {
@@ -816,7 +817,6 @@ import {
   probeReadFile,
 } from "./affordance-checks.ts";
 import {
-  identityFromSession,
   limitToTokenRooms,
   tokenRooms,
   withinTokenRooms,
@@ -834,6 +834,7 @@ import {
   setAgentHostMoveWiring,
   type ManagerTransferResult,
 } from "./agent-host-move.ts";
+import { identityFromSession } from "./identity/session.ts";
 
 // A member runtime carries the Codex safety hook. Wired when this module
 // loads, not in startServer: runOfficeMain connects the member hosts (which
@@ -8046,8 +8047,12 @@ export async function startServer(
   bootPrelude();
   // The policy core's rules load here, before the first request
   // (server/policy/core.ts). The main process already refused to start when
-  // they do not load.
+  // they do not load. The capability sets are built now too
+  // (server/policy/capabilities.ts); in process (tests) a failure only logs,
+  // and a request then answers 500 with its code.
   bootPolicy();
+  const capabilityError = warmCapabilities();
+  if (capabilityError !== null) console.error(`[policy] ${capabilityError}`);
   createManagers(opts, {
     liveEmit,
     stepsChanged,
@@ -8463,7 +8468,7 @@ export async function runOfficeMain(): Promise<void> {
   // The policy core decides every token area, pack fit and trust label
   // (server/policy/core.ts): without its rules it refuses them all, so an
   // office whose rules do not load does not start.
-  const policyError = bootPolicy();
+  const policyError = bootPolicy() ?? warmCapabilities();
   if (policyError !== null) {
     console.error(`[policy] refusing to start: ${policyError}`);
     process.exit(1);

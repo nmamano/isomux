@@ -7,16 +7,14 @@ import {
   type CronjobViewer,
   type CronjobVisibilityFacts,
 } from "./cronjob-visibility.ts";
-import {
-  AGENT_CAPABILITIES,
-  API_CAPABILITIES,
-  PRIVILEGED_AGENT_CAPABILITIES,
-  RUN_CAPABILITIES,
-  USER_CAPABILITIES,
-  type Capability,
-  type Identity,
-} from "./identity/index.ts";
+import { type Capability, type Identity } from "./identity/index.ts";
 import type { Cronjob } from "../shared/types.ts";
+import {
+  userCapabilities,
+  apiCapabilities,
+  agentCapabilities,
+  runCapabilities,
+} from "./policy/capabilities.ts";
 
 const ROOM = "a1a1a1a1";
 const OTHER_ROOM = "b2b2b2b2";
@@ -155,9 +153,9 @@ describe("cronjob visibility: identities", () => {
 
   it("a user, a privileged agent and an API token of the maker see and manage", () => {
     for (const id of [
-      identity("user", USER_CAPABILITIES),
-      identity("agent", PRIVILEGED_AGENT_CAPABILITIES),
-      identity("api", API_CAPABILITIES),
+      identity("user", userCapabilities()),
+      identity("agent", agentCapabilities(true)),
+      identity("api", apiCapabilities()),
     ]) {
       const v = cronjobViewerForIdentity(id, () => false);
       expect(cronjobVisibleTo(facts(), v)).toBe(true);
@@ -167,8 +165,8 @@ describe("cronjob visibility: identities", () => {
 
   it("a narrow agent and a cron run of the maker get nothing", () => {
     for (const id of [
-      identity("agent", AGENT_CAPABILITIES),
-      identity("cron-run", RUN_CAPABILITIES),
+      identity("agent", agentCapabilities(false)),
+      identity("cron-run", runCapabilities()),
     ]) {
       const v = cronjobViewerForIdentity(id, () => true);
       expect(cronjobVisibleTo(facts(), v)).toBe(false);
@@ -177,8 +175,8 @@ describe("cronjob visibility: identities", () => {
 
   it("an agent or API token whose user is an office owner is not an office owner for cronjobs", () => {
     for (const id of [
-      identity("agent", PRIVILEGED_AGENT_CAPABILITIES, "owner"),
-      identity("api", API_CAPABILITIES, "owner"),
+      identity("agent", agentCapabilities(true), "owner"),
+      identity("api", apiCapabilities(), "owner"),
     ]) {
       const v = cronjobViewerForIdentity(
         { ...id, userId: "u-other" },
@@ -191,7 +189,7 @@ describe("cronjob visibility: identities", () => {
 
   it("a user-scope owner is an office owner", () => {
     const v = cronjobViewerForIdentity(
-      { ...identity("user", USER_CAPABILITIES, "owner"), userId: "u-other" },
+      { ...identity("user", userCapabilities(), "owner"), userId: "u-other" },
       () => false,
     );
     expect(cronjobVisibleTo(facts(), v)).toBe(true);
@@ -201,7 +199,7 @@ describe("cronjob visibility: identities", () => {
   // never offers a room-limited agent a job every change to it refuses.
   it("a room-limited ordinary agent sees and manages the job it made only in a room it reaches", () => {
     const own: Identity = {
-      ...identity("agent", AGENT_CAPABILITIES),
+      ...identity("agent", agentCapabilities(false)),
       agentId: "a-maker",
     };
     const limited: Identity = {

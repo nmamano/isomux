@@ -75,7 +75,7 @@
     {
       "path": "server/app-tokens.ts",
       "symbols": {
-        "appIdentityFromToken": "e4b6e3df01550a2783d2594f00ab01dbc0a16abe9df7a22f2f9450835695d783",
+        "appIdentityFromToken": "8cc37411ba6cb700c00cf51f4da06388788647af30f4148730fd3d6a788cbcdb",
         "setAppOwnerAgentResolver": "a7399cf73136fcda54b44420b588d3a14b88b4391b49a03aa347b91b13a7e47d"
       }
     },

@@ -55,6 +55,8 @@ import {
 import { memberFolderHost } from "./agent-folder.ts";
 import { getUserById } from "./users.ts";
 import { withMemberPack } from "./identity/member-pack.ts";
+import type { Identity } from "./identity/index.ts";
+import { capabilityFailureCode } from "./policy/capabilities.ts";
 
 const SAVE_FAILED = {
   ok: false,
@@ -162,10 +164,22 @@ export function createAgentAffordances(deps: AgentAffordancesDeps) {
 
   // The office MCP server's tool names for the agent's token: an OpenCode
   // agent below standard allows exactly these (task e77304b1). None at chat.
+  // At a session start, outside a request: a capability set the policy core
+  // could not build gives no tools for this session, never a failed start.
   function officeToolsFor(agentId: string, access: AgentAccess): string[] {
     const token = getAgentTokenRaw(agentId);
     if (!stopHasPack(access) || !token) return [];
-    const identity = resolveToken(token);
+    let identity: Identity | null;
+    try {
+      identity = resolveToken(token);
+    } catch (err) {
+      const failure = capabilityFailureCode(err);
+      if (failure === null) throw err;
+      console.error(
+        `[policy] office tools for agent ${agentId}: none, the capability set could not be built (${failure})`,
+      );
+      return [];
+    }
     return identity
       ? officeMcpToolNames(withMemberPack(identity, getUserById))
       : [];

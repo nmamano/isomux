@@ -12,27 +12,27 @@ import { join } from "node:path";
 import { secretsHandlers } from "./secrets.ts";
 import { createSecretStore } from "../../secret-store.ts";
 import type { HandlerResult, RouteHandlerContext } from "../executor.ts";
-import {
-  PRIVILEGED_AGENT_CAPABILITIES,
-  USER_CAPABILITIES,
-  type Identity,
-} from "../../identity/index.ts";
+import { type Identity } from "../../identity/index.ts";
 import {
   SECRET_EXCHANGE_CHANGE_REFUSED,
   type ExchangeSpec,
 } from "../../../shared/secret-hosts.ts";
+import {
+  userCapabilities,
+  agentCapabilities,
+} from "../../policy/capabilities.ts";
 
 const HUMAN: Identity = {
   scope: "user",
   userId: "u1",
   role: "owner",
-  capabilities: USER_CAPABILITIES,
+  capabilities: userCapabilities(),
 };
 const AGENT: Identity = {
   scope: "agent",
   userId: "u1",
   agentId: "agent-1",
-  capabilities: PRIVILEGED_AGENT_CAPABILITIES,
+  capabilities: agentCapabilities(true),
 } as Identity;
 
 const SUBJECT = {

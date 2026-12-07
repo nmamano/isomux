@@ -717,6 +717,19 @@ export interface MemberTargetFacts {
   use: string;
   own: boolean;
 }
+// capability.hold (row 1, server/policy/capabilities.ts): whether a holder
+// class holds a capability. kind: "user", "api", "agent", "cron-run" or
+// "app"; privileged: an agent's flag, or an app's live owner agent's;
+// ownerAgent: an app with a live owner agent. name: one of the 53
+// capabilities.
+export interface CapHolderFacts {
+  kind: string;
+  privileged: boolean;
+  ownerAgent: boolean;
+}
+export interface CapNameFacts {
+  name: string;
+}
 export interface ListedAppFacts {
   use: string;
   ownerIsViewer: boolean;
@@ -903,6 +916,12 @@ export type PolicyRequest =
       context: Record<string, never>;
     }
   | {
+      action: "capability.hold";
+      principal: CapHolderFacts;
+      resource: CapNameFacts;
+      context: Record<string, never>;
+    }
+  | {
       action: "member.change";
       principal: MemberActorFacts;
       resource: MemberTargetFacts;
@@ -979,6 +998,7 @@ export const POLICY_ACTIONS: readonly PolicyAction[] = [
   "app.see",
   "spawn.limit",
   "member.change",
+  "capability.hold",
 ];
 
 // The principal and resource entity types of each action in
@@ -1041,6 +1061,7 @@ export const ACTION_TYPES: Readonly<
   "app.see": { principal: "AppListViewer", resource: "ListedApp" },
   "spawn.limit": { principal: "SpawnAgent", resource: "SpawnChild" },
   "member.change": { principal: "MemberActor", resource: "MemberTarget" },
+  "capability.hold": { principal: "CapHolder", resource: "CapName" },
 };
 
 // The policy ids of rules/*.cedar. A TS rule names the one that decides.
@@ -1100,6 +1121,7 @@ export const POLICY_IDS = {
   appSeeFactsInvalid: "app-see-facts-invalid",
   spawnFactsInvalid: "spawn-facts-invalid",
   memberFactsInvalid: "member-facts-invalid",
+  capabilityFactsInvalid: "capability-facts-invalid",
 } as const;
 
 export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
@@ -1133,6 +1155,7 @@ export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
   POLICY_IDS.appSeeFactsInvalid,
   POLICY_IDS.spawnFactsInvalid,
   POLICY_IDS.memberFactsInvalid,
+  POLICY_IDS.capabilityFactsInvalid,
 ]);
 
 // The code of a deny by a facts-invalid policy: the loader and the rules

@@ -571,3 +571,15 @@ action "member.change" appliesTo {
   resource: MemberTarget,
   context: {},
 };
+
+// capability.hold: whether a holder class holds a capability (row 1,
+// server/policy/capabilities.ts). kind: "user", "api", "agent", "cron-run"
+// or "app"; privileged: an agent's flag or an app's live owner agent's;
+// ownerAgent: an app with a live owner agent.
+entity CapHolder = { kind: String, privileged: Bool, ownerAgent: Bool };
+entity CapName = { name: String };
+action "capability.hold" appliesTo {
+  principal: CapHolder,
+  resource: CapName,
+  context: {},
+};

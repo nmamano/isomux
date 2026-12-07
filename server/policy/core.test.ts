@@ -53,7 +53,7 @@ import {
   runMessageIsData,
   writesAsData,
 } from "../identity/agent-fit.ts";
-import { API_CAPABILITIES, type Identity } from "../identity/index.ts";
+import { type Identity } from "../identity/index.ts";
 import { withMemberPack } from "../identity/member-pack.ts";
 import type { UserRecord } from "../../shared/types.ts";
 import {
@@ -92,6 +92,7 @@ import {
   writerRequest,
 } from "./facts.ts";
 import { takePolicyEvents, type PolicyEvent } from "./policy-events.ts";
+import { apiCapabilities } from "./capabilities.ts";
 
 // Protocol values: the code of an ordinary refusal, and of a deny because the
 // engine failed.
@@ -263,7 +264,7 @@ function packCut(
       userId: "u1",
       apiTokenId: "t1",
       role: "member",
-      capabilities: API_CAPABILITIES,
+      capabilities: apiCapabilities(),
       apiTokenLimits: limits,
     },
     (id) => (id === "u1" ? user : undefined),

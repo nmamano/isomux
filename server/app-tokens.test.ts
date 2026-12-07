@@ -25,8 +25,8 @@ import {
   type AppTokenStore,
 } from "./app-tokens.ts";
 import { reconcileAppTokens } from "./app-token-reconcile.ts";
-import { APP_CAPABILITIES } from "./identity/index.ts";
 import type { AppRecord } from "../shared/types.ts";
+import { appCapabilities } from "./policy/capabilities.ts";
 
 let dir = "";
 const tokenFile = () => join(dir, "app-tokens.json");
@@ -157,7 +157,7 @@ describe("app-tokens: the identity a token resolves to", () => {
     // guard matrix and the whole-table reachability test pin.
     expect(identity.userId).toBe("u-alice");
     expect(identity.role).toBe("member");
-    expect(identity.capabilities).toEqual(APP_CAPABILITIES);
+    expect(identity.capabilities).toEqual(appCapabilities(null));
     expect(identity.agentId).toBeUndefined();
   });
 

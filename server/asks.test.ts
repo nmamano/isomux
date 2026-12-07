@@ -19,7 +19,7 @@ import type {
 } from "../shared/types.ts";
 import { createAskHistory, type AskHistory } from "./ask-history.ts";
 import { openOfficeDatabase } from "./audit-store.ts";
-import { API_CAPABILITIES, type Identity } from "./identity/index.ts";
+import { type Identity } from "./identity/index.ts";
 import {
   ASK_PAGES_MAX_OPEN_PER_SOURCE,
   askAgentWire,
@@ -36,6 +36,7 @@ import {
   createAskStore,
   type AskPersistence,
 } from "./asks.ts";
+import { apiCapabilities } from "./policy/capabilities.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -1307,7 +1308,7 @@ describe("who a shared ask is for", () => {
       scope: "api",
       userId: "u2",
       role: "member",
-      capabilities: API_CAPABILITIES,
+      capabilities: apiCapabilities(),
       apiTokenLimits: { rooms: ["r2"] },
     } as Identity;
     const limited = askAudienceFor(audience(), token);

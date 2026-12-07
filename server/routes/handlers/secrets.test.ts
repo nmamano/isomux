@@ -11,13 +11,13 @@ import { secretsHandlers } from "./secrets.ts";
 import { createSecretStore } from "../../secret-store.ts";
 import type { HandlerResult, RouteHandlerContext } from "../executor.ts";
 import type { Identity } from "../../identity/index.ts";
-import { USER_CAPABILITIES } from "../../identity/index.ts";
+import { userCapabilities } from "../../policy/capabilities.ts";
 
 const identity: Identity = {
   scope: "user",
   userId: "u1",
   role: "owner",
-  capabilities: USER_CAPABILITIES,
+  capabilities: userCapabilities(),
 };
 
 // "morgan" is u1, the caller.

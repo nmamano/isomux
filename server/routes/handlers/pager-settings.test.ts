@@ -6,7 +6,7 @@ import { describe, it, expect, afterEach } from "bun:test";
 import { pagerSettingsHandlers } from "./pager-settings.ts";
 import type { RouteHandlerContext } from "../executor.ts";
 import type { Identity } from "../../identity/index.ts";
-import { USER_CAPABILITIES } from "../../identity/index.ts";
+import { userCapabilities } from "../../policy/capabilities.ts";
 
 const URL_ = "https://discord.com/api/webhooks/123/SeCrEtToKeN";
 
@@ -14,7 +14,7 @@ const identity: Identity = {
   scope: "user",
   userId: "u1",
   role: "member",
-  capabilities: USER_CAPABILITIES,
+  capabilities: userCapabilities(),
 };
 
 function ctx(body: unknown = undefined): RouteHandlerContext {

@@ -6,10 +6,11 @@
 import { expect, it } from "bun:test";
 import { API_ROUTES } from "../routes/table.ts";
 import { passesRouteStageOne } from "../identity/dispatch.ts";
-import { USER_CAPABILITIES, type Identity } from "../identity/index.ts";
+import { type Identity } from "../identity/index.ts";
 import type { GuardDeps } from "../identity/guards.ts";
 import { FILE_FIT } from "../identity/agent-fit.ts";
 import { FROZEN_GUARDS } from "./guards-frozen.ts";
+import { userCapabilities } from "../policy/capabilities.ts";
 
 // Whether a member may reach `route`: stage 1, and a stage 2 guard that does
 // not refuse the member before it reads any office state (as officeOwner
@@ -50,7 +51,7 @@ it("every route a member reaches declares a known area, so a pack limits it", ()
     scope: "user",
     userId: "u-member",
     role: "member",
-    capabilities: USER_CAPABILITIES,
+    capabilities: userCapabilities(),
   };
   const memberStageOne = API_ROUTES.filter((route) =>
     memberMayReach(route, memberIdentity),
@@ -89,7 +90,7 @@ it("every files route a member reaches on an agent checks that the agent fits", 
     scope: "user",
     userId: "u-member",
     role: "member",
-    capabilities: USER_CAPABILITIES,
+    capabilities: userCapabilities(),
   };
   const fileRoutes = API_ROUTES.filter(
     (route) =>
@@ -119,7 +120,7 @@ it("the routes every pack lets a member call are their own pages", () => {
     scope: "user",
     userId: "u-member",
     role: "member",
-    capabilities: USER_CAPABILITIES,
+    capabilities: userCapabilities(),
   };
   expect(
     API_ROUTES.filter(

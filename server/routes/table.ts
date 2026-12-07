@@ -2158,8 +2158,8 @@ export const API_ROUTES: readonly RouteDef[] = [
   // because users.update is selfOrOwner and the language is deliberately NOT
   // something an owner sets for a member (see routes/handlers/users.ts); the
   // voice part also has memberVoice.update, which an owner reaches. user:self
-  // keeps agents out: it is absent from AGENT_CAPABILITIES and
-  // PRIVILEGED_AGENT_CAPABILITIES.
+  // keeps agents out: no agent arm of server/policy/rules/capability.cedar
+  // holds it.
   defineRoute<PreferencesReq, NoContent>({
     opId: "prefs.update",
     tokenArea: "always",

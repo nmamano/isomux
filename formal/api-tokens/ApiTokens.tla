@@ -30,8 +30,9 @@ MODELED_ROUTES == {
   <<"mint", "apiTokens.mint">>, <<"revoke", "apiTokens.revoke">>,
   <<"adminRevoke", "apiTokens.adminRevoke">>
 }
-\* The routes no token reaches (no user:self or user:admin in
-\* API_CAPABILITIES): only a browser session mints or revokes.
+\* The routes no token reaches (no user:self or user:admin in the API
+\* token's set, capability-api in server/policy/rules/capability.cedar):
+\* only a browser session mints or revokes.
 TOKEN_REFUSED == {"apiTokens.mint", "apiTokens.revoke", "apiTokens.adminRevoke"}
 \* The limits kinds of the model. "full": no limits. "talkToAgents" and
 \* "repliesOnly": API_TOKEN_PRESETS. "roomR1": talkToAgents with rooms

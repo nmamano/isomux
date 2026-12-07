@@ -22,16 +22,7 @@ import {
 } from "../shared/api-token-limits.ts";
 import { managerRoomsOf, type MemberPack } from "../shared/pack-fit.ts";
 import { runsInFolder, type UserRecord } from "../shared/types.ts";
-import {
-  API_CAPABILITIES,
-  APP_CAPABILITIES,
-  RUN_CAPABILITIES,
-  USER_CAPABILITIES,
-  agentCapabilities,
-  appCapabilities,
-  reachAgentId,
-  type Identity,
-} from "../server/identity/index.ts";
+import { reachAgentId, type Identity } from "../server/identity/index.ts";
 import { withMemberPack } from "../server/identity/member-pack.ts";
 import { API_ROUTES } from "../server/routes/table.ts";
 import { authorizeRoute } from "../server/routes/executor.ts";
@@ -59,6 +50,13 @@ import {
   type BoardRoomReaders,
 } from "../server/board-rooms.ts";
 import { isSafeScopeId } from "../server/memory-store.ts";
+import {
+  userCapabilities,
+  apiCapabilities,
+  agentCapabilities,
+  runCapabilities,
+  appCapabilities,
+} from "../server/policy/capabilities.ts";
 
 // Rooms, members and agents are numbers in the specs and strings on the
 // server.
@@ -150,7 +148,7 @@ export function tsIdentity(x: IdentSpec): Identity {
         scope: "user",
         userId: uid,
         role,
-        capabilities: USER_CAPABILITIES,
+        capabilities: userCapabilities(),
       };
       break;
     case "token": {
@@ -160,7 +158,7 @@ export function tsIdentity(x: IdentSpec): Identity {
         userId: uid,
         apiTokenId: "t1",
         role,
-        capabilities: API_CAPABILITIES,
+        capabilities: apiCapabilities(),
         ...(limits ? { apiTokenLimits: repliesOnlyLimits(limits) } : {}),
       };
       break;
@@ -196,8 +194,8 @@ export function tsIdentity(x: IdentSpec): Identity {
           : {}),
         capabilities:
           x.ownerStop !== null
-            ? appCapabilities(agentCapabilities(x.ownerStop === "privileged"))
-            : APP_CAPABILITIES,
+            ? appCapabilities(x.ownerStop === "privileged")
+            : appCapabilities(null),
       };
       break;
     case "run":
@@ -207,7 +205,7 @@ export function tsIdentity(x: IdentSpec): Identity {
         cronjobId: "c1",
         runId: "run1",
         role: "member",
-        capabilities: RUN_CAPABILITIES,
+        capabilities: runCapabilities(),
       };
       break;
   }

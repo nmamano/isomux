@@ -24,7 +24,7 @@ import {
   resolveSkillPrompt,
 } from "./skills.ts";
 import { skillsHandlers } from "./routes/handlers/skills.ts";
-import { USER_CAPABILITIES } from "./identity/index.ts";
+import { userCapabilities } from "./policy/capabilities.ts";
 
 const dirs: string[] = [];
 function tmp(label: string): string {
@@ -517,7 +517,7 @@ describe("skills page validation on disk", () => {
           scope: "user",
           userId: "u",
           role: "member",
-          capabilities: USER_CAPABILITIES,
+          capabilities: userCapabilities(),
         },
         params: {},
         query: new URLSearchParams(),
@@ -649,7 +649,7 @@ describe("a path through links", () => {
           scope: "user",
           userId: "u",
           role: "member",
-          capabilities: USER_CAPABILITIES,
+          capabilities: userCapabilities(),
         },
         params: {},
         query: new URLSearchParams(query),

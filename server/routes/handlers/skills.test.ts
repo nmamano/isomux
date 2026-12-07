@@ -5,11 +5,12 @@
 import { describe, expect, it } from "bun:test";
 import { skillsHandlers, type SkillsDeps } from "./skills.ts";
 import type { HandlerResult, RouteHandlerContext } from "../executor.ts";
-import { USER_CAPABILITIES, type Identity } from "../../identity/index.ts";
+import { type Identity } from "../../identity/index.ts";
 import type {
   SkillCatalogEntry,
   SkillCatalogRes,
 } from "../../../shared/contract-shapes.ts";
+import { userCapabilities } from "../../policy/capabilities.ts";
 
 const VALID_CONTENT = "---\nname: mine\ndescription: fixture\n---\nBody\n";
 
@@ -17,7 +18,7 @@ const identity: Identity = {
   scope: "user",
   userId: "u1",
   role: "member",
-  capabilities: USER_CAPABILITIES,
+  capabilities: userCapabilities(),
 };
 
 function entry(over: Partial<SkillCatalogEntry>): SkillCatalogEntry {

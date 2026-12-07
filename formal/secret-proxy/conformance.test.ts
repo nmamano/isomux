@@ -23,12 +23,7 @@ import type {
   HandlerResult,
   RouteHandlerContext,
 } from "../../server/routes/executor.ts";
-import {
-  API_CAPABILITIES,
-  PRIVILEGED_AGENT_CAPABILITIES,
-  USER_CAPABILITIES,
-  type Identity,
-} from "../../server/identity/index.ts";
+import { type Identity } from "../../server/identity/index.ts";
 import type { ExchangeSpec } from "../../shared/secret-hosts.ts";
 import {
   afterBlock,
@@ -38,6 +33,11 @@ import {
   strings,
   type TlaValue,
 } from "../tla-literal.ts";
+import {
+  userCapabilities,
+  apiCapabilities,
+  agentCapabilities,
+} from "../../server/policy/capabilities.ts";
 
 const source = readFileSync(join(import.meta.dir, "SecretProxy.tla"), "utf8");
 const DEFS = parseConformanceBlock(source);
@@ -95,31 +95,31 @@ const MEMBER: Identity = {
   scope: "user",
   userId: "u1",
   role: "member",
-  capabilities: USER_CAPABILITIES,
+  capabilities: userCapabilities(),
 };
 const MEMBER_API: Identity = {
   scope: "api",
   userId: "u1",
   role: "member",
-  capabilities: API_CAPABILITIES,
+  capabilities: apiCapabilities(),
 } as Identity;
 const OWNER: Identity = {
   scope: "user",
   userId: "u0",
   role: "owner",
-  capabilities: USER_CAPABILITIES,
+  capabilities: userCapabilities(),
 };
 const OWNER_API: Identity = {
   scope: "api",
   userId: "u0",
   role: "owner",
-  capabilities: API_CAPABILITIES,
+  capabilities: apiCapabilities(),
 } as Identity;
 const AGENT: Identity = {
   scope: "agent",
   userId: "u1",
   agentId: "agent-1",
-  capabilities: PRIVILEGED_AGENT_CAPABILITIES,
+  capabilities: agentCapabilities(true),
 } as Identity;
 const SCOPE = { kind: "user" as const, userId: "u1" };
 

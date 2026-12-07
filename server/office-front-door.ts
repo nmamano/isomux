@@ -140,6 +140,7 @@ import type {
   WsData,
 } from "./isomux-office.ts";
 import { type WsFrame, type WsPushKind } from "./ws-push-area.ts";
+import { capabilityFailureCode } from "./policy/capabilities.ts";
 
 export const UI_DIST = join(import.meta.dir, "..", "ui", "dist");
 // Caching and compression of the built UI files (server/static-assets.ts).
@@ -361,6 +362,14 @@ export function createFrontDoor(deps: FrontDoorDeps) {
       // Without this, Bun answers an uncaught error with its development page
       // (stack, paths, source) unless NODE_ENV=production.
       development: false,
+      // An uncaught error: a capability set the policy core could not build
+      // (server/policy/capabilities.ts) answers 500 with its code. For
+      // anything else it returns nothing, and Bun logs the error and answers
+      // its plain 500, as without this callback.
+      error(err) {
+        const failure = capabilityFailureCode(err);
+        return failure ? errorResponse(500, failure, failure) : undefined;
+      },
       idleTimeout: OFFICE_IDLE_TIMEOUT_SECONDS,
       // Default is ~128MB, below our 200MB per-file / 400MB per-upload limits, so a
       // large upload would 413 before reaching the handler. Keep this above MAX_TOTAL.
@@ -693,6 +702,8 @@ export function createFrontDoor(deps: FrontDoorDeps) {
                 () => authenticateAgain(req, source().onBox),
               );
             } catch (err) {
+              const failure = capabilityFailureCode(err);
+              if (failure) return errorResponse(500, failure, failure);
               console.error(`[${FOLDER_FILES_MCP_PATH}] uncaught error:`, err);
               return errorResponse(500, "internal", "internal");
             }
@@ -731,6 +742,8 @@ export function createFrontDoor(deps: FrontDoorDeps) {
                 },
               );
             } catch (err) {
+              const failure = capabilityFailureCode(err);
+              if (failure) return errorResponse(500, failure, failure);
               console.error("[/mcp] uncaught error:", err);
               return errorResponse(500, "internal", "internal");
             }
@@ -811,6 +824,8 @@ export function createFrontDoor(deps: FrontDoorDeps) {
                   ? withCookieMigration(apiRes, req, apiAuth.session)
                   : apiRes;
               } catch (err) {
+                const failure = capabilityFailureCode(err);
+                if (failure) return errorResponse(500, failure, failure);
                 console.error("[/api] uncaught executor error:", err);
                 return errorResponse(500, "internal", "internal");
               }

@@ -16,15 +16,6 @@ import {
   MEMBER_CEILING_STOPS,
   MEMBER_PACK_PRESETS,
 } from "../../shared/pack-fit.ts";
-import {
-  AGENT_CAPABILITIES,
-  API_CAPABILITIES,
-  APP_CAPABILITIES,
-  APP_NEVER_INHERITED,
-  PRIVILEGED_AGENT_CAPABILITIES,
-  RUN_CAPABILITIES,
-  USER_CAPABILITIES,
-} from "../../server/identity/index.ts";
 import { ALL_ROUTES } from "../../server/routes/table.ts";
 import {
   parseConformanceBlock,
@@ -34,6 +25,13 @@ import {
   strings,
   type TlaValue,
 } from "../tla-literal.ts";
+import {
+  userCapabilities,
+  apiCapabilities,
+  agentCapabilities,
+  runCapabilities,
+  appCapabilities,
+} from "../../server/policy/capabilities.ts";
 
 const sorted = (xs: Iterable<string>) => [...new Set(xs)].sort();
 
@@ -50,14 +48,40 @@ const def = (name: string): TlaValue => {
 // Each definition of the block and the check that compares it. A definition
 // the block gains without a check here fails the first case.
 const CAP_SETS: Record<string, readonly string[]> = {
-  USER_CAPS: USER_CAPABILITIES,
-  AGENT_CAPS: AGENT_CAPABILITIES,
-  PRIVILEGED_CAPS: PRIVILEGED_AGENT_CAPABILITIES,
-  RUN_CAPS: RUN_CAPABILITIES,
-  APP_CAPS: APP_CAPABILITIES,
-  API_CAPS: API_CAPABILITIES,
-  APP_NEVER_INHERITED,
+  USER_CAPS: userCapabilities(),
+  AGENT_CAPS: agentCapabilities(false),
+  PRIVILEGED_CAPS: agentCapabilities(true),
+  RUN_CAPS: runCapabilities(),
+  APP_CAPS: appCapabilities(null),
+  API_CAPS: apiCapabilities(),
 };
+
+// The never list has no list of its own in the code (slice 23 of task
+// 00d83732: rules/capability.cedar). What the code shows of it is the
+// composition: for each owner flag, an app's set is its owner agent's set
+// without the list, plus the app's own set; and the app's own set holds none
+// of it. A name on the list that no agent holds (secret:show) changes no set;
+// the capability.hold properties cover it.
+function neverListMismatches(never: readonly string[]): string[] {
+  const own = appCapabilities(null);
+  const wrong = own
+    .filter((c) => never.includes(c))
+    .map((c) => `the app's own set holds ${c}`);
+  for (const privileged of [false, true]) {
+    const want = [
+      ...new Set([
+        ...agentCapabilities(privileged).filter((c) => !never.includes(c)),
+        ...own,
+      ]),
+    ].sort();
+    const got = [...appCapabilities(privileged)].sort();
+    if (JSON.stringify(got) !== JSON.stringify(want))
+      wrong.push(
+        `owner privileged=${privileged}: ${JSON.stringify(got)} != ${JSON.stringify(want)}`,
+      );
+  }
+  return wrong;
+}
 const CHECKED = [
   "AGENT_ACCESS_STOPS",
   "MEMBER_CEILING_STOPS",
@@ -70,6 +94,7 @@ const CHECKED = [
   "PACK_WORK_AREAS",
   "PACK_WORK_CEILING",
   ...Object.keys(CAP_SETS),
+  "APP_NEVER_INHERITED",
   "CAP_CLASS",
 ];
 
@@ -143,6 +168,12 @@ describe("Authority.tla conformance block", () => {
       });
     });
 
+  it("has the never list an app's set is built with", () => {
+    expect(
+      neverListMismatches(stringSet(def("APP_NEVER_INHERITED"), "NEVER")),
+    ).toEqual([]);
+  });
+
   it("gives every capability in a set or a route exactly one class, and no other key", () => {
     const routeCaps = ALL_ROUTES.flatMap((route) =>
       route.auth.kind === "capability"
@@ -152,7 +183,11 @@ describe("Authority.tla conformance block", () => {
     // The route table does name capabilities: an empty list would make the
     // route half of this check vacuous.
     expect(routeCaps.length).toBeGreaterThan(0);
-    const known = sorted([...Object.values(CAP_SETS).flat(), ...routeCaps]);
+    const known = sorted([
+      ...Object.values(CAP_SETS).flat(),
+      ...stringSet(def("APP_NEVER_INHERITED"), "NEVER"),
+      ...routeCaps,
+    ]);
     const classes = stringMap(def("CAP_CLASS"), "CAP_CLASS");
     expect(sorted(Object.keys(classes))).toEqual(known);
     for (const [capability, cls] of Object.entries(classes))

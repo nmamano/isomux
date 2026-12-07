@@ -18,13 +18,13 @@ import { createAskStore } from "../../asks.ts";
 import { createAskHistory } from "../../ask-history.ts";
 import { openOfficeDatabase } from "../../audit-store.ts";
 import type { RouteHandlerContext } from "../executor.ts";
-import {
-  AGENT_CAPABILITIES,
-  APP_CAPABILITIES,
-  USER_CAPABILITIES,
-  type Identity,
-} from "../../identity/index.ts";
+import { type Identity } from "../../identity/index.ts";
 import type { UserSendAcceptance } from "../../internal-types.ts";
+import {
+  userCapabilities,
+  agentCapabilities,
+  appCapabilities,
+} from "../../policy/capabilities.ts";
 
 const dirs: string[] = [];
 const dbs: { close(): void }[] = [];
@@ -37,21 +37,21 @@ const member: Identity = {
   scope: "user",
   userId: "u1",
   role: "member",
-  capabilities: USER_CAPABILITIES,
+  capabilities: userCapabilities(),
 };
 const agent: Identity = {
   scope: "agent",
   userId: "u1",
   agentId: "a1",
   role: "member",
-  capabilities: AGENT_CAPABILITIES,
+  capabilities: agentCapabilities(false),
 };
 const app: Identity = {
   scope: "app",
   userId: "u1",
   role: "member",
   appName: "board",
-  capabilities: APP_CAPABILITIES,
+  capabilities: appCapabilities(null),
 };
 
 function rig() {

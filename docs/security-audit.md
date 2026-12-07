@@ -608,7 +608,7 @@ A same-host reverse proxy or tunnel configured **before** an owner claims forwar
 
 Paths are under `server/`, except those that start with `shared/`. A guard is a permit of `policy/rules/guard.cedar`, by its id.
 
-- Section 2 (Agent, App rows) and section 8.5 (who raises): `AGENT_CAPABILITIES` and `APP_CAPABILITIES` in `identity/index.ts`; the `pager.*` and `webhooks.*` routes in `routes/table.ts`.
+- Section 2 (Agent, App rows) and section 8.5 (who raises): the `capability-agent` and `capability-app` rules in `policy/rules/capability.cedar`; the `pager.*` and `webhooks.*` routes in `routes/table.ts`.
 - Section 3.2 and section 8.1: `createWebhookRegistry` in `webhooks/registry.ts`; `createPagerSettingsFilePersistence` in `pager-settings.ts`.
 - Section 4.7, URL and id: `WEBHOOK_ID_PATTERN` and `create` in `webhooks/registry.ts`; `toWire` in `routes/handlers/webhooks.ts`.
 - Section 4.7, signature: `verifyWebhookSignature` in `webhooks/verify.ts`; `createWebhookIngress` (`handle`) in `webhooks/ingress.ts`; the `/hooks/:id` branch of `buildServer` in `office-front-door.ts`.
@@ -619,7 +619,7 @@ Paths are under `server/`, except those that start with `shared/`. A guard is a 
 - Section 4.7, targets: `webhookTargetPrecondition` in `routes/handlers/webhooks.ts`; `webhookAgentReachable` and `webhookCronjobRunnable` in `isomux-office.ts`, which call `ownerReachesAgent` and `ownerMayRunCronjob` in `identity/target-reach.ts`; the `cronjobOwnerOrOfficeOwner(id)` guard; `dispatch` in `webhooks/ingress.ts`; `runCronjobFromWebhook` in `cronjob-manager.ts`.
 - Section 4.7, who sees a hook: `webhookVisibleTo` and `webhookViewerForIdentity` in `webhook-visibility.ts`; the `webhook-see` permit of `policy/rules/webhook.cedar`, with its facts in `policy/visibility.ts`; `webhookDeltaFor` in `events/webhook-delta.ts`; the `webhookOwnerOrOfficeOwner(id)` guard; `webhooks.list` in `routes/handlers/webhooks.ts`.
 - Section 4.7, the secret: the `webhooks.create`, `webhooks.readSecret` and `webhooks.rotateSecret` routes in `routes/table.ts` and `routes/handlers/webhooks.ts`; the `and(or(userScope,webhookMakerAgent(id)),webhookOwnerOrOfficeOwner(id))` guard; `transferAgentManager` in `isomux-office.ts`; `SENSITIVE_EXACT` and `SENSITIVE_PATTERNS` in `safety-policy.ts`.
-- Section 5.1: `API_CAPABILITIES` in `identity/index.ts`; the `selfUserOrApi`, `selfOrEnvOwner` and `webhookOwnerOrOfficeOwner(id)` guards; `toPagerSettingsRes` in `pager-settings.ts`.
+- Section 5.1: the `capability-api` rule in `policy/rules/capability.cedar`; the `selfUserOrApi`, `selfOrEnvOwner` and `webhookOwnerOrOfficeOwner(id)` guards; `toPagerSettingsRes` in `pager-settings.ts`.
 - Section 7, integrations: the `selfOrEnvOwner`, `integrationOfficeReader` and `officeEnvOwner` guards; `secret:show` in `identity/index.ts`; the `secrets.*`, `officeSecrets.*`, `userEnv.*`, `officeEnv.names`, `mcpServers.*` and `officeMcpServers.list` routes in `routes/table.ts`; `memberSubject` in `routes/handlers/member-subject.ts`; `officeSecretSummary` in `routes/handlers/secrets.ts`; `officeServerSummary` in `routes/handlers/mcp-servers.ts`.
 - Section 8.2: `BACKUP_EXCLUSIONS` in `backup-exclusions.ts`.
 - Section 8.5, raise: `pager.raise` and `pager.appRaise` in `routes/handlers/pager.ts`; `parseRaiseFields` in `pager-store.ts`.

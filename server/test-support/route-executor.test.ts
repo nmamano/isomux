@@ -28,15 +28,14 @@ import type {
   ApiTokenLimits,
   RouteTokenArea,
 } from "../../shared/api-token-limits.ts";
-import {
-  USER_CAPABILITIES,
-  AGENT_CAPABILITIES,
-  API_CAPABILITIES,
-  type Capability,
-  type Identity,
-} from "../identity/index.ts";
+import { type Capability, type Identity } from "../identity/index.ts";
 import { createIdempotencyCache } from "../transport/idempotency.ts";
 import type { AuditWrite } from "../audit-store.ts";
+import {
+  userCapabilities,
+  apiCapabilities,
+  agentCapabilities,
+} from "../policy/capabilities.ts";
 
 // --- Fakes ------------------------------------------------------------------
 const NOOP_GUARD_DEPS: GuardDeps = {
@@ -63,7 +62,7 @@ function userIdentity(role: "owner" | "member"): Identity {
     scope: "user",
     userId: "u1",
     role,
-    capabilities: USER_CAPABILITIES,
+    capabilities: userCapabilities(),
   };
 }
 function agentIdentity(): Identity {
@@ -72,7 +71,7 @@ function agentIdentity(): Identity {
     userId: "u1",
     agentId: "a1",
     role: "member",
-    capabilities: AGENT_CAPABILITIES,
+    capabilities: agentCapabilities(false),
   };
 }
 
@@ -755,7 +754,6 @@ describe("executor audit", () => {
 
 it("inbox polling adds no audit row", async () => {
   const { API_ROUTES } = await import("../routes/table.ts");
-  const { API_CAPABILITIES } = await import("../identity/index.ts");
   const r = API_ROUTES.find((r) => r.opId === "apiTokenInbox.drain")!;
   const deps = makeDeps({ [r.opId]: () => ok({ messages: [] }) });
   const identity: Identity = {
@@ -763,7 +761,7 @@ it("inbox polling adds no audit row", async () => {
     userId: "owner",
     role: "owner",
     apiTokenId: "token",
-    capabilities: API_CAPABILITIES,
+    capabilities: apiCapabilities(),
   };
   expect(
     (
@@ -784,7 +782,7 @@ describe("executor: API token limits", () => {
       role: "member",
       apiTokenId: "pat-1",
       apiTokenName: "Laptop",
-      capabilities: API_CAPABILITIES,
+      capabilities: apiCapabilities(),
       ...(limits ? { apiTokenLimits: limits } : {}),
     };
   }

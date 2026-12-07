@@ -88,9 +88,11 @@ forbid (principal, action == Action::"route.call", resource);
       error.mockRestore();
     }
     expect(got).toEqual({ status: 500, code: POLICY_ENGINE_ERROR });
+    // A new rules load builds the caller's capability set first (slice 23,
+    // server/policy/capabilities.ts), so that is the decision that fails.
     expect(
       takePolicyEvents().some(
-        (e) => e.kind === "engine-error" && e.action === "route.call",
+        (e) => e.kind === "engine-error" && e.action === "capability.hold",
       ),
     ).toBe(true);
   });

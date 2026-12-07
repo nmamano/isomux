@@ -9,13 +9,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import type { AsksDeps } from "./asks.ts";
 import type { RouteHandlerContext } from "../executor.ts";
-import {
-  AGENT_CAPABILITIES,
-  API_CAPABILITIES,
-  APP_CAPABILITIES,
-  USER_CAPABILITIES,
-  type Identity,
-} from "../../identity/index.ts";
+import { type Identity } from "../../identity/index.ts";
 import {
   ASK_SIMPLIFY_TEXT,
   ASK_SIMPLIFY_UNDO_TEXT,
@@ -26,6 +20,12 @@ import {
   restorePlantedPolicies,
 } from "../../test-support/policy-plant.ts";
 import { member, rig } from "../../test-support/ask-routes-fixture.ts";
+import {
+  userCapabilities,
+  apiCapabilities,
+  agentCapabilities,
+  appCapabilities,
+} from "../../policy/capabilities.ts";
 
 describe("an answer in flight", () => {
   it("refuses a second reply or dismiss while the first is being delivered, and sends once", async () => {
@@ -364,7 +364,7 @@ describe("an app's own asks", () => {
     userId: "u1",
     role: "member",
     appName,
-    capabilities: APP_CAPABILITIES,
+    capabilities: appCapabilities(null),
   });
 
   it("reach only the app of the same name, at the same registration time", async () => {
@@ -493,14 +493,14 @@ describe("an answer with automate on an ask that cannot be automated", () => {
         role: "member",
         apiTokenId: "tok1",
         apiTokenName: "laptop",
-        capabilities: API_CAPABILITIES,
+        capabilities: apiCapabilities(),
       },
       {
         scope: "agent",
         userId: "u1",
         agentId: "a1",
         role: "member",
-        capabilities: AGENT_CAPABILITIES,
+        capabilities: agentCapabilities(false),
       },
     ];
     for (const identity of others)
@@ -632,7 +632,7 @@ describe("a failure of the policy core", () => {
       scope: "user",
       userId: "u-owner",
       role: "owner",
-      capabilities: USER_CAPABILITIES,
+      capabilities: userCapabilities(),
     };
     const as = (name: string, body: unknown = {}) =>
       t.handlers[name]({

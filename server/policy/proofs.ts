@@ -647,4 +647,28 @@ export const PROPERTY_CHECKS: readonly PropertyCheck[] = [
     property: "member-role-access.cedar",
     expect: "holds",
   },
+  {
+    name: "capability.hold: the owner-level capabilities only for a member's session",
+    action: "capability.hold",
+    property: "capability-user-only.cedar",
+    expect: "holds",
+  },
+  {
+    name: "capability.hold: secret:show and user:env only for a member's session or an API token",
+    action: "capability.hold",
+    property: "capability-secret-values.cedar",
+    expect: "holds",
+  },
+  {
+    name: "capability.hold: an app never holds what it never inherits; app:message and app:ask only for an app",
+    action: "capability.hold",
+    property: "capability-app.cedar",
+    expect: "holds",
+  },
+  {
+    name: "capability.hold: agent:send-as-cron only for a cron run",
+    action: "capability.hold",
+    property: "capability-send-as-cron.cedar",
+    expect: "holds",
+  },
 ];

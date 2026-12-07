@@ -154,6 +154,8 @@ export const NOT_WHOLE_TREE: Record<string, string> = {
     "globs the logs of a temp state root",
   "server/test-support/agent-manager.opencode.live.test.ts":
     "globs the logs of a temp state root",
+  "server/test-support/capabilities-office.test.ts":
+    "folder-files.ts globs in an agent's folder",
   "server/test-support/live-unit-cleanup.test.ts":
     "matches unit names against a Glob",
 };

@@ -6,14 +6,14 @@ import { expect, it } from "bun:test";
 import { appWidgetHandlers } from "./app-widget.ts";
 import type { RouteHandlerContext } from "../executor.ts";
 import type { Identity } from "../../identity/index.ts";
-import { USER_CAPABILITIES } from "../../identity/index.ts";
 import type { AppRecord } from "../../../shared/types.ts";
+import { userCapabilities } from "../../policy/capabilities.ts";
 
 const identity: Identity = {
   scope: "user",
   userId: "u1",
   role: "member",
-  capabilities: USER_CAPABILITIES,
+  capabilities: userCapabilities(),
 };
 
 const app = { name: "widget-app", cwd: "/nowhere", port: 1 } as AppRecord;

@@ -97,7 +97,7 @@ With no gap declared, on properties no gap reaches in that model:
 
 ## What the tests pin
 
-`conformance.test.ts` checks the conformance block against the code, each table as a set in both directions: `SEND_DECISION` and `OWNER_DECISION` against `authorizeRoute` over the real routes and the production guard deps (the send's outcome as `textIsPlain` gives it), `INBOX_DECISION` against the `agentTokenSender` guard and `apiTokenInboxSenderOf` over real tokens in the store, `EFFECTIVE` and `PRESET_AREAS` against `withMemberPack`, `repliesOnlyLimits` and `API_TOKEN_PRESETS`, `TOKEN_REFUSED` against `API_CAPABILITIES`, and each row of `FACT_SOURCES` by moving the stamp alone or the office alone (a row marked `unread` must decide nothing).
+`conformance.test.ts` checks the conformance block against the code, each table as a set in both directions: `SEND_DECISION` and `OWNER_DECISION` against `authorizeRoute` over the real routes and the production guard deps (the send's outcome as `textIsPlain` gives it), `INBOX_DECISION` against the `agentTokenSender` guard and `apiTokenInboxSenderOf` over real tokens in the store, `EFFECTIVE` and `PRESET_AREAS` against `withMemberPack`, `repliesOnlyLimits` and `API_TOKEN_PRESETS`, `TOKEN_REFUSED` against `apiCapabilities()`, and each row of `FACT_SOURCES` by moving the stamp alone or the office alone (a row marked `unread` must decide nothing).
 
 ## What it leaves out
 

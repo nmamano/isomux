@@ -19,14 +19,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { AGENT_ACCESS_STOPS } from "../../shared/agent-access.ts";
 import type { ProviderAccountScope } from "../../shared/types.ts";
-import {
-  agentCapabilities,
-  API_CAPABILITIES,
-  APP_CAPABILITIES,
-  RUN_CAPABILITIES,
-  USER_CAPABILITIES,
-  type Identity,
-} from "../identity/index.ts";
+import { type Identity } from "../identity/index.ts";
 import {
   loadCedarPolicies,
   restoreShippedCedarPolicies,
@@ -65,6 +58,13 @@ import { providerAccountsHandlers } from "../routes/handlers/provider-accounts.t
 import { agentDirectoryHandlers } from "../routes/handlers/agent-directory.ts";
 import { conversationHandlers } from "../routes/handlers/conversation.ts";
 import { appsHandlers, type AppsDeps } from "../routes/handlers/apps.ts";
+import {
+  userCapabilities,
+  apiCapabilities,
+  agentCapabilities,
+  runCapabilities,
+  appCapabilities,
+} from "./capabilities.ts";
 
 beforeAll(() => {
   loadCedarPolicies();
@@ -91,7 +91,7 @@ function identities(): { name: string; identity: Identity }[] {
             scope: "user",
             userId,
             role,
-            capabilities: USER_CAPABILITIES,
+            capabilities: userCapabilities(),
           } as Identity,
         },
         {
@@ -100,7 +100,7 @@ function identities(): { name: string; identity: Identity }[] {
             scope: "api",
             userId,
             role,
-            capabilities: API_CAPABILITIES,
+            capabilities: apiCapabilities(),
             apiTokenId: "t1",
           } as Identity,
         },
@@ -112,7 +112,7 @@ function identities(): { name: string; identity: Identity }[] {
         scope: "cron-run",
         userId,
         role: "member",
-        capabilities: RUN_CAPABILITIES,
+        capabilities: runCapabilities(),
         cronjobId: "j1",
         runId: "r1",
       } as Identity,
@@ -124,7 +124,7 @@ function identities(): { name: string; identity: Identity }[] {
         userId,
         role: "member",
         appName: "app1",
-        capabilities: APP_CAPABILITIES,
+        capabilities: appCapabilities(null),
       } as Identity,
     });
     if (userId !== null)
@@ -136,7 +136,7 @@ function identities(): { name: string; identity: Identity }[] {
           role: "member",
           appName: "app1",
           ownerAgentId: "a9",
-          capabilities: APP_CAPABILITIES,
+          capabilities: appCapabilities(null),
         } as Identity,
       });
     // An agent token at each stop (resolveToken), and from before the

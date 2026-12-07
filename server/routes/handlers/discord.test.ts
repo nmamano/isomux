@@ -7,19 +7,20 @@
 import { describe, expect, it } from "bun:test";
 import { discordHandlers } from "./discord.ts";
 import type { RouteHandlerContext } from "../executor.ts";
-import { USER_CAPABILITIES, type Identity } from "../../identity/index.ts";
+import { type Identity } from "../../identity/index.ts";
 import {
   discordInviteUrl,
   type DiscordConnectCode,
 } from "../../../shared/discord.ts";
 import type { DiscordConnectResult } from "../../discord/supervisor.ts";
 import type { DiscordRoutes } from "../../discord/routes.ts";
+import { userCapabilities } from "../../policy/capabilities.ts";
 
 const member: Identity = {
   scope: "user",
   userId: "u-alice",
   role: "member",
-  capabilities: USER_CAPABILITIES,
+  capabilities: userCapabilities(),
 };
 
 function rig(result: DiscordConnectResult) {

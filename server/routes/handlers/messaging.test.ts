@@ -8,19 +8,20 @@
 import { describe, expect, it } from "bun:test";
 import { messagingHandlers } from "./messaging.ts";
 import type { HandlerResult, RouteHandlerContext } from "../executor.ts";
-import { AGENT_CAPABILITIES, type Identity } from "../../identity/index.ts";
+import { type Identity } from "../../identity/index.ts";
 import type {
   MessagingReadOutcome,
   MessagingReplyBody,
   MessagingReplyResult,
 } from "../../messaging/replies.ts";
+import { agentCapabilities } from "../../policy/capabilities.ts";
 
 const agent: Identity = {
   scope: "agent",
   userId: "u-alice",
   agentId: "agent-a",
   role: "member",
-  capabilities: AGENT_CAPABILITIES,
+  capabilities: agentCapabilities(false),
 };
 
 function rig(result: MessagingReplyResult) {

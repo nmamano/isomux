@@ -10,7 +10,6 @@ import {
   AGENT_REFERENCE_TOPICS,
   agentReferenceContent,
 } from "../../agent-reference.ts";
-import { PRIVILEGED_AGENT_CAPABILITIES } from "../../identity/index.ts";
 
 import {
   API_ROUTES,
@@ -18,6 +17,7 @@ import {
   type RouteDef,
 } from "../../routes/table.ts";
 import { matchRoute } from "../../routes/match.ts";
+import { agentCapabilities } from "../../policy/capabilities.ts";
 
 // Independent expectation: changing the broker predicate must fail this test.
 function agentStageOne(route: RouteDef): boolean {
@@ -27,7 +27,7 @@ function agentStageOne(route: RouteDef): boolean {
     typeof route.auth.requiredCapability === "string"
       ? [route.auth.requiredCapability]
       : route.auth.requiredCapability;
-  return required.some((cap) => PRIVILEGED_AGENT_CAPABILITIES.includes(cap));
+  return required.some((cap) => agentCapabilities(true).includes(cap));
 }
 
 const cleanup: Array<() => void | Promise<void>> = [];
@@ -71,7 +71,7 @@ function documentedRoutes(): Occurrence[] {
     agentId: "agent-x",
     userId: "u1",
     role: "owner",
-    capabilities: PRIVILEGED_AGENT_CAPABILITIES,
+    capabilities: agentCapabilities(true),
   } as const;
   const span = /`(GET|HEAD|POST|PUT|PATCH|DELETE) (\/[^`\s?]*)`/g;
   for (const topic of Object.keys(AGENT_REFERENCE_TOPICS)) {

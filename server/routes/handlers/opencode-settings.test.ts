@@ -14,14 +14,14 @@ import type { PushOpenCodeSettings } from "./opencode-settings.ts";
 import { createSecretStore, type SecretScope } from "../../secret-store.ts";
 import type { HandlerResult, RouteHandlerContext } from "../executor.ts";
 import type { Identity } from "../../identity/index.ts";
-import { USER_CAPABILITIES } from "../../identity/index.ts";
+import { userCapabilities } from "../../policy/capabilities.ts";
 
 // The caller is u1 ("morgan"); "member" is u2.
 const identity: Identity = {
   scope: "user",
   userId: "u1",
   role: "owner",
-  capabilities: USER_CAPABILITIES,
+  capabilities: userCapabilities(),
 };
 const userIdForUsername = (username: string) =>
   username === "morgan" ? "u1" : username === "member" ? "u2" : null;

@@ -594,7 +594,7 @@ type Cap is Data:
   CDrainInbox{}
   CSelfAffordance{}
 
-# USER_CAPABILITIES.
+# capability-user (server/policy/rules/capability.cedar).
 def Caps.user(+c: Cap) -> Bool:
   match c:
     case CAuditRead{}:
@@ -676,7 +676,7 @@ def Caps.user(+c: Cap) -> Bool:
     case _:
       False{}
 
-# AGENT_CAPABILITIES.
+# capability-agent.
 def Caps.agent(+c: Cap) -> Bool:
   match c:
     case CAgentSpawn{}:
@@ -724,7 +724,7 @@ def Caps.agent(+c: Cap) -> Bool:
     case _:
       False{}
 
-# PRIVILEGED_AGENT_CAPABILITIES: AGENT_CAPABILITIES and a curated list.
+# capability-privileged-agent: capability-agent and a curated list.
 def Caps.privileged_extra(+c: Cap) -> Bool:
   match c:
     case CAuditRead{}:
@@ -773,7 +773,7 @@ def Caps.of_agent(+s: Stop, +c: Cap) -> Bool:
     case _:
       Caps.agent(c)
 
-# RUN_CAPABILITIES.
+# capability-run.
 def Caps.run(+c: Cap) -> Bool:
   match c:
     case CSelfAffordance{}:
@@ -787,7 +787,7 @@ def Caps.run(+c: Cap) -> Bool:
     case _:
       False{}
 
-# APP_CAPABILITIES.
+# capability-app.
 def Caps.app_own(+c: Cap) -> Bool:
   match c:
     case CAppMessage{}:
@@ -799,7 +799,7 @@ def Caps.app_own(+c: Cap) -> Bool:
     case _:
       False{}
 
-# APP_NEVER_INHERITED.
+# capability-app-never.
 def Caps.never_inherited(+c: Cap) -> Bool:
   match c:
     case CAgentSpawn{}:
@@ -823,7 +823,7 @@ def Caps.never_inherited(+c: Cap) -> Bool:
     case _:
       False{}
 
-# appCapabilities: the owner agent's set less APP_NEVER_INHERITED, and the
+# An app's set: the owner agent's set less capability-app-never, and the
 # app's own; only the app's own without a live owner agent.
 def Caps.app(+r: Maybe<&2, Stop>, +c: Cap) -> Bool:
   match r:
@@ -833,7 +833,7 @@ def Caps.app(+r: Maybe<&2, Stop>, +c: Cap) -> Bool:
       (Bool.not(Caps.never_inherited(c)) && Caps.of_agent(s, c))
         || Caps.app_own(c)
 
-# API_CAPABILITIES.
+# capability-api.
 def Caps.api(+c: Cap) -> Bool:
   match c:
     case CAuditRead{}:

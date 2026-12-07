@@ -29,11 +29,7 @@ import {
   createOfficePersistence,
   type OfficePersistenceDeps,
 } from "../../server/office-persistence.ts";
-import {
-  API_CAPABILITIES,
-  USER_CAPABILITIES,
-  type Identity,
-} from "../../server/identity/index.ts";
+import { type Identity } from "../../server/identity/index.ts";
 import {
   mintAgentToken,
   mintRunToken,
@@ -69,6 +65,10 @@ import {
   str,
   type TlaValue,
 } from "../tla-literal.ts";
+import {
+  userCapabilities,
+  apiCapabilities,
+} from "../../server/policy/capabilities.ts";
 
 const SPEC = readFileSync(join(import.meta.dir, "Chat.tla"), "utf8");
 const DEFS = parseConformanceBlock(SPEC);
@@ -202,7 +202,7 @@ function identity(scope: Scope, o: Office): Identity {
           scope: "user",
           userId: M,
           role: o.role,
-          capabilities: USER_CAPABILITIES,
+          capabilities: userCapabilities(),
         },
         get,
       );
@@ -212,7 +212,7 @@ function identity(scope: Scope, o: Office): Identity {
           scope: "api",
           userId: M,
           role: o.role,
-          capabilities: API_CAPABILITIES,
+          capabilities: apiCapabilities(),
           apiTokenId: "tok",
           apiTokenName: "tok",
           ...(o.tokenRooms ? { apiTokenLimits: { rooms: o.tokenRooms } } : {}),

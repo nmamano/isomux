@@ -11,18 +11,17 @@ import { describe, expect, test } from "bun:test";
 import { parseApiTokenLimits } from "../../shared/api-token-limits.ts";
 import type { UserRecord } from "../../shared/types.ts";
 import type { GuardDeps } from "../identity/guards.ts";
-import {
-  agentCapabilities,
-  API_CAPABILITIES,
-  APP_CAPABILITIES,
-  appCapabilities,
-  identityFromSession,
-  RUN_CAPABILITIES,
-  type Identity,
-} from "../identity/index.ts";
+import { type Identity } from "../identity/index.ts";
 import { withMemberPack } from "../identity/member-pack.ts";
 import { authorizeRoute, limitsRefusalMessage } from "./executor.ts";
 import { API_ROUTES, type RouteDef } from "./table.ts";
+import {
+  apiCapabilities,
+  agentCapabilities,
+  runCapabilities,
+  appCapabilities,
+} from "../policy/capabilities.ts";
+import { identityFromSession } from "../identity/session.ts";
 
 const OWNER = "u-owner";
 const MEMBER = "u-member";
@@ -59,7 +58,7 @@ function apiToken(areas?: Record<string, string>): Identity {
     scope: "api",
     userId: MEMBER,
     role: "member",
-    capabilities: API_CAPABILITIES,
+    capabilities: apiCapabilities(),
     apiTokenId: "t1",
     apiTokenName: "token",
     ...(limits ? { apiTokenLimits: limits } : {}),
@@ -97,9 +96,7 @@ function app(ownerAgent: boolean): Identity {
     appName: "app1",
     role: "member",
     ...(ownerAgent ? { ownerAgentId: "a9" } : {}),
-    capabilities: ownerAgent
-      ? appCapabilities(agentCapabilities(false))
-      : APP_CAPABILITIES,
+    capabilities: ownerAgent ? appCapabilities(false) : appCapabilities(null),
   };
 }
 
@@ -109,7 +106,7 @@ const cronRun: Identity = {
   cronjobId: "c1",
   runId: "r1",
   role: "member",
-  capabilities: RUN_CAPABILITIES,
+  capabilities: runCapabilities(),
 };
 
 // The fields of a refusal a caller reads on the wire ({error: {code,

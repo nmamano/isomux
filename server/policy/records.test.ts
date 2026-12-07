@@ -20,15 +20,7 @@ import {
   agentLimitsAt,
   belowStandard,
 } from "../../shared/agent-access.ts";
-import {
-  agentCapabilities,
-  API_CAPABILITIES,
-  APP_CAPABILITIES,
-  appCapabilities,
-  RUN_CAPABILITIES,
-  USER_CAPABILITIES,
-  type Identity,
-} from "../identity/index.ts";
+import { type Identity } from "../identity/index.ts";
 import {
   loadCedarPolicies,
   restoreShippedCedarPolicies,
@@ -55,6 +47,13 @@ import {
   taskChangeAllowed,
   type RecordFields,
 } from "./records.ts";
+import {
+  userCapabilities,
+  apiCapabilities,
+  agentCapabilities,
+  runCapabilities,
+  appCapabilities,
+} from "./capabilities.ts";
 
 beforeAll(() => {
   loadCedarPolicies();
@@ -81,7 +80,7 @@ function identities(): { name: string; identity: Identity }[] {
           scope: "user",
           userId,
           role: "member",
-          capabilities: USER_CAPABILITIES,
+          capabilities: userCapabilities(),
         } as Identity,
       },
       {
@@ -90,7 +89,7 @@ function identities(): { name: string; identity: Identity }[] {
           scope: "api",
           userId,
           role: "member",
-          capabilities: API_CAPABILITIES,
+          capabilities: apiCapabilities(),
           apiTokenId: "t1",
         } as Identity,
       },
@@ -100,7 +99,7 @@ function identities(): { name: string; identity: Identity }[] {
           scope: "cron-run",
           userId,
           role: "member",
-          capabilities: RUN_CAPABILITIES,
+          capabilities: runCapabilities(),
           cronjobId: "j1",
           runId: "r1",
         } as Identity,
@@ -111,7 +110,7 @@ function identities(): { name: string; identity: Identity }[] {
           scope: "app",
           userId,
           role: "member",
-          capabilities: APP_CAPABILITIES,
+          capabilities: appCapabilities(null),
         } as Identity,
       },
     );
@@ -128,9 +127,7 @@ function identities(): { name: string; identity: Identity }[] {
           appName: "hello",
           ownerAgentId: "a1",
           ...(limits ? { ownerAgent: { access, limits } } : {}),
-          capabilities: appCapabilities(
-            agentCapabilities(access === "privileged"),
-          ),
+          capabilities: appCapabilities(access === "privileged"),
         } as Identity,
       });
     }

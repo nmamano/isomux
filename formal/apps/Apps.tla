@@ -8,8 +8,9 @@
 (* office session and to the app's registration.                          *)
 (*                                                                         *)
 (* The office side copies server/app-tokens.ts (appIdentityFromToken),    *)
-(* server/identity/index.ts (the capability sets), server/identity/       *)
-(* tokens.ts (an agent token's limits below Standard), member-pack.ts     *)
+(* server/policy/rules/capability.cedar (the capability sets),            *)
+(* server/identity/tokens.ts (an agent token's limits below Standard),    *)
+(* member-pack.ts                                                         *)
 (* (withMemberPack), routes/executor.ts authorizeRoute with route.cedar   *)
 (* and guard.cedar, app-auth.ts (mint, redeem, validateAppSession,        *)
 (* invalidateAppRegistration), app-ws-relay.ts (recheck), the PATCH guard *)
@@ -44,20 +45,21 @@ CONSTANTS
     KnownGaps       \* gaps the board tracks; a property excuses only these
 
 \* BEGIN CONFORMANCE
-\* server/identity/index.ts APP_CAPABILITIES: an app's own set.
+\* server/policy/rules/capability.cedar capability-app: an app's own set.
 APP_CAPABILITIES == {"app:message", "app:ask", "pager:raise"}
-\* server/identity/index.ts APP_NEVER_INHERITED.
+\* server/policy/rules/capability.cedar capability-app-never.
 APP_NEVER_INHERITED == {"agent:spawn", "self:affordance", "agent:send-as-self",
     "agent:send-to-api-token", "chat:members", "chat:room", "secret:show",
     "office:rescue", "device:manage"}
-\* server/identity/index.ts AGENT_CAPABILITIES.
+\* server/policy/rules/capability.cedar capability-agent.
 AGENT_CAPABILITIES == {"agent:spawn", "chat:room", "agent:send-as-self",
     "agent:send-to-api-token", "task:read", "task:write", "memory:read",
     "memory:write", "log:read", "app:read", "app:write", "webhook:read",
     "webhook:write", "cron:own", "self:affordance", "pager:raise",
     "pager:read", "pager:write", "voice:use", "office:rescue",
     "device:manage"}
-\* server/identity/index.ts PRIVILEGED_AGENT_CAPABILITIES.
+\* server/policy/rules/capability.cedar capability-agent plus
+\* capability-privileged-agent.
 PRIVILEGED_AGENT_CAPABILITIES == {"agent:spawn", "chat:room",
     "agent:send-as-self", "agent:send-to-api-token", "task:read",
     "task:write", "memory:read", "memory:write", "log:read", "app:read",

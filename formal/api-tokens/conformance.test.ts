@@ -41,10 +41,7 @@ import {
   mintApiToken,
 } from "../../server/api-tokens.ts";
 import { textIsPlain } from "../../server/identity/agent-fit.ts";
-import {
-  API_CAPABILITIES,
-  type Identity,
-} from "../../server/identity/index.ts";
+import { type Identity } from "../../server/identity/index.ts";
 import type { GuardDeps } from "../../server/identity/guards.ts";
 import { authorizeRoute } from "../../server/routes/executor.ts";
 import { API_ROUTES } from "../../server/routes/table.ts";
@@ -62,6 +59,7 @@ import {
   type TokenLimitsSpec,
 } from "../guard-calls.ts";
 import { parseConformanceBlock, str, type TlaValue } from "../tla-literal.ts";
+import { apiCapabilities } from "../../server/policy/capabilities.ts";
 
 const SPEC = readFileSync(join(import.meta.dir, "ApiTokens.tla"), "utf8");
 const DEFS = parseConformanceBlock(SPEC);
@@ -293,7 +291,7 @@ describe("ApiTokens.tla TOKEN_REFUSED", () => {
           : [...auth.requiredCapability];
       expect({
         opId,
-        held: required.filter((c) => API_CAPABILITIES.includes(c)),
+        held: required.filter((c) => apiCapabilities().includes(c)),
       }).toEqual({ opId, held: [] });
     }
     // And the executor refuses an owner's full-access token on each.

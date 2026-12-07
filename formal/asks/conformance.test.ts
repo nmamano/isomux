@@ -36,11 +36,7 @@ import {
 } from "../../server/asks.ts";
 import { buildProductionGuardDeps } from "../../server/identity/guard-deps.ts";
 import type { GuardDeps } from "../../server/identity/guards.ts";
-import {
-  API_CAPABILITIES,
-  USER_CAPABILITIES,
-  type Identity,
-} from "../../server/identity/index.ts";
+import { type Identity } from "../../server/identity/index.ts";
 import type { RouteHandlerContext } from "../../server/routes/executor.ts";
 import {
   askHandlers,
@@ -65,6 +61,10 @@ import {
   type MemberSpec,
 } from "../guard-calls.ts";
 import { afterBlock, parseConformanceBlock, strings } from "../tla-literal.ts";
+import {
+  userCapabilities,
+  apiCapabilities,
+} from "../../server/policy/capabilities.ts";
 
 const SPEC = readFileSync(join(import.meta.dir, "Asks.tla"), "utf8");
 const DEFS = parseConformanceBlock(SPEC);
@@ -266,14 +266,14 @@ function identityOf(r: Row): Identity {
       scope: "user",
       userId: CALLER,
       role,
-      capabilities: USER_CAPABILITIES,
+      capabilities: userCapabilities(),
     };
   return {
     scope: "api",
     userId: CALLER,
     apiTokenId: "t1",
     role,
-    capabilities: API_CAPABILITIES,
+    capabilities: apiCapabilities(),
     apiTokenLimits: { rooms: [r.via === "tokenIn" ? ROOM : "r2"] },
   };
 }
@@ -569,7 +569,7 @@ const fullTokenOf = (r: Row): Identity => ({
   userId: CALLER,
   apiTokenId: "t1",
   role: callerOwner(r.role) ? "owner" : "member",
-  capabilities: API_CAPABILITIES,
+  capabilities: apiCapabilities(),
 });
 
 // --- The block ----------------------------------------------------------------

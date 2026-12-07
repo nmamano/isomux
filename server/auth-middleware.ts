@@ -54,22 +54,19 @@ import {
   SUPPORTED_LANGUAGES,
   type SupportedLanguageCode,
 } from "../shared/languages.ts";
-import {
-  readBearerToken,
-  identityFromSession,
-  type Identity,
-} from "./identity/index.ts";
+import { readBearerToken, type Identity } from "./identity/index.ts";
 import { resolveToken, revokedTokenHolder } from "./identity/tokens.ts";
 import { appIdentityFromToken } from "./app-tokens.ts";
 import { resolveApiToken } from "./api-tokens.ts";
 import { repliesOnlyLimits } from "../shared/api-token-limits.ts";
-import { API_CAPABILITIES } from "./identity/index.ts";
 import { withMemberPack } from "./identity/member-pack.ts";
 import { deriveAppHostDomain } from "./app-domain.ts";
 import { ownerLoginCommand } from "./admin-cli.ts";
 import { isInAppView } from "../shared/in-app-view.ts";
 import { ADMIN_SOCKET_PATH } from "./config.ts";
 import type { EnterpriseOutcome } from "./enterprise-seats.ts";
+import { apiCapabilities } from "./policy/capabilities.ts";
+import { identityFromSession } from "./identity/session.ts";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
@@ -492,7 +489,7 @@ function resolveBearerIdentityUncapped(
     scope: "api",
     userId: user.id,
     role: user.role,
-    capabilities: API_CAPABILITIES,
+    capabilities: apiCapabilities(),
     apiTokenId: apiToken.id,
     apiTokenName: apiToken.name,
     // A replies-only token loses its full-access writes here, at use: the

@@ -20,7 +20,7 @@ import {
 } from "./auth.ts";
 import { listApiTokens, liveApiTokenOwner } from "./api-tokens.ts";
 import type { GuardDeps } from "./identity/guards.ts";
-import { identityFromSession, type Identity } from "./identity/index.ts";
+import { type Identity } from "./identity/index.ts";
 import { withMemberPack } from "./identity/member-pack.ts";
 import {
   agentManager,
@@ -48,6 +48,7 @@ import { getRemovedMember, listRemovedMembers } from "./removed-members.ts";
 import { getUpdateStatus } from "./update-checker.ts";
 import { getMemberEmail } from "./mail/member-emails.ts";
 import type { StorageOps } from "./office-storage-routes.ts";
+import { identityFromSession } from "./identity/session.ts";
 
 // Runs one office route in process as `identity`, through the executor, so
 // the route's guards, preconditions, events and audit row apply.

@@ -12,12 +12,8 @@ import {
   AGENT_REFERENCE_WARN_AT,
   compactReferenceTables,
 } from "./agent-reference-size.ts";
-import {
-  AGENT_CAPABILITIES,
-  API_CAPABILITIES,
-  PRIVILEGED_AGENT_CAPABILITIES,
-  type Identity,
-} from "./identity/index.ts";
+import { type Identity } from "./identity/index.ts";
+import { apiCapabilities, agentCapabilities } from "./policy/capabilities.ts";
 
 const agent = (capabilities: Identity["capabilities"]): Identity => ({
   scope: "agent",
@@ -26,14 +22,14 @@ const agent = (capabilities: Identity["capabilities"]): Identity => ({
   role: "member",
   capabilities,
 });
-const ordinary = agent(AGENT_CAPABILITIES);
-const privileged = agent(PRIVILEGED_AGENT_CAPABILITIES);
+const ordinary = agent(agentCapabilities(false));
+const privileged = agent(agentCapabilities(true));
 const api: Identity = {
   scope: "api",
   userId: "u1",
   role: "member",
   apiTokenId: "t1",
-  capabilities: API_CAPABILITIES,
+  capabilities: apiCapabilities(),
 };
 const topics = Object.keys(AGENT_REFERENCE_TOPICS) as AgentReferenceTopic[];
 

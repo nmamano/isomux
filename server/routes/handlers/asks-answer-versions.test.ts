@@ -7,15 +7,15 @@ import { askHandlers, type AsksDeps } from "./asks.ts";
 import { createAskStore, type AskPersistence } from "../../asks.ts";
 import type { AskHistory } from "../../ask-history.ts";
 import type { RouteHandler } from "../executor.ts";
-import {
-  AGENT_CAPABILITIES,
-  APP_CAPABILITIES,
-  type Identity,
-} from "../../identity/index.ts";
+import { type Identity } from "../../identity/index.ts";
 import type { UserSendAcceptance } from "../../internal-types.ts";
 import type { AskRunResult } from "../../ask-command-runner.ts";
 import type { AskClosure, AskEntry } from "../../../shared/types.ts";
 import { member, rig } from "../../test-support/ask-routes-fixture.ts";
+import {
+  agentCapabilities,
+  appCapabilities,
+} from "../../policy/capabilities.ts";
 
 // Gaps 1-4 of the asks model (formal/asks, task 41d23a98). The Inbox holds an
 // answer for its Undo time before it posts it, and the agent can edit the ask
@@ -32,14 +32,14 @@ describe("an answer and the ask's version (task 41d23a98)", () => {
     userId: "u1",
     agentId: "a1",
     role: "member",
-    capabilities: AGENT_CAPABILITIES,
+    capabilities: agentCapabilities(false),
   };
   const appIdentity: Identity = {
     scope: "app",
     userId: "u1",
     role: "member",
     appName: "one",
-    capabilities: APP_CAPABILITIES,
+    capabilities: appCapabilities(null),
   };
   const call = (
     identity: Identity,
@@ -272,7 +272,7 @@ describe("an answer and a server stop (task 3d7c839e)", () => {
     userId: "u1",
     agentId: "a1",
     role: "member",
-    capabilities: AGENT_CAPABILITIES,
+    capabilities: agentCapabilities(false),
   };
   const DRAFT = { app: "whatsapp", routeId: "r1", text: "see you at 5" };
 
