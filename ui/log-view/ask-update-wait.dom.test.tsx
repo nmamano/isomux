@@ -103,6 +103,9 @@ function look(root: HTMLElement, id: string) {
     bannerFirst:
       c.firstElementChild?.hasAttribute("data-ask-updating") ?? false,
     stalled: banner?.hasAttribute("data-ask-update-stalled") ?? false,
+    // The running-action marker is not on a rewrite or rule wait (task
+    // 30e1bf46).
+    action: banner?.hasAttribute("data-ask-action-running") ?? false,
     frozen: c.querySelectorAll("[data-ask-frozen]").length,
     inert: c.querySelectorAll("[inert]").length,
     promptInert: (prompt?.closest("[inert]") ?? null) !== null,
@@ -113,6 +116,7 @@ const UPDATING = {
   banner: true,
   bannerFirst: true,
   stalled: false,
+  action: false,
   frozen: 1,
   inert: 1,
   promptInert: true,
@@ -122,6 +126,7 @@ const STALLED = {
   banner: true,
   bannerFirst: true,
   stalled: true,
+  action: false,
   frozen: 0,
   inert: 0,
   promptInert: false,
@@ -131,6 +136,7 @@ const NONE = {
   banner: false,
   bannerFirst: false,
   stalled: false,
+  action: false,
   frozen: 0,
   inert: 0,
   promptInert: false,

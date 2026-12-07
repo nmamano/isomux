@@ -1782,7 +1782,8 @@ function ReplyAskCard({
   // While the card waits for the agent's edit, this banner on top says so,
   // with the Undo of a rewrite and the rule stage's Don't save, and the rest
   // of the card is frozen (greyed and inert). A stalled wait says the update
-  // has not come, and the card is unfrozen (updateWait).
+  // has not come, and the card is unfrozen (updateWait). While an action
+  // runs (and no wait), the banner only says Updating (task 30e1bf46).
   const stalled = wait === "stalled";
   // The banner's Undo: a rewrite's, or a held answer's to the rule stage.
   const bannerUndoButton = {
@@ -1791,14 +1792,17 @@ function ReplyAskCard({
     border: "1px solid var(--accent-text)",
     fontWeight: 600,
   } as const;
-  const updateBanner = wait !== "none" && (
+  const actionBanner = wait === "none" && actionRunning;
+  const updateBanner = (wait !== "none" || actionRunning) && (
     <div
       ref={setBannerEl}
       role="status"
       data-ask-updating=""
-      {...(answered
-        ? { "data-ask-rule-pending": "" }
-        : { "data-ask-simplify-pending": "" })}
+      {...(actionBanner
+        ? { "data-ask-action-running": "" }
+        : answered
+          ? { "data-ask-rule-pending": "" }
+          : { "data-ask-simplify-pending": "" })}
       {...(stalled ? { "data-ask-update-stalled": "" } : {})}
       style={{
         display: "flex",
@@ -1826,17 +1830,19 @@ function ReplyAskCard({
         >
           {t(stalled ? "asks.update.stalled" : "asks.update.updating")}
         </span>
-        <span style={{ color: "var(--text-dim)", fontSize }}>
-          {t(
-            stalled
-              ? "asks.update.stalledDetail"
-              : !rewriting
-                ? "asks.rule.writing"
-                : ruleStage
-                  ? "asks.rule.changing"
-                  : "asks.simplifyPending",
-          )}
-        </span>
+        {!actionBanner && (
+          <span style={{ color: "var(--text-dim)", fontSize }}>
+            {t(
+              stalled
+                ? "asks.update.stalledDetail"
+                : !rewriting
+                  ? "asks.rule.writing"
+                  : ruleStage
+                    ? "asks.rule.changing"
+                    : "asks.simplifyPending",
+            )}
+          </span>
+        )}
       </div>
       {rewriting && (
         <button
@@ -1849,7 +1855,7 @@ function ReplyAskCard({
           {t("asks.undo")}
         </button>
       )}
-      {held?.toRule && (
+      {!actionBanner && held?.toRule && (
         <button
           type="button"
           data-ask-undo=""
@@ -1859,7 +1865,7 @@ function ReplyAskCard({
           {t("asks.undo")}
         </button>
       )}
-      {ruleStage && declineButton}
+      {!actionBanner && ruleStage && declineButton}
     </div>
   );
 
