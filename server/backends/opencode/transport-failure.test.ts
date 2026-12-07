@@ -1137,7 +1137,9 @@ it("shows a replayed reasoning part with an end mark at the replay, even as its 
 // Task 3cb130ad: a part shows when it ends. A stream that ends first keeps
 // the part's text, once, before the failed end.
 it("keeps the text of a part that was open when its stream ended", async () => {
-  const turn = driven();
+  // The re-subscription hangs (hold: { event: "later" }), so the recovery's
+  // bounded expiry fails the turn alone: the drop exercises the failure path.
+  const turn = driven({ fake: { hold: { event: "later" } } });
   await turn.sendDelivered();
   turn.fake.emit(
     f.stepStarted("msg_answer"),
@@ -1147,7 +1149,7 @@ it("keeps the text of a part that was open when its stream ended", async () => {
   await settleUntil(() => false);
   expect(turn.texts, "the part is open").toEqual([]);
   turn.fake.endStreams();
-  await settleUntil(() => turn.completions.length > 0);
+  await dropThenLoneFail(turn);
   expect(turn.completions).toMatchObject([{ status: "failed" }]);
   // MUTANT: the stream's fail drops the open part, or each delta is an entry.
   expect(turn.texts).toEqual(["Half a sentence"]);
@@ -1198,6 +1200,111 @@ it("completes a turn that finished while its stream was silent, from its outcome
   expect(turn.texts).toEqual(["All done"]);
   expect(turn.lease.marked).toEqual([]);
   expect(turn.fake.interrupts(), "a finished session needs no stop").toBe(0);
+});
+
+// A stream that DIES (a socket reset, or a clean EOF) is the same evidence a
+// silence is: the connection ended, the turn may not have. Within a small
+// per-turn budget (2, 1 s then 3 s backoff) the transport probes, subscribes
+// again and replays, instead of failing the turn at once.
+
+// The drop's backoff timer runs on the driven clock: let the loop take the
+// drop first (it clears the dead stream's deadline and arms the backoff),
+// then advance. The recovery's health probe answers for real once it fires.
+async function dropBackoff(turn: Driven, ms: number): Promise<void> {
+  await settleUntil(() => false);
+  const health = turn.fake.count("info");
+  turn.clock.advance(ms);
+  await settleUntil(() => turn.fake.count("info") > health);
+  await settleUntil(() => false);
+}
+
+// Drive a drop through its backoff and a recovery whose new subscription is
+// held (hold: { event: "later" }): the bounded expiry fails the turn alone,
+// which is the shape the failure-path tests need.
+async function dropThenLoneFail(turn: Driven): Promise<void> {
+  await dropBackoff(turn, 1_000);
+  turn.clock.advance(1_000);
+  await settleUntil(() => turn.completions.length > 0);
+}
+
+const finishedTurn = (answer: string) => ({
+  session: () => ({
+    outcome: "succeeded",
+    time: { created: 1, updated: 5_000, idle: 5_000 },
+  }),
+  messages: () => [
+    messageItems.user(INPUT_1, "go", 1_001),
+    messageItems.assistant(answer, [{ type: "text", text: "All done" }], {
+      created: 1_002,
+    }),
+    messageItems.idle("msg_idle", "succeeded", 5_000),
+  ],
+});
+
+it("re-establishes after a mid-turn reset and completes from the replay", async () => {
+  // A 60 s stream deadline keeps the clock advances on the drop backoffs: the
+  // silence deadline must not fire inside the drop's own recovery.
+  const turn = driven({
+    fake: finishedTurn("msg_answer"),
+    transport: { eventStreamDeadlineMs: 60_000 },
+  });
+  await turn.sendDelivered();
+  turn.fake.failStreams();
+  await dropBackoff(turn, 1_000);
+  await settleUntil(() => turn.completions.length > 0);
+  expect(turn.completions).toMatchObject([{ status: "completed" }]);
+  expect(turn.texts).toEqual(["All done"]);
+  expect(turn.fake.count("event"), "a second subscription").toBe(2);
+  expect(turn.fake.prompts(), "the prompt is never sent again").toBe(1);
+  expect(turn.lease.marked, "the server is not marked").toEqual([]);
+  expect(turn.errors, "no failure journaled").toEqual([]);
+});
+
+it("re-establishes after a mid-turn clean end and completes from the replay", async () => {
+  const turn = driven({
+    fake: finishedTurn("msg_answer"),
+    transport: { eventStreamDeadlineMs: 60_000 },
+  });
+  await turn.sendDelivered();
+  turn.fake.endStreams();
+  await dropBackoff(turn, 1_000);
+  await settleUntil(() => turn.completions.length > 0);
+  expect(turn.completions).toMatchObject([{ status: "completed" }]);
+  expect(turn.texts).toEqual(["All done"]);
+  expect(turn.fake.count("event"), "a second subscription").toBe(2);
+  expect(turn.fake.prompts(), "the prompt is never sent again").toBe(1);
+  expect(turn.lease.marked, "the server is not marked").toEqual([]);
+});
+
+it("fails with today's text after the drop budget is spent", async () => {
+  const turn = driven({
+    fake: {
+      session: () => ({ time: { created: 1, updated: 2_000 } }),
+      messages: () => [],
+    },
+    transport: { eventStreamDeadlineMs: 60_000 },
+  });
+  await turn.sendDelivered();
+  turn.fake.failStreams();
+  await dropBackoff(turn, 1_000);
+  expect(turn.fake.count("event"), "the first re-subscribe").toBe(2);
+  // A heartbeat gives the new stream its second chunk: a connection that
+  // said nothing past its connect frame still fails alone (the guard).
+  turn.fake.heartbeat();
+  await settleUntil(() => false);
+  turn.fake.failStreams();
+  await dropBackoff(turn, 3_000);
+  expect(turn.fake.count("event"), "the second re-subscribe").toBe(3);
+  turn.fake.failStreams();
+  await settleUntil(() => turn.completions.length > 0);
+  expect(turn.completions).toMatchObject([
+    {
+      status: "failed",
+      error:
+        "OpenCode event stream failed (Error/ECONNRESET; HTTP status: unavailable).",
+    },
+  ]);
+  expect(turn.fake.count("event"), "no subscription past the budget").toBe(3);
 });
 
 it("fails a turn whose session failed while its stream was silent", async () => {
@@ -1381,15 +1488,15 @@ it("keeps a turn whose stream frames arrive while a permission reply is pending"
 // Task 9251ff1d: the turn end withdrew the card, but OpenCode waited on the
 // request for ever.
 it("rejects to OpenCode a request still open when its stream fails", async () => {
-  const turn = driven();
+  // The re-subscription hangs: the recovery expires and the turn fails alone.
+  const turn = driven({ fake: { hold: { event: "later" } } });
   await turn.sendDelivered();
   turn.fake.emit(f.asked("per_open", "pwd"));
   await settleUntil(() => turn.approvals.length > 0);
   expect(turn.approvals, "the request is open").toEqual(["per_open"]);
   turn.fake.failStreams();
-  await settleUntil(
-    () => turn.completions.length > 0 && turn.fake.replies.length > 0,
-  );
+  await dropThenLoneFail(turn);
+  await settleUntil(() => turn.fake.replies.length > 0);
   expect(turn.completions).toMatchObject([{ status: "failed" }]);
   expect(turn.withdrawn).toEqual(["per_open"]);
   // MUTANT: the turn end only withdraws the card.
@@ -1401,17 +1508,24 @@ it("rejects to OpenCode a request still open when its stream fails", async () =>
 // Task 4817cf7b: a turn that failed after its prompt went out must not run on
 // unseen. 2.1.4 stops a session with /interrupt.
 for (const [how, options, failTurn] of [
-  ["its stream ends", {}, (turn: Driven) => turn.fake.endStreams()],
-  ["its stream fails", {}, (turn: Driven) => turn.fake.failStreams()],
+  [
+    "its stream ends",
+    { hold: { event: "later" } },
+    (turn: Driven) => turn.fake.endStreams(),
+  ],
+  [
+    "its stream fails",
+    { hold: { event: "later" } },
+    (turn: Driven) => turn.fake.failStreams(),
+  ],
   ["OpenCode refuses its prompt", { status: { prompt: 500 } }, () => {}],
 ] as const)
   it(`stops its session when ${how} after the prompt went out`, async () => {
     const turn = driven({ fake: options });
     await turn.send();
     failTurn(turn);
-    await settleUntil(
-      () => turn.completions.length > 0 && turn.fake.interrupts() > 0,
-    );
+    await dropThenLoneFail(turn);
+    await settleUntil(() => turn.fake.interrupts() > 0);
     expect(turn.completions).toMatchObject([{ status: "failed" }]);
     expect(turn.fake.interrupts()).toBe(1);
     const paths = turn.fake.requests.map((r) => r.path);
@@ -1422,11 +1536,14 @@ for (const [how, options, failTurn] of [
 
 // OpenCode must not take the interrupt as the answer to the request.
 it("stops a failed turn's session only after OpenCode took the reject of its open request", async () => {
-  const turn = driven({ fake: { hold: { reply: "always" } } });
+  const turn = driven({
+    fake: { hold: { reply: "always", event: "later" } },
+  });
   await turn.sendDelivered();
   turn.fake.emit(f.asked("per_asked", "pwd"));
   await settleUntil(() => turn.approvals.length > 0);
   turn.fake.failStreams();
+  await dropThenLoneFail(turn);
   await settleUntil(() => turn.fake.heldCount("reply") > 0);
   await settleUntil(() => turn.fake.interrupts() > 0);
   expect(turn.completions).toMatchObject([{ status: "failed" }]);
@@ -1469,12 +1586,14 @@ it("does not stop the session when a turn fails before its prompt after an earli
 // A queued message starts the next turn on the same session at once. The
 // failed turn's late interrupt must not stop it.
 it("sends the next turn's prompt only after the failed turn's interrupt answered", async () => {
+  // Two-step lone fail: the first drop re-subscribes, and the new stream
+  // then goes silent (the clock advances), so the recoverable-guard fails
+  // the turn alone — the shape that still sends the failed turn's interrupt.
   const turn = driven({ fake: { hold: { interrupt: "always" } } });
   await turn.sendDelivered();
   turn.fake.failStreams();
-  await settleUntil(
-    () => turn.completions.length > 0 && turn.fake.heldCount("interrupt") > 0,
-  );
+  await dropThenLoneFail(turn);
+  await settleUntil(() => turn.fake.heldCount("interrupt") > 0);
   expect(turn.completions).toMatchObject([{ status: "failed" }]);
   const next = turn.send();
   await settleUntil(() => turn.fake.prompts() > 1);
@@ -1493,12 +1612,12 @@ it("sends the next turn's prompt only after the failed turn's interrupt answered
 });
 
 it("sends the next turn's prompt at the deadline when the failed turn's interrupt never answers", async () => {
+  // Two-step lone fail: see the interrupt-answered test above.
   const turn = driven({ fake: { hold: { interrupt: "always" } } });
   await turn.sendDelivered();
   turn.fake.failStreams();
-  await settleUntil(
-    () => turn.completions.length > 0 && turn.fake.heldCount("interrupt") > 0,
-  );
+  await dropThenLoneFail(turn);
+  await settleUntil(() => turn.fake.heldCount("interrupt") > 0);
   const next = turn.send();
   await settleUntil(() => turn.fake.prompts() > 1);
   expect(turn.fake.prompts(), "the next prompt waits").toBe(1);
@@ -1517,12 +1636,12 @@ it("sends the next turn's prompt at the deadline when the failed turn's interrup
 });
 
 it("sends no prompt when the member stops the next turn while it waits on the failed turn's interrupt", async () => {
+  // Two-step lone fail: see the interrupt-answered test above.
   const turn = driven({ fake: { hold: { interrupt: "always" } } });
   await turn.sendDelivered();
   turn.fake.failStreams();
-  await settleUntil(
-    () => turn.completions.length > 0 && turn.fake.heldCount("interrupt") > 0,
-  );
+  await dropThenLoneFail(turn);
+  await settleUntil(() => turn.fake.heldCount("interrupt") > 0);
   const next = turn.send();
   await settleUntil(() => turn.fake.prompts() > 1);
   void turn.transport.abort();
@@ -2615,13 +2734,15 @@ it("reads no shell list for a turn that completes", async () => {
 
 it("removes the turn's running shell after a failed turn's own interrupt", async () => {
   const turn = driven({
-    fake: { shells: () => [shellRow(SHELL, FAKE_SESSION, Date.now())] },
+    fake: {
+      shells: () => [shellRow(SHELL, FAKE_SESSION, Date.now())],
+      hold: { event: "later" },
+    },
   });
   await inShell(turn);
   turn.fake.failStreams();
-  await settleUntil(
-    () => turn.completions.length > 0 && turn.fake.deletedShells().length > 0,
-  );
+  await dropThenLoneFail(turn);
+  await settleUntil(() => turn.fake.deletedShells().length > 0);
   expect(turn.completions).toMatchObject([{ status: "failed" }]);
   expect(turn.fake.deletedShells()).toEqual([SHELL]);
   const at = (pattern: RegExp) =>
@@ -2643,9 +2764,8 @@ it("removes the failed turn's shells after its interrupt when the next turn has 
   });
   await inShell(turn, { background: true, subagent: true });
   turn.fake.failStreams();
-  await settleUntil(
-    () => turn.completions.length > 0 && turn.fake.heldCount("interrupt") > 0,
-  );
+  await dropThenLoneFail(turn);
+  await settleUntil(() => turn.fake.heldCount("interrupt") > 0);
   // The next turn runs its checks, which come after it reset the turn
   // state, and waits on the failed turn's interrupt before its prompt.
   const plugins = turn.fake.count("plugin");
