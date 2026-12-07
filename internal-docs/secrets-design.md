@@ -233,7 +233,7 @@ Tool support: [curl](https://curl.se/docs/sslcerts.html) reads `CURL_CA_BUNDLE` 
 | The office token is in the agent environment | server/agent-manager.ts:5284 |
 | Broker scrub of the office token | server/backends/opencode/authority-broker.ts:376,385-403 |
 | Backups exclude the env files | server/backup-exclusions.ts |
-| Log redaction pattern and scope | server/log-redaction.ts:4-10; docs/security-audit.md:268 |
+| Log redaction pattern and scope | server/log-redaction.ts:4-10; docs/security-audit.md section 8.3 |
 
 ## Appendix D. Implementation contract (B2)
 

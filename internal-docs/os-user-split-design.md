@@ -259,7 +259,7 @@ The rig starts the container twice and checks that the second start does not mig
 
 An office that the owner runs as their own login user (self-hosted, or a box set up by hand) moves with the same generic script, run with `--agent-user <login>`, never with a box-only fix (ruling 3). The steps for the office box that dogfoods the split are in the gitignored internal-docs/private/ notes. Two items decide whether the split is a boundary on such a box:
 
-- **PARKED FOR NIL (P1): the agent user holds `sudo` or `docker`.** Membership in the `docker` group is root-equivalent. While the agent user keeps it, the split is no boundary (security-audit.md:62).
+- **PARKED FOR NIL (P1): the agent user holds `sudo` or `docker`.** Membership in the `docker` group is root-equivalent. While the agent user keeps it, the split is no boundary (security-audit.md section 3.2).
   - Recommendation: give agents rootless Docker as the login user, take that user out of `docker` and `sudo`, and do admin work from a separate admin login.
   - The two-user rig (section 7) needs Docker. Rootless Docker keeps that working.
 - **PARKED FOR NIL (P2): the served code is agent-writable.** On such a box the server often runs from a checkout that agents edit. The north star says that the agent user cannot change the server code.

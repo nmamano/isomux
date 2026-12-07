@@ -131,4 +131,4 @@ The same socket answers three more commands, for an operator with root on the bo
 - `POST /admin/message {"agent":"<agent id or name>","text":"<text>"}`: sends a message to an agent as from its manager. It never answers a question that waits for the manager.
 - `POST /admin/revoke {"name":"<name>"}`: signs that person out on every device and removes their unused sign-in links, sign-in email, paired browsers and computers, and pending pairing codes. An owner sets their email again. Their agents and API tokens keep working: the answer counts the tokens, and the person or an owner revokes them in Settings. An owner's session can sign in as anyone in the office: when one is stolen, revoke everyone.
 
-How access works inside the server (cookies, state files, origin checks) is in the [security audit](security-audit.md#appendix-access-internals).
+How access works inside the server (cookies, state files, origin checks) is in the [security audit](security-audit.md).

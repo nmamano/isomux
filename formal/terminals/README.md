@@ -41,7 +41,7 @@ It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/
 
 Live output and the read route follow the `READ` row of the reach table (member-reach.ts, "a read of what the room already shows"): room access, and no reach rule. An isolated member in the room sees the output of another member's agent's terminal. The frames that type, close or restart, and the backlog replay at open, need the reach rule too: an isolated member types only into their own agents' terminals. The live stream and the replay therefore reach different sets of members. This is by design, not a finding.
 
-A member with a pack gets no terminal push and no terminal frame. With logs read, the read route still shows the terminal screen (docs/security-audit.md, section 5).
+A member with a pack gets no terminal push and no terminal frame. With logs read, the read route still shows the terminal screen (docs/security-audit.md, section 7).
 
 ### Two doors to a file
 

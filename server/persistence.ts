@@ -1300,7 +1300,7 @@ export function saveRecentCwd(cwd: string) {
 // fold the .md content into the JSON and leave the .md in place as a one-time backup.
 //
 // The same file also carries deployment-level keys not edited via the UI
-// (currently `publicOrigin` - see docs/security-audit.md "Public origin"). Those keys
+// (currently `publicOrigin` - see docs/security-audit.md section 4.2). Those keys
 // are NOT part of OfficeSettings; `loadOfficeConfig`/`saveOfficeConfig`
 // only surface prompt + envFile + name + experimental settings to the
 // UI-mutated office state. Save uses

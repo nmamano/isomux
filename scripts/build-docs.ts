@@ -302,11 +302,11 @@ export const ACCESS_LEGACY_LINKS: Record<string, string> = {
   "connection-variables-and-directories":
     "/docs/llm-providers#connection-variables-and-directories",
   "personal-api-tokens": "/docs/developer-api#personal-api-tokens",
-  "state-files": "/docs/security-audit#state-files",
-  "cookie-semantics": "/docs/security-audit#cookie-semantics",
-  "bootstrap-window-exposure": "/docs/security-audit#bootstrap-window-exposure",
-  "trust-model-boundaries": "/docs/security-audit#trust-model-boundaries",
-  "operating-notes": "/docs/security-audit#wire-level-notes",
+  "state-files": "/docs/security-audit#81-state-files",
+  "cookie-semantics": "/docs/security-audit#42-browser-surface",
+  "bootstrap-window-exposure": "/docs/security-audit#43-first-owner",
+  "trust-model-boundaries": "/docs/security-audit#32-what-follows",
+  "operating-notes": "/docs/security-audit#42-browser-surface",
   "lobby-and-members-chat": "/docs#multiple-members",
 };
 
@@ -327,11 +327,25 @@ export const FEATURES_LEGACY_LINKS: Record<string, string> = {
   "desktop-chrome-extension": "/docs/browser-use",
 };
 
+// The access-internals appendix that the security audit cut (task 058ac11e).
+export const SECURITY_AUDIT_LEGACY_LINKS: Record<string, string> = {
+  "appendix-access-internals":
+    "/docs/security-audit#4-access-from-outside-the-office",
+  "state-files": "/docs/security-audit#81-state-files",
+  "cookie-semantics": "/docs/security-audit#42-browser-surface",
+  "link-lifetimes": "/docs/security-audit#41-credentials",
+  "public-origin": "/docs/security-audit#42-browser-surface",
+  "bootstrap-window-exposure": "/docs/security-audit#43-first-owner",
+  "trust-model-boundaries": "/docs/security-audit#32-what-follows",
+  "wire-level-notes": "/docs/security-audit#42-browser-surface",
+};
+
 export const LEGACY_LINKS: Record<string, Record<string, string>> = {
   [LANDING_SLUG]: FEATURES_LEGACY_LINKS,
   hosting: HOSTING_LEGACY_LINKS,
   "access-and-invites": ACCESS_LEGACY_LINKS,
   "hosting-reference": HOSTING_REFERENCE_LEGACY_LINKS,
+  "security-audit": SECURITY_AUDIT_LEGACY_LINKS,
 };
 
 function legacyLinksHtml(links: Record<string, string>): string {
