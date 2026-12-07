@@ -1,0 +1,81 @@
+{
+  "sources": [
+    {
+      "path": "server/persistence.ts",
+      "symbols": {
+        "loadSessionsMap": "077aa0554e71f57b842df64542fcd57ee09cb46ea3310a26aa8e0748bb254265",
+        "saveSessionsMap": "45dc8df557f50edb12ebeee2497cc7387c1834753e9e8fd4f25eae1a64154520",
+        "persistSessionFork": "124bb51821a3114165cc8277eba31e7700ee1352d1da12bb084aff2dec69fc19",
+        "accumulateSessionUsage": "cf60e0d3cd4fa23795557a1f10107a06ca60e8c17aa0fd29c7e0fc6baa183d7f",
+        "rollSessionUsageOnResume": "99fcc00537f5a338ba70b31e05e4c608a31fa020ed31c6d81c659eca25e2dcae",
+        "setResumeCostBase": "f525d19df28a723c9080c1061de47b60e8cd5a20775cb702ba0ef212c1114faf"
+      }
+    },
+    {
+      "path": "server/cronjob-persistence.ts",
+      "symbols": {
+        "loadRunSessionsMap": "ab361fed1bf7b1a48f3e738b480e19642a914748df4d72b0be026faad8c9c4b6",
+        "saveRunSessionsMap": "1bbb9f486b4f295679d1f54ff70dce738a584649e9d4cfd6dbc445ece089f42d",
+        "accumulateRunSessionUsage": "f93fe9d8a959597e35925163705d1330567ec8028fa4f816267fedf43439c9f0",
+        "rollRunSessionUsageOnResume": "41c22919da61bd9b1b381f2c2bfe73bf7c47155509bac69dc4f54414e8009036",
+        "persistRunSessionFork": "43b78341d22f6ca558874f5bd4147f23ce262db9be44db87b0c53c5e90ba7cc9"
+      }
+    },
+    {
+      "path": "server/usage-report.ts",
+      "symbols": {
+        "readAgentUsage": "2534abd96a767c1a73ff5a176c58fe97f271ede30a7625087ea74ea64dc43c15"
+      }
+    },
+    {
+      "path": "server/cronjob-manager.ts",
+      "symbols": {
+        "createCronjobManager.readCronjobLifetimeUsage": "814191896fecb797349f60f162fc8cb345c32a68cb4ff9b347bb53375fb73f5a",
+        "createCronjobManager.buildRunSessionOptions": "b42e0823c7e5f2260f2110f4d3bb5e8250d5c0a7f7417c19675495036ee481f6",
+        "createCronjobManager.consumeUntilTurnCompleted": "8fa766b729d9ff33d4f121bedb85215b55e5c62951bfde857eb1417d6e8fcc2f"
+      }
+    },
+    {
+      "path": "server/agent-manager.ts",
+      "symbols": {
+        "createAgentManager.createSession": "48a26b729a1804a6cd729156feb171bd355574c5e5754a33ec8ca328d19c44f3"
+      }
+    },
+    {
+      "path": "server/cwd-utils.ts",
+      "symbols": {
+        "claudeSessionRestoredCostUSD": "8676319d66d1dceb455adb745227dbaf148667379e9636f077e3ade2c7635639"
+      }
+    },
+    {
+      "path": "server/session-manager.ts",
+      "symbols": {
+        "SessionManager.consume": "73e51c884c6fa96f5664a398aad850ff1dd902b54efb678344625f19a9ea3bf4"
+      }
+    },
+    {
+      "path": "server/backends/claude.ts",
+      "symbols": {
+        "translateSDKMessage": "134c364a8b3786d93c8ba4d18184c62ca5eb79c21658966707491d45693e349b"
+      }
+    },
+    {
+      "path": "server/backends/codex/adapter.ts",
+      "symbols": {
+        "CodexSession.handleNotification": "7a9efd6829765e58708189a71bc52009691ac831fe76ba584205b31c93349bc6"
+      }
+    },
+    {
+      "path": "server/backends/opencode/transport.ts",
+      "symbols": {
+        "OpenCodeTransport.turnEmitter": "55e2c1dd52d88f6a2d16ba6fa0a186cf67c7e824a5f21f589ba43afcce97dd45"
+      }
+    },
+    {
+      "path": "server/session-usage.ts",
+      "symbols": {
+        "sessionUsageTotal": "e99d115b42633ded8e7208d7be5e36c6b4246db23d8b4f7b14527e12c8e973b8"
+      }
+    }
+  ]
+}
