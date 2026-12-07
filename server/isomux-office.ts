@@ -1529,8 +1529,11 @@ function officeSendBackground(
 // live.
 function wsPushAllowed(session: SessionLookup, kind: WsPushKind): boolean {
   const user = getUserById(session.userId);
+  // A gone record gets no push: a removal deletes the record before it
+  // closes the member's sockets.
+  if (!user) return false;
   return pushAllowedForPack(
-    user?.role === "member" ? user.pack : undefined,
+    user.role === "member" ? user.pack : undefined,
     kind,
   );
 }

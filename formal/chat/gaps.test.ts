@@ -6,9 +6,10 @@
 // DELETE_REMOVES_FILE: after a delete, the post's file is no longer served,
 // also not through a new post that names it, in a room chat and in a 1:1
 // chat alike (one flag for both).
-// DM_PUSH_NEEDS_LIVE_USER: a dm_* push skips a member whose user record is
-// gone, in the window of a removal before evictSessionsForUserId closes the
-// member's sockets.
+// DM_PUSH_NEEDS_LIVE_USER: an office-socket push skips a member whose user
+// record is gone (wsPushAllowed), in the window of a removal before
+// evictSessionsForUserId closes the member's sockets: a dm_* push, and the
+// removal's own pushes to a removed owner.
 // DM_WEB_PUSH_PACK_CUT: the web push of a new 1:1 message skips a recipient
 // whose pack has no 1:1 chat area.
 
@@ -22,7 +23,11 @@ import {
   type TestServer,
   type TestSocket,
 } from "../../server/test-support/harness.ts";
-import { deleteUserById, getUserByName } from "../../server/users.ts";
+import {
+  deleteUserById,
+  getUserByName,
+  setUserRoleById,
+} from "../../server/users.ts";
 import type { MembersChatMessage } from "../../shared/types.ts";
 import { parseConformanceBlock, str } from "../tla-literal.ts";
 
@@ -225,6 +230,67 @@ describe("Chat.tla gap flags", () => {
       (miaWs.messages as Msg[]).filter((m) => m.type === "room_chat_message"),
     ).toEqual([]);
     expect(TF(!reached)).toBe(flag("DM_PUSH_NEEDS_LIVE_USER"));
+  });
+
+  it("DM_PUSH_NEEDS_LIVE_USER: the removal of an owner pushes nothing to the removed owner's open socket", async () => {
+    const { srv, nil } = await office();
+    // A second owner, so the removal strands nobody.
+    const seeded = await srv.seedMember("Ona");
+    const ona: Member = {
+      session: seeded.rawSessionId,
+      name: seeded.username,
+      id: getUserByName(seeded.username)!.id,
+    };
+    expect(setUserRoleById(ona.id, "owner")).toBe(true);
+    const nilWs = await socketOf(srv, nil);
+    const onaWs = await socketOf(srv, ona);
+    const nilMark = nilWs.messages.length;
+    const onaMark = onaWs.messages.length;
+    // Users-list pushes: users_list goes to all, users_admin_list and
+    // removed_members to the owners.
+    const listKinds = ["users_list", "users_admin_list", "removed_members"];
+    const kindsAfter = (ws: TestSocket, mark: number) =>
+      (ws.messages.slice(mark) as Msg[])
+        .map((m) => String(m.type))
+        .filter((t) => listKinds.includes(t));
+
+    // The removal (office-users-routes.ts) deletes the record, pushes the
+    // new lists, and only then, after `await secretsChanged()`, closes the
+    // removed owner's sockets.
+    const del = await call(
+      srv,
+      nil,
+      "DELETE",
+      `/api/users/${encodeURIComponent(ona.name)}`,
+    );
+    expect(del.status).toBe(204);
+    // The enabling conditions: the removal's pushes went out (the other
+    // owner gets them), and the removed owner's socket was open until the
+    // eviction, which answers session_expired with ws.send.
+    await onaWs.waitFor("session_expired", 3000);
+    const deadline = Date.now() + 3000;
+    while (
+      kindsAfter(nilWs, nilMark).sort().join() !== [...listKinds].sort().join()
+    ) {
+      if (Date.now() > deadline) break;
+      await Bun.sleep(10);
+    }
+    expect(kindsAfter(nilWs, nilMark).sort()).toEqual([...listKinds].sort());
+
+    // Frames reach a socket in order: a push of the removal's lists to the
+    // removed owner would be there before session_expired.
+    const expiredAt = (onaWs.messages as Msg[]).findIndex(
+      (m) => m.type === "session_expired",
+    );
+    expect(expiredAt).toBeGreaterThanOrEqual(onaMark);
+    const reached = kindsAfter(onaWs, onaMark).sort();
+    // Without the check every list reaches the removed owner, the owners'
+    // lists too; with it, none does.
+    expect({ reached, flag: flag("DM_PUSH_NEEDS_LIVE_USER") }).toEqual(
+      flag("DM_PUSH_NEEDS_LIVE_USER") === "T"
+        ? { reached: [], flag: "T" }
+        : { reached: [...listKinds].sort(), flag: "F" },
+    );
   });
   it("DM_WEB_PUSH_PACK_CUT: a new 1:1 message's web push skips a recipient whose pack has no 1:1 chats", async () => {
     const { srv, pushed, nil, pau, mia } = await office();

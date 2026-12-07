@@ -231,7 +231,7 @@ PUSH_AREA == {
     <<"dm_read", "directMessages">>
 }
 \* pushAllowedForPack: the pack levels of the event's area that let it
-\* through ("full": no pack, also a user record that is gone).
+\* through ("full": no pack).
 PUSH_LEVELS == {"read", "write", "full"}
 \* How a new room gets its id (office-persistence.ts createRoom,
 \* OfficeState.createRoom, generateRoomId): random hex drawn until it is
@@ -242,12 +242,10 @@ ROOM_ID_SOURCE == "reserves-closed-chat-ids"
 \* The file routes stop serving a file that only deleted posts name; the
 \* file stays on disk for the export (members-chat.ts attachmentPath).
 DELETE_REMOVES_FILE == "T"
-\* A dm_* push checks that its recipient's user record is live
-\* (liveEmitDeps.sessionsForUser, wsPushAllowed). It tracks the push check,
-\* not the order of the removal: a fix that closes the sockets in the same
-\* synchronous block as deleteUserById closes the window and leaves this
-\* "F"; the drift check on office-users-routes.ts (sources.json) sees that.
-DM_PUSH_NEEDS_LIVE_USER == "F"
+\* A push of any kind to an office socket checks that its member's user
+\* record is live (wsPushAllowed). It tracks the push check, not the order
+\* of the removal: closing the sockets earlier would still leave this "F".
+DM_PUSH_NEEDS_LIVE_USER == "T"
 \* The web push of a new 1:1 message (memberDms post, deps.notify,
 \* webPushDelivery.onDirectMessage) checks the recipient's pack for the
 \* directMessages area.
@@ -396,7 +394,9 @@ SrvCanAccess(u, r) ==
     THEN <<TF(role[u] = "owner"), TF(r # L /\ r \in grants[u]), TF(r = L)>>
             \in ROOM_ACCESS_ROOM
     ELSE NO_USER_ROOM_ACCESS = "T"
-PushOk(u, area) == ~live[u] \/ EffLvl(u, area) \in PUSH_LEVELS
+PushOk(u, area) ==
+    IF live[u] THEN EffLvl(u, area) \in PUSH_LEVELS
+    ELSE DM_PUSH_NEEDS_LIVE_USER = "F" \/ Bug("pushGoneRecord")
 RoomFanout(r) ==
     {u \in Members : sock[u]
         /\ (SrvCanAccess(u, r) \/ Bug("fanoutNoAccess"))
@@ -406,7 +406,6 @@ RoomFanout(r) ==
 \* filter.
 UserSockets(u, area) ==
     IF sock[u] /\ (PushOk(u, area) \/ Bug("dmFanoutNoPack"))
-       /\ (DM_PUSH_NEEDS_LIVE_USER = "T" => live[u])
     THEN {u} ELSE {}
 
 \* memberDms pairOf: the caller's record is live and the caller is one of
@@ -947,13 +946,11 @@ RoomPushOnlyAccess ==
         \A u \in last.pushTo :
             PolPush(u, last.room) \/ ExpiryExcuse(u, last.room)
 
-\* A removed member reads nothing and gets no push or web push. Gap
-\* "dmRemovalWindow": a dm_* push to the removed member's socket before
-\* the eviction.
+\* A removed member reads nothing and gets no push or web push, also
+\* before the eviction closes their sockets.
 RemovedReadsNothing ==
     /\ last.id # NoId => live[Mem(last.id)]
-    /\ \A u \in last.pushTo \cup last.notify :
-        live[u] \/ (Gap("dmRemovalWindow") /\ last.op \in DmOps /\ removing[u])
+    /\ \A u \in last.pushTo \cup last.notify : live[u]
 
 \* Only the post's author changes it, or an office owner deletes it.
 ChatChangeOnlyAuthor ==
@@ -984,14 +981,12 @@ DmOnlyPair ==
 
 \* A dm_* event reaches only a socket of a live member with a live session
 \* and the 1:1 chat area (the window aside), and a web push only a live
-\* member with the area. Gap "dmRemovalWindow": a push to the removed
-\* member's socket before the eviction. Gap "dmWebPushNoPack": the web
-\* push ignores the pack.
+\* member with the area. Gap "dmWebPushNoPack": the web push ignores the
+\* pack.
 DmPushOnlyAccess ==
     last.op \in DmOps =>
         /\ \A u \in last.pushTo :
             \/ PolDmPush(u) \/ DmExpiryExcuse(u)
-            \/ Gap("dmRemovalWindow") /\ removing[u]
         /\ \A u \in last.notify :
             PolDmNotify(u) \/ (Gap("dmWebPushNoPack") /\ live[u])
 
@@ -1089,5 +1084,4 @@ W_DmPrivEditManagerMsg == ~(last.op = "dmEdit" /\ last.id.k = "agent")
 W_DmPushExpired == ~(last.op \in DmOps /\ \E u \in last.pushTo : sess[u] = "expired")
 W_DmNotifyPacked == ~(last.op = "dmPost"
                       /\ \E u \in last.notify : EffLvl(u, "directMessages") = "none")
-W_DmRemovalPush == ~(last.op \in DmOps /\ \E u \in last.pushTo : removing[u])
 ===============================================================================
