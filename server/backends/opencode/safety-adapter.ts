@@ -1,4 +1,5 @@
 import {
+  CHECK_FAILED,
   evaluateProposedAction,
   type PolicyDecision,
   type ProposedAction,
@@ -88,9 +89,11 @@ export function evaluateOpenCodePermission(
     }
     return { kind: "policy", decision: decision! };
   } catch {
-    // One malformed call is local, but an adapter or pin-shape fault can affect
-    // every call and stop every OpenCode agent. Keep that larger blast radius
-    // working and visible; a real policy deny below still rejects the request.
-    return { kind: "fail_open", warning: SAFETY_WARNING };
+    // A check that throws refuses the call. A request that names nothing
+    // to check (above) runs, and the plugin's execute.before still checks it.
+    return {
+      kind: "policy",
+      decision: { decision: "deny", reason: CHECK_FAILED },
+    };
   }
 }

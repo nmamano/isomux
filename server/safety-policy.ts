@@ -113,6 +113,11 @@ export const STATE_PATH_EXCLUSIONS: Readonly<Record<string, string>> = {
 export type PolicyDecision =
   { decision: "allow" } | { decision: "deny"; reason: string };
 
+// The reason of a call an engine's hook refuses because its check failed: a
+// hook that cannot check a call never lets it run.
+export const CHECK_FAILED =
+  "Isomux could not check this tool call, so it did not run.";
+
 export type ProposedAction =
   | { kind: "shell"; command: unknown }
   | { kind: "read-files"; toolName: string; input: unknown }

@@ -3511,7 +3511,7 @@ export class CodexSession implements BackendSession {
     let refusal: CodexRefusal | null = null;
     let fault = run?.status === "failed";
     for (const entry of entries) {
-      if (entry.text === SAFETY_WARNING || entry.kind === "error") fault = true;
+      if (entry.kind === "error") fault = true;
       if (entry.kind !== "warning") continue;
       const parsed: CodexRefusal | null =
         blocked && typeof entry.text === "string" && !refusal

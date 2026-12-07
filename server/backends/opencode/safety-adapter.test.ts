@@ -3,6 +3,7 @@ import { join, relative } from "node:path";
 import { STATE_ROOT } from "../../config.ts";
 import { SAFETY_WARNING } from "../codex/safety-hook.ts";
 import {
+  CHECK_FAILED,
   evaluateProposedAction,
   type ProposedAction,
 } from "../../safety-policy.ts";
@@ -115,11 +116,15 @@ describe("OpenCode safety adapter", () => {
     });
   });
 
-  it("fails open with the shared visible warning when evaluation throws", () => {
+  // A hook that cannot check a call never lets it run (task 794e92ce).
+  it("denies a request whose check throws", () => {
     expect(
       evaluateOpenCodePermission(permission(), cwd, () => {
         throw new Error("mutant evaluator fault");
       }),
-    ).toEqual({ kind: "fail_open", warning: SAFETY_WARNING });
+    ).toEqual({
+      kind: "policy",
+      decision: { decision: "deny", reason: CHECK_FAILED },
+    });
   });
 });

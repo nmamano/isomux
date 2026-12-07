@@ -8,6 +8,7 @@ import type {
   PreToolUseHookInput,
 } from "@anthropic-ai/claude-agent-sdk";
 import {
+  CHECK_FAILED,
   evaluateProposedAction,
   type FolderConfinement,
   type PolicyDecision,
@@ -143,29 +144,39 @@ function callbackFor(
   officeCalls = false,
 ): HookCallback {
   const { codexHome, confine, onDeny, shellHome, repeats } = settings;
+  // Never rejects: a check that throws refuses the call.
   return async (input) => {
     const hookInput = input as PreToolUseHookInput;
-    const decision = evaluateProposedAction(toAction(hookInput), {
-      cwd: hookInput.cwd,
-      codexHome,
-      ...(shellHome ? { shellHome } : {}),
-      ...(confine ? { confine } : {}),
-    });
-    if (decision.decision === "allow") {
-      repeats.allow(hookInput);
-      if (officeCalls && officeCallAllowed(hookInput, confine))
-        return OFFICE_CALL_ALLOW;
-      return {};
+    let decision: PolicyDecision;
+    try {
+      decision = evaluateProposedAction(toAction(hookInput), {
+        cwd: hookInput.cwd,
+        codexHome,
+        ...(shellHome ? { shellHome } : {}),
+        ...(confine ? { confine } : {}),
+      });
+      if (decision.decision === "allow") {
+        repeats.allow(hookInput);
+        if (officeCalls && officeCallAllowed(hookInput, confine))
+          return OFFICE_CALL_ALLOW;
+        return {};
+      }
+    } catch {
+      decision = { decision: "deny", reason: CHECK_FAILED };
     }
     const stop = repeats.deny(hookInput);
     const reason = stop
       ? `${decision.reason} ${REPEAT_REFUSAL_STOP}`
       : decision.reason;
-    onDeny?.({
-      toolUseId: hookInput.tool_use_id,
-      toolName: hookInput.tool_name,
-      reason,
-    });
+    try {
+      onDeny?.({
+        toolUseId: hookInput.tool_use_id,
+        toolName: hookInput.tool_name,
+        reason,
+      });
+    } catch {
+      // The card is lost; the refusal stands.
+    }
     const denied = toClaudeDecision({ decision: "deny", reason });
     return stop
       ? { ...denied, continue: false, stopReason: REPEAT_REFUSAL_STOP }

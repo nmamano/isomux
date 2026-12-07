@@ -15,7 +15,7 @@ import { join, sep } from "path";
 import { STATE_ROOT } from "./config.ts";
 import { createSafetyHooks } from "./safety-hooks.ts";
 import { isOfficeApiCall } from "./office-api-call.ts";
-import type { FolderConfinement } from "./safety-policy.ts";
+import { CHECK_FAILED, type FolderConfinement } from "./safety-policy.ts";
 import { REPEAT_REFUSAL_STOP } from "./repeat-refusal.ts";
 
 const realStateRoot = join(homedir(), ".isomux");
@@ -1292,6 +1292,52 @@ describe("a refusal reaches onDeny", () => {
     });
     expect(denied.length).toBe(1);
     expect(heard).toMatchObject([{ toolUseId: "toolu-7", toolName: "Read" }]);
+  });
+
+  // A hook that cannot check a call never lets it run, and the refusal
+  // shows as any other (task 794e92ce). The command cannot be read, so the
+  // check faults.
+  it("denies a call whose check throws, and hears it", async () => {
+    const toolInput = {
+      get command(): string {
+        throw new Error("unreadable input");
+      },
+    };
+    const { heard, denied } = await run("Bash", toolInput);
+    expect(denied).toEqual([
+      expect.objectContaining({
+        permissionDecision: "deny",
+        permissionDecisionReason: CHECK_FAILED,
+      }),
+    ]);
+    expect(heard).toEqual([
+      { toolUseId: "toolu-7", toolName: "Bash", reason: CHECK_FAILED },
+    ]);
+  });
+
+  it("still refuses when onDeny throws", async () => {
+    const [hook] = (
+      createSafetyHooks(undefined, undefined, () => {
+        throw new Error("card lost");
+      }).PreToolUse ?? []
+    )
+      .filter((m) => m.matcher === "Bash")
+      .flatMap((m) => m.hooks);
+    const out = await hook!(
+      {
+        hook_event_name: "PreToolUse",
+        tool_name: "Bash",
+        tool_input: { command: "rm -rf ~" },
+        tool_use_id: "toolu-8",
+        cwd: "/tmp/probe",
+      } as unknown as Parameters<HookCallback>[0],
+      "toolu-8",
+      { signal: new AbortController().signal },
+    );
+    expect(
+      (out as { hookSpecificOutput?: Record<string, unknown> })
+        .hookSpecificOutput?.permissionDecision,
+    ).toBe("deny");
   });
 
   it("hears nothing for an allowed call", async () => {

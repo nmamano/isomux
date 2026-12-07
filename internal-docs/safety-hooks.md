@@ -94,13 +94,15 @@ The stop only adds to a refusal: a count that fails (an input that does not seri
 
 ## Failure behavior
 
-Codex fails open when a hook executable is missing, exits with an error, times out, or returns an invalid result. Isomux surfaces the same signed transcript warning when it detects a caught checker fault or a technical `hook/completed` failure:
+A hook that cannot check a call refuses it with "Isomux could not check this tool call, so it did not run." (`CHECK_FAILED`), on every engine: the Claude callback, the Codex hook (input that is not a PreToolUse envelope, a confinement that does not read, a check that throws) and the OpenCode permission adapter. The OpenCode plugin's `execute.before` rethrows, and OpenCode fails the call.
+
+Codex itself fails open when a hook executable is missing, exits with an error, times out, or returns an invalid result. Isomux shows this transcript warning when it sees such a technical `hook/completed` failure:
 
 > Isomux safety check skipped: Isomux could not run its safety check on this tool call, so the call ran unchecked. Tell the office owner and check the Isomux service logs.
 
 No Codex App Server starts after a pre-spawn hook setup failure (artifact, repair, hook configuration, trust measurement): not an office agent's session, not an isolated member's (member-os-user-design.md, 2d-i), and not the office's own clients (the sign-in card, the usage reading, the model list, the sign-in renewal). The start throws "Codex not started: Isomux could not set up its safety check for this agent", which an agent shows at its first send and the sign-in card shows as unavailable. A process other than the office server that finds a stale hook refuses with its own message, described above. The hook config step logs only its cause; the preflight logs the cause and the refusal, so the office owner can tell artifact, repair, hook configuration, trust, and unexpected failures apart. The next start tries the whole setup again.
 
-OpenCode also fails open when a permission envelope no longer matches the pinned contract or its adapter throws. Isomux answers the owned request once and puts the same warning in the transcript, at most once per turn. The agent then works without Isomux enforcement. That degraded state is the OpenCode coverage that existed before this adapter, so it is not a regression from the prior status quo. A real policy denial still rejects the call.
+An OpenCode permission request that names nothing the policy can check (an action that is not a string, a shell request with no command, an edit with no files) runs: Isomux answers it once and puts the same warning in the transcript, at most once per turn. The plugin's `execute.before` still checks the call.
 
 An event without a permission request id is different: Isomux cannot answer it without guessing ownership. It shows a transport warning and fails the turn instead of claiming an allow or leaving the turn parked. A malformed event is isolated from later valid events.
 

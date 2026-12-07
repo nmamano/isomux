@@ -2,6 +2,7 @@
 
 import { isAbsolute } from "path";
 import {
+  CHECK_FAILED,
   evaluateProposedAction,
   type PolicyDecision,
   type ProposedAction,
@@ -157,6 +158,7 @@ export function evaluateCodexHookEnvelope(
   value: unknown,
   codexHome: string | undefined = process.env.CODEX_HOME,
   confine: CodexConfine | null = null,
+  evaluate: typeof evaluateProposedAction = evaluateProposedAction,
 ): CodexHookOutput {
   const input = parseEnvelope(value);
   const cwdValid =
@@ -164,7 +166,7 @@ export function evaluateCodexHookEnvelope(
     input.cwd.length > 0 &&
     isAbsolute(input.cwd);
   return policyDecisionToCodexOutput(
-    evaluateProposedAction(codexEnvelopeToAction(input), {
+    evaluate(codexEnvelopeToAction(input), {
       cwd: input.cwd,
       codexHome,
       ...(confine ? { confine } : {}),
@@ -174,37 +176,44 @@ export function evaluateCodexHookEnvelope(
   );
 }
 
-export const CONFINED_CHECK_FAILED =
-  "Isomux could not check this tool call, so it did not run.";
+// The deny of a call the hook could not check. A call that names itself
+// still gets its refusal report, so the chat shows its refused card.
+function checkFailed(input: string): CodexHookOutput {
+  let report: string | undefined;
+  try {
+    report = refusalReport(parseEnvelope(JSON.parse(input)));
+  } catch {
+    report = undefined;
+  }
+  return policyDecisionToCodexOutput(
+    { decision: "deny", reason: CHECK_FAILED },
+    undefined,
+    report,
+  );
+}
 
-// Under a confinement (CODEX_CONFINE_ENV set in `env`), any error denies the
-// call. Without one, an error lets the call run with a warning.
+// Any error denies the call: input that is no PreToolUse envelope, a
+// confinement that does not read, a check that throws.
 export function handleCodexHookInput(
   input: string,
   env: Record<string, string | undefined> = process.env,
+  evaluate: typeof evaluateProposedAction = evaluateProposedAction,
 ): CodexHookOutput {
   let confine: CodexConfine | null;
   try {
     confine = readCodexConfine(env);
   } catch {
-    return policyDecisionToCodexOutput({
-      decision: "deny",
-      reason: CONFINED_CHECK_FAILED,
-    });
+    return checkFailed(input);
   }
   try {
     return evaluateCodexHookEnvelope(
       JSON.parse(input),
       env.CODEX_HOME,
       confine,
+      evaluate,
     );
   } catch {
-    return confine
-      ? policyDecisionToCodexOutput({
-          decision: "deny",
-          reason: CONFINED_CHECK_FAILED,
-        })
-      : { systemMessage: SAFETY_WARNING };
+    return checkFailed(input);
   }
 }
 

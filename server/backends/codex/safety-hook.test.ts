@@ -32,6 +32,7 @@ import {
   codexHookMcpToolName,
 } from "./confine-env.ts";
 import { FOLDER_FILES_MCP_SERVER } from "../../folder-mcp-endpoint.ts";
+import { CHECK_FAILED } from "../../safety-policy.ts";
 import { INTEL_MAC } from "../../test-support/platform.ts";
 
 type Envelope = {
@@ -265,16 +266,35 @@ describe("standalone Codex safety hook", () => {
     expect(JSON.stringify(deniedOutput)).toContain(MISSING_CWD_WARNING);
   });
 
-  it("allows and warns on malformed technical input", async () => {
-    expect(handleCodexHookInput("not json")).toEqual({
-      systemMessage: SAFETY_WARNING,
-    });
+  // A hook that cannot check a call never lets it run (task 794e92ce).
+  const checkFailed = {
+    hookSpecificOutput: {
+      permissionDecision: "deny",
+      permissionDecisionReason: CHECK_FAILED,
+    },
+  };
+
+  it("denies malformed technical input", async () => {
+    for (const input of ["not json", "{}", JSON.stringify({ tool_name: 7 })]) {
+      const output = handleCodexHookInput(input, {});
+      expect({ input, output }).toMatchObject({ input, output: checkFailed });
+      expect(JSON.stringify(output)).not.toContain(SAFETY_WARNING);
+    }
     const result = await runExecutable("not json");
     expect(result.exitCode).toBe(0);
     expect(result.stderr).toBe("");
-    expect(JSON.parse(result.stdout)).toEqual({
-      systemMessage: SAFETY_WARNING,
+    expect(JSON.parse(result.stdout)).toMatchObject(checkFailed);
+  });
+
+  it("denies a call whose check throws", () => {
+    const input = JSON.stringify(envelope("Bash", { command: "ls" }));
+    // The control: the same call with the real check runs.
+    expect(handleCodexHookInput(input, {})).toEqual({});
+    const output = handleCodexHookInput(input, {}, () => {
+      throw new RangeError("Maximum call stack size exceeded.");
     });
+    expect(output).toMatchObject(checkFailed);
+    expect(JSON.stringify(output)).not.toContain(SAFETY_WARNING);
   });
 
   it("denies a valid patch whose paths cannot be determined", () => {
@@ -561,16 +581,13 @@ describe("the Codex hook under a folder confinement", () => {
       });
     }
     // The control: no confinement, the same AGENTS.md patch and the shell
-    // pass, and malformed input warns.
+    // pass.
     expect(
       handleCodexHookInput(patch("*** Add File: AGENTS.md", "+x"), {}),
     ).toEqual({});
     expect(
       decision(handleCodexHookInput(at("Bash", { command: "ls" }), {})),
     ).toBe("allow");
-    expect(handleCodexHookInput("not json", {})).toEqual({
-      systemMessage: SAFETY_WARNING,
-    });
   });
 
   it("the built hook reads the confinement from its environment", async () => {
@@ -656,6 +673,24 @@ describe("the Codex hook's refusal report", () => {
     expect(
       reportOf(evaluateCodexHookEnvelope(withId("apply_patch", patchInput))),
     ).toMatchObject({ toolName: "apply_patch", toolInput: patchInput });
+  });
+
+  it("reports a call it could not check, so the chat shows its refused card", () => {
+    const output = handleCodexHookInput(
+      JSON.stringify(withId("Bash", { command: "ls" })),
+      {},
+      () => {
+        throw new Error("mutant evaluator fault");
+      },
+    );
+    expect(denyOf(output)).toMatchObject({
+      permissionDecision: "deny",
+      permissionDecisionReason: CHECK_FAILED,
+    });
+    expect(reportOf(output)).toMatchObject({
+      toolUseId: "call_d0",
+      toolName: "Bash",
+    });
   });
 
   it("reports nothing for an allowed call, and nothing without a call id", () => {
