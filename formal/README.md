@@ -16,7 +16,7 @@ The nightly also re-runs each model whose folder, `formal/tla-literal.ts` or cop
 
 The allow/deny rules of the policy core are checked apart from these models: their Cedar properties (`server/policy/proofs.ts`) run in CI (`internal-docs/policy-core-design.md`).
 
-Section 9 of `docs/security-audit.md` tells outside readers what these models and the Cedar properties prove. Update it when a model is added, removed or changes what it proves. The push gate model checks our own process, not the product, and stays out of it.
+Section 9 of `docs/security-audit.md` tells outside readers what the security models and the Cedar properties prove: the models of who can get access to an office, or of what an identity can do in it. Update it when such a model is added, removed or changes what it proves. These models stay out: turns and opencode-retry (one agent's message delivery and retries), update (a self-hosted update ends on one release) and push-gate (our own process, not the product).
 
 A row links its model's findings and gives no count: the count lives in the model's README.
 
