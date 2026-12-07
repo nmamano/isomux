@@ -10,6 +10,12 @@
 // nothing is locked again: an outage, a rejected secret or a full account
 // show in Settings and refuse new adds only.
 //
+// An office that leaves an account (an uncheck, or a paste of another
+// account's secret) sends members 0 with the old secret. When that call
+// does not get through, the office keeps the old secret and its office id
+// in secrets/enterprise-seats-leaving.json and sends the 0 again at each
+// check-in, until the account answers ok or refuses the secret.
+//
 // One object per office (createEnterpriseSeats), so the test harness never
 // inherits state from a previous boot.
 
@@ -98,16 +104,20 @@ export interface EnterpriseSeats {
   available(): boolean;
   view(): EnterpriseView;
   locked(): boolean;
-  // Box on: locked until a secret is accepted. Box off: a best-effort
-  // members=0 call, then the secret and the accepted state go.
+  // Box on: locked until a secret is accepted. Box off: a members=0 call
+  // (kept for the check-ins when it does not get through), then the secret
+  // and the accepted state go.
   setEnabled(enabled: boolean): Promise<EnterpriseView>;
-  // The first join (add=false). Only a 200 stores the secret.
+  // The first join (add=false). Only a 200 stores the secret; then a
+  // members=0 call with the secret it replaces, as for an uncheck.
   pasteSecret(secret: string): Promise<EnterpriseOutcome<EnterpriseView>>;
   // Runs `add` after a seat is granted (or the service is unreachable).
   // Calls go one at a time; the count is read inside the lock.
   takeSeat<T>(add: () => T | Promise<T>): Promise<EnterpriseOutcome<T>>;
   // Fire and forget: add=false with the count at send time.
   release(): void;
+  // The members=0 calls still owed to old accounts, then add=false with
+  // the count.
   checkIn(): Promise<EnterpriseView>;
 }
 
@@ -208,6 +218,49 @@ interface Stored {
 }
 type EnterpriseConnected = NonNullable<EnterpriseViewRes["connected"]>;
 
+// An old secret whose account still counts this office, with the office id
+// that account counted.
+interface Leaving {
+  secret: string;
+  office: string;
+}
+const OFFICE_ID = /^[0-9a-f]{32}$/;
+
+// A damaged file reads as empty: it must never stop the boot. An entry that
+// cannot go in a header, or has no valid office id, is left out: its call
+// could never get through. The error name only: the parser quotes the text
+// it stopped at, and the file holds secrets.
+function loadLeaving(path: string): { entries: Leaving[]; dropped: boolean } {
+  if (!existsSync(path)) return { entries: [], dropped: false };
+  try {
+    const raw: unknown = JSON.parse(readFileSync(path, "utf8"));
+    if (!Array.isArray(raw)) return { entries: [], dropped: true };
+    const entries: Leaving[] = [];
+    for (const e of raw as unknown[]) {
+      const r = (e ?? {}) as Record<string, unknown>;
+      const secret =
+        typeof r.secret === "string" ? headerSafeSecret(r.secret) : null;
+      const office = r.office;
+      if (
+        secret === null ||
+        secret !== r.secret ||
+        typeof office !== "string" ||
+        !OFFICE_ID.test(office) ||
+        entries.some((x) => x.secret === secret && x.office === office)
+      )
+        continue;
+      entries.push({ secret, office });
+    }
+    return { entries, dropped: entries.length !== raw.length };
+  } catch (err) {
+    console.error(
+      "[enterprise-seats] the file of old secrets is damaged; it reads as empty:",
+      err instanceof Error ? err.name : "error",
+    );
+    return { entries: [], dropped: true };
+  }
+}
+
 const OFF: Stored = {
   enabled: false,
   officeId: null,
@@ -229,7 +282,7 @@ function loadStored(path: string): Stored {
     return {
       enabled: raw.enabled === true,
       officeId:
-        typeof raw.officeId === "string" && /^[0-9a-f]{32}$/.test(raw.officeId)
+        typeof raw.officeId === "string" && OFFICE_ID.test(raw.officeId)
           ? raw.officeId
           : null,
       accepted:
@@ -254,6 +307,11 @@ export function createEnterpriseSeats(
 ): EnterpriseSeats {
   const statePath = join(deps.stateRoot, "enterprise-seats.json");
   const secretPath = join(deps.stateRoot, "secrets", "enterprise-seats.key");
+  const leavingPath = join(
+    deps.stateRoot,
+    "secrets",
+    "enterprise-seats-leaving.json",
+  );
   const url = deps.url ?? ENTERPRISE_SEATS_URL;
   const timeoutMs = deps.timeoutMs ?? ENTERPRISE_SEATS_TIMEOUT_MS;
   const now = deps.now ?? Date.now;
@@ -281,10 +339,13 @@ export function createEnterpriseSeats(
     atomicWriteFileSync(statePath, JSON.stringify(stored, null, 2), 0o600);
   };
 
-  const writeSecret = (value: string) => {
+  const secretsDir = () => {
     const dir = join(deps.stateRoot, "secrets");
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     chmodSync(dir, 0o700);
+  };
+  const writeSecret = (value: string) => {
+    secretsDir();
     atomicWriteFileSync(secretPath, value, 0o600);
     secret = value;
   };
@@ -292,6 +353,27 @@ export function createEnterpriseSeats(
     rmSync(secretPath, { force: true });
     secret = null;
   };
+
+  const setLeaving = (next: Leaving[]) => {
+    leaving = next;
+    if (leaving.length === 0) {
+      rmSync(leavingPath, { force: true });
+      return;
+    }
+    secretsDir();
+    atomicWriteFileSync(leavingPath, JSON.stringify(leaving), 0o600);
+  };
+  const loaded = loadLeaving(leavingPath);
+  let leaving = loaded.entries;
+  if (loaded.dropped) {
+    try {
+      setLeaving(leaving);
+    } catch {
+      console.error(
+        "[enterprise-seats] the file of old secrets cannot be written",
+      );
+    }
+  }
 
   // One seat call at a time, in order. A step that throws does not stop the
   // ones after it.
@@ -302,16 +384,47 @@ export function createEnterpriseSeats(
     return run;
   };
 
-  const call = (members: number, add: boolean, withSecret = secret) =>
+  const call = (
+    members: number,
+    add: boolean,
+    withSecret = secret,
+    office = stored.officeId,
+  ) =>
     seatCall({
       url,
       secret: withSecret ?? "",
-      office: stored.officeId ?? "",
+      office: office ?? "",
       members,
       add,
       timeoutMs,
       fetchImpl: deps.fetchImpl,
     });
+
+  // members=0 with an old secret, so its account stops counting this
+  // office. True when the call did not get through (no answer, a rate
+  // limit): the office sends it again at the next check-in. Any other
+  // answer ends it; after a refusal IT removes the office on the account
+  // page.
+  const zeroOld = async (old: Leaving): Promise<boolean> => {
+    const r = await call(0, false, old.secret, old.office);
+    if (r.kind === "ok") return false;
+    const again = r.kind === "unreachable" || r.reason === "rate_limited";
+    console.error(
+      "[enterprise-seats] the old account did not take the office's count of 0:",
+      r.kind === "refused" ? r.reason : r.kind,
+      again ? "(sent again at the next check-in)" : "(not sent again)",
+    );
+    return again;
+  };
+  const leave = async (old: Leaving) => {
+    if (await zeroOld(old))
+      setLeaving([
+        ...leaving.filter(
+          (x) => !(x.secret === old.secret && x.office === old.office),
+        ),
+        old,
+      ]);
+  };
 
   // What a call on the stored secret tells Settings. A seats_full or a
   // rate_limited answers that one request only.
@@ -387,16 +500,10 @@ export function createEnterpriseSeats(
             });
           return view();
         }
-        // Free the office's seats on the account first; IT would otherwise
-        // remove the office by hand.
-        if (stored.enabled && stored.accepted && secret) {
-          const r = await call(0, false);
-          if (r.kind !== "ok")
-            console.error(
-              "[enterprise-seats] the service did not take the uncheck:",
-              r.kind === "refused" ? r.reason : r.kind,
-            );
-        }
+        // Free the office's seats on the account first. With no secret file
+        // there is nothing to send: IT removes the office by hand.
+        if (stored.enabled && stored.accepted && secret && stored.officeId)
+          await leave({ secret, office: stored.officeId });
         dropSecret();
         save({ ...stored, enabled: false, accepted: null, problem: null });
         return view();
@@ -414,12 +521,23 @@ export function createEnterpriseSeats(
         if (r.kind === "refused") return refusal(r);
         if (r.kind === "unreachable")
           return { ok: false, reason: "unreachable" };
+        // The secret it replaces. A different secret that still works is
+        // another account: an account has one live secret at a time.
+        const old =
+          secret && secret !== candidate && stored.officeId
+            ? { secret, office: stored.officeId }
+            : null;
         writeSecret(candidate);
         save({
           ...stored,
           accepted: { ...r.answer, checkedAt: now() },
           problem: null,
         });
+        // This paste set the count: a 0 still owed to this account would
+        // undo it.
+        if (leaving.some((x) => x.secret === candidate))
+          setLeaving(leaving.filter((x) => x.secret !== candidate));
+        if (old) await leave(old);
         return { ok: true, value: view() };
       });
     },
@@ -450,6 +568,11 @@ export function createEnterpriseSeats(
 
     checkIn() {
       return serial(async () => {
+        if (leaving.length > 0) {
+          const again: Leaving[] = [];
+          for (const old of leaving) if (await zeroOld(old)) again.push(old);
+          setLeaving(again);
+        }
         if (active() && secret) note(await call(deps.countMembers(), false));
         return view();
       });

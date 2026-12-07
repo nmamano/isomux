@@ -138,9 +138,12 @@ witnesses=(
   MembersSeats:seatFull MembersSeats:seatUnreachable MembersSeats:seatRefused
   MembersSeats:seatNoSecret MembersSeats:releaseOk MembersSeats:releaseFailed
   MembersSeats:releaseNoCall MembersSeats:env MembersOwners:deleteRefused
-  MembersBox:settings MembersBox:on MembersBox:offOk MembersBox:offFailed
-  MembersBox:offNoSecret MembersBox:offPlain MembersBox:paste
-  MembersBox:pasteOther MembersBox:pasteOff MembersBox:pasteFailed
+  MembersBox:settings MembersBox:on MembersBox:offOk MembersBox:offKept
+  MembersBox:offRefused MembersBox:offNoSecret MembersBox:offPlain
+  MembersBox:paste MembersBox:pasteOther MembersBox:pasteNoSecret
+  MembersBox:pasteZerook MembersBox:pasteZerokept MembersBox:pasteZerodropped
+  MembersBox:retryok MembersBox:retrykept MembersBox:retrydropped
+  MembersBox:pasteOff MembersBox:pasteFailed
   MembersBox:seatOff MembersBox:seatLocked
   MembersOwnersOff:seatOff MembersOwnersOff:releaseNoCall MembersOwnersOff:on
   MembersOwnersOff:offPlain MembersOwnersOff:seatLocked
@@ -163,11 +166,14 @@ mutants=(
   'agentPromotes:"agentPromotes":MembersOwners:OwnerByRules'
   'claimWithOwner:"claimWithOwner":MembersLegacy:OwnerByRules'
   'boxNoOwner:"boxNoOwner":MembersLegacy:BoxOnHasOwner'
+  'uncheckDrops:"uncheckDrops":MembersBox:CountedOnceOff'
+  'pasteNoZero:"pasteNoZero":MembersBox:CountedOnceOff'
+  'pasteKeepsLeaving:"pasteKeepsLeaving":MembersBox:LeavingOnlyOld'
 )
 
 # <label>:<base cfg>:<property>:<the gaps still excused>. Each gap's own
 # model breaks its property once its excuse goes.
-ALLGAPS='"staleCaller","pasteOther","uncheckFails","uncheckNoSecret"'
+ALLGAPS='"staleCaller","secretFileLost","oldSecretRefused"'
 without() { echo "$ALLGAPS" | tr ',' '\n' | grep -v "\"$1\"" | paste -sd, -; }
 gaps=(
   "staleCaller:MembersOwners:AddByLiveCaller"
@@ -175,9 +181,8 @@ gaps=(
   "staleCaller:MembersOwners:RemoveByLiveCaller"
   "staleCaller:MembersOwnersOff:AddByLiveCaller"
   "staleCaller:MembersOwnersOff:RemoveByLiveCaller"
-  "pasteOther:MembersBox:CountedOnceOff"
-  "uncheckFails:MembersBox:CountedOnceOff"
-  "uncheckNoSecret:MembersBox:CountedOnceOff"
+  "secretFileLost:MembersBox:CountedOnceOff"
+  "oldSecretRefused:MembersBox:CountedOnceOff"
 )
 
 if [ $# -gt 0 ]; then

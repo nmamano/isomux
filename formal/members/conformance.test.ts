@@ -9,8 +9,11 @@
 // row says: which answers are which refusal (REFUSAL_BY_STATUS,
 // SEAT_REFUSALS), which refusals mark the secret (SECRET_PROBLEMS), whether
 // takeSeat calls and adds (TAKESEAT), the call each step sends (SEAT_CALLS),
-// in which box states it sends it (STEP_CALLS_IN), and that a failed uncheck
-// still turns the box off (UNCHECK_ENDS_OFF).
+// in which box states it sends it (STEP_CALLS_IN), that a failed uncheck
+// still turns the box off (UNCHECK_ENDS_OFF), in which box states a paste
+// then sends 0 with the old secret (PASTE_ZEROES_OLD_IN), and after which
+// answers to a 0 with an old secret the office sends it again
+// (LEAVING_KEEPS).
 //
 // INVITE_KINDS against the InviteKind type: KIND_KEYS below must name every
 // kind (the type check fails otherwise), and the block must equal it.
@@ -122,14 +125,23 @@ type Answer =
   | { kind: "throw" }
   | { kind: "hang" };
 
-// A fetch that records each call's body and answers with `answer`.
-function fakeFetch(answer: () => Answer, sent: SentCall[]): typeof fetch {
+// A fetch that records each call's body (and in `secrets`, the secret it
+// carried) and answers with `answer` for that secret.
+function fakeFetch(
+  answer: (secret: string) => Answer,
+  sent: SentCall[],
+  secrets: string[] = [],
+): typeof fetch {
   return (async (_url: unknown, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body)) as SentCall & {
       office: string;
     };
+    const secret = String(
+      (init?.headers as Record<string, string>).Authorization,
+    ).replace(/^Bearer /, "");
     sent.push({ members: body.members, add: body.add });
-    const a = answer();
+    secrets.push(secret);
+    const a = answer(secret);
     if (a.kind === "throw") throw new Error("network down");
     if (a.kind === "hang")
       return new Promise<Response>((_resolve, reject) =>
@@ -199,7 +211,7 @@ afterEach(() => {
 // writes it, with a fake service.
 function boxIn(
   state: BoxState,
-  answer: () => Answer,
+  answer: (secret: string) => Answer,
   countMembers: () => number = () => 3,
 ) {
   const root = mkdtempSync(join(tmpdir(), "members-conformance-"));
@@ -220,6 +232,7 @@ function boxIn(
     writeFileSync(join(root, "secrets", "enterprise-seats.key"), SECRET);
   }
   const sent: SentCall[] = [];
+  const secrets: string[] = [];
   const seats = createEnterpriseSeats({
     stateRoot: root,
     countMembers,
@@ -227,7 +240,7 @@ function boxIn(
     publicOrigin: () => null,
     url: "http://seats.invalid/",
     timeoutMs: TIMEOUT_MS,
-    fetchImpl: fakeFetch(answer, sent),
+    fetchImpl: fakeFetch(answer, sent, secrets),
   });
   // The fixture's state, as the code reads it.
   const view = seats.view();
@@ -244,7 +257,7 @@ function boxIn(
     connected: state === "connected" || state === "noSecret",
     problem: state === "noSecret" ? "bad_secret" : null,
   });
-  return { seats, sent, root };
+  return { seats, sent, secrets, root };
 }
 
 const okAnswer = (): Answer => ({ kind: "status", status: 200, body: ANSWER });
@@ -328,6 +341,7 @@ describe("Members.tla SECRET_PROBLEMS", () => {
 
 // --- The call of each step -------------------------------------------------
 
+const PASTED = "secret-2";
 type Step = "takeSeat" | "release" | "checkIn" | "paste" | "uncheck";
 const STEPS: Step[] = ["takeSeat", "release", "checkIn", "paste", "uncheck"];
 
@@ -337,7 +351,7 @@ async function runStep(seats: EnterpriseSeats, step: Step): Promise<void> {
     seats.release();
     await drain(seats);
   } else if (step === "checkIn") await seats.checkIn();
-  else if (step === "paste") await seats.pasteSecret("secret-2");
+  else if (step === "paste") await seats.pasteSecret(PASTED);
   else await seats.setEnabled(false);
 }
 
@@ -353,11 +367,16 @@ describe("Members.tla SEAT_CALLS and STEP_CALLS_IN", () => {
     const callsIn: string[][] = [];
     for (const step of STEPS) {
       for (const state of BOX_STATES) {
-        const { seats, sent } = boxIn(state, okAnswer, () => 3);
+        const { seats, sent, secrets } = boxIn(state, okAnswer, () => 3);
         await runStep(seats, step);
-        expect(sent.length).toBeLessThanOrEqual(1);
-        if (sent.length > 0) callsIn.push([step, state]);
-        for (const c of sent) checkShape(step, c);
+        // A paste's call with the secret it replaces is PASTE_ZEROES_OLD_IN's.
+        const own =
+          step === "paste"
+            ? sent.filter((_, i) => secrets[i] === PASTED)
+            : sent;
+        expect(own.length).toBeLessThanOrEqual(1);
+        if (own.length > 0) callsIn.push([step, state]);
+        for (const c of own) checkShape(step, c);
       }
     }
     expect(lines(callsIn)).toEqual(lines(tuples("STEP_CALLS_IN")));
@@ -456,4 +475,108 @@ describe("Members.tla UNCHECK_ENDS_OFF", () => {
       stringSet(def("UNCHECK_ENDS_OFF"), "UNCHECK_ENDS_OFF"),
     );
   });
+});
+
+// --- Leaving an account -------------------------------------------------------
+
+describe("Members.tla PASTE_ZEROES_OLD_IN", () => {
+  it("is the box states in which an ok paste of another secret then sends members 0 with the old one", async () => {
+    const zeroesIn: string[] = [];
+    for (const state of BOX_STATES) {
+      const { seats, sent, secrets } = boxIn(state, okAnswer);
+      await seats.pasteSecret(PASTED);
+      const other = sent.filter((_, i) => secrets[i] !== PASTED);
+      // Any such call is members 0 with the secret the paste replaced.
+      for (const [i, c] of sent.entries())
+        if (secrets[i] !== PASTED)
+          expect([state, secrets[i], c]).toEqual([
+            state,
+            SECRET,
+            { members: 0, add: false },
+          ]);
+      if (other.length > 0) zeroesIn.push(state);
+    }
+    expect(zeroesIn.sort()).toEqual(
+      stringSet(def("PASTE_ZEROES_OLD_IN"), "PASTE_ZEROES_OLD_IN"),
+    );
+  });
+});
+
+describe("Members.tla LEAVING_KEEPS", () => {
+  // The answers to a call, by answer name: ok, unreachable, each refusal.
+  function answersByName(): [string, Answer[]][] {
+    return [
+      ["ok", [okAnswer()]],
+      ["unreachable", UNREACHABLE],
+      ...stringSet(def("SEAT_REFUSALS"), "SEAT_REFUSALS").map(
+        (r) => [r, answersFor(r)] as [string, Answer[]],
+      ),
+    ];
+  }
+
+  // Whether a check-in after `leave` sends members 0 with the old secret
+  // once every call answers ok.
+  async function keptAfter(
+    leave: (
+      seats: EnterpriseSeats,
+      setAnswer: (a: Answer) => void,
+    ) => Promise<void>,
+  ): Promise<boolean> {
+    let current: Answer = okAnswer();
+    // Only the old secret gets `current`; the pasted one is always ok.
+    const { seats, sent, secrets } = boxIn("connected", (secret) =>
+      secret === SECRET ? current : okAnswer(),
+    );
+    await leave(seats, (a) => (current = a));
+    current = okAnswer();
+    const from = sent.length;
+    await seats.checkIn();
+    return sent
+      .slice(from)
+      .some(
+        (c, i) => secrets[from + i] === SECRET && c.members === 0 && !c.add,
+      );
+  }
+
+  const SITES: Record<
+    string,
+    (
+      seats: EnterpriseSeats,
+      setAnswer: (a: Answer) => void,
+      a: Answer,
+    ) => Promise<void>
+  > = {
+    uncheck: async (seats, setAnswer, a) => {
+      setAnswer(a);
+      await seats.setEnabled(false);
+    },
+    paste: async (seats, setAnswer, a) => {
+      setAnswer(a);
+      expect((await seats.pasteSecret(PASTED)).ok).toBe(true);
+    },
+    // An uncheck with no answer keeps the secret; the retry gets `a`.
+    retry: async (seats, setAnswer, a) => {
+      setAnswer({ kind: "status", status: 500 });
+      await seats.setEnabled(false);
+      setAnswer(a);
+      await seats.checkIn();
+    },
+  };
+
+  for (const [site, leave] of Object.entries(SITES)) {
+    it(`is the answers to the ${site}'s members 0 call after which the next check-in sends it again`, async () => {
+      const kept: string[] = [];
+      for (const [name, answers] of answersByName()) {
+        const seen = new Set<boolean>();
+        for (const a of answers)
+          seen.add(await keptAfter((seats, set) => leave(seats, set, a)));
+        // Every answer of one name does the same.
+        expect([name, seen.size]).toEqual([name, 1]);
+        if (seen.has(true)) kept.push(name);
+      }
+      expect(kept.sort()).toEqual(
+        stringSet(def("LEAVING_KEEPS"), "LEAVING_KEEPS"),
+      );
+    });
+  }
 });

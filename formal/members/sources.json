@@ -25,7 +25,7 @@
     {
       "path": "server/enterprise-seats.ts",
       "symbols": {
-        "createEnterpriseSeats": "5fe3b4de8c61ae418013934936931c5593a4a847c6d2c267c2ba721fec25aa48",
+        "createEnterpriseSeats": "f24306bee25f8468cf491adf3acf32d3b9078d938fc9e1ca91fb4667b1dd99d4",
         "seatCall": "1007cbc9f8279226acb451fd46bd1eb30e9b4d2da9d25138f507168756d6b8f4"
       }
     },

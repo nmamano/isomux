@@ -74,6 +74,14 @@ STEP_CALLS_IN == {
 \* The answers to the uncheck call after which the box is off with no
 \* secret: every answer (a failed uncheck still turns the box off).
 UNCHECK_ENDS_OFF == {"ok", "refused", "unreachable"}
+\* The answers to a members-0 call on an old secret (the uncheck, the
+\* paste's call to the old account, a retry at a check-in) after which the
+\* office keeps that secret and sends 0 again at the next check-in. Every
+\* other answer ("ok", "bad_secret", "not_signed", "bad_request") ends it.
+LEAVING_KEEPS == {"unreachable", "rate_limited"}
+\* The box states in which an ok paste of another account's secret then
+\* sends members 0 with the old secret.
+PASTE_ZEROES_OLD_IN == {"connected"}
 \* END CONFORMANCE
 
 CONSTANTS
@@ -129,13 +137,15 @@ VARIABLES
   noSecretGap, \* ghost: an add or a release ran with no secret since then
   itGap,      \* ghost: [Accounts -> BOOLEAN], IT removed the office since
   strand,     \* ghost: [Accounts -> cause], why a count stayed there
+  leaving,    \* the accounts of the old secrets the office keeps to send
+              \* members 0 again (secrets/enterprise-seats-leaving.json)
   hist,       \* forbidden events: [p, cause]
   seen,       \* the watched branch ran
   steps
 
 vars == <<role, signedIn, removed, arch, links, dead, delGen, reqs, nextReq,
           nextId, chain, box, acct, secretHeld, rec, seats, others, lastOk,
-          noSecretGap, itGap, strand, hist, seen, steps>>
+          noSecretGap, itGap, strand, leaving, hist, seen, steps>>
 
 Live(m) == role[m] # None
 Owners == {m \in M : role[m] = "owner"}
@@ -157,13 +167,15 @@ Idle == chain = <<>>
 \* The head of the chain makes no call now, so it runs in microtasks only,
 \* before any other request, timer or answer: a takeSeat that has not sent
 \* its call (the count is read at once), a release, check-in or uncheck with
-\* no connected secret, setEnabled(true), and a paste while the box is off.
+\* no connected secret (a check-in also with no old secret to retry),
+\* setEnabled(true), and a paste while the box is off.
 FastHead ==
   /\ chain # <<>>
   /\ LET h == Head(chain)
      IN CASE h.k = "seat" -> reqs[h.rid].pc = "wait"
           [] h.k \in {"release", "checkIn", "off"} ->
-               ~(box = "on" /\ secretHeld)
+               /\ ~(box = "on" /\ secretHeld)
+               /\ h.k = "checkIn" => leaving = {}
           [] h.k = "on" -> TRUE
           [] h.k = "paste" -> box = "off"
           [] OTHER -> FALSE
@@ -268,12 +280,13 @@ Init ==
   /\ noSecretGap = FALSE
   /\ itGap = [a \in Accounts |-> FALSE]
   /\ strand = [a \in Accounts |-> None]
+  /\ leaving = {}
   /\ hist = {}
   /\ seen = FALSE
   /\ steps = 0
 
 Seats0 == <<box, acct, secretHeld, rec, seats, others, lastOk, noSecretGap,
-            itGap, strand>>
+            itGap, strand, leaving>>
 Ghosts0 == <<delGen>>
 
 \* ---------------------------------------------------------------------------
@@ -542,7 +555,8 @@ SeatNoCall ==
               /\ UNCHANGED <<role, removed, signedIn, links, dead, hist>>
               /\ Mark("seatLocked")
   /\ UNCHANGED <<arch, delGen, nextReq, nextId, box, acct,
-                 secretHeld, rec, seats, others, lastOk, itGap, strand>>
+                 secretHeld, rec, seats, others, lastOk, itGap, strand,
+                 leaving>>
 
 \* The call goes out with add=true and the count read now, plus 1.
 SeatSend ==
@@ -594,7 +608,7 @@ SeatAnswer ==
                              rec, noSecretGap, itGap, strand>>
               /\ Mark("seatRefused")
   /\ UNCHANGED <<arch, delGen, nextReq, nextId, box, acct,
-                 secretHeld, seats, others>>
+                 secretHeld, seats, others, leaving>>
 
 \* ---------------------------------------------------------------------------
 \* users.delete (office-users-routes.ts): authorize, the awaits before the
@@ -689,9 +703,32 @@ Record(a, n) ==
 Unchanged1 == UNCHANGED <<role, signedIn, removed, arch, links, dead,
                           Ghosts0, reqs, nextReq, nextId, others, hist>>
 
+\* A members-0 call on the old secret of account a (zeroOld): the uncheck,
+\* the paste's call to the old account, a retry at a check-in. Its outcome:
+\* "ok" frees the count; "kept" (unreachable, rate limited) keeps the secret
+\* in `leaving`; "dropped" (a refusal for the secret) ends it, and the count
+\* stays (IT removes the office on the account page).
+ZeroOuts == {"ok"} \cup (IF On("outage") \/ On("refusals") THEN {"kept"}
+                         ELSE {})
+                   \cup (IF On("refusals") THEN {"dropped"} ELSE {})
+\* rec, seats and strand after zero calls with the outcomes `out` (a
+\* function on the accounts called).
+ZRec(out) == [a \in Accounts |->
+               IF a \in DOMAIN out /\ out[a] = "ok" THEN 0 ELSE rec[a]]
+ZSeats(out) == [a \in Accounts |->
+                 IF a \in DOMAIN out /\ out[a] = "ok"
+                 THEN Max(seats[a], others[a]) ELSE seats[a]]
+ZStrand(out) == [a \in Accounts |->
+                  IF a \in DOMAIN out /\ out[a] = "ok" THEN None
+                  ELSE IF a \in DOMAIN out /\ out[a] = "dropped" /\ rec[a] > 0
+                  THEN "oldSecretRefused" ELSE strand[a]]
+ZKept(out) == {a \in DOMAIN out : out[a] = "kept"}
+\* The branch names of the outcomes, for the witnesses.
+ZMarks(pre, out) == {pre \o out[a] : a \in DOMAIN out}
+
 ReleaseItem ==
   /\ Step
-  /\ chain # <<>> /\ Head(chain).k \in {"release", "checkIn"}
+  /\ chain # <<>> /\ Head(chain).k = "release"
   /\ chain' = Tail(chain)
   /\ IF box = "on" /\ secretHeld
      THEN \/ /\ Record(acct, Count)
@@ -705,32 +742,86 @@ ReleaseItem ==
      ELSE /\ noSecretGap' = (noSecretGap \/ box = "on")
           /\ UNCHANGED <<rec, seats, lastOk, itGap, strand>>
           /\ Mark("releaseNoCall")
+  /\ UNCHANGED <<box, acct, secretHeld, leaving>>
+  /\ Unchanged1
+
+\* checkIn: first members 0 with each old secret in `leaving`, then the
+\* release call on the connected secret.
+CheckInItem ==
+  /\ Step
+  /\ chain # <<>> /\ Head(chain).k = "checkIn"
+  /\ chain' = Tail(chain)
+  /\ \E out \in [leaving -> ZeroOuts] :
+       LET r1 == ZRec(out)
+           s1 == ZSeats(out)
+           t1 == ZStrand(out)
+       IN /\ leaving' = ZKept(out)
+          /\ IF box = "on" /\ secretHeld
+             THEN \/ /\ rec' = [r1 EXCEPT ![acct] = Count]
+                     /\ seats' = [s1 EXCEPT ![acct] =
+                                    Max(@, others[acct] + Count)]
+                     /\ strand' = [t1 EXCEPT ![acct] = None]
+                     /\ lastOk' = TRUE /\ noSecretGap' = FALSE
+                     /\ itGap' = [itGap EXCEPT ![acct] = FALSE]
+                     /\ seen' = (seen \/ Watch \in
+                                 ZMarks("retry", out) \cup {"releaseOk"})
+                  \/ /\ On("outage") \/ On("refusals")
+                     /\ rec' = r1 /\ seats' = s1 /\ strand' = t1
+                     /\ lastOk' = FALSE
+                     /\ UNCHANGED <<noSecretGap, itGap>>
+                     /\ seen' = (seen \/ Watch \in
+                                 ZMarks("retry", out) \cup {"releaseFailed"})
+             ELSE /\ rec' = r1 /\ seats' = s1 /\ strand' = t1
+                  /\ noSecretGap' = (noSecretGap \/ box = "on")
+                  /\ UNCHANGED <<lastOk, itGap>>
+                  /\ seen' = (seen \/ Watch \in
+                              ZMarks("retry", out) \cup {"releaseNoCall"})
   /\ UNCHANGED <<box, acct, secretHeld>>
   /\ Unchanged1
 
-\* pasteSecret: add=false with the pasted secret; only an ok stores it.
+\* pasteSecret: add=false with the pasted secret; only an ok stores it. After
+\* an ok, the old secret of another account gets members 0 (zeroOld), and a
+\* kept old secret of the pasted account leaves `leaving`.
 PasteItem ==
   /\ Step
   /\ chain # <<>> /\ Head(chain).k = "paste"
   /\ chain' = Tail(chain)
   /\ LET b == Head(chain).a
+         old == acct
+         other == old \notin {None, b}
+         lv == IF "pasteKeepsLeaving" \in Bugs THEN leaving
+               ELSE leaving \ {b}
      IN IF box = "off"
         THEN /\ UNCHANGED <<box, acct, secretHeld, rec, seats, lastOk,
-                            noSecretGap, itGap, strand>>
+                            noSecretGap, itGap, strand, leaving>>
              /\ Mark("pasteOff")
-        ELSE \/ /\ rec' = [rec EXCEPT ![b] = Count]
-                /\ seats' = [seats EXCEPT ![b] = Max(@, others[b] + Count)]
+        ELSE \/ /\ \E out \in
+                     [(IF other /\ secretHeld /\ "pasteNoZero" \notin Bugs
+                       THEN {old} ELSE {}) -> ZeroOuts] :
+                     LET r1 == ZRec(out)
+                         s1 == ZSeats(out)
+                         t1 == ZStrand(out)
+                         t2 == IF other /\ DOMAIN out = {} /\ rec[old] > 0
+                               THEN [t1 EXCEPT ![old] =
+                                       IF secretHeld THEN "pasteNoZero"
+                                       ELSE "secretFileLost"]
+                               ELSE t1
+                     IN /\ rec' = [r1 EXCEPT ![b] = Count]
+                        /\ seats' = [s1 EXCEPT ![b] =
+                                       Max(@, others[b] + Count)]
+                        /\ strand' = [t2 EXCEPT ![b] = None]
+                        /\ leaving' = lv \cup ZKept(out)
+                        /\ seen' = (seen \/ Watch \in
+                                    ZMarks("pasteZero", out) \cup
+                                    {IF ~other THEN "paste"
+                                     ELSE IF secretHeld THEN "pasteOther"
+                                     ELSE "pasteNoSecret"})
                 /\ box' = "on" /\ acct' = b /\ secretHeld' = TRUE
                 /\ lastOk' = TRUE /\ noSecretGap' = FALSE
                 /\ itGap' = [itGap EXCEPT ![b] = FALSE]
-                /\ strand' = [x \in Accounts |->
-                               IF x = b THEN None
-                               ELSE IF x = acct /\ rec[acct] > 0
-                                    THEN "pasteOther" ELSE strand[x]]
-                /\ Mark(IF acct \notin {None, b} THEN "pasteOther" ELSE "paste")
              \/ /\ On("outage") \/ On("refusals")
                 /\ UNCHANGED <<box, acct, secretHeld, rec, seats, lastOk,
-                               noSecretGap, itGap, strand>>
+                               noSecretGap, itGap, strand, leaving>>
                 /\ Mark("pasteFailed")
   /\ Unchanged1
 
@@ -741,31 +832,44 @@ OnItem ==
   /\ box' = IF box = "off" THEN "locked" ELSE box
   /\ Mark("on")
   /\ UNCHANGED <<acct, secretHeld, rec, seats, lastOk, noSecretGap, itGap,
-                 strand>>
+                 strand, leaving>>
   /\ Unchanged1
 
-\* setEnabled(false): call(0, false) when accepted with a secret, then the
-\* secret and the accepted state go even when that call failed.
+\* setEnabled(false): members 0 with the secret when accepted with one
+\* (zeroOld: an unreachable or rate-limited call keeps the secret in
+\* `leaving`), then the box is off with no secret and nothing accepted.
 OffItem ==
   /\ Step
   /\ chain # <<>> /\ Head(chain).k = "off"
   /\ chain' = Tail(chain)
   /\ \/ /\ box = "on" /\ secretHeld
         /\ Record(acct, 0)
+        /\ UNCHANGED leaving
         /\ Mark("offOk")
      \/ /\ box = "on" /\ secretHeld /\ (On("outage") \/ On("refusals"))
-        /\ strand' = IF rec[acct] > 0
-                     THEN [strand EXCEPT ![acct] = "uncheckFails"] ELSE strand
+        /\ IF "uncheckDrops" \in Bugs
+           THEN /\ strand' = IF rec[acct] > 0
+                             THEN [strand EXCEPT ![acct] = "uncheckDrops"]
+                             ELSE strand
+                /\ UNCHANGED leaving
+           ELSE /\ leaving' = leaving \cup {acct}
+                /\ UNCHANGED strand
         /\ UNCHANGED <<rec, seats>>
-        /\ Mark("offFailed")
+        /\ Mark("offKept")
+     \/ /\ box = "on" /\ secretHeld /\ On("refusals")
+        /\ strand' = IF rec[acct] > 0
+                     THEN [strand EXCEPT ![acct] = "oldSecretRefused"]
+                     ELSE strand
+        /\ UNCHANGED <<rec, seats, leaving>>
+        /\ Mark("offRefused")
      \/ /\ box = "on" /\ ~secretHeld
         /\ strand' = IF rec[acct] > 0
-                     THEN [strand EXCEPT ![acct] = "uncheckNoSecret"]
+                     THEN [strand EXCEPT ![acct] = "secretFileLost"]
                      ELSE strand
-        /\ UNCHANGED <<rec, seats>>
+        /\ UNCHANGED <<rec, seats, leaving>>
         /\ Mark("offNoSecret")
      \/ /\ box \in {"off", "locked"}
-        /\ UNCHANGED <<rec, seats, strand>>
+        /\ UNCHANGED <<rec, seats, strand, leaving>>
         /\ Mark("offPlain")
   /\ box' = "off" /\ acct' = None /\ secretHeld' = FALSE
   /\ lastOk' = FALSE /\ noSecretGap' = FALSE
@@ -800,7 +904,8 @@ Env ==
           /\ itGap' = [itGap EXCEPT ![a] = TRUE]
           /\ strand' = [strand EXCEPT ![a] = None]
           /\ UNCHANGED <<chain, seats, others, secretHeld>>
-     \/ /\ box = "on" /\ secretHeld /\ Len(chain) < MaxChain
+     \/ /\ (box = "on" /\ secretHeld) \/ leaving # {}
+        /\ Len(chain) < MaxChain
         /\ chain' = Append(chain, Item("checkIn", 0, None))
         /\ UNCHANGED <<rec, seats, others, secretHeld, itGap, strand>>
      \/ /\ box = "on" /\ secretHeld
@@ -808,7 +913,8 @@ Env ==
         /\ UNCHANGED <<chain, rec, seats, others, itGap, strand>>
   /\ Mark("env")
   /\ UNCHANGED <<role, signedIn, removed, arch, links, dead, Ghosts0, reqs,
-                 nextReq, nextId, box, acct, lastOk, noSecretGap, hist>>
+                 nextReq, nextId, box, acct, lastOk, noSecretGap, leaving,
+                 hist>>
 
 \* ---------------------------------------------------------------------------
 Ids == 1..MaxLinks
@@ -829,7 +935,7 @@ Next ==
   \/ \E i \in 1..MaxReqs : DeleteRemove(i) \/ DeleteSecrets(i)
                            \/ DeleteEvict(i) \/ DeleteLinks(i)
                            \/ RestoreGo(i)
-  \/ ReleaseItem \/ PasteItem \/ OnItem \/ OffItem
+  \/ ReleaseItem \/ CheckInItem \/ PasteItem \/ OnItem \/ OffItem
   \/ \E c \in M : Settings(c, "on", None) \/ Settings(c, "off", None)
                   \/ \E a \in Accounts : Settings(c, "paste", a)
   \/ Env
@@ -852,9 +958,14 @@ CountedOnce ==
   (Idle /\ box = "on" /\ secretHeld /\ lastOk /\ ~noSecretGap
    /\ ~itGap[acct]) => rec[acct] = Count
 \* No other account, and no account while the box is off, keeps a count
-\* of this office.
+\* of this office, unless the office keeps its old secret to send members 0
+\* again.
 CountedOnceOff ==
-  \A a \in Accounts : (a # acct /\ rec[a] > 0) => strand[a] \in KnownGaps
+  \A a \in Accounts :
+    (a # acct /\ rec[a] > 0) => a \in leaving \/ strand[a] \in KnownGaps
+\* The office keeps an old secret to send members 0 only for an account it
+\* no longer uses: a retry never frees the count of the account it uses.
+LeavingOnlyOld == acct \notin leaving
 \* An add after an ok add=true call keeps the members within what the call
 \* sent.
 NoAddPastSeats == Holds("NoAddPastSeats")
@@ -877,6 +988,7 @@ TypeOK ==
   /\ signedIn \subseteq M /\ removed \subseteq M
   /\ box \in {"off", "locked", "on"}
   /\ acct \in Accounts \cup {None}
+  /\ leaving \subseteq Accounts
   /\ Len(chain) <= MaxChain + 2
 
 \* The witness: the watched branch never runs (check.sh expects it violated).
