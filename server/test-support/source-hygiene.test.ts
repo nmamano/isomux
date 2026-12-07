@@ -23,30 +23,63 @@
 
 import { describe, it, expect } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 
 const REPO_ROOT = join(import.meta.dir, "..", "..");
 const NUL = String.fromCharCode(0);
 
+// The tracked TypeScript files, at any depth (a pathspec glob matches across
+// slashes).
+const TS_PATHSPECS = ["*.ts", "*.tsx", "*.mts", "*.cts"];
+
 describe("source hygiene: no raw NUL bytes in tracked TS source", () => {
   it("every tracked .ts/.tsx/.mts/.cts file is free of 0x00 bytes", () => {
-    // `git ls-files -z` separates paths with NUL (so names with spaces or
-    // newlines survive); split on that same NUL.
-    const out = execFileSync("git", ["ls-files", "-z"], {
-      cwd: REPO_ROOT,
-      maxBuffer: 64 * 1024 * 1024,
-    });
-    const tracked = out.toString("utf8").split(NUL).filter(Boolean);
-    // Fail closed: no listing (no git, an exported tree) checks nothing.
-    expect(tracked.length).toBeGreaterThan(0);
-
-    const offenders: string[] = [];
-    for (const rel of tracked) {
-      if (!/\.(ts|tsx|mts|cts)$/.test(rel)) continue;
-      if (readFileSync(join(REPO_ROOT, rel)).includes(0)) offenders.push(rel);
+    // Fail closed: the pathspecs must reach nested files. No listing (no git,
+    // an exported tree) or a root-only pathspec would check nothing.
+    const listed = execFileSync(
+      "git",
+      ["ls-files", "-z", "--", ...TS_PATHSPECS],
+      {
+        cwd: REPO_ROOT,
+        maxBuffer: 64 * 1024 * 1024,
+      },
+    )
+      .toString("utf8")
+      .split(NUL);
+    const self = relative(REPO_ROOT, import.meta.path);
+    // A check, not toContain: a failed toContain prints every tracked path.
+    if (!listed.includes(self)) {
+      throw new Error(
+        `git ls-files ${TS_PATHSPECS.join(" ")} does not list ${self} ` +
+          `(${listed.filter(Boolean).length} paths): the scan would skip files`,
+      );
     }
 
+    // One git grep in its own process: the whole scan reads no file into this
+    // process. -P is the only form that takes a NUL pattern, and it finds a
+    // NUL past git's 8000-byte binary check.
+    const run = Bun.spawnSync(
+      [
+        "git",
+        "grep",
+        "--no-color",
+        "-l",
+        "-z",
+        "-P",
+        "\\x00",
+        "--",
+        ...TS_PATHSPECS,
+      ],
+      { cwd: REPO_ROOT, stdout: "pipe", stderr: "pipe" },
+    );
+    // Exit 1 is no match. Any exit but 0 or 1 (for example a git built
+    // without PCRE2) is a failed scan: fail closed.
+    if (run.exitCode !== 0 && run.exitCode !== 1) {
+      throw new Error(
+        `git grep failed (exit ${run.exitCode}): ${run.stderr.toString()}`,
+      );
+    }
+    const offenders = run.stdout.toString("utf8").split(NUL).filter(Boolean);
     if (offenders.length > 0) {
       throw new Error(
         "Raw NUL (0x00) byte in tracked source (write the NUL delimiter as a " +
@@ -55,7 +88,7 @@ describe("source hygiene: no raw NUL bytes in tracked TS source", () => {
           offenders.join(", "),
       );
     }
-    expect(offenders).toEqual([]);
+    expect(run.exitCode).toBe(1);
   });
 });
 
