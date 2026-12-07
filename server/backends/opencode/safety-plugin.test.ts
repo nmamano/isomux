@@ -555,6 +555,7 @@ describe("the bundled safety plugin", () => {
           ISOMUX_HOME: stateRoot,
           ISOMUX_ADMIN_SOCKET: join(stateRoot, "admin.sock"),
         },
+        user: { username: "isomux-plugin-user", homedir: home },
       },
       { user: userValues, profile: profileValues },
     );
@@ -593,6 +594,14 @@ describe("the bundled safety plugin", () => {
       expect(await verdict(hooks, "write", write("~/.isomux/x"))).not.toBe(
         "allow",
       );
+      // ~<user> in a shell resolves from the server's OS user (task
+      // 9997586d); in this process that user is unknown, so it fails closed.
+      const tildeUser = { command: "echo x > ~isomux-plugin-user/x" };
+      expect(await verdict(hooks, "bash", tildeUser)).toBe("allow");
+      expect(
+        await verdict(local, "bash", tildeUser),
+        "the process user differs",
+      ).not.toBe("allow");
       // The shell hook survives the bundle too, and gives a shell that
       // started from the server's environment the OS user's values back.
       const fromServer: Record<string, string | undefined> = {

@@ -21,7 +21,7 @@ import {
   type AgentAccess,
 } from "../shared/agent-access.ts";
 import { lstatSync, readFileSync, realpathSync } from "fs";
-import { homedir } from "os";
+import { homedir, userInfo } from "os";
 import {
   basename,
   dirname,
@@ -5697,9 +5697,33 @@ function expandVariables(
   return { state, unresolvable, unknown, expanded, results };
 }
 
+/** The hook's own OS user and its passwd home, read once. null where the
+ *  uid has no passwd entry: then no ~name is known. */
+let ownOsUser: { name: string; home: string } | null | undefined;
+function hookOsUser(): { name: string; home: string } | null {
+  if (ownOsUser === undefined) {
+    try {
+      const info = userInfo();
+      ownOsUser =
+        info.username && isAbsolute(info.homedir)
+          ? { name: info.username, home: resolve(info.homedir) }
+          : null;
+    } catch {
+      ownOsUser = null;
+    }
+  }
+  return ownOsUser;
+}
+
 /**
- * A leading ~ expands from HOME: the shell's home (the seeded "~", which
- * resolvePath resolves) and every value HOME gets on the line.
+ * A leading ~ expands as bash expands its tilde prefix, the text up to the
+ * first /. ~ expands from HOME: the shell's home (the seeded "~", which
+ * resolvePath resolves) and every value HOME gets on the line. ~+ expands
+ * from PWD, and ~name, for the hook's own OS user, to that user's passwd
+ * home. Any other prefix (~-, ~N, ~+N, another user) is a value the hook
+ * does not know, as is a HOME or PWD it does not know: unresolvable. A shell
+ * that runs as a member's OS user gets its own ~name refused, which fails
+ * closed.
  */
 function expandTilde(
   results: VariableValue[],
@@ -5710,25 +5734,43 @@ function expandTilde(
   expanded: boolean;
   results: VariableValue[];
 } {
-  const home = variables.get("HOME");
-  const leading = (text: string) => text === "~" || text.startsWith("~/");
-  if (!home || !results.some((result) => leading(result.text)))
-    return { state: false, unresolvable: false, expanded: false, results };
+  const prefixOf = (text: string) => /^~([^/]*)/.exec(text)?.[1];
+  let state = false;
+  let unresolvable = false;
   let expanded = false;
-  const expansions = results.flatMap((result) =>
-    leading(result.text)
-      ? home.values.map((value) => {
-          if (value.text !== "~") expanded = true;
-          return {
-            text: value.text + result.text.slice(1),
-            raws: [...result.raws, ...value.raws],
-          };
-        })
-      : [result],
-  );
+  const valuesOf = (prefix: string): VariableValue[] | null => {
+    if (prefix === "" || prefix === "+") {
+      const variable = variables.get(prefix ? "PWD" : "HOME");
+      if (!variable) return prefix ? null : [{ text: "~", raws: [] }];
+      if (variable.state) state = true;
+      if (variable.unresolvable) unresolvable = true;
+      if (variable.unknown || variable.values.length === 0) return null;
+      return variable.values;
+    }
+    const user = hookOsUser();
+    return user && prefix === user.name
+      ? [{ text: user.home, raws: [] }]
+      : null;
+  };
+  const expansions = results.flatMap((result) => {
+    const prefix = prefixOf(result.text);
+    if (prefix === undefined) return [result];
+    const values = valuesOf(prefix);
+    if (!values) {
+      unresolvable = true;
+      return [];
+    }
+    return values.map((value) => {
+      if (value.text !== "~") expanded = true;
+      return {
+        text: value.text + result.text.slice(prefix.length + 1),
+        raws: [...result.raws, ...value.raws],
+      };
+    });
+  });
   return {
-    state: home.state,
-    unresolvable: home.unresolvable || expansions.length > VARIABLE_VALUE_CAP,
+    state,
+    unresolvable: unresolvable || expansions.length > VARIABLE_VALUE_CAP,
     expanded,
     results: expansions,
   };

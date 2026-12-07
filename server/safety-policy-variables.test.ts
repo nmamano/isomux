@@ -5,7 +5,8 @@
 // allowed.
 
 import { describe, expect, it } from "bun:test";
-import { join } from "path";
+import { homedir, userInfo } from "os";
+import { basename, dirname, join } from "path";
 import { STATE_ROOT } from "./config.ts";
 import {
   buildEnvForUserId,
@@ -130,6 +131,76 @@ describe("a variable that holds a state path", () => {
   ])("follows names into a nested shell: %p", (command) => {
     expect(reason(command)).toBe(stateRoot);
   });
+});
+
+// bash expands ~<user>, ~+ and ~- at the start of a word too (task 9997586d).
+// Under the test preload STATE_ROOT is a temp dir: an absolute
+// <home>/.isomux/x is not state here, so the rows reach the state root
+// through a relative write after cd (resolvePath maps <home>/.isomux there)
+// or through a cwd next to STATE_ROOT.
+describe("a tilde prefix other than ~", () => {
+  const own = userInfo();
+  const other = own.username === "root" ? "nobody" : "root";
+  // A cd to a directory the hook does not know, then a relative write.
+  const unknownCwd = reason("cd - && echo x > y");
+  const decideAt = (command: string, at: string) =>
+    evaluateProposedAction({ kind: "shell", command }, { cwd: at });
+
+  it("resolves ~<own user> to that user's passwd home", () => {
+    // The cd rows reach the state root only when the passwd home is the
+    // home the hook maps <home>/.isomux from.
+    expect(own.homedir).toBe(homedir());
+    expect(reason(`cd ~${own.username} && echo x > .isomux/y`)).toBe(stateRoot);
+    expect(reason(`cd ~${own.username}/.isomux && echo x > y`)).toBe(stateRoot);
+    // A path below it outside the state root stays allowed.
+    expect(decide(`echo x > ~${own.username}/x`).decision).toBe("allow");
+  });
+
+  it("resolves ~+ to the cwd", () => {
+    const at = dirname(STATE_ROOT);
+    const root = basename(STATE_ROOT);
+    const reasonAt = (command: string) => {
+      const result = decideAt(command, at);
+      if (result.decision !== "deny") throw new Error(`not denied: ${command}`);
+      return result.reason.split("\n\n")[1];
+    };
+    expect(reasonAt(`echo x > ~+/${root}/y`)).toBe(stateRoot);
+    expect(reasonAt(`D=~+/${root}; echo x > $D/y`)).toBe(stateRoot);
+    // A path below the cwd outside the state root stays allowed.
+    expect(decide("echo x > ~+/x").decision).toBe("allow");
+  });
+
+  it.each([
+    `echo x > ~${other}/x`,
+    "echo x > ~isomux-no-such-user/x",
+    "echo x > ~-/x",
+    "echo x > ~2/x",
+    "echo x > ~+1/x",
+    "echo x > ~-1/x",
+    `D=~${other}; echo x > $D/y`,
+    `C=touch; $C ~${other}/x`,
+    // bash sets PWD at the cd: the hook no longer knows it.
+    "cd ~ && echo x > ~+/.isomux/x",
+    // A HOME or PWD the line fills with a value the hook does not compute,
+    // next to the $HOME twin.
+    "read HOME; echo x > ~/x",
+    "read HOME; echo x > $HOME/x",
+    "HOME=$(cat f); echo x > ~/x",
+    "read PWD; echo x > ~+/x",
+  ])("denies a write through a prefix it cannot resolve: %p", (command) => {
+    expect(reason(command)).toBe(nonLiteral);
+  });
+
+  it.each([
+    `cd ~${other} && echo x > y`,
+    "cd ~- && echo x > y",
+    "read HOME; cd ~ && echo x > y",
+  ])(
+    "leaves the directory unknown after cd to such a prefix: %p",
+    (command) => {
+      expect(reason(command)).toBe(unknownCwd);
+    },
+  );
 });
 
 describe("a write target the hook cannot resolve", () => {

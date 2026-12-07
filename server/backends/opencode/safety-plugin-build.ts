@@ -6,10 +6,12 @@ const osShim = join(import.meta.dir, "safety-plugin-os.ts");
 
 // The roots the policy derives from the environment, as the Isomux server
 // process sees them: Claude's hook evaluates there. env holds every variable
-// the policy's sources read.
+// the policy's sources read. user is the server's OS user and its passwd
+// home (os.userInfo), for ~<user>; null or absent, every ~<user> fails closed.
 export interface OpenCodeSafetyRoots {
   home: string;
   env: { ISOMUX_HOME: string; ISOMUX_ADMIN_SOCKET: string };
+  user?: { username: string; homedir: string } | null;
 }
 
 // The shell variables (OPENCODE_SHELL_VARIABLES) as the server sets them
@@ -36,6 +38,7 @@ export async function buildOpenCodeSafetyPlugin(
     format: "esm",
     define: {
       ISOMUX_SAFETY_HOME: JSON.stringify(roots.home),
+      ISOMUX_SAFETY_USER: JSON.stringify(roots.user ?? null),
       ISOMUX_SAFETY_ENV: JSON.stringify(roots.env),
       ISOMUX_SAFETY_SHELL: JSON.stringify(shell),
     },

@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { createHash, randomBytes } from "node:crypto";
 import {
   memberEnvOwner,
@@ -70,6 +70,17 @@ interface ServerRecord {
 // adoption keeps it.
 function recordIdentity(record: ServerRecord): string {
   return `${record.pid}:${record.startTicks ?? ""}`;
+}
+
+// This process's OS user and passwd home, as the safety policy's ~<user>
+// reads them in Claude's hook; null where the uid has no passwd entry.
+function serverOsUser(): { username: string; homedir: string } | null {
+  try {
+    const { username, homedir: home } = userInfo();
+    return { username, homedir: home };
+  } catch {
+    return null;
+  }
 }
 
 // The revision a server record carries: the session environment's, with the
@@ -910,6 +921,7 @@ export class OpenCodeSupervisor {
             ISOMUX_HOME: STATE_ROOT,
             ISOMUX_ADMIN_SOCKET: ADMIN_SOCKET_PATH,
           },
+          user: serverOsUser(),
         }),
         OPENCODE_ENVIRONMENT_REVISION: openCodeServerRevision(
           this.environmentRevision,
