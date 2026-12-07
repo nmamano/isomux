@@ -195,6 +195,15 @@ come back, and the control plane raises the critical attention row
    first; every customer email needs his approval.
 3. Resolve the row: `attention --resolve <instance id>`.
 
+## Keep an office after a dispute
+
+A dispute can make Stripe schedule the subscription's end, and the customer's
+account dashboard cannot undo that. If the customer writes to keep the office, remove the
+scheduled cancellation on the subscription in the live-mode Stripe Dashboard;
+the `customer.subscription.updated` webhook syncs it. If the subscription
+already ended, there is nothing to undo: the customer restarts it from the
+account dashboard before the deletion date.
+
 ## A payment deletion is held
 
 The control plane deletes a payment-suspended server only after the
