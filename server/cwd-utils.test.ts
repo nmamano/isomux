@@ -1,9 +1,17 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  truncateSync,
+  writeFileSync,
+} from "fs";
 import { homedir, tmpdir } from "os";
 import { join } from "path";
 import {
   claudeProjectDir,
+  claudeSessionRestoredCostUSD,
   claudeStoredSessionState,
   cwdProblem,
   diagnoseProcessExit,
@@ -133,6 +141,88 @@ describe("claudeStoredSessionState", () => {
     expect(state(root)).toBe("empty");
     // The same id under another config dir is not proven empty.
     expect(state(configDir())).toBe("durable");
+  });
+});
+
+describe("claudeSessionRestoredCostUSD", () => {
+  const SESSION = "00000000-aaaa-4bbb-8ccc-000000000002";
+  const CWD = "/work/project";
+  const line = (o: object) => JSON.stringify(o) + "\n";
+  const costState = (total: number, sessionId = SESSION) =>
+    line({ type: "cost-state", sessionId, totalCostUSD: total });
+  const OTHER = "00000000-aaaa-4bbb-8ccc-000000000009";
+
+  function configDir(contents?: string): string {
+    const root = mkdtempSync(join(tmpdir(), "isomux-claude-cost-"));
+    roots.push(root);
+    if (contents !== undefined) {
+      const dir = claudeProjectDir(CWD, { CLAUDE_CONFIG_DIR: root });
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, `${SESSION}.jsonl`), contents);
+    }
+    return root;
+  }
+  const restored = (root: string) =>
+    claudeSessionRestoredCostUSD(CWD, SESSION, { CLAUDE_CONFIG_DIR: root });
+
+  // The CLI restores the last cost-state of the resumed session id: a row
+  // another session wrote does not count.
+  it("is the total of this session's last cost-state", () => {
+    const root = configDir(
+      costState(1.25) +
+        line({ type: "user", uuid: "a", text: 'a "cost-state" mention' }) +
+        costState(3.5) +
+        line({ type: "assistant", uuid: "b" }) +
+        costState(9, OTHER),
+    );
+    expect(restored(root)).toBe(3.5);
+  });
+
+  it("is 0 for a transcript with no cost-state of this session", () => {
+    expect(restored(configDir(line({ type: "user", uuid: "a" })))).toBe(0);
+    expect(restored(configDir(costState(9, OTHER)))).toBe(0);
+  });
+
+  it("finds the row before a line longer than a read", () => {
+    // The line spans three reads; the row shares a read with its start.
+    const root = configDir(
+      line({ type: "user", uuid: "a" }) +
+        costState(4.5) +
+        "z".repeat(2.5 * 1024 * 1024) +
+        "\n" +
+        line({ type: "assistant", uuid: "b" }),
+    );
+    expect(restored(root)).toBe(4.5);
+  });
+
+  it("is null when the session's cost-state is past the read window", () => {
+    // A sparse file: the row, then 65 MiB of zeros with no newline.
+    const root = configDir(costState(2));
+    const file = join(
+      claudeProjectDir(CWD, { CLAUDE_CONFIG_DIR: root }),
+      `${SESSION}.jsonl`,
+    );
+    truncateSync(file, 65 * 1024 * 1024);
+    expect(restored(root)).toBeNull();
+  });
+
+  it("is null for a missing transcript", () => {
+    expect(restored(configDir())).toBeNull();
+  });
+
+  it("finds a cost-state more than one read back, across a read boundary", () => {
+    // 1 MiB reads from the end: put the boundary inside the cost-state line.
+    const filler = "x".repeat(99) + "\n";
+    const tail = filler.repeat(Math.floor((1024 * 1024 - 20) / 100));
+    const pad = "y".repeat(1024 * 1024 - 20 - tail.length - 1) + "\n";
+    const root = configDir(
+      line({ type: "user", uuid: "a" }) +
+        filler.repeat(30000) +
+        costState(7.75) +
+        pad +
+        tail,
+    );
+    expect(restored(root)).toBe(7.75);
   });
 });
 

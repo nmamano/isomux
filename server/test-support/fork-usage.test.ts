@@ -20,7 +20,7 @@
 // Zero LLM calls.
 
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
-import { mkdirSync, writeFileSync } from "fs";
+import { mkdirSync, truncateSync, writeFileSync } from "fs";
 import { join } from "path";
 import { STATE_ROOT } from "../config.ts";
 import { removeStateDir } from "./temp-state.ts";
@@ -34,7 +34,13 @@ import {
   rollSessionUsageOnResume,
   appendSessionUsageSnapshot,
   type PersistedUsage,
+  type RestoredCostUSD,
 } from "../persistence.ts";
+import {
+  accumulateRunSessionUsage,
+  loadRunSessionsMap,
+  rollRunSessionUsageOnResume,
+} from "../cronjob-persistence.ts";
 import { findUsageAtFork, readAgentUsage } from "../usage-report.ts";
 import { createAgentManager } from "../agent-manager.ts";
 import { OfficeState } from "../../shared/office-state.ts";
@@ -230,6 +236,108 @@ describe("B1 rollSessionUsageOnResume (Phase 1.4a)", () => {
     expect(loadSessionsMap(A)["missing"]).toBeUndefined();
   });
 });
+
+// A resumed Claude process reports total_cost_usd counting on from the cost
+// it restored, not from zero. The roll gets that cost (a number read from
+// the transcript, "last-reported" when it cannot be read) and the base is the
+// lower of it and the last total the previous run reported. The agent ledger
+// and its cron-run mirror keep the same accounting: each case runs on both.
+const tok = {
+  inputTokens: 1,
+  outputTokens: 1,
+  cacheReadInputTokens: 0,
+  cacheCreationInputTokens: 0,
+};
+const LEDGERS = [
+  {
+    name: "agent",
+    acc: (sid: string, cost: number) =>
+      accumulateSessionUsage("agent-base", sid, tok, cost),
+    roll: (sid: string, restored: RestoredCostUSD) =>
+      rollSessionUsageOnResume("agent-base", sid, restored),
+    entry: (sid: string) => loadSessionsMap("agent-base")[sid],
+  },
+  {
+    name: "cron run",
+    acc: (sid: string, cost: number) =>
+      accumulateRunSessionUsage("job-base", "run-base", sid, tok, cost),
+    roll: (sid: string, restored: RestoredCostUSD) =>
+      rollRunSessionUsageOnResume("job-base", "run-base", sid, restored),
+    entry: (sid: string) => loadRunSessionsMap("job-base", "run-base")[sid],
+  },
+];
+
+for (const L of LEDGERS) {
+  describe(`B1 resume cost base (${L.name} ledger)`, () => {
+    const lifetimeCost = (sid: string) => {
+      const m = L.entry(sid);
+      return (m.priorRunsUsage?.costUSD ?? 0) + (m.usage?.costUSD ?? 0);
+    };
+
+    it("counts the restored total once over two resumes", () => {
+      L.acc("r", 4);
+      L.acc("r", 10); // run 1 ends at 10
+      L.roll("r", 10); // the CLI restores 10
+      L.acc("r", 12); // run 2 reports 10 + 2
+      expect(L.entry("r").usage?.costUSD).toBe(2);
+      expect(lifetimeCost("r")).toBe(12);
+      L.roll("r", 12);
+      L.acc("r", 15);
+      expect(lifetimeCost("r")).toBe(15);
+    });
+
+    it("counts only new growth after a stale cost-state (killed run)", () => {
+      L.acc("k", 33); // killed: its last cost-state was 27
+      L.roll("k", 27);
+      L.acc("k", 30); // run 2 reports 27 + 3
+      expect(lifetimeCost("k")).toBe(36);
+    });
+
+    it("counts cost spent after the last report once, also with no turn between", () => {
+      L.acc("u", 10); // run 1 reports 10, then spends 0.5 more
+      L.roll("u", 10.5);
+      L.acc("u", 12); // run 2 reports 10.5 + 1.5
+      expect(lifetimeCost("u")).toBe(12);
+      L.roll("u", 12.25); // run 2 spends 0.25 more and ends
+      L.roll("u", 12.25); // run 3 ends before any turn
+      L.acc("u", 13.25); // run 4 reports 12.25 + 1
+      expect(lifetimeCost("u")).toBe(13.25);
+    });
+
+    it("re-anchors when a resumed run reports below its recorded base", () => {
+      L.acc("a", 31);
+      L.roll("a", 31);
+      L.acc("a", 8); // the CLI counted on from 7.5
+      expect(L.entry("a").usage?.costUSD).toBe(0);
+      L.acc("a", 9);
+      expect(L.entry("a").usage?.costUSD).toBe(1);
+      expect(lifetimeCost("a")).toBe(32);
+    });
+
+    it("takes the last reported total when the restored cost is unknown", () => {
+      L.acc("l", 4);
+      L.acc("l", 10); // run 1 ends at 10
+      L.roll("l", "last-reported");
+      L.acc("l", 12); // run 2 reports 10 + 2
+      expect(lifetimeCost("l")).toBe(12);
+      L.roll("l", "last-reported");
+      L.roll("l", "last-reported"); // run 3 ends before any turn
+      L.acc("l", 15); // run 4 reports 12 + 3
+      expect(lifetimeCost("l")).toBe(15);
+    });
+
+    it("counts only new growth on an entry an earlier version kept", () => {
+      // The old roll: no base, so run 2 stored its raw total (5 restored + 5).
+      L.acc("g", 5);
+      L.roll("g", null);
+      L.acc("g", 10);
+      expect(lifetimeCost("g")).toBe(15);
+      L.roll("g", "last-reported");
+      L.acc("g", 13); // run 3 reports 10 + 3
+      expect(lifetimeCost("g")).toBe(18);
+    });
+  });
+}
 
 describe("B1 appendSessionUsageSnapshot (Phase 1.4a)", () => {
   const A = "agent-snap";
@@ -628,6 +736,97 @@ describe("B2 resume -> roll usage + replay ancestors (Phase 1.4a)", () => {
     );
     expect(clearIdx).toBeGreaterThanOrEqual(0);
     expect(logIdx).toBeGreaterThan(clearIdx);
+  });
+});
+
+describe("B2 resume reads the Claude cost-state", () => {
+  it("counts each run once: from the transcript's cost-state, else from the last report", async () => {
+    wireClaudeConfigDir();
+    // Raw cumulative totals, as the CLI reports them.
+    const costs = [1.5, 2, 2.5];
+    const fake = new FakeBackend({
+      session: {
+        onSend: (_t, _a, s) =>
+          s.completeTurn({
+            text: "reply",
+            usage: turnUsage(1, 1),
+            cost: costs.shift() ?? 0,
+          }),
+      },
+    });
+    const { sink } = capture();
+    const mgr = makeManager(fake, sink);
+    const info = (await mgr.spawn(
+      "C",
+      STATE_ROOT,
+      "default",
+      undefined,
+      undefined,
+      "room-a",
+    ))!;
+    const sid = () => fake.sessionForAgent(info.id)!.sessionId;
+    const entry = () => loadSessionsMap(info.id)[sid()];
+    const lifetimeCost = () =>
+      (entry().priorRunsUsage?.costUSD ?? 0) + (entry().usage?.costUSD ?? 0);
+    const transcript = () =>
+      join(
+        claudeProjectDir(info.cwd, { CLAUDE_CONFIG_DIR: claudeHome() }),
+        `${sid()}.jsonl`,
+      );
+    const turn = async (text: string, cost: number) => {
+      await mgr.sendMessage(info.id, text);
+      await waitUntil(
+        () => entry()?.usage !== undefined,
+        2000,
+        `usage of ${cost}`,
+      );
+    };
+    const resume = async () => {
+      const id = sid();
+      await mgr.resume(info.id, id);
+      await waitUntil(
+        () => loadSessionsMap(info.id)[id]?.usage === undefined,
+        2000,
+        "usage rolled",
+      );
+    };
+
+    await turn("hi", 1.5);
+    seedClaudeSession(info.cwd, sid());
+    // Run 1 was killed: its last cost-state (1.25) is below its last report
+    // (1.5). The CLI counts on from 1.25. Another session's row comes last.
+    writeFileSync(
+      transcript(),
+      [
+        { type: "user", uuid: "u1", message: { content: '"cost-state"' } },
+        { type: "cost-state", sessionId: sid(), totalCostUSD: 0.5 },
+        { type: "assistant", uuid: "u2" },
+        { type: "cost-state", sessionId: sid(), totalCostUSD: 1.25 },
+        { type: "cost-state", sessionId: "other-session", totalCostUSD: 7 },
+      ]
+        .map((l) => JSON.stringify(l))
+        .join("\n") + "\n",
+    );
+    await resume();
+    await turn("again", 2); // 1.25 + 0.75
+    expect(entry().usage?.costUSD).toBe(0.75);
+    expect(lifetimeCost()).toBe(2.25);
+
+    // The cost-state is out of the reader's window (a sparse 65 MiB tail):
+    // the base is what run 2 last reported (2).
+    writeFileSync(
+      transcript(),
+      JSON.stringify({
+        type: "cost-state",
+        sessionId: sid(),
+        totalCostUSD: 2,
+      }) + "\n",
+    );
+    truncateSync(transcript(), 65 * 1024 * 1024);
+    await resume();
+    await turn("third", 2.5); // 2 + 0.5
+    expect(entry().usage?.costUSD).toBe(0.5);
+    expect(lifetimeCost()).toBe(2.75);
   });
 });
 
