@@ -46,6 +46,12 @@ import {
   officeUnitFromCgroup,
   unitPrefixFor,
 } from "./office-units.ts";
+import {
+  longOption,
+  sedScriptEffects,
+  sedScriptParts,
+  type SedHole,
+} from "./sed-script.ts";
 import { AGENT_ROOT, AGENT_ROOT_IS_DEFAULT } from "./split/roots.ts";
 
 // The write-protection root follows the active state root, so a test that
@@ -2461,6 +2467,11 @@ type ShellWord = {
   /** The offset in text where each quoted part starts, empty ones too. */
   quotedAt?: number[];
   /**
+   * The ranges of text that stand for a value the hook does not know, each
+   * one character long. Only a sed script word has them (sedHoledWord).
+   */
+  holes?: SedHole[];
+  /**
    * Each command substitution ($(...) or `...`, not $((...))), as its offset
    * in text, and whether it was inside double quotes.
    */
@@ -2789,9 +2800,17 @@ function parseUncached(
       curQuotedAt.push(cur.length);
       i++;
       while (i < cmd.length && cmd[i] !== '"') {
+        // In double quotes a backslash escapes only $ ` " \ and a newline
+        // (which it removes); before any other character it stays.
         if (cmd[i] === "\\") {
-          if (i + 1 < cmd.length) cur += cmd[i + 1];
-          i += 2;
+          const next = cmd[i + 1];
+          if (next !== undefined && '$`"\\\n'.includes(next)) {
+            if (next !== "\n") cur += next;
+            i += 2;
+          } else {
+            cur += "\\";
+            i++;
+          }
           continue;
         }
         if (cmd[i] === "$" && cmd[i + 1] === "(") {
@@ -3737,8 +3756,8 @@ function writeTargets(command: EffectiveCommand): ShellWord[] {
     const inPlace = args.some(
       (word) =>
         /^-[^-]*i/.test(word.text) ||
-        word.text === "--in-place" ||
-        word.text.startsWith("--in-place="),
+        (word.text.startsWith("--") &&
+          longOption(word.text.slice(2).split("=")[0]) === "in-place"),
     );
     return inPlace
       ? [
@@ -4309,14 +4328,22 @@ const DEFAULT_IFS = " \t\n";
  * unquoted expansion, so bash splits it on IFS; a quote piece marks where a
  * quoted part starts, which starts a field even when it is empty.
  */
-type ExpansionPiece = { text: string; split: boolean; quote?: true };
+type ExpansionPiece = {
+  text: string;
+  split: boolean;
+  quote?: true;
+  /** A value the hook does not know, as written: a reference or `$()`. */
+  hole?: { quoted: boolean };
+};
 
 /**
  * The texts bash may make of a word before it splits them, with the names
  * tracked so far. Unlike expandVariables, it expands only the references bash
  * expands and reads the operators that give a default or an alternative.
  * changed is false when every result is the word as written. unresolvable
- * means a value the hook cannot follow: its words are unknown.
+ * means a value the hook cannot follow: its words are unknown. Each unknown
+ * reference and command output stays as written, in a piece of its own
+ * marked a hole.
  */
 function expandWord(
   word: ShellWord,
@@ -4328,6 +4355,9 @@ function expandWord(
   results: ExpansionPiece[][];
 } {
   const refs = new Map((word.refs ?? []).map((ref) => [ref.at, ref.quoted]));
+  const outputs = new Map(
+    (word.outputAt ?? []).map((output) => [output.at, output.quoted]),
+  );
   const quotes = new Set(word.quotedAt ?? []);
   const text = word.text;
   const matches = new Map(
@@ -4342,12 +4372,20 @@ function expandWord(
   let results: ExpansionPiece[][] = [[]];
   const push = (pieces: ExpansionPiece[], piece: ExpansionPiece) => {
     const last = pieces.at(-1);
-    if (last && !last.quote && !piece.quote && last.split === piece.split)
+    if (
+      last &&
+      !last.quote &&
+      !piece.quote &&
+      !last.hole &&
+      !piece.hole &&
+      last.split === piece.split
+    )
       last.text += piece.text;
     else pieces.push({ ...piece });
   };
-  const literal = (value: string) => {
-    for (const pieces of results) push(pieces, { text: value, split: false });
+  const literal = (value: string, hole?: { quoted: boolean }) => {
+    for (const pieces of results)
+      push(pieces, { text: value, split: false, ...(hole ? { hole } : {}) });
   };
   for (let k = 0; k <= text.length;) {
     if (quotes.has(k))
@@ -4356,6 +4394,14 @@ function expandWord(
     if (k === text.length) break;
     const match = matches.get(k);
     if (!match) {
+      // A command output stands as $() or `` in the text.
+      const output = outputs.get(k);
+      if (output !== undefined) {
+        const length = text[k] === "$" ? 3 : 2;
+        literal(text.slice(k, k + length), { quoted: output });
+        k += length;
+        continue;
+      }
       literal(text[k]);
       k++;
       continue;
@@ -4372,7 +4418,8 @@ function expandWord(
       // Quoted or not, the text can be a flag, an operand or a script.
       if (name && variables.get(name)?.unresolvable) unresolvable = true;
       else unknownValue = true;
-      literal(match[0]);
+      // "$@" and "${A[@]}" make a word per value, even quoted.
+      literal(match[0], { quoted: !split && !match[0].includes("@") });
       continue;
     }
     const variable = name ? variables.get(name) : undefined;
@@ -4714,6 +4761,112 @@ const EXPANSION_CHECKED_COMMANDS = [
   "eval",
 ];
 
+/**
+ * The script of a sed command and its holes: the script words joined with
+ * newlines. null when there is none, or a script word still holds a
+ * reference: checkExpandedWords reads that one after expansion. An
+ * arithmetic $(( )) stands as $() in a word; it is a number, read as 1.
+ */
+function sedScript(
+  args: ShellWord[],
+): { text: string; holes: SedHole[] } | null {
+  const parts = sedScriptParts(args);
+  if (
+    parts.length === 0 ||
+    parts.some(
+      ({ index }) => args[index].refs?.length || args[index].outputAt?.length,
+    )
+  )
+    return null;
+  let text = "";
+  const holes: SedHole[] = [];
+  parts.forEach(({ index, offset }, n) => {
+    if (n > 0) text += "\n";
+    const word = args[index];
+    const starts = new Set((word.holes ?? []).map((hole) => hole.start));
+    for (let k = offset; k < word.text.length;) {
+      if (starts.has(k)) {
+        holes.push({ start: text.length, end: text.length + 1 });
+        text += word.text[k++];
+      } else if (word.text.startsWith("$()", k)) {
+        text += "1";
+        k += 3;
+      } else text += word.text[k++];
+    }
+  });
+  return { text, holes };
+}
+
+/**
+ * The indices of the words that hold a sed script, for each sed the words
+ * name as written. A name from a value can be any command: its words get no
+ * sed reading.
+ */
+function sedScriptWords(words: ShellWord[]): Set<number> {
+  const indices = new Set<number>();
+  for (const candidate of commandCandidates(words)) {
+    if (candidate.name !== "sed") continue;
+    const start = words.length - candidate.args.length;
+    for (const { index } of sedScriptParts(candidate.args))
+      indices.add(start + index);
+  }
+  return indices;
+}
+
+/**
+ * The words bash may give a sed script word that holds an unknown value,
+ * each hole as one character, or null when the value can be more than text:
+ * a reference or output not in double quotes (bash splits it, and a word
+ * can be -i), "$@", or a value the hook cannot follow.
+ */
+function sedHoledWords(
+  word: ShellWord,
+  expansion: ReturnType<typeof expandWord>,
+): ShellWord[] | null {
+  if (expansion.unresolvable) return null;
+  // A known value outside quotes is split by bash: "s/a/$P/"$K with
+  // K="g -i" gives -i a word of its own.
+  if (word.refs?.some((ref) => !ref.quoted)) return null;
+  const out: ShellWord[] = [];
+  for (const pieces of expansion.results) {
+    let text = "";
+    const holes: SedHole[] = [];
+    for (const piece of pieces) {
+      if (piece.hole) {
+        if (!piece.hole.quoted) return null;
+        holes.push({ start: text.length, end: text.length + 1 });
+        text += "1";
+      } else text += piece.text;
+    }
+    out.push({
+      text,
+      quoted: word.quoted,
+      dynamic: /[$`*?[\]{}]/.test(text),
+      raw: word.raw ?? word.text,
+      holes,
+    });
+  }
+  return out;
+}
+
+/**
+ * A word with holes that no sed of the list reads as its script, from its
+ * start: after expansion it is an operand or an option, where the value is
+ * unknown.
+ */
+function strayHoledWord(list: ShellWord[]): ShellWord | null {
+  const read = new Set<ShellWord>();
+  for (const candidate of commandCandidates(list)) {
+    if (candidate.name !== "sed") continue;
+    for (const { index, offset } of sedScriptParts(candidate.args)) {
+      const word = candidate.args[index];
+      if ((word.holes ?? []).every((hole) => hole.start >= offset))
+        read.add(word);
+    }
+  }
+  return list.find((word) => word.holes && !read.has(word)) ?? null;
+}
+
 function denyShellPath(filePath: string, nonLiteral: boolean): PolicyDecision {
   return deny(
     `BLOCKED by Isomux safety hooks\n\n` +
@@ -5052,6 +5205,24 @@ function shellWriteFlow(
     })) {
       checkTarget(target, directories);
     }
+    if (candidate.name === "sed") {
+      const script = sedScript(candidate.args);
+      if (script) {
+        const effects = sedScriptEffects(script.text, script.holes);
+        // An e command, a script sed refuses (it opens each w file as it
+        // compiles it) or an unknown value outside data.
+        if (!effects || effects.runs || effects.holeOutsideData)
+          decision = denyShellPath(script.text, true);
+        // sed does no ~ or glob expansion on a file name. A name Isomux
+        // sets to a state path stays as written (${NAME}) in the text.
+        else
+          for (const file of effects.files)
+            checkTarget(
+              { text: file, quoted: true, dynamic: file.includes("$") },
+              directories,
+            );
+      }
+    }
     // A find list is a command of its own, run in a child. The first
     // refusal stands: a later run would only name the same write again.
     const runs = takeFindRuns(candidate, runBudget);
@@ -5135,16 +5306,34 @@ function shellWriteFlow(
           codeWords.add(start + flag + 1);
       }
     }
+    const sedWords = sedScriptWords(words);
     const alternatives = words.map((word, index): ShellWord[][] => {
       if (index < firstWord) return [[word]];
       const code = codeWords.has(index);
+      // A sed script word is read as sed gets it: checkCandidateWrites
+      // reads no script word that still holds a reference.
+      const sed =
+        sedWords.has(index) &&
+        Boolean(word.refs?.length || word.outputAt?.length);
+      if (sed) {
+        const expansion = expandWord(word, variables);
+        if (expansion.results.some((pieces) => pieces.some((p) => p.hole))) {
+          const holed = sedHoledWords(word, expansion);
+          if (!holed) {
+            unknown.push(word);
+            return [[word]];
+          }
+          changed = true;
+          return holed.map((alternative) => [alternative]);
+        }
+      }
       // Command output can be any words, quoted or not.
       if (!code && word.outputAt?.length) unknown.push(word);
       if (!word.refs) return [[word]];
       const expansion = expandWord(word, variables);
       if (expansion.unresolvable || (expansion.unknownValue && !code))
         unknown.push(word);
-      if (!expansion.changed) return [[word]];
+      if (!expansion.changed && !sed) return [[word]];
       changed = true;
       const lists = new Map<string, ShellWord[]>();
       for (const pieces of expansion.results) {
@@ -5195,6 +5384,11 @@ function shellWriteFlow(
         options.map((option) => [...list, ...option]),
       );
     for (const list of lists) {
+      const stray = strayHoledWord(list);
+      if (stray) {
+        decision = denyShellPath(stray.raw ?? stray.text, true);
+        return;
+      }
       for (const candidate of commandCandidates(list)) {
         checkCandidateWrites(candidate, redirects, directories);
         if (decision) return;
