@@ -76,6 +76,7 @@ import {
   resetCodexSandboxProbeForTests,
 } from "./sandbox-probe.ts";
 import { CODEX_REFUSAL_PREFIX, SAFETY_WARNING } from "./safety-hook.ts";
+import { REPEAT_REFUSAL_STOP } from "../../repeat-refusal.ts";
 import {
   removeStateDir,
   resetStateRoot,
@@ -7039,10 +7040,15 @@ describe("CodexSession refused cards", () => {
     })}`;
   const run = (
     entries: unknown[],
-    more: { status?: string; displayOrder?: number; threadId?: string } = {},
+    more: {
+      status?: string;
+      displayOrder?: number;
+      threadId?: string;
+      turnId?: string;
+    } = {},
   ) => ({
     threadId: more.threadId ?? FIXTURE_THREAD_ID,
-    turnId: "t-refused",
+    turnId: more.turnId ?? "t-refused",
     run: {
       id: "pre-tool-use:1:/tmp/codex/hooks.json:call_d0",
       eventName: "preToolUse",
@@ -7201,6 +7207,147 @@ describe("CodexSession refused cards", () => {
       "permission_denied",
       "tool_result",
     ]);
+  });
+
+  // Task bf05ce14: Codex has no guard of its own, so a model that sends a
+  // refused call again and again runs a step a second. The session stops a
+  // thread (its own or a child's) at the third refusal of the same call with
+  // no call of that thread starting in between: a refused call starts no
+  // item, so a started item is a call that passed.
+  describe("the stop for a repeated refusal", () => {
+    let calls = 0;
+    // A refusal of the same call (tool and input), under a new call id.
+    const refusal = (
+      more: { threadId?: string; turnId?: string; command?: string } = {},
+    ) =>
+      run(
+        blocked(
+          report({
+            toolUseId: `call_r${++calls}`,
+            toolInput: { command: more.command ?? COMMAND },
+          }),
+        ),
+        more,
+      );
+    const interrupts = (fake: FakeCodexTransport) =>
+      fake.requests
+        .filter((r) => r.method === "turn/interrupt")
+        .map((r) => r.params);
+    // Whether each refused card in `seen` says the thread was stopped.
+    const stopCards = (seen: NormalizedEvent[]) =>
+      seen
+        .filter((ev) => ev.kind === "permission_denied")
+        .map((ev) => JSON.stringify(ev).includes(REPEAT_REFUSAL_STOP));
+    const child = (fake: FakeCodexTransport) =>
+      fake.fireNotification("thread/started", {
+        thread: {
+          id: "child-3",
+          parentThreadId: FIXTURE_THREAD_ID,
+          agentNickname: "reviewer",
+          agentRole: null,
+          preview: "review the diff",
+        },
+      });
+
+    it("stops its own turn at the third refusal of the same call, and the turn ends interrupted", async () => {
+      const { fake, it } = await inTurn();
+      fake.fireNotification("hook/completed", refusal());
+      fake.fireNotification("hook/completed", refusal());
+      const first = await eventsBefore(fake, it);
+      expect(interrupts(fake)).toEqual([]);
+      fake.fireNotification("hook/completed", refusal());
+      const third = await eventsBefore(fake, it);
+      expect(stopCards([...first, ...third])).toEqual([false, false, true]);
+      expect(interrupts(fake)).toEqual([
+        { threadId: FIXTURE_THREAD_ID, turnId: "t-refused" },
+      ]);
+      fake.fireNotification("turn/completed", {
+        turn: { status: "interrupted", error: null },
+      });
+      let end: NormalizedEvent;
+      do end = await nextEvent(it, "turn_completed");
+      while (end.kind !== "turn_completed");
+      expect(end).toMatchObject({ status: "interrupted" });
+    });
+
+    it("counts again from a call of the thread that starts, and counts each call apart", async () => {
+      const { fake, it } = await inTurn();
+      fake.fireNotification("hook/completed", refusal());
+      fake.fireNotification("hook/completed", refusal());
+      fake.fireNotification("item/started", {
+        item: {
+          type: "commandExecution",
+          id: "call_ls",
+          command: "ls",
+          status: "inProgress",
+        },
+      });
+      fake.fireNotification("hook/completed", refusal());
+      // Another refused call in between does not start the count again.
+      fake.fireNotification("hook/completed", refusal({ command: "rm -rf ~" }));
+      fake.fireNotification("hook/completed", refusal());
+      const seen = await eventsBefore(fake, it);
+      expect(stopCards(seen)).toEqual([false, false, false, false, false]);
+      expect(interrupts(fake)).toEqual([]);
+      fake.fireNotification("hook/completed", refusal());
+      expect(stopCards(await eventsBefore(fake, it))).toEqual([true]);
+      expect(interrupts(fake)).toEqual([
+        { threadId: FIXTURE_THREAD_ID, turnId: "t-refused" },
+      ]);
+    });
+
+    // A refusal with no turn cannot be stopped: its card does not say it
+    // was.
+    it("says nothing of a stop it cannot send", async () => {
+      const { fake, it } = await inTurn();
+      for (let i = 0; i < 3; i++) {
+        const params: Record<string, unknown> = refusal();
+        delete params.turnId;
+        fake.fireNotification("hook/completed", params);
+      }
+      const seen = await eventsBefore(fake, it);
+      // The condition: the three cards showed.
+      expect(stopCards(seen)).toEqual([false, false, false]);
+      expect(interrupts(fake)).toEqual([]);
+    });
+
+    // A subagent stops on its own, in its own turn; its parent's refusals
+    // and calls are the parent's.
+    it("stops a child thread on its third refusal, apart from its parent", async () => {
+      const { fake, it } = await inTurn();
+      child(fake);
+      const inChild = { threadId: "child-3", turnId: "t-child" };
+      fake.fireNotification("hook/completed", refusal());
+      fake.fireNotification("hook/completed", refusal());
+      fake.fireNotification("hook/completed", refusal(inChild));
+      fake.fireNotification("hook/completed", refusal(inChild));
+      // A call that starts in the child leaves the parent's count.
+      fake.fireNotification("item/started", {
+        threadId: "child-3",
+        item: {
+          type: "commandExecution",
+          id: "call_child_ls",
+          command: "ls",
+          status: "inProgress",
+        },
+      });
+      await eventsBefore(fake, it);
+      expect(interrupts(fake)).toEqual([]);
+      fake.fireNotification("hook/completed", refusal());
+      fake.fireNotification("hook/completed", refusal(inChild));
+      fake.fireNotification("hook/completed", refusal(inChild));
+      await eventsBefore(fake, it);
+      expect(interrupts(fake)).toEqual([
+        { threadId: FIXTURE_THREAD_ID, turnId: "t-refused" },
+      ]);
+      fake.fireNotification("hook/completed", refusal(inChild));
+      const seen = await eventsBefore(fake, it);
+      expect(stopCards(seen)).toEqual([true]);
+      expect(interrupts(fake)).toEqual([
+        { threadId: FIXTURE_THREAD_ID, turnId: "t-refused" },
+        { threadId: "child-3", turnId: "t-child" },
+      ]);
+    });
   });
 
   // A4: a report Codex did not act on, or one that does not read back, is a

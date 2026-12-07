@@ -21,6 +21,7 @@ import {
   OPENCODE_SERVER_ONLY_VARIABLES,
 } from "./safety-plugin-tool.ts";
 import { openCodeStopRules } from "./access.ts";
+import { REPEAT_REFUSAL_STOP } from "../../repeat-refusal.ts";
 
 // The context of the @opencode/plugin 2.1.4 promise API that the plugin
 // uses: each hook() resolves to a registration (promise/adapter.ts:248).
@@ -1289,5 +1290,196 @@ describe("the safety plugin's refusal report", () => {
         { sessionID: "ses_below", messageID: "msg_2", id: "call_2", reason },
       ],
     ]);
+  });
+});
+
+// Task bf05ce14: OpenCode has no guard of its own, so a model that sends a
+// refused call again and again runs hundreds of steps a minute. The plugin
+// stops that session at the third refusal of the same call with no call of
+// the session passing in between.
+describe("the safety plugin's stop for a repeated refusal", () => {
+  type Interrupt = (input: { sessionID: string }) => unknown;
+  async function guarded(
+    options: {
+      interrupt?: Interrupt | null;
+      get?: (input: { sessionID: string }) => Promise<unknown>;
+    } = {},
+  ) {
+    const { ctx, hooks } = fakeContext(repo);
+    const interrupts: string[] = [];
+    const interrupt: Interrupt =
+      options.interrupt ??
+      (async ({ sessionID }) => {
+        interrupts.push(sessionID);
+      });
+    const session = {
+      get: options.get ?? (async () => undefined),
+      ...(options.interrupt === null ? {} : { interrupt }),
+    };
+    await safetyPlugin.setup({ ...ctx, session } as never);
+    const callback = hooks.get("tool.execute.before")!;
+    const call = (
+      tool: string,
+      input: unknown,
+      sessionID: string | null = "ses_1",
+      agent = "build",
+    ): Promise<string> =>
+      Promise.resolve()
+        .then(() =>
+          callback({
+            tool,
+            input,
+            agent,
+            messageID: "msg_1",
+            id: "call_1",
+            ...(sessionID ? { sessionID } : {}),
+          }),
+        )
+        .then(
+          () => "allow",
+          (error: unknown) =>
+            error instanceof Error
+              ? error.message
+              : `non-Error: ${String(error)}`,
+        );
+    return { call, interrupts };
+  }
+  // The stop is sent after the refusal, outside the hook.
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+  const refused = { command: "rm -rf ~" };
+
+  it("stops the session at the third refusal of the same call, and refuses each one", async () => {
+    const { call, interrupts } = await guarded();
+    const reasons: string[] = [];
+    for (let i = 0; i < 2; i++) reasons.push(await call("shell", refused));
+    await settle();
+    expect(interrupts).toEqual([]);
+    reasons.push(await call("shell", refused));
+    await settle();
+    expect(interrupts).toEqual(["ses_1"]);
+    for (const reason of reasons) expect(reason).toStartWith("BLOCKED");
+    // The model and the refused card learn why the session stopped.
+    expect(reasons.map((r) => r.includes(REPEAT_REFUSAL_STOP))).toEqual([
+      false,
+      false,
+      true,
+    ]);
+  });
+
+  it("counts again from a call of the session that passes, and not from another session's", async () => {
+    const { call, interrupts } = await guarded();
+    await call("shell", refused);
+    await call("shell", refused);
+    expect(await call("shell", { command: "ls -la" })).toBe("allow");
+    await call("shell", refused);
+    // Another session's calls, refused or passing, are its own.
+    await call("shell", refused, "ses_2");
+    expect(await call("shell", { command: "ls" }, "ses_2")).toBe("allow");
+    await call("shell", refused);
+    await settle();
+    expect(interrupts).toEqual([]);
+    expect(await call("shell", refused)).toContain(REPEAT_REFUSAL_STOP);
+    await settle();
+    expect(interrupts).toEqual(["ses_1"]);
+  });
+
+  // Parallel calls of one step: another refused call in between does not
+  // start the count again.
+  it("stops on the same call refused three times among other refusals", async () => {
+    const { call, interrupts } = await guarded();
+    const other = { path: "/srv/elsewhere/id_rsa" };
+    await call("shell", refused);
+    // The condition: the other call is refused too.
+    expect(await call("read", other)).not.toBe("allow");
+    await call("shell", refused);
+    expect(await call("read", other)).not.toBe("allow");
+    await settle();
+    expect(interrupts).toEqual([]);
+    expect(await call("shell", refused)).toContain(REPEAT_REFUSAL_STOP);
+    await settle();
+    expect(interrupts).toEqual(["ses_1"]);
+  });
+
+  // A stop agent below Standard: the confined path refuses too.
+  it("stops a stop agent's session on its third refusal of the same call", async () => {
+    const { call, interrupts } = await guarded();
+    const input = { path: join(repo, "notes.md") };
+    const reasons: string[] = [];
+    for (let i = 0; i < 3; i++)
+      reasons.push(await call("read", input, "ses_below", "isomux-folder"));
+    await settle();
+    expect(reasons.map((r) => r === "allow")).toEqual([false, false, false]);
+    expect(reasons.map((r) => r.includes(REPEAT_REFUSAL_STOP))).toEqual([
+      false,
+      false,
+      true,
+    ]);
+    expect(interrupts).toEqual(["ses_below"]);
+  });
+
+  it("counts again from a stop agent's call that passes", async () => {
+    const { call, interrupts } = await guarded({
+      get: async ({ sessionID }) => ({
+        id: sessionID,
+        permissions: openCodeStopRules("folder", []),
+      }),
+    });
+    const outside = { path: "/etc/hostname" };
+    const inside = { path: join(repo, "notes.md") };
+    await call("read", outside, "ses_below", "isomux-folder");
+    await call("read", outside, "ses_below", "isomux-folder");
+    // The control: the passing call is one the session's rules allow.
+    expect(await call("read", inside, "ses_below", "isomux-folder")).toBe(
+      "allow",
+    );
+    expect(await call("read", outside, "ses_below", "isomux-folder")).not.toBe(
+      "allow",
+    );
+    await settle();
+    expect(interrupts).toEqual([]);
+  });
+
+  // The stop only adds to the refusal: an OpenCode without it, or a stop
+  // that fails or hangs, leaves the refusal as it was.
+  for (const [label, interrupt] of [
+    ["the stop rejects", () => Promise.reject(new Error("gone"))],
+    [
+      "the stop throws",
+      () => {
+        throw new Error("gone");
+      },
+    ],
+    ["the stop never settles", () => new Promise(() => {})],
+    ["OpenCode has no stop", null],
+  ] as const)
+    it(`refuses every repeat when ${label}`, async () => {
+      const { call } = await guarded({ interrupt });
+      for (let i = 0; i < 4; i++)
+        expect(await call("shell", refused)).toStartWith("BLOCKED");
+      await settle();
+    });
+
+  // A call the guard cannot key (its input throws when read) or that has
+  // no session keeps its refusal as it was, and stops nothing.
+  it("keeps the refusal of a call it cannot count", async () => {
+    const { call, interrupts } = await guarded();
+    // The policy's read fails first; the guard's read of the same input
+    // fails another way.
+    let reads = 0;
+    const input = {
+      get path(): string {
+        throw new Error(reads++ % 2 === 0 ? "check failed" : "key failed");
+      },
+    };
+    for (let i = 0; i < 3; i++)
+      expect(await call("read", input)).toBe("check failed");
+    // The condition: the guard tried to key the call.
+    expect(reads).toBe(6);
+    for (let i = 0; i < 3; i++)
+      expect(await call("shell", refused, null)).not.toContain(
+        REPEAT_REFUSAL_STOP,
+      );
+    await settle();
+    expect(interrupts).toEqual([]);
   });
 });

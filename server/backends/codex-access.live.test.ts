@@ -46,6 +46,10 @@ import {
 } from "./codex/safety-hook.ts";
 import type { AgentAccess } from "../../shared/agent-access.ts";
 import type { NormalizedEvent } from "./types.ts";
+import {
+  REPEAT_REFUSAL_LIMIT,
+  REPEAT_REFUSAL_STOP,
+} from "../repeat-refusal.ts";
 
 const LIVE = process.env.ISOMUX_TEST_LIVE === "1";
 const MODEL = "gpt-5.5";
@@ -1005,4 +1009,52 @@ describe.skipIf(!LIVE)(`Codex ${MODEL} refused cards (live)`, () => {
       input: { command: COMMAND, workdir: elsewhere },
     });
   }, 60_000);
+
+  // Task bf05ce14: Codex has no guard of its own against a model that sends
+  // a refused call again and again. The session interrupts the turn at the
+  // third refusal of the same call; the thread stays usable.
+  test("a refused call the model repeats stops the turn at the third refusal", async () => {
+    const LOOP = 30;
+    const repeated: Answer[] = Array.from({ length: LOOP }, (_, i) => [
+      {
+        type: "function_call",
+        id: `fc_r${i}`,
+        call_id: `call_r${i}`,
+        name: "exec_command",
+        arguments: JSON.stringify({ cmd: COMMAND }),
+        status: "completed",
+      },
+    ]);
+    const run = await runTurn(undefined, repeated, {
+      sandbox: "danger-full-access",
+      permissionMode: "never",
+    });
+    const own = run.requests.filter((r) => r.model === MODEL).length;
+    // The condition: the hook refused the repeated call.
+    expect(ownOutputs(run).call_r0).toContain(
+      JSON.stringify(refusedReason(COMMAND, run.agentCwd)).slice(1, -1),
+    );
+    // MUTANT: no stop - the turn runs the whole script and completes.
+    expect(own, "the model's requests").toBeGreaterThanOrEqual(
+      REPEAT_REFUSAL_LIMIT,
+    );
+    expect(own, "the model's requests").toBeLessThanOrEqual(
+      REPEAT_REFUSAL_LIMIT + 2,
+    );
+    expect(run.ends).toHaveLength(1);
+    expect(run.ends[0]).toStartWith("interrupted");
+    // The member sees why: the third refused card says it.
+    const cards = run.events
+      .filter((ev) => ev.kind === "permission_denied")
+      .map((ev) => JSON.stringify(ev).includes(REPEAT_REFUSAL_STOP));
+    expect(cards.slice(0, REPEAT_REFUSAL_LIMIT)).toEqual([false, false, true]);
+    // The thread is not left broken: its next turn runs.
+    const next = await runTurn(undefined, ["done"], {
+      sandbox: "danger-full-access",
+      permissionMode: "never",
+      agentCwd: run.agentCwd,
+      resumeThreadId: run.threadId,
+    });
+    expect(next.ends).toEqual(["completed"]);
+  }, 90_000);
 });

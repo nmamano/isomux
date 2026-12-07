@@ -170,6 +170,11 @@ import type { IsolationForm } from "../../process-isolation.ts";
 import { OneShotUsageLimitError } from "../one-shot-errors.ts";
 import { hostForEnv, isMemberEnv } from "../../member-hosts.ts";
 import { codexEmptyCwdRoot } from "../empty-folder.ts";
+import {
+  createRepeatRefusalGuard,
+  REPEAT_REFUSAL_STOP,
+  repeatRefusalKey,
+} from "../../repeat-refusal.ts";
 
 // The longest wait for an image that an isolated member's host reads.
 const CODEX_HOST_IMAGE_MS = 30_000;
@@ -945,6 +950,20 @@ const CARD_AT_START_ITEMS = new Set([
   "collabAgentToolCall",
 ]);
 
+// Items that are a tool call. One that starts is a call the Isomux hook let
+// through: a refused call starts no item.
+const TOOL_CALL_ITEMS = new Set([
+  "collabAgentToolCall",
+  "commandExecution",
+  "dynamicToolCall",
+  "fileChange",
+  "imageGeneration",
+  "imageView",
+  "mcpToolCall",
+  "sleep",
+  "webSearch",
+]);
+
 // The card of a tool item, the same from its started and its completed item.
 // Null for an item that is not a tool call.
 function toolCallFor(
@@ -1328,6 +1347,11 @@ export class CodexSession implements BackendSession {
   private modelProvider = "openai";
   // A usage limit ended this turn (a kind in CODEX_USAGE_LIMIT_KINDS).
   private usageLimitThisTurn = false;
+  // Codex stops no model that repeats a refused call (task bf05ce14): the
+  // third refusal of the same call in a thread (this one or a child's), with
+  // no call of that thread starting in between, interrupts that thread's
+  // turn. The hook runs as one process per call, so the count lives here.
+  private readonly repeatRefusals = createRepeatRefusalGuard();
   // Codex's limit error, held until the turn's end shows whether a reset time
   // replaces it: its sentence names the server's time zone, and agent-manager
   // words the reset for each reader (endUsageLimitedTurn).
@@ -3027,9 +3051,10 @@ export class CodexSession implements BackendSession {
       if (n.method === "item/started" || n.method === "item/completed") {
         const origin = this.childThreads.get(eventThreadId as string);
         if (origin && params?.item) {
-          if (n.method === "item/started")
+          if (n.method === "item/started") {
+            this.noteCallStarted(eventThreadId as string, params.item);
             this.translateStartedItem(params.item, origin);
-          else this.translateCompletedItem(params.item, origin);
+          } else this.translateCompletedItem(params.item, origin);
         }
       }
       // A known child counts as background work while it is active.
@@ -3219,6 +3244,7 @@ export class CodexSession implements BackendSession {
         // The record of a steer, or the card of a tool call that now runs.
         // Everything else waits for item/completed.
         const item = params?.item;
+        if (this.threadId) this.noteCallStarted(this.threadId, item);
         this.noteSteerRecorded(item);
         this.noteSilenceHoldingItem(item, true);
         if (
@@ -3457,7 +3483,47 @@ export class CodexSession implements BackendSession {
       this.enqueue({ kind: "system_text", text: SAFETY_WARNING });
       return;
     }
-    if (refusal) this.showRefusal(refusal, entries, subagent);
+    if (refusal)
+      this.showRefusal(
+        refusal,
+        entries,
+        subagent,
+        this.stopsRepeat(params, refusal),
+      );
+  }
+
+  // A call of this thread started: its refusals count again.
+  private noteCallStarted(threadId: string, item: unknown): void {
+    const type = (item as { type?: unknown } | null)?.type;
+    if (typeof type === "string" && TOOL_CALL_ITEMS.has(type))
+      this.repeatRefusals.passed(threadId);
+  }
+
+  // Counts a refusal of the thread in params. At the limit, interrupts that
+  // thread's turn (errors dropped) and returns true when it could send the
+  // interrupt. Never throws.
+  private stopsRepeat(
+    params: Record<string, unknown> | null | undefined,
+    refusal: CodexRefusal,
+  ): boolean {
+    try {
+      const threadId =
+        typeof params?.threadId === "string" ? params.threadId : this.threadId;
+      if (!threadId) return false;
+      const stop = this.repeatRefusals.refused(
+        threadId,
+        repeatRefusalKey(refusal.toolName, refusal.toolInput),
+      );
+      const turnId = params?.turnId;
+      // No turn to interrupt: nothing stops, and the card says nothing.
+      if (!stop || typeof turnId !== "string" || !turnId) return false;
+      this.client
+        .request("turn/interrupt", { threadId, turnId })
+        .catch(() => undefined);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   // The cards of a call the Isomux hook refused: its call (unless shown),
@@ -3466,6 +3532,7 @@ export class CodexSession implements BackendSession {
     refusal: CodexRefusal,
     entries: Array<{ kind?: unknown; text?: unknown }>,
     subagent?: SubagentOrigin,
+    stopped = false,
   ): void {
     const reason = entries
       .filter((entry) => entry.kind === "feedback")
@@ -3489,9 +3556,15 @@ export class CodexSession implements BackendSession {
         ...origin,
       });
     }
+    // The model gets the hook's reason only; the card also says why the
+    // thread stopped.
     this.enqueue(
       safetyDenialEvent(
-        { toolUseId, toolName, reason },
+        {
+          toolUseId,
+          toolName,
+          reason: stopped ? `${reason} ${REPEAT_REFUSAL_STOP}` : reason,
+        },
         subagent?.parentToolUseId,
       ),
     );

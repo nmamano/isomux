@@ -16,6 +16,7 @@ import { STATE_ROOT } from "./config.ts";
 import { createSafetyHooks } from "./safety-hooks.ts";
 import { isOfficeApiCall } from "./office-api-call.ts";
 import type { FolderConfinement } from "./safety-policy.ts";
+import { REPEAT_REFUSAL_STOP } from "./repeat-refusal.ts";
 
 const realStateRoot = join(homedir(), ".isomux");
 if (
@@ -1406,5 +1407,168 @@ describe("office API calls", () => {
     const outs = await bashOutputs(lookup, { confine });
     expect(outs.length).toBeGreaterThan(0);
     expect(decisions(outs)).not.toContain("allow");
+  });
+});
+
+// Task bf05ce14: Claude Code has no guard of its own, so a model that sends a
+// refused call again and again runs hundreds of steps a minute. The hooks of
+// one session stop it (or the subagent that sent the calls) at the third
+// refusal of the same call with no call passing in between.
+describe("the stop for a repeated refusal", () => {
+  type Ids = { session_id: string; agent_id?: string };
+  type Outcome = { denied: boolean; stop: boolean; reason: string };
+  function session(confine?: FolderConfinement) {
+    const denials: string[] = [];
+    const matchers =
+      createSafetyHooks(undefined, confine, (denial) =>
+        denials.push(denial.reason),
+      ).PreToolUse ?? [];
+    let n = 0;
+    // As the SDK runs a call's hooks: every matcher that names the tool or
+    // names none, together; any deny refuses, any continue:false stops.
+    const call = async (
+      toolName: string,
+      toolInput: Record<string, unknown>,
+      ids: Ids = { session_id: "s1" },
+    ): Promise<Outcome> => {
+      const input = {
+        hook_event_name: "PreToolUse",
+        tool_name: toolName,
+        tool_input: toolInput,
+        tool_use_id: `toolu-${++n}`,
+        cwd: "/tmp/probe",
+        ...ids,
+        ...(ids.agent_id ? { agent_type: "general-purpose" } : {}),
+      } as unknown as Parameters<HookCallback>[0];
+      const outs = (await Promise.all(
+        matchers
+          .filter((m) => m.matcher === undefined || m.matcher === toolName)
+          .flatMap((m) => m.hooks)
+          .map((hook) =>
+            hook(input, undefined, { signal: new AbortController().signal }),
+          ),
+      )) as Array<Record<string, unknown>>;
+      const deny = outs
+        .map(
+          (out) =>
+            out.hookSpecificOutput as Record<string, unknown> | undefined,
+        )
+        .find((specific) => specific?.permissionDecision === "deny");
+      const stop = outs.some((out) => out.continue === false);
+      if (stop)
+        expect(
+          outs.some((out) => typeof out.stopReason === "string"),
+          "a stop names its reason",
+        ).toBe(true);
+      return {
+        denied: deny !== undefined,
+        stop,
+        reason: String(deny?.permissionDecisionReason ?? ""),
+      };
+    };
+    return { call, denials };
+  }
+  const refused = { command: "rm -rf ~" };
+  const stops = (outcomes: Outcome[]) => outcomes.map((o) => o.stop);
+
+  it("stops the session at the third refusal of the same call, and refuses each one", async () => {
+    const { call, denials } = session();
+    const outcomes: Outcome[] = [];
+    for (let i = 0; i < 3; i++) outcomes.push(await call("Bash", refused));
+    expect(outcomes.map((o) => o.denied)).toEqual([true, true, true]);
+    expect(stops(outcomes)).toEqual([false, false, true]);
+    // The model and the refused card learn why the session stopped.
+    expect(outcomes.map((o) => o.reason.includes(REPEAT_REFUSAL_STOP))).toEqual(
+      [false, false, true],
+    );
+    expect(denials.map((r) => r.includes(REPEAT_REFUSAL_STOP))).toEqual([
+      false,
+      false,
+      true,
+    ]);
+  });
+
+  // One guard for the session, whatever hook checks the call.
+  it("counts again from any call of the session that passes", async () => {
+    const { call } = session();
+    await call("Bash", refused);
+    await call("Bash", refused);
+    expect(
+      (await call("Read", { file_path: "/tmp/probe/notes.md" })).denied,
+    ).toBe(false);
+    expect((await call("Bash", refused)).stop).toBe(false);
+    expect((await call("Bash", refused)).stop).toBe(false);
+    expect((await call("Bash", refused)).stop).toBe(true);
+  });
+
+  // Parallel calls of one step: another refused call in between does not
+  // start the count again.
+  it("stops on the same call refused three times among other refusals", async () => {
+    const { call } = session();
+    const other = { command: "rm -rf /" };
+    const outcomes: Outcome[] = [];
+    for (let i = 0; i < 3; i++) {
+      outcomes.push(await call("Bash", refused));
+      if (i < 2) outcomes.push(await call("Bash", other));
+    }
+    expect(outcomes.map((o) => o.denied)).toEqual(Array(5).fill(true));
+    expect(stops(outcomes)).toEqual([false, false, false, false, true]);
+  });
+
+  // A subagent's calls carry the parent's session id and its own agent id;
+  // a stop on a parent's call does not stop a running subagent.
+  it("counts a subagent's calls apart from its parent's", async () => {
+    const { call } = session();
+    const parent = { session_id: "s1" };
+    const child = { session_id: "s1", agent_id: "a1" };
+    await call("Bash", refused, parent);
+    await call("Bash", refused, parent);
+    await call("Bash", refused, child);
+    // A passing call of the subagent leaves the parent's count.
+    expect((await call("Bash", { command: "ls" }, child)).denied).toBe(false);
+    await call("Bash", refused, child);
+    expect((await call("Bash", refused, parent)).stop).toBe(true);
+    expect((await call("Bash", refused, child)).stop).toBe(false);
+    expect((await call("Bash", refused, child)).stop).toBe(true);
+  });
+
+  // Below Standard a call runs the hook of its tool and the hook of every
+  // tool: one call is one count, and the second hook's allow is no pass.
+  it("counts one call once for an agent confined to a folder", async () => {
+    const confine: FolderConfinement = {
+      access: "folder",
+      folder: "/tmp/probe",
+    };
+    for (const [tool, input] of [
+      ["Read", { file_path: "/etc/hostname" }],
+      ["Bash", refused],
+    ] as const) {
+      const { call } = session(confine);
+      const outcomes: Outcome[] = [];
+      for (let i = 0; i < 3; i++) outcomes.push(await call(tool, input));
+      expect({ tool, denied: outcomes.map((o) => o.denied) }).toEqual({
+        tool,
+        denied: [true, true, true],
+      });
+      expect({ tool, stops: stops(outcomes) }).toEqual({
+        tool,
+        stops: [false, false, true],
+      });
+    }
+  });
+
+  // A call only the hook of every tool refuses (a tool off the stop's
+  // list), between calls only their tool's hook refuses: each call that
+  // either hook refused is no pass.
+  it("counts across the two hooks of an agent confined to a folder", async () => {
+    const { call } = session({ access: "folder", folder: "/tmp/probe" });
+    const outcomes: Outcome[] = [];
+    for (let i = 0; i < 3; i++) {
+      outcomes.push(await call("WebFetch", { url: "https://example.com" }));
+      if (i < 2)
+        outcomes.push(await call("Read", { file_path: "/etc/hostname" }));
+    }
+    expect(outcomes.map((o) => o.denied)).toEqual(Array(5).fill(true));
+    expect(stops(outcomes)).toEqual([false, false, false, false, true]);
   });
 });

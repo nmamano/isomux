@@ -14,6 +14,11 @@ import {
   type ProposedAction,
 } from "./safety-policy.ts";
 import { hostForEnv } from "./member-hosts.ts";
+import {
+  createRepeatRefusalGuard,
+  REPEAT_REFUSAL_STOP,
+  repeatRefusalKey,
+} from "./repeat-refusal.ts";
 import { isOfficeApiCall } from "./office-api-call.ts";
 
 // The port agents reach the office API on, as server/system-prompt.ts names it.
@@ -58,14 +63,86 @@ function toClaudeDecision(decision: PolicyDecision): HookJSONOutput {
 
 type ToAction = (input: PreToolUseHookInput) => ProposedAction;
 
+// Claude Code stops no model that repeats a refused call (task bf05ce14):
+// the third refusal of the same call by one agent of the session (the
+// session itself, or a subagent by its agent_id), with no call of that agent
+// passing in between, stops that agent. One per session, shared by all its
+// hooks. A call can run two hooks (below Standard, its tool's and the one
+// for every tool): it counts once, and it passed only when no hook refused
+// it, which is known once a later call of the agent comes.
+// What the hooks of one call decided so far: every hook allowed, a hook
+// refused, or a hook refused and that refusal stopped the agent.
+type CallOutcome = "allowed" | "refused" | "stopped";
+
+class RepeatRefusals {
+  private guard = createRepeatRefusalGuard();
+  // Each agent's calls since its last settle, by tool_use_id.
+  private calls = new Map<string, Map<string, CallOutcome>>();
+
+  private scope(input: PreToolUseHookInput): string {
+    const agent = (input as { agent_id?: unknown }).agent_id;
+    return typeof agent === "string" && agent
+      ? `agent:${agent}`
+      : `session:${input.session_id}`;
+  }
+
+  // The agent's calls before this one are settled: one that no hook refused
+  // passed. Returns the agent's calls.
+  private settle(scope: string, id: string): Map<string, CallOutcome> {
+    let calls = this.calls.get(scope);
+    if (!calls) this.calls.set(scope, (calls = new Map<string, CallOutcome>()));
+    let passed = false;
+    for (const [other, outcome] of calls) {
+      if (other === id) continue;
+      calls.delete(other);
+      if (outcome === "allowed") passed = true;
+    }
+    if (passed) this.guard.passed(scope);
+    return calls;
+  }
+
+  allow(input: PreToolUseHookInput): void {
+    const id = input.tool_use_id;
+    const calls = this.settle(this.scope(input), id);
+    if (!calls.has(id)) calls.set(id, "allowed");
+  }
+
+  // True when this refusal stops the agent; every refusal of that call
+  // then says so. Never throws.
+  deny(input: PreToolUseHookInput): boolean {
+    try {
+      const scope = this.scope(input);
+      const id = input.tool_use_id;
+      const calls = this.settle(scope, id);
+      const outcome = calls.get(id);
+      if (outcome === "refused" || outcome === "stopped")
+        return outcome === "stopped";
+      const stop = this.guard.refused(
+        scope,
+        repeatRefusalKey(input.tool_name, input.tool_input),
+      );
+      calls.set(id, stop ? "stopped" : "refused");
+      return stop;
+    } catch {
+      return false;
+    }
+  }
+}
+
+interface HookSettings {
+  codexHome: string | null | undefined;
+  confine?: FolderConfinement;
+  onDeny?: (denial: SafetyDenial) => void;
+  shellHome?: string;
+  repeats: RepeatRefusals;
+}
+
 function callbackFor(
   toAction: ToAction,
-  codexHome: string | null | undefined,
-  confine?: FolderConfinement,
-  onDeny?: (denial: SafetyDenial) => void,
-  shellHome?: string,
+  settings: HookSettings,
   officeCalls = false,
 ): HookCallback {
+  const { codexHome, confine, onDeny, shellHome, repeats } = settings;
   return async (input) => {
     const hookInput = input as PreToolUseHookInput;
     const decision = evaluateProposedAction(toAction(hookInput), {
@@ -74,19 +151,25 @@ function callbackFor(
       ...(shellHome ? { shellHome } : {}),
       ...(confine ? { confine } : {}),
     });
-    if (decision.decision === "deny" && onDeny)
-      onDeny({
-        toolUseId: hookInput.tool_use_id,
-        toolName: hookInput.tool_name,
-        reason: decision.reason,
-      });
-    if (
-      decision.decision === "allow" &&
-      officeCalls &&
-      officeCallAllowed(hookInput, confine)
-    )
-      return OFFICE_CALL_ALLOW;
-    return toClaudeDecision(decision);
+    if (decision.decision === "allow") {
+      repeats.allow(hookInput);
+      if (officeCalls && officeCallAllowed(hookInput, confine))
+        return OFFICE_CALL_ALLOW;
+      return {};
+    }
+    const stop = repeats.deny(hookInput);
+    const reason = stop
+      ? `${decision.reason} ${REPEAT_REFUSAL_STOP}`
+      : decision.reason;
+    onDeny?.({
+      toolUseId: hookInput.tool_use_id,
+      toolName: hookInput.tool_name,
+      reason,
+    });
+    const denied = toClaudeDecision({ decision: "deny", reason });
+    return stop
+      ? { ...denied, continue: false, stopReason: REPEAT_REFUSAL_STOP }
+      : denied;
   };
 }
 
@@ -131,34 +214,20 @@ export function createSafetyHooks(
   onDeny?: (denial: SafetyDenial) => void,
   shellHome?: string,
 ): Partial<Record<HookEvent, HookCallbackMatcher[]>> {
-  const shell = callbackFor(
-    shellAction,
+  const repeats = new RepeatRefusals();
+  const settings: HookSettings = {
     codexHome,
     confine,
     onDeny,
     shellHome,
-    true,
-  );
-  const readFiles = callbackFor(
-    fileAction("read-files"),
-    codexHome,
-    confine,
-    onDeny,
-    shellHome,
-  );
-  const writeFiles = callbackFor(
-    fileAction("write-files"),
-    codexHome,
-    confine,
-    onDeny,
-    shellHome,
-  );
+    repeats,
+  };
+  const shell = callbackFor(shellAction, settings, true);
+  const readFiles = callbackFor(fileAction("read-files"), settings);
+  const writeFiles = callbackFor(fileAction("write-files"), settings);
   const readAndWriteFiles = callbackFor(
     fileAction("read-and-write-files"),
-    codexHome,
-    confine,
-    onDeny,
-    shellHome,
+    settings,
   );
   return {
     // One entry per Claude tool name. The adapter maps provider names to core
@@ -174,7 +243,14 @@ export function createSafetyHooks(
             // Every other tool: the confinement denies a tool off the stop's
             // list, whatever lets it through.
             {
-              hooks: [callbackFor(uncoveredAction, codexHome, confine, onDeny)],
+              hooks: [
+                callbackFor(uncoveredAction, {
+                  codexHome,
+                  confine,
+                  onDeny,
+                  repeats,
+                }),
+              ],
             },
           ]
         : []),

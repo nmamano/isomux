@@ -21,6 +21,11 @@ import {
   type FolderConfinement,
   type ProposedAction,
 } from "../../safety-policy.ts";
+import {
+  createRepeatRefusalGuard,
+  REPEAT_REFUSAL_STOP,
+  repeatRefusalKey,
+} from "../../repeat-refusal.ts";
 import { openCodeAgentStop, openCodeAllowedTools } from "./stop-rules.ts";
 import {
   OPENCODE_DENIAL_EVENT,
@@ -223,9 +228,11 @@ const DENIAL_RPC = {
 // The parts of the @opencode/plugin promise context this plugin uses.
 interface PluginContext {
   location: { directory: string };
-  // The session, with the rule list Isomux sent (probe, 2026-11-01).
+  // The session, with the rule list Isomux sent (probe, 2026-11-01), and
+  // its stop (2.4.4; the transport's POST /api/session/:id/interrupt).
   session?: {
     get(input: { sessionID: string }): Promise<unknown>;
+    interrupt?(input: { sessionID: string }): unknown;
   };
   tool: {
     hook(
@@ -279,6 +286,21 @@ async function reportDenial(
   } catch {
     // The card is lost; the refusal stands.
   }
+}
+
+// Stops a session that repeats a refused call (task bf05ce14), after the
+// refusal is out: the hook does not wait on it, since the stop may wait on
+// the step this hook runs in. A failed stop leaves the refusal as it was.
+function stopSession(ctx: PluginContext, sessionID: string): void {
+  setTimeout(() => {
+    try {
+      const session = ctx.session;
+      if (typeof session?.interrupt !== "function") return;
+      Promise.resolve(session.interrupt({ sessionID })).catch(() => undefined);
+    } catch {
+      // The refusal stands.
+    }
+  }, 0);
 }
 
 // A tool call of a stop agent below standard: the policy with the folder
@@ -364,16 +386,42 @@ export default {
     for (const name of OPENCODE_SERVER_ONLY_VARIABLES) delete serverEnv[name];
     const directory = ctx.location.directory;
     const rpc = await registerDenialRpc(ctx);
+    // OpenCode stops no model that repeats a refused call (2.4.5 neither):
+    // the third refusal of the same call in a session, with no call of it
+    // passing in between, stops that session. A subagent has its own.
+    const repeats = createRepeatRefusalGuard();
+    const passed = (event: ToolEvent): void => {
+      if (event.sessionID) repeats.passed(event.sessionID);
+    };
+    // True when this refusal is the one that stops its session. A call the
+    // guard cannot key keeps its refusal as it was.
+    const stopsSession = (event: ToolEvent): boolean => {
+      if (!event.sessionID) return false;
+      try {
+        return repeats.refused(
+          event.sessionID,
+          repeatRefusalKey(event.tool, event.input),
+        );
+      } catch {
+        return false;
+      }
+    };
     // Every throw is rethrown after its report: a mapping or policy error
     // throws too, and OpenCode fails the call. A hook that caught and
     // allowed would fail open.
     const refuse = async (event: ToolEvent, error: unknown): Promise<never> => {
+      let thrown = error;
+      if (stopsSession(event)) {
+        const reason = error instanceof Error ? error.message : String(error);
+        thrown = new Error(`${reason} ${REPEAT_REFUSAL_STOP}`);
+        stopSession(ctx, event.sessionID!);
+      }
       await reportDenial(
         rpc,
         event,
-        error instanceof Error ? error.message : String(error),
+        thrown instanceof Error ? thrown.message : String(thrown),
       );
-      throw error;
+      throw thrown;
     };
     await Promise.all([
       ctx.tool.hook("execute.before", (event): void | Promise<void> => {
@@ -381,7 +429,8 @@ export default {
         // rules name its tools; anything else is refused.
         const stop = event.agent ? openCodeAgentStop(event.agent) : null;
         if (stop)
-          return confinedCall(ctx, directory, stop, event).catch(
+          return confinedCall(ctx, directory, stop, event).then(
+            () => passed(event),
             (error: unknown) => refuse(event, error),
           );
         try {
@@ -389,6 +438,7 @@ export default {
         } catch (error) {
           return refuse(event, error);
         }
+        passed(event);
       }),
       // E2: a shell of a session whose environment Isomux did not set (a
       // subagent's, before its PUT lands) starts from the server's, which

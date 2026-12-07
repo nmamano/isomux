@@ -19,6 +19,10 @@ import {
 } from "./transport.ts";
 import { STATE_ROOT } from "../../config.ts";
 import { evaluateProposedAction } from "../../safety-policy.ts";
+import {
+  REPEAT_REFUSAL_LIMIT,
+  REPEAT_REFUSAL_STOP,
+} from "../../repeat-refusal.ts";
 import { AGENT_ROOT } from "../../split/roots.ts";
 import {
   fakeOpenCode,
@@ -1275,6 +1279,9 @@ describe("OpenCode pinned transport", () => {
     delays: { child: number; afterTool: number; woken: number },
     // The child's first answer calls this tool, and its next one is text.
     childTool?: { name: string; args: Record<string, unknown> },
+    // Who answers every request with childTool, without end (task
+    // bf05ce14): the child, or the agent itself, which then starts no child.
+    repeat?: "child" | "agent",
   ) {
     const root = await mkdtemp(join(tmpdir(), `isomux-opencode-${name}-`));
     liveCleanup.push(() => rm(root, { recursive: true, force: true }));
@@ -1283,6 +1290,8 @@ describe("OpenCode pinned transport", () => {
     const seen = {
       child: 0,
       childCut: 0,
+      // The agent's own requests with childTool (repeat: "agent").
+      agentRepeats: 0,
       woken: 0,
       wokenCut: 0,
       // What the child's request after its tool carries, and the turn ends
@@ -1340,7 +1349,15 @@ describe("OpenCode pinned transport", () => {
         } else if (userText.includes(CHILD_TASK)) {
           seen.child++;
           await wait(request, delays.child, () => seen.childCut++);
-          if (childTool && !afterTool) {
+          if (childTool && (!afterTool || repeat === "child")) {
+            if (afterTool)
+              for (const m of messages.slice(lastUser + 1))
+                if (m.role === "tool")
+                  seen.childToolResults.push(
+                    typeof m.content === "string"
+                      ? m.content
+                      : JSON.stringify(m.content),
+                  );
             finish = "tool_calls";
             delta = {
               tool_calls: [
@@ -1368,6 +1385,28 @@ describe("OpenCode pinned transport", () => {
             }
             delta = { content: "CHILD-OWN-TEXT" };
           }
+        } else if (
+          childTool &&
+          repeat === "agent" &&
+          userText.includes(START)
+        ) {
+          seen.agentRepeats++;
+          finish = "tool_calls";
+          delta = {
+            tool_calls: [
+              {
+                index: 0,
+                id: `call_agent_${seen.agentRepeats}`,
+                type: "function",
+                function: {
+                  name: childTool.name,
+                  arguments: JSON.stringify(childTool.args),
+                },
+              },
+            ],
+          };
+        } else if (userText.includes(`NEXT-${name}`)) {
+          delta = { content: "NEXT-ANSWER" };
         } else if (offersSubagent && !afterTool && userText.includes(START)) {
           finish = "tool_calls";
           delta = {
@@ -1473,7 +1512,15 @@ describe("OpenCode pinned transport", () => {
       );
     const ends = () =>
       events.filter((event) => event.kind === "turn_completed").length;
-    return { session, seen, shown, ends, start: `${START} go` };
+    return {
+      session,
+      seen,
+      shown,
+      ends,
+      events,
+      start: `${START} go`,
+      next: `NEXT-${name} go`,
+    };
   }
 
   it.skipIf(!LIVE)(
@@ -1616,6 +1663,106 @@ describe("OpenCode pinned transport", () => {
         "end:completed",
       ]);
       expect(h.seen.wokenText, "the woken request").toContain("CHILD-OWN-TEXT");
+    },
+    60_000,
+  );
+
+  // Task bf05ce14: 2.4.4 has no guard of its own against a model that sends
+  // a refused call again and again (about 400 requests in 30 s). The safety
+  // plugin stops the session that sent it at the third refusal.
+  const repeated = (name: string) => {
+    const command = `grep -r bf05ce14-marker ${STATE_ROOT}`;
+    // The condition: the policy refuses the command.
+    expect(
+      evaluateProposedAction({ kind: "shell", command }, { cwd: STATE_ROOT })
+        .decision,
+    ).toBe("deny");
+    return { name, args: { command, description: name } };
+  };
+
+  it.skipIf(!LIVE)(
+    "stops a subagent that repeats a refused call, and the agent's turns go on",
+    async () => {
+      const h = await liveSubagentSession(
+        "subagent-repeat",
+        { child: 0, afterTool: 0, woken: 0 },
+        repeated("bash"),
+        "child",
+      );
+      await livePhase("repeating subagent", async () => {
+        await h.session.send(h.start);
+        const deadline = Date.now() + 30_000;
+        while (!(h.ends() >= 2 && h.seen.woken > 0) && Date.now() < deadline)
+          await Bun.sleep(100);
+      });
+      const child = h.seen.child;
+      // A loop would go on here; a stopped child sends nothing more.
+      await livePhase("after the stop", () => Bun.sleep(2_000));
+      // The condition: the child got its refusals back and asked again.
+      expect(h.seen.childToolResults.length).toBeGreaterThanOrEqual(2);
+      // MUTANT: no stop - the child runs about 13 requests a second.
+      expect(child, "the child's requests").toBeLessThanOrEqual(
+        REPEAT_REFUSAL_LIMIT + 2,
+      );
+      expect(h.seen.child, "the child's requests after its stop").toBe(child);
+      // The agent is not stopped: its owned turn and the turn its child's
+      // end wakes both complete.
+      // MUTANT: the plugin stops the agent's session, not the child's.
+      expect(h.shown().filter((line) => line.startsWith("end:"))).toEqual([
+        "end:completed",
+        "end:completed",
+      ]);
+      expect(h.shown()).toContain("text:PARENT-WOKE");
+    },
+    60_000,
+  );
+
+  it.skipIf(!LIVE)(
+    "stops the agent's own turn when it repeats a refused call, and the next prompt runs",
+    async () => {
+      const h = await liveSubagentSession(
+        "agent-repeat",
+        { child: 0, afterTool: 0, woken: 0 },
+        repeated("bash"),
+        "agent",
+      );
+      await livePhase("repeating agent", async () => {
+        await h.session.send(h.start);
+        const deadline = Date.now() + 30_000;
+        while (h.ends() < 1 && Date.now() < deadline) await Bun.sleep(100);
+      });
+      const requests = h.seen.agentRepeats;
+      await livePhase("after the stop", () => Bun.sleep(2_000));
+      // MUTANT: no stop - the turn runs until the deadline.
+      expect(requests, "the agent's requests").toBeGreaterThanOrEqual(
+        REPEAT_REFUSAL_LIMIT,
+      );
+      expect(requests, "the agent's requests").toBeLessThanOrEqual(
+        REPEAT_REFUSAL_LIMIT + 2,
+      );
+      expect(h.seen.agentRepeats, "requests after the stop").toBe(requests);
+      expect(h.shown().filter((line) => line.startsWith("end:"))).toEqual([
+        "end:interrupted",
+      ]);
+      // The member sees why: the last refused card says the session was
+      // stopped.
+      const cards = h.events.filter(
+        (event) => event.kind === "permission_denied",
+      );
+      expect(cards.length).toBeGreaterThanOrEqual(REPEAT_REFUSAL_LIMIT);
+      expect(
+        cards.map((card) => JSON.stringify(card).includes(REPEAT_REFUSAL_STOP)),
+      ).toEqual(cards.map((_, i) => i === REPEAT_REFUSAL_LIMIT - 1));
+      // The session is not left broken.
+      await livePhase("next prompt", async () => {
+        await h.session.send(h.next);
+        const deadline = Date.now() + 20_000;
+        while (h.ends() < 2 && Date.now() < deadline) await Bun.sleep(100);
+      });
+      expect(h.shown().slice(-2)).toEqual([
+        "text:NEXT-ANSWER",
+        "end:completed",
+      ]);
     },
     60_000,
   );
