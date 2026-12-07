@@ -113,8 +113,9 @@ function isAttachmentShape(v: unknown): v is Attachment {
   );
 }
 
-// The attachments a post names, each one a file the chat already holds, or the
-// 400 to answer. attachmentPath is the chat's own lookup.
+// The attachments a post names, each one a file the chat already holds and
+// serves, or the 400 to answer. attachmentPath is the chat's own lookup: it
+// refuses a name that only deleted posts name.
 export function postAttachments(
   body: Partial<MembersChatPostReq>,
   attachmentPath: (filename: string) => string | null,

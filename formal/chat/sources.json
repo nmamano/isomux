@@ -59,7 +59,7 @@
     {
       "path": "server/members-chat.ts",
       "symbols": {
-        "createMembersChatStore": "4b637dce6cbee94bcac1a36481ebbc059a72ae3b94e92a1999fc4d9a7f402b60"
+        "createMembersChatStore": "6962cf6527b6e03193a38bc7af16f8b40a993ef5a449594d0e23d92c2207d5b2"
       }
     },
     {

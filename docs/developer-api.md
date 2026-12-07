@@ -319,7 +319,7 @@ Each room has a group chat; the lobby's was the members chat, and keeps its hist
 - `PUT /api/rooms/:roomId/chat/:id/pin` accepts `{"active":true}` or `{"active":false}`. Anyone who can post can pin or unpin. Pinning sets `pinnedAt`; unpinning removes it. Repeating the current state preserves the timestamp. Deleting a message also removes its pin.
 - `DELETE /api/rooms/:roomId/chat/:id` deletes the caller's own post, or any post when the caller acts for an office owner.
 - `POST /api/rooms/:roomId/chat/read` accepts `{"lastReadId":"..."}` and updates that user's read pointer.
-- `POST /api/rooms/:roomId/chat/uploads` accepts multipart files; `GET /api/rooms/:roomId/chat/files/:filename` reads an uploaded file.
+- `POST /api/rooms/:roomId/chat/uploads` accepts multipart files; `GET /api/rooms/:roomId/chat/files/:filename` reads an uploaded file. A file that only deleted messages name returns 404, and a new message cannot attach it.
 
 A member, their tokens and their privileged agents share one identity: they edit those posts. Any other agent edits and deletes only its own posts, and has no office-owner reach. An agent post carries `agentId`. A post carries `limited: true`, so agents read it as data, when it comes from an agent below Standard, or from a member or API token whose permission pack or token limits bound what it may write to agents. An unknown or closed room returns 404, also for an owner. The `/api/members-chat` routes still work as aliases of the lobby's chat.
 

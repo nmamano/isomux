@@ -104,6 +104,8 @@ interface FoldedMonth {
   order: string[];
   // Live messages only.
   byId: Map<string, MembersChatMessage>;
+  // The attachment names of the posts this month's deletes removed.
+  deletedNames: string[];
 }
 
 export interface MembersChatPage {
@@ -159,7 +161,9 @@ export interface MembersChatStore {
     mediaType: string,
     originalName: string,
   ): Attachment | null;
-  // Absolute path for an existing attachment, or null (unknown or unsafe name).
+  // Absolute path for an existing attachment, or null: an unknown or unsafe
+  // name, or one that only deleted posts name (the file stays on disk for
+  // the export).
   attachmentPath(filename: string): string | null;
 }
 
@@ -225,6 +229,12 @@ export function createMembersChatStore(
   // First use folds history once. Later pages use this derived index; the
   // append path keeps edits, reactions, unpins and deletions in step with it.
   let pinIndex: Map<string, MembersChatMessage> | null = null;
+  // The same for attachment names: the live post ids that name each file,
+  // and every name a deleted post named. post() and del() keep it in step.
+  let fileIndex: {
+    live: Map<string, Set<string>>;
+    deleted: Set<string>;
+  } | null = null;
 
   const monthFile = (month: string) => join(dir, `${month}.jsonl`);
 
@@ -246,7 +256,11 @@ export function createMembersChatStore(
   function fold(month: string): FoldedMonth {
     const cached = cache.get(month);
     if (cached) return cached;
-    const folded: FoldedMonth = { order: [], byId: new Map() };
+    const folded: FoldedMonth = {
+      order: [],
+      byId: new Map(),
+      deletedNames: [],
+    };
     let text = "";
     try {
       text = readFileSync(monthFile(month), "utf-8");
@@ -310,6 +324,9 @@ export function createMembersChatStore(
           );
         }
       } else if (line.op === "delete") {
+        const m = folded.byId.get(line.id);
+        if (m)
+          for (const a of m.attachments) folded.deletedNames.push(a.filename);
         folded.byId.delete(line.id);
       }
     }
@@ -341,6 +358,41 @@ export function createMembersChatStore(
       pinIndex = index;
     }
     return recentMembersChatPins(pinIndex.values());
+  }
+
+  function addLiveNames(
+    live: Map<string, Set<string>>,
+    message: MembersChatMessage,
+  ): void {
+    for (const a of message.attachments) {
+      const ids = live.get(a.filename) ?? new Set<string>();
+      ids.add(message.id);
+      live.set(a.filename, ids);
+    }
+  }
+
+  function files(): NonNullable<typeof fileIndex> {
+    if (!fileIndex) {
+      const live = new Map<string, Set<string>>();
+      const deleted = new Set<string>();
+      for (const month of listMonths()) {
+        const wasCached = cache.has(month);
+        const folded = fold(month);
+        for (const message of folded.byId.values()) addLiveNames(live, message);
+        for (const name of folded.deletedNames) deleted.add(name);
+        if (!wasCached) cache.delete(month);
+      }
+      fileIndex = { live, deleted };
+    }
+    return fileIndex;
+  }
+
+  // A deleted post named the file and no live post names it. Such a file is
+  // not served, attached to a new post or reused by an identical upload, so
+  // a guessable name cannot bring a deleted post's file back.
+  function isDeadName(filename: string): boolean {
+    const index = files();
+    return index.deleted.has(filename) && !index.live.get(filename)?.size;
   }
 
   function setPinned(id: string, active: boolean): MembersChatMessage | null {
@@ -400,7 +452,9 @@ export function createMembersChatStore(
       attachments,
     };
     append(month, line);
-    return get(id)!;
+    const posted = get(id)!;
+    if (fileIndex) addLiveNames(fileIndex.live, posted);
+    return posted;
   }
 
   function edit(id: string, content: string): MembersChatMessage | null {
@@ -440,6 +494,14 @@ export function createMembersChatStore(
     const existing = get(id);
     if (!existing) return null;
     append(monthOfId(id)!, { op: "delete", id, timestamp: now() });
+    if (fileIndex) {
+      for (const a of existing.attachments) {
+        const ids = fileIndex.live.get(a.filename);
+        ids?.delete(id);
+        if (ids?.size === 0) fileIndex.live.delete(a.filename);
+        fileIndex.deleted.add(a.filename);
+      }
+    }
     return existing;
   }
 
@@ -567,7 +629,7 @@ export function createMembersChatStore(
           .update(readFileSync(filepath))
           .digest("hex");
         const newHash = createHash("sha256").update(data).digest("hex");
-        if (existingHash === newHash) {
+        if (existingHash === newHash && !isDeadName(filename)) {
           return { filename, originalName, mediaType, size: data.length };
         }
         const dot = filename.lastIndexOf(".");
@@ -593,7 +655,7 @@ export function createMembersChatStore(
       return null;
     }
     const p = join(filesDir, filename);
-    return existsSync(p) ? p : null;
+    return existsSync(p) && !isDeadName(filename) ? p : null;
   }
 
   function summary(userId: string): MembersChatSummary {

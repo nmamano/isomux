@@ -545,3 +545,111 @@ it("folds cold pin history once and does not reread old months on warm pages", (
     read.mockRestore();
   }
 });
+
+// A file that only deleted posts name is no longer served: attachmentPath is
+// the lookup of the file routes and of a new post's attachments. The bytes
+// stay on disk (docs/data-retention.md).
+describe("files of deleted posts", () => {
+  const save = (bytes: string, name: string) =>
+    store.saveAttachment(Buffer.from(bytes), "text/plain", name)!;
+  const postWith = (file: { filename: string }) =>
+    store.post({
+      ...nil,
+      content: "",
+      attachments: [
+        {
+          filename: file.filename,
+          originalName: file.filename,
+          mediaType: "text/plain",
+          size: 1,
+        },
+      ],
+    });
+
+  it("a file only a deleted post names is not served, and stays on disk", () => {
+    const file = save("one", "a.txt");
+    const m = postWith(file);
+    // The enabling condition: served while its post is live.
+    expect(store.attachmentPath("a.txt")).toBe(join(dir, "files", "a.txt"));
+    store.delete(m.id);
+    expect(store.attachmentPath("a.txt")).toBeNull();
+    expect(readdirSync(join(dir, "files"))).toContain("a.txt");
+  });
+
+  it("a file two live posts name stays served until both are deleted", () => {
+    const first = save("same", "s.txt");
+    const a = postWith(first);
+    // The index is built here, before the second post: post() keeps it in step.
+    expect(store.attachmentPath("s.txt")).not.toBeNull();
+    const second = save("same", "s.txt");
+    // The enabling condition: identical bytes reuse the one name.
+    expect(second.filename).toBe(first.filename);
+    const b = postWith(second);
+    store.delete(a.id);
+    expect(store.attachmentPath("s.txt")).not.toBeNull();
+    store.delete(b.id);
+    expect(store.attachmentPath("s.txt")).toBeNull();
+  });
+
+  it("an identical upload after the delete gets a new name; the old name stays dead", () => {
+    const old = save("pic", "p.png");
+    store.delete(postWith(old).id);
+    expect(store.attachmentPath(old.filename)).toBeNull();
+    const again = save("pic", "p.png");
+    expect(again.filename).not.toBe(old.filename);
+    expect(readFileSync(join(dir, "files", again.filename), "utf-8")).toBe(
+      "pic",
+    );
+    // Served before its post (the composer posts after the upload) and after.
+    expect(store.attachmentPath(again.filename)).not.toBeNull();
+    postWith(again);
+    expect(store.attachmentPath(again.filename)).not.toBeNull();
+    expect(store.attachmentPath(old.filename)).toBeNull();
+  });
+
+  it("an uploaded file no post names yet is served", () => {
+    store.delete(postWith(save("gone", "g.txt")).id);
+    expect(store.attachmentPath("g.txt")).toBeNull();
+    const staged = save("new", "n.txt");
+    expect(store.attachmentPath(staged.filename)).toBe(
+      join(dir, "files", "n.txt"),
+    );
+  });
+
+  it("a new store on the same directory sees the same dead names", () => {
+    const old = postWith(save("aug", "aug.txt"));
+    const kept = postWith(save("both", "both.txt"));
+    clock = SEP;
+    postWith(save("sep", "sep.txt"));
+    // Shared across months: the September post keeps both.txt served.
+    postWith(save("both", "both.txt"));
+    // Deleted in September; the delete line lands in the post's month.
+    store.delete(old.id);
+    store.delete(kept.id);
+    const reopened = createMembersChatStore(dir, { now: () => clock });
+    expect(reopened.attachmentPath("aug.txt")).toBeNull();
+    expect(reopened.attachmentPath("both.txt")).not.toBeNull();
+    expect(reopened.attachmentPath("sep.txt")).not.toBeNull();
+  });
+
+  it("folds history once: a second lookup reads no month file", () => {
+    store.delete(postWith(save("x", "x.txt")).id);
+    clock = SEP;
+    postWith(save("y", "y.txt"));
+    const reopened = createMembersChatStore(dir);
+    const read = spyOn(fs, "readFileSync");
+    const monthReads = () =>
+      read.mock.calls.filter((c) => String(c[0]).endsWith(".jsonl")).length;
+    try {
+      expect(reopened.attachmentPath("x.txt")).toBeNull();
+      // The enabling condition: the first lookup read history.
+      const cold = monthReads();
+      expect(cold).toBeGreaterThan(0);
+      expect(reopened.attachmentPath("y.txt")).not.toBeNull();
+      expect(reopened.attachmentPath("x.txt")).toBeNull();
+      expect(monthReads()).toBe(cold);
+    } finally {
+      read.mockRestore();
+    }
+  });
+});

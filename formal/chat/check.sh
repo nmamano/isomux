@@ -131,7 +131,7 @@ models=(RoomBase DmBase)
 witnesses=(
   RoomBase:W_RoomRead RoomBase:W_RoomReadBound RoomBase:W_RoomReadPrivOther
   RoomBase:W_TokenLobby RoomBase:W_TokenRoom RoomBase:W_ReadOnlyPack
-  RoomBase:W_Push RoomBase:W_PushExpired RoomBase:W_File RoomBase:W_DeletedFile
+  RoomBase:W_Push RoomBase:W_PushExpired RoomBase:W_File
   RoomBase:W_EditAgentPostBySession RoomBase:W_EditOwnAfterManagerChange
   RoomBase:W_PrivEditManagerPost RoomBase:W_OwnerDelete RoomBase:W_PrivOwnerDelete
   RoomBase:W_PinBound RoomBase:W_Thumbs RoomBase:W_MarkRead RoomBase:W_MarkReadPriv
@@ -139,7 +139,7 @@ witnesses=(
   RoomBase:W_Close RoomBase:W_ExportClosed RoomBase:W_ExportDeleted
   RoomBase:W_Removed RoomBase:W_RemovedPostStays RoomBase:W_Restore
   DmBase:W_DmRead DmBase:W_DmPriv DmBase:W_DmToken DmBase:W_DmPush
-  DmBase:W_DmPeerRemovedRead DmBase:W_DmPeerRemovedEdit DmBase:W_DmDeletedFile
+  DmBase:W_DmPeerRemovedRead DmBase:W_DmPeerRemovedEdit
   DmBase:W_DmExport DmBase:W_DmPrivEditManagerMsg DmBase:W_DmRemovalPush
   DmBase:W_DmPushExpired DmBase:W_DmNotifyPacked
 )
@@ -164,12 +164,12 @@ mutants=(
   'dmPostRemoved:"dmPostRemoved":DmBase:DmPostOnlyLive'
   'dmNoPackGate:"noPackGate":DmBase:DmWriteOnlyPair'
   'dmFanoutNoPack:"dmFanoutNoPack":DmBase:DmPushOnlyAccess'
+  'deletedFileServed:"deletedFileServed":RoomBase:DeletedGone'
+  'dmDeletedFileServed:"deletedFileServed":DmBase:DeletedGone'
 )
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses.
 gaps=(
-  deletedFileServed:RoomBase:DeletedGone
-  deletedFileServed:DmBase:DeletedGone
   dmRemovalWindow:DmBase:RemovedReadsNothing
   dmRemovalWindow:DmBase:DmPushOnlyAccess
   dmWebPushNoPack:DmBase:DmPushOnlyAccess

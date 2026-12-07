@@ -4,7 +4,8 @@
 // and the spec must follow (the gap leaves KnownGaps).
 //
 // DELETE_REMOVES_FILE: after a delete, the post's file is no longer served,
-// in a room chat and in a 1:1 chat alike (one flag for both).
+// also not through a new post that names it, in a room chat and in a 1:1
+// chat alike (one flag for both).
 // DM_PUSH_NEEDS_LIVE_USER: a dm_* push skips a member whose user record is
 // gone, in the window of a removal before evictSessionsForUserId closes the
 // member's sockets.
@@ -162,7 +163,15 @@ describe("Chat.tla gap flags", () => {
         ),
       }).toEqual({ kind, listed: false });
       const after = await srv.http(fileUrl, { rawSessionId: mia.session });
-      served[kind] = after.status === 200;
+      // The file name is easy to guess: a new post that names it must not
+      // bring the file back.
+      const repost = await call(srv, mia, "POST", readBase, {
+        text: "found it",
+        attachments: [file],
+      });
+      const again = await srv.http(fileUrl, { rawSessionId: mia.session });
+      served[kind] =
+        after.status === 200 || (repost.status === 201 && again.status === 200);
     }
     // One flag for both chats: they must agree.
     expect(served.room).toBe(served.dm);

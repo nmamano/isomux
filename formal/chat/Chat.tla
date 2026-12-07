@@ -239,8 +239,9 @@ PUSH_LEVELS == {"read", "write", "full"}
 \* so a new room never opens with a closed room's chat.
 ROOM_ID_SOURCE == "reserves-closed-chat-ids"
 \* Gap flags: what the code does today (gaps.test.ts).
-\* A delete removes the post's attachment files (members-chat.ts del).
-DELETE_REMOVES_FILE == "F"
+\* The file routes stop serving a file that only deleted posts name; the
+\* file stays on disk for the export (members-chat.ts attachmentPath).
+DELETE_REMOVES_FILE == "T"
 \* A dm_* push checks that its recipient's user record is live
 \* (liveEmitDeps.sessionsForUser, wsPushAllowed). It tracks the push check,
 \* not the order of the removal: a fix that closes the sockets in the same
@@ -427,8 +428,10 @@ DmFanout(P) ==
 
 \* What a room's page and files serve.
 LivePosts(r) == {p \in PostIds : posts[p].room = r /\ ~posts[p].del}
-FileOnDisk(p) == posts[p].file /\ (~posts[p].del \/ DELETE_REMOVES_FILE = "F")
-DmFileOnDisk(d) == dms[d].file /\ (~dms[d].del \/ DELETE_REMOVES_FILE = "F")
+FileServed(p) == posts[p].file /\ (~posts[p].del \/ DELETE_REMOVES_FILE = "F"
+                                  \/ Bug("deletedFileServed"))
+DmFileServed(d) == dms[d].file /\ (~dms[d].del \/ DELETE_REMOVES_FILE = "F"
+                                  \/ Bug("deletedFileServed"))
 Newest(r) == LET ids == {p \in PostIds : posts[p].room = r /\ ~posts[p].del}
              IN IF ids = {} THEN 0 ELSE CHOOSE p \in ids : \A q \in ids : q <= p
 
@@ -712,7 +715,7 @@ RoomRead(i, r) ==
 
 \* GET .../chat/files/:filename: any file the chat holds, by name.
 RoomFile(i, p) ==
-    /\ posts[p] # NoPost /\ FileOnDisk(p)
+    /\ posts[p] # NoPost /\ FileServed(p)
     /\ SrvRoom(i, posts[p].room, "read")
     /\ last' = [Blank EXCEPT !.op = "roomFile", !.id = i,
                 !.room = posts[p].room, !.post = p, !.files = {p}]
@@ -793,7 +796,7 @@ DmRead(i, P) ==
                    alive, aroom, mgr, priv, posts, nPosts, rp, dms, nDms>>
 
 DmFile(i, d) ==
-    /\ dms[d] # NoDm /\ DmFileOnDisk(d)
+    /\ dms[d] # NoDm /\ DmFileServed(d)
     /\ SrvDm(i, dms[d].pair, "read")
     /\ last' = [Blank EXCEPT !.op = "dmFile", !.id = i, !.pair = dms[d].pair,
                 !.dm = d, !.dfiles = {d}]
@@ -1019,16 +1022,14 @@ AuthorFromToken ==
         /\ posts[last.post].agent = (IF last.id.k = "agent" THEN last.id.a ELSE "")
 
 \* After a delete no route serves the post or message, or its files (an
-\* owner's export aside). Gap "deletedFileServed": the files stay served.
+\* owner's export aside).
 DeletedGone ==
     /\ \A p \in last.reads \cup last.files :
         \/ ~posts[p].del
         \/ ExportExempt("exportDeleted")
-        \/ Gap("deletedFileServed") /\ p \in last.files /\ p \notin last.reads
     /\ \A d \in last.dreads \cup last.dfiles :
         \/ ~dms[d].del
         \/ ExportExempt("exportDeleted")
-        \/ Gap("deletedFileServed") /\ d \in last.dfiles /\ d \notin last.dreads
 
 \* An export is an office owner's.
 ExportOnlyOwner ==
@@ -1050,7 +1051,6 @@ W_ReadOnlyPack == ~(last.op = "roomRead"
 W_Push == ~(last.op = "roomPost" /\ last.pushTo # {} /\ last.room # L)
 W_PushExpired == ~(last.op \in RoomOps /\ \E u \in last.pushTo : sess[u] = "expired")
 W_File == ~(last.op = "roomFile")
-W_DeletedFile == ~(last.op = "roomFile" /\ posts[last.post].del)
 W_EditAgentPostBySession == ~(last.op = "roomEdit" /\ last.id.k = "user"
                               /\ posts[last.post].agent # "")
 W_EditOwnAfterManagerChange == ~(last.op = "roomEdit" /\ RoomBound(last.id)
@@ -1084,7 +1084,6 @@ W_DmPush == ~(last.op = "dmPost" /\ last.pushTo # {})
 W_DmPeerRemovedRead == ~(last.op = "dmRead" /\ last.dreads # {}
                          /\ \E u \in last.pair : ~live[u])
 W_DmPeerRemovedEdit == ~(last.op = "dmEdit" /\ \E u \in last.pair : ~live[u])
-W_DmDeletedFile == ~(last.op = "dmFile" /\ dms[last.dm].del)
 W_DmExport == ~(last.op = "export" /\ last.dreads # {})
 W_DmPrivEditManagerMsg == ~(last.op = "dmEdit" /\ last.id.k = "agent")
 W_DmPushExpired == ~(last.op \in DmOps /\ \E u \in last.pushTo : sess[u] = "expired")
