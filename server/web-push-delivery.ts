@@ -29,7 +29,8 @@
 // last one.
 //
 // 1:1 chat messages (onDirectMessage): every device of the recipient, with no
-// room gate and no repeat, one tag per sender.
+// room gate and no repeat, one tag per sender. The caller skips a recipient
+// whose pack has no 1:1 chats.
 //
 // A push service that answers 401, 403, 404 or 410 refuses or no longer
 // knows the subscription, so the device is removed. Any other failure stays on the device record for

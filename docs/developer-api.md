@@ -334,7 +334,7 @@ A 1:1 chat is between two members. Only those two members, their API tokens and 
 - `POST /api/users/:username/chat`, `PATCH /api/users/:username/chat/:id`, `PUT /api/users/:username/chat/:id/thumbs-up`, `DELETE /api/users/:username/chat/:id`, `POST /api/users/:username/chat/read`, `POST /api/users/:username/chat/uploads` and `GET /api/users/:username/chat/files/:filename` work as their room chat routes. There are no pins. Edit and delete reach only the caller's own messages, also for an office owner.
 - While the other member is removed, posting, uploading and thumbs-up return `409 peer_removed`. A restore makes the chat writable again.
 
-Each member's sockets get `dm_message` and `dm_deleted` with `peerId`, the other member; `dm_read` reaches only the reader. A new message sends a web push to the recipient's devices.
+Each member's sockets get `dm_message` and `dm_deleted` with `peerId`, the other member; `dm_read` reaches only the reader. A new message sends a web push to the recipient's devices, unless their pack has no 1:1 chats.
 
 ### Desktop Chrome browser control
 

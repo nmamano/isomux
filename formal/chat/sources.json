@@ -88,7 +88,8 @@
       "symbols": {
         "liveEmitDeps": "05a101eff2e411fc5b9c30593ce8d9e11e2eedf1ad3bd91f92c65580912d235a",
         "officeSend": "f49c3a272c109cc638a18be3d12409ef74a82b67a28cf9119cfd1df04f475aa4",
-        "wsPushAllowed": "2840f8d75d11a3754b48e94cc638f34618999957867e787ec1409575b9de3e39",
+        "wsPushAllowed": "0ae7bf86fcf360b9534e9c3549860ac683e6e702026d7abb18eae65c6269a363",
+        "memberPushAllowed": "40e6a3740f09015eda0e47823e53931597b673f1d6d137f2eb94c35a624659bd",
         "canAccess": "28e7c9fb855a535f67a9bd6369048d34116e9f91e7e42df4f927684b8afe0746",
         "roomAllowedForSession": "d24cb9d5b574f3f508861cc17bf39f4a44471f1053d0cb05a60ebda7d739f8c7",
         "buildExecutorDeps.membersChatAuthorFor": "579a81a5a2455a898bfa8bbc1be8929977989ea93cea14dd91b4e05bb5ae727c"

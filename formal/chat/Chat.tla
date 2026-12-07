@@ -249,7 +249,7 @@ DM_PUSH_NEEDS_LIVE_USER == "T"
 \* The web push of a new 1:1 message (memberDms post, deps.notify,
 \* webPushDelivery.onDirectMessage) checks the recipient's pack for the
 \* directMessages area.
-DM_WEB_PUSH_PACK_CUT == "F"
+DM_WEB_PUSH_PACK_CUT == "T"
 \* END CONFORMANCE
 
 Gap(g) == g \in KnownGaps
@@ -416,9 +416,10 @@ SrvDm(i, P, opl) ==
     /\ live[Mem(i)]
     /\ (Mem(i) \in P \/ Bug("dmNoPair"))
 Peer(i, P) == CHOOSE u \in P : u # Mem(i)
-\* The web push of a new message: to the peer, every device.
+\* The web push of a new message: to the peer, every device, unless the
+\* peer's pack has no 1:1 chats.
 DmNotify(i, P) ==
-    IF DM_WEB_PUSH_PACK_CUT = "T"
+    IF DM_WEB_PUSH_PACK_CUT = "T" /\ ~Bug("dmNotifyNoPack")
        /\ EffLvl(Peer(i, P), "directMessages") = "none"
     THEN {} ELSE {Peer(i, P)}
 DmFanout(P) ==
@@ -981,14 +982,13 @@ DmOnlyPair ==
 
 \* A dm_* event reaches only a socket of a live member with a live session
 \* and the 1:1 chat area (the window aside), and a web push only a live
-\* member with the area. Gap "dmWebPushNoPack": the web push ignores the
-\* pack.
+\* member with the area.
 DmPushOnlyAccess ==
     last.op \in DmOps =>
         /\ \A u \in last.pushTo :
             \/ PolDmPush(u) \/ DmExpiryExcuse(u)
         /\ \A u \in last.notify :
-            PolDmNotify(u) \/ (Gap("dmWebPushNoPack") /\ live[u])
+            PolDmNotify(u)
 
 \* A 1:1 message, thumbs-up, edit or delete comes only from one of the pair,
 \* with room for writes in the pack, as that member.
@@ -1082,6 +1082,8 @@ W_DmPeerRemovedEdit == ~(last.op = "dmEdit" /\ \E u \in last.pair : ~live[u])
 W_DmExport == ~(last.op = "export" /\ last.dreads # {})
 W_DmPrivEditManagerMsg == ~(last.op = "dmEdit" /\ last.id.k = "agent")
 W_DmPushExpired == ~(last.op \in DmOps /\ \E u \in last.pushTo : sess[u] = "expired")
-W_DmNotifyPacked == ~(last.op = "dmPost"
-                      /\ \E u \in last.notify : EffLvl(u, "directMessages") = "none")
+W_DmNotifyCut == ~(last.op = "dmPost" /\ last.notify = {}
+                   /\ EffLvl(Peer(last.id, last.pair), "directMessages") = "none")
+W_DmNotifyRead == ~(last.op = "dmPost"
+                    /\ \E u \in last.notify : EffLvl(u, "directMessages") = "read")
 ===============================================================================

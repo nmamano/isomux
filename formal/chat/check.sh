@@ -141,7 +141,7 @@ witnesses=(
   DmBase:W_DmRead DmBase:W_DmPriv DmBase:W_DmToken DmBase:W_DmPush
   DmBase:W_DmPeerRemovedRead DmBase:W_DmPeerRemovedEdit
   DmBase:W_DmExport DmBase:W_DmPrivEditManagerMsg
-  DmBase:W_DmPushExpired DmBase:W_DmNotifyPacked
+  DmBase:W_DmPushExpired DmBase:W_DmNotifyCut DmBase:W_DmNotifyRead
 )
 
 # <label>:<bugs put back>:<base cfg>:<property>.
@@ -168,11 +168,11 @@ mutants=(
   'dmDeletedFileServed:"deletedFileServed":DmBase:DeletedGone'
   'pushGoneRecord:"pushGoneRecord":DmBase:RemovedReadsNothing'
   'dmPushGoneRecord:"pushGoneRecord":DmBase:DmPushOnlyAccess'
+  'dmNotifyNoPack:"dmNotifyNoPack":DmBase:DmPushOnlyAccess'
 )
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses.
 gaps=(
-  dmWebPushNoPack:DmBase:DmPushOnlyAccess
 )
 
 # <exemption>:<base cfg>:<property>: the property with the exemption taken

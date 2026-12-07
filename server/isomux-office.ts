@@ -1528,7 +1528,13 @@ function officeSendBackground(
 // Whether the member of `session` gets a push of `kind`, by their pack read
 // live.
 function wsPushAllowed(session: SessionLookup, kind: WsPushKind): boolean {
-  const user = getUserById(session.userId);
+  return memberPushAllowed(session.userId, kind);
+}
+
+// Whether member `userId` gets a push of `kind`, on a socket or by web push,
+// by their pack read live.
+function memberPushAllowed(userId: string, kind: WsPushKind): boolean {
+  const user = getUserById(userId);
   // A gone record gets no push: a removal deletes the record before it
   // closes the member's sockets.
   if (!user) return false;
@@ -5519,13 +5525,16 @@ function buildExecutorDeps(
           { peerId, readPointer, unread },
           { userId: toUserId },
         ),
-      notify: (recipientId, message) =>
+      // The web push follows the socket push's pack rule.
+      notify: (recipientId, message) => {
+        if (!memberPushAllowed(recipientId, "dm_message")) return;
         webPushDelivery.onDirectMessage({
           recipientId,
           senderId: message.userId,
           title: message.userName,
           preview: membersChatExcerpt(message.content, message.attachments),
-        }),
+        });
+      },
     }),
   );
 

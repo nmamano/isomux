@@ -829,4 +829,39 @@ describe("1:1 chats: push", () => {
     await Bun.sleep(50);
     expect(pushed).toEqual([MIA, PAU]);
   });
+
+  // The other side of the pack cut (formal/chat/gaps.test.ts,
+  // DM_WEB_PUSH_PACK_CUT): a pack that reaches 1:1 chats at read level only
+  // still gets the push.
+  it("a member whose pack has 1:1 chats at read level still gets the push", async () => {
+    const { srv, pushed, nil, pau, mia } = await office();
+    const MIA = "https://web.push.apple.com/mia-phone";
+    expect(
+      (
+        await call(srv, mia, "POST", `/api/users/${mia.name}/push-devices`, {
+          endpoint: MIA,
+          keys: { p256dh: P256DH, auth: AUTH },
+        })
+      ).status,
+    ).toBe(200);
+    const room = srv.agentManager.getRooms()[0].id;
+    expect(
+      (
+        await call(srv, nil, "PUT", `/api/users/${mia.name}/access`, {
+          allowedRooms: [room],
+          pack: {
+            areas: { membersChat: "write", directMessages: "read" },
+            agentCeiling: "chat",
+          },
+        })
+      ).status,
+    ).toBe(200);
+    // The pack is in force: Mia reads her chats and cannot post.
+    expect((await call(srv, mia, "GET", chat(pau.id))).status).toBe(200);
+    expect((await say(srv, mia, pau.id, "no")).status).toBe(403);
+
+    await sayOk(srv, pau, mia.id, "ping");
+    await waitUntil(() => pushed.length === 1, "the push to Mia");
+    expect(pushed).toEqual([MIA]);
+  });
 });
