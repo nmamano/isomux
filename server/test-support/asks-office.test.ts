@@ -29,7 +29,11 @@ import {
   updateUserById,
 } from "../users.ts";
 import { takePolicyEvents } from "../policy/policy-events.ts";
-import type { AskEntry, UserRecord } from "../../shared/types.ts";
+import {
+  LOBBY_ROOM_ID,
+  type AskEntry,
+  type UserRecord,
+} from "../../shared/types.ts";
 
 describe("ask.see and ask.ownerView on a real office", () => {
   let srv: TestServer;
@@ -92,24 +96,25 @@ describe("ask.see and ask.ownerView on a real office", () => {
     await srv?.stop();
   });
 
-  // isomux-office.ts askAudience, on the same state.
-  const accessibleRoomIdsFor = (user: UserRecord) =>
-    user.role === "owner"
-      ? new Set(srv.agentManager.getOrdinaryRooms().map((r) => r.id))
-      : new Set(user.allowedRooms);
+  // isomux-office.ts askAudience, on the same state: room access as
+  // canAccess reads it, the lobby included.
+  const canAccess = (user: UserRecord, roomId: string) =>
+    roomId === LOBBY_ROOM_ID ||
+    user.role === "owner" ||
+    user.allowedRooms.includes(roomId);
   const base = (): AskAudienceDeps => ({
     isOfficeOwner: (userId) => getUserById(userId)?.role === "owner",
     agentRoomId: (agentId) =>
       srv.agentManager.getAgent(agentId)?.roomId ?? null,
     canSeeRoom: (userId, roomId) => {
       const user = getUserById(userId);
-      return !!user && accessibleRoomIdsFor(user).has(roomId);
+      return !!user && canAccess(user, roomId);
     },
     roomHidden: (userId, roomId) =>
       getUserById(userId)?.hidden.includes(roomId) ?? false,
     roomMemberIds: (roomId) =>
       listUsers()
-        .filter((user) => accessibleRoomIdsFor(user).has(roomId))
+        .filter((user) => canAccess(user, roomId))
         .map((user) => user.id),
     agentManagerId: (agentId) => {
       const agent = srv.agentManager.getAgent(agentId);

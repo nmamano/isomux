@@ -1089,18 +1089,21 @@ function officeSettingsNow(): OfficeSettingsRes {
 }
 // Who sees and answers an ask (askVisibleTo), read live: GET /api/asks,
 // pushAskChange, the member answer routes and the secret request routes.
+// A member reaches an agent's room as canAccess decides, so every member
+// reaches a lobby agent (an ask to any member, a room ask to all, a link to
+// its chat). The set form (inAccessibleRooms) never holds the lobby.
 const askAudience: AskAudienceDeps = {
   isOfficeOwner: (userId) => buildLiveGuardDeps().isOfficeOwnerUserId(userId),
   agentRoomId: (agentId) => agentManager.getAgent(agentId)?.roomId ?? null,
   canSeeRoom: (userId, roomId) => {
     const user = getUserById(userId);
-    return !!user && inAccessibleRooms(user, roomId);
+    return !!user && canAccess(user, roomId);
   },
   roomHidden: (userId, roomId) =>
     getUserById(userId)?.hidden.includes(roomId) ?? false,
   roomMemberIds: (roomId) =>
     listUsers()
-      .filter((user) => inAccessibleRooms(user, roomId))
+      .filter((user) => canAccess(user, roomId))
       .map((user) => user.id),
   agentManagerId: (agentId) => {
     const agent = agentManager.getAgent(agentId);
