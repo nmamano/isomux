@@ -4602,10 +4602,6 @@ function buildExecutorDeps(
           dispatchInProcess(identity, route.method, route.path, route.body, {
             via: "ask",
             ...opts,
-            // The member's identity of the answer request, resolved again
-            // after that request's body; this body is in memory, so no
-            // window opens between the two (task 6998dc65).
-            resolveAgain: () => identity,
           }),
       },
       agent: (agentId) => {

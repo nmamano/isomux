@@ -19,6 +19,8 @@ import {
 import { tmpdir } from "os";
 import { join } from "path";
 import { startTestServer, type TestServer } from "./harness.ts";
+import { FakeBackend } from "./fake-backend.ts";
+import { validateSession } from "../auth.ts";
 import { getAgentTokenRaw } from "../identity/tokens.ts";
 import { getUserByName } from "../users.ts";
 import { officeAuditStore } from "../audit-store.ts";
@@ -41,8 +43,8 @@ interface Res {
 }
 
 // Morgan owns the office; Casey and Dana are members with its first room.
-async function office() {
-  const srv = await startTestServer();
+async function office(opts: Parameters<typeof startTestServer>[0] = {}) {
+  const srv = await startTestServer(opts);
   server = srv;
   const morgan = await srv.seedOwner("Morgan");
   const casey = await srv.seedMember("Casey");
@@ -333,6 +335,62 @@ describe("a member-remove ask", () => {
     expect(auditRows("users.delete", entry.id)).toEqual([
       ["member", o.caseyId],
     ]);
+  });
+
+  // The run reads the click's credential again at the write, not the
+  // identity of the click (task e025d95b).
+  it("an owner who signs out while the run's delete waits: the delete is refused as signed out and the member stays", async () => {
+    // A closed session's stream stays open until the test ends it, which
+    // parks the delete in its agent transfer.
+    const o = await office({
+      fakeBackend: new FakeBackend({
+        session: {
+          onSend: (_t, _a, session) => session.completeTurn({ text: "ok" }),
+          hangOnClose: true,
+        },
+      }),
+    });
+    // A second owner, so Morgan's own sign-out does not strand the office.
+    expect(
+      (
+        await asSession(o, o.morgan, "PATCH", `/api/users/${o.danaName}`, {
+          role: "owner",
+        })
+      ).status,
+    ).toBe(200);
+    const asker = await spawn(o, "Asker");
+    const caseys = await spawn(o, "Helper", "Casey");
+    await o.srv.agentManager.sendMessage(caseys.id, "hello", "tester");
+    await waitUntil(
+      async () =>
+        o.srv.fakeBackend.sessionForAgent(caseys.id)?.sent.length === 1,
+      "a live session",
+    );
+    const live = o.srv.fakeBackend.sessionForAgent(caseys.id)!;
+    const entry = await opened(o, asker.id, removeStep(o.caseyName));
+
+    const running = run(o, o.morgan, entry.id);
+    await waitUntil(
+      async () =>
+        o.srv.agentManager.getAllAgents().find((a) => a.id === caseys.id)
+          ?.userId !== o.caseyId && live.closed,
+      "the delete parked in the agent transfer",
+    );
+    expect(getUserByName(o.caseyName)?.id).toBe(o.caseyId);
+    expect(
+      (await asSession(o, o.morgan, "DELETE", "/api/sessions/current")).status,
+    ).toBe(204);
+    expect(validateSession(o.morgan)).toBeNull();
+    live.endStream();
+
+    expect(outcome(await running)).toEqual(refused(401, "unauthenticated"));
+    expect(getUserByName(o.caseyName)?.id).toBe(o.caseyId);
+    const removed = await asSession(o, o.dana, "GET", "/api/removed-members");
+    expect(removed.status).toBe(200);
+    expect((removed.body as { members: RemovedMemberWire[] }).members).toEqual(
+      [],
+    );
+    expect(await askStatus(o, asker.id, entry.id)).toBe("open");
   });
 
   it("a removal by hand on the Members page closes it; another member's removal does not", async () => {

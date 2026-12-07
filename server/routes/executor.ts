@@ -188,6 +188,11 @@ export interface RouteHandlerContext {
   // handler that waits (a lock, a queue) before its effect. The identity as it
   // is now, or the refusal. The executor sets it.
   authorizeAgain?: () => { identity: Identity } | { refusal: HandlerResult };
+  // The request's credential read again now, with no guard: only for a
+  // handler that runs another route as the caller through the executor,
+  // which runs that route's own guards (asks.runAction). A handler that
+  // checks again itself uses authorizeAgain. The executor sets it.
+  resolveAgain?: () => Identity | null;
 }
 
 // The member a `member: true` route acts for. Its guard admits only an
@@ -553,6 +558,7 @@ export async function executeRoute(
     via: opts.via,
     askId: opts.askId,
     ...(textForm ? { form: "text" as const } : {}),
+    resolveAgain: opts.resolveAgain,
     authorizeAgain: () => {
       const again = opts.resolveAgain();
       if (!again) return { refusal: credentialRefusal() };

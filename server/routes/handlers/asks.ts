@@ -200,7 +200,13 @@ export interface AsksDeps {
     dispatch(
       identity: Identity,
       route: StepRoute,
-      opts: { askId: string; callerSessionIdHash?: string },
+      // `resolveAgain` the Run request's credential read again, so a
+      // sign-out while the route waits applies.
+      opts: {
+        askId: string;
+        callerSessionIdHash?: string;
+        resolveAgain: () => Identity | null;
+      },
     ): Promise<{ status: number; body: unknown }>;
   };
   // The member's Run of an ask's command (task c3b91695). Absent in leaf
@@ -2022,6 +2028,8 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
         res = await runs.dispatch(ctx.identity, route, {
           askId: id,
           callerSessionIdHash: ctx.callerSessionIdHash,
+          // None only on a hand-built context: refuse, never a frozen identity.
+          resolveAgain: ctx.resolveAgain ?? (() => null),
         });
         if (res.status >= 400) break;
       }

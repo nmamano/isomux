@@ -193,6 +193,9 @@ describe("an action step run from the card", () => {
       if (!made.ok) throw new Error(made.code);
       return made.entry.id;
     };
+    // The click's credential as the executor reads it again: a test
+    // changes `now` to sign the caller out, or to change their pack.
+    const credential: { now: Identity | null } = { now: caller };
     const run = (askId: string, identity: Identity = caller) =>
       t.handlers["asks.runAction"]({
         identity,
@@ -202,8 +205,9 @@ describe("an action step run from the card", () => {
         query: new URLSearchParams(),
         req: new Request("http://localhost/"),
         callerSessionIdHash: "sess-hash",
+        resolveAgain: () => credential.now,
       });
-    return { ...t, dispatched, held, open, run };
+    return { ...t, dispatched, held, open, run, credential };
   }
   const ACTION = {
     kind: "agent-access" as const,
@@ -211,7 +215,7 @@ describe("an action step run from the card", () => {
     access: "privileged" as const,
   };
 
-  it("dispatches the step's route once with the caller's own identity and session, the ask id, and passes the route's answer back", async () => {
+  it("dispatches the step's route once with the caller's own identity, session and live credential, the ask id, and passes the route's answer back", async () => {
     const t = runRig();
     const askId = t.open(ACTION);
     const first = t.run(askId);
@@ -220,9 +224,25 @@ describe("an action step run from the card", () => {
       {
         identity: caller,
         route: ROUTE,
-        opts: { askId, callerSessionIdHash: "sess-hash" },
+        opts: {
+          askId,
+          callerSessionIdHash: "sess-hash",
+          resolveAgain: expect.any(Function),
+        },
       },
     ]);
+    // The step's route reads the click's credential as it is at each check
+    // (task e025d95b), not the identity of the click: a sign-out or a pack
+    // change while the route waits reaches it.
+    const { resolveAgain } = t.dispatched[0].opts as {
+      resolveAgain: () => Identity | null;
+    };
+    expect(resolveAgain()).toEqual(caller);
+    const narrowed: Identity = { ...caller, apiTokenLimits: { areas: {} } };
+    t.credential.now = narrowed;
+    expect(resolveAgain()).toEqual(narrowed);
+    t.credential.now = null;
+    expect(resolveAgain()).toBeNull();
     t.held[0].resolve({ status: 200, body: { agent: { id: "a2" } } });
     const r = await first;
     expect(r).toMatchObject({
