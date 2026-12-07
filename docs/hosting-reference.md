@@ -103,7 +103,7 @@ macOS and Windows get neither half - both mechanisms are Linux-specific.
 
 ## Slow moments
 
-When the office stops answering for 200 ms or more, its log gets a line that starts with `[event-loop]`. The line names what started in that moment (requests, turns, schedules) and what was still running. After a stop of 2 s or more, the office profiles itself for 3 minutes, at most once an hour, and logs the functions that ran most in each long stop.
+When the office stops answering for 200 ms or more, its log gets a line that starts with `[event-loop]`. The line names what started in that moment (requests, turns, schedules) and what was still running.
 
 ## Locking the office down
 
