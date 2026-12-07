@@ -1,0 +1,63 @@
+{
+  "sources": [
+    {
+      "path": "server/auth.ts",
+      "symbols": {
+        "mintInvite": "a18dda9ded2c54c3ea7a38176ec95b819ca53a7ec6079a33fbd648f54aac4def",
+        "acceptInvite": "58bddb155f9585a53b01aaf496b95e11a98a96c1415e06f4c7fd9a6dc890bffe",
+        "inviteCreatesMember": "9589ef11042dfaaa6a92159d4d78737a55ca53e1e3cfd53a48b31fb3a022c843",
+        "inviteTarget": "8adebaf97db70dcb4c9df4cd8b487fe7da0968108dd718873ebc744f5b9bc18f",
+        "removeInvitesOf": "8b19ba32c9d937e82b80ee7405ab3452c3e9e4d0cb9d619a798202dc39c5fa8a",
+        "revokeInvitesForUser": "8c38146e6d0ffe0b34799b4566e28aac8b3a48e151d7295a348886327a5ffbf5",
+        "revokeInviteByPrefix": "4bc6627ca40a05f2c724e37f5830ab3c78716e06fbc5fb21aa50cbb6831f7668",
+        "olderUnconsumedKeys": "1524302ede461e0b9a01480c8ce64630768b2ee7a4d1f4e76bcecd5f457fb673",
+        "extendRefusal": "159f7fa3a5ff27a8902b4af48ecaabe56d43e3a1f6ba2f93bd32fca6f0568b4d",
+        "extendInvite": "34dfda77b79f873dccb47ff35d9a994dc23d373946537432e85c1e605159ba13",
+        "claimOwnership": "b997b6c6c6322d8514dc02a716a62e36bdff2a37b41169b3c32aa05bb1ddd8df",
+        "commitBootstrapOwnerUser": "70590df544803a73ded4b9f2960f70f06f171f14a62735f57db636e65c2fd8af",
+        "markAllUnconsumedBootstrapInvitesConsumed": "19a21ce2299174e17c9b4aad00a03b47cfe697fa423ba2f3bfe81aac33c8c67f",
+        "evictSessionsOf": "7f83b6daea8b0ba11ea061ba207f348be49de22f1ad3c2b88ca0d48f45029b10",
+        "revokeSignIns": "e49266b7e11fe467b046bc9af468e42f9c24dde8c94c1681b7c76ad810a49dec",
+        "wouldRemovingOwnerStrandOffice": "937a8d32624a2a4959368b29a910f5518fd13d2f42e15b608d668f1e1e3e2c16",
+        "removeOwnerUnlessStranding": "017bfe11763ba6703982c0481c55d72b3fcbbf8b6703179363b2a946e699cc30"
+      }
+    },
+    {
+      "path": "server/enterprise-seats.ts",
+      "symbols": {
+        "createEnterpriseSeats": "5fe3b4de8c61ae418013934936931c5593a4a847c6d2c267c2ba721fec25aa48",
+        "seatCall": "1007cbc9f8279226acb451fd46bd1eb30e9b4d2da9d25138f507168756d6b8f4"
+      }
+    },
+    {
+      "path": "server/office-users-routes.ts",
+      "symbols": {
+        "createUsersRoutes": "e62845a4eca0e6a44a8e7c6a62b94e8c877664a04e48657973621a29a0f01c69"
+      }
+    },
+    {
+      "path": "server/auth-middleware.ts",
+      "symbols": {
+        "handleAccept": "e4556540f587dc22fe64ac386b2a405468f33daa726edd98954a07d693ad48e6"
+      }
+    },
+    {
+      "path": "server/admin-socket.ts",
+      "symbols": {
+        "handleAdmin": "aacf2ee3b81d0bb749bd0648dae15df926d4f2482f1f21f7868c4d8bffe86ea5"
+      }
+    },
+    {
+      "path": "server/isomux-office.ts",
+      "symbols": {
+        "applyAccessSettings": "70de1606752030b1123e52293a3209425de0a4d1cd44b83f8f365d978ad870c7"
+      }
+    },
+    {
+      "path": "control-plane/enterprise.ts",
+      "symbols": {
+        "recordSeats": "533372003c34a7b782e3f19dcdb9a629dc98f9fa2bb105b179798893703fc4bb"
+      }
+    }
+  ]
+}
