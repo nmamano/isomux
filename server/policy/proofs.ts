@@ -611,4 +611,28 @@ export const PROPERTY_CHECKS: readonly PropertyCheck[] = [
     property: "app-see-owner.cedar",
     expect: "holds",
   },
+  {
+    name: "spawn.limit: full reach only with bypassPermissions, or Codex never with danger-full-access",
+    action: "spawn.limit",
+    property: "spawn-reach.cedar",
+    expect: "holds",
+  },
+  {
+    name: "spawn.limit: a child of another engine only in its strictest mode, never with an unknown value",
+    action: "spawn.limit",
+    property: "spawn-mode-other-engine.cedar",
+    expect: "holds",
+  },
+  {
+    name: "spawn.limit: a child of the same engine never looser than the spawner, never with an unknown value",
+    action: "spawn.limit",
+    property: "spawn-mode-same-engine.cedar",
+    expect: "holds",
+  },
+  {
+    name: "spawn.limit: only a child folder inside the spawner's",
+    action: "spawn.limit",
+    property: "spawn-folder.cedar",
+    expect: "holds",
+  },
 ];

@@ -7,7 +7,8 @@
 // Part 2 (conformance-office.test.ts) drives an office for the facts that
 // have no function to call: SCHEDULE_MAKER, FIT_EVENTS and FIT_SILENT.
 
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
+import * as fs from "node:fs";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -19,7 +20,7 @@ import { MEMBER_CEILING_STOPS } from "../../shared/pack-fit.ts";
 import { OfficeState } from "../../shared/office-state.ts";
 import type { AgentInfo, TaskItem } from "../../shared/types.ts";
 import { createMemberCeiling } from "../../server/member-ceiling.ts";
-import { spawnExceedsAgent } from "../../server/spawn-agent-limits.ts";
+import { spawnLimitRefusal } from "../../server/policy/spawns.ts";
 import { claudeBackend } from "../../server/backends/claude.ts";
 import { routeAgentProblem } from "../../server/policy/senders.ts";
 import { scheduleLimitBreach } from "../../server/cron-agent-limits.ts";
@@ -105,28 +106,39 @@ describe("Lifecycle conformance: tables", () => {
     expect(tuples("CEILING_CLAMP")).toEqual(sorted(rows));
   });
 
-  it("SPAWN_MODE is spawnExceedsAgent over every Claude mode pair, child folder inside", () => {
+  it("SPAWN_MODE is spawnLimitRefusal over every Claude mode pair, child folder inside", async () => {
     const modes = claudeBackend.getPermissionModes().map((m) => m.value);
     // The enabling condition: the domain is the engine's list, not a copy.
     expect(modes.length).toBeGreaterThan(1);
+    // The folders resolve as written: /w/s/child is inside /w/s.
+    const realpath = spyOn(fs, "realpathSync").mockImplementation(
+      ((p: string) => p) as unknown as typeof fs.realpathSync,
+    );
     const rows: string[] = [];
-    for (const child of modes)
-      for (const spawner of modes) {
-        const refusal = spawnExceedsAgent(
-          {
-            agentType: "claude",
-            permissionMode: child as AgentInfo["permissionMode"],
-            cwd: "/w/s/child",
-          },
-          {
-            agentType: "claude",
-            permissionMode: spawner as AgentInfo["permissionMode"],
-            cwd: "/w/s",
-          },
-          (p) => p,
-        );
-        rows.push(key(child, spawner, tf(refusal === null)));
-      }
+    try {
+      for (const child of modes)
+        for (const spawner of modes) {
+          const refusal = await spawnLimitRefusal(
+            {
+              agentType: "claude",
+              permissionMode: child as AgentInfo["permissionMode"],
+              cwd: "/w/s/child",
+            },
+            {
+              agentType: "claude",
+              permissionMode: spawner as AgentInfo["permissionMode"],
+              cwd: "/w/s",
+            },
+            null,
+          );
+          // A refusal is its text; a failure of the policy core is no row.
+          if (refusal !== null && typeof refusal !== "string")
+            throw new Error(`spawn.limit failed: ${refusal.failure}`);
+          rows.push(key(child, spawner, tf(refusal === null)));
+        }
+    } finally {
+      realpath.mockRestore();
+    }
     expect(tuples("SPAWN_MODE")).toEqual(sorted(rows));
   });
 

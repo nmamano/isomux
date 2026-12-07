@@ -89,11 +89,9 @@ import {
   extensionService,
 } from "./office-managers.ts";
 import { webhookToWire } from "./routes/handlers/webhooks.ts";
-import {
-  SPAWN_EXCEEDS_AGENT,
-  spawnExceedsAgentFor,
-  type SpawnLimitAgent,
-} from "./spawn-agent-limits.ts";
+import { SPAWN_EXCEEDS_AGENT } from "./spawn-agent-limits.ts";
+import { spawnLimitRefusal, type SpawnLimitAgent } from "./policy/spawns.ts";
+import type { PolicyFailure } from "./policy/core.ts";
 import type { VisibilityMemo } from "./policy/visibility.ts";
 import type { TaskViewer } from "./task-visibility.ts";
 import { getUserById, listUsers } from "./users.ts";
@@ -156,7 +154,9 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
 
   // The refusal of an agent's spawn: the child, with the mode and sandbox the
   // core will resolve, reaches more than its limited spawner. Else null. The
-  // spawn rate of the tree is checked after it, in the spawn route.
+  // spawn rate of the tree is checked after it, in the spawn route. A
+  // failure of the policy core (spawn.limit, server/policy/spawns.ts) is the
+  // reason, and the spawn route answers 500.
   async function spawnRefusal(
     input: {
       agentType?: AgentInfo["agentType"];
@@ -169,7 +169,7 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
     modelFamily: string | undefined,
   ): Promise<{
     ok: false;
-    reason: "spawn_exceeds_agent";
+    reason: "spawn_exceeds_agent" | PolicyFailure["failure"];
     message: string;
   } | null> {
     if (!spawner.limits) return null;
@@ -185,7 +185,7 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
     );
     // The folders resolve on the host of the spawner's manager, who is the
     // child's manager too.
-    const reason = await spawnExceedsAgentFor(
+    const reason = await spawnLimitRefusal(
       {
         agentType,
         permissionMode: resolved.permissionMode,
@@ -195,9 +195,10 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
       spawner.limits,
       input.userId,
     );
-    return reason
-      ? { ok: false, reason: SPAWN_EXCEEDS_AGENT, message: reason }
-      : null;
+    if (reason === null) return null;
+    if (typeof reason !== "string")
+      return { ok: false, reason: reason.failure, message: reason.failure };
+    return { ok: false, reason: SPAWN_EXCEEDS_AGENT, message: reason };
   }
 
   // Token-derived task/cron attribution. createdBy is the caller's

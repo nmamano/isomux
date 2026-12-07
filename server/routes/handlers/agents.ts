@@ -59,11 +59,10 @@ import {
 import { identityHasCapability, type Identity } from "../../identity/index.ts";
 import {
   childSpawnTree,
-  hasFullReach,
   SPAWN_EXCEEDS_AGENT,
   SPAWN_LIMIT,
-  type SpawnLimitAgent,
 } from "../../spawn-agent-limits.ts";
+import { spawnerFullReach, type SpawnLimitAgent } from "../../policy/spawns.ts";
 import type { AbortResult } from "../../internal-types.ts";
 import {
   NEW_AGENT_PERMISSION_MODE,
@@ -677,8 +676,12 @@ export function agentsHandlers(deps: AgentsDeps): Record<string, RouteHandler> {
       // live record, which its limits and its spawn tree come from.
       if (ctx.identity.scope === "agent" && !manages && !spawner)
         return fail(403, "forbidden");
-      const limited =
-        spawner !== undefined && !manages && !hasFullReach(spawner);
+      // spawn.limit "reach" (server/policy/spawns.ts); a failure of the
+      // policy core answers 500, and nothing spawns.
+      const fullReach =
+        spawner !== undefined && !manages ? spawnerFullReach(spawner) : true;
+      if (typeof fullReach === "object") return fail(500, fullReach.failure);
+      const limited = !fullReach;
       if (
         (permissionMode === undefined || permissionMode === null) &&
         spawner &&

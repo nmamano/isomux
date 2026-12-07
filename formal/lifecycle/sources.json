@@ -27,18 +27,29 @@
     {
       "path": "server/spawn-agent-limits.ts",
       "symbols": {
-        "spawnExceedsAgent": "30692fdd26fecbc943537b4345a522493f72d433b7cf78f47151ff95eacbb235",
-        "refusalBeforeFolder": "47d5be34f48f8636f3940344c0c0fbe174000459bf944e834fe667ce6f9ee87a",
-        "modeWithin": "2d74072aa168f8e088ed22ae2769db1f9dfc10b4f136ff42ceefa5245bec4ff5",
-        "hasFullReach": "05fa38564d7ba95b097e005758d1d08eb3abe490ba4c4805699fccbf684fbabe",
         "childSpawnTree": "714837db29384188b8a2c7639409db111fbc6e259cdd8aefa6b59fd0d381e4c6"
       }
+    },
+    {
+      "path": "server/policy/spawns.ts",
+      "symbols": {
+        "spawnLimitRefusal": "5b311aa0c911c9b00cc6a9aa8b7bd1e4ec0ef7807594f49bca75ce4ac277c5a4",
+        "spawnerFullReach": "be6edb609d85b460139db29ee4e2f1f272eeeb8de0bf48c8a5d9d98340167d78",
+        "spawnLimitAllowed": "787e72a6eca61d81fc8fc045f278ae5466b31f41d84cf0b19b088771dee04800",
+        "loadSpawnModeFacts": "0e9c6958e6daa803e39d3f288980bc4a0f297245c7eb5146a76b7286c0bec97d",
+        "loadSpawnFolderFacts": "f1ec8b9558a615625a3df12f9dbf32485ea0b7745058145b0422de21b3ffd391",
+        "loadSpawnReachFacts": "c79fe659eadffbccd463bef1ae2151d0870cab9d06f21d68d9cf260af0d3ba13"
+      }
+    },
+    {
+      "path": "server/policy/rules/spawn.cedar",
+      "file": "9ec3131546b012fc3ca52563d7cda3b78e286765582292d7fef43e63620e3e23"
     },
     {
       "path": "server/office-access-policy.ts",
       "symbols": {
         "createAccessPolicy.scheduleMakerLimits": "956492f82c3beb22c8c9c8b10bbc6b10efc871fa62fe4577822405e50687318e",
-        "createAccessPolicy.spawnRefusal": "d9e7434e602588793117785d85a3bd79cc834f1ca52accfdba1c7762326be3a6"
+        "createAccessPolicy.spawnRefusal": "1253b84603267f59c476e7d2fcc6b8d11c3df96d67df7c51c336a5870f90a65e"
       }
     },
     {

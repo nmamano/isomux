@@ -541,3 +541,21 @@ action "app.see" appliesTo {
   resource: ListedApp,
   context: {},
 };
+
+// spawn.limit: the limits on an agent a limited agent spawns (row 14,
+// server/policy/spawns.ts). use: "reach", "mode" or "folder". Classes, not
+// free strings; a fact the use does not read is "" or false.
+entity SpawnAgent = { engine: String, mode: String, sandbox: String };
+entity SpawnChild = {
+  use: String,
+  engine: String,
+  mode: String,
+  sandbox: String,
+  sameEngine: Bool,
+  folderInside: Bool,
+};
+action "spawn.limit" appliesTo {
+  principal: SpawnAgent,
+  resource: SpawnChild,
+  context: {},
+};

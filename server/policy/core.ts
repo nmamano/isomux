@@ -682,6 +682,26 @@ export interface AppListViewerFacts {
   officeOwner: boolean;
   ownNeedsRoom: boolean;
 }
+// spawn.limit (row 14, server/policy/spawns.ts): the limits on an agent
+// that a limited agent spawns. Classes, not free strings: engine "claude",
+// "codex", "opencode" or "other"; mode one of the 7 known modes or "other";
+// sandbox (codex only, after its default) one of the 3 or "other", else "".
+// use "reach": the spawner's full reach; "mode": the child's mode within the
+// spawner's; "folder": the child's folder inside the spawner's. A fact the
+// use does not read is "" or false.
+export interface SpawnAgentFacts {
+  engine: string;
+  mode: string;
+  sandbox: string;
+}
+export interface SpawnChildFacts {
+  use: string;
+  engine: string;
+  mode: string;
+  sandbox: string;
+  sameEngine: boolean;
+  folderInside: boolean;
+}
 export interface ListedAppFacts {
   use: string;
   ownerIsViewer: boolean;
@@ -862,6 +882,12 @@ export type PolicyRequest =
       context: Record<string, never>;
     }
   | {
+      action: "spawn.limit";
+      principal: SpawnAgentFacts;
+      resource: SpawnChildFacts;
+      context: Record<string, never>;
+    }
+  | {
       action: "app.see";
       principal: AppListViewerFacts;
       resource: ListedAppFacts;
@@ -930,6 +956,7 @@ export const POLICY_ACTIONS: readonly PolicyAction[] = [
   "webhook.see",
   "task.see",
   "app.see",
+  "spawn.limit",
 ];
 
 // The principal and resource entity types of each action in
@@ -990,6 +1017,7 @@ export const ACTION_TYPES: Readonly<
   "webhook.see": { principal: "HookViewer", resource: "HookItem" },
   "task.see": { principal: "BoardViewer", resource: "BoardTask" },
   "app.see": { principal: "AppListViewer", resource: "ListedApp" },
+  "spawn.limit": { principal: "SpawnAgent", resource: "SpawnChild" },
 };
 
 // The policy ids of rules/*.cedar. A TS rule names the one that decides.
@@ -1047,6 +1075,7 @@ export const POLICY_IDS = {
   webhookSeeFactsInvalid: "webhook-see-facts-invalid",
   taskSeeFactsInvalid: "task-see-facts-invalid",
   appSeeFactsInvalid: "app-see-facts-invalid",
+  spawnFactsInvalid: "spawn-facts-invalid",
 } as const;
 
 export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
@@ -1078,6 +1107,7 @@ export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
   POLICY_IDS.webhookSeeFactsInvalid,
   POLICY_IDS.taskSeeFactsInvalid,
   POLICY_IDS.appSeeFactsInvalid,
+  POLICY_IDS.spawnFactsInvalid,
 ]);
 
 // The code of a deny by a facts-invalid policy: the loader and the rules

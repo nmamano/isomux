@@ -74,7 +74,7 @@ CEILING_CLAMP == {
     <<"privileged", "office", "F", "cannot", "office">>,
     <<"privileged", "folder", "F", "cannot", "folder">>,
     <<"privileged", "web", "F", "cannot", "web">>}
-\* server/spawn-agent-limits.ts spawnExceedsAgent, a Claude child of a
+\* server/policy/spawns.ts spawnLimitRefusal, a Claude child of a
 \* Claude spawner in a folder inside the spawner's: <<child permissionMode,
 \* spawner permissionMode, allowed>>.
 SPAWN_MODE == {

@@ -30,7 +30,7 @@ import { createMember, deleteUserById } from "../users.ts";
 import { forgetMemberOsUser, recordMemberOsUser } from "../member-os-users.ts";
 import { isolateMember, type IsolatedMember } from "./member-host-fixture.ts";
 import { folderInsideFor } from "../cron-agent-limits.ts";
-import { spawnExceedsAgentFor } from "../spawn-agent-limits.ts";
+import { spawnLimitRefusal } from "../policy/spawns.ts";
 import { english } from "../i18n.ts";
 import { renderLogText } from "../../shared/i18n/log-message.ts";
 import { msg } from "../../shared/i18n/log-message.ts";
@@ -507,9 +507,12 @@ describe("the folder limits of a member", () => {
       cwd: join(agentDir, "out"),
     };
     const spawner = { ...child, cwd: agentDir };
-    expect(await spawnExceedsAgentFor(child, spawner, alice)).not.toBeNull();
+    // A refusal (its text), not a failure of the policy core.
+    expect(typeof (await spawnLimitRefusal(child, spawner, alice))).toBe(
+      "string",
+    );
     expect(
-      await spawnExceedsAgentFor(
+      await spawnLimitRefusal(
         { ...child, cwd: join(agentDir, "sub") },
         spawner,
         alice,

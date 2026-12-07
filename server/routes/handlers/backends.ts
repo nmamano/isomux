@@ -15,15 +15,16 @@
 // (detectAuthError) so the UI can render login instructions instead of a generic
 // "failed to load".
 //
-// LEAF over the executor, shared types and two pure imports: identity/index.ts
-// (identityHasCapability) and spawn-agent-limits.ts (hasFullReach,
-// SPAWN_EXCEEDS_AGENT). The agent record and the folder check come in through
-// BackendsDeps.
+// LEAF over the executor, shared types, identity/index.ts
+// (identityHasCapability), spawn-agent-limits.ts (SPAWN_EXCEEDS_AGENT) and
+// policy/spawns.ts (modelsListRefused, spawn.limit). The agent record and the
+// folder check come in through BackendsDeps.
 
 import { ok, fail, type RouteHandler, memberIdOf } from "../executor.ts";
 import type { AgentInfo, BackendModelWire } from "../../../shared/types.ts";
 import { identityHasCapability } from "../../identity/index.ts";
-import { hasFullReach, SPAWN_EXCEEDS_AGENT } from "../../spawn-agent-limits.ts";
+import { SPAWN_EXCEEDS_AGENT } from "../../spawn-agent-limits.ts";
+import { modelsListRefused } from "../../policy/spawns.ts";
 
 export interface BackendsDeps {
   listModels(input: {
@@ -81,10 +82,16 @@ export function backendsHandlers(
           ? deps.getAgent(ctx.identity.agentId)
           : undefined;
         if (!agent) return fail(403, "forbidden");
-        if (
-          !hasFullReach(agent) &&
-          !(await deps.folderInsideFor(body.cwd, agent.cwd, userId))
-        ) {
+        // spawn.limit "reach", then "folder" (server/policy/spawns.ts); a
+        // failure of the policy core answers 500.
+        const refused = await modelsListRefused(
+          agent,
+          body.cwd,
+          userId,
+          (cwd, agentCwd, user) => deps.folderInsideFor(cwd, agentCwd, user),
+        );
+        if (typeof refused === "object") return fail(500, refused.failure);
+        if (refused) {
           return fail(
             403,
             SPAWN_EXCEEDS_AGENT,
