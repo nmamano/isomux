@@ -11,6 +11,12 @@
 // the running turns cover the second case.
 
 import { loadavg } from "os";
+import { resolve } from "path";
+import {
+  createStallProfiler,
+  inspectorProfilerDeps,
+  type StallProfiler,
+} from "./event-loop-profile.ts";
 
 export type LoopActivityKind =
   | "http"
@@ -98,6 +104,9 @@ export interface StallMonitorDeps {
   busyAgents: () => string[];
   // console.warn
   log: (line: string) => void;
+  // The stall profiler (server/event-loop-profile.ts): checked at every
+  // check, stopped with the monitor.
+  profiler?: StallProfiler;
 }
 
 export interface StallMonitorOptions {
@@ -250,11 +259,10 @@ export function createStallMonitor(
         return;
       }
       const cpu = cpuNow();
+      const lag =
+        lastCheck === null ? 0 : Math.max(0, now - lastCheck - intervalMs);
       try {
-        if (lastCheck !== null) {
-          const lag = now - lastCheck - intervalMs;
-          if (lag >= thresholdMs) report(now, lag, cpu);
-        }
+        if (lag >= thresholdMs) report(now, lag, cpu);
       } catch {
         // A stall line must never end the server.
       } finally {
@@ -262,15 +270,24 @@ export function createStallMonitor(
         lastCpu = cpu;
         windowSeq = ringSeq;
       }
+      try {
+        deps.profiler?.check(now, wallOrNull(), lag);
+      } catch {
+        // Nor a profile.
+      }
     },
     stop() {
       stopped = true;
+      try {
+        deps.profiler?.stop();
+      } catch {}
     },
   };
 }
 
-// Production: createStallMonitor with the real deps and an unref'd
-// setInterval(check, 100). Returns the stop function.
+// Production: createStallMonitor with the real deps, the stall profiler on
+// node:inspector, and an unref'd setInterval(check, 100). Returns the stop
+// function.
 export function startEventLoopStallMonitor(
   busyAgents: () => string[],
 ): () => void {
@@ -282,6 +299,11 @@ export function startEventLoopStallMonitor(
     rssBytes: () => process.memoryUsage.rss(),
     busyAgents,
     log: (line) => console.warn(line),
+    profiler: createStallProfiler(
+      inspectorProfilerDeps(resolve(import.meta.dir, ".."), (line) =>
+        console.warn(line),
+      ),
+    ),
   });
   const timer = setInterval(() => monitor.check(), 100);
   timer.unref?.();
