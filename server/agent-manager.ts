@@ -123,7 +123,6 @@ import {
   stampSessionEngineConfig,
   type SessionEngineConfig,
   accumulateSessionUsage,
-  appendSessionUsageSnapshot,
   rollSessionUsageOnResume,
   loadOfficeConfig,
   saveOfficeConfig,
@@ -223,7 +222,6 @@ import {
   officeClaudeSourceRoot,
   officeCodexSourceRoot,
 } from "./provider-skill-links.ts";
-import { findUsageAtFork } from "./usage-report.ts";
 import {
   openTerminal as openTerminalImpl,
   getTerminalBuffer as getTerminalBufferImpl,
@@ -3437,9 +3435,6 @@ export function createAgentManager(deps: ManagerDeps) {
     if (managed && sessionId) {
       if (!opts?.durable) appendLog(agentId, sessionId, entry);
       countSummaryEntry(managed, sessionId, kind);
-      // Track the last entry actually written to this session's JSONL so that
-      // /isomux-usage's per-turn snapshots have a stable anchor inside the log.
-      managed.lastWrittenEntryId = entry.id;
     } else if (managed) {
       appendPreSession(agentId, entry);
     }
@@ -4444,28 +4439,17 @@ export function createAgentManager(deps: ManagerDeps) {
             settleStopArm(m, arm, true);
           }
         }
-        // Backends report token totals per turn. We accumulate cumulative
-        // totals into sessions.json (`usage`) and append a snapshot anchored
-        // to the most recently written log entry. The snapshots let /isomux-usage's
-        // fork accounting subtract the parent's cumulative-at-the-fork-point
-        // exactly, instead of double-counting the resumed prefix.
+        // Backends report token totals per turn. We accumulate them into
+        // the session's `usage` in sessions.json (rule: session-usage.ts).
         const managed = agents.get(agentId);
         if (managed?.sessionManager.sessionId && ev.usage) {
-          const cumulative = accumulateSessionUsage(
+          accumulateSessionUsage(
             agentId,
             managed.sessionManager.sessionId,
             ev.usage,
             ev.cost ?? 0,
             { costMode: ev.costMode, usageId: ev.usageId },
           );
-          if (managed.lastWrittenEntryId) {
-            appendSessionUsageSnapshot(
-              agentId,
-              managed.sessionManager.sessionId,
-              managed.lastWrittenEntryId,
-              cumulative,
-            );
-          }
         }
         // Context-fullness sample at the turn boundary (all backends, any turn
         // status - the backend reading reflects whatever actually landed in
@@ -4680,20 +4664,12 @@ export function createAgentManager(deps: ManagerDeps) {
         // Codex (pushed data) and internally throttled for Claude.
         if (managed) refreshSubscriptionUsage(managed, "usage_update");
         if (managed?.sessionManager.sessionId) {
-          const cumulative = accumulateSessionUsage(
+          accumulateSessionUsage(
             agentId,
             managed.sessionManager.sessionId,
             ev.tokenUsage,
             0,
           );
-          if (managed.lastWrittenEntryId) {
-            appendSessionUsageSnapshot(
-              agentId,
-              managed.sessionManager.sessionId,
-              managed.lastWrittenEntryId,
-              cumulative,
-            );
-          }
         }
         break;
       }
@@ -6787,7 +6763,6 @@ export function createAgentManager(deps: ManagerDeps) {
       queuedPermissions: [],
       ptySidecar: null,
       ptyBuffer: "",
-      lastWrittenEntryId: null,
       messageQueue: [],
       autoResumeInProgress: false,
       failedTurnRecoveryUsed: false,
@@ -10883,23 +10858,7 @@ export function createAgentManager(deps: ManagerDeps) {
             walk = sessMap[walk]?.forkedFrom;
           }
         }
-        // Find the parent's cumulative usage at the exact fork point (not the
-        // parent's *current* cumulative, which may include later turns the user
-        // continued in the original branch). Walk parent's log to find the fork
-        // entry's position, then look up the latest snapshot whose anchor entry
-        // sits before that position.
-        //
-        // First-user-message edits (Codex only - Claude returns kind:"fresh"
-        // here) start the child from empty context: the fork base must be
-        // undefined, not findUsageAtFork's fall-back to the parent's full
-        // cumulative. Otherwise lifetime accounting subtracts the parent's
-        // entire usage from a child that did none of that work.
-        const targetIsFirstUserMessage = !backendMessages
-          .slice(0, targetIdx)
-          .some((m) => m.role === "user");
-        const parentBase = targetIsFirstUserMessage
-          ? undefined
-          : findUsageAtFork(agentId, forkFromSessionId, logEntryId);
+        // The fork's usage starts at zero (session-usage.ts).
         persistSessionFork(
           agentId,
           newSessionId,
@@ -10908,7 +10867,6 @@ export function createAgentManager(deps: ManagerDeps) {
           oldTopic,
           // Fork inherits the active session's cwd (cwd is per-session).
           managed.info.cwd,
-          parentBase,
         );
         if (managed.info.agentType === "claude") {
           ensureSessionClaudeConfigDir(

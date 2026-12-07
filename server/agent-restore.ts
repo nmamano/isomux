@@ -504,7 +504,6 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
       queuedPermissions: [],
       ptySidecar: null,
       ptyBuffer: "",
-      lastWrittenEntryId: null,
       messageQueue: [],
       autoResumeInProgress: false,
       failedTurnRecoveryUsed: false,

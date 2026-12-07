@@ -69,8 +69,6 @@ Other surfaces checked:
   transcript and this change does not scan it.
 - Memory files: server/memory-store.ts writes memory text and a separate
   OpLogEntry audit. These are user-maintained memory state, not chat transcripts.
-- Session usage snapshots: appendSessionUsageSnapshot and
-  appendRunSessionUsageSnapshot store usage with an entry id, not entry content.
 - Permission audit: AgentManager sends permission summaries through addLogEntry
   as system entries. Claude's bypass notice becomes a system_text event.
   These are covered by the normal log path.

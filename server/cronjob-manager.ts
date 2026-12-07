@@ -112,8 +112,13 @@ import { errMessage } from "../shared/errors.ts";
 import {
   loadOfficeConfig,
   saveFile as savePersistedFile,
-  type PersistedUsage,
 } from "./persistence.ts";
+import {
+  addBucket,
+  emptyBucket,
+  sessionUsageTotal,
+  type UsageBucket,
+} from "./session-usage.ts";
 import { resolveEditorPath } from "./file-editor.ts";
 import {
   isCredentialStorePath,
@@ -368,9 +373,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     getRunSessionClaudeConfigDir,
     ensureRunSessionClaudeConfigDir,
     accumulateRunSessionUsage,
-    appendRunSessionUsageSnapshot,
     persistRunSessionFork,
-    findUsageAtForkRun,
     rollRunSessionUsageOnResume,
     listAllCronjobIdsOnDisk,
   } = deps.persistence;
@@ -954,7 +957,6 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
           // session's JSONL so they survive a reload.
           for (const entry of active.pendingEntries) {
             appendRunLog(active.jobId, active.runId, sessionId, entry);
-            active.lastWrittenEntryId = entry.id;
           }
           active.pendingEntries = [];
         }
@@ -1060,10 +1062,10 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
         break;
       }
       case "turn_completed": {
-        // Accumulate usage *before* the caller closes the session. close()
-        // ends the stream, and the last usage anchor must reach disk first.
+        // Accumulate usage *before* the caller closes the session: close()
+        // ends the stream.
         if (active.sessionId && ev.usage) {
-          const cumulative = accumulateRunSessionUsage(
+          accumulateRunSessionUsage(
             active.jobId,
             active.runId,
             active.sessionId,
@@ -1076,15 +1078,6 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
             ev.cost ?? 0,
             { costMode: ev.costMode, usageId: ev.usageId },
           );
-          if (active.lastWrittenEntryId) {
-            appendRunSessionUsageSnapshot(
-              active.jobId,
-              active.runId,
-              active.sessionId,
-              active.lastWrittenEntryId,
-              cumulative,
-            );
-          }
         }
         if (
           ev.status !== "completed" &&
@@ -1109,22 +1102,13 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
         // Backend emitted running totals outside a turn boundary (Codex). Treat
         // it like a turn_completed for accumulation; no log/state side effects.
         if (active.sessionId) {
-          const cumulative = accumulateRunSessionUsage(
+          accumulateRunSessionUsage(
             active.jobId,
             active.runId,
             active.sessionId,
             ev.tokenUsage,
             0,
           );
-          if (active.lastWrittenEntryId) {
-            appendRunSessionUsageSnapshot(
-              active.jobId,
-              active.runId,
-              active.sessionId,
-              active.lastWrittenEntryId,
-              cumulative,
-            );
-          }
         }
         break;
       }
@@ -1317,7 +1301,6 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
         entry,
       );
       if (!saved && opts?.mustPersist) return false;
-      active.lastWrittenEntryId = entry.id;
     } else {
       // Pre-init: buffer until processCronjobMessage(system/init) flushes us.
       active.pendingEntries.push(entry);
@@ -1879,7 +1862,6 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       rootSessionId: placeholderSessionId,
       consumerPromise: Promise.resolve(),
       hardTimeoutTimer: null,
-      lastWrittenEntryId: null,
       lastAssistantText: "",
       trigger,
       pendingEntries: [],
@@ -2403,7 +2385,6 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       rootSessionId: run.rootSessionId,
       consumerPromise: Promise.resolve(),
       hardTimeoutTimer: null,
-      lastWrittenEntryId: null,
       lastAssistantText: "",
       // Force trigger="manual" for resumed turns regardless of the run row's
       // original trigger. hasInFlightScheduledRun uses active.trigger to gate
@@ -3127,21 +3108,15 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
         }
       }
 
-      // 6. Persist fork metadata + parent-base usage, then update the run's
-      //    currentSessionId so getRunTranscript walks back from the fork.
-      const parentBase = findUsageAtForkRun(
-        jobId,
-        runId,
-        forkFromSessionId,
-        logEntryId,
-      );
+      // 6. Persist fork metadata, then update the run's currentSessionId so
+      //    getRunTranscript walks back from the fork. The fork's usage starts
+      //    at zero (session-usage.ts).
       persistRunSessionFork(
         jobId,
         runId,
         newSessionId,
         forkFromSessionId,
         logEntryId,
-        parentBase,
       );
       const updatedRun = updateRun(jobId, runId, {
         currentSessionId: newSessionId,
@@ -3341,48 +3316,13 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     scheduler.setInterval(() => tick(), TICK_INTERVAL_MS);
   }
 
-  function readCronjobLifetimeUsage(jobId: string): {
-    totalIn: number;
-    cacheRead: number;
-    cacheCreation: number;
-    totalOut: number;
-    costUSD: number;
-  } {
-    const totals = {
-      totalIn: 0,
-      cacheRead: 0,
-      cacheCreation: 0,
-      totalOut: 0,
-      costUSD: 0,
-    };
-    const runs = loadRuns(jobId);
-    for (const run of runs) {
+  // The rule: session-usage.ts. Every session of every run adds its total.
+  function readCronjobLifetimeUsage(jobId: string): UsageBucket {
+    const totals = emptyBucket();
+    for (const run of loadRuns(jobId)) {
       const map = loadRunSessionsMap(jobId, run.id);
       for (const entry of Object.values(map)) {
-        const u: PersistedUsage | undefined = entry.usage;
-        const p: PersistedUsage | undefined = entry.priorRunsUsage;
-        const base: PersistedUsage | undefined = entry.forkBaseUsage;
-        const inputTokens = (u?.inputTokens ?? 0) + (p?.inputTokens ?? 0);
-        const outputTokens = (u?.outputTokens ?? 0) + (p?.outputTokens ?? 0);
-        const cacheReadInputTokens =
-          (u?.cacheReadInputTokens ?? 0) + (p?.cacheReadInputTokens ?? 0);
-        const cacheCreationInputTokens =
-          (u?.cacheCreationInputTokens ?? 0) +
-          (p?.cacheCreationInputTokens ?? 0);
-        const costUSD = (u?.costUSD ?? 0) + (p?.costUSD ?? 0);
-        totals.totalIn +=
-          inputTokens +
-          cacheReadInputTokens +
-          cacheCreationInputTokens -
-          ((base?.inputTokens ?? 0) +
-            (base?.cacheReadInputTokens ?? 0) +
-            (base?.cacheCreationInputTokens ?? 0));
-        totals.cacheRead +=
-          cacheReadInputTokens - (base?.cacheReadInputTokens ?? 0);
-        totals.cacheCreation +=
-          cacheCreationInputTokens - (base?.cacheCreationInputTokens ?? 0);
-        totals.totalOut += outputTokens - (base?.outputTokens ?? 0);
-        totals.costUSD += costUSD - (base?.costUSD ?? 0);
+        addBucket(totals, sessionUsageTotal(entry));
       }
     }
     return totals;

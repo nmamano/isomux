@@ -23,7 +23,6 @@ export interface SessionRun {
   launchedClaudeConfigDir?: string;
   consumerPromise: Promise<void>;
   hardTimeoutTimer: ReturnType<typeof setTimeout> | null;
-  lastWrittenEntryId: string | null;
   lastAssistantText: string;
   trigger: CronjobRun["trigger"];
   // Buffer entries created before system_init assigns a sessionId. Without

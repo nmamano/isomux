@@ -307,6 +307,7 @@ export function loadLogWithAncestors(
 }
 
 // Per-session metadata storage: ~/.isomux/logs/<agentId>/sessions.json.
+// What each usage field adds to the totals: session-usage.ts.
 // - `usage` holds current-run accumulated usage. Token fields are summed as
 //   each SDK `result` arrives (SDK reports tokens per-turn). `costUSD` is
 //   overwritten (SDK reports cost cumulative). On resume this struct is rolled
@@ -317,13 +318,8 @@ export function loadLogWithAncestors(
 //   Absent: the backend's counter restarts at zero.
 // - `priorRunsUsage` accumulates completed process-runs' final values.
 //   Session lifetime = priorRunsUsage + usage.
-// - `usageSnapshots` records cumulative usage after each turn, anchored to the
-//   id of the last log entry written at that moment. /isomux-usage walks the parent's
-//   log to find the snapshot at-or-before a fork point and subtracts it from
-//   the fork's own cumulative - exact fork accounting with no double-count.
-// - `forkBaseUsage` is the parent's cumulative-at-the-fork-point captured at
-//   fork creation (resolved via the snapshots above).
-type UsageSnapshot = { entryId: string; usage: PersistedUsage };
+// Files from older servers can also hold `forkBaseUsage` and `usageSnapshots`;
+// nothing reads them.
 type SessionsMap = Record<
   string,
   {
@@ -358,8 +354,6 @@ type SessionsMap = Record<
     usage?: PersistedUsage;
     priorRunsUsage?: PersistedUsage;
     resumeCostBaseUSD?: number;
-    forkBaseUsage?: PersistedUsage;
-    usageSnapshots?: UsageSnapshot[];
     lastAccountedUsageId?: string;
     // The manager this session was born under, written only at a manager
     // transfer (task 6a9deaba). Absent = born under the agent's current
@@ -717,7 +711,6 @@ export function persistSessionFork(
   // The cwd the new (forked) session runs in - inherited from the active
   // session's cwd at fork time, so a fork keeps working in the same directory.
   cwd: string,
-  forkBaseUsage?: PersistedUsage,
 ) {
   const map = loadSessionsMap(agentId);
   const existing = map[sessionId] ?? { topic: null, lastModified: 0 };
@@ -728,7 +721,6 @@ export function persistSessionFork(
     lastModified: Date.now(),
     forkedFrom,
     forkMessageId,
-    ...(forkBaseUsage ? { forkBaseUsage } : {}),
   };
   saveSessionsMap(agentId, map);
 }
@@ -736,14 +728,13 @@ export function persistSessionFork(
 // Accumulate a turn's usage into the session's current-run bucket. Token
 // fields are summed; cumulative cost overwrites, while costMode:"turn" adds.
 // The latest usageId deduplicates both tokens and cost for turn-mode events.
-// Returns the cumulative for downstream bookkeeping (e.g. snapshots).
 export function accumulateSessionUsage(
   agentId: string,
   sessionId: string,
   turnTokens: Omit<PersistedUsage, "costUSD">,
   runCostUSD: number,
   accounting?: { costMode?: "turn"; usageId?: string },
-): PersistedUsage {
+): void {
   const map = loadSessionsMap(agentId);
   const existing = map[sessionId] ?? { topic: null, lastModified: 0 };
   const prev = existing.usage;
@@ -754,15 +745,7 @@ export function accumulateSessionUsage(
     accounting.usageId &&
     existing.lastAccountedUsageId === accounting.usageId
   )
-    return (
-      prev ?? {
-        inputTokens: 0,
-        outputTokens: 0,
-        cacheReadInputTokens: 0,
-        cacheCreationInputTokens: 0,
-        costUSD: 0,
-      }
-    );
+    return;
   const next: PersistedUsage = {
     inputTokens: (prev?.inputTokens ?? 0) + turnTokens.inputTokens,
     outputTokens: (prev?.outputTokens ?? 0) + turnTokens.outputTokens,
@@ -798,7 +781,6 @@ export function accumulateSessionUsage(
       : {}),
   };
   saveSessionsMap(agentId, map);
-  return next;
 }
 
 // Called at resume time to roll the current-run usage into the prior-runs
@@ -882,31 +864,6 @@ export function setResumeCostBase(
   if (base === undefined) delete entry.resumeCostBaseUSD;
   else entry.resumeCostBaseUSD = base;
   return true;
-}
-
-export function appendSessionUsageSnapshot(
-  agentId: string,
-  sessionId: string,
-  entryId: string,
-  usage: PersistedUsage,
-) {
-  const map = loadSessionsMap(agentId);
-  const existing = map[sessionId] ?? { topic: null, lastModified: 0 };
-  const snapshots = existing.usageSnapshots ?? [];
-  // Coalesce snapshots that share an entryId (multiple results with no log
-  // activity between them - shouldn't happen, but keep the list compact).
-  const last = snapshots[snapshots.length - 1];
-  if (last && last.entryId === entryId) {
-    last.usage = usage;
-  } else {
-    snapshots.push({ entryId, usage });
-  }
-  map[sessionId] = {
-    ...existing,
-    usageSnapshots: snapshots,
-    lastModified: Date.now(),
-  };
-  saveSessionsMap(agentId, map);
 }
 
 // List all sessions for an agent (sorted by most recent first), with topics from sessions.json

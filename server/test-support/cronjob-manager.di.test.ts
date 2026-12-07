@@ -1058,8 +1058,6 @@ describe("CronjobManager RUN token lifecycle on RESUMED turns (Follow-up #11)", 
         accumulateRunSessionUsage: cronPersistence.accumulateRunSessionUsage,
         rollRunSessionUsageOnResume:
           cronPersistence.rollRunSessionUsageOnResume,
-        appendRunSessionUsageSnapshot:
-          cronPersistence.appendRunSessionUsageSnapshot,
       },
     });
     const sid =
@@ -1161,8 +1159,6 @@ describe("CronjobManager RUN token lifecycle on RESUMED turns (Follow-up #11)", 
         accumulateRunSessionUsage: cronPersistence.accumulateRunSessionUsage,
         rollRunSessionUsageOnResume:
           cronPersistence.rollRunSessionUsageOnResume,
-        appendRunSessionUsageSnapshot:
-          cronPersistence.appendRunSessionUsageSnapshot,
       },
     });
     const sid =

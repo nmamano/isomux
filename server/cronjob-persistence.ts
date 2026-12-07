@@ -266,7 +266,7 @@ export function listAllCronjobIdsOnDisk(): string[] {
   }
 }
 
-type UsageSnapshot = { entryId: string; usage: PersistedUsage };
+// Usage fields: the agent-side SessionsMap comment (persistence.ts).
 type RunSessionsMap = Record<
   string,
   {
@@ -278,8 +278,6 @@ type RunSessionsMap = Record<
     usage?: PersistedUsage;
     priorRunsUsage?: PersistedUsage;
     resumeCostBaseUSD?: number;
-    forkBaseUsage?: PersistedUsage;
-    usageSnapshots?: UsageSnapshot[];
     lastAccountedUsageId?: string;
   }
 >;
@@ -343,7 +341,6 @@ export function persistRunSessionFork(
   sessionId: string,
   forkedFrom: string,
   forkMessageId: string,
-  forkBaseUsage?: PersistedUsage,
 ) {
   const map = loadRunSessionsMap(jobId, runId);
   const existing = map[sessionId] ?? { topic: null, lastModified: 0 };
@@ -353,51 +350,8 @@ export function persistRunSessionFork(
     lastModified: Date.now(),
     forkedFrom,
     forkMessageId,
-    ...(forkBaseUsage ? { forkBaseUsage } : {}),
   };
   saveRunSessionsMap(jobId, runId, map);
-}
-
-// Mirror of findUsageAtFork (agent side) for cronjob runs. Walks the parent's
-// JSONL to locate `forkMessageId`, then returns the latest usage snapshot
-// before that position. Falls back to current cumulative when no snapshot
-// pre-dates the fork.
-export function findUsageAtForkRun(
-  jobId: string,
-  runId: string,
-  parentSessionId: string,
-  forkMessageId: string,
-): PersistedUsage | undefined {
-  const entries = loadRunLog(jobId, runId, parentSessionId);
-  const positions = new Map<string, number>();
-  entries.forEach((e, i) => positions.set(e.id, i));
-  const forkPos = positions.get(forkMessageId);
-  if (forkPos === undefined) return undefined;
-  const parentMeta = loadRunSessionsMap(jobId, runId)[parentSessionId];
-  const snapshots = parentMeta?.usageSnapshots ?? [];
-  let best: PersistedUsage | undefined;
-  let bestPos = -1;
-  for (const snap of snapshots) {
-    const p = positions.get(snap.entryId);
-    if (p === undefined) continue;
-    if (p < forkPos && p > bestPos) {
-      bestPos = p;
-      best = snap.usage;
-    }
-  }
-  if (best) return best;
-  const u = parentMeta?.usage;
-  const p = parentMeta?.priorRunsUsage;
-  if (!u && !p) return undefined;
-  return {
-    inputTokens: (u?.inputTokens ?? 0) + (p?.inputTokens ?? 0),
-    outputTokens: (u?.outputTokens ?? 0) + (p?.outputTokens ?? 0),
-    cacheReadInputTokens:
-      (u?.cacheReadInputTokens ?? 0) + (p?.cacheReadInputTokens ?? 0),
-    cacheCreationInputTokens:
-      (u?.cacheCreationInputTokens ?? 0) + (p?.cacheCreationInputTokens ?? 0),
-    costUSD: (u?.costUSD ?? 0) + (p?.costUSD ?? 0),
-  };
 }
 
 // Mirror of rollSessionUsageOnResume (agent side): roll the current-run usage
@@ -454,7 +408,7 @@ export function accumulateRunSessionUsage(
   turnTokens: Omit<PersistedUsage, "costUSD">,
   runCostUSD: number,
   accounting?: { costMode?: "turn"; usageId?: string },
-): PersistedUsage {
+): void {
   const map = loadRunSessionsMap(jobId, runId);
   const existing = map[sessionId] ?? { topic: null, lastModified: 0 };
   const prev = existing.usage;
@@ -465,15 +419,7 @@ export function accumulateRunSessionUsage(
     accounting.usageId &&
     existing.lastAccountedUsageId === accounting.usageId
   )
-    return (
-      prev ?? {
-        inputTokens: 0,
-        outputTokens: 0,
-        cacheReadInputTokens: 0,
-        cacheCreationInputTokens: 0,
-        costUSD: 0,
-      }
-    );
+    return;
   const next: PersistedUsage = {
     inputTokens: (prev?.inputTokens ?? 0) + turnTokens.inputTokens,
     outputTokens: (prev?.outputTokens ?? 0) + turnTokens.outputTokens,
@@ -505,31 +451,6 @@ export function accumulateRunSessionUsage(
     ...(isTurnCost && accounting.usageId
       ? { lastAccountedUsageId: accounting.usageId }
       : {}),
-  };
-  saveRunSessionsMap(jobId, runId, map);
-  return next;
-}
-
-export function appendRunSessionUsageSnapshot(
-  jobId: string,
-  runId: string,
-  sessionId: string,
-  entryId: string,
-  usage: PersistedUsage,
-) {
-  const map = loadRunSessionsMap(jobId, runId);
-  const existing = map[sessionId] ?? { topic: null, lastModified: 0 };
-  const snapshots = existing.usageSnapshots ?? [];
-  const last = snapshots[snapshots.length - 1];
-  if (last && last.entryId === entryId) {
-    last.usage = usage;
-  } else {
-    snapshots.push({ entryId, usage });
-  }
-  map[sessionId] = {
-    ...existing,
-    usageSnapshots: snapshots,
-    lastModified: Date.now(),
   };
   saveRunSessionsMap(jobId, runId, map);
 }

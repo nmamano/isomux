@@ -7,15 +7,14 @@
 //   B1 (pure helpers) - direct-call against the preload's temp STATE_ROOT
 //      (persistence.test.ts idiom: beforeEach wipes STATE_ROOT, seed sessions.json
 //      + .jsonl via the real persist/append API, call, assert). Covers
-//      loadLogWithAncestors, accumulate/roll/snapshot, findUsageAtFork, and the
-//      usage-report lifetime/session math (readAgentUsage).
+//      loadLogWithAncestors, accumulate/roll, and the usage rule (one table of
+//      entries read by both the agent report and the cron lifetime).
 //   B2 (orchestrated wiring) - the DI manager seam (createAgentManager +
 //      FakeBackend + event sink, per agent-manager.di.test.ts). Drives ONE
 //      orchestrator event and reads sessions.json + the captured events. No WS
 //      boundary needed here, so this is lighter and more deterministic than the
-//      harness. Covers turn_completed -> accumulate + snapshot (exact anchor),
-//      resume -> roll usage + replay ancestors, and editMessage -> persistSessionFork
-//      (forkBaseUsage undefined for a first-message edit, present otherwise).
+//      harness. Covers turn_completed -> accumulate, resume -> roll usage +
+//      replay ancestors, and editMessage -> a fork whose usage adds to lifetime.
 //
 // Zero LLM calls.
 
@@ -32,7 +31,6 @@ import {
   persistSessionFork,
   accumulateSessionUsage,
   rollSessionUsageOnResume,
-  appendSessionUsageSnapshot,
   type PersistedUsage,
   type RestoredCostUSD,
 } from "../persistence.ts";
@@ -41,7 +39,9 @@ import {
   loadRunSessionsMap,
   rollRunSessionUsageOnResume,
 } from "../cronjob-persistence.ts";
-import { findUsageAtFork, readAgentUsage } from "../usage-report.ts";
+import { readAgentUsage } from "../usage-report.ts";
+import { createCronjobManager } from "../cronjob-manager.ts";
+import { makeFakeCronPersistence } from "./fake-cron-persistence.ts";
 import { createAgentManager } from "../agent-manager.ts";
 import { OfficeState } from "../../shared/office-state.ts";
 import { claudeProjectDir } from "../cwd-utils.ts";
@@ -51,7 +51,7 @@ import {
 } from "./managed-office-env.ts";
 import { FakeBackend } from "./fake-backend.ts";
 import type { EventHandler } from "../internal-types.ts";
-import type { LogEntry, RoomWire } from "../../shared/types.ts";
+import type { CronjobRun, LogEntry, RoomWire } from "../../shared/types.ts";
 
 beforeEach(() => {
   removeStateDir(STATE_ROOT);
@@ -339,161 +339,81 @@ for (const L of LEDGERS) {
   });
 }
 
-describe("B1 appendSessionUsageSnapshot (Phase 1.4a)", () => {
-  const A = "agent-snap";
-
-  it("appends a snapshot per anchor, coalescing only CONSECUTIVE same-entryId writes", () => {
-    appendSessionUsageSnapshot(A, "s", "e1", usage(1, 0, 0, 0, 0.1));
-    appendSessionUsageSnapshot(A, "s", "e2", usage(2, 0, 0, 0, 0.2));
-    // Consecutive same anchor -> overwrites the last snapshot in place.
-    appendSessionUsageSnapshot(A, "s", "e2", usage(3, 0, 0, 0, 0.3));
-    // Non-consecutive repeat of e1 -> pushes a NEW snapshot (pins "consecutive",
-    // not "unique by entryId").
-    appendSessionUsageSnapshot(A, "s", "e1", usage(4, 0, 0, 0, 0.4));
-
-    const snaps = loadSessionsMap(A)["s"].usageSnapshots!;
-    expect(snaps.map((s) => s.entryId)).toEqual(["e1", "e2", "e1"]);
-    expect(snaps[1].usage).toEqual(usage(3, 0, 0, 0, 0.3)); // coalesced
-    expect(snaps[2].usage).toEqual(usage(4, 0, 0, 0, 0.4)); // new
-  });
-});
-
-describe("B1 findUsageAtFork (Phase 1.4a)", () => {
-  const A = "agent-fuf";
-
-  function seedParentLog() {
-    appendLog(A, "parent", le(A, "p1", "user_message"));
-    appendLog(A, "parent", le(A, "p2", "user_message"));
-    appendLog(A, "parent", le(A, "p3", "user_message"));
-  }
-
-  it("returns the latest snapshot strictly BEFORE the fork point (equality excluded)", () => {
-    seedParentLog();
-    appendSessionUsageSnapshot(A, "parent", "p1", usage(100, 10, 0, 0, 1.0));
-    appendSessionUsageSnapshot(A, "parent", "p2", usage(200, 20, 0, 0, 2.0));
-
-    // Fork at p3: latest snapshot before p3 is the one anchored at p2.
-    expect(findUsageAtFork(A, "parent", "p3")).toEqual(
-      usage(200, 20, 0, 0, 2.0),
-    );
-    // Fork at p2: a snapshot anchored exactly ON p2 is NOT eligible (strict <),
-    // so the p1 snapshot wins. This guards against a regression to <=.
-    expect(findUsageAtFork(A, "parent", "p2")).toEqual(
-      usage(100, 10, 0, 0, 1.0),
-    );
-  });
-
-  it("falls back to the parent cumulative (usage + priorRunsUsage) when no snapshot precedes the fork", () => {
-    seedParentLog();
-    // priorRunsUsage from a prior run, plus a current-run usage; no snapshots.
-    accumulateSessionUsage(
-      A,
-      "parent",
-      {
-        inputTokens: 50,
-        outputTokens: 5,
-        cacheReadInputTokens: 0,
-        cacheCreationInputTokens: 0,
-      },
-      1.0,
-    );
-    rollSessionUsageOnResume(A, "parent"); // prior = (50,5,..,1.0)
-    accumulateSessionUsage(
-      A,
-      "parent",
-      {
-        inputTokens: 20,
-        outputTokens: 2,
-        cacheReadInputTokens: 0,
-        cacheCreationInputTokens: 0,
-      },
-      3.0,
-    );
-    // Fork at p1: no snapshot anchored before p1 -> fallback sums prior + usage.
-    expect(findUsageAtFork(A, "parent", "p1")).toEqual(usage(70, 7, 0, 0, 4.0));
-  });
-
-  it("returns undefined when the fork message id is not in the parent log", () => {
-    seedParentLog();
-    appendSessionUsageSnapshot(A, "parent", "p1", usage(1, 1, 0, 0, 0.1));
-    expect(findUsageAtFork(A, "parent", "not-there")).toBeUndefined();
-  });
-});
-
 // ===========================================================================
-// B1 - usage-report lifetime/session math (readAgentUsage), direct-call seam
+// The usage rule (server/session-usage.ts): each session entry holds only the
+// turns that ran in it, counted from zero; a resume adds to the same entry
+// (priorRunsUsage + usage) and a fork is a new entry. Lifetime is the sum of
+// the session totals; nothing is subtracted. The agent report and the cron
+// lifetime read the same entries and must give the same sums.
 // ===========================================================================
 
-describe("B1 readAgentUsage (Phase 1.4a)", () => {
-  const A = "agent-report";
+describe("Usage rule: lifetime sums every session total", () => {
+  // A resumed parent and a fork of it. The fork carries the forkBaseUsage an
+  // earlier version wrote; the readers ignore it (fix forward, no rewrite).
+  const ENTRIES = {
+    parent: {
+      topic: null,
+      lastModified: 1,
+      priorRunsUsage: usage(100, 40, 300, 20, 1.5),
+      usage: usage(10, 5, 60, 4, 0.25),
+    },
+    fork: {
+      topic: null,
+      lastModified: 2,
+      forkedFrom: "parent",
+      forkMessageId: "p2",
+      usage: usage(7, 3, 30, 2, 0.5),
+      forkBaseUsage: usage(100, 40, 300, 20, 1.5),
+    },
+  };
+  // parent 100+10 in, 300+60 read, 20+4 creation; fork 7 in, 30 read, 2 creation.
+  const LIFETIME = {
+    totalIn: 110 + 360 + 24 + (7 + 30 + 2),
+    cacheRead: 390,
+    cacheCreation: 26,
+    totalOut: 48,
+    costUSD: 2.25,
+  };
 
-  it("subtracts each fork's base so a parent+fork pair is not double-counted", () => {
-    // Parent: 100 in / 50 out / $1, no fork base.
-    accumulateSessionUsage(
-      A,
-      "parent",
-      {
-        inputTokens: 100,
-        outputTokens: 50,
-        cacheReadInputTokens: 0,
-        cacheCreationInputTokens: 0,
-      },
-      1.0,
-    );
-    // Fork: cumulative 130 in / 60 out / $1.3, but forkBaseUsage 100/50/$1 means
-    // it only contributed 30 in / 10 out / $0.3 of new work.
-    accumulateSessionUsage(
-      A,
-      "fork",
-      {
-        inputTokens: 130,
-        outputTokens: 60,
-        cacheReadInputTokens: 0,
-        cacheCreationInputTokens: 0,
-      },
-      1.3,
-    );
-    persistSessionFork(
-      A,
-      "fork",
-      "parent",
-      "p2",
-      null,
-      "/tmp",
-      usage(100, 50, 0, 0, 1.0),
-    );
-
-    const { lifetime, session } = readAgentUsage(A, "fork");
-    // lifetime = parent (100/50/$1) + fork-minus-base (30/10/$0.3).
-    expect(lifetime.totalIn).toBe(130);
-    expect(lifetime.totalOut).toBe(60);
-    expect(lifetime.costUSD).toBeCloseTo(1.3, 5);
-    // session = the current (fork) session's full cumulative, no base subtraction.
-    expect(session.totalIn).toBe(130);
-    expect(session.totalOut).toBe(60);
-    expect(session.costUSD).toBeCloseTo(1.3, 5);
+  it("agent report: lifetime adds the fork to the resumed parent; the session is the fork alone", () => {
+    seedSessionsMapRaw("agent-rule", ENTRIES);
+    const { lifetime, session } = readAgentUsage("agent-rule", "fork");
+    expect(lifetime).toEqual(LIFETIME);
+    expect(session).toEqual({
+      totalIn: 39,
+      cacheRead: 30,
+      cacheCreation: 2,
+      totalOut: 3,
+      costUSD: 0.5,
+    });
   });
 
-  it("rolls cacheRead/cacheCreation into totalIn and reports priorRunsUsage", () => {
-    accumulateSessionUsage(
-      A,
-      "s",
-      {
-        inputTokens: 10,
-        outputTokens: 4,
-        cacheReadInputTokens: 90,
-        cacheCreationInputTokens: 5,
+  it("cron lifetime: the same entries in a run give the same sums", () => {
+    const mgr = createCronjobManager({
+      resolveBackend: () => new FakeBackend(),
+      resolveEnv: () => ({}),
+      resolveEnvironmentKey: () => "test-environment",
+      resolveEnvironmentRevision: () => "test-revision",
+      resolveUser: () => undefined,
+      persistence: {
+        ...makeFakeCronPersistence(),
+        loadRuns: (jobId) =>
+          jobId === "job-rule" ? [{ id: "run-rule" } as CronjobRun] : [],
+        loadRunSessionsMap: (jobId, runId) =>
+          jobId === "job-rule" && runId === "run-rule"
+            ? structuredClone(ENTRIES)
+            : {},
       },
-      0.5,
-    );
-    rollSessionUsageOnResume(A, "s"); // becomes priorRunsUsage
-    const { session, lifetime } = readAgentUsage(A, "s");
-    // totalIn = input + cacheRead + cacheCreation = 10 + 90 + 5.
-    expect(session.totalIn).toBe(105);
-    expect(session.cacheRead).toBe(90);
-    expect(session.cacheCreation).toBe(5);
-    expect(session.totalOut).toBe(4);
-    expect(lifetime.totalIn).toBe(105);
+      clock: { now: () => 1 },
+      scheduler: {
+        setTimeout: (() => 0) as unknown as typeof setTimeout,
+        clearTimeout: () => {},
+        setInterval: (() => 0) as unknown as typeof setInterval,
+        clearInterval: () => {},
+      },
+      renderMemoryForPrompt: () => null,
+    });
+    expect(mgr.readCronjobLifetimeUsage("job-rule")).toEqual(LIFETIME);
   });
 });
 
@@ -639,47 +559,6 @@ describe("OpenCode turn-cost consumer", () => {
     event = { cost: 13 };
     expect((await send()).entry.usage).toEqual(usage(20, 2, 0, 0, 13));
     expect(readAgentUsage(info.id, first.sid).session.costUSD).toBe(20);
-  });
-});
-
-describe("B2 turn_completed -> accumulate + snapshot (Phase 1.4a)", () => {
-  it("accumulates the turn usage and anchors the snapshot to the LAST written log entry", async () => {
-    const fake = new FakeBackend({
-      session: {
-        onSend: (_t, _a, s) =>
-          s.completeTurn({ text: "reply", usage: turnUsage(12, 7), cost: 0.9 }),
-      },
-    });
-    const { sink } = capture();
-    const mgr = makeManager(fake, sink);
-    const info = (await mgr.spawn(
-      "A",
-      STATE_ROOT,
-      "default",
-      undefined,
-      undefined,
-      "room-a",
-    ))!;
-    // Lazy spawn: the session is created by the first message, not at spawn, so
-    // capture its id AFTER waking the agent.
-    await mgr.sendMessage(info.id, "hi");
-    const sid = fake.sessionForAgent(info.id)!.sessionId;
-    await waitUntil(
-      () => !!loadSessionsMap(info.id)[sid]?.usage,
-      2000,
-      "usage persisted",
-    );
-
-    const m = loadSessionsMap(info.id)[sid];
-    expect(m.usage).toEqual(usage(12, 7, 0, 0, 0.9));
-
-    // The snapshot anchor is the id of the LAST log entry written before the
-    // turn boundary (the assistant text), not merely "a snapshot exists" - this
-    // is what keeps fork accounting exact.
-    const log = loadLog(info.id, sid);
-    expect(log.at(-1)!.kind).toBe("text");
-    expect(log.at(-1)!.content).toBe("reply");
-    expect(m.usageSnapshots!.at(-1)!.entryId).toBe(log.at(-1)!.id);
   });
 });
 
@@ -830,7 +709,7 @@ describe("B2 resume reads the Claude cost-state", () => {
   });
 });
 
-describe("B2 editMessage -> persistSessionFork base accounting (Phase 1.4a)", () => {
+describe("B2 editMessage -> fork session and its usage (Phase 1.4a)", () => {
   // The fake's session counter is deterministic: the first message's
   // createSession (lazy spawn defers it from spawn time) is the first overall,
   // so the parent session id is always "fake-session-1". We wire the fork
@@ -839,11 +718,18 @@ describe("B2 editMessage -> persistSessionFork base accounting (Phase 1.4a)", ()
   const PARENT_SID = "fake-session-1";
   const FORK_SID = "forked-1";
 
-  function editFake() {
+  function editFake(
+    nextTurn: () => {
+      usage: ReturnType<typeof turnUsage>;
+      cost: number;
+    } = () => ({
+      usage: turnUsage(10, 5),
+      cost: 1.0,
+    }),
+  ) {
     return new FakeBackend({
       session: {
-        onSend: (_t, _a, s) =>
-          s.completeTurn({ text: "reply", usage: turnUsage(10, 5), cost: 1.0 }),
+        onSend: (_t, _a, s) => s.completeTurn({ text: "reply", ...nextTurn() }),
       },
       sessionMessages: [
         { uuid: "u-first", role: "user", text: "first" },
@@ -926,49 +812,52 @@ describe("B2 editMessage -> persistSessionFork base accounting (Phase 1.4a)", ()
     );
   });
 
-  it("omits forkBaseUsage for a first-user-message edit (child starts from empty context)", async () => {
-    wireClaudeConfigDir();
-    const fake = editFake();
-    const { sink } = capture();
-    const mgr = makeManager(fake, sink);
-    const info = await seedTwoTurnAgent(mgr, fake);
-    seedClaudeSession(info.cwd, FORK_SID);
+  // A fork's entry holds only its own turns: lifetime = the parent's turns +
+  // the fork's turn, whichever message the edit targets.
+  for (const target of ["second", "first"]) {
+    it(`adds the fork's own turn to the parent's lifetime (edit of the ${target} message)`, async () => {
+      wireClaudeConfigDir();
+      // Per turn: tokens, and the cumulative cost the process reports. The
+      // fork's process counts from zero.
+      const turns = [
+        { usage: turnUsage(10, 5), cost: 1 },
+        { usage: turnUsage(20, 7), cost: 2.5 },
+        { usage: turnUsage(4, 3), cost: 0.75 },
+      ];
+      const fake = editFake(() => turns.shift()!);
+      const { sink } = capture();
+      const mgr = makeManager(fake, sink);
+      const info = await seedTwoTurnAgent(mgr, fake);
+      seedClaudeSession(info.cwd, FORK_SID);
 
-    await mgr.editMessage(info.id, userMsgId(info.id, "first"), "edited first");
-    await waitUntil(
-      () => !!loadSessionsMap(info.id)[FORK_SID],
-      2000,
-      "fork persisted",
-    );
+      await mgr.editMessage(
+        info.id,
+        userMsgId(info.id, target),
+        `edited ${target}`,
+      );
+      await waitUntil(
+        () => loadSessionsMap(info.id)[FORK_SID]?.usage !== undefined,
+        2000,
+        "fork turn accounted",
+      );
 
-    const forkMeta = loadSessionsMap(info.id)[FORK_SID];
-    expect(forkMeta.forkedFrom).toBe(PARENT_SID);
-    expect(forkMeta.forkBaseUsage).toBeUndefined();
-  });
-
-  it("captures forkBaseUsage from findUsageAtFork for a non-first edit (normal fork accounting)", async () => {
-    wireClaudeConfigDir();
-    const fake = editFake();
-    const { sink } = capture();
-    const mgr = makeManager(fake, sink);
-    const info = await seedTwoTurnAgent(mgr, fake);
-    seedClaudeSession(info.cwd, FORK_SID);
-
-    await mgr.editMessage(
-      info.id,
-      userMsgId(info.id, "second"),
-      "edited second",
-    );
-    await waitUntil(
-      () => !!loadSessionsMap(info.id)[FORK_SID],
-      2000,
-      "fork persisted",
-    );
-
-    const forkMeta = loadSessionsMap(info.id)[FORK_SID];
-    expect(forkMeta.forkedFrom).toBe(PARENT_SID);
-    // forkBaseUsage = the parent's cumulative at the fork point = turn 1's usage
-    // (the snapshot anchored before "second"). Token sums; cost is the latest.
-    expect(forkMeta.forkBaseUsage).toEqual(usage(10, 5, 0, 0, 1.0));
-  });
+      expect(loadSessionsMap(info.id)[FORK_SID].forkedFrom).toBe(PARENT_SID);
+      expect(turns).toHaveLength(0); // the fork turn ran
+      const { lifetime, session } = readAgentUsage(info.id, FORK_SID);
+      expect(session).toEqual({
+        totalIn: 4,
+        cacheRead: 0,
+        cacheCreation: 0,
+        totalOut: 3,
+        costUSD: 0.75,
+      });
+      expect(lifetime).toEqual({
+        totalIn: 34,
+        cacheRead: 0,
+        cacheCreation: 0,
+        totalOut: 15,
+        costUSD: 3.25,
+      });
+    });
+  }
 });

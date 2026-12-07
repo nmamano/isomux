@@ -15,14 +15,6 @@ export function makeFakeCronPersistence(): CronPersistence {
   const runsByJob = new Map<string, CronjobRun[]>();
   const claudeRoots = new Map<string, string>();
 
-  const zeroUsage = {
-    inputTokens: 0,
-    outputTokens: 0,
-    cacheReadInputTokens: 0,
-    cacheCreationInputTokens: 0,
-    costUSD: 0,
-  };
-
   return {
     loadCronjobs: () => cronjobs,
     saveCronjobs: (next) => {
@@ -66,10 +58,8 @@ export function makeFakeCronPersistence(): CronPersistence {
       return claudeRoots.get(key)!;
     },
     persistRunSessionFork: () => {},
-    findUsageAtForkRun: () => undefined,
     rollRunSessionUsageOnResume: () => {},
-    accumulateRunSessionUsage: () => ({ ...zeroUsage }),
-    appendRunSessionUsageSnapshot: () => {},
+    accumulateRunSessionUsage: () => {},
     appendRunLog: () => true,
     loadRunLog: () => [],
     loadRunLogWithAncestors: () => [],

@@ -474,12 +474,6 @@ export interface ManagedAgent {
   // The members who opened this terminal session, for the one terminal.join
   // audit row per member. Reset when the session ends.
   ptyMembers?: Set<string>;
-  // /isomux-usage tracking. The SDK's `result` reports session-cumulative totals,
-  // which are written to sessions.json on every turn (`usage` field) along
-  // with a per-turn snapshot (`usageSnapshots`). /isomux-usage reads those entries
-  // and aggregates per agent. Forked sessions subtract the parent's
-  // cumulative-at-the-fork-point so shared turns aren't double-counted.
-  lastWrittenEntryId: string | null;
   // Message queue: human + agent senders accumulate here while the agent is
   // busy (state thinking/tool_executing). On transition to idle/waiting_for_response,
   // all entries flush together as one coalesced SDK prompt with sender labels.
