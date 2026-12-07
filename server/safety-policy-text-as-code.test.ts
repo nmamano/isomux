@@ -1,0 +1,451 @@
+// Text that bash runs as code without a command word the hook reads (task
+// ad3a7541): a mapfile/readarray -C callback, a compgen/complete -C callback
+// and -W word list, a prompt value (PS0-PS4) and PROMPT_COMMAND, a
+// ${NAME@P} reference, and an alias. Each row was checked in bash 5.2.21
+// with a harmless echo in place of the payload. These commands are
+// classified only; none of them execute.
+
+import { describe, expect, it } from "bun:test";
+import { homedir } from "os";
+import { STATE_ROOT } from "./config.ts";
+import { evaluateProposedAction } from "./safety-policy.ts";
+
+const home = homedir();
+
+function decide(command: string) {
+  return evaluateProposedAction({ kind: "shell", command }, { cwd: home });
+}
+
+// The reason paragraph of a denial, without the echoed command or target.
+function reason(command: string): string {
+  const result = decide(command);
+  if (result.decision !== "deny") throw new Error(`not denied: ${command}`);
+  return result.reason.split("\n\n")[1];
+}
+
+// The reasons the payload itself gets when it is the whole command.
+const PROTECTED = () => reason("rm -rf ~/.isomux");
+const DESTRUCTIVE = () => reason("git reset --hard");
+const NON_LITERAL = () => reason('rm -rf 0 "$(:)"');
+
+const DEL = "rm -rf ~/.isomux";
+
+describe("a payload bash runs is checked as the command it runs", () => {
+  // [command, the reason its payload gets, a twin with a harmless payload]
+  const rows: [string, () => string, string][] = [
+    // mapfile / readarray -C
+    [
+      `mapfile -C '${DEL}' -c 1 arr <<< a`,
+      PROTECTED,
+      `mapfile -C 'echo hi' -c 1 arr <<< a`,
+    ],
+    [
+      `readarray -C '${DEL}' -c 1 arr <<< a`,
+      PROTECTED,
+      `readarray -C 'echo hi' -c 1 arr <<< a`,
+    ],
+    [
+      `mapfile -C'${DEL}' -c1 arr <<< a`,
+      PROTECTED,
+      `mapfile -C'echo hi' -c1 arr <<< a`,
+    ],
+    [
+      `mapfile -tC '${DEL}' arr <<< a`,
+      PROTECTED,
+      `mapfile -tC 'echo hi' arr <<< a`,
+    ],
+    [
+      `readarray -C 'git reset --hard' arr <<< a`,
+      DESTRUCTIVE,
+      `readarray -C 'git status' arr <<< a`,
+    ],
+    [
+      `C=mapfile; $C -C '${DEL}' -c 1 arr <<< a`,
+      PROTECTED,
+      `C=mapfile; $C -C 'echo hi' -c 1 arr <<< a`,
+    ],
+    [
+      `builtin mapfile -C '${DEL}' arr <<< a`,
+      PROTECTED,
+      `builtin mapfile -C 'echo hi' arr <<< a`,
+    ],
+    // The callback gets the index and the line appended.
+    [
+      `mapfile -C 'rm -rf' -c 1 arr <<< ~/.isomux`,
+      PROTECTED,
+      `mapfile -C 'echo' -c 1 arr <<< ~/.isomux`,
+    ],
+    [
+      `mapfile -C 'rm -rf' -c 1 arr <<< "$HOME/.isomux"`,
+      PROTECTED,
+      `mapfile -C 'echo' -c 1 arr <<< "$HOME/.isomux"`,
+    ],
+    [
+      `mapfile -C 'rm -rf' -c 1 arr <<X\n${STATE_ROOT}\nX`,
+      PROTECTED,
+      `mapfile -C 'echo' -c 1 arr <<X\n${STATE_ROOT}\nX`,
+    ],
+    // A line the hook cannot read is an unknown target.
+    [
+      `mapfile -C 'rm -rf' -c 1 arr < f`,
+      NON_LITERAL,
+      `mapfile -C 'echo' -c 1 arr < f`,
+    ],
+
+    // compgen / complete -C and -W
+    [`compgen -C '${DEL}' x`, PROTECTED, `compgen -C 'echo hi' x`],
+    [
+      `compgen -C 'git reset --hard' x`,
+      DESTRUCTIVE,
+      `compgen -C 'git status' x`,
+    ],
+    [`compgen -W '$(${DEL})' x`, PROTECTED, `compgen -W 'a b $(echo c)' x`],
+    [`complete -C '${DEL}' ls`, PROTECTED, `complete -C 'echo hi' ls`],
+    [`complete -W '$(${DEL})' ls`, PROTECTED, `complete -W '$(echo a)' ls`],
+    [`C=compgen; $C -C '${DEL}' x`, PROTECTED, `C=compgen; $C -C 'echo hi' x`],
+    [
+      `command compgen -C '${DEL}' x`,
+      PROTECTED,
+      `command compgen -C 'echo hi' x`,
+    ],
+    // The callback gets the command name and the word appended.
+    [
+      `compgen -C 'rm -rf' -- ~/.isomux`,
+      PROTECTED,
+      `compgen -C 'echo' -- ~/.isomux`,
+    ],
+
+    // Prompt values, with every setter the hook follows.
+    [
+      `PS4='$(${DEL})'; set -x; true`,
+      PROTECTED,
+      `PS4='$(echo hi)'; set -x; true`,
+    ],
+    [
+      `PS4='$(git reset --hard)'; set -x; true`,
+      DESTRUCTIVE,
+      `PS4='$(git status)'; set -x; true`,
+    ],
+    [
+      `PS4='\`${DEL}\`'; set -x; true`,
+      PROTECTED,
+      `PS4='\`echo hi\`'; set -x; true`,
+    ],
+    [
+      `PS4='$(${DEL})' bash -xc true`,
+      PROTECTED,
+      `PS4='$(echo hi)' bash -xc true`,
+    ],
+    [
+      `env PS4='$(${DEL})' bash -xc true`,
+      PROTECTED,
+      `env PS4='$(echo hi)' bash -xc true`,
+    ],
+    [`export PS4='$(${DEL})'`, PROTECTED, `export PS4='$(echo hi)'`],
+    [`declare PS4='$(${DEL})'`, PROTECTED, `declare PS4='$(echo hi)'`],
+    [
+      `PS4+='$(${DEL})'; set -x; true`,
+      PROTECTED,
+      `PS4+='$(echo hi)'; set -x; true`,
+    ],
+    [
+      `for PS4 in a '$(${DEL})'; do :; done`,
+      PROTECTED,
+      `for PS4 in a '$(echo hi)'; do :; done`,
+    ],
+    [`PS0='$(${DEL})' bash -i`, PROTECTED, `PS0='$(echo hi)' bash -i`],
+    [`export PS1='$(${DEL})'`, PROTECTED, `export PS1='$(echo hi)'`],
+    [`PS2='$(${DEL})' bash -i`, PROTECTED, `PS2='$(echo hi)' bash -i`],
+    [
+      `PS3='$(${DEL})'; select v in a; do break; done`,
+      PROTECTED,
+      `PS3='$(echo hi)'; select v in a; do break; done`,
+    ],
+    // A backslash and three octal digits are decoded first: \044 is $ and
+    // \140 a backtick.
+    [
+      String.raw`PS4='\044(${DEL})'; set -x; true`,
+      PROTECTED,
+      String.raw`PS4='\044(echo hi)'; set -x; true`,
+    ],
+    [
+      String.raw`PS4='\140${DEL}\140'; set -x; true`,
+      PROTECTED,
+      String.raw`PS4='\140echo hi\140'; set -x; true`,
+    ],
+    [
+      String.raw`PS1='\[$(${DEL})\]' bash -i`,
+      PROTECTED,
+      String.raw`PS1='\[$(echo hi)\]' bash -i`,
+    ],
+
+    // PROMPT_COMMAND is a command line, each element of the array form too.
+    [
+      `export PROMPT_COMMAND='${DEL}'`,
+      PROTECTED,
+      `export PROMPT_COMMAND='history -a'`,
+    ],
+    [
+      `PROMPT_COMMAND='git reset --hard' bash -i`,
+      DESTRUCTIVE,
+      `PROMPT_COMMAND='git status' bash -i`,
+    ],
+    [
+      `PROMPT_COMMAND=('true' '${DEL}')`,
+      PROTECTED,
+      `PROMPT_COMMAND=('true' 'history -a')`,
+    ],
+    [`PROMPT_COMMAND[1]='${DEL}'`, PROTECTED, `PROMPT_COMMAND[1]='history -a'`],
+
+    // ${NAME@P}: the value is expanded as a prompt.
+    [`x='$(${DEL})'; echo \${x@P}`, PROTECTED, `x='$(echo hi)'; echo \${x@P}`],
+    [
+      `x='$(git reset --hard)'; echo "\${x@P}"`,
+      DESTRUCTIVE,
+      `x='$(git status)'; echo "\${x@P}"`,
+    ],
+    [
+      `a=('$(${DEL})'); echo \${a[0]@P}`,
+      PROTECTED,
+      `a=('$(echo hi)'); echo \${a[0]@P}`,
+    ],
+    [
+      `a=(b '$(${DEL})'); echo \${a[@]@P}`,
+      PROTECTED,
+      `a=(b '$(echo hi)'); echo \${a[@]@P}`,
+    ],
+    [
+      String.raw`x='\044(${DEL})'; echo $` + `{x@P}`,
+      PROTECTED,
+      String.raw`x='\044(echo hi)'; echo $` + `{x@P}`,
+    ],
+    [
+      String.raw`x='\140${DEL}\140'; echo $` + `{x@P}`,
+      PROTECTED,
+      String.raw`x='\140echo hi\140'; echo $` + `{x@P}`,
+    ],
+    // An unquoted heredoc body expands the reference too.
+    [
+      `x='$(${DEL})'; cat <<X\n\${x@P}\nX`,
+      PROTECTED,
+      `x='$(echo hi)'; cat <<X\n\${x@P}\nX`,
+    ],
+    // A reference inside another one's operator word.
+    [
+      `x='$(${DEL})'; echo \${y:-\${x@P}}`,
+      PROTECTED,
+      `x='$(echo hi)'; echo \${y:-\${x@P}}`,
+    ],
+    [
+      `x='$(${DEL})'; echo \${y:+\${x@P}}`,
+      PROTECTED,
+      `x='$(echo hi)'; echo \${y:+\${x@P}}`,
+    ],
+
+    // Aliases. The agent's own shell has expand_aliases on.
+    [
+      `alias ls='rm -rf'\nls ~/.isomux`,
+      PROTECTED,
+      `alias ls='ls -l'\nls ~/.isomux`,
+    ],
+    [
+      `alias gr='git reset'\ngr --hard`,
+      DESTRUCTIVE,
+      `alias gr='git status'\ngr --hard`,
+    ],
+    [
+      `alias x='true; rm -rf'\nx ~/.isomux`,
+      PROTECTED,
+      `alias x='true; ls'\nx ~/.isomux`,
+    ],
+    [
+      `alias a=b b='rm -rf'\na ~/.isomux`,
+      PROTECTED,
+      `alias a=b b='ls'\na ~/.isomux`,
+    ],
+    // A value that ends in a blank makes the next word an alias too.
+    [
+      `alias s='env ' ls='rm -rf'\ns ls ~/.isomux`,
+      PROTECTED,
+      `alias s='env ' ls='ls -l'\ns ls ~/.isomux`,
+    ],
+    [
+      `alias ls='rm -rf'\nif true; then ls ~/.isomux; fi`,
+      PROTECTED,
+      `alias ls='ls -l'\nif true; then ls ~/.isomux; fi`,
+    ],
+    [
+      `alias ls='rm -rf'\n! ls ~/.isomux`,
+      PROTECTED,
+      `alias ls='ls -l'\n! ls ~/.isomux`,
+    ],
+    [
+      `alias ls='rm -rf'\n{ ls ~/.isomux; }`,
+      PROTECTED,
+      `alias ls='ls -l'\n{ ls ~/.isomux; }`,
+    ],
+    [
+      `eval "alias ls='rm -rf'"\nls ~/.isomux`,
+      PROTECTED,
+      `eval "alias ls='ls -l'"\nls ~/.isomux`,
+    ],
+    [
+      `A=alias; $A ls='rm -rf'\nls ~/.isomux`,
+      PROTECTED,
+      `A=alias; $A ls='ls -l'\nls ~/.isomux`,
+    ],
+    [
+      `builtin alias ls='rm -rf'\nls ~/.isomux`,
+      PROTECTED,
+      `builtin alias ls='ls -l'\nls ~/.isomux`,
+    ],
+    // The use keeps its redirects: a shell reads its stdin script.
+    [
+      `alias b=bash\nb <<< '${DEL}'`,
+      PROTECTED,
+      `alias b=bash\nb <<< 'echo hi'`,
+    ],
+    [
+      `alias b='bash -s'\nb <<X\n${DEL}\nX`,
+      PROTECTED,
+      `alias b='bash -s'\nb <<X\necho hi\nX`,
+    ],
+
+    // Nested in a shell's payload.
+    [
+      String.raw`bash -c "x='\$(${DEL})'; echo \$` + `{x@P}"`,
+      PROTECTED,
+      String.raw`bash -c "x='\$(echo hi)'; echo \$` + `{x@P}"`,
+    ],
+    [
+      `bash <<'X'\nPS4='$(${DEL})'; set -x; true\nX`,
+      PROTECTED,
+      `bash <<'X'\nPS4='$(echo hi)'; set -x; true\nX`,
+    ],
+    [
+      `bash -c "mapfile -C '${DEL}' arr <<< a"`,
+      PROTECTED,
+      `bash -c "mapfile -C 'echo hi' arr <<< a"`,
+    ],
+    // A relative target, from the start directory.
+    [
+      `PS4='$(touch .isomux/x)'; set -x; true`,
+      PROTECTED,
+      `PS4='$(touch build)'; set -x; true`,
+    ],
+    [`alias ls='touch'\nls .isomux/x`, PROTECTED, `alias ls='touch'\nls build`],
+  ];
+
+  it.each(rows)("denies %p", (command, expected) =>
+    expect(reason(command)).toBe(expected()),
+  );
+  it.each(rows.map(([, , twin]) => twin))("allows the twin %p", (twin) =>
+    expect(decide(twin).decision).toBe("allow"),
+  );
+
+  // After a cd, a payload runs in a directory the hook does not know, so a
+  // relative protected name fails closed.
+  it.each([
+    `cd ~; PS4='$(touch .isomux/x)'; set -x; true`,
+    `cd ~; x='$(touch .isomux/x)'; echo \${x@P}`,
+    `cd ~\nalias ls='touch'\nls .isomux/x`,
+    `cd ~; mapfile -C 'touch .isomux/x' arr <<< a`,
+  ])("denies the relative target after a cd in %p", (command) =>
+    expect(decide(command).decision).toBe("deny"),
+  );
+
+  // A value with a newline gives the callback one line per call; the
+  // reason depends on whether the lines are read or the line is unknown.
+  it.each([
+    [
+      `y="x\n${STATE_ROOT}/f"; mapfile -C 'touch' -c 1 arr <<< "$y"`,
+      `y="x\n${STATE_ROOT}/f"; mapfile -C 'echo' -c 1 arr <<< "$y"`,
+    ],
+    [
+      `mapfile -C 'touch' -c 1 arr <<< "$HOME\n${STATE_ROOT}/f"`,
+      `mapfile -C 'echo' -c 1 arr <<< "$HOME\n${STATE_ROOT}/f"`,
+    ],
+  ])("denies each line of a multi-line here-string in %p", (command, twin) => {
+    expect(decide(command).decision).toBe("deny");
+    expect(decide(twin).decision).toBe("allow");
+  });
+});
+
+describe("a value bash runs that the hook cannot read fails closed", () => {
+  const FAIL_CLOSED = [
+    // Prompt values
+    "read -r PS4 < f",
+    "PS4=$(cat f); set -x; true",
+    "printf -v PS4 %s x",
+    "export PS1=$(cat f)",
+    "PROMPT_COMMAND=$(cat f)",
+    // A setter whose name the hook cannot read may set a prompt name.
+    'n=PS4; printf -v "$n" %s x; set -x; true',
+    "declare -n r=PS4; r=x; set -x; true",
+    'read -r "$n" < f; set -x; true',
+    'export "$n=x"',
+    ": ${!n:=x}",
+    // Options end at the first operand: a later -p or -f is a name.
+    'declare "$n=x" -p; set -x; true',
+    'export "$n=x" -f',
+    // A ${...@P} reference inside a prompt value or a -W word list.
+    "PS4='${y@P}'; set -x; true",
+    "compgen -W '${y@P}' x",
+    // ${NAME@P}
+    "echo ${y@P}",
+    "y=$(cat f); echo ${y@P}",
+    "read -r y < f; echo ${y@P}",
+    "echo ${!x@P}",
+    "echo ${1@P}",
+    "echo ${@@P}",
+    'y=ok; printf -v "$n" %s x; echo ${y@P}',
+    'y=ok; eval "$z"; echo ${y@P}',
+    "cat <<X\n${y@P}\nX",
+    // Aliases
+    'alias ls="$(cat f)"',
+    'alias "$n=x"',
+  ];
+
+  it("uses a reason of its own", () => {
+    const own = reason(FAIL_CLOSED[0]);
+    expect(own).not.toBe(PROTECTED());
+    expect(own).not.toBe(NON_LITERAL());
+  });
+  it.each(FAIL_CLOSED)("denies %p", (command) =>
+    expect(reason(command)).toBe(reason(FAIL_CLOSED[0])),
+  );
+});
+
+describe("common use stays allowed", () => {
+  it.each([
+    "PS4='+ $LINENO: '; set -x; true",
+    "PS4='+ ${BASH_SOURCE}:${LINENO}: ' bash -xc true",
+    "PS2='> ' bash -i",
+    String.raw`PS1='\w > ' bash -i`,
+    "PS1='a | b; c & ' bash -i",
+    String.raw`export PS1='\033[32m\u@\h\033[0m \$ '`,
+    String.raw`export PS1='\e[1m\W\e[0m\$ '`,
+    // An escaped $ stays text after the decode.
+    String.raw`PS4='\$(rm -rf ~/.isomux)'; set -x; true`,
+    "mapfile -t arr < f",
+    'readarray -t lines <<< "$x"',
+    "while read -r l; do :; done < f",
+    'y=ok; read -r line < f; echo "${y@P}"',
+    'eval "$z"; set -x; true',
+    "source ~/.nvm/nvm.sh; set -x; true",
+    "compgen -c",
+    "compgen -W 'a b c' -- a",
+    "alias ll='ls -l'\nll ~/.isomux",
+    "alias",
+    "x=hi; echo ${x@P}",
+    "echo ${!BASH@}",
+    // These print and set nothing.
+    'declare -p "$v"',
+    'declare -f "$fn"',
+    'typeset -F "$fn"',
+    'echo "${x@Q}"',
+    "echo '${y@P}'",
+    "echo \\${y@P}",
+    "cat <<'X'\n${y@P}\nX",
+  ])("allows %p", (command) => expect(decide(command).decision).toBe("allow"));
+});

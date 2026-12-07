@@ -696,6 +696,11 @@ function extractSubstitutions(text: string): string {
       const end = expansionEnd(text, i + 1, false);
       parts.push(text.slice(i, end + 1));
       i = end;
+    } else if (text[i] === "$" && text[i + 1] === "{") {
+      // A ${NAME@P} reference expands its value as a prompt (linePayloads);
+      // the scan goes on inside it, for a $( ) in an operator word.
+      const reference = referenceAt(text, i);
+      if (reference && PROMPT_REFERENCE.test(reference)) parts.push(reference);
     } else if (text[i] === "`") {
       const end = text.indexOf("`", i + 1);
       const stop = end === -1 ? text.length - 1 : end;
@@ -2793,6 +2798,8 @@ type EvaluationMemo = {
   variables: Map<string, Variables>;
   /** commandCandidates, by word list. */
   candidates: WeakMap<ShellWord[], EffectiveCommand[]>;
+  /** linePayloads, by line. */
+  linePayloads: Map<string, LinePayloads>;
   /** Set when a word list's wrappers took more than WRAPPER_STEP_CAP steps. */
   pastWrapperCap: boolean;
 };
@@ -4101,7 +4108,10 @@ type Payload = { text: string; at: number[] };
  *   command and watch's words, joined;
  * - an awk program's literal command lines (system, print |, | getline).
  */
-function commandPayloads(cmd: EffectiveCommand): Payload[] {
+function commandPayloads(
+  cmd: EffectiveCommand,
+  variables?: Variables,
+): Payload[] {
   const { args } = cmd;
   const plain = (index: number) => !args[index].redirect;
   if (cmd.name === "eval") {
@@ -4109,6 +4119,10 @@ function commandPayloads(cmd: EffectiveCommand): Payload[] {
     return [{ text: at.map((i) => args[i].text).join(" "), at }];
   }
   if (cmd.name === "trap") return trapPayload(args);
+  if (cmd.name === "mapfile" || cmd.name === "readarray")
+    return mapfilePayloads(args, variables);
+  if (cmd.name === "compgen" || cmd.name === "complete")
+    return completionPayloads(cmd.name, args);
   if (SHELL_COMMANDS.includes(cmd.name)) return shellCommandPayloads(args);
   if (AWK_COMMANDS.includes(cmd.name)) return awkPayloads(args);
   const spec = WRAPPERS[cmd.name];
@@ -4154,6 +4168,440 @@ function trapPayload(args: ShellWord[]): Payload[] {
   return [{ text: args[operands[0]].text, at: [operands[0]] }];
 }
 
+/**
+ * A builtin's options as getopt reads them: a letter in `values` takes the
+ * rest of its word, or the next word. The first operand or `--` ends them.
+ */
+function builtinOptions(
+  args: ShellWord[],
+  values: string,
+): {
+  options: { letter: string; at: number; text: string }[];
+  operands: number[];
+} {
+  const options: { letter: string; at: number; text: string }[] = [];
+  const operands: number[] = [];
+  let ended = false;
+  for (let i = 0; i < args.length; i++) {
+    const word = args[i];
+    if (word.redirect) continue;
+    if (ended || !/^-./.test(word.text)) {
+      ended = true;
+      operands.push(i);
+      continue;
+    }
+    if (word.text === "--") {
+      ended = true;
+      continue;
+    }
+    for (let k = 1; k < word.text.length; k++) {
+      const letter = word.text[k];
+      if (!values.includes(letter)) continue;
+      const rest = word.text.slice(k + 1);
+      if (rest) options.push({ letter, at: i, text: rest });
+      else if (args[i + 1]) {
+        i++;
+        options.push({ letter, at: i, text: args[i].text });
+      }
+      break;
+    }
+  }
+  return { options, operands };
+}
+
+// A word that stands for a value the hook does not know: a write target
+// through it fails closed.
+const UNKNOWN_WORD = '"$(:)"';
+// Past this many stdin lines, the line a callback gets is unknown.
+const CALLBACK_LINE_CAP = 32;
+
+/** A single-quoted shell word for text. */
+function singleQuoted(text: string): string {
+  return `'${text.replaceAll("'", "'\\''")}'`;
+}
+
+/**
+ * `mapfile -C CALLBACK` runs CALLBACK with the index and the line read
+ * appended. The line comes from a here-string or heredoc when the command
+ * has one; otherwise it is unknown.
+ */
+function mapfilePayloads(args: ShellWord[], variables?: Variables): Payload[] {
+  const { options } = builtinOptions(args, "dnOsuCc");
+  const lines: string[] = [];
+  for (const word of args) {
+    if (word.redirect !== "string") continue;
+    if (word.refs?.length || word.outputAt?.length || !word.quoted) {
+      lines.push(...hereStringLines(word, variables));
+      continue;
+    }
+    // An unquoted heredoc expands its body: a line with $ or ` is unknown.
+    for (const line of word.text.replace(/\n$/, "").split("\n"))
+      lines.push(/[$`]/.test(line) ? UNKNOWN_WORD : singleQuoted(line));
+  }
+  const appended =
+    !lines.length || lines.length > CALLBACK_LINE_CAP ? [UNKNOWN_WORD] : lines;
+  return options
+    .filter((option) => option.letter === "C")
+    .flatMap((option) =>
+      appended.map((line) => ({
+        text: `${option.text} 0 ${line}`,
+        at: [option.at],
+      })),
+    );
+}
+
+/**
+ * The lines a here-string with an expansion gives, as words: the word as
+ * written while no value holds a newline, else each line of each value. A
+ * value the hook does not know may hold one, so it adds an unknown word.
+ */
+function hereStringLines(word: ShellWord, variables?: Variables): string[] {
+  const raw = word.raw ?? word.text;
+  if (!word.refs?.length && !word.outputAt?.length) return [raw];
+  if (!variables) return [raw];
+  if (word.outputAt?.length) return [raw, UNKNOWN_WORD];
+  const expansion = expandVariables(word, variables);
+  if (expansion.unknown || expansion.unresolvable) return [raw, UNKNOWN_WORD];
+  if (!expansion.results.some((result) => result.text.includes("\n")))
+    return [raw];
+  const lines = expansion.results.flatMap((result) =>
+    result.text
+      .split("\n")
+      .map((line) =>
+        line === "~"
+          ? "~"
+          : line.startsWith("~/")
+            ? `~/${singleQuoted(line.slice(2))}`
+            : singleQuoted(line),
+      ),
+  );
+  return lines;
+}
+
+/**
+ * compgen and complete: `-C COMMAND` runs COMMAND (compgen appends its own
+ * name and the word), and the `-W` word list is expanded, so its command
+ * substitutions run.
+ */
+function completionPayloads(name: string, args: ShellWord[]): Payload[] {
+  const { options, operands } = builtinOptions(args, "ACFGPSVWXo");
+  const word = operands.at(-1);
+  const appended =
+    name === "compgen"
+      ? ` compgen${word === undefined ? "" : ` ${args[word].raw ?? args[word].text}`}`
+      : "";
+  const payloads: Payload[] = [];
+  for (const option of options) {
+    if (option.letter === "C")
+      payloads.push({ text: option.text + appended, at: [option.at] });
+    else if (option.letter === "W") {
+      const text = extractSubstitutions(option.text);
+      if (text) payloads.push({ text, at: [option.at] });
+    }
+  }
+  return payloads;
+}
+
+// Names whose value bash expands as a prompt string, and PROMPT_COMMAND,
+// whose value is a command line.
+const PROMPT_NAMES = ["PS0", "PS1", "PS2", "PS3", "PS4"];
+const PROMPT_COMMAND = "PROMPT_COMMAND";
+// ${NAME@P}, ${NAME[i]@P}; an indirect or special name is never known.
+const PROMPT_REFERENCE =
+  /^\$\{(!?)([A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*#?$!-])(?:\[[^\]]*\])?@P\}$/;
+
+/**
+ * A prompt string as bash decodes it before expanding it: a backslash and
+ * three octal digits become that character. The other escapes stay.
+ */
+function decodePrompt(text: string): string {
+  return text.replace(/\\(\\|[0-7]{3})/g, (match, escape: string) =>
+    escape === "\\" ? match : String.fromCharCode(parseInt(escape, 8) & 0xff),
+  );
+}
+
+/** The command lines a prompt string runs when bash expands it. */
+function promptLines(text: string): string {
+  return extractSubstitutions(decodePrompt(text));
+}
+
+type LinePayloads = { texts: string[]; unknown: boolean };
+
+/**
+ * The command lines a line runs through a value (task ad3a7541): the
+ * expansions in a value it gives PS0-PS4, the value it gives
+ * PROMPT_COMMAND, the expansions in a value a ${NAME@P} reference reads,
+ * and each word list with its aliases replaced by their values. unknown:
+ * such a value the hook cannot read.
+ */
+function linePayloads(line: string): LinePayloads {
+  if (memo)
+    return memoized(memo.linePayloads, line, () => uncachedLinePayloads(line));
+  return uncachedLinePayloads(line);
+}
+
+function uncachedLinePayloads(line: string): LinePayloads {
+  const stripped = stripHeredocBodies(line);
+  const lists = parseCommands(stripped);
+  const variables = lineVariables(stripped);
+  const texts: string[] = [];
+  let unknown = dynamicNameSetter(stripped, lists);
+  const add = (text: string) => {
+    if (text && !texts.includes(text)) texts.push(text);
+  };
+  for (const name of [...PROMPT_NAMES, PROMPT_COMMAND]) {
+    const variable = variables.get(name);
+    if (!variable) continue;
+    if (variable.unresolvable || variable.opaque) unknown = true;
+    for (const value of variable.values)
+      add(name === PROMPT_COMMAND ? value.text : promptLines(value.text));
+  }
+  for (const words of lists)
+    for (const word of words)
+      for (const ref of word.refs ?? [])
+        for (const reference of promptReferences(
+          referenceAt(word.text, ref.at) ?? "",
+        )) {
+          const match = PROMPT_REFERENCE.exec(reference)!;
+          const variable = variables.get(match[2]);
+          if (
+            match[1] ||
+            !/^[A-Za-z_]/.test(match[2]) ||
+            !variable ||
+            variable.opaque ||
+            variable.evalTouched ||
+            variable.unresolvable ||
+            variable.state
+          ) {
+            unknown = true;
+            continue;
+          }
+          for (const value of variable.values) add(promptLines(value.text));
+        }
+  const aliases = new Map<string, string[]>();
+  if (collectAliases(stripped, variables, aliases, 0)) unknown = true;
+  if (aliases.size)
+    for (const words of withNamesExpanded(stripped, lists)) {
+      const variants = aliasVariants(words, aliases);
+      if (variants === null) unknown = true;
+      else variants.forEach(add);
+    }
+  return { texts, unknown };
+}
+
+/** The ${NAME@P} references in text, also those nested in another
+ *  reference's operator word. */
+function promptReferences(text: string): string[] {
+  const found: string[] = [];
+  for (let i = text.indexOf("${"); i !== -1; i = text.indexOf("${", i + 1)) {
+    const reference = referenceAt(text, i);
+    if (reference && PROMPT_REFERENCE.test(reference)) found.push(reference);
+  }
+  return found;
+}
+
+/** The ${...} reference that starts at offset at of text, if one does. */
+function referenceAt(text: string, at: number): string | null {
+  if (text[at] !== "$" || text[at + 1] !== "{") return null;
+  const end = expansionEnd(text, at + 1, false);
+  return end > at ? text.slice(at, end + 1) : null;
+}
+
+/**
+ * True when the line holds a setter whose target name the hook cannot
+ * read: it may set a prompt name or a name a ${NAME@P} reads. A nameref
+ * (declare -n) counts too.
+ */
+function dynamicNameSetter(line: string, lists: ShellWord[][]): boolean {
+  if (/\$\{![A-Za-z_][A-Za-z0-9_]*:?=/.test(line)) return true;
+  const dynamic = (word: ShellWord | undefined) =>
+    Boolean(word && (word.refs?.length || word.outputAt?.length));
+  const nameDynamic = (word: ShellWord) => {
+    const eq = word.text.indexOf("=");
+    const end = eq === -1 ? word.text.length : eq;
+    return (
+      (word.refs ?? []).some((ref) => ref.at < end) ||
+      (word.outputAt ?? []).some((output) => output.at < end)
+    );
+  };
+  for (const words of withNamesExpanded(line, lists))
+    for (const candidate of commandCandidates(words)) {
+      const args = candidate.args.filter((word) => !word.redirect);
+      switch (candidate.name) {
+        case "read": {
+          const { options, operands } = builtinOptions(args, "adeinNptu");
+          if (
+            operands.some((i) => dynamic(args[i])) ||
+            options.some((o) => o.letter === "a" && dynamic(args[o.at]))
+          )
+            return true;
+          break;
+        }
+        case "mapfile":
+        case "readarray": {
+          const { operands } = builtinOptions(args, "dnOsuCc");
+          if (operands.some((i) => dynamic(args[i]))) return true;
+          break;
+        }
+        case "getopts":
+          if (dynamic(args[1])) return true;
+          break;
+        case "printf":
+        case "wait": {
+          const letter = candidate.name === "printf" ? "v" : "p";
+          const { options } = builtinOptions(args, letter);
+          if (options.some((o) => o.letter === letter && dynamic(args[o.at])))
+            return true;
+          break;
+        }
+        default:
+          if (!DECLARATION_BUILTINS.includes(candidate.name)) break;
+          // -p prints and -f/-F name functions: no name is set. Options come
+          // before the first operand.
+          if (declarationOptions(args).some((word) => /[pfF]/.test(word)))
+            break;
+          if (
+            candidate.name !== "export" &&
+            candidate.name !== "readonly" &&
+            args.some((word) => /^-[A-Za-z]*n/.test(word.text))
+          )
+            return true;
+          if (
+            args.some((word) => !word.text.startsWith("-") && nameDynamic(word))
+          )
+            return true;
+      }
+    }
+  return false;
+}
+
+/** A declaration builtin's option words: those before its first operand
+ *  or `--`. */
+function declarationOptions(args: ShellWord[]): string[] {
+  const options: string[] = [];
+  for (const word of args) {
+    if (word.text === "--" || !/^[-+]./.test(word.text)) break;
+    options.push(word.text);
+  }
+  return options;
+}
+
+/**
+ * The aliases a line defines, and those of its literal eval payloads, into
+ * aliases. Returns true when a definition's name or value is unknown.
+ */
+function collectAliases(
+  line: string,
+  variables: Variables,
+  aliases: Map<string, string[]>,
+  depth: number,
+): boolean {
+  let unknown = false;
+  for (const words of withNamesExpanded(line, parseCommands(line)))
+    for (const candidate of commandCandidates(words)) {
+      const args = candidate.args.filter((word) => !word.redirect);
+      if (candidate.name === "eval" && depth < 4) {
+        if (args.some((word) => word.dynamic)) continue;
+        const payload = stripHeredocBodies(args.map((w) => w.text).join(" "));
+        if (collectAliases(payload, lineVariables(payload), aliases, depth + 1))
+          unknown = true;
+        continue;
+      }
+      if (candidate.name !== "alias") continue;
+      for (const word of args) {
+        if (word.text.startsWith("-")) continue;
+        const eq = word.text.indexOf("=");
+        if (eq === -1) continue;
+        if (word.outputAt?.length || (word.refs ?? []).some((r) => r.at < eq)) {
+          unknown = true;
+          continue;
+        }
+        let values = [word.text.slice(eq + 1)];
+        if (word.refs?.length) {
+          const expansion = expandVariables(word, variables);
+          if (
+            expansion.unknown ||
+            expansion.unresolvable ||
+            expansion.results.some((result) => result.text.includes("$"))
+          ) {
+            unknown = true;
+            continue;
+          }
+          values = expansion.results.map((result) =>
+            result.text.slice(result.text.indexOf("=") + 1),
+          );
+        }
+        const name = word.text.slice(0, eq);
+        const known = aliases.get(name) ?? [];
+        for (const value of values)
+          if (!known.includes(value)) known.push(value);
+        aliases.set(name, known);
+      }
+    }
+  return unknown;
+}
+
+// A word an alias value may hold in command position: no quotes, no
+// expansions, between blanks or operators.
+const ALIAS_WORD = /(^|[\s;&|(){}!])([^\s;&|(){}<>'"`$\\]+)(?=$|[\s;&|()<>])/g;
+
+/** An alias value with the aliases in it replaced, each name once. */
+function expandAliasValue(
+  value: string,
+  aliases: Map<string, string[]>,
+  seen: Set<string>,
+): string[] {
+  let results = [""];
+  let last = 0;
+  for (const match of value.matchAll(ALIAS_WORD)) {
+    const name = match[2];
+    if (!aliases.has(name) || seen.has(name)) continue;
+    const start = match.index + match[1].length;
+    const before = value.slice(last, start);
+    const options = aliases
+      .get(name)!
+      .flatMap((inner) =>
+        expandAliasValue(inner, aliases, new Set([...seen, name])),
+      );
+    results = results.flatMap((r) => options.map((o) => r + before + o));
+    last = start + name.length;
+    if (results.length > VARIABLE_VALUE_CAP) return results;
+  }
+  return results.map((r) => r + value.slice(last));
+}
+
+/**
+ * The texts a word list runs when bash replaces its aliases: each unquoted
+ * word that names an alias is replaced by the value (an over-read of where
+ * bash looks for one). null: past VARIABLE_VALUE_CAP variants.
+ */
+function aliasVariants(
+  words: ShellWord[],
+  aliases: Map<string, string[]>,
+): string[] | null {
+  let variants = [""];
+  let replaced = false;
+  const operator = { string: "<<< ", input: "< ", output: "> " };
+  for (const word of words) {
+    // A redirect stays with the list: `alias b=bash` + `b <<< LINE`.
+    const raw =
+      (word.redirect ? operator[word.redirect] : "") + (word.raw ?? word.text);
+    const options =
+      !word.redirect &&
+      !word.quoted &&
+      (word.raw ?? word.text) === word.text &&
+      aliases.has(word.text)
+        ? expandAliasValue(word.text, aliases, new Set())
+        : [raw];
+    if (options.length !== 1 || options[0] !== raw) replaced = true;
+    variants = variants.flatMap((v) =>
+      options.map((o) => (v ? `${v} ${o}` : o)),
+    );
+    if (variants.length > VARIABLE_VALUE_CAP) return null;
+  }
+  return replaced ? variants : [];
+}
+
 /** A shell's `-c` lines, or with neither `-c` nor a script operand, its
  *  stdin script. */
 function shellCommandPayloads(args: ShellWord[]): Payload[] {
@@ -4192,8 +4640,8 @@ function shellCommandPayloads(args: ShellWord[]): Payload[] {
 }
 
 /** The command lines a command runs (commandPayloads), as text. */
-function shellPayloads(cmd: EffectiveCommand): string[] {
-  return commandPayloads(cmd).map((payload) => payload.text);
+function shellPayloads(cmd: EffectiveCommand, variables?: Variables): string[] {
+  return commandPayloads(cmd, variables).map((payload) => payload.text);
 }
 
 const FIND_EXEC_ACTIONS = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
@@ -4443,10 +4891,12 @@ function commandLines(
   const stripped = stripHeredocBodies(command);
   // `C=bash; $C -c 'cat .env'` runs a payload too, so the payloads come from
   // the lists with the line's variables expanded.
+  const variables = valuesSetOnLine(lineVariables(stripped));
   const payloads = withNamesExpanded(stripped, parseCommands(stripped))
     .flatMap(commandCandidates)
     .flatMap((candidate) => withFindRuns(candidate, budget))
-    .flatMap(shellPayloads);
+    .flatMap((candidate) => shellPayloads(candidate, variables));
+  payloads.push(...linePayloads(command).texts);
   return [
     command,
     ...payloads.flatMap((p) => commandLines(p, depth + 1, budget)),
@@ -5303,6 +5753,12 @@ type Variable = {
   /** Unknown only because eval or source may set the name: the values the
    *  line sets stay possible (withNamesExpanded). */
   evalMaySet?: boolean;
+  /** A value the line gives is unknown through a reference bash expands
+   *  (not one in '...'), command output or a setter the hook does not
+   *  follow (linePayloads). */
+  opaque?: boolean;
+  /** eval or source may set the name. */
+  evalTouched?: boolean;
 };
 type Variables = Map<string, Variable> & {
   untrackedUnknown?: boolean;
@@ -6042,7 +6498,12 @@ function collectVariables(
   };
   const assign = (
     name: string,
-    word: { text: string; raw?: string; outputAt?: unknown[] },
+    word: {
+      text: string;
+      raw?: string;
+      outputAt?: unknown[];
+      refs?: { at: number }[];
+    },
   ) => {
     const { state, unresolvable, unknown, results } = expandVariables(
       word,
@@ -6051,7 +6512,14 @@ function collectVariables(
     const variable = entry(name);
     if (state) variable.state = true;
     if (unresolvable) variable.unresolvable = true;
-    if (unknown || word.outputAt?.length) markUnknown(variable);
+    if (unknown || word.outputAt?.length)
+      markUnknown(
+        variable,
+        Boolean(word.outputAt?.length) ||
+          (word.refs
+            ? expandsUnknown(word.text, word.refs, variables)
+            : unknown),
+      );
     for (const result of results) {
       if (variable.values.some((value) => value.text === result.text)) continue;
       if (variable.values.length >= VARIABLE_VALUE_CAP) {
@@ -6065,10 +6533,14 @@ function collectVariables(
     const match = ASSIGNMENT.exec(word.text);
     if (!match) return false;
     const raw = word.raw ?? word.text;
+    const offset = match[0].length;
     assign(match[1], {
-      text: word.text.slice(match[0].length),
+      text: word.text.slice(offset),
       raw: raw.slice(raw.indexOf("=") + 1),
       outputAt: word.outputAt,
+      refs: (word.refs ?? [])
+        .filter((ref) => ref.at >= offset)
+        .map((ref) => ({ at: ref.at - offset })),
     });
     return true;
   };
@@ -6300,13 +6772,32 @@ function withOuter(variables: Variables, outer: Variables): Variables {
 }
 
 /** The name gets a value the hook does not know. */
-function markUnknown(variable: Variable): void {
+function markUnknown(variable: Variable, opaque = true): void {
   variable.unknown = true;
   variable.evalMaySet = false;
+  if (opaque) variable.opaque = true;
+}
+
+/** True when a reference bash expands in text (refs) has a value the hook
+ *  does not know. */
+function expandsUnknown(
+  text: string,
+  refs: { at: number }[],
+  variables: Variables,
+): boolean {
+  return refs.some(({ at }) => {
+    const pattern = new RegExp(VARIABLE_REFERENCE.source, "y");
+    pattern.lastIndex = at;
+    const match = pattern.exec(text);
+    return Boolean(
+      match && (match[1] === "!" || unknownReference(match, variables)),
+    );
+  });
 }
 
 /** eval or source may set the name; a value it had stays possible. */
 function evalMaySet(variable: Variable): void {
+  variable.evalTouched = true;
   if (!variable.unknown) variable.evalMaySet = true;
   variable.unknown = true;
 }
@@ -6460,6 +6951,16 @@ function strayHoledWord(list: ShellWord[]): ShellWord | null {
     }
   }
   return list.find((word) => word.holes && !read.has(word)) ?? null;
+}
+
+/** A value bash runs as code (linePayloads) that the hook cannot read. */
+function denyUnreadValue(command: string): PolicyDecision {
+  return denyMessage(
+    "Isomux could not read a command that bash runs from a value (a prompt " +
+      "variable such as PS4, ${NAME@P}, or an alias) because the value or its " +
+      "name is not literal. Set both to literal text on the same command.",
+    command,
+  );
 }
 
 function denyShellPath(filePath: string, nonLiteral: boolean): PolicyDecision {
@@ -6877,7 +7378,7 @@ function shellWriteFlow(
     }
     const flows: DirectoryFlow[] = [];
     if (depth < 4) {
-      for (const payload of shellPayloads(candidate)) {
+      for (const payload of shellPayloads(candidate, variables)) {
         const nested = shellWriteFlow(
           payload,
           initialCwd,
@@ -7264,10 +7765,32 @@ function shellWriteFlow(
     return result;
   };
 
-  const flow = walk(
-    syntax,
-    inheritedDirectories ?? new Set([policyCwd(initialCwd)]),
-  );
+  const start: DirectorySet =
+    inheritedDirectories ?? new Set([policyCwd(initialCwd)]);
+  const flow = walk(syntax, start);
+  // A prompt runs at each command and an alias anywhere on the line: after
+  // a directory change, in a directory the hook does not know.
+  if (!decision && depth < 4) {
+    const directories: DirectorySet = lineMayMove(syntax)
+      ? new Set([UNKNOWN_DIRECTORY])
+      : start;
+    for (const payload of linePayloads(command).texts) {
+      const nested = shellWriteFlow(
+        payload,
+        initialCwd,
+        shell,
+        depth + 1,
+        directories,
+        cdSearch,
+        variables,
+        runBudget,
+      );
+      if (nested.decision) {
+        decision = nested.decision;
+        break;
+      }
+    }
+  }
   return { decision, flow };
 }
 
@@ -7284,6 +7807,7 @@ function checkBashSafety(
     commands: [0, 1].map(() => new Map<string, EffectiveCommand[]>()),
     candidates: new WeakMap(),
     variables: new Map(),
+    linePayloads: new Map(),
     pastWrapperCap: false,
   };
   try {
@@ -7389,6 +7913,9 @@ function checkBashCommand(
   // payload, for example), and each list has its own wrapper budget. Read
   // the flag again so that no check order can let a cut walk through.
   if (memo?.pastWrapperCap) return denyShellPath("{}", true);
+  // Last, so that a check that reads the line gives its own reason first.
+  if (commandLines(command).some((line) => linePayloads(line).unknown))
+    return denyUnreadValue(command);
   return allow();
 }
 
