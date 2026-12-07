@@ -8868,6 +8868,14 @@ export function createAgentManager(deps: ManagerDeps) {
   // noticed as "something's wrong" if it ever fires.
   const HOT_ABORT_TIMEOUT_MS = 7000;
 
+  // Upper bound on a Stop's denial of open permission prompts. A backend that
+  // takes the denial and never answers (OpenCode's reply is a fetch with no
+  // timeout) would hold abortPromise, and every turn starter behind it,
+  // forever. A denial past this bound counts as failed: the session is
+  // replaced, which ends the prompt.
+  const ABORT_DENY_TIMEOUT_MS = 5000;
+  let abortDenyTimeoutMs = ABORT_DENY_TIMEOUT_MS;
+
   // Deny reason handed to the backend when a Stop lands on an agent parked at a
   // permission prompt. The model reads it as the tool result,
   // so it has to explain the refusal in the model's terms.
@@ -8935,12 +8943,40 @@ export function createAgentManager(deps: ManagerDeps) {
       return "gone";
     }
     let failed = false;
+    // One deadline for all the denials. A denial still open at the deadline
+    // counts as failed, and its late answer is ignored: the caller replaces
+    // the session, and the chat line it writes then says why.
+    const deadline = Date.now() + abortDenyTimeoutMs;
     for (const pending of requests) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        await session.approve(pending.approvalId, {
-          kind: "deny",
-          reason: ABORT_DENY_REASON,
-        });
+        const answer = await Promise.race([
+          session
+            .approve(pending.approvalId, {
+              kind: "deny",
+              reason: ABORT_DENY_REASON,
+            })
+            .then(() => null),
+          new Promise<"timeout">((res) => {
+            timer = setTimeout(
+              () => res("timeout"),
+              Math.max(0, deadline - Date.now()),
+            );
+          }),
+        ]);
+        if (answer === "timeout") {
+          failed = true;
+          console.warn(
+            `[abort] ${managed.info.name} (${agentId}): the backend did not answer the denial of permission request ${pending.approvalId} within ${abortDenyTimeoutMs}ms; the session is replaced`,
+          );
+          recordPermissionOutcome(
+            agentId,
+            pending,
+            "failed",
+            msg("systemEntries.permissionOutcome.failed"),
+          );
+          continue;
+        }
         recordPermissionOutcome(
           agentId,
           pending,
@@ -8962,6 +8998,8 @@ export function createAgentManager(deps: ManagerDeps) {
             error: errorText(err),
           }),
         );
+      } finally {
+        if (timer) clearTimeout(timer);
       }
     }
     return failed ? "failed" : "denied";
@@ -9200,10 +9238,13 @@ export function createAgentManager(deps: ManagerDeps) {
         };
         return outcome;
       }
-      // Otherwise the turn WAS cancelled (the pendingTurn rejection and the
-      // token bump both already happened); only the session replacement fell
-      // over, and that is logged above. Reporting a refusal here would tell the
-      // caller nothing was stopped, which is false.
+      // Otherwise the token bump already cancelled a pre-send turn, and a
+      // replacement that failed in its drain or install had already rejected
+      // the pendingTurn in its teardown; the failure is logged above.
+      // Reporting a refusal here would tell the caller nothing was stopped.
+      // A replacement whose build threw never reached the teardown: the old
+      // session stays bound and its pendingTurn open (replaceWith's contract),
+      // with the desk in error.
       outcome = { ok: true };
       return outcome;
     } finally {
@@ -11235,6 +11276,14 @@ export function createAgentManager(deps: ManagerDeps) {
     emitQueueUpdate(agentId, managed);
   }
 
+  // Test-only: set the bound on a Stop's permission denial; returns the
+  // previous value.
+  function _testSetAbortDenyTimeout(ms: number): number {
+    const prev = abortDenyTimeoutMs;
+    abortDenyTimeoutMs = ms;
+    return prev;
+  }
+
   // Test-only: simulate an unknown-bug wedged flush (a run that no flush
   // owns, with an aged start) so sweepStuckFlushes' forced-recovery contract can
   // be exercised. Once the pending-turn attachment and bounded consumer-drain
@@ -11488,6 +11537,7 @@ export function createAgentManager(deps: ManagerDeps) {
     _testHoldQueue,
     _testDormantReason,
     _testWedgeFlush,
+    _testSetAbortDenyTimeout,
     _testStrandMessage,
     openEditorFile,
     saveEditorFile,
