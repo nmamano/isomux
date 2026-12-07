@@ -138,6 +138,8 @@ witnesses=(
   MembersSeats:seatFull MembersSeats:seatUnreachable MembersSeats:seatRefused
   MembersSeats:seatNoSecret MembersSeats:releaseOk MembersSeats:releaseFailed
   MembersSeats:releaseNoCall MembersSeats:env MembersOwners:deleteRefused
+  MembersOwners:createStale MembersOwners:restoreStale MembersOwners:deleteStale
+  MembersOwnersOff:restoreStale MembersOwnersOff:deleteStale
   MembersBox:settings MembersBox:on MembersBox:offOk MembersBox:offKept
   MembersBox:offRefused MembersBox:offNoSecret MembersBox:offPlain
   MembersBox:paste MembersBox:pasteOther MembersBox:pasteNoSecret
@@ -169,18 +171,18 @@ mutants=(
   'uncheckDrops:"uncheckDrops":MembersBox:CountedOnceOff'
   'pasteNoZero:"pasteNoZero":MembersBox:CountedOnceOff'
   'pasteKeepsLeaving:"pasteKeepsLeaving":MembersBox:LeavingOnlyOld'
+  'staleAdd:"staleCaller":MembersOwners:AddByLiveCaller'
+  'staleOwner:"staleCaller":MembersOwners:OwnerByRules'
+  'staleRemove:"staleCaller":MembersOwners:RemoveByLiveCaller'
+  'staleAddOff:"staleCaller":MembersOwnersOff:AddByLiveCaller'
+  'staleRemoveOff:"staleCaller":MembersOwnersOff:RemoveByLiveCaller'
 )
 
 # <label>:<base cfg>:<property>:<the gaps still excused>. Each gap's own
 # model breaks its property once its excuse goes.
-ALLGAPS='"staleCaller","secretFileLost","oldSecretRefused"'
+ALLGAPS='"secretFileLost","oldSecretRefused"'
 without() { echo "$ALLGAPS" | tr ',' '\n' | grep -v "\"$1\"" | paste -sd, -; }
 gaps=(
-  "staleCaller:MembersOwners:AddByLiveCaller"
-  "staleCaller:MembersOwners:OwnerByRules"
-  "staleCaller:MembersOwners:RemoveByLiveCaller"
-  "staleCaller:MembersOwnersOff:AddByLiveCaller"
-  "staleCaller:MembersOwnersOff:RemoveByLiveCaller"
   "secretFileLost:MembersBox:CountedOnceOff"
   "oldSecretRefused:MembersBox:CountedOnceOff"
 )
@@ -201,9 +203,9 @@ for entry in "${mutants[@]}"; do
   derive "$base" "$work/$base-$label.cfg" "$prop" "$bugs" none -
   expect "$base-$label" "$work/$base-$label.cfg" "$prop"
 done
-# The box off: a create never adds for a caller that lost its rights (no
-# window), with no gap excused.
-derive MembersOwnersOff "$work/OwnersOff-noGap.cfg" CreateByLiveCaller "" none ""
+# The box off: a create never adds for a caller that lost its rights, even
+# with no check at the write (staleCaller put back): it has no window.
+derive MembersOwnersOff "$work/OwnersOff-noGap.cfg" CreateByLiveCaller '"staleCaller"' none ""
 check_cfg OwnersOff-noGap "$work/OwnersOff-noGap.cfg"
 for entry in "${gaps[@]}"; do
   IFS=: read -r gap base prop <<<"$entry"

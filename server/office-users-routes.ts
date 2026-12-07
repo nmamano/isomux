@@ -539,6 +539,7 @@ export function createUsersRoutes(
       pack,
       showToolCalls,
       showAgentMessages,
+      stillAllowed,
     }) => {
       // Room grants: members only (owners reach every room by rule, and
       // materialized owner grants are the demotion bomb), live rooms only -
@@ -573,20 +574,27 @@ export function createUsersRoutes(
           status: nameRefusal.code === "name_taken" ? 409 : 400,
           ...nameRefusal,
         };
+      // The caller is authorized again right before the write: the seat
+      // chain can wait while they lose the right (task 14968e3e). A refusal
+      // is a failed add: the seat goes back, and the handler answers.
       const seat = await enterpriseSeats().takeSeat(() =>
-        createMember(name, {
-          role,
-          memberPrompt,
-          avatarColor,
-          avatarVariant,
-          allowedRooms: grants,
-          ...(pack && role === "member" ? { pack } : {}),
-          ...(showToolCalls ? { showToolCalls: true as const } : {}),
-          ...(showAgentMessages ? { showAgentMessages: true as const } : {}),
-          // A new owner is notified for every room by default, like the
-          // first owner; a member for the rooms granted here.
-          ...(role === "owner" ? { notifRooms: roomIds } : {}),
-        }),
+        !stillAllowed()
+          ? ({ ok: false, code: "forbidden", error: "" } as const)
+          : createMember(name, {
+              role,
+              memberPrompt,
+              avatarColor,
+              avatarVariant,
+              allowedRooms: grants,
+              ...(pack && role === "member" ? { pack } : {}),
+              ...(showToolCalls ? { showToolCalls: true as const } : {}),
+              ...(showAgentMessages
+                ? { showAgentMessages: true as const }
+                : {}),
+              // A new owner is notified for every room by default, like the
+              // first owner; a member for the rooms granted here.
+              ...(role === "owner" ? { notifRooms: roomIds } : {}),
+            }),
       );
       if (!seat.ok) return enterpriseRefusal(seat);
       const r = seat.value;
@@ -988,7 +996,7 @@ export function createUsersRoutes(
       if (pack !== undefined) afterMemberPackSaved(result.user.id);
       return { ok: true, user: result.user };
     },
-    delete: async ({ username, actor }) => {
+    delete: async ({ username, actor, stillAllowed }) => {
       const target = getUser(username);
       const appAudienceBefore = target
         ? snapshotAppVisibility(
@@ -1133,6 +1141,11 @@ export function createUsersRoutes(
         let removed: typeof lastOwnerRecord | null | "would_strand_office";
         try {
           removed = await removeOwnerUnlessStranding(target.id, () => {
+            // The caller authorized again, in the link of the removal: the
+            // awaits above can let them lose the right (task 14968e3e). A
+            // refusal takes the lockout refusal's path; the handler
+            // answers with its own.
+            if (!stillAllowed()) return lastOwnerRecord;
             if (wouldDeleteLeaveNoOwner(target.id)) return lastOwnerRecord;
             extensionService?.store.revoke(target.id);
             computerService?.store.revoke(target.id);
@@ -1192,7 +1205,7 @@ export function createUsersRoutes(
       return refusal ?? { ok: true };
     },
     removedList: () => listRemovedMembers().map(removedMemberWire),
-    restore: async ({ id, agents, actor }) => {
+    restore: async ({ id, agents, actor, stillAllowed }) => {
       const member = getRemovedMember(id);
       if (!member)
         return {
@@ -1223,8 +1236,10 @@ export function createUsersRoutes(
         emitInvitesList();
       // Files first, then the record, then the archive goes: the live
       // record wins at boot, so a crash part way loses nothing. A refused
-      // seat moves nothing.
+      // seat moves nothing, nor does a caller who lost the right while the
+      // restore waited (task 14968e3e): the handler answers with its refusal.
       const seat = await enterpriseSeats().takeSeat(() => {
+        if (!stillAllowed()) return { ok: false as const, error: "" };
         const connections = readArchivedConnections(id);
         restoreArchivedFiles(id);
         mcpSources.secrets.importShapes(id, connections.secrets);

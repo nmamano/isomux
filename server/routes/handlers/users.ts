@@ -19,7 +19,8 @@
 // mirroring the retired WS arms; these
 // handlers stay pure REST mappers. The auth policy (selfOrOwner / officeOwner
 // guards + the two delete preconditions) is enforced by the executor BEFORE the
-// handler, so the deps never re-check role.
+// handler. create, restore and delete wait before their write, so their deps
+// authorize the caller again right before it (stillAllowed).
 
 import {
   created,
@@ -30,6 +31,7 @@ import {
   noContent,
   ok,
   type RouteHandler,
+  type RouteHandlerContext,
 } from "../executor.ts";
 import type {
   MemberRestoreReq,
@@ -118,9 +120,14 @@ export interface UsersDeps {
   ): Promise<MemberOsUserRunResult | null>;
   // Owner creates a member (officeOwner already passed). Validates the name and
   // the room grants, creates the record with pendingSignIn, emits users_list.
+  // stillAllowed: the caller authorized again now (RouteHandlerContext
+  // authorizeAgain); the dep calls it right before its write, which waits in
+  // the seat chain (task 14968e3e). false: the dep writes nothing, and the
+  // handler answers with the refusal.
   create(
     input: Omit<UserCreateReq, "instructions"> & {
       memberPrompt?: string | null;
+      stillAllowed: () => boolean;
     },
   ): Promise<
     | { ok: true; user: UserAdminWire }
@@ -148,15 +155,23 @@ export interface UsersDeps {
   // emits users_list. Missing target is an idempotent no-op.
   // actor: the caller's display name, for the chat line of each agent the
   // member managed (they pass to the oldest office owner).
-  delete(input: { username: string; actor: string }): Promise<DeleteOutcome>;
+  // stillAllowed: as for create, called in the auth mutex link of the
+  // record removal.
+  delete(input: {
+    username: string;
+    actor: string;
+    stillAllowed: () => boolean;
+  }): Promise<DeleteOutcome>;
   // The removed members, newest removal first (task 321e7b8e).
   removedList(): RemovedMemberWire[];
   // Restore a removed member by id; `agents` moves back what passed to the
   // heir and the heir still owns. Emits users_list and removed_members.
+  // stillAllowed: as for create, called before the restore writes.
   restore(input: {
     id: string;
     agents: boolean;
     actor: string;
+    stillAllowed: () => boolean;
   }): Promise<
     | { ok: true; result: MemberRestoreRes }
     | { ok: false; status: HandlerErrorStatus; code: string; error: string }
@@ -211,6 +226,29 @@ function malformedUserUpdate(
   return null;
 }
 
+// The caller authorized again for a dep that waits before its write (task
+// 14968e3e): `stillAllowed` for the dep, and the refusal it kept, which is
+// the answer whatever the dep returned.
+function authorizeAtWrite(ctx: RouteHandlerContext): {
+  stillAllowed: () => boolean;
+  refusal: () => HandlerResult | null;
+} {
+  let refusal: HandlerResult | null = null;
+  return {
+    stillAllowed: () => {
+      const again = ctx.authorizeAgain
+        ? ctx.authorizeAgain()
+        : { refusal: fail(500, "internal") };
+      if ("refusal" in again) {
+        refusal = again.refusal;
+        return false;
+      }
+      return true;
+    },
+    refusal: () => refusal,
+  };
+}
+
 export function usersHandlers(deps: UsersDeps): Record<string, RouteHandler> {
   return {
     "users.create": async (ctx) => {
@@ -259,7 +297,9 @@ export function usersHandlers(deps: UsersDeps): Record<string, RouteHandler> {
       if (pack === null) return fail(400, "invalid_pack", INVALID_PACK_MESSAGE);
       if (pack && body.role === "owner")
         return fail(400, "owner_has_no_pack", OWNER_HAS_NO_PACK_MESSAGE);
+      const atWrite = authorizeAtWrite(ctx);
       const r = await deps.create({
+        stillAllowed: atWrite.stillAllowed,
         name: body.name,
         role: body.role,
         memberPrompt: body.instructions,
@@ -270,6 +310,8 @@ export function usersHandlers(deps: UsersDeps): Record<string, RouteHandler> {
         ...(body.showToolCalls ? { showToolCalls: true } : {}),
         ...(body.showAgentMessages ? { showAgentMessages: true } : {}),
       });
+      const refused = atWrite.refusal();
+      if (refused) return refused;
       return r.ok ? created({ user: r.user }) : fail(r.status, r.code, r.error);
     },
 
@@ -427,10 +469,14 @@ export function usersHandlers(deps: UsersDeps): Record<string, RouteHandler> {
     },
 
     "users.delete": async (ctx) => {
+      const atWrite = authorizeAtWrite(ctx);
       const r = await deps.delete({
         username: ctx.params.username,
         actor: deps.attributionFor(ctx.identity).createdBy,
+        stillAllowed: atWrite.stillAllowed,
       });
+      const refused = atWrite.refusal();
+      if (refused) return refused;
       return r.ok ? noContent() : fail(r.status, r.code, r.error);
     },
 
@@ -440,11 +486,15 @@ export function usersHandlers(deps: UsersDeps): Record<string, RouteHandler> {
       const body = (ctx.body ?? {}) as Partial<MemberRestoreReq>;
       if (body.agents !== undefined && typeof body.agents !== "boolean")
         return fail(422, "invalid_request", "agents must be a boolean");
+      const atWrite = authorizeAtWrite(ctx);
       const r = await deps.restore({
         id: ctx.params.id,
         agents: body.agents ?? true,
         actor: deps.attributionFor(ctx.identity).createdBy,
+        stillAllowed: atWrite.stillAllowed,
       });
+      const refused = atWrite.refusal();
+      if (refused) return refused;
       return r.ok ? ok(r.result) : fail(r.status, r.code, r.error);
     },
 

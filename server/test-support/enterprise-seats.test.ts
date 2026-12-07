@@ -11,11 +11,18 @@ import { readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "fs";
 import { join } from "path";
 import { startTestServer, type TestServer } from "./harness.ts";
 import { mintMemberLink } from "./member-link.ts";
-import { _testMintLegacyInvite } from "../auth.ts";
+import {
+  _testMintLegacyInvite,
+  acceptInvite,
+  validateSession,
+} from "../auth.ts";
 import { getUserByName, listUsers } from "../users.ts";
 import { getAgentTokenRaw } from "../identity/tokens.ts";
 import { FakeBackend } from "./fake-backend.ts";
-import type { EnterpriseViewRes } from "../../shared/contract-shapes.ts";
+import type {
+  EnterpriseViewRes,
+  RemovedMemberListRes,
+} from "../../shared/contract-shapes.ts";
 
 interface SeatCall {
   auth: string | null;
@@ -837,6 +844,110 @@ describe("member adds take a seat first", () => {
     expect((await restore()).status).toBe(200);
     expect(getUserByName("Mia")?.id).toBe(miaId);
     expect(svc.calls.at(-1)?.body).toMatchObject({ members: 2, add: true });
+  });
+
+  // The caller is authorized again at the add, after the seat call (task
+  // 14968e3e): a caller who lost the right while the call waited adds
+  // nobody, and the seat the call counted goes back. Morgan and a second
+  // signed-in owner, Olga, who changes Morgan meanwhile; Mia removed.
+  async function staleCallerSetup() {
+    const { srv, svc, owner } = await boot(2000);
+    // Made before the box is on, so no seat call. Olga keeps the office
+    // from stranding when Morgan signs out.
+    const olga = await acceptInvite(
+      (await mintMemberLink("Olga", "owner")).rawToken,
+      { userAgent: "test" },
+    );
+    if (!olga.ok) throw new Error(olga.error);
+    const miaId = getUserByName("Mia")!.id;
+    await connect(srv, owner.rawSessionId);
+    const removal = await api(srv, "/api/users/Mia", {
+      method: "DELETE",
+      rawSessionId: owner.rawSessionId,
+    });
+    expect(removal.status).toBe(204);
+    await until(() => svc.calls.length === 2, "the release");
+    // Each add call waits for answer().
+    let answer!: () => void;
+    svc.respond(async (call) => {
+      if (call.body.add)
+        await new Promise<void>((r) => {
+          answer = r;
+        });
+      return ok();
+    });
+    // Morgan, Olga.
+    expect(listUsers()).toHaveLength(2);
+    return {
+      srv,
+      svc,
+      owner,
+      olgaSid: olga.rawSessionId,
+      miaId,
+      answer: () => answer(),
+      addCalls: () => svc.calls.filter((c) => c.body.add).length,
+    };
+  }
+
+  it("a create whose caller is demoted while the seat call waits adds nobody and gives the seat back", async () => {
+    const t = await staleCallerSetup();
+    const creating = createMember(t.srv, t.owner.rawSessionId, "Owen");
+    await until(() => t.addCalls() === 1, "the create's seat call");
+    const demoted = await api(t.srv, "/api/users/Morgan", {
+      method: "PATCH",
+      rawSessionId: t.olgaSid,
+      body: { role: "member" },
+    });
+    expect(demoted.status).toBe(200);
+    expect(getUserByName("Morgan")?.role).toBe("member");
+    const callsBefore = t.svc.calls.length;
+    t.answer();
+    const created = await creating;
+    expect([created.status, errOf(created).code]).toEqual([403, "forbidden"]);
+    expect(getUserByName("Owen")).toBeUndefined();
+    // The seat call counted Owen: a release with the real count follows.
+    await until(() => t.svc.calls.length === callsBefore + 1, "the release");
+    expect(t.svc.calls.at(-1)?.body).toMatchObject({ members: 2, add: false });
+  });
+
+  it("a restore whose caller signs out while the seat call waits restores nobody and gives the seat back", async () => {
+    const t = await staleCallerSetup();
+    const restoring = api(t.srv, `/api/removed-members/${t.miaId}/restore`, {
+      method: "POST",
+      rawSessionId: t.owner.rawSessionId,
+      body: {},
+    });
+    await until(() => t.addCalls() === 1, "the restore's seat call");
+    await t.srv.http("/auth/logout", {
+      method: "POST",
+      rawSessionId: t.owner.rawSessionId,
+    });
+    expect(validateSession(t.owner.rawSessionId)).toBeNull();
+    const callsBefore = t.svc.calls.length;
+    t.answer();
+    const restored = await restoring;
+    expect([restored.status, errOf(restored).code]).toEqual([
+      401,
+      "unauthenticated",
+    ]);
+    expect(getUserByName("Mia")).toBeUndefined();
+    await until(() => t.svc.calls.length === callsBefore + 1, "the release");
+    expect(t.svc.calls.at(-1)?.body).toMatchObject({ members: 2, add: false });
+    // Mia is still in Removed members, whole: Olga restores her.
+    const removed = await api(t.srv, "/api/removed-members", {
+      rawSessionId: t.olgaSid,
+    });
+    expect(
+      (removed.body as RemovedMemberListRes).members.map((m) => m.user.id),
+    ).toEqual([t.miaId]);
+    t.svc.respond(() => ok());
+    const again = await api(t.srv, `/api/removed-members/${t.miaId}/restore`, {
+      method: "POST",
+      rawSessionId: t.olgaSid,
+      body: {},
+    });
+    expect(again.status).toBe(200);
+    expect(getUserByName("Mia")?.id).toBe(t.miaId);
   });
 
   it("a legacy new-member invite takes a seat at accept; a created member's first sign-in does not", async () => {

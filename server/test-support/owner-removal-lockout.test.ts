@@ -4,7 +4,8 @@
 // already keep that rule; these cases hold users.update and users.delete to it.
 // Only a browser session holds user:self and user:admin, so the actor of a
 // demote or delete is always a signed-in user: a delete strands the office
-// only when the actor's own sign-out lands at the same time.
+// only when the actor's own sign-out lands at the same time. The last case
+// parks a delete the same way to check its caller again at the removal.
 import { afterAll, afterEach, expect, it } from "bun:test";
 import { resetStateRoot } from "./temp-state.ts";
 import { STATE_ROOT } from "../config.ts";
@@ -199,6 +200,68 @@ it("an owner's sign-out while their delete of the only other signed-in owner is 
   expect(await outcome(await removing)).toEqual([409, "would_strand_office"]);
   expect(getUserByName("Bella")?.role).toBe("owner");
   expect(validateSession(bella)?.role).toBe("owner");
+});
+
+// The caller is authorized again with the record removal (task 14968e3e).
+it("an owner demoted while their delete of a member is in flight: the delete is refused and the member stays", async () => {
+  const srv = (server = await startTestServer({
+    fakeBackend: new FakeBackend({
+      session: {
+        onSend: (_t, _a, session) => session.completeTurn({ text: "ok" }),
+        hangOnClose: true,
+      },
+    }),
+  }));
+  const morgan = await srv.seedOwner("Morgan");
+  const olga = await signIn(signedOutOwner("Olga"));
+  const bella = await srv.seedMember("Bella");
+  const bellaId = getUserByName("Bella")!.id;
+  const agent = await srv.agentManager.spawn(
+    "Worker",
+    srv.workDir,
+    "default",
+    undefined,
+    undefined,
+    srv.agentManager.getRooms()[0].id,
+    undefined,
+    undefined,
+    undefined,
+    "Bella",
+    "claude",
+    undefined,
+    bellaId,
+  );
+  if (!agent) throw new Error("spawn failed");
+  await srv.agentManager.sendMessage(agent.id, "hello", "tester");
+  await waitUntil(
+    () => srv.fakeBackend.sessionForAgent(agent.id)?.sent.length === 1,
+    "a live session",
+  );
+  const live = srv.fakeBackend.sessionForAgent(agent.id)!;
+
+  const removing = remove(srv, "Bella", morgan.rawSessionId);
+  // The heir is the oldest owner, Morgan or Olga: both are made in the same
+  // millisecond on a fast machine, and the tie goes by id.
+  await waitUntil(
+    () =>
+      srv.agentManager.getAllAgents().find((a) => a.id === agent.id)?.userId !==
+        bellaId && live.closed,
+    "the delete parked in the agent transfer",
+  );
+  expect(getUserByName("Bella")?.id).toBe(bellaId);
+  expect(await outcome(await demote(srv, "Morgan", olga))).toEqual([200, null]);
+  live.endStream();
+
+  expect(await outcome(await removing)).toEqual([403, "forbidden"]);
+  expect(getUserByName("Bella")?.id).toBe(bellaId);
+  expect(validateSession(bella.rawSessionId)?.userId).toBe(bellaId);
+  // Bella is live, so she is not in Removed members.
+  const removed = await srv.http("/api/removed-members", {
+    rawSessionId: olga,
+  });
+  expect(((await removed.json()) as { members: unknown[] }).members).toEqual(
+    [],
+  );
 });
 
 // Later files in the same bun process: none of this file's members or their

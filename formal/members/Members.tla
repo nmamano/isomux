@@ -159,7 +159,7 @@ Mark(t) == seen' = (seen \/ t = Watch)
 Step == steps < MaxSteps /\ steps' = steps + 1
 
 Free == [op |-> None, c |-> None, via |-> None, m |-> None, r |-> None,
-         pc |-> None, sent |-> 0, cnt0 |-> 0, ok0 |-> FALSE, w |-> 0]
+         pc |-> None, sent |-> 0, cnt0 |-> 0, w |-> 0]
 Active == {i \in 1..MaxReqs : reqs[i].pc # None}
 Item(k, i, a) == [k |-> k, rid |-> i, a |-> a]
 Idle == chain = <<>>
@@ -195,11 +195,36 @@ RestoreAllowed(c) == OwnerSession(c)
 \* users.delete: the member itself, or an owner's session (not self).
 DeleteAllowed(c, m) ==
   c \in signedIn /\ Live(c) /\ (c = m \/ role[c] = "owner")
+\* The route's check of a delete (selfOrOwner, userDeleteNotSelfOwner,
+\* userDeleteNotLastOwner), at the start and again at the removal.
+DeleteGuard(c, m) ==
+  /\ c \in signedIn /\ Live(c)
+  /\ IF c = m THEN role[c] = "member" ELSE role[c] = "owner"
+  /\ ~(role[m] = "owner" /\ Owners = {m})
 
 Allowed(q) ==
   CASE q.op = "create" -> CreateAllowed(q.c, q.via, q.r)
     [] q.op = "restore" -> RestoreAllowed(q.c)
     [] OTHER -> TRUE
+
+\* The route's check run again at the write (stillAllowed): the same guard
+\* as at the start, so a guard defect (proxyOwner) passes here too.
+WriteAllowed(q) ==
+  CASE q.op = "create" ->
+         \/ CreateAllowed(q.c, q.via, q.r)
+         \/ "proxyOwner" \in Bugs /\ q.via = "agent" /\ role[q.c] = "owner"
+    [] q.op = "restore" -> RestoreAllowed(q.c)
+    [] OTHER -> TRUE
+\* A create or restore whose caller lost the right refuses at the write
+\* (task 14968e3e); the bug staleCaller puts the missing check back.
+Stale(q) == ~WriteAllowed(q) /\ "staleCaller" \notin Bugs
+StaleMark(q) ==
+  CASE q.op = "create" -> "createStale"
+    [] q.op = "restore" -> "restoreStale"
+    [] OTHER -> None
+\* The mark of a step that runs DoAdd: its own, or the refusal's.
+AddMark(q, t) ==
+  seen' = (seen \/ t = Watch \/ (Stale(q) /\ StaleMark(q) = Watch))
 
 \* The role the add makes.
 NewRole(q) ==
@@ -218,17 +243,16 @@ AddOk(q) ==
     [] OTHER -> RowLive(q.w) /\ ~Live(q.m) /\ q.m \notin removed
 
 AddEvents(q) ==
-  LET cause == IF q.ok0 THEN "staleCaller" ELSE None
-  IN IF AddOk(q) /\ q.op \in {"create", "restore"} /\ ~Allowed(q)
-     THEN {EvOp("AddByLiveCaller", cause, q.op)} \cup
-          (IF NewRole(q) = "owner" THEN {EvOp("OwnerByRules", cause, q.op)}
-           ELSE {})
-     ELSE {}
+  IF AddOk(q) /\ ~Stale(q) /\ q.op \in {"create", "restore"} /\ ~Allowed(q)
+  THEN {EvOp("AddByLiveCaller", None, q.op)} \cup
+       (IF NewRole(q) = "owner" THEN {EvOp("OwnerByRules", None, q.op)}
+        ELSE {})
+  ELSE {}
 
 \* The add itself. `ch` is the chain after the step: the caller pops the
-\* head (or had none); a failed write enqueues the release.
+\* head (or had none); a failed or refused write enqueues the release.
 DoAdd(q, i, ch, extra) ==
-  /\ IF AddOk(q)
+  /\ IF AddOk(q) /\ ~Stale(q)
      THEN /\ role' = [role EXCEPT ![q.m] = NewRole(q)]
           /\ removed' = removed \ {q.m}
           /\ signedIn' = IF q.op = "legacy" THEN signedIn \cup {q.m}
@@ -479,9 +503,9 @@ Start(q) ==
   /\ UNCHANGED <<role, signedIn, removed, arch, links, dead, Ghosts0, nextId,
                  Seats0, hist>>
 
-Req(op, c, via, m, r, w, ok0) ==
+Req(op, c, via, m, r, w) ==
   [Free EXCEPT !.op = op, !.c = c, !.via = via, !.m = m, !.r = r,
-               !.pc = "wait", !.cnt0 = Count, !.ok0 = ok0, !.w = w]
+               !.pc = "wait", !.cnt0 = Count, !.w = w]
 
 \* users.create: no await before takeSeat.
 Create(c, via, m, r) ==
@@ -489,7 +513,7 @@ Create(c, via, m, r) ==
   /\ ~Live(m) /\ m \notin removed
   /\ \/ CreateAllowed(c, via, r)
      \/ "proxyOwner" \in Bugs /\ via = "agent" /\ role[c] = "owner"
-  /\ Start(Req("create", c, via, m, r, 0, CreateAllowed(c, via, r)))
+  /\ Start(Req("create", c, via, m, r, 0))
 
 \* users.restore awaits revokeApiTokensOfUser, then revokeInvitesForUser,
 \* before takeSeat. The first waits on the API token lock, which a token's
@@ -501,7 +525,7 @@ Restore(c, m) ==
   /\ nextReq <= MaxReqs
   /\ nextReq' = nextReq + 1
   /\ reqs' = [reqs EXCEPT ![nextReq] =
-               [Req("restore", c, "session", m, None, 0, TRUE)
+               [Req("restore", c, "session", m, None, 0)
                   EXCEPT !.pc = "pre"]]
   /\ Mark("restoreStart")
   /\ UNCHANGED <<role, signedIn, removed, arch, links, dead, Ghosts0, nextId,
@@ -535,7 +559,7 @@ AcceptLegacy(id) ==
   /\ On("legacy") /\ Ext
   /\ \E w \in links :
        /\ w.id = id /\ w.k = "legacy" /\ w.st = "live"
-       /\ Start(Req("legacy", None, None, w.m, w.r, id, TRUE))
+       /\ Start(Req("legacy", None, None, w.m, w.r, id))
 
 \* The head of the chain is a seat item. No call: the box is off, locked,
 \* or accepted with its secret file gone.
@@ -546,9 +570,9 @@ SeatNoCall ==
          q == reqs[i]
      IN /\ q.pc = "wait"
         /\ \/ box = "off" /\ DoAdd(q, i, Tail(chain), {})
-              /\ noSecretGap' = noSecretGap /\ Mark("seatOff")
+              /\ noSecretGap' = noSecretGap /\ AddMark(q, "seatOff")
            \/ box = "on" /\ ~secretHeld /\ DoAdd(q, i, Tail(chain), {})
-              /\ noSecretGap' = TRUE /\ Mark("seatNoSecret")
+              /\ noSecretGap' = TRUE /\ AddMark(q, "seatNoSecret")
            \/ box = "locked" /\ chain' = Tail(chain)
               /\ reqs' = [reqs EXCEPT ![i] = Free]
               /\ noSecretGap' = noSecretGap
@@ -588,9 +612,9 @@ SeatAnswer ==
               /\ lastOk' = TRUE /\ noSecretGap' = FALSE
               /\ itGap' = [itGap EXCEPT ![a] = FALSE]
               /\ DoAdd(q, i, Tail(chain),
-                   IF AddOk(q) /\ Count + 1 > q.sent
+                   IF AddOk(q) /\ ~Stale(q) /\ Count + 1 > q.sent
                    THEN {Ev("NoAddPastSeats", None)} ELSE {})
-              /\ Mark("seatOk")
+              /\ AddMark(q, "seatOk")
            \/ /\ ~fits
               /\ chain' = Tail(chain) /\ reqs' = [reqs EXCEPT ![i] = Free]
               /\ UNCHANGED <<role, removed, signedIn, links, dead, hist,
@@ -600,7 +624,7 @@ SeatAnswer ==
               /\ lastOk' = FALSE
               /\ DoAdd(q, i, Tail(chain), {})
               /\ UNCHANGED <<rec, noSecretGap, itGap, strand>>
-              /\ Mark("seatUnreachable")
+              /\ AddMark(q, "seatUnreachable")
            \/ /\ On("refusals")
               /\ lastOk' = FALSE
               /\ chain' = Tail(chain) /\ reqs' = [reqs EXCEPT ![i] = Free]
@@ -612,19 +636,18 @@ SeatAnswer ==
 
 \* ---------------------------------------------------------------------------
 \* users.delete (office-users-routes.ts): authorize, the awaits before the
-\* removal, then in one auth mutex link the lockout checks and the record
+\* removal, then in one auth mutex link the route's check again (task
+\* 14968e3e), the lockout checks and the record
 \* (archived first), the release enqueued in the same tick, the
 \* secretsChanged await, evictSessionsForUserId, revokeInvitesForUser.
 
 Delete(c, m) ==
   /\ On("delete") /\ Ext
-  /\ Live(m) /\ c \in signedIn /\ Live(c)
-  /\ IF c = m THEN role[c] = "member" ELSE role[c] = "owner"
-  /\ ~(role[m] = "owner" /\ Owners = {m})
+  /\ Live(m) /\ DeleteGuard(c, m)
   /\ nextReq <= MaxReqs
   /\ reqs' = [reqs EXCEPT ![nextReq] =
                [Free EXCEPT !.op = "delete", !.c = c, !.via = "session",
-                            !.m = m, !.pc = "remove", !.ok0 = TRUE]]
+                            !.m = m, !.pc = "remove"]]
   /\ nextReq' = nextReq + 1
   /\ Mark("deleteStart")
   /\ UNCHANGED <<role, signedIn, removed, arch, links, dead, Ghosts0, nextId,
@@ -638,7 +661,11 @@ DeleteRemove(i) ==
   /\ Ext
   /\ reqs[i].op = "delete" /\ reqs[i].pc = "remove"
   /\ LET q == reqs[i]
-     IN IF ~Live(q.m) \/ Owners = {q.m} \/ Strands(q.m)
+     IN IF ~DeleteGuard(q.c, q.m) /\ "staleCaller" \notin Bugs
+        THEN /\ reqs' = [reqs EXCEPT ![i] = Free]
+             /\ UNCHANGED <<role, removed, arch, delGen, chain, hist>>
+             /\ Mark("deleteStale")
+        ELSE IF ~Live(q.m) \/ Owners = {q.m} \/ Strands(q.m)
         THEN /\ reqs' = [reqs EXCEPT ![i] = Free]
              /\ UNCHANGED <<role, removed, arch, delGen, chain, hist>>
              /\ Mark("deleteRefused")
@@ -650,7 +677,7 @@ DeleteRemove(i) ==
              /\ reqs' = [reqs EXCEPT ![i].pc = "secrets"]
              /\ hist' = hist \cup
                   (IF DeleteAllowed(q.c, q.m) THEN {}
-                   ELSE {Ev("RemoveByLiveCaller", "staleCaller")})
+                   ELSE {Ev("RemoveByLiveCaller", None)})
              /\ Mark("deleteRemove")
   /\ UNCHANGED <<signedIn, links, dead, nextReq, nextId, Seats0>>
 
