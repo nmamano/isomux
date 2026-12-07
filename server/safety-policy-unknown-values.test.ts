@@ -6,7 +6,7 @@
 // compute, and command output are unknown: a write through one fails closed.
 
 import { describe, expect, it } from "bun:test";
-import { homedir } from "os";
+import { homedir, userInfo } from "os";
 import { basename, dirname } from "path";
 import { STATE_ROOT } from "./config.ts";
 import { unitPrefixFor } from "./office-units.ts";
@@ -376,4 +376,93 @@ describe("a command named by an unknown value", () => {
   ])("allows %p, whose words name nothing protected", (command) => {
     expect(decide(command, { cwd: "/tmp" }).decision).toBe("allow");
   });
+});
+
+// bash expands the word after :- - := = :+ + and gives it as the value
+// (task 8df2ed7f). A word the hook can resolve is followed as a path; one
+// that holds command output, a reference, a quote or a ~ the hook does not
+// expand is unknown, as a plain $( ) target is.
+describe("a default or alternative word in a write target", () => {
+  const forms = [":-", "-", ":=", "=", ":+", "+"];
+  const outputs = ["$(cat /tmp/p)", "`cat /tmp/p`"];
+  it.each(
+    forms.flatMap((form) =>
+      outputs.flatMap((output) => [
+        `echo x > \${a${form}${output}}`,
+        `echo x > \${a${form}${output}}/foo`,
+      ]),
+    ),
+  )("denies command output in %p", (command) => {
+    expect(reason(command)).toBe(nonLiteral);
+  });
+
+  it.each([
+    // Plain `> $1` and `> $b` are unknown too.
+    "echo x > ${a:-$1}",
+    "b=$(cat /tmp/p); echo x > ${a:-$b}",
+    "echo x > ${a:-${b:-$(cat /tmp/p)}}",
+    "echo x > ${a:-a$(cat /tmp/p)}",
+    // A name the line sets: its value and the word both count.
+    "a=/tmp/t-x; echo x > ${a:-$(cat /tmp/p)}",
+    "a=/tmp/t-x; echo x > ${a:+$(cat /tmp/p)}/foo",
+    // An assignment keeps the unknown value.
+    "b=${a:-$(cat /tmp/p)}; echo x > $b",
+    "b=${a:+$(cat /tmp/p)}; touch $b/x",
+  ])("denies an unknown word: %p", (command) => {
+    expect(reason(command)).toBe(nonLiteral);
+  });
+
+  it.each([
+    // bash expands a ~ in the word also mid-word, and ~user ~+ ~-, which
+    // the hook does not resolve. a is empty, so bash uses the word.
+    // bash: the state root.
+    [`echo x > \${a:-~+}/${basename(STATE_ROOT)}/x`, dirname(STATE_ROOT)],
+    // bash: <home>/.isomux/x.
+    [`a=; echo x > \${a:-~${userInfo().username}}/.isomux/x`, "/tmp"],
+    ["a=; echo x > /${a:-~}/.isomux/x", "/tmp"],
+    // bash: the directory before the last cd, which the hook does not know.
+    ["echo x > ${a:-~-}/x", home],
+  ])("denies a ~ the hook does not expand: %p", (command, cwd) => {
+    expect(reason(command, { cwd })).toBe(nonLiteral);
+  });
+
+  it.each([
+    // The word is followed: a ~ at the start of the target, a glob, a
+    // path, also when the line sets the name.
+    "echo x > ${a:-~/.isomux}/x",
+    "echo x > ${a:-~/.isom*}/x",
+    `echo x > \${a:-${STATE_ROOT}}/x`,
+    "a=/tmp/t-x; echo x > ${a:+~/.isomux/x}",
+    `a=/tmp/t-x; echo x > \${a:+${STATE_ROOT}/x}`,
+    "a=/tmp/t-x; b=${a:+~/.isomux}; echo x > $b/x",
+    `a=/tmp/t-x; b=\${a:+${STATE_ROOT}}; echo x > $b/x`,
+    // The other value: N under - and =, nothing under +.
+    `a=${STATE_ROOT}; echo x > \${a:-/tmp/t-x}/x`,
+    `a=${STATE_ROOT}; echo x > \${a=/tmp/t-x}/x`,
+    `echo x > \${a:+/tmp/t-x}${STATE_ROOT}/x`,
+    // A name Isomux sets to a state path stays one under each operator.
+    "echo x > ${ISOMUX_HOME:+/tmp/t-x}/x",
+  ])("denies a word that names office state: %p", (command) => {
+    expect(reason(command)).toBe(stateRoot);
+  });
+
+  it.each([
+    "echo x > ${a:-/tmp/t-x/y}",
+    "echo x > ${a:+/tmp/t-x}/foo",
+    "echo x > ${a:?msg}/foo",
+    "echo x > ${a-}/tmp/t-x/y",
+    "a=/tmp/t-x; echo x > ${a:-/tmp/t-y}/z",
+    "b=${a:-/tmp/t-x}; echo x > $b/y",
+  ])("allows a word the hook resolves: %p", (command) => {
+    expect(decide(command, { cwd: "/tmp" }).decision).toBe("allow");
+  });
+
+  it.each(["cat ${a:-.env}", "cat ${a:+.env}", "a=/tmp; cat ${a:-.env}"])(
+    "reads the word as a file: %p",
+    (command) => {
+      expect(reason(command, { cwd: "/tmp" })).toBe(
+        reason("cat .env", { cwd: "/tmp" }),
+      );
+    },
+  );
 });

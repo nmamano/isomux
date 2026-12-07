@@ -4488,8 +4488,9 @@ function collectCommands(
  * The word lists of a line, and each list again with the words that hold a
  * variable the line sets expanded: `C=cat; $C .env` runs cat, and
  * `X=.env; cat $X` reads .env (task e2daebfa). An unquoted reference splits
- * on blanks. A word whose value the hook does not know (a name the line does
- * not set, command output, an operator) stays as written; past
+ * on blanks. A default or alternative word (${N:-w}, ${N:+w}) is one more
+ * value. A value that holds a name the line does not set adds nothing, and a
+ * word with a value the hook does not know stays as written; past
  * VARIABLE_VALUE_CAP combinations a list stays as written too. A name that
  * eval or source may set keeps the values the line gives it: the expanded
  * list is added, never swapped in, so `P='cat .env'; eval "$P"` is read.
@@ -4505,15 +4506,12 @@ function withNamesExpanded(line: string, lists: ShellWord[][]): ShellWord[][] {
     let changed = false;
     const alternatives = words.map((word): ShellWord[][] => {
       if (!word.refs?.length) return [[word]];
-      const { unresolvable, unknown, results } = expandVariables(
-        word,
-        variables,
+      const expansion = expandVariables(word, variables);
+      // A value that still holds a reference as written adds nothing.
+      const results = expansion.results.filter(
+        (result) => !result.text.includes("$"),
       );
-      if (
-        unresolvable ||
-        unknown ||
-        results.some((result) => result.text.includes("$"))
-      )
+      if (expansion.unresolvable || expansion.unknown || !results.length)
         return [[word]];
       changed = true;
       const splits = word.refs.some((ref) => !ref.quoted);
@@ -5611,8 +5609,10 @@ function lineMayMove(syntax: ShellSyntax[]): boolean {
 
 /**
  * The texts a word may expand to with the names tracked so far. A reference
- * to an untracked name stays as written. unknown: a reference the hook does
- * not know the value of (unknownReference).
+ * to an untracked name stays as written. The word of a default or
+ * alternative operator (${N:-w}, ${N:+w}) is one more value. unknown: a
+ * reference or an operator word the hook does not know the value of
+ * (unknownReference, unknownOperand).
  */
 function expandVariables(
   word: { text: string; raw?: string },
@@ -5648,24 +5648,46 @@ function expandVariables(
       continue;
     }
     const variable = name ? variables.get(name) : undefined;
-    if (!variable) {
+    const rest = match[3] ? "" : (BRACED_REFERENCE.exec(match[0])?.[1] ?? "");
+    const operator = DEFAULT_OPERATOR.exec(rest);
+    // The word of ${N?w} is only an error message.
+    const operand = operator?.[1] === "?" ? undefined : operator?.[2];
+    if (operand !== undefined && unknownOperand(operand, match.index === 0)) {
+      unknown = true;
+      append(match[0]);
+      continue;
+    }
+    if (!variable && operand === undefined) {
       append(match[0]);
       continue;
     }
     expanded = true;
-    if (variable.state) state = true;
-    if (variable.unresolvable) unresolvable = true;
-    if (variable.values.length === 0) {
+    if (variable?.state) state = true;
+    if (variable?.unresolvable) unresolvable = true;
+    if (!variable?.values.length && operand === undefined) {
       append(match[0]);
       continue;
     }
-    if (results.length * variable.values.length > VARIABLE_VALUE_CAP) {
+    // The name stays as written when the hook has no value for it.
+    const values: VariableValue[] = variable?.values.length
+      ? variable.values
+      : [{ text: `\${${name}}`, raws: [] }];
+    // ${N-w} and ${N=w} give N or w, ${N+w} gives w or nothing. w comes
+    // first: a write check stops at the first denial, and w is a known path.
+    const alternatives: VariableValue[] =
+      operand === undefined
+        ? values
+        : [
+            { text: operand, raws: [] },
+            ...(operator![1] === "+" ? [{ text: "", raws: [] }] : values),
+          ];
+    if (results.length * alternatives.length > VARIABLE_VALUE_CAP) {
       unresolvable = true;
       append(match[0]);
       continue;
     }
     results = results.flatMap((result) =>
-      variable.values.map((value) => ({
+      alternatives.map((value) => ({
         text: result.text + value.text,
         raws: [...result.raws, ...value.raws],
       })),
@@ -5717,6 +5739,17 @@ const BRACED_REFERENCE =
   /^\$\{!?[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?([^]*)\}$/;
 // ${N-w} ${N:-w} ${N=w} ${N:=w} ${N?w} ${N:?w} ${N+w} ${N:+w}.
 const DEFAULT_OPERATOR = /^:?([-=?+])([^]*)$/;
+
+/**
+ * True when bash may give the word of ${N<op>w} a value the hook does not
+ * follow: an expansion, a quote or an escape, a process substitution, or a ~
+ * that expandTilde does not read (~user, ~+, one mid-word or after a colon).
+ * atStart: the reference opens the word, so a leading ~ or ~/ is followed.
+ */
+function unknownOperand(operand: string, atStart: boolean): boolean {
+  if (/[$`"'\\]|[<>]\(/.test(operand)) return true;
+  return operand.includes("~") && !(atStart && /^~(?:\/[^~]*)?$/.test(operand));
+}
 const DEFAULT_IFS = " \t\n";
 
 /**
@@ -5843,7 +5876,7 @@ function expandWord(
     let alternatives = values;
     if (operator) {
       const operand = operator[2];
-      if (/[$`"'\\]/.test(operand)) {
+      if (unknownOperand(operand, match.index === 0)) {
         unresolvable = true;
         literal(match[0]);
         continue;
