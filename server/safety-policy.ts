@@ -685,7 +685,7 @@ function heredocsOpenedOn(
  * `\$(pkill …)` is text an agent is quoting, not a command. `\\`
  * consumes itself and leaves the substitution after it live.
  */
-function extractSubstitutions(text: string): string {
+function extractSubstitutions(text: string, prefix = ""): string {
   const parts: string[] = [];
   for (let i = 0; i < text.length; i++) {
     if (text[i] === "\\") {
@@ -708,7 +708,7 @@ function extractSubstitutions(text: string): string {
       i = stop;
     }
   }
-  return parts.join("\n");
+  return parts.map((part) => prefix + part).join("\n");
 }
 
 /**
@@ -754,7 +754,10 @@ function stripHeredocBodies(cmd: string): string {
         .map((line) => (doc.stripTabs ? line.replace(/^\t+/, "") : line));
       bodies.push(body.length ? `${body.join("\n")}\n` : "");
       if (doc.expand) {
-        const substitutions = extractSubstitutions(body.join("\n"));
+        // Each as an argument of `:`, not as a command name: the body's
+        // text runs no command of its own (collectVariables reads a command
+        // name with an expansion as a possible setter).
+        const substitutions = extractSubstitutions(body.join("\n"), ": ");
         if (substitutions) live.push(substitutions);
       }
       next = bodyEnd; // body and terminator both drop out
@@ -4049,7 +4052,9 @@ function uncachedCandidates(words: ShellWord[]): EffectiveCommand[] {
       const raw = word.text;
       if (raw === "--" || (raw.startsWith("-") && raw !== "-")) continue;
       if (ASSIGNMENT.test(raw)) continue; // VAR=value, VAR+=value, VAR[i]=value
-      const name = raw.replace(/^.*\//, "");
+      // The text after the last / outside a ${...} reference: ${c%/} is a
+      // name, not a path.
+      const name = raw.slice(maskBracedReferences(word).lastIndexOf("/") + 1);
       if (!name) continue; // a bare directory prefix, e.g. `/usr/bin/ pkill`
       if (COMMAND_KEYWORDS.includes(name)) continue;
       // `function NAME {` and `coproc NAME {` name the body that follows.
@@ -5001,6 +5006,7 @@ function valuesSetOnLine(variables: Variables): Variables {
   );
   view.untrackedUnknown = variables.untrackedUnknown;
   view.anyName = variables.anyName;
+  view.home = variables.home;
   return view;
 }
 
@@ -5149,14 +5155,20 @@ function resolvePath(
   }
   if (filePath.startsWith("~/")) return resolve(home, filePath.slice(2));
   if (filePath === "~") return resolve(home);
-  if (isAbsolute(filePath)) return resolve(filePath);
-  const base = policyCwd(cwd);
+  const base = isAbsolute(filePath) ? "/" : policyCwd(cwd);
   if (!base) return null;
   const resolvedPath = resolve(base, filePath);
-  const literalStateRoot = resolve(homedir(), ".isomux");
-  if (isAtOrBelow(resolvedPath, literalStateRoot)) {
-    return resolve(ISOMUX_DIR, resolvedPath.slice(literalStateRoot.length + 1));
-  }
+  // The .isomux in a home folder is the state root, as ~/.isomux is: a
+  // value with ~ expanded inside a word ($x/..$HOME/.isomux) reaches it.
+  for (const literalStateRoot of new Set([
+    resolve(homedir(), ".isomux"),
+    resolve(home, ".isomux"),
+  ]))
+    if (isAtOrBelow(resolvedPath, literalStateRoot))
+      return resolve(
+        ISOMUX_DIR,
+        resolvedPath.slice(literalStateRoot.length + 1),
+      );
   return resolvedPath;
 }
 
@@ -5745,6 +5757,14 @@ function dynamicDirectoryTarget(target: ShellWord | undefined): boolean {
  * STATE_PATH_VARIABLES lists which of those are state paths.
  */
 type VariableValue = { text: string; raws: string[] };
+/** A word that gives a value: its text after NAME=, and the references bash
+ *  expands in it (refs, offsets in text). */
+type ValueWord = {
+  text: string;
+  raw?: string;
+  outputAt?: unknown[];
+  refs?: { at: number }[];
+};
 type Variable = {
   values: VariableValue[];
   state: boolean;
@@ -5765,6 +5785,8 @@ type Variables = Map<string, Variable> & {
   anyName?: boolean;
   /** Arithmetic may give any name a number. */
   numberAny?: boolean;
+  /** The shell's home, for a ~ value that lands inside a word. */
+  home?: string;
 };
 
 /**
@@ -5815,6 +5837,44 @@ const DECLARATION_BUILTINS = [
   "readonly",
   "typeset",
 ];
+const LITERAL_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+// NAME or an element NAME[i].
+const ELEMENT_NAME = /^([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?$/;
+// A declaration operand: NAME, NAME[i], NAME=w, NAME+=w, NAME[i]=w.
+const DECLARATION_OPERAND =
+  /^([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?(?:\+?=|$)/;
+/**
+ * Commands that set a name or run a line in this shell. A command named by
+ * an expansion that may be one of them may set any name.
+ */
+const NAME_SETTING_COMMANDS = [
+  ...DECLARATION_BUILTINS,
+  ...UNFOLLOWED_SETTERS,
+  ...ANY_NAME_SETTERS,
+  "printf",
+  "wait",
+  "let",
+  "unset",
+  "builtin",
+  "command",
+  "trap",
+  "alias",
+];
+/**
+ * The options of a builtin that sets names and that take a value: `value`
+ * lists them, `name` the one whose value is a name, `callback` the one whose
+ * value is a line. `operands` is true when its operands are names.
+ */
+const SETTER_OPTIONS: Record<
+  string,
+  { value: string; name: string; callback?: string; operands: boolean }
+> = {
+  read: { value: "adinNptu", name: "a", operands: true },
+  mapfile: { value: "dnOsuCc", name: "", callback: "C", operands: true },
+  readarray: { value: "dnOsuCc", name: "", callback: "C", operands: true },
+  wait: { value: "p", name: "p", operands: false },
+  printf: { value: "v", name: "v", operands: false },
+};
 // $NAME, ${NAME}, ${NAME[i]}, ${NAME<op>...}, ${!...}, ${N...}, and the
 // positional and special parameters $0-$9 $@ $* $# $? $$ $! $-.
 const VARIABLE_REFERENCE =
@@ -5836,6 +5896,7 @@ function seededVariables(shell: AgentShell, cwd: unknown): Variables {
     state: false,
     unresolvable: false,
   });
+  variables.home = shell.home;
   if (shell.tmpDir)
     variables.set("TMPDIR", {
       values: [{ text: shell.tmpDir, raws: [] }],
@@ -5885,8 +5946,18 @@ function unknownReference(
     : Boolean(variables.untrackedUnknown);
 }
 
+/**
+ * The path segments of a target. An unbraced $NAME ends where its name ends,
+ * like ${NAME}: the name may be unset, so $x.isomux can be .isomux.
+ */
+function pathSegments(text: string): string[] {
+  return text
+    .replace(/\$(?:[A-Za-z_][A-Za-z0-9_]*|[0-9@*#?$!-])/g, "$&/")
+    .split(PATH_DELIMITERS);
+}
+
 function namesIsomuxSegment(text: string): boolean {
-  return text.split(PATH_DELIMITERS).includes(".isomux");
+  return pathSegments(text).includes(".isomux");
 }
 
 // A glob segment: *, ?, [...] or an extglob group @( !( +( *( ?(.
@@ -5911,9 +5982,7 @@ function segmentMayBe(segment: string, name: string): boolean {
 
 /** Like namesIsomuxSegment, for a segment that is a glob. */
 function mayNameIsomuxSegment(text: string): boolean {
-  return text
-    .split(PATH_DELIMITERS)
-    .some((segment) => segmentMayBe(segment, ".isomux"));
+  return pathSegments(text).some((segment) => segmentMayBe(segment, ".isomux"));
 }
 
 /**
@@ -6142,12 +6211,19 @@ function expandVariables(
       append(match[0]);
       continue;
     }
+    // A value with a tilde prefix after other text: tildeInWord.
     results = results.flatMap((result) =>
-      alternatives.map((value) => ({
-        text: result.text + value.text,
-        raws: [...result.raws, ...value.raws],
-      })),
+      alternatives.flatMap((value) => {
+        const inWord = result.text ? tildeInWord(value, variables) : null;
+        if (inWord?.state) state = true;
+        if (inWord?.unresolvable) unresolvable = true;
+        return (inWord?.values ?? [value]).map((one) => ({
+          text: result.text + one.text,
+          raws: [...result.raws, ...one.raws],
+        }));
+      }),
     );
+    if (results.length > VARIABLE_VALUE_CAP) unresolvable = true;
   }
   append(word.text.slice(last));
   return { state, unresolvable, unknown, expanded, results };
@@ -6229,6 +6305,35 @@ function expandTilde(
     unresolvable: unresolvable || expansions.length > VARIABLE_VALUE_CAP,
     expanded,
     results: expansions,
+  };
+}
+
+/**
+ * A value bash got with its tilde prefix expanded (HOME, x=~/a, x=~+/a),
+ * landing after other text in a word: there it is that folder too, so
+ * /tmp/..$HOME is the home folder. The prefix reads as expandTilde reads
+ * it; one it cannot read (~-, ~N, another user, an unknown HOME or PWD) is
+ * unresolvable, and the value stays as written.
+ */
+function tildeInWord(
+  value: VariableValue,
+  variables: Variables,
+): { values: VariableValue[]; state: boolean; unresolvable: boolean } {
+  if (!value.text.startsWith("~"))
+    return { values: [value], state: false, unresolvable: false };
+  const tilde = expandTilde([value], variables);
+  if (tilde.unresolvable)
+    return { values: [value], state: tilde.state, unresolvable: true };
+  // The seeded HOME is "~": the shell's home.
+  const home = variables.home ?? homedir();
+  return {
+    values: tilde.results.map((one) =>
+      /^~(?:\/|$)/.test(one.text)
+        ? { text: home + one.text.slice(1), raws: one.raws }
+        : one,
+    ),
+    state: tilde.state,
+    unresolvable: false,
   };
 }
 
@@ -6472,22 +6577,43 @@ function ifsCandidates(variables: Variables): string[] | null {
   ];
 }
 
-/** Every value given to a variable on the line, in source order. `outer`:
- *  the line an eval payload runs in, whose names its arithmetic reads. */
+/** Every value given to a variable on the line. `outer`: the line an eval
+ *  payload runs in, whose names its arithmetic reads.
+ *  The line is read in source order. A name the line sets also holds its
+ *  value from before the line, the empty value, unless its first mention is
+ *  an assignment that always runs (alwaysSetFirst). A line with a loop or a
+ *  function is read again until no name gains a value or a flag: a body can
+ *  run after a later command of the line. The whole line is read again, not
+ *  only the bodies, so a name derived from itself (d=$d/x) on such a line
+ *  grows to VARIABLE_VALUE_CAP and is unresolvable. */
 function collectVariables(
   syntax: ShellSyntax[],
   inherited: Variables,
   depth = 0,
   outer?: Variables,
 ): Variables {
-  const variables: Variables = new Map(
-    [...inherited].map(([name, variable]) => [
-      name,
-      { ...variable, values: [...variable.values] },
-    ]),
-  );
-  variables.untrackedUnknown = inherited.untrackedUnknown;
+  const variables: Variables = new Map();
   let anyName = false;
+  // A name arithmetic assigns may hold a number, which stands as the $()
+  // that x=$(( )) gives. When arithmetic may assign any name, every name the
+  // line sets may, here and in the end pass (a loop runs it again).
+  let numberAny = false;
+  const reset = (empty: string[]) => {
+    variables.clear();
+    for (const [name, variable] of inherited)
+      variables.set(name, { ...variable, values: [...variable.values] });
+    for (const name of empty)
+      variables.set(name, {
+        values: [{ text: "", raws: [] }],
+        state: false,
+        unresolvable: false,
+      });
+    variables.untrackedUnknown = inherited.untrackedUnknown;
+    variables.home = inherited.home;
+    anyName = false;
+    numberAny = false;
+  };
+  reset([]);
   const entry = (name: string): Variable => {
     let variable = variables.get(name);
     if (!variable) {
@@ -6496,15 +6622,16 @@ function collectVariables(
     }
     return variable;
   };
-  const assign = (
-    name: string,
-    word: {
-      text: string;
-      raw?: string;
-      outputAt?: unknown[];
-      refs?: { at: number }[];
-    },
-  ) => {
+  const push = (variable: Variable, value: VariableValue) => {
+    if (variable.values.some((known) => known.text === value.text)) return;
+    if (variable.values.length >= VARIABLE_VALUE_CAP) {
+      variable.unresolvable = true;
+      return;
+    }
+    variable.values.push(value);
+  };
+  // The values a word gives, with the flags of the names it reads.
+  const valuesOf = (name: string, word: ValueWord): VariableValue[] => {
     const { state, unresolvable, unknown, results } = expandVariables(
       word,
       variables,
@@ -6520,46 +6647,98 @@ function collectVariables(
             ? expandsUnknown(word.text, word.refs, variables)
             : unknown),
       );
-    for (const result of results) {
-      if (variable.values.some((value) => value.text === result.text)) continue;
-      if (variable.values.length >= VARIABLE_VALUE_CAP) {
-        variable.unresolvable = true;
-        break;
-      }
-      variable.values.push(result);
+    return results;
+  };
+  const assign = (name: string, word: ValueWord) => {
+    const results = valuesOf(name, word);
+    const variable = entry(name);
+    for (const result of results) push(variable, result);
+  };
+  // NAME+=w joins w to each value NAME had; w alone covers an empty NAME.
+  const append = (name: string, word: ValueWord) => {
+    const old = [...entry(name).values];
+    const results = valuesOf(name, word);
+    const variable = entry(name);
+    for (const result of results) push(variable, result);
+    if (old.length * results.length > VARIABLE_VALUE_CAP) {
+      variable.unresolvable = true;
+      return;
     }
+    // bash expands a tilde prefix after += too.
+    for (const value of old)
+      for (const result of results) {
+        const inWord = value.text ? tildeInWord(result, variables) : null;
+        if (inWord?.state) variable.state = true;
+        if (inWord?.unresolvable) variable.unresolvable = true;
+        for (const one of inWord?.values ?? [result])
+          push(variable, {
+            text: value.text + one.text,
+            raws: [...value.raws, ...one.raws],
+          });
+      }
   };
   const assignWord = (word: ShellWord) => {
     const match = ASSIGNMENT.exec(word.text);
     if (!match) return false;
     const raw = word.raw ?? word.text;
     const offset = match[0].length;
-    assign(match[1], {
+    const value = {
       text: word.text.slice(offset),
       raw: raw.slice(raw.indexOf("=") + 1),
       outputAt: word.outputAt,
       refs: (word.refs ?? [])
         .filter((ref) => ref.at >= offset)
         .map((ref) => ({ at: ref.at - offset })),
-    });
+    };
+    if (match[0].endsWith("+=")) append(match[1], value);
+    else assign(match[1], value);
     return true;
   };
-  // ${N:=w} and ${N=w} give N the value w for the rest of the line.
+  // A for list word or an array element: bash splits an unquoted expansion
+  // on IFS, and each field is a value.
+  const assignFields = (name: string, word: ShellWord) => {
+    if (!word.refs?.some((ref) => !ref.quoted)) {
+      assign(name, word);
+      return;
+    }
+    const ifs = ifsCandidates(variables);
+    const expansion = expandVariables(word, variables);
+    const fields = expandWord(word, variables);
+    if (
+      !ifs ||
+      expansion.unknown ||
+      expansion.unresolvable ||
+      fields.unresolvable ||
+      fields.unknownValue ||
+      word.outputAt?.length ||
+      fields.results.some((pieces) => pieces.some((piece) => piece.hole))
+    ) {
+      if (!ifs) entry(name).unresolvable = true;
+      assign(name, word);
+      return;
+    }
+    const variable = entry(name);
+    if (expansion.state) variable.state = true;
+    const raws = [...new Set(expansion.results.flatMap((r) => r.raws))];
+    for (const pieces of fields.results)
+      for (const one of ifs)
+        for (const field of splitFields(pieces, one))
+          push(variable, { text: field, raws });
+  };
+  // ${N:=w} and ${N=w} give N the value w for the rest of the line;
+  // ${!N:=w} gives it to the name N holds.
   const assignDefaults = (text: string) => {
     for (const match of text.matchAll(VARIABLE_REFERENCE)) {
       const name = match[2];
-      if (!name || match[1] === "!") continue;
+      if (!name) continue;
       const rest = BRACED_REFERENCE.exec(match[0])?.[1] ?? "";
       const operator = DEFAULT_OPERATOR.exec(rest);
       if (operator?.[1] !== "=") continue;
-      if (/\$\(|`/.test(operator[2])) markUnknown(entry(name));
+      if (match[1] === "!") anyName = true;
+      else if (/\$\(|`/.test(operator[2])) markUnknown(entry(name));
       else assign(name, { text: operator[2] });
     }
   };
-  // A name arithmetic assigns may hold a number, which stands as the $()
-  // that x=$(( )) gives. When arithmetic may assign any name, every name the
-  // line sets may, here and in the end pass (a loop runs it again).
-  let numberAny = false;
   const numberEverything = () => {
     numberAny = true;
     for (const name of [...variables.keys()]) assign(name, { text: "$()" });
@@ -6593,6 +6772,27 @@ function collectVariables(
     for (const result of expansion.results)
       for (const part of subscripts(result.text)) assignArithmetic(part, false);
   };
+  // A line bash runs later in this shell (an eval payload, a trap, a mapfile
+  // callback): the names it sets may hold anything, and its setters count.
+  const readLine = (word: ShellWord | undefined, text?: string) => {
+    if (!word) return;
+    if (expands(word) || depth >= 4) {
+      anyName = true;
+      return;
+    }
+    const payload: ShellSyntax[] = [];
+    parseCommands(stripHeredocBodies(text ?? word.text), false, true, payload);
+    const inner = collectVariables(
+      payload,
+      new Map(),
+      depth + 1,
+      outer ? withOuter(variables, outer) : variables,
+    );
+    for (const name of inner.keys()) evalMaySet(entry(name));
+    if (inner.numberAny) numberEverything();
+    if (inner.untrackedUnknown) variables.untrackedUnknown = true;
+    if (inner.anyName) anyName = true;
+  };
   // NAME=( ... ) arrives as `NAME=`, then a ( operator, then the elements.
   const visit = (nodes: ShellSyntax[]) => {
     for (let n = 0; n < nodes.length; n++) {
@@ -6602,6 +6802,10 @@ function collectVariables(
       for (const word of node.words) {
         assignDefaults(word.text);
         assignWordArithmetic(word);
+        // {NAME}> and the like give NAME a file descriptor number.
+        const fd = /^\{([A-Za-z_][A-Za-z0-9_]*)\}$/.exec(word.text);
+        if (fd && !word.quoted && !word.redirect)
+          assign(fd[1], { text: "$()" });
       }
       for (const body of node.arithmetic ?? []) {
         assignDefaults(body);
@@ -6635,32 +6839,70 @@ function collectVariables(
         : words.length;
       for (const word of words.slice(0, commandStart)) assignWord(word);
       for (const candidate of candidates) {
+        // A command named by an expansion may be declare, read or eval.
+        const nameWord = words[words.length - candidate.args.length - 1];
+        if (
+          nameWord &&
+          expands(nameWord) &&
+          commandMaySetNames(nameWord, variables)
+        )
+          anyName = true;
+        const setter = setterOperands(candidate);
+        // A name operand the hook cannot read may be any name; an element
+        // (a[i]) sets its array.
+        for (const word of setter.names) {
+          const element = ELEMENT_NAME.exec(word.text);
+          if (expands(word) || !element) anyName = true;
+          else markUnknown(entry(element[1]));
+        }
+        for (const callback of setter.callbacks) readLine(callback);
         if (DECLARATION_BUILTINS.includes(candidate.name)) {
+          const options = candidate.args.filter((word) =>
+            /^[-+]/.test(word.text),
+          );
+          if (options.some(expands)) anyName = true;
           // An integer attribute (-i) makes each later assignment to the
           // name arithmetic, also one read or printf -v makes.
-          if (candidate.args.some((word) => /^-[A-Za-z]*i/.test(word.text)))
+          if (options.some((word) => /^-[A-Za-z]*i/.test(word.text)))
             numberEverything();
-          // A nameref (-n) reads another variable by name: unresolvable.
-          const nameref = candidate.args.some((word) =>
-            /^[-+][A-Za-z]*n/.test(word.text),
+          // A nameref (-n) reads and writes another name. export -n only
+          // un-exports.
+          const nameref =
+            candidate.name !== "export" &&
+            options.some((word) => /^[-+][A-Za-z]*n/.test(word.text));
+          if (nameref) anyName = true;
+          // A case attribute (-l, -u, -c) changes each later value.
+          const folds = options.some((word) =>
+            /^[-+][A-Za-z]*[luc]/.test(word.text),
           );
+          // declare, typeset and local with no value make an empty name
+          // (a function's own); not -f, -F or -p, which name functions or
+          // print.
+          const empties =
+            ["declare", "typeset", "local"].includes(candidate.name) &&
+            !options.some((word) => /^[-+][A-Za-z]*[fFp]/.test(word.text));
           for (const word of candidate.args) {
-            if (!nameref) assignWord(word);
-            else if (/^[A-Za-z_]/.test(word.text))
-              entry(
-                /^[A-Za-z_][A-Za-z0-9_]*/.exec(word.text)![0],
-              ).unresolvable = true;
+            if (/^[-+]/.test(word.text)) continue;
+            const operand = DECLARATION_OPERAND.exec(word.text);
+            if (!operand) {
+              anyName = true;
+              continue;
+            }
+            if (nameref) entry(operand[1]).unresolvable = true;
+            else if (!assignWord(word) && empties)
+              assign(operand[1], { text: "" });
+            if (folds) markUnknown(entry(operand[1]));
           }
         } else if (
           (candidate.name === "for" || candidate.name === "select") &&
-          /^[A-Za-z_][A-Za-z0-9_]*$/.test(candidate.args[0]?.text ?? "")
+          LITERAL_NAME.test(candidate.args[0]?.text ?? "")
         ) {
           // With no `in` list, the loop walks "$@".
           if (candidate.args[1]?.text !== "in")
             markUnknown(entry(candidate.args[0].text));
           else
             for (const word of candidate.args.slice(2))
-              assign(candidate.args[0].text, word);
+              assignFields(candidate.args[0].text, word);
         } else if (candidate.name === "let") {
           for (const word of candidate.args)
             assignArithmetic(word.text, Boolean(word.outputAt?.length));
@@ -6674,36 +6916,42 @@ function collectVariables(
                   : undefined;
             if (name) entry(name).unresolvable = true;
           });
-        }
+        } else if (candidate.name === "unset") {
+          // An unset name is empty for the rest of the line.
+          const functions = candidate.args.some((word) =>
+            /^-[A-Za-z]*f/.test(word.text),
+          );
+          for (const word of candidate.args) {
+            if (/^-/.test(word.text) && !expands(word)) continue;
+            const operand = ELEMENT_NAME.exec(word.text);
+            if (!operand || expands(word)) anyName = true;
+            else if (!functions) assign(operand[1], { text: "" });
+          }
+        } else if (candidate.name === "trap") {
+          for (const payload of trapPayload(candidate.args))
+            readLine(candidate.args[payload.at[0]], payload.text);
+        } else if (
+          candidate.name === "alias" &&
+          candidate.args.some(
+            (word) => word.text.includes("=") || expands(word),
+          )
+        )
+          // An alias can make any word a setter.
+          anyName = true;
         if (unfollowedSetter(candidate) || candidate.coproc) {
           variables.untrackedUnknown = true;
           for (const word of candidate.args)
-            if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(word.text))
-              markUnknown(entry(word.text));
+            if (LITERAL_NAME.test(word.text)) markUnknown(entry(word.text));
         }
-        if (candidate.name === "eval" && depth < 4) {
+        if (candidate.name === "eval") {
           // A literal payload: the names it sets, and its setters.
           const args = candidate.args.filter((word) => !word.redirect);
-          if (args.some((word) => word.dynamic)) anyName = true;
-          else {
-            const payload: ShellSyntax[] = [];
-            parseCommands(
-              stripHeredocBodies(args.map((word) => word.text).join(" ")),
-              false,
-              true,
-              payload,
+          if (args.some((word) => word.dynamic) || depth >= 4) anyName = true;
+          else
+            readLine(
+              args[0] ?? { text: "", quoted: false },
+              args.map((word) => word.text).join(" "),
             );
-            const inner = collectVariables(
-              payload,
-              new Map(),
-              depth + 1,
-              outer ? withOuter(variables, outer) : variables,
-            );
-            for (const name of inner.keys()) evalMaySet(entry(name));
-            if (inner.numberAny) numberEverything();
-            if (inner.untrackedUnknown) variables.untrackedUnknown = true;
-            if (inner.anyName) anyName = true;
-          }
         } else if (ANY_NAME_SETTERS.includes(candidate.name)) anyName = true;
       }
       if (opensArray) {
@@ -6713,7 +6961,20 @@ function collectVariables(
           const name = ASSIGNMENT.exec(lastWord.text)![1];
           for (const word of elements.words) {
             assignWordArithmetic(word);
-            assign(name, word);
+            // [k]=v gives element k the value v, not split; [k]+=v joins.
+            const keyed = /^\[[^\]]*\](\+?)=/.exec(word.text);
+            if (!keyed) {
+              assignFields(name, word);
+              continue;
+            }
+            const raw = word.raw ?? word.text;
+            const value = {
+              text: word.text.slice(keyed[0].length),
+              raw: raw.slice(raw.indexOf("=") + 1),
+              outputAt: word.outputAt,
+            };
+            if (keyed[1]) append(name, value);
+            else assign(name, value);
           }
           n++;
         }
@@ -6721,6 +6982,45 @@ function collectVariables(
     }
   };
   visit(syntax);
+  // The names the line sets whose first mention may come before a value.
+  const safe = alwaysSetFirst(syntax);
+  const empty = [...variables.keys()].filter(
+    (name) => !inherited.has(name) && !safe.has(name),
+  );
+  const loops = runsOutOfOrder(syntax);
+  if (empty.length || loops) {
+    reset(empty);
+    visit(syntax);
+  }
+  if (loops) {
+    // Values and flags only grow, so equal totals mean nothing changed.
+    const totals = () => {
+      let values = 0;
+      let flags = 0;
+      for (const variable of variables.values()) {
+        values += variable.values.length;
+        flags +=
+          Number(variable.unknown) +
+          Number(variable.unresolvable) +
+          Number(variable.state);
+      }
+      return `${variables.size}:${values}:${flags}:${anyName}:${numberAny}:${variables.untrackedUnknown}`;
+    };
+    let passes = 1;
+    let before: string;
+    do {
+      before = totals();
+      visit(syntax);
+      passes++;
+    } while (totals() !== before && passes < VARIABLE_VALUE_CAP);
+    if (totals() !== before)
+      for (const [name, variable] of variables)
+        if (
+          !inherited.has(name) ||
+          inherited.get(name)!.values.length !== variable.values.length
+        )
+          variable.unresolvable = true;
+  }
   if (numberAny) numberEverything();
   variables.numberAny = numberAny;
   if (anyName) {
@@ -6764,10 +7064,37 @@ function unknownMayNameElement(text: string, variables: Variables): boolean {
   return false;
 }
 
+/**
+ * The names a child shell sees: each name the line sets may be empty there,
+ * unless exported. The names the office sets (state names, HOME, TMPDIR,
+ * PWD) are in its environment.
+ */
+function childVariables(variables: Variables): Variables {
+  const view: Variables = new Map(
+    [...variables].map(([name, variable]) => [
+      name,
+      variable.state || ["HOME", "TMPDIR", "PWD"].includes(name)
+        ? variable
+        : {
+            ...variable,
+            values: variable.values.some((value) => value.text === "")
+              ? variable.values
+              : [...variable.values, { text: "", raws: [] }],
+          },
+    ]),
+  );
+  view.untrackedUnknown = variables.untrackedUnknown;
+  view.anyName = variables.anyName;
+  view.numberAny = variables.numberAny;
+  view.home = variables.home;
+  return view;
+}
+
 /** The names of an eval payload's line, under the payload's own. */
 function withOuter(variables: Variables, outer: Variables): Variables {
   const view: Variables = new Map([...outer, ...variables]);
   view.untrackedUnknown = variables.untrackedUnknown || outer.untrackedUnknown;
+  view.home = variables.home ?? outer.home;
   return view;
 }
 
@@ -6814,6 +7141,215 @@ function unfollowedSetter(candidate: EffectiveCommand): boolean {
     (candidate.name === "wait" && flag("p")) ||
     (DECLARATION_BUILTINS.includes(candidate.name) && flag("n"))
   );
+}
+
+/**
+ * A word's text with each ${...} reference bash expands masked, nested ones
+ * included. A quote or an escape inside one can hide a } from the text
+ * (${c%\}/}, "${c%"}"/}"), so such a reference runs to the end of the word.
+ */
+function maskBracedReferences(word: ShellWord): string {
+  const text = word.text;
+  const quotes = word.quotedAt ?? [];
+  let masked = text;
+  for (const ref of word.refs ?? []) {
+    if (text[ref.at + 1] !== "{") continue;
+    let depth = 1;
+    let end = ref.at + 2;
+    for (; end < text.length && depth > 0; end++) {
+      if (text.startsWith("${", end)) {
+        depth++;
+        end++;
+      } else if (text[end] === "}") depth--;
+    }
+    if (
+      depth > 0 ||
+      /[\\"']/.test(text.slice(ref.at, end)) ||
+      quotes.some((at) => at > ref.at && at <= end)
+    )
+      end = text.length;
+    masked =
+      masked.slice(0, ref.at) + "_".repeat(end - ref.at) + masked.slice(end);
+  }
+  return masked;
+}
+
+/** True when a word has an expansion or a command output in it. */
+function expands(word: ShellWord): boolean {
+  return Boolean(word.refs?.length || word.outputAt?.length);
+}
+
+/**
+ * The words a builtin reads as names it sets (read, mapfile, readarray,
+ * getopts, wait -p, printf -v), and its -C callback lines.
+ */
+function setterOperands(candidate: EffectiveCommand): {
+  names: ShellWord[];
+  callbacks: ShellWord[];
+} {
+  const args = candidate.args.filter((word) => !word.redirect);
+  if (candidate.name === "getopts")
+    return { names: args.slice(1, 2), callbacks: [] };
+  const spec = SETTER_OPTIONS[candidate.name];
+  const names: ShellWord[] = [];
+  const callbacks: ShellWord[] = [];
+  if (!spec) return { names, callbacks };
+  for (let i = 0; i < args.length; i++) {
+    const text = args[i].text;
+    if (text === "--" || !/^-./.test(text)) {
+      if (spec.operands) names.push(...args.slice(text === "--" ? i + 1 : i));
+      break;
+    }
+    for (let k = 1; k < text.length; k++) {
+      if (!spec.value.includes(text[k])) continue;
+      const value =
+        k + 1 < text.length
+          ? { ...args[i], text: text.slice(k + 1) }
+          : args[++i];
+      if (value && text[k] === spec.name) names.push(value);
+      if (value && text[k] === spec.callback) callbacks.push(value);
+      break;
+    }
+  }
+  return { names, callbacks };
+}
+
+/**
+ * True when a command name with an expansion in it may be a builtin that sets
+ * a name or runs a line. A name with a literal / is a path, never a builtin.
+ */
+function commandMaySetNames(word: ShellWord, variables: Variables): boolean {
+  if (maskBracedReferences(word).replace(VARIABLE_REFERENCE, "").includes("/"))
+    return false;
+  if (word.outputAt?.length) return true;
+  const { unresolvable, unknownValue, results } = expandWord(word, variables);
+  if (unresolvable || unknownValue) return true;
+  return results.some((pieces) => {
+    if (pieces.some((piece) => piece.hole || piece.text.includes("$")))
+      return true;
+    return pieces
+      .map((piece) => piece.text)
+      .join("")
+      .split(/\s+/)
+      .some((field) => NAME_SETTING_COMMANDS.includes(field));
+  });
+}
+
+const BLOCK_OPENERS = ["if", "case", "for", "select", "while", "until", "{"];
+const BLOCK_CLOSERS = ["fi", "esac", "done", "}"];
+const BLOCK_PARTS = ["then", "else", "elif", "do", "!"];
+
+/**
+ * The names whose first mention on the line, in the order bash runs it, is
+ * an assignment that always runs in this shell: a statement of only
+ * assignments (not +=), or declare, typeset, export or readonly with NAME=w
+ * words, at the top level (not in ( ), $( ), { }, a compound command or a
+ * function), not after && or ||, and not a pipeline part or a background job.
+ * A reference in a statement comes before the names it sets. Any other name
+ * the line sets may still hold its value from before the line at a use.
+ */
+function alwaysSetFirst(syntax: ShellSyntax[]): Set<string> {
+  const mentioned = new Set<string>();
+  const safe = new Set<string>();
+  // Every $NAME in a word's text counts, quoted or not: an eval or trap
+  // line, or a shell's -c payload, reads it when it runs.
+  const readWord = (word: ShellWord) => {
+    for (const match of word.text.matchAll(VARIABLE_REFERENCE)) {
+      const name = match[2] ?? match[3];
+      if (name) mentioned.add(name);
+    }
+  };
+  const walk = (nodes: ShellSyntax[], nested: boolean) => {
+    const blocks: string[] = [];
+    let parens = 0;
+    for (let n = 0; n < nodes.length; n++) {
+      const node = nodes[n];
+      if (!("words" in node)) {
+        // A case pattern ends with a ) of its own.
+        if (blocks.at(-1) === "case") continue;
+        if (node.operator === "(") parens++;
+        else if (node.operator === ")") parens--;
+        continue;
+      }
+      for (const substitution of node.substitutions) walk(substitution, true);
+      for (const word of node.words) readWord(word);
+      for (const body of node.arithmetic ?? [])
+        for (const match of body.matchAll(/[A-Za-z_][A-Za-z0-9_]*/g))
+          mentioned.add(match[0]);
+      const words = node.words.filter((word) => !word.redirect);
+      let k = 0;
+      for (; k < words.length && !words[k].quoted; k++) {
+        const text = words[k].text;
+        if (BLOCK_OPENERS.includes(text) || text === "function")
+          blocks.push(text);
+        else if (BLOCK_CLOSERS.includes(text)) blocks.pop();
+        else if (!BLOCK_PARTS.includes(text)) break;
+      }
+      const rest = words.slice(k);
+      const operator = (other: ShellSyntax | undefined) =>
+        other && "operator" in other ? other.operator : undefined;
+      const before = operator(nodes[n - 1]);
+      const after = operator(nodes[n + 1]);
+      // NAME=( ... ): the elements are read before NAME is set.
+      const elements = nodes[n + 2];
+      if (after === "(" && elements && "words" in elements)
+        for (const word of elements.words) readWord(word);
+      let always =
+        !nested &&
+        parens === 0 &&
+        blocks.length === 0 &&
+        (before === undefined || [";", "\n", "&"].includes(before)) &&
+        !["|", "|&", "&"].includes(after ?? "");
+      let assignments = rest.filter((word) => ASSIGNMENT.test(word.text));
+      if (
+        ["declare", "typeset", "export", "readonly"].includes(
+          rest[0]?.text ?? "",
+        ) &&
+        !expands(rest[0])
+      ) {
+        assignments = rest
+          .slice(1)
+          .filter((word) => ASSIGNMENT.test(word.text));
+        if (rest.slice(1).some((word) => /^[-+][A-Za-z]*n/.test(word.text)))
+          always = false;
+      } else if (assignments.length !== rest.length) always = false;
+      for (const word of assignments) {
+        const match = ASSIGNMENT.exec(word.text)!;
+        if (always && !mentioned.has(match[1]) && !match[0].endsWith("+="))
+          safe.add(match[1]);
+        mentioned.add(match[1]);
+      }
+    }
+  };
+  walk(syntax, false);
+  return safe;
+}
+
+/**
+ * True when the line may run a command after one that comes later in it: a
+ * loop runs its body again, and a function body runs at each call.
+ */
+function runsOutOfOrder(syntax: ShellSyntax[]): boolean {
+  return syntax.some((node, n) => {
+    if (!("words" in node)) return false;
+    if (node.substitutions.some(runsOutOfOrder)) return true;
+    const words = node.words.filter((word) => !word.redirect);
+    for (const word of words) {
+      if (word.quoted) break;
+      if (LOOP_KEYWORDS.includes(word.text) || word.text === "function")
+        return true;
+      if (!COMMAND_KEYWORDS.includes(word.text)) break;
+    }
+    // NAME ( ) defines a function; NAME=( ) is an empty array.
+    const open = syntax[n + 1];
+    const close = syntax[n + 2];
+    return (
+      words.length > 0 &&
+      !ASSIGNMENT.test(words.at(-1)!.text) &&
+      Boolean(open && "operator" in open && open.operator === "(") &&
+      Boolean(close && "operator" in close && close.operator === ")")
+    );
+  });
 }
 
 // null means the envelope omitted cwd; UNKNOWN_DIRECTORY means a shell operation
@@ -7378,6 +7914,12 @@ function shellWriteFlow(
     }
     const flows: DirectoryFlow[] = [];
     if (depth < 4) {
+      // eval, trap and a mapfile callback run their line in this shell; any
+      // other payload runs in a child shell, which gets a name only if it is
+      // exported, so each name may be empty there.
+      const sameShell = ["eval", "trap", "mapfile", "readarray"].includes(
+        candidate.name,
+      );
       for (const payload of shellPayloads(candidate, variables)) {
         const nested = shellWriteFlow(
           payload,
@@ -7386,7 +7928,7 @@ function shellWriteFlow(
           depth + 1,
           directories,
           cdSearch,
-          variables,
+          sameShell ? variables : childVariables(variables),
           runBudget,
         );
         if (nested.decision) decision = nested.decision;

@@ -279,7 +279,6 @@ describe("a name that arithmetic sets indirectly (task ebeef692)", () => {
     "a=(1 2); unset 'a[x=5]'",
     "printf -v 'a[x=5]' %s 1",
     "y='a[x=4]'; : ${!y}",
-    "y='a[x=5]'; read $y <<< 1",
     // A name the hook cannot see (a file, command output) may hold one.
     "read y < /tmp/sub; : ${!y}",
     "read y < /tmp/sub; [[ -v $y ]]",
@@ -321,6 +320,13 @@ describe("a name that arithmetic sets indirectly (task ebeef692)", () => {
       );
     },
   );
+
+  it("denies after a read whose name operand is an expansion", () => {
+    // read $y may set any name, as eval does: eval's reason.
+    expect(reason(after("y='a[x=5]'; read $y <<< 1"))).toBe(
+      reason(after("eval '((x=5))'")),
+    );
+  });
 
   it("denies a name that an eval payload's arithmetic sets", () => {
     // eval may set every name its payload assigns, so the write target
