@@ -21,47 +21,21 @@
 // delete for good (member-purge), the office update (office-update), and the
 // storage prune and compress (storage-prune, storage-compress), whose results
 // go to askResults too.
-// Task 0b53ff37: one of the member's WhatsApp chats routed to an agent
-// (whatsapp-route). The agent names the chat by a part of its name; the
-// member picks one of their chats that match, and Apply sends it.
-// Task 386ec4d6: one place of the member's Discord bots routed to an agent
-// (discord-route), the same way: the member picks one of the channels,
-// categories and servers whose name matches.
-// Task efd4f9dd: one chat of the member's Telegram bot routed to an agent
-// (telegram-route), the same way: the member picks one of the chats the bot
-// has seen whose title matches.
-// Task 2ff2729f: some settings of one existing route of the member, in
-// any app (messaging-route), read from the same held route data; and the
-// ages of the daily automatic cleanup (storage-retention).
+// The outside-channel route cards (whatsapp-route, discord-route,
+// telegram-route, messaging-route) are in ask-action-routes.tsx.
+// Task 2ff2729f: the ages of the daily automatic cleanup
+// (storage-retention).
 // Task 8852553c: a member's sign-in link given another 3 days
 // (sign-in-link-extend) and a member's avatar (member-avatar).
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { apiFetch, ApiError } from "../api.ts";
 import { useAppState, useDispatch, type AskResult } from "../store.tsx";
 import { updateScreen } from "../update-watch.ts";
 import { useI18n } from "../i18n.tsx";
 import { Data } from "../components/Data.tsx";
 import { noTranslate } from "../no-translate.ts";
-import { agentAccessOf, belowStandard } from "../../shared/agent-access.ts";
-import {
-  whatsappChatMatches,
-  whatsappPhoneChat,
-  type WhatsAppChatSeen,
-  type WhatsAppRoute,
-} from "../../shared/whatsapp.ts";
-import {
-  discordPlacesMatching,
-  type DiscordPlace,
-  type DiscordReplyMode,
-  type DiscordRoute as DiscordRouteWire,
-  type DiscordRouteTrigger,
-} from "../../shared/discord.ts";
-import type {
-  TelegramReplyMode,
-  TelegramRoute as TelegramRouteWire,
-} from "../../shared/telegram.ts";
-import { chatNameMatches } from "../../shared/whatsapp.ts";
+import { agentAccessOf } from "../../shared/agent-access.ts";
 import type { ActionStepRequest } from "../../shared/types.ts";
 import type { MemberViewList } from "../../shared/action-steps.ts";
 import {
@@ -98,11 +72,6 @@ import { formatNumber } from "../../shared/i18n/number.ts";
 import { accessSummary, roomsSummary } from "../components/ApiTokensPane.tsx";
 import { SUPPORTED_LANGUAGES } from "../../shared/languages.ts";
 import { DEFAULT_VOICE_NAME } from "../../shared/voice.ts";
-import {
-  useDiscordRouteData,
-  useTelegramRouteData,
-  useWhatsAppRouteData,
-} from "../route-ask-data.ts";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
 import { AREA_LABEL as PACK_AREA_LABEL } from "../components/AreaLevelsGrid.tsx";
 import {
@@ -114,11 +83,14 @@ import {
   LEVEL_MEANING,
   LEVEL_NAME,
 } from "../components/RoomViewLevelControl.tsx";
-
-type Step<K extends ActionStepRequest["kind"]> = Extract<
-  ActionStepRequest,
-  { kind: K }
->;
+import {
+  actionTextStyles,
+  memberById as memberOf,
+  type ActionView,
+  type Step,
+  type Value,
+} from "./ask-action-view.ts";
+import { useRouteAsk } from "./ask-action-routes.tsx";
 
 // The button's label: the action the tap runs. A kind that sets values says
 // Apply; a kind that makes or ends something names it (task 29a3cb9c).
@@ -192,106 +164,9 @@ export function actionButtonKey(step: ActionStepRequest): PlainMessageKey {
   }
 }
 
-interface Value {
-  value: string;
-  label: string;
-}
-
 // A row whose value now equals the value asked for shows it once, with no
 // arrow.
 const sameValue = (now: Value, asked: Value) => now.value === asked.value;
-
-// One key of a kind that sets several: its label, the value now (undefined
-// until it is read) and asked for, and what the setting does.
-interface Row {
-  key: string;
-  label: string;
-  current?: Value;
-  requested: Value;
-  hint?: string;
-}
-
-// What a kind draws: the target's name, the value now (undefined when the
-// state does not hold it), the value asked for or one row per key, the lines
-// under them, the data-* marks, and whether the target is gone. `loading`:
-// the value now is still being read, so a placeholder holds its place.
-interface ActionView {
-  name: string;
-  current?: Value;
-  loading?: boolean;
-  requested?: Value;
-  rows?: Row[];
-  lines: ReactNode[];
-  marks: Record<string, string>;
-  gone: string | null;
-  // The gone line says the asked end state already holds (the member is
-  // removed, the sessions ended): a note, not a blocker.
-  goneDone?: boolean;
-  // No Apply: the viewer is not the member who can run it.
-  noApply?: boolean;
-  // Apply waits for a choice on the card.
-  waiting?: boolean;
-}
-
-// A chat a whatsapp-route step may route: its name as the bridge saw it (else
-// the row's), and its row when it has one. `phone`: the chat is the step's
-// number, shown so the member sees what the agent named (absent when the
-// name is that number).
-interface WhatsAppCandidate {
-  chat: string;
-  name: string;
-  group: boolean;
-  row?: WhatsAppRoute;
-  phone?: string;
-}
-
-// The member's chats that match the step's name or number: those the bridge
-// saw, and those with a row, matched by the seen name, the row's name or the
-// chat's number (the server's rule, step-asks-messaging.ts). With a number
-// that no such chat has, the number's chat itself, under the step's name
-// (task a23a66d3).
-export function whatsappCandidates(
-  step: { chatName: string; phone?: string },
-  seen: readonly WhatsAppChatSeen[],
-  rows: readonly WhatsAppRoute[],
-): WhatsAppCandidate[] {
-  const out = new Map<string, WhatsAppCandidate>();
-  for (const c of seen)
-    if (whatsappChatMatches(c, step))
-      out.set(c.chat, { chat: c.chat, name: c.name, group: c.group });
-  for (const row of rows) {
-    const seenChat = seen.find((c) => c.chat === row.chat);
-    if (
-      whatsappChatMatches(row, step) ||
-      (seenChat !== undefined && whatsappChatMatches(seenChat, step))
-    )
-      out.set(row.chat, {
-        chat: row.chat,
-        name: seenChat?.name ?? row.name,
-        group: row.group,
-      });
-  }
-  const phone = step.phone;
-  const phoneChat = phone === undefined ? null : whatsappPhoneChat(phone);
-  if (phoneChat !== null && !out.has(phoneChat))
-    out.set(phoneChat, { chat: phoneChat, name: step.chatName, group: false });
-  return [...out.values()].map((c) => {
-    const row = rows.find((r) => r.chat === c.chat);
-    const shown =
-      phone !== undefined && c.chat === phoneChat && c.name !== phone
-        ? { phone }
-        : {};
-    return row ? { ...c, ...shown, row } : { ...c, ...shown };
-  });
-}
-
-// A candidate's name, with the number when it has one to show.
-const candidateLabel = (c: WhatsAppCandidate): string =>
-  c.phone === undefined ? c.name : `${c.name} (+${c.phone})`;
-
-// A Discord place as one key: its bot, scope and target.
-const placeKey = (p: { botId: string; scope: string; targetId: string }) =>
-  `${p.botId}:${p.scope}:${p.targetId}`;
 
 // The labels of the settings an office-settings step sets, with the page's
 // hint for each switch that changes what agents or members get.
@@ -355,39 +230,6 @@ function levelAfterView(
       if (on) return "push";
       return now === undefined || now === "push" ? "notify" : now;
   }
-}
-
-// A Discord route's and a WhatsApp row's settings as a messaging-route step
-// compares them: a key the route does not store has its default (off, no
-// prefix, mention on a group).
-function routeNow(r: DiscordRouteWire): Record<string, unknown> {
-  return {
-    name: r.name,
-    agentId: r.agentId,
-    trigger: r.trigger,
-    replyMode: r.replyMode,
-    prefix: r.prefix ?? "",
-    includeBots: r.includeBots === true,
-    react: r.react === true,
-  };
-}
-function telegramRouteNow(r: TelegramRouteWire): Record<string, unknown> {
-  return {
-    name: r.name,
-    agentId: r.agentId,
-    replyMode: r.replyMode,
-    prefix: r.prefix ?? "",
-  };
-}
-function rowNow(r: WhatsAppRoute): Record<string, unknown> {
-  return {
-    name: r.name,
-    agentId: r.agentId,
-    ...(r.group ? { trigger: r.trigger ?? "mention" } : {}),
-    prefix: r.prefix ?? "",
-    sendDirect: r.sendDirect === true,
-    ownMessages: r.ownMessages === true,
-  };
 }
 
 export function AskActionBlock({
@@ -457,74 +299,7 @@ export function AskActionBlock({
                     ? "/api/storage/retention"
                     : null;
   const [fetched, setFetched] = useState<unknown>(undefined);
-  // A whatsapp-route step reads the chats and rows of the viewer, so only the
-  // member the ask is for reads them: another viewer (an owner) would see
-  // their own chats. The data is shared and read at boot
-  // (ui/route-ask-data.ts), so the card draws its shape at once.
-  const viewerId = sessionContext?.userId ?? null;
-  const waMember =
-    (step.kind === "whatsapp-route" ||
-      (step.kind === "messaging-route" && step.app === "whatsapp")) &&
-    !!memberUserId &&
-    viewerId === memberUserId;
-  const waData = useWhatsAppRouteData(waMember ? viewerId : null);
-  const waChats = waData?.chats ?? null;
-  const waRows = waData?.rows ?? null;
-  const [waPick, setWaPick] = useState<string | null>(null);
-  const waCandidates =
-    step.kind === "whatsapp-route" && waChats && waRows
-      ? whatsappCandidates(step, waChats, waRows)
-      : [];
-  // One match is picked for the member; several wait for their choice.
-  const waChosen =
-    waPick !== null && waCandidates.some((c) => c.chat === waPick)
-      ? waPick
-      : waCandidates.length === 1
-        ? waCandidates[0].chat
-        : null;
-  // A discord-route step reads the viewer's bots, the servers each bot sees
-  // and their routes, so only the member the ask is for reads them, as for
-  // WhatsApp.
-  const dcMember =
-    (step.kind === "discord-route" ||
-      (step.kind === "messaging-route" && step.app === "discord")) &&
-    !!memberUserId &&
-    viewerId === memberUserId;
-  const dcData = useDiscordRouteData(dcMember ? viewerId : null);
-  const dcBots = dcData?.bots ?? null;
-  const dcRoutes = dcData?.routes ?? [];
-  const [dcPick, setDcPick] = useState<string | null>(null);
-  const dcPlaces =
-    step.kind === "discord-route" && dcBots
-      ? discordPlacesMatching(step.placeName, step.scope, dcBots)
-      : [];
-  const dcChosen =
-    (dcPick !== null && dcPlaces.find((p) => placeKey(p) === dcPick)) ||
-    (dcPlaces.length === 1 ? dcPlaces[0] : null);
-  // A telegram-route step reads the chats the viewer's bot has seen and
-  // their routes, so only the member the ask is for reads them, as for
-  // WhatsApp.
-  const tgMember =
-    (step.kind === "telegram-route" ||
-      (step.kind === "messaging-route" && step.app === "telegram")) &&
-    !!memberUserId &&
-    viewerId === memberUserId;
-  const tgData = useTelegramRouteData(tgMember ? viewerId : null);
-  const tgChats = tgData?.chats ?? null;
-  const tgRoutes = tgData?.routes ?? [];
-  const [tgPick, setTgPick] = useState<string | null>(null);
-  // The chats whose title holds the step's name (the server's rule,
-  // step-asks-messaging.ts).
-  const tgCandidates =
-    step.kind === "telegram-route" && tgChats
-      ? tgChats.filter((c) => chatNameMatches(c.title, step.chatName))
-      : [];
-  const tgChosen =
-    tgPick !== null && tgCandidates.some((c) => c.chat === tgPick)
-      ? tgPick
-      : tgCandidates.length === 1
-        ? tgCandidates[0].chat
-        : null;
+  const route = useRouteAsk({ step, askId, memberUserId, isMobile });
   useEffect(() => {
     if (!read) return;
     let live = true;
@@ -696,12 +471,7 @@ export function AskActionBlock({
     onRunning?.(runGoesOn);
   }, [onRunning, runGoesOn]);
   useEffect(() => () => onRunning?.(false), [onRunning]);
-  const fontSize = isMobile ? 13 : 12;
-  const small = isMobile ? 12 : 11;
-  const muted = { color: "var(--text-muted)", fontSize: small };
-  // A line that says why Apply cannot run: in the error colour and set apart,
-  // so it does not read as a note under a warning (task a1971631).
-  const blocker = { color: "var(--red-text)", fontSize: small, marginTop: 4 };
+  const { fontSize, small, muted, blocker } = actionTextStyles(isMobile);
 
   // The first click of a kind that asks again: a prune's preview (the page's
   // dry run, with the step's policy), else the confirm state.
@@ -759,21 +529,11 @@ export function AskActionBlock({
           ? osView?.run === "password"
             ? { password: osPassword }
             : undefined
-          : step.kind === "whatsapp-route"
-            ? { chat: waChosen }
-            : step.kind === "telegram-route"
-              ? { chat: tgChosen }
-              : step.kind === "instructions-line"
+          : (route.body ??
+              (step.kind === "instructions-line"
                 ? // The line as the card shows it: a changed rule is refused.
                   { scope: step.scope, line: step.line }
-                : step.kind === "discord-route" && dcChosen
-                  ? {
-                      botId: dcChosen.botId,
-                      guildId: dcChosen.guildId,
-                      scope: dcChosen.scope,
-                      targetId: dcChosen.targetId,
-                    }
-                  : undefined,
+                : undefined)),
       );
       // Through the store, as this card may be gone: the ask closed as the
       // link or token was made.
@@ -799,8 +559,7 @@ export function AskActionBlock({
     }
   }
 
-  const memberById = (userId: string) =>
-    [...users.values()].find((u) => u.id === userId);
+  const memberById = (userId: string) => memberOf(users, userId);
 
   // The sign-in link or token in a run's answer, or null. Read once, here:
   // the server keeps neither.
@@ -1994,343 +1753,6 @@ export function AskActionBlock({
     };
   }
 
-  function whatsappRouteView(s: Step<"whatsapp-route">): ActionView {
-    const target = agents.find((a) => a.id === s.agentId);
-    const agentName = (id: string) =>
-      agents.find((a) => a.id === id)?.name ?? id;
-    const picked = waCandidates.find((c) => c.chat === waChosen);
-    const row = picked?.row;
-    const onOff = (on: boolean): Value => ({
-      value: on ? "on" : "off",
-      label: on ? t("asks.action.on") : t("asks.action.off"),
-    });
-    const group = picked ? picked.group : s.trigger !== undefined;
-    const trigger = s.trigger ?? "mention";
-    const triggerLabel = (v: "mention" | "all"): Value => ({
-      value: v,
-      label: t(
-        v === "all"
-          ? "integrations.whatsapp.rows.trigger.all"
-          : "integrations.whatsapp.rows.trigger.mention",
-      ),
-    });
-    const rows: Row[] = [
-      {
-        key: "agent",
-        label: t("integrations.whatsapp.rows.agent"),
-        ...(row
-          ? { current: { value: row.agentId, label: agentName(row.agentId) } }
-          : {}),
-        requested: { value: s.agentId, label: target?.name ?? s.agentId },
-      },
-      {
-        key: "waitForSend",
-        label: t("integrations.whatsapp.rows.waitForSend"),
-        ...(row ? { current: onOff(row.sendDirect !== true) } : {}),
-        requested: onOff(s.sendDirect !== true),
-        ...(s.sendDirect
-          ? { hint: t("integrations.whatsapp.rows.directHint") }
-          : {}),
-      },
-      ...(group
-        ? [
-            {
-              key: "trigger",
-              label: t("integrations.whatsapp.rows.trigger"),
-              ...(row
-                ? { current: triggerLabel(row.trigger ?? "mention") }
-                : {}),
-              requested: triggerLabel(trigger),
-            },
-          ]
-        : []),
-      ...(s.prefix || row?.prefix
-        ? [
-            {
-              key: "prefix",
-              label: t("integrations.whatsapp.rows.prefix"),
-              ...(row
-                ? {
-                    current: {
-                      value: row.prefix ?? "",
-                      label: row.prefix ?? t("asks.action.off"),
-                    },
-                  }
-                : {}),
-              requested: {
-                value: s.prefix ?? "",
-                label: s.prefix ?? t("asks.action.off"),
-              },
-            },
-          ]
-        : []),
-      ...(s.ownMessages || row?.ownMessages
-        ? [
-            {
-              key: "ownMessages",
-              label: t("integrations.whatsapp.rows.ownMessages"),
-              ...(row ? { current: onOff(row.ownMessages === true) } : {}),
-              requested: onOff(s.ownMessages === true),
-            },
-          ]
-        : []),
-    ];
-    const member = memberUserId ? memberById(memberUserId) : undefined;
-    const manager =
-      target?.userId && target.userId !== memberUserId
-        ? memberById(target.userId)
-        : undefined;
-    const lines: ReactNode[] = [];
-    if (manager)
-      lines.push(
-        <div key="manager" data-ask-action-wa-manager="" style={muted}>
-          {rich("asks.action.whatsappManager", {
-            member: <Data>{manager.name}</Data>,
-          })}
-        </div>,
-      );
-    // No chat matches: Apply cannot run, so the blocker is the one coloured
-    // line.
-    const waNone = waMember && waChats !== null && waCandidates.length === 0;
-    if (target && !belowStandard(agentAccessOf(target)) && !waNone)
-      lines.push(
-        <div
-          key="shell"
-          data-ask-action-wa-shell=""
-          style={{ ...muted, color: "var(--orange-text)" }}
-        >
-          {t("integrations.whatsapp.rows.shellWarning")}
-        </div>,
-      );
-    if (!waMember)
-      lines.push(
-        <div key="other" data-ask-action-wa-other="" style={muted}>
-          {rich("asks.action.whatsappOtherMember", {
-            member: member ? <Data>{member.name}</Data> : "",
-          })}
-        </div>,
-      );
-    else if (waNone)
-      lines.push(
-        <div
-          key="none"
-          data-ask-action-wa-none=""
-          data-ask-action-blocker=""
-          style={blocker}
-        >
-          {rich("asks.action.whatsappNoMatch", {
-            name: <Data>{s.chatName}</Data>,
-          })}
-        </div>,
-      );
-    else if (waCandidates.length > 1)
-      lines.push(
-        <fieldset
-          key="pick"
-          data-ask-action-wa-pick=""
-          style={{ border: "none", margin: "4px 0 0", padding: 0 }}
-        >
-          <legend style={muted}>
-            {t("integrations.whatsapp.rows.chatPrompt")}
-          </legend>
-          {waCandidates.map((c) => (
-            <label
-              key={c.chat}
-              data-ask-action-chat={c.chat}
-              style={{ display: "flex", gap: 6, alignItems: "baseline" }}
-            >
-              <input
-                type="radio"
-                name={`ask-${askId}-chat`}
-                value={c.chat}
-                checked={waChosen === c.chat}
-                onChange={() => setWaPick(c.chat)}
-              />
-              <span {...noTranslate()}>{candidateLabel(c)}</span>
-              {c.group && (
-                <span style={muted}>
-                  {t("integrations.whatsapp.rows.group")}
-                </span>
-              )}
-            </label>
-          ))}
-        </fieldset>,
-      );
-    if (row && row.agentId !== s.agentId)
-      lines.push(
-        <div key="moves" data-ask-action-wa-moves="" style={muted}>
-          {rich("asks.action.whatsappMoves", {
-            agent: <Data>{agentName(row.agentId)}</Data>,
-          })}
-        </div>,
-      );
-    return {
-      name: `WhatsApp: ${picked ? candidateLabel(picked) : s.chatName}`,
-      loading: waMember && waChats === null,
-      rows,
-      lines,
-      marks: {
-        "data-ask-action-agent": s.agentId,
-        ...(waChosen ? { "data-ask-action-chat-picked": waChosen } : {}),
-      },
-      gone: target ? null : t("asks.action.gone"),
-      noApply: !waMember,
-      waiting: waChosen === null,
-    };
-  }
-
-  // The route's name and app, and a row per key of `set`: the value now
-  // (the default when the route stores no key) and the one asked. Only the
-  // member reads their routes; a route their list no longer has is gone.
-  function messagingRouteView(s: Step<"messaging-route">): ActionView {
-    const isMember =
-      s.app === "discord"
-        ? dcMember
-        : s.app === "telegram"
-          ? tgMember
-          : waMember;
-    const list: { id: string }[] | null =
-      s.app === "discord"
-        ? (dcData?.routes ?? null)
-        : s.app === "telegram"
-          ? (tgData?.routes ?? null)
-          : waRows;
-    const found = list?.find((r) => r.id === s.routeId);
-    const now: Record<string, unknown> | null = !found
-      ? null
-      : s.app === "discord"
-        ? routeNow(found as DiscordRouteWire)
-        : s.app === "telegram"
-          ? telegramRouteNow(found as TelegramRouteWire)
-          : rowNow(found as WhatsAppRoute);
-    const onOff = (v: unknown) => t(v ? "asks.action.on" : "asks.action.off");
-    const agentName = (id: unknown) =>
-      agents.find((a) => a.id === id)?.name ?? String(id);
-    const dc = s.app === "discord";
-    const label = (key: string): string => {
-      switch (key) {
-        case "name":
-          return t("integrations.whatsapp.rows.name");
-        case "agentId":
-          return t("integrations.whatsapp.rows.agent");
-        case "trigger":
-          return t(
-            dc
-              ? "integrations.discord.routes.trigger"
-              : "integrations.whatsapp.rows.trigger",
-          );
-        case "replyMode":
-          return t("integrations.discord.routes.replies");
-        case "prefix":
-          return t("integrations.whatsapp.rows.prefix");
-        case "includeBots":
-          return t("integrations.discord.routes.includeBots");
-        case "react":
-          return t("integrations.discord.routes.react");
-        // As the Integrations page and the whatsapp-route card name it.
-        case "sendDirect":
-          return t("integrations.whatsapp.rows.waitForSend");
-        case "ownMessages":
-          return t("integrations.whatsapp.rows.ownMessages");
-        default:
-          return key;
-      }
-    };
-    const valueOf = (key: string, v: unknown): Value => {
-      const value = String(v);
-      switch (key) {
-        case "agentId":
-          return { value, label: agentName(v) };
-        case "trigger":
-          return {
-            value,
-            label: t(
-              dc
-                ? v === "all"
-                  ? "integrations.discord.routes.trigger.all"
-                  : "integrations.discord.routes.trigger.mention"
-                : v === "all"
-                  ? "integrations.whatsapp.rows.trigger.all"
-                  : "integrations.whatsapp.rows.trigger.mention",
-            ),
-          };
-        case "replyMode":
-          return {
-            value,
-            label: t(
-              v === "bot"
-                ? "integrations.discord.routes.replies.bot"
-                : v === "read"
-                  ? "integrations.discord.routes.replies.read"
-                  : "integrations.discord.routes.replies.ask",
-            ),
-          };
-        case "prefix":
-          return { value, label: value || t("asks.action.off") };
-        case "sendDirect":
-          return { value, label: onOff(!v) };
-        case "includeBots":
-        case "react":
-        case "ownMessages":
-          return { value, label: onOff(v) };
-        default:
-          return { value, label: value };
-      }
-    };
-    const target =
-      typeof s.set.agentId === "string"
-        ? agents.find((a) => a.id === s.set.agentId)
-        : undefined;
-    const member = memberUserId ? memberById(memberUserId) : undefined;
-    const lines: ReactNode[] = [];
-    if (target && !belowStandard(agentAccessOf(target)))
-      lines.push(
-        <div
-          key="shell"
-          data-ask-action-route-shell=""
-          style={{ ...muted, color: "var(--orange-text)" }}
-        >
-          {t(
-            dc
-              ? "integrations.discord.routes.shellWarning"
-              : s.app === "telegram"
-                ? "integrations.telegram.routes.shellWarning"
-                : "integrations.whatsapp.rows.shellWarning",
-          )}
-        </div>,
-      );
-    if (!isMember)
-      lines.push(
-        <div key="other" data-ask-action-route-other="" style={muted}>
-          {rich("asks.action.routeOtherMember", {
-            member: member ? <Data>{member.name}</Data> : "",
-          })}
-        </div>,
-      );
-    const routeName = (found as { name?: string } | undefined)?.name;
-    return {
-      name: t("asks.action.routeName", {
-        app: dc ? "Discord" : s.app === "telegram" ? "Telegram" : "WhatsApp",
-        name: routeName ?? s.routeId,
-      }),
-      rows: Object.entries(s.set).map(([key, value]) => ({
-        key,
-        label: label(key),
-        ...(now ? { current: valueOf(key, now[key]) } : {}),
-        requested: valueOf(key, value),
-        ...(key === "sendDirect" && value === true
-          ? { hint: t("integrations.whatsapp.rows.directHint") }
-          : {}),
-      })),
-      loading: isMember && list === null,
-      lines,
-      marks: { "data-ask-action-route": s.routeId },
-      gone:
-        isMember && list !== null && !found ? t("asks.action.routeGone") : null,
-      noApply: !isMember,
-    };
-  }
-
   // A row per key of `set`: the age now and the one asked (null: off), as
   // the Storage page names them.
   function storageRetentionView(s: Step<"storage-retention">): ActionView {
@@ -2373,375 +1795,6 @@ export function AskActionBlock({
       lines: [],
       marks: {},
       gone: null,
-    };
-  }
-
-  function discordRouteView(s: Step<"discord-route">): ActionView {
-    const target = agents.find((a) => a.id === s.agentId);
-    const agentName = (id: string) =>
-      agents.find((a) => a.id === id)?.name ?? id;
-    const route = dcChosen
-      ? dcRoutes.find(
-          (r) =>
-            r.botId === dcChosen.botId &&
-            r.scope === dcChosen.scope &&
-            r.targetId === dcChosen.targetId,
-        )
-      : undefined;
-    // "#general", "Category Talk" or "Whole server".
-    const placeLabel = (p: DiscordPlace) =>
-      p.scope === "channel"
-        ? `#${p.name}`
-        : p.scope === "category"
-          ? t("integrations.discord.routes.inCategory", { name: p.name })
-          : t("integrations.discord.routes.scope.server");
-    const manyBots = (dcBots?.length ?? 0) > 1;
-    const botName = (botId: string) =>
-      dcBots?.find((b) => b.botId === botId)?.name ?? botId;
-    const onOff = (on: boolean): Value => ({
-      value: on ? "on" : "off",
-      label: on ? t("asks.action.on") : t("asks.action.off"),
-    });
-    const triggerLabel = (v: DiscordRouteTrigger): Value => ({
-      value: v,
-      label: t(
-        v === "all"
-          ? "integrations.discord.routes.trigger.all"
-          : "integrations.discord.routes.trigger.mention",
-      ),
-    });
-    const repliesLabel = (v: DiscordReplyMode): Value => ({
-      value: v,
-      label: t(
-        v === "bot"
-          ? "integrations.discord.routes.replies.bot"
-          : v === "read"
-            ? "integrations.discord.routes.replies.read"
-            : "integrations.discord.routes.replies.ask",
-      ),
-    });
-    const prefixLabel = (v: string | undefined): Value => ({
-      value: v ?? "",
-      label: v ?? t("asks.action.off"),
-    });
-    const rows: Row[] = [
-      {
-        key: "agent",
-        label: t("integrations.whatsapp.rows.agent"),
-        ...(route
-          ? {
-              current: {
-                value: route.agentId,
-                label: agentName(route.agentId),
-              },
-            }
-          : {}),
-        requested: { value: s.agentId, label: target?.name ?? s.agentId },
-      },
-      {
-        key: "replies",
-        label: t("integrations.discord.routes.replies"),
-        ...(route ? { current: repliesLabel(route.replyMode) } : {}),
-        requested: repliesLabel(s.replyMode ?? "ask"),
-      },
-      {
-        key: "trigger",
-        label: t("integrations.discord.routes.trigger"),
-        ...(route ? { current: triggerLabel(route.trigger) } : {}),
-        requested: triggerLabel(s.trigger ?? "mention"),
-      },
-      ...(s.prefix || route?.prefix
-        ? [
-            {
-              key: "prefix",
-              label: t("integrations.whatsapp.rows.prefix"),
-              ...(route ? { current: prefixLabel(route.prefix) } : {}),
-              requested: prefixLabel(s.prefix),
-            },
-          ]
-        : []),
-      ...(s.includeBots || route?.includeBots
-        ? [
-            {
-              key: "includeBots",
-              label: t("integrations.discord.routes.includeBots"),
-              ...(route ? { current: onOff(route.includeBots === true) } : {}),
-              requested: onOff(s.includeBots === true),
-            },
-          ]
-        : []),
-      ...(s.react || route?.react
-        ? [
-            {
-              key: "react",
-              label: t("integrations.discord.routes.react"),
-              ...(route ? { current: onOff(route.react === true) } : {}),
-              requested: onOff(s.react === true),
-            },
-          ]
-        : []),
-    ];
-    const member = memberUserId ? memberById(memberUserId) : undefined;
-    const manager =
-      target?.userId && target.userId !== memberUserId
-        ? memberById(target.userId)
-        : undefined;
-    const lines: ReactNode[] = [];
-    if (manager)
-      lines.push(
-        <div key="manager" data-ask-action-dc-manager="" style={muted}>
-          {rich("asks.action.discordManager", {
-            member: <Data>{manager.name}</Data>,
-          })}
-        </div>,
-      );
-    // No place matches: Apply cannot run, so the blocker is the one coloured
-    // line.
-    const dcNone = dcMember && dcBots !== null && dcPlaces.length === 0;
-    if (target && !belowStandard(agentAccessOf(target)) && !dcNone)
-      lines.push(
-        <div
-          key="shell"
-          data-ask-action-dc-shell=""
-          style={{ ...muted, color: "var(--orange-text)" }}
-        >
-          {t("integrations.discord.routes.shellWarning")}
-        </div>,
-      );
-    if (!dcMember)
-      lines.push(
-        <div key="other" data-ask-action-dc-other="" style={muted}>
-          {rich("asks.action.discordOtherMember", {
-            member: member ? <Data>{member.name}</Data> : "",
-          })}
-        </div>,
-      );
-    else if (dcNone)
-      lines.push(
-        <div
-          key="none"
-          data-ask-action-dc-none=""
-          data-ask-action-blocker=""
-          style={blocker}
-        >
-          {rich("asks.action.discordNoMatch", {
-            name: <Data>{s.placeName}</Data>,
-          })}
-        </div>,
-      );
-    else if (dcPlaces.length > 1)
-      lines.push(
-        <fieldset
-          key="pick"
-          data-ask-action-dc-pick=""
-          style={{ border: "none", margin: "4px 0 0", padding: 0 }}
-        >
-          <legend style={muted}>{t("asks.action.discordPlacePrompt")}</legend>
-          {dcPlaces.map((p) => (
-            <label
-              key={placeKey(p)}
-              style={{ display: "flex", gap: 6, alignItems: "baseline" }}
-            >
-              <input
-                type="radio"
-                name={`ask-${askId}-place`}
-                value={placeKey(p)}
-                checked={
-                  dcChosen !== null && placeKey(dcChosen) === placeKey(p)
-                }
-                onChange={() => setDcPick(placeKey(p))}
-              />
-              <span {...noTranslate()}>{placeLabel(p)}</span>
-              <span style={muted} {...noTranslate()}>
-                {manyBots
-                  ? `${p.guildName} · ${botName(p.botId)}`
-                  : p.guildName}
-              </span>
-            </label>
-          ))}
-        </fieldset>,
-      );
-    if (route && route.agentId !== s.agentId)
-      lines.push(
-        <div key="moves" data-ask-action-dc-moves="" style={muted}>
-          {rich("asks.action.discordMoves", {
-            agent: <Data>{agentName(route.agentId)}</Data>,
-          })}
-        </div>,
-      );
-    return {
-      name: `Discord: ${
-        dcChosen
-          ? dcChosen.scope === "server"
-            ? dcChosen.guildName
-            : placeLabel(dcChosen)
-          : s.placeName
-      }`,
-      loading: dcMember && dcBots === null,
-      rows,
-      lines,
-      marks: {
-        "data-ask-action-agent": s.agentId,
-        ...(dcChosen
-          ? { "data-ask-action-place-picked": placeKey(dcChosen) }
-          : {}),
-      },
-      gone: target ? null : t("asks.action.gone"),
-      noApply: !dcMember,
-      waiting: dcChosen === null,
-    };
-  }
-
-  // The chat picked (one of the chats the bot has seen whose title matches),
-  // and the agent, the replies and the prefix: the value now when the chat
-  // has a route, and the one asked.
-  function telegramRouteView(s: Step<"telegram-route">): ActionView {
-    const target = agents.find((a) => a.id === s.agentId);
-    const agentName = (id: string) =>
-      agents.find((a) => a.id === id)?.name ?? id;
-    const route = tgChosen
-      ? tgRoutes.find((r) => r.chat === tgChosen)
-      : undefined;
-    const chatTitle = (chat: string) =>
-      tgChats?.find((c) => c.chat === chat)?.title ?? chat;
-    const repliesLabel = (v: TelegramReplyMode): Value => ({
-      value: v,
-      label: t(
-        v === "bot"
-          ? "integrations.discord.routes.replies.bot"
-          : v === "read"
-            ? "integrations.discord.routes.replies.read"
-            : "integrations.discord.routes.replies.ask",
-      ),
-    });
-    const prefixLabel = (v: string | undefined): Value => ({
-      value: v ?? "",
-      label: v ?? t("asks.action.off"),
-    });
-    const rows: Row[] = [
-      {
-        key: "agent",
-        label: t("integrations.whatsapp.rows.agent"),
-        ...(route
-          ? {
-              current: {
-                value: route.agentId,
-                label: agentName(route.agentId),
-              },
-            }
-          : {}),
-        requested: { value: s.agentId, label: target?.name ?? s.agentId },
-      },
-      {
-        key: "replies",
-        label: t("integrations.discord.routes.replies"),
-        ...(route ? { current: repliesLabel(route.replyMode) } : {}),
-        requested: repliesLabel(s.replyMode ?? "ask"),
-      },
-      ...(s.prefix || route?.prefix
-        ? [
-            {
-              key: "prefix",
-              label: t("integrations.whatsapp.rows.prefix"),
-              ...(route ? { current: prefixLabel(route.prefix) } : {}),
-              requested: prefixLabel(s.prefix),
-            },
-          ]
-        : []),
-    ];
-    const member = memberUserId ? memberById(memberUserId) : undefined;
-    const manager =
-      target?.userId && target.userId !== memberUserId
-        ? memberById(target.userId)
-        : undefined;
-    const lines: ReactNode[] = [];
-    if (manager)
-      lines.push(
-        <div key="manager" data-ask-action-tg-manager="" style={muted}>
-          {rich("asks.action.telegramManager", {
-            member: <Data>{manager.name}</Data>,
-          })}
-        </div>,
-      );
-    // No chat matches: Apply cannot run, so the blocker is the one coloured
-    // line.
-    const tgNone = tgMember && tgChats !== null && tgCandidates.length === 0;
-    if (target && !belowStandard(agentAccessOf(target)) && !tgNone)
-      lines.push(
-        <div
-          key="shell"
-          data-ask-action-tg-shell=""
-          style={{ ...muted, color: "var(--orange-text)" }}
-        >
-          {t("integrations.telegram.routes.shellWarning")}
-        </div>,
-      );
-    if (!tgMember)
-      lines.push(
-        <div key="other" data-ask-action-tg-other="" style={muted}>
-          {rich("asks.action.telegramOtherMember", {
-            member: member ? <Data>{member.name}</Data> : "",
-          })}
-        </div>,
-      );
-    else if (tgNone)
-      lines.push(
-        <div
-          key="none"
-          data-ask-action-tg-none=""
-          data-ask-action-blocker=""
-          style={blocker}
-        >
-          {rich("asks.action.telegramNoMatch", {
-            name: <Data>{s.chatName}</Data>,
-          })}
-        </div>,
-      );
-    else if (tgCandidates.length > 1)
-      lines.push(
-        <fieldset
-          key="pick"
-          data-ask-action-tg-pick=""
-          style={{ border: "none", margin: "4px 0 0", padding: 0 }}
-        >
-          <legend style={muted}>{t("asks.action.telegramChatPrompt")}</legend>
-          {tgCandidates.map((c) => (
-            <label
-              key={c.chat}
-              style={{ display: "flex", gap: 6, alignItems: "baseline" }}
-            >
-              <input
-                type="radio"
-                name={`ask-${askId}-chat`}
-                value={c.chat}
-                checked={tgChosen === c.chat}
-                onChange={() => setTgPick(c.chat)}
-              />
-              <span {...noTranslate()}>{c.title}</span>
-            </label>
-          ))}
-        </fieldset>,
-      );
-    if (route && route.agentId !== s.agentId)
-      lines.push(
-        <div key="moves" data-ask-action-tg-moves="" style={muted}>
-          {rich("asks.action.telegramMoves", {
-            agent: <Data>{agentName(route.agentId)}</Data>,
-          })}
-        </div>,
-      );
-    return {
-      name: `Telegram: ${tgChosen ? chatTitle(tgChosen) : s.chatName}`,
-      loading: tgMember && tgChats === null,
-      rows,
-      lines,
-      marks: {
-        "data-ask-action-agent": s.agentId,
-        ...(tgChosen ? { "data-ask-action-chat-picked": tgChosen } : {}),
-      },
-      gone: target ? null : t("asks.action.gone"),
-      noApply: !tgMember,
-      waiting: tgChosen === null,
     };
   }
 
@@ -2791,13 +1844,10 @@ export function AskActionBlock({
       case "storage-compress":
         return storageCompressView(step);
       case "whatsapp-route":
-        return whatsappRouteView(step);
       case "discord-route":
-        return discordRouteView(step);
       case "telegram-route":
-        return telegramRouteView(step);
       case "messaging-route":
-        return messagingRouteView(step);
+        return route.viewOf(step);
       case "storage-retention":
         return storageRetentionView(step);
       case "instructions-line":
