@@ -697,10 +697,15 @@ function extractSubstitutions(text: string, prefix = ""): string {
       parts.push(text.slice(i, end + 1));
       i = end;
     } else if (text[i] === "$" && text[i + 1] === "{") {
-      // A ${NAME@P} reference expands its value as a prompt (linePayloads);
-      // the scan goes on inside it, for a $( ) in an operator word.
+      // A ${NAME@P} reference expands its value as a prompt (linePayloads),
+      // and ${N:=w} sets a name; the scan goes on inside it, for a $( ) or
+      // another reference in an operator word.
       const reference = referenceAt(text, i);
-      if (reference && PROMPT_REFERENCE.test(reference)) parts.push(reference);
+      if (
+        reference &&
+        (PROMPT_REFERENCE.test(reference) || assignsDefault(reference))
+      )
+        parts.push(reference);
     } else if (text[i] === "`") {
       const end = text.indexOf("`", i + 1);
       const stop = end === -1 ? text.length - 1 : end;
@@ -3123,17 +3128,31 @@ const TEST_INTEGER_OPERATORS = ["-eq", "-ne", "-lt", "-le", "-gt", "-ge"];
  * values it reads assign, followed through values of values (`y=x=5;
  * $((y))`). `text` holds references as written; `output` marks command output
  * in it. `any`: the text may assign any name, as it holds text the hook does
- * not know (command output, an unknown value).
+ * not know (command output, an unknown value). `texts`: each text it
+ * evaluates that the hook knows, the expanded text and the values it
+ * follows, also when another part is unknown: bash expands the references in
+ * their subscripts, ${N:=w} included.
  */
 function arithmeticTargets(
   text: string,
   output: boolean,
   variables: Variables,
-): { names: Set<string>; any: boolean } {
+): { names: Set<string>; any: boolean; texts: string[] } {
   const names = new Set<string>();
   const seen = new Set<string>();
+  const texts: string[] = [];
+  const followed = new Set<string>();
   let any = output;
   const follow = (expanded: string) => {
+    texts.push(expanded);
+    // A reference the expansion left as written (its name may hold a
+    // value the hook does not know) still gives each value it knows.
+    for (const match of expanded.matchAll(VARIABLE_REFERENCE)) {
+      const name = match[2] ?? match[3];
+      if (!name || followed.has(name)) continue;
+      followed.add(name);
+      for (const value of variables.get(name)?.values ?? []) follow(value.text);
+    }
     const plain = arithmeticText(expanded);
     for (const name of arithmeticAssignments(plain)) names.add(name);
     for (const [name] of plain.matchAll(ARITHMETIC_NAME)) {
@@ -3151,12 +3170,10 @@ function arithmeticTargets(
       else for (const value of variable?.values ?? []) follow(value.text);
     }
   };
-  if (!any) {
-    const expansion = expandVariables({ text }, variables);
-    if (expansion.unknown || expansion.unresolvable) any = true;
-    else for (const result of expansion.results) follow(result.text);
-  }
-  return { names, any };
+  const expansion = expandVariables({ text }, variables);
+  if (expansion.unknown || expansion.unresolvable) any = true;
+  for (const result of expansion.results) follow(result.text);
+  return { names, any, texts };
 }
 
 const ANSI_C_ESCAPES: Record<string, string> = {
@@ -4350,7 +4367,8 @@ function uncachedLinePayloads(line: string): LinePayloads {
   const lists = parseCommands(stripped);
   const variables = lineVariables(stripped);
   const texts: string[] = [];
-  let unknown = dynamicNameSetter(stripped, lists);
+  let unknown =
+    variables.unreadNames === true || dynamicNameSetter(stripped, lists);
   const add = (text: string) => {
     if (text && !texts.includes(text)) texts.push(text);
   };
@@ -4397,12 +4415,24 @@ function uncachedLinePayloads(line: string): LinePayloads {
 /** The ${NAME@P} references in text, also those nested in another
  *  reference's operator word. */
 function promptReferences(text: string): string[] {
+  return nestedReferences(text).filter((ref) => PROMPT_REFERENCE.test(ref));
+}
+
+/** Every ${...} reference in text, also those nested in another
+ *  reference's operator word. */
+function nestedReferences(text: string): string[] {
   const found: string[] = [];
   for (let i = text.indexOf("${"); i !== -1; i = text.indexOf("${", i + 1)) {
     const reference = referenceAt(text, i);
-    if (reference && PROMPT_REFERENCE.test(reference)) found.push(reference);
+    if (reference) found.push(reference);
   }
   return found;
+}
+
+/** ${N=w}, ${N:=w}, ${!N=w} and ${!N:=w}: a reference that sets a name. */
+function assignsDefault(reference: string): boolean {
+  const rest = BRACED_REFERENCE.exec(reference)?.[1] ?? "";
+  return DEFAULT_OPERATOR.exec(rest)?.[1] === "=";
 }
 
 /** The ${...} reference that starts at offset at of text, if one does. */
@@ -4418,7 +4448,6 @@ function referenceAt(text: string, at: number): string | null {
  * (declare -n) counts too.
  */
 function dynamicNameSetter(line: string, lists: ShellWord[][]): boolean {
-  if (/\$\{![A-Za-z_][A-Za-z0-9_]*:?=/.test(line)) return true;
   const dynamic = (word: ShellWord | undefined) =>
     Boolean(word && (word.refs?.length || word.outputAt?.length));
   const nameDynamic = (word: ShellWord) => {
@@ -5783,6 +5812,9 @@ type Variable = {
 type Variables = Map<string, Variable> & {
   untrackedUnknown?: boolean;
   anyName?: boolean;
+  /** The line may set a name the hook cannot read: a ${!N:=w} bash expands,
+   *  or payloads past PAYLOAD_READ_CAP. */
+  unreadNames?: boolean;
   /** Arithmetic may give any name a number. */
   numberAny?: boolean;
   /** The shell's home, for a ~ value that lands inside a word. */
@@ -5829,6 +5861,11 @@ const ANY_NAME_SETTERS = ["eval", "source", "."];
 
 // Past this many values a name, or combinations a target, are unresolvable.
 const VARIABLE_VALUE_CAP = 32;
+// The payload lines (eval, trap, callbacks) one line's names are read
+// through, nested ones included. Each value of an expanding payload is a
+// line, so the reads grow as values to the power of the depth; past the cap
+// the names the line sets are not read, and the line is refused.
+const PAYLOAD_READ_CAP = 256;
 const ASSIGNMENT = /^([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?\+?=/;
 const DECLARATION_BUILTINS = [
   "export",
@@ -6591,9 +6628,11 @@ function collectVariables(
   inherited: Variables,
   depth = 0,
   outer?: Variables,
+  budget = { left: PAYLOAD_READ_CAP },
 ): Variables {
   const variables: Variables = new Map();
   let anyName = false;
+  let unreadNames = false;
   // A name arithmetic assigns may hold a number, which stands as the $()
   // that x=$(( )) gives. When arithmetic may assign any name, every name the
   // line sets may, here and in the end pass (a loop runs it again).
@@ -6611,6 +6650,7 @@ function collectVariables(
     variables.untrackedUnknown = inherited.untrackedUnknown;
     variables.home = inherited.home;
     anyName = false;
+    unreadNames = false;
     numberAny = false;
   };
   reset([]);
@@ -6631,10 +6671,13 @@ function collectVariables(
     variable.values.push(value);
   };
   // The values a word gives, with the flags of the names it reads.
+  // In a payload (eval, trap, a callback) the names of the line it runs in
+  // are visible too.
   const valuesOf = (name: string, word: ValueWord): VariableValue[] => {
+    const names = lookup();
     const { state, unresolvable, unknown, results } = expandVariables(
       word,
-      variables,
+      names,
     );
     const variable = entry(name);
     if (state) variable.state = true;
@@ -6643,9 +6686,7 @@ function collectVariables(
       markUnknown(
         variable,
         Boolean(word.outputAt?.length) ||
-          (word.refs
-            ? expandsUnknown(word.text, word.refs, variables)
-            : unknown),
+          (word.refs ? expandsUnknown(word.text, word.refs, names) : unknown),
       );
     return results;
   };
@@ -6726,26 +6767,48 @@ function collectVariables(
           push(variable, { text: field, raws });
   };
   // ${N:=w} and ${N=w} give N the value w for the rest of the line;
-  // ${!N:=w} gives it to the name N holds.
-  const assignDefaults = (text: string) => {
-    for (const match of text.matchAll(VARIABLE_REFERENCE)) {
-      const name = match[2];
-      if (!name) continue;
-      const rest = BRACED_REFERENCE.exec(match[0])?.[1] ?? "";
-      const operator = DEFAULT_OPERATOR.exec(rest);
-      if (operator?.[1] !== "=") continue;
-      if (match[1] === "!") anyName = true;
-      else if (/\$\(|`/.test(operator[2])) markUnknown(entry(name));
-      else assign(name, { text: operator[2] });
+  // ${!N:=w} gives it to the name N holds. Only the references bash
+  // expands count, also those nested in an operator word: one in '...' or
+  // a quoted heredoc is data.
+  const assignDefaults = (references: string[]) => {
+    for (const reference of references) {
+      const match = /^\$\{(!?)([A-Za-z_][A-Za-z0-9_]*)/.exec(reference);
+      if (!match || !assignsDefault(reference)) continue;
+      const value = DEFAULT_OPERATOR.exec(
+        BRACED_REFERENCE.exec(reference)![1],
+      )![2];
+      if (match[1] === "!") anyName = unreadNames = true;
+      else if (/\$\(|`/.test(value)) markUnknown(entry(match[2]));
+      else assign(match[2], { text: value });
     }
+  };
+  // The references bash expands in a word, with those nested in them.
+  const wordReferences = (word: ShellWord) => {
+    const found = new Set<number>();
+    for (const ref of word.refs ?? []) {
+      const reference = referenceAt(word.text, ref.at);
+      if (!reference) continue;
+      const end = ref.at + reference.length;
+      for (
+        let i = ref.at;
+        i !== -1 && i < end;
+        i = word.text.indexOf("${", i + 1)
+      )
+        found.add(i);
+    }
+    return [...found].flatMap((at) => referenceAt(word.text, at) ?? []);
   };
   const numberEverything = () => {
     numberAny = true;
     for (const name of [...variables.keys()]) assign(name, { text: "$()" });
   };
   const lookup = () => (outer ? withOuter(variables, outer) : variables);
+  // Bash expands a subscript in arithmetic text also when the text was
+  // quoted (unset 'a[${N:=w}]'), and in each value arithmetic reads.
   const assignArithmetic = (text: string, output: boolean) => {
     const targets = arithmeticTargets(text, output, lookup());
+    for (const evaluated of [text, ...targets.texts])
+      assignDefaults(nestedReferences(evaluated));
     for (const name of targets.names) assign(name, { text: "$()" });
     if (targets.any) numberEverything();
   };
@@ -6765,33 +6828,67 @@ function collectVariables(
     if (
       expansion.unresolvable ||
       (expansion.unknown && unknownMayNameElement(word.text, names))
-    ) {
+    )
       numberEverything();
-      return;
-    }
+    // The subscripts of the values the hook knows still count: they may
+    // hold a ${N:=w}.
     for (const result of expansion.results)
       for (const part of subscripts(result.text)) assignArithmetic(part, false);
   };
   // A line bash runs later in this shell (an eval payload, a trap, a mapfile
   // callback): the names it sets may hold anything, and its setters count.
-  const readLine = (word: ShellWord | undefined, text?: string) => {
+  // A word that expands may run any text, so any name may be set. Its text
+  // as written and each value the hook knows of a name it references are
+  // still read as lines, for the ${N:=w} in them: a value left unknown
+  // (cmd='${N:=w}', read as a reference) still gives the text bash runs.
+  const readLine = (
+    word: ShellWord | undefined,
+    text?: string,
+    expanding = word && expands(word),
+  ) => {
     if (!word) return;
-    if (expands(word) || depth >= 4) {
+    if (depth >= 4) {
       anyName = true;
       return;
     }
+    const written = text ?? word.text;
+    const lines = [written];
+    if (expanding) {
+      anyName = true;
+      const names = lookup();
+      for (const match of written.matchAll(VARIABLE_REFERENCE))
+        for (const value of names.get(match[2] ?? match[3] ?? "")?.values ?? [])
+          if (!lines.includes(value.text)) lines.push(value.text);
+    }
+    for (const line of lines) readPayload(line);
+  };
+  const readPayload = (line: string) => {
+    if (--budget.left < 0) {
+      anyName = unreadNames = true;
+      return;
+    }
     const payload: ShellSyntax[] = [];
-    parseCommands(stripHeredocBodies(text ?? word.text), false, true, payload);
+    parseCommands(stripHeredocBodies(line), false, true, payload);
     const inner = collectVariables(
       payload,
       new Map(),
       depth + 1,
       outer ? withOuter(variables, outer) : variables,
+      budget,
     );
-    for (const name of inner.keys()) evalMaySet(entry(name));
+    // The payload runs in this shell: the values it gives stay possible.
+    for (const [name, set] of inner) {
+      const variable = entry(name);
+      evalMaySet(variable);
+      if (set.opaque) markUnknown(variable);
+      if (set.state) variable.state = true;
+      if (set.unresolvable) variable.unresolvable = true;
+      for (const value of set.values) push(variable, value);
+    }
     if (inner.numberAny) numberEverything();
     if (inner.untrackedUnknown) variables.untrackedUnknown = true;
     if (inner.anyName) anyName = true;
+    if (inner.unreadNames) unreadNames = true;
   };
   // NAME=( ... ) arrives as `NAME=`, then a ( operator, then the elements.
   const visit = (nodes: ShellSyntax[]) => {
@@ -6800,7 +6897,7 @@ function collectVariables(
       if (!("words" in node)) continue;
       for (const substitution of node.substitutions) visit(substitution);
       for (const word of node.words) {
-        assignDefaults(word.text);
+        assignDefaults(wordReferences(word));
         assignWordArithmetic(word);
         // {NAME}> and the like give NAME a file descriptor number.
         const fd = /^\{([A-Za-z_][A-Za-z0-9_]*)\}$/.exec(word.text);
@@ -6808,7 +6905,6 @@ function collectVariables(
           assign(fd[1], { text: "$()" });
       }
       for (const body of node.arithmetic ?? []) {
-        assignDefaults(body);
         assignArithmetic(body, body.includes("$()"));
       }
       const words = node.words.filter((word) => !word.redirect);
@@ -6946,12 +7042,11 @@ function collectVariables(
         if (candidate.name === "eval") {
           // A literal payload: the names it sets, and its setters.
           const args = candidate.args.filter((word) => !word.redirect);
-          if (args.some((word) => word.dynamic) || depth >= 4) anyName = true;
-          else
-            readLine(
-              args[0] ?? { text: "", quoted: false },
-              args.map((word) => word.text).join(" "),
-            );
+          readLine(
+            args[0] ?? { text: "", quoted: false },
+            args.map((word) => word.text).join(" "),
+            args.some((word) => word.dynamic || expands(word)),
+          );
         } else if (ANY_NAME_SETTERS.includes(candidate.name)) anyName = true;
       }
       if (opensArray) {
@@ -7023,6 +7118,7 @@ function collectVariables(
   }
   if (numberAny) numberEverything();
   variables.numberAny = numberAny;
+  variables.unreadNames = unreadNames;
   if (anyName) {
     // eval and source can set any name: only the names Isomux sets and the
     // shell's own HOME and TMPDIR keep what the hook knows of them.

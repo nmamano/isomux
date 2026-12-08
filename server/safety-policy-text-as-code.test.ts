@@ -178,6 +178,89 @@ describe("a payload bash runs is checked as the command it runs", () => {
       PROTECTED,
       String.raw`PS1='\[$(echo hi)\]' bash -i`,
     ],
+    // ${N:=w} gives N the word w after its expansion (task d37ed549).
+    [
+      "d='$'; : ${PS4:=$d(" + DEL + ")}; set -x; true",
+      PROTECTED,
+      "d='$'; : ${PS4:=$d(echo hi)}; set -x; true",
+    ],
+    [
+      "d='$'; : \"${PS4:=${d}(" + DEL + ')}"; set -x; true',
+      PROTECTED,
+      "d='$'; : \"${PS4:=${d}(echo hi)}\"; set -x; true",
+    ],
+    [
+      "d='$'; z=${PS4=$d(" + DEL + ")} true; set -x; true",
+      PROTECTED,
+      "d='$'; z=${PS4=$d(echo hi)} true; set -x; true",
+    ],
+    // Also one nested in another reference's operator word.
+    [
+      "d='$'; : \"${a:-${PS4:=$d(" + DEL + ')}}"; set -x; true',
+      PROTECTED,
+      "d='$'; : \"${a:-${PS4:=$d(echo hi)}}\"; set -x; true",
+    ],
+    [
+      "d='$'; : <<X\n${a:-${PS4:=$d(" + DEL + ")}}\nX\nset -x; true",
+      PROTECTED,
+      "d='$'; : <<X\n${a:-${PS4:=$d(echo hi)}}\nX\nset -x; true",
+    ],
+    // Bash expands an element subscript again where it reads a word as a
+    // name or as arithmetic: quoted text there is not data.
+    [
+      "d='$'; unset 'a[${PS4:=$d(" + DEL + ")}]'; set -x; true",
+      PROTECTED,
+      "d='$'; unset 'a[${PS4:=$d(echo hi)}]'; set -x; true",
+    ],
+    [
+      "d='$'; x='a[${PS4:=$d(" + DEL + ")}]'; : $(( x )); set -x; true",
+      PROTECTED,
+      "d='$'; x='a[${PS4:=$d(echo hi)}]'; : $(( x )); set -x; true",
+    ],
+    [
+      "d='$'; x='${PS4:=$d(" + DEL + ')}\'; unset "a[$x]"; set -x; true',
+      PROTECTED,
+      "d='$'; x='${PS4:=$d(echo hi)}'; unset \"a[$x]\"; set -x; true",
+    ],
+    [
+      "d='$'; x='${PS4:=$d(" + DEL + ')}\'; test -v "a[$x]"; set -x; true',
+      PROTECTED,
+      "d='$'; x='${PS4:=$d(echo hi)}'; test -v \"a[$x]\"; set -x; true",
+    ],
+    // A payload the shell runs later in the same shell.
+    [
+      "d='$'; eval ': ${PS4:=$d(" + DEL + ")}'; set -x; true",
+      PROTECTED,
+      "d='$'; eval ': ${PS4:=$d(echo hi)}'; set -x; true",
+    ],
+    [
+      "d='$'; trap ': ${PS4:=$d(" + DEL + ")}' DEBUG; set -x; true",
+      PROTECTED,
+      "d='$'; trap ': ${PS4:=$d(echo hi)}' DEBUG; set -x; true",
+    ],
+    [
+      "d='$'; mapfile -C ': ${PS4:=$d(" +
+        DEL +
+        ")}' -c 1 z <<< q; set -x; true",
+      PROTECTED,
+      "d='$'; mapfile -C ': ${PS4:=$d(echo hi)}' -c 1 z <<< q; set -x; true",
+    ],
+    // An eval word that expands is code too, at any depth.
+    [
+      "d='$'; eval \": \\${PS4:=$d(" + DEL + ')}"; set -x; true',
+      PROTECTED,
+      "d='$'; eval \": \\${PS4:=$d(echo hi)}\"; set -x; true",
+    ],
+    [
+      "d='$'; eval 'eval \": \\${PS4:=$d(" + DEL + ")}\"'; set -x; true",
+      PROTECTED,
+      "d='$'; eval 'eval \": \\${PS4:=$d(echo hi)}\"'; set -x; true",
+    ],
+    [
+      "d='$'; cmd=': ${PS4:=$d(" + DEL + ')}\'; eval "$cmd"; set -x; true',
+      PROTECTED,
+      "d='$'; cmd=': ${PS4:=$d(echo hi)}'; eval \"$cmd\"; set -x; true",
+    ],
 
     // PROMPT_COMMAND is a command line, each element of the array form too.
     [
@@ -385,6 +468,40 @@ describe("a value bash runs that the hook cannot read fails closed", () => {
     'read -r "$n" < f; set -x; true',
     'export "$n=x"',
     ": ${!n:=x}",
+    // ${!n=x} and ${!n:=x} wherever bash expands them (task d37ed549).
+    ": ${!n=x}",
+    'echo "${!n:=x}"',
+    "cat <<X\n${!n:=x}\nX",
+    ": $(( ${!n:=1} ))",
+    ": ${a:-${!n:=x}}",
+    ': "${a:-${!n:=x}}"',
+    "eval ': ${!n:=x}'",
+    "[[ ${!n:=x} ]]",
+    ": $(: ${!n:=x})",
+    ": <(: ${!n:=x})",
+    "for i in ${!n:=x}; do :; done",
+    "case ${!n:=x} in *) ;; esac",
+    "a[${!n:=1}]=2",
+    "x=${!n:=x} true",
+    // A subscript bash expands again, also in quoted text.
+    "unset 'a[${!n:=x}]'",
+    "test -v 'a[${!n:=x}]'",
+    "[[ -v 'a[${!n:=x}]' ]]",
+    "printf -v 'a[${!n:=x}]' %s v",
+    "read 'a[${!n:=x}]' <<< v",
+    "declare 'a[${!n:=x}]=v'",
+    "let 'a[${!n:=1}]=2'",
+    "(( 'a[${!n:=1}]' ))",
+    "x='${!n:=x}'; unset \"a[$x]\"",
+    'x=\'a[\'; x2="$x\\${!n:=v}]"; unset "$x2"',
+    // A value a payload gives from a value the hook does not know.
+    "d=$(cat f); eval ': ${PS4:=$d}'; set -x; true",
+    "d=$(cat f); trap ': ${PS4:=$d}' DEBUG; set -x; true",
+    "read -r d < f; eval ': ${PS4:=$d}'; set -x; true",
+    "eval 'd=$(cat f)'; eval ': ${PS4:=$d}'; set -x; true",
+    "d=$(cat f); eval 'PS4=$d'; set -x; true",
+    // The nested form of task d37ed549's report: \$( leaves w unread.
+    ': "${a:-${PS4:=\\$(cat f)}}"; set -x; true',
     // Options end at the first operand: a later -p or -f is a name.
     'declare "$n=x" -p; set -x; true',
     'export "$n=x" -f',
@@ -447,5 +564,23 @@ describe("common use stays allowed", () => {
     "echo '${y@P}'",
     "echo \\${y@P}",
     "cat <<'X'\n${y@P}\nX",
+    // A ${!y:=} that bash does not expand is data (task d37ed549).
+    "echo 'a ${!y:=} b' > /tmp/out.txt",
+    "printf '%s\\n' 'namerefs, ${!y:=}, joins'",
+    "cat > /tmp/out.txt <<'EOF'\nbody ${!y:=}\nEOF",
+    'echo "a \\${!y:=} b"',
+    "echo a \\${!y:=} b",
+    "y=PS4; echo '${!y:=x}'; set -x; true",
   ])("allows %p", (command) => expect(decide(command).decision).toBe("allow"));
+});
+
+describe("payloads that run payloads", () => {
+  // Each value of v is an eval of v again: reading every value at every
+  // depth grows as (values)^depth. The hook must still decide within the
+  // test's timeout (task d37ed549).
+  it("reach a decision", () => {
+    const values = Array.from({ length: 5 }, (_, i) => `'eval "$v" #${i}'`);
+    const command = `for v in ${values.join(" ")}; do :; done; eval "$v"`;
+    expect(decide(command).decision).toBe("deny");
+  });
 });
