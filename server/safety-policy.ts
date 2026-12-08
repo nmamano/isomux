@@ -5666,53 +5666,72 @@ function denyUnverifiablePath(toolName: string, rule: string): PolicyDecision {
   );
 }
 
+// Whitespace an engine may strip around a patch line: JS \s, plus U+0085,
+// which Rust's str::trim (Codex's parser) strips and JS does not. To find a
+// line's kind, stripping more than an engine only adds paths or accepts a
+// patch it then rejects; a path itself is read both ways (patchHeaderPaths).
+const PATCH_TRIM = /^[\s\u0085]+|[\s\u0085]+$/g;
+const patchTrim = (text: string) => text.replace(PATCH_TRIM, "");
+// The file a header names, as each engine reads it: OpenCode trims the path
+// with JS trim, Codex with Rust's. Both are checked when they differ, for
+// example around a U+0085. Null when one is empty or holds a NUL.
+function patchHeaderPaths(rest: string): string[] | null {
+  const paths = [...new Set([rest.trim(), patchTrim(rest)])];
+  return paths.every((path) => path && !path.includes("\0")) ? paths : null;
+}
+// OpenCode's heredoc wrapper: `<<'EOF'` or `cat <<EOF` around the patch.
+const PATCH_HEREDOC = /^(?:cat\s+)?<<(['"]?)(\w+)\1\s*\n([\s\S]*?)\n\2\s*$/;
+
 /**
- * Paths named by Codex's apply_patch envelope.
+ * Paths named by a patch: Codex's apply_patch envelope and OpenCode's patch
+ * tool.
  *
- * Patch content is data, not shell text. Only control headers at the start of
- * a line name files. A move touches both its Update source and destination.
- * Null means the envelope does not identify a complete, supported path set;
- * the caller denies that as unverifiable rather than treating it as a runtime
- * checker fault.
+ * Patch content is data, not shell text. The text is read as the engines
+ * read it: trimmed, unwrapped from a heredoc, one "\r" dropped per line, and
+ * each control line matched after its leading whitespace is stripped, so an
+ * indented header cannot hide a file. A move touches both its Update source and
+ * destination. Null means the envelope does not identify a complete,
+ * supported path set; the caller denies that as unverifiable rather than
+ * treating it as a runtime checker fault.
  */
 function extractApplyPatchPaths(patch: unknown): string[] | null {
   if (typeof patch !== "string") return null;
-  const lines = patch.split("\n");
-  if (lines[0] !== "*** Begin Patch") return null;
-  if (lines.at(-1) !== "*** End Patch") return null;
+  const text = patchTrim(patch);
+  const lines = (text.match(PATCH_HEREDOC)?.[3] ?? text)
+    .split("\n")
+    .map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line));
+  if (patchTrim(lines[0]) !== "*** Begin Patch") return null;
+  if (lines.length < 2 || patchTrim(lines.at(-1)!) !== "*** End Patch")
+    return null;
   const paths: string[] = [];
   let section: "add" | "delete" | "update" | null = null;
   let movedCurrentUpdate = false;
-  for (const line of lines.slice(1, -1)) {
-    const header = line.match(/^\*\*\* (Add|Delete|Update) File: (.+)$/);
+  for (const raw of lines.slice(1, -1)) {
+    const line = raw.replace(/^[\s\u0085]+/, "");
+    const header = line.match(/^\*\*\* (Add|Delete|Update) File: ([^]+)$/);
     if (header) {
-      const path = header[2].trim();
-      if (!path || path.includes("\0")) return null;
+      const named = patchHeaderPaths(header[2]);
+      if (!named) return null;
       const operation = header[1];
       if (operation === "Add") section = "add";
       else if (operation === "Delete") section = "delete";
       else if (operation === "Update") section = "update";
       else return null;
       movedCurrentUpdate = false;
-      paths.push(path);
+      paths.push(...named);
       continue;
     }
-    const move = line.match(/^\*\*\* Move to: (.+)$/);
+    const move = line.match(/^\*\*\* Move to: ([^]+)$/);
     if (move) {
-      const path = move[1].trim();
-      if (
-        section !== "update" ||
-        movedCurrentUpdate ||
-        !path ||
-        path.includes("\0")
-      ) {
-        return null;
-      }
+      const named = patchHeaderPaths(move[1]);
+      if (section !== "update" || movedCurrentUpdate || !named) return null;
       movedCurrentUpdate = true;
-      paths.push(path);
+      paths.push(...named);
       continue;
     }
-    if (line.startsWith("*** ") && line !== "*** End of File") return null;
+    const control = raw.trimEnd();
+    if (control.startsWith("*** ") && control !== "*** End of File")
+      return null;
   }
   return paths.length > 0 ? paths : null;
 }

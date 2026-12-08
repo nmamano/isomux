@@ -206,6 +206,39 @@ describe("the safety plugin", () => {
     }
   });
 
+  // The shape of a refused 2.4.4 call (task 027105af): patchText ends with a
+  // newline after "*** End Patch", and the header names a repository file
+  // by absolute path, then by relative path. Every reading:
+  // safety-policy-patch.test.ts.
+  it("reads the patch tool's own shape, a trailing newline", async () => {
+    const hooks = await loaded(repo);
+    const patchText = (path: string) =>
+      [
+        "*** Begin Patch",
+        `*** Update File: ${path}`,
+        "@@",
+        ' describe("payloads that run payloads", () => {',
+        "+  const evaluateInChild = (command: string) => {",
+        "*** End Patch",
+        "",
+      ].join("\n");
+    const relative = "server/safety-policy-text-as-code.test.ts";
+    for (const path of [join(repo, relative), relative])
+      expect(
+        await verdict(hooks, "patch", { patchText: patchText(path) }),
+        path,
+      ).toBe("allow");
+    // A state file is denied by the same rule as without the newline, not
+    // as an unreadable patch.
+    const state = patchText(join(STATE_ROOT, "agents.json"));
+    const denied = await verdict(hooks, "patch", { patchText: state });
+    const plain = await verdict(hooks, "patch", {
+      patchText: state.replace(/\n$/, ""),
+    });
+    expect(plain).toStartWith("BLOCKED");
+    expect(denied).toBe(plain);
+  });
+
   // 2.2.5 runs a call to a "bash" tool as shell (plugin/tool-input-repair.ts).
   // That rename is another plugin's hook, so the check does not rely on the
   // hook order to see "shell".
