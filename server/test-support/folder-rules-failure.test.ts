@@ -2,20 +2,29 @@
 // Q3), through the real server: a route answers a 500 with the failure code
 // and no folder text, and writes nothing; every start refuses (a session, an
 // app, a schedule run); no caller writes because of the failure (a pack save
-// moves no agent at a folder stop and stops no app; a manager change and a
-// revive are refused). The failure is planted as a folder-facts-invalid
+// moves no agent at a folder stop; a manager change and a revive are
+// refused), but the app stop sweep fails closed: it stops the app and logs
+// the failure (task 8a1ad81d). The failure is planted as a folder-facts-invalid
 // that always fires, so only the folder decisions fail. The pure parts are
 // in member-ceiling.test.ts (3a, 3b, 3e), lockdown.test.ts (4a) and
 // agent-host-move.test.ts (3c, between hosts).
 
-import { afterEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync } from "fs";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { startTestServer, type TestServer } from "./harness.ts";
 import { FakeBackend } from "./fake-backend.ts";
 import { expectWordedText } from "./worded.ts";
 import { getUserByName } from "../users.ts";
+import { STATE_ROOT } from "../config.ts";
+import { LOCKDOWN_APPS_FILE, LOCKDOWN_WAITING_APPS_FILE } from "../lockdown.ts";
 import {
   restoreShippedCedarPolicies,
   setCedarPoliciesForTest,
@@ -208,6 +217,35 @@ const FOLDER_PACK: MemberPack = {
     membersChat: "read",
   },
   agentCeiling: "folder",
+};
+
+// Every console line while `run` runs, each as one string.
+async function consoleLines(run: () => Promise<void>): Promise<string[]> {
+  const lines: string[] = [];
+  const keep = (...args: unknown[]) => {
+    lines.push(args.map((a) => String(a)).join(" "));
+  };
+  const spies = [
+    spyOn(console, "log").mockImplementation(keep),
+    spyOn(console, "warn").mockImplementation(keep),
+    spyOn(console, "error").mockImplementation(keep),
+  ];
+  try {
+    await run();
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
+  return lines;
+}
+
+// The log record of a swept app: some line names the app and the failure
+// code, and no line that names the app holds its folder.
+const sweepLog = (lines: string[], app: string, cwd: string) => {
+  const named = lines.filter((l) => l.includes(app));
+  return {
+    named: named.some((l) => l.includes(FACTS_INVALID)),
+    leaksPath: named.some((l) => l.includes(cwd)),
+  };
 };
 
 describe("the routes answer a failure with a 500 and write nothing", () => {
@@ -415,37 +453,27 @@ describe("a failure starts nothing", () => {
 });
 
 describe("a failure writes nothing", () => {
-  // 3a and 4: a pack save moves no agent at a folder stop and stops no app.
-  // Stray keeps a folder that is not its room's, which the rules refuse
-  // under a pack: with the rules back, the next save moves it to Office
-  // (the enabling condition, and the time the moves take). MUTANT: the
-  // ceiling reads the failure as a refusal (dies: Stray moves at the first
-  // save), or stopAppsThatMayNotRun does (dies: the app stops).
-  it("a pack save keeps the member's agents at Folder and their app running", async () => {
+  // 3a: a pack save moves no agent at a folder stop. Stray keeps a folder
+  // that is not its room's, which the rules refuse under a pack: with the
+  // rules back, the next save moves it to Office (the enabling condition,
+  // and the time the moves take). MUTANT: the ceiling reads the failure as
+  // a refusal (dies: Stray moves at the first save).
+  it("a pack save keeps the member's agents at Folder", async () => {
     const o = await office();
     const roomFolder = await setRoomFolder(o);
     const folded = await spawn(o, "Folded", "Casey", roomFolder);
     const stray = await spawn(o, "Stray", "Casey", freshFolder());
     await lower(o, folded, "folder");
     await lower(o, stray, "folder");
-    const reg = await asSession(o, o.casey, "POST", "/api/apps", {
-      name: "casey-app",
-      command: "bun run serve.ts",
-      cwd: freshFolder(),
-    });
-    expect(reg.status).toBe(201);
-    const calls = o.srv.appSupervisor.calls;
-    const mark = calls.length;
     const seen = () => ({
       folded: agentOf(o, folded.id).access,
       stray: agentOf(o, stray.id).access,
-      stops: calls.slice(mark).filter((c) => c.startsWith("stop:")),
     });
     plantFolderFailure();
     expect((await packCasey(o, FOLDER_PACK)).status).toBe(200);
     // The moves run after the answer.
     await Bun.sleep(100);
-    expect(seen()).toEqual({ folded: "folder", stray: "folder", stops: [] });
+    expect(seen()).toEqual({ folded: "folder", stray: "folder" });
     takeFolderFailures();
     restoreRules();
     expect(
@@ -460,7 +488,7 @@ describe("a failure writes nothing", () => {
       () => agentOf(o, stray.id).access === "office",
       "Stray moved to Office",
     );
-    expect(seen()).toEqual({ folded: "folder", stray: "office", stops: [] });
+    expect(seen()).toEqual({ folded: "folder", stray: "office" });
   });
 
   // 3c: a manager change to a member with a pack is refused, and the
@@ -529,5 +557,112 @@ describe("a failure writes nothing", () => {
       ).status,
     ).toBe(200);
     expect(agentOf(o, old.id).access).toBe("folder");
+  });
+});
+
+describe("the app stop sweep fails closed", () => {
+  // 4 (task 8a1ad81d): a pack save that keeps apps write stops the
+  // member's app when the folder rules fail, and logs the app with the
+  // failure code (no folder). With the rules back, the same save stops
+  // nothing: the stop came from the failure, not from the save. MUTANT:
+  // the sweep skips a failure (dies on the stops), or logs no code (dies on
+  // the log).
+  it("a pack save stops the member's app and logs the failure", async () => {
+    const o = await office();
+    const cwd = freshFolder();
+    const reg = await asSession(o, o.casey, "POST", "/api/apps", {
+      name: "casey-app",
+      command: "bun run serve.ts",
+      cwd,
+    });
+    expect(reg.status).toBe(201);
+    const calls = o.srv.appSupervisor.calls;
+    let mark = calls.length;
+    const stops = () => calls.slice(mark).filter((c) => c.startsWith("stop:"));
+    plantFolderFailure();
+    const lines = await consoleLines(async () => {
+      expect((await packCasey(o, FOLDER_PACK)).status).toBe(200);
+    });
+    expect({
+      stops: stops(),
+      log: sweepLog(lines, "casey-app", cwd),
+    }).toEqual({
+      stops: ["stop:casey-app"],
+      log: { named: true, leaksPath: false },
+    });
+    takeFolderFailures();
+    restoreRules();
+    expect(
+      (await asSession(o, o.casey, "POST", "/api/apps/casey-app/start", {}))
+        .status,
+    ).toBeLessThan(300);
+    mark = calls.length;
+    expect((await packCasey(o, FOLDER_PACK)).status).toBe(200);
+    expect(stops()).toEqual([]);
+  });
+
+  // 4 and 4a at boot: the boot sweep stops a running app on a failure, and
+  // an app the lock stopped stays stopped and keeps waiting for its start
+  // (a failure is no refusal). With the rules back, the next boot starts
+  // the waiting app. MUTANT: the boot sweep skips a failure (dies on
+  // stop:dash), or the lock start reads the failure as a refusal (dies on
+  // the waiting file: the app drops out of it).
+  it("a boot stops a running app and keeps a lock-stopped app waiting", async () => {
+    const o = await office();
+    const dashCwd = freshFolder();
+    for (const [name, cwd] of [
+      ["dash", dashCwd],
+      ["held", freshFolder()],
+    ])
+      expect(
+        (
+          await asOwner(o, "POST", "/api/apps", {
+            name,
+            command: "bun run serve.ts",
+            cwd,
+          })
+        ).status,
+      ).toBe(201);
+    expect(
+      (await asOwner(o, "POST", "/api/apps/held/stop", {})).status,
+    ).toBeLessThan(300);
+    writeFileSync(
+      join(STATE_ROOT, LOCKDOWN_APPS_FILE),
+      JSON.stringify(["held"]),
+    );
+    const waiting = join(STATE_ROOT, LOCKDOWN_WAITING_APPS_FILE);
+    const waitingNames = () =>
+      existsSync(waiting)
+        ? (JSON.parse(readFileSync(waiting, "utf8")) as string[])
+        : null;
+    const calls = o.srv.appSupervisor.calls;
+    let mark = calls.length;
+    // What happened to dash (a stop) and to held (a start).
+    const acts = () =>
+      calls
+        .slice(mark)
+        .filter((c) => c === "stop:dash" || /^(start|restart):held$/.test(c));
+    plantFolderFailure();
+    let booted = o.srv;
+    const lines = await consoleLines(async () => {
+      booted = server = await o.srv.restart();
+    });
+    expect({
+      acts: acts(),
+      waiting: waitingNames(),
+      log: sweepLog(lines, "dash", dashCwd),
+    }).toEqual({
+      acts: ["stop:dash"],
+      waiting: ["held"],
+      log: { named: true, leaksPath: false },
+    });
+    takeFolderFailures();
+    restoreRules();
+    mark = calls.length;
+    server = await booted.restart();
+    expect({ acts: acts(), waiting: waitingNames() }).toEqual({
+      acts: ["start:held"],
+      waiting: null,
+    });
   });
 });

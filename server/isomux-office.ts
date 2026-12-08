@@ -59,7 +59,10 @@ import {
   isFolderFailure,
   stateFolderRefusal,
 } from "./agent-folder-rules.ts";
-import { FolderRulesFailedError } from "./policy/folders.ts";
+import {
+  FolderRulesFailedError,
+  type FolderFailure,
+} from "./policy/folders.ts";
 import { isPolicyFailure } from "./policy/schedules.ts";
 import { createMemberCeiling } from "./member-ceiling.ts";
 import { AppSupervisorError } from "./app-supervisor.ts";
@@ -1664,16 +1667,16 @@ function appOwnerGone(userId: string | null | undefined): boolean {
 }
 
 // Whether app `app` may run: its owner's pack allows apps, and its folder is
-// not inside the office state (agent-folder-rules.ts). "unknown": the pack
-// allows it and the folder rules made no choice (a policy core failure):
-// nothing starts it, and nothing stops it for that.
+// not inside the office state (agent-folder-rules.ts). A FolderFailure: the
+// pack allows it and the folder rules made no choice (a policy core
+// failure): nothing starts it, and the stop sweep stops it.
 function appMayRun(app: {
   userId?: string | null;
   cwd: string;
-}): boolean | "unknown" {
+}): boolean | FolderFailure {
   if (!appsMayRunFor(app.userId)) return false;
   const inState = stateFolderRefusal(resolveCwd(app.cwd), STATE_ROOT);
-  if (isFolderFailure(inState)) return "unknown";
+  if (isFolderFailure(inState)) return inState;
   return inState === null;
 }
 
@@ -1738,9 +1741,10 @@ function turnOffSchedulesAbovePack(which: (job: Cronjob) => boolean): void {
   }
 }
 
-// Stops each app among `which` whose owner's pack has no apps write, or whose
-// folder is inside the office state. At boot for every app: an app unit is
-// enabled, so a reboot starts it again.
+// Stops each app among `which` whose owner's pack has no apps write, whose
+// folder is inside the office state, or whose folder the rules could not
+// check (a policy core failure, logged). At boot for every app: an app unit
+// is enabled, so a reboot starts it again.
 function stopAppsThatMayNotRun(which: (app: AppRecord) => boolean): void {
   let apps: ReturnType<typeof appRegistry.list>;
   try {
@@ -1750,8 +1754,14 @@ function stopAppsThatMayNotRun(which: (app: AppRecord) => boolean): void {
     return;
   }
   for (const app of apps) {
-    // A failure of the folder rules stops nothing (appMayRun "unknown").
-    if (!which(app) || appMayRun(app) !== false) continue;
+    if (!which(app)) continue;
+    const mayRun = appMayRun(app);
+    if (mayRun === true) continue;
+    // Fails closed: no rule allows the app to run. No folder path in the log.
+    if (mayRun !== false)
+      console.error(
+        `[ceiling] the folder rules made no choice for the app ${app.name} (${mayRun.failure}), so it stops.`,
+      );
     try {
       appSupervisor.stop(app.name);
     } catch (err) {
@@ -3423,7 +3433,10 @@ function startAppsAfterLock(reachable: (name: string) => boolean): void {
       lockdownApps(appSupervisor),
       (name) => {
         const app = appRegistry.get(name);
-        return app ? appMayRun(app) : appsMayRunFor(undefined);
+        if (!app) return appsMayRunFor(undefined);
+        // A failure keeps the app waiting; false would drop it for good.
+        const mayRun = appMayRun(app);
+        return typeof mayRun === "boolean" ? mayRun : "unknown";
       },
       reachable,
     );
