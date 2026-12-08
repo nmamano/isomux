@@ -2817,8 +2817,8 @@ type EvaluationMemo = {
   linePayloads: Map<string, LinePayloads>;
   /** Set when a word list's wrappers took more than WRAPPER_STEP_CAP steps. */
   pastWrapperCap: boolean;
-  /** Set when a line reads more than PAYLOAD_LINE_CAP lines. */
-  pastLineCap: boolean;
+  /** The payloads and payload text the line has left (spendPayload). */
+  payloads: FindBudget;
 };
 let memo: EvaluationMemo | null = null;
 
@@ -2872,8 +2872,9 @@ let closeMemo: { cmd: string; ends: Map<string, number> } = {
 };
 let closeDepth = 0;
 
-/** Brackets and substitutions nested deeper than this are not checked:
- *  checkBashSafety refuses the command (TooDeep). */
+/** Brackets and substitutions nested deeper than this, or payloads past the
+ *  payload budget (spendPayload), are not checked: checkBashSafety refuses
+ *  the command (TooDeep). */
 const NESTING_CAP = 100;
 class TooDeep extends Error {}
 
@@ -4884,15 +4885,10 @@ const FIND_EXPRESSION_START = new Set(["(", "!", ","]);
 // either cap the lists are not followed and the line is refused.
 const FIND_RUN_CAP = 256;
 const FIND_TEXT_CAP = 32 * 1024;
-// The lines one shell line reads, itself and its payloads at every depth. A
-// payload that runs a payload with the line's values grows as
-// (values)^depth; past the cap the line is refused (task 316b1027).
-const PAYLOAD_LINE_CAP = 256;
-type FindBudget = { left: number; text: number; lines: number };
+type FindBudget = { left: number; text: number };
 const findBudget = (): FindBudget => ({
   left: FIND_RUN_CAP,
   text: FIND_TEXT_CAP,
-  lines: PAYLOAD_LINE_CAP,
 });
 
 /**
@@ -5110,8 +5106,8 @@ function candidatesWithRedirects(words: ShellWord[]): EffectiveCommand[] {
 /**
  * The line and every `bash -c` payload it runs, followed into the payloads
  * they run in turn. Depth-limited because a payload can nest. Past the find
- * budget, find lists are not followed, and past PAYLOAD_LINE_CAP payloads
- * are not: checkBashSafety refuses such a line before any check reads it.
+ * budget, find lists are not followed. Each payload takes from the line's
+ * payload budget (spendPayload).
  *
  * A payload is read with the values the line sets (task 316b1027): an
  * assignment of each known value comes before it (valuePrefix), so
@@ -5129,10 +5125,7 @@ function commandLines(
     );
   if (depth > 4) return [];
   budget ??= findBudget();
-  if (--budget.lines < 0) {
-    if (memo) memo.pastLineCap = true;
-    return [];
-  }
+  if (depth > 0) spendPayload(command);
   const stripped = stripHeredocBodies(command);
   // `C=bash; $C -c 'cat .env'` runs a payload too, so the payloads come from
   // the lists with the line's variables expanded.
@@ -6077,8 +6070,7 @@ type Variable = {
 type Variables = Map<string, Variable> & {
   untrackedUnknown?: boolean;
   anyName?: boolean;
-  /** The line may set a name the hook cannot read: a ${!N:=w} bash expands,
-   *  or payloads past PAYLOAD_READ_CAP. */
+  /** A ${!N:=w} bash expands may set a name the hook cannot read. */
   unreadNames?: boolean;
   /** Arithmetic may give any name a number. */
   numberAny?: boolean;
@@ -6128,11 +6120,21 @@ const ANY_NAME_SETTERS = ["eval", "source", "."];
 
 // Past this many values a name, or combinations a target, are unresolvable.
 const VARIABLE_VALUE_CAP = 32;
-// The payload lines (eval, trap, callbacks) one line's names are read
-// through, nested ones included. Each value of an expanding payload is a
-// line, so the reads grow as values to the power of the depth; past the cap
-// the names the line sets are not read, and the line is refused.
+// The payloads every check of one line reads, at every depth (eval, trap,
+// bash -c, callbacks), and their text; checkBashSafety adds 4 times the
+// line's length to the text. Each value of a payload that runs a payload is
+// a line, so reads grow as values^depth; past either cap, the line is refused.
 const PAYLOAD_READ_CAP = 256;
+const PAYLOAD_TEXT_CAP = 32 * 1024;
+
+/** Takes a payload of `text` from the line's budget; past it, TooDeep. */
+function spendPayload(text: string): void {
+  const budget = memo?.payloads;
+  if (!budget) return;
+  budget.left--;
+  budget.text -= text.length;
+  if (budget.left < 0 || budget.text < 0) throw new TooDeep();
+}
 const ASSIGNMENT = /^([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?\+?=/;
 const DECLARATION_BUILTINS = [
   "export",
@@ -7098,7 +7100,6 @@ function collectVariables(
   inherited: Variables,
   depth = 0,
   outer?: Variables,
-  budget = { left: PAYLOAD_READ_CAP },
   outerInteger = false,
 ): Variables {
   const variables: Variables = new Map();
@@ -7371,10 +7372,7 @@ function collectVariables(
     for (const line of lines) readPayload(line);
   };
   const readPayload = (line: string) => {
-    if (--budget.left < 0) {
-      anyName = unreadNames = true;
-      return;
-    }
+    spendPayload(line);
     const payload: ShellSyntax[] = [];
     parseCommands(stripHeredocBodies(line), false, true, payload);
     const inner = collectVariables(
@@ -7382,7 +7380,6 @@ function collectVariables(
       new Map(),
       depth + 1,
       outer ? withOuter(variables, outer) : variables,
-      budget,
       integerDeclared,
     );
     // The payload runs in this shell: the values it gives stay possible.
@@ -9013,12 +9010,16 @@ function checkBashSafety(
     variables: new Map(),
     linePayloads: new Map(),
     pastWrapperCap: false,
-    pastLineCap: false,
+    payloads: {
+      left: PAYLOAD_READ_CAP,
+      text: PAYLOAD_TEXT_CAP + 4 * String(commandValue).length,
+    },
   };
   try {
     return checkBashCommand(commandValue, cwd, codexHome, shell);
   } catch (error) {
-    // Nested past NESTING_CAP: no check sees every command the line may run.
+    // Nested past NESTING_CAP, or past the payload budget: no check sees
+    // every command the line may run.
     if (error instanceof TooDeep) return denyShellPath("{}", true);
     throw error;
   } finally {
@@ -9037,10 +9038,8 @@ function checkBashCommand(
 
   // Past the budget no check follows every find list, so refuse first.
   if (findRunsPastCap(command)) return denyShellPath("{}", true);
-  // Past the wrapper or line budget no check sees every command the line
-  // may run.
-  if (memo?.pastWrapperCap || memo?.pastLineCap)
-    return denyShellPath("{}", true);
+  // Past the wrapper budget no check sees every command the line may run.
+  if (memo?.pastWrapperCap) return denyShellPath("{}", true);
 
   const protectedWrite = shellWriteDecision(command, cwd, shell);
   if (protectedWrite) return protectedWrite;
@@ -9119,8 +9118,7 @@ function checkBashCommand(
   // The checks above can build lists the first walk did not (an expanded
   // payload, for example), and each list has its own wrapper budget. Read
   // the flag again so that no check order can let a cut walk through.
-  if (memo?.pastWrapperCap || memo?.pastLineCap)
-    return denyShellPath("{}", true);
+  if (memo?.pastWrapperCap) return denyShellPath("{}", true);
   // Last, so that a check that reads the line gives its own reason first.
   if (commandLines(command).some((line) => linePayloads(line).unknown))
     return denyUnreadValue(command);

@@ -710,6 +710,131 @@ describe("common use stays allowed", () => {
 });
 
 describe("payloads that run payloads", () => {
+  const evaluateInChild = (command: string) => {
+    const policyUrl = new URL("./safety-policy.ts", import.meta.url).href;
+    const source = `
+      import { homedir } from "os";
+      import { evaluateProposedAction } from ${JSON.stringify(policyUrl)};
+      const started = performance.now();
+      const result = evaluateProposedAction(
+        { kind: "shell", command: process.argv[1] },
+        { cwd: homedir() },
+      );
+      process.stdout.write(JSON.stringify({
+        decision: result.decision,
+        elapsedMs: performance.now() - started,
+      }));
+    `;
+    const child = Bun.spawnSync([process.execPath, "-e", source, command], {
+      env: process.env,
+      timeout: 1_500,
+      killSignal: "SIGKILL",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(child.exitedDueToTimeout).toBe(false);
+    if (child.exitCode !== 0)
+      throw new Error(`child failed: ${child.stderr.toString()}`);
+    return JSON.parse(child.stdout.toString()) as {
+      decision: string;
+      elapsedMs: number;
+    };
+  };
+  const repeatedPayloads = (
+    count: number,
+    payload: (index: number) => string,
+    run: string,
+  ) =>
+    `${Array.from({ length: count }, (_, i) => `v='${payload(i)}'`).join("; ")}; ${run}`;
+  // These short values stay under the text cap: the shared item budget must
+  // still stop the repeated root reads.
+  const runawayLines = [
+    [
+      "eval with two short values",
+      repeatedPayloads(2, (i) => `eval $v #${i}`, "eval $v"),
+    ],
+    [
+      "trap with four values",
+      repeatedPayloads(4, (i) => `trap "$v" EXIT #${i}`, 'trap "$v" EXIT'),
+    ],
+    [
+      "trap with six values",
+      repeatedPayloads(6, (i) => `trap "$v" EXIT #${i}`, 'trap "$v" EXIT'),
+    ],
+    [
+      "trap with eight values",
+      repeatedPayloads(8, (i) => `trap "$v" EXIT #${i}`, 'trap "$v" EXIT'),
+    ],
+    [
+      "eval with six values",
+      repeatedPayloads(6, (i) => `eval "$v" #${i}`, 'eval "$v"'),
+    ],
+    [
+      "bash -c with eight values",
+      repeatedPayloads(
+        8,
+        (i) => `bash -c "$v" #${i}`,
+        'export v; bash -c "$v"',
+      ),
+    ],
+    [
+      "eval with twelve values",
+      repeatedPayloads(12, (i) => `eval "$v" #${i}`, 'eval "$v"'),
+    ],
+  ] as const;
+
+  for (const [name, command] of runawayLines) {
+    it(
+      `refuses ${name} promptly`,
+      () => {
+        const result = evaluateInChild(command);
+        expect(result.decision).toBe("deny");
+        expect(result.elapsedMs).toBeLessThan(750);
+      },
+      { timeout: 5_000 },
+    );
+  }
+
+  it(
+    "refuses a small number of large recursive payloads promptly",
+    () => {
+      const padding = "echo a; ".repeat(512);
+      const command = repeatedPayloads(
+        2,
+        (i) => `eval "$v"; ${padding}#${i}`,
+        'eval "$v"',
+      );
+      const result = evaluateInChild(command);
+      expect(result.decision).toBe("deny");
+      expect(result.elapsedMs).toBeLessThan(750);
+    },
+    { timeout: 5_000 },
+  );
+
+  it(
+    "bounds text read from nested bash payloads",
+    () => {
+      const padding = "echo a; ".repeat(512);
+      const command = repeatedPayloads(
+        3,
+        (i) => `bash -c "$v"; ${padding}#${i}`,
+        'export v; bash -c "$v"',
+      );
+      const result = evaluateInChild(command);
+      expect(result.decision).toBe("deny");
+      expect(result.elapsedMs).toBeLessThan(750);
+    },
+    { timeout: 5_000 },
+  );
+
+  it("keeps the normal decision for payloads below the work budget", () => {
+    const script = `echo ${"a".repeat(32 * 1024)}`;
+    expect(decide(`bash -c '${script}'`).decision).toBe("allow");
+
+    const harmful = `v='rm -rf ~/.isomux'; eval "$v"`;
+    expect(reason(harmful)).toBe(PROTECTED());
+  });
+
   // Each value of v is an eval of v again: reading every value at every
   // depth grows as (values)^depth. The hook must still decide within the
   // test's timeout (task d37ed549).
