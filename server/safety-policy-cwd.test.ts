@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { homedir } from "os";
+import { basename, dirname } from "path";
 import {
   evaluateProposedAction,
   type PolicyDecision,
@@ -833,13 +834,15 @@ const cases: Case[] = [
     name: "brace expansion command name can be cd",
     command: "{cd,~/.isomux}; cat > x",
     denied: true,
-    reason: changedCwd,
+    // The reason names the command word, not a directory change.
+    reason: "`{cd,~/.isomux}`",
   },
   {
     name: "glob command name can be cd",
     command: "c[d] ~/.isomux; cat > x",
     denied: true,
-    reason: changedCwd,
+    // The reason names the command word, not a directory change.
+    reason: "`c[d]`",
   },
   {
     name: "unknown command name can move the parent",
@@ -847,7 +850,8 @@ const cases: Case[] = [
     // too (task 0b12c74c), and ~/.isomux would deny before the cd does.
     command: "$CMD /tmp; cat > .isomux/x",
     denied: true,
-    reason: changedCwd,
+    // The reason names the command word, not a directory change.
+    reason: "`$CMD`",
   },
   {
     name: "variable command name set to cd",
@@ -962,4 +966,82 @@ describe("shell cwd flow", () => {
         );
     });
   }
+});
+
+// A line whose only unknown directory comes from a command named by an
+// expansion says so; the directory-change reason stays for lines that change
+// directory (task f395761a). The reason is read by structure: equal to, or
+// different from, the Reason line of a plain dynamic cd.
+describe("reason for a command named by an expansion", () => {
+  const reasonLine = (command: string): string => {
+    const result = check({ name: command, command, denied: true });
+    expect(result.decision).toBe("deny");
+    const line =
+      result.decision === "deny" ? result.reason.match(/Reason: .*/)?.[0] : "";
+    expect(line).toBeTruthy();
+    return line!;
+  };
+  const cdReason = reasonLine('cd "$d"; echo > f');
+
+  for (const [command, word] of [
+    ["a=(1); c=unset; $c 'a[1]'", "$c"],
+    ["for c in declare; do $c -i n; done", "$c"],
+    ["c=declare; $c -i n; echo > f", "$c"],
+    ["a=(1); c=unset; $c b", "$c"],
+    ["c=cd; $c /tmp; echo > f", "$c"],
+    // The cd resolves; only $c leaves the directory unknown.
+    ["cd sub; c=declare; $c -i n; echo > f", "$c"],
+    // A prompt runs after the command named by $X.
+    ["PS4='$(echo > f)'; set -x; X=true; $X", "$X"],
+  ])
+    it(`names the command word: ${command}`, () => {
+      const line = reasonLine(command);
+      expect(line).not.toBe(cdReason);
+      expect(line).toContain(word);
+    });
+
+  for (const command of [
+    'c=declare; $c -i n; cd "$d"; echo > f',
+    // A relative cd from a directory the hook does not know.
+    "c=declare; $c -i n; cd sub; echo > f",
+    // The directory was already unknown before $c ran.
+    'cd "$d"; c=declare; $c -i n; echo > f',
+    // The same, where the command named by $CMD has no write target of its
+    // own, so the write after it decides.
+    'cd "$d"; $CMD; echo > f',
+    // The || union holds both causes.
+    'c=declare; $c -i n || cd "$d"; echo > f',
+    // Opaque syntax with a literal cd on the line.
+    'a=(1); c=unset; cd "$d"; $c b',
+    // A loop body and a function body: $c's target before the cd.
+    'for c in declare; do $c b; cd "$d"; done',
+    'f() { cd "$d"; }; $CMD b',
+    `PS4='$(echo > f)'; set -x; cd "$d"`,
+  ])
+    it(`keeps the directory-change reason: ${command}`, () => {
+      expect(reasonLine(command)).toBe(cdReason);
+    });
+
+  // A substitution's cd moves PWD inside it (task 0b12c74c); the hook must
+  // not read $PWD there as the envelope cwd.
+  it("a cd in a command substitution leaves PWD unknown", () => {
+    const write = `touch "$PWD/${basename(STATE_ROOT)}/x"`;
+    const parent = dirname(STATE_ROOT);
+    const moved = `echo "$(cd ${parent}; ${write})"`;
+    const stays = `echo "$(true; ${write})"`;
+    expect(check({ name: moved, command: moved, denied: true }).decision).toBe(
+      "deny",
+    );
+    // Without the cd, $PWD is the envelope cwd and the write is allowed.
+    expect(check({ name: stays, command: stays, denied: false }).decision).toBe(
+      "allow",
+    );
+  });
+
+  it("still allows an absolute target after the command", () => {
+    const command = "c=declare; $c -i n && echo > /tmp/f";
+    expect(check({ name: command, command, denied: false }).decision).toBe(
+      "allow",
+    );
+  });
 });

@@ -6283,19 +6283,32 @@ function globSystemdWrite(
  * directory command, eval or source, or a command named by an expansion.
  */
 function lineMayMove(syntax: ShellSyntax[]): boolean {
+  return lineMove(syntax) !== null;
+}
+
+/**
+ * What may change the shell's directory on the line (lineMayMove): true for
+ * a directory command, eval or source; else the first command name word that
+ * expands, as written; null when nothing can.
+ */
+function lineMove(syntax: ShellSyntax[]): true | string | null {
   const moves = [...DIRECTORY_COMMANDS, ...ANY_NAME_SETTERS];
-  return syntax.some((node) => {
-    if (!("words" in node)) return false;
-    if (node.substitutions.some(lineMayMove)) return true;
-    const words = node.words.filter((word) => !word.redirect);
-    return (
-      words.some((word) => moves.includes(word.text) && word.text !== ".") ||
-      commandCandidates(words).some((candidate) => {
+  let named: string | null = null;
+  const visit = (nodes: ShellSyntax[]): boolean =>
+    nodes.some((node) => {
+      if (!("words" in node)) return false;
+      if (node.substitutions.some(visit)) return true;
+      const words = node.words.filter((word) => !word.redirect);
+      if (words.some((word) => moves.includes(word.text) && word.text !== "."))
+        return true;
+      for (const candidate of commandCandidates(words)) {
+        if (candidate.name === ".") return true;
         const nameWord = words[words.length - candidate.args.length - 1];
-        return candidate.name === "." || Boolean(nameWord?.dynamic);
-      })
-    );
-  });
+        if (nameWord?.dynamic) named ??= nameWord.raw ?? nameWord.text;
+      }
+      return false;
+    });
+  return visit(syntax) ? true : named;
 }
 
 /** The reference bash expands at ref.at in text, cut at the end of its
@@ -7817,9 +7830,12 @@ function runsOutOfOrder(syntax: ShellSyntax[]): boolean {
 }
 
 // null means the envelope omitted cwd; UNKNOWN_DIRECTORY means a shell operation
-// made it unresolvable. Keep the causes separate for the denial message.
+// made it unresolvable; a NamedMove means only a command named by an
+// expansion (movedBy, as written) may have moved it. Keep the causes separate
+// for the denial message.
 const UNKNOWN_DIRECTORY = Symbol("unknown shell directory");
-type ShellDirectory = string | null | typeof UNKNOWN_DIRECTORY;
+type NamedMove = { movedBy: string };
+type ShellDirectory = string | null | typeof UNKNOWN_DIRECTORY | NamedMove;
 type DirectorySet = Set<ShellDirectory>;
 type DirectoryFlow = { success: DirectorySet; failure: DirectorySet };
 
@@ -7963,14 +7979,24 @@ function denyUnreadValue(command: string): PolicyDecision {
   );
 }
 
-function denyShellPath(filePath: string, nonLiteral: boolean): PolicyDecision {
+/** movedBy: the command name word (as written) that alone left the
+ *  directory unknown. */
+function denyShellPath(
+  filePath: string,
+  nonLiteral: boolean,
+  movedBy?: string,
+): PolicyDecision {
+  const named = !nonLiteral && movedBy !== undefined;
   return deny(
     `BLOCKED by Isomux safety hooks\n\n` +
       (nonLiteral
         ? `Reason: Isomux could not resolve the write target because it is not a literal path.\n\n`
-        : `Reason: Isomux could not resolve the relative write target after a shell directory change.\n\n`) +
+        : named
+          ? `Reason: Isomux could not resolve the relative write target because the command named by \`${movedBy}\` may change the shell directory.\n\n`
+          : `Reason: Isomux could not resolve the relative write target after a shell directory change.\n\n`) +
       `Bash target: ${filePath}\n\n` +
-      `Tell the member which shell target could not be resolved, and use an absolute write target.`,
+      `Tell the member which shell target could not be resolved, and use an absolute write target` +
+      (named ? ` or a literal command name.` : `.`),
   );
 }
 
@@ -8118,14 +8144,24 @@ function shellWriteFlow(
   ): boolean => {
     for (const directory of directories) {
       const resolved = resolvePath(text, directory, shell.home);
+      // null is a missing envelope cwd; any other directory that does not
+      // resolve is one the line made unknown, and fails closed. A directory
+      // change on the line wins over a command named by an expansion.
       if (
         resolved === null &&
-        (directory === UNKNOWN_DIRECTORY || isProtectedRelativeCandidate(text))
+        (directory !== null || isProtectedRelativeCandidate(text))
       ) {
         decision =
-          directory === UNKNOWN_DIRECTORY
-            ? denyShellPath(target.text, Boolean(target.dynamic))
-            : denyMissingCwd("Bash", target.text);
+          directory === null
+            ? denyMissingCwd("Bash", target.text)
+            : denyShellPath(
+                target.text,
+                Boolean(target.dynamic),
+                typeof directory === "object" &&
+                  !directories.has(UNKNOWN_DIRECTORY)
+                  ? directory.movedBy
+                  : undefined,
+              );
         return true;
       }
       if (
@@ -8147,6 +8183,16 @@ function shellWriteFlow(
       }
     }
     return false;
+  };
+
+  // The directory after a command named by expansion (as written), one per
+  // word so sets dedupe. An unknown directory already in place stays.
+  const namedMoves = new Map<string, NamedMove>();
+  const namedMove = (word: string, from: DirectorySet): ShellDirectory => {
+    if (from.has(UNKNOWN_DIRECTORY)) return UNKNOWN_DIRECTORY;
+    let move = namedMoves.get(word);
+    if (!move) namedMoves.set(word, (move = { movedBy: word }));
+    return move;
   };
 
   // Where a literal directory operand leads from each directory, as cd goes:
@@ -8275,16 +8321,22 @@ function shellWriteFlow(
         ({ success, failure } = nestedFlows.at(-1)!);
       // A trap payload runs in this shell before later commands (DEBUG), and
       // a command name from an expansion can be cd.
+      const nameWord =
+        commandWords[commandWords.length - candidate.args.length - 1];
       if (
-        (candidate.name === "trap" &&
-          candidate.args.some(
-            (word) => !word.redirect && !word.text.startsWith("-"),
-          )) ||
-        expandedNameMayMove(
-          commandWords[commandWords.length - candidate.args.length - 1],
+        candidate.name === "trap" &&
+        candidate.args.some(
+          (word) => !word.redirect && !word.text.startsWith("-"),
         )
       ) {
         success = failure = new Set([UNKNOWN_DIRECTORY]);
+      } else if (expandedNameMayMove(nameWord)) {
+        success = failure = new Set([
+          namedMove(
+            nameWord.raw ?? nameWord.text,
+            unionDirectories(directories, success),
+          ),
+        ]);
       }
     }
     if (!decision) checkExpandedWords(commandWords, redirects, directories);
@@ -8681,18 +8733,22 @@ function shellWriteFlow(
         unionDirectories(prefix.success, prefix.failure),
       );
     }
+    // Opaque syntax has no complete command grammar. A keyword list here
+    // could hide a directory change behind an unrecognized control word.
+    // The shell removes quotes, so 'cd' runs cd; eval can run one. A literal
+    // directory command wins over a command name from an expansion.
+    let movedBy: string | null = null;
     const hasDirectoryChange = nodes.some((node) => {
       if (!("words" in node)) return false;
-      // Opaque syntax has no complete command grammar. A keyword list here
-      // could hide a directory change behind an unrecognized control word.
-      // The shell removes quotes, so 'cd' runs cd; eval can run one.
       const words = node.words.filter((word) => !word.redirect);
-      return (
-        words.some((word) => DIRECTORY_COMMANDS.includes(word.text)) ||
-        commandCandidates(words).some((candidate) =>
-          expandedNameMayMove(words[words.length - candidate.args.length - 1]),
-        )
-      );
+      if (words.some((word) => DIRECTORY_COMMANDS.includes(word.text)))
+        return true;
+      for (const candidate of commandCandidates(words)) {
+        const nameWord = words[words.length - candidate.args.length - 1];
+        if (expandedNameMayMove(nameWord))
+          movedBy ??= nameWord.raw ?? nameWord.text;
+      }
+      return false;
     });
     let result = unchanged(directories);
     const pending: Array<() => void> = [];
@@ -8713,7 +8769,9 @@ function shellWriteFlow(
               node.command,
               opaque && hasDirectoryChange
                 ? new Set([UNKNOWN_DIRECTORY])
-                : input,
+                : opaque && movedBy !== null
+                  ? new Set([namedMove(movedBy, input)])
+                  : input,
             ),
           );
           return;
@@ -8777,9 +8835,11 @@ function shellWriteFlow(
   // A prompt runs at each command and an alias anywhere on the line: after
   // a directory change, in a directory the hook does not know.
   if (!decision && depth < 4) {
-    const directories: DirectorySet = lineMayMove(syntax)
-      ? new Set([UNKNOWN_DIRECTORY])
-      : start;
+    const move = lineMove(syntax);
+    const directories: DirectorySet =
+      move === null
+        ? start
+        : new Set([move === true ? UNKNOWN_DIRECTORY : namedMove(move, start)]);
     for (const payload of linePayloads(command).texts) {
       const nested = shellWriteFlow(
         payload,
