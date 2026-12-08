@@ -38,6 +38,11 @@ export type StageResult = {
   reason?: string;
   /** The largest RSS of the stage's processes, in bytes. */
   peakRssBytes?: number;
+  /**
+   * When the stage settled, in performance.now() milliseconds (the clock the
+   * pipeline's start uses). Absent on a skipped stage.
+   */
+  endedAt?: number;
 };
 
 type Stage = {
@@ -333,6 +338,7 @@ export async function runStage(
     exitCode,
     reason,
     peakRssBytes,
+    endedAt: performance.now(),
   };
 }
 
@@ -430,6 +436,15 @@ export function printSummary(
     );
   }
   console.log(`${"total".padEnd(14)} ${seconds.toFixed(2)}s`);
+  // The stage that ended last set the CI time; a skipped stage never does.
+  let last: StageResult | undefined;
+  for (const result of results)
+    if (
+      result.status !== "skipped" &&
+      result.endedAt !== undefined &&
+      (last?.endedAt === undefined || result.endedAt > last.endedAt)
+    )
+      last = result;
   for (const result of results) {
     if (result.status === "skipped") continue;
     // A test timeout during a box stall is the box, not the test.
@@ -453,7 +468,11 @@ export function printSummary(
     } catch {
       // No heap started: readHeapReport reads that as no report.
     }
-    for (const line of heapLines(result.name, readHeapReport(report)))
+    for (const line of heapLines(
+      result.name,
+      readHeapReport(report),
+      last?.name,
+    ))
       console.log(line);
   }
 }

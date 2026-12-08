@@ -260,6 +260,86 @@ describe("heapLines", () => {
       lines,
     );
   });
+
+  // Task 3feae2b6: a no-thread lint warns only when it was the stage that
+  // ended last (it set the CI time); otherwise its first row notes it.
+  describe("lint with no threads and the stage that ended last", () => {
+    const GIB = 1024 ** 3;
+    const crash = "exit 133, SIGTRAP";
+    const off = (heaps: number, crashes: string[] = []): HeapUse => ({
+      ...use(300 * MIB, 1000 * MIB, 0, crashes),
+      heaps,
+      threads: "off",
+      available: 9.3 * GIB,
+      need: 18.5 * GIB,
+    });
+    // A report, no report, and a crash before the last run: the extra
+    // lines of each stay, and only the no-threads line moves.
+    const cases = [
+      { label: "report", use: off(1) },
+      { label: "no report", use: off(0) },
+      { label: "crash", use: off(1, [crash]) },
+    ];
+
+    it("unknown or lint itself: the warning line, as before", () => {
+      for (const { label, use: u } of cases) {
+        const threaded = heapLines("lint", { ...u, threads: "3" });
+        const unknown = heapLines("lint", u);
+        // The condition the check rests on: no threads adds one line.
+        expect({ label, extra: unknown.length - threaded.length }).toEqual({
+          label,
+          extra: 1,
+        });
+        expect({ label, lines: heapLines("lint", u, "lint") }).toEqual({
+          label,
+          lines: unknown,
+        });
+      }
+    });
+
+    it("another stage ended last: no warning line, and the first row names that stage", () => {
+      for (const { label, use: u } of cases) {
+        const threaded = heapLines("lint", { ...u, threads: "3" });
+        const warning = heapLines("lint", u).find(
+          (line) => !threaded.includes(line),
+        );
+        // The condition the check rests on: a warning is due when unknown.
+        expect({ label, warning: typeof warning }).toEqual({
+          label,
+          warning: "string",
+        });
+        const lines = heapLines("lint", u, "bun test");
+        expect({ label, warned: lines.includes(warning!) }).toEqual({
+          label,
+          warned: false,
+        });
+        // Every other line as with threads; only the first row gains a
+        // note that names the stage that ended last, with no warning sign.
+        expect({ label, rest: lines.slice(1) }).toEqual({
+          label,
+          rest: threaded.slice(1),
+        });
+        expect(lines[0]).not.toBe(threaded[0]);
+        expect(lines[0].startsWith(threaded[0])).toBe(true);
+        expect(lines[0].slice(threaded[0].length)).toContain("bun test");
+        expect(lines[0]).not.toContain("⚠");
+      }
+    });
+
+    it("lint with threads: neither the warning nor the note, whatever ended last", () => {
+      // A threaded first run, then a crash: the retry has no threads, but
+      // only the first run's threads count.
+      for (const u of [
+        { ...off(1), threads: "3" },
+        { ...off(1, [crash]), threads: "3" },
+      ])
+        for (const last of ["lint", "bun test"])
+          expect({ last, lines: heapLines("lint", u, last) }).toEqual({
+            last,
+            lines: heapLines("lint", u),
+          });
+    });
+  });
 });
 
 describe("rssLines", () => {
@@ -503,6 +583,31 @@ describe("the CI stages", () => {
       lost: 0,
     });
   });
+
+  it("a stage's result carries the time it ended, on the pipeline's clock, also when it failed", async () => {
+    // The CI summary picks the stage that ended last from this time
+    // (task 3feae2b6); without it, every no-thread lint warns again.
+    const dir = scratch();
+    for (const [command, status] of [
+      ["exit 0", "passed"],
+      ["sleep 0.2; exit 3", "failed"],
+    ] as const) {
+      const before = performance.now();
+      const result = await runStage(
+        "tsc",
+        ["bash", "-c", command],
+        join(dir, `${status}.log`),
+      );
+      const after = performance.now();
+      expect(result.status).toBe(status);
+      expect(typeof result.endedAt).toBe("number");
+      // Its end, not its start: at least its run time after the call.
+      expect(result.endedAt!).toBeGreaterThanOrEqual(
+        before + result.seconds * 1_000 - 1,
+      );
+      expect(result.endedAt!).toBeLessThanOrEqual(after);
+    }
+  });
 });
 
 describe("the CI summary", () => {
@@ -595,5 +700,58 @@ describe("the CI summary", () => {
       expect(lines.slice(-expected.length)).toEqual(expected);
       expect(lines.filter((line) => heap.includes(line))).toEqual([]);
     }
+  });
+
+  // Task 3feae2b6: the no-threads warning only when lint set the CI time,
+  // that is, lint was the stage that ended last.
+  it("warns about lint with no threads only when lint ended last, by end time, not by seconds, and never for a skipped stage", () => {
+    const dir = scratch();
+    const text = report(
+      runMarker("off", 9.3 * 1024 ** 3, 18.5 * 1024 ** 3).trimEnd(),
+      start(1, 0),
+      end(1, 0, 300 * MIB, 1000 * MIB),
+    );
+    writeFileSync(join(dir, "lint.heap"), text);
+    const read = readHeapReport(text);
+    const warned = heapLines("lint", read, "lint");
+    const noted = heapLines("lint", read, "bun test");
+    // The condition the check rests on: the first run had no threads, and
+    // the two verdicts print different lines.
+    expect(read?.threads).toBe("off");
+    expect(warned).not.toEqual(noted);
+    const stage = (
+      name: "lint" | "bun test" | "container",
+      seconds: number,
+      endedAt: number,
+    ) => ({
+      name,
+      log: join(dir, `${name}.log`),
+      seconds,
+      status: "passed" as const,
+      exitCode: 0,
+      endedAt,
+    });
+    // bun test starts when build:ui settles: it can run fewer seconds than
+    // lint and still end later, and the other way round.
+    const lintLast = summary(
+      [
+        stage("lint", 50, 2_000),
+        stage("bun test", 100, 1_000),
+        // A skipped stage never sets the CI time, whatever it carries.
+        {
+          ...stage("container", 0, 3_000),
+          status: "skipped",
+          reason: "no Docker",
+        },
+      ],
+      dir,
+    );
+    expect(lintLast.slice(-warned.length)).toEqual(warned);
+    const testsLast = summary(
+      [stage("lint", 100, 1_000), stage("bun test", 50, 2_000)],
+      dir,
+    );
+    expect(testsLast.slice(-noted.length)).toEqual(noted);
+    expect(testsLast.filter((line) => warned.includes(line))).toEqual([]);
   });
 });

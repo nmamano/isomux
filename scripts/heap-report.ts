@@ -142,8 +142,17 @@ function noThreadsLine(stage: string, use: HeapUse): string {
   return `⚠ ${stage}: ESLint ran with no threads, so it was slower (${have}${need})`;
 }
 
-/** The summary line for one stage, and a warning line when one is due. */
-export function heapLines(stage: string, use: HeapUse | undefined): string[] {
+/**
+ * The summary line for one stage, and a warning line when one is due.
+ * `lastStage` names the stage that ended last, which set the CI time. A lint
+ * with no threads warns only when it ended last (or that is unknown);
+ * otherwise its slower run cost no CI time, and the heap row only notes it.
+ */
+export function heapLines(
+  stage: string,
+  use: HeapUse | undefined,
+  lastStage?: string,
+): string[] {
   const name = `${stage} heap`.padEnd(14);
   // A crashed run lost its heaps, and the run after it is the verdict.
   const crashes = (use?.crashes ?? []).map(
@@ -151,18 +160,22 @@ export function heapLines(stage: string, use: HeapUse | undefined): string[] {
   );
   // The retry after a crash always runs with no threads: only the first
   // run's threads tell whether the machine had the memory for them.
-  const notes =
-    use?.threads === "off" ? [...crashes, noThreadsLine(stage, use)] : crashes;
+  const noThreads = use?.threads === "off";
+  const warn = noThreads && (lastStage === undefined || lastStage === stage);
+  const note =
+    noThreads && !warn ? `; no threads, ended before ${lastStage}` : "";
+  const notes = warn ? [...crashes, noThreadsLine(stage, use)] : crashes;
   if (!use || use.heaps === 0)
     return [
-      `${name} no report`,
+      `${name} no report${note}`,
       `⚠ ${stage} heap: no heap reported; a heap may have hit its V8 limit`,
       ...notes,
     ];
   const share = use.peakBytes / use.limitBytes;
   const lines = [
     `${name} ${gib(use.peakBytes)} of ${gib(use.limitBytes)} V8 limit (${Math.floor(share * 100)}%)` +
-      (use.heaps > 1 ? `, worst of ${use.heaps} heaps` : ""),
+      (use.heaps > 1 ? `, worst of ${use.heaps} heaps` : "") +
+      note,
   ];
   if (share >= HEAP_WARN_RATIO)
     lines.push(
