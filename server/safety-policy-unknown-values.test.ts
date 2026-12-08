@@ -345,14 +345,20 @@ describe("an unknown word in a command that may write", () => {
     'read T; cp "$T" ~/.isomux x',
     // bash: dd of=~/.isomux/x.
     'read X; dd if=/dev/zero "$X"',
-    // bash: sed 'w ~/.isomux/x' /tmp/a.
-    'read S; sed "$S" /tmp/a',
     // f can be --target-directory=~/.isomux.
     'while read f; do cp "$f" /tmp/out/; done < /tmp/list',
     // The mv source is written too.
     'while read f; do mv "$f" /tmp/out/; done < /tmp/list',
   ])("denies %p", (command) => {
     expect(reason(command)).toBe(nonLiteral);
+  });
+
+  it("denies a sed script from an unknown word", () => {
+    // bash: sed 'w ~/.isomux/x' /tmp/a. The hook refuses the script it
+    // cannot check (task 21214cfa).
+    expect(reason('read S; sed "$S" /tmp/a')).toBe(
+      reason("sed '1e true' /tmp/a"),
+    );
   });
 });
 

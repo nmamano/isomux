@@ -1,8 +1,9 @@
 // sed writes files through its script (w, W and the w flag of s) and runs
 // commands through it (e, and the e flag of s), with or without -i. The hook
 // reads the script as GNU sed 4.9 does (task 054f00ee). A script the hook
-// cannot read is refused: GNU sed opens each w file when it compiles that
-// command, before a later syntax error. A double-quoted unknown value in a
+// cannot read is refused when it holds w, W, r, R, e or an unknown value:
+// GNU sed opens each w file when it compiles that command, before a later
+// syntax error (task 21214cfa). A double-quoted unknown value in a
 // script passes only where sed reads it as text (an s regex or replacement, a
 // y side, an address regex, a/i/c text) or as a line number in an address
 // (merged task 215a659e). Each row's sed behaviour was checked
@@ -31,6 +32,9 @@ function reason(command: string, context?: PolicyContext): string {
 // the hook cannot resolve.
 const stateRoot = reason("cp a ~/.isomux/x");
 const nonLiteral = reason('cat > "$X/.isomux/x"');
+// The reference denial of a sed script the hook does not let pass: it runs
+// a command.
+const sedRefusal = reason("sed '1e true' /tmp/f");
 
 describe("a sed script that writes a file", () => {
   it.each([
@@ -149,23 +153,75 @@ describe("a sed script that runs a command", () => {
     "sed -i 's/a/b/e' /tmp/f",
     "sed -n -e p -e '$e date' /tmp/f",
   ])("denies %p", (command) => {
-    expect(reason(command)).toBe(nonLiteral);
+    expect(reason(command)).toBe(sedRefusal);
   });
 });
 
 describe("a sed script the hook cannot read", () => {
-  it.each(["sed 's/a/b' /tmp/f", "sed 's/a/b/z' /tmp/f"])(
-    "denies %p",
-    (command) => {
-      expect(reason(command)).toBe(nonLiteral);
-    },
-  );
+  // sed refuses these scripts at compile (task 21214cfa). Only w, W, r, R
+  // and e (also as s flags) write, read or run a file. A script that holds
+  // none of them and no unknown value does nothing, and sed reports its own
+  // error. The rows are read-only, so they pass.
+  it.each([
+    // The task's line: 1-15p is not a range in sed.
+    "cd ~/nil/isomux; sed -n 620,640p ui/App.tsx; sed -n 1-15p ui/chat-trail.ts",
+    // Both range forms, alone and as the second command.
+    "sed -n 1-15p /tmp/f",
+    "sed -n 1,15p /tmp/f",
+    "sed -n 620,640p /tmp/a; sed -n 1-15p /tmp/b",
+    "sed -n 1-15p /tmp/a; sed -n 620,640p /tmp/b",
+    "sed -e 1-15p /tmp/f",
+    "sed -n -e p -e 1-15p /tmp/f",
+    "sed 's/a/b' /tmp/f",
+    "sed 's/a/b/z' /tmp/f",
+  ])("allows %p", (command) => {
+    expect(decide(command).decision).toBe("allow");
+  });
 
-  it("denies a write before a syntax error", () => {
+  it.each([
+    // One row per letter: the file names are outside office state, so only
+    // the letter keeps the script refused. The letter follows the error.
+    "sed -n '1-15p;w /tmp/t-x/out' /tmp/f",
+    "sed -n '1-15p;W /tmp/t-x/out' /tmp/f",
+    "sed -n '1-15p;s/a/b/w /tmp/t-x/out' /tmp/f",
+    "sed '1-15p;r /tmp/t-x/in' /tmp/f",
+    "sed '1-15p;R /tmp/t-x/in' /tmp/f",
+    "sed '1-15p;e ls' /tmp/f",
+    "sed '1-15p;s/a/b/e' /tmp/f",
+    // The letter comes first: sed has opened the w file before the error.
+    "sed -n 'w /tmp/t-x/out\n1-15p' /tmp/f",
+  ])("denies %p, a script that may write, read or run a file", (command) => {
+    expect(reason(command)).toBe(sedRefusal);
+  });
+
+  it.each([
+    // An unknown value could be any command, in data or not.
+    'read P; sed -n "1-15p;$P" /tmp/f',
+    'read P; sed -n "$P;1-15p" /tmp/f',
+    'read P; sed "s/$P/x/;1-15p" /tmp/f',
+  ])("denies %p, an unreadable script with an unknown value", (command) => {
+    expect(reason(command)).toBe(sedRefusal);
+  });
+
+  it("denies a write to office state before a syntax error", () => {
     // sed has opened the file before it finds the error.
-    expect([stateRoot, nonLiteral]).toContain(
-      reason("sed 'w ~/.isomux/x\ns/x' /tmp/f"),
-    );
+    expect(reason("sed 'w ~/.isomux/x\ns/x' /tmp/f")).toBe(sedRefusal);
+    expect(reason("sed -n '1-15p;w ~/.isomux/x' /tmp/f")).toBe(sedRefusal);
+  });
+
+  it("denies -i on office state, whatever the script", () => {
+    expect(reason("sed -i 1-15p ~/.isomux/x")).toBe(stateRoot);
+    expect(reason("sed -i 1p ~/.isomux/x")).toBe(stateRoot);
+    // The script is refused too; the reason names the target.
+    expect(reason("sed -i '1e true' ~/.isomux/x")).toBe(stateRoot);
+    expect(reason("sed -i '1-15p;w /tmp/t-x/out' ~/.isomux/x")).toBe(stateRoot);
+  });
+
+  it("names the sed script, not a write target, as the cause", () => {
+    // The reason an agent reads for a sed script it cannot check is not the
+    // reason for a write target that is not a literal path.
+    expect(sedRefusal).not.toBe(nonLiteral);
+    expect(sedRefusal).not.toBe(stateRoot);
   });
 
   it.each([
@@ -265,6 +321,11 @@ describe("an unknown value in a sed script", () => {
     // One value in text and one outside it.
     'read P; read F; sed "s/a/$P/w $F" /tmp/f',
     'read P; sed -e "s/a/$P/" -e "$P" /tmp/f',
+  ])("denies %p, a value that may be a command", (command) => {
+    expect(reason(command)).toBe(sedRefusal);
+  });
+
+  it.each([
     // Unquoted, or quoted but more than one word: bash splits it, and a
     // word can be -i.
     "read P; sed s/a/$P/ /tmp/f",
@@ -295,7 +356,7 @@ describe("an unknown value in a sed script", () => {
   });
 
   it("denies a run flag next to the text", () => {
-    expect(reason('read P; sed "s/$P/x/e" /tmp/f')).toBe(nonLiteral);
+    expect(reason('read P; sed "s/$P/x/e" /tmp/f')).toBe(sedRefusal);
   });
 });
 

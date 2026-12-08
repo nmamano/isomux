@@ -8135,6 +8135,15 @@ function denyShellPath(
   );
 }
 
+function denySedScript(script: string): PolicyDecision {
+  return deny(
+    `BLOCKED by Isomux safety hooks\n\n` +
+      `Reason: Isomux cannot check what this sed script writes, reads or runs.\n\n` +
+      `Bash target: ${script}\n\n` +
+      `Tell the member which sed script Isomux refused, and do that step without sed.`,
+  );
+}
+
 /**
  * True when bash may look a relative cd target up through CDPATH or a
  * cdable_vars variable. It never does for an absolute, `~`, `.` or `..` target.
@@ -8521,14 +8530,16 @@ function shellWriteFlow(
             ? new Set([UNKNOWN_DIRECTORY])
             : new Set(resolveDirectory(directory.text, directories)),
         );
-    if (candidate.name === "sed") {
+    // A refusal of the write targets above stands: it names the target.
+    if (candidate.name === "sed" && !decision) {
       const script = sedScript(candidate.args);
       if (script) {
         const effects = sedScriptEffects(script.text, script.holes);
-        // An e command, a script sed refuses (it opens each w file as it
-        // compiles it) or an unknown value outside data.
+        // An e command, a script sed refuses that may hold a file command
+        // (it opens each w file as it compiles it) or an unknown value
+        // outside data.
         if (!effects || effects.runs || effects.holeOutsideData)
-          decision = denyShellPath(script.text, true);
+          decision = denySedScript(script.text);
         // sed does no ~ or glob expansion on a file name. A name Isomux
         // sets to a state path stays as written (${NAME}) in the text.
         else

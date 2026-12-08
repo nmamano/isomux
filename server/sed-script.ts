@@ -24,15 +24,32 @@ export type SedScriptEffects = {
 
 const PLAIN_COMMANDS = "=dDgGhHnNpPxzF";
 
+// The letters of every sed command that writes, reads or runs a file: w, W,
+// r, R, e, and the w and e flags of s (the commands --sandbox refuses).
+const FILE_COMMAND_LETTERS = /[wWrRe]/;
+
 /**
  * The effects of one sed script (the -e words joined with newlines, or the
- * script operand), or null when sed would refuse it at compile. sed opens
- * each w file when it compiles that command, before a later error, so a
- * script it refuses can still write: null is never a pass.
+ * script operand), or null when it can have effects the hook cannot read.
+ * sed opens each w file when it compiles that command, before a later
+ * error, so a script it refuses can still write: null is never a pass. A
+ * script sed refuses that holds no letter of a file command and no hole has
+ * none, whatever the point where sed stops: sed reports the error itself.
  */
 export function sedScriptEffects(
   script: string,
   holes: SedHole[] = [],
+): SedScriptEffects | null {
+  const effects = compiledEffects(script, holes);
+  if (effects || holes.length > 0 || FILE_COMMAND_LETTERS.test(script))
+    return effects;
+  return { files: [], reads: [], runs: false, holeOutsideData: false };
+}
+
+/** The effects of a script read as GNU sed 4.9 compiles it, or null. */
+function compiledEffects(
+  script: string,
+  holes: SedHole[],
 ): SedScriptEffects | null {
   const n = script.length;
   // The places a hole may take: text and address line numbers.
