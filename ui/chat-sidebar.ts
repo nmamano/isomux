@@ -314,6 +314,24 @@ export function recentAgentsList(
 }
 
 /**
+ * The agents Tab walks after a chat opens from a Pinned or Recent row (task
+ * ed329783): the agent rows the two sections show, Pinned (members skipped)
+ * then Recent. A folded section shows none.
+ */
+export function listCycleIds<M>(
+  pinned: readonly PinnedRow<M>[],
+  recent: readonly AgentInfo[],
+  sections: { pinned: boolean; recent: boolean },
+): string[] {
+  return [
+    ...(sections.pinned
+      ? pinned.flatMap((row) => (row.kind === "agent" ? [row.agent.id] : []))
+      : []),
+    ...(sections.recent ? recent.map((a) => a.id) : []),
+  ];
+}
+
+/**
  * The room order after the member drops room `id` before (or after) room
  * `targetId`. Returns `order` unchanged when either id is missing or the two
  * are the same.

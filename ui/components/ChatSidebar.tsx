@@ -48,6 +48,7 @@ import {
   moveRoom,
   movePinned,
   newAgentSeat,
+  listCycleIds,
   pinnedRows,
   recentAgentsList,
   roomAgents,
@@ -110,7 +111,12 @@ export interface ChatSidebarProps {
   // not spawn.
   onNewAgent: ((roomId: string) => void) | null;
   onOpenPage: (page: SidebarPage) => void;
-  onOpenAgent: (agentId: string) => void;
+  // A Pinned or Recent row passes `cycleList`, the agents Tab then walks
+  // (listCycleIds); every other row passes none.
+  onOpenAgent: (agentId: string, cycleList?: string[]) => void;
+  // What Tab walks from the open chat: the Pinned and Recent rows ("list")
+  // or the room ("room"). The open agent is marked in that section.
+  cycleScope?: "list" | "room";
   onAgentContextMenu: (x: number, y: number, agent: AgentInfo) => void;
   // An agent row's sliders: the agent dialog.
   onAgentSettings: (agent: AgentInfo) => void;
@@ -420,6 +426,7 @@ function useLongPress(onLongPress: (x: number, y: number) => void): {
 function AgentRow({
   agent,
   current,
+  open,
   attention,
   unread,
   changedAt,
@@ -435,7 +442,10 @@ function AgentRow({
   searchActive = false,
 }: {
   agent: AgentInfo;
+  // The open agent's row in the section Tab walks: marked (task ed329783).
   current: boolean;
+  // Any row of the open agent: it keeps its icons on a touch screen.
+  open: boolean;
   // agentAttention: its open asks, plus one for a permission prompt.
   attention: number;
   unread: boolean;
@@ -564,7 +574,7 @@ function AgentRow({
           screens) on the row whose chat is open. */}
       <span
         className="chat-sidebar-row-actions"
-        data-in-view={current ? "" : undefined}
+        data-in-view={open ? "" : undefined}
       >
         <button
           type="button"
@@ -1029,6 +1039,7 @@ export function ChatSidebar({
   onNewAgent,
   onOpenPage,
   onOpenAgent,
+  cycleScope = "room",
   onAgentContextMenu,
   onAgentSettings,
   onOpenHumanChat,
@@ -1210,12 +1221,22 @@ export function ChatSidebar({
   // The agents an open Pinned or Recent section shows: a folded room leaves
   // them out of its summary, and their room rows show no badge and no unread
   // dot, so each unread shows once (tasks 3cf03055, fdb6dcb4).
-  const shownElsewhere = new Set([
-    ...(sections.pinned
-      ? pinned.flatMap((row) => (row.kind === "agent" ? [row.agent.id] : []))
-      : []),
-    ...(sections.recent ? recentAgents.map((a) => a.id) : []),
-  ]);
+  // They are also the agents Tab walks after a chat opens from one of them.
+  const listIds = listCycleIds(pinned, recentAgents, sections);
+  const shownElsewhere = new Set(listIds);
+  // The open agent's row is marked in the section Tab walks (cycleScope),
+  // else in the other one when that row does not show (task ed329783).
+  const listRowShows = openAgentId !== null && shownElsewhere.has(openAgentId);
+  const roomRowShows =
+    openAgent === null
+      ? false
+      : openAgent.roomId === LOBBY_ROOM_ID
+        ? sections.lobby
+        : sections.rooms.includes(openAgent.roomId) &&
+          (!isBackSeat(openAgent.desk) ||
+            sections.back.includes(openAgent.roomId));
+  const markList = listRowShows && (cycleScope === "list" || !roomRowShows);
+  const markRoom = roomRowShows && (cycleScope === "room" || !listRowShows);
 
   // The room order and the tucked list, written through the same calls as
   // the room tab bar (useRoomList), so the two always agree.
@@ -1396,11 +1417,13 @@ export function ChatSidebar({
     const pinned = pinnedSet.has(agent.id);
     const pinnedInRoom = place === "room" && pinned;
     const marksElsewhere = place === "room" && shownElsewhere.has(agent.id);
+    const open = agent.id === openAgentId;
     return (
       <AgentRow
         key={agent.id}
         agent={agent}
-        current={agent.id === openAgentId}
+        current={open && (hit ? true : place === "list" ? markList : markRoom)}
+        open={open}
         attention={
           marksElsewhere
             ? 0
@@ -1417,7 +1440,9 @@ export function ChatSidebar({
                 endSearch();
                 onOpenAgent(id);
               }
-            : onOpenAgent
+            : place === "list"
+              ? (id) => onOpenAgent(id, listIds)
+              : (id) => onOpenAgent(id)
         }
         onContextMenu={onAgentContextMenu}
         onSettings={onAgentSettings}

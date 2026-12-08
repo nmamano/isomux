@@ -236,7 +236,9 @@ it("with no hover (touch screens), only the open chat's agent and member rows ke
   const seen: Record<string, unknown> = {};
   // The office in view: no agent or member row is open.
   seen.office = { inView: inView(), open: openRows() };
-  // Scout's chat: its row in r1 and in Pinned, nothing else.
+  // Scout's chat, opened from its desk: its rows in r1 and in Pinned keep
+  // their buttons, and only its r1 row is marked (task ed329783: the mark
+  // is in the section Tab walks).
   await openFirstDesk(view);
   seen.agent = { inView: inView(), open: openRows() };
   // Ann's chat replaces it: Ann's rows in Members and in Pinned.
@@ -246,7 +248,7 @@ it("with no hover (touch screens), only the open chat's agent and member rows ke
     office: { inView: [], open: [] },
     agent: {
       inView: [`agent:${scout.id}`, `agent:${scout.id}`],
-      open: [`agent:${scout.id}`, `agent:${scout.id}`],
+      open: [`agent:${scout.id}`],
     },
     member: {
       inView: ["member:u2", "member:u2"],

@@ -84,7 +84,7 @@ import { agentTabLabel } from "./agent-face.ts";
 import { LOBBY_ROOM_ID, type AgentInfo } from "../shared/types.ts";
 import { swipeTarget } from "./office/room-cycle.ts";
 import { isValidDesk, isBackSeat, hasBackRoom } from "../shared/desks.ts";
-import { cycleAgent } from "./agent-cycle.ts";
+import { cycleAgent, cycleListAgent } from "./agent-cycle.ts";
 import {
   pageForLocation,
   pageForPath,
@@ -625,12 +625,58 @@ export function App({ routing = true }: { routing?: boolean }) {
   const swipeRoomNext = useCallback(() => swipeRoom("next"), [swipeRoom]);
   const swipeRoomPrev = useCallback(() => swipeRoom("prev"), [swipeRoom]);
 
+  // What Tab walks from the open chat (task ed329783): a chat opened from a
+  // Pinned or Recent row walks the rows those sections showed then (`ids`, a
+  // snapshot: Recent reorders on each send); every other chat walks its
+  // room. `at` is the agent the walk stands on; the scope holds only while
+  // that agent's chat is open. openAgentChatAs sets it on each open, and a
+  // change to another chat that is not a step of the walk clears it (the
+  // trail block below). A desk click or a number key on the agent already
+  // open changes no chat and keeps the scope: there is nothing to see.
+  const [listScope, setListScope] = useState<{
+    ids: string[];
+    at: string;
+  } | null>(null);
+  const listWalk = listScope !== null && listScope.at === focusedAgentId;
+
+  // The office behind an agent's chat: its room (for the receptionist, the
+  // lobby), with the back screen closed; focusedInBack reopens it for a back
+  // agent.
+  const roomBehindChat = useCallback(
+    (agent: AgentInfo) => {
+      setBackRoomOpen(false);
+      // The lobby is not a room: its receptionist's chat opens over the
+      // lobby, and the room the member last stood in stays the current room
+      // (the sidebar's New agent spawns there).
+      if (agent.roomId === LOBBY_ROOM_ID)
+        dispatch({ type: "set_lobby_open", open: true });
+      else dispatch({ type: "set_current_room", roomId: agent.roomId });
+    },
+    [dispatch],
+  );
+
   // Tab/Shift+Tab and the phone swipe step to the next or previous agent.
   // A cycle is not a door: Back from where it lands still goes where the
   // first chat came from (Nil), so it never pushes onto the trail. The
-  // intent is set only for a step that really changes the chat.
+  // intent is set only for a step that really changes the chat. A step of
+  // the list walk can cross rooms: the office behind the chat follows.
   const cycleAgentChat = useCallback(
     (direction: "next" | "prev") => {
+      if (listWalk && listScope !== null) {
+        const nextId = cycleListAgent(
+          listScope.ids,
+          agents,
+          focusedAgentId,
+          direction,
+        );
+        const next = agents.find((a) => a.id === nextId);
+        if (!next || next.id === focusedAgentId) return;
+        setTrailIntent({ kind: "cycle", to: agentChatKey(next.id) });
+        setListScope({ ids: listScope.ids, at: next.id });
+        roomBehindChat(next);
+        dispatch({ type: "focus", agentId: next.id });
+        return;
+      }
       const nextId = cycleAgent(
         agents,
         drafts,
@@ -642,7 +688,16 @@ export function App({ routing = true }: { routing?: boolean }) {
       setTrailIntent({ kind: "cycle", to: agentChatKey(nextId) });
       dispatch({ type: "focus", agentId: nextId });
     },
-    [dispatch, agents, drafts, currentRoomId, focusedAgentId],
+    [
+      dispatch,
+      agents,
+      drafts,
+      currentRoomId,
+      focusedAgentId,
+      listScope,
+      listWalk,
+      roomBehindChat,
+    ],
   );
   const swipeAgentNext = useCallback(
     () => cycleAgentChat("next"),
@@ -769,25 +824,25 @@ export function App({ routing = true }: { routing?: boolean }) {
   // back agent's chat reopens the back screen through focusedInBack. What
   // showed before is pushed onto the trail, so Back returns there (task
   // 68ead740); a boot open (a cold /agents/<id> link) has nothing before it.
+  // A Pinned or Recent row passes `cycleList`, and Tab then walks it; every
+  // other open walks the room (listScope above).
   const openAgentChatAs = useCallback(
-    (agentId: string, boot: boolean) => {
+    (agentId: string, opts: { boot?: boolean; cycleList?: string[] } = {}) => {
       const agent = agents.find((a) => a.id === agentId);
       if (!agent) return;
-      if (boot) setTrailIntent({ kind: "boot", to: agentChatKey(agent.id) });
+      if (opts.boot)
+        setTrailIntent({ kind: "boot", to: agentChatKey(agent.id) });
+      setListScope(
+        opts.cycleList ? { ids: opts.cycleList, at: agent.id } : null,
+      );
       applyPage(null);
-      setBackRoomOpen(false);
-      // The lobby is not a room: its receptionist's chat opens over the
-      // lobby, and the room the member last stood in stays the current room
-      // (the sidebar's New agent spawns there).
-      if (agent.roomId === LOBBY_ROOM_ID)
-        dispatch({ type: "set_lobby_open", open: true });
-      else dispatch({ type: "set_current_room", roomId: agent.roomId });
+      roomBehindChat(agent);
       dispatch({ type: "focus", agentId: agent.id });
     },
-    [agents, applyPage, dispatch],
+    [agents, applyPage, roomBehindChat, dispatch],
   );
   const openAgentChat = useCallback(
-    (agentId: string) => openAgentChatAs(agentId, false),
+    (agentId: string) => openAgentChatAs(agentId),
     [openAgentChatAs],
   );
 
@@ -829,7 +884,7 @@ export function App({ routing = true }: { routing?: boolean }) {
     // One-shot, like the restore: the request is spent on its first try.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setBootAgentId(null);
-    openAgentChatAs(bootAgentId, true);
+    openAgentChatAs(bootAgentId, { boot: true });
   }, [
     bootAgentId,
     hasReceivedInitialState,
@@ -1083,6 +1138,14 @@ export function App({ routing = true }: { routing?: boolean }) {
     setSeenView(trailView);
     const nextTrail = trailAfter(trail, seenView, trailView, trailIntent);
     if (nextTrail !== trail) setTrail(nextTrail);
+    // A change to another chat that is not the list walk's agent ends it.
+    const toKey = chatKeyOf(trailView);
+    if (
+      listScope !== null &&
+      toKey !== chatKeyOf(seenView) &&
+      toKey !== agentChatKey(listScope.at)
+    )
+      setListScope(null);
     // The intent is spent on the next chat change, whichever it was.
     if (trailIntent !== null && chatKeyOf(seenView) !== chatKeyOf(trailView))
       setTrailIntent(null);
@@ -1768,6 +1831,7 @@ export function App({ routing = true }: { routing?: boolean }) {
         then(() => openSettings({ kind: "section", section: "office" }))
       }
       openAgentId={focusedAgent?.id ?? null}
+      cycleScope={listWalk ? "list" : "room"}
       page={page}
       officeShown={page === null && !focusedAgent && openHumanChat === null}
       backRoomOpen={backRoomOpen}
@@ -1777,7 +1841,9 @@ export function App({ routing = true }: { routing?: boolean }) {
       onShowRoom={(roomId) => then(() => showRoom(roomId))}
       onNewAgent={canSpawn ? spawnFromSidebar : null}
       onOpenPage={(target) => then(() => openSidebarPage(target))}
-      onOpenAgent={(agentId) => then(() => openAgentChat(agentId))}
+      onOpenAgent={(agentId, cycleList) =>
+        then(() => openAgentChatAs(agentId, { cycleList }))
+      }
       onAgentContextMenu={(x, y, agent) => setCtxMenu({ x, y, agent })}
       onAgentSettings={(agent) => then(() => openAgentSettings(agent.id))}
       onOpenHumanChat={(chat) => then(() => openHumanChatView(chat))}

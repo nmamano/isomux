@@ -35,8 +35,8 @@ const {
   boot,
   builder,
   click,
-  currentRows,
   faraway,
+  markedRows,
   openFirstDesk,
   ranger,
   receptionist,
@@ -272,10 +272,11 @@ it("a pinned receptionist's Lobby row is marked and muted too, and the open pinn
   });
   expect(marks(listRow(view, "pinned", receptionist.id)).badge).toBe("1");
 
-  // Scout, pinned, is the open agent: both its rows are the current row.
+  // Scout, pinned, is the open agent, opened from its desk: Tab walks its
+  // room, so only its room row is the current row (task ed329783).
   await openFirstDesk(view);
   await setOpen(view, roomHeader(view, "r1"), true);
-  expect(currentRows(view)).toEqual([scout.id, scout.id]);
+  expect(markedRows(view)).toEqual([`room:${scout.id}`]);
   expect(marks(roomRow(view, scout.id)).muted).toBe(true);
 });
 

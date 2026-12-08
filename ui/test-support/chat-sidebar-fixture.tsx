@@ -95,6 +95,7 @@ import { resetInboxSeenForTests } from "../inbox-seen.ts";
 import { connect, setShim, shimEmit } from "../ws.ts";
 import { BACK_SEAT_BASE } from "../../shared/desks.ts";
 import { selfUserRecord } from "./language-fixture.tsx";
+import { saveView } from "../view-persistence.ts";
 import {
   LOBBY_ROOM_ID,
   type AgentInfo,
@@ -803,3 +804,72 @@ export const listsShown = (view: View) =>
   inSidebar(view, '[data-sidebar-block="lists"]') !== null;
 export const pageRowsShown = (view: View) =>
   inSidebar(view, '[data-sidebar-block="top"]') !== null;
+
+// Added by task ed329783 (Tab follows where the chat was opened, agreed with
+// the worker, 2026-12-08), for ui/App.chat-sidebar-cycle*.dom.test.tsx: the
+// rows of the Pinned and Recent sections are the
+// [data-sidebar-section-agents] rows above; every other agent row is a room
+// row. Queried from baseElement, so the phone drawer is in reach.
+
+/** The office on the front of r1, no chat. */
+export async function bootInR1(): Promise<View> {
+  saveView("member", {
+    roomId: "r1",
+    agentId: null,
+    panel: null,
+    lobby: false,
+  });
+  const view = await boot();
+  expect(chatOpen(view)).toBe(false);
+  return view;
+}
+
+/** The open agent's chat, by the tab title (desktop and phone alike). */
+export const titleAgent = () =>
+  /Agent (a\d+)/.exec(document.title)?.[1] ?? null;
+/** `agentId`'s row in the Pinned or Recent section. */
+export const listRow = (
+  view: View,
+  section: "pinned" | "recent",
+  agentId: string,
+) =>
+  view.baseElement.querySelector<HTMLButtonElement>(
+    `nav[data-chat-sidebar] [data-sidebar-section-agents="${section}"] button[data-sidebar-agent="${agentId}"]`,
+  );
+/** `agentId`'s row in its room, with the room's section opened. */
+export async function roomRow(
+  view: View,
+  roomId: string,
+  agentId: string,
+): Promise<HTMLButtonElement | null> {
+  if (roomHeader(view, roomId)?.getAttribute("aria-expanded") !== "true")
+    await click(roomHeader(view, roomId));
+  const rows = view.baseElement.querySelectorAll<HTMLButtonElement>(
+    `nav[data-chat-sidebar] button[data-sidebar-agent="${agentId}"]`,
+  );
+  return (
+    [...rows].find((r) => !r.closest("[data-sidebar-section-agents]")) ?? null
+  );
+}
+/** Every agent row marked as the open agent's, as "<section>:<agentId>":
+ *  section "pinned", "recent" or "room". */
+export const markedRows = (view: View) =>
+  [
+    ...view.baseElement.querySelectorAll(
+      'nav[data-chat-sidebar] button[data-sidebar-agent][aria-current="page"]',
+    ),
+  ].map(
+    (row) =>
+      `${row.closest("[data-sidebar-section-agents]")?.getAttribute("data-sidebar-section-agents") ?? "room"}:${row.getAttribute("data-sidebar-agent")}`,
+  );
+export async function pressShiftTab(): Promise<void> {
+  await act(async () => {
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Tab",
+        shiftKey: true,
+        bubbles: true,
+      }),
+    );
+  });
+}
