@@ -8,7 +8,7 @@
 // This module holds the pure parts; cronjob-manager.ts calls them at each
 // run end, and office-managers.ts wires the delivery.
 
-import { formatZonedTime } from "../shared/time-zone.ts";
+import { formatShortZonedTime, formatZonedTime } from "../shared/time-zone.ts";
 import type { Cronjob, CronjobRun } from "../shared/types.ts";
 
 // The reason key of a row the boot ended because a restart cut its run.
@@ -69,7 +69,8 @@ export function failureNotice(
   run: Pick<CronjobRun, "id" | "status" | "errorReason">,
   streak: number,
   waitUntil: number | null,
-  // The zone the reset is written in: the job owner's agents' TZ
+  // The zone the reset is written in (the member's text drops the weekday
+  // and the year): the job owner's agents' TZ
   // (timeZoneForUserId); null: the server's (task 2f7ee072).
   timeZone: string | null = null,
 ): FailureNotice {
@@ -96,7 +97,7 @@ export function failureNotice(
     `A run of schedule "${job.name}" failed: ${reason}`,
     ...streakLine,
     ...(waitUntil !== null
-      ? resetLine(formatZonedTime(waitUntil, timeZone))
+      ? resetLine(formatShortZonedTime(waitUntil, timeZone))
       : []),
     `Its runs are on the Runs tab of the Automations page.`,
     again,

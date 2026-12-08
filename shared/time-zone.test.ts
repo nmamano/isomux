@@ -7,6 +7,7 @@
 
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import {
+  formatShortZonedTime,
   formatZonedTime,
   localTimeZone,
   validTimeZone,
@@ -196,5 +197,50 @@ describe("formatZonedTime", () => {
     const at = utc("2026-12-08T02:32:00Z");
     expect(formatZonedTime(at)).toBe(formatZonedTime(at, PROCESS_ZONE));
     expect(formatZonedTime(at, null)).toBe(formatZonedTime(at, PROCESS_ZONE));
+  });
+});
+
+describe("formatShortZonedTime", () => {
+  // One part of the instant as the runtime writes it in `zone`.
+  const part = (
+    at: number,
+    zone: string,
+    type: Intl.DateTimeFormatPartTypes,
+    options: Intl.DateTimeFormatOptions,
+  ) =>
+    new Intl.DateTimeFormat("en-US", { timeZone: zone, ...options })
+      .formatToParts(new Date(at))
+      .find((p) => p.type === type)!.value;
+  const weekdayName = /\b(Sun|Mon|Tue|Wed|Thu|Fri|Sat)\b/;
+
+  it("writes the month, day, time and zone in the given zone, with no weekday or year (task cdab5103)", () => {
+    // Dec 7, 6:32 PM in Los Angeles; Dec 8, 3:32 AM in Berlin.
+    const at = utc("2026-12-08T02:32:00Z");
+    const la = formatShortZonedTime(at, LA);
+    const berlin = formatShortZonedTime(at, BERLIN);
+    expect(la).not.toMatch(weekdayName);
+    expect(la).not.toContain("2026");
+    expect(berlin).not.toMatch(weekdayName);
+    expect(berlin).not.toContain("2026");
+    expect(la).toContain(part(at, LA, "month", { month: "short" }));
+    expect(la).toMatch(/\b7\b/);
+    expect(la).toContain("6:32");
+    expect(la).toContain(
+      part(at, LA, "timeZoneName", { timeZoneName: "short" }),
+    );
+    expect(berlin).toMatch(/\b8\b/);
+    expect(berlin).toContain("3:32");
+    expect(berlin).toContain(
+      part(at, BERLIN, "timeZoneName", { timeZoneName: "short" }),
+    );
+  });
+
+  it("uses the process zone when it is given none or one this runtime does not know (task cdab5103)", () => {
+    const at = utc("2026-12-08T02:32:00Z");
+    const own = formatShortZonedTime(at, PROCESS_ZONE);
+    expect(own).not.toBe(formatShortZonedTime(at, LA));
+    expect(formatShortZonedTime(at)).toBe(own);
+    expect(formatShortZonedTime(at, null)).toBe(own);
+    expect(formatShortZonedTime(at, "Not/AZone")).toBe(own);
   });
 });

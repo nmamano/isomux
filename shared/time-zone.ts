@@ -125,26 +125,41 @@ export function zonedWallTime(
   return early;
 }
 
-const readableFormats = new Map<string, Intl.DateTimeFormat>();
-
-// A time for an agent or a member to read, with the date and the zone:
-// "Mon, Dec 7, 2026, 6:32 PM PST". No zone, or one this runtime does not
-// know: the local one.
-export function formatZonedTime(ms: number, timeZone?: string | null): string {
-  const zone = validTimeZone(timeZone) ?? localTimeZone();
-  let format = readableFormats.get(zone);
-  if (!format) {
-    format = new Intl.DateTimeFormat("en-US", {
-      timeZone: zone,
-      weekday: "short",
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-      hour: "numeric",
-      minute: "2-digit",
-      timeZoneName: "short",
-    });
-    readableFormats.set(zone, format);
-  }
-  return format.format(new Date(ms));
+// A formatter of times for an agent or a member to read, in en-US with the
+// zone name. No zone, or one this runtime does not know: the local one.
+// Each zone's Intl.DateTimeFormat is made once.
+function zonedFormatter(
+  options: Intl.DateTimeFormatOptions,
+): (ms: number, timeZone?: string | null) => string {
+  const formats = new Map<string, Intl.DateTimeFormat>();
+  return (ms, timeZone) => {
+    const zone = validTimeZone(timeZone) ?? localTimeZone();
+    let format = formats.get(zone);
+    if (!format) {
+      format = new Intl.DateTimeFormat("en-US", {
+        ...options,
+        timeZone: zone,
+        hour: "numeric",
+        minute: "2-digit",
+        timeZoneName: "short",
+      });
+      formats.set(zone, format);
+    }
+    return format.format(new Date(ms));
+  };
 }
+
+// With the date: "Mon, Dec 7, 2026, 6:32 PM PST".
+export const formatZonedTime = zonedFormatter({
+  weekday: "short",
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+});
+
+// For a member when the date is near: "Nov 20, 2:00 PM PST", no weekday and
+// no year.
+export const formatShortZonedTime = zonedFormatter({
+  month: "short",
+  day: "numeric",
+});

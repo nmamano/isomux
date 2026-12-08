@@ -22,7 +22,10 @@ import {
   getUserByName,
   noteUserTimeZone,
 } from "../users.ts";
-import { formatZonedTime } from "../../shared/time-zone.ts";
+import {
+  formatShortZonedTime,
+  formatZonedTime,
+} from "../../shared/time-zone.ts";
 import type { FailureNotice } from "../cronjob-failure-notice.ts";
 type CronDeps = Parameters<typeof createCronjobManager>[0];
 type CronEvent = Parameters<NonNullable<CronDeps["eventSink"]>>[0];
@@ -523,6 +526,9 @@ describe("a run a usage limit stopped makes the job wait for the reset", () => {
       expect(o.reports.length).toBe(1);
       expect(o.reports[0].notice.agentBody).toContain(
         formatZonedTime(resetsAt, "Pacific/Auckland"),
+      );
+      expect(o.reports[0].notice.memberBody).toContain(
+        formatShortZonedTime(resetsAt, "Pacific/Auckland"),
       );
     } finally {
       deleteUserById(owner.id);
