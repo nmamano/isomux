@@ -1,7 +1,8 @@
 // Text that bash runs as code without a command word the hook reads (task
 // ad3a7541): a mapfile/readarray -C callback, a compgen/complete -C callback
 // and -W word list, a prompt value (PS0-PS4) and PROMPT_COMMAND, a
-// ${NAME@P} reference, and an alias. Each row was checked in bash 5.2.21
+// ${NAME@P} reference, an alias, and an eval word that holds an escaped
+// reference (task 5b07f3d7). Each row was checked in bash 5.2.21
 // with a harmless echo in place of the payload. These commands are
 // classified only; none of them execute.
 
@@ -249,7 +250,7 @@ describe("a payload bash runs is checked as the command it runs", () => {
     [
       "d='$'; eval \": \\${PS4:=$d(" + DEL + ')}"; set -x; true',
       PROTECTED,
-      "d='$'; eval \": \\${PS4:=$d(echo hi)}\"; set -x; true",
+      "d='$'; eval \": \\${PS4:=x$d}\"; set -x; true",
     ],
     [
       "d='$'; eval 'eval \": \\${PS4:=$d(" + DEL + ")}\"'; set -x; true",
@@ -533,8 +534,144 @@ describe("a value bash runs that the hook cannot read fails closed", () => {
   );
 });
 
+// An eval word that holds an escaped reference (task 5b07f3d7): bash removes
+// the escape, puts in the values the line set ($d below is a $ held in a
+// variable) and eval runs the text it gets. The hook rebuilds that text the
+// same way, with quotes and escapes honoured, and checks it as the command
+// eval runs. Each row was checked in bash 5.2.21 with a harmless echo.
+describe("an eval word is rebuilt the way bash rebuilds it", () => {
+  // [command, the text eval runs, a twin with a harmless payload]
+  const rows: [string, string, string][] = [
+    // The listed line, and each operator that gives its word.
+    [
+      String.raw`d='$'; eval ": \${a:-$d(${DEL})}"`,
+      `: \${a:-$(${DEL})}`,
+      String.raw`d='$'; eval ": \${a:-$d(echo hi)}"`,
+    ],
+    [
+      String.raw`d='$'; eval ": \${a-$d(${DEL})}"`,
+      `: \${a-$(${DEL})}`,
+      String.raw`d='$'; eval ": \${a-$d(echo hi)}"`,
+    ],
+    [
+      String.raw`d='$'; eval ": \${a:=$d(${DEL})}"`,
+      `: \${a:=$(${DEL})}`,
+      String.raw`d='$'; eval ": \${a:=$d(echo hi)}"`,
+    ],
+    [
+      String.raw`d='$'; eval ": \${a=$d(${DEL})}"`,
+      `: \${a=$(${DEL})}`,
+      String.raw`d='$'; eval ": \${a=$d(echo hi)}"`,
+    ],
+    [
+      String.raw`d='$'; eval ": \${a:+$d(${DEL})}"`,
+      `: \${a:+$(${DEL})}`,
+      String.raw`d='$'; eval ": \${a:+$d(echo hi)}"`,
+    ],
+    [
+      String.raw`d='$'; eval ": \${a+$d(${DEL})}"`,
+      `: \${a+$(${DEL})}`,
+      String.raw`d='$'; eval ": \${a+$d(echo hi)}"`,
+    ],
+    // bash runs the $( ) of an error message too.
+    [
+      String.raw`d='$'; eval ": \${a:?$d(${DEL})}"`,
+      `: \${a:?$(${DEL})}`,
+      String.raw`d='$'; eval ": \${a:?$d(echo hi)}"`,
+    ],
+    // Checks other than the write check read the payload too.
+    [
+      String.raw`d='$'; eval ": \${a:-$d(git reset --hard)}"`,
+      `: \${a:-$(git reset --hard)}`,
+      String.raw`d='$'; eval ": \${a:-$d(git status)}"`,
+    ],
+    [
+      String.raw`d='$'; eval ": \${a:-$d(cat ~/.env)}"`,
+      `: \${a:-$(cat ~/.env)}`,
+      String.raw`d='$'; eval ": \${a:-$d(cat ~/a)}"`,
+    ],
+    // A reference in a real operator word, and a value from a value.
+    [
+      String.raw`d='$'; eval ": \${a:-\${b:-$d(git reset --hard)}}"`,
+      `: \${a:-\${b:-$(git reset --hard)}}`,
+      String.raw`d='$'; eval ": \${a:-\${b:-$d(echo hi)}}"`,
+    ],
+    [
+      String.raw`d='$'; e=$d; eval ": \${a:-$e(git reset --hard)}"`,
+      `: \${a:-$(git reset --hard)}`,
+      String.raw`d='$'; e=$d; eval ": \${a:-$e(echo hi)}"`,
+    ],
+    // A value set in one branch only.
+    [
+      String.raw`if true; then d='$'; else d=x; fi; eval ": \${a:-$d(git reset --hard)}"`,
+      `: \${a:-$(git reset --hard)}`,
+      String.raw`if true; then d='$'; else d=x; fi; eval ": \${a:-$d(echo hi)}"`,
+    ],
+    // An unknown reference in the same word stays as written; the known
+    // value is still put in.
+    [
+      String.raw`d='$'; eval ": \${a:-$d(git reset --hard)} $1"`,
+      `: \${a:-$(git reset --hard)} $1`,
+      String.raw`d='$'; eval ": \${a:-$d(echo hi)} $1"`,
+    ],
+    [
+      String.raw`d='$'; eval ": \${a:-$d(git reset --hard)} $UNSET_NAME"`,
+      `: \${a:-$(git reset --hard)} $UNSET_NAME`,
+      String.raw`d='$'; eval ": \${a:-$d(echo hi)} $UNSET_NAME"`,
+    ],
+    // A quote or an escape ends the name: $d""git is $d, then git.
+    [
+      String.raw`d='$('; eval ": \${a:-$d""git reset --hard)}"`,
+      `: \${a:-$(git reset --hard)}`,
+      String.raw`d='$('; eval ": \${a:-$d""echo hi)}"`,
+    ],
+    [
+      String.raw`d='$('; eval ": \${a:-$d\git reset --hard)}"`,
+      `: \${a:-$(\\git reset --hard)}`,
+      String.raw`d='$('; eval ": \${a:-$d\echo hi)}"`,
+    ],
+  ];
+  it.each(rows)("denies %p as the text eval runs", (command, text, twin) => {
+    expect(reason(command)).toBe(reason(text));
+    expect(decide(twin).decision).toBe("allow");
+  });
+
+  // A value the hook cannot follow in an eval word (past the value cap, an
+  // indirect ${!x}) fails closed, as it does in a word with no escape
+  // (eval "echo ${!x}"), harmless payload or not.
+  const CAP = Array.from(
+    { length: 6 },
+    (_, i) => `[ -n x ] && a${i}=x || a${i}=y; `,
+  ).join("");
+  it.each([
+    [
+      String.raw`${CAP}d='$'; eval ": \${z:-$a0$a1$a2$a3$a4$a5$d(git reset --hard)}"`,
+      String.raw`${CAP}d='$'; eval ": \${z:-$a0$a1$a2$a3$a4$a5$d(echo hi)}"`,
+    ],
+    [
+      "d='$'; x=d; eval \": \\${a:-${!x}(git reset --hard)}\"",
+      "d='$'; x=d; eval \": \\${a:-${!x}(echo hi)}\"",
+    ],
+  ])("denies %p", (command, twin) => {
+    const unresolved = reason(command);
+    expect(unresolved).not.toBe(reason("git reset --hard"));
+    expect(reason(twin)).toBe(unresolved);
+  });
+});
+
 describe("common use stays allowed", () => {
   it.each([
+    // eval runs text that only names a $: an escaped $d stays text, and
+    // bash does not read the value of $S again.
+    String.raw`d='$'; eval ": \${a:-\$d(${DEL})}"`,
+    String.raw`d='$'; eval ": \${a:-\"\$d\"(${DEL})}"`,
+    String.raw`S='$(git reset --hard)'; eval ": \$S"`,
+    // A value that holds a $ is data outside eval.
+    `m='$(${DEL})'; echo "$m"`,
+    `msg='costs $5'; git commit -m "$msg"`,
+    `re='^v[0-9]+$'; grep -E "$re" f`,
+    `q='select $1'; psql -c "$q"`,
+    "X='$HOME/a'; ls $X",
     "PS4='+ $LINENO: '; set -x; true",
     "PS4='+ ${BASH_SOURCE}:${LINENO}: ' bash -xc true",
     "PS2='> ' bash -i",

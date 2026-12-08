@@ -2741,8 +2741,10 @@ type ShellWord = {
   /**
    * Each `$` bash expands (in bare text or in "..."), as its offset in text,
    * and whether it was inside quotes. A `$` from '...', $'...' or \$ is none.
+   * end: for a bare $NAME, the offset where the name ends; a quote or an
+   * escape can end it where the text does not show it ("$C"t, $C\t).
    */
-  refs?: { at: number; quoted: boolean }[];
+  refs?: { at: number; quoted: boolean; end?: number }[];
   /** The offset in text where each quoted part starts, empty ones too. */
   quotedAt?: number[];
   /**
@@ -3536,7 +3538,7 @@ function parseUncached(
         }
         if (cmd[i] === "$") {
           curDynamic = true;
-          curRefs.push({ at: cur.length, quoted: true });
+          curRefs.push(bareReference(cmd, i, cur.length, true));
         }
         cur += cmd[i];
         i++;
@@ -3678,7 +3680,7 @@ function parseUncached(
       continue;
     }
     if (ch === "$") {
-      curRefs.push({ at: cur.length, quoted: false });
+      curRefs.push(bareReference(cmd, i, cur.length, false));
       // bash keeps ${...} one word, also with blanks or operators inside,
       // and runs the substitutions in its word (${x:-$(cmd)}).
       const end = cmd[i + 1] === "{" ? matchClose(cmd, i + 1, "word") : -1;
@@ -3939,6 +3941,30 @@ function wrapperCwd(name: string, parse: WrapperParse): CwdStep[] {
     if (spec.chdir?.includes(option.name))
       steps.push(option.value ?? "unknown");
   return steps;
+}
+
+/**
+ * A `$` at cmd[i], at offset `at` in its word's text, with the end of the
+ * name when a bare one follows it in cmd. bash removes a backslash-newline
+ * before it reads the name, so `$C\<newline>t` names Ct.
+ */
+function bareReference(
+  cmd: string,
+  i: number,
+  at: number,
+  quoted: boolean,
+): { at: number; quoted: boolean; end?: number } {
+  let length = 0;
+  for (let k = i + 1; k < cmd.length;) {
+    if (cmd.startsWith("\\\n", k)) {
+      k += 2;
+      continue;
+    }
+    if (!(length ? /[A-Za-z0-9_]/ : /[A-Za-z_]/).test(cmd[k])) break;
+    length++;
+    k++;
+  }
+  return length ? { at, quoted, end: at + 1 + length } : { at, quoted };
 }
 
 /**
@@ -4973,9 +4999,10 @@ function collectCommands(
  * variable the line sets expanded: `C=cat; $C .env` runs cat, and
  * `X=.env; cat $X` reads .env (task e2daebfa). An unquoted reference splits
  * on blanks. A default or alternative word (${N:-w}, ${N:+w}) is one more
- * value. A value that holds a name the line does not set adds nothing, and a
- * word with a value the hook does not know stays as written; past
- * VARIABLE_VALUE_CAP combinations a list stays as written too. A name that
+ * value. A reference to a name the line does not set, or with a value the
+ * hook does not know, stays as written next to the known values; a word the
+ * hook cannot expand (unresolvable) and a list past VARIABLE_VALUE_CAP
+ * combinations stay as written. A name that
  * eval or source may set keeps the values the line gives it: the expanded
  * list is added, never swapped in, so `P='cat .env'; eval "$P"` is read.
  */
@@ -4991,12 +5018,10 @@ function withNamesExpanded(line: string, lists: ShellWord[][]): ShellWord[][] {
     const alternatives = words.map((word): ShellWord[][] => {
       if (!word.refs?.length) return [[word]];
       const expansion = expandVariables(word, variables);
-      // A value that still holds a reference as written adds nothing.
-      const results = expansion.results.filter(
-        (result) => !result.text.includes("$"),
-      );
-      if (expansion.unresolvable || expansion.unknown || !results.length)
-        return [[word]];
+      // An unknown reference stays as written in each result, next to the
+      // known values: `d='$'; eval "\${a:-$d(cmd)} $1"` runs cmd.
+      const { results } = expansion;
+      if (expansion.unresolvable || !expansion.expanded) return [[word]];
       changed = true;
       const splits = word.refs.some((ref) => !ref.quoted);
       return results.map((result) =>
@@ -5792,7 +5817,7 @@ type ValueWord = {
   text: string;
   raw?: string;
   outputAt?: unknown[];
-  refs?: { at: number }[];
+  refs?: { at: number; end?: number }[];
 };
 type Variable = {
   values: VariableValue[];
@@ -6169,6 +6194,44 @@ function lineMayMove(syntax: ShellSyntax[]): boolean {
   });
 }
 
+/** The reference bash expands at ref.at in text, cut at the end of its
+ *  name (ref.end). null: a $ bash keeps as text. */
+function referenceAtRef(
+  text: string,
+  ref: { at: number; end?: number },
+): RegExpExecArray | null {
+  const pattern = new RegExp(VARIABLE_REFERENCE.source, "y");
+  pattern.lastIndex = ref.at;
+  const match = pattern.exec(text);
+  if (!match?.[3] || ref.end === undefined) return match;
+  if (ref.at + match[0].length <= ref.end) return match;
+  pattern.lastIndex = ref.at;
+  return pattern.exec(text.slice(0, ref.end));
+}
+
+/**
+ * The references bash expands in a word: one at each offset in refs, except
+ * one nested in the word of an earlier one. A $ from '...', $'...' or \$ is
+ * text, so a reference it opens (\${a:-$d}) is no match, and the one nested
+ * in it ($d) is. Without refs, every match in the text.
+ */
+function wordReferences(word: {
+  text: string;
+  refs?: { at: number; end?: number }[];
+}): RegExpExecArray[] {
+  if (!word.refs) return [...word.text.matchAll(VARIABLE_REFERENCE)];
+  const matches: RegExpExecArray[] = [];
+  let end = 0;
+  for (const ref of [...word.refs].sort((a, b) => a.at - b.at)) {
+    if (ref.at < end) continue;
+    const match = referenceAtRef(word.text, ref);
+    if (!match) continue;
+    matches.push(match);
+    end = ref.at + match[0].length;
+  }
+  return matches;
+}
+
 /**
  * The texts a word may expand to with the names tracked so far. A reference
  * to an untracked name stays as written. The word of a default or
@@ -6177,7 +6240,7 @@ function lineMayMove(syntax: ShellSyntax[]): boolean {
  * (unknownReference, unknownOperand).
  */
 function expandVariables(
-  word: { text: string; raw?: string },
+  word: { text: string; raw?: string; refs?: { at: number; end?: number }[] },
   variables: Variables,
 ): {
   state: boolean;
@@ -6195,7 +6258,7 @@ function expandVariables(
   const append = (text: string) => {
     for (const result of results) result.text += text;
   };
-  for (const match of word.text.matchAll(VARIABLE_REFERENCE)) {
+  for (const match of wordReferences(word)) {
     append(word.text.slice(last, match.index));
     last = match.index + match[0].length;
     const name = match[2] ?? match[3];
@@ -6429,10 +6492,12 @@ function expandWord(
   );
   const quotes = new Set(word.quotedAt ?? []);
   const text = word.text;
+  // A word with no refs has no reference bash expands.
   const matches = new Map(
-    [...text.matchAll(VARIABLE_REFERENCE)]
-      .filter((match) => refs.has(match.index))
-      .map((match) => [match.index, match]),
+    wordReferences({ text, refs: word.refs ?? [] }).map((match) => [
+      match.index,
+      match,
+    ]),
   );
   let unresolvable = false;
   // A value the hook does not know (unknownReference).
@@ -6729,7 +6794,10 @@ function collectVariables(
       outputAt: word.outputAt,
       refs: (word.refs ?? [])
         .filter((ref) => ref.at >= offset)
-        .map((ref) => ({ at: ref.at - offset })),
+        .map((ref) => ({
+          at: ref.at - offset,
+          ...(ref.end === undefined ? {} : { end: ref.end - offset }),
+        })),
     };
     if (match[0].endsWith("+=")) append(match[1], value);
     else assign(match[1], value);
@@ -7205,13 +7273,11 @@ function markUnknown(variable: Variable, opaque = true): void {
  *  does not know. */
 function expandsUnknown(
   text: string,
-  refs: { at: number }[],
+  refs: { at: number; end?: number }[],
   variables: Variables,
 ): boolean {
-  return refs.some(({ at }) => {
-    const pattern = new RegExp(VARIABLE_REFERENCE.source, "y");
-    pattern.lastIndex = at;
-    const match = pattern.exec(text);
+  return refs.some((ref) => {
+    const match = referenceAtRef(text, ref);
     return Boolean(
       match && (match[1] === "!" || unknownReference(match, variables)),
     );

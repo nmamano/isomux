@@ -343,6 +343,21 @@ describe("a command name or operand from a variable set on the line", () => {
     ["P='pkill node'; eval \"$P\"", "pkill node"],
     ["P='git reset --hard'; eval \"$P\"", "git reset --hard"],
     ["P='touch ~/.isomux/x'; eval \"$P\"", "touch ~/.isomux/x"],
+    // A $ that comes from the value is text eval parses (task 5b07f3d7).
+    ["P='echo $(git reset --hard)'; eval \"$P\"", "echo $(git reset --hard)"],
+    ["P='git reset --hard $(:)'; eval \"$P\"", "git reset --hard $(:)"],
+    ["P='git reset --hard $X'; eval \"$P\"", "git reset --hard $X"],
+    ["P='cat $HOME/.env'; eval \"$P\"", "cat $HOME/.env"],
+    // A quote or an escape ends a name: "$C""t" is $C, then t.
+    ['C=gi; "$C""t" reset --hard', "git reset --hard"],
+    ['C=gi; "$C"t reset --hard', "git reset --hard"],
+    ["C=gi; $C''t reset --hard", "git reset --hard"],
+    ["C=gi; $C\\t reset --hard", "git reset --hard"],
+    ['X=.en; cat "$X"v', "cat .env"],
+    // A backslash-newline does not end a name: bash removes it first.
+    ["Ct=git; $C\\\nt reset --hard", "git reset --hard"],
+    ['Ct=git; "$C\\\nt" reset --hard', "git reset --hard"],
+    ["Ct=.env; cat $C\\\nt", "cat .env"],
   ])("%s", (command, bare) => {
     expect(reason(command)).toBe(reason(bare));
   });
@@ -354,6 +369,7 @@ describe("a command name or operand from a variable set on the line", () => {
     "X=/tmp/a; cat $X",
     "X=--soft; git reset $X",
     "P='ls /tmp'; eval \"$P\"",
+    'C=gi; "$C""t" status',
     // read replaced the value before source ran: the old value is not known.
     "X=.env; read X; source /tmp/env.sh; cat $X",
   ])("%s", (command) => {
