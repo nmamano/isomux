@@ -239,6 +239,7 @@ import {
   wouldDeleteLeaveNoOwner,
   setOnUserAccessChanged,
   setOnMemberPromptChanged,
+  noteUserTimeZone,
 } from "./users.ts";
 import { nextRecentAgents, pinnedAgentsToStore } from "./sidebar-agents.ts";
 import { homedir, hostname as osHostname, userInfo } from "os";
@@ -507,6 +508,7 @@ import {
   buildEnvForUserId,
   claudeFamilyModelsForUserId,
   envSourceForUserId,
+  timeZoneForUserId,
   limitedClaudeFamiliesForUserId,
   readOfficeEnvFile,
   setOfficeEnvFileProvider,
@@ -3808,6 +3810,17 @@ function markInboxSeen(userId: string, keys: string[]): boolean {
   return true;
 }
 
+// A zone a member's own session reported becomes theirs (task 2f7ee072). A
+// failed write never fails the send or the command it came with.
+function noteZone(userId: string, timeZone: unknown): void {
+  try {
+    const changed = noteUserTimeZone(userId, timeZone);
+    if (changed) emitPrivateUserRecord(changed);
+  } catch (err) {
+    console.error(`[time-zone] write failed for ${userId}:`, err);
+  }
+}
+
 // The member's own session sent a message to `agentId` (task 5dac6b9b): it
 // moves to the front of their Recent list. Nothing is written or sent when the
 // list stays as it was. A failed write never fails the send it follows.
@@ -5113,6 +5126,7 @@ function buildExecutorDeps(
   register(
     cronHandlers({
       listCronjobs: () => cronjobManager.listCronjobs(),
+      timeZoneFor: (userId) => timeZoneForUserId(userId),
       listCronjobsFor: (identity) => cronjobsFor(cronjobViewerFor(identity)),
       projectCronjobFor: (identity, job) =>
         projectCronjobFor(job, cronjobViewerFor(identity)),
@@ -6367,13 +6381,16 @@ function buildExecutorDeps(
         clientMessageId,
         limits,
         refusePromptAnswer,
+        deviceTimeZone,
       ) =>
         sendMemberMessage(agentId, text, username, device, attachments, {
           sendNow,
           clientMessageId,
           limits,
           refusePromptAnswer,
+          deviceTimeZone,
         }),
+      noteUserTimeZone: (userId, timeZone) => noteZone(userId, timeZone),
       promptAnswerRefusal: (identity, agentId, how) =>
         promptAnswerRefusal(identity, agentId, how, buildLiveGuardDeps()),
       textIsPlain: (identity, agentId) =>
@@ -7270,6 +7287,8 @@ async function handleInboundMessage(
         ) {
           emitSessionsList();
         }
+        // The browser's zone becomes the member's (task 2f7ee072).
+        noteZone(session.userId, cmd.timeZone);
         const changed = setPresence({
           connectionId: ws.data.connectionId,
           userId: session.userId,

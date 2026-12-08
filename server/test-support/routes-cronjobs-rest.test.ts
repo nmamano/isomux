@@ -44,6 +44,7 @@ import { translatorFor } from "../../shared/i18n/translate.ts";
 import { join } from "path";
 import { formatCronjobSenderPrefix } from "../../shared/identity.ts";
 import { resolveCwd } from "../cwd-utils.ts";
+import { localTimeZone } from "../../shared/time-zone.ts";
 
 describe("cronjob REST", () => {
   // Phase 3a slice 2 - Cronjobs on the unified REST surface (opIds cron.*).
@@ -2495,11 +2496,13 @@ describe("schedules that message an agent", () => {
     // No session fields: the server stores its defaults.
     const job = await create(srv, asAlice, targetBody(pat.id));
     expect(job.target).toEqual({ kind: "agent", agentId: pat.id });
+    // The wire names the zone it fires in: here the server's (task 2f7ee072).
     expect(job.schedule).toEqual({
       type: "monthly",
       day: 31,
       hour: 9,
       minute: 0,
+      timeZone: localTimeZone(),
     });
     expect(job).toMatchObject({
       agentType: "claude",

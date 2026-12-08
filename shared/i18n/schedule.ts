@@ -54,25 +54,31 @@ function pad(n: number): string {
   return n.toString().padStart(2, "0");
 }
 
-/** `schedule` as a sentence, in the reader's language. */
+/**
+ * `schedule` as a sentence, in the reader's language. A clock time in a zone
+ * other than `readerZone` names its zone after the time (task 2f7ee072).
+ */
 export function scheduleText(
   language: SupportedLanguageCode,
   t: Translator["t"],
   schedule: Schedule,
+  readerZone?: string,
 ): string {
+  const time = (s: { hour: number; minute: number; timeZone?: string }) =>
+    `${pad(s.hour)}:${pad(s.minute)}${
+      s.timeZone && s.timeZone !== readerZone ? ` ${s.timeZone}` : ""
+    }`;
   if (schedule.type === "daily")
-    return t("schedules.human.daily", {
-      time: `${pad(schedule.hour)}:${pad(schedule.minute)}`,
-    });
+    return t("schedules.human.daily", { time: time(schedule) });
   if (schedule.type === "weekly")
     return t("schedules.human.weekly", {
       weekday: weekdayName(language, schedule.weekday),
-      time: `${pad(schedule.hour)}:${pad(schedule.minute)}`,
+      time: time(schedule),
     });
   if (schedule.type === "monthly")
     return t("schedules.human.monthly", {
       day: schedule.day,
-      time: `${pad(schedule.hour)}:${pad(schedule.minute)}`,
+      time: time(schedule),
     });
   if (schedule.type === "none") return t("schedules.human.none");
   const { minutes } = schedule;

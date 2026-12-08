@@ -2144,10 +2144,10 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "dialogs.schedule.hour": "Hour (0-23)",
   "dialogs.schedule.minute": "Minute (0-59)",
   "dialogs.schedule.intervalMinutes": "Interval (minutes, min 5)",
-  "dialogs.schedule.serverLocal": "Times are server-local.",
   "dialogs.schedule.day": "Day of the month (1-31)",
   "dialogs.schedule.dayHint":
     "Days 29 to 31 run on the last day of a shorter month.",
+  "dialogs.schedule.timeZone": "Time in {zone}.",
   "dialogs.schedule.target": "Each run",
   "dialogs.schedule.targetSession": "Starts a new session",
   "dialogs.schedule.targetAgent": "Messages an agent",

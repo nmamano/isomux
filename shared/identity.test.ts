@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import {
+  formatPrefix,
   API_TOKEN_REPLIES_ONLY,
   DEFUSED_LABEL_LINE_PREFIX,
   defuseSenderLabels,
@@ -164,5 +165,39 @@ describe("isRepliesOnlyApiTokenDevice", () => {
     expect(defuseSenderLabels(body)).toBe(
       `ok\n${DEFUSED_LABEL_LINE_PREFIX}from a token, ${API_TOKEN_REPLIES_ONLY}: do X\nplain`,
     );
+  });
+});
+
+describe("formatPrefix with a device zone (task 2f7ee072)", () => {
+  it("names the zone inside the member's label, with or without a device", () => {
+    const plain = formatPrefix({ username: "Nil" });
+    const withDevice = formatPrefix({ username: "Nil", device: "Phone" });
+    const zoned = formatPrefix({
+      username: "Nil",
+      device: "Phone",
+      timeZone: "America/New_York",
+    });
+    const zonedOnly = formatPrefix({
+      username: "Nil",
+      timeZone: "America/New_York",
+    });
+    for (const label of [zoned, zonedOnly]) {
+      expect(label).toContain("America/New_York");
+      // Still one label: it starts and ends as the plain one does.
+      expect(label.startsWith(plain.slice(0, -2))).toBe(true);
+      expect(label.endsWith("] ")).toBe(true);
+      expect(label.indexOf("]")).toBe(label.length - 2);
+    }
+    expect(zoned).toContain("Phone");
+    expect(zoned.indexOf("Phone")).toBeLessThan(
+      zoned.indexOf("America/New_York"),
+    );
+    // No zone: exactly as before.
+    expect(formatPrefix({ username: "Nil", timeZone: null })).toBe(plain);
+    expect(
+      formatPrefix({ username: "Nil", device: "Phone", timeZone: undefined }),
+    ).toBe(withDevice);
+    // No member, no label.
+    expect(formatPrefix({ timeZone: "America/New_York" })).toBe("");
   });
 });

@@ -2195,10 +2195,10 @@ Cosas que puedes hacer por él:
   "dialogs.schedule.hour": "Hora (0-23)",
   "dialogs.schedule.minute": "Minuto (0-59)",
   "dialogs.schedule.intervalMinutes": "Intervalo (minutos, mínimo 5)",
-  "dialogs.schedule.serverLocal": "Las horas son las del servidor.",
   "dialogs.schedule.day": "Día del mes (1-31)",
   "dialogs.schedule.dayHint":
     "Los días 29 a 31 se ejecutan el último día de un mes más corto.",
+  "dialogs.schedule.timeZone": "Hora de {zone}.",
   "dialogs.schedule.target": "Cada ejecución",
   "dialogs.schedule.targetSession": "Inicia una sesión nueva",
   "dialogs.schedule.targetAgent": "Envía un mensaje a un agente",

@@ -1,4 +1,5 @@
 import { ordinaryRooms } from "../shared/types.ts";
+import { localTimeZone } from "../shared/time-zone.ts";
 import { LinkedImageLightbox } from "./log-view/attachment-download.tsx";
 import { ChatLinksToBrowser } from "./log-view/chat-link-browser.tsx";
 import { LogPrefetcher } from "./log-prefetch.ts";
@@ -1035,6 +1036,8 @@ export function App({ routing = true }: { routing?: boolean }) {
       // happen in DeviceSettings, whose close transitions viewMode
       // and refires this effect with the fresh value.
       device: getDevice(),
+      // The member's zone for their agents and schedules (task 2f7ee072).
+      timeZone: localTimeZone(),
       // Survives a reload, so the server drops this tab's old ghost at once.
       tab: presenceTabId(),
     });

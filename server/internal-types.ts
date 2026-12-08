@@ -157,6 +157,9 @@ export interface ManagedAgent {
   // refresh rebuilds that same folder.
   launchedSkillFolder?: string;
   launchedSkillEnv?: { [key: string]: string | undefined };
+  // The TZ the last session was launched with, or the server's zone when its
+  // env set none (task 2f7ee072). Read only while that session runs.
+  launchedTimeZone?: string;
   // True when that launch selected Bedrock or Vertex: the session has no
   // claude.ai login, so its init must not overwrite the sign-in's connectors.
   launchedClaudeCloud?: boolean;

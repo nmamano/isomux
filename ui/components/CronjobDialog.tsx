@@ -52,6 +52,8 @@ import { effortLabel } from "../effort-label.ts";
 import type { MessageKey } from "../../shared/i18n/translate.ts";
 import { roomFilterOptions } from "../room-filter.ts";
 import { PHONE_TOP } from "../safe-area.ts";
+import { localTimeZone } from "../../shared/time-zone.ts";
+import { sameClock } from "../../shared/schedule-next-fire.ts";
 
 // The weekday select. The day is an id, its name is a catalog key: no hand-built
 // weekday table survives here (ruling 12 keeps date words out of the code, and
@@ -455,6 +457,17 @@ export function CronjobDialog({
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   });
 
+  // The stored zone of the time, named while the time is the stored one and
+  // the zone is not the browser's (task 2f7ee072). A changed time takes the
+  // writer's zone on save.
+  const storedZone = clockSchedule?.timeZone;
+  const shownZone =
+    storedZone &&
+    storedZone !== localTimeZone() &&
+    sameClock(buildSchedule(), clockSchedule)
+      ? storedZone
+      : null;
+
   function buildSchedule(): Schedule {
     const hour = clamp(parseIntOr(hourStr, 0), 0, 23);
     const minute = clamp(parseIntOr(minuteStr, 0), 0, 59);
@@ -813,6 +826,7 @@ export function CronjobDialog({
               </div>
             </div>
           )}
+
           {scheduleType === "interval" && (
             <div>
               <div
@@ -838,15 +852,16 @@ export function CronjobDialog({
               />
             </div>
           )}
-          {scheduleType !== "none" && (
+          {shownZone && (
             <p
               style={{
                 fontSize: 10,
                 color: "var(--text-ghost)",
                 margin: "6px 0 0",
               }}
+              data-field="time-zone"
             >
-              {t("dialogs.schedule.serverLocal")}
+              {t("dialogs.schedule.timeZone", { zone: shownZone })}
             </p>
           )}
 

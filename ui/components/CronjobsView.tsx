@@ -1,4 +1,5 @@
 import { StatusShape } from "./StatusShape.tsx";
+import { localTimeZone } from "../../shared/time-zone.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useAppState, useDispatch } from "../store.tsx";
 import { apiFetch, ApiError } from "../api.ts";
@@ -787,7 +788,7 @@ function CronjobsTable({
                       fontFamily: "var(--font-ui)",
                     }}
                   >
-                    {scheduleText(language, t, c.schedule)}
+                    {scheduleText(language, t, c.schedule, localTimeZone())}
                     {c.target && (
                       <div
                         style={{ fontSize: 10, color: "var(--text-muted)" }}

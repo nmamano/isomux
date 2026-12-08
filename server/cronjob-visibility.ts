@@ -20,6 +20,8 @@
 // the facts and the viewer stay here.
 
 import type { Cronjob, CronjobListWire } from "../shared/types.ts";
+import { withZone } from "../shared/schedule-next-fire.ts";
+import { localTimeZone } from "../shared/time-zone.ts";
 import {
   actsForAgent,
   cronOwnOnly,
@@ -102,6 +104,8 @@ export function cronjobManageFor(
 
 // The record this viewer receives, or null when they may not see the job:
 // one fact load, "see", then "manage" only when "see" allowed.
+// A clock schedule stored with no zone fires in the server's: the wire names
+// it (task 2f7ee072). The stored record keeps none.
 export function projectCronjob(
   job: Cronjob,
   facts: CronjobVisibilityFacts,
@@ -109,7 +113,16 @@ export function projectCronjob(
   memo?: VisibilityMemo,
 ): CronjobListWire | null {
   const { see, manage } = scheduleAnswers(facts, viewer, memo);
-  return see ? { ...job, canManage: manage } : null;
+  return see
+    ? {
+        ...job,
+        // Rule fixtures carry only the fields the rule reads.
+        ...(job.schedule
+          ? { schedule: withZone(job.schedule, localTimeZone()) }
+          : {}),
+        canManage: manage,
+      }
+    : null;
 }
 
 // The viewer an authenticated identity resolves to. Only the office-owner arm

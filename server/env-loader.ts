@@ -24,7 +24,7 @@ import {
 import type { ClaudeFamilyModels, EnvVariableSource } from "../shared/types.ts";
 import { readEnvFile } from "./persistence.ts";
 import { logicalAgentPath } from "./split/roots.ts";
-import { getUserByName } from "./users.ts";
+import { getUserById, getUserByName, listUsers } from "./users.ts";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -179,6 +179,31 @@ export function envSourceForUserId(
   return merge?.sources.get(name) ?? "server";
 }
 
+// The TZ the agents of `userId` get (task 2f7ee072), by the merge order of
+// buildEnvForUserId: their TZ variable or secret, their browser's zone, the
+// office TZ variable or secret, the zone of the oldest office owner whose
+// browser reported one. Null when none is set: the server's own zone.
+// `userId` null: an unowned context, from the office variable on.
+export function timeZoneForUserId(
+  userId: string | null | undefined,
+): string | null {
+  try {
+    return mergeEnvForUserId(userId, {})?.env.TZ || null;
+  } catch {
+    // An env file that does not parse: the launch reports it.
+    return null;
+  }
+}
+
+// The zone of the oldest office owner whose browser reported one (ties by
+// id, as heirOwnerFor in office-users-routes.ts), or null.
+function oldestOwnerZone(): string | null {
+  const owner = listUsers()
+    .filter((u) => u.role === "owner" && u.timeZone)
+    .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))[0];
+  return owner?.timeZone ?? null;
+}
+
 // The one merge behind buildEnvForUserId and envSourceForUserId, with the
 // layer each name came from. Null when nothing is in scope.
 function mergeEnvForUserId(
@@ -197,12 +222,17 @@ function mergeEnvForUserId(
     userId && getPersonalProviderActive(userId, "codex"),
   );
   const secrets = getSecretEnvironment(userId);
+  // The browser zones behind TZ (task 2f7ee072).
+  const memberZone = userId ? (getUserById(userId)?.timeZone ?? null) : null;
+  const officeZone = oldestOwnerZone();
   if (
     !officeEnvFile &&
     !userEnvFile &&
     !personalClaude &&
     !personalCodex &&
-    !secrets
+    !secrets &&
+    !memberZone &&
+    !officeZone
   )
     return null;
 
@@ -219,8 +249,12 @@ function mergeEnvForUserId(
   };
   // Order (secrets design 2.1): office variable, office secret, member
   // variable, member secret; then the proxy and trust variables over all.
+  // TZ (task 2f7ee072): the oldest owner's browser zone under the office
+  // layers, the member's browser zone under the member layers.
+  if (officeZone) layer("server", { TZ: officeZone });
   if (officeEnvFile) layer("office_variable", readEnvFile(officeEnvFile));
   if (secrets) layer("office_secret", secrets.office);
+  if (memberZone) layer("server", { TZ: memberZone });
   const userEnv = userEnvFile ? readEnvFile(userEnvFile) : {};
   if (userEnvFile) layer("member_variable", userEnv);
   if (secrets) layer("member_secret", secrets.member);
@@ -389,6 +423,10 @@ export function environmentSourceRevisionForUserId(
   // not. No secret in scope: the hash is as before.
   const secrets = getSecretEnvironment(userId);
   if (secrets) hash.update(`\0secrets\0${secrets.revision}`);
+  // The browser zones behind TZ (task 2f7ee072): a new zone replaces the
+  // server, so OpenCode's own date line follows it. No zone: as before.
+  const timeZone = timeZoneForUserId(userId);
+  if (timeZone) hash.update(`\0tz\0${timeZone}`);
   return hash.digest("hex");
 }
 

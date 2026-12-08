@@ -50,6 +50,7 @@ import { FakeBackend } from "./fake-backend.ts";
 import { RESTART_WAKE_CLEAR_DELAY_MS } from "../restart-wake.ts";
 import { getAgentTokenRaw } from "../identity/tokens.ts";
 import type { AgentInfo } from "../../shared/types.ts";
+import { formatZonedTime } from "../../shared/time-zone.ts";
 
 let server: TestServer | null = null;
 const realClaudeConfigDir = process.env.CLAUDE_CONFIG_DIR;
@@ -763,7 +764,9 @@ describe("inbound messages auto-resume an errored agent (64b36bee)", () => {
       .sessionForAgent(target.id)!
       .sent.at(-1)!.text;
     expect(prompt).toContain("scheduled recovery");
-    expect(prompt).toContain(new Date(scheduledFor).toISOString());
+    // In the receiver's zone (task 2f7ee072): here, the server's.
+    expect(prompt).toContain(formatZonedTime(scheduledFor));
+    expect(prompt).not.toContain(new Date(scheduledFor).toISOString());
     expect(prompt).not.toContain(
       "queued while you were processing your previous turn",
     );

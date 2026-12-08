@@ -57,6 +57,9 @@ function render(
       null,
       makesSchedules,
       isolation,
+      false,
+      // One of the longest zone names (task 2f7ee072).
+      "America/Argentina/ComodRivadavia",
     ),
   );
 }

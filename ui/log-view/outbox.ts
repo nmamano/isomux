@@ -11,6 +11,7 @@
 // (like the drafts in ui/view-persistence.ts) so it survives a reload and a
 // second tab never overwrites it.
 
+import { localTimeZone } from "../../shared/time-zone.ts";
 import { useSyncExternalStore } from "react";
 import { apiFetch, ApiError } from "../api.ts";
 import { verifyLink } from "../ws.ts";
@@ -193,6 +194,8 @@ function request(attempt: OutboxAttempt): Promise<unknown> {
     text: attempt.text,
     clientMessageId: attempt.id,
     ...device,
+    // The sending device's zone (task 2f7ee072).
+    timeZone: localTimeZone(),
     ...(attempt.attachments ? { attachments: attempt.attachments } : {}),
     ...(attempt.sendNow ? { sendNow: true } : {}),
   });

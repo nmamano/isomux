@@ -1941,10 +1941,10 @@ export const zh: Catalog = {
   "dialogs.schedule.hour": "小时（0-23）",
   "dialogs.schedule.minute": "分钟（0-59）",
   "dialogs.schedule.intervalMinutes": "间隔（分钟，至少 5）",
-  "dialogs.schedule.serverLocal": "时间以服务器本地时间为准。",
   "dialogs.schedule.day": "每月第几天（1-31）",
   "dialogs.schedule.dayHint":
     "在较短的月份中，29 日至 31 日在当月最后一天运行。",
+  "dialogs.schedule.timeZone": "{zone} 时间。",
   "dialogs.schedule.target": "每次运行",
   "dialogs.schedule.targetSession": "开启新会话",
   "dialogs.schedule.targetAgent": "给智能体发消息",

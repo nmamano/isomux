@@ -625,7 +625,9 @@ export function claudePermissionModeFor(
 export interface QueuedMessage {
   id: string; // 8-char hex; UI uses this to cancel
   sender:
-    | { kind: "user"; username?: string; device?: string }
+    // timeZone: the sending device's zone when it differed from the zone of
+    // the agent's session at the send (task 2f7ee072).
+    | { kind: "user"; username?: string; device?: string; timeZone?: string }
     | { kind: "agent"; agentId: string; agentName: string; roomName: string }
     | { kind: "cronjob"; cronjobId: string; cronjobName: string }
     // A registered app messaging an agent (POST /api/app/message).
@@ -2256,18 +2258,28 @@ export type AppListWire = (AppWire & { canManage?: true }) | AppViewerWire;
 // The shortest interval schedule, in minutes.
 export const MIN_INTERVAL_MINUTES = 5;
 
+// A clock schedule's `timeZone` is the IANA zone its hour and minute are in:
+// the zone of the member or agent that set the time (task 2f7ee072). Absent:
+// the server's local zone.
 export type Schedule =
-  | { type: "daily"; hour: number; minute: number }
+  | { type: "daily"; hour: number; minute: number; timeZone?: string }
   | {
       type: "weekly";
       weekday: 0 | 1 | 2 | 3 | 4 | 5 | 6;
       hour: number;
       minute: number;
+      timeZone?: string;
     }
   | { type: "interval"; minutes: number }
   // Day 1-31 of each month. In a shorter month, a day past its end runs on the
   // month's last day.
-  | { type: "monthly"; day: number; hour: number; minute: number }
+  | {
+      type: "monthly";
+      day: number;
+      hour: number;
+      minute: number;
+      timeZone?: string;
+    }
   // No clock: the job runs only from Run now and from webhooks.
   | { type: "none" };
 
@@ -2521,15 +2533,17 @@ export interface WebhookWire extends WebhookRecord {
   lastDelivery: { outcome: WebhookDeliveryOutcome; receivedAt: number } | null;
 }
 
+// A clock time names its zone when it has one (task 2f7ee072).
 export function humanizeSchedule(s: Schedule): string {
   const pad = (n: number) => n.toString().padStart(2, "0");
-  if (s.type === "daily") return `Daily at ${pad(s.hour)}:${pad(s.minute)}`;
+  const time = (c: { hour: number; minute: number; timeZone?: string }) =>
+    `${pad(c.hour)}:${pad(c.minute)}${c.timeZone ? ` ${c.timeZone}` : ""}`;
+  if (s.type === "daily") return `Daily at ${time(s)}`;
   if (s.type === "weekly") {
     const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    return `Weekly ${weekdays[s.weekday]} at ${pad(s.hour)}:${pad(s.minute)}`;
+    return `Weekly ${weekdays[s.weekday]} at ${time(s)}`;
   }
-  if (s.type === "monthly")
-    return `Monthly on day ${s.day} at ${pad(s.hour)}:${pad(s.minute)}`;
+  if (s.type === "monthly") return `Monthly on day ${s.day} at ${time(s)}`;
   if (s.type === "none") return "On demand";
   if (s.minutes < 60) return `Every ${s.minutes}m`;
   if (s.minutes % 60 === 0) return `Every ${s.minutes / 60}h`;
@@ -2791,6 +2805,10 @@ export interface UserRecord {
   // newest first (task 5dac6b9b): the sidebar's Recent list. The server
   // writes it on agents.sendMessage; absent reads as none.
   recentAgents?: string[];
+  // The IANA time zone the member's browser last reported (task 2f7ee072):
+  // their agents' TZ and the zone of the schedule times they set. Absent:
+  // never reported.
+  timeZone?: string;
   // Set when an owner creates the member (users.create); removed by the
   // member's first accepted sign-in link. Absent on every other record,
   // legacy ones included: absent means "has signed in".
@@ -3499,6 +3517,9 @@ export type ClientCommand =
       // Client-supplied device label (localStorage isomux-device). A tab that
       // has not named its device sends none, and the server stores null.
       device?: string | null;
+      // The browser's IANA time zone (task 2f7ee072). The server keeps the
+      // last valid one on the user record.
+      timeZone?: string;
       // This tab's id (ui/presence-tab.ts). A new connection with the id of
       // an older one of the same member replaces that one's ghost at once.
       tab?: string;

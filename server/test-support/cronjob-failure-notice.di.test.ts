@@ -16,6 +16,13 @@ import { STATE_ROOT } from "../config.ts";
 import { expectWordedText } from "./worded.ts";
 import type { Cronjob, CronjobRun } from "../../shared/types.ts";
 import { createCronjobManager } from "../cronjob-manager.ts";
+import {
+  claimUser,
+  deleteUserById,
+  getUserByName,
+  noteUserTimeZone,
+} from "../users.ts";
+import { formatZonedTime } from "../../shared/time-zone.ts";
 import type { FailureNotice } from "../cronjob-failure-notice.ts";
 type CronDeps = Parameters<typeof createCronjobManager>[0];
 type CronEvent = Parameters<NonNullable<CronDeps["eventSink"]>>[0];
@@ -494,12 +501,32 @@ describe("a run a usage limit stopped makes the job wait for the reset", () => {
       .map((e) => (e as { cronjob: Cronjob }).cronjob.nextFireAt);
     expect(announced.at(-1)).toBe(waitSlot);
     expect(o.reports.length).toBe(1);
-    expect(o.reports[0].notice.agentBody).toContain(
+    expect(o.reports[0].notice.agentBody).not.toContain(
       new Date(resetsAt).toISOString(),
     );
     expect(o.reports[0].notice.memberBody).not.toContain(
       new Date(resetsAt).toISOString(),
     );
+  });
+
+  it("the notice names the reset in the zone of the job's owner (task 2f7ee072)", async () => {
+    const owner = claimUser("Zoned Job Owner");
+    try {
+      expect(noteUserTimeZone(owner.id, "Pacific/Auckland")).not.toBeNull();
+      const o = office({ over: { resolveUser: getUserByName } });
+      const job = o.mgr.addCronjob(jobInput({ username: owner.name }));
+      expect(o.jobNow(job.id).userId).toBe(owner.id);
+      const firedAt = o.jobNow(job.id).nextFireAt! + 1;
+      const resetsAt = firedAt + 5.5 * HOUR;
+      o.steps.push({ limitResetsAt: resetsAt });
+      expect((await o.fireScheduled(job.id)).status).toBe("failed");
+      expect(o.reports.length).toBe(1);
+      expect(o.reports[0].notice.agentBody).toContain(
+        formatZonedTime(resetsAt, "Pacific/Auckland"),
+      );
+    } finally {
+      deleteUserById(owner.id);
+    }
   });
 
   it("the slots before the reset fire nothing, the wait slot fires, and the wait is then dropped", async () => {

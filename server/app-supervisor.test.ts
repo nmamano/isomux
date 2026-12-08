@@ -39,6 +39,7 @@ import {
   type SupervisorHost,
 } from "./app-supervisor.ts";
 import { checkAppName } from "./app-registry.ts";
+import { claimUser, deleteUserById, noteUserTimeZone } from "./users.ts";
 import type { AppRecord, AppState } from "../shared/types.ts";
 
 // --- fixtures ---------------------------------------------------------------
@@ -1560,5 +1561,49 @@ describe("app-supervisor: logs", () => {
     expect(() => supervisor(host).logs("hello", 10)).toThrow(
       /logs could not be read/,
     );
+  });
+});
+
+// --- time zone (task 2f7ee072) ---------------------------------------------
+
+describe("app-supervisor: the app runs in its owner's zone", () => {
+  // The TZ directive's value, or null when the unit sets none.
+  const tzOf = (unit: string): string | null => {
+    const line = directives(unit).find((l) => /^Environment="?TZ=/.test(l));
+    return line
+      ? line.replace(/^Environment="?TZ=/, "").replace(/"$/, "")
+      : null;
+  };
+
+  it("renders a TZ line only when a zone is given", () => {
+    const opts = {
+      launcherPath: "/launchers/hello.sh",
+      path: "/p",
+      unitName: "isomux-app-hello.service",
+      tokenEnvPath: "/launchers/hello.env",
+      secretsEnvPath: "/secrets/apps/hello.env",
+      appUrl: null,
+    };
+    expect(
+      tzOf(renderUnit(record(), { ...opts, timeZone: "America/Los_Angeles" })),
+    ).toBe("America/Los_Angeles");
+    expect(tzOf(renderUnit(record(), opts))).toBeNull();
+    expect(tzOf(renderUnit(record(), { ...opts, timeZone: null }))).toBeNull();
+  });
+
+  it("an install writes the zone of the app's owner into the unit", () => {
+    const owner = claimUser("Zoned App Owner");
+    try {
+      expect(noteUserTimeZone(owner.id, "Asia/Tokyo")).not.toBeNull();
+      const host = fakeHost();
+      supervisor(host).install(
+        record({ userId: owner.id, username: owner.name }),
+      );
+      const unit = host.files.get("/units/isomux-app-hello.service") ?? "";
+      expect(unit.length).toBeGreaterThan(0);
+      expect(tzOf(unit)).toBe("Asia/Tokyo");
+    } finally {
+      deleteUserById(owner.id);
+    }
   });
 });

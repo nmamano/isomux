@@ -90,6 +90,7 @@ import {
   type Schedule,
 } from "../shared/types.ts";
 import { nextScheduledFire } from "../shared/schedule-next-fire.ts";
+import { validTimeZone } from "../shared/time-zone.ts";
 import { runWithoutSession } from "./cron-target.ts";
 import {
   fireCommandJob,
@@ -174,6 +175,7 @@ import {
   buildEnvForUserId as defaultResolveEnv,
   environmentSourceKeyForUserId as defaultResolveEnvironmentKey,
   environmentSourceRevisionForUserId as defaultResolveEnvironmentRevision,
+  timeZoneForUserId,
 } from "./env-loader.ts";
 import { mintRunToken, revokeRunToken } from "./identity/tokens.ts";
 import { createUserSendDedupe } from "./user-send-dedupe.ts";
@@ -517,7 +519,16 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       if (row.status !== "failed" && row.status !== "timed_out") return;
       const streak = failureStreak(loadRuns(job.id));
       if (!noticeDue(streak)) return;
-      deps.reportFailure?.(job, failureNotice(job, row, streak, waitUntil));
+      deps.reportFailure?.(
+        job,
+        failureNotice(
+          job,
+          row,
+          streak,
+          waitUntil,
+          timeZoneForUserId(job.userId),
+        ),
+      );
     } catch (err) {
       console.error(
         `[cron] the failure notice of run ${row.id} of ${row.cronjobId} failed: ${errMessage(err)}`,
@@ -533,11 +544,15 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
         minutes: Math.max(MIN_INTERVAL_MINUTES, Math.floor(schedule.minutes)),
       };
     }
+    // A zone this runtime does not know is dropped: the server's zone.
+    const zone = validTimeZone(schedule.timeZone);
+    const timeZone = zone ? { timeZone: zone } : {};
     if (schedule.type === "daily") {
       return {
         type: "daily",
         hour: Math.min(23, Math.max(0, Math.floor(schedule.hour))),
         minute: Math.min(59, Math.max(0, Math.floor(schedule.minute))),
+        ...timeZone,
       };
     }
     if (schedule.type === "monthly") {
@@ -546,6 +561,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
         day: Math.min(31, Math.max(1, Math.floor(schedule.day))),
         hour: Math.min(23, Math.max(0, Math.floor(schedule.hour))),
         minute: Math.min(59, Math.max(0, Math.floor(schedule.minute))),
+        ...timeZone,
       };
     }
     return {
@@ -554,6 +570,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
         0 | 1 | 2 | 3 | 4 | 5 | 6,
       hour: Math.min(23, Math.max(0, Math.floor(schedule.hour))),
       minute: Math.min(59, Math.max(0, Math.floor(schedule.minute))),
+      ...timeZone,
     };
   }
 

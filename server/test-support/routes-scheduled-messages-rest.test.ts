@@ -22,6 +22,7 @@ import { startTestServer, type TestServer } from "./harness.ts";
 import { getAgentTokenRaw } from "../identity/tokens.ts";
 import { scheduledMessageManager } from "../office-managers.ts";
 import type { AgentInfo, ScheduledMessageEntry } from "../../shared/types.ts";
+import { formatZonedTime } from "../../shared/time-zone.ts";
 
 let server: TestServer | null = null;
 
@@ -462,7 +463,10 @@ describe("scheduled delivery rendering (flush prefix)", () => {
     const { srv, a, b } = await setup();
     server = srv;
     const scheduledFor = Date.now() - 1000;
-    const whenIso = new Date(scheduledFor).toISOString();
+    // The note states the time in the receiver's zone (task 2f7ee072); no
+    // member here reported one, so it is the server's.
+    const whenText = formatZonedTime(scheduledFor);
+    expect(whenText).not.toContain(new Date(scheduledFor).toISOString());
 
     // Other-sender scheduled delivery into b.
     srv.agentManager.enqueueMessage(b.id, {
@@ -483,7 +487,7 @@ describe("scheduled delivery rendering (flush prefix)", () => {
     const bPrompt = srv.fakeBackend.sessionForAgent(b.id)!.sent[0].text;
     expect(bPrompt).toContain("scheduled hello");
     expect(bPrompt).toContain(`(agent id: ${a.id})`);
-    expect(bPrompt).toContain(whenIso);
+    expect(bPrompt).toContain(whenText);
 
     // Self-addressed scheduled delivery reads as the past self: no sender id
     // to reply to.
@@ -504,7 +508,7 @@ describe("scheduled delivery rendering (flush prefix)", () => {
     );
     const aPrompt = srv.fakeBackend.sessionForAgent(a.id)!.sent[0].text;
     expect(aPrompt).toContain("note to self");
-    expect(aPrompt).toContain(whenIso);
+    expect(aPrompt).toContain(whenText);
     expect(aPrompt).not.toContain(`(agent id: ${a.id})`);
 
     // Gone sender is called out.
@@ -527,10 +531,10 @@ describe("scheduled delivery rendering (flush prefix)", () => {
     );
     const ghostPrompt = srv.fakeBackend.sessionForAgent(b.id)!.sent[1].text;
     expect(ghostPrompt).toContain('"Ghost"');
-    expect(ghostPrompt).toContain(whenIso);
+    expect(ghostPrompt).toContain(whenText);
     // The gone sender adds a note inside the scheduled marker.
     const markerOf = (prompt: string) => {
-      const at = prompt.indexOf(whenIso);
+      const at = prompt.indexOf(whenText);
       return prompt.slice(prompt.lastIndexOf("[", at), prompt.indexOf("]", at));
     };
     expect(markerOf(ghostPrompt).length).toBeGreaterThan(

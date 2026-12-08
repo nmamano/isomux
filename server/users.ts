@@ -14,6 +14,7 @@
 // process touches users.json). The pre-userid backup helper in
 // migrations.ts captures the original file before this rewrite.
 
+import { validTimeZone } from "../shared/time-zone.ts";
 import { join } from "path";
 import { STATE_ROOT } from "./config.ts";
 import { existsSync, readFileSync } from "fs";
@@ -320,6 +321,7 @@ function load(): Record<string, UserRecord> {
         ...inboxSeenOf(value.inboxSeen),
         ...agentIdListOf("pinnedAgents", value.pinnedAgents),
         ...agentIdListOf("recentAgents", value.recentAgents),
+        ...timeZoneOf(value.timeZone),
         ...(value.pendingSignIn === true
           ? { pendingSignIn: true as const }
           : {}),
@@ -905,6 +907,7 @@ export function updateUserById(
       "recentAgents",
       changes.recentAgents ?? existing.recentAgents,
     ),
+    ...timeZoneOf(existing.timeZone),
     ...(existing.pendingSignIn ? { pendingSignIn: true as const } : {}),
     ...((changes.showToolCalls ?? existing.showToolCalls === true)
       ? { showToolCalls: true as const }
@@ -990,4 +993,32 @@ export function updateUser(
   const existing = getUserByName(name);
   if (!existing) return { ok: false, error: `User ${name} not found` };
   return updateUserById(existing.id, changes);
+}
+
+// The zone a session of member `userId` reported (task 2f7ee072): stored
+// when it is a valid zone and differs from the stored one. Returns the new
+// record when it changed, else null.
+export function noteUserTimeZone(
+  userId: string,
+  value: unknown,
+): UserRecord | null {
+  load();
+  const existing = users[userId];
+  const zone = validTimeZone(value);
+  if (!existing || !zone || existing.timeZone === zone) return null;
+  const next: UserRecord = { ...existing, timeZone: zone };
+  users[userId] = next;
+  try {
+    persist();
+  } catch (err) {
+    users[userId] = existing;
+    throw err;
+  }
+  return next;
+}
+
+// The stored zone field: absent unless it is a valid zone.
+function timeZoneOf(value: unknown): { timeZone?: string } {
+  const zone = validTimeZone(value);
+  return zone ? { timeZone: zone } : {};
 }

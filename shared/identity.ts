@@ -5,16 +5,21 @@
 
 import { messagingAppName } from "./messaging.ts";
 
+// `timeZone`: the sending device's zone, given only when it differs from the
+// zone the agent's session runs in (task 2f7ee072).
 export function formatPrefix({
   username,
   device,
+  timeZone,
 }: {
   username?: string | null;
   device?: string | null;
+  timeZone?: string | null;
 }): string {
   if (!username) return "";
-  if (!device) return defuseFileMentions(`[${username}] `);
-  return defuseFileMentions(`[${username} (${device})] `);
+  const extra = [device, timeZone].filter(Boolean).join(", ");
+  if (!extra) return defuseFileMentions(`[${username}] `);
+  return defuseFileMentions(`[${username} (${extra})] `);
 }
 
 export function formatIdentity({

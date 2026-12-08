@@ -7,6 +7,8 @@ import {
   type Cronjob,
   type CronjobRun,
 } from "../shared/types.ts";
+import { withZone } from "../shared/schedule-next-fire.ts";
+import { localTimeZone } from "../shared/time-zone.ts";
 
 export function cronjobPromptCore(
   cronjob: Cronjob,
@@ -17,7 +19,8 @@ export function cronjobPromptCore(
   // humanizeSchedule produces sentence-case ("Daily at 09:00"); lowercase the
   // first letter so it reads as a sentence fragment ("You run daily at 09:00").
   // Only the first letter - keeps weekday abbreviations like "Mon" capitalized.
-  const human = humanizeSchedule(cronjob.schedule);
+  // A clock schedule with no zone runs in the server's (task 2f7ee072).
+  const human = humanizeSchedule(withZone(cronjob.schedule, localTimeZone()));
   const scheduleDescription = human.charAt(0).toLowerCase() + human.slice(1);
   // Inspection (no live runId) renders the URL with a `<runId>` placeholder
   // so the member can see the template; the spawn/resume paths pass the real id.

@@ -8,6 +8,7 @@
 // This module holds the pure parts; cronjob-manager.ts calls them at each
 // run end, and office-managers.ts wires the delivery.
 
+import { formatZonedTime } from "../shared/time-zone.ts";
 import type { Cronjob, CronjobRun } from "../shared/types.ts";
 
 // The reason key of a row the boot ended because a restart cut its run.
@@ -68,6 +69,9 @@ export function failureNotice(
   run: Pick<CronjobRun, "id" | "status" | "errorReason">,
   streak: number,
   waitUntil: number | null,
+  // The zone the reset is written in: the job owner's agents' TZ
+  // (timeZoneForUserId); null: the server's (task 2f7ee072).
+  timeZone: string | null = null,
 ): FailureNotice {
   const title = `Schedule "${job.name}" failed`;
   const reason =
@@ -81,16 +85,19 @@ export function failureNotice(
   const agentBody = [
     `Run ${run.id} of schedule "${job.name}" (id ${job.id}) failed: ${reason}`,
     ...streakLine,
-    ...(waitUntil !== null ? resetLine(new Date(waitUntil).toISOString()) : []),
+    ...(waitUntil !== null
+      ? resetLine(formatZonedTime(waitUntil, timeZone))
+      : []),
     `Its runs are on the Runs tab of the Automations page (GET /api/cronjobs/${job.id}/runs).`,
     again,
   ];
-  // The member's text: no ids or API path, and the reset in the office's
-  // time, which the schedule's own times use.
+  // The member's text: no ids or API path.
   const memberBody = [
     `A run of schedule "${job.name}" failed: ${reason}`,
     ...streakLine,
-    ...(waitUntil !== null ? resetLine(officeTime(waitUntil)) : []),
+    ...(waitUntil !== null
+      ? resetLine(formatZonedTime(waitUntil, timeZone))
+      : []),
     `Its runs are on the Runs tab of the Automations page.`,
     again,
   ];
@@ -99,18 +106,6 @@ export function failureNotice(
     agentBody: agentBody.join("\n"),
     memberBody: memberBody.join("\n"),
   };
-}
-
-// A time in the office's local time with its zone, for a member to read:
-// "Nov 20, 2:00 PM GMT+1".
-function officeTime(at: number): string {
-  return new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    timeZoneName: "short",
-  }).format(new Date(at));
 }
 
 export interface FailureRouteDeps {

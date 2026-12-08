@@ -365,6 +365,10 @@ export interface SendMessageReq {
   text: string;
   appContext?: { name: string; registration: number; view?: AppView };
   device?: string;
+  // USER branch, a member's own session: the browser's IANA time zone (task
+  // 2f7ee072). A valid one becomes the member's zone, and the label names it
+  // when the agent's session runs in another. Ignored elsewhere.
+  timeZone?: string;
   attachments?: Attachment[];
   // Optional legacy input. Sender authority is ALWAYS the token; rejected if
   // present and ≠ token.agentId, ignored otherwise (see guards.senderMustEqualTokenAgent).

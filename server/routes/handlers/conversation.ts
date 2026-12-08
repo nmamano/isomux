@@ -176,7 +176,12 @@ export interface ConversationDeps {
     limits: ApiTokenLimits | undefined,
     // The text must not answer a pending prompt (promptAnswerRefusal).
     refusePromptAnswer: boolean,
+    // The member's own session: the zone its device reported (task 2f7ee072).
+    deviceTimeZone?: string,
   ): Promise<UserSendAcceptance>;
+  // Stores the zone a member's own session reported (users.ts
+  // noteUserTimeZone) and sends their record to their sessions on a change.
+  noteUserTimeZone?(userId: string, timeZone: string): void;
   // Whether the sender's text must not answer the agent's pending prompt:
   // it came through MCP, it is marked as data, or a member with their own
   // OS user writes to an agent that is not theirs
@@ -366,6 +371,7 @@ function isAppView(view: unknown): view is AppView {
 
 function malformedSendFields(b: Record<string, unknown>): boolean {
   if (b.device !== undefined && typeof b.device !== "string") return true;
+  if (b.timeZone !== undefined && typeof b.timeZone !== "string") return true;
   if (b.clientMessageId !== undefined && typeof b.clientMessageId !== "string")
     return true;
   if (b.attachments !== undefined) {
@@ -436,7 +442,7 @@ export function conversationHandlers(
         return fail(
           422,
           "invalid_request",
-          "device, clientMessageId, and deliverAt must be strings; attachments must be an array of {filename, originalName, mediaType} strings plus a nonnegative integer size; sendNow and steer must be booleans",
+          "device, timeZone, clientMessageId, and deliverAt must be strings; attachments must be an array of {filename, originalName, mediaType} strings plus a nonnegative integer size; sendNow and steer must be booleans",
         );
       }
       // An attachment the receiver's access stop cannot take, from any
@@ -708,6 +714,12 @@ export function conversationHandlers(
         ctx.identity.memberPack !== undefined &&
         deps.textIsPlain?.(ctx.identity, ctx.params.id) === false;
       const device = memberReply ? memberReplyDevice(b.device) : b.device;
+      // Only a member's own session speaks for their device's zone; it is
+      // stored before the send, so a session the send starts gets it.
+      const ownSession = ctx.identity.scope === "user" && !!ctx.identity.userId;
+      const deviceTimeZone = ownSession ? b.timeZone : undefined;
+      if (deviceTimeZone !== undefined)
+        deps.noteUserTimeZone?.(ctx.identity.userId!, deviceTimeZone);
       const r = await deps.sendAsUser(
         ctx.params.id,
         b.text,
@@ -721,6 +733,7 @@ export function conversationHandlers(
           viaMcp: false,
           textIsData: false,
         }),
+        deviceTimeZone,
       );
       if (!r.ok) return refusal(ctx.identity, r);
       // Only a member's own session counts for Recent: not their agents,

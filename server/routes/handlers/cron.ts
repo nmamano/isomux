@@ -21,6 +21,8 @@
 // (cron-agent-limits.ts). Only the injected CronDeps surface.
 
 import { errMessage } from "../../../shared/errors.ts";
+import { validTimeZone } from "../../../shared/time-zone.ts";
+import { scheduleZoneForWrite } from "../../../shared/schedule-next-fire.ts";
 import { FOLDER_NOT_ALLOWED } from "../../../shared/agent-access.ts";
 import { isFolderFailure, type FolderAnswer } from "../../policy/folders.ts";
 import {
@@ -140,6 +142,9 @@ export interface CronDeps {
   }): Promise<Cronjob>;
   updateCronjob(id: string, changes: CronUpdateReq): Promise<Cronjob | null>;
   deleteCronjob(id: string): boolean;
+  // The zone of the schedule times a caller with this userId writes
+  // (timeZoneForUserId, task 2f7ee072). Absent: none, the server's.
+  timeZoneFor?(userId: string | null): string | null;
   // The instructions every schedule run gets (null: none).
   getPrompt(): string | null;
   setPrompt(value: string | null): void;
@@ -254,7 +259,13 @@ function scheduleError(schedule: unknown): string | null {
       ? `schedule.${field} must be an integer of at least ${min}`
       : `schedule.${field} must be an integer from ${min} to ${max}`;
   };
-  const time = () => intIn("hour", 0, 23) ?? intIn("minute", 0, 59);
+  // An absent zone is the writer's (scheduleZoneForWrite); a sent one must be
+  // a zone the server knows.
+  const zone = () =>
+    s.timeZone === undefined || validTimeZone(s.timeZone) !== null
+      ? null
+      : "schedule.timeZone must be an IANA time zone name, such as America/New_York";
+  const time = () => intIn("hour", 0, 23) ?? intIn("minute", 0, 59) ?? zone();
   switch (s.type) {
     case "none":
       return null;
@@ -554,7 +565,11 @@ export function cronHandlers(deps: CronDeps): Record<string, RouteHandler> {
       const { username } = deps.attributionFor(ctx.identity);
       const job = await deps.createCronjob({
         name: body.name,
-        schedule: body.schedule,
+        schedule: scheduleZoneForWrite(
+          body.schedule,
+          undefined,
+          deps.timeZoneFor?.(ctx.identity.userId) ?? null,
+        ),
         prompt: body.prompt,
         cwd,
         ...(target ? { target } : {}),
@@ -707,6 +722,14 @@ export function cronHandlers(deps: CronDeps): Record<string, RouteHandler> {
         command: _command,
         ...rest
       } = body;
+      // A schedule sent back with its time unchanged keeps its zone; a new
+      // time takes the writer's.
+      if (rest.schedule !== undefined)
+        rest.schedule = scheduleZoneForWrite(
+          rest.schedule,
+          existing?.schedule,
+          deps.timeZoneFor?.(ctx.identity.userId) ?? null,
+        );
       const job = await deps.updateCronjob(ctx.params.id, {
         ...rest,
         ...(target !== undefined ? { target } : {}),

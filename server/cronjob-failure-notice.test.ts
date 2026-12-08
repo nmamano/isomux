@@ -12,6 +12,7 @@ import {
 } from "./cronjob-failure-notice.ts";
 import { runEndFields } from "./cronjob-run-state.ts";
 import { msg } from "../shared/i18n/log-message.ts";
+import { formatZonedTime } from "../shared/time-zone.ts";
 import type { Cronjob, CronjobRun } from "../shared/types.ts";
 
 let seq = 0;
@@ -140,11 +141,39 @@ describe("failureNotice", () => {
     expect(all).toContain("/api/cronjobs/job-7f3a/runs");
   });
 
-  it("the agent's text names the reset as an ISO time, only when there is one", () => {
-    const iso = new Date(reset).toISOString();
-    expect(failureNotice(job, run, 1, reset).agentBody).toContain(iso);
-    const plain = failureNotice(job, run, 1, null);
+  it("the agent's text names the reset in the given zone, only when there is one (task 2f7ee072)", () => {
+    // 2026-11-20 22:30 UTC: Nov 20, 2:30 PM in Los Angeles and Nov 21,
+    // 7:30 AM in Tokyo.
+    const at = Date.UTC(2026, 10, 20, 22, 30);
+    const la = failureNotice(job, run, 1, at, "America/Los_Angeles").agentBody;
+    const tokyo = failureNotice(job, run, 1, at, "Asia/Tokyo").agentBody;
+    expect(la).not.toMatch(isoLike);
+    expect(la).toContain(formatZonedTime(at, "America/Los_Angeles"));
+    expect(tokyo).toContain(formatZonedTime(at, "Asia/Tokyo"));
+    // No zone: the server's.
+    expect(failureNotice(job, run, 1, at).agentBody).toContain(
+      formatZonedTime(at),
+    );
+    const plain = failureNotice(job, run, 1, null, "America/Los_Angeles");
     expect(`${plain.title}\n${plain.agentBody}`).not.toMatch(isoLike);
+    expect(plain.agentBody).not.toContain("America/Los_Angeles");
+  });
+
+  it("the member's text names the reset in the given zone too (task 2f7ee072)", () => {
+    const at = Date.UTC(2026, 10, 20, 22, 30);
+    const la = failureNotice(job, run, 1, at, "America/Los_Angeles");
+    const tokyo = failureNotice(job, run, 1, at, "Asia/Tokyo");
+    const zoneName = (zone: string) =>
+      new Intl.DateTimeFormat("en-US", {
+        timeZone: zone,
+        timeZoneName: "short",
+      })
+        .formatToParts(at)
+        .find((p) => p.type === "timeZoneName")!.value;
+    expect(la.memberBody).toContain(zoneName("America/Los_Angeles"));
+    expect(la.memberBody).toMatch(/\b20\b/);
+    expect(tokyo.memberBody).toContain(zoneName("Asia/Tokyo"));
+    expect(tokyo.memberBody).toMatch(/\b21\b/);
   });
 
   it("the member's text keeps the job's name, the reason and the streak, with no run id, job id or API path", () => {

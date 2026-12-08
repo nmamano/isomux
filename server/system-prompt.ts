@@ -82,6 +82,13 @@ export function processIsolationPromptLine(form: IsolationForm | null): string {
   return "";
 }
 
+// The session's TZ: the manager's zone when known (task 2f7ee072). The
+// engines' own date notices and `date` already read TZ; this line covers the
+// times the agent says and the UTC times the office API returns.
+function timeZoneLine(timeZone: string): string {
+  return ` Your time zone is ${timeZone}: say dates and times in it, and convert UTC times from the office API to it. A zone in a member's label is the zone they sent that message from.`;
+}
+
 export function buildSystemPrompt(
   agentName: string,
   agentId: string,
@@ -106,6 +113,8 @@ export function buildSystemPrompt(
   isolation: IsolationForm | null = null,
   // The manager has their own OS user (hasMemberOsUser).
   ownOsUser: boolean = false,
+  // The TZ of this session (timeZoneForUserId); null: none known.
+  timeZone: string | null = null,
 ): string {
   const stop: AgentAccess =
     typeof access === "boolean" ? (access ? "privileged" : "standard") : access;
@@ -179,7 +188,7 @@ ${agentType === "opencode" ? `You have no bearer token. Call every office route 
     : "\n\nAttachments arrive with a server path. Open an attachment before answering about it.";
 
   let systemPrompt = `You are "${agentName}", agent id ${agentId}, in room "${roomName}" of the Isomux office. ${taskScope}
-Your goal is to help office members. Their messages start with their name and any device in brackets. Your normal replies reach members only; another agent sees a message only when you send it through messaging. When a turn leaves nothing a member needs to know, reply with only ${NO_UPDATE}
+Your goal is to help office members. Their messages start with their name and any device in brackets.${timeZone ? timeZoneLine(timeZone) : ""} Your normal replies reach members only; another agent sees a message only when you send it through messaging. When a turn leaves nothing a member needs to know, reply with only ${NO_UPDATE}
 For questions about Isomux itself, read the README and source at https://github.com/nmamano/isomux.
 ${humanUrlNote}${hostedNote}${containerNote}${ownOsUser ? `\n${ownOsUserLine("your manager")}\n` : ""}
 ${officeSection}${trustRules}${attachmentsLine}

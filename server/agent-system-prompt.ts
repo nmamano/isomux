@@ -1,3 +1,4 @@
+import { timeZoneForUserId } from "./env-loader.ts";
 import type {
   AgentInfo,
   OfficeSettings,
@@ -111,5 +112,7 @@ export function buildAgentSystemPrompt(
     agentMakesSchedules(agent),
     null,
     hasMemberOsUser(agent.userId),
+    // The zone is the manager's: hidden with the rest of their data.
+    hideManager ? null : timeZoneForUserId(agent.userId),
   );
 }

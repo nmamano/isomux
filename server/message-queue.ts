@@ -2,6 +2,7 @@
 // mirror in message-queues.json, the sender labels the receiver reads, and the
 // delivery of steers at tool boundaries. Moved out of createAgentManager
 // (server/agent-manager.ts), which wires it and keeps the flush.
+import { formatZonedTime } from "../shared/time-zone.ts";
 import type {
   AgentState,
   AskRef,
@@ -85,6 +86,9 @@ export interface MessageQueueDeps {
     device?: string,
   ) => Record<string, unknown> | undefined;
   getCurrentSessionId: (agentId: string) => string | null;
+  // The zone the agent's session runs in (task 2f7ee072), for the times the
+  // office states to it.
+  timeZoneOf: (agentId: string) => string;
   maybeFillTopic: (agentId: string, managed: ManagedAgent) => void;
   // The session id a new session resumes, or null after the office dropped
   // a session the engine never saved (agent-manager resumeIdOrDrop).
@@ -145,6 +149,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     addLogEntry,
     buildUserMeta,
     getCurrentSessionId,
+    timeZoneOf,
     maybeFillTopic,
     resumeIdOrDrop,
     enqueueCapRefusal,
@@ -306,6 +311,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
         return formatPrefix({
           username: sender.username,
           device: sender.device,
+          timeZone: sender.timeZone,
         });
       case "agent":
         return `${formatAgentSenderPrefix(
@@ -374,7 +380,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     if (m.scheduledFor === undefined || m.sender.kind !== "agent") {
       return senderPrefixText(m.sender, receiverAgentId);
     }
-    const when = new Date(m.scheduledFor).toISOString();
+    const when = formatZonedTime(m.scheduledFor, timeZoneOf(receiverAgentId));
     if (m.sender.agentId === receiverAgentId) {
       return `[Scheduled message from your own past self, scheduled for delivery at ${when}] `;
     }

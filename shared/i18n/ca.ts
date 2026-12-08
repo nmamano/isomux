@@ -2201,10 +2201,10 @@ Coses que pots fer per ell:
   "dialogs.schedule.hour": "Hora (0-23)",
   "dialogs.schedule.minute": "Minut (0-59)",
   "dialogs.schedule.intervalMinutes": "Interval (minuts, mínim 5)",
-  "dialogs.schedule.serverLocal": "Les hores són les del servidor.",
   "dialogs.schedule.day": "Dia del mes (1-31)",
   "dialogs.schedule.dayHint":
     "Els dies 29 a 31 s'executen l'últim dia d'un mes més curt.",
+  "dialogs.schedule.timeZone": "Hora de {zone}.",
   "dialogs.schedule.target": "Cada execució",
   "dialogs.schedule.targetSession": "Inicia una sessió nova",
   "dialogs.schedule.targetAgent": "Envia un missatge a un agent",

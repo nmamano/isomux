@@ -340,7 +340,9 @@ import {
   environmentSourceRevisionForUserId,
   legacyEnvironmentSourceKeyForUserId,
   setOfficeEnvFileProvider,
+  timeZoneForUserId,
 } from "./env-loader.ts";
+import { localTimeZone, validTimeZone } from "../shared/time-zone.ts";
 import {
   migrateProfileKeysOnce,
   profileKeyForOwner,
@@ -954,6 +956,10 @@ export function createAgentManager(deps: ManagerDeps) {
     enqueueMessage,
   } = createMessageQueue({
     agents,
+    timeZoneOf: (agentId) => {
+      const managed = agents.get(agentId);
+      return managed ? agentTimeZone(managed) : localTimeZone();
+    },
     getBackend,
     emit,
     addLogEntry,
@@ -6414,6 +6420,7 @@ export function createAgentManager(deps: ManagerDeps) {
         : memberSkillFolderFor(managed.info, env);
     managed.launchedSkillFolder = skillFolder ?? undefined;
     managed.launchedSkillEnv = env;
+    managed.launchedTimeZone = env?.TZ || localTimeZone();
     if (resumeSessionId) {
       const resumeError = getBackend(
         managed.info.agentType,
@@ -6460,6 +6467,7 @@ export function createAgentManager(deps: ManagerDeps) {
       agentMakesSchedules(managed.info),
       isolation,
       hasMemberOsUser(managed.info.userId),
+      timeZoneForUserId(managed.info.userId),
     );
     if (resumeSessionId) {
       // Roll the current-run usage into the prior-runs accumulator. A resumed
@@ -7704,6 +7712,9 @@ export function createAgentManager(deps: ManagerDeps) {
       // = full access). A command, or a picker answer, needs the areas of its
       // HTTP twin (server/command-areas.ts).
       limits?: ApiTokenLimits;
+      // The sending device's zone (task 2f7ee072): named in the member label
+      // when it differs from the zone the agent's session runs in.
+      deviceTimeZone?: string;
     },
   ) {
     if (!agents.has(agentId)) {
@@ -7755,6 +7766,7 @@ export function createAgentManager(deps: ManagerDeps) {
         refusePromptAnswer: opts?.refusePromptAnswer,
         limits: opts?.limits,
         clientMessageId: opts?.clientMessageId,
+        deviceTimeZone: opts?.deviceTimeZone,
         accept: () => settle({ ok: true }),
         refuse: settle,
       });
@@ -7767,6 +7779,17 @@ export function createAgentManager(deps: ManagerDeps) {
         message: "The message did not reach an acceptance decision.",
       });
     }
+  }
+
+  // The zone an agent's session runs in (task 2f7ee072): the TZ its running
+  // session was launched with, else the one a new session would get, else
+  // the server's.
+  function agentTimeZone(managed: ManagedAgent): string {
+    return (
+      (managed.sessionManager.session ? managed.launchedTimeZone : undefined) ??
+      timeZoneForUserId(managed.info.userId) ??
+      localTimeZone()
+    );
   }
 
   async function sendMessageInner(
@@ -7782,11 +7805,26 @@ export function createAgentManager(deps: ManagerDeps) {
       refusePromptAnswer?: boolean;
       limits?: ApiTokenLimits;
       clientMessageId?: string;
+      deviceTimeZone?: string;
       accept: () => void;
       refuse: (result: Exclude<UserSendAcceptance, { ok: true }>) => void;
     },
   ) {
     const { accept, refuse, ask, clientMessageId } = opts;
+    // The member label names the device's zone when the agent's session runs
+    // in another one (task 2f7ee072).
+    const sendingZone = validTimeZone(opts.deviceTimeZone);
+    const receiver = agents.get(agentId);
+    const timeZone =
+      sendingZone && receiver && sendingZone !== agentTimeZone(receiver)
+        ? sendingZone
+        : undefined;
+    const userSender = {
+      kind: "user" as const,
+      username,
+      device,
+      ...(timeZone ? { timeZone } : {}),
+    };
     // The chat entries of this send name its outbox attempt, so the client
     // drops the Sending row in the same render that shows the message.
     const extraMeta = {
@@ -7899,7 +7937,7 @@ export function createAgentManager(deps: ManagerDeps) {
       : busy && !claimedChoice && !inMultiStepFlow(managed) && !isSlash;
     if (queueIt) {
       const result = enqueueMessage(agentId, {
-        sender: { kind: "user", username, device },
+        sender: userSender,
         text,
         attachments,
         ...(ask ? { ask } : {}),
@@ -8602,7 +8640,7 @@ export function createAgentManager(deps: ManagerDeps) {
         managed.autoHandoffPhase !== null
       ) {
         const result = enqueueMessage(agentId, {
-          sender: { kind: "user", username, device },
+          sender: userSender,
           text,
           native: true,
         });
@@ -8695,7 +8733,7 @@ export function createAgentManager(deps: ManagerDeps) {
     // of the message, so the member prefix would turn it into plain text.
     const prefix = nativeCommand
       ? ""
-      : `${formatPrefix({ username, device })}${ask ? askReplyNote(ask, managed.sessionManager.sessionId) : ""}`;
+      : `${formatPrefix({ username, device, timeZone })}${ask ? askReplyNote(ask, managed.sessionManager.sessionId) : ""}`;
     // A replies-only token's text is data: no label lines, no file mentions.
     const body = asData ? defuseFileMentions(defuseSenderLabels(text)) : text;
     const prefixedText = prefix ? `${prefix}${body}` : body;
@@ -8711,7 +8749,7 @@ export function createAgentManager(deps: ManagerDeps) {
         resend: [
           {
             id: "",
-            sender: { kind: "user", username, device },
+            sender: userSender,
             text,
             ...(nativeCommand ? { native: true } : {}),
             ...(ask ? { ask } : {}),
@@ -8744,7 +8782,7 @@ export function createAgentManager(deps: ManagerDeps) {
         // The drop cleared the chat, so the message is shown again.
         requeue: () => {
           const result = enqueueMessage(agentId, {
-            sender: { kind: "user", username, device },
+            sender: userSender,
             text,
             ...(nativeCommand ? { native: true } : {}),
             ...(ask ? { ask } : {}),
