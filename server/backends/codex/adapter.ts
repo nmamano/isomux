@@ -1374,10 +1374,20 @@ export class CodexSession implements BackendSession {
   // The sandbox mode the thread runs with (effectiveCodexSandbox), set at
   // bootstrap. Picks the turn-level policy in turnStartParams.
   private effectiveSandbox = "";
-  // The effort this session sends at thread/start, in plan mode's settings
-  // and on each turn/start of a resumed thread (runEffortFor). Null sends
-  // none.
+  // The effort this session sends in its collaboration mode's settings and
+  // on each turn/start (runEffortFor). The stored effort until model/list
+  // answers; null sends none.
   private runEffort: string | null = null;
+  // The notice of the model/list read, started at bootstrap without a wait
+  // (resolveRunEffort). Never rejects.
+  private effortReady: Promise<string | null> = Promise.resolve(null);
+  // Settles when the model/list answer has reached the thread: the mode set
+  // at bootstrap re-sent with the resolved effort, and the notice posted.
+  // send() and setPlanMode() await it. Never rejects.
+  private effortApplied: Promise<void> = Promise.resolve();
+  // The collaboration mode last sent and the effort it carried; null before
+  // any.
+  private modeSent: { plan: boolean; effort: string | null } | null = null;
   // jsonRpcId-keyed map of in-flight server-initiated approval requests. The
   // orchestrator references these by approvalId == jsonRpcId.
   private pendingApprovals = new Map<string, PendingApproval>();
@@ -1571,7 +1581,10 @@ export class CodexSession implements BackendSession {
         },
       };
       await this.client.initialize(initParams);
-      const effortNotice = await this.resolveRunEffort();
+      // The rest of the start does not wait for model/list: thread/start
+      // carries no effort, and applyResolvedEffort brings the answer to the
+      // thread before the first turn.
+      this.effortReady = this.resolveRunEffort();
       if (threadCwd) {
         // Discovery at every start and resume, from the folder the thread
         // gets. Isomux's own servers (the office one at office, and the
@@ -1680,8 +1693,7 @@ export class CodexSession implements BackendSession {
           text: msg("systemEntries.codexSandboxUnavailable"),
         });
       }
-      if (effortNotice)
-        this.enqueue({ kind: "system_text", text: effortNotice });
+      this.effortApplied = this.applyResolvedEffort();
     } catch (err) {
       // Defer the error to send(): we want this agent to look idle from
       // spawn so the desk indicator doesn't go red before the user has
@@ -1777,20 +1789,47 @@ export class CodexSession implements BackendSession {
     return resolved.notice;
   }
 
+  // After a successful bootstrap: when model/list answers, re-send the mode
+  // set at bootstrap if it carried another effort (the mode's settings
+  // outrank the turn's effort), then post the notice. A refused re-send
+  // leaves the thread on the settings it has, with the error in the chat.
+  private async applyResolvedEffort(): Promise<void> {
+    try {
+      const notice = await this.effortReady;
+      if (this.closed || !this.threadId) return;
+      const sent = this.modeSent;
+      if (sent && sent.effort !== this.runEffort) {
+        try {
+          await this.setCollaborationMode(sent.plan);
+        } catch (err) {
+          this.enqueueSignalled({ kind: "system_text", text: errMessage(err) });
+        }
+      }
+      if (notice && !this.closed)
+        this.enqueue({ kind: "system_text", text: notice });
+    } catch (err) {
+      console.warn(
+        `[codex] ${this.opts.agentId}: the model/list effort did not reach the thread: ${errMessage(err)}`,
+      );
+    }
+  }
+
   // EXPERIMENTAL in the app-server schema. developer_instructions null keeps
   // Codex's own instructions for the mode.
   private async setCollaborationMode(plan: boolean): Promise<void> {
+    const effort = this.runEffort;
     await this.client.request("thread/settings/update", {
       threadId: this.threadId,
       collaborationMode: {
         mode: plan ? "plan" : "default",
         settings: {
           model: this.opts.modelFamily,
-          reasoning_effort: this.runEffort,
+          reasoning_effort: effort,
           developer_instructions: null,
         },
       },
     });
+    this.modeSent = { plan, effort };
   }
 
   // Codex reads the member skill folder as a skills extra root. Setting it
@@ -1822,6 +1861,7 @@ export class CodexSession implements BackendSession {
 
   async setPlanMode(on: boolean): Promise<void> {
     await this.bootstrapPromise;
+    await this.effortApplied;
     if (this.closed)
       throw new Error("CodexSession.setPlanMode: session is closed");
     if (!this.threadId)
@@ -1875,7 +1915,6 @@ export class CodexSession implements BackendSession {
         ? this.belowStandardConfig(this.belowStandardThread)
         : codexThreadConfig(this.opts.mcpServers),
     };
-    if (this.runEffort) params.reasoningEffort = this.runEffort;
     return params;
   }
 
@@ -1952,6 +1991,7 @@ export class CodexSession implements BackendSession {
     // bootstrap and routed it; raising here surfaces the same condition to
     // the awaiting sendMessage / flushQueue caller).
     await this.bootstrapPromise;
+    await this.effortApplied;
     if (this.closed) throw new Error("CodexSession.send: session is closed");
     if (!this.threadId) {
       // Bootstrap failed - wrap the captured error in BackendNotConfiguredError
@@ -2293,11 +2333,10 @@ export class CodexSession implements BackendSession {
       threadId: this.threadId,
       input,
       ...(sandboxPolicy ? { sandboxPolicy } : {}),
-      // thread/resume takes no effort, so a resumed thread would keep the
-      // one it started with.
-      ...(this.opts.resumeThreadId && this.runEffort
-        ? { effort: this.runEffort }
-        : {}),
+      // thread/start carries no effort (it does not wait for model/list)
+      // and thread/resume takes none: the turn is where the effort reaches
+      // the thread.
+      ...(this.runEffort ? { effort: this.runEffort } : {}),
     };
   }
 
@@ -4659,8 +4698,8 @@ async function listModelPages(
   return collected.map(toBackendModel);
 }
 
-// How long a session start waits for model/list before it sends the stored
-// effort.
+// How long after its request model/list can answer before the session sends
+// the stored effort. Only a first turn sent within it waits.
 const CODEX_EFFORT_LIST_TIMEOUT_MS = 3_000;
 
 // The effort a session of `model` sends for the stored `effort`, from

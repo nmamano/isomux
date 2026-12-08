@@ -1,10 +1,14 @@
 // A Codex agent whose stored effort its model no longer lists (issue #94,
 // task dd5703a7): the session asks model/list on its own app-server and runs
-// at the model's default effort, with one chat notice. The effort goes out at
-// thread/start, in plan mode's settings, and on turn/start of a resumed
-// thread (thread/resume takes no effort). A model that lists no level gets no
-// effort. When model/list fails or does not show the model, the session sends
-// the stored effort as before.
+// at the model's default effort, with one chat notice. A model that lists no
+// level gets no effort. When model/list fails or does not show the model, the
+// session sends the stored effort as before.
+//
+// The session start does not wait for model/list (task 186f5829): thread/start
+// carries no effort, and every turn/start carries it, so the first turn is
+// where the effort reaches the thread. A collaboration mode that the start set
+// before the list answered is set again with the effort from the list before
+// the first turn: the mode's settings outrank the turn's effort.
 //
 // Drives the real CodexSession through a small fake transport, as
 // adapter.test.ts does.
@@ -29,6 +33,20 @@ class Transport implements CodexTransport {
   modelList: ModelList = { data: [], nextCursor: null };
   // thread/resume answers with this stored collaboration mode.
   resumeMode: unknown = null;
+  // When set, model/list answers only once a request of this method was
+  // sent (or release() is called): the list answers after that step.
+  holdListUntil: string | null = null;
+  // thread/settings/update calls from this one on (1-based) are refused.
+  refuseSettingsFrom = Infinity;
+  // When true, thread/settings/update answers only after model/list has
+  // answered: the list answers while the mode is being set.
+  settingsAnswerAfterList = false;
+  private releaseList: (() => void) | null = null;
+  private listAnswered: Promise<void> | null = null;
+
+  release(): void {
+    this.releaseList?.();
+  }
 
   start(): Promise<CodexSafetyHookIdentity | null> {
     return Promise.resolve(null);
@@ -43,11 +61,34 @@ class Transport implements CodexTransport {
   }
   request<T = unknown>(method: string, params?: unknown): Promise<T> {
     this.requests.push({ method, params });
+    if (method === this.holdListUntil) this.release();
     if (method === "model/list") {
       const answer = this.modelList;
       if (answer === "hang") return new Promise<T>(() => {});
-      if (answer instanceof Error) return Promise.reject(answer);
-      return Promise.resolve(answer as T);
+      const settle = (): Promise<T> =>
+        answer instanceof Error
+          ? Promise.reject(answer)
+          : Promise.resolve(answer as T);
+      if (!this.holdListUntil) return settle();
+      const answer$ = new Promise<void>((resolve) => {
+        this.releaseList = resolve;
+      }).then(settle);
+      this.listAnswered = answer$.then(
+        () => {},
+        () => {},
+      );
+      return answer$;
+    }
+    if (method === "thread/settings/update") {
+      const n = this.params(method).length;
+      if (n >= this.refuseSettingsFrom)
+        return Promise.reject(new Error("settings refused by the fake"));
+      const listAnswered = this.listAnswered;
+      if (this.settingsAnswerAfterList && listAnswered)
+        // A timer after the answer: the session has read the list by then.
+        return listAnswered
+          .then(() => new Promise((resolve) => setTimeout(resolve, 10)))
+          .then(() => ({}) as T);
     }
     if (method === "thread/start")
       return Promise.resolve({ thread: { id: THREAD_ID } } as T);
@@ -172,24 +213,70 @@ const notices = (events: NormalizedEvent[]) =>
       : [],
   );
 
-// The effort each send site carried: thread/start, plan mode's settings, and
-// every turn/start.
+const effortNotices = (shown: string[]) =>
+  shown.filter((text) => text.includes(MODEL) && text.includes("max"));
+
+type ModeSettings = { mode: string; settings: { reasoning_effort: unknown } };
+
+// The effort each send site carried: thread/start, the collaboration mode's
+// settings, and every turn/start.
 function sentEfforts(t: Transport) {
   return {
     threadStart: t.params("thread/start").map((p) => p.reasoningEffort),
     settings: t
       .params("thread/settings/update")
       .map(
-        (p) =>
-          (p.collaborationMode as { settings: { reasoning_effort: unknown } })
-            .settings.reasoning_effort,
+        (p) => (p.collaborationMode as ModeSettings).settings.reasoning_effort,
       ),
+    modes: t
+      .params("thread/settings/update")
+      .map((p) => (p.collaborationMode as ModeSettings).mode),
     turns: t.params("turn/start").map((p) => p.effort),
   };
 }
 
+// The collaboration mode in force when the first turn started: the last
+// thread/settings/update sent before it.
+function modeAtFirstTurn(t: Transport): ModeSettings | undefined {
+  const firstTurn = t.requests.findIndex((r) => r.method === "turn/start");
+  expect(firstTurn).toBeGreaterThanOrEqual(0);
+  const before = t.requests
+    .slice(0, firstTurn)
+    .filter((r) => r.method === "thread/settings/update");
+  return (
+    before.at(-1)?.params as { collaborationMode: ModeSettings } | undefined
+  )?.collaborationMode;
+}
+
+// thread/start carries no effort at all: the turns carry it.
+function threadStartHasNoEffort(t: Transport) {
+  expect(t.params("thread/start")).toHaveLength(1);
+  expect("reasoningEffort" in t.params("thread/start")[0]).toBe(false);
+}
+
+// Polls (real timers) until the transport saw `count` requests of `method`.
+async function waitForRequests(t: Transport, method: string, count: number) {
+  for (let i = 0; i < 100 && t.params(method).length < count; i++)
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(t.params(method)).toHaveLength(count);
+}
+
+describe("Codex session: a new thread gets the effort on its turns", () => {
+  it("a listed effort goes out on every turn, none at thread/start", async () => {
+    const t = new Transport();
+    t.modelList = LISTS_MEDIUM_DEFAULT;
+    const { session, it } = start(t, { effort: "low" });
+    await session.send("one");
+    await session.send("two");
+    const shown = notices(await drain(it));
+    threadStartHasNoEffort(t);
+    expect(sentEfforts(t).turns).toEqual(["low", "low"]);
+    expect(shown.filter((text) => text.includes(MODEL))).toHaveLength(0);
+  });
+});
+
 describe("Codex session: a stored effort the model does not list", () => {
-  it("a new thread starts at the model's default, with one notice", async () => {
+  it("a new thread runs at the model's default, with one notice", async () => {
     const t = new Transport();
     t.modelList = LISTS_MEDIUM_DEFAULT;
     const { session, it } = start(t, { planMode: true });
@@ -198,14 +285,11 @@ describe("Codex session: a stored effort the model does not list", () => {
     const shown = notices(await drain(it));
     // The model/list asked included hidden models: an agent can hold one.
     expect(t.params("model/list")[0]?.includeHidden).toBe(true);
-    expect(sentEfforts(t).threadStart).toEqual(["medium"]);
-    expect(sentEfforts(t).settings).toEqual(["medium"]);
-    // A new thread carries the effort it started with; turns send none.
-    expect(sentEfforts(t).turns).toEqual([undefined, undefined]);
-    const effortNotices = shown.filter(
-      (text) => text.includes(MODEL) && text.includes("max"),
-    );
-    expect(effortNotices).toHaveLength(1);
+    threadStartHasNoEffort(t);
+    expect(modeAtFirstTurn(t)?.mode).toBe("plan");
+    expect(modeAtFirstTurn(t)?.settings.reasoning_effort).toBe("medium");
+    expect(sentEfforts(t).turns).toEqual(["medium", "medium"]);
+    expect(effortNotices(shown)).toHaveLength(1);
   });
 
   it("a resumed thread in plan mode gets the default in its settings and on every turn", async () => {
@@ -217,11 +301,10 @@ describe("Codex session: a stored effort the model does not list", () => {
     await session.send("two");
     const shown = notices(await drain(it));
     expect(t.params("thread/resume")).toHaveLength(1);
-    expect(sentEfforts(t).settings).toEqual(["medium"]);
+    expect(modeAtFirstTurn(t)?.mode).toBe("plan");
+    expect(modeAtFirstTurn(t)?.settings.reasoning_effort).toBe("medium");
     expect(sentEfforts(t).turns).toEqual(["medium", "medium"]);
-    expect(
-      shown.filter((text) => text.includes(MODEL) && text.includes("max")),
-    ).toHaveLength(1);
+    expect(effortNotices(shown)).toHaveLength(1);
   });
 
   it("a model with no own default runs at its first level", async () => {
@@ -230,7 +313,8 @@ describe("Codex session: a stored effort the model does not list", () => {
     const { session, it } = start(t);
     await session.send("one");
     await drain(it);
-    expect(sentEfforts(t).threadStart).toEqual(["low"]);
+    threadStartHasNoEffort(t);
+    expect(sentEfforts(t).turns).toEqual(["low"]);
   });
 });
 
@@ -253,15 +337,16 @@ describe("Codex session: a resumed thread gets the stored effort", () => {
 });
 
 describe("Codex session: a model that lists no level gets no effort", () => {
-  it("none at thread/start, null in plan mode, none on a resumed turn", async () => {
+  it("none at thread/start, null in plan mode, none on any turn", async () => {
     const fresh = new Transport();
     fresh.modelList = page({ model: MODEL, efforts: [] });
     const a = start(fresh, { planMode: true });
     await a.session.send("one");
     const shownFresh = notices(await drain(a.it));
-    expect(fresh.params("thread/start")).toHaveLength(1);
-    expect("reasoningEffort" in fresh.params("thread/start")[0]).toBe(false);
-    expect(sentEfforts(fresh).settings).toEqual([null]);
+    threadStartHasNoEffort(fresh);
+    expect(modeAtFirstTurn(fresh)?.settings.reasoning_effort).toBeNull();
+    expect(fresh.params("turn/start")).toHaveLength(1);
+    expect("effort" in fresh.params("turn/start")[0]).toBe(false);
     expect(shownFresh.filter((text) => text.includes(MODEL))).toHaveLength(0);
 
     const resumed = new Transport();
@@ -293,32 +378,164 @@ describe("Codex session: model/list says nothing about the model", () => {
       // The session asked: the stored effort is the answer to a list that
       // says nothing, not to a list never read.
       expect(t.params("model/list")).toHaveLength(1);
-      expect(sentEfforts(t).threadStart).toEqual(["max"]);
-      expect(sentEfforts(t).settings).toEqual(["max"]);
+      threadStartHasNoEffort(t);
+      expect(modeAtFirstTurn(t)?.settings.reasoning_effort).toBe("max");
+      expect(sentEfforts(t).turns).toEqual(["max"]);
       expect(shown.filter((text) => text.includes(MODEL))).toHaveLength(0);
     });
   }
 
-  it("model/list that never answers: the thread starts at the bound with the stored effort", async () => {
+  it("model/list that never answers: the thread starts at once, the first turn waits for the bound", async () => {
     jest.useFakeTimers();
     const t = new Transport();
     t.modelList = "hang";
-    const { session } = start(t);
-    const sent = session.send("one");
-    // Let the bootstrap reach model/list (microtasks only: no timer is due).
-    for (let i = 0; i < 50 && t.params("model/list").length === 0; i++)
+    // Full access skips the sandbox probe, so the start is microtasks only.
+    const { session } = start(t, { sandbox: "danger-full-access" });
+    let settled = false;
+    const sent = session.send("one").finally(() => {
+      settled = true;
+    });
+    // No timer advanced: the start must not wait for model/list.
+    for (let i = 0; i < 200 && t.params("thread/start").length === 0; i++)
       await Promise.resolve();
     expect(t.params("model/list")).toHaveLength(1);
-    expect(t.params("thread/start")).toHaveLength(0);
+    threadStartHasNoEffort(t);
+    for (let i = 0; i < 200; i++) await Promise.resolve();
+    // The first turn waits for the list's bound.
+    expect(t.params("turn/start")).toHaveLength(0);
+    expect(settled).toBe(false);
     jest.advanceTimersByTime(3_000);
     jest.useRealTimers();
     // Bounded here, so a session that keeps waiting fails on this line, not
     // on the test's own timeout.
-    const started = await Promise.race([
+    const done = await Promise.race([
       sent.then(() => true),
       new Promise<false>((resolve) => setTimeout(() => resolve(false), 1_000)),
     ]);
-    expect(started).toBe(true);
-    expect(sentEfforts(t).threadStart).toEqual(["max"]);
+    expect(done).toBe(true);
+    expect(sentEfforts(t).turns).toEqual(["max"]);
+  });
+});
+
+// model/list answers only after the start set the collaboration mode with the
+// stored effort: the mode is set again with the effort from the list before
+// the first turn.
+describe("Codex session: model/list answers after the start set the mode", () => {
+  it("plan mode is set again with the default before the first turn", async () => {
+    const t = new Transport();
+    t.modelList = LISTS_MEDIUM_DEFAULT;
+    t.holdListUntil = "thread/settings/update";
+    const { session, it } = start(t, { planMode: true });
+    await session.send("one");
+    const shown = notices(await drain(it));
+    expect(sentEfforts(t).settings).toEqual(["max", "medium"]);
+    expect(sentEfforts(t).modes).toEqual(["plan", "plan"]);
+    expect(modeAtFirstTurn(t)?.settings.reasoning_effort).toBe("medium");
+    expect(sentEfforts(t).turns).toEqual(["medium"]);
+    expect(effortNotices(shown)).toHaveLength(1);
+  });
+
+  it("a resumed plan thread turned to default mode is set to default again", async () => {
+    const t = new Transport();
+    t.modelList = LISTS_MEDIUM_DEFAULT;
+    t.holdListUntil = "thread/settings/update";
+    t.resumeMode = { mode: "plan", settings: {} };
+    const { session, it } = start(t, {
+      resumeThreadId: THREAD_ID,
+      planMode: false,
+    });
+    await session.send("one");
+    await drain(it);
+    expect(sentEfforts(t).modes).toEqual(["default", "default"]);
+    expect(sentEfforts(t).settings).toEqual(["max", "medium"]);
+    expect(modeAtFirstTurn(t)?.settings.reasoning_effort).toBe("medium");
+    expect(sentEfforts(t).turns).toEqual(["medium"]);
+  });
+
+  it("the list answers while the mode is being set: the mode is set again", async () => {
+    const t = new Transport();
+    t.modelList = LISTS_MEDIUM_DEFAULT;
+    t.holdListUntil = "thread/settings/update";
+    t.settingsAnswerAfterList = true;
+    const { session, it } = start(t, { planMode: true });
+    await session.send("one");
+    await drain(it);
+    // The start's mode went out with the stored effort, whatever the session
+    // knows by the time Codex answers it.
+    expect(sentEfforts(t).settings).toEqual(["max", "medium"]);
+    expect(modeAtFirstTurn(t)?.settings.reasoning_effort).toBe("medium");
+  });
+
+  it("a model with no level: the mode is set again with no effort", async () => {
+    const t = new Transport();
+    t.modelList = page({ model: MODEL, efforts: [] });
+    t.holdListUntil = "thread/settings/update";
+    const { session, it } = start(t, { planMode: true });
+    await session.send("one");
+    await drain(it);
+    expect(sentEfforts(t).settings).toEqual(["max", null]);
+    expect(t.params("turn/start")).toHaveLength(1);
+    expect("effort" in t.params("turn/start")[0]).toBe(false);
+  });
+
+  it("a listed effort: the mode is not set again", async () => {
+    const t = new Transport();
+    t.modelList = LISTS_MEDIUM_DEFAULT;
+    t.holdListUntil = "thread/settings/update";
+    const { session, it } = start(t, { planMode: true, effort: "high" });
+    await session.send("one");
+    await drain(it);
+    // The list was read: the hold was released and the effort kept.
+    expect(t.params("model/list")).toHaveLength(1);
+    expect(sentEfforts(t).settings).toEqual(["high"]);
+    expect(sentEfforts(t).turns).toEqual(["high"]);
+  });
+
+  it("a refused re-set is shown, and the send still goes out", async () => {
+    const t = new Transport();
+    t.modelList = LISTS_MEDIUM_DEFAULT;
+    t.holdListUntil = "thread/settings/update";
+    t.refuseSettingsFrom = 2;
+    const { session, it } = start(t, { planMode: true });
+    await session.send("one");
+    const shown = notices(await drain(it));
+    expect(t.params("thread/settings/update")).toHaveLength(2);
+    expect(
+      shown.filter((text) => text.includes("settings refused by the fake")),
+    ).toHaveLength(1);
+    expect(sentEfforts(t).turns).toEqual(["medium"]);
+  });
+
+  it("plan mode turned on before the list answers waits for it and carries the listed effort", async () => {
+    const t = new Transport();
+    t.modelList = LISTS_MEDIUM_DEFAULT;
+    // Released by hand below.
+    t.holdListUntil = "never-sent";
+    const { session, it } = start(t);
+    await waitForRequests(t, "thread/start", 1);
+    const turnedOn = session.setPlanMode(true);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(t.params("model/list")).toHaveLength(1);
+    expect(t.params("thread/settings/update")).toHaveLength(0);
+    t.release();
+    await turnedOn;
+    await drain(it);
+    expect(sentEfforts(t).modes).toEqual(["plan"]);
+    expect(sentEfforts(t).settings).toEqual(["medium"]);
+  });
+
+  it("a session closed before the list answers sets nothing again and posts no notice", async () => {
+    const t = new Transport();
+    t.modelList = LISTS_MEDIUM_DEFAULT;
+    // Released by hand below, after the close.
+    t.holdListUntil = "never-sent";
+    const { session, it } = start(t, { planMode: true });
+    await waitForRequests(t, "thread/settings/update", 1);
+    session.close();
+    t.release();
+    const shown = notices(await drain(it));
+    expect(t.params("model/list")).toHaveLength(1);
+    expect(t.params("thread/settings/update")).toHaveLength(1);
+    expect(effortNotices(shown)).toHaveLength(0);
   });
 });
