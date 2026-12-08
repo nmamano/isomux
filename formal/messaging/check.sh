@@ -127,7 +127,8 @@ expect() {
 }
 
 models=(MRInboundWa MRInboundDc MRDraftsWa MRDraftsDc MRDelegateDc MRRaceWa
-  MRRaceDc MRMembersWa MRMembersDc MRMembersOwnerWa)
+  MRRaceDc MRMembersWa MRMembersDc MRMembersOwnerWa
+  MRInboundTg MRDraftsTg MRDelegateTg MRRaceTg MRMembersTg)
 
 # <base cfg>:<witness>
 witnesses=(
@@ -143,6 +144,12 @@ witnesses=(
   MRRaceDc:W_RingAgain
   MRMembersWa:W_Restored MRMembersWa:W_RefusedRemoved MRMembersWa:W_Flush
   MRMembersOwnerWa:W_Flush MRMembersDc:W_Flush MRMembersDc:W_Restored
+  MRInboundTg:W_Flush MRInboundTg:W_Direct MRInboundTg:W_StaysDead MRInboundTg:W_MarkedAtChange
+  MRDraftsTg:W_Sent MRDraftsTg:W_Unknown MRDraftsTg:W_Maybe MRDraftsTg:W_Went
+  MRDraftsTg:W_RefusedRead MRDraftsTg:W_RefusedRemoved MRDraftsTg:W_RefusedMoved
+  MRDelegateTg:W_Sent
+  MRRaceTg:W_RingAgain MRRaceTg:W_Restart
+  MRMembersTg:W_Flush MRMembersTg:W_Restored MRMembersTg:W_RefusedRemoved
 )
 
 # <label>:<bugs put back>:<base cfg>:<property>
@@ -184,6 +191,19 @@ mutants=(
   'wentWithoutRingDc:"wentWithoutRing":MRDraftsDc:WentToldTruth'
   'withdrawNoLock:"noDeliveringLock":MRRaceWa:WithdrawnSendsNothing'
   'withdrawNoLockDc:"noDeliveringLock":MRRaceDc:WithdrawnSendsNothing'
+  'staleRoute:"staleRoute":MRInboundTg:OnlyRoutedAgent'
+  'staleRouteMembers:"staleRoute":MRMembersTg:OnlyRoutedAgent'
+  'noFlushCheckTg:"noFlushCheck", "lazyMark":MRInboundTg:OnlyRoutedAgent'
+  'lazyMarkTg:"lazyMark":MRInboundTg:NoSilentRevive'
+  'bareTextTg:"bareText":MRInboundTg:OutsideMarked'
+  'noSendRecheckTg:"noSendRecheck":MRDraftsTg:SendOnLiveRoute'
+  'tokenUpdatesTg:"tokenUpdates":MRDelegateTg:OnlyMemberChanges'
+  'noRingKeyTg:"noRingKey":MRRaceTg:SendOnce'
+  'noEarlyMarkRestartTg:"noEarlyMark":MRRaceTg:AgentToldTruth'
+  'clearNotMineTg:"clearNotMine":MRDraftsTg:AgentToldTruth'
+  'wentWithoutRingTg:"wentWithoutRing":MRDraftsTg:WentToldTruth'
+  'withdrawNoLockTg:"noDeliveringLock":MRRaceTg:WithdrawnSendsNothing'
+  'noDeliveringLockTg:"noDeliveringLock":MRRaceTg:SendOnce'
 )
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses.
@@ -196,6 +216,10 @@ limits=(
   'restart:"inFlight", "restart":MRRaceWa:SendOnceStrict'
   'nonceWindow:"inFlight", "nonceWindow":MRRaceDc:SendOnceStrict'
   'delegate:"delegate":MRDraftsDc:NoDelegatedSend'
+  'inFlightTg:"inFlight":MRDraftsTg:NoWireAfterChange'
+  'delegateTg:"delegate":MRDraftsTg:NoDelegatedSend'
+  # noDedup: Telegram remembers no send, so it has no switch; the base runs.
+  'noDedupTg::MRDraftsTg:SendOnceStrict'
 )
 
 # <base cfg>:<property>: a model of another reading of a property, which

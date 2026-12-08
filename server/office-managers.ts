@@ -1196,14 +1196,9 @@ export function createManagers(
   telegramSupervisor = createTelegramSupervisor({
     stateRoot: STATE_ROOT,
     clock: telegramClock,
-    // A route whose agent cannot answer now delivers nothing: each route is
-    // checked again here (sender.route), so a dead one is marked dead, and a
-    // failure of the policy core reads as no route (the message is dropped
-    // before any file is saved).
-    routes: (userId) =>
-      telegramRoutes
-        .rows(userId)
-        .filter((route) => telegramRoutes.check(userId, route) === null),
+    // The supervisor checks the chat's route again at each delivery.
+    routes: (userId) => telegramRoutes.rows(userId),
+    check: (userId, route) => telegramRoutes.check(userId, route),
     // The saved files go as message attachments: the attachment notice
     // gives each agent a path it can read (a member's agent reads the copy
     // in its share).

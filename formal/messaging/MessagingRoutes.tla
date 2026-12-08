@@ -1,7 +1,7 @@
 --------------------------- MODULE MessagingRoutes ---------------------------
 (***************************************************************************)
-(* Messaging routes (WhatsApp and Discord): outside messages to the        *)
-(* route's agent, the agent's replies, the member's Send step, and the     *)
+(* Messaging routes (WhatsApp, Discord and Telegram): outside messages to *)
+(* the route's agent, the agent's replies, the member's Send step, and the *)
 (* route changes, kills and member removals around them. See               *)
 (* formal/messaging/README.md.                                             *)
 (***************************************************************************)
@@ -10,22 +10,26 @@ EXTENDS Naturals, FiniteSets
 \* BEGIN CONFORMANCE
 \* Which of the route member's own identities may change a route (the Send
 \* step, the prefix, the agent, the mode) and remove it, per app:
-\* <<app, principal, op>> (whatsappRoutes and discordRoutes update and
-\* delete). Principals: memberSession, memberToken, memberTokenNoEnv,
+\* <<app, principal, op>> (whatsappRoutes, discordRoutes and telegramRoutes
+\* update and delete). Principals: memberSession, memberToken, memberTokenNoEnv,
 \* memberPrivAgent, memberOfficeAgent, memberStdAgent, memberChatAgent,
 \* memberRun, memberApp, memberAppPriv (an app of the privileged agent).
 WHO_MAY == {
   <<"wa", "memberSession", "update">>, <<"wa", "memberSession", "remove">>,
   <<"dc", "memberSession", "update">>, <<"dc", "memberSession", "remove">>,
   <<"dc", "memberPrivAgent", "update">>, <<"dc", "memberPrivAgent", "remove">>,
-  <<"dc", "memberAppPriv", "update">>, <<"dc", "memberAppPriv", "remove">>
+  <<"dc", "memberAppPriv", "update">>, <<"dc", "memberAppPriv", "remove">>,
+  <<"tg", "memberSession", "update">>, <<"tg", "memberSession", "remove">>,
+  <<"tg", "memberPrivAgent", "update">>, <<"tg", "memberPrivAgent", "remove">>,
+  <<"tg", "memberAppPriv", "update">>, <<"tg", "memberAppPriv", "remove">>
 }
 \* The member's agents the reply route lets reply (messaging.reply).
 REPLIERS == {"memberStdAgent", "memberOfficeAgent", "memberPrivAgent"}
 \* What a reply does in each mode: <<app, mode, outcome>>.
 REPLY_BY_MODE == {
   <<"wa", "ask", "draft">>, <<"wa", "direct", "send">>,
-  <<"dc", "ask", "draft">>, <<"dc", "bot", "send">>, <<"dc", "read", "refuse">>
+  <<"dc", "ask", "draft">>, <<"dc", "bot", "send">>, <<"dc", "read", "refuse">>,
+  <<"tg", "ask", "draft">>, <<"tg", "bot", "send">>, <<"tg", "read", "refuse">>
 }
 \* What the member's Send does after a change to the draft's route or agent:
 \* <<app, change, outcome>> (replies.ts answer).
@@ -42,14 +46,21 @@ SEND_AFTER == {
   <<"dc", "agentRevived", "refuse">>, <<"dc", "agentRevivedChecked", "refuse">>,
   <<"dc", "transferred", "refuse">>, <<"dc", "chatStop", "refuse">>,
   <<"dc", "sendStepOff", "send">>, <<"dc", "prefixSet", "send">>,
-  <<"dc", "readOnly", "refuse">>, <<"dc", "channelShadowed", "refuse">>
+  <<"dc", "readOnly", "refuse">>, <<"dc", "channelShadowed", "refuse">>,
+  <<"tg", "none", "send">>, <<"tg", "removed", "refuse">>,
+  <<"tg", "readded", "refuse">>, <<"tg", "moved", "refuse">>,
+  <<"tg", "movedBack", "send">>, <<"tg", "agentKilled", "refuse">>,
+  <<"tg", "agentRevived", "refuse">>, <<"tg", "agentRevivedChecked", "refuse">>,
+  <<"tg", "transferred", "refuse">>, <<"tg", "chatStop", "refuse">>,
+  <<"tg", "sendStepOff", "send">>, <<"tg", "prefixSet", "send">>,
+  <<"tg", "readOnly", "refuse">>
 }
 \* The answers to a draft that send it.
 SEND_ANSWERS == {"send"}
 \* END CONFORMANCE
 
 CONSTANTS
-    App,        \* "wa" or "dc"
+    App,        \* "wa", "dc" or "tg"
     Bugs,       \* defects put back (README "Mutants")
     KnownGaps,  \* gaps the board tracks; a property excuses only these
     Limits,     \* documented limits switched on (README "Limits")
@@ -69,8 +80,9 @@ Fam(f) == f \in Families
 \* ---------------------------------------------------------------------------
 \* The office. m owns the routes; o is an office owner and the heir of a
 \* removed member. a1 is m's agent, a2 is o's. c1 and c2 are chats
-\* (WhatsApp) or text channels (Discord). Route slot r1 starts on c1 to a1
-\* with the Send step on; slot r2 is free (a re-add of the same chat).
+\* (WhatsApp, Telegram) or text channels (Discord). Route slot r1 starts on
+\* c1 to a1 with the Send step on; slot r2 is free (a re-add of the same
+\* chat).
 Members == {"m", "o"}
 Heir == "o"
 Agents == {"a1", "a2"}
@@ -81,6 +93,8 @@ Texts == {"x1", "x2"}
 Prefixes == {"p0", "p1"}
 None == "none"
 NoStep == [rt |-> None, field |-> None, v |-> None]
+\* No counted message waits (pending).
+NoMsg == <<>>
 
 \* The reply modes (REPLY_BY_MODE). "ask" is the Send step; DirectModes
 \* send at once; the rest refuse.
@@ -101,15 +115,15 @@ AllPrincipals == {"memberSession", "memberToken", "memberTokenNoEnv",
 Allowed(p, op) == <<App, p, op>> \in WHO_MAY
 Delegate(p) == p # "memberSession"
 \* The truth behind "modeByOther", apart from WHO_MAY: the member's session,
-\* or on Discord the member's privileged agent or its app acting for them
-\* (docs/security-audit.md 4.8 and 4.9).
+\* or on Discord and Telegram the member's privileged agent or its app acting
+\* for them (docs/security-audit.md 4.8 to 4.10).
 ActsForMember(p) ==
   p = "memberSession"
-  \/ (App = "dc" /\ p \in {"memberPrivAgent", "memberAppPriv"})
+  \/ (App \in {"dc", "tg"} /\ p \in {"memberPrivAgent", "memberAppPriv"})
 MayDo(p, op) ==
   \/ Allowed(p, op) /\ (Delegate(p) => Limit("delegate"))
   \/ Bug("updateAnyone")
-  \/ (Bug("tokenUpdates") /\ App = "dc" /\ p = "memberToken")
+  \/ (Bug("tokenUpdates") /\ App \in {"dc", "tg"} /\ p = "memberToken")
 
 \* The identity an agent at this access acts as on the reply route.
 ReplierOf(acc) == IF acc = "chat" THEN "memberChatAgent" ELSE "memberStdAgent"
@@ -123,7 +137,7 @@ VARIABLES
     access,   \* agent -> "standard" | "chat"
     route,    \* slot -> the route record
     unfit,    \* slot -> its agent became unfit since its last update (ghost)
-    pending,  \* chat -> a counted message waits for its flush
+    pending,  \* chat -> NoMsg, or what took a counted message (Took)
     missed,   \* chat -> a message posted while the Discord gateway was down
     online,   \* the Discord gateway is up
     draft,    \* slot -> the draft record
@@ -147,7 +161,7 @@ NoDraft == [st |-> "none", agent |-> "a1", route |-> "r1", member |-> "m",
             chat |-> "c1", text |-> "x1", chan |-> "c1", seen |-> None,
             early |-> FALSE, fly |-> 0, tries |-> 0, maybe |-> FALSE,
             mine |-> FALSE]
-InitCovers == IF App = "wa" THEN {"c1"} ELSE {"c1", "c2"}
+InitCovers == IF App = "dc" THEN {"c1", "c2"} ELSE {"c1"}
 R1 == [ex |-> TRUE, member |-> "m", chat |-> "c1", agent |-> "a1",
        mode |-> "ask", prefix |-> "p0", modeWriter |-> "member",
        prefixWriter |-> "member", dead |-> FALSE,
@@ -161,7 +175,7 @@ Init ==
   /\ access = [a \in Agents |-> "standard"]
   /\ route = [r \in Routes |-> IF r = "r1" THEN R1 ELSE NoRoute]
   /\ unfit = [r \in Routes |-> FALSE]
-  /\ pending = [c \in Chats |-> FALSE]
+  /\ pending = [c \in Chats |-> NoMsg]
   /\ missed = [c \in Chats |-> FALSE]
   /\ online = TRUE
   /\ draft = [d \in Drafts |-> NoDraft]
@@ -230,7 +244,17 @@ RouteOk(r, c) ==
 
 \* ---------------------------------------------------------------------------
 \* Inbound: an outside message is counted while a live route takes it, and
-\* its burst flushes later to the route that takes it then.
+\* its burst flushes later to the route that takes it then. On Telegram there
+\* is no burst: the count is the first lookup of the chat's route, and the
+\* flush is the second lookup, after the download of the message's file
+\* (telegram/inbound.ts).
+
+\* What took the message at the count: on Telegram the route and its agent
+\* (Bug staleRoute delivers there), else only that it counted.
+Took(c) ==
+  IF App = "tg"
+    THEN LET r == CHOOSE rr \in RouteFor(c) : TRUE IN <<r, route[r].agent>>
+    ELSE <<"counted">>
 
 Outside(c) ==
   /\ Fam("in")
@@ -239,7 +263,9 @@ Outside(c) ==
   /\ IF App = "dc" /\ ~online
        THEN /\ missed' = [missed EXCEPT ![c] = TRUE]
             /\ UNCHANGED <<pending, wit>>
-       ELSE /\ pending' = [pending EXCEPT ![c] = pending[c] \/ RouteFor(c) # {}]
+       ELSE /\ pending' = [pending EXCEPT ![c] =
+                 IF pending[c] = NoMsg /\ RouteFor(c) # {} THEN Took(c)
+                 ELSE pending[c]]
             \* A route marked dead whose agent fits again drops the message.
             /\ wit' = wit \cup
                  (IF RouteFor(c) = {} /\ \E r \in Routes :
@@ -256,12 +282,25 @@ EnqueueBad(r, c) ==
   \cup (IF unfit[r] THEN {"silentRevive"} ELSE {})
   \cup (IF Bug("bareText") THEN {"unmarked"} ELSE {})
 
+\* Bug staleRoute (Telegram before task ee00e85a): the message goes to the
+\* route and agent of the first lookup, with no second lookup after the
+\* download. An enqueue to a killed agent fails.
+StaleBad(c) ==
+  LET r == pending[c][1]
+      a == pending[c][2]
+  IN IF ~alive[a] THEN {}
+     ELSE IF RouteOk(r, c) /\ route[r].agent = a THEN {} ELSE {"wrongAgent"}
+
 \* The burst flushes to the route that takes the chat now, after check().
 Flush(c) ==
   /\ Fam("in")
-  /\ pending[c]
-  /\ pending' = [pending EXCEPT ![c] = FALSE]
-  /\ IF RouteFor(c) = {}
+  /\ pending[c] # NoMsg
+  /\ pending' = [pending EXCEPT ![c] = NoMsg]
+  /\ IF Bug("staleRoute") /\ App = "tg"
+       THEN /\ bad' = bad \cup StaleBad(c)
+            /\ wit' = wit \cup {"flush"}
+            /\ UNCHANGED route
+     ELSE IF RouteFor(c) = {}
        THEN UNCHANGED <<route, bad, wit>>
        ELSE \E r \in RouteFor(c) :
               IF Problem(r) = None \/ Bug("noFlushCheck")
@@ -295,7 +334,8 @@ Reconnect ==
                  c \in {cc \in Chats : missed[cc]}}
             /\ UNCHANGED pending
        ELSE /\ pending' = [c \in Chats |->
-                             pending[c] \/ (missed[c] /\ RouteFor(c) # {})]
+                             IF pending[c] = NoMsg /\ missed[c] /\ RouteFor(c) # {}
+                               THEN Took(c) ELSE pending[c]]
             /\ UNCHANGED bad
   /\ wit' = wit \cup (IF \E c \in Chats : missed[c] /\ RouteFor(c) # {}
                         THEN {"catchup"} ELSE {})
@@ -399,7 +439,7 @@ SendOk(rt, dAgent, dChan, isAlive, prob) ==
   /\ rt.agent = dAgent
   /\ prob = None
   /\ isAlive
-  /\ IF App = "dc"
+  /\ IF App \in {"dc", "tg"}
        THEN Replies(rt) /\ dChan \in rt.covers /\ ~rt.dead
        ELSE ~rt.dead
 
@@ -446,7 +486,8 @@ StartBad(d, r, who, kind) ==
           THEN {} ELSE {"wrongChat"})
 
 \* What one send try does: the message goes out unless a remembered copy
-\* answers for it (the bridge's map, Discord's nonce).
+\* answers for it (the bridge's map, Discord's nonce). Telegram remembers
+\* none: its dedup stays empty.
 Went(d) == IF d \in dedup THEN 0 ELSE 1
 
 \* The draft after a send try ends, from drafts dr: k flights fewer; a
@@ -495,12 +536,18 @@ NoSendTold(d) ==
   IF d \in ring \/ (Bug("wentWithoutRing") /\ draft[d].maybe) THEN "went"
   ELSE NotSent(d)
 
+\* Telegram: nothing remembers a send, so a try whose outcome is not known
+\* excuses its draft from SendOnce (limit noDedup).
+Remembered(dd, d) == IF App = "tg" THEN dd ELSE dd \cup {d}
+
 SendOutcome(d, k, extraBad, dr) ==
   \E o \in {"ok", "failed", "unknownOut", "unknownNot"} :
-    CASE o = "ok" ->
+    /\ excused' = IF App = "tg" /\ o \in {"unknownOut", "unknownNot"}
+                   THEN excused \cup {d} ELSE excused
+    /\ CASE o = "ok" ->
            /\ out' = [out EXCEPT ![d] = out[d] + Went(d)]
            /\ ring' = ring \cup {d}
-           /\ dedup' = dedup \cup {d}
+           /\ dedup' = Remembered(dedup, d)
            /\ unsure' = unsure \ {d}
            /\ bad' = bad \cup extraBad \cup WithdrawnBad(d)
            /\ wit' = wit \cup {"sent"}
@@ -522,7 +569,7 @@ SendOutcome(d, k, extraBad, dr) ==
            /\ UNCHANGED <<out, ring, dedup, told, wit>>
       [] o = "unknownOut" ->
            /\ out' = [out EXCEPT ![d] = out[d] + Went(d)]
-           /\ dedup' = dedup \cup {d}
+           /\ dedup' = Remembered(dedup, d)
            /\ unsure' = unsure \cup {d}
            /\ bad' = bad \cup extraBad \cup WithdrawnBad(d)
            /\ wit' = wit \cup {"unknown"}
@@ -561,7 +608,7 @@ Answer(d, who, kind) ==
        /\ bad' = bad \cup whoBad
        /\ wit' = wit \cup (IF kind = "postpone" THEN {"postpone"}
                            ELSE IF kind = "rewrite" THEN {"rewrite"} ELSE {})
-       /\ UNCHANGED <<ring, dedup, unsure, out, route>>
+       /\ UNCHANGED <<ring, dedup, unsure, excused, out, route>>
      ELSE IF d \in ring /\ ~Bug("noRingKey") THEN
        \* It went out before: say so again, send nothing.
        /\ alive[draft[d].agent]
@@ -569,7 +616,7 @@ Answer(d, who, kind) ==
        /\ draft' = [draft EXCEPT ![d].st = "closed"]
        /\ bad' = bad \cup whoBad
        /\ wit' = wit \cup {"ringAgain"}
-       /\ UNCHANGED <<ring, dedup, unsure, out, route>>
+       /\ UNCHANGED <<ring, dedup, unsure, excused, out, route>>
      ELSE IF ~(Recheck(d, r) \/ Bug("noSendRecheck")) THEN
        \* The route as it is now refuses: "Not sent", nothing goes out.
        /\ alive[draft[d].agent]
@@ -582,7 +629,7 @@ Answer(d, who, kind) ==
                    /\ draft' = [draft EXCEPT ![d].st = "closed"]
                    /\ wit' = wit \cup {"refused"}
               ELSE UNCHANGED <<told, draft, wit>>
-       /\ UNCHANGED <<ring, dedup, unsure, out>>
+       /\ UNCHANGED <<ring, dedup, unsure, excused, out>>
      ELSE
        /\ draft[d].tries < MaxTries          \* the bound on send tries
        /\ UNCHANGED route
@@ -590,11 +637,11 @@ Answer(d, who, kind) ==
             THEN /\ draft' = [Marked(d) EXCEPT ![d].fly = @ + 1, ![d].tries = @ + 1]
                  /\ unsure' = unsure \cup {d}
                  /\ bad' = bad \cup whoBad \cup StartBad(d, r, who, kind)
-                 /\ UNCHANGED <<ring, dedup, out, told, wit>>
+                 /\ UNCHANGED <<ring, dedup, excused, out, told, wit>>
             ELSE SendOutcome(d, 0, whoBad \cup StartBad(d, r, who, kind),
                              Marked(d))
   /\ UNCHANGED <<phase, manager, alive, access, unfit, pending, missed, online,
-                 excused, stepAsk, nOut, nReplies, steps>>
+                 stepAsk, nOut, nReplies, steps>>
 
 \* Limit inFlight: the send command is on its way while the office changes.
 \* It goes out as written (the WhatsApp bridge read its allowlist before the
@@ -606,7 +653,7 @@ Wire(d) ==
        IF RouteOk(draft[d].route, draft[d].chan) THEN {} ELSE {"wireDead"},
        draft)
   /\ UNCHANGED <<phase, manager, alive, access, route, unfit, pending, missed,
-                 online, excused, stepAsk, nOut, nReplies, steps>>
+                 online, stepAsk, nOut, nReplies, steps>>
 
 \* The agent withdraws its draft (DELETE /api/agents/:id/asks/:askId). It
 \* waits for the delivering lock (ea5276640): 409 while an answer is on its
@@ -623,8 +670,9 @@ Withdraw(d) ==
 
 \* Limit restart: the office restarts with sends on their way. Each may have
 \* gone out. The WhatsApp bridge restarts with it and forgets its sends;
-\* Discord keeps its nonces. The sent ring is on disk. The early mark is on
-\* disk too, so a cut send leaves its draft marked.
+\* Discord keeps its nonces; Telegram remembers no send. The sent ring is on
+\* disk. The early mark is on disk too, so a cut send leaves its draft
+\* marked.
 Flying == {d \in Drafts : draft[d].fly > 0}
 
 Restart ==
@@ -632,8 +680,10 @@ Restart ==
   /\ \E S \in SUBSET Flying :
        /\ out' = [d \in Drafts |-> IF d \in S /\ d \notin dedup
                                      THEN out[d] + 1 ELSE out[d]]
-       /\ dedup' = IF App = "wa" THEN {} ELSE dedup \cup S
-       /\ excused' = excused \cup (IF App = "wa"
+       /\ dedup' = CASE App = "wa" -> {}
+                     [] App = "dc" -> dedup \cup S
+                     [] App = "tg" -> dedup
+       /\ excused' = excused \cup (IF App \in {"wa", "tg"}
                                      THEN (dedup \cap unsure) \cup Flying
                                      ELSE {})
        /\ unsure' = unsure \cup Flying
@@ -851,7 +901,9 @@ MessagingGone ==
               ELSE [r \in Routes |-> IF route[r].member = "m"
                                        THEN [route[r] EXCEPT !.ex = FALSE]
                                        ELSE route[r]]
-  /\ pending' = IF Bug("keepRoutes") THEN pending ELSE [c \in Chats |-> FALSE]
+  \* On Telegram an update in flight survives disconnect(), but its second
+  \* lookup reads the deleted routes and drops it: the same as this reset.
+  /\ pending' = IF Bug("keepRoutes") THEN pending ELSE [c \in Chats |-> NoMsg]
   /\ UNCHANGED <<manager, alive, access, unfit, missed, online, draft, ring,
                  dedup, unsure, excused, out, told, stepAsk, bad, wit, nOut,
                  nReplies>>
@@ -924,7 +976,9 @@ ExactText == "wrongText" \notin bad
 SendOnLiveRoute == "startDead" \notin bad
 OnlyRoutedChat == "wrongChat" \notin bad
 \* ... at most once, except when a restart or Discord's nonce window lost
-\* the memory of a send that may have gone out (that draft only).
+\* the memory of a send that may have gone out, or, on Telegram, which
+\* remembers no send, after a try whose outcome is not known (that draft
+\* only).
 SendOnce == \A d \in Drafts : out[d] <= 1 \/ d \in excused
 SendOnceStrict == \A d \in Drafts : out[d] <= 1
 \* A draft closed (Don't send, other words, a dismiss, a Postpone, a Rewrite,

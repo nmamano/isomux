@@ -8,17 +8,19 @@
 // actor the model never lets act. The server's answer is authorizeRoute over
 // the real route declarations (formal/guard-calls.ts). Another member's
 // identities reach only their own routes: the handlers read the caller's own
-// member (server/routes/handlers/whatsapp.ts and discord.ts memberIdOf).
+// member (server/routes/handlers/whatsapp.ts and discord.ts memberIdOf,
+// telegram.ts ctx.identity.userId).
 //
 // REPLIERS is the same for the reply route; the handler then narrows it to
 // the route's own agent (pinned in server/whatsapp/replies.test.ts and
-// server/discord/replies.test.ts).
+// server/discord/replies.test.ts, and for every app in REPLY_BY_MODE below).
 //
 // REPLY_BY_MODE, SEND_AFTER and SEND_ANSWERS are driven through the real
 // reply() and answer() of each app (createWhatsAppReplies,
-// createDiscordReplies) over real routes, a real ask store and the real sent
-// ring in a temp state root; only the bridge's send and Discord's post are
-// fakes that record what would go out. Each answer gets a beforeSend that
+// createDiscordReplies, createTelegramReplies) over real routes, a real ask
+// store and the real sent ring in a temp state root; only the bridge's send,
+// Discord's post and the Bot API's sendMessage (under the real Telegram
+// supervisor's send) are fakes that record what would go out. Each answer gets a beforeSend that
 // records the early mark, so a send must come after its mark and a refusal
 // must make none (the model's Marked). A change to an agent (a kill, another
 // manager, Chat stop) runs checkAgent on the routes, as the office's
@@ -55,6 +57,16 @@ import { createWhatsAppReplies } from "../../server/whatsapp/replies.ts";
 import { createWhatsAppRoutes } from "../../server/whatsapp/routes.ts";
 import { openIdRing } from "../../server/whatsapp/routes-store.ts";
 import { openChatLog } from "../../server/whatsapp/chat-log.ts";
+import type { TelegramReplyMode } from "../../shared/telegram.ts";
+import type { TelegramApi } from "../../server/telegram/api.ts";
+import { createTelegramReplies } from "../../server/telegram/replies.ts";
+import { createTelegramRoutes } from "../../server/telegram/routes.ts";
+import { createTelegramSupervisor } from "../../server/telegram/supervisor.ts";
+import {
+  openSeenRing,
+  SENT_FILE,
+  writeBot,
+} from "../../server/telegram/store.ts";
 import {
   executorAllows,
   worldDeps,
@@ -79,7 +91,7 @@ function rows(name: string): string[] {
   return table.items.map((row) => strings(row, name).join(" ")).sort();
 }
 
-const APPS = ["wa", "dc"] as const;
+const APPS = ["wa", "dc", "tg"] as const;
 type App = (typeof APPS)[number];
 
 // --- WHO_MAY and REPLIERS -----------------------------------------------------
@@ -130,6 +142,7 @@ const PRINCIPALS: Record<string, IdentSpec> = {
 const OPERATIONS: Record<App, Record<string, string>> = {
   wa: { update: "whatsappRoutes.update", remove: "whatsappRoutes.delete" },
   dc: { update: "discordRoutes.update", remove: "discordRoutes.delete" },
+  tg: { update: "telegramRoutes.update", remove: "telegramRoutes.delete" },
 };
 
 const allows = (x: IdentSpec, opId: string) =>
@@ -237,8 +250,10 @@ interface Rig {
   routeId(): string;
   // The route's chat or the channel a draft names.
   target: string;
+  // A reply on the route by agent A1, or by the agent given.
   reply(
     text: string,
+    agentId?: string,
   ): Promise<{ ok: boolean; askId?: string; sent?: boolean; code?: string }>;
   answer(
     entry: AskEntry,
@@ -319,7 +334,8 @@ function waRig(): Rig {
     agents,
     target: MAIN_CHAT,
     routeId: () => id,
-    reply: (text) => replies.reply(A1, id, text) as ReturnType<Rig["reply"]>,
+    reply: (text, agentId = A1) =>
+      replies.reply(agentId, id, text) as ReturnType<Rig["reply"]>,
     answer: (entry, input) =>
       replies.answer(entry, input, () => void events.push("mark")),
     ask: (askId) => {
@@ -462,8 +478,8 @@ function dcRig(): Rig {
     agents,
     target: GENERAL,
     routeId: () => id,
-    reply: (text) =>
-      replies.reply(A1, id, { text, channelId: GENERAL }) as ReturnType<
+    reply: (text, agentId = A1) =>
+      replies.reply(agentId, id, { text, channelId: GENERAL }) as ReturnType<
         Rig["reply"]
       >,
     answer: (entry, input) =>
@@ -502,7 +518,120 @@ function dcRig(): Rig {
   };
 }
 
-const RIGS: Record<App, () => Rig> = { wa: waRig, dc: dcRig };
+// One routed Telegram group.
+const TG_CHAT = "-1001234567890";
+
+function tgRig(): Rig {
+  const { root, agents, asks } = office();
+  let n = 0;
+  const routes = createTelegramRoutes({
+    stateRoot: root,
+    now: () => T0,
+    newId: () => `t_${(++n).toString(16).padStart(8, "0")}`,
+    agent: (id) => agents.get(id) ?? null,
+    isOfficeOwner: () => false,
+    // Room reach is outside the model, as for WhatsApp.
+    memberReachesAgentRoom: () => true,
+    membersWithBots: () => [U],
+    onChange: () => {},
+  });
+  const out: Out[] = [];
+  const events: string[] = [];
+  // Only the Bot API is a fake: the supervisor's send (the prefix line) is
+  // the real one, on the member's stored bot with no poll loop.
+  const api = {
+    sendMessage: async (req: { chat: string; text: string }) => {
+      out.push({ where: req.chat, text: req.text, key: "" });
+      events.push("send");
+      return { messageId: out.length };
+    },
+  } as unknown as TelegramApi;
+  writeBot(root, U, {
+    id: "555",
+    username: "office_bot",
+    name: "Office",
+    token: "555:AAHconformance-token-value-long-enough",
+    addedAt: T0,
+  });
+  const supervisor = createTelegramSupervisor({
+    stateRoot: root,
+    clock: {
+      now: () => T0,
+      setTimeout: () => {
+        throw new Error("no poll loop in this rig");
+      },
+      clearTimeout: () => {},
+    },
+    api: () => api,
+    deliver: () => true,
+    routes: (userId) => routes.rows(userId),
+    check: (userId, route) => routes.check(userId, route),
+    saveFile: () => null,
+    moveChat: () => {},
+    now: () => T0,
+  });
+  const replies = createTelegramReplies({
+    routes,
+    agent: (id) => {
+      const a = agents.get(id);
+      return a ? { userId: a.userId, name: a.name } : null;
+    },
+    botLive: (userId) => supervisor.canSend(userId),
+    supervisor,
+    asks,
+    sent: (userId) => openSeenRing(root, userId, SENT_FILE),
+    now: () => T0,
+  });
+  let id = "";
+  let mode: TelegramReplyMode = "ask";
+  const make = () => {
+    const made = routes.create(U, {
+      chat: TG_CHAT,
+      name: "Family",
+      agentId: A1,
+      replyMode: mode,
+    });
+    if (!made.ok) throw new Error(`route not made: ${made.error}`);
+    id = made.route.id;
+  };
+  make();
+  const update = (req: Parameters<typeof routes.update>[2]) => {
+    const r = routes.update(U, id, req);
+    if (!r.ok) throw new Error(`update refused: ${r.error}`);
+  };
+  return {
+    out,
+    events,
+    agents,
+    target: TG_CHAT,
+    routeId: () => id,
+    reply: (text, agentId = A1) =>
+      replies.reply(agentId, id, { text }) as ReturnType<Rig["reply"]>,
+    answer: (entry, input) =>
+      replies.answer(entry, input, () => void events.push("mark")),
+    ask: (askId) => {
+      const e = asks.get(askId);
+      if (!e) throw new Error("no ask");
+      return e;
+    },
+    setMode: (m) => {
+      if (m !== "ask" && m !== "bot" && m !== "read")
+        throw new Error(`tg has no mode ${m}`);
+      mode = m;
+      update({ replyMode: m });
+    },
+    setPrefix: (prefix) => update({ prefix }),
+    move: (agentId) => update({ agentId }),
+    remove: () => {
+      if (!routes.remove(U, id)) throw new Error("not removed");
+    },
+    readd: make,
+    checkAll: () => void routes.list(U),
+    agentChanged: (agentId) => routes.checkAgent(agentId),
+  };
+}
+
+const RIGS: Record<App, () => Rig> = { wa: waRig, dc: dcRig, tg: tgRig };
 
 // The modes of each app as the model names them, from the code's types: a
 // new Discord reply mode fails the type check here until it is named.
@@ -511,10 +640,16 @@ const DC_MODES: Record<DiscordReplyMode, Mode> = {
   bot: "bot",
   read: "read",
 };
+const TG_MODES: Record<TelegramReplyMode, Mode> = {
+  ask: "ask",
+  bot: "bot",
+  read: "read",
+};
 // WhatsApp: the Send step on (no sendDirect) or off (sendDirect true).
 const MODES: Record<App, Mode[]> = {
   wa: ["ask", "direct"],
   dc: Object.values(DC_MODES),
+  tg: Object.values(TG_MODES),
 };
 
 const sendAnswer: MessagingAnswerInput = { dismissed: false, text: "Send" };
@@ -549,6 +684,26 @@ describe("MessagingRoutes.tla REPLY_BY_MODE", () => {
         server.push(`${app} ${mode} ${outcome}`);
       }
     expect(model).toEqual(server.sort());
+  });
+
+  // REPLIERS names who may call the reply route; only the route's own agent
+  // gets past the handler.
+  it("another agent of the member, in every mode of each app, drafts and sends nothing on the route", async () => {
+    const got: string[] = [];
+    for (const app of APPS)
+      for (const mode of MODES[app]) {
+        const rig = RIGS[app]();
+        if (mode !== "ask") rig.setMode(mode);
+        const r = await rig.reply("on my way", A2);
+        got.push(
+          `${app} ${mode} ok=${r.ok} out=${rig.out.length} asks=${r.askId !== undefined}`,
+        );
+      }
+    expect(got).toEqual(
+      APPS.flatMap((app) =>
+        MODES[app].map((mode) => `${app} ${mode} ok=false out=0 asks=false`),
+      ),
+    );
   });
 });
 
@@ -623,7 +778,7 @@ const CHANGES: Record<string, { apps: readonly App[]; run(rig: Rig): void }> = {
     apps: APPS,
     run: (rig) => rig.setMode(rig.target === MAIN_CHAT ? "direct" : "bot"),
   },
-  readOnly: { apps: ["dc"], run: (rig) => rig.setMode("read") },
+  readOnly: { apps: ["dc", "tg"], run: (rig) => rig.setMode("read") },
   prefixSet: { apps: APPS, run: (rig) => rig.setPrefix("[bot]") },
   // A channel route to another agent now covers the draft's channel.
   channelShadowed: { apps: ["dc"], run: (rig) => rig.shadow!() },
@@ -676,6 +831,8 @@ describe("MessagingRoutes.tla SEND_AFTER", () => {
   });
 
   it("the text that goes out is the route's prefix at Send time and the draft's text, unchanged", async () => {
+    // Telegram puts the prefix on its own line (supervisor.send).
+    const joint: Record<App, string> = { wa: " ", dc: " ", tg: "\n" };
     for (const app of APPS) {
       const rig = RIGS[app]();
       const text = "line one\n> line two  ";
@@ -684,7 +841,7 @@ describe("MessagingRoutes.tla SEND_AFTER", () => {
       await rig.answer(entry, sendAnswer);
       expect({ app, out: rig.out.map((o) => o.text) }).toEqual({
         app,
-        out: [`[bot] ${text}`],
+        out: [`[bot]${joint[app]}${text}`],
       });
     }
   });

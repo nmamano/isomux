@@ -22,6 +22,7 @@ import {
 import {
   TELEGRAM_CHATS_SEEN_MAX,
   type TelegramRoute,
+  type TelegramRouteProblem,
 } from "../../shared/telegram.ts";
 
 const roots: string[] = [];
@@ -166,7 +167,14 @@ interface Saved {
 
 function harness(
   bot: FakeBot,
-  opts: { stateRoot?: string; routes?: TelegramRoute[] } = {},
+  opts: {
+    stateRoot?: string;
+    routes?: TelegramRoute[];
+    // The route's live check, read at each call.
+    check?: (route: TelegramRoute) => TelegramRouteProblem | null;
+    // The office's save fails (a disk error).
+    saveThrows?: boolean;
+  } = {},
 ) {
   const stateRoot = opts.stateRoot ?? root();
   const delivered: {
@@ -195,6 +203,8 @@ function harness(
       return true;
     },
     routes: () => routes,
+    check: (_userId: string, route: TelegramRoute) =>
+      opts.check?.(route) ?? null,
     moveChat: (userId: string, from: string, to: string) => {
       moves.push([userId, from, to]);
       routes = routes.map((r) => (r.chat === from ? { ...r, chat: to } : r));
@@ -204,6 +214,7 @@ function harness(
     // attachment: the office gives a member's isolated agent a copy it can
     // read (server/attachment-prompt.ts).
     saveFile: (agentId: string, name: string, bytes: Uint8Array) => {
+      if (opts.saveThrows) throw new Error("ENOSPC");
       saved.push({ agentId, name, bytes: [...bytes] });
       return {
         filename: `h-${name}`,
@@ -219,7 +230,19 @@ function harness(
   } as unknown as TelegramSupervisorDeps;
   const supervisor = createTelegramSupervisor(deps);
   supervisors.push(supervisor);
-  return { stateRoot, supervisor, delivered, saved, statuses, moves };
+  // A change of the member's routes, as a PATCH or a delete writes it.
+  const setRoutes = (next: TelegramRoute[]) => {
+    routes = next;
+  };
+  return {
+    stateRoot,
+    supervisor,
+    delivered,
+    saved,
+    statuses,
+    moves,
+    setRoutes,
+  };
 }
 
 async function waitUntil(pred: () => boolean, label: string): Promise<void> {
@@ -500,6 +523,157 @@ describe("telegram supervisor: what arrives", () => {
       return bytes.length === 3 && bytes.every((b) => b === 7);
     });
     expect(kept).toEqual([]);
+  });
+
+  // The download of a file is a wait on the network. The route that takes
+  // the message is the one that stands when the message and its file are
+  // handed over, not the one that stood when the download started: a chat
+  // reaches only the agent its route reaches now (formal/messaging,
+  // OnlyRoutedAgent).
+  test("a route that changes while its file downloads: the line and the file go to the agent the route reaches at the hand-over, or to no agent", async () => {
+    let problem: TelegramRouteProblem | null = null;
+    const got: unknown[] = [];
+    const want: unknown[] = [];
+    const cases: {
+      change: string;
+      apply: (h: ReturnType<typeof harness>) => void;
+      agent: string | null;
+    }[] = [
+      {
+        change: "the route now goes to another agent",
+        apply: (h) => h.setRoutes([{ ...ROUTE, agentId: "agent-2" }]),
+        agent: "agent-2",
+      },
+      {
+        change: "the route is deleted",
+        apply: (h) => h.setRoutes([]),
+        agent: null,
+      },
+      {
+        change: "the route's check now fails",
+        apply: () => {
+          problem = "agent_not_yours";
+        },
+        agent: null,
+      },
+    ];
+    for (const c of cases) {
+      problem = null;
+      let started = false;
+      let release: () => void = () => {};
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const fake = fakeBot({
+        downloadFile: async () => {
+          started = true;
+          await held;
+          return new Uint8Array([7, 7, 7]);
+        },
+      });
+      const h = harness(fake, { check: () => problem });
+      fake.queue([
+        {
+          update_id: 30,
+          message: message(GROUP, 60, "", {
+            text: undefined,
+            caption: "the report",
+            document: { file_id: "doc-2", file_name: "report.pdf" },
+          }),
+        },
+      ]);
+      await h.supervisor.connect("u1", TOKEN_A);
+      await waitUntil(() => started, `the download starts (${c.change})`);
+      // The route of the first look took the message, and nothing is
+      // saved or delivered yet.
+      const before = h.saved.length + h.delivered.length;
+
+      c.apply(h);
+      release();
+      await waitUntil(
+        () => fake.open() === 1,
+        `the batch is handled (${c.change})`,
+      );
+      got.push({
+        change: c.change,
+        before,
+        saved: h.saved.map((f) => f.agentId),
+        delivered: h.delivered.map((d) => d.route.agentId),
+      });
+      want.push({
+        change: c.change,
+        before: 0,
+        saved: c.agent ? [c.agent] : [],
+        delivered: c.agent ? [c.agent] : [],
+      });
+      await h.supervisor.shutdown();
+    }
+    // One compare at the end: each case shows its own result.
+    expect(got).toEqual(want);
+  });
+
+  // A save that throws must not hold the batch: the poll loop would retry it
+  // until the bot is dead, with every later update waiting behind it.
+  test("a file the office cannot save: the line still reaches the agent, naming the file, and the next update follows", async () => {
+    const fake = fakeBot();
+    const h = harness(fake, { saveThrows: true });
+    fake.queue([
+      {
+        update_id: 50,
+        message: message(GROUP, 80, "", {
+          text: undefined,
+          caption: "the report",
+          document: { file_id: "doc-3", file_name: "report.pdf" },
+        }),
+      },
+      { update_id: 51, message: message(GROUP, 81, "and a line") },
+    ]);
+    await h.supervisor.connect("u1", TOKEN_A);
+    await waitUntil(() => h.delivered.length === 2, "two deliveries");
+    expect(
+      h.delivered.map((d) => {
+        const line = blockOf(d.text).messages[0];
+        return [line.text, line.attachments, d.attachments ?? []];
+      }),
+    ).toEqual([
+      ["the report", [{ name: "report.pdf" }], []],
+      ["and a line", [], []],
+    ]);
+  });
+
+  // A stranger who finds the bot must not make the office download files:
+  // a chat with no live route is dropped before the download.
+  test("a file in a chat with no live route is never downloaded; a routed chat's file in the same batch is", async () => {
+    const asked: string[] = [];
+    const fake = fakeBot({
+      getFile: async (fileId) => {
+        asked.push(fileId);
+        return { file_id: fileId, file_path: `documents/${fileId}` };
+      },
+    });
+    const h = harness(fake, {
+      routes: [
+        ROUTE,
+        { ...ROUTE, id: "t_2", chat: String(DM), dead: "agent_gone" },
+        { ...ROUTE, id: "t_3", chat: "-1007000000001" },
+      ],
+      check: (route) => (route.id === "t_3" ? "agent_not_yours" : null),
+    });
+    const doc = (chat: number, id: number, fileId: string): TelegramMessage =>
+      message(chat, id, "", {
+        text: undefined,
+        document: { file_id: fileId, file_name: `${fileId}.pdf` },
+      });
+    fake.queue([
+      { update_id: 40, message: doc(1234, 70, "no-row") },
+      { update_id: 41, message: doc(DM, 71, "dead-row") },
+      { update_id: 42, message: doc(-1007000000001, 72, "check-fails") },
+      { update_id: 43, message: doc(GROUP, 73, "routed") },
+    ]);
+    await h.supervisor.connect("u1", TOKEN_A);
+    await waitUntil(() => fake.open() === 1, "the batch is handled");
+    expect(asked).toEqual(["routed"]);
+    expect(h.delivered.map((d) => d.route.id)).toEqual(["t_1"]);
   });
 
   // A group that becomes a supergroup gets a new chat id. Telegram says so

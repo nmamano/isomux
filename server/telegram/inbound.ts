@@ -10,7 +10,8 @@
 //   * a chat with no live route is ignored: a stranger who found the bot
 //     reaches no agent;
 //   * the bot's own messages, and other bots', are dropped;
-//   * an attachment is downloaded, saved in the route's agent's files and
+//   * an attachment is downloaded; then the chat's route is looked up and
+//     checked again, and the file is saved in that route's agent's files and
 //     sent with the delivery; the line names it. A Telegram file link holds
 //     the bot token, so it never reaches the agent;
 //   * a group that Telegram upgrades to a supergroup gets a new chat id: its
@@ -37,13 +38,11 @@ export interface TelegramInboundDeps {
   ): boolean;
   // Records that the bot saw a chat.
   rememberChat(chat: TelegramChatSeen): void;
-  // Downloads a Telegram file and saves it in the agent's files: the saved
-  // file, or null when it could not be saved.
-  saveFile(
-    agentId: string,
-    fileId: string,
-    name: string,
-  ): Promise<Attachment | null>;
+  // Downloads a Telegram file: its bytes, or null when it has none.
+  download(fileId: string): Promise<Uint8Array | null>;
+  // Saves the bytes in the agent's files: the saved file, or null when it
+  // could not be saved.
+  saveFile(agentId: string, name: string, bytes: Uint8Array): Attachment | null;
   // A group became a supergroup: its chat id changed from `from` to `to`.
   moveChat(from: string, to: string): void;
   now(): number;
@@ -135,21 +134,34 @@ export function createTelegramInbound(
       return;
     }
 
-    const route = deps.route(chat);
-    if (!route || route.dead || message.from?.is_bot) {
+    // The first lookup: a chat that no live route takes downloads nothing.
+    const first = deps.route(chat);
+    if (!first || first.dead || message.from?.is_bot) {
       deps.seen.add(key);
       return;
     }
 
-    const names: { name: string }[] = [];
-    const attachments: Attachment[] = [];
     const file = attachmentOf(message);
-    if (file) {
-      const saved = await deps
-        .saveFile(route.agentId, file.fileId, file.name)
-        .catch(() => null);
-      // A file that could not be saved is still named in the line.
-      names.push({ name: file.name });
+    const bytes = file
+      ? await deps.download(file.fileId).catch(() => null)
+      : null;
+
+    // The route may have changed during the download: the route that takes
+    // the chat now, after its check, gets the line and the file, with no
+    // await from here to the delivery (as the WhatsApp and Discord flush).
+    const route = deps.route(chat);
+    if (!route || route.dead) {
+      deps.seen.add(key);
+      return;
+    }
+    const attachments: Attachment[] = [];
+    if (file && bytes) {
+      let saved: Attachment | null = null;
+      try {
+        saved = deps.saveFile(route.agentId, file.name, bytes);
+      } catch {
+        saved = null;
+      }
       if (saved) attachments.push(saved);
     }
     const line: TelegramBlockLine = {
@@ -158,7 +170,8 @@ export function createTelegramInbound(
       chat,
       messageId: String(message.message_id),
       text: message.text ?? message.caption ?? "",
-      attachments: names,
+      // A file that could not be downloaded or saved is still named.
+      attachments: file ? [{ name: file.name }] : [],
       ...(update.edited_message ? { edited: true as const } : {}),
     };
     // As on WhatsApp and Discord, a message the agent did not take (it is

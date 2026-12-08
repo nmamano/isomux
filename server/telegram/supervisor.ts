@@ -39,7 +39,9 @@ import {
   type TelegramBotStatus,
   type TelegramChatSeen,
   type TelegramRoute,
+  type TelegramRouteProblem,
 } from "../../shared/telegram.ts";
+import type { PolicyFailure } from "../policy/core.ts";
 
 // A connect as a telegram-bot request's save answers it (server/secret-
 // requests.ts), with the route's codes (telegramConnectFailure).
@@ -69,15 +71,18 @@ export interface TelegramSupervisorDeps {
     text: string,
     attachments: Attachment[],
   ): boolean;
-  // The member's routes, read from the store by the routes module.
+  // The member's routes as stored, read by the routes module.
   routes(userId: string): TelegramRoute[];
+  // The route's live check (sender.route): null when its agent may take a
+  // message now. A problem marks the route dead; a failure of the policy
+  // core marks nothing. Either one reads as no route.
+  check(
+    userId: string,
+    route: TelegramRoute,
+  ): TelegramRouteProblem | null | PolicyFailure;
   // Saves a file a chat sent in the agent's own files: the saved file, or
   // null when it could not be saved.
-  saveFile(
-    agentId: string,
-    name: string,
-    bytes: Uint8Array,
-  ): Attachment | null | Promise<Attachment | null>;
+  saveFile(agentId: string, name: string, bytes: Uint8Array): Attachment | null;
   // A group became a supergroup: the member's route of chat `from` moves to
   // chat `to`.
   moveChat(userId: string, from: string, to: string): void;
@@ -140,9 +145,10 @@ export function createTelegramSupervisor(
     deps.emitStatus?.(userId, member ? botView(member) : null);
   }
 
+  // The live route of a chat: not marked dead, and its check passes now.
   function routeOf(userId: string, chat: string): TelegramRoute | null {
     const row = deps.routes(userId).find((r) => r.chat === chat) ?? null;
-    return row && !row.dead ? row : null;
+    return row && !row.dead && deps.check(userId, row) === null ? row : null;
   }
 
   // Stops a member's loop; the open poll is aborted at once.
@@ -188,12 +194,12 @@ export function createTelegramSupervisor(
         moveChatSeen(deps.stateRoot, userId, from, to);
         deps.moveChat(userId, from, to);
       },
-      saveFile: async (agentId, fileId, name) => {
+      download: async (fileId) => {
         const file = await api.getFile(fileId);
         if (!file.file_path) return null;
-        const bytes = await api.downloadFile(file.file_path);
-        return await deps.saveFile(agentId, name, bytes);
+        return await api.downloadFile(file.file_path);
       },
+      saveFile: (agentId, name, bytes) => deps.saveFile(agentId, name, bytes),
       now: () => deps.now(),
     });
 
