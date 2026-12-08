@@ -2817,6 +2817,8 @@ type EvaluationMemo = {
   linePayloads: Map<string, LinePayloads>;
   /** Set when a word list's wrappers took more than WRAPPER_STEP_CAP steps. */
   pastWrapperCap: boolean;
+  /** Set when a line reads more than PAYLOAD_LINE_CAP lines. */
+  pastLineCap: boolean;
 };
 let memo: EvaluationMemo | null = null;
 
@@ -3332,8 +3334,8 @@ function parseUncached(
   let arithmetic: string[] = [];
   let dropWord = false; // set after a redirection operator: its target is noise
   let keepAsRedirect: false | "input" | "output" | "string" | "dup" = false;
-  // Literal text the previous command of a pipeline writes (pipedText).
-  let pipeInto: string | null = null;
+  // The text the previous command of a pipeline writes (pipedText).
+  let pipeInto: ShellWord | null = null;
   let lastWords: ShellWord[] = [];
   let wordStart = -1;
   let i = 0;
@@ -3385,13 +3387,7 @@ function parseUncached(
   };
   const endCommand = () => {
     endWord();
-    if (pipeInto !== null && words.length)
-      words.push({
-        text: pipeInto,
-        quoted: true,
-        redirect: "string",
-        raw: pipeInto,
-      });
+    if (pipeInto !== null && words.length) words.push(pipeInto);
     pipeInto = null;
     lastWords = words;
     if (words.length) commands.push(words);
@@ -3989,11 +3985,15 @@ function bareReference(
 }
 
 /**
- * The literal text a pipeline's command writes, for the command after it
- * (task e2daebfa): `cat` with a here-string or heredoc and no file, or
- * `echo` with literal words. A shell that reads stdin runs it as its script.
+ * The text a pipeline's command writes, for the command after it (task
+ * e2daebfa), as a string word: `cat` with a here-string or heredoc and no
+ * file, or `echo`. A shell that reads stdin runs it as its script. The
+ * references in the words stay, so the line's values expand them
+ * (withNamesExpanded); echo joins its words with one space, so each one is
+ * read as quoted. null: output, a glob or $(( )), or echo -e with a
+ * reference (it decodes after the expansion).
  */
-function pipedText(words: ShellWord[]): string | null {
+function pipedText(words: ShellWord[]): ShellWord | null {
   const first = words.findIndex(
     (word) => !word.redirect && !ASSIGNMENT.test(word.text),
   );
@@ -4009,7 +4009,7 @@ function pipedText(words: ShellWord[]): string | null {
       )
     )
       return null;
-    return strings[0].text;
+    return strings[0];
   }
   if (words[first].text === "echo") {
     const args = rest.filter((word) => !word.redirect);
@@ -4019,10 +4019,29 @@ function pipedText(words: ShellWord[]): string | null {
       for (const flag of args[k].text.slice(1))
         if (flag !== "n") escapes = flag === "e";
     const out = args.slice(k);
-    if (out.some((w) => w.refs?.length || w.outputAt?.length || w.dynamic))
+    if (out.some((w) => w.outputAt?.length || (w.dynamic && !w.refs?.length)))
       return null;
-    const text = out.map((word) => word.text).join(" ");
-    return escapes ? decodeEchoEscapes(text) : text;
+    const refs: { at: number; quoted: boolean; end?: number }[] = [];
+    let offset = 0;
+    for (const word of out) {
+      for (const ref of word.refs ?? [])
+        refs.push({
+          at: ref.at + offset,
+          quoted: true,
+          ...(ref.end === undefined ? {} : { end: ref.end + offset }),
+        });
+      offset += word.text.length + 1;
+    }
+    if (refs.length && escapes) return null;
+    const joined = out.map((word) => word.text).join(" ");
+    const text = escapes ? decodeEchoEscapes(joined) : joined;
+    return {
+      text,
+      quoted: true,
+      redirect: "string",
+      raw: text,
+      ...(refs.length ? { dynamic: true, refs } : {}),
+    };
   }
   return null;
 }
@@ -4173,6 +4192,7 @@ type Payload = { text: string; at: number[] };
  *   heredoc, or literal text piped from cat or echo (parseCommands);
  * - `eval`: its words, joined by spaces;
  * - `trap LINE SIGNAL…`;
+ * - source or `.` of stdin or a process substitution (scriptPayloads);
  * - a wrapper's payload option (su -c, script -c, flock -c, env -S), sg's
  *   command and watch's words, joined;
  * - an awk program's literal command lines (system, print |, | getline).
@@ -4188,11 +4208,16 @@ function commandPayloads(
     return [{ text: at.map((i) => args[i].text).join(" "), at }];
   }
   if (cmd.name === "trap") return trapPayload(args);
+  if (cmd.name === "source" || cmd.name === ".") {
+    const file = args.findIndex((word) => !word.redirect && word.text !== "--");
+    return file === -1 ? [] : scriptPayloads(args, file, variables);
+  }
   if (cmd.name === "mapfile" || cmd.name === "readarray")
     return mapfilePayloads(args, variables);
   if (cmd.name === "compgen" || cmd.name === "complete")
     return completionPayloads(cmd.name, args);
-  if (SHELL_COMMANDS.includes(cmd.name)) return shellCommandPayloads(args);
+  if (SHELL_COMMANDS.includes(cmd.name))
+    return shellCommandPayloads(args, variables);
   if (AWK_COMMANDS.includes(cmd.name)) return awkPayloads(args);
   const spec = WRAPPERS[cmd.name];
   if (!spec || !cmd.wrapper) return [];
@@ -4765,8 +4790,11 @@ function aliasVariants(
 }
 
 /** A shell's `-c` lines, or with neither `-c` nor a script operand, its
- *  stdin script. */
-function shellCommandPayloads(args: ShellWord[]): Payload[] {
+ *  stdin script. A script operand can be stdin too (scriptPayloads). */
+function shellCommandPayloads(
+  args: ShellWord[],
+  variables?: Variables,
+): Payload[] {
   const payloads: Payload[] = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i].text;
@@ -4785,7 +4813,8 @@ function shellCommandPayloads(args: ShellWord[]): Payload[] {
     const text = word.text;
     if (text === "-" || /^-[A-Za-z]*s[A-Za-z]*$/.test(text)) break;
     if (text === "--") {
-      if (args.slice(i + 1).some((w) => !w.redirect)) return [];
+      const file = args.findIndex((w, k) => k > i && !w.redirect);
+      if (file !== -1) return scriptPayloads(args, file, variables);
       break;
     }
     if (/^[-+]/.test(text)) {
@@ -4793,10 +4822,50 @@ function shellCommandPayloads(args: ShellWord[]): Payload[] {
         i++;
       continue;
     }
-    return [];
+    return scriptPayloads(args, i, variables);
   }
   args.forEach((word, i) => {
     if (word.redirect === "string") payloads.push({ text: word.text, at: [i] });
+  });
+  return payloads;
+}
+
+// A path that reads a descriptor of the shell. Any descriptor: the parser
+// drops the number of `3<<<`, so each here-string may be the one read.
+const DESCRIPTOR_PATH =
+  /^\/dev\/(?:stdin|fd\/\d+)$|^\/proc\/(?:self|thread-self|\d+|\$\$)\/fd\/\d+$/;
+
+/**
+ * The script a script file operand (args[file]) of source, `.` or a shell
+ * holds, when the line gives its text: a descriptor path reads each
+ * here-string, heredoc or piped text (pipedText), and a process substitution
+ * <(BODY) of one command reads what BODY writes, with the line's values.
+ * Any other file is not read.
+ */
+function scriptPayloads(
+  args: ShellWord[],
+  file: number,
+  variables?: Variables,
+): Payload[] {
+  const word = args[file];
+  const raw = word.raw ?? word.text;
+  if (raw.startsWith("<(") && raw.endsWith(")")) {
+    const lists = parseCommands(raw.slice(2, -1));
+    const written = lists.length === 1 ? pipedText(lists[0]) : null;
+    if (!written) return [];
+    const texts = [written.text];
+    if (written.refs?.length && variables) {
+      const expansion = expandVariables(written, variables);
+      if (!expansion.unresolvable && expansion.expanded)
+        for (const result of expansion.results)
+          if (!texts.includes(result.text)) texts.push(result.text);
+    }
+    return texts.map((text) => ({ text, at: [file] }));
+  }
+  if (!DESCRIPTOR_PATH.test(word.text)) return [];
+  const payloads: Payload[] = [];
+  args.forEach((arg, i) => {
+    if (arg.redirect === "string") payloads.push({ text: arg.text, at: [i] });
   });
   return payloads;
 }
@@ -4815,10 +4884,15 @@ const FIND_EXPRESSION_START = new Set(["(", "!", ","]);
 // either cap the lists are not followed and the line is refused.
 const FIND_RUN_CAP = 256;
 const FIND_TEXT_CAP = 32 * 1024;
-type FindBudget = { left: number; text: number };
+// The lines one shell line reads, itself and its payloads at every depth. A
+// payload that runs a payload with the line's values grows as
+// (values)^depth; past the cap the line is refused (task 316b1027).
+const PAYLOAD_LINE_CAP = 256;
+type FindBudget = { left: number; text: number; lines: number };
 const findBudget = (): FindBudget => ({
   left: FIND_RUN_CAP,
   text: FIND_TEXT_CAP,
+  lines: PAYLOAD_LINE_CAP,
 });
 
 /**
@@ -5036,8 +5110,13 @@ function candidatesWithRedirects(words: ShellWord[]): EffectiveCommand[] {
 /**
  * The line and every `bash -c` payload it runs, followed into the payloads
  * they run in turn. Depth-limited because a payload can nest. Past the find
- * budget, find lists are not followed: checkBashSafety refuses such a line
- * before any check reads it.
+ * budget, find lists are not followed, and past PAYLOAD_LINE_CAP payloads
+ * are not: checkBashSafety refuses such a line before any check reads it.
+ *
+ * A payload is read with the values the line sets (task 316b1027): an
+ * assignment of each known value comes before it (valuePrefix), so
+ * `C=git; eval '$C reset --hard'` reads `C='git'; $C reset --hard`. A value
+ * the hook does not know is not written, and the name stays unknown.
  */
 function commandLines(
   command: string,
@@ -5050,19 +5129,59 @@ function commandLines(
     );
   if (depth > 4) return [];
   budget ??= findBudget();
+  if (--budget.lines < 0) {
+    if (memo) memo.pastLineCap = true;
+    return [];
+  }
   const stripped = stripHeredocBodies(command);
   // `C=bash; $C -c 'cat .env'` runs a payload too, so the payloads come from
   // the lists with the line's variables expanded.
   const variables = valuesSetOnLine(lineVariables(stripped));
+  const sameShell = valuePrefix(variables);
+  const child = valuePrefix(childVariables(variables));
   const payloads = withNamesExpanded(stripped, parseCommands(stripped))
     .flatMap(commandCandidates)
     .flatMap((candidate) => withFindRuns(candidate, budget))
-    .flatMap((candidate) => shellPayloads(candidate, variables));
-  payloads.push(...linePayloads(command).texts);
+    .flatMap((candidate) => {
+      const prefix = SAME_SHELL_PAYLOADS.includes(candidate.name)
+        ? sameShell
+        : child;
+      return shellPayloads(candidate, variables).map((p) => prefix + p);
+    });
+  payloads.push(...linePayloads(command).texts.map((p) => sameShell + p));
   return [
     command,
     ...payloads.flatMap((p) => commandLines(p, depth + 1, budget)),
   ];
+}
+
+// Commands whose payload runs in this shell, with every name the line sets.
+// Any other payload runs in a child, which gets a name only if it is
+// exported (childVariables).
+const SAME_SHELL_PAYLOADS = [
+  "eval",
+  "trap",
+  "mapfile",
+  "readarray",
+  "source",
+  ".",
+];
+
+/**
+ * An assignment of each known value of each name the line sets, as text to
+ * put before a payload: every value a name gets on a line counts
+ * (collectVariables), so the payload line holds the same values. A name
+ * that is unresolvable, opaque or unknown gets none.
+ */
+function valuePrefix(variables: Variables): string {
+  let prefix = "";
+  for (const [name, variable] of variables) {
+    if (variable.unknown || variable.opaque || variable.unresolvable) continue;
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) continue;
+    for (const value of variable.values)
+      prefix += `${name}=${singleQuoted(value.text)}; `;
+  }
+  return prefix;
 }
 
 /** Every command a line runs, `bash -c` payloads and find lists included. */
@@ -8875,6 +8994,7 @@ function checkBashSafety(
     variables: new Map(),
     linePayloads: new Map(),
     pastWrapperCap: false,
+    pastLineCap: false,
   };
   try {
     return checkBashCommand(commandValue, cwd, codexHome, shell);
@@ -8898,8 +9018,10 @@ function checkBashCommand(
 
   // Past the budget no check follows every find list, so refuse first.
   if (findRunsPastCap(command)) return denyShellPath("{}", true);
-  // Past the wrapper budget no check sees every command the line may run.
-  if (memo?.pastWrapperCap) return denyShellPath("{}", true);
+  // Past the wrapper or line budget no check sees every command the line
+  // may run.
+  if (memo?.pastWrapperCap || memo?.pastLineCap)
+    return denyShellPath("{}", true);
 
   const protectedWrite = shellWriteDecision(command, cwd, shell);
   if (protectedWrite) return protectedWrite;
@@ -8978,7 +9100,8 @@ function checkBashCommand(
   // The checks above can build lists the first walk did not (an expanded
   // payload, for example), and each list has its own wrapper budget. Read
   // the flag again so that no check order can let a cut walk through.
-  if (memo?.pastWrapperCap) return denyShellPath("{}", true);
+  if (memo?.pastWrapperCap || memo?.pastLineCap)
+    return denyShellPath("{}", true);
   // Last, so that a check that reads the line gives its own reason first.
   if (commandLines(command).some((line) => linePayloads(line).unknown))
     return denyUnreadValue(command);

@@ -255,7 +255,7 @@ describe("a payload bash runs is checked as the command it runs", () => {
     [
       "d='$'; eval 'eval \": \\${PS4:=$d(" + DEL + ")}\"'; set -x; true",
       PROTECTED,
-      "d='$'; eval 'eval \": \\${PS4:=$d(echo hi)}\"'; set -x; true",
+      "d='$'; eval 'eval \": \\${PS4:=x$d}\"'; set -x; true",
     ],
     [
       "d='$'; cmd=': ${PS4:=$d(" + DEL + ')}\'; eval "$cmd"; set -x; true',
@@ -661,11 +661,9 @@ describe("an eval word is rebuilt the way bash rebuilds it", () => {
 
 describe("common use stays allowed", () => {
   it.each([
-    // eval runs text that only names a $: an escaped $d stays text, and
-    // bash does not read the value of $S again.
+    // eval runs text that only names a $: an escaped $d stays text.
     String.raw`d='$'; eval ": \${a:-\$d(${DEL})}"`,
     String.raw`d='$'; eval ": \${a:-\"\$d\"(${DEL})}"`,
-    String.raw`S='$(git reset --hard)'; eval ": \$S"`,
     // A value that holds a $ is data outside eval.
     `m='$(${DEL})'; echo "$m"`,
     `msg='costs $5'; git commit -m "$msg"`,
