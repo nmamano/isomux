@@ -8,7 +8,11 @@
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import {
+  ListToolsRequestSchema,
+  type CallToolResult,
+  type ListToolsResult,
+} from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { Identity } from "./identity/index.ts";
 import type { ApiTokenInboxDrainRes } from "../shared/contract-shapes.ts";
@@ -18,6 +22,7 @@ import { routeRequest } from "./policy/facts.ts";
 import { WHATSAPP_CHAT_LOG_MAX } from "./whatsapp/chat-log.ts";
 import { matchRoute } from "./routes/match.ts";
 import { API_ROUTES } from "./routes/table.ts";
+import { providerToolSchema } from "./mcp-tool-schema.ts";
 
 export type McpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -140,6 +145,7 @@ function buildServer(
     { name: "isomux", version: "1.0.0" },
     { maxToolInputElements: MCP_MAX_TOOL_INPUT_ELEMENTS },
   );
+  listProviderSchemas(server);
   // The SDK answers tools/list only once a tool was registered, and a pack can
   // grant none: a placeholder registered and removed at once makes the list
   // an empty one instead of "method not found".
@@ -431,6 +437,32 @@ function buildServer(
   }
 
   return server;
+}
+
+// The tools/list answer carries each tool's input schema through
+// providerToolSchema. The McpServer installs its list handler at the first
+// registerTool; this wraps that handler, so calls are still checked against
+// the zod schemas.
+function listProviderSchemas(server: McpServer): void {
+  const low = server.server;
+  const setHandler = low.setRequestHandler.bind(low);
+  low.setRequestHandler = (schema: unknown, handler: unknown) => {
+    if (schema !== ListToolsRequestSchema)
+      return (setHandler as (...args: unknown[]) => unknown)(schema, handler);
+    const list = handler as (...args: unknown[]) => Promise<ListToolsResult>;
+    return setHandler(ListToolsRequestSchema, async (...args) => {
+      const result = await list(...args);
+      return {
+        ...result,
+        tools: result.tools.map((tool) => ({
+          ...tool,
+          inputSchema: providerToolSchema(
+            tool.inputSchema,
+          ) as ListToolsResult["tools"][number]["inputSchema"],
+        })),
+      };
+    });
+  };
 }
 
 type Call = (
