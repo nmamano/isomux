@@ -2,29 +2,34 @@
 // model copies, with a fingerprint per symbol (or per file). The nightly job
 // (formal/nightly.ts) compares the fingerprints with main and files a task
 // when the code moved; formal/sources.test.ts checks that every listed path
-// and symbol still resolves. formal/README.md, "How a model stays in step
-// with the code".
+// and symbol still resolves, and that a commit that changes a manifest
+// carries the fingerprints of its own code (staleRecords). formal/README.md,
+// "How a model stays in step with the code".
 //
 //   bun formal/sources.ts record <model> [--at <rev>]
 //       rewrite the model's fingerprints from the code at <rev> (default:
-//       the working tree). Run it only after you read the model against
-//       that code.
+//       the working tree), as prettier formats it. Run it only after you
+//       read the model against that code. <rev> must be a commit in main:
+//       CI refuses a recordedAt outside the commit's history.
 //   bun formal/sources.ts drift [<model>...]
 //       list what moved since the fingerprints were recorded
 
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import * as prettier from "prettier";
 import ts from "typescript";
 
 // One file the model copies: the symbols it copies, or the whole file.
 export interface SourceEntry {
   path: string;
-  // symbol name -> fingerprint of its normalized text
+  // symbol name -> fingerprint of its normalized text, as prettier formats
+  // the file
   symbols?: Record<string, string>;
-  // fingerprint of the whole file, for an entry without symbols: a
-  // TypeScript file's token text (wholeText), any other file's bytes
+  // fingerprint of the whole file as prettier formats it, for an entry
+  // without symbols: a TypeScript file's token text (wholeText), any other
+  // file's bytes
   file?: string;
 }
 
@@ -262,50 +267,103 @@ export function fingerprint(text: string): string {
   return createHash("sha256").update(text).digest("hex");
 }
 
-export function drift(manifest: Manifest, read: Read): DriftItem[] {
+// A file's text as the format pass at the merge leaves it: Isomux Main runs
+// prettier on the files a task touched, so a record taken on an unformatted
+// branch must hold after it. prettier's output when it formats the path
+// under root (a parser for its name, not named by root's .gitignore or
+// .prettierignore, as for the prettier CLI), with root's config; else the
+// text as it is.
+async function formatted(
+  path: string,
+  text: string,
+  root: string,
+): Promise<string> {
+  const file = join(root, path);
+  const info = await prettier.getFileInfo(file, {
+    ignorePath: [join(root, ".gitignore"), join(root, ".prettierignore")],
+  });
+  if (info.ignored || info.inferredParser === null) return text;
+  const config = await prettier.resolveConfig(file, { editorconfig: true });
+  return prettier.format(text, { ...config, filepath: file });
+}
+
+// root: the folder whose prettier config and ignore files apply to the
+// manifest's paths (default: this repository). A fingerprint is of the text
+// as prettier formats it; the raw text is compared first, so a formatted
+// file is never formatted again.
+export async function drift(
+  manifest: Manifest,
+  read: Read,
+  root: string = ROOT,
+): Promise<DriftItem[]> {
   const out: DriftItem[] = [];
   for (const entry of manifest.sources) {
     const text = read(manifest.repo, entry.path);
     if (!entry.symbols) {
       if (text === null) out.push({ path: entry.path, kind: "gone" });
-      else if (fingerprint(wholeText(entry.path, text)) !== entry.file)
+      else if (
+        fingerprint(wholeText(entry.path, text)) !== entry.file &&
+        fingerprint(
+          wholeText(entry.path, await formatted(entry.path, text, root)),
+        ) !== entry.file
+      )
         out.push({ path: entry.path, kind: "changed" });
       continue;
     }
-    const now =
+    const raw =
       text === null
         ? new Map<string, string>()
         : normalizedSymbols(entry.path, text);
+    let pretty: Map<string, string> | undefined;
     for (const [symbol, fp] of Object.entries(entry.symbols)) {
-      const t = now.get(symbol);
-      if (t === undefined) out.push({ path: entry.path, symbol, kind: "gone" });
-      else if (fingerprint(t) !== fp)
+      const t = raw.get(symbol);
+      if (t === undefined) {
+        out.push({ path: entry.path, symbol, kind: "gone" });
+        continue;
+      }
+      if (fingerprint(t) === fp) continue;
+      pretty ??= normalizedSymbols(
+        entry.path,
+        await formatted(entry.path, text!, root),
+      );
+      const p = pretty.get(symbol);
+      if (p === undefined || fingerprint(p) !== fp)
         out.push({ path: entry.path, symbol, kind: "changed" });
     }
   }
   return out;
 }
 
-// The manifest with every fingerprint taken from the code as read now.
-export function record(manifest: Manifest, read: Read): Manifest {
-  return {
-    ...manifest,
-    sources: manifest.sources.map((entry) => {
-      const text = read(manifest.repo, entry.path);
-      if (text === null) throw new Error(`${entry.path}: no such file`);
-      if (!entry.symbols)
-        return { ...entry, file: fingerprint(wholeText(entry.path, text)) };
-      const now = normalizedSymbols(entry.path, text);
-      const symbols: Record<string, string> = {};
-      for (const symbol of Object.keys(entry.symbols)) {
-        const t = now.get(symbol);
-        if (t === undefined)
-          throw new Error(`${entry.path}: no declaration named ${symbol}`);
-        symbols[symbol] = fingerprint(t);
-      }
-      return { ...entry, symbols };
-    }),
-  };
+// The manifest with every fingerprint taken from the code as read now, as
+// prettier formats it.
+export async function record(
+  manifest: Manifest,
+  read: Read,
+  root: string = ROOT,
+): Promise<Manifest> {
+  const sources: SourceEntry[] = [];
+  for (const entry of manifest.sources) {
+    const raw = read(manifest.repo, entry.path);
+    if (raw === null) throw new Error(`${entry.path}: no such file`);
+    const text = await formatted(entry.path, raw, root);
+    if (!entry.symbols) {
+      sources.push({
+        ...entry,
+        file: fingerprint(wholeText(entry.path, text)),
+      });
+      continue;
+    }
+    const now = normalizedSymbols(entry.path, text);
+    const symbols: Record<string, string> = {};
+    for (const symbol of Object.keys(entry.symbols)) {
+      const t = now.get(symbol);
+      if (t === undefined)
+        throw new Error(`${entry.path}: no declaration named ${symbol}`);
+      symbols[symbol] = fingerprint(t);
+    }
+    sources.push({ ...entry, symbols });
+  }
+  return { ...manifest, sources };
 }
 
 // Files of formal/ outside the model's folder that its check.sh reads.
@@ -342,14 +400,15 @@ export function loadManifest(model: string): Manifest {
   return JSON.parse(readFileSync(manifestPath(model), "utf8")) as Manifest;
 }
 
-// A Read over git at <rev> (repos maps a repo name to its folder), or over
-// the working tree when rev is undefined.
+// A Read over git at <rev> (repos maps a repo name to its folder, root is
+// this repository's folder), or over the working tree when rev is undefined.
 export function gitRead(
   rev: string | undefined,
   repos: Record<string, string> = {},
+  root: string = ROOT,
 ): Read {
   return (repo, path) => {
-    const dir = repo === undefined ? ROOT : repos[repo];
+    const dir = repo === undefined ? root : repos[repo];
     if (dir === undefined) throw new Error(`no folder given for repo ${repo}`);
     if (rev === undefined) {
       const file = join(dir, path);
@@ -367,7 +426,81 @@ export function gitRead(
   };
 }
 
-function main(args: string[]): void {
+// A manifest the last commit changed whose fingerprints are not those of its
+// own tree: drift items, or a recordedAt that is not in HEAD's history.
+export type StaleRecord =
+  | { model: string; items: DriftItem[] }
+  | { model: string; recordedAt: string; notInHistory: true };
+
+// The CI check of the records: for each model of this repository whose
+// formal/<model>/sources.json differs between HEAD^ and the working tree of
+// <dir>, the drift against the working tree (or at its recordedAt). At the
+// merge the squash is one commit on main, so HEAD^..HEAD is the whole task.
+// Throws when <dir> is not a git work tree or HEAD has no parent.
+export async function staleRecords(dir: string): Promise<StaleRecord[]> {
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-C", dir, ...args], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+  let inside = "";
+  try {
+    inside = git("rev-parse", "--is-inside-work-tree");
+  } catch {
+    // Not a git folder.
+  }
+  if (inside !== "true") {
+    throw new Error(
+      `${dir} is not a git work tree: the check compares the manifests with HEAD^`,
+    );
+  }
+  try {
+    git("rev-parse", "--verify", "--quiet", "HEAD^");
+  } catch {
+    throw new Error(
+      `HEAD has no parent in ${dir} (a shallow clone or a first commit): the check compares the manifests with HEAD^`,
+    );
+  }
+  const changed = git(
+    "diff",
+    "--name-only",
+    "--no-renames",
+    "HEAD^",
+    "--",
+    "formal/*/sources.json",
+  )
+    .split("\n")
+    .map((p) => /^formal\/([^/]+)\/sources\.json$/.exec(p)?.[1])
+    .filter((m): m is string => m !== undefined)
+    .sort();
+  const out: StaleRecord[] = [];
+  for (const model of changed) {
+    const file = join(dir, "formal", model, "sources.json");
+    if (!existsSync(file)) continue;
+    const manifest = JSON.parse(readFileSync(file, "utf8")) as Manifest;
+    if (manifest.repo !== undefined) continue;
+    const rev = manifest.recordedAt;
+    if (rev !== undefined) {
+      const ancestor = spawnSync("git", [
+        "-C",
+        dir,
+        "merge-base",
+        "--is-ancestor",
+        rev,
+        "HEAD",
+      ]);
+      if (ancestor.status !== 0) {
+        out.push({ model, recordedAt: rev, notInHistory: true });
+        continue;
+      }
+    }
+    const items = await drift(manifest, gitRead(rev, {}, dir), dir);
+    if (items.length > 0) out.push({ model, items });
+  }
+  return out;
+}
+
+async function main(args: string[]): Promise<void> {
   const [cmd, ...rest] = args;
   const at = rest.indexOf("--at");
   const rev = at >= 0 ? rest[at + 1] : undefined;
@@ -383,11 +516,12 @@ function main(args: string[]): void {
   if (cmd === "record" && models.length === 1) {
     const model = models[0];
     const manifest = loadManifest(model);
-    const { recordedAt: _old, ...next } = record(
+    const dir = manifest.repo === undefined ? ROOT : repoArgs[manifest.repo];
+    const { recordedAt: _old, ...next } = await record(
       manifest,
       gitRead(rev, repoArgs),
+      dir,
     );
-    const dir = manifest.repo === undefined ? ROOT : repoArgs[manifest.repo];
     const at =
       rev === undefined
         ? {}
@@ -415,7 +549,11 @@ function main(args: string[]): void {
         console.log(`${model}: not checked (no --repo ${manifest.repo}=<dir>)`);
         continue;
       }
-      const items = drift(manifest, gitRead(rev, repoArgs));
+      const items = await drift(
+        manifest,
+        gitRead(rev, repoArgs),
+        manifest.repo === undefined ? ROOT : repoArgs[manifest.repo],
+      );
       for (const d of items) {
         any = true;
         console.log(
@@ -433,4 +571,4 @@ function main(args: string[]): void {
   process.exitCode = 2;
 }
 
-if (import.meta.main) main(process.argv.slice(2));
+if (import.meta.main) await main(process.argv.slice(2));

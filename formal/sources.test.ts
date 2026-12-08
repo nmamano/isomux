@@ -12,6 +12,7 @@ import {
   normalizedSymbols,
   type Read,
   record,
+  staleRecords,
 } from "./sources.ts";
 
 const TS = `
@@ -324,11 +325,11 @@ const manifest = (): Manifest => ({
 });
 
 describe("record and drift", () => {
-  it("record fills every fingerprint, leaves its input alone, and then shows no drift", () => {
+  it("record fills every fingerprint, leaves its input alone, and then shows no drift", async () => {
     const r = repo({ ":server/x.ts": TS, ":scripts/u.sh": "echo 1\n" });
     const m = manifest();
     const copy = structuredClone(m);
-    const rec = record(m, r.read);
+    const rec = await record(m, r.read);
     expect(m).toEqual(copy);
     expect(Object.keys(rec.sources[0].symbols!).sort()).toEqual(
       ["alpha", "beta", "createThing.flush"].sort(),
@@ -337,65 +338,65 @@ describe("record and drift", () => {
       expect(fp).toMatch(HEX64);
     expect(rec.sources[1].file).toMatch(HEX64);
     expect(rec.sources[1].symbols).toBeUndefined();
-    expect(drift(rec, r.read)).toEqual([]);
+    expect(await drift(rec, r.read)).toEqual([]);
   });
 
-  it("record throws on a symbol the code does not have", () => {
+  it("record throws on a symbol the code does not have", async () => {
     const r = repo({ ":server/x.ts": TS, ":scripts/u.sh": "echo 1\n" });
     const m = manifest();
-    expect(record(m, r.read).sources[0].symbols!.alpha).toMatch(HEX64);
+    expect((await record(m, r.read)).sources[0].symbols!.alpha).toMatch(HEX64);
     m.sources[0].symbols!.nope = "";
-    expect(() => record(m, r.read)).toThrow();
+    await expect(record(m, r.read)).rejects.toThrow();
   });
 
-  it("reports the changed symbol only, and not a comment edit", () => {
+  it("reports the changed symbol only, and not a comment edit", async () => {
     const r = repo({ ":server/x.ts": TS, ":scripts/u.sh": "echo 1\n" });
-    const rec = record(manifest(), r.read);
+    const rec = await record(manifest(), r.read);
     r.files[":server/x.ts"] = TS.replace("// trailing", "// other words");
-    expect(drift(rec, r.read)).toEqual([]);
+    expect(await drift(rec, r.read)).toEqual([]);
     r.files[":server/x.ts"] = TS.replace("return 2;", "return 3;");
-    expect(drift(rec, r.read)).toEqual([
+    expect(await drift(rec, r.read)).toEqual([
       { path: "server/x.ts", symbol: "createThing.flush", kind: "changed" },
     ]);
   });
 
-  it("reports a removed symbol as gone", () => {
+  it("reports a removed symbol as gone", async () => {
     const r = repo({ ":server/x.ts": TS, ":scripts/u.sh": "echo 1\n" });
-    const rec = record(manifest(), r.read);
+    const rec = await record(manifest(), r.read);
     r.files[":server/x.ts"] = TS.replace(
       /function beta\(\) \{\n {2}return "x";\n\}\n/,
       "",
     );
     expect(r.files[":server/x.ts"]).not.toContain("function beta");
-    expect(drift(rec, r.read)).toEqual([
+    expect(await drift(rec, r.read)).toEqual([
       { path: "server/x.ts", symbol: "beta", kind: "gone" },
     ]);
   });
 
-  it("reports every symbol of a removed file as gone", () => {
+  it("reports every symbol of a removed file as gone", async () => {
     const r = repo({ ":server/x.ts": TS, ":scripts/u.sh": "echo 1\n" });
-    const rec = record(manifest(), r.read);
+    const rec = await record(manifest(), r.read);
     delete r.files[":server/x.ts"];
-    const items = drift(rec, r.read);
+    const items = await drift(rec, r.read);
     expect(items.length).toBeGreaterThan(0);
     for (const item of items)
       expect(item).toMatchObject({ path: "server/x.ts", kind: "gone" });
   });
 
-  it("compares a whole shell file by its bytes", () => {
+  it("compares a whole shell file by its bytes", async () => {
     const r = repo({ ":server/x.ts": TS, ":scripts/u.sh": "echo 1\n" });
-    const rec = record(manifest(), r.read);
+    const rec = await record(manifest(), r.read);
     r.files[":scripts/u.sh"] = "echo 1\n\n";
-    expect(drift(rec, r.read)).toEqual([
+    expect(await drift(rec, r.read)).toEqual([
       { path: "scripts/u.sh", kind: "changed" },
     ]);
     delete r.files[":scripts/u.sh"];
-    expect(drift(rec, r.read)).toEqual([
+    expect(await drift(rec, r.read)).toEqual([
       { path: "scripts/u.sh", kind: "gone" },
     ]);
   });
 
-  it("reads a manifest of another repository from that repository", () => {
+  it("reads a manifest of another repository from that repository", async () => {
     const r = repo({
       "isomux-loop:src/x.ts": TS,
       ":src/x.ts": "export const other = 1;\n",
@@ -404,9 +405,9 @@ describe("record and drift", () => {
       repo: "isomux-loop",
       sources: [{ path: "src/x.ts", symbols: { alpha: "" } }],
     };
-    const rec = record(m, r.read);
+    const rec = await record(m, r.read);
     expect(rec.repo).toBe("isomux-loop");
-    expect(drift(rec, r.read)).toEqual([]);
+    expect(await drift(rec, r.read)).toEqual([]);
     expect(r.reads.length).toBeGreaterThan(0);
     for (const key of r.reads)
       expect(key.startsWith("isomux-loop:")).toBe(true);
@@ -460,15 +461,15 @@ export const C = () => <div
     sources: TS_PATHS.map((path) => ({ path, file: "" })),
   });
 
-  it("does not report a reflow or a comment edit of a whole .ts, .mts or .tsx file", () => {
+  it("does not report a reflow or a comment edit of a whole .ts, .mts or .tsx file", async () => {
     const r = repo(tsFiles(W, X));
-    const rec = record(tsManifest(), r.read);
+    const rec = await record(tsManifest(), r.read);
     for (const entry of rec.sources) expect(entry.file).toMatch(HEX64);
     Object.assign(r.files, tsFiles(W_REFLOWED, X_REFLOWED));
     // The bytes differ, so a byte compare would report all three.
     expect(fingerprint(W_REFLOWED)).not.toBe(fingerprint(W));
     expect(fingerprint(X_REFLOWED)).not.toBe(fingerprint(X));
-    expect(drift(rec, r.read)).toEqual([]);
+    expect(await drift(rec, r.read)).toEqual([]);
   });
 
   // Each edit is outside a different kind of declaration: a function body,
@@ -478,29 +479,34 @@ export const C = () => <div
     ["a top-level statement", 'register("alpha"', 'register("beta"'],
     ["an import", 'from "./a.ts"', 'from "./b.ts"'],
   ] as const) {
-    it(`reports a token change in ${where} of a whole .ts file`, () => {
+    it(`reports a token change in ${where} of a whole .ts file`, async () => {
       const r = repo({ ":server/w.ts": W });
-      const rec = record(
+      const rec = await record(
         { sources: [{ path: "server/w.ts", file: "" }] },
         r.read,
       );
       const edited = W.replace(from, to);
       expect(edited).not.toBe(W);
       r.files[":server/w.ts"] = edited;
-      expect(drift(rec, r.read)).toEqual([
+      expect(await drift(rec, r.read)).toEqual([
         { path: "server/w.ts", kind: "changed" },
       ]);
     });
   }
 
-  it("reports a token change in a whole .tsx file", () => {
+  it("reports a token change in a whole .tsx file", async () => {
     const r = repo({ ":ui/w.tsx": X });
-    const rec = record({ sources: [{ path: "ui/w.tsx", file: "" }] }, r.read);
+    const rec = await record(
+      { sources: [{ path: "ui/w.tsx", file: "" }] },
+      r.read,
+    );
     r.files[":ui/w.tsx"] = X.replace('id="b"', 'id="c"');
-    expect(drift(rec, r.read)).toEqual([{ path: "ui/w.tsx", kind: "changed" }]);
+    expect(await drift(rec, r.read)).toEqual([
+      { path: "ui/w.tsx", kind: "changed" },
+    ]);
   });
 
-  it("compares a whole .cedar, .py or .md file by its bytes, a comment edit included", () => {
+  it("compares a whole .cedar, .py or .md file by its bytes, a comment edit included", async () => {
     const files = {
       "server/policy/rules/r.cedar": [
         "// one\npermit(principal, action, resource);\n",
@@ -514,14 +520,14 @@ export const C = () => <div
         Object.entries(files).map(([path, [before]]) => [`:${path}`, before]),
       ),
     );
-    const rec = record(
+    const rec = await record(
       { sources: Object.keys(files).map((path) => ({ path, file: "" })) },
       r.read,
     );
-    expect(drift(rec, r.read)).toEqual([]);
+    expect(await drift(rec, r.read)).toEqual([]);
     for (const [path, [, after]] of Object.entries(files))
       r.files[`:${path}`] = after;
-    expect(drift(rec, r.read)).toEqual(
+    expect(await drift(rec, r.read)).toEqual(
       Object.keys(files).map((path) => ({ path, kind: "changed" })),
     );
   });
@@ -562,8 +568,8 @@ describe("modelInputs", () => {
   });
 });
 
-// The real manifests. CI checkouts are shallow: this reads only the files at
-// HEAD, never git history. Another repository's files are not here.
+// The real manifests. Another repository's files are not here. The last case
+// reads git history (HEAD^): every CI that runs the whole suite has it.
 describe("the manifests in formal/", () => {
   const formalDir = import.meta.dir;
   const root = join(formalDir, "..");
@@ -622,4 +628,20 @@ describe("the manifests in formal/", () => {
       }
     });
   }
+
+  // At the merge the squash is one commit on main, so HEAD^..HEAD is the
+  // whole task: a record taken on branch code that main changed before the
+  // squash is red here. At a worker's gate HEAD^ is the worker's last commit.
+  // The cost is bounded by the listed files of the changed models: each one
+  // that misses on its raw text is formatted (about 70 ms a file).
+  it("the manifests the last commit changes carry that commit's fingerprints", async () => {
+    const stale = await staleRecords(root);
+    expect({
+      stale,
+      fix:
+        stale.length === 0
+          ? ""
+          : "Rebase on main, read main's change to each listed path against the model, then run `bun formal/sources.ts record <model>` (formal/README.md, The drift check).",
+    }).toEqual({ stale: [], fix: "" });
+  }, 60_000);
 });

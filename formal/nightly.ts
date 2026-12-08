@@ -615,9 +615,10 @@ async function driftTasks(
     }
     let items: DriftItem[];
     try {
-      items = drift(
+      items = await drift(
         manifest,
         gitRead(manifest.repo ? "main" : head, opts.repos),
+        manifest.repo ? opts.repos[manifest.repo] : ROOT,
       );
     } catch (err) {
       items = [{ path: `formal/${model}/sources.json`, kind: "changed" }];
