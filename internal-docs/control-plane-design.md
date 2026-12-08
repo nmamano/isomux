@@ -166,9 +166,10 @@ treats `unproven` as grounds for operator intervention rather than as a
 reconciliation.
 
 Contabo, measured in the pilot (task b223ebc3): OAuth2 password grant against
-`auth.contabo.com`, create to SSH-able in 110s, product V153 (4 vCPU / 8GB) at
-EUR 5.50/mo, Seattle and EU regions, AMD EPYC with real NVMe. Credentials live
-at `~/nil/secrets/contabo.env`. Two consequences of their billing shape:
+`auth.contabo.com`, create to SSH-able in 110s, product V153 (4 vCPU / 8GB;
+supplier cost in the tier table of `sizing-tiers-design.md`), Seattle and EU
+regions, AMD EPYC with real NVMe. Credentials live at
+`~/nil/secrets/contabo.env`. Two consequences of their billing shape:
 
 - **No hourly billing.** A box is a month whether it lives an hour or thirty
   days, and cancellation ends service at the end of the paid term. Nothing in

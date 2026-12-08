@@ -34,6 +34,8 @@ export const ENTRY_PLAN: Plan = {
   // Nil, 2026-08-20: supplier cost times 1.4, rounded up to the next whole unit.
   // EUR 5.50 x 1.4 = 7.70 -> EUR 8; at EUR/USD 1.115 (2026-11-06) -> USD 9
   // (Nil, 2026-11-06). Dollars only for new customers (Nil, 2026-11-07).
+  // Contabo raised V153 to EUR 6.40 (notice of 2026-12-08); Nil kept these
+  // amounts (2026-12-08), so they are no longer cost times 1.4.
   customerPrice: { amounts: { USD: 9, EUR: 8 }, billingPeriod: "month" },
 };
 
@@ -44,8 +46,10 @@ export const POWERUSER_PLAN: Plan = {
   providerProduct: "V155",
   region: "EU",
   specification: "8 vCPU, 24 GB RAM, 300 GB SSD",
-  // Same formula; EUR 11.5 and 11.90 supplier readings both round up to
-  // EUR 17, and to USD 19 at EUR/USD 1.115.
+  // Same formula at the 2026-08 supplier cost: EUR 11.90 rounds up to
+  // EUR 17, and to USD 19 at EUR/USD 1.115. Contabo raised V155 to EUR 15.50
+  // (notice of 2026-12-08); Nil kept these amounts (2026-12-08), which are now
+  // about at supplier cost.
   customerPrice: { amounts: { USD: 19, EUR: 17 }, billingPeriod: "month" },
 };
 

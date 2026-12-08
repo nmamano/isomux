@@ -365,9 +365,9 @@ for the stress test to settle rather than something to assert here.
 
 | Tier | Box | Price/mo | MemoryMax | Concurrent builds | Active agents |
 | --- | --- | --- | --- | --- | --- |
-| Entry | Contabo V153, 4 vCPU / 8 GB / 100 GB SSD | **EUR 5.50** (verified: ordered 2026-07-29, 1-month term, no setup fee) | 7 GB | 1 (est) | ~12 (est) |
-| Poweruser | Contabo V155, 8 vCPU / 24 GB / 300 GB SSD (Contabo account read, 2026-08-20) | **EUR 11.90** (confirmed by Nil 2026-08-20; our supplier cost, customer price adds margin) | 23 GB | 2-3 (est) | ~55 (est) |
-| Large | Contabo 48 GB, or VDS M dedicated 32 GB | **EUR 20** / **EUR 43** | 47 / 31 GB | 4+ (est) | ~150 / ~100 (est) |
+| Entry | Contabo V153, 4 vCPU / 8 GB / 100 GB SSD | **EUR 6.40** (Contabo price notice, 2026-12-08; [price page](https://contabo.com/en/vps/)) | 7 GB | 1 (est) | ~12 (est) |
+| Poweruser | Contabo V155, 8 vCPU / 24 GB / 300 GB SSD | **EUR 15.50** (Contabo price notice, 2026-12-08; [price page](https://contabo.com/en/vps/); our supplier cost) | 23 GB | 2-3 (est) | ~55 (est) |
+| Large | Contabo 48 GB, or VDS M dedicated 32 GB | **EUR 20** / **EUR 43** (not re-read since Contabo's 2026-12 price rise) | 47 / 31 GB | 4+ (est) | ~150 / ~100 (est) |
 
 **Both tiers ship** (Nil, 2026-07-31). Entry is positioned for customers who do
 not run many agents at once, with the larger tier alongside it rather than
@@ -435,7 +435,7 @@ the Hetzner-era assumption in `hosted-isomux-design.md` was +20% of box price.
 for growth rather than revenue. That inverts how the numbers above should be
 read. The competitor reference points in `hosted-isomux-design.md`
 (EUR 14.99 / 25.99 / 49.99) are a ceiling to stay well under, not a target to
-match: entry costs EUR 5.50, so pricing it near EUR 14.99 would be a ~170%
+match: entry costs EUR 6.40, so pricing it near EUR 14.99 would be a ~135%
 markup, which is the opposite of the intent.
 
 What the philosophy demands instead is that the *cost* side be complete, since
