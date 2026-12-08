@@ -416,6 +416,7 @@ const BUTTON_CASES: Record<
   "messaging-route": { sets: true, steps: [step({ kind: "messaging-route" })] },
   "whatsapp-route": { sets: true, steps: [step({ kind: "whatsapp-route" })] },
   "discord-route": { sets: true, steps: [step({ kind: "discord-route" })] },
+  "telegram-route": { sets: true, steps: [step({ kind: "telegram-route" })] },
   "sign-in-link": { sets: false, steps: [step({ kind: "sign-in-link" })] },
   "api-token": { sets: false, steps: [step({ kind: "api-token" })] },
   "member-sessions": {
@@ -487,7 +488,7 @@ it("a step that sets values keeps Apply; each step that makes or ends something 
   const setters = cases.filter((c) => c.sets).flatMap((c) => c.steps);
   const actions = cases.filter((c) => !c.sets).flatMap((c) => c.steps);
   // The enabling condition: both sides hold steps.
-  expect([setters.length, actions.length]).toEqual([12, 22]);
+  expect([setters.length, actions.length]).toEqual([13, 22]);
   expect(
     setters
       .filter((s) => actionButtonKey(s) !== "asks.action.apply")

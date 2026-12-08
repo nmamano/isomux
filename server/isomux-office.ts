@@ -365,6 +365,10 @@ import { unknownEmailCardKeyOf } from "./unknown-email-key.ts";
 import { integrationChangesHandlers } from "./routes/handlers/integration-changes.ts";
 import { voiceHandlers } from "./routes/handlers/voice.ts";
 import { whatsappHandlers } from "./routes/handlers/whatsapp.ts";
+import {
+  telegramConnectFailure,
+  telegramHandlers,
+} from "./routes/handlers/telegram.ts";
 import { discordHandlers } from "./routes/handlers/discord.ts";
 import { messagingHandlers } from "./routes/handlers/messaging.ts";
 import { voiceKeyForUserId } from "./voice-key.ts";
@@ -800,6 +804,8 @@ import {
   whatsappRoutes,
   discordSupervisor,
   discordRoutes,
+  telegramSupervisor,
+  telegramRoutes,
   messagingReplies,
   githubLinks,
   githubSync,
@@ -1341,7 +1347,7 @@ function registerBootHooks(): void {
         changed.allowedRooms ||
         (changed.role && changed.previous.role === "owner")
       )
-        for (const routes of [whatsappRoutes, discordRoutes]) {
+        for (const routes of [whatsappRoutes, discordRoutes, telegramRoutes]) {
           try {
             routes.checkMember(userId);
           } catch (err) {
@@ -4756,6 +4762,13 @@ function buildExecutorDeps(
     }),
   );
 
+  register(
+    telegramHandlers({
+      supervisor: telegramSupervisor,
+      routes: telegramRoutes,
+    }),
+  );
+
   register(messagingHandlers({ replies: messagingReplies }));
 
   register(
@@ -5902,6 +5915,24 @@ function buildExecutorDeps(
           mcpSources.servers.list(scope).some((server) => server.name === name),
         connectDiscordBot: (userId, token) =>
           discordSupervisor.connect(userId, token),
+        connectTelegramBot: async (userId, token) => {
+          try {
+            return {
+              ok: true,
+              bot: await telegramSupervisor.connect(userId, token),
+            };
+          } catch (error) {
+            const failure = telegramConnectFailure(error);
+            return {
+              ok: false,
+              ...failure,
+              error:
+                failure.status === 409
+                  ? "another member connected this bot"
+                  : "Telegram refused this token, or did not answer; check it and try again",
+            };
+          }
+        },
         settled: (agentId, requestId, outcome, line, answeredBy) =>
           agentManager.emitAgentSecretRequestSettled(
             agentId,
@@ -7596,7 +7627,7 @@ function runBackgroundBoot(
     // is dead before it can deliver. Marks are sticky, so it runs only now:
     // the rooms are seeded at construction and restoreAgents put every
     // persisted agent back. Each module skips a member whose file fails.
-    for (const routes of [whatsappRoutes, discordRoutes]) {
+    for (const routes of [whatsappRoutes, discordRoutes, telegramRoutes]) {
       try {
         routes.checkAll();
       } catch (err) {
@@ -7684,6 +7715,13 @@ function runBackgroundBoot(
   void discordSupervisor.boot().catch(() => {
     console.error("[discord] the boot of the Discord bots failed");
   });
+  // Start a long-poll loop for each connected Telegram bot. The loop is
+  // in-process, so a bot in no office costs nothing at boot.
+  try {
+    telegramSupervisor.boot();
+  } catch {
+    console.error("[telegram] the boot of the Telegram bots failed");
+  }
 
   // Resume the repeat of open pages from their saved last attempt.
   // A move code or a pairing that expires is dropped and audited within a
@@ -7963,6 +8001,8 @@ async function stopServer(server: Server<WsData>): Promise<void> {
   await whatsappSupervisor?.shutdown();
   // Delivers the waiting Discord messages, then ends the gateway children.
   await discordSupervisor?.shutdown();
+  // Stops each Telegram long poll and waits for the open request to settle.
+  await telegramSupervisor?.shutdown();
   githubSync?.stop();
   adminSocket?.stop();
   adminSocket = null;

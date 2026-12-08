@@ -173,6 +173,15 @@ A member can connect their own Discord bot and route a channel, a category or a 
 - **What reaches the agent.** A data block, as for webhooks. Anyone who can post in a routed channel can write text that the model follows; on a public server that is anyone.
 - **Replies.** Per route: an ask with Send (the default, as for WhatsApp), replies at once as the bot, or read only. A post mentions nobody.
 
+### 4.10 Telegram
+
+A member can connect their own Telegram bot by its token and send a private chat or a group to an agent they manage. Who may act, the ask that keeps the token from the agent, the reply modes and the member packs are as for Discord (section 4.9). One bot belongs to one member: a second member's connect of the same bot is refused.
+
+- **The token.** Isomux checks the token with Telegram, then keeps it in `telegram/<user>/bot.json` (0600, a credential store left out of backups). It never goes back to a browser. The server long-polls the Bot API itself, with no child process and no inbound port. Each Bot API and file URL holds the token, so Isomux removes it from every error before it reaches a log or a status. As for every file in the state directory, an agent with a shell can read the token (section 3.2).
+- **Only routed chats.** Telegram sends the bot every message it sees. The server keeps the chat's id, type and title (at most 50 chats) so the member can route it, and drops a message that no live route covers and every message from a bot.
+- **What reaches the agent.** The messages arrive in a data block, built as for Discord, with the label `[Telegram "<name>"]`. Anyone who can write in a routed group can write text that the model follows. A file is saved with the agent's chat files and named by its path, never by a Telegram link, which holds the token.
+- **Replies.** As for Discord. A reply goes only to the route's chat, at most 20 per route in 10 minutes without the Send step.
+
 ## 5. Personal API tokens
 
 ### 5.1 Reach

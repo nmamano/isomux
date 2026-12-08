@@ -1,5 +1,5 @@
 // Action steps on the member's messaging routes: a Discord route, a
-// WhatsApp row, and a change to either. One family of
+// WhatsApp row, a Telegram route, and a change to any of them. One family of
 // server/step-asks.ts (STEP_FAMILY in server/step-asks-common.ts).
 
 import type { ActionStepRequest, AskStep } from "../shared/types.ts";
@@ -8,6 +8,7 @@ import { msg, type LogMessage } from "../shared/i18n/log-message.ts";
 import {
   WHATSAPP_PREFIX_MAX,
   WHATSAPP_ROUTE_NAME_MAX,
+  chatNameMatches,
   normaliseWhatsAppPhone,
   normaliseWhatsAppPrefix,
   normaliseWhatsAppRouteName,
@@ -18,6 +19,7 @@ import {
 } from "../shared/whatsapp.ts";
 import { replySettings } from "./whatsapp/routes.ts";
 import { discordRouteSettings } from "./discord/routes.ts";
+import { telegramRouteSettings } from "./telegram/routes.ts";
 import {
   discordPlacesMatching,
   normaliseDiscordPrefix,
@@ -27,6 +29,13 @@ import {
   type DiscordRoute,
   type DiscordRouteTrigger,
 } from "../shared/discord.ts";
+import {
+  normaliseTelegramPrefix,
+  normaliseTelegramRouteName,
+  type TelegramChatSeen,
+  type TelegramReplyMode,
+  type TelegramRoute,
+} from "../shared/telegram.ts";
 import type {
   StepAskDeps,
   StepFailure,
@@ -143,6 +152,46 @@ function routeIsStep(route: DiscordRoute, step: DiscordRouteStep): boolean {
   );
 }
 
+type TelegramRouteStep = Extract<AskStep, { kind: "telegram-route" }>;
+
+// The route settings a telegram-route step sets, every one explicit: an
+// omitted one is the default (replies wait for Send, no prefix).
+function telegramStepSettings(step: TelegramRouteStep): {
+  replyMode: TelegramReplyMode;
+  prefix: string;
+} {
+  return { replyMode: step.replyMode ?? "ask", prefix: step.prefix ?? "" };
+}
+
+// Whether a Telegram route's chat matches the step: by the route's name, or
+// by the title the bot saw for its chat.
+function telegramRouteMatches(
+  route: TelegramRoute,
+  step: TelegramRouteStep,
+  seen: readonly TelegramChatSeen[],
+): boolean {
+  return (
+    chatNameMatches(route.name, step.chatName) ||
+    seen.some(
+      (c) => c.chat === route.chat && chatNameMatches(c.title, step.chatName),
+    )
+  );
+}
+
+// Whether a Telegram route is what the step asks for: its agent and all its
+// settings.
+function telegramRouteIsStep(
+  route: TelegramRoute,
+  step: TelegramRouteStep,
+): boolean {
+  const want = telegramStepSettings(step);
+  return (
+    route.agentId === step.agentId &&
+    route.replyMode === want.replyMode &&
+    (route.prefix ?? "") === want.prefix
+  );
+}
+
 // Whether a route listens at the place: the same bot, scope and target.
 const samePlace = (
   place: { botId: string; scope: string; targetId: string },
@@ -177,7 +226,11 @@ function cutRouteName(name: string): string | null {
 }
 
 // The keys a messaging-route step may set: the keys of the app's PATCH.
-const ROUTE_SET_KEYS: Record<"discord" | "whatsapp", readonly string[]> = {
+const ROUTE_SET_KEYS: Record<
+  "discord" | "whatsapp" | "telegram",
+  readonly string[]
+> = {
+  telegram: ["name", "agentId", "replyMode", "prefix"],
   discord: [
     "name",
     "agentId",
@@ -199,20 +252,28 @@ const ROUTE_SET_KEYS: Record<"discord" | "whatsapp", readonly string[]> = {
 
 type MessagingRouteStep = Extract<AskStep, { kind: "messaging-route" }>;
 
-// One route of a member, of either app.
+// One route of a member, of any app.
 type FoundRoute =
   | { app: "discord"; route: DiscordRoute }
-  | { app: "whatsapp"; route: WhatsAppRoute };
+  | { app: "whatsapp"; route: WhatsAppRoute }
+  | { app: "telegram"; route: TelegramRoute };
 
-// The member's route with this id, in the app given, else in either: the
-// ids differ by prefix (d_ for Discord, r_ for WhatsApp), so at most one
-// matches. Null when the member has none.
+// The member's route with this id, in the app given, else in any: the ids
+// differ by prefix (d_ for Discord, r_ for WhatsApp, t_ for Telegram), so at
+// most one matches. Null when the member has none.
 function findRoute(
   runs: StepRunDeps,
   memberUserId: string,
   routeId: string,
-  app?: "discord" | "whatsapp",
+  app?: "discord" | "whatsapp" | "telegram",
 ): FoundRoute | null {
+  if (app === undefined || app === "telegram") {
+    const route = runs.telegram
+      .routes(memberUserId)
+      .find((r) => r.id === routeId);
+    if (route) return { app: "telegram", route };
+    if (app === "telegram") return null;
+  }
   if (app !== "whatsapp") {
     const route = runs.discord
       .routes(memberUserId)
@@ -236,6 +297,8 @@ function routeValues(found: FoundRoute): Record<string, unknown> {
     agentId: found.route.agentId,
     prefix: found.route.prefix ?? "",
   };
+  if (found.app === "telegram")
+    return { ...common, replyMode: found.route.replyMode };
   return found.app === "discord"
     ? {
         ...common,
@@ -263,6 +326,13 @@ function doneLine(step: S, target: string): LogMessage {
     case "discord-route":
       return msg("systemEntries.stepAsk.discordRouted", {
         place: step.placeName,
+        agent: target,
+      });
+    // The name the agent gave, never the picked chat's: the agent learns no
+    // chat name it did not give.
+    case "telegram-route":
+      return msg("systemEntries.stepAsk.telegramRouted", {
+        chat: step.chatName,
         agent: target,
       });
     // The name the agent gave, never the picked chat's: the agent learns no
@@ -349,6 +419,53 @@ export function createMessagingSteps(deps: StepAskDeps): StepFamily<S> {
               body: {
                 chat,
                 name: newRowName(chat, seenChat?.name, step.chatName),
+                agentId: step.agentId,
+                ...settings,
+              },
+            },
+      ],
+    };
+  }
+
+  // The run of a telegram-route step on the picked chat: a chat the bot has
+  // seen whose title holds the step's name. A chat with a route moves to the
+  // agent with the step's settings (the route keeps its name); a chat with
+  // none gets a route, named by the chat's title.
+  function telegramRouteRun(
+    step: TelegramRouteStep,
+    memberUserId: string,
+    pick: unknown,
+  ): StepRun {
+    const tg = deps.runs?.telegram;
+    if (!tg) return invalid("this office runs no action steps");
+    const chat =
+      isObject(pick) && typeof pick.chat === "string" ? pick.chat : null;
+    if (!chat) return invalid("send {chat}: the chat the member picked");
+    const seen = tg.chatsSeen(memberUserId).find((c) => c.chat === chat);
+    if (!seen || !chatNameMatches(seen.title, step.chatName))
+      return {
+        ok: false,
+        status: 409,
+        code: "chat_not_matching",
+        message: "this chat does not match the name the ask gives",
+      };
+    const route = tg.routes(memberUserId).find((r) => r.chat === chat);
+    const settings = telegramStepSettings(step);
+    return {
+      ok: true,
+      routes: [
+        route
+          ? {
+              method: "PATCH",
+              path: `/api/telegram/routes/${encodeURIComponent(route.id)}`,
+              body: { agentId: step.agentId, ...settings },
+            }
+          : {
+              method: "POST",
+              path: "/api/telegram/routes",
+              body: {
+                chat,
+                name: cutRouteName(seen.title) ?? step.chatName,
                 agentId: step.agentId,
                 ...settings,
               },
@@ -455,7 +572,9 @@ export function createMessagingSteps(deps: StepAskDeps): StepFamily<S> {
           ? null
           : found.app === "discord"
             ? normaliseDiscordRouteName(set.name)
-            : normaliseWhatsAppRouteName(set.name);
+            : found.app === "telegram"
+              ? normaliseTelegramRouteName(set.name)
+              : normaliseWhatsAppRouteName(set.name);
       if (name === null)
         return invalid(
           `step.set.name is 1 to ${WHATSAPP_ROUTE_NAME_MAX} characters on one line`,
@@ -470,13 +589,19 @@ export function createMessagingSteps(deps: StepAskDeps): StepFamily<S> {
         return invalid("step.set.trigger is for a group chat only");
     }
     const settings =
-      found.app === "discord" ? discordRouteSettings(set) : replySettings(set);
+      found.app === "discord"
+        ? discordRouteSettings(set)
+        : found.app === "telegram"
+          ? telegramRouteSettings(set)
+          : replySettings(set);
     if (!settings.ok) return invalid(`step.set: ${settings.error}`);
     if (typeof set.prefix === "string")
       out.prefix =
         (found.app === "discord"
           ? normaliseDiscordPrefix(set.prefix)
-          : normaliseWhatsAppPrefix(set.prefix)) ?? "";
+          : found.app === "telegram"
+            ? normaliseTelegramPrefix(set.prefix)
+            : normaliseWhatsAppPrefix(set.prefix)) ?? "";
     return {
       ok: true,
       step: {
@@ -520,7 +645,9 @@ export function createMessagingSteps(deps: StepAskDeps): StepFamily<S> {
     const problem =
       found.app === "discord"
         ? runs.discord.agentProblem(memberUserId, agentId)
-        : runs.whatsapp.agentProblem(memberUserId, agentId);
+        : found.app === "telegram"
+          ? runs.telegram.agentProblem(memberUserId, agentId)
+          : runs.whatsapp.agentProblem(memberUserId, agentId);
     switch (problem) {
       case "agent_gone":
         return unknownAgent;
@@ -569,6 +696,23 @@ export function createMessagingSteps(deps: StepAskDeps): StepFamily<S> {
               dc.agentProblem(memberUserId, route.agentId) === null,
           );
       }
+      // A live route of a matching chat to the agent, with the step's
+      // settings. Reads only: reconcile runs this from the routes' own
+      // change hook.
+      case "telegram-route": {
+        const tg = deps.runs?.telegram;
+        if (!tg) return false;
+        const seen = tg.chatsSeen(memberUserId);
+        return tg
+          .routes(memberUserId)
+          .some(
+            (route) =>
+              !route.dead &&
+              telegramRouteIsStep(route, step) &&
+              telegramRouteMatches(route, step, seen) &&
+              tg.agentProblem(memberUserId, route.agentId) === null,
+          );
+      }
       // A live row of a matching chat to the agent, with the step's
       // settings. Reads only: reconcile runs this from the rows' own change
       // hook.
@@ -596,7 +740,9 @@ export function createMessagingSteps(deps: StepAskDeps): StepFamily<S> {
         const problem =
           found.app === "discord"
             ? runs.discord.agentProblem(memberUserId, found.route.agentId)
-            : runs.whatsapp.agentProblem(memberUserId, found.route.agentId);
+            : found.app === "telegram"
+              ? runs.telegram.agentProblem(memberUserId, found.route.agentId)
+              : runs.whatsapp.agentProblem(memberUserId, found.route.agentId);
         return problem === null && allSet(step.set, routeValues(found));
       }
     }
@@ -717,6 +863,47 @@ export function createMessagingSteps(deps: StepAskDeps): StepFamily<S> {
           },
         };
       }
+      // The settings as the route stores them: the default ask and a blank
+      // prefix are left out.
+      case "telegram-route": {
+        const chatName =
+          typeof body.chatName === "string"
+            ? normaliseTelegramRouteName(body.chatName)
+            : null;
+        if (chatName === null)
+          return invalid(
+            "step.chatName is a part of the chat's title: 1 to 60 characters on one line",
+          );
+        if (typeof body.agentId !== "string" || body.agentId === "")
+          return invalid("step.agentId is an agent id");
+        const settings = telegramRouteSettings(body);
+        if (!settings.ok) return invalid(`step.${settings.error}`);
+        let prefix: string | undefined;
+        if (body.prefix !== undefined) {
+          const p =
+            typeof body.prefix === "string"
+              ? normaliseTelegramPrefix(body.prefix)
+              : null;
+          if (p === null)
+            return invalid(
+              `step.prefix is at most ${WHATSAPP_PREFIX_MAX} characters on one line`,
+            );
+          if (p) prefix = p;
+        }
+        const replyMode = body.replyMode as TelegramReplyMode | undefined;
+        return {
+          ok: true,
+          step: {
+            kind,
+            chatName,
+            agentId: body.agentId,
+            ...(replyMode === undefined || replyMode === "ask"
+              ? {}
+              : { replyMode }),
+            ...(prefix === undefined ? {} : { prefix }),
+          },
+        };
+      }
       case "messaging-route":
         return completeMessagingRoute(body, memberUserId);
     }
@@ -734,6 +921,8 @@ export function createMessagingSteps(deps: StepAskDeps): StepFamily<S> {
         return discordRouteRun(step, memberUserId, pick);
       case "whatsapp-route":
         return whatsappRouteRun(step, memberUserId, pick);
+      case "telegram-route":
+        return telegramRouteRun(step, memberUserId, pick);
       // One PATCH of the route: the keys `set` leaves out keep their values.
       // A route deleted since the create answers 404 on the card.
       case "messaging-route":
@@ -865,6 +1054,59 @@ export function createMessagingSteps(deps: StepAskDeps): StepFamily<S> {
             return uncheckedAgent(problem);
         }
       }
+      // The chat is picked on the card, so the create judges the member on
+      // the add route, and the agent by the routes' own rule.
+      case "telegram-route": {
+        const unknownAgent: StepFailure = {
+          ok: false,
+          status: 422,
+          code: "unknown_agent",
+          message: "no agent with this id in a room you can reach",
+        };
+        if (
+          !askingAgentId ||
+          !runs.agent(step.agentId) ||
+          !runs.agentReaches(askingAgentId, step.agentId)
+        )
+          return unknownAgent;
+        if (
+          runs.authorizeAs(memberUserId, {
+            method: "POST",
+            path: "/api/telegram/routes",
+          })
+        )
+          return notAllowed("this member cannot route Telegram chats");
+        if (!runs.telegram.connected(memberUserId))
+          return {
+            ok: false,
+            status: 409,
+            code: "telegram_not_connected",
+            message:
+              "this member has not connected a Telegram bot: they connect one in Integrations, Messaging",
+          };
+        const problem = runs.telegram.agentProblem(memberUserId, step.agentId);
+        switch (problem) {
+          case "agent_gone":
+            return unknownAgent;
+          case "agent_not_yours":
+            return notAllowed(
+              "this member can route a chat only to an agent they manage; an office owner can route to any agent",
+            );
+          case "agent_chat_only":
+            return {
+              ok: false,
+              status: 422,
+              code: "agent_chat_only",
+              message: "an agent at Chat stop cannot reply",
+            };
+          case "agent_out_of_rooms":
+            return OUT_OF_ROOMS;
+          case null:
+            return null;
+          default:
+            return uncheckedAgent(problem);
+        }
+      }
       case "messaging-route":
         return messagingRouteRefusal(step, askingAgentId, memberUserId);
     }
@@ -875,6 +1117,7 @@ export function createMessagingSteps(deps: StepAskDeps): StepFamily<S> {
     switch (step.kind) {
       case "whatsapp-route":
       case "discord-route":
+      case "telegram-route":
         return deps.runs?.agent(step.agentId)?.name ?? step.agentId;
       default:
         return "";

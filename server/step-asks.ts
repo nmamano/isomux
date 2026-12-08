@@ -53,6 +53,11 @@ import type {
   DiscordRoute,
   DiscordRouteDead,
 } from "../shared/discord.ts";
+import type {
+  TelegramChatSeen,
+  TelegramRoute,
+  TelegramRouteProblem,
+} from "../shared/telegram.ts";
 import type { UpdateStatusWire } from "../shared/types.ts";
 import type {
   MemberOsUserWire,
@@ -240,6 +245,18 @@ export interface StepRunDeps {
       agentId: string,
     ): DiscordRouteDead | null | PolicyFailure;
   };
+  // The member's Telegram (task efd4f9dd): whether they connected a bot, the
+  // chats it has seen, their routes as stored, and why an agent cannot be a
+  // route's agent for them.
+  telegram: {
+    connected(userId: string): boolean;
+    chatsSeen(userId: string): TelegramChatSeen[];
+    routes(userId: string): TelegramRoute[];
+    agentProblem(
+      userId: string,
+      agentId: string,
+    ): TelegramRouteProblem | null | PolicyFailure;
+  };
   // Task 4088f164. The member's OS user as the owner's Members page reads it
   // (memberOsUserView, without the candidates), or null when the member is
   // gone.
@@ -354,6 +371,7 @@ const STEP_KEYS: Record<AskStep["kind"], readonly string[]> = {
     "includeBots",
     "react",
   ],
+  "telegram-route": ["kind", "chatName", "agentId", "replyMode", "prefix"],
   "whatsapp-route": [
     "kind",
     "chatName",

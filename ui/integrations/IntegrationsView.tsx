@@ -44,6 +44,7 @@ import { VariablesSection } from "./VariablesSection.tsx";
 import { VoiceSection } from "./VoiceSection.tsx";
 import { WhatsAppSection } from "./WhatsAppSection.tsx";
 import { DiscordSection } from "./DiscordSection.tsx";
+import { TelegramSection } from "./TelegramSection.tsx";
 import { ChangedForYou, useIntegrationChanges } from "./ChangedForYou.tsx";
 import { GithubSection } from "./GithubSection.tsx";
 import {
@@ -539,6 +540,7 @@ function IntegrationsPage({
             >
               <WhatsAppSection />
               <DiscordSection />
+              <TelegramSection />
             </PersonalCard>
           )
         ) : CARD_TABS.includes(tab) ? (

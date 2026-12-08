@@ -98,7 +98,7 @@
     {
       "path": "server/events/registry.ts",
       "symbols": {
-        "EVENT_REGISTRY": "0a7bb012f5999dfe5f9b704f065684dcd1370f824b13740e97ec018dcd9c4eda"
+        "EVENT_REGISTRY": "899f381bb5a83edab876fca48dc6538ca05190311325d0cbc01d957cbe61a7e5"
       }
     },
     {
@@ -110,13 +110,13 @@
     {
       "path": "server/ws-push-area.ts",
       "symbols": {
-        "WS_PUSH_AREA": "5fcf42afdf55719199e72bd736ac90690b5be8ec3dff8e1a3aa6a37352eacbcd",
+        "WS_PUSH_AREA": "919733d520f5332ac983c5c1d010ec1a151f374d5ffc9abf66653711d286bb29",
         "pushAllowedForPack": "845145a77ec8d73d7beb6a33eedafc76dad98436c3f3c4344bb8669b6678a7d4"
       }
     },
     {
       "path": "server/office-users-routes.ts",
-      "file": "67ae75114679d7f34646a268b8091641b848dc74a5ee81f3016fbef01a23a23a"
+      "file": "dde3a7eb6d51d5e82d2c6d3f85d2a08f270f696dd2fee8d38d853a601251bc7e"
     },
     {
       "path": "server/users.ts",

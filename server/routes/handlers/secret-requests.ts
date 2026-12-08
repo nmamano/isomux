@@ -29,17 +29,20 @@ export function secretRequestHandlers(
 ): Record<string, RouteHandler> {
   return {
     "agents.secretRequest": (ctx) => {
-      // A Discord bot is for an agent that can then route it (task
-      // c92d60f4): refused before the member types a token for nothing.
+      // A Discord or Telegram bot is for an agent that can then route it
+      // (task c92d60f4): refused before the member types a token for
+      // nothing.
       if (
         isObject(ctx.body) &&
-        ctx.body.kind === "discord-bot" &&
+        (ctx.body.kind === "discord-bot" || ctx.body.kind === "telegram-bot") &&
         !identityHasCapability(ctx.identity, "integration:manage")
       )
         return fail(
           403,
           "forbidden",
-          "only a privileged agent can connect a Discord bot: it lists the bot's servers and adds its routes",
+          ctx.body.kind === "discord-bot"
+            ? "only a privileged agent can connect a Discord bot: it lists the bot's servers and adds its routes"
+            : "only a privileged agent can connect a Telegram bot: it lists the bot's chats and adds its routes",
         );
       const result = requests.open(ctx.params.id, ctx.body);
       return result.ok ? ok({ requestId: result.requestId }) : failed(result);

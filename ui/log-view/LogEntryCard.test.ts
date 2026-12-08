@@ -358,7 +358,7 @@ describe("describeMessageSender", () => {
     [
       "a contact in an app this release does not know",
       {
-        sender_messaging_app: "telegram",
+        sender_messaging_app: "carrier-pigeon",
         sender_messaging_route_id: "r_3f9a0c1d",
         sender_messaging_route_name: "Mom",
         username: "Nil",

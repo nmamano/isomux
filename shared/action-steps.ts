@@ -23,6 +23,7 @@ import type {
   DiscordRouteScope,
   DiscordRouteTrigger,
 } from "./discord.ts";
+import type { TelegramReplyMode, TelegramRouteUpdateReq } from "./telegram.ts";
 
 // An action step (task e3d1bc63): a human-only action the member runs from
 // the ask card with the Apply button. It has no link; the ask closes itself
@@ -143,7 +144,18 @@ export type ActionStepRequest =
       includeBots?: boolean;
       react?: boolean;
     }
-  // Some settings of one existing route of the member, in either messaging
+  // One Telegram chat the member's bot has seen routed to an agent (task
+  // efd4f9dd). The agent names the chat by a part of its title; the member
+  // picks the chat on the card, and Apply sends it (TelegramRouteStepRun).
+  // An omitted setting is the default (replies wait for Send, no prefix).
+  | {
+      kind: "telegram-route";
+      chatName: string;
+      agentId: string;
+      replyMode?: TelegramReplyMode;
+      prefix?: string;
+    }
+  // Some settings of one existing route of the member, in any messaging
   // app (task 2ff2729f). The agent names the route by its id (the head line
   // of each delivery gives it); the server finds its app at the create. Only
   // the keys of `set` change: the rest of the route keeps its values.
@@ -210,6 +222,12 @@ export type MessagingRouteStep =
       app: "whatsapp";
       routeId: string;
       set: WhatsAppRouteUpdateReq;
+    }
+  | {
+      kind: "messaging-route";
+      app: "telegram";
+      routeId: string;
+      set: TelegramRouteUpdateReq;
     };
 
 export type StorageRetentionSet = LogRetentionReq;
@@ -227,6 +245,12 @@ export interface DiscordRouteStepRun {
   guildId: string;
   scope: DiscordRouteScope;
   targetId: string;
+}
+
+// The body of POST /api/asks/:askId/action for a telegram-route step: the
+// chat the member picked.
+export interface TelegramRouteStepRun {
+  chat: string;
 }
 
 export type MemberViewList = "shown" | "tucked" | "notif" | "push";
@@ -267,6 +291,7 @@ const ACTION_STEP_KINDS: ReadonlySet<string> = new Set<
   "storage-compress",
   "whatsapp-route",
   "discord-route",
+  "telegram-route",
   "messaging-route",
   "storage-retention",
   "instructions-line",

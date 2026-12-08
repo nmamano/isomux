@@ -1,5 +1,6 @@
-// Task 00d83732 slice 17, through the real server: a member's WhatsApp row
-// and Discord route to their own agent are marked agent_out_of_rooms at once
+// Task 00d83732 slice 17, through the real server: a member's WhatsApp row,
+// Discord route and Telegram route (task efd4f9dd) to their own agent are
+// marked agent_out_of_rooms at once
 // when the agent moves to a room the member cannot access, or the member
 // loses the grant to its room, and at the boot for a route whose agent
 // stopped fitting while the server was down. The mark stays when the reason
@@ -7,10 +8,11 @@
 //
 // The rows are read from disk and through forChat/forPlace, never through
 // the routes list: the list runs the check itself and would hide a missing
-// trigger.
+// trigger. A Telegram route's delivery check is in routes-telegram.test.ts.
 //
 // Seam: startTestServer() and restart(). The rows are written to disk; no
-// bridge and no bot run.
+// bridge and no bot run, and the Telegram loops a restart starts poll a fake
+// API.
 
 import { afterEach, describe, expect, it } from "bun:test";
 import { chmodSync, mkdtempSync, rmSync } from "fs";
@@ -30,14 +32,26 @@ import {
 import type { AgentInfo } from "../../shared/types.ts";
 import type { WhatsAppRoute } from "../../shared/whatsapp.ts";
 import type { DiscordRoute } from "../../shared/discord.ts";
+import type { TelegramRoute } from "../../shared/telegram.ts";
+import {
+  listBotMembers,
+  readRoutes as readTelegramRoutes,
+  telegramMemberDir,
+  writeBot,
+  writeRoutes as writeTelegramRoutes,
+} from "../telegram/store.ts";
+import { fakeTelegramApi, type FakeTelegramApi } from "./telegram-fake-api.ts";
 
 let server: TestServer | null = null;
 const folders: string[] = [];
 const locked: string[] = [];
+let telegramApi: FakeTelegramApi | null = null;
 afterEach(async () => {
   for (const dir of locked.splice(0)) chmodSync(dir, 0o700);
   await server?.stop();
   server = null;
+  telegramApi?.restore();
+  telegramApi = null;
   for (const dir of folders.splice(0)) rmSync(dir, { recursive: true });
 });
 
@@ -169,17 +183,36 @@ const dcRoute = (agentId: string): DiscordRoute => ({
   createdAt: 1,
 });
 
-// The member's row and route to the agent, written to disk.
+const tgRoute = (agentId: string): TelegramRoute => ({
+  id: "t1",
+  chat: "-1001234567890",
+  name: "Family",
+  agentId,
+  createdAt: 1,
+  replyMode: "ask",
+});
+
+// The member's row and routes to the agent, written to disk; the Telegram
+// sweeps read only members with a stored bot.
 function writeRoutesOf(stateRoot: string, userId: string, agentId: string) {
   writeLink(stateRoot, userId, { phone: PHONE, linkedAt: Date.now() });
   writeRoutes(stateRoot, userId, { phone: PHONE, routes: [waRow(agentId)] });
   writeDiscordRoutes(stateRoot, userId, [dcRoute(agentId)]);
+  writeBot(stateRoot, userId, {
+    id: "555000111",
+    username: "office_bot",
+    name: "Office",
+    token: "555000111:AAHtelegram-test-token-value-long-enough",
+    addedAt: 1,
+  });
+  writeTelegramRoutes(stateRoot, userId, [tgRoute(agentId)]);
 }
 
 // The marks on disk, and whether a message would be delivered.
 interface RouteState {
   whatsapp: string | null;
   discord: string | null;
+  telegram: string | null;
   chatDelivers: boolean;
   placeDelivers: boolean;
 }
@@ -188,6 +221,7 @@ function state(o: Office, userId: string): RouteState {
   return {
     whatsapp: readRoutes(o.srv.stateRoot, userId).routes[0]?.dead ?? null,
     discord: readDiscordRoutes(o.srv.stateRoot, userId)[0]?.dead ?? null,
+    telegram: readTelegramRoutes(o.srv.stateRoot, userId)[0]?.dead ?? null,
     chatDelivers: whatsappRoutes.forChat(userId, CHAT) !== null,
     placeDelivers: discordRoutes.forPlace(userId, PLACE) !== null,
   };
@@ -195,12 +229,14 @@ function state(o: Office, userId: string): RouteState {
 const deadFor = (reason: string): RouteState => ({
   whatsapp: reason,
   discord: reason,
+  telegram: reason,
   chatDelivers: false,
   placeDelivers: false,
 });
 const live: RouteState = {
   whatsapp: null,
   discord: null,
+  telegram: null,
   chatDelivers: true,
   placeDelivers: true,
 };
@@ -268,13 +304,20 @@ describe("the boot sweep", () => {
     expect([
       readRoutes(o.srv.stateRoot, erin.id).routes[0]?.dead ?? null,
       readDiscordRoutes(o.srv.stateRoot, erin.id)[0]?.dead ?? null,
-    ]).toEqual([null, null]);
+      readTelegramRoutes(o.srv.stateRoot, erin.id)[0]?.dead ?? null,
+    ]).toEqual([null, null, null]);
 
+    telegramApi = fakeTelegramApi();
     server = await o.srv.restart();
     o = { ...o, srv: server };
     expect(o.srv.agentManager.getAgent(home.id)?.roomId).toBe(o.roomA);
     expect(o.srv.agentManager.getAgent(far.id)?.roomId).toBe(o.roomB);
     expect(o.srv.agentManager.getAgent(gone.id)).toBeFalsy();
+    // The loops the boot started poll the fake, not Telegram.
+    const deadline = Date.now() + 2000;
+    while (telegramApi.polls() === 0 && Date.now() < deadline)
+      await Bun.sleep(10);
+    expect(telegramApi.polls()).toBeGreaterThan(0);
 
     expect(state(o, o.caseyId)).toEqual(live);
     expect(state(o, dana.id)).toEqual(deadFor("agent_out_of_rooms"));
@@ -297,24 +340,29 @@ describe("the boot sweep", () => {
       ids.filter((id) => id.startsWith("u-sweep-"));
     const waOrder = order(listMemberDirs(o.srv.stateRoot).map((m) => m.userId));
     const dcOrder = order(listDiscordMembers(o.srv.stateRoot));
-    expect([waOrder.length, dcOrder.length]).toEqual([2, 2]);
+    const tgOrder = order(listBotMembers(o.srv.stateRoot));
+    expect([waOrder.length, dcOrder.length, tgOrder.length]).toEqual([2, 2, 2]);
     const lock = (dir: string) => {
       chmodSync(dir, 0o500);
       locked.push(dir);
     };
     lock(memberDir(o.srv.stateRoot, waOrder[0]));
     lock(discordMemberDir(o.srv.stateRoot, dcOrder[0]));
+    lock(telegramMemberDir(o.srv.stateRoot, tgOrder[0]));
 
+    telegramApi = fakeTelegramApi();
     server = await o.srv.restart();
     o = { ...o, srv: server };
     expect(o.srv.agentManager.getAgent(agent.id)).toBeTruthy();
     expect([
       readRoutes(o.srv.stateRoot, waOrder[0]).routes[0]?.dead ?? null,
       readDiscordRoutes(o.srv.stateRoot, dcOrder[0])[0]?.dead ?? null,
-    ]).toEqual([null, null]);
+      readTelegramRoutes(o.srv.stateRoot, tgOrder[0])[0]?.dead ?? null,
+    ]).toEqual([null, null, null]);
     expect([
       readRoutes(o.srv.stateRoot, waOrder[1]).routes[0]?.dead ?? null,
       readDiscordRoutes(o.srv.stateRoot, dcOrder[1])[0]?.dead ?? null,
-    ]).toEqual(["agent_not_yours", "agent_not_yours"]);
+      readTelegramRoutes(o.srv.stateRoot, tgOrder[1])[0]?.dead ?? null,
+    ]).toEqual(["agent_not_yours", "agent_not_yours", "agent_not_yours"]);
   });
 });

@@ -1124,6 +1124,29 @@ export function setDiscordLayout(layout: DiscordLayout): void {
   });
 }
 
+// Integrations → Messaging: whether the Telegram card showed a bot, and how
+// many routes (at most DISCORD_HELD_MAX).
+export type TelegramLayout = { bot: boolean; rows: number };
+
+const KEY_TELEGRAM_LAYOUT = "isomux-telegram-layout";
+
+// A first visit is most likely a member with no bot.
+export function getTelegramLayout(): TelegramLayout {
+  return getHeldLayout(
+    KEY_TELEGRAM_LAYOUT,
+    ({ bot, rows }) =>
+      typeof bot === "boolean" && heldCount(rows) ? { bot, rows } : null,
+    { bot: false, rows: 0 },
+  );
+}
+
+export function setTelegramLayout(layout: TelegramLayout): void {
+  setHeldLayout(KEY_TELEGRAM_LAYOUT, {
+    bot: layout.bot,
+    rows: Math.min(layout.rows, DISCORD_HELD_MAX),
+  });
+}
+
 // Integrations → Model providers: the row each Codex and Claude sign-in
 // card drew under its status (a Sign out row, a Sign in row, or none), on
 // the office card and on the viewer's own.

@@ -19,6 +19,7 @@ import type { RecordingWord } from "./recording-redact.ts";
 import type { VoiceInput, VoiceName, VoiceOutput } from "./voice.ts";
 import type { WhatsAppStatus } from "./whatsapp.ts";
 import type { DiscordBot } from "./discord.ts";
+import type { TelegramBot } from "./telegram.ts";
 import type { Floor } from "./floors.ts";
 import type { MemberPack } from "./pack-fit.ts";
 import type { AgentAccess } from "./agent-access.ts";
@@ -1253,6 +1254,12 @@ export interface DiscordBotValueRequest
   applicationId?: string;
 }
 
+// The manager's own Telegram bot (task efd4f9dd): the save connects it.
+export interface TelegramBotValueRequest
+  extends ValueAskRequestBase, OlderLoaderFields {
+  kind: "telegram-bot";
+}
+
 // The previous manager's consent to pass a secret on (task 65bfe3a8): the
 // agent's app moved with it to another member and lost this secret. A save
 // copies the value into the new manager's secrets with the app's grant; the
@@ -1275,6 +1282,7 @@ export type SecretAskRequest =
   | VariableValueRequest
   | McpServerValueRequest
   | DiscordBotValueRequest
+  | TelegramBotValueRequest
   | PassOnValueRequest;
 
 // A step ask (task c71cb60f): a step on the Integrations page that is not a
@@ -1340,6 +1348,7 @@ export function knownValueRequest(request: SecretAskRequest): boolean {
     "variable",
     "mcp-server",
     "discord-bot",
+    "telegram-bot",
     "pass-on",
   ].includes(request.kind);
 }
@@ -3431,6 +3440,7 @@ export type ServerMessage =
   | { type: "provider_accounts_updated"; accounts: ProviderAccountWire[] }
   | { type: "whatsapp_status"; status: WhatsAppStatus }
   | { type: "discord_status"; bots: DiscordBot[] }
+  | { type: "telegram_status"; bot: TelegramBot | null }
   | { type: "session_context"; context: SessionContext }
   // totalOnlineUsers counts distinct userIds across ALL live presence
   // entries (including off-scene viewMode="away" sessions whose

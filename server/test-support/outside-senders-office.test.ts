@@ -37,6 +37,10 @@ import { withMemberPack } from "../identity/member-pack.ts";
 import { mintAgentToken } from "../identity/tokens.ts";
 import { isSafeScopeId } from "../memory-store.ts";
 import { readDiscordRoutes, writeDiscordRoutes } from "../discord/store.ts";
+import {
+  readRoutes as readTelegramRoutes,
+  writeRoutes as writeTelegramRoutes,
+} from "../telegram/store.ts";
 import { getUserById, getUserByName, updateUserById } from "../users.ts";
 import {
   restoreShippedCedarPolicies,
@@ -46,6 +50,7 @@ import {
 import { onDecision, type PolicyRequest } from "../policy/core.ts";
 import { takePolicyEvents } from "../policy/policy-events.ts";
 import type { DiscordRoute } from "../../shared/discord.ts";
+import type { TelegramRoute } from "../../shared/telegram.ts";
 import type { MemberPack } from "../../shared/pack-fit.ts";
 import type { Cronjob, UserRecord } from "../../shared/types.ts";
 
@@ -467,23 +472,52 @@ describe("row 16 at the office's sites", () => {
       r.id,
       r.dead ?? null,
     ]);
+  // Telegram's routes take the same check (task efd4f9dd).
+  const tgRoute = (
+    id: string,
+    chat: string,
+    agentId: string,
+  ): TelegramRoute => ({
+    id,
+    chat,
+    name: id,
+    agentId,
+    createdAt: 1,
+    replyMode: "ask",
+  });
+  const tgDeadOf = (o: Awaited<ReturnType<typeof office>>) =>
+    readTelegramRoutes(o.srv.stateRoot, o.aliceId).map((r) => [
+      r.id,
+      r.dead ?? null,
+    ]);
 
   // R1b: the room answer is the one a direct message from the member gets.
   // MUTANT: the wiring that answers true for every room, or asks the room of
   // the route's member through accessibleRoomIdsFor of another member (dies
   // on the list).
-  it("a member's route feeds its own agent in a room it reaches, and marks the one in another room out of rooms", async () => {
+  it("a member's route feeds its own agent in a room it reaches, and marks the one in another room out of rooms, on Discord and Telegram", async () => {
     const o = await office();
     writeDiscordRoutes(o.srv.stateRoot, o.aliceId, [
       route("d_a", o.inA.id),
       route("d_b", o.inB.id),
     ]);
+    writeTelegramRoutes(o.srv.stateRoot, o.aliceId, [
+      tgRoute("t_a", "-1001", o.inA.id),
+      tgRoute("t_b", "-1002", o.inB.id),
+    ]);
     expect(
       (await api(o.srv, "GET", "/api/discord/routes", o.alice)).status,
+    ).toBe(200);
+    expect(
+      (await api(o.srv, "GET", "/api/telegram/routes", o.alice)).status,
     ).toBe(200);
     expect(deadOf(o)).toEqual([
       ["d_a", null],
       ["d_b", "agent_out_of_rooms"],
+    ]);
+    expect(tgDeadOf(o)).toEqual([
+      ["t_a", null],
+      ["t_b", "agent_out_of_rooms"],
     ]);
     // The same two agents for a direct message from Alice: room A passes,
     // room B does not.
@@ -502,7 +536,7 @@ describe("row 16 at the office's sites", () => {
   // D1: a failure writes no dead mark; an update answers 500 with the code.
   // MUTANT: check marks the failure as a dead kind, or the update reads it
   // as an allow or as the 400 (dies on the list).
-  it("a failure of the route check: the list marks nothing dead and an update answers 500 with the code", async () => {
+  it("a failure of the route check: the list marks nothing dead and an update answers 500 with the code, on Discord and Telegram", async () => {
     const o = await office();
     writeDiscordRoutes(o.srv.stateRoot, o.aliceId, [route("d_a", o.inA.id)]);
     plant("sender-facts-invalid");
@@ -521,12 +555,38 @@ describe("row 16 at the office's sites", () => {
     expect(
       readDiscordRoutes(o.srv.stateRoot, o.aliceId).map((r) => r.name),
     ).toEqual(["d_a"]);
+    // Telegram's list and PATCH answer the same.
+    writeTelegramRoutes(o.srv.stateRoot, o.aliceId, [
+      tgRoute("t_a", "-1001", o.inA.id),
+    ]);
+    expect(
+      (await api(o.srv, "GET", "/api/telegram/routes", o.alice)).status,
+    ).toBe(200);
+    expect(tgDeadOf(o)).toEqual([["t_a", null]]);
+    const tgUpdated = await api(
+      o.srv,
+      "PATCH",
+      "/api/telegram/routes/t_a",
+      o.alice,
+      { name: "renamed" },
+    );
+    expect([tgUpdated.status, codeOf(tgUpdated)]).toEqual([500, FACTS_INVALID]);
+    expect(
+      readTelegramRoutes(o.srv.stateRoot, o.aliceId).map((r) => r.name),
+    ).toEqual(["t_a"]);
     takeFailures(/^sender\.route$/);
-    // The enabling condition: with the rules back, the update passes.
+    // The enabling condition: with the rules back, the updates pass.
     restoreRules();
     expect(
       (
         await api(o.srv, "PATCH", "/api/discord/routes/d_a", o.alice, {
+          name: "renamed",
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await api(o.srv, "PATCH", "/api/telegram/routes/t_a", o.alice, {
           name: "renamed",
         })
       ).status,

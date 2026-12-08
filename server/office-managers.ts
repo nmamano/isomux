@@ -102,8 +102,10 @@ import { setProcessIsolationSwitch } from "./process-isolation-state.ts";
 import {
   loadProcessIsolation,
   loadScheduledMessagesRaw,
+  saveFile,
   saveScheduledMessages,
 } from "./persistence.ts";
+import { mimeTypeForFilename } from "./mime-types.ts";
 import {
   createMembersChatStore,
   type MembersChatStore,
@@ -172,6 +174,20 @@ import {
   type DiscordSupervisor,
 } from "./discord/supervisor.ts";
 import { createDiscordRoutes, type DiscordRoutes } from "./discord/routes.ts";
+import {
+  createTelegramSupervisor,
+  type TelegramSupervisor,
+} from "./telegram/supervisor.ts";
+import {
+  createTelegramRoutes,
+  type TelegramRoutes,
+} from "./telegram/routes.ts";
+import { listBotMembers, openSeenRing, SENT_FILE } from "./telegram/store.ts";
+import {
+  createTelegramReplies,
+  type TelegramReplies,
+} from "./telegram/replies.ts";
+import { TELEGRAM_APP } from "../shared/telegram.ts";
 import { createDiscordInbound } from "./discord/inbound.ts";
 import { DISCORD_API_BASE, createDiscordRest } from "./discord/rest.ts";
 import {
@@ -281,6 +297,11 @@ export let officePagers: Record<
   }
 >;
 export let discordRoutes: DiscordRoutes;
+// One poll loop per member's Telegram bot (server/telegram/), the members'
+// chat rows, and the path from a routed chat to its agent.
+export let telegramSupervisor: TelegramSupervisor;
+export let telegramRoutes: TelegramRoutes;
+export let telegramReplies: TelegramReplies;
 // An agent's reply on any messaging route, dispatched by app (slice 2).
 export let messagingReplies: MessagingRoutesApi;
 // GitHub issues into the board (task 7fc83592), in office.sqlite.
@@ -1143,6 +1164,93 @@ export function createManagers(
     now: () => Date.now(),
     newNonce: () => randomBytes(12).toString("hex"),
   });
+  const telegramClock = {
+    now: () => Date.now(),
+    setTimeout: (fn: () => void, ms: number): unknown => setTimeout(fn, ms),
+    clearTimeout: (handle: unknown) =>
+      clearTimeout(handle as ReturnType<typeof setTimeout>),
+  };
+  telegramRoutes = createTelegramRoutes({
+    stateRoot: STATE_ROOT,
+    now: () => Date.now(),
+    newId: () => `t_${randomBytes(4).toString("hex")}`,
+    agent: (agentId) => {
+      const info = agentManager.getAgent(agentId);
+      return info
+        ? { userId: info.userId, access: agentAccessOf(info), name: info.name }
+        : null;
+    },
+    isOfficeOwner: (userId) => getUserById(userId)?.role === "owner",
+    memberReachesAgentRoom: (userId, agentId) =>
+      deps.memberReachesAgentRoom(userId, agentId),
+    membersWithBots: () => listBotMembers(STATE_ROOT),
+    onChange: () => {
+      // Nothing to restart: the inbound path reads the rows per update.
+      stepsChanged();
+    },
+  });
+  fitRoutes.push({
+    name: "telegram",
+    checkAgent: (agentId) => telegramRoutes.checkAgent(agentId),
+  });
+  telegramSupervisor = createTelegramSupervisor({
+    stateRoot: STATE_ROOT,
+    clock: telegramClock,
+    // A route whose agent cannot answer now delivers nothing: each route is
+    // checked again here (sender.route), so a dead one is marked dead, and a
+    // failure of the policy core reads as no route (the message is dropped
+    // before any file is saved).
+    routes: (userId) =>
+      telegramRoutes
+        .rows(userId)
+        .filter((route) => telegramRoutes.check(userId, route) === null),
+    // The saved files go as message attachments: the attachment notice
+    // gives each agent a path it can read (a member's agent reads the copy
+    // in its share).
+    deliver: (_userId, route, text, attachments) =>
+      agentManager.enqueueMessage(route.agentId, {
+        sender: {
+          kind: "messaging",
+          app: TELEGRAM_APP,
+          routeId: route.id,
+          routeName: route.name,
+        },
+        text,
+        ...(attachments.length > 0 ? { attachments } : {}),
+      }).ok,
+    // The agent's own files, where its chat uploads go; nothing stays beside
+    // the token.
+    saveFile: (agentId, name, bytes) =>
+      saveFile(agentId, Buffer.from(bytes), mimeTypeForFilename(name), name),
+    moveChat: (userId, from, to) => {
+      telegramRoutes.moveChat(userId, from, to);
+    },
+    memberName: (userId) => getUserById(userId)?.name ?? "the member",
+    emitStatus: (userId, bot) =>
+      liveEmit("telegram_status", { bot }, { userId }),
+    onError: (userId, error) => {
+      console.error(
+        `[telegram] ${userId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    },
+    now: () => Date.now(),
+  });
+  telegramReplies = createTelegramReplies({
+    routes: telegramRoutes,
+    agent: (agentId) => {
+      const info = agentManager.getAgent(agentId);
+      return info ? { userId: info.userId, name: info.name } : null;
+    },
+    botLive: (userId) => telegramSupervisor.canSend(userId),
+    // Called at send time: a test may stub the office's supervisor.
+    supervisor: {
+      send: (userId, route, text, replyTo) =>
+        telegramSupervisor.send(userId, route, text, replyTo),
+    },
+    asks: askStore,
+    sent: (userId) => openSeenRing(STATE_ROOT, userId, SENT_FILE),
+    now: () => Date.now(),
+  });
   messagingReplies = createMessagingReplies({
     whatsapp: {
       reply: (agentId, routeId, body) =>
@@ -1153,16 +1261,24 @@ export function createManagers(
         whatsappReplies.read(agentId, routeId, limit),
     },
     discord: discordReplies,
+    telegram: {
+      reply: (agentId, routeId, body) =>
+        telegramReplies.reply(agentId, routeId, body),
+      answer: (entry, input, beforeSend) =>
+        telegramReplies.answer(entry, input, beforeSend),
+    },
     // A route or row may be an office owner's, to an agent they do not
     // manage (tasks 0b53ff37 and 386ec4d6).
     routeApp: (agentId, routeId) => {
       if (discordRoutes.rowMember(agentId, routeId)) return "discord";
       if (whatsappRoutes.rowMember(agentId, routeId)) return "whatsapp";
+      if (telegramRoutes.rowMember(agentId, routeId)) return "telegram";
       return null;
     },
     routesOf: {
       whatsapp: (agentId) => whatsappRoutes.routesOf(agentId),
       discord: (agentId) => discordRoutes.routesOf(agentId),
+      telegram: (agentId) => telegramRoutes.routesOf(agentId),
     },
   });
   turnEndWatch = createTurnEndWatch({

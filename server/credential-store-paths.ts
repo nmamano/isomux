@@ -24,6 +24,7 @@ const STORE_DIRS = [
   "removed-members",
   "whatsapp",
   "discord",
+  "telegram",
   // The office's mail account (its password) and the members' sign-in
   // emails (task 3be8a01f).
   "mail",

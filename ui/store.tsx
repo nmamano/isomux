@@ -32,6 +32,7 @@ import { selfTuckedRooms } from "./office/room-cycle.ts";
 import { KILLED_AGENT_CHIP_CAP, ordinaryRooms } from "../shared/types.ts";
 import type { WhatsAppStatus } from "../shared/whatsapp.ts";
 import type { DiscordBot } from "../shared/discord.ts";
+import type { TelegramBot } from "../shared/telegram.ts";
 import type { Floor } from "../shared/floors.ts";
 import {
   ATTENTION_STATES,
@@ -498,6 +499,9 @@ export interface AppState {
   whatsappStatus: WhatsAppStatus | null;
   // Null until the Discord card reads them or the server pushes them.
   discordBots: DiscordBot[] | null;
+  // Undefined until the Telegram card reads it or the server pushes it;
+  // null when the member has no bot.
+  telegramBot: TelegramBot | null | undefined;
   // Engines the office host cannot run (full_state). The engine and model
   // pickers show them as unavailable with the reason.
   unavailableEngines: UnavailableEngines;
@@ -782,6 +786,8 @@ export type Action =
   | { type: "whatsapp_status"; status: WhatsAppStatus }
   // The member's own Discord bots (task 7fd44c30), live and from a read.
   | { type: "discord_status"; bots: DiscordBot[] }
+  // The member's own Telegram bot (task efd4f9dd), live and from a read.
+  | { type: "telegram_status"; bot: TelegramBot | null }
   | { type: "session_context"; context: SessionContext }
   | {
       type: "presence_list";
@@ -2285,6 +2291,8 @@ function reduceAction(state: AppState, action: Action): AppState {
       return { ...state, whatsappStatus: action.status };
     case "discord_status":
       return { ...state, discordBots: action.bots };
+    case "telegram_status":
+      return { ...state, telegramBot: action.bot };
     case "presence_list":
       return {
         ...state,
@@ -2533,6 +2541,7 @@ export const initialState: AppState = {
   providerAccounts: [],
   whatsappStatus: null,
   discordBots: null,
+  telegramBot: undefined,
   unavailableEngines: {},
   unavailableFeatures: {},
 };

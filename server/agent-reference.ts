@@ -56,13 +56,15 @@ export const AGENT_REFERENCE_TOPICS = {
   "ask-steps":
     "A member must sign in to Claude, Codex or an MCP server, pair Chrome, or set the room's GitHub issue link",
   "route-asks":
-    "Only a member can route one of their WhatsApp chats or Discord places to an agent",
+    "Only a member can route one of their WhatsApp chats, Discord places or Telegram chats to an agent",
   "sign-in-asks":
     "Only a member can make, extend or take back a member's sign-in link, or sign a member out",
   "secret-exchange":
     "You use or ask for a secret that the proxy trades for a token (`exchange`)",
   "discord-setup":
     "You set up a Discord bot for your manager, or route its places to agents",
+  "telegram-setup":
+    "You set up a Telegram bot for your manager, or route its chats to agents",
   "ask-links":
     "Your ask's button opens an office page or a page outside the office",
   "os-user-asks": "You need a member's own OS user turned on or off",
@@ -102,6 +104,7 @@ export const AGENT_REFERENCE_SUBPAGES: Readonly<
   "sign-in-asks": "asks",
   "secret-exchange": "connections",
   "discord-setup": "messaging",
+  "telegram-setup": "messaging",
   "ask-links": "asks",
   "os-user-asks": "asks",
   "browser-files": "browser",
@@ -271,6 +274,13 @@ export const AGENT_ROUTE_REFERENCE_TOPICS: Readonly<
   "discordRoutes.create": "discord-setup",
   "discordRoutes.update": "discord-setup",
   "discordRoutes.delete": "discord-setup",
+  "telegram.status": "telegram-setup",
+  "telegram.disconnect": "telegram-setup",
+  "telegram.chats": "telegram-setup",
+  "telegramRoutes.list": "telegram-setup",
+  "telegramRoutes.create": "telegram-setup",
+  "telegramRoutes.update": "telegram-setup",
+  "telegramRoutes.delete": "telegram-setup",
   "pager.raise": "pager",
   "pager.list": "pager",
   "pager.get": "pager",

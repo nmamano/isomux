@@ -1048,6 +1048,17 @@ const ROUTE_LABELS: Array<[string, string, RouteLabelKey]> = [
   ["POST", "/api/discord/routes", "apiCall.messaging.discordRoutesCreate"],
   ["PATCH", "/api/discord/routes/*", "apiCall.messaging.discordRoutesUpdate"],
   ["DELETE", "/api/discord/routes/*", "apiCall.messaging.discordRoutesDelete"],
+  ["GET", "/api/telegram", "apiCall.messaging.telegramStatus"],
+  ["DELETE", "/api/telegram", "apiCall.messaging.telegramDisconnect"],
+  ["GET", "/api/telegram/chats", "apiCall.messaging.telegramChats"],
+  ["GET", "/api/telegram/routes", "apiCall.messaging.telegramRoutesList"],
+  ["POST", "/api/telegram/routes", "apiCall.messaging.telegramRoutesCreate"],
+  ["PATCH", "/api/telegram/routes/*", "apiCall.messaging.telegramRoutesUpdate"],
+  [
+    "DELETE",
+    "/api/telegram/routes/*",
+    "apiCall.messaging.telegramRoutesDelete",
+  ],
   // Per-user Skill-menu counters (reachable by privileged agent tokens).
   ["GET", "/api/skill-usage", "apiCall.skillUsage.read"],
   // The Skills page routes (server/agent-reference/skills.md).

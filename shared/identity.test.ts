@@ -33,7 +33,7 @@ describe("formatMessagingSenderPrefix", () => {
     expect(formatMessagingSenderPrefix("whatsapp", "Mom")).toBe(
       '[WhatsApp "Mom"]',
     );
-    expect(formatMessagingSenderPrefix("telegram", "Mom")).toBe(
+    expect(formatMessagingSenderPrefix("carrier-pigeon", "Mom")).toBe(
       '[Messaging "Mom"]',
     );
     // An id that is a name on Object.prototype is no app either.

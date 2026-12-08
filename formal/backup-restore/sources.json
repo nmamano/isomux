@@ -3,7 +3,7 @@
     {
       "path": "server/backup-exclusions.ts",
       "symbols": {
-        "BACKUP_EXCLUSIONS": "301f0618844099de438842e13c529f906bc817c059b799f310959b847cd02763"
+        "BACKUP_EXCLUSIONS": "7da67d47d8ee0c45f872b40c07f6bae0f8bcec4a4dae49e1c9ebc4bd11cc389c"
       }
     },
     {
@@ -25,7 +25,7 @@
       "path": "server/office-users-routes.ts",
       "symbols": {
         "archivedConnectionsOf": "6f6676039bfd97ca6489877cd808868603cb825a5a2c210c8db31da20ea99d96",
-        "createUsersRoutes": "d3aaf8536ba9473d5a352872b1ad5b1161efbc36a070ae84f7c5b8071397c1de"
+        "createUsersRoutes": "f77e2fd06af3a5b3a070fb632057f7c5b2171ccf198bfcf3c4c54f547158bc66"
       }
     },
     {

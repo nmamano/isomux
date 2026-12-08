@@ -1727,6 +1727,27 @@ Cosas que puedes hacer por él:
     "Este agente tiene una shell. Cualquiera que pueda publicar aquí puede pedirle que ejecute comandos.",
   "integrations.discord.routes.error.taken":
     "Este lugar ya tiene una ruta, o la lista está llena.",
+  "integrations.telegram.steps":
+    "En Telegram, envía /newbot a <link>@BotFather</link> y copia aquí el token que te da.",
+  "integrations.telegram.reason.tokenRefused":
+    "Telegram rechazó el token del bot. Pide un token nuevo a @BotFather y haz clic en Conectar de nuevo.",
+  "integrations.telegram.reason.conflict":
+    "Otro programa lee los mensajes de este bot. Detenlo y haz clic en Conectar de nuevo.",
+  "integrations.telegram.error.tokenRefused": "Telegram rechazó este token.",
+  "integrations.telegram.error.checkFailed":
+    "Telegram no pudo comprobar este token. Inténtalo de nuevo.",
+  "integrations.telegram.routes.hint":
+    "Los mensajes de estos chats van al agente que elijas.",
+  "integrations.telegram.routes.chat": "Chat",
+  "integrations.telegram.routes.chatPrompt": "Elige un chat",
+  "integrations.telegram.routes.noChats":
+    "Aún no hay ningún chat para enrutar. Escribe al bot, o añádelo a un grupo, y vuelve a hacer clic en Añadir una ruta.",
+  "integrations.telegram.routes.privacyHint":
+    "En un grupo, el bot solo ve comandos y respuestas a él. Para que vea todos los mensajes, desactiva su privacidad con /setprivacy en @BotFather y vuelve a añadirlo al grupo, o hazlo administrador del grupo.",
+  "integrations.telegram.routes.shellWarning":
+    "Este agente tiene una shell. Cualquiera que pueda escribir en este chat puede pedirle que ejecute comandos.",
+  "integrations.telegram.routes.error.taken":
+    "Este chat ya tiene una ruta, o la lista está llena.",
   "integrations.tabs.voice": "Voz",
   "integrations.tabs.github": "Incidencias de GitHub",
   "integrations.tabIntro.providers":
@@ -2628,6 +2649,15 @@ Cosas que puedes hacer por él:
     "{member} gestiona este agente. Los miembros que pueden abrirlo pueden leer los mensajes de este lugar.",
   "asks.action.discordOtherMember":
     "Solo {member} puede elegir el lugar y aplicar.",
+  "asks.action.telegramNoMatch":
+    "Tu bot de Telegram no ha visto ningún chat que coincida con {name}. Primero escribe al bot en ese chat.",
+  "asks.action.telegramChatPrompt": "Elige un chat",
+  "asks.action.telegramMoves":
+    "Ahora este chat va a {agent}. Aplicar lo mueve.",
+  "asks.action.telegramManager":
+    "{member} gestiona este agente. Los miembros que pueden abrirlo pueden leer los mensajes de este chat.",
+  "asks.action.telegramOtherMember":
+    "Solo {member} puede elegir el chat y aplicar.",
   "asks.action.routeName": "{app}: {name}",
   "asks.action.routeGone": "Esta ruta ya no existe.",
   "asks.action.routeOtherMember": "Solo {member} puede aplicar.",
@@ -3012,6 +3042,13 @@ Cosas que puedes hacer por él:
   "apiCall.messaging.discordRoutesCreate": "Añadir ruta de Discord",
   "apiCall.messaging.discordRoutesUpdate": "Cambiar ruta de Discord",
   "apiCall.messaging.discordRoutesDelete": "Quitar ruta de Discord",
+  "apiCall.messaging.telegramStatus": "Leer bot de Telegram",
+  "apiCall.messaging.telegramDisconnect": "Desconectar bot de Telegram",
+  "apiCall.messaging.telegramChats": "Listar chats de Telegram",
+  "apiCall.messaging.telegramRoutesList": "Listar rutas de Telegram",
+  "apiCall.messaging.telegramRoutesCreate": "Añadir ruta de Telegram",
+  "apiCall.messaging.telegramRoutesUpdate": "Cambiar ruta de Telegram",
+  "apiCall.messaging.telegramRoutesDelete": "Quitar ruta de Telegram",
   "apiCall.webhooks.read": "Leer un webhook",
   "apiCall.webhooks.update": "Actualizar el webhook",
   "apiCall.webhooks.delete": "Eliminar el webhook",
@@ -3109,6 +3146,7 @@ Cosas que puedes hacer por él:
   "cards.secretRequest.variableHint":
     "El valor no entra en el chat. Los agentes reciben la variable en su próximo inicio.",
   "cards.secretRequest.discordBotTitle": "Solicitud de bot de Discord",
+  "cards.secretRequest.telegramBotTitle": "Solicitud de bot de Telegram",
   "cards.secretRequest.discordBotAppSteps":
     "El agente creó el bot. En su <link>página Bot</link>, haz clic en Reset Token y luego en Copy, y pega aquí el token.",
   "cards.secretRequest.discordBotHint":
@@ -4531,6 +4569,8 @@ Cosas que puedes hacer por él:
     "Servidor MCP {name} añadido a los servidores MCP de {member}.",
   "systemEntries.secretRequest.discordBotConnected":
     "Bot de Discord {bot} conectado para {member}.",
+  "systemEntries.secretRequest.telegramBotConnected":
+    "Bot de Telegram {bot} conectado para {member}.",
   "systemEntries.stepAsk.providerSignedIn": "Sesión iniciada en {provider}.",
   "systemEntries.stepAsk.providerSignedInOffice":
     "Sesión iniciada en la cuenta de {provider} de la oficina.",
@@ -4588,6 +4628,8 @@ Cosas que puedes hacer por él:
     "Línea añadida a las instrucciones.",
   "systemEntries.stepAsk.discordRouted":
     "El lugar de Discord {place} ahora va a {agent}.",
+  "systemEntries.stepAsk.telegramRouted":
+    "El chat de Telegram {chat} ahora va a {agent}.",
   "systemEntries.secretRequest.declined": "Solicitud de {name} rechazada.",
   "systemEntries.secretRequest.passedOn":
     "{previous} pasó {name} a {member} para {app}.",

@@ -1,7 +1,8 @@
-// The data the whatsapp-route and discord-route ask cards read (task
-// 33210f25), and the messaging-route card of each app (task 2ff2729f): the
-// viewer's WhatsApp chats and rows, and their Discord bots, the servers each
-// bot sees and their routes. A card cannot know its shape
+// The data the whatsapp-route, discord-route and telegram-route ask cards
+// read (task 33210f25), and the messaging-route card of each app (task
+// 2ff2729f): the viewer's WhatsApp chats and rows, their Discord bots, the
+// servers each bot sees and their routes, and the chats their Telegram bot
+// has seen and their Telegram routes. A card cannot know its shape
 // before this lands (a chat picker, a "moves" line, the current values), so
 // the reads happen once per viewer, at boot when the viewer has an open ask of
 // that kind (useRouteAskPrefetch), and the cards draw what is held at once.
@@ -29,6 +30,7 @@ import type {
   DiscordGuildSeen,
   DiscordRoute,
 } from "../shared/discord.ts";
+import type { TelegramChatSeen, TelegramRoute } from "../shared/telegram.ts";
 
 export interface WhatsAppRouteData {
   chats: WhatsAppChatSeen[];
@@ -44,6 +46,11 @@ export interface DiscordRouteBot {
 export interface DiscordRouteData {
   bots: DiscordRouteBot[];
   routes: DiscordRoute[];
+}
+
+export interface TelegramRouteData {
+  chats: TelegramChatSeen[];
+  routes: TelegramRoute[];
 }
 
 export type RouteDataState<T> =
@@ -177,6 +184,17 @@ const discord = makeStore<DiscordRouteData>(async (held) => {
   return { bots, routes: settled(routes, held?.routes) };
 });
 
+const telegram = makeStore<TelegramRouteData>(async (held) => {
+  const [chats, routes] = await Promise.allSettled([
+    apiFetch<TelegramChatSeen[]>("GET", "/api/telegram/chats"),
+    apiFetch<TelegramRoute[]>("GET", "/api/telegram/routes"),
+  ]);
+  return {
+    chats: settled(chats, held?.chats),
+    routes: settled(routes, held?.routes),
+  };
+});
+
 /** Start a read of the viewer's WhatsApp chats and rows, unless one for that
  *  viewer is in flight. */
 export function loadWhatsAppRouteData(viewerId: string): void {
@@ -187,6 +205,12 @@ export function loadWhatsAppRouteData(viewerId: string): void {
  *  unless one for that viewer is in flight. */
 export function loadDiscordRouteData(viewerId: string): void {
   load(discord, viewerId);
+}
+
+/** Start a read of the chats the viewer's Telegram bot has seen and their
+ *  routes, unless one for that viewer is in flight. */
+export function loadTelegramRouteData(viewerId: string): void {
+  load(telegram, viewerId);
 }
 
 /** The held WhatsApp data for the viewer, or null until the first read lands.
@@ -205,6 +229,13 @@ export function useDiscordRouteData(
   return useRouteData(discord, viewerId);
 }
 
+/** As useWhatsAppRouteData, for Telegram. */
+export function useTelegramRouteData(
+  viewerId: string | null,
+): TelegramRouteData | null {
+  return useRouteData(telegram, viewerId);
+}
+
 /** Mounted once, by App: start each kind's read when the viewer has an open
  *  ask of that kind of their own. Keyed on that per-kind boolean and the
  *  viewer id, so an unrelated asks delta starts no read. */
@@ -212,7 +243,7 @@ export function useRouteAskPrefetch(): void {
   const { asks, sessionContext } = useAppState();
   const viewerId = sessionContext?.userId ?? null;
   // A messaging-route ask (task 2ff2729f) reads the data of its app.
-  const owns = (kind: string, app: "whatsapp" | "discord") =>
+  const owns = (kind: string, app: "whatsapp" | "discord" | "telegram") =>
     viewerId !== null &&
     asks.some(
       (e) =>
@@ -222,17 +253,22 @@ export function useRouteAskPrefetch(): void {
     );
   const wantWhatsApp = owns("whatsapp-route", "whatsapp");
   const wantDiscord = owns("discord-route", "discord");
+  const wantTelegram = owns("telegram-route", "telegram");
   useEffect(() => {
     if (viewerId !== null && wantWhatsApp) loadWhatsAppRouteData(viewerId);
   }, [viewerId, wantWhatsApp]);
   useEffect(() => {
     if (viewerId !== null && wantDiscord) loadDiscordRouteData(viewerId);
   }, [viewerId, wantDiscord]);
+  useEffect(() => {
+    if (viewerId !== null && wantTelegram) loadTelegramRouteData(viewerId);
+  }, [viewerId, wantTelegram]);
 }
 
-/** Tests: back to empty for both kinds, in-flight reads dropped. */
+/** Tests: back to empty for every kind, in-flight reads dropped. */
 export function resetRouteAskData(): void {
   setState(whatsapp, { state: "empty" });
   setState(discord, { state: "empty" });
+  setState(telegram, { state: "empty" });
 }
 resetBetweenTestFiles(resetRouteAskData);

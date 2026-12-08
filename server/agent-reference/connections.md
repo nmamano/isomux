@@ -28,7 +28,7 @@ For a secret that an app reads from its environment, add `app` with the app's na
 
 The route answers `{requestId}`. End your turn and wait. To withdraw the request, delete its ask. An Isomux notice tells you when the member saves or declines. A saved secret's variable holds its placeholder from your next start.
 
-In the asks list, a secret request has `secret: {requestId, kind?, scope, name, hosts, form, exchange?, reason, link?, app?, url?, secret?, oauth?, applicationId?, ownerUserId?, answerUserId?}`, and its prompt is the reason. `kind` is `variable`, `mcp-server` or `discord-bot` for those requests, and absent for a secret. The member answers it in its masked form, not with a reply. You cannot edit it, but you can delete it to withdraw the request. An office secret request has no `memberUserId`. It goes to the office owner in `answerUserId`, who is its `member`; without one it goes to every office owner, and `member` is null.
+In the asks list, a secret request has `secret: {requestId, kind?, scope, name, hosts, form, exchange?, reason, link?, app?, url?, secret?, oauth?, applicationId?, ownerUserId?, answerUserId?}`, and its prompt is the reason. `kind` is `variable`, `mcp-server`, `discord-bot` or `telegram-bot` for those requests, and absent for a secret. The member answers it in its masked form, not with a reply. You cannot edit it, but you can delete it to withdraw the request. An office secret request has no `memberUserId`. It goes to the office owner in `answerUserId`, who is its `member`; without one it goes to every office owner, and `member` is null.
 
 To ask a member to set a variable or add an MCP server, fetch the `variable-requests` page.
 

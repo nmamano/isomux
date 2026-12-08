@@ -1001,6 +1001,15 @@ describe("privileged agents", () => {
           "discordRoutes.create",
           "discordRoutes.update",
           "discordRoutes.delete",
+          // The member's Telegram bot and routes, as Discord's (task
+          // efd4f9dd).
+          "telegram.status",
+          "telegram.disconnect",
+          "telegram.chats",
+          "telegramRoutes.list",
+          "telegramRoutes.create",
+          "telegramRoutes.update",
+          "telegramRoutes.delete",
         ].sort(),
       );
     });

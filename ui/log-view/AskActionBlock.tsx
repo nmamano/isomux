@@ -27,8 +27,11 @@
 // Task 386ec4d6: one place of the member's Discord bots routed to an agent
 // (discord-route), the same way: the member picks one of the channels,
 // categories and servers whose name matches.
+// Task efd4f9dd: one chat of the member's Telegram bot routed to an agent
+// (telegram-route), the same way: the member picks one of the chats the bot
+// has seen whose title matches.
 // Task 2ff2729f: some settings of one existing route of the member, in
-// either app (messaging-route), read from the same held route data; and the
+// any app (messaging-route), read from the same held route data; and the
 // ages of the daily automatic cleanup (storage-retention).
 // Task 8852553c: a member's sign-in link given another 3 days
 // (sign-in-link-extend) and a member's avatar (member-avatar).
@@ -54,6 +57,11 @@ import {
   type DiscordRoute as DiscordRouteWire,
   type DiscordRouteTrigger,
 } from "../../shared/discord.ts";
+import type {
+  TelegramReplyMode,
+  TelegramRoute as TelegramRouteWire,
+} from "../../shared/telegram.ts";
+import { chatNameMatches } from "../../shared/whatsapp.ts";
 import type { ActionStepRequest } from "../../shared/types.ts";
 import type { MemberViewList } from "../../shared/action-steps.ts";
 import {
@@ -92,6 +100,7 @@ import { SUPPORTED_LANGUAGES } from "../../shared/languages.ts";
 import { DEFAULT_VOICE_NAME } from "../../shared/voice.ts";
 import {
   useDiscordRouteData,
+  useTelegramRouteData,
   useWhatsAppRouteData,
 } from "../route-ask-data.ts";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
@@ -126,6 +135,7 @@ export function actionButtonKey(step: ActionStepRequest): PlainMessageKey {
     case "messaging-route":
     case "whatsapp-route":
     case "discord-route":
+    case "telegram-route":
       return "asks.action.apply";
     case "sign-in-link":
       return "asks.action.button.signInLink";
@@ -361,6 +371,14 @@ function routeNow(r: DiscordRouteWire): Record<string, unknown> {
     react: r.react === true,
   };
 }
+function telegramRouteNow(r: TelegramRouteWire): Record<string, unknown> {
+  return {
+    name: r.name,
+    agentId: r.agentId,
+    replyMode: r.replyMode,
+    prefix: r.prefix ?? "",
+  };
+}
 function rowNow(r: WhatsAppRoute): Record<string, unknown> {
   return {
     name: r.name,
@@ -483,6 +501,30 @@ export function AskActionBlock({
   const dcChosen =
     (dcPick !== null && dcPlaces.find((p) => placeKey(p) === dcPick)) ||
     (dcPlaces.length === 1 ? dcPlaces[0] : null);
+  // A telegram-route step reads the chats the viewer's bot has seen and
+  // their routes, so only the member the ask is for reads them, as for
+  // WhatsApp.
+  const tgMember =
+    (step.kind === "telegram-route" ||
+      (step.kind === "messaging-route" && step.app === "telegram")) &&
+    !!memberUserId &&
+    viewerId === memberUserId;
+  const tgData = useTelegramRouteData(tgMember ? viewerId : null);
+  const tgChats = tgData?.chats ?? null;
+  const tgRoutes = tgData?.routes ?? [];
+  const [tgPick, setTgPick] = useState<string | null>(null);
+  // The chats whose title holds the step's name (the server's rule,
+  // step-asks-messaging.ts).
+  const tgCandidates =
+    step.kind === "telegram-route" && tgChats
+      ? tgChats.filter((c) => chatNameMatches(c.title, step.chatName))
+      : [];
+  const tgChosen =
+    tgPick !== null && tgCandidates.some((c) => c.chat === tgPick)
+      ? tgPick
+      : tgCandidates.length === 1
+        ? tgCandidates[0].chat
+        : null;
   useEffect(() => {
     if (!read) return;
     let live = true;
@@ -719,17 +761,19 @@ export function AskActionBlock({
             : undefined
           : step.kind === "whatsapp-route"
             ? { chat: waChosen }
-            : step.kind === "instructions-line"
-              ? // The line as the card shows it: a changed rule is refused.
-                { scope: step.scope, line: step.line }
-              : step.kind === "discord-route" && dcChosen
-                ? {
-                    botId: dcChosen.botId,
-                    guildId: dcChosen.guildId,
-                    scope: dcChosen.scope,
-                    targetId: dcChosen.targetId,
-                  }
-                : undefined,
+            : step.kind === "telegram-route"
+              ? { chat: tgChosen }
+              : step.kind === "instructions-line"
+                ? // The line as the card shows it: a changed rule is refused.
+                  { scope: step.scope, line: step.line }
+                : step.kind === "discord-route" && dcChosen
+                  ? {
+                      botId: dcChosen.botId,
+                      guildId: dcChosen.guildId,
+                      scope: dcChosen.scope,
+                      targetId: dcChosen.targetId,
+                    }
+                  : undefined,
       );
       // Through the store, as this card may be gone: the ask closed as the
       // link or token was made.
@@ -2139,15 +2183,26 @@ export function AskActionBlock({
   // (the default when the route stores no key) and the one asked. Only the
   // member reads their routes; a route their list no longer has is gone.
   function messagingRouteView(s: Step<"messaging-route">): ActionView {
-    const isMember = s.app === "discord" ? dcMember : waMember;
+    const isMember =
+      s.app === "discord"
+        ? dcMember
+        : s.app === "telegram"
+          ? tgMember
+          : waMember;
     const list: { id: string }[] | null =
-      s.app === "discord" ? (dcData?.routes ?? null) : waRows;
+      s.app === "discord"
+        ? (dcData?.routes ?? null)
+        : s.app === "telegram"
+          ? (tgData?.routes ?? null)
+          : waRows;
     const found = list?.find((r) => r.id === s.routeId);
     const now: Record<string, unknown> | null = !found
       ? null
       : s.app === "discord"
         ? routeNow(found as DiscordRouteWire)
-        : rowNow(found as WhatsAppRoute);
+        : s.app === "telegram"
+          ? telegramRouteNow(found as TelegramRouteWire)
+          : rowNow(found as WhatsAppRoute);
     const onOff = (v: unknown) => t(v ? "asks.action.on" : "asks.action.off");
     const agentName = (id: unknown) =>
       agents.find((a) => a.id === id)?.name ?? String(id);
@@ -2238,7 +2293,9 @@ export function AskActionBlock({
           {t(
             dc
               ? "integrations.discord.routes.shellWarning"
-              : "integrations.whatsapp.rows.shellWarning",
+              : s.app === "telegram"
+                ? "integrations.telegram.routes.shellWarning"
+                : "integrations.whatsapp.rows.shellWarning",
           )}
         </div>,
       );
@@ -2253,7 +2310,7 @@ export function AskActionBlock({
     const routeName = (found as { name?: string } | undefined)?.name;
     return {
       name: t("asks.action.routeName", {
-        app: dc ? "Discord" : "WhatsApp",
+        app: dc ? "Discord" : s.app === "telegram" ? "Telegram" : "WhatsApp",
         name: routeName ?? s.routeId,
       }),
       rows: Object.entries(s.set).map(([key, value]) => ({
@@ -2535,6 +2592,159 @@ export function AskActionBlock({
     };
   }
 
+  // The chat picked (one of the chats the bot has seen whose title matches),
+  // and the agent, the replies and the prefix: the value now when the chat
+  // has a route, and the one asked.
+  function telegramRouteView(s: Step<"telegram-route">): ActionView {
+    const target = agents.find((a) => a.id === s.agentId);
+    const agentName = (id: string) =>
+      agents.find((a) => a.id === id)?.name ?? id;
+    const route = tgChosen
+      ? tgRoutes.find((r) => r.chat === tgChosen)
+      : undefined;
+    const chatTitle = (chat: string) =>
+      tgChats?.find((c) => c.chat === chat)?.title ?? chat;
+    const repliesLabel = (v: TelegramReplyMode): Value => ({
+      value: v,
+      label: t(
+        v === "bot"
+          ? "integrations.discord.routes.replies.bot"
+          : v === "read"
+            ? "integrations.discord.routes.replies.read"
+            : "integrations.discord.routes.replies.ask",
+      ),
+    });
+    const prefixLabel = (v: string | undefined): Value => ({
+      value: v ?? "",
+      label: v ?? t("asks.action.off"),
+    });
+    const rows: Row[] = [
+      {
+        key: "agent",
+        label: t("integrations.whatsapp.rows.agent"),
+        ...(route
+          ? {
+              current: {
+                value: route.agentId,
+                label: agentName(route.agentId),
+              },
+            }
+          : {}),
+        requested: { value: s.agentId, label: target?.name ?? s.agentId },
+      },
+      {
+        key: "replies",
+        label: t("integrations.discord.routes.replies"),
+        ...(route ? { current: repliesLabel(route.replyMode) } : {}),
+        requested: repliesLabel(s.replyMode ?? "ask"),
+      },
+      ...(s.prefix || route?.prefix
+        ? [
+            {
+              key: "prefix",
+              label: t("integrations.whatsapp.rows.prefix"),
+              ...(route ? { current: prefixLabel(route.prefix) } : {}),
+              requested: prefixLabel(s.prefix),
+            },
+          ]
+        : []),
+    ];
+    const member = memberUserId ? memberById(memberUserId) : undefined;
+    const manager =
+      target?.userId && target.userId !== memberUserId
+        ? memberById(target.userId)
+        : undefined;
+    const lines: ReactNode[] = [];
+    if (manager)
+      lines.push(
+        <div key="manager" data-ask-action-tg-manager="" style={muted}>
+          {rich("asks.action.telegramManager", {
+            member: <Data>{manager.name}</Data>,
+          })}
+        </div>,
+      );
+    // No chat matches: Apply cannot run, so the blocker is the one coloured
+    // line.
+    const tgNone = tgMember && tgChats !== null && tgCandidates.length === 0;
+    if (target && !belowStandard(agentAccessOf(target)) && !tgNone)
+      lines.push(
+        <div
+          key="shell"
+          data-ask-action-tg-shell=""
+          style={{ ...muted, color: "var(--orange-text)" }}
+        >
+          {t("integrations.telegram.routes.shellWarning")}
+        </div>,
+      );
+    if (!tgMember)
+      lines.push(
+        <div key="other" data-ask-action-tg-other="" style={muted}>
+          {rich("asks.action.telegramOtherMember", {
+            member: member ? <Data>{member.name}</Data> : "",
+          })}
+        </div>,
+      );
+    else if (tgNone)
+      lines.push(
+        <div
+          key="none"
+          data-ask-action-tg-none=""
+          data-ask-action-blocker=""
+          style={blocker}
+        >
+          {rich("asks.action.telegramNoMatch", {
+            name: <Data>{s.chatName}</Data>,
+          })}
+        </div>,
+      );
+    else if (tgCandidates.length > 1)
+      lines.push(
+        <fieldset
+          key="pick"
+          data-ask-action-tg-pick=""
+          style={{ border: "none", margin: "4px 0 0", padding: 0 }}
+        >
+          <legend style={muted}>{t("asks.action.telegramChatPrompt")}</legend>
+          {tgCandidates.map((c) => (
+            <label
+              key={c.chat}
+              style={{ display: "flex", gap: 6, alignItems: "baseline" }}
+            >
+              <input
+                type="radio"
+                name={`ask-${askId}-chat`}
+                value={c.chat}
+                checked={tgChosen === c.chat}
+                onChange={() => setTgPick(c.chat)}
+              />
+              <span {...noTranslate()}>{c.title}</span>
+            </label>
+          ))}
+        </fieldset>,
+      );
+    if (route && route.agentId !== s.agentId)
+      lines.push(
+        <div key="moves" data-ask-action-tg-moves="" style={muted}>
+          {rich("asks.action.telegramMoves", {
+            agent: <Data>{agentName(route.agentId)}</Data>,
+          })}
+        </div>,
+      );
+    return {
+      name: `Telegram: ${tgChosen ? chatTitle(tgChosen) : s.chatName}`,
+      loading: tgMember && tgChats === null,
+      rows,
+      lines,
+      marks: {
+        "data-ask-action-agent": s.agentId,
+        ...(tgChosen ? { "data-ask-action-chat-picked": tgChosen } : {}),
+      },
+      gone: target ? null : t("asks.action.gone"),
+      noApply: !tgMember,
+      waiting: tgChosen === null,
+    };
+  }
+
   const view = (() => {
     switch (step.kind) {
       case "agent-access":
@@ -2584,6 +2794,8 @@ export function AskActionBlock({
         return whatsappRouteView(step);
       case "discord-route":
         return discordRouteView(step);
+      case "telegram-route":
+        return telegramRouteView(step);
       case "messaging-route":
         return messagingRouteView(step);
       case "storage-retention":

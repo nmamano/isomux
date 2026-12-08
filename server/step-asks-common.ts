@@ -155,6 +155,7 @@ export const STEP_FAMILY = {
   "storage-retention": "office",
   "instructions-line": "office",
   "discord-route": "messaging",
+  "telegram-route": "messaging",
   "whatsapp-route": "messaging",
   "messaging-route": "messaging",
 } as const satisfies Record<AskStep["kind"], StepFamilyName>;

@@ -76,6 +76,7 @@ import {
   type SecretStore,
 } from "./secret-store.ts";
 import type { DiscordConnectResult } from "./discord/supervisor.ts";
+import type { TelegramConnectResult } from "./telegram/supervisor.ts";
 
 export const SECRET_REQUEST_REASON_MAX = 500;
 // A sanity bound, not a quota: one agent rarely has more than one open.
@@ -117,6 +118,12 @@ export interface SecretRequestDeps {
     userId: string,
     token: string,
   ) => Promise<DiscordConnectResult>;
+  // Connects a Telegram bot for the member (supervisor.connect). Absent in
+  // a unit fixture with no Telegram: a save then fails as a refused check.
+  connectTelegramBot?: (
+    userId: string,
+    token: string,
+  ) => Promise<TelegramConnectResult>;
   // The outcome: a system line in the agent's chat, and the same line to the
   // agent as an office notice from the member who answered.
   settled: (
@@ -251,6 +258,7 @@ const KIND_NOUN = {
   variable: "variable",
   "mcp-server": "MCP server",
   "discord-bot": "Discord bot",
+  "telegram-bot": "Telegram bot",
 } as const;
 
 // The body keys an open takes, per kind.
@@ -283,13 +291,15 @@ const OPEN_KEYS = {
   // applicationId: the application the agent made in the member's browser
   // (task f242899f).
   "discord-bot": ["kind", "reason", "link", "applicationId"],
+  // The manager's own Telegram bot (task efd4f9dd), as a Discord bot.
+  "telegram-bot": ["kind", "reason", "link"],
 } as const satisfies Record<string, readonly string[]>;
 
 // The open body that asks again for `request` (a manager change, task
 // cf032293): the fields the agent sent, by kind (OPEN_KEYS), without
 // `member` and `scope`, so the new manager answers a personal request.
-// Null for a Discord bot request (only withdrawn) and a kind this release
-// does not know.
+// Null for a Discord or Telegram bot request (only withdrawn) and a kind
+// this release does not know.
 function openBodyOf(request: SecretAskRequest): Record<string, unknown> | null {
   const common = {
     name: request.name,
@@ -327,7 +337,7 @@ export interface ManagerMoveRequests {
   reopened: { name: string; app?: string }[];
   // Refused by open() (exists, clash, ...): with the refusal code.
   notReopened: { name: string; app?: string; code: string }[];
-  // A Discord bot request of the old manager was withdrawn.
+  // A Discord or Telegram bot request of the old manager was withdrawn.
   withdrawnBot: boolean;
   // The secrets the previous manager was asked to pass on (task 65bfe3a8).
   passOn: { name: string; app: string }[];
@@ -341,8 +351,9 @@ const MEMBER_CODES = new Set([
   "member_not_allowed",
 ]);
 
-// A Discord bot request's fixed name: one open request per member.
+// A bot request's fixed name: one open request per member and app.
 const DISCORD_BOT_NAME = "Discord bot";
+const TELEGRAM_BOT_NAME = "Telegram bot";
 
 // A Discord id (a snowflake): 17 to 20 digits.
 const DISCORD_ID = /^\d{17,20}$/;
@@ -380,8 +391,8 @@ export function createSecretRequests(deps: SecretRequestDeps) {
     return deps.store.rotate(scope, name, value);
   }
 
-  // The Discord bot requests whose connect runs now: a second save or a
-  // decline waits for it (request_busy).
+  // The Discord and Telegram bot requests whose connect runs now: a second
+  // save or a decline waits for it (request_busy).
   const connecting = new Set<string>();
 
   const openRequests = (): SecretAsk[] =>
@@ -653,12 +664,13 @@ export function createSecretRequests(deps: SecretRequestDeps) {
     return { ok: true, name };
   }
 
-  // A Discord bot request's save: the token goes to the connect only. The
-  // connect awaits Discord, so the request is busy until it ends. On a
-  // refusal the ask stays for the member to type again. The ask may be gone
-  // when the connect ends (the agent withdrew it): the bot is connected, and
-  // the agent still hears of it.
+  // A Discord or Telegram bot request's save: the token goes to the connect
+  // only. The connect awaits the app, so the request is busy until it ends.
+  // On a refusal the ask stays for the member to type again. The ask may be
+  // gone when the connect ends (the agent withdrew it): the bot is
+  // connected, and the agent still hears of it.
   async function connectBot(
+    app: "discord" | "telegram",
     entry: SecretAsk,
     userId: string,
     ownerId: string,
@@ -670,16 +682,20 @@ export function createSecretRequests(deps: SecretRequestDeps) {
       return invalidRequest("value is required");
     const { requestId, name } = entry.secret;
     connecting.add(requestId);
-    let result: DiscordConnectResult;
+    const appName = app === "discord" ? "Discord" : "Telegram";
+    let result: DiscordConnectResult | TelegramConnectResult;
     try {
-      result = await deps.connectDiscordBot(ownerId, body.value);
+      result =
+        app === "discord"
+          ? await deps.connectDiscordBot(ownerId, body.value)
+          : await connectTelegram(ownerId, body.value);
     } catch {
-      console.error("[secret-requests] a Discord bot connect failed");
+      console.error(`[secret-requests] a ${appName} bot connect failed`);
       result = {
         ok: false,
         status: 400,
-        code: "check_failed",
-        error: "Discord could not check this token; try again",
+        code: app === "discord" ? "check_failed" : "telegram_check_failed",
+        error: `${appName} could not check this token; try again`,
       };
     } finally {
       connecting.delete(requestId);
@@ -696,13 +712,26 @@ export function createSecretRequests(deps: SecretRequestDeps) {
       entry.agentId,
       requestId,
       "saved",
-      msg("systemEntries.secretRequest.discordBotConnected", {
-        bot: result.bot.name,
-        member: deps.memberName(ownerId) ?? ownerId,
-      }),
+      msg(
+        app === "discord"
+          ? "systemEntries.secretRequest.discordBotConnected"
+          : "systemEntries.secretRequest.telegramBotConnected",
+        {
+          bot: result.bot.name,
+          member: deps.memberName(ownerId) ?? ownerId,
+        },
+      ),
       userId,
     );
     return { ok: true, name };
+  }
+
+  function connectTelegram(
+    userId: string,
+    token: string,
+  ): Promise<TelegramConnectResult> {
+    if (!deps.connectTelegramBot) throw new Error("no Telegram connect");
+    return deps.connectTelegramBot(userId, token);
   }
 
   const busy: SecretRequestFailure = {
@@ -858,10 +887,11 @@ export function createSecretRequests(deps: SecretRequestDeps) {
       kind !== "secret" &&
       kind !== "variable" &&
       kind !== "mcp-server" &&
-      kind !== "discord-bot"
+      kind !== "discord-bot" &&
+      kind !== "telegram-bot"
     )
       return invalidRequest(
-        "kind is secret, variable, mcp-server or discord-bot",
+        "kind is secret, variable, mcp-server, discord-bot or telegram-bot",
       );
     const allowed: readonly string[] = OPEN_KEYS[kind];
     if (!Object.keys(body).every((key) => allowed.includes(key)))
@@ -869,12 +899,12 @@ export function createSecretRequests(deps: SecretRequestDeps) {
     const managerId = deps.agentUserId(agentId);
     if (managerId === undefined)
       return { ok: false, status: 404, code: "not_found" };
-    if (kind === "discord-bot" && !managerId)
+    if ((kind === "discord-bot" || kind === "telegram-bot") && !managerId)
       return {
         ok: false,
         status: 409,
         code: "no_manager",
-        message: "this agent has no manager to connect a Discord bot for",
+        message: `this agent has no manager to connect a ${KIND_NOUN[kind]} for`,
       };
     const scopeName = body.scope ?? "personal";
     if (scopeName !== "personal" && scopeName !== "office")
@@ -1081,6 +1111,13 @@ export function createSecretRequests(deps: SecretRequestDeps) {
         kind,
         name: DISCORD_BOT_NAME,
         ...(applicationId !== undefined ? { applicationId } : {}),
+        ...OLDER_LOADER_FIELDS,
+      };
+    } else if (kind === "telegram-bot") {
+      secret = {
+        ...base,
+        kind,
+        name: TELEGRAM_BOT_NAME,
         ...OLDER_LOADER_FIELDS,
       };
     } else {
@@ -1374,10 +1411,16 @@ export function createSecretRequests(deps: SecretRequestDeps) {
       }
       if (request.kind === "pass-on")
         return passOn({ ...entry, secret: request }, userId, human, body);
-      if (request.kind === "discord-bot")
+      if (request.kind === "discord-bot" || request.kind === "telegram-bot")
         return scope.kind === "user"
-          ? connectBot(entry, userId as string, scope.userId, body)
-          : invalidRequest("a Discord bot request is personal");
+          ? connectBot(
+              request.kind === "discord-bot" ? "discord" : "telegram",
+              entry,
+              userId as string,
+              scope.userId,
+              body,
+            )
+          : invalidRequest("a bot request is personal");
       if (request.kind !== undefined) {
         const written =
           request.kind === "variable"

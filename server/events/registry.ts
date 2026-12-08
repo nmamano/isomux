@@ -32,6 +32,7 @@ import type { RoomSkin } from "../../shared/room-skins.ts";
 import type { RoomDecor } from "../../shared/room-decor.ts";
 import type { WhatsAppStatus } from "../../shared/whatsapp.ts";
 import type { DiscordBot } from "../../shared/discord.ts";
+import type { TelegramBot } from "../../shared/telegram.ts";
 import type {
   LogEntry,
   AgentInfo,
@@ -216,6 +217,7 @@ export interface EventPayloads {
   // Recipient-scoped (by userId): the member's own Discord bots and their
   // status (task 7fd44c30).
   discord_status: { bots: DiscordBot[] };
+  telegram_status: { bot: TelegramBot | null };
   // A room chat (task 5b055cf3): a post or an in-place edit (upsert by id), a
   // deletion, and the recipient's own read pointer moving on another device.
   room_chat_message: {
@@ -455,6 +457,10 @@ export const EVENT_REGISTRY = {
     projectionKey: { kind: "userId" },
   },
   discord_status: {
+    audience: "recipient-scoped",
+    projectionKey: { kind: "userId" },
+  },
+  telegram_status: {
     audience: "recipient-scoped",
     projectionKey: { kind: "userId" },
   },

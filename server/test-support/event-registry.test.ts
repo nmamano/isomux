@@ -60,6 +60,7 @@ const SPEC_AUDIENCES: Record<string, AudienceStrategy> = {
   whatsapp_status: "recipient-scoped",
   // The member's own Discord bots and their status (task 7fd44c30).
   discord_status: "recipient-scoped",
+  telegram_status: "recipient-scoped",
   editor_external_change: "recipient-scoped",
   // Editor file lifecycle (task 1ed49547): the watch's confirmed-deletion
   // push, same single-socket scoping as editor_external_change.

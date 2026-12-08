@@ -148,13 +148,18 @@ import {
   getProviderLayout,
   setAccountUsageLayout,
   setDiscordLayout,
+  setTelegramLayout,
   setEnterpriseLayout,
   setExternalAccessLayout,
   setMemberUsageLayout,
   setPagerLayout,
   setProviderLayout,
 } from "./device-settings.ts";
-import type { WhatsAppChatSeen, WhatsAppRoute } from "../shared/whatsapp.ts";
+import {
+  chatNameMatches,
+  type WhatsAppChatSeen,
+  type WhatsAppRoute,
+} from "../shared/whatsapp.ts";
 import {
   discordInviteUrl,
   type DiscordBotListed,
@@ -163,6 +168,12 @@ import {
   type DiscordRouteCreateReq,
   type DiscordRouteUpdateReq,
 } from "../shared/discord.ts";
+import type {
+  TelegramBot,
+  TelegramChatSeen,
+  TelegramRoute,
+  TelegramRouteCreateReq,
+} from "../shared/telegram.ts";
 
 // Every instruction layer's read answer: the text and its version.
 function demoInstructions(text: string | null) {
@@ -822,6 +833,7 @@ export function seedDemoHeldLayouts(): void {
     bots: demoDiscordBots.length,
     rows: demoDiscordBots.length ? demoDiscordRoutes.length : 0,
   });
+  setTelegramLayout({ bot: true, rows: demoTelegramRoutes.length });
   setPagerLayout({
     webhook: !!demoPagerSettingsOf(DEMO_USERNAME).webhookUrlMasked,
   });
@@ -2035,6 +2047,41 @@ let demoDiscordRoutes: DiscordRoute[] = [
   },
 ];
 
+// The visitor's Telegram bot (task efd4f9dd), for the Integrations Telegram
+// card and the telegram-route ask's card. Telegram never answers in the
+// demo: the bot shows connected and nothing is sent.
+const demoTelegramBot: TelegramBot = {
+  id: "7000000777",
+  username: "harbor_office_bot",
+  name: "Harbor Bot",
+  addedAt: Date.now() - 10 * 24 * 60 * 60_000,
+  status: { state: "connected" },
+};
+const demoTelegramChats: TelegramChatSeen[] = [
+  {
+    chat: "-1001000000777",
+    type: "supergroup",
+    title: "Harbor Beta Testers",
+    lastAt: Date.now() - 2 * 60 * 60_000,
+  },
+  {
+    chat: "700000123",
+    type: "private",
+    title: "Sam Rivera",
+    lastAt: Date.now() - 26 * 60 * 60_000,
+  },
+];
+let demoTelegramRoutes: TelegramRoute[] = [
+  {
+    id: "t_demo0001",
+    chat: "-1001000000777",
+    name: "Beta testers",
+    agentId: "demo-harbor-curator",
+    replyMode: "ask",
+    createdAt: Date.now() - 6 * 24 * 60 * 60_000,
+  },
+];
+
 // A demo route with an Integrations update applied: false and "" clear.
 function demoDiscordRouteUpdated(
   route: DiscordRoute,
@@ -2188,6 +2235,22 @@ function demoAskEntries(): AskMemberWire[] {
       step: {
         kind: "discord-route",
         placeName: "#bug-reports",
+        agentId: "demo-support",
+      },
+    },
+    // An action ask (task efd4f9dd): a Telegram chat routed to Support. One
+    // chat the bot has seen matches, and it has no route yet.
+    {
+      id: "dea0ac0e",
+      agentId: "demo-support",
+      memberUserId: member,
+      prompt:
+        "Can I take Sam's Telegram chat? I'll draft each reply for you to send.",
+      createdAt: now - 45_000,
+      updatedAt: now - 45_000,
+      step: {
+        kind: "telegram-route",
+        chatName: "Sam",
         agentId: "demo-support",
       },
     },
@@ -4348,6 +4411,34 @@ export async function demoApi(
       demoDiscordRoutes = [...demoDiscordRoutes, next];
       return next;
     }
+    // The Telegram card and the telegram-route ask's card: one demo bot
+    // (demoTelegramBot). Telegram cannot check a token from the demo.
+    case "GET /api/telegram":
+      return { ...demoTelegramBot };
+    case "GET /api/telegram/chats":
+      return [...demoTelegramChats];
+    case "GET /api/telegram/routes":
+      return [...demoTelegramRoutes];
+    case "POST /api/telegram":
+      throw new ApiError(
+        400,
+        "telegram_check_failed",
+        "no Telegram in the demo",
+      );
+    case "POST /api/telegram/routes": {
+      const req = (body ?? {}) as TelegramRouteCreateReq;
+      const next: TelegramRoute = {
+        id: `t_demo${String(demoTelegramRoutes.length + 1).padStart(4, "0")}`,
+        chat: req.chat,
+        name: req.name,
+        agentId: req.agentId,
+        replyMode: req.replyMode ?? "ask",
+        ...(req.prefix ? { prefix: req.prefix } : {}),
+        createdAt: Date.now(),
+      };
+      demoTelegramRoutes = [...demoTelegramRoutes, next];
+      return next;
+    }
     // "Changed for you": nobody changes the visitor's settings in the demo.
     case "GET /api/me/integration-changes":
       return { items: [] };
@@ -5538,6 +5629,31 @@ export async function demoApi(
     demoDiscordRoutes = demoDiscordRoutes.map((r) => (r.id === id ? next : r));
     return next;
   }
+  const tgRouteMatch = pathname.match(/^\/api\/telegram\/routes\/([^/]+)$/);
+  if (tgRouteMatch && (method === "PATCH" || method === "DELETE")) {
+    const id = decodeURIComponent(tgRouteMatch[1]);
+    const current = demoTelegramRoutes.find((r) => r.id === id);
+    if (!current) throw new ApiError(404, "not_found", "no such route");
+    if (method === "DELETE") {
+      demoTelegramRoutes = demoTelegramRoutes.filter((r) => r.id !== id);
+      return undefined;
+    }
+    const b = (body ?? {}) as Partial<TelegramRoute>;
+    const next: TelegramRoute = {
+      ...current,
+      ...(typeof b.name === "string" ? { name: b.name } : {}),
+      ...(typeof b.agentId === "string" ? { agentId: b.agentId } : {}),
+      ...(b.replyMode ? { replyMode: b.replyMode } : {}),
+    };
+    if (typeof b.prefix === "string") {
+      if (b.prefix) next.prefix = b.prefix;
+      else delete next.prefix;
+    }
+    demoTelegramRoutes = demoTelegramRoutes.map((r) =>
+      r.id === id ? next : r,
+    );
+    return next;
+  }
   // asks.runAction for a whatsapp-route step (task 0b53ff37): the picked
   // chat gets a row to the agent, or its row moves there, and the ask
   // closes, as the server's reconcile closes it. A discord-route step (task
@@ -5570,6 +5686,36 @@ export async function demoApi(
     if (step?.kind === "member-os-user") {
       demoRemoveAsk(found.entry.id, found.other !== null);
       return { action: step.on ? "enable" : "disable" };
+    }
+    if (step?.kind === "telegram-route") {
+      const chat = (body as { chat?: unknown } | null)?.chat;
+      const seen = demoTelegramChats.find((c) => c.chat === chat);
+      if (
+        typeof chat !== "string" ||
+        !seen ||
+        !chatNameMatches(seen.title, step.chatName)
+      )
+        throw new ApiError(400, "invalid_request", "Pick a chat.");
+      const row = demoTelegramRoutes.find((r) => r.chat === chat);
+      const settings = {
+        replyMode: step.replyMode ?? "ask",
+        ...(step.prefix ? { prefix: step.prefix } : {}),
+      };
+      const next: TelegramRoute = row
+        ? { ...row, agentId: step.agentId, ...settings }
+        : {
+            id: `t_demo${String(demoTelegramRoutes.length + 1).padStart(4, "0")}`,
+            chat,
+            name: seen.title,
+            agentId: step.agentId,
+            ...settings,
+            createdAt: Date.now(),
+          };
+      demoTelegramRoutes = row
+        ? demoTelegramRoutes.map((r) => (r.id === row.id ? next : r))
+        : [...demoTelegramRoutes, next];
+      demoRemoveAsk(found.entry.id, found.other !== null);
+      return next;
     }
     if (step?.kind === "discord-route") {
       const pick = (body ?? {}) as Partial<DiscordRoute>;

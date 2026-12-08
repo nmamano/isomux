@@ -36,6 +36,10 @@ import {
   InviteLink,
 } from "../integrations/DiscordSection.tsx";
 import { DISCORD_BOTS_MAX } from "../../shared/discord.ts";
+import {
+  TELEGRAM_CONNECT_ERROR,
+  TelegramSteps,
+} from "../integrations/TelegramSection.tsx";
 import { Choice } from "../integrations/kit.tsx";
 import {
   startMcpSignIn,
@@ -74,6 +78,8 @@ export function valueAskTitle(
     return t("cards.secretRequest.mcpServerTitle", { name });
   if (secret.kind === "discord-bot")
     return t("cards.secretRequest.discordBotTitle");
+  if (secret.kind === "telegram-bot")
+    return t("cards.secretRequest.telegramBotTitle");
   if (secret.kind === "pass-on")
     return t("cards.secretRequest.passOnTitle", {
       name,
@@ -276,6 +282,14 @@ export function SecretAskCard({
       const key = DISCORD_CONNECT_ERROR[caught.code];
       return key ? t(key) : t("settings.secrets.saveFailed");
     }
+    if (kind === "save" && secret.kind === "telegram-bot") {
+      if (!(caught instanceof ApiError))
+        return t("settings.secrets.saveFailed");
+      if (caught.code === "forbidden")
+        return t("cards.secretRequest.forbidden");
+      const key = TELEGRAM_CONNECT_ERROR[caught.code];
+      return key ? t(key) : t("settings.secrets.saveFailed");
+    }
     if (
       kind === "save" &&
       caught instanceof ApiError &&
@@ -316,7 +330,11 @@ export function SecretAskCard({
     if (secret.kind === "pass-on") return {};
     // A copy keeps its own hosts, form and exchange: the name alone.
     if (copying) return { copyFrom };
-    if (secret.kind === "variable" || secret.kind === "discord-bot")
+    if (
+      secret.kind === "variable" ||
+      secret.kind === "discord-bot" ||
+      secret.kind === "telegram-bot"
+    )
       return { value: value.trim() };
     if (secret.kind === "mcp-server")
       return auth === "oauth"
@@ -558,6 +576,21 @@ export function SecretAskCard({
               <InviteLink botId={secret.applicationId} />
             </div>
           )}
+        </>
+      ) : secret.kind === "telegram-bot" ? (
+        <>
+          <p style={hintStyle}>
+            <TelegramSteps />
+          </p>
+          <label style={{ display: "block", marginBottom: 8 }}>
+            <span style={dialogLabel}>{t("integrations.discord.token")}</span>
+            <MaskedInput
+              value={value}
+              style={dialogInput}
+              onChange={(event) => setValue(event.target.value)}
+            />
+          </label>
+          <p style={hintStyle}>{t("cards.secretRequest.discordBotHint")}</p>
         </>
       ) : secret.kind === "mcp-server" ? (
         <>

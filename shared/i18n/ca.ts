@@ -1728,6 +1728,28 @@ Coses que pots fer per ell:
     "Aquest agent té una shell. Qualsevol que pugui publicar aquí li pot demanar que executi ordres.",
   "integrations.discord.routes.error.taken":
     "Aquest lloc ja té una ruta, o la llista és plena.",
+  "integrations.telegram.steps":
+    "A Telegram, envia /newbot a <link>@BotFather</link> i copia aquí el token que et dona.",
+  "integrations.telegram.reason.tokenRefused":
+    "Telegram ha rebutjat el token del bot. Demana un token nou a @BotFather i fes clic a Connecta de nou.",
+  "integrations.telegram.reason.conflict":
+    "Un altre programa llegeix els missatges d'aquest bot. Atura'l i fes clic a Connecta de nou.",
+  "integrations.telegram.error.tokenRefused":
+    "Telegram ha rebutjat aquest token.",
+  "integrations.telegram.error.checkFailed":
+    "Telegram no ha pogut comprovar aquest token. Torna-ho a provar.",
+  "integrations.telegram.routes.hint":
+    "Els missatges d'aquests xats van a l'agent que triïs.",
+  "integrations.telegram.routes.chat": "Xat",
+  "integrations.telegram.routes.chatPrompt": "Tria un xat",
+  "integrations.telegram.routes.noChats":
+    "Encara no hi ha cap xat per enrutar. Escriu al bot, o afegeix-lo a un grup, i torna a fer clic a Afegeix una ruta.",
+  "integrations.telegram.routes.privacyHint":
+    "En un grup, el bot només veu ordres i respostes a ell. Perquè vegi tots els missatges, desactiva'n la privacitat amb /setprivacy a @BotFather i torna'l a afegir al grup, o fes-lo administrador del grup.",
+  "integrations.telegram.routes.shellWarning":
+    "Aquest agent té una shell. Qualsevol que pugui escriure en aquest xat li pot demanar que executi ordres.",
+  "integrations.telegram.routes.error.taken":
+    "Aquest xat ja té una ruta, o la llista és plena.",
   "integrations.tabs.voice": "Veu",
   "integrations.tabs.github": "Incidències de GitHub",
   "integrations.tabIntro.providers":
@@ -2632,6 +2654,14 @@ Coses que pots fer per ell:
     "{member} gestiona aquest agent. Els membres que el poden obrir poden llegir els missatges d'aquest lloc.",
   "asks.action.discordOtherMember":
     "Només {member} pot triar el lloc i aplicar.",
+  "asks.action.telegramNoMatch":
+    "El teu bot de Telegram no ha vist cap xat que coincideixi amb {name}. Primer escriu al bot en aquest xat.",
+  "asks.action.telegramChatPrompt": "Tria un xat",
+  "asks.action.telegramMoves": "Ara aquest xat va a {agent}. Aplica el mou.",
+  "asks.action.telegramManager":
+    "{member} gestiona aquest agent. Els membres que el poden obrir poden llegir els missatges d'aquest xat.",
+  "asks.action.telegramOtherMember":
+    "Només {member} pot triar el xat i aplicar.",
   "asks.action.routeName": "{app}: {name}",
   "asks.action.routeGone": "Aquesta ruta ja no existeix.",
   "asks.action.routeOtherMember": "Només {member} pot aplicar.",
@@ -3013,6 +3043,13 @@ Coses que pots fer per ell:
   "apiCall.messaging.discordRoutesCreate": "Afegir ruta de Discord",
   "apiCall.messaging.discordRoutesUpdate": "Canviar ruta de Discord",
   "apiCall.messaging.discordRoutesDelete": "Treure ruta de Discord",
+  "apiCall.messaging.telegramStatus": "Llegir bot de Telegram",
+  "apiCall.messaging.telegramDisconnect": "Desconnectar bot de Telegram",
+  "apiCall.messaging.telegramChats": "Llistar xats de Telegram",
+  "apiCall.messaging.telegramRoutesList": "Llistar rutes de Telegram",
+  "apiCall.messaging.telegramRoutesCreate": "Afegir ruta de Telegram",
+  "apiCall.messaging.telegramRoutesUpdate": "Canviar ruta de Telegram",
+  "apiCall.messaging.telegramRoutesDelete": "Treure ruta de Telegram",
   "apiCall.webhooks.read": "Llegir un webhook",
   "apiCall.webhooks.update": "Actualitzar el webhook",
   "apiCall.webhooks.delete": "Eliminar el webhook",
@@ -3109,6 +3146,7 @@ Coses que pots fer per ell:
   "cards.secretRequest.variableHint":
     "El valor no entra al xat. Els agents reben la variable al pròxim inici.",
   "cards.secretRequest.discordBotTitle": "Sol·licitud de bot de Discord",
+  "cards.secretRequest.telegramBotTitle": "Sol·licitud de bot de Telegram",
   "cards.secretRequest.discordBotAppSteps":
     "L'agent ha creat el bot. A la seva <link>pàgina Bot</link>, fes clic a Reset Token i després a Copy, i enganxa aquí el token.",
   "cards.secretRequest.discordBotHint":
@@ -4532,6 +4570,8 @@ Coses que pots fer per ell:
     "Servidor MCP {name} afegit als servidors MCP del membre {member}.",
   "systemEntries.secretRequest.discordBotConnected":
     "Bot de Discord {bot} connectat per al membre {member}.",
+  "systemEntries.secretRequest.telegramBotConnected":
+    "Bot de Telegram {bot} connectat per al membre {member}.",
   "systemEntries.stepAsk.providerSignedIn": "Sessió iniciada a {provider}.",
   "systemEntries.stepAsk.providerSignedInOffice":
     "Sessió iniciada al compte de {provider} de l'oficina.",
@@ -4588,6 +4628,8 @@ Coses que pots fer per ell:
     "Línia afegida a les instruccions.",
   "systemEntries.stepAsk.discordRouted":
     "El lloc de Discord {place} ara va a {agent}.",
+  "systemEntries.stepAsk.telegramRouted":
+    "El xat de Telegram {chat} ara va a {agent}.",
   "systemEntries.secretRequest.declined": "Sol·licitud de {name} rebutjada.",
   "systemEntries.secretRequest.passedOn":
     "{previous} ha passat {name} a {member} per a {app}.",

@@ -26,10 +26,12 @@ import {
   agentManager,
   discordRoutes,
   discordSupervisor,
+  telegramRoutes,
   whatsappRoutes,
   whatsappSupervisor,
 } from "./office-managers.ts";
 import { readBots } from "./discord/store.ts";
+import { readBot as readTelegramBot, readChatsSeen } from "./telegram/store.ts";
 import { STATE_ROOT } from "./config.ts";
 import { readLink } from "./whatsapp/store.ts";
 import {
@@ -168,6 +170,13 @@ export function officeStepRuns(deps: {
       routes: (userId) => discordRoutes.rows(userId),
       agentProblem: (userId, agentId) =>
         discordRoutes.agentProblem(userId, agentId),
+    },
+    telegram: {
+      connected: (userId) => readTelegramBot(STATE_ROOT, userId) !== null,
+      chatsSeen: (userId) => readChatsSeen(STATE_ROOT, userId),
+      routes: (userId) => telegramRoutes.rows(userId),
+      agentProblem: (userId, agentId) =>
+        telegramRoutes.agentProblem(userId, agentId),
     },
     whatsapp: {
       linked: (userId) => readLink(STATE_ROOT, userId) !== null,

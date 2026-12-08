@@ -1,0 +1,324 @@
+// The supervisor: one bot per member, one poll loop per bot.
+//
+// Telegram needs no child process and no QR handshake, so this is much smaller
+// than the Discord or WhatsApp supervisors: it keeps the token, starts and
+// stops the loop, routes what arrives, and reports a status the Integrations
+// card can show. A refused token or a second poller ends the loop for good and
+// the status says why, instead of restarting into the same refusal.
+//
+// A chat is only ever reached through its route: the inbound path asks for
+// the member's route of that chat, so a group the bot was added to later
+// reaches no agent until the member routes it. One bot belongs to one
+// member: two pollers of one bot split its updates.
+
+import type { Attachment } from "../../shared/types.ts";
+import type { TelegramApi, TelegramUpdate } from "./api.ts";
+import { createTelegramApi } from "./api.ts";
+import { buildTelegramBlock } from "./block.ts";
+import { formatMessagingSenderPrefix } from "../../shared/identity.ts";
+import { createTelegramInbound } from "./inbound.ts";
+import { createTelegramPollLoop, type TelegramPollLoop } from "./transport.ts";
+import type { TelegramClock } from "./transport.ts";
+import {
+  listBotMembers,
+  openSeenRing,
+  readBot,
+  readChatsSeen,
+  readOffset,
+  moveChatSeen,
+  rememberChatSeen,
+  removeBot,
+  writeBot,
+  writeOffset,
+  type StoredTelegramBot,
+} from "./store.ts";
+import {
+  TELEGRAM_APP,
+  type TelegramBot,
+  type TelegramBotReason,
+  type TelegramBotStatus,
+  type TelegramChatSeen,
+  type TelegramRoute,
+} from "../../shared/telegram.ts";
+
+// A connect as a telegram-bot request's save answers it (server/secret-
+// requests.ts), with the route's codes (telegramConnectFailure).
+export type TelegramConnectResult =
+  | { ok: true; bot: TelegramBot }
+  | { ok: false; status: 400 | 409; code: string; error: string };
+
+// A connect refused because another member's bot has this bot id.
+export class TelegramBotTakenError extends Error {
+  readonly code = "bot_taken";
+  constructor() {
+    super("another member connected this bot");
+    this.name = "TelegramBotTakenError";
+  }
+}
+
+export interface TelegramSupervisorDeps {
+  stateRoot: string;
+  clock: TelegramClock;
+  // The API client for a token; the tests pass one bound to a fake fetch.
+  api?: (token: string) => TelegramApi;
+  // Queues a data block, with the files the message carried, to the route's
+  // agent; false when the agent refused it.
+  deliver(
+    userId: string,
+    route: TelegramRoute,
+    text: string,
+    attachments: Attachment[],
+  ): boolean;
+  // The member's routes, read from the store by the routes module.
+  routes(userId: string): TelegramRoute[];
+  // Saves a file a chat sent in the agent's own files: the saved file, or
+  // null when it could not be saved.
+  saveFile(
+    agentId: string,
+    name: string,
+    bytes: Uint8Array,
+  ): Attachment | null | Promise<Attachment | null>;
+  // A group became a supergroup: the member's route of chat `from` moves to
+  // chat `to`.
+  moveChat(userId: string, from: string, to: string): void;
+  // The member's name for the block's head; the user id when absent.
+  memberName?(userId: string): string;
+  // The member's bot as it now stands, for the live event stream. Null means
+  // there is no bot any more.
+  emitStatus?(userId: string, bot: TelegramBot | null): void;
+  onError?(userId: string, error: unknown): void;
+  now(): number;
+}
+
+interface MemberRuntime {
+  bot: StoredTelegramBot;
+  api: TelegramApi;
+  loop: TelegramPollLoop;
+  status: TelegramBotStatus;
+}
+
+export interface TelegramSupervisor {
+  // Start a loop for every member with a stored bot.
+  boot(): void;
+  status(userId: string): TelegramBot | null;
+  // Validates the token with getMe, stores it, and starts the loop.
+  connect(userId: string, token: string): Promise<TelegramBot>;
+  disconnect(userId: string): void;
+  // Whether the member has a bot that may send now: stored, and its loop
+  // not dead (a refused token or another poller).
+  canSend(userId: string): boolean;
+  // The chats the bot has seen, newest first, from the store.
+  chatsSeen(userId: string): TelegramChatSeen[];
+  // Sends one message to a routed chat, with the route's prefix; replyTo is
+  // the message id it answers.
+  send(
+    userId: string,
+    route: TelegramRoute,
+    text: string,
+    replyTo?: string,
+  ): Promise<{ messageId: number }>;
+  shutdown(): Promise<void>;
+}
+
+export function createTelegramSupervisor(
+  deps: TelegramSupervisorDeps,
+): TelegramSupervisor {
+  const runtimes = new Map<string, MemberRuntime>();
+  const apiFor = deps.api ?? ((token: string) => createTelegramApi(token));
+
+  function botView(member: MemberRuntime): TelegramBot {
+    return {
+      id: member.bot.id,
+      username: member.bot.username,
+      name: member.bot.name,
+      addedAt: member.bot.addedAt,
+      status: member.status,
+    };
+  }
+
+  function emit(userId: string, member: MemberRuntime | null): void {
+    deps.emitStatus?.(userId, member ? botView(member) : null);
+  }
+
+  function routeOf(userId: string, chat: string): TelegramRoute | null {
+    const row = deps.routes(userId).find((r) => r.chat === chat) ?? null;
+    return row && !row.dead ? row : null;
+  }
+
+  // Stops a member's loop; the open poll is aborted at once.
+  function stop(userId: string): void {
+    const member = runtimes.get(userId);
+    if (!member) return;
+    member.loop.stop();
+    runtimes.delete(userId);
+  }
+
+  // The member other than userId whose stored bot has this bot id.
+  function holderOf(botId: string, userId: string): string | null {
+    for (const other of listBotMembers(deps.stateRoot)) {
+      if (other === userId) continue;
+      if (readBot(deps.stateRoot, other)?.id === botId) return other;
+    }
+    return null;
+  }
+
+  function start(userId: string, bot: StoredTelegramBot): MemberRuntime {
+    const api = apiFor(bot.token);
+    const seen = openSeenRing(deps.stateRoot, userId);
+    const inbound = createTelegramInbound({
+      route: (chat) => routeOf(userId, chat),
+      seen,
+      deliver: (route, line, attachments) =>
+        deps.deliver(
+          userId,
+          route,
+          buildTelegramBlock({
+            routeId: route.id,
+            routeName: route.name,
+            memberName: deps.memberName?.(userId) ?? userId,
+            replyMode: route.replyMode,
+            lines: [line],
+            reservedChars:
+              formatMessagingSenderPrefix(TELEGRAM_APP, route.name).length + 1,
+          }),
+          attachments,
+        ),
+      rememberChat: (chat) => rememberChatSeen(deps.stateRoot, userId, chat),
+      moveChat: (from, to) => {
+        moveChatSeen(deps.stateRoot, userId, from, to);
+        deps.moveChat(userId, from, to);
+      },
+      saveFile: async (agentId, fileId, name) => {
+        const file = await api.getFile(fileId);
+        if (!file.file_path) return null;
+        const bytes = await api.downloadFile(file.file_path);
+        return await deps.saveFile(agentId, name, bytes);
+      },
+      now: () => deps.now(),
+    });
+
+    const member: MemberRuntime = {
+      bot,
+      api,
+      status: { state: "connecting" },
+      loop: createTelegramPollLoop({
+        clock: deps.clock,
+        poll: (offset, seconds, signal) =>
+          api.getUpdates(offset, seconds, signal),
+        deliver: async (updates: readonly TelegramUpdate[]) => {
+          await inbound.handle(updates);
+        },
+        readOffset: () => readOffset(deps.stateRoot, userId),
+        writeOffset: (offset) => writeOffset(deps.stateRoot, userId, offset),
+        // The loop reports connected after each poll: only a change goes
+        // out.
+        onStatus: (state, reason) => {
+          const next: TelegramBotStatus =
+            state === "connected"
+              ? { state: "connected" }
+              : {
+                  state: "dead",
+                  reason:
+                    (reason as TelegramBotReason | undefined) ?? "crash_loop",
+                };
+          if (JSON.stringify(next) === JSON.stringify(member.status)) return;
+          member.status = next;
+          emit(userId, member);
+        },
+        onError: (error) => deps.onError?.(userId, error),
+      }),
+    };
+    runtimes.set(userId, member);
+    member.loop.start();
+    return member;
+  }
+
+  return {
+    boot() {
+      for (const userId of listBotMembers(deps.stateRoot)) {
+        const bot = readBot(deps.stateRoot, userId);
+        if (bot) start(userId, bot);
+      }
+    },
+
+    status(userId) {
+      const member = runtimes.get(userId);
+      if (member) return botView(member);
+      const bot = readBot(deps.stateRoot, userId);
+      return bot
+        ? {
+            id: bot.id,
+            username: bot.username,
+            name: bot.name,
+            addedAt: bot.addedAt,
+            status: { state: "dead", reason: "crash_loop" },
+          }
+        : null;
+    },
+
+    async connect(userId, token) {
+      const api = apiFor(token);
+      const me = await api.getMe();
+      const bot: StoredTelegramBot = {
+        id: String(me.id),
+        username: me.username ?? me.first_name,
+        name: me.first_name,
+        token,
+        addedAt: deps.now(),
+      };
+      if (holderOf(bot.id, userId) !== null) throw new TelegramBotTakenError();
+      // The member's own bot, the same or another: it is replaced, so one
+      // poll is open at any time.
+      stop(userId);
+      const previous = readBot(deps.stateRoot, userId);
+      writeBot(deps.stateRoot, userId, bot);
+      // Another bot's offset means nothing to this one.
+      if (previous && previous.id !== bot.id)
+        writeOffset(deps.stateRoot, userId, 0);
+      start(userId, bot);
+      return botView(runtimes.get(userId)!);
+    },
+
+    disconnect(userId) {
+      stop(userId);
+      removeBot(deps.stateRoot, userId);
+      emit(userId, null);
+    },
+
+    canSend(userId) {
+      const member = runtimes.get(userId);
+      if (member) return member.status.state !== "dead";
+      return readBot(deps.stateRoot, userId) !== null;
+    },
+
+    chatsSeen(userId) {
+      return readChatsSeen(deps.stateRoot, userId);
+    },
+
+    async send(userId, route, text, replyTo) {
+      const member = runtimes.get(userId);
+      const api =
+        member?.api ??
+        (() => {
+          const bot = readBot(deps.stateRoot, userId);
+          return bot ? apiFor(bot.token) : null;
+        })();
+      if (!api) throw new Error("telegram bot is not connected");
+      const prefix = route.prefix ? `${route.prefix}\n` : "";
+      return api.sendMessage({
+        chat: route.chat,
+        text: `${prefix}${text}`,
+        ...(replyTo ? { replyTo } : {}),
+        disablePreview: true,
+      });
+    },
+
+    async shutdown() {
+      for (const member of runtimes.values()) member.loop.stop();
+      await Promise.all(
+        [...runtimes.values()].map((member) => member.loop.settled()),
+      );
+      runtimes.clear();
+    },
+  };
+}

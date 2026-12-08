@@ -7,6 +7,7 @@
 
 import type { PolicyFailure } from "../policy/core.ts";
 import { DISCORD_APP } from "../../shared/discord.ts";
+import { TELEGRAM_APP } from "../../shared/telegram.ts";
 import type {
   MessagingReadResult,
   MessagingRouteListed,
@@ -241,13 +242,17 @@ export interface MessagingRepliesDeps {
     ): MessagingReadOutcome;
   };
   discord: MessagingAppReplies;
+  telegram: MessagingAppReplies;
   // The app of the route when it is the agent's own (same member, the
   // route's agent), else null.
-  routeApp(agentId: string, routeId: string): "whatsapp" | "discord" | null;
-  // Each app's live routes to the agent (WhatsAppRoutes and DiscordRoutes
-  // routesOf).
+  routeApp(
+    agentId: string,
+    routeId: string,
+  ): "whatsapp" | "discord" | "telegram" | null;
+  // Each app's live routes to the agent (WhatsAppRoutes, DiscordRoutes and
+  // TelegramRoutes routesOf).
   routesOf: Record<
-    "whatsapp" | "discord",
+    "whatsapp" | "discord" | "telegram",
     (agentId: string) => { id: string; name: string }[]
   >;
 }
@@ -265,7 +270,7 @@ export function createMessagingReplies(
   };
   return {
     routes(agentId) {
-      const apps = ["whatsapp", "discord"] as const;
+      const apps = ["whatsapp", "discord", "telegram"] as const;
       return apps.flatMap((app) =>
         deps.routesOf[app](agentId).map((r) => ({
           id: r.id,
@@ -278,7 +283,7 @@ export function createMessagingReplies(
     read(agentId, routeId, limit) {
       const app = deps.routeApp(agentId, routeId);
       if (app === null) return notFound;
-      if (app === "discord")
+      if (app === "discord" || app === "telegram")
         return {
           ok: false,
           status: 400,
@@ -292,6 +297,8 @@ export function createMessagingReplies(
       const app = deps.routeApp(agentId, routeId);
       if (app === null) return notFound;
       if (app === "discord") return deps.discord.reply(agentId, routeId, body);
+      if (app === "telegram")
+        return deps.telegram.reply(agentId, routeId, body);
       if (body.channelId !== undefined || body.replyTo !== undefined)
         return {
           ok: false,
@@ -302,11 +309,15 @@ export function createMessagingReplies(
       return deps.whatsapp.reply(agentId, routeId, body);
     },
 
-    // A draft of an app this release does not know goes to WhatsApp, which
-    // answers it messaging_app_unknown.
-    answer: (entry, input, beforeSend) =>
-      entry.messaging?.app === DISCORD_APP
-        ? deps.discord.answer(entry, input, beforeSend)
-        : deps.whatsapp.answer(entry, input, beforeSend),
+    // A draft carries its app. Discord and Telegram answer their own; every
+    // other draft (WhatsApp's, and an app this release does not know) goes to
+    // WhatsApp, which answers messaging_app_unknown for an unknown one.
+    answer: (entry, input, beforeSend) => {
+      if (entry.messaging?.app === DISCORD_APP)
+        return deps.discord.answer(entry, input, beforeSend);
+      if (entry.messaging?.app === TELEGRAM_APP)
+        return deps.telegram.answer(entry, input, beforeSend);
+      return deps.whatsapp.answer(entry, input, beforeSend);
+    },
   };
 }

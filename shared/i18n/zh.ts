@@ -1537,6 +1537,25 @@ export const zh: Catalog = {
   "integrations.discord.routes.shellWarning":
     "这个智能体有 shell。任何能在这里发帖的人都可以让它运行命令。",
   "integrations.discord.routes.error.taken": "这个位置已有路由，或列表已满。",
+  "integrations.telegram.steps":
+    "在 Telegram 中向 <link>@BotFather</link> 发送 /newbot，然后把它给你的令牌复制到这里。",
+  "integrations.telegram.reason.tokenRefused":
+    "Telegram 拒绝了机器人的令牌。请向 @BotFather 获取新令牌，然后点击“重新连接”。",
+  "integrations.telegram.reason.conflict":
+    "另一个程序在读取这个机器人的消息。请停止它，然后点击“重新连接”。",
+  "integrations.telegram.error.tokenRefused": "Telegram 拒绝了这个令牌。",
+  "integrations.telegram.error.checkFailed":
+    "Telegram 无法检查这个令牌。请重试。",
+  "integrations.telegram.routes.hint": "这些聊天的消息会发给你选的智能体。",
+  "integrations.telegram.routes.chat": "聊天",
+  "integrations.telegram.routes.chatPrompt": "选择一个聊天",
+  "integrations.telegram.routes.noChats":
+    "还没有可以路由的聊天。给机器人发消息，或把它加入群组，然后再次点击“添加路由”。",
+  "integrations.telegram.routes.privacyHint":
+    "在群组中，机器人只能看到命令和对它的回复。要让它看到所有消息，请在 @BotFather 中用 /setprivacy 关闭它的隐私模式并重新把它加入群组，或把它设为群组管理员。",
+  "integrations.telegram.routes.shellWarning":
+    "这个智能体有 shell。任何能在这个聊天中发消息的人都可以让它运行命令。",
+  "integrations.telegram.routes.error.taken": "这个聊天已有路由，或列表已满。",
   "integrations.tabs.voice": "语音",
   "integrations.tabs.github": "GitHub 议题",
   "integrations.tabIntro.providers":
@@ -2336,6 +2355,14 @@ export const zh: Catalog = {
   "asks.action.discordManager":
     "{member} 管理着此智能体。能打开它的成员可以读取来自此位置的消息。",
   "asks.action.discordOtherMember": "只有 {member} 可以选择位置并应用。",
+  "asks.action.telegramNoMatch":
+    "你的 Telegram 机器人没有见过与 {name} 匹配的聊天。请先在那个聊天中给机器人发消息。",
+  "asks.action.telegramChatPrompt": "选择一个聊天",
+  "asks.action.telegramMoves":
+    "此聊天现在发给 {agent}。点击应用后将改为发给此智能体。",
+  "asks.action.telegramManager":
+    "{member} 管理着此智能体。能打开它的成员可以读取来自此聊天的消息。",
+  "asks.action.telegramOtherMember": "只有 {member} 可以选择聊天并应用。",
   "asks.action.routeName": "{app}：{name}",
   "asks.action.routeGone": "这条路由已不存在。",
   "asks.action.routeOtherMember": "只有 {member} 可以应用。",
@@ -2681,6 +2708,13 @@ export const zh: Catalog = {
   "apiCall.messaging.discordRoutesCreate": "添加 Discord 路由",
   "apiCall.messaging.discordRoutesUpdate": "更改 Discord 路由",
   "apiCall.messaging.discordRoutesDelete": "移除 Discord 路由",
+  "apiCall.messaging.telegramStatus": "读取 Telegram 机器人",
+  "apiCall.messaging.telegramDisconnect": "断开 Telegram 机器人",
+  "apiCall.messaging.telegramChats": "列出 Telegram 聊天",
+  "apiCall.messaging.telegramRoutesList": "列出 Telegram 路由",
+  "apiCall.messaging.telegramRoutesCreate": "添加 Telegram 路由",
+  "apiCall.messaging.telegramRoutesUpdate": "更改 Telegram 路由",
+  "apiCall.messaging.telegramRoutesDelete": "移除 Telegram 路由",
   "apiCall.webhooks.read": "读取 Webhook",
   "apiCall.webhooks.update": "更新 Webhook",
   "apiCall.webhooks.delete": "删除 Webhook",
@@ -2769,6 +2803,7 @@ export const zh: Catalog = {
   "cards.secretRequest.variableHint":
     "值不会进入聊天。智能体在下次启动时获得该变量。",
   "cards.secretRequest.discordBotTitle": "Discord 机器人请求",
+  "cards.secretRequest.telegramBotTitle": "Telegram 机器人请求",
   "cards.secretRequest.discordBotAppSteps":
     "智能体已创建机器人。在它的<link>Bot 页面</link>上点击 Reset Token，再点击 Copy，然后把令牌粘贴到这里。",
   "cards.secretRequest.discordBotHint":
@@ -4050,6 +4085,8 @@ export const zh: Catalog = {
     "MCP 服务器 {name} 已添加到 {member} 的 MCP 服务器中。",
   "systemEntries.secretRequest.discordBotConnected":
     "已为 {member} 连接 Discord 机器人 {bot}。",
+  "systemEntries.secretRequest.telegramBotConnected":
+    "已为 {member} 连接 Telegram 机器人 {bot}。",
   "systemEntries.stepAsk.providerSignedIn": "已登录 {provider}。",
   "systemEntries.stepAsk.providerSignedInOffice":
     "已登录办公室的 {provider} 账号。",
@@ -4090,6 +4127,8 @@ export const zh: Catalog = {
   "systemEntries.stepAsk.instructionsLineAdded": "已将这一行添加到指令中。",
   "systemEntries.stepAsk.discordRouted":
     "已将 Discord 位置 {place} 转给 {agent}。",
+  "systemEntries.stepAsk.telegramRouted":
+    "已将 Telegram 聊天 {chat} 转给 {agent}。",
   "systemEntries.secretRequest.declined": "{name} 的请求已被拒绝。",
   "systemEntries.secretRequest.passedOn":
     "{previous} 已把 {name} 转交给 {member}，供 {app} 使用。",

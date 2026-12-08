@@ -1,5 +1,5 @@
 // Row 16, the outside senders (task 00d83732 slice 16): sender.route (which
-// agent a member's Discord or WhatsApp route may feed), sender.author (a
+// agent a member's Discord, WhatsApp or Telegram route may feed), sender.author (a
 // Discord bot or webhook message only on an includeBots route), target.reach
 // (the owner of a webhook or schedule reaches its target agent; at a write,
 // the caller too) and target.job (the owner of a webhook runs its schedule).
@@ -31,6 +31,10 @@ import {
   createWhatsAppRoutes,
   type WhatsAppRoutesDeps,
 } from "../whatsapp/routes.ts";
+import {
+  createTelegramRoutes,
+  type TelegramRoutesDeps,
+} from "../telegram/routes.ts";
 import {
   ownerMayRunCronjob,
   ownerReachesAgent,
@@ -131,6 +135,9 @@ const discordRoutes = createDiscordRoutes(
 const whatsappRoutes = createWhatsAppRoutes(
   routeDeps as unknown as WhatsAppRoutesDeps,
 );
+const telegramRoutes = createTelegramRoutes(
+  routeDeps as unknown as TelegramRoutesDeps,
+);
 const AGENT_IDS: unknown[] = [...AGENTS.keys(), "a-missing"];
 
 describe("sender.route: the Cedar rules", () => {
@@ -138,13 +145,14 @@ describe("sender.route: the Cedar rules", () => {
   // condition; in the loader, read the owner answer as the member's, or
   // ask the room of an owner; in the map, reorder the kinds or put the new
   // one before Chat (each dies on the list).
-  test("both platforms answer as the frozen agentProblem on every member, agent and stop, but the member's own agent outside its rooms", () => {
+  test("the three platforms answer as the frozen agentProblem on every member, agent and stop, but the member's own agent outside its rooms", () => {
     const wrong: string[] = [];
     const reached = new Set<string>();
     const kinds = new Set<string>();
     for (const [platform, routes] of [
       ["discord", discordRoutes],
       ["whatsapp", whatsappRoutes],
+      ["telegram", telegramRoutes],
     ] as const)
       for (const member of ["o", "m"])
         for (const agentId of [

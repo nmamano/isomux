@@ -1685,6 +1685,27 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "This agent has a shell. Anyone who can post here can ask it to run commands.",
   "integrations.discord.routes.error.taken":
     "This place already has a route, or the list is full.",
+  "integrations.telegram.steps":
+    "In Telegram, send /newbot to <link>@BotFather</link> and copy the token it gives you here.",
+  "integrations.telegram.reason.tokenRefused":
+    "Telegram refused the bot's token. Get a new token from @BotFather, then click Connect again.",
+  "integrations.telegram.reason.conflict":
+    "Another program reads this bot's messages. Stop it, then click Connect again.",
+  "integrations.telegram.error.tokenRefused": "Telegram refused this token.",
+  "integrations.telegram.error.checkFailed":
+    "Telegram could not check this token. Try again.",
+  "integrations.telegram.routes.hint":
+    "Messages in these chats go to the agent you pick.",
+  "integrations.telegram.routes.chat": "Chat",
+  "integrations.telegram.routes.chatPrompt": "Choose a chat",
+  "integrations.telegram.routes.noChats":
+    "No chat to route yet. Write to the bot, or add it to a group, then click Add a route again.",
+  "integrations.telegram.routes.privacyHint":
+    "In a group, the bot sees only commands and replies to it. To let it see every message, turn off its privacy with /setprivacy in @BotFather and add it to the group again, or make it a group admin.",
+  "integrations.telegram.routes.shellWarning":
+    "This agent has a shell. Anyone who can write in this chat can ask it to run commands.",
+  "integrations.telegram.routes.error.taken":
+    "This chat already has a route, or the list is full.",
   "integrations.tabs.voice": "Voice",
   "integrations.tabs.github": "GitHub issues",
   "integrations.tabIntro.providers":
@@ -2567,6 +2588,14 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "{member} manages this agent. Members who can open it can read the messages from this place.",
   "asks.action.discordOtherMember":
     "Only {member} can choose the place and apply.",
+  "asks.action.telegramNoMatch":
+    "Your Telegram bot has seen no chat that matches {name}. Write to the bot in that chat first.",
+  "asks.action.telegramChatPrompt": "Choose a chat",
+  "asks.action.telegramMoves": "This chat goes to {agent} now. Apply moves it.",
+  "asks.action.telegramManager":
+    "{member} manages this agent. Members who can open it can read the messages from this chat.",
+  "asks.action.telegramOtherMember":
+    "Only {member} can choose the chat and apply.",
   "asks.action.routeName": "{app}: {name}",
   "asks.action.routeGone": "This route no longer exists.",
   "asks.action.routeOtherMember": "Only {member} can apply.",
@@ -2921,6 +2950,13 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "apiCall.messaging.discordRoutesCreate": "Add Discord route",
   "apiCall.messaging.discordRoutesUpdate": "Change Discord route",
   "apiCall.messaging.discordRoutesDelete": "Remove Discord route",
+  "apiCall.messaging.telegramStatus": "Read Telegram bot",
+  "apiCall.messaging.telegramDisconnect": "Disconnect Telegram bot",
+  "apiCall.messaging.telegramChats": "List Telegram chats",
+  "apiCall.messaging.telegramRoutesList": "List Telegram routes",
+  "apiCall.messaging.telegramRoutesCreate": "Add Telegram route",
+  "apiCall.messaging.telegramRoutesUpdate": "Change Telegram route",
+  "apiCall.messaging.telegramRoutesDelete": "Remove Telegram route",
   "apiCall.webhooks.read": "Read webhook",
   "apiCall.webhooks.update": "Update webhook",
   "apiCall.webhooks.delete": "Delete webhook",
@@ -3013,6 +3049,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "cards.secretRequest.variableHint":
     "The value stays out of the chat. Agents get the variable at their next start.",
   "cards.secretRequest.discordBotTitle": "Discord bot request",
+  "cards.secretRequest.telegramBotTitle": "Telegram bot request",
   "cards.secretRequest.discordBotAppSteps":
     "The agent made the bot. On its <link>Bot page</link>, click Reset Token, then Copy, and paste the token here.",
   "cards.secretRequest.discordBotHint":
@@ -4434,6 +4471,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "MCP server {name} added to {member}'s MCP servers.",
   "systemEntries.secretRequest.discordBotConnected":
     "Discord bot {bot} connected for {member}.",
+  "systemEntries.secretRequest.telegramBotConnected":
+    "Telegram bot {bot} connected for {member}.",
   "systemEntries.stepAsk.providerSignedIn": "Signed in to {provider}.",
   "systemEntries.stepAsk.providerSignedInOffice":
     "Signed in to the office {provider} account.",
@@ -4479,6 +4518,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Line added to the instructions.",
   "systemEntries.stepAsk.discordRouted":
     "Discord place {place} now goes to {agent}.",
+  "systemEntries.stepAsk.telegramRouted":
+    "Telegram chat {chat} now goes to {agent}.",
   "systemEntries.secretRequest.declined": "Request for {name} declined.",
   "systemEntries.secretRequest.passedOn":
     "{previous} passed {name} on to {member} for {app}.",

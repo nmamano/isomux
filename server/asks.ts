@@ -183,7 +183,9 @@ function isSecretAskRequest(v: unknown): v is SecretAskRequest {
     // here, only declined).
     (r.kind === undefined
       ? r.url === undefined && r.secret === undefined
-      : r.kind === "variable" || r.kind === "discord-bot"
+      : r.kind === "variable" ||
+          r.kind === "discord-bot" ||
+          r.kind === "telegram-bot"
         ? r.app === undefined && r.url === undefined && r.secret === undefined
         : r.kind === "pass-on"
           ? // A previous manager's consent (task 65bfe3a8): for one app,
