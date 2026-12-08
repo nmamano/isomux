@@ -6,12 +6,14 @@ import {
   collect,
   freeThreads,
   type Job,
-  NIGHTLY,
+  driftText,
+  noVerdictText,
   OPEN_TASK_TITLE,
   type NightlyState,
   parseJobResults,
   plan,
-  type TaskKind,
+  redText,
+  TASK_KINDS,
   taskAction,
   taskTitle,
 } from "./nightly.ts";
@@ -223,77 +225,207 @@ describe("collect", () => {
 });
 
 describe("task titles", () => {
-  const kinds: TaskKind[] = ["red", "drift", "noverdict"];
-
-  it("names the model and tells the three kinds apart", () => {
-    const titles = kinds.map((k) => taskTitle("turns", k));
-    expect(new Set(titles).size).toBe(3);
-    for (const t of titles) expect(t).toContain("turns");
+  it("gives each kind one title that the board query finds", () => {
+    expect(new Set(TASK_KINDS).size).toBe(4);
+    for (const k of TASK_KINDS)
+      expect({
+        k,
+        found: taskTitle(k)
+          .toLowerCase()
+          .includes(OPEN_TASK_TITLE.toLowerCase()),
+      }).toEqual({ k, found: true });
   });
 
-  it("creates a task when none is open for the model and kind", () => {
-    expect(taskAction([], "turns", "drift")).toEqual({ action: "create" });
-    expect(
-      taskAction(
-        [{ id: "t1", title: taskTitle("turns", "red") }],
-        "turns",
-        "drift",
-      ),
-    ).toEqual({
-      action: "create",
-    });
-  });
-
-  it("appends to the open task, also after the curator put a tag in front of its title", () => {
-    expect(
-      taskAction(
-        [{ id: "t1", title: taskTitle("turns", "drift") }],
-        "turns",
-        "drift",
-      ),
-    ).toEqual({
-      action: "append",
-      taskId: "t1",
-    });
-    expect(
-      taskAction(
-        [{ id: "t2", title: `[go | ready] ${taskTitle("turns", "drift")}` }],
-        "turns",
-        "drift",
-      ),
-    ).toEqual({ action: "append", taskId: "t2" });
-  });
-
-  it("does not take one model's task for a model whose name it starts with, or the other way", () => {
-    for (const [open, asked] of [
-      ["authority-bend", "authority"],
-      ["authority", "authority-bend"],
-    ]) {
-      for (const k of kinds) {
-        expect(
-          taskAction([{ id: "t3", title: taskTitle(open, k) }], asked, k),
-        ).toEqual({ action: "create" });
-      }
-    }
+  it("keeps the titles apart: no title contains another (the open task is matched by contains)", () => {
+    for (const a of TASK_KINDS)
+      for (const b of TASK_KINDS)
+        if (a !== b)
+          expect({
+            a,
+            b,
+            contains: taskTitle(a).includes(taskTitle(b)),
+          }).toEqual({ a, b, contains: false });
   });
 });
 
-describe("the board query", () => {
-  it("finds every title the run files, the run-wide one included", () => {
-    const kinds: TaskKind[] = ["red", "drift", "noverdict"];
-    for (const model of ["turns", "authority-bend", NIGHTLY])
-      for (const k of kinds)
-        expect({
-          model,
-          k,
-          found: taskTitle(model, k)
-            .toLowerCase()
-            .includes(OPEN_TASK_TITLE.toLowerCase()),
-        }).toEqual({
-          model,
-          k,
-          found: true,
-        });
+describe("taskAction", () => {
+  it("creates the task when none is open, or only tasks of other kinds", () => {
+    for (const k of TASK_KINDS) {
+      expect(taskAction([], k)).toEqual({ action: "create" });
+      const others = TASK_KINDS.filter((o) => o !== k).map((o) => ({
+        id: o,
+        title: `[go | ready] ${taskTitle(o)}`,
+      }));
+      expect({ k, action: taskAction(others, k) }).toEqual({
+        k,
+        action: { action: "create" },
+      });
+    }
+  });
+
+  it("appends to the open task of the kind, also after the curator put a tag in front of its title", () => {
+    const open = TASK_KINDS.map((k, i) => ({
+      id: `t${i}`,
+      title: i % 2 ? taskTitle(k) : `[go | ready] ${taskTitle(k)}`,
+    }));
+    TASK_KINDS.forEach((k, i) =>
+      expect({ k, action: taskAction(open, k) }).toEqual({
+        k,
+        action: { action: "append", taskId: `t${i}` },
+      }),
+    );
+  });
+
+  it("does not take an old per-model task for the night's task", () => {
+    const old = [
+      { id: "o1", title: "Formal model turns: the code it copies changed" },
+      {
+        id: "o2",
+        title: "Formal model turns: the nightly check fails on main",
+      },
+      {
+        id: "o3",
+        title: "Formal model turns: the nightly check gives no verdict",
+      },
+    ];
+    for (const k of TASK_KINDS)
+      expect({ k, action: taskAction(old, k) }).toEqual({
+        k,
+        action: { action: "create" },
+      });
+  });
+});
+
+describe("driftText", () => {
+  const ROUTE = "server/route-executor.ts executeRoute: changed";
+  const GONE = "server/agent-manager.ts createSession: gone";
+  const turns = {
+    model: "turns",
+    items: [ROUTE],
+    read: "`git diff aaa..hhh -- server/route-executor.ts`",
+  };
+  const authority = {
+    model: "authority",
+    items: [ROUTE, GONE],
+    read: "`git diff bbb..hhh -- server/route-executor.ts server/agent-manager.ts`",
+  };
+  const DATE = "2026-12-09";
+  const lines = (text: string) => text.split("\n");
+  // The lines that name this model's item.
+  const said = (text: string, model: string, item: string) =>
+    lines(text).filter((l) => l.includes(`${model}:`) && l.includes(item));
+
+  it("lists every moved item of every model, model by model, with each model's read and the record step", () => {
+    const { body } = driftText([turns, authority], DATE);
+    expect(said(body, "turns", ROUTE).length).toBe(1);
+    expect(said(body, "authority", ROUTE).length).toBe(1);
+    expect(said(body, "authority", GONE).length).toBe(1);
+    expect(body).toContain(turns.read);
+    expect(body).toContain(authority.read);
+    expect(body).toContain("formal/sources.ts record");
+  });
+
+  it("adds nothing to a task that already says every item", () => {
+    const text = driftText([turns, authority], DATE);
+    expect(text.addition(text.body)).toBeUndefined();
+    const tagged = `Curator note.\n\n${text.body}\n\n2026-12-10: a member line`;
+    expect(text.addition(tagged)).toBeUndefined();
+  });
+
+  it("adds a dated part with only the new items, also when another model already listed the same symbol", () => {
+    const yesterday = driftText([turns], "2026-12-08").body;
+    const add = driftText([turns, authority], DATE).addition(yesterday);
+    expect(add).toBeDefined();
+    expect(add!).toContain(DATE);
+    // executeRoute is in the task for turns, not for authority: it is new.
+    expect(said(add!, "authority", ROUTE).length).toBe(1);
+    expect(said(add!, "authority", GONE).length).toBe(1);
+    expect(said(add!, "turns", ROUTE)).toEqual([]);
+    expect(add!).toContain(authority.read);
+    expect(add!).not.toContain(turns.read);
+  });
+
+  it("adds an item whose kind changed (changed, then gone)", () => {
+    const before = driftText([turns], "2026-12-08").body;
+    const GONE_ROUTE = "server/route-executor.ts executeRoute: gone";
+    const add = driftText([{ ...turns, items: [GONE_ROUTE] }], DATE).addition(
+      before,
+    );
+    expect(add).toBeDefined();
+    expect(said(add!, "turns", GONE_ROUTE).length).toBe(1);
+  });
+
+  it("adds nothing on the next night when the task holds the first body and the added part", () => {
+    const first = driftText([turns], "2026-12-08").body;
+    const both = driftText([turns, authority], DATE);
+    const description = `${first}\n\n${both.addition(first)}`;
+    expect(both.addition(description)).toBeUndefined();
+  });
+});
+
+describe("redText", () => {
+  const SHA = "c".repeat(40);
+  const DATE = "2026-12-09";
+  const entries = [
+    {
+      model: "turns",
+      log: "~/jobs/j1/results/turns.log",
+      fails: "FAIL turns-safety: invariant Inv violated",
+    },
+    { model: "sudo", log: "~/jobs/j1/results/sudo.log", fails: "" },
+  ];
+
+  it("names every red model with its log and its FAIL lines, and the sha", () => {
+    const { body } = redText(entries, SHA, DATE);
+    expect(body).toContain(SHA);
+    for (const e of entries) expect(body).toContain(e.log);
+    expect(body).toContain(entries[0].fails);
+  });
+
+  it("always adds a dated part that names every red model and the sha", () => {
+    const text = redText(entries, SHA, DATE);
+    const add = text.addition(text.body);
+    expect(add).toBeDefined();
+    expect(add!).toContain(DATE);
+    expect(add!).toContain(SHA);
+    for (const e of entries) expect(add!).toContain(e.log);
+    expect(add!).toContain(entries[0].fails);
+  });
+});
+
+describe("noVerdictText", () => {
+  const SHA = "d".repeat(40);
+  const DATE = "2026-12-09";
+  const entries = [
+    { model: "turns", nights: 3 },
+    { model: "authority-bend", nights: 4 },
+  ];
+  // The lines that name the model (the date, sha and job id hold no 3 or 4).
+  const lineOf = (text: string, model: string) =>
+    text.split("\n").filter((l) => l.includes(model));
+
+  it("names every model with its nights in a row, the job and the sha", () => {
+    const { body } = noVerdictText(entries, "j7", SHA, DATE);
+    expect(body).toContain("j7");
+    expect(body).toContain(SHA);
+    for (const e of entries) {
+      const ls = lineOf(body, e.model);
+      expect({
+        model: e.model,
+        nights: ls.some((l) => l.includes(String(e.nights))),
+      }).toEqual({
+        model: e.model,
+        nights: true,
+      });
+    }
+  });
+
+  it("always adds a dated part that names every model", () => {
+    const text = noVerdictText(entries, "j7", SHA, DATE);
+    const add = text.addition(text.body);
+    expect(add).toBeDefined();
+    expect(add!).toContain(DATE);
+    for (const e of entries) expect(add!).toContain(e.model);
   });
 });
 

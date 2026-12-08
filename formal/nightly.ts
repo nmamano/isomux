@@ -6,9 +6,11 @@
 //       --room <room id> [--repo isomux-loop=<dir>] [--state <file>]
 //       [--no-tasks | --dry-run]
 //
-// 1. collect the previous desktop job; 2. file a task for each model whose
-// copied code moved (drift); 3. start one desktop-run job that re-runs the
-// models whose inputs changed since their last green run. Results come back
+// 1. collect the previous desktop job; 2. list the models whose copied code
+// moved (drift); 3. start one desktop-run job that re-runs the models whose
+// inputs changed since their last green run. Each night files at most one
+// task per kind (drift, red, no verdict, no room) that names every model, or
+// adds a dated line to the open task of that kind. Results come back
 // at the next night's run. --no-tasks prints the tasks instead of filing
 // them (for a test run); a dry run also starts no job and keeps the state.
 
@@ -46,14 +48,15 @@ export type JobResults =
   | { kind: "lost" }
   | { kind: "done"; results: Record<string, Verdict> };
 
-export type TaskKind = "red" | "drift" | "noverdict";
+// One task a night per kind, whatever the number of models: "noroom" is the
+// run as a whole, when the desktop has no room for the job.
+export type TaskKind = "red" | "drift" | "noverdict" | "noroom";
+
+export const TASK_KINDS: TaskKind[] = ["drift", "red", "noverdict", "noroom"];
 
 // Every title taskTitle makes contains this: the board query for the open
 // tasks of the run (a case-insensitive substring match).
 export const OPEN_TASK_TITLE = "Formal ";
-
-// The name taskTitle takes for the run as a whole.
-export const NIGHTLY = "nightly";
 
 export interface OpenTask {
   id: string;
@@ -62,6 +65,30 @@ export interface OpenTask {
 
 export type TaskAction =
   { action: "create" } | { action: "append"; taskId: string };
+
+// The text of a night's task: the body of a new task, and the dated part
+// to add to the open one (undefined: it already says everything).
+export interface TaskText {
+  body: string;
+  addition(description: string): string | undefined;
+}
+
+export interface DriftEntry {
+  model: string;
+  items: string[]; // describeDrift lines: "<path> <symbol>: changed|gone"
+  read: string; // how to read the change, for example a git diff command
+}
+
+export interface RedEntry {
+  model: string;
+  log: string; // the full log on the desktop
+  fails: string; // its FAIL lines, "" when none
+}
+
+export interface NoVerdictEntry {
+  model: string;
+  nights: number; // nights in a row without a verdict
+}
 
 // The models to re-run: never green, no verdict last time, or an input
 // changed since the last green.
@@ -108,31 +135,131 @@ export function parseJobResults(
   return { kind: "done", results };
 }
 
-export function taskTitle(model: string, kind: TaskKind): string {
-  // "nightly": the whole run, when the desktop has no room for the job.
-  if (model === NIGHTLY)
-    return "Formal nightly: the desktop has no room for the re-run";
+export function taskTitle(kind: TaskKind): string {
   switch (kind) {
-    case "red":
-      return `Formal model ${model}: the nightly check fails on main`;
     case "drift":
-      return `Formal model ${model}: the code it copies changed`;
+      return "Formal nightly: code that models copy changed";
+    case "red":
+      return "Formal nightly: a model check fails on main";
     case "noverdict":
-      return `Formal model ${model}: the nightly check gives no verdict`;
+      return "Formal nightly: a model check gives no verdict";
+    case "noroom":
+      return "Formal nightly: the desktop has no room for the re-run";
   }
 }
 
-// A new task, or a dated line on the open task of the same model and kind.
-// The curator puts a tag before the title, so a title matches when it
-// contains the base title.
-export function taskAction(
-  openTasks: OpenTask[],
-  model: string,
-  kind: TaskKind,
-): TaskAction {
-  const title = taskTitle(model, kind);
+// A new task, or a dated line on the open task of the same kind. The curator
+// puts a tag before the title, so a title matches when it contains the base
+// title.
+export function taskAction(openTasks: OpenTask[], kind: TaskKind): TaskAction {
+  const title = taskTitle(kind);
   const open = openTasks.find((t) => t.title.includes(title));
   return open ? { action: "append", taskId: open.id } : { action: "create" };
+}
+
+const filedBy = (date: string) =>
+  `Filed by the formal nightly (formal/nightly.ts), ${date}.`;
+
+// Each item names its model: many models copy the same symbol, and the
+// open task counts an item as said only for the model it names.
+const itemLine = (model: string, item: string) => `- ${model}: ${item}`;
+
+const readLines = (entries: DriftEntry[]) =>
+  entries.map((e) => `- ${e.model}: ${e.read}`);
+
+export function driftText(entries: DriftEntry[], date: string): TaskText {
+  const items = (es: DriftEntry[]) =>
+    es.flatMap((e) => e.items.map((i) => itemLine(e.model, i)));
+  const body = [
+    filedBy(date),
+    "",
+    "Code that these models copy (formal/<model>/sources.json) changed since their fingerprints were recorded:",
+    "",
+    ...items(entries),
+    "",
+    "Read each change against its model:",
+    "",
+    ...readLines(entries),
+    "",
+    'Bring each model in step (spec, conformance block, README), run its check.sh, then record its new fingerprints with `bun formal/sources.ts record <model>` (formal/README.md, "How a model stays in step with the code").',
+  ].join("\n");
+  return {
+    body,
+    addition(description) {
+      const said = new Set(description.split("\n").map((l) => l.trim()));
+      const fresh = entries
+        .map((e) => ({
+          ...e,
+          items: e.items.filter((i) => !said.has(itemLine(e.model, i))),
+        }))
+        .filter((e) => e.items.length > 0);
+      if (fresh.length === 0) return undefined;
+      return [
+        `${date}: also moved:`,
+        "",
+        ...items(fresh),
+        "",
+        "Read:",
+        "",
+        ...readLines(fresh),
+      ].join("\n");
+    },
+  };
+}
+
+const redSections = (entries: RedEntry[]) =>
+  entries.flatMap((e) => [
+    `- ${e.model}: log ${e.log}`,
+    "",
+    e.fails
+      ? "```\n" + e.fails + "\n```"
+      : "(no FAIL line in the log: read the full log)",
+    "",
+  ]);
+
+export function redText(
+  entries: RedEntry[],
+  sha: string,
+  date: string,
+): TaskText {
+  const body = [
+    filedBy(date),
+    "",
+    `The check.sh of these models fails on main ${sha}. The full logs are on the desktop (kept 14 days).`,
+    "",
+    ...redSections(entries),
+  ]
+    .join("\n")
+    .trimEnd();
+  return {
+    body,
+    addition: () =>
+      [`${date}: red at ${sha}:`, "", ...redSections(entries)]
+        .join("\n")
+        .trimEnd(),
+  };
+}
+
+export function noVerdictText(
+  entries: NoVerdictEntry[],
+  jobId: string,
+  sha: string,
+  date: string,
+): TaskText {
+  const lines = entries.map((e) => `- ${e.model}: ${e.nights} nights in a row`);
+  const job = `~/jobs/${jobId} on the desktop (main ${sha})`;
+  const body = [
+    filedBy(date),
+    "",
+    `The check.sh of these models gave no verdict on two or more nights in a row: it ran over its time limit in formal/nightly-run.sh, or the job ended or was stopped before it. Last job: ${job}.`,
+    "",
+    ...lines,
+  ].join("\n");
+  return {
+    body,
+    addition: () =>
+      [`${date}: no verdict again, job ${job}:`, "", ...lines].join("\n"),
+  };
 }
 
 // The desktop-run job: at most 8 threads, at least 4, and 8 GB
@@ -312,7 +439,6 @@ class Board {
   constructor(
     private room: string,
     private dryRun: boolean,
-    private log: (line: string) => void,
   ) {}
 
   private async call(
@@ -354,23 +480,17 @@ class Board {
     return this.tasks;
   }
 
-  // Files the task, or adds `line` to the open one. `seen` returns true when
-  // the open task already says it (no new line then).
-  async file(
-    model: string,
-    kind: TaskKind,
-    body: string,
-    line: string,
-    seen?: (description: string) => boolean,
-  ): Promise<string> {
+  // Files the night's task of this kind, or adds the text's addition to the
+  // open one (nothing when it already says everything).
+  async file(kind: TaskKind, text: TaskText): Promise<string> {
     const open = await this.open();
-    const action = taskAction(open, model, kind);
-    const title = taskTitle(model, kind);
+    const action = taskAction(open, kind);
+    const title = taskTitle(kind);
     if (action.action === "create") {
-      if (this.dryRun) return `would file "${title}":\n${indent(body)}`;
+      if (this.dryRun) return `would file "${title}":\n${indent(text.body)}`;
       const t = (await this.call("POST", "/api/tasks", {
         title,
-        description: body,
+        description: text.body,
         roomId: this.room,
       })) as BoardTask;
       open.push(t);
@@ -378,15 +498,14 @@ class Board {
     }
     const task = open.find((t) => t.id === action.taskId)!;
     const description = task.description ?? "";
-    if (seen?.(description)) return `${task.id} already says it`;
+    const line = text.addition(description);
+    if (line === undefined) return `${task.id} already says it`;
     if (this.dryRun) return `would add to ${task.id}:\n${indent(line)}`;
-    const next = `${description}\n\n${line}`;
     const t = (await this.call("PATCH", `/api/tasks/${task.id}`, {
-      description: next,
+      description: `${description}\n\n${line}`,
       version: task.version,
     })) as BoardTask;
     Object.assign(task, t);
-    this.log(`added a line to ${task.id}`);
     return `added a line to ${task.id}`;
   }
 }
@@ -451,34 +570,22 @@ for f in ${dir}/results/*.log; do [ -e "$f" ] || continue; echo "@@file results/
       out.push(
         `${model}: ${results.results[model] ?? "noverdict"} at ${job.sha.slice(0, 9)}`,
       );
-  for (const t of c.tasks) {
-    const log = `~/jobs/${job.id}/results/${t.model}.log`;
-    if (t.kind === "red") {
-      const fails = (files[`results/${t.model}.log`] ?? "").trim();
-      const body = [
-        `Filed by the formal nightly (formal/nightly.ts), ${today()}.`,
-        "",
-        `\`formal/${t.model}/check.sh\` fails on main ${job.sha}. The full log is on the desktop in ${log} (kept 14 days).`,
-        "",
-        fails
-          ? "```\n" + fails + "\n```"
-          : "(no FAIL line in the log: read the full log)",
-      ].join("\n");
-      out.push(
-        `${t.model}: ${await board.file(t.model, "red", body, `${today()}: still red at ${job.sha}; log ${log}`)}`,
-      );
-    } else {
-      const n = c.state.noVerdict[t.model];
-      const body = [
-        `Filed by the formal nightly (formal/nightly.ts), ${today()}.`,
-        "",
-        `\`formal/${t.model}/check.sh\` gave no verdict on ${n} nights in a row: it ran over its time limit in formal/nightly-run.sh, or the job ended or was stopped before it. Last job: ~/jobs/${job.id} on the desktop (main ${job.sha}).`,
-      ].join("\n");
-      out.push(
-        `${t.model}: ${await board.file(t.model, "noverdict", body, `${today()}: no verdict again (${n} nights in a row), job ~/jobs/${job.id}`)}`,
-      );
-    }
-  }
+  const red: RedEntry[] = c.tasks
+    .filter((t) => t.kind === "red")
+    .map((t) => ({
+      model: t.model,
+      log: `~/jobs/${job.id}/results/${t.model}.log`,
+      fails: (files[`results/${t.model}.log`] ?? "").trim(),
+    }));
+  if (red.length > 0)
+    out.push(`red: ${await board.file("red", redText(red, job.sha, today()))}`);
+  const noVerdict: NoVerdictEntry[] = c.tasks
+    .filter((t) => t.kind === "noverdict")
+    .map((t) => ({ model: t.model, nights: c.state.noVerdict[t.model] }));
+  if (noVerdict.length > 0)
+    out.push(
+      `no verdict: ${await board.file("noverdict", noVerdictText(noVerdict, job.id, job.sha, today()))}`,
+    );
   if (!opts.dryRun) {
     // A red job's folder stays for its task; jobs-prune removes it later.
     const keep =
@@ -497,6 +604,7 @@ async function driftTasks(
   board: Board,
   out: string[],
 ): Promise<void> {
+  const entries: DriftEntry[] = [];
   for (const model of modelNames()) {
     const manifest = loadManifest(model);
     if (manifest.repo && !opts.repos[manifest.repo]) {
@@ -523,24 +631,13 @@ async function driftTasks(
     const read = manifest.repo
       ? `the ${manifest.repo} repository: \`git log -p ${since}..main -- ${manifest.sources.map((s) => s.path).join(" ")}\``
       : `\`git diff ${since}..${head} -- ${manifest.sources.map((s) => s.path).join(" ")}\``;
-    const body = [
-      `Filed by the formal nightly (formal/nightly.ts), ${today()}.`,
-      "",
-      `Code that formal/${model} copies (formal/${model}/sources.json) changed since its fingerprints were recorded:`,
-      "",
-      ...lines.map((l) => `- ${l}`),
-      "",
-      `Read the change (${read}) against the model. Bring the model in step (spec, conformance block, README), run its check.sh, then record the new fingerprints with \`bun formal/sources.ts record ${model}\` (formal/README.md, "How a model stays in step with the code").`,
-    ].join("\n");
-    const note = await board.file(
-      model,
-      "drift",
-      body,
-      `${today()}: also moved:\n${lines.map((l) => `- ${l}`).join("\n")}`,
-      (description) => lines.every((l) => description.includes(l)),
-    );
-    out.push(`${model}: drift in ${items.length} symbol(s); ${note}`);
+    entries.push({ model, items: lines, read });
+    out.push(`${model}: drift in ${items.length} symbol(s)`);
   }
+  if (entries.length > 0)
+    out.push(
+      `drift: ${await board.file("drift", driftText(entries, today()))}`,
+    );
 }
 
 function changedSince(model: string, green: string, head: string): boolean {
@@ -595,17 +692,16 @@ async function start(
     );
     if (nights >= SKIPPED_NIGHTS) {
       const body = [
-        `Filed by the formal nightly (formal/nightly.ts), ${today()}.`,
+        filedBy(today()),
         "",
         `The desktop had fewer than ${MIN_THREADS} free threads at the nightly launch on ${nights} nights in a row (desktop-status budget less the running desktop-run jobs), so no model was re-run. Waiting: ${models.join(" ")}.`,
       ].join("\n");
       out.push(
-        await board.file(
-          NIGHTLY,
-          "noverdict",
+        await board.file("noroom", {
           body,
-          `${today()}: no room again (${nights} nights in a row)`,
-        ),
+          addition: () =>
+            `${today()}: no room again (${nights} nights in a row)`,
+        }),
       );
     }
     return;
@@ -659,7 +755,7 @@ async function main(args: string[]): Promise<void> {
   const opts = parseArgs(args);
   const head = git("rev-parse", "HEAD");
   const out: string[] = [];
-  const board = new Board(opts.room, opts.noTasks, () => {});
+  const board = new Board(opts.room, opts.noTasks);
   const state = await collectJob(opts, loadState(opts.stateFile), board, out);
   await driftTasks(opts, head, board, out);
   await start(opts, state, head, board, out);
