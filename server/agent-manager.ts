@@ -3478,6 +3478,17 @@ export function createAgentManager(deps: ManagerDeps) {
         ? { scheduled_for: extra.scheduledFor }
         : {}),
     });
+    // The office view flies an envelope between the two desks. Only within
+    // one room: a view draws one room, and the sender's room ACL is then the
+    // audience of both agents.
+    const from = getAgent(senderAgentId);
+    const to = getAgent(recipientAgentId);
+    if (from && to && from.id !== to.id && from.roomId === to.roomId)
+      emit({
+        type: "agent_message_flight",
+        fromAgentId: senderAgentId,
+        toAgentId: recipientAgentId,
+      });
   }
 
   // Emit a log entry to the UI only (not persisted to disk) - for ephemeral

@@ -112,6 +112,10 @@ export interface RegistryEvent {
 export interface EventPayloads {
   api_token_log_entry: { tokenId: string; entry: ApiTokenLogEntry };
   log_entry: { entry: LogEntry; open?: true; requestId?: string };
+  // An agent messaged another agent in its own room: the office view flies an
+  // envelope between their desks. Both share a room, so the sender's room
+  // ACL is the audience of both. Ids only, live only.
+  agent_message_flight: { fromAgentId: string; toAgentId: string };
   // End of one open_log replay (task 9ebe887d). Recipient-scoped like the
   // connect fence: it ends ONE socket's replay of one agent.
   log_open_done: {
@@ -313,6 +317,10 @@ export const EVENT_REGISTRY = {
   log_entry: {
     audience: "room-ACL",
     projectionKey: { kind: "agentLookup", path: ["entry", "agentId"] },
+  },
+  agent_message_flight: {
+    audience: "room-ACL",
+    projectionKey: { kind: "agentLookup", path: ["fromAgentId"] },
   },
   log_replay_complete: {
     audience: "recipient-scoped",

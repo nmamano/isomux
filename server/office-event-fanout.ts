@@ -162,6 +162,12 @@ export function createEventFanout(deps: EventFanoutDeps) {
             : { entry: event.entry },
         );
         break;
+      case "agent_message_flight":
+        liveEmit("agent_message_flight", {
+          fromAgentId: event.fromAgentId,
+          toAgentId: event.toAgentId,
+        });
+        break;
       case "clear_logs":
         liveEmit(
           "clear_logs",

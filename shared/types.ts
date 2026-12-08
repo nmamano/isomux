@@ -3262,6 +3262,9 @@ export type ServerMessage =
   // requestId: a frame of the open_log replay with that id (task 9ebe887d);
   // absent on live frames and on the connect replay.
   | { type: "log_entry"; entry: LogEntry; open?: true; requestId?: string }
+  // One agent sent a message to another agent in the same room: the office
+  // view flies an envelope between their desks. Live only, never replayed.
+  | { type: "agent_message_flight"; fromAgentId: string; toAgentId: string }
   // End of one open_log replay (task 9ebe887d): the agent's replayed entries
   // are all sent. tail echoes the request's; refused: the socket may not read
   // this agent's log, and nothing was replayed.

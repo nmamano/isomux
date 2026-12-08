@@ -26,6 +26,8 @@ import { ZoomControls } from "../ZoomControls.tsx";
 import { getDraggedDesk, setDraggedDesk } from "../drag-state.ts";
 import { Vignette } from "../Vignette.tsx";
 import { Cloud } from "../Floor.tsx";
+import { MessageFlights } from "../MessageFlights.tsx";
+import type { ScenePoint } from "../message-flight.ts";
 import { MOBILE_CROP_X, sceneFrame } from "../grid.ts";
 import { useFeatures } from "../../store.tsx";
 import type { ViewportControls } from "../OfficeView.tsx";
@@ -833,6 +835,8 @@ export function BackRoomScreen({
     if (s) seated.set(`${s.table},${s.stool}`, a);
   }
   const rows: React.ReactNode[] = [];
+  // Each seated figure's upper body, for the envelopes of their sends.
+  const anchors = new Map<string, ScenePoint>();
   const { k } = layout;
   const tableH = k * TABLE_H;
   for (let j = 0; j < side; j++) {
@@ -916,6 +920,10 @@ export function BackRoomScreen({
       const at = layout.seat({ table: j, stool: i });
       const agent = seated.get(`${j},${i}`);
       if (agent) {
+        anchors.set(agent.id, {
+          x: at.x,
+          y: at.y - 68 * FIGURE_SCALE * k * 0.65,
+        });
         rows.push(
           <Figure
             key={agent.id}
@@ -1347,6 +1355,9 @@ export function BackRoomScreen({
               </div>
             )}
             {rows}
+            {/* Agent-to-agent sends: above the tables and figures (z under
+                4000) and the lamps (4000), under the nameplates (5000+). */}
+            <MessageFlights anchors={anchors} zIndex={4500} scale={0.7 * k} />
             <svg
               width={layout.width}
               height={layout.height}

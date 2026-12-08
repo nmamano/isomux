@@ -23,6 +23,8 @@ const SPEC_AUDIENCES: Record<string, AudienceStrategy> = {
   api_token_log_entry: "api-token",
   // Live agent / room stream - room-ACL
   log_entry: "room-ACL",
+  // The office view's envelope between two agents of one room (task 57e942cd).
+  agent_message_flight: "room-ACL",
   // The fence at the end of ONE socket's connect-time replay: recipient-scoped
   // even though it follows room-ACL'd log_entry frames, because it terminates a
   // per-socket burst and carries nothing to project.

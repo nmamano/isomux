@@ -55,6 +55,7 @@ export const WS_PUSH_AREA = {
   killed_agent_added: "agentManagement",
   killed_agent_removed: "agentManagement",
   log_entry: "logs",
+  agent_message_flight: "agents",
   log_replay_complete: "always",
   log_open_done: "logs",
   office_settings_updated: "office",

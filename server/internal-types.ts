@@ -591,6 +591,9 @@ export type AgentEvent =
   // panel (edit-file / terminal-command `open`). It rides the live event only:
   // the entry, the log cache, the JSONL and the connect replay never carry it.
   | { type: "log_entry"; entry: LogEntry; open?: true }
+  // An agent sent a message to another agent in the same room (the office
+  // view's envelope). Ids only: no text.
+  | { type: "agent_message_flight"; fromAgentId: string; toAgentId: string }
   // `rollback: true` marks a clear that RESTORES a prior visible timeline
   // (failed edit-fork rollback) rather than establishing a new conversation
   // boundary - clients keep transient per-conversation cues (the unread dot)

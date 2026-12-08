@@ -56,6 +56,8 @@ import {
   RIGHT_DOOR_COORD,
 } from "./useGhostTransitions.ts";
 import { SCENE_W, SCENE_H, sceneFrame } from "./grid.ts";
+import { MessageFlights } from "./MessageFlights.tsx";
+import { frontAnchors } from "./message-flight.ts";
 import { LobbyScene } from "./lobby/index.ts";
 import { ReceptionistFigure } from "./ReceptionistFigure.tsx";
 import { crownHolder, employeeOfTheMinute } from "./lobby/employee.ts";
@@ -1202,6 +1204,14 @@ export function OfficeView({
                       );
                     })}
                     {/* eslint-enable react-hooks/refs */}
+                    {/* Agent-to-agent sends: above every desk (z <= 80) and
+                        member ghost (200), under the desk tags (z >= 10010). */}
+                    {!loading && (
+                      <MessageFlights
+                        anchors={frontAnchors(frontAgents)}
+                        zIndex={8000}
+                      />
+                    )}
                     {/* Live-avatars: floating ghost per active presence whose
                 currentRoomId matches the viewer's currentRoomId. Rendered
                 last (and with high z-index) so they sit above desks,

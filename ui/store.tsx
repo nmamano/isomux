@@ -204,6 +204,14 @@ export interface AskAnswerError {
   code?: string;
 }
 
+// One agent-to-agent send, as the office view flies it.
+export interface MessageFlight {
+  id: number;
+  from: string;
+  to: string;
+}
+export const MAX_FLIGHTS = 8;
+
 export interface AppState {
   agents: AgentInfo[];
   logs: Map<string, LogEntry[]>; // streamId → entries (streamId = agentId or cronrun-<runId>)
@@ -230,6 +238,10 @@ export interface AppState {
     target:
       { kind: "editor"; path: string } | { kind: "terminal"; command: string };
   } | null;
+  // The newest agent-to-agent sends (agent_message_flight), oldest first, at
+  // most MAX_FLIGHTS. Ids count up from 1, so the office view draws each send
+  // once and skips the ones it found at mount.
+  flights: MessageFlight[];
   focusedAgentId: string | null;
   connected: boolean;
   // Bumped on every full_state, i.e. every time the store is rehydrated from
@@ -551,6 +563,7 @@ export type Action =
   | { type: "killed_agent_added"; agent: KilledAgentSummary }
   | { type: "killed_agent_removed"; agentId: string; lastRoomId: string }
   | { type: "log_entry"; entry: LogEntry; open?: true; requestId?: string }
+  | { type: "agent_message_flight"; fromAgentId: string; toAgentId: string }
   | {
       type: "log_open_done";
       agentId: string;
@@ -1379,6 +1392,18 @@ function reduceAction(state: AppState, action: Action): AppState {
         };
       }
       return { ...state, logs, logEntryIds, autoOpen, logStreams };
+    }
+    case "agent_message_flight": {
+      const last = state.flights[state.flights.length - 1];
+      const flight: MessageFlight = {
+        id: (last?.id ?? 0) + 1,
+        from: action.fromAgentId,
+        to: action.toAgentId,
+      };
+      return {
+        ...state,
+        flights: [...state.flights, flight].slice(-MAX_FLIGHTS),
+      };
     }
     case "log_entries_batch": {
       // Merge a fetched historical batch into the per-stream logs, reusing the
@@ -2442,6 +2467,7 @@ export const initialState: AppState = {
   logEntryIds: new Map(),
   logsReplay: null,
   autoOpen: null,
+  flights: [],
   focusedAgentId: null,
   connected: false,
   hydrationEpoch: 0,
