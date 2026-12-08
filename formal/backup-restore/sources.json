@@ -15,7 +15,7 @@
     },
     {
       "path": "server/locked-office.ts",
-      "file": "c4108af59987d94c057648a9bc552feb96636918788c9f810a7605f0a5506f2d"
+      "file": "a3c3553526041e6684e8db6594ca9f381c04bccaf1967414b738d4195cca4fc5"
     },
     {
       "path": "internal-docs/backup-restore.md",
@@ -25,7 +25,7 @@
       "path": "server/office-users-routes.ts",
       "symbols": {
         "archivedConnectionsOf": "6f6676039bfd97ca6489877cd808868603cb825a5a2c210c8db31da20ea99d96",
-        "createUsersRoutes": "198a7510d6aff0a815abc4d00e820238dfe95433f9d7844ae00c0b1ffd1241f3"
+        "createUsersRoutes": "d3aaf8536ba9473d5a352872b1ad5b1161efbc36a070ae84f7c5b8071397c1de"
       }
     },
     {
@@ -41,11 +41,11 @@
     },
     {
       "path": "server/identity/tokens.ts",
-      "file": "d94e856d3fdfdea8445be530e78f9cb34c38c37d4455251b774956f15e4b5b11"
+      "file": "13f732711c739ddde85256451b75d34a24e05d9c96857d2fb7f6f9540c7ad12d"
     },
     {
       "path": "server/device-pairing.ts",
-      "file": "8eebe0e4bc38bee2a5502a560cad27d7842c5d2037f25265440a659ad89ae4fb"
+      "file": "289579409ce9394393c31a886c63e22c1f93d9b23a2077b9ca41e745436d4451"
     },
     {
       "path": "server/auth.ts",
@@ -56,7 +56,7 @@
     {
       "path": "server/api-tokens.ts",
       "symbols": {
-        "revokeApiTokensOfUser": "95b4bf4c35cfd1ac38bb4c1af929f4e00dee67ee7a20ffaa19939fc1483fed4f"
+        "revokeApiTokensOfUser": "756ef260c66640f49901ee3f99e69247f83ea06b039095bd1afe823f6afeb3f0"
       }
     },
     {

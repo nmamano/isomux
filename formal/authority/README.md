@@ -130,6 +130,8 @@ A message outside the manager's rooms (task 9d6ea9e9): the trace check found it 
 
 An app that an agent made keeps running when the agent moves below Standard. The model does not count this: the app's code was set at registration, the folder rules keep a Folder or Web agent out of the app's folder (`agent-folder-rules.ts`), and the office grant gives no apps write, so the agent cannot change the app.
 
+An app whose owner agent is below Standard has that agent's token limits on every route but its own (`routeLimitsOf`), and the messaging rule bounds it as an agent sender (`packSenderOf`). The model gives such an app its member's limits, which include the agent's, so each property it proves holds for the narrower app too.
+
 The model also found two gaps that are now fixed: a schedule with no target agent, made before its owner's pack, kept a run with a shell going after it; and apps kept running after their agent moved to a manager whose pack gives no apps write.
 
 ## What the model leaves out

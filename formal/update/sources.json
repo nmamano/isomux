@@ -1,9 +1,8 @@
 {
-  "recordedAt": "13296c26f926e7d1183eb8e704c3c0a53e83a2fc",
   "sources": [
     {
       "path": "scripts/update.sh",
-      "file": "459d128c526f8d965d88970e114c6e1c31491eda3a010a2ba69b109a38d7f054"
+      "file": "742ab6f50f041fee78c6d776c41c480a8aab90a8eeb486af09a16b7fc4f712d1"
     },
     {
       "path": "deploy/install.sh",

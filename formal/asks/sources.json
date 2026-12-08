@@ -2,7 +2,7 @@
   "sources": [
     {
       "path": "server/routes/handlers/asks.ts",
-      "file": "1c9ec6aa99d7e17d4ad4960fce043b32d3016b24575990f369f78bb46577d106"
+      "file": "94f63c8fd1545b7269d416fb34381ce610f05287f0fec35ff0c6f4c7c3082ad6"
     },
     {
       "path": "server/asks.ts",
@@ -10,9 +10,12 @@
         "askAudienceFor": "774c8f5cf91575054a370a0ece8287dfda76af5c5b9178823c08635a94a436f0",
         "askMemberIds": "b3bb220a17a7cea55ad9c943fd47d03855fd37d61988c0a633cbf888cdd81498",
         "askRoomAudience": "f19e653902b7b704e258de77a5001f172d1794035da84258cae03649e394bb11",
-        "askVisibleTo": "f27d7926a682a1c40b58ade52f86455ae1d00b4a93d2c276ead7546c79a82bae",
-        "askShownToOwnerAsOther": "0410225bafe1fc90bdda8cb7a8adbac380f2991ec3330bd4586a99681f579396",
-        "createAskStore": "9260a2039a3decb04fa702303c4cb59de2b5635ba1916308cc42aa4eb30f68a4"
+        "askVisibleTo": "ddc35bfb5c1c2ef5b527d26f2579fb881332f906c80a4a0ee92f175ecbd40d67",
+        "askShownToOwnerAsOther": "0101325e7a8f5d347566e2c5dc286b748ca3a099e70de59855e3a1cef5bd592f",
+        "createAskStore": "1717b0b0ca464ba9d755a58c691daa969cba51dc576082d9dceb8b1baf5e5b9c",
+        "askVisibleToChecked": "7c7b54de9dc614ab13b444c9359f0d516ac4f8f7b9077084a1b9ae861d8d0b2f",
+        "askShownToOwnerAsOtherChecked": "b301bd14c1705249ec7733863394de5ccf232987b5f381c07b9b471fad4c1882",
+        "askViewFor": "3f14b77d032b5d5164806f2d17478fa57ad13c3c1b242603192dd02916f760a7"
       }
     },
     {
@@ -24,21 +27,21 @@
     {
       "path": "server/routes/handlers/pager.ts",
       "symbols": {
-        "pagerHandlers": "50556f5e9bcd273770ca7042347839ff4f25f8e80e6106279ea8cf7a27370b74"
+        "pagerHandlers": "502acbb2bf20057c2cf90998a1146a9e4ed8e2562d71e7314b869899dfe30ce2"
       }
     },
     {
       "path": "server/secret-requests.ts",
-      "file": "35beef1fbd38aba7766b3f63e1724fff70c34787c7cfe7a96e2cf1259ce3f1c7"
+      "file": "432820c7767fb552bf2ad7f84787a79d9c6c32d87ca1905457ecfcd87615b4e9"
     },
     {
       "path": "server/sudo-requests.ts",
-      "file": "71bfb874cecb8ec94f20121828660423749f5ce46b8a7dcbefbed44c8d7b7c37"
+      "file": "5c84188137e89b1b8c0261ae1c4c67ff756af19fd41ea2222e6f55867cf17b26"
     },
     {
       "path": "server/office-session-projection.ts",
       "symbols": {
-        "createSessionProjection.deliverAskAnswer": "3fa305d9527fc16656da4999a62f9e7249d78192e2aaa270cafa65a38a61e98d"
+        "createSessionProjection.deliverAskAnswer": "4a93db864dfa9e63613b3c592f19f88b7fb8fd5f98e62b0a45a32375bbe7426d"
       }
     },
     {
@@ -57,8 +60,25 @@
     {
       "path": "server/agent-restore.ts",
       "symbols": {
-        "createAgentRestore.restoreAgents": "b396bd1b502ed928d8761ae87472420e997c01812ec51f46acbf00f8815da832"
+        "createAgentRestore.restoreAgents": "b9f7ae1bb5dd3a8a08427156bacba10bd6894b234f2c3d59e45f3b34f21de24c"
       }
+    },
+    {
+      "path": "server/policy/asks.ts",
+      "symbols": {
+        "loadAskSeeFacts": "1bd15aa342ed444dcfa99e3076b0f9fea780f8e75ea756e2f373965184e23393",
+        "askSee": "4b75aefd4da34a967c0d6ff4279a41a4bfcbf1ee02c1a6327386d5ad1bcb642b",
+        "askView": "4973887a4fdb1fd03acd6b9dacc9d75ada58077289f88434d3bea95011cb845b",
+        "askOwnerView": "130397082495d9adf2b304fd35445ed021e5fbda8116af06567a058e05ab5cef",
+        "loadAskNameFacts": "9d8a2c1fc39dfd1a325fde28ce9319689c8b47118ee67bfce4c6982ce91fea3d",
+        "askName": "3c69ac3d202d525b79206cc6f5679bce24748f55adf908e4fcec7902530de85e",
+        "loadAskAnswerFacts": "85864f3f0e053096bc47a3d45f38455320ea3ec89142a8b141f083d27f922484",
+        "askAnswer": "59dc7491e44945a0080f21afea9675ba0f2362fc71cd2cfadf0e604088c658b6"
+      }
+    },
+    {
+      "path": "server/policy/rules/ask.cedar",
+      "file": "f809ab4e07a8ff010b6ae628ef3ea6da20f7f2a696794a9971195140332c11b6"
     }
   ]
 }

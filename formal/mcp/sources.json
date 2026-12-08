@@ -1,5 +1,4 @@
 {
-  "recordedAt": "3e457f26144f6f48ec88ee4211df47d7282cc188",
   "sources": [
     {
       "path": "server/mcp-servers.ts",
@@ -13,7 +12,7 @@
     },
     {
       "path": "server/mcp-oauth-tokens.ts",
-      "file": "77bcacd38ddc14a78f2e12407a09dfff684912689ca3a8d93dc0db2a97e9a537"
+      "file": "0339881e2c577eecae212f342a1f69c84e1713eb8587934c0ee511a5bea3103b"
     },
     {
       "path": "server/mcp-oauth.ts",
@@ -24,7 +23,7 @@
     },
     {
       "path": "server/connection-tests.ts",
-      "file": "a73191f80dac32d034b1ea5637c906abd64359a468b994bf0ac4779360c01ab4"
+      "file": "1a9e724405998fb6d1a5baea747ca9e3ea321e1cab14e072b8cc40a140091adf"
     },
     {
       "path": "server/agent-manager.ts",

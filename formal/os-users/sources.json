@@ -1,5 +1,4 @@
 {
-  "recordedAt": "0ba7d0c4a40e85905b8c8ceffee1e669cb484fac",
   "sources": [
     {
       "path": "deploy/isomux-member-user.sh",
@@ -33,7 +32,7 @@
         "kill_leftovers": "52da4ca5156aed73e07a29f2158c289458ad5ccfe498bed5807fbedd6a577bc2",
         "stop_member_managers": "2da60f44f1b0ecc4b6bdfde67852d78338f4d79b08550e602883014ae1066340",
         "start_member_managers": "20aef87987e5756f6e417a85d5139310c5b780d1cfbda90d87555542810a5b0c",
-        "cmd_lockdown": "db4cf56fc2b5c1b08a109e3d1fde938f669c9826782f6cd3549f280811d425c1",
+        "cmd_lockdown": "917a75a221c68c9e3972c6ad8121175d26a62fcec562f2254513cdaa9739927c",
         "cmd_unlock": "a3548fcf5771fbe25bd5c2c767bbd19dd59d5625490dee4bd546765a5a22d6eb",
         "cmd_restart": "a6a0ebf60e9e6def5874ca47a1643812cded199ead67c26ebcff0de257b81039"
       }
@@ -56,32 +55,32 @@
     },
     {
       "path": "server/split/trusted-checks.ts",
-      "file": "5c840396d613eb88131a47ccf530ce5cd01564fc499bb41a33b820ee1640faf7"
+      "file": "6243f9b78a46f5f56b82f9328139d11b1c58662efeb1ddd577bb2195db6d6696"
     },
     {
       "path": "server/split/start.ts",
-      "file": "a54449b2a8cadde431111439f96840f750748649947fbf27a36833193c337e55"
+      "file": "ceab4f86e05be7e025ab72320ceeac48a173a0b158435dfc8825e29713ef25ff"
     },
     {
       "path": "server/member-share-check.ts",
-      "file": "58019ce3e9b8fde9b50e19a739cee7a3eb205b59270e435cb8051a0cf52cd6fd"
+      "file": "0fac25630d5dc0e640106d837af918075043ac272134ea32f67a4c74422877ef"
     },
     {
       "path": "server/agent-host-move.ts",
-      "file": "c294d927778f87a050a92784bdcfa30eb89c47ad44f123c5b2d8802bed02c3ef"
+      "file": "b624a65c44082173a7af2153e051adf0411b2b59b52c785a06a6f79c3314de89"
     },
     {
       "path": "server/member-move-out.ts",
-      "file": "1e5aed10d5010c0befe6207fd95df7cb022b577e72d38c7ee613082b93e7f364"
+      "file": "b34f8e458c4a99aac599155b106655db7a1eee5f36416ad2db943e848a901a77"
     },
     {
       "path": "server/identity/member-reach.ts",
       "symbols": {
         "MEMBER_REACH": "950320f55b61ca9ac5844623e9823d5ec33364a0dac9a1182f0d4f78352364d7",
         "REACH_TABLE": "8ae825c3783b07c7dd57c63eb3b530a06b298bb641a3fc4c1bf20099ec082278",
-        "reachRuleRefusal": "1e17db5fb4a68fc886fe993b045419061153c31498f3816eca902c6c749c1179",
-        "memberReachRefusal": "3e56773842c7661dfd36d22e401343a0a5892078a1d5b415f7b28197a37c333d",
-        "agentReachRefusal": "93bf6856ba7599e89582c696f30c918e93e58b234ce831d5bbba65162d87cf6b"
+        "reachRuleRefusal": "5dce77f1f3c52fc406a736fff0b4fc89e5db7c86a45a771ef3f094077db1d663",
+        "memberReachRefusal": "144cd3dff7914dd232ab6a937230dc5897f1d65a09f445eeb1673c46d968c0d3",
+        "agentReachRefusal": "4af112cc793507807cbae89dc6a19065c227d31cf5d5fba7f95c49ea673199b8"
       }
     },
     {
@@ -109,6 +108,16 @@
       "symbols": {
         "OpenCodeAuthorityBroker.readPeer": "bf2ff3c4139f4d50e4de5e703f923a782ef6e3b8dd4e9fa801e89512ca0f47d2"
       }
+    },
+    {
+      "path": "server/policy/reach.ts",
+      "symbols": {
+        "loadReachFacts": "802d4675bb95688bf0c56acc086f8a2cbdd99d4deb7019b3902f4970fae216f4"
+      }
+    },
+    {
+      "path": "server/policy/rules/reach.cedar",
+      "file": "909f92301fa9d78ee09ac53409a21f35ac99638f8429541828e35b4541fc80b4"
     }
   ]
 }

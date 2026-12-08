@@ -44,7 +44,7 @@
     },
     {
       "path": "server/identity/guard-deps.ts",
-      "file": "88434b156e24bf928a4b1ecf289f2faa4f238a1450cb4c77999caf794ab5d51a"
+      "file": "f49966fe9b41162e00245c80b4684395feabac3cb6fcc6efaf91d0486626a777"
     },
     {
       "path": "server/identity/guards.ts",
@@ -54,12 +54,12 @@
     },
     {
       "path": "server/identity/member-pack.ts",
-      "file": "4abb54b01bc97d125f97620e43bfdc5bf8bc290deccea3ded0a8bcc6bb8a71a0"
+      "file": "4c41470a912e7c1a9620545f9aa09a2dcb20bb3307b91a339ddf5c8a0efff9e4"
     },
     {
       "path": "server/members-chat.ts",
       "symbols": {
-        "createMembersChatStore": "6962cf6527b6e03193a38bc7af16f8b40a993ef5a449594d0e23d92c2207d5b2"
+        "createMembersChatStore": "fde85fa7d9903c29ed4f4c8b7085905e2a3f7bd7ce271957412d3a5e7c01261a"
       }
     },
     {
@@ -86,7 +86,7 @@
     {
       "path": "server/isomux-office.ts",
       "symbols": {
-        "liveEmitDeps": "05a101eff2e411fc5b9c30593ce8d9e11e2eedf1ad3bd91f92c65580912d235a",
+        "liveEmitDeps": "2d777c3514960a744f8d7810fc95c5ec9bbca8b2b74541c00aace6f36297bd4b",
         "officeSend": "f49c3a272c109cc638a18be3d12409ef74a82b67a28cf9119cfd1df04f475aa4",
         "wsPushAllowed": "0ae7bf86fcf360b9534e9c3549860ac683e6e702026d7abb18eae65c6269a363",
         "memberPushAllowed": "40e6a3740f09015eda0e47823e53931597b673f1d6d137f2eb94c35a624659bd",
@@ -116,7 +116,7 @@
     },
     {
       "path": "server/office-users-routes.ts",
-      "file": "a6dd4ad870e409390d5fc6c4bf18ce12b8d147f62b0d79f54ae72cf701a4ed50"
+      "file": "67ae75114679d7f34646a268b8091641b848dc74a5ee81f3016fbef01a23a23a"
     },
     {
       "path": "server/users.ts",

@@ -1,5 +1,4 @@
 {
-  "recordedAt": "8bd83702c677ca6ca7bed9f9719370dcab0a8f58",
   "sources": [
     {
       "path": "server/agent-manager.ts",
@@ -17,7 +16,7 @@
         "createAgentManager.dropUnresumableSession": "166cbe2237c728e89dd3c09ef319303a80599190cc39809db28da82d0c8c88c4",
         "createAgentManager.flushQueue": "35631e02e8cd44f7535e5447a2f48151c548ce630182edfd054ef3898ed76ad7",
         "createAgentManager.flushStillWanted": "8660742f176f92f77911d4dbc8d67425b6c33accc51dec00607c4f3af18b3ba4",
-        "createAgentManager.newConversation": "69d74495b07a867790b0cfa322c1d6fc4e4f45fc8ddbb744b3917aca5a2cf0c1",
+        "createAgentManager.newConversation": "78710ea181979fbb374bc344b5e452138c4d3be6be1b983a40c8a920326ba56c",
         "createAgentManager.ownedTurnFailure": "f8f4931e2f0ad1d39cbddcb8db01bcc0dd01d8aeb3f7c1fe47e525a499c0098f",
         "createAgentManager.pickAutoResumeSessionId": "c0a07ed6d9a09f5bd0058b6e2f9a0c67d3393681dc1a461bb747a809bf378d1f",
         "createAgentManager.recoverGoneSession": "205557a47e44d4c6bab9f7ade046c5266c2feda8a03efe1c50709c83f6a237c1",
@@ -35,7 +34,7 @@
       "path": "server/message-queue.ts",
       "symbols": {
         "createMessageQueue.drainQueueItems": "20dc6f69ebc37ac66d07678e3a4ccd55a57ff1bbcb668c1bfdeb3a202308efe0",
-        "createMessageQueue.enqueueMessage": "080b44b9234e00baede3c2a6fc1067c434fca7ede7f189d75d904c1de4ff0a51",
+        "createMessageQueue.enqueueMessage": "f344fd87932d64382d8b2dba6c28c8fba1a5ede2e4bcedbbbf24875e0565a71d",
         "createMessageQueue.reconcileUnsavedDelivery": "304ef6919f2bfef931843aa47aff010bee56eeb8ee252695b17805770b73b7ab",
         "createMessageQueue.requeueUnsavedDelivery": "82e1ded2ec87358ae257465a444a354733e7540152cc525c2af04f5cec6726cf"
       }
@@ -56,26 +55,26 @@
     },
     {
       "path": "server/unsaved-delivery.ts",
-      "file": "76161d958799104bdf4ec610f3cdafac865bdff772b4946fe4afb3c14415884d"
+      "file": "ac18fa7bccf26489f9fa140faa300c25aeecde544d351d98a0831ed013562357"
     },
     {
       "path": "server/idle-release.ts",
-      "file": "8606e4cc10ccae6c1483f55d889fa166b9afa8f8a135791364fc73b3a699bbc7"
+      "file": "fa1d27a4fcbe2a3e6679b257e8b94dbd0477cd2b0851069ccd0c8ed1275c44a2"
     },
     {
       "path": "server/restart-wake.ts",
-      "file": "db6c2c053ae790734f0848389447bd895693bcdeaa69a68afea84cccf7239b11"
+      "file": "e3861dd6fc15d890ba22cc0c50146a513af9a251471ea269239495f50ae2fc5a"
     },
     {
       "path": "server/agent-restore.ts",
       "symbols": {
-        "createAgentRestore.restoreOrReviveAgent": "8f77f33eb5392fad12c960aecc38b8ccc54868cf31ab524f4d1fe6f260a7e6c4"
+        "createAgentRestore.restoreOrReviveAgent": "1e7aa6fe3d7089d8ef91ea9804a487332ebd1f5c3f30c2f0055a286857062769"
       }
     },
     {
       "path": "server/agent-turn.ts",
       "symbols": {
-        "runAgentTurn": "3e0281d296be42679b428139cf23b51e9e0c9aa673c3eb1f71281fb14b509c75"
+        "runAgentTurn": "02376e28c7a1cc4cefbab204722e8a882192215b1b8ae01173980679a3111b8b"
       }
     }
   ]

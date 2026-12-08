@@ -23,7 +23,8 @@ export interface SourceEntry {
   path: string;
   // symbol name -> fingerprint of its normalized text
   symbols?: Record<string, string>;
-  // fingerprint of the file's bytes, for an entry without symbols
+  // fingerprint of the whole file, for an entry without symbols: a
+  // TypeScript file's token text (wholeText), any other file's bytes
   file?: string;
 }
 
@@ -242,6 +243,21 @@ export function normalizedSymbols(
   return out;
 }
 
+// The text a whole-file entry is fingerprinted from: a TypeScript file as
+// its tokens (comments, line breaks and indents left out, a trailing comma
+// dropped, as for a symbol), any other file as it is.
+export function wholeText(path: string, text: string): string {
+  if (!/\.(ts|tsx|mts)$/.test(path)) return text;
+  const sf = ts.createSourceFile(
+    path,
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+    path.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+  );
+  return tokenText(sf, sf);
+}
+
 export function fingerprint(text: string): string {
   return createHash("sha256").update(text).digest("hex");
 }
@@ -252,7 +268,7 @@ export function drift(manifest: Manifest, read: Read): DriftItem[] {
     const text = read(manifest.repo, entry.path);
     if (!entry.symbols) {
       if (text === null) out.push({ path: entry.path, kind: "gone" });
-      else if (fingerprint(text) !== entry.file)
+      else if (fingerprint(wholeText(entry.path, text)) !== entry.file)
         out.push({ path: entry.path, kind: "changed" });
       continue;
     }
@@ -277,7 +293,8 @@ export function record(manifest: Manifest, read: Read): Manifest {
     sources: manifest.sources.map((entry) => {
       const text = read(manifest.repo, entry.path);
       if (text === null) throw new Error(`${entry.path}: no such file`);
-      if (!entry.symbols) return { ...entry, file: fingerprint(text) };
+      if (!entry.symbols)
+        return { ...entry, file: fingerprint(wholeText(entry.path, text)) };
       const now = normalizedSymbols(entry.path, text);
       const symbols: Record<string, string> = {};
       for (const symbol of Object.keys(entry.symbols)) {

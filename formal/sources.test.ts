@@ -382,7 +382,7 @@ describe("record and drift", () => {
       expect(item).toMatchObject({ path: "server/x.ts", kind: "gone" });
   });
 
-  it("compares a whole-file entry by its bytes", () => {
+  it("compares a whole shell file by its bytes", () => {
     const r = repo({ ":server/x.ts": TS, ":scripts/u.sh": "echo 1\n" });
     const rec = record(manifest(), r.read);
     r.files[":scripts/u.sh"] = "echo 1\n\n";
@@ -410,6 +410,120 @@ describe("record and drift", () => {
     expect(r.reads.length).toBeGreaterThan(0);
     for (const key of r.reads)
       expect(key.startsWith("isomux-loop:")).toBe(true);
+  });
+});
+
+// A whole TypeScript file is compared by its tokens, as a symbol is: the
+// prettier pass at the merge reflows a file recorded on a task branch, and
+// that must not read as drift. Every other file is compared by its bytes.
+describe("whole-file entries", () => {
+  const W = `import { a } from "./a.ts";
+// lead
+export function alpha(x: number, y: number): number {
+  return a(x, y); // trailing
+}
+register("alpha", alpha);
+`;
+  // W reflowed: line breaks, indents, trailing commas, other comments.
+  const W_REFLOWED = `import {
+  a,
+} from "./a.ts";
+
+/** doc */
+export function alpha(
+  x: number,
+  y: number,
+): number {
+  /* inside */ return a(x, y);
+}
+
+register(
+  "alpha",
+  alpha,
+);
+`;
+  const X = `export const C = () => <div className="a" id="b">{x}</div>;
+`;
+  const X_REFLOWED = `// lead
+export const C = () => <div
+    className="a"
+    id="b"
+  >{x}</div>;
+`;
+  const TS_PATHS = ["server/w.ts", "server/w.mts", "ui/w.tsx"];
+  const tsFiles = (w: string, x: string) => ({
+    ":server/w.ts": w,
+    ":server/w.mts": w,
+    ":ui/w.tsx": x,
+  });
+  const tsManifest = (): Manifest => ({
+    sources: TS_PATHS.map((path) => ({ path, file: "" })),
+  });
+
+  it("does not report a reflow or a comment edit of a whole .ts, .mts or .tsx file", () => {
+    const r = repo(tsFiles(W, X));
+    const rec = record(tsManifest(), r.read);
+    for (const entry of rec.sources) expect(entry.file).toMatch(HEX64);
+    Object.assign(r.files, tsFiles(W_REFLOWED, X_REFLOWED));
+    // The bytes differ, so a byte compare would report all three.
+    expect(fingerprint(W_REFLOWED)).not.toBe(fingerprint(W));
+    expect(fingerprint(X_REFLOWED)).not.toBe(fingerprint(X));
+    expect(drift(rec, r.read)).toEqual([]);
+  });
+
+  // Each edit is outside a different kind of declaration: a function body,
+  // a statement at the top level, an import.
+  for (const [where, from, to] of [
+    ["a function body", "return a(x, y);", "return a(y, x);"],
+    ["a top-level statement", 'register("alpha"', 'register("beta"'],
+    ["an import", 'from "./a.ts"', 'from "./b.ts"'],
+  ] as const) {
+    it(`reports a token change in ${where} of a whole .ts file`, () => {
+      const r = repo({ ":server/w.ts": W });
+      const rec = record(
+        { sources: [{ path: "server/w.ts", file: "" }] },
+        r.read,
+      );
+      const edited = W.replace(from, to);
+      expect(edited).not.toBe(W);
+      r.files[":server/w.ts"] = edited;
+      expect(drift(rec, r.read)).toEqual([
+        { path: "server/w.ts", kind: "changed" },
+      ]);
+    });
+  }
+
+  it("reports a token change in a whole .tsx file", () => {
+    const r = repo({ ":ui/w.tsx": X });
+    const rec = record({ sources: [{ path: "ui/w.tsx", file: "" }] }, r.read);
+    r.files[":ui/w.tsx"] = X.replace('id="b"', 'id="c"');
+    expect(drift(rec, r.read)).toEqual([{ path: "ui/w.tsx", kind: "changed" }]);
+  });
+
+  it("compares a whole .cedar, .py or .md file by its bytes, a comment edit included", () => {
+    const files = {
+      "server/policy/rules/r.cedar": [
+        "// one\npermit(principal, action, resource);\n",
+        "// two\npermit(principal, action, resource);\n",
+      ],
+      "deploy/m.py": ["# one\nx = 1\n", "# two\nx = 1\n"],
+      "internal-docs/r.md": ["# Title\n\nText.\n", "# Title\n\nText.\n\n"],
+    };
+    const r = repo(
+      Object.fromEntries(
+        Object.entries(files).map(([path, [before]]) => [`:${path}`, before]),
+      ),
+    );
+    const rec = record(
+      { sources: Object.keys(files).map((path) => ({ path, file: "" })) },
+      r.read,
+    );
+    expect(drift(rec, r.read)).toEqual([]);
+    for (const [path, [, after]] of Object.entries(files))
+      r.files[`:${path}`] = after;
+    expect(drift(rec, r.read)).toEqual(
+      Object.keys(files).map((path) => ({ path, kind: "changed" })),
+    );
   });
 });
 

@@ -1,5 +1,4 @@
 {
-  "recordedAt": "a7751dcad0ee0e729b0bd9fc6ddadcfe6862a1b5",
   "sources": [
     {
       "path": "server/auth.ts",
@@ -41,7 +40,7 @@
     },
     {
       "path": "server/device-pairing.ts",
-      "file": "8eebe0e4bc38bee2a5502a560cad27d7842c5d2037f25265440a659ad89ae4fb"
+      "file": "289579409ce9394393c31a886c63e22c1f93d9b23a2077b9ca41e745436d4451"
     }
   ]
 }

@@ -1,5 +1,4 @@
 {
-  "recordedAt": "a8a3106066d90760213a98af0b32a32b2e582b61",
   "sources": [
     {
       "path": "control-plane/lifecycle.ts",
@@ -12,7 +11,7 @@
     },
     {
       "path": "control-plane/create-latch.ts",
-      "file": "d784eb502fd539b8de03134c2b2e270389875d59ede8cc71150615192e503c87"
+      "file": "ca6eb9973f191ad150da2b7d7d910c50ed5205f0f788ed5426f50346fc0fad5a"
     },
     {
       "path": "control-plane/stripe/webhook.ts",
@@ -30,18 +29,18 @@
     },
     {
       "path": "control-plane/provisioning-start.ts",
-      "file": "ab658b7d03dfc8b2b228c37b68249dc4d8a1162ec7d765e842fac3ad445bb84c"
+      "file": "8d8411c396d3bdac456288d1f60c36ebf6e89a4b4c421a31cd8c5ed2a2b36df4"
     },
     {
       "path": "control-plane/reservation-hold.ts",
-      "file": "db1974606598b159d782493bc4f2fd4de38767d939c20a34a0f38701b5263ea3"
+      "file": "37731f2a91e68e68c0dff9890c0ea3529df59d76480a7eec7d21c20a2d0790ac"
     },
     {
       "path": "control-plane/handlers.ts",
       "symbols": {
         "adoptAsset": "e48b41eded2afcb3cc22363561d254a4265cbb80121ebb7cf0f61e9a82bc9ae4",
         "adoptAssetIn": "0ffae1cef2ce9c5c799dcb750a486c8f18836df87487e7a3101d57cad3abe52b",
-        "createInstanceHandler": "7e89ceeea43b21b19a04546b4103f68654f1faadeae85d9535a5cf47cbff1205",
+        "createInstanceHandler": "7585202094eeabe7856cc5b3debf5190ac8508c264a727672af8f31088f74a00",
         "installCustomerKeyHandler": "03f5208794ac10104c3872a85a345392634865959bbb0b996aac68dbd0df33cd",
         "persistAdoptionRefusal": "f9be3c80d9cb16d06a4a1309d72aa4829bef912eecaab42b944a0c3043c207b2",
         "quarantineFind": "0e352c4efc79b0c9960675f980fe069f911bced11dad086d828e2f24a8622354"

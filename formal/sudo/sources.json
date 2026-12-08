@@ -1,9 +1,8 @@
 {
-  "recordedAt": "dabd25927668cf77b4154242838261cffaafd33c",
   "sources": [
     {
       "path": "server/sudo-requests.ts",
-      "file": "71bfb874cecb8ec94f20121828660423749f5ce46b8a7dcbefbed44c8d7b7c37"
+      "file": "5c84188137e89b1b8c0261ae1c4c67ff756af19fd41ea2222e6f55867cf17b26"
     },
     {
       "path": "server/sudo-runner.ts",
@@ -15,8 +14,22 @@
       "path": "server/asks.ts",
       "symbols": {
         "askMemberIds": "b3bb220a17a7cea55ad9c943fd47d03855fd37d61988c0a633cbf888cdd81498",
-        "askVisibleTo": "f27d7926a682a1c40b58ade52f86455ae1d00b4a93d2c276ead7546c79a82bae"
+        "askVisibleTo": "ddc35bfb5c1c2ef5b527d26f2579fb881332f906c80a4a0ee92f175ecbd40d67",
+        "askVisibleToChecked": "7c7b54de9dc614ab13b444c9359f0d516ac4f8f7b9077084a1b9ae861d8d0b2f"
       }
+    },
+    {
+      "path": "server/policy/asks.ts",
+      "symbols": {
+        "loadAskSeeFacts": "1bd15aa342ed444dcfa99e3076b0f9fea780f8e75ea756e2f373965184e23393",
+        "askSee": "4b75aefd4da34a967c0d6ff4279a41a4bfcbf1ee02c1a6327386d5ad1bcb642b",
+        "loadAskNameFacts": "9d8a2c1fc39dfd1a325fde28ce9319689c8b47118ee67bfce4c6982ce91fea3d",
+        "askName": "3c69ac3d202d525b79206cc6f5679bce24748f55adf908e4fcec7902530de85e"
+      }
+    },
+    {
+      "path": "server/policy/rules/ask.cedar",
+      "file": "f809ab4e07a8ff010b6ae628ef3ea6da20f7f2a696794a9971195140332c11b6"
     }
   ]
 }

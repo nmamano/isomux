@@ -1,17 +1,16 @@
 {
-  "recordedAt": "d55f2f0c8cbc1df326aa59894014c8dfc8f8dcd1",
   "sources": [
     {
       "path": "shared/agent-access.ts",
-      "file": "15bab6011fee358a9336cf5d3f14bdbf41f5a398182ceb47ec0d7abb628c3ccd"
+      "file": "c94f8946172c5d8b3634c9a519e33a10f620cc4a6b1cd439a306b50099ffa06c"
     },
     {
       "path": "shared/api-token-limits.ts",
-      "file": "adabd976d4241a2be36128aabf86c3f769a822fbc88e794ff94b835aef00fbee"
+      "file": "a885b0978f40a7f38a33a93e87db2f7f2b53d62ff68ac112379b0329efa04761"
     },
     {
       "path": "shared/pack-fit.ts",
-      "file": "ff4f4885e851a6363b88957d8902a8ac3b455e3671ad02fb41f4f23ec0a66bb1"
+      "file": "c78ad178d869f1cd444439b9b712bf4323cb75f6d2df410ceb4aad0d2395f823"
     },
     {
       "path": "server/identity/index.ts",
@@ -42,7 +41,7 @@
         "writesAsData": "5e9529ef0a963feec320089141e9776bc8ba5867d4c94839b29f33592eac0b65",
         "runMessageIsData": "126f859dcbc5440ed352c059bcca3b4c837e4aa1d3585c4eba11fcaedb680441",
         "writerOf": "1e9584bfaac0021c31d67af0635e8bc0045068d7994b33a8b2479eb327c7b45c",
-        "packSenderOf": "f0068f76bb7db7b9616a1a35c5633fc5116f2bd03e800ecb3d10d814153656ec",
+        "packSenderOf": "c1da47fc8c5799567d15fbdcdb7d60fd1fcbdc4c6a08c50a00def37ba3473460",
         "bothRooms": "90cf4c51bc5897b158151f6715b207df5ca5a98b46fd656a3ed4621033f2999d",
         "agentPackSender": "d0b363ce83eefc0eb2a6350252bb620cd9ec23d5a171b17538452f10f8ca1ba4",
         "fitFacts": "b9215629e31904628bf8baa22e078442ee6a58a4fa62e4d2f046c4fc42a22b69",
@@ -79,21 +78,21 @@
       "path": "server/isomux-office.ts",
       "symbols": {
         "afterMemberPackSaved": "4d16a6540d86de893e9c5ee27e5433cb8f33f2a69767bc8445e97d8202b36705",
-        "appsMayRunFor": "b638785251a83c0a928eb2e290464dd740131e30f670b845edad32006822cad2",
-        "stopAppsThatMayNotRun": "1eb44c1b5c9f65b0ed50af37f3c2b8cd8998a5271fbda6ea4ef4a8bc2497fa37",
-        "webhookAgentReachable": "d34ff8509ea0bf004bbb9a63b2f92e664583fca249e2b9e11bd17eb2da37a391"
+        "appsMayRunFor": "b93a579316d291192ed0cfad2d56dca765f9b85fdd92b6af53fdc295254d8314",
+        "stopAppsThatMayNotRun": "6ab565f08573de6bcddbd4fe49d00d914243c1cc11568fd6a35b5d04fcd407ef",
+        "webhookAgentReachable": "da54dd7004238035e1583c9610155ddc5f85fb0c25763c6fb685d7ec88ca72b2"
       }
     },
     {
       "path": "server/app-tokens.ts",
       "symbols": {
-        "appIdentityFromToken": "2d776c12324420c6c9e3521a21c9b0cbd20b3077c0b336f738f16949337ae5c9"
+        "appIdentityFromToken": "8cc37411ba6cb700c00cf51f4da06388788647af30f4148730fd3d6a788cbcdb"
       }
     },
     {
       "path": "server/routes/executor.ts",
       "symbols": {
-        "authorizeRoute": "2e4b2dbeaae561f547249e7a18b00817b3e404be47358db877b38c232f52c6e1"
+        "authorizeRoute": "753f36471740ba8459a97d1a69c042b1d34525456889ac11f8fd38132346ab0c"
       }
     },
     {
@@ -111,17 +110,49 @@
     {
       "path": "server/routes/handlers/webhooks.ts",
       "symbols": {
-        "webhookCronjobTargetAllowed": "41ab31ddd6ad633fe1f5895649d120473f478f8675732441536ca3f1fddf984a"
+        "webhookCronjobTargetAllowed": "828843a86fb11e93131487946aa5ec2367341a99580487f3861bd22f86bec60c"
       }
     },
     {
       "path": "server/agent-manager.ts",
       "symbols": {
-        "createAgentManager.sendMessage": "c3f2603400e3931973acb55a41f4929610036a1ed4891fddfac9236e29541e61",
+        "createAgentManager.sendMessage": "5f23867e190df5646c643ee5d6aa7be4d7eb88d28f9b7f6f6975c59cd4b8543a",
         "createAgentManager.setAccess": "46314721fecf39b007ca6948ded18c36030d862525e24573491901c6417ba970",
         "createAgentManager.setManager": "f6f81af486126998bf7a21608f44d6e44b88be4f24f46546bc74611d3afbf382",
         "createAgentManager.setPrivileged": "aa126b8010cf7c0d1a905fc379ba1308031870c972ca4ac6b3a2ff58043c7da5"
       }
+    },
+    {
+      "path": "server/policy/facts.ts",
+      "symbols": {
+        "routeRequest": "b94efe44ff723d8ddc6c70ea9e71e7f9c8101585b71b721e218c78ce0ee28add"
+      }
+    },
+    {
+      "path": "server/policy/rules/route.cedar",
+      "file": "53fb436101f843495c7681a9e091ba4500fae2ff044288c297badc2db3e7a001"
+    },
+    {
+      "path": "server/policy/schedules.ts",
+      "symbols": {
+        "scheduleLimitRequest": "8a908e815fb0f3991c6d20ff4e69cf2c3ae21399bbf04aaa49fb9fad1e86e64a",
+        "scheduleAllowed": "dd7a91cc992a329533c83db30b8d2a8a015fc33ad38b223474f12ad6cea3331c"
+      }
+    },
+    {
+      "path": "server/policy/rules/schedule.cedar",
+      "file": "013e717f40a48986f4015234771c10912f28b87636bd51347b674d137d44071a"
+    },
+    {
+      "path": "server/policy/targets.ts",
+      "symbols": {
+        "loadReachFacts": "ccd49c07294890c29d3c5abcc0570b82008813d3a3f3f8c167e75ae38ee5a4e6",
+        "targetReach": "2887299499723968149e7db5db06843bd3da4e70df00f3e5fc322fb035593793"
+      }
+    },
+    {
+      "path": "server/policy/rules/target.cedar",
+      "file": "2827eeb927a49147ce1833ca18a4a6a600646ef7d3a3cfa2ccecbd08e08923d0"
     }
   ]
 }

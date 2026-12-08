@@ -1,26 +1,25 @@
 {
-  "recordedAt": "a37c1b1d68b68637cde5ff1caffc5a617c9bea49",
   "sources": [
     {
       "path": "server/routes/handlers/webhooks.ts",
       "symbols": {
         "resolveWebhookFields": "46a22df4f2fedcb99c5d9b16bccb517de6831e260b1163bcce59d75780cd168a",
-        "webhookTargetPrecondition": "26018619609438a8b51b5effb0fc98c263e4ab457193e3651d70d797a1c7bd6f"
+        "webhookTargetPrecondition": "f42701b74764c7fab5d4b2732352fdf9324e19dbbe11931acce0a2a8ef495dd1"
       }
     },
     {
       "path": "server/webhooks/ingress.ts",
-      "file": "5f587b0522d409d71ae14c1e7f515952562fccd2ad9a79ea8e60591ff30e66d1"
+      "file": "80799a00cc4571890c2744f3095146c3adb3cb876019c1c315118f0e31919877"
     },
     {
       "path": "server/webhooks/deliveries.ts",
-      "file": "11f74be7535c3925beded99c99413609492f4cc0873941478a32e560ce78c03a"
+      "file": "42fabf9d22e742cc1d6768656dbbc6a00cd174948276f29d7ca989c85fe3c023"
     },
     {
       "path": "server/identity/target-reach.ts",
       "symbols": {
-        "ownerReachesAgent": "1079d08f4f68f50f08ef6246a8c5ded69898ce37359869b15b14c3b6a7c87c3d",
-        "ownerMayRunCronjob": "0fff24b7fa99eb5488697e9e7cf1a00458f7fe03d07ebeeb457673975872f919"
+        "ownerReachesAgent": "8b450029ff9e5a1014150cd0e75c8680359e94062a6c353bfc7e7791df1d16ff",
+        "ownerMayRunCronjob": "9aaee1c784234dbe16ac2d3b5da38817b601bf203660bd20d7d6ee382809ecab"
       }
     },
     {
@@ -37,6 +36,19 @@
         "turnOffWebhook": "e74a67d49ca071cff363db97c69099a60361e1726cb2c00d7ea0a30cfbc1dc57",
         "passMemberRecordsToHeir": "3c678985586754e672384444d78ae620620b1cc0f2d09f25e0a7c7863716601d"
       }
+    },
+    {
+      "path": "server/policy/targets.ts",
+      "symbols": {
+        "loadReachFacts": "ccd49c07294890c29d3c5abcc0570b82008813d3a3f3f8c167e75ae38ee5a4e6",
+        "targetReach": "2887299499723968149e7db5db06843bd3da4e70df00f3e5fc322fb035593793",
+        "loadJobFacts": "0a577991e7f971d68361000a42e19923759731ae1dc5d1069559537379cdf1b7",
+        "targetJob": "5099c889cdaefe5dfcbc9d21862f8b5f3d22c51a9b4ed9e216dcd25f9ac9a5aa"
+      }
+    },
+    {
+      "path": "server/policy/rules/target.cedar",
+      "file": "2827eeb927a49147ce1833ca18a4a6a600646ef7d3a3cfa2ccecbd08e08923d0"
     }
   ]
 }

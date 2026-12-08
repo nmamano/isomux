@@ -1,17 +1,16 @@
 {
-  "recordedAt": "c5f68fee6a1f83e8d5aece60c47398769e747583",
   "sources": [
     {
       "path": "server/secret-proxy/exchange.ts",
-      "file": "75813694972f5d00c6ad5e844d88593f5c0cda464ae44392e4827ba7727d7770"
+      "file": "4d65b948f0b85d43e65362407f692da172bbe79561edd3ac05b2f437a78dfd33"
     },
     {
       "path": "server/secret-proxy/scrub.ts",
-      "file": "3e3b74c94409487cc013df7b7fa9445e97ed689f6f56f33e25dfdd98331b4e9e"
+      "file": "37f5fa7833783f63f373be29facf7da08c15f0db52c9dedf533bcc2dbd811195"
     },
     {
       "path": "server/secret-proxy/material.ts",
-      "file": "276633ab7ad9255de17035b871e270cd4c4784fc2758dcd86165043b41b660a1"
+      "file": "ac5364d4defdac1a9dd805a7c538cd87f5e05dcef9177aee1ffb021a4a34e02e"
     },
     {
       "path": "server/secret-proxy/proxy.ts",
@@ -25,7 +24,7 @@
     },
     {
       "path": "shared/secret-hosts.ts",
-      "file": "053df08e27c9ff8969d5632aece765b0f10cf2843ab38c45c2011294a9e42a5a"
+      "file": "5939c53d657229164d9dfabe5e9da54403b1e8f3e9e48dad1d1695891d5bb6f1"
     },
     {
       "path": "server/routes/handlers/secrets.ts",

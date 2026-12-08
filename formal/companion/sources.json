@@ -1,17 +1,16 @@
 {
-  "recordedAt": "01dcf5666c7c0eb66e1813888849fa6201fa8033",
   "sources": [
     {
       "path": "companion/lock.ts",
-      "file": "6ba4992a2d52cad9cd01d14154aa228fca82432bfac5d3ab1607c7d4a9a852d1"
+      "file": "2c0aa9878bb60111a9ef34c27e467f816f1ff07d865f3975d9212613db9ee61b"
     },
     {
       "path": "companion/grants.ts",
-      "file": "6446917162e4d3498c1a60e544142614baef7bb3001d128721066ef2721a6214"
+      "file": "7aa32f6e3c096297a733152063124cd828f428bc4cf735576f84e81cd81b0973"
     },
     {
       "path": "companion/shutdown.ts",
-      "file": "f55024ac2d9e0f0ac8aa42f65f8d05c19d355fcf39d6675e0740185de6453b47"
+      "file": "1c70262d39f960cea25548bb9a2d34d5df33888dd53c90caf31a4566e6e46dbf"
     },
     {
       "path": "companion/update.ts",
@@ -23,7 +22,7 @@
     },
     {
       "path": "companion/supervise.ts",
-      "file": "35b1b1f2c3a847ad2609c544a71566582e1ab9238853c1b6de11d9f339e4c12b"
+      "file": "7a2682b3b267d7907220bd67bb7ccfdf0427f9a7bdac155b38bef89f41a3540c"
     },
     {
       "path": "companion/office.ts",
@@ -46,12 +45,12 @@
     {
       "path": "companion/driver.ts",
       "symbols": {
-        "ensureDriver": "198daf1dfe67988eaeae72666bcd032b59bc1d79ffa538a004db632e26867c2c"
+        "ensureDriver": "fe15f473d00062c354949d5611a2d4c544b58a252b6a8bc9ae5c22cf133aefdb"
       }
     },
     {
       "path": "companion/tray.ts",
-      "file": "5898986015d3064975c41c2cc88f09873e7b2085879f69abd0e1122167c718c3"
+      "file": "b8e0399d2a8c226044e5bb6d9dbc871f6903a23e084f9fab73478041808e917f"
     },
     {
       "path": "companion/prompt.ts",
@@ -61,19 +60,19 @@
     },
     {
       "path": "companion/driver-daemon.ts",
-      "file": "28d135d2efea04f74b238320a28719acd0cbbc71dca7d30b6c38fc69d6ecad15"
+      "file": "b0ae3885a2bab601933cc7038fb8aaeffe17a76bfdd4eb9beb70c0f227fdbcf8"
     },
     {
       "path": "server/computer-service.ts",
-      "file": "df4d5d6b22317080c089610a6b7c05265e34a5942d6259984812220c424cea3e"
+      "file": "68912d4211a1fcda31e3e6ed8d891093de71a5f4bcd0a687e057c17448c8bd79"
     },
     {
       "path": "server/device-pairing.ts",
-      "file": "8eebe0e4bc38bee2a5502a560cad27d7842c5d2037f25265440a659ad89ae4fb"
+      "file": "289579409ce9394393c31a886c63e22c1f93d9b23a2077b9ca41e745436d4451"
     },
     {
       "path": "server/computer-store.ts",
-      "file": "8a48cbbc83c7fed2d905719f1345fad4728167c5c7e4c0781e5b64f442e23ee2"
+      "file": "41b5c89fb9ac2fba8ec54b7db4e1a9e11cc6bf37b7a233f090a063789455b950"
     }
   ]
 }

@@ -60,13 +60,13 @@
     {
       "path": "server/routes/handlers/asks.ts",
       "symbols": {
-        "askHandlers": "be92dcb8b6f9e8ec50d83cbaf5283ef749abd6a21a98d08e90e43cf263b0a42c"
+        "askHandlers": "008e103a2a4df4f9d89bd6a4f162b6b88235b9db927159a8ea3c713b454b8a09"
       }
     },
     {
       "path": "server/office-users-routes.ts",
       "symbols": {
-        "createUsersRoutes": "bb68b806844561ca2111df6d34fce72826dac36a8e08b76f11bf208c203db1f8",
+        "createUsersRoutes": "d3aaf8536ba9473d5a352872b1ad5b1161efbc36a070ae84f7c5b8071397c1de",
         "createUsersRoutes.giveBackFromHeir": "2545831528e488cd510248870b72adf6a3d7d6e7bccadf0281db9a60b208afff"
       }
     },

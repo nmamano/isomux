@@ -64,6 +64,7 @@ Each exception of `within_root` has a law that shows it is needed (`needs_agent_
 - Reads: what an identity can see.
 - A shell (`Core.has_shell`) has no route, so the test does not compare it. An agent's own asks and token inbox writes have no member twin and are not in `Step`.
 - The folder rules, the engines, the prompt as code, credentials and crypto, the secret proxy.
+- The token limits of an app whose owner agent is below Standard (`routeLimitsOf`), and the messaging rule's bound on such an app as an agent sender (`packSenderOf`). `AppToken` has its member's limits, which include the agent's, so each law holds for the narrower app too.
 
 ## Report
 

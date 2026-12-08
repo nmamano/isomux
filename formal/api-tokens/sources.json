@@ -63,8 +63,8 @@
     {
       "path": "server/routes/executor.ts",
       "symbols": {
-        "authorizeRoute": "f43d26882603c534d2dbbfdea417816d5a260b18b3ae46141abcab5a1178ca58",
-        "executeRoute": "6a9cc19eee34c1e5d92997222cdead059a45384bfda48063eac9f8fa6fc17b57"
+        "authorizeRoute": "753f36471740ba8459a97d1a69c042b1d34525456889ac11f8fd38132346ab0c",
+        "executeRoute": "b67025a1257107446d28d943e2b505f83560450918811ecbbdc41d7662701f30"
       }
     },
     {
@@ -76,14 +76,14 @@
     {
       "path": "server/routes/handlers/conversation.ts",
       "symbols": {
-        "conversationHandlers": "da33e3c0034ba9356a8f5fb6ec58b4fec65ab519106f1e7cf17f10caf4502128"
+        "conversationHandlers": "247f5c70dddb3d95d5d6d949b66c16825c4c98223f37e9435c6e1d96ac45e3b8"
       }
     },
     {
       "path": "server/agent-manager.ts",
       "symbols": {
-        "createAgentManager.sendMessage": "c3f2603400e3931973acb55a41f4929610036a1ed4891fddfac9236e29541e61",
-        "createAgentManager.sendMessageInner": "e6ff0f0010d16dbbb24ba0f7dbb15636566a901cf960a86e9300e6d46d8234bb"
+        "createAgentManager.sendMessage": "5f23867e190df5646c643ee5d6aa7be4d7eb88d28f9b7f6f6975c59cd4b8543a",
+        "createAgentManager.sendMessageInner": "6766434c30f88ca1a0bf597f6a5aa9537987cc0cc8f940054899c0408155141b"
       }
     },
     {
