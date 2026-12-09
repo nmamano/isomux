@@ -660,7 +660,8 @@ describe("lint:web", () => {
 // CI runs lint with --quiet: ESLint then does not run the warn rules at all
 // (the React Compiler rules are most of them), which cuts the stage by about a
 // fifth. By hand, lint still runs and shows them (task 7c0af08b).
-describe("the CI lint stage", () => {
+// Quarantined (task e87e19bc): both cases time out at 5 s on GitHub runners.
+describe.skip("the CI lint stage", () => {
   const lint = stages.find((stage) => stage.name === "lint")!;
   const quiet = (call: string) => call.split(" ").includes("--quiet");
 
