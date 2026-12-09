@@ -516,6 +516,7 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
       lastActiveAt: Date.now(),
       engineTurn: null,
       engineTurnAwaitedUntil: 0,
+      backgroundEndedInTurn: false,
       releaseCutTool: false,
       releasedBackgroundTasks: null,
       savedBackgroundTasks: null,

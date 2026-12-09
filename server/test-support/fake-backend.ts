@@ -388,6 +388,8 @@ export interface FakeBackendConfig {
   toolBoundaryDelivery?: boolean;
   // Declare Backend.engineTurns (the engine starts turns of its own).
   engineTurns?: boolean;
+  // Declare Backend.inTurnBackgroundEndGetsOwnTurn.
+  inTurnBackgroundEndGetsOwnTurn?: boolean;
   // Declare Backend.planMode (a native plan mode the session can switch).
   planMode?: boolean;
   modelOptions?: ModelOption[];
@@ -431,6 +433,7 @@ export class FakeBackend implements Backend {
   readonly capabilities: BackendCapabilities;
   readonly toolBoundaryDelivery: boolean;
   readonly engineTurns: boolean;
+  readonly inTurnBackgroundEndGetsOwnTurn: boolean;
   readonly planMode: boolean;
 
   readonly sessions: FakeSession[] = [];
@@ -470,6 +473,8 @@ export class FakeBackend implements Backend {
     this.capabilities = cfg.capabilities ?? { ...DEFAULT_AGENT_CAPABILITIES };
     this.toolBoundaryDelivery = cfg.toolBoundaryDelivery ?? false;
     this.engineTurns = cfg.engineTurns ?? false;
+    this.inTurnBackgroundEndGetsOwnTurn =
+      cfg.inTurnBackgroundEndGetsOwnTurn ?? false;
     this.planMode = cfg.planMode ?? false;
     if (cfg.signedOut) this.isKnownSignedOut = cfg.signedOut;
     const logout = cfg.logoutCommand;

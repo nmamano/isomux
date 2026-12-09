@@ -566,6 +566,11 @@ export interface ManagedAgent {
   // work ended with no owned turn (ENGINE_TURN_GRACE_MS), else 0. The turn's
   // first event, an owned turn or a new process ends the wait. In-memory only.
   engineTurnAwaitedUntil: number;
+  // Background work ended during the current owned turn, on an engine that
+  // reports such an end in a turn of its own after it
+  // (Backend.inTurnBackgroundEndGetsOwnTurn). beginTurn clears it. In-memory
+  // only.
+  backgroundEndedInTurn: boolean;
   // A release closed the process while an engine turn had a tool call open.
   // The wake after it tells the agent; read once. In-memory only (a restart
   // wakes with the restart wording, which warns already).

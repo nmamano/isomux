@@ -82,6 +82,7 @@ Nil, 2026-10-15: "one issue with the automatic handoff -- i didn't see the last 
 | Cron run | Not applicable: a cron run is a separate one-turn session with no `ManagedAgent`. A cron message to an agent is ordinary input. |
 | Agent on a permission prompt | It is mid-turn, so nothing arms. The brief turn never starts in a multi-step flow; the phase waits for the next flush. |
 | Armed agent released while idle | The next message wakes it: `flushQueue` resumes the old session, and the brief turn runs there. |
+| A turn of the engine's own runs or is due after the brief turn (task 563d9f4d) | Background work that ends while `handoffBody` waits on the member usage cap's read, or, on Claude, during the brief turn (Claude reports such an end in a turn of its own right after the turn; OpenCode takes it inside the turn, probe in task 563d9f4d): `handoffBody` refuses with `engine_turn` instead of closing the process, which would cut that turn. No entry and no failure count: the phase waits for that turn's end (or the 30 s grace when none opens) and a new brief turn runs. The agent's own `POST /handoff` does not wait. |
 
 ## 7. The member's `/handoff` command (task 970930a3)
 

@@ -2497,6 +2497,7 @@ export function createClaudeBackend(
     capabilities: CAPABILITIES,
     toolBoundaryDelivery: true,
     engineTurns: true,
+    inTurnBackgroundEndGetsOwnTurn: true,
     planMode: true,
 
     getModelOptions(): ModelOption[] {

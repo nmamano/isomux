@@ -766,6 +766,13 @@ export interface Backend {
   // background work ends) and ends each with a turn_completed. Such a turn
   // shows busy on the desk, and messages wait for its end.
   readonly engineTurns?: boolean;
+  // True when background work that ends during an owned turn is reported in
+  // a turn of the engine's own after that turn, not inside it. Observed on
+  // Claude (task 563d9f4d probe): the end arrives while the turn's model
+  // request is in flight, and right after turn_completed Claude sends a new
+  // request with the notification. OpenCode takes such an end inside the
+  // running execution, so it does not set this.
+  readonly inTurnBackgroundEndGetsOwnTurn?: boolean;
   // True when the engine has a native plan mode: sessions implement
   // setPlanMode and createSession/resumeSession honor `planMode`.
   readonly planMode?: boolean;

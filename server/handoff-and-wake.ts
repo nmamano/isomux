@@ -855,6 +855,18 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
     }
     const result = await handoffBody(agentId, brief, phase);
     if (!agents.has(agentId)) return;
+    // A turn of the engine's own runs or is due (handoffBody): no failure.
+    // The phase waits for its end, and the next flush runs a new brief turn
+    // that sees it. The flush here covers a turn that ended meanwhile.
+    if (
+      !result.ok &&
+      result.error === "engine_turn" &&
+      managed.autoHandoffPhase === phase
+    ) {
+      phase.briefStarted = false;
+      requestFlush(agentId, "handoff after engine turn");
+      return;
+    }
     if (!result.ok) {
       if (managed.autoHandoffPhase === phase)
         failAutoHandoff(agentId, managed, phase, {

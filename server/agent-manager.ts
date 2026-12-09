@@ -2618,6 +2618,7 @@ export function createAgentManager(deps: ManagerDeps) {
     // engine was about to start is no longer waited for.
     managed.engineTurn = null;
     endEngineTurnWait(agentId, managed);
+    managed.backgroundEndedInTurn = false;
     // A turn's flags belong to it: one that ended with no turn_completed
     // (a stream that died after a usage limit stop) leaves nothing behind.
     managed.turnFlags = freshTurnFlags();
@@ -4028,14 +4029,25 @@ export function createAgentManager(deps: ManagerDeps) {
       // idle sweep must not release the process in between: the stamp. That
       // turn stamps the clock anyway, so the stamp extends no hold. And a
       // message sent in between waits for that turn (awaitEngineTurn).
+      const ended = prev?.some((p) => !next?.some((t) => t.id === p.id));
       if (
         engineTurnsOn(eventManaged) &&
         eventManaged.turnStartedAt === 0 &&
-        prev?.some((p) => !next?.some((t) => t.id === p.id))
+        ended
       ) {
         eventManaged.lastActiveAt = now;
         if (!eventManaged.engineTurn) awaitEngineTurn(agentId, eventManaged);
       }
+      // An end during an owned turn, on an engine that reports it in a turn
+      // of its own after that turn (Backend.inTurnBackgroundEndGetsOwnTurn):
+      // a handoff after the turn waits for that one (handoffBody).
+      if (
+        eventManaged.turnStartedAt !== 0 &&
+        ended &&
+        getBackend(eventManaged.info.agentType)
+          .inTurnBackgroundEndGetsOwnTurn === true
+      )
+        eventManaged.backgroundEndedInTurn = true;
       for (const event of officeState.updateAgent(agentId, {
         backgroundTasks: next,
       }))
@@ -6795,6 +6807,7 @@ export function createAgentManager(deps: ManagerDeps) {
       lastActiveAt: Date.now(),
       engineTurn: null,
       engineTurnAwaitedUntil: 0,
+      backgroundEndedInTurn: false,
       releaseCutTool: false,
       releasedBackgroundTasks: null,
       savedBackgroundTasks: null,
@@ -10178,6 +10191,16 @@ export function createAgentManager(deps: ManagerDeps) {
       return { ok: false, error: "handoff_in_progress", status: 409 };
     handoffInProgress.add(agentId);
     try {
+      // The brief turn is over. Background work that ended during it is
+      // reported in a turn the engine starts right after it (Claude): wait
+      // for that turn, as after an end with no owned turn. An end the turn
+      // took between its own tool calls sets the flag too, and then no turn
+      // follows: that costs the grace and one more brief turn.
+      const before = agents.get(agentId);
+      if (auto && before?.backgroundEndedInTurn) {
+        before.backgroundEndedInTurn = false;
+        awaitEngineTurn(agentId, before);
+      }
       // A refused handoff must not wipe the session it would replace.
       await prepareEnqueue(agentId);
       const managed = agents.get(agentId);
@@ -10195,6 +10218,15 @@ export function createAgentManager(deps: ManagerDeps) {
       };
       const capRefusal = enqueueCapRefusal(managed, sender);
       if (capRefusal) return capRefusal;
+      // After the brief turn the engine may run a turn of its own (background
+      // work ended), or be about to: the close would cut it, and the brief
+      // would not cover it. The handoff's brief turn runs again after it
+      // (runAutoHandoff). Nothing below awaits before the close.
+      if (
+        auto &&
+        (engineBusy(managed) || engineTurnAwaited(managed, Date.now()))
+      )
+        return { ok: false, error: "engine_turn", status: 409 };
       managed.lastActiveAt = Date.now();
       // No QUEUE_MAX check: the brief may exceed the cap by one, because a full
       // queue must not block the handoff that delivers it.
