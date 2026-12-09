@@ -127,7 +127,8 @@ witnesses=(
   BRMember:W_MemberRestore BRMember:W_RestoreThenMemberRestore
   BRMember:W_PurgedRestoredAgain BRAgent:W_RaiseAfterRestore
   BRAgent:W_NotReadyNewBox BRAgent:W_NotReadyClosed BRLock:W_LockedRestore BRLock:W_Unlocked
-  BRLockState:W_LockedRestore
+  BRLockState:W_LockedRestore BRCredsA:W_RestoredBootEnds BRCredsB:W_RestoredBootEnds
+  BRLock:W_RestoredBootEnds
 )
 
 # <label>:<bugs put back>:<base cfg>:<property>
@@ -141,24 +142,20 @@ mutants=(
   'rootMarkerInRoot:"rootMarkerInRoot":BRLock:LockSurvivesRestore'
   'isolationNotRead:"isolationNotRead":BRAgent:NoWiderAgent'
   'computerNotLocked:"computerNotLocked":BRLock:LockEndsAll'
+  'noRestoredBoot:"noRestoredBoot":BRCredsA:NoRevivedCredential'
+  'noRestoredBootB:"noRestoredBoot":BRCredsB:NoRevivedCredential'
+  'noRestoredBootLock:"noRestoredBoot":BRLock:LockEndsAll'
 )
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses.
 gaps=(
-  sessionRollback:BRCredsA:NoRevivedCredential
-  linkRollback:BRCredsA:NoRevivedCredential
-  apiTokenRollback:BRCredsA:NoRevivedCredential
   emailRollback:BRCredsA:NoRevivedCredential
-  browserRollback:BRCredsB:NoRevivedCredential
-  computerRollback:BRCredsB:NoRevivedCredential
-  appSessionRollback:BRCredsB:NoRevivedCredential
   memberRollback:BRMember:DeletedMemberStaysOut
   levelRollback:BRAgent:NoWiderAgent
   killRollback:BRAgent:NoWiderAgent
   roleRollback:BRAgent:NoWiderAgent
   isolationRollback:BRAgent:NoWiderAgent
   stateLockRollback:BRLockState:LockSurvivesRestore
-  sessionRollback:BRLock:LockEndsAll
 )
 
 if [ $# -gt 0 ]; then

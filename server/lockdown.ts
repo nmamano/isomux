@@ -183,25 +183,36 @@ export function unlockStateMarker(
   return { removed: true, quarantineDir: dir };
 }
 
+/** Makes a new <stateRoot>/<prefix><time>/ (0700) and returns its path. */
+export function newQuarantineDir(
+  stateRoot: string,
+  now: Date,
+  prefix: string = LOCKDOWN_DIR_PREFIX,
+): string {
+  const stamp = now.toISOString().replace(/[:.]/g, "-");
+  // A second lock in the same second gets its own directory, never the
+  // first one's.
+  let dir = join(stateRoot, `${prefix}${stamp}`);
+  for (let n = 2; existsSync(dir); n++)
+    dir = join(stateRoot, `${prefix}${stamp}-${n}`);
+  mkdirSync(dir, { mode: 0o700 });
+  chmodSync(dir, 0o700);
+  return dir;
+}
+
 /** Moves each QUARANTINED_FILES entry present in `stateRoot` into a new
- *  <stateRoot>/lockdown-<time>/ (0700). Nothing to move: no directory, a
- *  null dir. */
+ *  <stateRoot>/<prefix><time>/ (newQuarantineDir; lockdown-<time>/ by
+ *  default). Nothing to move: no directory, a null dir. */
 export function quarantineCredentials(
   stateRoot: string,
   now: Date,
+  prefix: string = LOCKDOWN_DIR_PREFIX,
 ): { dir: string | null; moved: string[] } {
   const present = QUARANTINED_FILES.filter((name) =>
     existsSync(join(stateRoot, name)),
   );
   if (present.length === 0) return { dir: null, moved: [] };
-  const stamp = now.toISOString().replace(/[:.]/g, "-");
-  // A second lock in the same second gets its own directory, never the
-  // first one's.
-  let dir = join(stateRoot, `${LOCKDOWN_DIR_PREFIX}${stamp}`);
-  for (let n = 2; existsSync(dir); n++)
-    dir = join(stateRoot, `${LOCKDOWN_DIR_PREFIX}${stamp}-${n}`);
-  mkdirSync(dir, { mode: 0o700 });
-  chmodSync(dir, 0o700);
+  const dir = newQuarantineDir(stateRoot, now, prefix);
   const moved: string[] = [];
   for (const name of present) {
     renameSync(join(stateRoot, name), join(dir, name));

@@ -149,7 +149,9 @@ describe("a backup with isolated members", () => {
       top: [".isomux", "backup.json", "manifest.jsonl.gz", "members"],
       hers: "HERS",
       inState: false,
-      files: 2,
+      // state.txt, her file, and the copy's restored marker
+      // (restored-copy.ts).
+      files: 3,
       skipped: undefined,
     });
   });

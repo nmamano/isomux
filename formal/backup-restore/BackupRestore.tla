@@ -106,15 +106,16 @@ LockKinds ==
 \* again by mail.
 SignInKinds == Kinds \ {"secret", "email"}
 
-\* Each kind's gap of NoRevivedCredential: the copy holds its file.
-RollbackGap(k) == IF k = "session" THEN "sessionRollback"
-             ELSE IF k = "link" THEN "linkRollback"
-             ELSE IF k = "apiToken" THEN "apiTokenRollback"
-             ELSE IF k = "browser" THEN "browserRollback"
-             ELSE IF k = "computer" THEN "computerRollback"
-             ELSE IF k = "appSession" THEN "appSessionRollback"
-             ELSE IF k = "email" THEN "emailRollback"
-             ELSE "none"
+\* The kinds the first boot of a restored copy ends (restored-copy.ts): it
+\* moves the same files aside as a lock (quarantineCredentials).
+RestoredBootKinds ==
+  IF Bug("noRestoredBoot") THEN {}
+  ELSE {k \in Kinds : KindFile(k) \in LOCK_FILES}
+
+\* Each kind's gap of NoRevivedCredential: the copy holds its file and the
+\* restored boot keeps it. Only the sign-in email, which the boot keeps as a
+\* lock does (the copy has no mail account: mail sign-in waits for an owner).
+RollbackGap(k) == IF k = "email" THEN "emailRollback" ELSE "none"
 
 \* An agent's access level, narrowest first. A killed agent runs nothing.
 Levels == <<"killed", "chat", "standard", "privileged">>
@@ -358,7 +359,8 @@ Backup ==
 
 \* The restore, as the runbook: stop the office (memory goes), move the state
 \* root aside (the excluded files go), copy the copy in, start (the boot).
-\* The boot mints the agent's token again from the restored level (a new
+\* The copy holds RESTORED-FROM-BACKUP, so the boot first ends every sign-in
+\* of the copy (RestoredBootKinds), before the lock gate. The boot mints the agent's token again from the restored level (a new
 \* name), and runs the agent as member-os-users.json and passwd say: an
 \* isolated entry whose OS user is closed or missing has no runner, so its
 \* agents run nothing (fail closed). The restore goes onto the same box
@@ -368,8 +370,11 @@ Backup ==
 RestoreOnto(newBox) ==
   LET box == IF newBox THEN "none" ELSE osUser IN
   /\ copy.taken /\ restores < MaxRestores
-  /\ cred' = [k \in Kinds |-> IF Store(k) = "inBackup" THEN copy.cred[k]
-                              ELSE "none"]
+  /\ cred' = [k \in Kinds |->
+                IF Store(k) # "inBackup" THEN "none"
+                ELSE IF k \in RestoredBootKinds /\ copy.cred[k] = "live"
+                THEN "ended" ELSE copy.cred[k]]
+  /\ ended' = ended \cup {k \in RestoredBootKinds : copy.cred[k] = "live"}
   /\ member' = copy.member /\ archive' = "none"
   /\ onPurpose' = copy.onPurpose
   /\ level' = copy.level /\ role' = copy.role /\ iso' = copy.iso
@@ -382,7 +387,7 @@ RestoreOnto(newBox) ==
   /\ pre' = [level |-> level, role |-> role, runAs |-> runAs, iso |-> iso,
              locked |-> Locked /\ ~newBox, rootMark |-> rootMark /\ ~newBox]
   /\ justRestored' = TRUE
-  /\ UNCHANGED <<minted, ended, deleted, beforeDel, purged, lockedOnce,
+  /\ UNCHANGED <<minted, deleted, beforeDel, purged, lockedOnce,
                  beforeLock, copy, backups, raisedAfter>>
 
 Restore == \E newBox \in BOOLEAN : RestoreOnto(newBox)
@@ -451,11 +456,7 @@ LockSurvivesRestore ==
 \* After a lock, no sign-in from before it works, also after the unlock.
 LockEndsAll ==
   lockedOnce =>
-    \A k \in (beforeLock \cap SignInKinds) \ ended :
-      \/ ~Works(k)
-      \* a copy from before the lock brings the sessions back, and with
-      \* them the app sessions they vouched for
-      \/ (restores > 0 /\ k = "appSession" /\ Gap("sessionRollback"))
+    \A k \in (beforeLock \cap SignInKinds) \ ended : ~Works(k)
 
 \* ---------------------------------------------------------------------------
 \* Witnesses: each must be violated (check.sh), so the step is reachable.
@@ -470,5 +471,8 @@ W_LockedRestore == ~(justRestored /\ pre.locked)
 W_Unlocked == ~(lockedOnce /\ ~Locked)
 W_NotReadyNewBox == ~(justRestored /\ runAs = "notReady" /\ osUser = "none")
 W_NotReadyClosed == ~(justRestored /\ runAs = "notReady" /\ osUser = "closed")
+\* The restored boot ends a sign-in that was live in the copy.
+W_RestoredBootEnds ==
+  ~(justRestored /\ \E k \in RestoredBootKinds : copy.cred[k] = "live")
 
 =============================================================================

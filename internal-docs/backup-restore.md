@@ -57,6 +57,9 @@ copy").
   ```
 
   Nothing else is at the top level, and only `.isomux/` is office state.
+  `.isomux/RESTORED-FROM-BACKUP` is in each copy and never in the live
+  state root: the first boot of a restored copy ends every sign-in (see
+  "After the restore").
 
   A file with the same size, mtime and ctime as in the previous copy is a
   hard link to that copy's file; a changed or new file is copied. The copies
@@ -349,6 +352,12 @@ The run checked the copy against its manifest before it wrote
 `backup.json`. A folder without `backup.json` is not a backup: a run that
 stopped, or a copy someone changed.
 
+```
+ls -A ~/isomux-backups/isomux-2026-07-30/.isomux/RESTORED-FROM-BACKUP
+```
+
+Copies from releases before task 1c450da4 do not have it; step 4 adds it.
+
 **3. Move the current state root aside. Do not delete it.**
 
 ```
@@ -372,6 +381,13 @@ The copy leaves out the credential files (see "What is in a copy"):
 members enter their managed variables, secrets and provider sign-ins again
 after the restore.
 Copies from older releases may still contain those credentials.
+
+If the copy has no `RESTORED-FROM-BACKUP`, add it before the start, as the
+user that owns the state root:
+
+```
+touch ~/.isomux/RESTORED-FROM-BACKUP
+```
 
 The invariant, which matters if `ISOMUX_HOME` is set and `~` is not the
 right answer: the target is **`dirname(<current state root>)`**. The folder
@@ -404,6 +420,15 @@ curl -sf http://127.0.0.1:4000/readyz && echo ready
 startup migrations, which is the same signal the updater polls before it
 calls an update good.
 
+The first boot of the copy ends every sign-in, the owners' too, before it
+serves anything. If the marker cannot be moved (for example the copy is
+owned by root), the office does not start and logs the path; fix the
+ownership and start again.
+
+**6. Sign in.** Mail sign-in is off: the copy has no mail account. An owner
+signs in with the owner sign-in recovery (docs/access-and-invites.md), and
+enters the mail account again only after the checks in "After the restore".
+
 ### Restoring an older tar.gz copy
 
 Steps 1, 3 and 5 are the same. In step 2, walk the archive:
@@ -420,6 +445,7 @@ parent of the state root:
 
 ```
 tar -xzf ~/isomux-backups/isomux-2026-07-30.tar.gz -C ~
+touch ~/.isomux/RESTORED-FROM-BACKUP
 ```
 
 As root, tar restores the ownership recorded in the archive, so on a VPS
@@ -506,9 +532,10 @@ rsync -a isomux-2026-08-01 root@office.example.com:/root/
 ssh root@office.example.com
 systemctl stop isomux
 systemctl is-active isomux                                    # inactive, not deactivating
-cat /root/isomux-2026-08-01/backup.json                       # expect: the marker
+cat /root/isomux-2026-08-01/backup.json                       # expect: the copy's record
 mv /home/isomux/.isomux /home/isomux/.isomux.fresh-install-$(date +%Y%m%d-%H%M%S)
 cp -a /root/isomux-2026-08-01/.isomux /home/isomux/
+touch /home/isomux/.isomux/RESTORED-FROM-BACKUP                # a copy without it
 chown -R isomux:isomux /home/isomux/.isomux
 systemctl start isomux
 curl -sf http://127.0.0.1:4000/readyz && echo ready
@@ -542,9 +569,8 @@ curl -s --unix-socket /home/isomux/.isomux/admin.sock -X POST http://localhost/a
   -H 'Content-Type: application/json' --data '{"name":"<that name>"}'
 ```
 
-The link is single-use and expires in 15 minutes. Sessions are in the
-copy too, so a browser signed in before the backup was taken stays
-signed in until that session would have expired anyway.
+The link is single-use and expires in 15 minutes. The first boot ended
+every sign-in of the copy, so every member signs in again.
 
 ## After the restore
 
@@ -562,16 +588,18 @@ signed in until that session would have expired anyway.
 - **Restore the omitted user credentials.** Managed
   environment variables, provider logins and agent browser logins cannot be
   re-minted by Isomux.
-- **A restore brings back what was ended after the copy.** Sessions,
-  links, API tokens, sign-in emails, paired browsers and computers, deleted
-  members, roles, kills and lower agent levels: `formal/backup-restore`
+- **Every sign-in ends at the first boot.** As a lockdown does, the boot
+  moves the sessions, sign-in links, API tokens and paired browsers and
+  computers into `restored-<time>/` in the state root, with the marker.
+  App sessions end with the sessions they came from.
+- **Redo what was ended after the copy, before you enter the mail account
+  again.** A restore still brings back deleted members, their sign-in
+  emails, roles, kills, lower agent levels, OS user enables, a lock without
+  root, and apps, schedules and webhooks as the copy had them. The audit log
+  of the state root you moved aside lists the deletes, demotions, kills,
+  admin revokes and locks since the copy; redo them. When that root is gone,
+  check the members and roles from what you know. `formal/backup-restore`
   (task 1c450da4).
-- **A restore undoes a lockdown's revocations.** A backup taken before
-  `rescue lockdown` still holds the sign-ins, API tokens, invites,
-  browser extension pairings and computer pairings the lock moved aside,
-  and a restore brings them back. After a restore of such a backup onto
-  a locked office, run the lockdown again (docs/hosting-reference.md,
-  "Locking the office down").
 - **Anything newer than the backup is gone**: messages, tasks, cron
   runs, invites minted since. `startedAt` in the copy's `backup.json` (for
   an older `.tar.gz`, its mtime) tells you the cutoff.
@@ -582,9 +610,12 @@ signed in until that session would have expired anyway.
   code reading newer state is not supported - if you are also rolling the
   code back, roll it back to the release that was running when the backup
   was taken.
-  A current release restoring an old backup keeps credentials that backup
-  contains. An older release can run on a current copy, but the omitted
+  A current release restoring an old backup keeps the credentials that
+  backup contains, and ends its sign-ins at the first boot when the marker
+  is there (step 4). An older release can run on a current copy, but the omitted
   credentials remain absent and older app reconciliation may not restart an app onto a re-minted token.
+  An older release leaves the marker in place and keeps the sign-ins: the
+  first boot of a later release ends them then.
   A release before task 1426371a neither counts nor prunes folder copies:
   after a rollback to one, delete them by hand when you no longer need them.
 - **The next daily backup is unaffected.** The backup directory lives

@@ -7,10 +7,24 @@
       }
     },
     {
+      "path": "server/backup.ts",
+      "symbols": {
+        "runBackup": "ef6278ebf3cf4aac5e84552b613b9b99c495d07cbd9ccf761d4a1af37f98a6c3"
+      }
+    },
+    {
       "path": "server/lockdown.ts",
       "symbols": {
         "QUARANTINED_FILES": "8af263cec1a89db933eeef79f9dbc23a6c93871c8d46b3ae54328fe733f5e45f",
-        "quarantineCredentials": "05d29129ce20f2dcaa7bb8689024b4189c661377bfd988ce649ecb5791eef889"
+        "quarantineCredentials": "83e608466b8a9911a5265eae9f06533cd86d933db36306303b93d6551aab016a",
+        "newQuarantineDir": "8a1bad46f620f509eea6d6d7f2bc59432fd5f1068ae88c1468802e2f155ec21b"
+      }
+    },
+    {
+      "path": "server/restored-copy.ts",
+      "symbols": {
+        "RESTORED_MARKER_FILE": "f8c27943050069f5706a43e538183856cd89fc94b74120dd6c15aa3268a5c0fa",
+        "endSignInsOfRestoredCopy": "c4f343380535334283b58e0e043be6b25c1bfdf99a9a8c6e2174a10506330015"
       }
     },
     {
@@ -19,7 +33,7 @@
     },
     {
       "path": "internal-docs/backup-restore.md",
-      "file": "3dd4ee9190b5349d3dc89f23ed3799a644acd9ab95035639f4c0512049694e86"
+      "file": "603ca434166e8d9093630c120f2f5281bf4f26c0dc8afd6b74c6f9da161cee63"
     },
     {
       "path": "server/office-users-routes.ts",

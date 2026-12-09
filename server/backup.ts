@@ -86,6 +86,7 @@ import {
   type PreviousMemberTree,
 } from "./member-backup.ts";
 import { loadBackupSettingsRaw, saveBackupSettingsRaw } from "./persistence.ts";
+import { RESTORED_MARKER_FILE, restoredMarkerBody } from "./restored-copy.ts";
 import { snapshotOfficeDatabase } from "./sqlite-snapshot.ts";
 
 const RETENTION = 7;
@@ -950,6 +951,9 @@ function exclusionTest(
   const literal = new Set([
     ...regenerableBackupPaths(stateRoot),
     OFFICE_DATABASE,
+    // Each copy writes its own (runBackup); one in the live root (an older
+    // release ran on a restored root) is never copied.
+    RESTORED_MARKER_FILE,
     `${OFFICE_DATABASE}-wal`,
     `${OFFICE_DATABASE}-shm`,
   ]);
@@ -1445,6 +1449,7 @@ async function runBackup(
   mkdirSync(config.backupDir, { recursive: true });
   await certifyUnmarkedArchives(config, deps);
   const startedAt = deps.now();
+  const copyId = randomUUID();
   const stateRoot = officeOf(config);
   const database = join(stateRoot, OFFICE_DATABASE);
   const databaseSize = lstatSync(database, { throwIfNoEntry: false })?.size;
@@ -1488,6 +1493,20 @@ async function runBackup(
       written.bytes += size;
       written.newBytes += size;
     }
+    // The first boot of a restore of this copy ends every sign-in
+    // (restored-copy.ts). Before the root's mode pass and the verification.
+    {
+      const target = join(copyRoot, RESTORED_MARKER_FILE);
+      writeFileSync(target, restoredMarkerBody({ copyId, startedAt }), {
+        mode: 0o600,
+      });
+      chmodSync(target, 0o600);
+      const size = lstatSync(target).size;
+      written.manifest.push({ p: RESTORED_MARKER_FILE, k: "f", s: size });
+      written.files++;
+      written.bytes += size;
+      written.newBytes += size;
+    }
     // Each folder's mode and times after its children: a read-only folder
     // takes no more children.
     const pace = pacer();
@@ -1508,7 +1527,7 @@ async function runBackup(
     await writeManifest(join(partial, COPY_MANIFEST), written.manifest);
     const marker: CopyMarker = {
       kind: "folder",
-      id: randomUUID(),
+      id: copyId,
       startedAt,
       finishedAt: deps.now(),
       office: stateRoot,

@@ -25,6 +25,10 @@ import { dirname, join } from "node:path";
 
 import { runBackupOnceForTest } from "../../server/backup.ts";
 import { quarantineCredentials } from "../../server/lockdown.ts";
+import {
+  endSignInsOfRestoredCopy,
+  RESTORED_MARKER_FILE,
+} from "../../server/restored-copy.ts";
 import { parseConformanceBlock, stringMap, stringSet } from "../tla-literal.ts";
 
 const SPEC = readFileSync(join(import.meta.dir, "BackupRestore.tla"), "utf8");
@@ -127,6 +131,23 @@ describe("a lockdown", () => {
     for (const file of LOCK_FILES) {
       expect(existsSync(join(state, file))).toBe(false);
       expect(existsSync(join(dir!, file))).toBe(true);
+    }
+    for (const file of IN_BACKUP.filter((f) => !LOCK_FILES.includes(f)))
+      expect(existsSync(join(state, file))).toBe(true);
+  });
+});
+
+describe("the first boot of a restored copy", () => {
+  // RestoredBootKinds is the lock set: the boot must move exactly it.
+  it("moves aside exactly the lock set", () => {
+    const { state } = stateRootWith(IN_BACKUP);
+    writeFileSync(join(state, RESTORED_MARKER_FILE), "");
+    const result = endSignInsOfRestoredCopy(state, new Date());
+    expect(result).not.toBeNull();
+    expect([...result!.moved].sort()).toEqual(LOCK_FILES);
+    for (const file of LOCK_FILES) {
+      expect(existsSync(join(state, file))).toBe(false);
+      expect(existsSync(join(result!.dir, file))).toBe(true);
     }
     for (const file of IN_BACKUP.filter((f) => !LOCK_FILES.includes(f)))
       expect(existsSync(join(state, file))).toBe(true);

@@ -586,6 +586,10 @@ import {
   writeMovedInReport,
   type MoveInReport,
 } from "./office-move-swap.ts";
+import {
+  endSignInsOfRestoredCopy,
+  RESTORED_MARKER_FILE,
+} from "./restored-copy.ts";
 import { startSwapFailedOffice } from "./move-swap-failed-office.ts";
 import { createMovePull, movePullForBoot } from "./move-pull-boot.ts";
 import {
@@ -8529,6 +8533,22 @@ export async function runOfficeMain(): Promise<void> {
   if (swap.kind === "swapped")
     console.log(
       `[move-in] the office from ${swap.report.oldOrigin} is in place; the fresh office is set aside`,
+    );
+  // The first boot of a restored backup copy (task 1c450da4) ends every
+  // sign-in, before the lock gate. A step that fails stops the start: the
+  // office never serves the sign-ins of the copy.
+  let restored: ReturnType<typeof endSignInsOfRestoredCopy>;
+  try {
+    restored = endSignInsOfRestoredCopy(STATE_ROOT, new Date());
+  } catch (err) {
+    console.error(
+      `[restore] refusing to start: could not end the sign-ins of the restored copy at ${join(STATE_ROOT, RESTORED_MARKER_FILE)}: ${errMessage(err)}`,
+    );
+    process.exit(1);
+  }
+  if (restored)
+    console.log(
+      `[restore] first boot of a restored backup copy${restored.copyId ? ` (${restored.copyId})` : ""}: every sign-in ended; the files are in ${restored.dir}`,
     );
   const bootMode = moveBootMode(STATE_ROOT);
   if (bootMode === "lockdown") {
