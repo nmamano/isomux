@@ -39,7 +39,7 @@ Then the same update runs again, up to three runs in all.
 
 ## What the model leaves out
 
-Container and user-kind installs, `--allow-downgrade`, `isomux-rescue rollback`, a second target release, two updaters at once (the flock refuses the second), apt's own package state, the readiness poll's timing (the already-on-target check sees the office as the code does: the unit runs and `/readyz` answers), the release banner, and an older installed updater: every run is today's `update.sh`. The ordering the room knows (an `update.sh` change lands on the second update, an `install.sh` change on the first) shows as the record of the installed updater: `Converges` asks that after a landed update it is the target's.
+Container and user-kind installs, `--allow-downgrade`, `isomux-rescue rollback`, a second target release, two updaters at once (the flock refuses the second), apt's own package state, the needrestart rule the sync writes before the Caddy snapshot (`configure_needrestart`: a failure only adds a warning to the outcome), the readiness poll's timing (the already-on-target check sees the office as the code does: the unit runs and `/readyz` answers), the release banner, and an older installed updater: every run is today's `update.sh`. The ordering the room knows (an `update.sh` change lands on the second update, an `install.sh` change on the first) shows as the record of the installed updater: `Converges` asks that after a landed update it is the target's.
 
 ## Properties
 

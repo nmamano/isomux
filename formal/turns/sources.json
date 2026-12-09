@@ -6,7 +6,7 @@
         "createAgentManager.abort": "475de4016ec7883e5a3028c3325018b818e83c34bf50e948925b7d6d242b8d1e",
         "createAgentManager.applyAccess": "98581e80c882913d3e2e35e468a9b4dd58615ec3d689f45255a5f256c91a672d",
         "createAgentManager.applyPrivileged": "998c64cf13c2c7ba390fb2073d1be6c8755b665404a0a800550d4b742fc7a71b",
-        "createAgentManager.beginTurn": "be83050eb6e76b0a77f47ba2c987279d06053bc17a799889b0818ddab1493b56",
+        "createAgentManager.beginTurn": "2e712a858b51bb4b3cb4c9e0e7962161ee42699dfb5329aed651b6988c232cbb",
         "createAgentManager.canDemote": "7e1c052beb418e8e8a01748826a70e63cd12582488014665a096498b5b60407a",
         "createAgentManager.canReleaseForEnv": "3974c00b9c84a740314786070ce0b3db4c6b384c00ee29618174a94b65deeac7",
         "createAgentManager.cancelQueued": "c02896ef5348940fd5eaf16c517227e5ce38cae90c9a501013727940ba96d163",
@@ -16,7 +16,7 @@
         "createAgentManager.dropUnresumableSession": "166cbe2237c728e89dd3c09ef319303a80599190cc39809db28da82d0c8c88c4",
         "createAgentManager.flushQueue": "35631e02e8cd44f7535e5447a2f48151c548ce630182edfd054ef3898ed76ad7",
         "createAgentManager.flushStillWanted": "8660742f176f92f77911d4dbc8d67425b6c33accc51dec00607c4f3af18b3ba4",
-        "createAgentManager.newConversation": "78710ea181979fbb374bc344b5e452138c4d3be6be1b983a40c8a920326ba56c",
+        "createAgentManager.newConversation": "7ece4246660dd31baa7b90a4f56282d18c940e1c668e59a384595a03bde4a44d",
         "createAgentManager.ownedTurnFailure": "f8f4931e2f0ad1d39cbddcb8db01bcc0dd01d8aeb3f7c1fe47e525a499c0098f",
         "createAgentManager.pickAutoResumeSessionId": "c0a07ed6d9a09f5bd0058b6e2f9a0c67d3393681dc1a461bb747a809bf378d1f",
         "createAgentManager.recoverGoneSession": "205557a47e44d4c6bab9f7ade046c5266c2feda8a03efe1c50709c83f6a237c1",
@@ -68,7 +68,7 @@
     {
       "path": "server/agent-restore.ts",
       "symbols": {
-        "createAgentRestore.restoreOrReviveAgent": "1e7aa6fe3d7089d8ef91ea9804a487332ebd1f5c3f30c2f0055a286857062769"
+        "createAgentRestore.restoreOrReviveAgent": "73691e41e8cfe6b176762bd7264f8f7aad56c61be768a925eadeddfa2b4e2140"
       }
     },
     {

@@ -90,9 +90,10 @@ function send(mgr: Manager, id: string, text: string) {
 async function spawnLive(
   mgr: Manager,
   agentType: AgentInfo["agentType"] = "claude",
+  name = `A-${agentType}`,
 ): Promise<string> {
   const info = await mgr.spawn(
-    `A-${agentType}`,
+    name,
     STATE_ROOT,
     "default",
     undefined,
@@ -109,11 +110,17 @@ async function spawnLive(
   if (!info) throw new Error("spawn failed");
   send(mgr, info.id, "wake");
   await waitUntil(() => live(mgr, info.id), "live");
-  const sid = mgr.getCurrentSessionId(info.id)!;
+  saveTranscript(mgr, info.id);
+  return info.id;
+}
+
+// The engine saved the current conversation: a release may close it, and the
+// wake resumes it.
+function saveTranscript(mgr: Manager, id: string): void {
+  const sid = mgr.getCurrentSessionId(id)!;
   const dir = claudeProjectDir(STATE_ROOT, { CLAUDE_CONFIG_DIR: claudeHome() });
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, `${sid}.jsonl`), "");
-  return info.id;
 }
 
 // Pushes engine events with no owned turn, then waits until the manager
@@ -249,6 +256,48 @@ describe("the idle release and a turn the engine runs on its own", () => {
       .map((e) => String(e.content ?? ""))
       .join("\n");
     expect(newLog).toContain(idleLine);
+    expect(newLog).not.toContain(IN_FLIGHT());
+  });
+
+  it("a new conversation drops the notice of a call the release cut in the old one", async () => {
+    // The model's ConvChange (formal/turns): a conversation change clears the
+    // notice a cut call armed, before or after the wake renders it.
+    setTestManagedOfficeEnv({ CLAUDE_CONFIG_DIR: claudeHome() });
+    const fake = makeFake();
+    const mgr = makeManager(fake);
+    const id = await spawnLive(mgr, "claude", "A-cleared");
+    // A twin with the same history and no new conversation: its wake shows
+    // that this run's release armed the notice.
+    const twin = await spawnLive(mgr, "claude", "A-twin");
+    await engine(mgr, fake, id, [toolCall("eng-1")]);
+    await engine(mgr, fake, twin, [toolCall("eng-2")]);
+    expect(await sweepAt(mgr, BACKGROUND_HOLD_MS + 60_000)).toBe(2);
+    expect(dormant(mgr, id)).toBe(true);
+    expect(dormant(mgr, twin)).toBe(true);
+    expect(await wakeFirstSend(mgr, fake, twin)).toContain(IN_FLIGHT());
+
+    // The member starts a new conversation while the agent sleeps. Its first
+    // wake opens a blank conversation.
+    await mgr.newConversation(id);
+    await wakeFirstSend(mgr, fake, id);
+    saveTranscript(mgr, id);
+
+    // A later release cuts nothing; its wake resumes the new conversation
+    // and names no cut call.
+    const logBefore = mgr.getAgentLogs(id).length;
+    expect(await sweepAt(mgr, IDLE_EVICT_MS + 60_000)).toBeGreaterThanOrEqual(
+      1,
+    );
+    expect(dormant(mgr, id)).toBe(true);
+    const resumed = await wakeFirstSend(mgr, fake, id);
+    const newLog = mgr
+      .getAgentLogs(id)
+      .slice(logBefore)
+      .map((e) => String(e.content ?? ""))
+      .join("\n");
+    // A resume wake of a released agent: the path that reads the flag.
+    expect(newLog).toContain(english.t("systemEntries.wake.idle"));
+    expect(resumed).not.toContain(IN_FLIGHT());
     expect(newLog).not.toContain(IN_FLIGHT());
   });
 

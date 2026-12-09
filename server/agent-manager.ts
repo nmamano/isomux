@@ -9971,6 +9971,9 @@ export function createAgentManager(deps: ManagerDeps) {
       summarizeEndedSession(agentId, managed.sessionManager.sessionId);
       managed.sessionManager.adoptSessionId(null);
       managed.releasedBackgroundTasks = null;
+      // A tool call a release cut is in the old conversation: the fresh one's
+      // next wake must not warn of it.
+      managed.releaseCutTool = false;
       managed.topicGenToken++;
       setTopicState(agentId, null);
       // /clear and engine switches both land here: a blank conversation has no

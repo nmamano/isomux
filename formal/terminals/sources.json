@@ -32,19 +32,19 @@
     {
       "path": "server/office-event-fanout.ts",
       "symbols": {
-        "createEventFanout.emitAgentEvent": "c4ae3c69c60f026bdccc6d31e009ce2524be7c13bb8c9793d213b45c2f5557d8"
+        "createEventFanout.emitAgentEvent": "b8740aa3640ce63680d850d3457845e59f883be7055f6777b2db387ba2cfcbee"
       }
     },
     {
       "path": "server/events/registry.ts",
       "symbols": {
-        "EVENT_REGISTRY": "899f381bb5a83edab876fca48dc6538ca05190311325d0cbc01d957cbe61a7e5"
+        "EVENT_REGISTRY": "6907f52ad178da6ea3854a870c688dfcededc12c09d6bbf593e24688c1cb8086"
       }
     },
     {
       "path": "server/ws-push-area.ts",
       "symbols": {
-        "WS_PUSH_AREA": "919733d520f5332ac983c5c1d010ec1a151f374d5ffc9abf66653711d286bb29",
+        "WS_PUSH_AREA": "718ef15d37a4fdac14cf68532f6995aec1a0ef6ca102f741e851ccb0e2600a4b",
         "pushAllowedForPack": "845145a77ec8d73d7beb6a33eedafc76dad98436c3f3c4344bb8669b6678a7d4"
       }
     },

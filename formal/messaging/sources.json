@@ -17,7 +17,7 @@
     {
       "path": "server/discord/replies.ts",
       "symbols": {
-        "createDiscordReplies": "86b593d99df169859fd13923349f7c9bafa97f474a914d558e4926ff496eaf3e",
+        "createDiscordReplies": "dad275cc657b233b06205c785123ad40fc8ef9de0210ea6826a2a4aa6c456637",
         "placeOf": "b8bbe4a9c60a05e1f462aead0594703941fdc2c52c5d90f6ebb2185015887a1e"
       }
     },
