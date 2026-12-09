@@ -2,15 +2,15 @@ import { describe, expect, it } from "bun:test";
 import { demoAppMockContent } from "./demo-app.ts";
 
 describe("demoAppMockContent", () => {
-  it("carries each fixture's value size with its content", () => {
-    expect(demoAppMockContent("cost-tracker").valueSize).toBe(24);
-    expect(demoAppMockContent("standup-board").valueSize).toBe(13);
+  it("carries each fixture's own kind of page", () => {
+    expect(demoAppMockContent("cost-tracker").kind).toBe("bars");
+    expect(demoAppMockContent("family-calendar").kind).toBe("month");
   });
 
   it("does not reflect an unknown name", () => {
     expect(demoAppMockContent("<script>alert(1)</script>")).toEqual({
       heading: "Demo app",
-      valueSize: 13,
+      kind: "tiles",
       tiles: [
         ["Preview", "Demo app"],
         ["Workspace", "Sample content"],

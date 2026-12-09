@@ -301,10 +301,9 @@ describe("demo fixture data", () => {
         .agents.map((agent) => agent.name)
         .sort(),
     );
-    expect(first.rooms.map((room) => room.name)).toEqual([
-      ...DEMO_ROOM_NAMES,
-      "Lobby",
-    ]);
+    expect(first.rooms.map((room) => room.name).sort()).toEqual(
+      [...DEMO_ROOM_NAMES, "Lobby"].sort(),
+    );
     expect(first.agents.map((row) => row.lifetime.costUSD)).toEqual(
       [...first.agents]
         .map((row) => row.lifetime.costUSD)
@@ -476,17 +475,17 @@ describe("demo fixture data", () => {
 
   it("keeps usage stable across agent and cron fixture mutations", async () => {
     const initial = (await demoApi("GET", "/api/usage")) as UsageReportWire;
-    const pm = initial.agents.find((agent) => agent.id === "demo-harbor-pm")!;
+    const pm = initial.agents.find((agent) => agent.id === "demo-dev-pm")!;
     expect(pm.lifetime.costUSD).toBe(27.42);
 
-    await demoApi("PATCH", "/api/agents/demo-harbor-pm", { name: "Renamed" });
+    await demoApi("PATCH", "/api/agents/demo-dev-pm", { name: "Renamed" });
     const renamed = (await demoApi("GET", "/api/usage")) as UsageReportWire;
     expect(renamed.agents.find((agent) => agent.id === pm.id)).toMatchObject({
       name: "Renamed",
       session: pm.session,
       lifetime: pm.lifetime,
     });
-    await demoApi("PATCH", "/api/agents/demo-harbor-pm", { name: pm.name });
+    await demoApi("PATCH", "/api/agents/demo-dev-pm", { name: pm.name });
 
     const spawned = (await demoApi("POST", "/api/agents", {
       name: "Visitor",
@@ -813,7 +812,7 @@ it("serves every instruction layer's read and version-guarded write", async () =
   for (const path of [
     "/api/office/instructions",
     `/api/rooms/${roomId}/instructions`,
-    "/api/agents/demo-harbor-pm/instructions",
+    "/api/agents/demo-dev-pm/instructions",
     `/api/users/${DEMO_USERNAME}/instructions`,
     "/api/cron-instructions",
   ]) {
@@ -867,10 +866,10 @@ it("shows demo task history and restores a deleted task once", async () => {
   ).rejects.toMatchObject({ status: 409 });
 });
 
-// Task c9cf3a4b: scripts/loading-check.mjs keeps the demo still, so the ghost
-// cannot move between its snapshots and read as a layout jump. This test runs
-// before the cycle test below: the cycle timer is module state.
-it("keeps the phone ghost at one stop while the demo is still", () => {
+// Task c9cf3a4b: scripts/loading-check.mjs keeps the demo still, so no ghost
+// can move between its snapshots and read as a layout jump. This test runs
+// before the cycle test below: the cycle timers are module state.
+it("keeps every ghost at one stop while the demo is still", () => {
   const seen: ServerMessage[] = [];
   const listen = (data: string) => seen.push(JSON.parse(data));
   addRawListener(listen);
@@ -884,7 +883,7 @@ it("keeps the phone ghost at one stop while the demo is still", () => {
     const stopCount = full.agents.filter((a) => roomIds.has(a.roomId)).length;
     // The condition this test needs: more than one stop, so a cycle would move.
     expect(stopCount).toBeGreaterThan(1);
-    jest.advanceTimersByTime(4000 * stopCount);
+    jest.advanceTimersByTime(30_000 * stopCount);
   } finally {
     setDemoStill(false);
     jest.useRealTimers();
@@ -894,18 +893,24 @@ it("keeps the phone ghost at one stop while the demo is still", () => {
     m.type === "presence_list" ? m.entries : [],
   );
   expect(stops.length).toBeGreaterThan(0);
-  expect(new Set(stops.map((s) => s.focusedAgentId)).size).toBe(1);
+  const stopsOf = new Map<string, Set<string | null>>();
+  for (const stop of stops) {
+    const seenAt = stopsOf.get(stop.userId) ?? new Set();
+    seenAt.add(stop.focusedAgentId);
+    stopsOf.set(stop.userId, seenAt);
+  }
+  for (const seenAt of stopsOf.values()) expect(seenAt.size).toBe(1);
 });
 
-// Task d587f975: the member's phone ghost walks the office, so a visitor sees
-// it reach the second room. Task 3c21a724: it walks only the rooms that member
-// reaches, so it never visits a room kept from them, nor the lobby.
-it("cycles the phone ghost through every agent in its member's rooms, and nowhere else", () => {
+// Task d587f975: a member's ghost walks the office, so a visitor sees it
+// reach the second room. Task 3c21a724: each ghost walks only the rooms its
+// member reaches, so it never visits a room kept from them, nor the lobby.
+it("walks each ghost through every agent in its member's rooms, and nowhere else", () => {
   const seen: ServerMessage[] = [];
   const listen = (data: string) => seen.push(JSON.parse(data));
   addRawListener(listen);
   jest.useFakeTimers();
-  let roomAgents: { id: string; roomId: string }[] = [];
+  const roomAgentsOf = new Map<string, { id: string; roomId: string }[]>();
   try {
     sendInitialState();
     const full = seen.find((m) => m.type === "full_state");
@@ -914,33 +919,46 @@ it("cycles the phone ghost through every agent in its member's rooms, and nowher
     if (full?.type !== "full_state") throw new Error("no full_state sent");
     if (list?.type !== "users_list") throw new Error("no users_list sent");
     if (first?.type !== "presence_list") throw new Error("no ghost sent");
-    const ghostUser = (list.users as UserRecord[]).find(
-      (u) => u.id === first.entries[0].userId,
-    )!;
     const ordinary = ordinaryRooms(full.rooms);
     const allAgentsInRooms = full.agents.filter((a) =>
       ordinary.some((r) => r.id === a.roomId),
     );
-    roomAgents = allAgentsInRooms.filter((a) =>
-      ghostUser.allowedRooms.includes(a.roomId),
-    );
-    // The conditions this test needs: the member reaches agents in more than
-    // one room, an agent sits in a seeded room the member does not reach (not
-    // only in a room an earlier test added), and an agent sits outside every
-    // room (the lobby receptionist).
-    expect(new Set(roomAgents.map((a) => a.roomId)).size).toBeGreaterThan(1);
     const seededRoomIds = ordinary
       .filter((r) => (DEMO_ROOM_NAMES as readonly string[]).includes(r.name))
       .map((r) => r.id);
+    // The conditions this test needs: more than one ghost, one member
+    // reaches agents in more than one room, every member is kept from an
+    // agent in a seeded room (not only in a room an earlier test added), and
+    // an agent sits outside every room (the lobby receptionist).
+    expect(first.entries.length).toBeGreaterThan(1);
+    for (const entry of first.entries) {
+      const ghostUser = (list.users as UserRecord[]).find(
+        (u) => u.id === entry.userId,
+      )!;
+      roomAgentsOf.set(
+        entry.userId,
+        allAgentsInRooms.filter((a) =>
+          ghostUser.allowedRooms.includes(a.roomId),
+        ),
+      );
+      expect(
+        allAgentsInRooms.some(
+          (a) =>
+            seededRoomIds.includes(a.roomId) &&
+            !ghostUser.allowedRooms.includes(a.roomId),
+        ),
+      ).toBe(true);
+    }
     expect(
-      allAgentsInRooms.some(
-        (a) =>
-          seededRoomIds.includes(a.roomId) &&
-          !ghostUser.allowedRooms.includes(a.roomId),
+      [...roomAgentsOf.values()].some(
+        (agents) => new Set(agents.map((a) => a.roomId)).size > 1,
       ),
     ).toBe(true);
     expect(full.agents.length).toBeGreaterThan(allAgentsInRooms.length);
-    jest.advanceTimersByTime(4000 * roomAgents.length);
+    const most = Math.max(
+      ...[...roomAgentsOf.values()].map((agents) => agents.length),
+    );
+    jest.advanceTimersByTime(30_000 * most);
   } finally {
     jest.useRealTimers();
     removeRawListener(listen);
@@ -948,12 +966,59 @@ it("cycles the phone ghost through every agent in its member's rooms, and nowher
   const stops: PresenceInfo[] = seen.flatMap((m) =>
     m.type === "presence_list" ? m.entries : [],
   );
-  const roomOf = new Map(roomAgents.map((a) => [a.id, a.roomId]));
-  for (const stop of stops)
-    expect(stop.currentRoomId).toBe(roomOf.get(stop.focusedAgentId ?? "")!);
-  expect([...new Set(stops.map((s) => s.focusedAgentId))].sort()).toEqual(
-    roomAgents.map((a) => a.id).sort(),
+  for (const [userId, roomAgents] of roomAgentsOf) {
+    const own = stops.filter((stop) => stop.userId === userId);
+    const roomOf = new Map(roomAgents.map((a) => [a.id, a.roomId]));
+    for (const stop of own)
+      expect(stop.currentRoomId).toBe(roomOf.get(stop.focusedAgentId ?? "")!);
+    expect([...new Set(own.map((s) => s.focusedAgentId))].sort()).toEqual(
+      roomAgents.map((a) => a.id).sort(),
+    );
+  }
+});
+
+// Task 3c21a724: the demo flies envelopes between agents of one room, in
+// every room, and only the envelope: no chat gains an entry, so the chats keep
+// their seeded length however long the demo runs.
+it("flies envelopes between agents of one room, in every room, and adds nothing to any chat", () => {
+  // A fresh cycle under the fake clock: still stops the timers an earlier
+  // test started.
+  setDemoStill(true);
+  setDemoStill(false);
+  const seen: ServerMessage[] = [];
+  const listen = (data: string) => seen.push(JSON.parse(data));
+  addRawListener(listen);
+  jest.useFakeTimers();
+  let agents: { id: string; roomId: string; desk: number }[] = [];
+  let seededEntries = 0;
+  try {
+    sendInitialState();
+    const full = seen.find((m) => m.type === "full_state");
+    if (full?.type !== "full_state") throw new Error("no full_state sent");
+    agents = full.agents;
+    seededEntries = seen.filter((m) => m.type === "log_entry").length;
+    // The condition this test needs: the seeded chats hold entries.
+    expect(seededEntries).toBeGreaterThan(0);
+    jest.advanceTimersByTime(10 * 60_000);
+  } finally {
+    jest.useRealTimers();
+    removeRawListener(listen);
+  }
+  const flights = seen.flatMap((m) =>
+    m.type === "agent_message_flight" ? [m] : [],
   );
+  const byId = new Map(agents.map((a) => [a.id, a]));
+  const rooms = new Set<string>();
+  for (const f of flights) {
+    const from = byId.get(f.fromAgentId);
+    const to = byId.get(f.toAgentId);
+    expect({ from: !!from, to: !!to }).toEqual({ from: true, to: true });
+    expect(from!.roomId).toBe(to!.roomId);
+    expect(isBackSeat(from!.desk)).toBe(isBackSeat(to!.desk));
+    rooms.add(from!.roomId);
+  }
+  expect(rooms.size).toBe(DEMO_ROOM_NAMES.length);
+  expect(seen.filter((m) => m.type === "log_entry").length).toBe(seededEntries);
 });
 
 // Task 7f66ff40: the server lists only ordinary rooms on GET /api/me/rooms
@@ -1003,19 +1068,19 @@ it("stores a member's Pinned list on PUT /api/users/:username/pinned and sends t
     const self = seen.find((m) => m.type === "session_context");
     if (self?.type !== "session_context") throw new Error("no session");
     // The condition: the demo's self is not the member we edit.
-    expect(self.context?.username).not.toBe("Theo");
+    expect(self.context?.username).not.toBe("Marco");
     seen.length = 0;
 
-    await demoApi("PUT", "/api/users/Theo/pinned", {
-      pinned: ["demo-receptionist", "demo-harbor-pm"],
+    await demoApi("PUT", "/api/users/Marco/pinned", {
+      pinned: ["demo-receptionist", "demo-dev-pm"],
     });
     const admin = seen.filter((m) => m.type === "user_admin_updated");
     expect(admin.length).toBe(1);
     if (admin[0].type !== "user_admin_updated") throw new Error("unreachable");
-    expect(admin[0].user.name).toBe("Theo");
+    expect(admin[0].user.name).toBe("Marco");
     expect(admin[0].user.pinnedAgents).toEqual([
       "demo-receptionist",
-      "demo-harbor-pm",
+      "demo-dev-pm",
     ]);
     // Another member's list does not reach the self record.
     expect(seen.filter((m) => m.type === "user_self_updated").length).toBe(0);
@@ -1025,12 +1090,12 @@ it("stores a member's Pinned list on PUT /api/users/:username/pinned and sends t
     await demoApi(
       "PUT",
       `/api/users/${encodeURIComponent(self.context!.username)}/pinned`,
-      { pinned: ["demo-harbor-pm"] },
+      { pinned: ["demo-dev-pm"] },
     );
     const own = seen.filter((m) => m.type === "user_self_updated");
     expect(own.length).toBe(1);
     if (own[0].type !== "user_self_updated") throw new Error("unreachable");
-    expect(own[0].user.pinnedAgents).toEqual(["demo-harbor-pm"]);
+    expect(own[0].user.pinnedAgents).toEqual(["demo-dev-pm"]);
   } finally {
     removeRawListener(listen);
   }
@@ -1038,7 +1103,7 @@ it("stores a member's Pinned list on PUT /api/users/:username/pinned and sends t
     demoApi("PUT", "/api/users/Nobody/pinned", { pinned: [] }),
   ).rejects.toMatchObject({ status: 404, code: "user_not_found" });
   await expect(
-    demoApi("PUT", "/api/users/Theo/pinned", { pinned: "x" }),
+    demoApi("PUT", "/api/users/Marco/pinned", { pinned: "x" }),
   ).rejects.toMatchObject({ status: 422, code: "invalid_pinned" });
 });
 

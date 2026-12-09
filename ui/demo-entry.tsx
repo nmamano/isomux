@@ -31,7 +31,7 @@ if (isEmbed) setEmbedMode();
 // scripts/loading-check.sh holds the demo server to show a view while it
 // loads: from boot when it sets __isomuxDemoHoldAtBoot, and later through
 // window.__isomuxDemoHold. The shipped demo never holds. It also sets
-// __isomuxDemoStill, so no demo timer (Theo's ghost) changes the view
+// __isomuxDemoStill, so no demo timer (the ghosts) changes the view
 // between its snapshots, and __isomuxDemoFloors, so the elevator has floors
 // whose names load.
 const demoHold = { hold, release };
