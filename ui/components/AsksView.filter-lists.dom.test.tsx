@@ -1,5 +1,6 @@
 // The Asks page's filter row (ui/components/AsksView.tsx): the open checkbox
-// lists - Escape, the All box, and the priority list's Only button.
+// lists - Escape, the All box, the priority list's Only button, and the
+// agents the open agent list keeps.
 // This file is separate from the other AsksView.filter*.dom.test.tsx files
 // and from AsksView.dom.test.tsx only because each DOM file has a wall-time
 // budget.
@@ -13,11 +14,35 @@ const {
   allFilterBox,
   allFilterState,
   checkedFilterValues,
+  filterButton,
+  filterCounts,
+  filterOptions,
   onlyFilterButton,
   openCheckboxFilter,
+  setCheckboxFilter,
+  toggleCheckboxFilter,
 } = await import("../test-support/checkbox-filters.ts");
-const { mountSorted, pageOrder, BY_AGENT, ALL_PRIORITIES, setRooms, isOpen } =
-  await import("../test-support/asks-view.ts");
+const {
+  mount,
+  mountSorted,
+  pageOrder,
+  ranked,
+  BY_AGENT,
+  ALL_PRIORITIES,
+  SORT_AGENTS,
+  SORT_ASKS,
+  SORT_ROOMS,
+  setRooms,
+  isOpen,
+} = await import("../test-support/asks-view.ts");
+type AppState = import("../test-support/asks-view.ts").AppState;
+type View = ReturnType<typeof mount>["view"];
+
+const setAgents = (view: View, ids: string[]) =>
+  setCheckboxFilter(view.container, "agent", ids);
+// SORT_AGENTS by room in SORT_ROOMS order, by desk inside one: Room Two's
+// Tracker (a4) and Ranger (a2), then Room One's Pathfinder (a3) and Scout (a1).
+const BY_ROOM = ["a4", "a2", "a3", "a1"];
 
 describe("the filter row", () => {
   beforeEach(() => localStorage.clear());
@@ -120,5 +145,77 @@ describe("the filter row", () => {
     await act(async () => fireEvent.click(await allFilterBox(c, "priority")));
     expect(await checkedFilterValues(c, "priority")).toEqual(ALL_PRIORITIES);
     expect(pageOrder(view)).toEqual(BY_AGENT);
+  });
+
+  // Task 4da03da8: an agent the open list shows stays in it, checked or not,
+  // until the list closes, so a box never leaves under the pointer.
+  it("keeps every agent it showed while the list is open, and drops a checked agent with no open ask once it closes", async () => {
+    // a2 stored unchecked, and back with no open ask: listed only because it
+    // is unchecked.
+    const first = mountSorted();
+    await setAgents(first.view, ["a4", "a3", "a1"]);
+    first.view.unmount();
+    const { view, latest } = mount(
+      SORT_ASKS.filter((e) => e.agentId !== "a2"),
+      { rooms: SORT_ROOMS, agents: SORT_AGENTS },
+    );
+    const c = view.container;
+    const toggleList = () =>
+      act(async () => fireEvent.click(filterButton(c, "agent")));
+    expect(await checkedFilterValues(c, "agent")).toEqual(["a4", "a3", "a1"]);
+    expect(filterOptions(c, "agent")).toEqual(BY_ROOM);
+
+    // Checked, it stays, with no count; unchecked again, it stays.
+    await toggleCheckboxFilter(c, "agent", "a2");
+    expect(filterOptions(c, "agent")).toEqual(BY_ROOM);
+    expect(await checkedFilterValues(c, "agent")).toEqual(BY_ROOM);
+    expect((await filterCounts(c, "agent")).a2).toBe(0);
+    await toggleCheckboxFilter(c, "agent", "a2");
+    expect(await checkedFilterValues(c, "agent")).toEqual(["a4", "a3", "a1"]);
+    expect(filterOptions(c, "agent")).toEqual(BY_ROOM);
+
+    // The other order: a checked agent whose last ask closes while the list
+    // is open stays, with no count.
+    act(() => latest.dispatch({ type: "ask_removed", id: "a3p1" }));
+    expect(filterOptions(c, "agent")).toEqual(BY_ROOM);
+    expect((await filterCounts(c, "agent")).a3).toBe(0);
+
+    // An agent that comes while the list is open, unchecked, then checked
+    // after its ask went, stays too.
+    act(() =>
+      latest.setPlace({
+        rooms: SORT_ROOMS,
+        agents: [
+          ...SORT_AGENTS,
+          { id: "a5", name: "Scribe", roomId: "r1", desk: 5 },
+        ] as AppState["agents"],
+      }),
+    );
+    act(() =>
+      latest.dispatch({
+        type: "ask_upserted",
+        entry: ranked("a5new", "a5", 1, "P3"),
+      }),
+    );
+    expect(filterOptions(c, "agent")).toEqual([...BY_ROOM, "a5"]);
+    await toggleCheckboxFilter(c, "agent", "a5");
+    act(() => latest.dispatch({ type: "ask_removed", id: "a5new" }));
+    await toggleCheckboxFilter(c, "agent", "a5");
+    expect(filterOptions(c, "agent")).toEqual([...BY_ROOM, "a5"]);
+    expect(await checkedFilterValues(c, "agent")).toEqual([
+      "a4",
+      "a3",
+      "a1",
+      "a5",
+    ]);
+
+    // Closed and opened again: the checked agents with no open ask are gone,
+    // the unchecked a2 stays.
+    await toggleList();
+    expect(isOpen(view, "agent")).toBe("false");
+    await toggleList();
+    expect(isOpen(view, "agent")).toBe("true");
+    expect(filterOptions(c, "agent")).toEqual(["a4", "a2", "a1"]);
+    expect(await checkedFilterValues(c, "agent")).toEqual(["a4", "a1"]);
   });
 });

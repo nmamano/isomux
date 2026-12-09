@@ -408,6 +408,10 @@ export function AsksView({
   const [openFilter, setOpenFilter] = useState<
     "room" | "priority" | "agent" | null
   >(null);
+  // The agents the open agent list showed: they stay in it until it closes,
+  // so an agent checked or unchecked there does not leave it. Set when the
+  // list opens and read only while it is open.
+  const [heldAgents, setHeldAgents] = useState<string[]>([]);
   const [sort, setSort] = useState<AsksSort>(getAsksSort);
   const [dir, setDir] = useState<AsksSortDir>(getAsksSortDir);
   const filterRooms = useMemo(() => ordinaryRooms(rooms), [rooms]);
@@ -471,12 +475,14 @@ export function AsksView({
   );
   // The agent list offers the agents with an open ask in the member select's
   // set, whatever the other filters, and the unchecked agents, so one can be
-  // checked again after its asks went. Grouped by room (groupAgentsByRoom);
+  // checked again after its asks went. While the list is open it also keeps
+  // every agent it showed (heldAgents). Grouped by room (groupAgentsByRoom);
   // the agents of no known room by name whatever the case, then by id.
   const agentGroups = useMemo(() => {
     const withAsk = new Set([
       ...open.map((e) => e.agentId),
       ...items.map((item) => item.agentId),
+      ...(openFilter === "agent" ? heldAgents : []),
     ]);
     const offered = agents
       .filter((agent) => withAsk.has(agent.id) || hiddenAgents.has(agent.id))
@@ -486,7 +492,7 @@ export function AsksView({
           (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
       );
     return groupAgentsByRoom(offered, rooms);
-  }, [open, items, agents, hiddenAgents, rooms]);
+  }, [open, items, agents, hiddenAgents, rooms, openFilter, heldAgents]);
   const filterAgents = useMemo(
     () => agentGroups.flatMap((group) => group.agents),
     [agentGroups],
@@ -774,13 +780,16 @@ export function AsksView({
               })),
             )}
             checked={checkedAgents.map((agent) => agent.id)}
-            onToggle={(id) =>
+            onToggle={(id) => {
+              setHeldAgents((prev) =>
+                prev.includes(id) ? prev : [...prev, id],
+              );
               setUncheckedAgents((prev) =>
                 hiddenAgents.has(id)
                   ? prev.filter((v) => v !== id)
                   : [...prev, id],
-              )
-            }
+              );
+            }}
             onSet={(ids) =>
               setUncheckedAgents(
                 filterAgents
@@ -790,7 +799,10 @@ export function AsksView({
             }
             allLabel={t("asks.agentAll")}
             open={openFilter === "agent"}
-            onOpenChange={(o) => setOpenFilter(o ? "agent" : null)}
+            onOpenChange={(o) => {
+              if (o) setHeldAgents(filterAgents.map((agent) => agent.id));
+              setOpenFilter(o ? "agent" : null);
+            }}
             buttonStyle={namedStyle}
           />
           {isOwner && (
