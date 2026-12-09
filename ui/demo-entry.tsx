@@ -20,8 +20,12 @@ import {
   setEmbedMode,
 } from "./demo-server.ts";
 import { held, hold, release } from "./demo-hold.ts";
+import { turnOffInstall } from "./app-install.ts";
 
 const isEmbed = new URLSearchParams(window.location.search).has("embed");
+
+// The demo is not an office to install: no Install as app hint or entry.
+turnOffInstall();
 
 // In embed mode, seed only room 0 (the landing page shows one room)
 if (isEmbed) setEmbedMode();

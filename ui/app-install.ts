@@ -47,9 +47,16 @@ export interface BeforeInstallPromptEvent extends Event {
   readonly userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
 
+// The demo (ui/demo-entry.tsx) offers no Install as app on any device.
+let installOff = false;
+
+export function turnOffInstall(): void {
+  installOff = true;
+}
+
 export function readInstallEnv(): InstallEnv {
   // A pure test file has no window: it reads as a browser that cannot install.
-  if (typeof window === "undefined")
+  if (typeof window === "undefined" || installOff)
     return {
       ios: false,
       standalone: false,
