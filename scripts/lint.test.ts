@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -590,11 +591,32 @@ async function lintShell(command: string, codes: number[]) {
     ].join("\n"),
   );
   chmodSync(join(fake, "bun"), 0o755);
+  // `bun run` puts a node shim of its own, which holds the real bun, first on
+  // the PATH when it finds no node. A node here keeps the fake bun first.
+  writeFileSync(
+    join(fake, "node"),
+    "#!/bin/sh\necho 'lint test: no node in this test' >&2\nexit 127\n",
+  );
+  chmodSync(join(fake, "node"), 0o755);
+  // Only the host tools the shell and the fake need, so the PATH holds no
+  // host node on any machine.
+  const tools = join(dir, "tools");
+  mkdirSync(tools);
+  for (const name of ["sh", "wc", "sed"]) {
+    const path = Bun.which(name, { PATH: "/usr/bin:/bin" });
+    if (!path) throw new Error(`lintShell: no ${name} in /usr/bin or /bin`);
+    symlinkSync(path, join(tools, name));
+  }
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env))
-    if (value !== undefined && key !== "ISOMUX_HEAP_REPORT") env[key] = value;
-  // No ESLint on this PATH: only the fake can answer.
-  env.PATH = `${fake}:/usr/bin:/bin`;
+    if (
+      value !== undefined &&
+      key !== "ISOMUX_HEAP_REPORT" &&
+      key !== "NODE" &&
+      !key.startsWith("npm_")
+    )
+      env[key] = value;
+  env.PATH = `${fake}:${tools}`;
   env.LINT_FAKE = dir;
   env.LINT_REAL_BUN = process.execPath;
   const child = Bun.spawn(["sh", "-c", command], {
@@ -660,8 +682,7 @@ describe("lint:web", () => {
 // CI runs lint with --quiet: ESLint then does not run the warn rules at all
 // (the React Compiler rules are most of them), which cuts the stage by about a
 // fifth. By hand, lint still runs and shows them (task 7c0af08b).
-// Quarantined (task e87e19bc): both cases time out at 5 s on GitHub runners.
-describe.skip("the CI lint stage", () => {
+describe("the CI lint stage", () => {
   const lint = stages.find((stage) => stage.name === "lint")!;
   const quiet = (call: string) => call.split(" ").includes("--quiet");
 
