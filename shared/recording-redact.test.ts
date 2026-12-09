@@ -61,10 +61,10 @@ describe("recording mode: automatic rules", () => {
 
   it("covers every office host it is given, a bare tailnet name included", () => {
     const two = redactWith({
-      officeHosts: ["auntie-2:4000", "office.nilmamano.com"],
+      officeHosts: ["office-host:4000", "office.nilmamano.com"],
     });
-    const out = two("http://auntie-2:4000/ and office.nilmamano.com");
-    expect(out).not.toContain("auntie-2");
+    const out = two("http://office-host:4000/ and office.nilmamano.com");
+    expect(out).not.toContain("office-host");
     expect(out).not.toContain("nilmamano");
   });
 
@@ -117,7 +117,7 @@ describe("recording mode: automatic rules", () => {
     expect(r("ping 100.101.102.103 and 10.0.0.5:4000")).toBe(
       "ping 192.0.2.1 and 192.0.2.1:4000",
     );
-    expect(r("http://auntie-2.tail1a2b.ts.net:4000/x")).toBe(
+    expect(r("http://office-host.tail1a2b.ts.net:4000/x")).toBe(
       "http://host.example.net:4000/x",
     );
     for (const [text, secret] of [
@@ -242,7 +242,7 @@ describe("recording mode: keepLength and the fixed point", () => {
     "IBM: bob@acme.com at office.nilmamano.com, ip 10.0.0.5, Acme HQ, " +
     "call (415) 555-2671, ghp_" +
     "a".repeat(36) +
-    ", auntie-2.tail1a2b.ts.net";
+    ", office-host.tail1a2b.ts.net";
 
   it("keeps the text's length: each stand-in padded or cut to its match", () => {
     const out = w(MIXED, { keepLength: true });

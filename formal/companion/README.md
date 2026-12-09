@@ -75,7 +75,7 @@ No finding is open. Task 7b0d01f9 fixed F1, F4, F6, F7 and F8 in the code, task 
 
 ## State counts
 
-Distinct states and wall time on task 006ca4f1's `Companion.tla` (sha256 `fd6ae3d2`), one `check.sh` run and `MCFixedCore` and `MCFixedCli`, with 4 workers on Nil's desktop. `MCFixedCoreMac`, `MCFixedUpdWin` and `MCFixedUpdMac` come from task f8c94ff3's run (sha256 `98122fa9`, 6 workers): those models already ran with the F3 and F5 fixes on, which is all that task 006ca4f1 changed in the spec. A red model and a witness stop at the first trace, so their counts are the states TLC read until then and change with the worker count; the fixed models finish, with every state read.
+Distinct states and wall time on task 006ca4f1's `Companion.tla` (sha256 `fd6ae3d2`), one `check.sh` run and `MCFixedCore` and `MCFixedCli`, with 4 workers on a desktop box. `MCFixedCoreMac`, `MCFixedUpdWin` and `MCFixedUpdMac` come from task f8c94ff3's run (sha256 `98122fa9`, 6 workers): those models already ran with the F3 and F5 fixes on, which is all that task 006ca4f1 changed in the spec. A red model and a witness stop at the first trace, so their counts are the states TLC read until then and change with the worker count; the fixed models finish, with every state read.
 
 | Model                    | Distinct states | Time      | Note                   |
 | ------------------------ | --------------- | --------- | ---------------------- |

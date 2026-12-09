@@ -482,7 +482,7 @@ describe("judgeCommit", () => {
     ).toEqual(expect.any(String));
     expect(
       judgeCommit(
-        { ...commit, authorEmail: "nil@auntie-2" },
+        { ...commit, authorEmail: "nil@office-host" },
         identity,
         "nonce-31",
       ),

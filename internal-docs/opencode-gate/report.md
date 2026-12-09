@@ -16,7 +16,7 @@ CLI/client pair and must include an Isomux redaction boundary.
 - V2 CLI: `0.0.0-beta-202608110357`
 - V2 client: `0.0.0-beta-18314`
 - V1 CLI and SDK: `1.18.23`
-- Host: `auntie-2`, Linux `6.8.0-136-generic`
+- Host: a Linux test box
 - Every launch used `OPENCODE_DISABLE_AUTOUPDATE=1`. Every gate config set
   `autoupdate=false`.
 
@@ -43,7 +43,7 @@ confirms the same versions after the full run, so no silent update occurred.
 
 ## RSS results
 
-Measured 2026-08-27 on `auntie-2`. RSS is the OpenCode server process tree;
+Measured 2026-08-27 on the test box. RSS is the OpenCode server process tree;
 the local mock server is excluded. “Active” means `prompt_async` returned,
 the session status was `busy`, and the mock held the response open.
 

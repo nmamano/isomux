@@ -29,7 +29,7 @@ It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/
 | `WebhooksClaim`  | none; one signed body sent twice at once                       | 2         | 1      | 703             | 0 s     |
 | `WebhooksCrash`  | edit, with a restart at any step                               | 2         | 2      | 3,019,693       | 2.2 min |
 
-Times: 4 TLC workers on Nil's desktop through desktop-run, 2026-12-05. `MaxSteps` bounds the office changes of a behaviour (5 in Delete, 4 in Owners and Reach, 2 in Dedup and Crash, 1 in Claim), `MaxSent` the signed requests (2; 1 in Claim), `MaxGen` the rotates by a person (2), and a behaviour has at most 3 runs.
+Times: 4 TLC workers on a desktop box, 2026-12-05. `MaxSteps` bounds the office changes of a behaviour (5 in Delete, 4 in Owners and Reach, 2 in Dedup and Crash, 1 in Claim), `MaxSent` the signed requests (2; 1 in Claim), `MaxGen` the rotates by a person (2), and a behaviour has at most 3 runs.
 
 ## What it proves
 

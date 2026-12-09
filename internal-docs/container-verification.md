@@ -57,7 +57,7 @@ Setup: [Kubernetes guide](../docs/hosting/kubernetes.md), base in
 deletes the cluster; after a successful one, run `run.sh down` when done. Design:
 [kubernetes-design.md](kubernetes-design.md).
 
-On 2026-09-26, on this office box (Ubuntu 24.04, kernel 6.8, Docker 29.1.3):
+On 2026-09-26, on a test box (Ubuntu 24.04, kernel 6.8, Docker 29.1.3):
 k3d v5.8.3, kubectl v1.33.13, node image
 `rancher/k3s:v1.33.13-k3s2@sha256:ada5ff2e138120efe877f76d514dedda65b304122112b982eab532732c028c89`,
 csi-driver-host-path v1.18.0, external-snapshotter v8.6.0, Traefik bundled in
@@ -235,7 +235,7 @@ EBS add roughly $0.10, so about $0.85 in total.
 
 ## Codex sandbox in containers
 
-On 2026-10-08, on this office box (Ubuntu 24.04, kernel 6.8, Docker 29.1.3,
+On 2026-10-08, on a test box (Ubuntu 24.04, kernel 6.8, Docker 29.1.3,
 `kernel.apparmor_restrict_unprivileged_userns=1`), Codex 0.160.0. Every run:
 `docker run --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges`
 with a seccomp profile and an AppArmor label, which matches the Kubernetes

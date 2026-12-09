@@ -68,7 +68,7 @@ Every model runs with every fix on (see Findings). Each model has witnesses: ste
 | `MCPopups3`  | as `MCPopups`, a popup set up while another recovers  | 3 popups                                | 4      | 2,146,102                  | desktop only     |
 | `MCFull`     | every step family at once                             | 2 connections, 2 ids, 1 popup           | 4      | did not finish (see below) | desktop only     |
 
-The default run (every model, witness and finding) took 561 s on auntie-2 with `TLC_JOBS=2 TLC_WORKERS=2`, next to other TLC runs (load about 20). Without symmetry (`TLC_NOSYM=1`) every model gives the same verdict and reaches the same witnesses; the states are in the last column.
+The default run (every model, witness and finding) took 561 s on an 8-CPU test box with `TLC_JOBS=2 TLC_WORKERS=2`, next to other TLC runs (load about 20). Without symmetry (`TLC_NOSYM=1`) every model gives the same verdict and reaches the same witnesses; the states are in the last column.
 
 `MCFull` did not finish in 4 hours on the desktop (6 workers): it found more than 344 million distinct states, to depth 25, with 94 million still in the queue, and broke no invariant. The other models check each step family to the end.
 

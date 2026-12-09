@@ -104,7 +104,7 @@ unavailable, and neither systemd-nspawn nor QEMU is installed (2026-09-23).
 ## Bounded root acceptance
 
 The proposed command is `sudo /bin/bash
-/home/nil/nil/isomux-worktrees/container-updater-fresh-0923/scripts/verify-container-update-root.sh
+<worktree>/scripts/verify-container-update-root.sh
 setup CHECKOUT COMMIT`, followed by an unprivileged client drive and the same command with
 `teardown`. The script must be implemented and reviewed before Nil runs it.
 After teardown, `scripts/prepare-container-update-fixture.py --cleanup` removes

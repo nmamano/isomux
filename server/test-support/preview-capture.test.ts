@@ -279,7 +279,7 @@ describe("preview-capture: happy path + concurrency", () => {
   });
 
   it("browser that hangs AFTER writing the PNG -> success via poll-then-kill, well before the deadline", async () => {
-    // Regression for the real-Chrome behavior observed on auntie: the
+    // Regression for the real-Chrome behavior observed on a headless box: the
     // screenshot lands in a few seconds, then process teardown hangs 20s+.
     // Success must key off the complete file, not the exit.
     const started = Date.now();

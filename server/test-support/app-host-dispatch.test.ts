@@ -183,7 +183,7 @@ describe("app hosts: the office is untouched", () => {
     // no longer enough on its own - a `.ts.net` office still has no app-host
     // dispatch arm. Its HTTPS security headers are expected to differ from the
     // plain-HTTP baseline, but every other response byte stays identical.
-    const TAILNET_HOST = "auntie.tail1234.ts.net";
+    const TAILNET_HOST = "office-host.tail1234.ts.net";
     const before = await startTestServer();
     server = before;
 
@@ -288,8 +288,8 @@ describe("app hosts: the office is untouched", () => {
     "localhost",
     "127.0.0.1",
     "[::1]:4000",
-    "auntie",
-    "auntie.tail1234.ts.net",
+    "office-host",
+    "office-host.tail1234.ts.net",
     // Suffix lookalikes: the string is in there, the domain is not.
     `not${OFFICE_HOST}`,
     `evil${OFFICE_HOST}`,

@@ -42,7 +42,7 @@ identity.
 
 ## Problem
 
-An agent runs `bun dev` on :5173 and tells the member to open it. On auntie that
+An agent runs `bun dev` on :5173 and tells the member to open it. On a tailnet box that
 works: tailscale makes every port on the box reachable from the member's devices.
 On a VPS install it does not - `configure_firewall` allows 80, 443 and SSH only,
 and Caddy proxies exactly one thing (`$DOMAIN -> 127.0.0.1:4000`). The member can

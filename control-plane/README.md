@@ -1335,7 +1335,7 @@ cannot start, a second migration that fails (the running containers stay), and
 a migration followed by a provisioner that cannot start. After each rollback
 the previous release reads and writes the migrated schema. Last, a missing
 state volume must refuse without a build or a new volume, and teardown must
-leave no container, volume, network, image, builder or file. Measured 2026-10-07 on the office box: about
+leave no container, volume, network, image, builder or file. Measured 2026-10-07 on a test box: about
 27 minutes, most of it the image builds.
 
 ### Deploying from main

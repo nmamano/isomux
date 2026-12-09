@@ -24,13 +24,13 @@ describe("normaliseFloorUrl", () => {
   });
 
   // A bare host:port also parses as a URL whose scheme is the host
-  // ("auntie-2:4000" -> scheme "auntie-2:"), so "parses as a URL" is not the
+  // ("office-host:4000" -> scheme "office-host:"), so "parses as a URL" is not the
   // test for "has a scheme".
   it("adds https:// to a bare host, also one with a port", () => {
     for (const [input, origin] of [
       ["office.example.com", "https://office.example.com"],
       ["office.example.com/lobby", "https://office.example.com"],
-      ["auntie-2:4000", "https://auntie-2:4000"],
+      ["office-host:4000", "https://office-host:4000"],
       ["office.example.com:8443/x", "https://office.example.com:8443"],
       ["127.0.0.1:4000", "https://127.0.0.1:4000"],
     ])

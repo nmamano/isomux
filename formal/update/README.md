@@ -84,7 +84,7 @@ Each finding was a property the code broke. All ten are fixed:
 
 ## State counts
 
-Distinct states and time with 6 workers on Nil's desktop, one `check.sh` run. The CI-yield service paused the run while Isomux CI ran, so `good` and `deep` took longer than their state counts need.
+Distinct states and time with 6 workers on a desktop box, one `check.sh` run. The CI-yield service paused the run while Isomux CI ran, so `good` and `deep` took longer than their state counts need.
 
 | Check      | Distinct states | Time       |
 | ---------- | --------------- | ---------- |

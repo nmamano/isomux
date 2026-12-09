@@ -18,7 +18,7 @@ reads (below).
 - `@opencode/cli` 2.2.7 (released 2026-11-10; npm `latest` is 2.4.1), from
   the worktree install.
 - `@opencode/cli` 2.2.5 as the baseline, from the main checkout.
-- Host `auntie-2`. Model calls went to the gate mock. Each server ran under
+- Host: a Linux test box. Model calls went to the gate mock. Each server ran under
   its own HOME, XDG and TMPDIR directories below `GATE_ROOT`.
 
 The probes are the scripts of [`harness-2.1.4/`](harness-2.1.4/) and

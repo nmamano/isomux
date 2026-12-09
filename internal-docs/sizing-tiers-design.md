@@ -113,7 +113,7 @@ deployment shapes:
 | Install shape | Written config | Effective at runtime |
 | --- | --- | --- |
 | System unit (hosted; Contabo box, Isomuxer1, 2026-07-30) | `-500` | server `-500`, descendants `-500` |
-| User unit (`systemctl --user`; this office box, 2026-07-30) | `-500` | server `100`, every descendant sampled `100` |
+| User unit (`systemctl --user`; a test box, 2026-07-30) | `-500` | server `100`, every descendant sampled `100` |
 
 On the user-level box a drop-in is present under `~/.config/systemd/user/` and
 systemd's user manager reports `OOMScoreAdjust=-500`, yet the running process
@@ -127,7 +127,7 @@ about the effective one.
 manager at `OOMScoreAdjust=100`
 (`/usr/lib/systemd/system/user@.service`), and services inherit it. The kernel
 only permits *lowering* `oom_score_adj` with `CAP_SYS_RESOURCE`, which a user
-manager does not hold - the office box's has `CapEff=0000000800000000`,
+manager does not hold - a test box's has `CapEff=0000000800000000`,
 `CAP_WAKE_ALARM` alone. The request for `-500` is therefore refused, and the
 service still starts clean, so nothing surfaces. Confirmed from both ends with
 throwaway units: a *system* unit asking for `-500` gets `-500` at runtime and
@@ -179,7 +179,7 @@ harden-ssh work reached independently.
 2026-07-31 and shipped 2026-08-01 (task 37b194be); the paragraphs below are the
 design as proposed, with what actually landed noted at the end.** Have the office
 stamp a positive `oom_score_adj` on each agent process at spawn. Raising the value needs no
-privilege; only lowering it does. Verified on the office box: a process at
+privilege; only lowering it does. Verified on a test box: a process at
 `100` can set itself to `300`, and is denied at `50` without
 `CAP_SYS_RESOURCE`. So a server at `-500` can put its own agents decisively
 above itself, and the kernel-side order stops depending on badness-score
@@ -244,11 +244,11 @@ several customers onto a host, isolation gets redesigned from
 | --- | --- | --- |
 | Office server | ~132 MB | incident measurement, 2026-07-24 |
 | Active agent | ~250 MB avg, 291 MB heaviest | same |
-| Active agent (spot check) | 336 MB, 309 MB, codex 132 MB | office box, 2026-07-30 |
+| Active agent (spot check) | 336 MB, 309 MB, codex 132 MB | a test box, 2026-07-30 |
 | Idle agent | ~0 (sessions are released when idle) | - |
 | Build/test spike | multi-GB, **not yet measured precisely** | incident measurement, 2026-07-24 |
-| Non-office daemons | ~200 MB (tailscaled 55, journald 149) | office box, 2026-07-30 |
-| Kernel slab, box-wide | ~500 MB, not attributable to one unit | office box, 2026-07-30 |
+| Non-office daemons | ~200 MB (tailscaled 55, journald 149) | a test box, 2026-07-30 |
+| Kernel slab, box-wide | ~500 MB, not attributable to one unit | a test box, 2026-07-30 |
 
 Two things follow. Builds, not agent count, are the risk, and running builds
 *is* the product, so the spike is inherent. And an accurate build-spike number
@@ -316,7 +316,7 @@ likely rather than accidental.
 
 **Diagnosability: narrowing the gap, not closing it.** The incident could not be
 attributed because kernel OOM detail needs root. Two files the service user can
-already read change that, verified on the office box including for a
+already read change that, verified on a test box including for a
 `root`-owned *system* unit's cgroup, which is the hosted shape:
 
 - `<cgroup>/memory.events` and `memory.events.local`: `high`, `max`, `oom`,
@@ -343,7 +343,7 @@ processes exit at once.
 stall *impact*, not distance to a byte limit, and it has no universal safe
 watermark: any threshold needs calibrating against the real workload. Read
 `memory.current` and `memory.stat` alongside it for cap headroom and telemetry,
-just not as the harm signal on their own. On the office box `memory.current`
+just not as the harm signal on their own. On a test box `memory.current`
 reads 2.1 GB against 578 MB anonymous, so much of it is file cache that is
 usually reclaimable, though reclaim is never free and cache can be active or
 dirty.
@@ -358,7 +358,7 @@ cheap and reversible; being SIGKILLed is neither.
 
 RAM sizes resident-agent capacity; build and tool concurrency sizes CPU
 capacity. Agent orchestration is normally API-wait-bound: measured on the
-4-vCPU office box, a live agent process averages 1-6% of one core over its
+4-vCPU test box, a live agent process averages 1-6% of one core over its
 lifetime. That is a lifetime average, so it does not prove that tool bursts
 across agents cannot coincide, and how much the two columns actually overlap is
 for the stress test to settle rather than something to assert here.

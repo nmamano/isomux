@@ -63,7 +63,7 @@ Each model turns on some families of steps (`Families`) and bounds the office st
 | `LifeRoutesMembers` | routes, members, manager, move, rooms, kill, revive (M starts owner) | 5          | 76,924          | 7 s     |
 | `LifeSpawn`         | spawn, kill, revive, manager, access                                 | 5          | 843,510         | 1.3 min |
 
-Times: 4 TLC workers on Nil's desktop through desktop-run, 2026-12-06, with Isomux CI running beside it at times. The whole `check.sh` run took 14 minutes. `b` cannot run below Standard (`CannotMove`), so a pack save and a revive can meet "cannot".
+Times: 4 TLC workers on a desktop box, 2026-12-06, with Isomux CI running beside it at times. The whole `check.sh` run took 14 minutes. `b` cannot run below Standard (`CannotMove`), so a pack save and a revive can meet "cannot".
 
 ## What it proves
 

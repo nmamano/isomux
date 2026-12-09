@@ -1,7 +1,7 @@
 {
   "item": "S8 memory, OpenCode 2.1.4",
   "date": "2026-10-25",
-  "host": "auntie-2",
+  "host": "test-box",
   "kernel": "6.8.0-147-generic",
   "binary": "opencode 2.1.4",
   "method": [

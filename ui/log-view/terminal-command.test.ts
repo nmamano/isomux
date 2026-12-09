@@ -31,7 +31,7 @@ describe("commandInputBytes", () => {
       type: "status",
       shell: true,
       process: "bash",
-      line: "nil@auntie:~/nil$ half-typed",
+      line: "nil@office-host:~/nil$ half-typed",
     });
     expect(sent.write).toBe(commandInputBytes("expr 6 \\* 7"));
     expect(sent.write).not.toContain(INTERRUPT_INPUT_BYTES);
@@ -62,7 +62,7 @@ describe("commandInputBytes", () => {
 
     const acknowledged = advanceCommandDelivery(staleStatus.state, {
       type: "output",
-      data: "\r\r\nauntie% ",
+      data: "\r\r\noffice-host% ",
     });
     expect(acknowledged.write).toBeUndefined();
     expect(acknowledged.requestStatus).toBe(true);
@@ -164,8 +164,8 @@ describe("looksLikeContinuationPrompt", () => {
 
   it("does not take common primary prompts for continuations", () => {
     for (const line of [
-      "nil@auntie:~/nil$ ",
-      "auntie% ",
+      "nil@office-host:~/nil$ ",
+      "office-host% ",
       "❯ ",
       "➜  isomux git:(main) ",
       "~/nil/isomux> ",

@@ -206,7 +206,7 @@ Keep these consistent across all surfaces below.
 - **File:** `~/nil/nilmamano.com/_source_assets/resume_nilmamano.tex` (the Isomux bullets under `\section*{Projects}`).
 - **Audience:** Recruiters / collaborators who download the resume PDF at `nilmamano.com/resume/resume_nilmamano.pdf`.
 - **Compiled output:** `~/nil/nilmamano.com/public/resume/resume_nilmamano.pdf`. Deployed as a static asset by Vercel, so the PDF in `public/resume/` is what visitors download. Edits to the .tex don't ship until the PDF is recompiled and committed alongside.
-- **How to recompile (on auntie):** `pdflatex` is installed via `texlive-latex-recommended`, `texlive-latex-extra`, and `texlive-fonts-recommended`. Run two passes (the second is needed so hyperref settles the bookmark outlines):
+- **How to recompile:** `pdflatex` is installed via `texlive-latex-recommended`, `texlive-latex-extra`, and `texlive-fonts-recommended`. Run two passes (the second is needed so hyperref settles the bookmark outlines):
   ```
   cd ~/nil/nilmamano.com
   pdflatex -interaction=nonstopmode -halt-on-error -output-directory=/tmp/resume-build _source_assets/resume_nilmamano.tex
@@ -245,7 +245,7 @@ These aren't user-facing docs, but they do describe features and can fall out of
   reads before touching a deployment, and every measured claim in it carries a
   date.
 - `formal/` - the **maintained** models of parts of Isomux that a tool checks. `formal/README.md` is the index; each model's README says what it proves and leaves out. Update a model when a rule it copies changes: a conformance test fails when a constant it copies drifts from the code. The authority models also compare their guards with the server's checks (Bend Part B, the TLA+ trace check). The guards of the other models are copies: each model's `sources.json` fingerprints the code it copies, and the formal nightly files a task when that code changes (formal/README.md, "How a model stays in step with the code").
-- `internal-docs/private/` - gitignored, so it lives only on the box it was written on. Business and legal facts behind hosted isomux: entity and account identifiers, API key scopes, recurring filing deadlines, and a pointer to the session transcript where each was set up. `legal-entity.md` is the entry point.
+- `internal-docs/private/` - gitignored, so it lives only on the box it was written on. Business and legal facts behind hosted isomux: entity and account identifiers, API key scopes, recurring filing deadlines, and a pointer to the session transcript where each was set up. `legal-entity.md` is the entry point. `public-deny-list.txt` holds the infrastructure names `scripts/private-names.ts` keeps out of tracked files.
 - `server/commands.ts` - the slash-command registry. Its per-command WORDS live in the catalogs (`shared/i18n/en.ts` and siblings) under `commands.<name>.description`, keyed by `shared/i18n/command-keys.ts`; both the autocomplete UI and `/help` read them from there in the reader's language.
 - `server/system-prompt.ts` `buildSystemPrompt()` - the system prompt injected into every spawned agent (called from `server/agent-manager.ts`). Update when the agent's role or capabilities change.
 - `server/agent-reference/*.md` - the on-demand operational contracts named by the system prompt. Update the matching topic whenever an agent-facing office route, scope, request shape, response shape, error, or safe example changes. Each page is at most 8 KB as served: cut first, then split into a sub-page (`internal-docs/system-prompt-pointers.md`, Caps).

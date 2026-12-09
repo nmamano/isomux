@@ -1,4 +1,4 @@
-# isomux.com on the shared VPS (~/nil/self-host-playbook.md on the office box; the
+# isomux.com on the shared VPS (the
 # model is nilmamano.com's ops/self-host/compose.yaml). auto-deploy.sh runs it as:
 #   docker compose -p isomux-site -f /opt/isomux-site/compose.yaml --env-file /opt/isomux-site/release.env up -d --wait
 # release.env holds ISOMUX_SITE_IMAGE=ghcr.io/nmamano/isomux-site@sha256:<digest>

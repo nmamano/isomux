@@ -14,7 +14,7 @@ acceptance line. Two upstream risks stay open (see "Upstream risks").
 - OpenCode 2: `@opencode/cli` 2.1.4 (npm `latest`, 2026-10-25), with
   `@opencode/client` and `@opencode/plugin` 2.1.4 for types only.
 - OpenCode 1 baseline: `opencode-ai` 1.18.35, the current pin.
-- Host: `auntie-2`, Linux `6.8.0-147-generic`, 8 CPUs, 23 GiB RAM.
+- Host: a Linux test box, 8 CPUs, 23 GiB RAM.
 - Model calls went to a deterministic local OpenAI-compatible mock
   (`harness-2.1.4/mock-openai.ts`), and no real credential was used. The one
   cloud call of the gate was a control in P4: with no model configured, 2.1.4

@@ -37,7 +37,9 @@
 # ci:web` when the diff can break control-plane/web. Before it sends anything,
 # it runs scripts/reference-headroom.ts and scripts/prompt-headroom.ts here: an
 # agent reference page or a rendered system prompt over 90% of its cap that
-# the diff makes grow gives exit 1, whatever the remote says.
+# the diff makes grow gives exit 1, whatever the remote says. So does a hit of
+# scripts/private-names.ts, which both entry points run here on the commit,
+# never in the remote half (the deny list is a gitignored file of this clone).
 # It writes no file here:
 # the caller redirects its output. The first line is the commit's sha and the
 # last is exit=<n>: 0 green, 1 red, 2 refused (nothing was sent), 3 no
@@ -154,6 +156,16 @@ record_run() {
   return 0
 }
 
+# The checkout's private-names check (scripts/private-names.ts, at <checker>) on <sha>,
+# run here: the deny list is a gitignored file of this clone, and the remote
+# has none. Returns the check's exit code: 0 clean or no list, 1 a hit, 2 git
+# failed. A checkout without the checker passes.
+private_names() {
+  local checker=$1 sha=$2
+  [[ -f $checker ]] || return 0
+  bun "$checker" "$sha"
+}
+
 # Sends one commit to the remote's bare repo as <ref>. Transport output goes
 # to stdout. A failed push gets one repair of the remote's cache and one more
 # try: a crash of the remote can leave empty object files and refs to them,
@@ -237,6 +249,14 @@ one_commit() {
   REC_SHA=$sha
   REC_T0=$(date +%s)
   REC_RETRIES=()
+  # Before the remote or the fallback here, so both are covered; the remote
+  # half never runs it.
+  private_names "$(git rev-parse --show-toplevel)/scripts/private-names.ts" "$sha" 2>&1 | tee -a "$log"
+  status=${PIPESTATUS[0]}
+  if [[ $status -ne 0 ]]; then
+    echo "✗ CI failed here before the remote: the private-names check is red (exit $status). Full output: $log" | tee -a "$log"
+    return 1
+  fi
   while :; do
     start=$(wc -c 2>/dev/null <"$log" || echo 0)
     run_remote "$sha" "$log" "$id"
@@ -275,10 +295,12 @@ gate_main() {
   echo "$sha"
   GATE_NOT_RUN=()
   GATE_HEADROOM=0
+  GATE_PRIVATE=0
   gate_run "$sha" "$@"
   status=$?
-  # The headroom verdict is local: it holds whatever the remote said.
-  ((status != 2 && GATE_HEADROOM == 1)) && status=1
+  # The headroom and private-names verdicts are local: they hold whatever the
+  # remote said.
+  ((status != 2 && (GATE_HEADROOM == 1 || GATE_PRIVATE == 1))) && status=1
   if ((${#GATE_NOT_RUN[@]} > 0)); then
     echo "! not run here: the diff selects control-plane tests, which need Postgres on $PG_PORT; run them here:"
     echo "  bun test ${GATE_NOT_RUN[*]}"
@@ -413,6 +435,18 @@ gate_run() {
       esac
     done
   fi
+  # Our own box and host names must not reach a tracked file.
+  out=$(cd "$top" && private_names "$top/scripts/private-names.ts" "$sha" 2>&1)
+  status=$?
+  [[ -z $out ]] || echo "$out"
+  case $status in
+    0) ;;
+    1) GATE_PRIVATE=1 ;;
+    *)
+      echo "✗ the private-names check failed (exit $status)"
+      return 2
+      ;;
+  esac
   TARGET=$(git config --get isomux.ciRemote)
   if [[ -z $TARGET ]]; then
     echo "✗ git config isomux.ciRemote is not set; run the gates here"

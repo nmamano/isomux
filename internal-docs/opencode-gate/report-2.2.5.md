@@ -16,7 +16,7 @@ run again.
 
 - `@opencode/cli` 2.2.5 (npm `latest`, 2026-11-03), from the Isomux install.
 - `@opencode/cli` 2.1.4 as the baseline, in a scratch install.
-- Host `auntie-2`. Model calls went to the gate mock
+- Host: a Linux test box. Model calls went to the gate mock
   (`harness-2.1.4/mock-openai.ts`). Each server ran under its own HOME, XDG
   and TMPDIR directories below `GATE_ROOT`.
 

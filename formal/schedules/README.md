@@ -43,7 +43,7 @@ It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/
 | `RunTarget`        | Runs     | the maker's limits, triggers                       | none     | 561,640         | 2 s  |
 | `RunNone`          | Runs     | Run now, webhooks, usage-limit stops (no slots)    | none     | 137,232         | 1 s  |
 
-Times: 4 TLC workers on Nil's desktop through desktop-run, 2026-12-07 (task bffcd461). Bounds: 5 clock steps for messages (a deliverAt at most 2 ahead, the deadline 1 step), 6 for runs (a period of 2, at most 3 runs); at most 3 changes and 2 restarts.
+Times: 4 TLC workers on a desktop box, 2026-12-07 (task bffcd461). Bounds: 5 clock steps for messages (a deliverAt at most 2 ahead, the deadline 1 step), 6 for runs (a period of 2, at most 3 runs); at most 3 changes and 2 restarts.
 
 ## What it proves
 

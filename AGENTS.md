@@ -16,6 +16,8 @@ Create a ready worktree from the main checkout with `scripts/worktree-setup.sh <
 
 `bun run ci` is the full CI gate, and the pre-push hook runs it (off Linux, it skips it unless `isomux.ciRemote` is set). `bun run ci:remote [<rev>]` runs it for one commit on another machine when the clone's git config `isomux.ciRemote` names one; see `internal-docs/testing-guide.md`.
 
+The repo is public: never write the maintainers' box names, host names, tailnet name, box configuration or check dates into a tracked file; describe a machine generically (a test box, office-host.example-tailnet.ts.net). `scripts/ci-remote.sh` (CI and `--gate`) runs `scripts/private-names.ts` on the commit, with a gitignored deny list in `internal-docs/private/`; without that file it skips.
+
 If a run reports a test timeout, run the affected file alone before you
 attribute later failures in that file. As measured 2026-08-29, Bun 1.3.11,
 1.3.14, and 1.4.0 do not stop a timed-out test body. It can continue to change

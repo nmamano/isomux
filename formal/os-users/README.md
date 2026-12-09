@@ -107,7 +107,7 @@ Other assumptions:
 | `MCRescue`                    | Lockdown and unlock, with a root command that may die part way.                                                                                                | Holds.                                                                                                                                                  |
 | `MCRescueUnlockAll`           | Mutant: unlock lingers every member user.                                                                                                                      | Breaks `RescueNeverWidens`.                                                                                                                             |
 
-Results, 4 TLC workers on Nil's desktop, 2026-12-05 (task 7db754d2). A green model's distinct states and time; a red model stops at its first violation, and the states column shows the trace length.
+Results, 4 TLC workers on a desktop box, 2026-12-05 (task 7db754d2). A green model's distinct states and time; a red model stops at its first violation, and the states column shows the trace length.
 
 | Model                  | Distinct states | Time     |
 | ---------------------- | --------------- | -------- |

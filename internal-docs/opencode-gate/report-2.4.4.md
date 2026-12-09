@@ -18,7 +18,7 @@ behavior that Isomux code names.
 - `@opencode/cli` 2.4.4 (released 2026-12-03), from the worktree install.
 - `@opencode/cli` 2.2.7 as the baseline, from the main checkout; 2.2.5 for
   the forward migration of P8.
-- Host `auntie-2`. Model calls went to the gate mock. Each server ran under
+- Host: a Linux test box. Model calls went to the gate mock. Each server ran under
   its own HOME, XDG and TMPDIR directories below `GATE_ROOT`.
 
 The probes are the scripts of [`harness-2.1.4/`](harness-2.1.4/),

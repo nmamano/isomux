@@ -242,7 +242,7 @@ test.each([
 test.each([
   "http://office.example.com",
   "http://localhost.evil.example",
-  "http://100.104.254.115:4000",
+  "http://100.64.0.1:4000",
   "https://user:secret@office.example.com",
   "ftp://office.example.com",
   "office.example.com",

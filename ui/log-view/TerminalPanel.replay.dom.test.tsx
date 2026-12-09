@@ -95,7 +95,7 @@ describe("a terminal seeded with scrollback", () => {
         shimEmit({
           type: "terminal_output",
           agentId: AGENT,
-          data: `nil@auntie-2:~/nil/isomux$ ${QUERIES}`,
+          data: `nil@office-host:~/nil/isomux$ ${QUERIES}`,
           replay: true,
         });
       });

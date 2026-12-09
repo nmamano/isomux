@@ -1,6 +1,6 @@
 {
   "date": "2026-08-28",
-  "host": "auntie-2",
+  "host": "test-box",
   "cliVersion": "1.18.23",
   "model": "opencode/mimo-v2.5-free",
   "mode": "calibrate",

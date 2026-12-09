@@ -261,7 +261,7 @@ function defaultFindBrowser(): string | null {
 //
 // Success is "a complete PNG exists", NOT "Chrome exited cleanly": full Chrome
 // writes the screenshot within a few seconds but its process teardown can then
-// hang 20s+ (observed on auntie 2026-07-12: the file was written at ~4s and a
+// hang 20s+ (observed on a headless test box: the file was written at ~4s and a
 // lingering background-service/QUIC shutdown held the process for another
 // ~21s). So we poll for the finished file (PNG signature + IEND trailer, which
 // Chrome only writes once the image is complete), then kill the group
@@ -463,8 +463,8 @@ function browserArgs(o: {
     "--disable-domain-reliability",
     "--metrics-recording-only",
     "--disable-features=OptimizationHints,MediaRouter,Translate",
-    // THE critical pair on headless servers (found by observation on auntie,
-    // 2026-07-12): without them Chrome consults the OS keyring over D-Bus,
+    // THE critical pair on headless servers (found by observation on a
+    // headless test box): without them Chrome consults the OS keyring over D-Bus,
     // and with no desktop session that call hangs until the ~25s D-Bus
     // method timeout on EVERY capture (measured 25.2s → 0.33s with them).
     "--password-store=basic",

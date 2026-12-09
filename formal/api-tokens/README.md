@@ -33,7 +33,7 @@ It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/
 | `ApiTokensDelete`    | delete, mint               | talkToAgents, talkToAgents (mA, not minted) | 1        | 0     | 1,714           | 0 s  |
 | `ApiTokensWriteFail` | none; an inbox write fails | repliesOnly, full (mO)                      | 1        | 1     | 1,158           | 0 s  |
 
-Times: 3 TLC workers on Nil's desktop through desktop-run, 2026-12-06. `MaxSteps` bounds the office changes of a behaviour (3 in Delete, 0 in WriteFail, 2 in the others); each request and inbox message runs once.
+Times: 3 TLC workers on a desktop box, 2026-12-06. `MaxSteps` bounds the office changes of a behaviour (3 in Delete, 0 in WriteFail, 2 in the others); each request and inbox message runs once.
 
 ## What it proves
 

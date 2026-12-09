@@ -763,11 +763,11 @@ kernel and journal excerpts - is 28 MB across 1146 files and is **deliberately
 not committed** to a public repo for a one-off run. It lives at:
 
 - `~/nil/capacity-benchmark-raw/` and `~/nil/capacity-benchmark-raw-2026-08-02.tar.gz`
-  on the office box
+  on a test box
 - `/home/ubuntu/bench/results/` on 169.58.97.2, which is paid through 2026-08-29
 
 The 2026-08-03 cap arm is the same shape, in `~/nil/capacity-benchmark-raw-cap/`
-on the office box and in the same results directory on 169.58.97.2.
+on a test box and in the same results directory on 169.58.97.2.
 
 ## Reproducing
 

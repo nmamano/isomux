@@ -180,8 +180,8 @@ describe("appHref", () => {
     // The wire omits `url` instead of sending "", so this is the fail-safe: an
     // empty href resolves to the office page the row is already on. An empty
     // short address falls through the same way, to the URL.
-    expect(appHref({ url: "", port: 21000 }, "auntie")).toBe(
-      "http://auntie:21000/",
+    expect(appHref({ url: "", port: 21000 }, "office-host")).toBe(
+      "http://office-host:21000/",
     );
     expect(
       appHref(
@@ -190,7 +190,7 @@ describe("appHref", () => {
           url: "https://board.office.example",
           port: 21000,
         },
-        "auntie",
+        "office-host",
       ),
     ).toBe("https://board.office.example");
   });
@@ -199,16 +199,16 @@ describe("appHref", () => {
     // The bug this exists for: the browser upgrades http://<long tailnet
     // name>:<port> to https and the plain-http app port is unreachable. The
     // node's short name has no https history and MagicDNS resolves it.
-    expect(appHref({ port: 21001 }, "auntie.parrot-fish.ts.net")).toBe(
-      "http://auntie:21001/",
+    expect(appHref({ port: 21001 }, "office-host.example-tailnet.ts.net")).toBe(
+      "http://office-host:21001/",
     );
     // Whatever its case, and written with the trailing root dot.
-    expect(appHref({ port: 21001 }, "Auntie.Parrot-Fish.TS.NET")).toBe(
-      "http://auntie:21001/",
+    expect(appHref({ port: 21001 }, "Office-host.Example-tailnet.TS.NET")).toBe(
+      "http://office-host:21001/",
     );
-    expect(appHref({ port: 21001 }, "auntie.parrot-fish.ts.net.")).toBe(
-      "http://auntie:21001/",
-    );
+    expect(
+      appHref({ port: 21001 }, "office-host.example-tailnet.ts.net."),
+    ).toBe("http://office-host:21001/");
   });
 
   it("matches the tailnet suffix on the label boundary", () => {

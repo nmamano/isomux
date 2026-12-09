@@ -32,7 +32,7 @@ A successful claim mid-process changes neither policy. This eliminates a class o
 
 **Local-laptop first-time setup**: install, `bun run server/index.ts` (or systemd start), open http://localhost:4000, pick a name. Done. Two browser actions, zero terminal commands beyond starting the server.
 
-**Remote-server first-time setup** (e.g. auntie):
+**Remote-server first-time setup**:
 1. SSH in. Install. Run the server.
 2. From your laptop, run `ssh -L 4000:localhost:4000 <user>@<box>`. The server's startup banner prints this command as a template plus a parenthetical hint with the detected `<user>@<hostname>` of the box (the operator substitutes whichever SSH target they actually use).
 3. Open http://localhost:4000 in your laptop browser. Pick a name. Done.

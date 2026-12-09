@@ -54,7 +54,7 @@ The routes `sudoRequests.run` and `sudoRequests.decline` admit browser sessions 
 
 Main takes each sha256 from git (`git show <sha>:<path> | sha256sum`), writes each file into `/tmp/isomux-root-files/` with `git show` and opens the request. Root runs, per file, joined with `&&`: `cp` the staged file to a `mktemp` file, `sha256sum -c` that copy against the hash in the command, `install` it into a sibling in the destination's folder, `mv -f` the sibling over the destination, `rm` the copy. The staging folder is writable by the office's account, so any agent can rewrite a staged file at any time. A hash means nothing to a person, so the member approves any card. A stop kills the command at any step.
 
-GNU `install` writes its destination in place: on auntie-2 (coreutils 9.4, checked 2026-12-05), an `install` killed during the copy left the destination truncated, same inode, mode 0600. The model has the install as two steps, the write to the sibling and the rename; with mutant `installInPlace`, the truncate and the write.
+GNU `install` writes its destination in place: an `install` killed during the copy left the destination truncated, same inode, mode 0600. The model has the install as two steps, the write to the sibling and the rename; with mutant `installInPlace`, the truncate and the write.
 
 The model `CopiesBase` is the skill as written.
 

@@ -1,6 +1,6 @@
 # isomux.com on the shared VPS
 
-The same pattern as bigOspeedrun and nilmamano.com (`~/nil/self-host-playbook.md` on the office box). This file holds no secret, address or zone ID.
+The same pattern as bigOspeedrun and nilmamano.com. This file holds no secret, address or zone ID.
 
 - **Build.** `.github/workflows/site-image.yml` runs on every push to `main`: the site build, `site-host/version-assets.ts` (each script and style link of the pages gets `?v=<content version>`), the tests, and a push to `ghcr.io/nmamano/isomux-site` with the tags `main`, `sha-<commit>` and `inputs-<key>`. A push that changes no image input only moves `main` to the existing image, so its digest stays and the VPS swaps nothing.
 - **Run.** `compose.yaml`: the site (`site-host/server.ts`) and an egress allowlist proxy (`egress-proxy.ts`), both from the same image, read-only, no capabilities, a dedicated user. The site has no route out except through the proxy, which opens tunnels only to `api.anthropic.com` and `discord.com` (the chat), and `api.resend.com` and `challenges.cloudflare.com` (the contact form). No port is published: Caddy connects to `/run/isomux-site/site.sock`. Limits: site 0.5 CPU / 256 MiB, proxy 0.25 CPU / 128 MiB.

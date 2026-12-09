@@ -141,6 +141,8 @@ const WALK = [
 export const NOT_WHOLE_TREE: Record<string, string> = {
   "scripts/prompt-headroom.test.ts":
     "prompt-headroom.ts lists a commit with ls-tree; the test runs it in a temp repo",
+  "scripts/private-names.test.ts":
+    "private-names.ts runs git grep; the test runs it in a temp repo",
   "scripts/update-deps-sync.test.ts":
     'a list of tool names that holds "git" then "grep"',
   "server/agent-runner/runner.test.ts":

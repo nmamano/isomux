@@ -55,7 +55,7 @@ exact typed command emitted by `send`.
 Browser evidence (2026-09-08): two isolated Chrome contexts against the real
 test server with temporary state. Both viewers see Avery and Blair; clicking
 a free seat in Avery's browser changes Avery's position in Blair's browser.
-The screenshot is `/home/nil/nil/lobby-ghosts-two.png`. The browser URL must
+The browser URL must
 use the server's configured localhost origin, which differs from the harness's
 127.0.0.1 fetch base. No production server was restarted.
 

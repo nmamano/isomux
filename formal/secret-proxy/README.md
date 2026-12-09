@@ -56,9 +56,9 @@ It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/
 | `MCSplit`                | m2 has an OS user; a2 starts as u2 only after the proxy holds the tie.                                                     | Every property holds.                                                                                                                                   | 182,937         | 9 s  |
 | `MCNoTieWait`            | Mutant: a2 starts as u2 before the proxy holds the tie.                                                                    | Breaks `NoForeignUse`, 4 states.                                                                                                                        |                 |      |
 
-Times: 4 TLC workers on Nil's desktop, 2026-12-04, after the fix of F2. A red model stops at its first violation; the states column shows the trace length.
+Times: 4 TLC workers on a desktop box, 2026-12-04, after the fix of F2. A red model stops at its first violation; the states column shows the trace length.
 
-**A deeper run** (`BUDGET=3`, 4 workers, Nil's desktop, 2026-12-04, after the fix of F2):
+**A deeper run** (`BUDGET=3`, 4 workers, a desktop box, 2026-12-04, after the fix of F2):
 
 | Model         | Result                | Distinct states | Time    |
 | ------------- | --------------------- | --------------- | ------- |

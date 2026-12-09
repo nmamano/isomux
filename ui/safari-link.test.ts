@@ -21,7 +21,7 @@ describe("safariHref", () => {
   it("sends an absolute http(s) link from the iOS Home Screen app to Safari", () => {
     for (const href of [
       "https://office.example/loop",
-      "http://auntie:21000/",
+      "http://office-host:21000/",
       "https://loop.office.example/?x=1",
     ])
       expect(safariHref(href, HOME_SCREEN)).toBe("x-safari-" + href);

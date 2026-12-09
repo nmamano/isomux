@@ -1,6 +1,6 @@
 {
   "date": "2026-08-27",
-  "host": "auntie-2",
+  "host": "test-box",
   "kernel": "6.8.0-136-generic",
   "cliVersion": "1.18.23",
   "sdkVersion": "1.18.23",

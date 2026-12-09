@@ -28,7 +28,7 @@ test.each([
   ["http://[::1]:4000", "ws://[::1]:4000" + COMPUTER_SOCKET_PATH],
   ["http://office.example.com", undefined],
   ["http://localhost.evil.example", undefined],
-  ["http://100.104.254.115:4000", undefined],
+  ["http://100.64.0.1:4000", undefined],
   ["ftp://office.example.com", undefined],
   ["office.example.com", undefined],
 ])("socket url for %p", (origin, url) => {

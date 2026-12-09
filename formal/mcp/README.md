@@ -27,7 +27,7 @@ It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/
 | `McpBase`     | The code; the proxy listens and carries every host.                                            | 3,907,437       | 8.0 min |
 | `McpProxyOff` | The proxy can be off, or not end TLS for a host (limit `proxyOff`). All but `NoTokenInEngine`. | 5,448,115       | 6.8 min |
 
-Times: 4 TLC workers on Nil's desktop through desktop-run, 2026-12-05, `MaxSteps` 6.
+Times: 4 TLC workers on a desktop box, 2026-12-05, `MaxSteps` 6.
 
 ## What it proves
 

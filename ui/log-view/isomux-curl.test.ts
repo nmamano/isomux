@@ -333,7 +333,7 @@ describe("parseIsomuxCurl", () => {
   test("rejects non-isomux hosts and ports", () => {
     expect(parseIsomuxCurl("curl -s https://example.com/api")).toBeNull();
     expect(parseIsomuxCurl("curl -s localhost:5599/api/state")).toBeNull();
-    expect(parseIsomuxCurl("curl -s auntie:4000/api/tasks")).toBeNull();
+    expect(parseIsomuxCurl("curl -s office-host:4000/api/tasks")).toBeNull();
   });
 
   test("rejects non-curl commands", () => {

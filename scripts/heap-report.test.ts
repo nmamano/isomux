@@ -443,8 +443,8 @@ describe("the preload in a real Node run", () => {
     const dir = scratch();
     const file = join(dir, "worker.heap");
     // The worker's fill holds the 8 MB array and a copy of it, plus the
-    // runtime: about 17 MB of old space on the nodesource Node 24.22.1 of
-    // auntie-2 and 14 MB on the official build (task 4fd11cb5), so a 16 MB
+    // runtime: about 17 MB of old space on a nodesource Node 24 build
+    // and 14 MB on the official build (task 4fd11cb5), so a 16 MB
     // limit ran out of memory on one box. A 64 MB old space is about 4 times
     // that; the worker's limit is then 256 MiB, its share still far above
     // the main thread's. No cap flag: --max-old-space-size overrides a
