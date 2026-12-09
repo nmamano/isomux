@@ -47,8 +47,10 @@ in the same write as the totals, and retains it on resume. A repeat of the
 latest event adds nothing. An older event replayed after a newer one adds
 again; this is the accepted last-key limit (PM ruling, 2026-10-11).
 Turns without reported charges have no usage key. The transport emits once
-per send and does not reconnect after sending a prompt; stream loss fails
-that turn. The persisted guard is defensive, not a turn-replay mechanism.
+per send. A turn whose stream drops or goes silent moves to a new stream and
+replays what it missed from the session's state; a replayed step end bills
+under the same message key. The persisted guard is defensive, not a
+turn-replay mechanism.
 
 ## Decision
 
@@ -555,8 +557,9 @@ idle, so the synthesis is a future-shape guard. This rule assumes Isomux is the
 only actor for the session. A remote abort is not reachable in S3 and would be
 reported as a failed unexplained idle.
 
-A dropped SSE stream fails the active turn. S3 does not reconnect or replay an
-in-flight turn. Failed-tool recovery means that OpenCode reports the tool result
+A dropped SSE stream moves the active turn to a new stream, at most twice per
+turn, and the turn catches up from the session's state; a server that stopped
+or does not answer health fails the turn at once. Failed-tool recovery means that OpenCode reports the tool result
 to the model and the same server turn continues to final reasoning and text; it
 does not mean transport recovery.
 5. **S4 - durable conversations.** Prove process loss, isolated Isomux

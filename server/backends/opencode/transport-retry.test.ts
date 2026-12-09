@@ -686,6 +686,29 @@ it("retries a turn whose server process stopped before the turn had an effect", 
   ).toMatchObject([{ failure: OPENCODE_SERVER_STOPPED_FAILURE }]);
 });
 
+// Task ae32f2e9: a stream that drops after OpenCode answered the prompt waits
+// before it subscribes again. An engine stop resets every stream, and a
+// server already gone keeps the stopped verdict and its retry, with no wait.
+it("retries at once a turn whose stream drops after the prompt's answer when its server process stopped", async () => {
+  const turn = retryHarness({ stopped: true });
+  await turn.send();
+  await settleUntil(() => false);
+  expect(turn.fake.prompts(), "OpenCode answered the prompt").toBe(1);
+  turn.fake.failStreams();
+  // No clock moves. MUTANT (the drop's pause before the server check): no
+  // second prompt.
+  await settleUntil(() => turn.fake.prompts() === 2);
+  expect(turn.fake.prompts()).toBe(2);
+  expect(turn.retries).toMatchObject([
+    { failure: "stopped", step: "event_stream", serverPid: OLD_PID },
+  ]);
+  expect(turn.lease.marked).toEqual([]);
+  expect(turn.completions).toEqual([]);
+  turn.complete(turn.input(2));
+  await settleUntil(() => turn.completions.length > 0);
+  expect(turnCompletions(turn)).toMatchObject([{ status: "completed" }]);
+});
+
 // The retry's checks on the new server are requests before any prompt: a
 // replacement that does not answer them must not hold the turn for ever.
 it("ends a retried turn once when the replacement does not answer the retry's checks", async () => {

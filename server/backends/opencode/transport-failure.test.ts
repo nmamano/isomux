@@ -21,13 +21,10 @@ import {
   OPENCODE_TURN_PROGRESS_CHECK_MS,
   OpenCodeTransport,
   type OpenCodeErrorContext,
-  type OpenCodeStreamSilence,
-  type OpenCodeTransportOptions,
   type OpenCodeTurnStep,
   type SafeOpenCodeError,
 } from "./transport.ts";
 import {
-  drivenClock,
   FAKE_CWD,
   FAKE_PROFILE,
   FAKE_SESSION,
@@ -39,9 +36,16 @@ import {
   modelRow,
   settleUntil,
   shellRow,
-  type FakeLeaseOptions,
   type FakeOptions,
 } from "./fake-opencode-v2.ts";
+import {
+  DEADLINE_MS,
+  drivenTurn,
+  missStreamDeadline,
+  stepClockUntil,
+  type Driven,
+  type DrivenOptions,
+} from "./driven-turn.ts";
 import { openCodeLogPath } from "./profile-paths.ts";
 import type { OpenCodeSupervisor } from "./supervisor.ts";
 import { OPENCODE_ADOPTION_HEALTH_TIMEOUT_MS as PROBE_MS } from "./server-health.ts";
@@ -50,7 +54,7 @@ import { createAgentManager } from "../../agent-manager.ts";
 import { OfficeState } from "../../../shared/office-state.ts";
 import { STATE_ROOT } from "../../config.ts";
 import { RESTART_WAKE_CLEAR_DELAY_MS } from "../../restart-wake.ts";
-import { msg, type LogText } from "../../../shared/i18n/log-message.ts";
+import { msg } from "../../../shared/i18n/log-message.ts";
 
 const CANARY = "LOCAL_FAILURE_HEADER_SECRET_CANARY";
 const secretFailure = Object.assign(
@@ -62,8 +66,6 @@ const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
-
-type Completion = Extract<NormalizedEvent, { kind: "turn_completed" }>;
 
 // ---------------------------------------------------------------------------
 // The failed step of a turn that fails before or at its prompt.
@@ -686,105 +688,9 @@ for (const agent of [undefined, "build"]) {
 // Turns on a driven clock: the stream deadline, recovery and the progress
 // check.
 
-const DEADLINE_MS = 1_000;
 const f = framesOf(FAKE_SESSION);
 
-function driven(
-  options: {
-    fake?: FakeOptions;
-    lease?: FakeLeaseOptions;
-    transport?: Partial<OpenCodeTransportOptions>;
-    onEvent?: (event: NormalizedEvent) => void;
-  } = {},
-) {
-  const clock = drivenClock();
-  const fake = fakeOpenCode(options.fake);
-  cleanups.push(fake.restore);
-  const lease = fakeSupervisor(options.lease);
-  const errors: SafeOpenCodeError[] = [];
-  const contexts: (OpenCodeErrorContext | undefined)[] = [];
-  const silences: OpenCodeStreamSilence[] = [];
-  // Both journal sinks, in the order they wrote.
-  const journal: string[] = [];
-  const transport = new OpenCodeTransport({
-    supervisor: lease.supervisor,
-    cwd: FAKE_CWD,
-    model: "provider/model",
-    effort: "high",
-    systemPrompt: "system",
-    sessionId: FAKE_SESSION,
-    eventStreamDeadlineMs: DEADLINE_MS,
-    deadlineScheduler: clock.scheduler,
-    safeErrorSink: (error, context) => {
-      errors.push(error);
-      contexts.push(context);
-      journal.push("error");
-    },
-    streamSilenceSink: (silence) => {
-      silences.push(silence);
-      journal.push("silence");
-    },
-    ...options.transport,
-  });
-  // A close during a turn stops it and removes its shells after this test
-  // ends: let those requests reach this test's fake, not the next one's.
-  cleanups.push(async () => {
-    transport.close();
-    await settleUntil(() => false, 50);
-  });
-  const events: NormalizedEvent[] = [];
-  const completions: Completion[] = [];
-  const notices: LogText[] = [];
-  const texts: string[] = [];
-  const approvals: string[] = [];
-  const withdrawn: string[] = [];
-  const send = () =>
-    transport.send([{ type: "text", text: "go" }], (event) => {
-      events.push(event);
-      if (event.kind === "turn_completed") completions.push(event);
-      if (event.kind === "system_text") notices.push(event.text);
-      if (event.kind === "assistant_text") texts.push(event.text);
-      if (event.kind === "approval_request") approvals.push(event.approvalId);
-      if (event.kind === "approval_withdrawn") withdrawn.push(event.approvalId);
-      options.onEvent?.(event);
-    });
-  return {
-    clock,
-    fake,
-    lease,
-    transport,
-    errors,
-    contexts,
-    silences,
-    journal,
-    events,
-    completions,
-    notices,
-    texts,
-    approvals,
-    withdrawn,
-    send,
-    // A turn that OpenCode took: it delivered the prompt's input.
-    sendDelivered: async () => {
-      await send();
-      fake.emit(f.delivered(fake.input(fake.prompts())));
-      await settleUntil(() => false, 10);
-    },
-    complete: (message = "msg_answer") =>
-      fake.emit(f.stepStarted(message), f.stepEnded(message), f.succeeded()),
-    // Time passes with a heartbeat every half deadline: the stream lives.
-    beat: async (ms: number) => {
-      for (let passed = 0; passed < ms; passed += DEADLINE_MS / 2) {
-        fake.heartbeat();
-        await settleUntil(() => false, 5);
-        clock.advance(Math.min(DEADLINE_MS / 2, ms - passed));
-        await settleUntil(() => false, 5);
-      }
-    },
-  };
-}
-
-type Driven = ReturnType<typeof driven>;
+const driven = (options?: DrivenOptions) => drivenTurn(cleanups, options);
 
 const unresponsive = {
   kind: "turn_completed",
@@ -796,14 +702,6 @@ const streamLost = {
   status: "failed",
   error: OPENCODE_EVENT_STREAM_LOST_FAILURE,
 } as const;
-
-// The deadline, the health probe, and the recovery requests.
-async function missStreamDeadline(turn: Driven): Promise<void> {
-  const health = turn.fake.count("info");
-  turn.clock.advance(DEADLINE_MS);
-  await settleUntil(() => turn.fake.count("info") > health);
-  await settleUntil(() => false);
-}
 
 // The pre-stream deadline on a frozen server: the bound, and then the bound
 // of the health probe it sends.
@@ -1135,7 +1033,8 @@ it("shows a replayed reasoning part with an end mark at the replay, even as its 
 // Task 3cb130ad: a part shows when it ends. A stream that ends first keeps
 // the part's text, once, before the failed end.
 it("keeps the text of a part that was open when its stream ended", async () => {
-  const turn = driven();
+  // A server whose health check fails: the ended stream fails the turn.
+  const turn = driven({ fake: { status: { info: 503 } } });
   await turn.sendDelivered();
   turn.fake.emit(
     f.stepStarted("msg_answer"),
@@ -1145,7 +1044,7 @@ it("keeps the text of a part that was open when its stream ended", async () => {
   await settleUntil(() => false);
   expect(turn.texts, "the part is open").toEqual([]);
   turn.fake.endStreams();
-  await settleUntil(() => turn.completions.length > 0);
+  await stepClockUntil(turn, () => turn.completions.length > 0);
   expect(turn.completions).toMatchObject([{ status: "failed" }]);
   // MUTANT: the stream's fail drops the open part, or each delta is an entry.
   expect(turn.texts).toEqual(["Half a sentence"]);
@@ -1378,36 +1277,62 @@ it("keeps a turn whose stream frames arrive while a permission reply is pending"
 
 // Task 9251ff1d: the turn end withdrew the card, but OpenCode waited on the
 // request for ever.
-it("rejects to OpenCode a request still open when its stream fails", async () => {
-  const turn = driven();
-  await turn.sendDelivered();
-  turn.fake.emit(f.asked("per_open", "pwd"));
-  await settleUntil(() => turn.approvals.length > 0);
-  expect(turn.approvals, "the request is open").toEqual(["per_open"]);
-  turn.fake.failStreams();
-  await settleUntil(
-    () => turn.completions.length > 0 && turn.fake.replies.length > 0,
-  );
-  expect(turn.completions).toMatchObject([{ status: "failed" }]);
-  expect(turn.withdrawn).toEqual(["per_open"]);
-  // MUTANT: the turn end only withdraws the card.
-  expect(turn.fake.replies.map((r) => [r.id, r.body])).toEqual([
-    ["per_open", { decision: "reject" }],
-  ]);
-});
+// Task ae32f2e9: a stream that drops on a server that does not answer health
+// fails the turn as before, and the drop never marks the shared server.
+for (const [health, fake] of [
+  ["answers health with an error", { status: { info: 503 } }],
+  ["does not answer health", { health: "silent" }],
+] as const)
+  it(`rejects to OpenCode a request still open when its stream fails on a server that ${health}`, async () => {
+    const turn = driven({ fake });
+    await turn.sendDelivered();
+    turn.fake.emit(f.asked("per_open", "pwd"));
+    await settleUntil(() => turn.approvals.length > 0);
+    expect(turn.approvals, "the request is open").toEqual(["per_open"]);
+    turn.fake.failStreams();
+    await stepClockUntil(
+      turn,
+      () => turn.completions.length > 0 && turn.fake.replies.length > 0,
+    );
+    expect(turn.completions).toMatchObject([{ status: "failed" }]);
+    // MUTANT (a drop takes the silence's verdict): unresponsive, and marked.
+    expect([
+      OPENCODE_SERVER_STOPPED_FAILURE,
+      OPENCODE_SERVER_UNRESPONSIVE_FAILURE,
+      OPENCODE_EVENT_STREAM_LOST_FAILURE,
+    ]).not.toContain(turn.completions[0]?.error);
+    expect(turn.lease.marked).toEqual([]);
+    expect(turn.fake.count("event"), "no new stream").toBe(1);
+    expect(turn.withdrawn).toEqual(["per_open"]);
+    // MUTANT: the turn end only withdraws the card.
+    expect(turn.fake.replies.map((r) => [r.id, r.body])).toEqual([
+      ["per_open", { decision: "reject" }],
+    ]);
+    await stepClockUntil(turn, () => turn.fake.interrupts() > 0);
+    expect(turn.fake.interrupts(), "the session is stopped").toBe(1);
+  });
 
 // Task 4817cf7b: a turn that failed after its prompt went out must not run on
 // unseen. 2.1.4 stops a session with /interrupt.
 for (const [how, options, failTurn] of [
-  ["its stream ends", {}, (turn: Driven) => turn.fake.endStreams()],
-  ["its stream fails", {}, (turn: Driven) => turn.fake.failStreams()],
+  [
+    "its stream ends",
+    { status: { info: 503 } },
+    (turn: Driven) => turn.fake.endStreams(),
+  ],
+  [
+    "its stream fails",
+    { status: { info: 503 } },
+    (turn: Driven) => turn.fake.failStreams(),
+  ],
   ["OpenCode refuses its prompt", { status: { prompt: 500 } }, () => {}],
 ] as const)
   it(`stops its session when ${how} after the prompt went out`, async () => {
     const turn = driven({ fake: options });
     await turn.send();
     failTurn(turn);
-    await settleUntil(
+    await stepClockUntil(
+      turn,
       () => turn.completions.length > 0 && turn.fake.interrupts() > 0,
     );
     expect(turn.completions).toMatchObject([{ status: "failed" }]);
@@ -1420,12 +1345,14 @@ for (const [how, options, failTurn] of [
 
 // OpenCode must not take the interrupt as the answer to the request.
 it("stops a failed turn's session only after OpenCode took the reject of its open request", async () => {
-  const turn = driven({ fake: { hold: { reply: "always" } } });
+  const turn = driven({
+    fake: { hold: { reply: "always" }, status: { info: 503 } },
+  });
   await turn.sendDelivered();
   turn.fake.emit(f.asked("per_asked", "pwd"));
   await settleUntil(() => turn.approvals.length > 0);
   turn.fake.failStreams();
-  await settleUntil(() => turn.fake.heldCount("reply") > 0);
+  await stepClockUntil(turn, () => turn.fake.heldCount("reply") > 0);
   await settleUntil(() => turn.fake.interrupts() > 0);
   expect(turn.completions).toMatchObject([{ status: "failed" }]);
   expect(turn.fake.interrupts(), "no interrupt while the reject is open").toBe(
@@ -1467,10 +1394,13 @@ it("does not stop the session when a turn fails before its prompt after an earli
 // A queued message starts the next turn on the same session at once. The
 // failed turn's late interrupt must not stop it.
 it("sends the next turn's prompt only after the failed turn's interrupt answered", async () => {
-  const turn = driven({ fake: { hold: { interrupt: "always" } } });
+  const turn = driven({
+    fake: { hold: { interrupt: "always" }, status: { info: 503 } },
+  });
   await turn.sendDelivered();
   turn.fake.failStreams();
-  await settleUntil(
+  await stepClockUntil(
+    turn,
     () => turn.completions.length > 0 && turn.fake.heldCount("interrupt") > 0,
   );
   expect(turn.completions).toMatchObject([{ status: "failed" }]);
@@ -1491,10 +1421,13 @@ it("sends the next turn's prompt only after the failed turn's interrupt answered
 });
 
 it("sends the next turn's prompt at the deadline when the failed turn's interrupt never answers", async () => {
-  const turn = driven({ fake: { hold: { interrupt: "always" } } });
+  const turn = driven({
+    fake: { hold: { interrupt: "always" }, status: { info: 503 } },
+  });
   await turn.sendDelivered();
   turn.fake.failStreams();
-  await settleUntil(
+  await stepClockUntil(
+    turn,
     () => turn.completions.length > 0 && turn.fake.heldCount("interrupt") > 0,
   );
   const next = turn.send();
@@ -1515,10 +1448,13 @@ it("sends the next turn's prompt at the deadline when the failed turn's interrup
 });
 
 it("sends no prompt when the member stops the next turn while it waits on the failed turn's interrupt", async () => {
-  const turn = driven({ fake: { hold: { interrupt: "always" } } });
+  const turn = driven({
+    fake: { hold: { interrupt: "always" }, status: { info: 503 } },
+  });
   await turn.sendDelivered();
   turn.fake.failStreams();
-  await settleUntil(
+  await stepClockUntil(
+    turn,
     () => turn.completions.length > 0 && turn.fake.heldCount("interrupt") > 0,
   );
   const next = turn.send();
@@ -2639,11 +2575,15 @@ it("reads no shell list for a turn that completes", async () => {
 
 it("removes the turn's running shell after a failed turn's own interrupt", async () => {
   const turn = driven({
-    fake: { shells: () => [shellRow(SHELL, FAKE_SESSION, Date.now())] },
+    fake: {
+      shells: () => [shellRow(SHELL, FAKE_SESSION, Date.now())],
+      status: { info: 503 },
+    },
   });
   await inShell(turn);
   turn.fake.failStreams();
-  await settleUntil(
+  await stepClockUntil(
+    turn,
     () => turn.completions.length > 0 && turn.fake.deletedShells().length > 0,
   );
   expect(turn.completions).toMatchObject([{ status: "failed" }]);
@@ -2663,11 +2603,13 @@ it("removes the failed turn's shells after its interrupt when the next turn has 
         shellRow("sh_background", FAKE_SESSION, Date.now()),
       ],
       hold: { interrupt: "always" },
+      status: { info: 503 },
     },
   });
   await inShell(turn, { background: true, subagent: true });
   turn.fake.failStreams();
-  await settleUntil(
+  await stepClockUntil(
+    turn,
     () => turn.completions.length > 0 && turn.fake.heldCount("interrupt") > 0,
   );
   // The next turn runs its checks, which come after it reset the turn

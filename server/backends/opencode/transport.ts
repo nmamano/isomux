@@ -83,6 +83,15 @@ import {
   type OpenCodeDeadlineScheduler,
 } from "./catalog.ts";
 import { asRecord, listData, numberField, stringField } from "./records.ts";
+import {
+  armFromMessages,
+  finishedAfterInput,
+  OPEN_REASONING_REPLAY,
+  OPEN_TEXT_REPLAY,
+  outcomeFrame,
+  sseFrames,
+  turnReplayFrames,
+} from "./turn-replay.ts";
 
 // The catalog load moved to catalog.ts; its names stay importable here.
 export {
@@ -119,6 +128,10 @@ export const OPENCODE_SERVER_STOPPED_FAILURE =
 
 export const OPENCODE_SERVER_UNRESPONSIVE_FAILURE =
   "The OpenCode server stopped responding during this turn. Send your message again.";
+
+// The pauses before a turn moves from a dropped stream to a new one, one per
+// drop: a turn that loses more streams than this fails.
+const OPENCODE_STREAM_DROP_PAUSES_MS = [1_000, 3_000];
 
 export const OPENCODE_EVENT_STREAM_LOST_FAILURE =
   "OpenCode stopped sending updates for this turn. Send your message again.";
@@ -424,7 +437,7 @@ export function interruptedToolResults(
 }
 
 // The state of one turn that the stream loop and send() share.
-interface TurnInput {
+export interface TurnInput {
   // The id of the prompt's input, from the prompt answer. null until then.
   id: string | null;
   // The turn's busy period began: OpenCode delivered this turn's input.
@@ -2652,7 +2665,7 @@ export class OpenCodeTransport {
         silence = { report: silenceAtDeadline() };
         // A recovery that ended the turn wakes the loop below, which waits on
         // the stream it cancelled.
-        void recover()
+        void recover("silence")
           .catch((error) => {
             reportSilence("error");
             fail(error, "OpenCode event stream recovery failed");
@@ -2732,16 +2745,23 @@ export class OpenCodeTransport {
     // permission reply. A fresh read starts a new connection: the loop drops
     // the old one's partial frame. at: when the pump read the chunk.
     // replay: frames Isomux built from a read, not from the stream.
+    // connection: the pump's end or error of that connection (a drop). An end
+    // without it only wakes the loop after the turn settled.
     type Read =
-      | { value: Uint8Array | null; fresh?: true; replay?: true; at?: number }
-      | { error: unknown };
+      | {
+          value: Uint8Array | null;
+          fresh?: true;
+          replay?: true;
+          at?: number;
+          connection?: number;
+        }
+      | { error: unknown; connection: number };
     const pending: Read[] = [];
     let waiter: PromiseWithResolvers<Read> | null = null;
     const deliver = (read: Read): void => {
       const current = waiter;
       waiter = null;
       if (!current) pending.push(read);
-      else if ("error" in read) current.reject(read.error);
       else current.resolve(read);
     };
     // The prompt answer decides the frames that came before it.
@@ -2752,7 +2772,8 @@ export class OpenCodeTransport {
       deliver({ value: new Uint8Array(0) });
     };
     // A recovery moves the turn to a new connection. The silent one's pump
-    // then stops delivering, so its late end or error does not fail the turn.
+    // then stops delivering, and the loop ignores the end or error it queued
+    // before, so neither fails the turn.
     let connection = 0;
     let connectionChunks = 0;
     const pump = (current: ReadableStreamDefaultReader<Uint8Array>): void => {
@@ -2769,9 +2790,9 @@ export class OpenCodeTransport {
             armDeadline();
             deliver({ value, at: Date.now() });
           }
-          deliver({ value: null });
+          deliver({ value: null, connection: id });
         } catch (error) {
-          if (id === connection) deliver({ error });
+          if (id === connection) deliver({ error, connection: id });
         }
       })();
     };
@@ -2868,24 +2889,29 @@ export class OpenCodeTransport {
     // answer is marked. Otherwise the turn moves to a new stream and catches
     // up on what the silent one missed, or fails alone. T2: /api/event
     // replays nothing, so the catch-up comes from the session's state.
+    // A "drop" (the stream reset or ended) never marks the server: a server
+    // that does not answer health gives false, and the turn fails as the
+    // drop alone would. A drop is not a silence: it has its own bound.
     let recoveries = 0;
-    const recover = async (): Promise<void> => {
+    const recover = async (mode: "silence" | "drop"): Promise<boolean> => {
       // The first stream may be recovered even when it got nothing after its
       // connect frame. A later one must have delivered a heartbeat or a
       // frame, so a folder whose streams connect and go silent does not loop.
-      const recoverable = recoveries++ === 0 || connectionChunks > 1;
+      const recoverable =
+        mode === "drop" || recoveries++ === 0 || connectionChunks > 1;
       connection++;
       void reader.cancel().catch(() => undefined);
       const probe = await this.probeServer(lease);
       if (silence) silence.probe = probe;
-      if (signal.aborted || settled) return;
+      if (signal.aborted || settled) return true;
+      if (mode === "drop" && probe !== "healthy") return false;
       if (probe === "refused" || probe === "unhealthy") {
         unresponsive();
-        return;
+        return true;
       }
       if (!recoverable) {
         failAlone();
-        return;
+        return true;
       }
       // One bound for the requests below. The new stream subscribes first, so
       // nothing after the reads is lost.
@@ -2923,19 +2949,19 @@ export class OpenCodeTransport {
         requests = [...listData(own), ...listData(folder)];
         await this.adoptSubagents(requests, read);
       } catch {
-        if (signal.aborted || settled) return;
+        if (signal.aborted || settled) return true;
         // A server that answered health is kept: its folder may be stuck
         // while other folders' turns run on it.
         if (expired && probe === "silent") unresponsive();
         else failAlone();
-        return;
+        return true;
       } finally {
         this.deadlineScheduler.clearTimeout(timer);
       }
       if (signal.aborted || settled || !next.body) {
         void next.body?.cancel().catch(() => undefined);
         failAlone();
-        return;
+        return true;
       }
       if (promptSent) armFromMessages(turn, messages);
       const missed = promptSent
@@ -2961,7 +2987,7 @@ export class OpenCodeTransport {
           fresh: true,
           replay: true,
         });
-        return;
+        return true;
       }
       // A request asked while the stream was silent. The loop below drops
       // other sessions' requests and the ones it already handled.
@@ -2977,6 +3003,26 @@ export class OpenCodeTransport {
       });
       pump(next.body.getReader());
       armDeadline();
+      return true;
+    };
+    // A stream that reset or ended before the turn settled is evidence about
+    // the connection, not the turn: after a pause, the turn moves to a new
+    // stream as after a silence. Only a turn OpenCode confirmed (its id) on a
+    // stream that delivered something; a stopped server fails at once, so
+    // the turn is retried on its replacement. False: the turn fails as today.
+    let drops = 0;
+    const recoverFromDrop = async (): Promise<boolean> => {
+      if (turn.id === null || connectionChunks === 0) return false;
+      if (drops >= OPENCODE_STREAM_DROP_PAUSES_MS.length) return false;
+      if (settled || signal.aborted) return false;
+      // No stream is open, so nothing re-arms the deadline until recover().
+      this.deadlineScheduler.clearTimeout(deadline);
+      if (await this.serverGone(lease, serverPid)) return false;
+      await this.pause(OPENCODE_STREAM_DROP_PAUSES_MS[drops++], signal);
+      if (settled || signal.aborted) return false;
+      if (await this.serverGone(lease, serverPid)) return false;
+      if (settled || signal.aborted) return false;
+      return recover("drop");
     };
     armDeadline();
     pump(reader);
@@ -3105,7 +3151,17 @@ export class OpenCodeTransport {
       try {
         while (!signal.aborted) {
           const read = await nextChunk();
-          if (!("value" in read) || read.value === null) break;
+          if ("error" in read || read.value === null) {
+            // A drop of a connection a recovery left is stale.
+            if (read.connection !== undefined && read.connection !== connection)
+              continue;
+            if (read.connection !== undefined && (await recoverFromDrop())) {
+              if (settled || signal.aborted) break;
+              continue;
+            }
+            if ("error" in read) throw read.error;
+            break;
+          }
           if (read.fresh) {
             buffer = "";
             decoder = new TextDecoder();
@@ -4171,11 +4227,6 @@ const TERMINAL_FRAMES = new Set([
   "session.execution.interrupted",
 ]);
 
-// Isomux's own frames, never on OpenCode's stream: a recovery's replay of a
-// part that can still stream. It updates the part and does not end it, so
-// the deltas and the ended frame that follow still count.
-const OPEN_TEXT_REPLAY = "isomux.replay.text.open";
-const OPEN_REASONING_REPLAY = "isomux.replay.reasoning.open";
 const OPEN_PART_REPLAY_FRAMES = new Set([
   OPEN_TEXT_REPLAY,
   OPEN_REASONING_REPLAY,
@@ -4215,165 +4266,6 @@ function frameSession(frame: Record<string, unknown>): string | null {
     stringField(data, "sessionID") ??
     stringField(asRecord(data.form), "sessionID")
   );
-}
-
-function sseFrames(events: object[]): Uint8Array {
-  return new TextEncoder().encode(
-    events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""),
-  );
-}
-
-// A delivered frame that a silence lost: 2.1.4 lists the turn's input only
-// once it is delivered (probe, 2026-10-28), so the input in the messages
-// arms the turn, and its end frame counts. Its created time is server time,
-// as the frame's is; without one, only an idle item after it ends the turn.
-function armFromMessages(turn: TurnInput, messages: unknown[]): void {
-  if (turn.armed || turn.id === null) return;
-  const input = messages
-    .map(asRecord)
-    .find((item) => item.type === "user" && item.id === turn.id);
-  if (!input) return;
-  turn.armed = true;
-  turn.deliveredAt = numberField(asRecord(input.time), "created") ?? undefined;
-}
-
-// The outcome of a session that went idle after this turn's input, or null:
-// from GET /api/session/:id (its idle time is a server time, compared with
-// the server time of the input's delivery), or from an idle item after the
-// turn's own input in its messages.
-function finishedAfterInput(
-  session: Record<string, unknown>,
-  messages: unknown[],
-  turn: TurnInput,
-): string | null {
-  const idle = numberField(asRecord(session.time), "idle");
-  const outcome = stringField(session, "outcome");
-  if (
-    turn.armed &&
-    turn.deliveredAt !== undefined &&
-    idle !== null &&
-    idle >= turn.deliveredAt &&
-    outcome
-  )
-    return outcome;
-  if (turn.id === null) return null;
-  const items = messages.map(asRecord);
-  const input = items.findIndex(
-    (item) => item.type === "user" && item.id === turn.id,
-  );
-  if (input < 0) return null;
-  const after = items.slice(input + 1).find((item) => item.type === "idle");
-  return after ? (stringField(after, "outcome") ?? null) : null;
-}
-
-// The terminal frame that a session's outcome stands for.
-function outcomeFrame(
-  sessionId: string,
-  outcome: string,
-  rejected: boolean,
-): object {
-  if (outcome === "succeeded")
-    return {
-      type: "session.execution.succeeded",
-      data: { sessionID: sessionId },
-    };
-  if (outcome === "interrupted")
-    return {
-      type: "session.execution.interrupted",
-      data: { sessionID: sessionId, reason: rejected ? "shutdown" : "user" },
-    };
-  return { type: "session.execution.failed", data: { sessionID: sessionId } };
-}
-
-// The open turn's answers from its messages, as the frames the stream sends
-// for them: the assistant items after the turn's own input. Earlier ones
-// belong to earlier turns. The loop takes from them only what it has not
-// shown (R3): an ended part shows once, whole, a part that can still stream
-// only updates its text, and a tool already called or ended is not shown
-// again.
-function turnReplayFrames(
-  sessionId: string,
-  raw: unknown[],
-  inputId: string | null,
-): object[] {
-  if (inputId === null) return [];
-  const items = raw.map(asRecord);
-  const input = items.findIndex(
-    (item) => item.type === "user" && item.id === inputId,
-  );
-  if (input < 0) return [];
-  const frames: object[] = [];
-  const frame = (type: string, data: Record<string, unknown>) =>
-    frames.push({ type, data: { sessionID: sessionId, ...data } });
-  for (const item of items.slice(input + 1)) {
-    if (item.type !== "assistant") continue;
-    const message = stringField(item, "id");
-    if (!message) continue;
-    const at = { assistantMessageID: message };
-    const ordinals = { text: 0, reasoning: 0 };
-    const finished = numberField(asRecord(item.time), "completed") !== null;
-    const content = Array.isArray(item.content)
-      ? item.content.map(asRecord)
-      : [];
-    for (const [index, part] of content.entries()) {
-      if (part.type === "text" || part.type === "reasoning") {
-        // 2.1.4 stores the end of a reasoning part, not of a text part. A
-        // part without that mark can still stream when it is the last part
-        // of an unfinished message.
-        const time = asRecord(part.time);
-        const open =
-          part.type === "reasoning" && numberField(time, "created") !== null
-            ? numberField(time, "completed") === null
-            : !finished && index === content.length - 1;
-        frame(
-          open
-            ? part.type === "text"
-              ? OPEN_TEXT_REPLAY
-              : OPEN_REASONING_REPLAY
-            : `session.${part.type}.ended`,
-          {
-            ...at,
-            ordinal: ordinals[part.type]++,
-            text: stringField(part, "text") ?? "",
-          },
-        );
-        continue;
-      }
-      if (part.type !== "tool") continue;
-      const id = stringField(part, "id");
-      if (!id) continue;
-      const state = asRecord(part.state);
-      frame("session.tool.input.started", {
-        ...at,
-        id,
-        name: stringField(part, "name") ?? "unknown",
-      });
-      const child = stringField(asRecord(state.metadata), "sessionID");
-      if (child)
-        frame("session.tool.progress", {
-          ...at,
-          id,
-          metadata: { sessionID: child },
-        });
-      frame("session.tool.called", { ...at, id, input: asRecord(state.input) });
-      if (state.status === "completed")
-        frame("session.tool.success", {
-          ...at,
-          id,
-          content: state.content,
-          metadata: state.metadata,
-        });
-      else if (state.status === "error" || state.status === "failed")
-        frame("session.tool.failed", { ...at, id, error: state.error });
-    }
-    if (finished)
-      frame("session.step.ended", {
-        ...at,
-        tokens: item.tokens,
-        cost: item.cost,
-      });
-  }
-  return frames;
 }
 
 // A tool result's text items, one per line.

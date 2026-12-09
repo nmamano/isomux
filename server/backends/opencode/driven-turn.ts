@@ -1,0 +1,152 @@
+// Test support: one OpenCodeTransport turn on a driven clock, against the
+// fake server, for the tests of the stream deadline, its recovery, a dropped
+// stream and the progress check. Nothing here is product code.
+import {
+  OpenCodeTransport,
+  type OpenCodeErrorContext,
+  type OpenCodeStreamSilence,
+  type OpenCodeTransportOptions,
+  type SafeOpenCodeError,
+} from "./transport.ts";
+import {
+  drivenClock,
+  FAKE_CWD,
+  FAKE_SESSION,
+  fakeOpenCode,
+  fakeSupervisor,
+  framesOf,
+  settleUntil,
+  type FakeLeaseOptions,
+  type FakeOptions,
+} from "./fake-opencode-v2.ts";
+import type { NormalizedEvent } from "../types.ts";
+import type { LogText } from "../../../shared/i18n/log-message.ts";
+
+export const DEADLINE_MS = 1_000;
+const f = framesOf(FAKE_SESSION);
+
+type Completion = Extract<NormalizedEvent, { kind: "turn_completed" }>;
+
+export type DrivenOptions = {
+  fake?: FakeOptions;
+  lease?: FakeLeaseOptions;
+  transport?: Partial<OpenCodeTransportOptions>;
+  onEvent?: (event: NormalizedEvent) => void;
+};
+
+// cleanups: the test file's list, which its afterEach runs.
+export function drivenTurn(
+  cleanups: (() => void | Promise<void>)[],
+  options: DrivenOptions = {},
+) {
+  const clock = drivenClock();
+  const fake = fakeOpenCode(options.fake);
+  cleanups.push(fake.restore);
+  const lease = fakeSupervisor(options.lease);
+  const errors: SafeOpenCodeError[] = [];
+  const contexts: (OpenCodeErrorContext | undefined)[] = [];
+  const silences: OpenCodeStreamSilence[] = [];
+  // Both journal sinks, in the order they wrote.
+  const journal: string[] = [];
+  const transport = new OpenCodeTransport({
+    supervisor: lease.supervisor,
+    cwd: FAKE_CWD,
+    model: "provider/model",
+    effort: "high",
+    systemPrompt: "system",
+    sessionId: FAKE_SESSION,
+    eventStreamDeadlineMs: DEADLINE_MS,
+    deadlineScheduler: clock.scheduler,
+    safeErrorSink: (error, context) => {
+      errors.push(error);
+      contexts.push(context);
+      journal.push("error");
+    },
+    streamSilenceSink: (silence) => {
+      silences.push(silence);
+      journal.push("silence");
+    },
+    ...options.transport,
+  });
+  // A close during a turn stops it and removes its shells after this test
+  // ends: let those requests reach this test's fake, not the next one's.
+  cleanups.push(async () => {
+    transport.close();
+    await settleUntil(() => false, 50);
+  });
+  const events: NormalizedEvent[] = [];
+  const completions: Completion[] = [];
+  const notices: LogText[] = [];
+  const texts: string[] = [];
+  const approvals: string[] = [];
+  const withdrawn: string[] = [];
+  const send = () =>
+    transport.send([{ type: "text", text: "go" }], (event) => {
+      events.push(event);
+      if (event.kind === "turn_completed") completions.push(event);
+      if (event.kind === "system_text") notices.push(event.text);
+      if (event.kind === "assistant_text") texts.push(event.text);
+      if (event.kind === "approval_request") approvals.push(event.approvalId);
+      if (event.kind === "approval_withdrawn") withdrawn.push(event.approvalId);
+      options.onEvent?.(event);
+    });
+  return {
+    clock,
+    fake,
+    lease,
+    transport,
+    errors,
+    contexts,
+    silences,
+    journal,
+    events,
+    completions,
+    notices,
+    texts,
+    approvals,
+    withdrawn,
+    send,
+    // A turn that OpenCode took: it delivered the prompt's input.
+    sendDelivered: async () => {
+      await send();
+      fake.emit(f.delivered(fake.input(fake.prompts())));
+      await settleUntil(() => false, 10);
+    },
+    complete: (message = "msg_answer") =>
+      fake.emit(f.stepStarted(message), f.stepEnded(message), f.succeeded()),
+    // Time passes with a heartbeat every half deadline: the stream lives.
+    beat: async (ms: number) => {
+      for (let passed = 0; passed < ms; passed += DEADLINE_MS / 2) {
+        fake.heartbeat();
+        await settleUntil(() => false, 5);
+        clock.advance(Math.min(DEADLINE_MS / 2, ms - passed));
+        await settleUntil(() => false, 5);
+      }
+    },
+  };
+}
+
+export type Driven = ReturnType<typeof drivenTurn>;
+
+// The deadline, the health probe, and the recovery requests.
+export async function missStreamDeadline(turn: Driven): Promise<void> {
+  const health = turn.fake.count("info");
+  turn.clock.advance(DEADLINE_MS);
+  await settleUntil(() => turn.fake.count("info") > health);
+  await settleUntil(() => false);
+}
+
+// A stream that drops mid-turn waits out a pause on the driven clock before
+// it subscribes again or fails. The clock moves in small steps until `done`.
+export async function stepClockUntil(
+  turn: Driven,
+  done: () => boolean,
+  limitMs = 20_000,
+): Promise<void> {
+  await settleUntil(done);
+  for (let passed = 0; passed < limitMs && !done(); passed += 250) {
+    turn.clock.advance(250);
+    await settleUntil(done, 50);
+  }
+  await settleUntil(() => false);
+}
