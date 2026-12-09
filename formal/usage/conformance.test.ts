@@ -64,6 +64,8 @@ function runSide(jobId: string): LedgerSide {
       ),
     roll: (s, restored) =>
       cronPersistence.rollRunSessionUsageOnResume(jobId, runId, s, restored),
+    refine: (s, restored) =>
+      cronPersistence.setRunRestoredResumeCost(jobId, runId, s, restored),
     // As cronjob-manager.ts calls it for a fork.
     fork: (child, parent) =>
       cronPersistence.persistRunSessionFork(

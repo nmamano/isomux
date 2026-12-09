@@ -22,13 +22,7 @@ import {
 import { failedEditText } from "../../shared/failed-edit.ts";
 import * as cronPersistence from "../cronjob-persistence.ts";
 import { makeFakeCronPersistence } from "./fake-cron-persistence.ts";
-import {
-  mkdirSync,
-  mkdtempSync,
-  rmSync,
-  truncateSync,
-  writeFileSync,
-} from "fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
 import type { NormalizedEvent } from "../backends/types.ts";
 import { claudeProjectDir } from "../cwd-utils.ts";
@@ -1051,6 +1045,12 @@ describe("CronjobManager RUN token lifecycle on RESUMED turns (Follow-up #11)", 
         },
       },
     });
+    // The run is a Claude one: its transcript holds no cost-state (no base).
+    const resumeSession = fake.resumeSession.bind(fake);
+    fake.resumeSession = (sessionId, opts) => {
+      opts.onRestoredCost?.(0);
+      return resumeSession(sessionId, opts);
+    };
     const { mgr, job, run } = await primaryRunThenLeaf(fake, {
       persistence: {
         ...makeFakeCronPersistence(),
@@ -1058,6 +1058,7 @@ describe("CronjobManager RUN token lifecycle on RESUMED turns (Follow-up #11)", 
         accumulateRunSessionUsage: cronPersistence.accumulateRunSessionUsage,
         rollRunSessionUsageOnResume:
           cronPersistence.rollRunSessionUsageOnResume,
+        setRunRestoredResumeCost: cronPersistence.setRunRestoredResumeCost,
       },
     });
     const sid =
@@ -1134,9 +1135,12 @@ describe("CronjobManager RUN token lifecycle on RESUMED turns (Follow-up #11)", 
     }
   });
 
-  it("counts a resumed Claude run's cost once: from the cost-state the run's env finds, else from the last report", async () => {
-    // Raw cumulative totals, as the CLI reports them.
+  // Task a68f2849: onRestoredCost runs inside resumeSession, as in the local
+  // Claude backend. MUTANTS: the roll reads the transcript (run 2 counts 2);
+  // not wired (run 2 counts 0.5); null refines to 0 (run 3 counts 2.5).
+  it("counts a resumed Claude run's cost once: from the cost its backend restores, else from the last report", async () => {
     const costs = [1.5, 2, 2.5];
+    const restores: (number | null)[] = [];
     const fake = new FakeBackend({
       session: {
         onSend: (_t, _a, s) =>
@@ -1152,6 +1156,11 @@ describe("CronjobManager RUN token lifecycle on RESUMED turns (Follow-up #11)", 
           }),
       },
     });
+    const resumeSession = fake.resumeSession.bind(fake);
+    fake.resumeSession = (sessionId, opts) => {
+      if (restores.length > 0) opts.onRestoredCost?.(restores.shift()!);
+      return resumeSession(sessionId, opts);
+    };
     const { mgr, job, run } = await primaryRunThenLeaf(fake, {
       persistence: {
         ...makeFakeCronPersistence(),
@@ -1159,6 +1168,7 @@ describe("CronjobManager RUN token lifecycle on RESUMED turns (Follow-up #11)", 
         accumulateRunSessionUsage: cronPersistence.accumulateRunSessionUsage,
         rollRunSessionUsageOnResume:
           cronPersistence.rollRunSessionUsageOnResume,
+        setRunRestoredResumeCost: cronPersistence.setRunRestoredResumeCost,
       },
     });
     const sid =
@@ -1167,18 +1177,8 @@ describe("CronjobManager RUN token lifecycle on RESUMED turns (Follow-up #11)", 
       cronPersistence.loadRunSessionsMap(job.id, run.id)[sid];
     const lifetimeCost = () =>
       (stored().usage?.costUSD ?? 0) + (stored().priorRunsUsage?.costUSD ?? 0);
-    // Only the run's env (CLAUDE_CONFIG_DIR) leads to this file.
-    const transcript = join(
-      claudeProjectDir(STATE_ROOT, { CLAUDE_CONFIG_DIR: CLAUDE_CFG }),
-      `${sid}.jsonl`,
-    );
-    const costState = (total: number) =>
-      JSON.stringify({
-        type: "cost-state",
-        sessionId: sid,
-        totalCostUSD: total,
-      }) + "\n";
-    const resume = async () => {
+    const resume = async (restored: number | null) => {
+      restores.push(restored);
       await mgr.sendRunMessage(job.id, run.id, "next", "Nil");
       await waitFor(
         () => mgr.findRun(job.id, run.id)?.status === "completed",
@@ -1187,17 +1187,24 @@ describe("CronjobManager RUN token lifecycle on RESUMED turns (Follow-up #11)", 
     };
     try {
       expect(lifetimeCost()).toBe(1.5);
-      // Run 1 was killed: its last cost-state (1.25) is below its last report
-      // (1.5). The CLI counts on from 1.25.
-      writeFileSync(transcript, costState(1.25));
-      await resume(); // reports 1.25 + 0.75
+      // A row the run's env leads to, which the roll must not read.
+      writeFileSync(
+        join(
+          claudeProjectDir(STATE_ROOT, { CLAUDE_CONFIG_DIR: CLAUDE_CFG }),
+          `${sid}.jsonl`,
+        ),
+        JSON.stringify({
+          type: "cost-state",
+          sessionId: sid,
+          totalCostUSD: 0,
+        }) + "\n",
+      );
+      // Run 1 was killed: the CLI restores 1.25, below its last report (1.5).
+      await resume(1.25); // reports 1.25 + 0.75
       expect(stored().usage?.costUSD).toBe(0.75);
       expect(lifetimeCost()).toBe(2.25);
-      // The cost-state is out of the reader's window (a sparse 65 MiB tail):
-      // the base is what run 2 last reported (2).
-      writeFileSync(transcript, costState(2));
-      truncateSync(transcript, 65 * 1024 * 1024);
-      await resume(); // reports 2 + 0.5
+      // Not readable on the host: the base is run 2's last report (2).
+      await resume(null); // reports 2 + 0.5
       expect(stored().usage?.costUSD).toBe(0.5);
       expect(lifetimeCost()).toBe(2.75);
     } finally {

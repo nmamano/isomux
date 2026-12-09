@@ -40,6 +40,7 @@ import {
   prepareResume,
   type SessionFilesPrepare,
 } from "../engine-session-store.ts";
+import { claudeTranscriptRestoredCostUSD } from "../claude-cost-state.ts";
 import { writeFileAtomic } from "./atomic-write.ts";
 import {
   createFrameDecoder,
@@ -53,9 +54,23 @@ import {
   type ClientControl,
   type Frame,
   type FsRequest,
+  type CostStateRead,
   type RunnerControl,
   type RunnerRequest,
 } from "./frames.ts";
+
+// The restored-cost read of a spawn: an absolute path and a session id.
+function isCostStateRead(value: unknown): value is CostStateRead {
+  const c = value as Partial<CostStateRead> | null;
+  return (
+    typeof c === "object" &&
+    c !== null &&
+    typeof c.path === "string" &&
+    isAbsolute(c.path) &&
+    typeof c.sessionId === "string" &&
+    c.sessionId !== ""
+  );
+}
 
 // The prepare of a spawn (server/engine-session-store.ts): absolute paths;
 // entries relative, with no "..".
@@ -247,6 +262,8 @@ function startChild(
     // Keep stdin open after the input: the client's stdin frames follow.
     stream?: boolean;
     isolate?: boolean;
+    // Extra fields of the "spawned" message.
+    spawned?: { restoredCostUSD: number | null };
   },
 ): void {
   let child: ChildProcess;
@@ -286,7 +303,9 @@ function startChild(
       fail(socket, error.code ?? "spawn_failed", error.message);
   });
   child.once("spawn", () => {
-    send(socket, [encodeJson({ type: "spawned", pid: child.pid! })]);
+    send(socket, [
+      encodeJson({ type: "spawned", pid: child.pid!, ...options.spawned }),
+    ]);
     if (options.input !== undefined && !options.stream)
       child.stdin?.end(options.input);
   });
@@ -542,7 +561,8 @@ function handleRequest(
     return;
   }
   if (request.op === "spawn") {
-    const { argv, cwd, env, fullEnv, stderr, isolate, prepare } = request;
+    const { argv, cwd, env, fullEnv, stderr, isolate, prepare, costState } =
+      request;
     if (
       !Array.isArray(argv) ||
       argv.length === 0 ||
@@ -552,7 +572,8 @@ function handleRequest(
       (env !== undefined && !isStringRecord(env)) ||
       (fullEnv !== undefined && !isStringRecord(fullEnv)) ||
       (isolate !== undefined && typeof isolate !== "boolean") ||
-      (prepare !== undefined && !isSessionFilesPrepare(prepare))
+      (prepare !== undefined && !isSessionFilesPrepare(prepare)) ||
+      (costState !== undefined && !isCostStateRead(costState))
     ) {
       fail(socket, "bad_request", "spawn needs argv, and string cwd and env");
       return;
@@ -560,11 +581,23 @@ function handleRequest(
     // A resumed engine session: its files back from the store and touched,
     // as this runner's user, before the engine starts.
     if (prepare) prepareResume(prepare);
+    // A resumed Claude CLI: the cost it restores, read after the step (the
+    // transcript may have come back from the store), as this runner's user.
+    // Sent with "spawned", before any output of the child.
+    const restored = costState
+      ? {
+          restoredCostUSD: claudeTranscriptRestoredCostUSD(
+            costState.path,
+            costState.sessionId,
+          ),
+        }
+      : undefined;
     startChild(socket, argv, {
       cwd,
       env: fullEnv ?? { ...process.env, ...env },
       stderr: stderr === "pipe" ? "pipe" : "ignore",
       isolate,
+      spawned: restored,
     });
     return;
   }

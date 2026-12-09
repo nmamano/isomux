@@ -22,6 +22,7 @@ import type { Cronjob, CronjobRun, LogEntry } from "../shared/types.ts";
 import {
   prepareLogEntry,
   atomicWriteFileSync,
+  refineResumeCostBase,
   setResumeCostBase,
   type PersistedUsage,
   type RestoredCostUSD,
@@ -399,6 +400,19 @@ export function rollRunSessionUsageOnResume(
     lastModified: Date.now(),
   };
   saveRunSessionsMap(jobId, runId, map);
+}
+
+// Mirror of setRestoredResumeCost (agent side).
+export function setRunRestoredResumeCost(
+  jobId: string,
+  runId: string,
+  sessionId: string,
+  restoredCostUSD: number,
+): void {
+  const map = loadRunSessionsMap(jobId, runId);
+  const existing = map[sessionId];
+  if (existing && refineResumeCostBase(existing, restoredCostUSD))
+    saveRunSessionsMap(jobId, runId, map);
 }
 
 export function accumulateRunSessionUsage(

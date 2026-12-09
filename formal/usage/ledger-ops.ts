@@ -13,6 +13,7 @@ import {
   loadSessionsMap,
   persistSessionFork,
   rollSessionUsageOnResume,
+  setRestoredResumeCost,
   type PersistedUsage,
   type RestoredCostUSD,
 } from "../../server/persistence.ts";
@@ -28,6 +29,8 @@ export type Op =
       uid: string | null;
     }
   | { op: "roll"; s: string; restored: RestoredCostUSD }
+  // The restored cost read after a roll, before the run's first report.
+  | { op: "refine"; s: string; restored: number }
   // A fork: a new entry that counts from zero (server/session-usage.ts).
   | { op: "fork"; s: string; parent: string };
 
@@ -70,6 +73,7 @@ export interface LedgerSide {
     accounting: { costMode?: "turn"; usageId?: string },
   ): void;
   roll(s: string, restored: RestoredCostUSD): void;
+  refine(s: string, restored: number): void;
   fork(child: string, parent: string): void;
   entries(): Record<string, RawEntry>;
   lifetime(): Lifetime;
@@ -81,6 +85,7 @@ export function agentSide(agentId: string): LedgerSide {
     accumulate: (s, t, cost, accounting) =>
       accumulateSessionUsage(agentId, s, t, cost, accounting),
     roll: (s, restored) => rollSessionUsageOnResume(agentId, s, restored),
+    refine: (s, restored) => setRestoredResumeCost(agentId, s, restored),
     // As agent-manager.ts editMessage calls it for a fork.
     fork: (child, parent) =>
       persistSessionFork(agentId, child, parent, "fork-point", null, "/tmp"),
@@ -153,6 +158,9 @@ export function runOp(side: LedgerSide, op: Op): void {
     case "roll":
       side.roll(op.s, op.restored);
       return;
+    case "refine":
+      side.refine(op.s, op.restored);
+      return;
     case "fork":
       side.fork(op.s, op.parent);
       return;
@@ -161,9 +169,9 @@ export function runOp(side: LedgerSide, op: Op): void {
 
 // A random op sequence on small values: a root session, new sessions (a
 // clear or a handoff), forks, reports in both cost modes with repeated
-// usage ids, and rolls with every kind of restored cost. A cumulative cost
-// is free (it may go down), so the re-anchor runs too. A roll only targets a
-// session with an entry: the code no-ops on an absent one.
+// usage ids, rolls with every kind of restored cost, and refines. A cumulative cost
+// is free (it may go down), so the re-anchor runs too. A roll and a refine
+// only target a session with an entry: the code no-ops on an absent one.
 export function randomOps(r: () => number, maxLen = 10): Op[] {
   const pick = <T>(xs: readonly T[]): T => xs[Math.floor(r() * xs.length)];
   const known: string[] = [];
@@ -172,7 +180,15 @@ export function randomOps(r: () => number, maxLen = 10): Op[] {
   const len = 1 + Math.floor(r() * maxLen);
   for (let i = 0; i < len; i++) {
     const x = r();
-    if (known.length > 0 && x < 0.3) {
+    if (known.length > 0 && x < 0.1) {
+      // The restored cost read after a roll; a known session only, as for a
+      // roll (the code no-ops on an absent one).
+      ops.push({
+        op: "refine",
+        s: pick(known),
+        restored: pick([0, 1, 2, 3, 4, 5, 6] as const),
+      });
+    } else if (known.length > 0 && x < 0.3) {
       ops.push({
         op: "roll",
         s: pick(known),
@@ -212,6 +228,10 @@ export const BRANCHES = [
   "roll:min-last",
   "roll:rolled",
   "roll:zero-skip",
+  "refine:min-restored",
+  "refine:min-last",
+  "refine:zero-usage",
+  "refine:skip",
   "fork",
 ] as const;
 
@@ -233,6 +253,13 @@ export function branchesOf(
     return out;
   }
   const last = (b.base ?? 0) + (b.cur?.cost ?? 0);
+  if (op.op === "refine") {
+    if (b.cur !== null && (b.cur.tok > 0 || b.cur.cost !== 0))
+      return ["refine:skip"];
+    if (b.cur !== null) out.push("refine:zero-usage");
+    out.push(op.restored < last ? "refine:min-restored" : "refine:min-last");
+    return out;
+  }
   if (op.restored === null) out.push("roll:null");
   else if (op.restored === "last-reported") out.push("roll:last-reported");
   else out.push(op.restored < last ? "roll:min-restored" : "roll:min-last");

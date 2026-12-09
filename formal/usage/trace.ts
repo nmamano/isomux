@@ -85,7 +85,7 @@ async function main() {
           uid: opt(op.op === "acc" ? op.uid : null, str),
           // [kind, v]: Trace.tla maps it to NoCost, LastReported or v.
           restored: rec(
-            op.op !== "roll" || op.restored === null
+            (op.op !== "roll" && op.op !== "refine") || op.restored === null
               ? { kind: str("null"), v: num(0) }
               : op.restored === "last-reported"
                 ? { kind: str("last"), v: num(0) }

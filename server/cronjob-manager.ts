@@ -102,12 +102,7 @@ import {
   type MemberLimitCheck,
   type RunCommand,
 } from "./cron-agent-fire.ts";
-import {
-  claudeSessionRestoredCostUSD,
-  cwdProblem,
-  resolveCwd,
-  type CwdProblem,
-} from "./cwd-utils.ts";
+import { cwdProblem, resolveCwd, type CwdProblem } from "./cwd-utils.ts";
 import { defuseFileMentions, formatPrefix } from "../shared/identity.ts";
 import { errMessage } from "../shared/errors.ts";
 import {
@@ -377,8 +372,13 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     accumulateRunSessionUsage,
     persistRunSessionFork,
     rollRunSessionUsageOnResume,
+    setRunRestoredResumeCost,
     listAllCronjobIdsOnDisk,
   } = deps.persistence;
+
+  // The latest Claude resume of each run: an answer of an older one (a
+  // replaced session) does not refine the base.
+  const restoredCostRolls = new Map<string, symbol>();
 
   // A save of the job list that moved a job past a slot failed: the file
   // may still name the slot. Each tick retries (a best-effort save of the
@@ -1450,7 +1450,10 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     extra: Omit<Partial<CronjobRun>, keyof RunTerminalFields> = {},
   ): void {
     if (!slots.drop(owner)) return;
-    if (owner.kind === "session") releaseSession(owner);
+    if (owner.kind === "session") {
+      releaseSession(owner);
+      restoredCostRolls.delete(owner.runId);
+    }
     const ended = transitionRun(
       owner.jobId,
       owner.runId,
@@ -2347,20 +2350,31 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       job?.userId ?? null,
     );
     environment.env = pinRunEnvironment(run, resumeSessionId, environment.env);
-    // Roll after the env resolves: a resumed Claude process reports cost
-    // counting on from the session's last cost-state, found with this env.
+    // A resumed Claude process reports cost counting on from the session's
+    // last cost-state. The roll records the last report; the backend reads
+    // the cost-state on the run's host after the resume step, before the CLI
+    // starts, and onRestoredCost lowers the base to it (as agent-manager
+    // createSession).
+    const claude = run.agentTypeSnapshot === "claude";
     rollRunSessionUsageOnResume(
       run.cronjobId,
       run.id,
       resumeSessionId,
-      run.agentTypeSnapshot === "claude"
-        ? (claudeSessionRestoredCostUSD(
-            run.cwdSnapshot,
-            resumeSessionId,
-            environment.env,
-          ) ?? "last-reported")
-        : null,
+      claude ? "last-reported" : null,
     );
+    const roll = Symbol(resumeSessionId);
+    if (claude) restoredCostRolls.set(run.id, roll);
+    else restoredCostRolls.delete(run.id);
+    const onRestoredCost = (restoredCostUSD: number | null) => {
+      if (restoredCostUSD === null || restoredCostRolls.get(run.id) !== roll)
+        return;
+      setRunRestoredResumeCost(
+        run.cronjobId,
+        run.id,
+        resumeSessionId,
+        restoredCostUSD,
+      );
+    };
     if (run.agentTypeSnapshot !== "opencode") {
       const runToken = mintRunToken(run.cronjobId, run.id, job?.userId ?? null);
       environment.env = {
@@ -2378,6 +2392,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       permissionMode: run.permissionModeSnapshot,
       sandbox: run.codexSandboxSnapshot,
       ...environment,
+      ...(claude ? { onRestoredCost } : {}),
     };
   }
 

@@ -4,6 +4,7 @@ import {
   type SessionFilesPrepare,
 } from "../engine-session-store.ts";
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import { claudeSessionStore } from "./claude/session-store.ts";
 import { withAgentSpawn } from "./claude/agent-spawn.ts";
 import { hostForEnv, isMemberEnv } from "../member-hosts.ts";
@@ -74,6 +75,10 @@ export interface SdkSessionOptions {
   // A resume through a runner host: the step the runner runs before it
   // starts the CLI (withAgentSpawn, server/engine-session-store.ts).
   prepare?: SessionFilesPrepare;
+  // A resume through a runner host: the transcript the runner reads the
+  // restored cost from after the prepare, and where its answer goes.
+  costState?: CostStateRead;
+  onRestoredCost?: (restoredCostUSD: number | null) => void;
   model: string;
   pathToClaudeCodeExecutable: string;
   systemPrompt?: Options["systemPrompt"];
@@ -133,7 +138,12 @@ import {
   claudeToolsForStop,
   stopHasFolder,
 } from "../../shared/agent-access.ts";
-import { claudeProjectDir, claudeStoredSessionState } from "../cwd-utils.ts";
+import {
+  claudeProjectDir,
+  claudeStoredSessionState,
+  claudeTranscriptRestoredCostUSD,
+} from "../cwd-utils.ts";
+import type { CostStateRead } from "../agent-runner/frames.ts";
 import { CLAUDE_NATIVE_BIN } from "../engine-binaries.ts";
 import {
   claudeProviderId,
@@ -362,7 +372,13 @@ export interface SdkClient {
 // `systemPrompt` into `extraArgs`: extraArgs is rendered onto the child's
 // argv.
 export function sessionOptsToV1(
-  { isolate: _isolate, prepare: _prepare, ...opts }: SdkSessionOptions,
+  {
+    isolate: _isolate,
+    prepare: _prepare,
+    costState: _costState,
+    onRestoredCost: _onRestoredCost,
+    ...opts
+  }: SdkSessionOptions,
   resumeSessionId?: string,
 ): Options {
   return {
@@ -1036,7 +1052,12 @@ export const realV1SdkClient: SdkClient = {
       prompt: input.iterable,
       options: withAgentSpawn(
         { ...sessionOptsToV1(opts, sessionId), abortController },
-        { isolate: opts.isolate, prepare: opts.prepare },
+        {
+          isolate: opts.isolate,
+          prepare: opts.prepare,
+          costState: opts.costState,
+          onRestoredCost: opts.onRestoredCost,
+        },
       ),
     });
     return wrapV1Query(q, input, abortController, registerMcpServers(q, mcp));
@@ -2550,12 +2571,30 @@ export function createClaudeBackend(
       // any transcript past cleanupPeriodDays, the one it resumes too: the
       // session's files go back from the store and are touched before the
       // CLI starts. A runner host runs the step as its own user.
+      const files = claudeSessionFiles(sessionId, opts);
       const prepare: SessionFilesPrepare = {
-        ...claudeSessionFiles(sessionId, opts),
+        ...files,
         store: opts.engineSessionStore ?? null,
       };
-      if (hostForEnv(opts.env).kind === "runner") sdkOpts.prepare = prepare;
-      else prepareResume(prepare);
+      // The cost the CLI restores is read where and when the CLI reads it:
+      // on the agent's host, after the step, before the CLI starts. A
+      // runner answers it in its spawn reply, before the CLI's output.
+      const costState: CostStateRead = {
+        path: join(files.root, `${sessionId}.jsonl`),
+        sessionId,
+      };
+      if (hostForEnv(opts.env).kind === "runner") {
+        sdkOpts.prepare = prepare;
+        if (opts.onRestoredCost) {
+          sdkOpts.costState = costState;
+          sdkOpts.onRestoredCost = opts.onRestoredCost;
+        }
+      } else {
+        prepareResume(prepare);
+        opts.onRestoredCost?.(
+          claudeTranscriptRestoredCostUSD(costState.path, sessionId),
+        );
+      }
       return new ClaudeSession(
         opts.agentId,
         sdkClient,

@@ -48,6 +48,10 @@ export type { SubagentOrigin };
 // bypassPermissions/auto; Codex: gpt-5 family × sandbox × approvalPolicy).
 
 export interface CreateSessionOptions {
+  // Claude resume: the cost the CLI restores from the transcript, read on
+  // the agent's host after the prepare step and before the CLI's first
+  // output; null when the transcript cannot be read.
+  onRestoredCost?: (restoredCostUSD: number | null) => void;
   // How this session runs in its own PID namespace, decided once with its
   // system prompt line (server/process-isolation-state.ts). Absent: not.
   isolation?: IsolationForm | null;

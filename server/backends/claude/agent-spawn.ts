@@ -11,6 +11,7 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentHost } from "../../agent-host.ts";
 import type { SessionFilesPrepare } from "../../engine-session-store.ts";
+import type { CostStateRead } from "../../agent-runner/frames.ts";
 import { hostForEnv } from "../../member-hosts.ts";
 
 export function spawnClaudeThroughHost(
@@ -20,6 +21,12 @@ export function spawnClaudeThroughHost(
   // A resume through a runner host: the runner's step before the CLI starts
   // (server/engine-session-store.ts prepareResume).
   prepare?: SessionFilesPrepare,
+  // A resume through a runner host: the runner reads the cost the CLI
+  // restores after the prepare and answers it before the CLI's output.
+  restoredCost?: {
+    costState: CostStateRead;
+    onRestoredCost: (restoredCostUSD: number | null) => void;
+  },
 ): SpawnedProcess {
   // The SDK reads no stderr from a custom spawn.
   const child = host.spawnChild([command, ...args], {
@@ -28,6 +35,7 @@ export function spawnClaudeThroughHost(
     stderr: "ignore",
     ...(isolate ? { isolate: true } : {}),
     ...(prepare && host.kind === "runner" ? { prepare } : {}),
+    ...(restoredCost && host.kind === "runner" ? restoredCost : {}),
   });
   if (signal.aborted) child.kill("SIGTERM");
   else {
@@ -47,7 +55,14 @@ export function withAgentSpawn(
   {
     isolate = false,
     prepare,
-  }: { isolate?: boolean; prepare?: SessionFilesPrepare } = {},
+    costState,
+    onRestoredCost,
+  }: {
+    isolate?: boolean;
+    prepare?: SessionFilesPrepare;
+    costState?: CostStateRead;
+    onRestoredCost?: (restoredCostUSD: number | null) => void;
+  } = {},
 ): Options {
   // An isolated member's env names its member: the CLI starts on that
   // member's host, which refuses any env not built for them.
@@ -59,6 +74,12 @@ export function withAgentSpawn(
     pathToClaudeCodeExecutable: host.claudeBin(),
     env: options.env ?? host.baseEnv(),
     spawnClaudeCodeProcess: (spawn) =>
-      spawnClaudeThroughHost(host, spawn, isolate, prepare),
+      spawnClaudeThroughHost(
+        host,
+        spawn,
+        isolate,
+        prepare,
+        costState && onRestoredCost ? { costState, onRestoredCost } : undefined,
+      ),
   };
 }

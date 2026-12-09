@@ -8,7 +8,9 @@
         "persistSessionFork": "124bb51821a3114165cc8277eba31e7700ee1352d1da12bb084aff2dec69fc19",
         "accumulateSessionUsage": "cf60e0d3cd4fa23795557a1f10107a06ca60e8c17aa0fd29c7e0fc6baa183d7f",
         "rollSessionUsageOnResume": "99fcc00537f5a338ba70b31e05e4c608a31fa020ed31c6d81c659eca25e2dcae",
-        "setResumeCostBase": "f525d19df28a723c9080c1061de47b60e8cd5a20775cb702ba0ef212c1114faf"
+        "setResumeCostBase": "f525d19df28a723c9080c1061de47b60e8cd5a20775cb702ba0ef212c1114faf",
+        "setRestoredResumeCost": "0f9c3ec9dda969ceba76383838c98643e55dc7459ba2841bf32538013483a3a7",
+        "refineResumeCostBase": "2f519cb7bf80e3729cd793dbbe4c82a7b5e41e6487dcbc25d21619d6e0ee5a3b"
       }
     },
     {
@@ -18,7 +20,8 @@
         "saveRunSessionsMap": "1bbb9f486b4f295679d1f54ff70dce738a584649e9d4cfd6dbc445ece089f42d",
         "accumulateRunSessionUsage": "f93fe9d8a959597e35925163705d1330567ec8028fa4f816267fedf43439c9f0",
         "rollRunSessionUsageOnResume": "41c22919da61bd9b1b381f2c2bfe73bf7c47155509bac69dc4f54414e8009036",
-        "persistRunSessionFork": "43b78341d22f6ca558874f5bd4147f23ce262db9be44db87b0c53c5e90ba7cc9"
+        "persistRunSessionFork": "43b78341d22f6ca558874f5bd4147f23ce262db9be44db87b0c53c5e90ba7cc9",
+        "setRunRestoredResumeCost": "25d40a8dbdacb9210c1da0910c14cf980dabf6aceaeea181187b7eb1b3ae656d"
       }
     },
     {
@@ -31,20 +34,20 @@
       "path": "server/cronjob-manager.ts",
       "symbols": {
         "createCronjobManager.readCronjobLifetimeUsage": "814191896fecb797349f60f162fc8cb345c32a68cb4ff9b347bb53375fb73f5a",
-        "createCronjobManager.buildRunSessionOptions": "b42e0823c7e5f2260f2110f4d3bb5e8250d5c0a7f7417c19675495036ee481f6",
+        "createCronjobManager.buildRunSessionOptions": "c295c80521a50166e08b6bffb6e3997c1908ae1629d38b87eedc8cc9236f0a61",
         "createCronjobManager.consumeUntilTurnCompleted": "8fa766b729d9ff33d4f121bedb85215b55e5c62951bfde857eb1417d6e8fcc2f"
       }
     },
     {
       "path": "server/agent-manager.ts",
       "symbols": {
-        "createAgentManager.createSession": "74790a8c548de0935aa507732583ecd6d53aee88648dba87db263639a5e3cd92"
+        "createAgentManager.createSession": "37a8a3a2ca6d6499467f06f24bec7bb5bca5ad9fbcb479010500616ca302727e"
       }
     },
     {
-      "path": "server/cwd-utils.ts",
+      "path": "server/claude-cost-state.ts",
       "symbols": {
-        "claudeSessionRestoredCostUSD": "8676319d66d1dceb455adb745227dbaf148667379e9636f077e3ade2c7635639"
+        "claudeTranscriptRestoredCostUSD": "979e114fb393275c917005450ec1c0dc8db5396e4e7c695c5af7dc10b0282fd3"
       }
     },
     {
@@ -75,6 +78,19 @@
       "path": "server/session-usage.ts",
       "symbols": {
         "sessionUsageTotal": "e99d115b42633ded8e7208d7be5e36c6b4246db23d8b4f7b14527e12c8e973b8"
+      }
+    },
+    {
+      "path": "server/agent-runner/runner.ts",
+      "symbols": {
+        "handleRequest": "6591a3039f8bdbe41af05135f418a0f47f9a4081b1d1863b513fa51689f6e2f8",
+        "startChild": "d564bf83df6ff16541b4d627288f51af4bb2ffb201e656cc9c7747fd453919a4"
+      }
+    },
+    {
+      "path": "server/agent-runner/client.ts",
+      "symbols": {
+        "RunnerChild.constructor": "995c8f3d4e87db441c30d74912d157f5dcd736ae5cf49910f3fc880a9ff8347e"
       }
     }
   ]

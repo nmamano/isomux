@@ -69,6 +69,16 @@ LRoll(l, restored) ==
        ELSE [based EXCEPT !.prior = Usage(p.tok + u.tok, p.cost + u.cost),
                           !.cur = NoUsage]
 
+\* setRestoredResumeCost / setRunRestoredResumeCost (refineResumeCostBase):
+\* the cost a resumed Claude CLI restores, read on the agent's host after the
+\* roll and before the run's first report. restored \in Nat. Only while the
+\* run has counted nothing (no usage, or the all-zero usage a roll keeps):
+\* the base becomes the lower of it and the last report.
+LRefine(l, restored) ==
+    IF l.cur # NoUsage /\ (l.cur.tok # 0 \/ l.cur.cost # 0)
+    THEN l
+    ELSE [l EXCEPT !.base = NextBase(l, restored)]
+
 \* persistSessionFork on the child's ledger: a fork is a new entry that
 \* counts from zero (task 84d3ef54); the fork metadata is not ledger state.
 LFork(l) == EmptyLedger

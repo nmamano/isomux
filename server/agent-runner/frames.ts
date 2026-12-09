@@ -78,6 +78,13 @@ export function createFrameDecoder(): (chunk: Uint8Array) => Frame[] {
 }
 
 // Requests (server -> runner, first frame).
+// The transcript a resumed Claude CLI restores its cost from: an absolute
+// path, and the session id of the cost-state row.
+export interface CostStateRead {
+  path: string;
+  sessionId: string;
+}
+
 export type RunnerRequest =
   | {
       op: "spawn";
@@ -92,6 +99,9 @@ export type RunnerRequest =
       isolate?: boolean;
       // Run before argv starts (prepareResume, server/engine-session-store.ts).
       prepare?: SessionFilesPrepare;
+      // A Claude resume: after the prepare, the runner reads the cost the CLI
+      // restores from this transcript and answers it in "spawned".
+      costState?: CostStateRead;
     }
   // stream: the input is the first line of the entry's stdin, and the
   // client's stdin frames follow it (a fixed entry that takes a body).
@@ -147,7 +157,9 @@ export type ClientControl =
   | { type: "signal"; signal: NodeJS.Signals; scope?: "child" | "group" };
 
 export type RunnerControl =
-  | { type: "spawned"; pid: number }
+  // restoredCostUSD: only when the spawn had costState; null when the
+  // transcript could not be read.
+  | { type: "spawned"; pid: number; restoredCostUSD?: number | null }
   | { type: "exit"; code: number | null; signal: string | null }
   // stat: the fields of AgentFileStat (server/agent-host.ts).
   | { type: "fs"; value?: boolean; stat?: unknown }

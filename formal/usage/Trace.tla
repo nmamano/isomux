@@ -37,6 +37,10 @@ SpecAfter(line) ==
                                          Opt(a.uid, NoId)))
          [] line.op = "roll" ->
               Put(m, line.s, LRoll(m[line.s], Restored(a.restored)))
+         [] line.op = "refine" ->
+              IF line.s \in DOMAIN m
+              THEN Put(m, line.s, LRefine(m[line.s], Restored(a.restored)))
+              ELSE m
          [] line.op = "fork" ->
               Put(m, line.s, LFork(At(m, line.s)))
 

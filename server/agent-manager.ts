@@ -124,6 +124,7 @@ import {
   type SessionEngineConfig,
   accumulateSessionUsage,
   rollSessionUsageOnResume,
+  setRestoredResumeCost,
   loadOfficeConfig,
   saveOfficeConfig,
   readEnvFile,
@@ -177,7 +178,6 @@ import {
   type CwdProblem,
   claudeSessionFileExistsOnHost,
   claudeSessionInterruptedByShutdown,
-  claudeSessionRestoredCostUSD,
   moveClaudeSessionFileOnHost,
   diagnoseProcessExit,
 } from "./cwd-utils.ts";
@@ -6491,21 +6491,36 @@ export function createAgentManager(deps: ManagerDeps) {
       hasMemberOsUser(managed.info.userId),
       timeZoneForUserId(managed.info.userId),
     );
+    // A Claude resume's answer of the cost the CLI restores; set before the
+    // backend call, which answers inside it on a local host.
+    let onRestoredCost: CreateSessionOptions["onRestoredCost"];
+    managed.restoredCostRoll = undefined;
     if (resumeSessionId) {
       // Roll the current-run usage into the prior-runs accumulator. A resumed
       // Claude process reports cost counting on from the session's last
-      // cost-state, not from zero: record that base so it isn't counted twice.
+      // cost-state, not from zero. The roll records the last report; the
+      // backend reads the cost-state on the agent's host after the resume
+      // step, before the CLI starts, and the answer lowers the base to it.
+      // A host that cannot read it answers null: the CLI cannot resume from
+      // it either.
+      const claude = managed.info.agentType === "claude";
       rollSessionUsageOnResume(
         managed.info.id,
         resumeSessionId,
-        managed.info.agentType === "claude"
-          ? (claudeSessionRestoredCostUSD(
-              managed.info.cwd,
-              resumeSessionId,
-              env,
-            ) ?? "last-reported")
-          : null,
+        claude ? "last-reported" : null,
       );
+      if (claude) {
+        const roll = Symbol(resumeSessionId);
+        managed.restoredCostRoll = roll;
+        const agentId = managed.info.id;
+        // A runner answers at each spawn with a resume step; an answer after
+        // the run's first report changes nothing (setRestoredResumeCost).
+        onRestoredCost = (restoredCostUSD) => {
+          if (restoredCostUSD === null || managed.restoredCostRoll !== roll)
+            return;
+          setRestoredResumeCost(agentId, resumeSessionId, restoredCostUSD);
+        };
+      }
     }
     const opts: CreateSessionOptions = {
       isolation,
@@ -6540,6 +6555,7 @@ export function createAgentManager(deps: ManagerDeps) {
       ...(access !== "standard" ? { access } : {}),
     };
     opts.officeAuth = officeAuthFor(managed, env);
+    if (onRestoredCost) opts.onRestoredCost = onRestoredCost;
     const backend = getBackend(managed.info.agentType);
     // A resume: the backend puts back what the office's store has of the
     // session before the engine starts (server/engine-session-store.ts).

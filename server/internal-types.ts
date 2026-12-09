@@ -164,6 +164,9 @@ export interface ManagedAgent {
   // The TZ the last session was launched with, or the server's zone when its
   // env set none (task 2f7ee072). Read only while that session runs.
   launchedTimeZone?: string;
+  // The latest Claude resume of this agent (agent-manager createSession): an
+  // answer of an older one's restored cost (a replaced session) is ignored.
+  restoredCostRoll?: symbol;
   // True when that launch selected Bedrock or Vertex: the session has no
   // claude.ai login, so its init must not overwrite the sign-in's connectors.
   launchedClaudeCloud?: boolean;

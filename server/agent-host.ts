@@ -5,6 +5,7 @@
 // to do the same work as the agent user.
 
 import type { SessionFilesPrepare } from "./engine-session-store.ts";
+import type { CostStateRead } from "./agent-runner/frames.ts";
 import { spawn } from "child_process";
 import { EventEmitter } from "events";
 import { constants, existsSync } from "fs";
@@ -155,6 +156,11 @@ export interface SpawnChildOptions {
   // as its user before it spawns argv. The local host never gets one: its
   // caller runs the step in process.
   prepare?: SessionFilesPrepare;
+  // A runner host reads the cost a resumed Claude CLI restores from this
+  // transcript after the prepare, and calls onRestoredCost with it before
+  // any output of the child (server/agent-runner/frames.ts).
+  costState?: CostStateRead;
+  onRestoredCost?: (restoredCostUSD: number | null) => void;
 }
 
 export interface RunOptions {

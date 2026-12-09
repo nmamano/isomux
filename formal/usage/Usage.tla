@@ -109,59 +109,91 @@ Init ==
 
 -----------------------------------------------------------------------------
 (* Starting a process. A resume rolls the ledger first                    *)
-(* (agent-manager.ts createSession, cronjob-manager.ts for a run), with    *)
-(* the cost a resumed Claude process counts on from.                       *)
+(* (agent-manager.ts createSession, cronjob-manager.ts for a run). For     *)
+(* Claude the roll records the last report ("last-reported"), and the      *)
+(* backend then reads the cost the CLI restores on the agent's host, after *)
+(* the resume step and before the CLI starts, and refines the base to it   *)
+(* (setRestoredResumeCost). Both are one step here: no report of the new   *)
+(* process can come between them (README.md, assumption A5).               *)
 
 \* The roll's restoredCostUSD.
-Restore(s, readable) ==
-    IF Engine # "claude" \/ Mutant = "NoBase" THEN NoCost
-    ELSE IF readable THEN cs[s]
-    ELSE LastReported
+Restore == IF Engine # "claude" \/ Mutant = "NoBase" THEN NoCost
+           ELSE LastReported
 
 \* LRoll, or the mutant at the call site.
-RollLedger(l, s, readable) ==
-    LET r == Restore(s, readable)
-        curCost == IF l.cur = NoUsage THEN 0 ELSE l.cur.cost
-        rolled == LRoll(l, IF Mutant = "LastReportedNoBase" /\ r = LastReported
-                           THEN curCost ELSE r)
-    IN CASE Mutant = "NoMin" /\ Engine = "claude" /\ readable ->
-              [rolled EXCEPT !.base = IF cs[s] > 0 THEN cs[s] ELSE NoBase]
-         [] Mutant = "RollKeepsCur" -> [rolled EXCEPT !.cur = l.cur]
-         [] OTHER -> rolled
+RollLedger(l) ==
+    LET curCost == IF l.cur = NoUsage THEN 0 ELSE l.cur.cost
+        rolled == LRoll(l, IF Mutant = "LastReportedNoBase" /\ Restore = LastReported
+                           THEN curCost ELSE Restore)
+    IN IF Mutant = "RollKeepsCur" THEN [rolled EXCEPT !.cur = l.cur] ELSE rolled
 
-IsNum(r) == r \notin {LastReported, NoCost}
+\* LRefine with the cost the CLI restores, or the mutant at the call site.
+RefineLedger(l, s) ==
+    IF Mutant = "NoMin"
+    THEN IF l.cur # NoUsage /\ (l.cur.tok # 0 \/ l.cur.cost # 0) THEN l
+         ELSE [l EXCEPT !.base = IF cs[s] > 0 THEN cs[s] ELSE NoBase]
+    ELSE LRefine(l, cs[s])
 
 \* The roll of s (no write when s has no entry: the function returns).
-RollTags(s, l, r) ==
+RollTags(l) ==
+    (IF Restore = LastReported THEN {"rollLastReported"} ELSE {})
+    \cup (IF l.cur # NoUsage /\ l.cur.tok = 0 /\ l.cur.cost = 0
+          THEN {"rollZeroSkip"} ELSE {})
+    \cup (IF l.cur # NoUsage /\ (l.cur.tok > 0 \/ l.cur.cost > 0)
+          THEN {"rollMoves"} ELSE {})
+
+\* The refine of s after the roll, on the ledger l the roll left.
+RefineTags(l, s) ==
     LET lastReported == (IF l.base = NoBase THEN 0 ELSE l.base)
                         + (IF l.cur = NoUsage THEN 0 ELSE l.cur.cost)
-    IN (IF r = LastReported THEN {"rollLastReported"} ELSE {})
-       \cup (IF IsNum(r) /\ r > 0 /\ r <= lastReported THEN {"rollRestored"} ELSE {})
-       \cup (IF IsNum(r) /\ r > lastReported THEN {"rollMinReported"} ELSE {})
-       \cup (IF l.cur # NoUsage /\ l.cur.tok = 0 /\ l.cur.cost = 0
-             THEN {"rollZeroSkip"} ELSE {})
-       \cup (IF l.cur # NoUsage /\ (l.cur.tok > 0 \/ l.cur.cost > 0)
-             THEN {"rollMoves"} ELSE {})
+    IN (IF cs[s] > 0 /\ cs[s] <= lastReported THEN {"refineRestored"} ELSE {})
+       \cup (IF cs[s] > lastReported THEN {"refineMinReported"} ELSE {})
 
-Roll(s, readable, outcome) ==
+Roll(s, outcome) ==
     IF led[s] = Absent \/ outcome = "wipe"
     THEN led  \* the load found no entry: nothing is written
-    ELSE Write(outcome, s, RollLedger(led[s], s, readable))
+    ELSE Write(outcome, s, RollLedger(led[s]))
+
+\* The disk d after the refine of s. Its own write: a load that gives {}
+\* finds no entry and writes nothing, as a failed write.
+Refine(d, s, outcome) ==
+    IF d[s] = Absent \/ outcome # "ok" THEN d
+    ELSE [d EXCEPT ![s] = RefineLedger(d[s], s)]
+
+\* Whether a resumed process refines: a Claude one, and not the NoBase
+\* mutant (the code before a resume base) or the NoRefine mutant (the code
+\* before task a68f2849 for a transcript the office could not read).
+Refines == Engine = "claude" /\ Mutant \notin {"NoBase", "NoRefine"}
 
 \* A session that exists and runs no process starts one. `fails`: the start
-\* stops after the roll (a later check of createSession throws).
-Start(s, readable, outcome, fails) ==
+\* stops after the roll (a later check of createSession throws). A Claude
+\* resume whose host cannot read the transcript (`readable` FALSE; a
+\* missing or unreadable file) always stops: the CLI cannot read it either,
+\* and the engine's error starts a new conversation. The refine runs only
+\* for a start that runs, with its own write outcome.
+Start(s, readable, outcome, refineOutcome, fails) ==
     /\ alive = None
     /\ s \in created
     /\ starts < MaxStarts
     /\ readable \in (IF Engine = "claude" /\ Unreadable THEN BOOLEAN ELSE {TRUE})
+    /\ (s \in hadRun /\ ~readable) => fails
+    /\ (~(s \in hadRun /\ Refines /\ ~fails)) => refineOutcome = "ok"
     /\ starts' = starts + 1
     /\ IF s \in hadRun
-       THEN /\ led' = Roll(s, readable, outcome)
-            /\ seen' = seen \cup RollTags(s, IF led[s] = Absent THEN EmptyLedger
-                                             ELSE led[s], Restore(s, readable))
+       THEN LET rolled == Roll(s, outcome)
+                refines == Refines /\ ~fails
+            IN /\ led' = IF refines THEN Refine(rolled, s, refineOutcome)
+                         ELSE rolled
+               /\ seen' = seen \cup RollTags(IF led[s] = Absent THEN EmptyLedger
+                                             ELSE led[s])
                             \cup (IF outcome # "ok" /\ led[s] # Absent
                                   THEN {"rollWrite-" \o outcome} ELSE {})
+                            \cup (IF refines /\ rolled[s] # Absent
+                                  THEN RefineTags(rolled[s], s) ELSE {})
+                            \cup (IF refines /\ refineOutcome # "ok"
+                                     /\ rolled[s] # Absent
+                                  THEN {"refineWrite-" \o refineOutcome} ELSE {})
+                            \cup (IF ~readable THEN {"unreadable"} ELSE {})
        ELSE UNCHANGED <<led, seen>>
     /\ IF fails
        THEN UNCHANGED <<alive, pc, reached, lastCum, resumedProc, baselineSet, pend>>
@@ -355,8 +387,9 @@ NewSession(fork, outcome) ==
     /\ UNCHANGED <<spentTok, spentCost, gapTok, gapCost, turns, starts>>
 
 Next ==
-    \/ \E s \in Sessions, r \in BOOLEAN, o \in Outcomes, f \in BOOLEAN :
-          Start(s, r, o, f)
+    \/ \E s \in Sessions, r \in BOOLEAN, o \in Outcomes, ro \in Outcomes,
+          f \in BOOLEAN :
+          Start(s, r, o, ro, f)
     \/ \E tok \in Values, c \in Values : Turn(tok, c)
     \/ \E o \in Outcomes : Deliver(o)
     \/ \E o \in Outcomes : DeliverAgain(o)
@@ -422,8 +455,10 @@ TypeOK ==
 (* Witnesses: each is broken when its branch is taken (check.sh).          *)
 
 W(tag) == tag \notin seen
-W_RollRestored == W("rollRestored")
-W_RollMinReported == W("rollMinReported")
+W_RefineRestored == W("refineRestored")
+W_RefineMinReported == W("refineMinReported")
+W_RefineWriteFail == W("refineWrite-fail")
+W_Unreadable == W("unreadable")
 W_RollLastReported == W("rollLastReported")
 W_RollZeroSkip == W("rollZeroSkip")
 W_RollMoves == W("rollMoves")

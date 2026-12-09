@@ -168,6 +168,55 @@ describe("a resumed Claude session on a local host", () => {
       ]);
   });
 
+  // Task a68f2849: the cost the CLI restores is read where and when the CLI
+  // reads it: after the step put the session's files back, before the CLI
+  // starts. The transcript is only in the store here.
+  // MUTANTS: the read before prepareResume (null: the file is missing);
+  // onRestoredCost not called; called after the SDK starts the CLI.
+  it("reads the restored cost after the step, before the CLI starts", () => {
+    const f = fixture();
+    engineFiles(f.root, 40);
+    const row = (total: number, sessionId = SID) =>
+      JSON.stringify({ type: "cost-state", sessionId, totalCostUSD: total });
+    writeFileSync(
+      join(f.root, `${SID}.jsonl`),
+      [row(0.5), row(0.75), row(9, "other-session"), "{}"].join("\n") + "\n",
+    );
+    keepSessionFiles({
+      root: f.root,
+      entries: claudeBackend.sessionFiles!(SID, { cwd: f.cwd, env: f.env })!
+        .entries,
+      agentStore: f.agentStore,
+      sessionId: SID,
+    });
+    rmSync(f.root, { recursive: true });
+    const order: string[] = [];
+    const sdk = new LookingSdkClient(f.root);
+    const resume = sdk.resumeSession.bind(sdk);
+    sdk.resumeSession = (...args) => {
+      order.push("cli");
+      return resume(...args);
+    };
+    createClaudeBackend(sdk)
+      .resumeSession(SID, {
+        ...f.opts,
+        onRestoredCost: (cost) => order.push(`cost ${cost}`),
+      })
+      .close();
+    expect(order).toEqual(["cost 0.75", "cli"]);
+  });
+
+  // MUTANT: a missing transcript answered as 0 (the CLI starts a new
+  // conversation; 0 would count the old run's last report again).
+  it("answers null when the session's transcript is nowhere", () => {
+    const f = fixture();
+    const seen: (number | null)[] = [];
+    createClaudeBackend(new FakeSdkClient())
+      .resumeSession(SID, { ...f.opts, onRestoredCost: (c) => seen.push(c) })
+      .close();
+    expect(seen).toEqual([null]);
+  });
+
   // MUTANT: checkSessionResumable keeps its "missing" answer for an office
   // env (the office refuses before the engine can answer).
   it("leaves a missing transcript to the engine's own verdict", () => {
@@ -212,6 +261,52 @@ describe("a resumed Claude session on a runner host", () => {
         expect(prepare?.store).toBe(f.store);
         expect(prepare?.entries).toContain(`${SID}.jsonl`);
         expect(prepare?.entries).toContain(`${SID}/`);
+      } finally {
+        session.close();
+      }
+    } finally {
+      setOfficeAgentHost(before);
+    }
+  });
+
+  // Task a68f2849: the office cannot read the member's transcript; the
+  // runner reads it after the step and answers before the CLI's output.
+  // MUTANTS: costState not passed to spawnChild (or the path of another
+  // session); onRestoredCost not passed on; the office reads it itself.
+  it("hands the restored-cost read to the host with the spawn", async () => {
+    const f = fixture();
+    const before = officeAgentHost();
+    const spawned: SpawnChildOptions[] = [];
+    setOfficeAgentHost({
+      ...before,
+      kind: "runner",
+      claudeBin: () => "/bin/true",
+      baseEnv: () => ({}),
+      spawnChild: (_argv: string[], options: SpawnChildOptions = {}) => {
+        spawned.push(options);
+        return spawn("sleep", ["5"], { stdio: "pipe" });
+      },
+    } as unknown as AgentHost);
+    // A transcript the office could read: the office must not answer.
+    engineFiles(f.root, 0);
+    const seen: (number | null)[] = [];
+    try {
+      const session = claudeBackend.resumeSession(SID, {
+        ...f.opts,
+        onRestoredCost: (c) => seen.push(c),
+      });
+      try {
+        const deadline = Date.now() + 2000;
+        while (spawned.length === 0 && Date.now() < deadline)
+          await Bun.sleep(5);
+        expect(spawned).toHaveLength(1);
+        expect(spawned[0].costState).toEqual({
+          path: join(f.root, `${SID}.jsonl`),
+          sessionId: SID,
+        });
+        expect(seen).toEqual([]);
+        spawned[0].onRestoredCost?.(0.5);
+        expect(seen).toEqual([0.5]);
       } finally {
         session.close();
       }

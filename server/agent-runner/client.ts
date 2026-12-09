@@ -383,11 +383,25 @@ export class RunnerChild extends EventEmitter implements AgentChild {
         stderr: options.stderr ?? "pipe",
         ...(options.isolate ? { isolate: true } : {}),
         ...(options.prepare ? { prepare: options.prepare } : {}),
+        ...(options.costState ? { costState: options.costState } : {}),
       },
       {
         control: (message) => {
           if (message.type === "spawned") {
             this.pid = message.pid;
+            // Before the child's first stdout frame, which comes after this
+            // one on the same socket. The runner runs as the member, who can
+            // send any value: a forged one is harmless, as the base becomes
+            // the lower of it and the last report, so it can only raise the
+            // member's own count.
+            if (options.costState && options.onRestoredCost) {
+              const cost = message.restoredCostUSD;
+              options.onRestoredCost(
+                typeof cost === "number" && Number.isFinite(cost) && cost >= 0
+                  ? cost
+                  : null,
+              );
+            }
             this.emit("spawn");
           } else if (message.type === "exit") {
             this.exitCode = message.code;

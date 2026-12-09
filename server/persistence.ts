@@ -786,7 +786,7 @@ export function accumulateSessionUsage(
 // Called at resume time to roll the current-run usage into the prior-runs
 // accumulator, so the next run's usage starts from zero without losing the
 // cost already spent. `restoredCostUSD` is what the resumed backend's
-// cumulative cost counts on from (claudeSessionRestoredCostUSD): it becomes
+// cumulative cost counts on from (setRestoredResumeCost): it becomes
 // `resumeCostBaseUSD`, which the next run's cumulative costs subtract (see
 // RestoredCostUSD).
 export function rollSessionUsageOnResume(
@@ -830,6 +830,42 @@ export function rollSessionUsageOnResume(
     lastModified: Date.now(),
   };
   saveSessionsMap(agentId, map);
+}
+
+// The cost a resumed Claude CLI restores, read after the roll on the agent's
+// host and before the run's first report: the base becomes the lower of it
+// and the last reported total. No-op once the run has usage.
+export function setRestoredResumeCost(
+  agentId: string,
+  sessionId: string,
+  restoredCostUSD: number,
+): void {
+  const map = loadSessionsMap(agentId);
+  const existing = map[sessionId];
+  if (existing && refineResumeCostBase(existing, restoredCostUSD))
+    saveSessionsMap(agentId, map);
+}
+
+// The refine of setRestoredResumeCost and its cron-run mirror
+// (server/cronjob-persistence.ts). Only while the run has counted nothing:
+// the roll keeps an all-zero usage in place, which counts as none. After
+// the roll the last reported total is the base alone, so the base becomes
+// the lower of it and the restored cost. Returns whether the entry changed.
+export function refineResumeCostBase(
+  entry: { resumeCostBaseUSD?: number; usage?: PersistedUsage },
+  restoredCostUSD: number,
+): boolean {
+  const u = entry.usage;
+  if (
+    u &&
+    (u.costUSD !== 0 ||
+      u.inputTokens !== 0 ||
+      u.outputTokens !== 0 ||
+      u.cacheReadInputTokens !== 0 ||
+      u.cacheCreationInputTokens !== 0)
+  )
+    return false;
+  return setResumeCostBase(entry, restoredCostUSD);
 }
 
 // What a resumed backend's cumulative cost counts on from. A number: the

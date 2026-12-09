@@ -17,7 +17,11 @@ import {
 import { connect, createServer, type Server } from "net";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
-import { officeAgentHost, setOfficeAgentHost } from "../agent-host.ts";
+import {
+  officeAgentHost,
+  setOfficeAgentHost,
+  type SpawnChildOptions,
+} from "../agent-host.ts";
 import { claudeProjectDir } from "../cwd-utils.ts";
 import {
   copySessionFilesInAgentSpace,
@@ -28,6 +32,7 @@ import {
   exitRunner,
   readRunnerInfo,
   RunnerAgentHost,
+  RunnerChild,
   RUNNER_PEER_REFUSED,
   RunnerProcess,
   runnerFs,
@@ -35,6 +40,7 @@ import {
 } from "./client.ts";
 import {
   createFrameDecoder,
+  encodeFrame,
   encodeJson,
   encodeData,
   FRAME_STDIN,
@@ -140,6 +146,115 @@ describe("agent runner spawn", () => {
     const [ino, mtimeSec] = out.trim().split(" ").map(Number);
     expect(ino).toBe(statSync(join(agentStore, sid, `${sid}.jsonl`)).ino);
     expect(mtimeSec * 1000).toBeGreaterThan(Date.now() - 60_000);
+  });
+
+  // Task a68f2849: a resumed Claude CLI counts its cost on from the last
+  // cost-state of its transcript. The runner reads it as its own user after
+  // the step put the files back, and answers it in "spawned", before any
+  // output, so the office sets the base before the first report.
+  // MUTANTS: the read before prepareResume (null: the transcript is only in
+  // the store); the answer after the child's output; no answer; an answer
+  // without costState.
+  it("answers the restored cost of a resume before the child's output", async () => {
+    const { keepSessionFiles } = await import("../engine-session-store.ts");
+    start();
+    const sid = "7e570000-0000-4000-8000-000000000002";
+    const root = join(dir, "projects", "-work");
+    const transcript = join(root, `${sid}.jsonl`);
+    mkdirSync(root, { recursive: true });
+    const row = (total: number) =>
+      JSON.stringify({
+        type: "cost-state",
+        sessionId: sid,
+        totalCostUSD: total,
+      });
+    writeFileSync(transcript, `${row(0.25)}\n${row(0.5)}\n{}\n`);
+    const agentStore = join(dir, "agent-root", "engine-sessions", "agent-r");
+    const entries = [`${sid}.jsonl`, `${sid}/`];
+    keepSessionFiles({ root, entries, agentStore, sessionId: sid });
+    rmSync(transcript);
+    const host = await RunnerAgentHost.connect(socketPath);
+    const run = async (options: SpawnChildOptions) => {
+      const events: string[] = [];
+      const child = host.spawnChild(["echo", "out"], {
+        ...options,
+        onRestoredCost: (cost) => events.push(`cost ${cost}`),
+      });
+      child.stdout.on("data", () => events.push("stdout"));
+      const code = await new Promise<number | null>((resolve) =>
+        child.once("close", (c: number | null) => resolve(c)),
+      );
+      return { code, events: [...new Set(events)] };
+    };
+    const prepare = { root, entries, store: join(agentStore, sid) };
+    expect(
+      await run({ prepare, costState: { path: transcript, sessionId: sid } }),
+    ).toEqual({ code: 0, events: ["cost 0.5", "stdout"] });
+    // Nothing to read: null, still before the output.
+    expect(
+      await run({
+        costState: { path: join(root, "none.jsonl"), sessionId: sid },
+      }),
+    ).toEqual({ code: 0, events: ["cost null", "stdout"] });
+    // No costState: no answer.
+    expect(await run({ prepare })).toEqual({ code: 0, events: ["stdout"] });
+  });
+
+  // MUTANT: the runner's spawn check lets any costState through.
+  it("refuses a spawn with a malformed costState", async () => {
+    start();
+    const host = await RunnerAgentHost.connect(socketPath);
+    for (const costState of [
+      { path: "relative.jsonl", sessionId: "s" },
+      { path: join(dir, "a.jsonl"), sessionId: 7 },
+    ]) {
+      const child = host.spawnChild(["echo", "out"], {
+        costState: costState as unknown as SpawnChildOptions["costState"],
+      });
+      let out = "";
+      child.stdout.on("data", (chunk: Buffer) => (out += chunk.toString()));
+      // The first of an error and a run to its end.
+      const end = await new Promise<string | undefined>((resolve) => {
+        child.once("error", (e: NodeJS.ErrnoException) => resolve(e.code));
+        child.once("close", () => resolve("ran"));
+      });
+      expect([end, out]).toEqual(["bad_request", ""]);
+    }
+  });
+
+  // The runner runs as the member, who can send any value: the client keeps
+  // only a finite number >= 0 (a forged one can only lower the base, which
+  // raises the member's own count).
+  // MUTANT: the client passes the field on unchecked.
+  it("passes on only a finite, non-negative restored cost", async () => {
+    let answer = "";
+    await fakeRunner((socket) => {
+      socket.once("data", () => {
+        socket.write(
+          encodeFrame(
+            FRAME_JSON,
+            Buffer.from(
+              `{"type":"spawned","pid":1,"restoredCostUSD":${answer}}`,
+            ),
+          ),
+        );
+        socket.end(encodeJson({ type: "exit", code: 0, signal: null }));
+      });
+    });
+    const seen: (number | null)[] = [];
+    for (answer of ["-1", "1e999", '"2"', "{}", "2.5"]) {
+      const child = new RunnerChild(
+        socketPath,
+        ["x"],
+        {},
+        {
+          costState: { path: join(dir, "t.jsonl"), sessionId: "s" },
+          onRestoredCost: (cost) => seen.push(cost),
+        },
+      );
+      await new Promise((resolve) => child.once("close", resolve));
+    }
+    expect(seen).toEqual([null, null, null, null, 2.5]);
   });
 
   it("drains late input after the exit report until the peer closes", async () => {

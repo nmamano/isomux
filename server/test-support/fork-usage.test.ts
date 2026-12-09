@@ -19,7 +19,7 @@
 // Zero LLM calls.
 
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
-import { mkdirSync, truncateSync, writeFileSync } from "fs";
+import { mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
 import { STATE_ROOT } from "../config.ts";
 import { removeStateDir } from "./temp-state.ts";
@@ -31,6 +31,7 @@ import {
   persistSessionFork,
   accumulateSessionUsage,
   rollSessionUsageOnResume,
+  setRestoredResumeCost,
   type PersistedUsage,
   type RestoredCostUSD,
 } from "../persistence.ts";
@@ -38,6 +39,7 @@ import {
   accumulateRunSessionUsage,
   loadRunSessionsMap,
   rollRunSessionUsageOnResume,
+  setRunRestoredResumeCost,
 } from "../cronjob-persistence.ts";
 import { readAgentUsage } from "../usage-report.ts";
 import { createCronjobManager } from "../cronjob-manager.ts";
@@ -50,6 +52,10 @@ import {
   setTestManagedOfficeEnv,
 } from "./managed-office-env.ts";
 import { FakeBackend } from "./fake-backend.ts";
+import type {
+  BackendSession,
+  CreateSessionOptions,
+} from "../backends/types.ts";
 import type { EventHandler } from "../internal-types.ts";
 import type { CronjobRun, LogEntry, RoomWire } from "../../shared/types.ts";
 
@@ -251,18 +257,22 @@ const tok = {
 const LEDGERS = [
   {
     name: "agent",
-    acc: (sid: string, cost: number) =>
-      accumulateSessionUsage("agent-base", sid, tok, cost),
+    acc: (sid: string, cost: number, tokens = tok) =>
+      accumulateSessionUsage("agent-base", sid, tokens, cost),
     roll: (sid: string, restored: RestoredCostUSD) =>
       rollSessionUsageOnResume("agent-base", sid, restored),
+    refine: (sid: string, restored: number) =>
+      setRestoredResumeCost("agent-base", sid, restored),
     entry: (sid: string) => loadSessionsMap("agent-base")[sid],
   },
   {
     name: "cron run",
-    acc: (sid: string, cost: number) =>
-      accumulateRunSessionUsage("job-base", "run-base", sid, tok, cost),
+    acc: (sid: string, cost: number, tokens = tok) =>
+      accumulateRunSessionUsage("job-base", "run-base", sid, tokens, cost),
     roll: (sid: string, restored: RestoredCostUSD) =>
       rollRunSessionUsageOnResume("job-base", "run-base", sid, restored),
+    refine: (sid: string, restored: number) =>
+      setRunRestoredResumeCost("job-base", "run-base", sid, restored),
     entry: (sid: string) => loadRunSessionsMap("job-base", "run-base")[sid],
   },
 ];
@@ -324,6 +334,67 @@ for (const L of LEDGERS) {
       L.roll("l", "last-reported"); // run 3 ends before any turn
       L.acc("l", 15); // run 4 reports 12 + 3
       expect(lifetimeCost("l")).toBe(15);
+    });
+
+    // Task a68f2849: the roll records the last report ("last-reported"), and
+    // the cost the CLI restores is read after it, on the agent's host, before
+    // the run's first report. The task's own case: a run reports 1 and is
+    // killed before its cost-state (0); the CLI counts on from 0.
+    // MUTANT: the refine does nothing (run 2 counts 0: the re-anchor).
+    it("counts the spend after a kill once the restored cost is read after the roll", () => {
+      L.acc("f", 1);
+      L.roll("f", "last-reported");
+      L.refine("f", 0);
+      L.acc("f", 1); // run 2 reports 0 + 1
+      expect(L.entry("f").usage?.costUSD).toBe(1);
+      expect(lifetimeCost("f")).toBe(2);
+    });
+
+    // MUTANT: the refine takes the restored cost as the base without the
+    // lower of it and the last report (run 2 counts 0 of its 2).
+    it("never raises the base above the last report", () => {
+      L.acc("h", 10);
+      L.roll("h", "last-reported");
+      L.refine("h", 15);
+      L.acc("h", 12); // run 2 reports 10 + 2
+      expect(lifetimeCost("h")).toBe(12);
+    });
+
+    // A refine that comes after the run's first report (it cannot through
+    // the spawn's order) changes nothing: the report already counted from
+    // the recorded base.
+    // MUTANT: the refine ignores the run's usage (base 0: run 2 counts 13).
+    it("keeps the base once the run has reported", () => {
+      L.acc("r", 10);
+      L.roll("r", "last-reported");
+      L.acc("r", 12);
+      L.refine("r", 0);
+      expect(L.entry("r").usage?.costUSD).toBe(2);
+      L.acc("r", 13);
+      expect(L.entry("r").usage?.costUSD).toBe(3);
+      expect(lifetimeCost("r")).toBe(13);
+    });
+
+    // The roll keeps a run's all-zero usage in place (nothing to roll), so
+    // "no usage yet" must include it.
+    // MUTANT: the refine skips any entry whose usage is set (base stays 5,
+    // run 3's report re-anchors and counts 0).
+    it("refines after a run whose usage is all zero", () => {
+      const none = { ...tok, inputTokens: 0, outputTokens: 0 };
+      L.acc("z", 5);
+      L.roll("z", "last-reported");
+      L.acc("z", 5, none); // run 2 reports 5 + 0, no tokens
+      expect(L.entry("z").usage).toEqual(usage(0, 0, 0, 0, 0));
+      L.roll("z", "last-reported");
+      L.refine("z", 2); // the CLI counts on from 2
+      L.acc("z", 3); // run 3 reports 2 + 1
+      expect(L.entry("z").usage?.costUSD).toBe(1);
+      expect(lifetimeCost("z")).toBe(6);
+    });
+
+    it("creates no entry for a session it does not know", () => {
+      L.refine("unknown", 1);
+      expect(L.entry("unknown")).toBeUndefined();
     });
 
     it("counts only new growth on an entry an earlier version kept", () => {
@@ -618,12 +689,33 @@ describe("B2 resume -> roll usage + replay ancestors (Phase 1.4a)", () => {
   });
 });
 
-describe("B2 resume reads the Claude cost-state", () => {
-  it("counts each run once: from the transcript's cost-state, else from the last report", async () => {
+// Task a68f2849: the roll no longer reads the transcript. It records the last
+// report, and the backend gives the cost the CLI restores through
+// onRestoredCost, read on the agent's host after the resume step and before
+// the CLI starts. This backend answers like the local Claude backend: inside
+// resumeSession, before it returns.
+class RestoringBackend extends FakeBackend {
+  // What the next resumes restore, in order; none left: no call.
+  restores: (number | null)[] = [];
+  override resumeSession(
+    sessionId: string,
+    opts: CreateSessionOptions,
+  ): BackendSession {
+    if (this.restores.length > 0) opts.onRestoredCost?.(this.restores.shift()!);
+    return super.resumeSession(sessionId, opts);
+  }
+}
+
+describe("B2 a resumed Claude session counts on from the cost its backend restores", () => {
+  // MUTANTS: the roll still reads the transcript (base 0 from the stale row:
+  // run 2 counts 2); onRestoredCost not wired (base 1.5: run 2 counts 0.5);
+  // null refines to 0 (run 3 counts 2.5); the callback of a replaced session
+  // still refines (run 5 counts 1).
+  it("refines the base from the backend's restored cost, keeps the last report on null, and ignores a replaced session", async () => {
     wireClaudeConfigDir();
     // Raw cumulative totals, as the CLI reports them.
-    const costs = [1.5, 2, 2.5];
-    const fake = new FakeBackend({
+    const costs = [1.5, 2, 2.5, 1, 1];
+    const fake = new RestoringBackend({
       session: {
         onSend: (_t, _a, s) =>
           s.completeTurn({
@@ -643,15 +735,11 @@ describe("B2 resume reads the Claude cost-state", () => {
       undefined,
       "room-a",
     ))!;
+    expect(info.agentType).toBe("claude");
     const sid = () => fake.sessionForAgent(info.id)!.sessionId;
     const entry = () => loadSessionsMap(info.id)[sid()];
     const lifetimeCost = () =>
       (entry().priorRunsUsage?.costUSD ?? 0) + (entry().usage?.costUSD ?? 0);
-    const transcript = () =>
-      join(
-        claudeProjectDir(info.cwd, { CLAUDE_CONFIG_DIR: claudeHome() }),
-        `${sid()}.jsonl`,
-      );
     const turn = async (text: string, cost: number) => {
       await mgr.sendMessage(info.id, text);
       await waitUntil(
@@ -662,50 +750,66 @@ describe("B2 resume reads the Claude cost-state", () => {
     };
     const resume = async () => {
       const id = sid();
+      const count = fake.resumeSessionCount;
       await mgr.resume(info.id, id);
       await waitUntil(
-        () => loadSessionsMap(info.id)[id]?.usage === undefined,
+        () =>
+          fake.resumeSessionCount === count + 1 &&
+          loadSessionsMap(info.id)[id]?.usage === undefined,
         2000,
         "usage rolled",
       );
     };
 
     await turn("hi", 1.5);
+    // A transcript the office can read, with a row the CLI will not restore
+    // from: the roll must not take it.
     seedClaudeSession(info.cwd, sid());
-    // Run 1 was killed: its last cost-state (1.25) is below its last report
-    // (1.5). The CLI counts on from 1.25. Another session's row comes last.
     writeFileSync(
-      transcript(),
-      [
-        { type: "user", uuid: "u1", message: { content: '"cost-state"' } },
-        { type: "cost-state", sessionId: sid(), totalCostUSD: 0.5 },
-        { type: "assistant", uuid: "u2" },
-        { type: "cost-state", sessionId: sid(), totalCostUSD: 1.25 },
-        { type: "cost-state", sessionId: "other-session", totalCostUSD: 7 },
-      ]
-        .map((l) => JSON.stringify(l))
-        .join("\n") + "\n",
+      join(
+        claudeProjectDir(info.cwd, { CLAUDE_CONFIG_DIR: claudeHome() }),
+        `${sid()}.jsonl`,
+      ),
+      JSON.stringify({
+        type: "cost-state",
+        sessionId: sid(),
+        totalCostUSD: 0,
+      }) + "\n",
     );
+    // Run 1 was killed: the CLI restores 1.25, below its last report (1.5).
+    fake.restores.push(1.25);
     await resume();
     await turn("again", 2); // 1.25 + 0.75
     expect(entry().usage?.costUSD).toBe(0.75);
     expect(lifetimeCost()).toBe(2.25);
 
-    // The cost-state is out of the reader's window (a sparse 65 MiB tail):
-    // the base is what run 2 last reported (2).
-    writeFileSync(
-      transcript(),
-      JSON.stringify({
-        type: "cost-state",
-        sessionId: sid(),
-        totalCostUSD: 2,
-      }) + "\n",
-    );
-    truncateSync(transcript(), 65 * 1024 * 1024);
+    // The host could not read the transcript: the base is the last report.
+    fake.restores.push(null);
     await resume();
     await turn("third", 2.5); // 2 + 0.5
     expect(entry().usage?.costUSD).toBe(0.5);
     expect(lifetimeCost()).toBe(2.75);
+
+    // The task's case: killed before any cost-state of run 3 (the CLI
+    // restores 0), and the next turn costs 1.
+    fake.restores.push(0);
+    await resume();
+    await turn("fourth", 1);
+    expect(entry().usage?.costUSD).toBe(1);
+    expect(lifetimeCost()).toBe(3.75);
+
+    // Two resumes in a row (the last report is 1): the first session's
+    // answer comes after the second one replaced it, and must not count.
+    await resume();
+    const replaced = fake.lastSession!.opts.onRestoredCost;
+    await resume();
+    const current = fake.lastSession!.opts.onRestoredCost;
+    expect([typeof replaced, typeof current]).toEqual(["function", "function"]);
+    current!(0.5);
+    replaced!(0);
+    await turn("fifth", 1); // 0.5 + 0.5
+    expect(entry().usage?.costUSD).toBe(0.5);
+    expect(lifetimeCost()).toBe(4.25);
   });
 });
 
