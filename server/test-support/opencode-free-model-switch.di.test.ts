@@ -16,6 +16,7 @@ import {
 } from "../../shared/types.ts";
 import { createAgentManager } from "../agent-manager.ts";
 import type { NormalizedEvent } from "../backends/types.ts";
+import { STREAM_ENDED_MID_TURN } from "../backend-failure-text.ts";
 import { STATE_ROOT } from "../config.ts";
 
 const ROOM: RoomWire = {
@@ -55,7 +56,7 @@ function deferred(): Deferred {
   return { promise, resolve };
 }
 
-async function harness() {
+async function harness(opts: { abortInPlace?: boolean } = {}) {
   const backend = {
     // A turn on one of these models ends as the OpenCode transport ends a
     // provider's "Model is unavailable".
@@ -65,12 +66,17 @@ async function harness() {
     flagged: true,
     // What the refused turn emitted before its end.
     before: [] as NormalizedEvent[],
+    error: "The provider `opencode` refused the request.",
+    providerRefusal: false,
+    hold: false,
   };
   const fake = new FakeBackend({
     storedSessionState: "durable",
     capabilities: { ...DEFAULT_AGENT_CAPABILITIES, topicGen: false },
     session: {
+      abortInPlace: opts.abortInPlace ?? false,
       onSend: (_text, _attachments, session) => {
+        if (backend.hold) return;
         if (!backend.refused.has(session.opts.modelFamily)) {
           session.completeTurn({ text: "answered" });
           return;
@@ -80,7 +86,10 @@ async function harness() {
           {
             kind: "turn_completed",
             status: "failed",
-            error: "The provider `opencode` refused the request.",
+            error: backend.error,
+            ...(backend.providerRefusal
+              ? { providerRefusal: true as const }
+              : {}),
             ...(backend.flagged
               ? { pickModel: true as const, modelUnavailable: true as const }
               : {}),
@@ -192,6 +201,8 @@ describe("an agent the office seeded on a free model", () => {
           ? Promise.resolve(null)
           : Promise.reject(new Error("discovery failed"));
       const id = await h.spawn({ seeded: true });
+      expect(h.mgr.getAgent(id)?.agentType).toBe("opencode");
+      expect(h.mgr.getAgent(id)?.officeFreeModel).toBe(SEEDED);
       await h.mgr.sendMessage(id, "alpha message", "tester");
       await waitUntil(() => h.logs(id, "error").length > 0, "error line");
       await sleep(50);
@@ -201,6 +212,53 @@ describe("an agent the office seeded on a free model", () => {
       expect(h.mgr.getAgent(id)?.modelFamily).toBe(SEEDED);
       expect(h.mgr.getAgent(id)?.officeFreeModel).toBe(SEEDED);
       expect(h.switchLines(id)).toEqual([]);
+      expect(h.mgr.getAgent(id)?.state).toBe("error");
+      expect(h.logs(id, "error")[0].metadata?.providerLogins).toEqual([
+        "claude",
+        "codex",
+      ]);
+    });
+  }
+
+  for (const failure of [
+    {
+      name: "a provider refusal",
+      error: "The provider refused this free model.",
+      providerRefusal: true,
+      keepsRaw: false,
+    },
+    {
+      name: "a transport failure with no answer",
+      error: "OpenCode turn failed (TimeoutError; HTTP status: 504).",
+      providerRefusal: false,
+      keepsRaw: false,
+    },
+    {
+      name: "a stream end with its diagnostic",
+      error: STREAM_ENDED_MID_TURN,
+      providerRefusal: false,
+      keepsRaw: true,
+    },
+  ] as const) {
+    it(`offers sign-in choices after ${failure.name}`, async () => {
+      const h = await harness();
+      h.backend.flagged = false;
+      h.backend.error = failure.error;
+      h.backend.providerRefusal = failure.providerRefusal;
+      const id = await h.spawn({ seeded: true });
+
+      expect(h.mgr.getAgent(id)?.agentType).toBe("opencode");
+      expect(h.mgr.getAgent(id)?.officeFreeModel).toBe(SEEDED);
+      void h.mgr.sendMessage(id, "alpha message", "tester");
+      await waitUntil(() => h.logs(id, "error").length > 0, "error line");
+
+      expect(h.logs(id, "error")).toHaveLength(1);
+      const error = h.logs(id, "error")[0];
+      expect(error.metadata?.providerLogins).toEqual(["claude", "codex"]);
+      expect(error.metadata?.openCodeFreeLimit).toBeUndefined();
+      expect(error.metadata?.backendFailureRaw).toBe(
+        failure.keepsRaw ? failure.error : undefined,
+      );
       expect(h.mgr.getAgent(id)?.state).toBe("error");
     });
   }
@@ -214,6 +272,32 @@ describe("an agent the office seeded on a free model", () => {
     expect(h.search.calls).toEqual([]);
     expect(h.mgr.getAgent(id)?.modelFamily).toBe(SEEDED);
     expect(h.mgr.getAgent(id)?.state).toBe("error");
+  });
+
+  it("does not add sign-in choices to a failed turn while a hot abort is dirty", async () => {
+    const h = await harness({ abortInPlace: true });
+    h.backend.hold = true;
+    const id = await h.spawn({ seeded: true });
+    expect(h.mgr.getAgent(id)?.agentType).toBe("opencode");
+    expect(h.mgr.getAgent(id)?.officeFreeModel).toBe(SEEDED);
+    void h.mgr.sendMessage(id, "alpha message", "tester");
+    await waitUntil(() => h.sends(id).length === 1, "turn sent");
+
+    const session = h.fake.sessions.find((item) => item.opts.agentId === id)!;
+    session.abort = async () => {
+      session.push({
+        kind: "turn_completed",
+        status: "failed",
+        error: "The backend ended during Stop.",
+        modelUnavailable: true,
+      });
+    };
+    expect(await h.mgr.abort(id)).toEqual({ ok: true });
+
+    expect(h.mgr.getAgent(id)?.officeFreeModel).toBe(SEEDED);
+    expect(h.search.calls).toEqual([]);
+    expect(h.logs(id, "error")).toHaveLength(1);
+    expect(h.logs(id, "error")[0].metadata?.providerLogins).toBeUndefined();
   });
 
   // A resend would run the turn's tools a second time.
@@ -355,6 +439,7 @@ describe("an agent whose model a member chose", () => {
     expect(h.search.calls).toEqual([]);
     expect(h.mgr.getAgent(id)?.modelFamily).toBe(SEEDED);
     expect(h.sends(id)).toHaveLength(1);
+    expect(h.logs(id, "error")[0].metadata?.providerLogins).toBeUndefined();
   });
 
   it("is the member's after any model change, even back to the seeded model; other edits keep the mark", async () => {

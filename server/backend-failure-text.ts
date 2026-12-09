@@ -212,12 +212,16 @@ export function deathCouldBeServerStop(raw: string): boolean {
   );
 }
 
-// Convenience for the log-entry metadata blob: undefined when nothing was
-// rewritten, so an unchanged entry doesn't carry a redundant copy of itself.
+// Convenience for the log-entry metadata blob, with `extra` merged in:
+// undefined when nothing was rewritten and `extra` is empty, so an unchanged
+// entry doesn't carry a redundant copy of itself.
 export function backendFailureMeta(
   failure: BackendFailureText,
+  extra: Record<string, unknown> = {},
 ): Record<string, unknown> | undefined {
-  return failure.raw === undefined
-    ? undefined
-    : { backendFailureRaw: failure.raw };
+  const meta =
+    failure.raw === undefined
+      ? extra
+      : { backendFailureRaw: failure.raw, ...extra };
+  return Object.keys(meta).length > 0 ? meta : undefined;
 }

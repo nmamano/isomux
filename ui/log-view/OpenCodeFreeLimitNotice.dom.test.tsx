@@ -52,7 +52,14 @@ const agent = {
 async function show(
   viewer: { userId: string; role: "owner" | "member" },
   providerLogins?: ("claude" | "codex")[],
+  entry: { kind?: "system" | "error"; openCodeFreeLimit?: boolean } = {},
 ) {
+  const metadata = {
+    ...(entry.openCodeFreeLimit === false
+      ? {}
+      : { openCodeFreeLimit: true as const }),
+    ...(providerLogins ? { providerLogins } : {}),
+  };
   const view = render(
     createElement(StoreProvider, {
       children: createElement(LogView, {
@@ -62,12 +69,9 @@ async function show(
             id: "free-limit",
             agentId: agent.id,
             timestamp: Date.now(),
-            kind: "system" as const,
+            kind: entry.kind ?? "system",
             content: "OpenCode's free usage limit is used up.",
-            metadata: {
-              openCodeFreeLimit: true,
-              ...(providerLogins ? { providerLogins } : {}),
-            },
+            metadata,
           },
         ],
         onBack: () => {},
@@ -126,6 +130,16 @@ it("tells anyone else to ask the office owner, with no card", async () => {
     "claude",
     "codex",
   ]);
+  expect(shown.cards).toEqual([]);
+  expect(shown.asks).toBe(1);
+});
+
+it("asks a non-owner to contact an office owner under an error entry with sign-in choices", async () => {
+  const shown = await show(
+    { userId: "visitor", role: "member" },
+    ["claude", "codex"],
+    { kind: "error", openCodeFreeLimit: false },
+  );
   expect(shown.cards).toEqual([]);
   expect(shown.asks).toBe(1);
 });

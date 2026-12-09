@@ -49,6 +49,8 @@ and the seed keeps the preferred model. A turn it refuses on an agent with
 no OpenCode key shows a notice in place of the error; on these two agents
 the notice carries a card for the agent's owner that switches the agent to
 Claude or Codex, or signs in to one first, and their topic is not generated for an hour after it.
+Any other failed turn on these two agents (another refusal, a timeout, no
+free model that answers) carries the same card under its error line.
 Seeds from before the mark get it once, at the first boot after the update,
 when they still run on a past free default (`PAST_FREE_DEFAULT_MODELS`).
 Permission mode is

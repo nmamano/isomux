@@ -277,6 +277,7 @@ import {
 } from "./office-login-sync.ts";
 import {
   createOpenCodeFreeLimit,
+  freeModelSignInCards,
   type OpenCodeFreeLimit,
 } from "./opencode-free-limit.ts";
 import { OpenCodeFreeLimitError } from "./backends/opencode/errors.ts";
@@ -4578,17 +4579,17 @@ export function createAgentManager(deps: ManagerDeps) {
               if (managed && ev.status === "failed")
                 checkMemberFolder(agentId, managed);
               if (!silentEnd) {
-                const meta = backendFailureMeta(failure);
+                const meta = backendFailureMeta(failure, {
+                  ...(ev.pickModel ? { pickModel: true } : {}),
+                  // No free model answered: the free-limit notice's cards.
+                  ...(ev.status === "failed" && !isHotAbortDirty
+                    ? freeModelSignInCards(managed?.info)
+                    : {}),
+                });
                 writeUnlessServerStop(
                   agentId,
                   typeof errorText === "string" ? errorText : "",
-                  () =>
-                    addLogEntry(
-                      agentId,
-                      "error",
-                      failure.text,
-                      ev.pickModel ? { ...meta, pickModel: true } : meta,
-                    ),
+                  () => addLogEntry(agentId, "error", failure.text, meta),
                 );
               }
               if (ev.goneModel) setGoneModel(agentId, ev.goneModel);
@@ -4722,19 +4723,16 @@ export function createAgentManager(deps: ManagerDeps) {
         // The cards give the fix, so that notice names only the limit.
         if (ev.freeLimit?.keyless) {
           managed.turnFlags.freeLimitNotice = true;
-          const cards = managed.info.officeFreeModel !== undefined;
+          const cards = freeModelSignInCards(managed.info);
           addLogEntry(
             agentId,
             "system",
             msg(
-              cards
+              cards.providerLogins
                 ? "systemEntries.openCodeFreeLimitCard"
                 : "systemEntries.openCodeFreeLimit",
             ),
-            {
-              openCodeFreeLimit: true,
-              ...(cards ? { providerLogins: ["claude", "codex"] } : {}),
-            },
+            { openCodeFreeLimit: true, ...cards },
           );
           break;
         }

@@ -2835,9 +2835,10 @@ export function LogView({
                   const providerLogin = entry.metadata?.providerLogin;
                   const ownEngine =
                     providerLogin === "codex" || providerLogin === "claude";
-                  // The OpenCode free usage limit notice on an office free
-                  // model: a row per engine to switch the agent to, with no
-                  // new conversation, which would stay on the same free model.
+                  // The OpenCode free usage limit notice, or a failed turn, on
+                  // an office free model: a row per engine to switch the agent
+                  // to, with no new conversation, which would stay on the same
+                  // free model.
                   const providers: readonly ProviderAccountProvider[] =
                     ownEngine
                       ? [providerLogin]
@@ -2879,9 +2880,7 @@ export function LogView({
                             )}
                           </div>
                         ) : (
-                          entry.metadata?.openCodeFreeLimit === true && (
-                            <AskOfficeOwnerLine />
-                          )
+                          !ownEngine && <AskOfficeOwnerLine />
                         ))}
                     </>
                   );
