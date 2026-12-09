@@ -474,6 +474,12 @@ function seedMembersChat(now: number): void {
         14,
         "great. Support sent the calendar import bug to Dev",
       ),
+      ...roomPost(
+        "jonas",
+        "Android",
+        1,
+        "new phone, so I tried to sign in with my work email. Maya, can you let it through?",
+      ),
     ]);
   const side = state.rooms.find((r) => r.name === "Side Projects");
   if (side)
@@ -2406,9 +2412,13 @@ function askOpened(
   askId: string,
   prompt: string,
   options: string[] = [],
+  recommended?: string,
 ): DemoLogEntry[] {
-  const query = options
-    .map((o, i) => `${i ? "&" : "?"}option=${encodeURIComponent(o)}`)
+  const query = [
+    ...options.map((o) => `option=${encodeURIComponent(o)}`),
+    ...(recommended ? [`recommended=${encodeURIComponent(recommended)}`] : []),
+  ]
+    .map((part, i) => `${i ? "&" : "?"}${part}`)
     .join("");
   return ran(
     toolId,
@@ -2451,17 +2461,21 @@ const DEMO_LOGS: { agentName: string; entries: DemoLogEntry[] }[] = [
         content:
           "One thing is blocked: the Slack reconnect fix waits for Dev Reviewer 1, who asked for a test with a slow network. Everything else for 2.0 is on track:\n\n- **Slack reconnect** (Dev Worker 1): fix ready, in review, QA Tester checks it on a phone\n- **Annual billing** (Dev Worker 2): checkout done, emails next\n- **Reset link** (from Security): P1, next free worker\n- **Outlook import** (from Support): triaged, not started\n\nThe release-dashboard app has the details. I opened a few asks below for the launch.",
       },
-      ...ran(
+      ...askOpened(
         "tool-dev-pm-1",
-        "curl -s -X POST \"localhost:4000/api/agents/demo-dev-pm/asks\" -H \"Authorization: Bearer $ISOMUX_AGENT_TOKEN\" -H 'Content-Type: text/plain' --data-binary @- <<'EOF'\nCan I move the 2.0 launch to Thursday?\nEOF",
-        '{"id":"dea0ac01","agentId":"demo-dev-pm","member":"Maya"}',
-        300,
+        "Dev PM",
+        "dea0ac01",
+        "Can I move the 2.0 launch from Tuesday to Thursday? The Slack reconnect fix needs two more days in review. Thursday ships it with the fix; Tuesday ships it without.",
+        ["Move to Thursday", "Keep Tuesday"],
+        "Move to Thursday",
       ),
-      ...ran(
+      ...askOpened(
         "tool-dev-pm-3",
-        "curl -s -X POST \"localhost:4000/api/agents/demo-dev-pm/asks?option=Dev%20Worker%201&option=Dev%20Worker%202\" -H \"Authorization: Bearer $ISOMUX_AGENT_TOKEN\" -H 'Content-Type: text/plain' --data-binary @- <<'EOF'\nWho takes the Outlook import bug, Dev Worker 1 or Dev Worker 2?\nEOF",
-        '{"id":"dea0ac03","agentId":"demo-dev-pm","member":"Maya"}',
-        300,
+        "Dev PM",
+        "dea0ac03",
+        "Who takes the Outlook import bug, Dev Worker 1 or Dev Worker 2?",
+        ["Dev Worker 1", "Dev Worker 2"],
+        "Dev Worker 2",
       ),
       ...messageTo(
         "tool-dev-pm-5",
@@ -2586,6 +2600,7 @@ const DEMO_LOGS: { agentName: string; entries: DemoLogEntry[] }[] = [
         "dea0ac10",
         "The 2.0 blog post is ready. Publish it Thursday at 9 AM with the launch?",
         ["Publish Thursday", "Hold it"],
+        "Publish Thursday",
       ),
       {
         kind: "text",
@@ -2689,6 +2704,7 @@ const DEMO_LOGS: { agentName: string; entries: DemoLogEntry[] }[] = [
         "dea0ac15",
         "No proof yet: 15 approaches hit a known barrier. Keep the other 15 going, or stop and write up what we learned?",
         ["Keep going", "Write it up"],
+        "Keep going",
       ),
       {
         kind: "text",
@@ -2737,6 +2753,7 @@ const DEMO_LOGS: { agentName: string; entries: DemoLogEntry[] }[] = [
         "dea0ac14",
         "Kai asks for a 30-minute call this week. Send him Thursday at 2 PM?",
         ["Send Thursday 2 PM", "Pick another time"],
+        "Send Thursday 2 PM",
       ),
       {
         kind: "text",
@@ -2785,6 +2802,7 @@ const DEMO_LOGS: { agentName: string; entries: DemoLogEntry[] }[] = [
         "dea0ac16",
         "Book the nonstop flights to Lisbon, March 27 to April 4, for 4 people, $2,940 in total? The hold ends tomorrow at 6 PM.",
         ["Book it", "Not yet"],
+        "Book it",
       ),
       {
         kind: "text",
@@ -2864,6 +2882,7 @@ const DEMO_LOGS: { agentName: string; entries: DemoLogEntry[] }[] = [
         "dea0ac12",
         "Book the usual restaurant for Mom's birthday, Saturday at 7 PM, for 6 people?",
         ["Book it", "Not yet"],
+        "Book it",
       ),
       {
         kind: "text",
@@ -2902,6 +2921,7 @@ const DEMO_LOGS: { agentName: string; entries: DemoLogEntry[] }[] = [
         "dea0ac17",
         "Dad's printer lost its address again. Can I give it a fixed address on the home router?",
         ["Yes", "Not now"],
+        "Yes",
       ),
     ],
   },
@@ -3230,7 +3250,9 @@ function demoAutomate(body: unknown): { automate?: string } {
 // name the viewer.
 let demoAsks: AskMemberWire[] | null = null;
 const DEMO_UNKNOWN_EMAIL_ASK = "dea0ac0c";
-const DEMO_UNKNOWN_EMAIL = "someone@example.com";
+// Jonas's work address: he is a member with no sign-in email yet, and his
+// post in the AntiFeed Support room chat says why he typed it.
+const DEMO_UNKNOWN_EMAIL = "jonas@antifeed.example";
 
 function demoAskEntries(): AskMemberWire[] {
   if (demoAsks) return demoAsks;
@@ -3241,18 +3263,23 @@ function demoAskEntries(): AskMemberWire[] {
       id: "dea0ac01",
       agentId: "demo-dev-pm",
       memberUserId: member,
-      prompt: "Can I move the 2.0 launch to Thursday?",
+      prompt:
+        "Can I move the 2.0 launch from Tuesday to Thursday? The Slack reconnect fix needs two more days in review. Thursday ships it with the fix; Tuesday ships it without.",
       createdAt: now - 2 * 60 * 60_000,
       updatedAt: now - 2 * 60 * 60_000,
+      options: ["Move to Thursday", "Keep Tuesday"],
+      recommended: "Move to Thursday",
     },
     {
       id: "dea0ac02",
       agentId: "demo-dev-pm",
       memberUserId: member,
       prompt:
-        'Two versions of the 2.0 announcement are ready. The short one leads with rules and fits the in-app banner; the long one walks through every change and suits the newsletter. Which one goes out Thursday? Reply "short" or "long", or tell me what to change. I\'ll hold the release notes until you pick, since their first line depends on it.',
+        "Two versions of the 2.0 announcement are ready. The short one leads with rules and fits the in-app banner; the long one walks through every change and suits the newsletter. Which one goes out Thursday? I recommend the short one: most users see the banner, not the newsletter. I'll hold the release notes until you pick, since their first line depends on it.",
       createdAt: now - 40 * 60_000,
       updatedAt: now - 40 * 60_000,
+      options: ["Short one", "Long one"],
+      recommended: "Short one",
     },
     {
       id: "dea0ac03",
@@ -3282,10 +3309,11 @@ function demoAskEntries(): AskMemberWire[] {
       id: "dea0ac06",
       agentId: "demo-dev-pm",
       memberUserId: member,
-      prompt: "Sign in to Linear so I can file the 2.0 follow-ups.",
+      prompt: "Sign in to Linear so I can file the 6 follow-ups for 2.0.",
       createdAt: now - 3 * 60_000,
       updatedAt: now - 3 * 60_000,
       link: "/integrations/mcp",
+      options: ["Done"],
     },
     // An action ask (task 0b53ff37): a WhatsApp chat routed to Support. Two
     // chats match, so the card asks the viewer to pick one.
@@ -3294,7 +3322,7 @@ function demoAskEntries(): AskMemberWire[] {
       agentId: "demo-support",
       memberUserId: member,
       prompt:
-        "Can I follow the AntiFeed beta group on WhatsApp? I'll draft each reply for you to send.",
+        "Can I follow the AntiFeed Beta Testers group on WhatsApp? Testers report bugs there and often wait hours for an answer. I'll draft each reply for you to send.",
       createdAt: now - 2 * 60_000,
       updatedAt: now - 2 * 60_000,
       step: {
@@ -3310,7 +3338,7 @@ function demoAskEntries(): AskMemberWire[] {
       agentId: "demo-support",
       memberUserId: member,
       prompt:
-        "Can I take the bug reports channel on Discord? I'll draft each reply for you to send.",
+        "Can I take the #bug-reports channel on Discord? Most posts there are user questions, not bugs. I'll draft each reply for you to send.",
       createdAt: now - 60_000,
       updatedAt: now - 60_000,
       step: {
@@ -3326,7 +3354,7 @@ function demoAskEntries(): AskMemberWire[] {
       agentId: "demo-support",
       memberUserId: member,
       prompt:
-        "Can I take Sam's Telegram chat? I'll draft each reply for you to send.",
+        "Can I take Sam Rivera's Telegram chat? Sam is a beta tester and sends a few support questions each day. I'll draft each reply for you to send.",
       createdAt: now - 45_000,
       updatedAt: now - 45_000,
       step: {
@@ -3343,7 +3371,7 @@ function demoAskEntries(): AskMemberWire[] {
       agentId: "demo-dev-pm",
       memberUserId: member,
       prompt:
-        "Can you give Marco his own OS user? His agents then cannot read the office's files.",
+        "Can you give Marco his own OS user? His Hiking Maps agents can read AntiFeed's files now.",
       createdAt: now - 30_000,
       updatedAt: now - 30_000,
       step: {
@@ -3361,8 +3389,8 @@ function demoAskEntries(): AskMemberWire[] {
       memberUserId: member,
       prompt:
         "Someone asked to sign in with an email no member has.\n\nAnyone can type any address on the sign-in page: Isomux did not check that this person owns it.",
-      createdAt: now - 20_000,
-      updatedAt: now - 20_000,
+      createdAt: now - 2 * 60_000,
+      updatedAt: now - 2 * 60_000,
       priority: "P2",
       office: { feature: "unknown-email", name: "Email sign-in" },
       unknownEmailCard: true,
@@ -3374,7 +3402,7 @@ function demoAskEntries(): AskMemberWire[] {
       agentId: "demo-dev-pm",
       memberUserId: member,
       prompt:
-        "Can you set Marco's sign-in email? He wants to sign in from his laptop.",
+        "Can you set Marco's sign-in email? He wants to sign in from his new laptop.",
       createdAt: now - 25_000,
       updatedAt: now - 25_000,
       step: {
@@ -3388,18 +3416,24 @@ function demoAskEntries(): AskMemberWire[] {
       id: "dea0ac04",
       agentId: "demo-dev-reviewer-1",
       memberUserId: member,
-      prompt: "Can the Slack reconnect fix ship without the slow-network test?",
+      prompt:
+        "Can the Slack reconnect fix ship without the slow-network test? QA Tester checked a slow network on a phone by hand, and Slack reconnected. Ship it: the fix goes out Thursday and I add the test next week. Wait: the fix waits one more day for the test.",
       createdAt: now - 15 * 60_000,
       updatedAt: now - 15 * 60_000,
+      options: ["Ship it", "Wait for the test"],
+      recommended: "Ship it",
     },
     // One from the second room, so the Asks tab shows two rooms.
     {
       id: "dea0ac05",
       agentId: "demo-hiking-maps",
       memberUserId: member,
-      prompt: "Can I delete the old test builds from the release bucket?",
+      prompt:
+        "Can I delete the old test builds from the release bucket? The 212 builds from before 1.3 take 38 GB and cost $9 a month. Released builds stay.",
       createdAt: now - 3 * 60 * 60_000,
       updatedAt: now - 3 * 60 * 60_000,
+      options: ["Delete them", "Keep them"],
+      recommended: "Delete them",
     },
     // The other departments and Maya's life outside work share the one Inbox.
     {
@@ -3484,9 +3518,11 @@ function demoAskEntries(): AskMemberWire[] {
       agentId: "demo-finances",
       memberUserId: member,
       prompt:
-        "Your car insurance renews on January 3 for 18% more. Should I get 3 quotes from other insurers?",
+        "Your car insurance renews on January 3 for 18% more. Can I get 3 quotes from other insurers? If none is cheaper, it renews as is.",
       createdAt: now - 4 * 60 * 60_000,
       updatedAt: now - 4 * 60 * 60_000,
+      options: ["Get 3 quotes", "Renew as is"],
+      recommended: "Get 3 quotes",
     },
   ];
   demoAsks = seeded.filter(demoAgentLive);

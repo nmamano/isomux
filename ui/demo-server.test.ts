@@ -9,6 +9,7 @@ import type {
 } from "../shared/contract-shapes.ts";
 import type {
   AgentInfo,
+  AskStep,
   CronjobListWire,
   CronjobRun,
   LogEntry,
@@ -43,6 +44,8 @@ import {
 } from "../shared/discord.ts";
 import { demoAppMockContent } from "./demo-app.ts";
 import { addRawListener, removeRawListener } from "./ws.ts";
+import { isomuxRequestForToolCall } from "./log-view/tool-call-groups.ts";
+import { isActionStep } from "../shared/action-steps.ts";
 
 function sumBucket(rows: UsageBucketWire[]): UsageBucketWire {
   return rows.reduce(
@@ -259,6 +262,113 @@ describe("demo office fixture", () => {
       if (hook.target.kind === "agent") refs.push(hook.target.agentId ?? "");
     const missing = refs.filter((id) => id !== "" && !live.has(id));
     expect(missing).toEqual([]);
+  });
+});
+
+// Task f86ef1b6: a visitor reads each ask on its own. An agent's ask that is
+// no action step offers options and starts its reply field on the agent's
+// pick (the recommended option, or a lone option such as Done for a step the
+// member does and reports), never on the card's plain "done". Each ask curl
+// a seeded chat shows opens that same ask, so the chat card and the Inbox
+// card agree. A fresh module: later tests in this file answer asks.
+describe("demo asks", () => {
+  type SeededAsk = {
+    id: string;
+    agentId: string;
+    prompt: string;
+    options?: string[];
+    recommended?: string;
+    step?: AskStep;
+  };
+
+  async function freshDemo(tag: string) {
+    const mod = (await import(`./demo-server.ts?${tag}`)) as DemoModule;
+    const asks = [
+      ...((await mod.demoApi("GET", "/api/asks")) as SeededAsk[]),
+      ...((await mod.demoApi("GET", "/api/asks/others")) as SeededAsk[]),
+    ];
+    return { mod, asks };
+  }
+
+  it("gives every agent's ask that is no action step options and a pick", async () => {
+    const { asks } = await freshDemo("asks-pick");
+    const decisions = asks.filter(
+      (a) => a.agentId !== "" && !(a.step && isActionStep(a.step)),
+    );
+    // The condition this test needs: the demo seeds such asks.
+    expect(decisions.length).toBeGreaterThan(0);
+    const unpicked = decisions
+      .filter((a) => {
+        const options = a.options ?? [];
+        if (options.length === 1) return false;
+        return a.recommended === undefined || !options.includes(a.recommended);
+      })
+      .map((a) => a.id);
+    expect(unpicked).toEqual([]);
+  });
+
+  it("opens in each seeded chat the same ask the Inbox shows", async () => {
+    const { mod, asks } = await freshDemo("asks-chat");
+    const byId = new Map(asks.map((a) => [a.id, a]));
+    const seen: ServerMessage[] = [];
+    const listen = (data: string) => seen.push(JSON.parse(data));
+    addRawListener(listen);
+    try {
+      mod.setDemoStill(true);
+      mod.sendInitialState();
+    } finally {
+      mod.setDemoStill(false);
+      removeRawListener(listen);
+    }
+    const entries = seen.flatMap((m) =>
+      m.type === "log_entry" ? [m.entry as LogEntry] : [],
+    );
+    const results = new Map(
+      entries
+        .filter((e) => e.kind === "tool_result")
+        .map((e) => [e.metadata?.toolUseId, e.content]),
+    );
+    const opened: { id: string; chat: Omit<SeededAsk, "id" | "agentId"> }[] =
+      [];
+    for (const e of entries) {
+      if (e.kind !== "tool_call") continue;
+      const req = isomuxRequestForToolCall(e.content, e.metadata?.input);
+      if (
+        req?.method !== "POST" ||
+        !/^\/api\/agents\/[^/]+\/asks(\?|$)/.test(req.path)
+      )
+        continue;
+      const query = new URLSearchParams(req.path.split("?")[1] ?? "");
+      const options = query.getAll("option");
+      const recommended = query.get("recommended");
+      const result = JSON.parse(
+        String(results.get(e.metadata?.toolId) ?? "{}"),
+      ) as { id?: string };
+      opened.push({
+        id: result.id ?? "",
+        chat: {
+          prompt: req.bodyFields?.find((f) => f.key === "text")?.value ?? "",
+          ...(options.length ? { options } : {}),
+          ...(recommended !== null ? { recommended } : {}),
+        },
+      });
+    }
+    // The condition this test needs: the seeded chats open asks.
+    expect(opened.length).toBeGreaterThan(0);
+    const inInbox = opened.map(({ id }) => {
+      const ask = byId.get(id);
+      return {
+        id,
+        ask: ask && {
+          prompt: ask.prompt,
+          ...(ask.options?.length ? { options: ask.options } : {}),
+          ...(ask.recommended !== undefined
+            ? { recommended: ask.recommended }
+            : {}),
+        },
+      };
+    });
+    expect(inInbox).toEqual(opened.map(({ id, chat }) => ({ id, ask: chat })));
   });
 });
 
