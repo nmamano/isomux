@@ -110,6 +110,85 @@ export const STATE_PATH_EXCLUSIONS: Readonly<Record<string, string>> = {
     "their scratch files there.",
 };
 
+// Variables that name a file a program writes: a key log, a history, a
+// trace, an index, or a config file a subcommand changes. A folder a program
+// writes below is not in this class. Each value a line gives one of these to
+// a command is a write target of that command, and a value the hook does not
+// know passes. "absolute": the program writes only an absolute value (git
+// writes 1, 2 and true to stderr). "list": a colon list of files.
+const FILE_WRITE_VARIABLES: Readonly<
+  Record<string, "any" | "absolute" | "list">
+> = {
+  SSLKEYLOGFILE: "any",
+  HISTFILE: "any",
+  LESSHISTFILE: "any",
+  GIT_INDEX_FILE: "any",
+  LD_DEBUG_OUTPUT: "any",
+  NODE_REPL_HISTORY: "any",
+  PYTHON_HISTORY: "any",
+  PSQL_HISTORY: "any",
+  MYSQL_HISTFILE: "any",
+  SQLITE_HISTORY: "any",
+  REDISCLI_HISTFILE: "any",
+  GDBHISTFILE: "any",
+  CCACHE_LOGFILE: "any",
+  GIT_CONFIG_GLOBAL: "any",
+  GIT_CONFIG_SYSTEM: "any",
+  GIT_CONFIG: "any",
+  AWS_CONFIG_FILE: "any",
+  AWS_SHARED_CREDENTIALS_FILE: "any",
+  KUBECONFIG: "list",
+  GIT_TRACE: "absolute",
+  GIT_TRACE2: "absolute",
+  GIT_TRACE2_EVENT: "absolute",
+  GIT_TRACE2_PERF: "absolute",
+  GIT_TRACE_PACKET: "absolute",
+  GIT_TRACE_PACK_ACCESS: "absolute",
+  GIT_TRACE_PERFORMANCE: "absolute",
+  GIT_TRACE_SETUP: "absolute",
+  GIT_TRACE_SHALLOW: "absolute",
+  GIT_TRACE_CURL: "absolute",
+  GIT_TRACE_REFS: "absolute",
+  GIT_TRACE_FSMONITOR: "absolute",
+};
+
+// The NAME=value assignments of a listed name a word passes to a command, as
+// the name and the value's offsets in the word: NAME=value as env and sudo
+// take it, and systemd-run's -E NAME=value, -ENAME=value, --setenv=NAME=value
+// and -p Environment=NAME=value ... (several, split on spaces).
+function passedAssignments(
+  text: string,
+): { name: string; start: number; end: number }[] {
+  const option =
+    /^(?:--setenv=|-E|(?:--property=|-p)?Environment=)/.exec(text)?.[0] ?? "";
+  const found: { name: string; start: number; end: number }[] = [];
+  const parts = option.endsWith("Environment=")
+    ? text.slice(option.length).matchAll(/\S+/g)
+    : [Object.assign([text.slice(option.length)], { index: 0 })];
+  for (const part of parts) {
+    const match = ASSIGNMENT.exec(part[0]);
+    if (!match || !Object.hasOwn(FILE_WRITE_VARIABLES, match[1])) continue;
+    const at = option.length + part.index;
+    found.push({
+      name: match[1],
+      start: at + match[0].length,
+      end: at + part[0].length,
+    });
+  }
+  return found;
+}
+
+/** The files a value of `name` makes a program write, as written. */
+function fileWriteValues(name: string, text: string): string[] {
+  if (!Object.hasOwn(FILE_WRITE_VARIABLES, name)) return [];
+  const rule = FILE_WRITE_VARIABLES[name];
+  // bash expands a ~ after each : of an assignment too.
+  const parts = rule === "list" ? text.split(":") : [text];
+  return parts.filter(
+    (part) => part !== "" && (rule !== "absolute" || /^[/~]/.test(part)),
+  );
+}
+
 export type PolicyDecision =
   { decision: "allow" } | { decision: "deny"; reason: string };
 
@@ -8572,9 +8651,13 @@ function shellWriteFlow(
     target: ShellWord,
     directories: DirectorySet,
     glob = false,
+    // A value the hook does not know passes: a directory it cannot
+    // resolve is skipped, not denied.
+    knownOnly = false,
   ): boolean => {
     for (const directory of directories) {
       const resolved = resolvePath(text, directory, shell.home);
+      if (resolved === null && knownOnly) continue;
       // null is a missing envelope cwd; any other directory that does not
       // resolve is one the line made unknown, and fails closed. A directory
       // change on the line wins over a command named by an expansion.
@@ -8614,6 +8697,98 @@ function shellWriteFlow(
       }
     }
     return false;
+  };
+
+  // A file a variable makes a program write (FILE_WRITE_VARIABLES), in each
+  // directory the program may run in. bash does not glob an assignment, but
+  // the hook does not know whether the value came from one or from a word
+  // env takes, so a glob is read as the paths it can match.
+  const checkVariableFile = (text: string, directories: DirectorySet) => {
+    const tilde = expandTilde([{ text, raws: [] }], variables);
+    if (tilde.state) {
+      decision = denyStateRoot();
+      return;
+    }
+    const target: ShellWord = { text, quoted: true };
+    for (const result of tilde.results)
+      if (
+        checkResolved(
+          result.text,
+          target,
+          directories,
+          hasGlob(result.text),
+          true,
+        )
+      )
+        return;
+  };
+  // The files the listed variables make a command write: each value a
+  // listed name holds on this line or an outer one (a flat scope, as for
+  // every name), and each NAME=value word that passes it to this command
+  // (`env V=x`, `systemd-run --setenv=V=x`), which a find run does not
+  // assign. passed: the words up to the command's name.
+  const checkVariableFiles = (
+    passed: ShellWord[],
+    directories: DirectorySet,
+  ) => {
+    for (const name of Object.keys(FILE_WRITE_VARIABLES)) {
+      const variable = variables.get(name);
+      if (!variable) continue;
+      if (variable.state) {
+        decision = denyStateRoot();
+        return;
+      }
+      for (const value of variable.values)
+        for (const file of fileWriteValues(name, value.text)) {
+          checkVariableFile(file, directories);
+          if (decision) return;
+        }
+    }
+    for (const word of passed) {
+      if (word.redirect) continue;
+      // bash expands braces in an argument word before the program reads
+      // it; a reference keeps its offset only in a word braces leave as is.
+      const texts = expandWordBraces(word.text);
+      if (!texts) {
+        if (
+          Object.keys(FILE_WRITE_VARIABLES).some((n) => word.text.includes(n))
+        )
+          decision = denyShellPath(word.text, true);
+        if (decision) return;
+        continue;
+      }
+      const braced = texts.length !== 1 || texts[0] !== word.text;
+      for (const text of texts)
+        for (const { name, start, end } of passedAssignments(text)) {
+          const { state, results } = expandVariables(
+            {
+              text: text.slice(start, end),
+              ...(braced
+                ? {}
+                : {
+                    refs: (word.refs ?? [])
+                      .filter((ref) => ref.at >= start && ref.at < end)
+                      .map((ref) => ({
+                        at: ref.at - start,
+                        ...(ref.end === undefined
+                          ? {}
+                          : { end: ref.end - start }),
+                      })),
+                  }),
+            },
+            variables,
+          );
+          if (state) {
+            decision = denyStateRoot();
+            return;
+          }
+          for (const result of results)
+            for (const file of fileWriteValues(name, result.text)) {
+              checkVariableFile(file, directories);
+              if (decision) return;
+            }
+        }
+    }
   };
 
   // The directory after a command named by expansion (as written), one per
@@ -8700,6 +8875,15 @@ function shellWriteFlow(
     const candidates = commandCandidates(commandWords);
     if (candidates.length === 0) {
       for (const target of redirects) checkTarget(target, directories);
+      // A program no candidate stands for: gdb with no --args.
+      if (
+        commandWords.some(
+          (word) =>
+            !ASSIGNMENT.test(word.text) &&
+            !COMMAND_KEYWORDS.includes(word.text),
+        )
+      )
+        checkVariableFiles(commandWords, directories);
     }
     let success = directories;
     let failure = directories;
@@ -8708,6 +8892,7 @@ function shellWriteFlow(
         candidate,
         redirects,
         directories,
+        commandWords,
       );
       // A command named by a value the hook does not have can be any
       // command, so each of its other words can be a write target.
@@ -8801,12 +8986,20 @@ function shellWriteFlow(
     candidate: EffectiveCommand,
     redirects: ShellWord[],
     shellDirectories: DirectorySet,
+    words?: ShellWord[],
   ): DirectoryFlow[] => {
     for (const target of redirects) checkTarget(target, shellDirectories);
     const directories = runDirectories(candidate, shellDirectories);
     for (const target of writeTargets(candidate)) {
       checkTarget(target, directories);
     }
+    if (!decision)
+      checkVariableFiles(
+        // The name too: braces can make it an assignment, as
+        // `env {X,V}=... cmd` runs cmd.
+        words?.slice(0, words.length - candidate.args.length) ?? [],
+        directories,
+      );
     if (candidate.name === "rsync")
       for (const { target, directory } of rsyncDestinationWrites(
         candidate.args,
@@ -9070,7 +9263,7 @@ function shellWriteFlow(
         return;
       }
       for (const candidate of commandCandidates(list)) {
-        checkCandidateWrites(candidate, redirects, directories);
+        checkCandidateWrites(candidate, redirects, directories, list);
         if (decision) return;
       }
     }
