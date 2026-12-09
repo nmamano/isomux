@@ -4019,6 +4019,7 @@ export const zh: Catalog = {
   "systemEntries.handedOff": "已交接到新会话。",
   "systemEntries.handoff.failed": "交接未完成。此对话继续。",
   "systemEntries.handoff.canceled": "交接已取消。",
+  "systemEntries.handoff.backgroundEnded": "交接时，后台任务已结束：{tasks}。",
   "systemEntries.settingHandoff.writing": "正在根据上一个对话撰写交接简报。",
   "systemEntries.settingHandoff.failed":
     "未写出交接简报。发送一条消息，智能体就会阅读它的上一个对话。",

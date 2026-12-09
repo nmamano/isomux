@@ -4498,6 +4498,8 @@ Coses que pots fer per ell:
   "systemEntries.handoff.failed":
     "El traspàs no s'ha completat. Aquesta conversa continua.",
   "systemEntries.handoff.canceled": "Traspàs cancel·lat.",
+  "systemEntries.handoff.backgroundEnded":
+    "El traspàs va acabar la teva feina en segon pla: {tasks}.",
   "systemEntries.settingHandoff.writing":
     "S'està escrivint un resum de traspàs a partir de la conversa anterior.",
   "systemEntries.settingHandoff.failed":

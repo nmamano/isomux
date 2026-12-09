@@ -4401,6 +4401,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "systemEntries.handoff.failed":
     "Handoff did not complete. This conversation continues.",
   "systemEntries.handoff.canceled": "Handoff canceled.",
+  "systemEntries.handoff.backgroundEnded":
+    "The handoff ended your background work: {tasks}.",
   "systemEntries.settingHandoff.writing":
     "Writing a handoff brief from the previous conversation.",
   "systemEntries.settingHandoff.failed":

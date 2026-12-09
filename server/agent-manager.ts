@@ -5283,7 +5283,8 @@ export function createAgentManager(deps: ManagerDeps) {
     key:
       | "systemEntries.wake.backgroundEnded"
       | "systemEntries.wake.backgroundEndedToo"
-      | "systemEntries.wake.backgroundEndedRestart" = "systemEntries.wake.backgroundEnded",
+      | "systemEntries.wake.backgroundEndedRestart"
+      | "systemEntries.handoff.backgroundEnded" = "systemEntries.wake.backgroundEnded",
   ): LogText {
     return msg(key, { tasks: ended.map((t) => t.label).join("; ") });
   }
@@ -9879,6 +9880,24 @@ export function createAgentManager(deps: ManagerDeps) {
           (currentSessionId
             ? { sessionId: currentSessionId, cutTurn: turnCut }
             : null));
+    // A handoff, or a setting change that hands off, names the background
+    // work its close ends (task bf027347), read before the close clears the
+    // list. The member hears of it in the fresh chat's line, the agent in a
+    // wake notice on the next turn. A setting handoff resets the chat again
+    // after its brief turn: that reset names what the change ended too,
+    // carried on the phase. A plain new conversation says nothing.
+    const liveEnded = managed.info.backgroundTasks ?? [];
+    const earlierEnded =
+      opts?.autoHandoff?.kind === "setting"
+        ? (opts.autoHandoff.endedBackground ?? [])
+        : opts?.setting && managed.autoHandoffPhase?.kind === "setting"
+          ? (managed.autoHandoffPhase.endedBackground ?? [])
+          : [];
+    const toldEnded =
+      opts?.handoff || opts?.setting ? [...earlierEnded, ...liveEnded] : [];
+    // The agent hears only of what it was not told: a setting handoff's
+    // brief turn got the notice for the change's close.
+    const noticeEnded = opts?.handoff ? liveEnded : toldEnded;
     let settingArmed = false;
     let drained: Promise<void>;
     try {
@@ -9983,7 +10002,25 @@ export function createAgentManager(deps: ManagerDeps) {
           : opts?.handoff
             ? msg("systemEntries.handedOff")
             : opts?.notice;
-      if (freshLine) addLogEntry(agentId, "system", freshLine);
+      const endedLine =
+        toldEnded.length > 0
+          ? backgroundEndedLine(
+              toldEnded,
+              "systemEntries.handoff.backgroundEnded",
+            )
+          : null;
+      const lines = [freshLine, endedLine].filter((l): l is LogText => !!l);
+      if (lines.length > 0)
+        addLogEntry(agentId, "system", joinLogText(lines, " "));
+      // After resetContextUsage, which drops a wake notice.
+      if (noticeEnded.length > 0)
+        managed.wakeNotice = renderLogText(
+          english,
+          backgroundEndedLine(
+            noticeEnded,
+            "systemEntries.handoff.backgroundEnded",
+          ),
+        );
       if (!opts?.handoff) addQueueCarriedLine(agentId, managed, carried);
       // The menu leaves the old process's plugin list now; the next process
       // reports its own at init.
@@ -10023,6 +10060,7 @@ export function createAgentManager(deps: ManagerDeps) {
             previousSessionId: settingSource.sessionId,
             cutTurn: settingSource.cutTurn,
           },
+          ...(toldEnded.length > 0 ? { endedBackground: toldEnded } : {}),
         };
         settingArmed = true;
       }

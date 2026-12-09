@@ -6,6 +6,7 @@
 
 import { defuseFileMentions } from "../shared/identity.ts";
 import { AUTO_HANDOFF_DEFAULT_TOKENS } from "../shared/auto-handoff.ts";
+import type { BackgroundTask } from "../shared/types.ts";
 import type { ManagedAgent, SettingHandoffRequest } from "./internal-types.ts";
 
 // Nil, 2026-10-13 and 2026-10-14: hand off at the agent's token value (500k
@@ -131,20 +132,37 @@ const BRIEF_RULES =
   `Reply with only the handoff brief. It is forward-looking: the goal, the next concrete steps, working state not obvious from disk, decisions the fresh session should not relitigate, open questions to revisit with the member, and pointers (files, docs, task IDs). ` +
   `Leave out a recap of this session and anything already in your system prompt, custom instructions or memory. Keep it tight. Do not call the handoff route.`;
 
-/** The automatic brief turn's prompt. */
-export function autoHandoffBriefPrompt(sample: {
-  totalTokens: number;
-  percentage: number;
-}): string {
+// The close ends the work that still runs in the old process (task
+// bf027347). Only the agent knows how it started each task, so the brief
+// carries that; empty when nothing runs.
+function runningWorkRule(running?: readonly BackgroundTask[]): string {
+  if (!running?.length) return "";
+  const tasks = running.map((t) => t.label).join("; ");
+  return ` The handoff also ends your background work: ${tasks}. Say in the brief which of it the fresh session must start again, and the command or prompt that starts it.`;
+}
+
+/** The automatic brief turn's prompt. `running` is the background work the
+ *  handoff will end. */
+export function autoHandoffBriefPrompt(
+  sample: {
+    totalTokens: number;
+    percentage: number;
+  },
+  running?: readonly BackgroundTask[],
+): string {
   const tokens = sample.totalTokens.toLocaleString("en-US");
   const pct = Math.round(sample.percentage);
-  return `[automatic handoff: your context is at ${tokens} tokens (${pct}% full), and after this turn Isomux hands this session off to a fresh one. ${BRIEF_RULES}]`;
+  return `[automatic handoff: your context is at ${tokens} tokens (${pct}% full), and after this turn Isomux hands this session off to a fresh one. ${BRIEF_RULES}${runningWorkRule(running)}]`;
 }
 
 /** The brief turn's prompt for a member's /handoff. `note` is the text the
- *  member typed after the command. */
-export function handoffBriefPrompt(note?: string): string {
-  const prompt = `[handoff: the member asked for a handoff, and after this turn Isomux hands this session off to a fresh one. ${BRIEF_RULES}]`;
+ *  member typed after the command; `running` is the background work the
+ *  handoff will end. */
+export function handoffBriefPrompt(
+  note?: string,
+  running?: readonly BackgroundTask[],
+): string {
+  const prompt = `[handoff: the member asked for a handoff, and after this turn Isomux hands this session off to a fresh one. ${BRIEF_RULES}${runningWorkRule(running)}]`;
   return note ? `${prompt}\n\nMember's note: ${note}` : prompt;
 }
 

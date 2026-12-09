@@ -74,6 +74,10 @@ export type AutoHandoffPhase = {
       // A setting change that started a new conversation (section 8).
       kind: "setting";
       setting: SettingHandoffRequest;
+      // The background work the change's close ended. The change's line
+      // naming it is in the chat the handoff's reset wipes: that reset
+      // writes it again.
+      endedBackground?: BackgroundTask[];
     }
 );
 

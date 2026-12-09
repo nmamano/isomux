@@ -4497,6 +4497,8 @@ Cosas que puedes hacer por él:
   "systemEntries.handoff.failed":
     "El traspaso no se completó. Esta conversación continúa.",
   "systemEntries.handoff.canceled": "Traspaso cancelado.",
+  "systemEntries.handoff.backgroundEnded":
+    "El traspaso terminó tu trabajo en segundo plano: {tasks}.",
   "systemEntries.settingHandoff.writing":
     "Escribiendo un resumen de traspaso a partir de la conversación anterior.",
   "systemEntries.settingHandoff.failed":

@@ -6,6 +6,7 @@
 import type {
   AgentState,
   Attachment,
+  BackgroundTask,
   LogEntry,
   QueuedMessage,
 } from "../shared/types.ts";
@@ -267,9 +268,14 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
     requestFlush(agentId, "handoff");
   }
 
-  // The manual brief turn's text: the member prefix, then the prompt.
-  function manualBriefText(request: ManualHandoffRequest): string {
-    return `${formatPrefix({ username: request.username, device: request.device })}${handoffBriefPrompt(request.note)}`;
+  // The manual brief turn's text: the member prefix, then the prompt. The
+  // echo at the request names no running work: the list is read when the
+  // turn starts, and the member's line after the close names what ended.
+  function manualBriefText(
+    request: ManualHandoffRequest,
+    running?: readonly BackgroundTask[],
+  ): string {
+    return `${formatPrefix({ username: request.username, device: request.device })}${handoffBriefPrompt(request.note, running)}`;
   }
 
   // A member's /handoff waits for the current turn, and a setting handoff
@@ -804,6 +810,9 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
     let threw = false;
     let temporary = false;
     let failedErr: unknown = null;
+    // The background work the handoff will end, for the brief. A setting
+    // handoff's brief turn runs after the close: its wake notice names it.
+    const running = managed.info.backgroundTasks ?? undefined;
     try {
       // runAgentTurn calls beginTurn before its first await, so the agent is
       // busy before this function yields.
@@ -811,7 +820,7 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
         phase.kind === "manual"
           ? {
               managed,
-              sdkText: manualBriefText(phase.manual),
+              sdkText: manualBriefText(phase.manual, running),
               memberIds: memberIdsOf(phase.manual.username),
               usageCapped: directInputCapped(phase.manual.username),
               usageCapUsername: phase.manual.username,
@@ -821,7 +830,7 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
               sdkText:
                 phase.kind === "setting"
                   ? settingHandoffBriefPrompt(phase.setting, agentId)
-                  : autoHandoffBriefPrompt(phase),
+                  : autoHandoffBriefPrompt(phase, running),
               memberIds: [],
               // No member sent it: capped as the agent's other input no
               // human sends, by its manager (usage-caps-design.md 3b).
