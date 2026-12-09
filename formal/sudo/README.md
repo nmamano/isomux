@@ -77,13 +77,13 @@ The model `CopiesBase` is the skill as written.
 
 ## Findings
 
-One known gap of today's code is left (`KnownGaps`). `check.sh` runs each gap with its name taken out, once per property it excuses, and the run must find the violation: when a fix lands and the gap is still declared, the check fails until the name is removed.
+One gap of today's code is left, and it is accepted (`KnownGaps`). `check.sh` runs each gap with its name taken out, once per property it excuses, and the run must find the violation: when a fix lands and the gap is still declared, the check fails until the name is removed.
 
 Task `5cb34bef` fixed two gaps. The start window: the command starts when sudo takes the password, and the row and the ask's close came only after the server read the start marker; a stop in between left the ask open after the boot with no row, so the agent heard nothing and the owner could run the same card again. The row is now written before sudo is spawned, holds its request until `recover`, and `recover` closes the ask (mutants `rowAfterStart`, `runWhileRowed`, `declineWhileRowed`, `withdrawWhileRowed`). The agent's removal: it closed the request as agent_removed while the owner's Run waited for sudo, and the command still ran. The removal now waits for sudo's answer, and after a boot for `recover` (mutant `removeNoWait`). `recover` handles only the rows a stop left, read before the listen (mutant `recoverAll`).
 
 Task `34ca4ed8` fixed two in the root copies. Main took the sha256 of the staged file, so an agent that rewrote it first got its bytes installed as root; Main now takes the hash from git (mutant `hashStaged`). `install` wrote the root copy in place, so a stop during the copy left it truncated; it now writes a sibling and `mv -f` puts it in place (mutant `installInPlace`).
 
-The gap left has no task: `refusalsReset` (`LockoutBound`). The refusal count lives in memory, so after a restart a request takes `SUDO_WRONG_PASSWORD_MAX` more wrong passwords. PAM's own limits on the box account still apply.
+Accepted: `refusalsReset` (`LockoutBound`). The refusal count lives in memory, so after a restart a request takes `SUDO_WRONG_PASSWORD_MAX` more wrong passwords. The count is per request, and the agent can open a new request, so a restart gives no more tries than a new request. Each wrong password goes to the box's auth log, and PAM locks the account only where the box turns on a lock (`pam_faillock`).
 
 The root copies have no gap. The root side checks its private copy, so a rewrite of a staged file fails the check (witness `W_SwapCaught`).
 
