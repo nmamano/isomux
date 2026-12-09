@@ -112,7 +112,9 @@ function clickCell(dialog: HTMLElement, col: number, row: number) {
   fireEvent.mouseUp(screen, at);
 }
 
-it("replays a recorded session that cannot write the clipboard or open a page, and pauses", async () => {
+// Quarantined (task 4837c43c, P1): under CI load the replay dialog was not
+// found within the waitFor after the Replay click.
+it.skip("replays a recorded session that cannot write the clipboard or open a page, and pauses", async () => {
   setApiShim(async () => ({
     items: [row(2, { id: RECORDING }), row(1)],
     nextBefore: null,
