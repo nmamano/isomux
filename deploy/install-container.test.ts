@@ -124,6 +124,7 @@ container_install_updater() {
 container_install_packages() { printf 'packages\\n' >> "$FIXTURE/events"; }
 configure_firewall() { printf 'firewall\\n' >> "$FIXTURE/events"; }
 enable_auto_updates() { printf 'security-updates\\n' >> "$FIXTURE/events"; }
+configure_needrestart() { printf 'needrestart\\n' >> "$FIXTURE/events"; }
 caddy() { printf 'caddy %s\\n' "$*" >> "$FIXTURE/events"; }
 install_caddyfile_transaction() { cp "$1" "$CADDYFILE"; }
 `;
@@ -415,8 +416,10 @@ describe.concurrent("container installer", () => {
         expect(refusedBy(dir)).toBe(guard);
         expect(lastEvent(dir)).toBe(reached);
         expect(events(dir)).not.toContain("restart isomux-container");
-        if (condition !== "pull-failure")
+        if (condition !== "pull-failure") {
           expect(events(dir)).not.toContain("packages");
+          expect(events(dir)).not.toContain("needrestart");
+        }
         expect(existsSync(join(dir, "config"))).toBe(false);
       },
       INSTALL_CASE_TIMEOUT_MS,
@@ -440,6 +443,7 @@ describe.concurrent("container installer", () => {
       writeFileSync(join(dir, "events"), "");
       expect((await run(dir, "container_main")).code).not.toBe(0);
       expect(events(dir)).not.toContain("packages");
+      expect(events(dir)).not.toContain("needrestart");
     },
     INSTALL_CASE_TIMEOUT_MS,
   );
@@ -453,6 +457,7 @@ describe.concurrent("container installer", () => {
       writeFileSync(join(dir, "events"), "");
       expect((await run(dir, "container_main")).code).not.toBe(0);
       expect(events(dir)).not.toContain("packages");
+      expect(events(dir)).not.toContain("needrestart");
       expect(
         (
           await run(
@@ -598,11 +603,13 @@ describe.concurrent("container installer", () => {
         writeFileSync(join(dir, "events"), "");
         expect((await run(dir, change + "; container_main")).code).not.toBe(0);
         expect(events(dir)).not.toContain("packages");
+        expect(events(dir)).not.toContain("needrestart");
       }
       writeFileSync(join(dir, "config/compose.yaml"), "custom configuration");
       writeFileSync(join(dir, "events"), "");
       expect((await run(dir, "container_main")).code).not.toBe(0);
       expect(events(dir)).not.toContain("packages");
+      expect(events(dir)).not.toContain("needrestart");
     },
     INSTALL_CASE_TIMEOUT_MS,
   );
@@ -791,6 +798,7 @@ container_install_packages
         );
         expect(result.code).not.toBe(0);
         expect(events(dir)).not.toContain("packages");
+        expect(events(dir)).not.toContain("needrestart");
         expect(existsSync(join(dir, "config"))).toBe(false);
       }
     },

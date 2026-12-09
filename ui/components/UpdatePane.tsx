@@ -124,6 +124,12 @@ function buildUpToDatePlainText(
     lines.push("", runningLine(s));
     if (s.latest) lines.push(latestLine(s.latest));
   }
+  if (s?.restartDue) {
+    lines.push(
+      "",
+      "Restart due: a system update replaced files the office runs. The office loads them when it restarts (POST /api/office/restart, owner or owner's agent).",
+    );
+  }
   if (outcome) {
     lines.push(
       "",
@@ -463,6 +469,128 @@ function ReleaseBody({
   );
 }
 
+// A package upgrade replaced a file the office runs (server/restart-due.ts),
+// and the installer keeps needrestart from restarting the office: the line
+// says so, and an owner restarts it here, after the same confirm with the
+// office-wide busy count that an update asks for.
+function RestartDue() {
+  const { sessionContext } = useAppState();
+  const { t, tn } = useI18n();
+  const isOwner = sessionContext?.role === "owner";
+  const [phase, setPhase] = useState<
+    "info" | "confirm" | "starting" | "started"
+  >("info");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<number | null>(null);
+  const [busyUnavailable, setBusyUnavailable] = useState(false);
+
+  const loadBusy = useCallback(() => {
+    apiFetch<{ busyAgents: number }>("GET", "/api/office/update")
+      .then((r) => {
+        setBusy(r.busyAgents);
+        setBusyUnavailable(false);
+      })
+      .catch(() => {
+        setBusy(null);
+        setBusyUnavailable(true);
+      });
+  }, []);
+
+  const restart = useCallback(async () => {
+    setPhase("starting");
+    setError(null);
+    try {
+      await apiFetch("POST", "/api/office/restart");
+      setPhase("started");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setPhase("confirm");
+    }
+  }, []);
+
+  const asking = phase === "confirm" || phase === "starting";
+  return (
+    <>
+      <p style={{ ...textStyle, margin: "16px 0 0" }}>
+        {t("settings.update.restartDue")}
+      </p>
+      {asking && (
+        <p style={{ ...textStyle, margin: "12px 0 0" }}>
+          {t("settings.update.restartNowWarning")}
+          {busy !== null &&
+            " " +
+              (busy === 0
+                ? t("settings.update.busyNone")
+                : tn("settings.update.busy", busy))}
+          {busy === null &&
+            busyUnavailable &&
+            " " + t("settings.update.busyUnavailable")}
+        </p>
+      )}
+      {error && (
+        <p
+          style={{
+            ...textStyle,
+            margin: "12px 0 0",
+            color: "var(--red-text)",
+          }}
+        >
+          {error}
+        </p>
+      )}
+      {isOwner && (
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "flex-end",
+            gap: 8,
+            marginTop: 16,
+          }}
+        >
+          {phase === "info" && (
+            <button
+              onClick={() => {
+                setPhase("confirm");
+                loadBusy();
+              }}
+              style={buttonStyle}
+            >
+              {t("settings.update.restartNow")}
+            </button>
+          )}
+          {asking && (
+            <>
+              <button
+                onClick={() => setPhase("info")}
+                disabled={phase === "starting"}
+                style={quietButtonStyle}
+              >
+                {t("common.cancel")}
+              </button>
+              <button
+                onClick={() => void restart()}
+                disabled={phase === "starting"}
+                style={buttonStyle}
+              >
+                {phase === "starting"
+                  ? t("settings.update.restarting")
+                  : busy !== null
+                    ? t("settings.update.restartNowBusy", { count: busy })
+                    : t("settings.update.restartNow")}
+              </button>
+            </>
+          )}
+          {phase === "started" && (
+            <button disabled style={buttonStyle}>
+              {t("settings.update.restarting")}
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
 // The Updates pane. `onClose` leaves the settings page entirely: it is what
 // the old dialog's Close and "Got it" buttons did, and there is nothing
 // smaller to dismiss now that this is a pane rather than an overlay.
@@ -531,6 +659,7 @@ export function UpdatePane({ onClose }: { onClose: () => void }) {
         ) : commit && notice ? (
           <>
             <CommitBody status={commit} notice={notice} />
+            {commit.restartDue && <RestartDue />}
             <div
               style={{
                 display: "flex",
@@ -551,6 +680,7 @@ export function UpdatePane({ onClose }: { onClose: () => void }) {
             <p style={{ ...textStyle, margin: "16px 0 0" }}>
               {t("settings.update.upToDate")}
             </p>
+            {updateInfo?.restartDue && <RestartDue />}
             {quietOutcome && (
               <UpdateOutcomeNotes
                 title={t("settings.update.lastUpdate", {

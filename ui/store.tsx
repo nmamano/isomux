@@ -2182,6 +2182,7 @@ function reduceAction(state: AppState, action: Action): AppState {
               latest: action.latest,
               releaseStanding: action.releaseStanding,
               mainAhead: action.mainAhead,
+              restartDue: action.restartDue ?? false,
             }
           : {
               mode: "release",
@@ -2192,6 +2193,7 @@ function reduceAction(state: AppState, action: Action): AppState {
               apply: action.apply,
               progress: action.progress ?? null,
               ...(action.outcome ? { outcome: action.outcome } : {}),
+              restartDue: action.restartDue ?? false,
             };
       return {
         ...state,

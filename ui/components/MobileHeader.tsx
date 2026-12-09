@@ -43,6 +43,7 @@ export function MobileHeader({
   dotHold = null,
   actions,
   updateAvailable,
+  restartDue,
   onOpenUpdate,
   onShowSidebar,
 }: {
@@ -55,6 +56,8 @@ export function MobileHeader({
   dotHold?: boolean | null;
   actions: NavAction[];
   updateAvailable?: boolean;
+  // The office runs replaced files until it restarts (UpdateStatusWire).
+  restartDue?: boolean;
   onOpenUpdate?: () => void;
   // Opens the phone's sidebar drawer (task 3cced5be); absent in the embed.
   onShowSidebar?: () => void;
@@ -150,10 +153,14 @@ export function MobileHeader({
               ))}
           </div>
         )}
-        {updateAvailable && (
+        {(updateAvailable || restartDue) && (
           <span
             onClick={onOpenUpdate}
-            title={t("updateNotice.title.newRelease")}
+            title={
+              updateAvailable
+                ? t("updateNotice.title.newRelease")
+                : t("updateNotice.title.restartDue")
+            }
             style={{
               width: 32,
               height: 32,

@@ -490,3 +490,130 @@ describe("an office with no update to offer", () => {
     expect(taggedCopy.includes(commitSha.slice(0, 7))).toBe(false);
   });
 });
+
+// Task 64773f9d: the installer keeps needrestart from restarting the office
+// after a package upgrade, so the office says a restart is due and an owner
+// picks the time. The pane reuses the update confirm (with the office-wide
+// busy count) and calls the office restart route.
+describe("a restart is due", () => {
+  const onLatest: Status = {
+    ...oldStatus,
+    updateAvailable: false,
+    current: { release: "v2026.9.8", version: "v2026.9.8" },
+  };
+
+  function restartFixture(status: Status, role: "owner" | "member") {
+    const calls: string[] = [];
+    setApiShim(async (method, path) => {
+      calls.push(`${method} ${path}`);
+      if (method === "GET" && path === "/api/office/update")
+        return { busyAgents: 2, status };
+      if (method === "POST" && path === "/api/office/restart")
+        return { restarting: true };
+      throw new Error(`Unexpected ${method} ${path}`);
+    });
+    const view = render(
+      <StateCtx.Provider
+        value={{
+          ...initialState,
+          hydrationEpoch: 1,
+          updateInfo: status,
+          sessionContext: {
+            userId: role,
+            username: role,
+            role,
+            currentSessionPrefix: "session",
+            connectionId: "connection",
+          },
+        }}
+      >
+        <DispatchCtx.Provider value={() => {}}>
+          <UpdatePane onClose={() => {}} />
+        </DispatchCtx.Provider>
+      </StateCtx.Provider>,
+    );
+    return { view, calls };
+  }
+
+  it("an owner restarts the office after the confirm with the busy count", async () => {
+    const { view, calls } = restartFixture(
+      { ...onLatest, restartDue: true },
+      "owner",
+    );
+    await act(async () => {});
+    expect(view.queryByText(t("settings.update.restartDue"))).not.toBeNull();
+    await act(async () => {
+      fireEvent.click(
+        view.getByRole("button", { name: t("settings.update.restartNow") }),
+      );
+    });
+    // The first click only asks: nothing restarts yet.
+    expect(calls).not.toContain("POST /api/office/restart");
+    await act(async () => {
+      fireEvent.click(
+        view.getByRole("button", {
+          name: t("settings.update.restartNowBusy", { count: 2 }),
+        }),
+      );
+    });
+    expect(calls.filter((c) => c === "POST /api/office/restart")).toHaveLength(
+      1,
+    );
+    view.unmount();
+  });
+
+  it("a member reads that a restart is due and has no way to restart", async () => {
+    const { view, calls } = restartFixture(
+      { ...onLatest, restartDue: true },
+      "member",
+    );
+    await act(async () => {});
+    expect(view.queryByText(t("settings.update.restartDue"))).not.toBeNull();
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async () => {} },
+    });
+    // Every button the pane offers but Cancel, pressed twice (an ask and its
+    // confirm): a Cancel pressed first would close any confirm before it.
+    for (let round = 0; round < 2; round++) {
+      for (const b of view.queryAllByRole("button")) {
+        if (b.textContent === t("common.cancel")) continue;
+        await act(async () => {
+          fireEvent.click(b);
+        });
+      }
+    }
+    expect(calls.filter((c) => c.startsWith("POST"))).toEqual([]);
+    view.unmount();
+  });
+
+  it("says nothing about a restart when none is due", async () => {
+    const { view } = restartFixture(
+      { ...onLatest, restartDue: false },
+      "owner",
+    );
+    await act(async () => {});
+    expect(view.queryByText(t("settings.update.restartDue"))).toBeNull();
+    expect(
+      view.queryByRole("button", { name: t("settings.update.restartNow") }),
+    ).toBeNull();
+    // The quiet pane, as before.
+    await expectQuiet(view);
+    view.unmount();
+  });
+
+  it("offers the update instead when one is available: the update restarts the office too", async () => {
+    const { view } = restartFixture(
+      { ...oldStatus, restartDue: true },
+      "owner",
+    );
+    await act(async () => {});
+    expect(
+      view.queryByRole("button", { name: t("settings.update.updateNow") }),
+    ).not.toBeNull();
+    expect(
+      view.queryByRole("button", { name: t("settings.update.restartNow") }),
+    ).toBeNull();
+    view.unmount();
+  });
+});

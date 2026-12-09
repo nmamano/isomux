@@ -3110,6 +3110,10 @@ export type UpdateStatusWire =
       // diverged. Ahead-of-main quiet is absolute, even with a newer release
       // out.
       updateAvailable: boolean;
+      // A file the office process has mapped (a system library, Bun) was
+      // replaced on disk: the office runs the old copy until it restarts
+      // (server/restart-due.ts). Absent: false.
+      restartDue?: boolean;
       // What this box runs: the exact CalVer tag when HEAD is at one, else
       // null with the full HEAD sha as the display identity.
       current: { release: string | null; sha: string };
@@ -3127,6 +3131,8 @@ export type UpdateStatusWire =
   | {
       mode: "release";
       updateAvailable: boolean;
+      // As in commit mode.
+      restartDue?: boolean;
       // What this box runs: the exact release tag when pinned to one, else
       // null with `version` (git describe) as the display fallback.
       current: { release: string | null; version: string | null };

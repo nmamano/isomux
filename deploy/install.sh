@@ -125,6 +125,9 @@ UPDATE_CONF=/etc/isomux/update.conf
 # The in-UI update trigger (install_updater, write_update_unit).
 UPDATE_UNIT=/etc/systemd/system/isomux-update@.service
 UPDATE_STATE_DIR=/var/lib/isomux-update
+# Keeps needrestart from restarting the office's units after a package
+# upgrade (configure_needrestart). zz- sorts it after other snippets.
+NEEDRESTART_CONF=/etc/needrestart/conf.d/zz-isomux.conf
 FIREWALL_PORTS_FILE=$STATE_DIR/firewall-ports
 UPDATE_OUTCOME_FILE=/var/lib/isomux-update-public/outcome.json
 # Caddy's state as a dependency sync found it, kept until the sync restores it
@@ -5295,6 +5298,29 @@ ISOMUX_OOM_PROTECT_SH
   fi
 }
 
+# Ubuntu's needrestart, run by apt after each package upgrade (also the
+# nightly unattended security upgrade), restarts every service that maps a
+# replaced library: the office's units too, which cuts every turn in flight.
+# This snippet keeps it from restarting any isomux* unit, so the owner picks
+# the time and the Updates pane says a restart is due (server/restart-due.ts).
+# Written also where needrestart is not installed yet, so a later install of
+# it finds the snippet. Runs before the package step: the installer's own apt
+# run is covered. "|| return" on each command: a dependency sync calls this
+# under "if !", where set -e does not apply.
+configure_needrestart() {
+  step configure-needrestart
+  if [[ -n $DRY_RUN ]]; then
+    log "DRY-RUN: would write $NEEDRESTART_CONF so that needrestart does not restart the office's units"
+    return 0
+  fi
+  install -d -m 755 "$(dirname "$NEEDRESTART_CONF")" || return
+  write_file "$NEEDRESTART_CONF" 644 <<'EOF' || return
+# Written by the Isomux installer. needrestart does not restart the office's
+# units after a package upgrade; the office says when a restart is due.
+$nrconf{override_rc}->{qr(^isomux(-.+)?\.service$)} = 0;
+EOF
+}
+
 enable_auto_updates() {
   step enable-auto-updates
   write_file /etc/apt/apt.conf.d/20auto-upgrades 644 <<'EOF'
@@ -7867,6 +7893,7 @@ container_main() (
     container_check_docker_version
     container_check_docker
   fi
+  configure_needrestart
   container_install_packages
   container_check_docker
   container_select_image
@@ -9924,6 +9951,12 @@ deps_only() {
   # here. It exists on every box the updater runs on (the installer created it).
   id -u "$SERVICE_USER" >/dev/null 2>&1 ||
     die "no $SERVICE_USER account on this box; it does not look like an Isomux install"
+  # Before install_packages: its apt run is what starts needrestart.
+  if ! (set -Ee; configure_needrestart); then
+    log "warning: could not write $NEEDRESTART_CONF; a package upgrade can restart the office"
+    log "ISOMUX_UPDATE_WARNING=the needrestart exclusion was not written at $NEEDRESTART_CONF; a package upgrade can restart the office"
+    outcome_add "System updates can still restart the office on their own. The next update tries again."
+  fi
   snapshot_caddy_state persist
   install_packages
   # A sync that cannot put the proxy back has failed, whatever apt reported:
@@ -10076,6 +10109,7 @@ main() {
   # configure_caddy brings Caddy up itself; a snapshot a killed dependency
   # sync left would make the next update put back an older state.
   [[ -n $DRY_RUN ]] || rm -f -- "$CADDY_SNAPSHOT_FILE"
+  configure_needrestart
   install_packages
   configure_firewall
   harden_ssh

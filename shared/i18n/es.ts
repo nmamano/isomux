@@ -972,6 +972,13 @@ Cosas que puedes hacer por él:
   "settings.update.updating": "Actualizando…",
   "settings.update.gotIt": "Entendido",
   "settings.update.lastUpdate": "Última actualización, {date}",
+  "settings.update.restartDue":
+    "Hay una actualización del sistema instalada. Esta oficina la usará tras su próximo reinicio.",
+  "settings.update.restartNowWarning":
+    "Reiniciar interrumpe a todos los agentes.",
+  "settings.update.restartNow": "Reiniciar ahora",
+  "settings.update.restartNowBusy": "Reiniciar ahora ({count} ocupados)",
+  "settings.update.restarting": "Reiniciando…",
 
   "update.screen.title": "Actualizando Isomux",
   "update.screen.prepare": "Preparando",
@@ -5074,6 +5081,8 @@ Cosas que puedes hacer por él:
   "updateNotice.pill.mainAhead": "main +{count}",
   "updateNotice.title.newRelease": "Hay una versión nueva",
   "updateNotice.title.mainAhead": "Hay commits más nuevos en main",
+  "updateNotice.pill.restartDue": "reinicio pendiente",
+  "updateNotice.title.restartDue": "Reinicio pendiente",
   "updateNotice.running": "el commit {sha}",
   "updateNotice.identity.noLatest": "Estás en {running}.",
   "updateNotice.identity.current": "Estás en {running} (la última versión).",

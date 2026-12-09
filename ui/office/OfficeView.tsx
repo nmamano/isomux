@@ -307,6 +307,9 @@ export function OfficeView({
     hasReceivedInitialState,
     asksLoaded,
   } = useAppState();
+  // A package upgrade replaced a file the office runs (server/restart-due.ts).
+  // An available update wins the pill: it restarts the office too.
+  const restartDue = updateInfo?.restartDue === true;
   const askCountByAgent = useMemo(
     () => askCounts(openAsks(asks, answeredAsks)),
     [asks, answeredAsks],
@@ -665,6 +668,7 @@ export function OfficeView({
           dotHold={dotHold}
           actions={officeActions}
           updateAvailable={updateAvailable}
+          restartDue={restartDue}
           onOpenUpdate={onOpenUpdate}
           onShowSidebar={onShowSidebar}
         />
@@ -760,13 +764,15 @@ export function OfficeView({
                   ))}
               </div>
             )}
-            {updateAvailable && (
+            {(updateAvailable || restartDue) && (
               <span
                 onClick={onOpenUpdate}
                 title={
-                  updateInfo?.mode === "commit"
-                    ? buildCommitNotice(i18n, updateInfo)?.notice
-                    : t("updateNotice.title.newRelease")
+                  !updateAvailable
+                    ? t("updateNotice.title.restartDue")
+                    : updateInfo?.mode === "commit"
+                      ? buildCommitNotice(i18n, updateInfo)?.notice
+                      : t("updateNotice.title.newRelease")
                 }
                 style={{
                   fontSize: 11,
@@ -789,10 +795,12 @@ export function OfficeView({
                     boxShadow: "0 0 8px var(--blue, #58a6ff)",
                   }}
                 />
-                {updateInfo?.mode === "commit"
-                  ? (buildCommitNotice(i18n, updateInfo)?.pill ??
-                    t("updateNotice.pill.updateAvailable"))
-                  : t("updateNotice.pill.newRelease")}
+                {!updateAvailable
+                  ? t("updateNotice.pill.restartDue")
+                  : updateInfo?.mode === "commit"
+                    ? (buildCommitNotice(i18n, updateInfo)?.pill ??
+                      t("updateNotice.pill.updateAvailable"))
+                    : t("updateNotice.pill.newRelease")}
               </span>
             )}
           </div>

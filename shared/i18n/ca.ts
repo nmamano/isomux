@@ -967,6 +967,12 @@ Coses que pots fer per ell:
   "settings.update.updating": "Actualitzant…",
   "settings.update.gotIt": "Entesos",
   "settings.update.lastUpdate": "Darrera actualització, {date}",
+  "settings.update.restartDue":
+    "Hi ha una actualització del sistema instal·lada. Aquesta oficina la farà servir després del proper reinici.",
+  "settings.update.restartNowWarning": "Reiniciar interromp tots els agents.",
+  "settings.update.restartNow": "Reinicia ara",
+  "settings.update.restartNowBusy": "Reinicia ara ({count} ocupats)",
+  "settings.update.restarting": "Reiniciant…",
 
   "update.screen.title": "Actualitzant Isomux",
   "update.screen.prepare": "Preparant",
@@ -5077,6 +5083,8 @@ Coses que pots fer per ell:
   "updateNotice.pill.mainAhead": "main +{count}",
   "updateNotice.title.newRelease": "Hi ha una versió nova",
   "updateNotice.title.mainAhead": "Hi ha commits més nous a main",
+  "updateNotice.pill.restartDue": "reinici pendent",
+  "updateNotice.title.restartDue": "Reinici pendent",
   "updateNotice.running": "el commit {sha}",
   "updateNotice.identity.noLatest": "Estàs a {running}.",
   "updateNotice.identity.current": "Estàs a {running} (l'última versió).",

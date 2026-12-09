@@ -959,6 +959,12 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.update.updating": "Updating…",
   "settings.update.gotIt": "Got it",
   "settings.update.lastUpdate": "Last update, {date}",
+  "settings.update.restartDue":
+    "A system update is installed. This office uses it after its next restart.",
+  "settings.update.restartNowWarning": "Restarting interrupts every agent.",
+  "settings.update.restartNow": "Restart now",
+  "settings.update.restartNowBusy": "Restart now ({count} busy)",
+  "settings.update.restarting": "Restarting…",
 
   "update.screen.title": "Updating Isomux",
   "update.screen.prepare": "Preparing",
@@ -4959,6 +4965,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "updateNotice.pill.mainAhead": "main +{count}",
   "updateNotice.title.newRelease": "New Release Available",
   "updateNotice.title.mainAhead": "Newer Commits on main",
+  "updateNotice.pill.restartDue": "restart due",
+  "updateNotice.title.restartDue": "Restart Due",
   "updateNotice.running": "commit {sha}",
   "updateNotice.identity.noLatest": "You're on {running}.",
   "updateNotice.identity.current": "You're on {running} (latest release).",

@@ -68,6 +68,7 @@ import {
   type ProgressRecord,
 } from "./update-progress.ts";
 import { officeAuditStore, type AuditStore } from "./audit-store.ts";
+import { readRestartDue } from "./restart-due.ts";
 import type { UpdateAudit } from "../shared/audit.ts";
 
 // Commit-mode drift target and the image-mode release channel. Host release
@@ -98,6 +99,10 @@ let progressWatcher: UpdateProgressWatcher | null = null;
 // The installer's note on the update that brought this version up, read once
 // at boot (readUpdateOutcome).
 let outcome: UpdateOutcomeWire | null = null;
+
+// Whether the office runs replaced system files (server/restart-due.ts), kept
+// apart from the release check like `progress`.
+let restartDue = false;
 
 // What the compare API said about base...main. "unknown" is a 404: the base
 // ref doesn't exist on GitHub - for a HEAD-sha base that means local-only
@@ -625,18 +630,33 @@ function setUpdateProgress(next: UpdateProgressWire | null) {
 }
 
 // The wire status: the latest release check plus the latest progress and the
-// outcome note. Pure for tests; a release check carries neither of its own.
+// outcome note (release mode), and the restart-due flag (both modes). Pure for
+// tests; a release check carries none of them.
 export function withProgress(
   s: UpdateStatusWire,
   p: UpdateProgressWire | null,
   o: UpdateOutcomeWire | null = null,
+  due = false,
 ): UpdateStatusWire {
-  if (s.mode !== "release") return s;
-  return o ? { ...s, progress: p, outcome: o } : { ...s, progress: p };
+  if (s.mode !== "release") return { ...s, restartDue: due };
+  return o
+    ? { ...s, progress: p, outcome: o, restartDue: due }
+    : { ...s, progress: p, restartDue: due };
+}
+
+// What the restart-due timer calls with readRestartDue() (startUpdateChecker);
+// publishes the status when it changes.
+export function setRestartDue(due: boolean): void {
+  const before = getUpdateStatus();
+  restartDue = due;
+  const after = getUpdateStatus();
+  if (statusChanged(before, after) && onChange) {
+    onChange(after);
+  }
 }
 
 export function getUpdateStatus(): UpdateStatusWire {
-  return withProgress(status, progress, outcome);
+  return withProgress(status, progress, outcome, restartDue);
 }
 
 // deploy/install.sh write_update_outcome: {target, at, messages}, written in
@@ -755,6 +775,13 @@ export function startUpdateChecker() {
     process.env,
     realInstallRoot(),
   );
+  // Its own timer: it runs with no network, with release checks off, and
+  // whatever the release check does. A fresh process maps current files, so
+  // the first read waits an interval.
+  setInterval(() => {
+    noteLoopActivity("timer", "restart-due");
+    setRestartDue(readRestartDue());
+  }, CHECK_INTERVAL);
   const v = getVersionInfo();
   let run = () => void checkCommit();
   if (mode.kind === "image") {

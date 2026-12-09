@@ -164,7 +164,9 @@ choose the release's full version tag, which starts with `v`.
   ```
 
 The installer downloads the image, saves a random setup key, and configures
-Docker, Caddy, the firewall, and automatic Ubuntu security updates. It keeps SSH
+Docker, Caddy, the firewall, and automatic Ubuntu security updates, which do not
+restart the office (container updates do not change this setting; run the
+installer again to add it to an older install). It keeps SSH
 port 22 open and leaves SSH authentication unchanged. It uses the data disk
 prepared in step 4; it does not format disks.
 

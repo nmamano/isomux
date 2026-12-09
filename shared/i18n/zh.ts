@@ -873,6 +873,12 @@ export const zh: Catalog = {
   "settings.update.updating": "正在更新…",
   "settings.update.gotIt": "知道了",
   "settings.update.lastUpdate": "上次更新，{date}",
+  "settings.update.restartDue":
+    "系统更新已安装。此办公室将在下次重启后使用它。",
+  "settings.update.restartNowWarning": "重启会中断所有智能体。",
+  "settings.update.restartNow": "立即重启",
+  "settings.update.restartNowBusy": "立即重启（{count} 个忙碌）",
+  "settings.update.restarting": "正在重启…",
 
   "update.screen.title": "正在更新 Isomux",
   "update.screen.prepare": "正在准备",
@@ -4518,6 +4524,8 @@ export const zh: Catalog = {
   "updateNotice.pill.mainAhead": "main +{count}",
   "updateNotice.title.newRelease": "有新版本可用",
   "updateNotice.title.mainAhead": "main 上有更新的提交",
+  "updateNotice.pill.restartDue": "需要重启",
+  "updateNotice.title.restartDue": "需要重启",
   "updateNotice.running": "提交 {sha}",
   "updateNotice.identity.noLatest": "当前使用 {running}。",
   "updateNotice.identity.current": "当前使用 {running}（最新版本）。",

@@ -102,6 +102,8 @@ interface Run {
 
 // The stubs below echo these names first on their line.
 const STAGES = [
+  // Runs for real (a temp conf.d) and shows as its STEP line.
+  "configure_needrestart",
   "install_packages",
   "converge_bun",
   "configure_oom_protection",
@@ -177,6 +179,8 @@ function runDepsMode(opts: {
   // isomux-update@.service: absent (the default), present, or present
   // with its write failing.
   updateUnit?: "present" | "unwritable";
+  // needrestart's conf.d cannot be created (a path under a plain file).
+  needrestartUnwritable?: boolean;
 }): Run {
   const stubLog = join(base, "stub.log");
   const activeFile = join(base, "caddy-active");
@@ -202,6 +206,10 @@ function runDepsMode(opts: {
     );
   rmSync(stubLog, { force: true });
   rmSync(join(base, "sbin"), { recursive: true, force: true });
+  rmSync(join(base, "needrestart"), { recursive: true, force: true });
+  rmSync(join(base, "not-a-dir"), { recursive: true, force: true });
+  if (opts.needrestartUnwritable)
+    writeFileSync(join(base, "not-a-dir"), "a file, not a directory\n");
   writeFileSync(activeFile, opts.active ? "active\n" : "inactive\n");
   writeFileSync(enabledFile, opts.enabled ? "enabled\n" : "disabled\n");
   writeFileSync(unitFile, opts.noCaddyUnit ? "absent\n" : "present\n");
@@ -240,6 +248,8 @@ write_file() {
   ${opts.updateUnit === "unwritable" ? 'if [[ $1 == "$UPDATE_UNIT" ]]; then cat >/dev/null; return 1; fi' : ":"}
   install -d -m 755 "$(dirname "$1")"; install -m "$2" /dev/null "$1"; cat >"$1"
 }
+eval "$(sed -n '/^configure_needrestart()/,/^}/p' "$INSTALL_SH")"
+NEEDRESTART_CONF=${JSON.stringify(opts.needrestartUnwritable ? join(base, "not-a-dir", "conf.d", "zz-isomux.conf") : join(base, "needrestart", "conf.d", "zz-isomux.conf"))}
 RESCUE_PATH=${JSON.stringify(opts.rescueUnwritable ? "/proc/isomux-no-such-dir/isomux-rescue" : join(base, "sbin", "isomux-rescue"))}
 CADDY_PRIOR_ACTIVE=""
 CADDY_PRIOR_ENABLED=""
@@ -343,6 +353,7 @@ describe("install.sh deps-only mode: Caddy is left as it was found", () => {
     // or hardening check.
     expect(r.stages).toEqual([
       "STEP:preflight-deps",
+      "STEP:configure-needrestart",
       "install_packages",
       "converge_bun",
       "configure_oom_protection",
@@ -370,6 +381,7 @@ describe("install.sh deps-only mode: Caddy is left as it was found", () => {
     expect(r.code).toBe(0);
     expect(r.stages).toEqual([
       "STEP:preflight-deps",
+      "STEP:configure-needrestart",
       "install_packages",
       "converge_bun",
       "configure_oom_protection",
@@ -774,6 +786,42 @@ describe("install.sh deps-only mode: the update unit's stop timeout", () => {
       updateUnit: "unwritable",
     });
     expect(r.code).toBe(0);
+    expect(r.stages.slice(-3)).toEqual([
+      "write_loopback_bind_if_proxied",
+      "write_update_outcome",
+      "STEP:report",
+    ]);
+    expect(r.out).toMatch(/^LOG: ISOMUX_UPDATE_WARNING=\S/m);
+    expect(r.out).toMatch(/^OUTCOME: \S/m);
+  });
+});
+
+// The first update that carries the needrestart exclusion runs this release's
+// deps-only mode, and its own package step already runs apt (task 64773f9d).
+describe("install.sh deps-only mode: the needrestart exclusion", () => {
+  it("writes the exclusion before the package step", () => {
+    const r = runDepsMode({ active: true, enabled: true });
+    expect(r.code).toBe(0);
+    const conf = join(base, "needrestart", "conf.d", "zz-isomux.conf");
+    expect(existsSync(conf)).toBe(true);
+    expect(readFileSync(conf, "utf8")).toMatch(/override_rc/);
+    expect(r.stages.indexOf("STEP:configure-needrestart")).toBeGreaterThan(-1);
+    expect(r.stages.indexOf("STEP:configure-needrestart")).toBeLessThan(
+      r.stages.indexOf("install_packages"),
+    );
+    // Nothing to report on a good run.
+    expect(r.out).not.toMatch(/^LOG: ISOMUX_UPDATE_WARNING=/m);
+    expect(r.out).not.toMatch(/^OUTCOME: /m);
+  });
+
+  it("warns and goes on when the exclusion cannot be written", () => {
+    const r = runDepsMode({
+      active: true,
+      enabled: true,
+      needrestartUnwritable: true,
+    });
+    expect(r.code).toBe(0);
+    expect(r.stages).toContain("install_packages");
     expect(r.stages.slice(-3)).toEqual([
       "write_loopback_bind_if_proxied",
       "write_update_outcome",

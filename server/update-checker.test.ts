@@ -21,9 +21,11 @@ import {
   computeSecurityFloor,
   computeReleaseStatus,
   fetchReleaseChannel,
+  getUpdateStatus,
   githubOwnerRepo,
   hasSecurityReleaseMarker,
   imageLineageStatusAfterScan,
+  onUpdateChange,
   parseCompare,
   parseLineage,
   parseUpdateOutcome,
@@ -32,6 +34,7 @@ import {
   pickRelease,
   pickReleasePage,
   releaseStatusAfterScan,
+  setRestartDue,
   statusChanged,
   UPDATE_OUTCOME_PATH,
   withProgress,
@@ -764,7 +767,53 @@ describe("update outcome", () => {
       null,
       "unknown",
     );
-    expect(withProgress(commit, progress, note)).toEqual(commit);
+    const onCommit = withProgress(commit, progress, note);
+    expect(onCommit).not.toHaveProperty("progress");
+    expect(onCommit).not.toHaveProperty("outcome");
+  });
+
+  // Task 64773f9d: a release check result replaces the status; the
+  // restart-due flag is the office's own and must ride it, in both modes.
+  it("keeps the restart-due flag across a release check, in both modes", () => {
+    const release = computeReleaseStatus(
+      { release: "v2026.10.7", version: "v2026.10.7" },
+      { tag: "v2026.10.8", publishedAt: null, url: null },
+    );
+    const commit = computeCommitStatus(
+      { release: null, sha: "x" },
+      null,
+      null,
+      "unknown",
+    );
+    for (const s of [release, commit]) {
+      expect(withProgress(s, null, null, true).restartDue).toBe(true);
+      expect(withProgress(s, null, null, false).restartDue).toBe(false);
+      // The release check's own fields stay.
+      expect(withProgress(s, null, null, true)).toMatchObject({
+        mode: s.mode,
+        updateAvailable: s.updateAvailable,
+        current: s.current,
+      });
+    }
+  });
+});
+
+describe("restart due (task 64773f9d)", () => {
+  afterEach(() => {
+    onUpdateChange(() => {});
+    setRestartDue(false);
+  });
+
+  it("publishes the status when the flag changes, and only then", () => {
+    setRestartDue(false);
+    const seen: (boolean | undefined)[] = [];
+    onUpdateChange((s) => void seen.push(s.restartDue));
+    setRestartDue(true);
+    expect(getUpdateStatus().restartDue).toBe(true);
+    setRestartDue(true);
+    setRestartDue(false);
+    expect(getUpdateStatus().restartDue).toBe(false);
+    expect(seen).toEqual([true, false]);
   });
 });
 

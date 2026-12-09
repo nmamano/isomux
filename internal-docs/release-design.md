@@ -281,7 +281,9 @@ or a commit and was never updated has no record and no release tag in
 2b. Then, still before the checkout, install the system dependencies the
    target needs by
    running THAT release's `deploy/install.sh` with `ISOMUX_DEPS_ONLY=1`
-   (packages, the browser, the codex sandbox, the user-manager setup
+   (first the needrestart exclusion, so that apt here and later unattended
+   upgrades never restart the office's units; then packages, the browser,
+   the codex sandbox, the user-manager setup
    agents' apps run on, the installed memory-pressure policy, the release's
    pinned Bun (see the Bun invariant), and on a
    hosted office the certificate renewal helper and its units - not SSH
