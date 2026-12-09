@@ -8,7 +8,8 @@
 (*                                                                         *)
 (* The app side copies the isomux-loop repository's src/signoff.ts         *)
 (* (SignoffStore: put, merged, reverted, approve, recordReject, undo,      *)
-(* pushCheck, pushStart, pushEnd, recordPushGo, pushed) and src/loop.ts    *)
+(* checkNotPushing, checkNotOnGitHub, pushCheck, pushStart, pushEnd,       *)
+(* recordPushGo, pushed) and src/loop.ts                                   *)
 (* (pushToWake, tick). The Main side copies the isomux-main skill (merge   *)
 (* report, Revert on rejection, Push) and scripts/push.sh. Each operator   *)
 (* names what it copies.                                                   *)
@@ -41,7 +42,7 @@ VARIABLES
     main,       \* Seq of [k |-> "merge"|"revert", t |-> task, of |-> commits]
     origin,     \* the commit origin/main is at (0: none of main's commits)
     \* The loop app (signoff.json and timers.json).
-    items,      \* [Tasks -> item or NoItem]
+    items,      \* [Tasks -> item or NoItem]; an item's sd field is a ghost
     unpushed,   \* [Tasks -> [c, s, first, parts, nomark, signed] or NoU]
     shas,       \* SUBSET [c, s]: every sha Main reported since the last push
     seqN,       \* State.seq
@@ -88,10 +89,23 @@ State(t) ==
     ELSE IF items[t].dec = "none" THEN "waiting"
     ELSE items[t].dec
 
-\* pushedMerge: the item's merge is not its task's unpushed merge.
+\* partsOf: every unpushed merge of the task.
+Parts(u) == IF u.parts /= {} THEN u.parts ELSE {[c |-> u.c, s |-> u.s]}
+
+\* pushedMerge: the item's merge is none of its task's unpushed merges
+\* (lastPartOnly: only the last one).
 PushedMerge(t) ==
     HasItem(t) /\ items[t].mc /= 0
-    /\ ~(HasU(t) /\ unpushed[t].c = items[t].mc)
+    /\ ~(HasU(t) /\ IF "lastPartOnly" \in Bugs
+                    THEN unpushed[t].c = items[t].mc
+                    ELSE \E p \in Parts(unpushed[t]) : p.c = items[t].mc)
+
+\* coveredCommits: the item's covered merges, its task's unpushed parts and
+\* its merge (u: the task's unpushed record, mc: the item's merge).
+CovOf(cov, u, mc) ==
+    cov \cup (IF u /= NoU THEN {p.c : p \in Parts(u)} ELSE {})
+        \cup (IF mc /= 0 THEN {mc} ELSE {})
+CoveredC(t) == CovOf(items[t].cov, unpushed[t], items[t].mc)
 
 \* holdSeq: the item's merge, or its task's earliest unpushed merge.
 HoldSeq(t) ==
@@ -142,18 +156,24 @@ Lowest(B) == IF B = {} THEN Inf ELSE Min({b.s : b \in B})
 
 \* The edits holds: one round adds every approved item a changes task
 \* holds back. A round adds at least one task or none, so as many rounds
-\* as tasks reach the end (the code repeats until none is added).
-Step(B) ==
+\* as tasks reach the end (the code repeats until none is added). cap:
+\* holdBacks' cap, the seq just past the sha push-start checks (Inf for the
+\* push point); a changes task merged at or after it holds its item back.
+Step(B, cap) ==
     B \cup {[t |-> x, s |-> HoldSeq(x)] :
              x \in {y \in Tasks :
                     /\ State(y) = "approved"
                     /\ HasU(y)
                     /\ ~\E b \in B : b.t = y
                     /\ \E e \in Holds(y) :
-                         IF HasU(e) THEN Lowest(B) <= unpushed[e].s
+                         IF HasU(e) THEN Min({cap, Lowest(B)}) <= unpushed[e].s
                          ELSE ~Closed(e)}}
 
-Blockers == IF "noEditsHold" \in Bugs THEN Base ELSE Step(Step(Step(Base)))
+BlockersAt(cap) ==
+    IF "noEditsHold" \in Bugs THEN Base
+    ELSE Step(Step(Step(Base, cap), cap), cap)
+
+Blockers == BlockersAt(Inf)
 
 InSpan(s) ==
     "noSpans" \notin Bugs /\ \E sp \in spans : sp.from <= s /\ s < sp.to
@@ -176,9 +196,6 @@ PushOK ==
 
 -----------------------------------------------------------------------------
 (* App steps that Main's reports and Nil's buttons call *)
-
-\* partsOf: every unpushed merge of the task.
-Parts(u) == IF u.parts /= {} THEN u.parts ELSE {[c |-> u.c, s |-> u.s]}
 
 \* record(taskId, commit): a new seq, and the task's unpushed merge. An
 \* earlier merge not pushed stays held with this one (first).
@@ -253,28 +270,39 @@ LoseReport ==
                    undos, defers, cleared, rejectedG, holdG, grant>>
 
 \* POST /api/signoff/:taskId/merged (merged): a new merge. The item, if
-\* any and not rejected, moves to it. An approval goes back to waiting: Nil
-\* did not approve this merge. The item keeps its changes tasks.
+\* any, moves to it (rejectedStays: not a rejected one). An approval goes
+\* back to waiting: Nil did not approve this merge. The item keeps its
+\* changes tasks. A rejection stays and covers the new merge.
 ReportMerged ==
     /\ rep /= NoRep /\ rep.k = "merge"
     /\ LET t == rep.t
            c == rep.c
+           moves == HasItem(t) /\ ("rejectedStays" \notin Bugs \/ State(t) /= "rejected")
        IN /\ Record(t, c, t \in NoneTasks)
+          /\ rejectedG' = IF moves /\ State(t) = "rejected" THEN rejectedG \cup {c}
+                          ELSE rejectedG
           /\ items' =
-               IF HasItem(t) /\ State(t) /= "rejected"
+               IF moves
                THEN LET i == items[t]
                         reset == i.dec = "approved" /\ "keepDecision" \notin Bugs
+                        \* covered before the move keeps the merge it leaves
+                        \* (mergedDropsCovered: not taken), then after it.
+                        before == IF "mergedDropsCovered" \in Bugs THEN i.cov
+                                  ELSE CovOf(i.cov, unpushed'[t], i.mc)
                     IN [items EXCEPT ![t] =
                           [i EXCEPT !.mc = c, !.m = seqN + 1,
                                     !.dec = IF reset THEN "none" ELSE i.dec,
                                     !.edits = IF reset THEN "" ELSE i.edits,
-                                    !.holds = IF reset THEN Holds(t) ELSE i.holds]]
+                                    !.holds = IF reset THEN Holds(t) ELSE i.holds,
+                                    !.cov = CovOf(before, unpushed'[t], c),
+                                    !.sd = IF i.dec = "rejected" THEN i.sd \cup {c}
+                                           ELSE i.sd]]
                ELSE items
           \* Main marks the task done; the changes task closes with its merge.
           /\ editsBoard' = IF t = EditsTask THEN "done" ELSE editsBoard
     /\ rep' = NoRep
     /\ UNCHANGED <<main, origin, spans, lastPushGo, pushWoken, pushing, wake, target,
-                   posts, undos, defers, cleared, rejectedG, holdG, grant>>
+                   posts, undos, defers, cleared, holdG, grant>>
 
 \* merged() again with the same commit: the item came after the report.
 ReReport(t) ==
@@ -282,20 +310,23 @@ ReReport(t) ==
     /\ HasU(t) /\ HasItem(t) /\ items[t].mc = 0
     \* Main reports it again when push.blockers names it "noitem".
     /\ ~unpushed[t].nomark /\ ~unpushed[t].signed
-    /\ items' = [items EXCEPT ![t].mc = unpushed[t].c, ![t].m = unpushed[t].s]
+    /\ items' = [items EXCEPT ![t].mc = unpushed[t].c, ![t].m = unpushed[t].s,
+                              ![t].cov = CovOf(items[t].cov, unpushed[t], unpushed[t].c)]
     /\ UNCHANGED <<main, origin, unpushed, shas, seqN, spans, lastPushGo,
                    pushWoken, pushing, editsBoard, rep, wake, target, posts, undos,
                    defers, cleared, rejectedG, holdG, grant>>
 
 \* Revert on rejection, once Main got the request: git revert of every
-\* unpushed merge of the task (revertText, and unpushed[].parts as Main
-\* reads it then), in one revert commit.
+\* merge the item covers, pushed ones too (revertText, and items[].covered
+\* as Main reads it then), in one revert commit.
 Revert(t) ==
     /\ rep = NoRep
     /\ HasItem(t) /\ items[t].dec = "rejected" /\ items[t].rev = "sent"
     /\ ~RevertedBy(items[t].mc, Len(main))
-    /\ LET of == IF "revertLast" \in Bugs \/ ~HasU(t) THEN {items[t].mc}
-                 ELSE {p.c : p \in Parts(unpushed[t])} \cup {items[t].mc}
+    /\ LET of == IF "revertLast" \in Bugs THEN {items[t].mc}
+                 ELSE IF "revertUnpushedOnly" \in Bugs
+                 THEN CovOf({}, unpushed[t], items[t].mc)
+                 ELSE CoveredC(t)
        IN main' = Append(main, [k |-> "revert", t |-> t, of |-> of])
     /\ rep' = [t |-> t, c |-> Len(main) + 1, k |-> "revert"]
     /\ UNCHANGED <<origin, items, unpushed, shas, seqN, spans, lastPushGo,
@@ -339,24 +370,22 @@ Defer ==
                    lastPushGo, pushWoken, pushing, editsBoard, rep, target, posts,
                    undos, cleared, rejectedG, holdG, grant>>
 
-\* Gap oldPointEdits excused: push-start also checks the Sign-off changes
-\* holds against the sha it pushes. The app checks them only against the
-\* push point, so a sha older than the point can leave a changes task
-\* that merged after it behind.
-EditsGoWith(h) ==
-    "oldPointEdits" \in KnownGaps =>
-        ~\E t \in Tasks :
-            /\ State(t) = "approved" /\ HasU(t) /\ HoldSeq(t) <= h
-            /\ \E e \in Holds(t) : HasU(e) /\ unpushed[e].s > h
+\* pushable for the sha push-start checks: holdBacks with the cap just past
+\* it (editsAtPoint: no cap, the push point's holds), then the lowest
+\* blocker, without the cap.
+PushableAt(h) ==
+    LET B == BlockersAt(IF "editsAtPoint" \in Bugs THEN Inf ELSE h + 1)
+    IN h < Lowest(B) /\ ~InSpan(h)
 
-\* Gap failedGo excused: when the push of the Push button's go does not
-\* happen, the go no longer holds push.ok false for that point.
-GoAfterNoPush ==
-    IF "failedGo" \in KnownGaps /\ lastPushGo = target THEN 0 ELSE lastPushGo
+\* dropPushGo: a push go for the sha that did not go out is cleared, so
+\* push.ok and the tick's wake come back for it.
+DropPushGo(bug) ==
+    IF bug \notin Bugs /\ lastPushGo = target THEN 0 ELSE lastPushGo
 
 \* Push step 2, scripts/push.sh after its CI: POST push-start (pushStart).
-\* The app refuses a sha it would not push now (exit 3: no push); else it
-\* holds the undo of what the push takes.
+\* The app refuses a sha no report names, and a sha it would not push now
+\* (exit 3: no push; only this refusal drops the go); else no undo,
+\* rejection, new post or approval with changes touches what the push takes.
 PushStart ==
     /\ target /= 0 /\ pushing = 0 /\ origin < target
     /\ LET hits == {x \in shas : x.c = target}
@@ -364,11 +393,14 @@ PushStart ==
        IN IF "noPushStart" \in Bugs
           THEN /\ pushing' = Inf
                /\ UNCHANGED <<target, lastPushGo>>
-          ELSE IF hits /= {} /\ Pushable(h) /\ EditsGoWith(h)
+          ELSE IF hits = {}
+          THEN /\ target' = 0
+               /\ UNCHANGED <<pushing, lastPushGo>>
+          ELSE IF PushableAt(h)
           THEN /\ pushing' = h
                /\ UNCHANGED <<target, lastPushGo>>
           ELSE /\ target' = 0
-               /\ lastPushGo' = GoAfterNoPush
+               /\ lastPushGo' = DropPushGo("goStaysOnRefusal")
                /\ UNCHANGED pushing
     /\ UNCHANGED <<main, origin, items, unpushed, shas, seqN, spans,
                    pushWoken, editsBoard, rep, wake, posts, undos,
@@ -393,23 +425,22 @@ ReportPushed ==
     /\ UNCHANGED <<main, origin, seqN, lastPushGo, pushWoken, editsBoard, rep,
                    wake, posts, undos, defers, cleared, rejectedG, holdG, grant>>
 
-\* The undo hold ends after PUSH_LOCK_MS (10 minutes). push.sh gives git
-\* push 5 minutes, so the hold ends first only when the report is late.
-\* Gap lateReport excused: the report comes before the hold ends.
+\* The push hold ends after PUSH_LOCK_MS (10 minutes). push.sh gives git
+\* push 5 minutes, so the hold ends first only when the report is late
+\* (push.sh exit 5: Main sends /pushed by hand at a later tick).
 LockExpires ==
-    /\ "lateReport" \notin KnownGaps
     /\ target /= 0 /\ pushing /= 0 /\ origin >= target
     /\ pushing' = 0
     /\ UNCHANGED <<main, origin, items, unpushed, shas, seqN, spans,
                    lastPushGo, pushWoken, editsBoard, rep, wake, target, posts,
                    undos, defers, cleared, rejectedG, holdG, grant>>
 
-\* git push failed: POST push-end (pushEnd), undo works again. It counts
-\* with the wakes Main lets pass.
+\* git push failed: POST push-end (pushEnd), Nil's buttons work again and
+\* the go for the sha is dropped. It counts with the wakes Main lets pass.
 PushEnd ==
     /\ target /= 0 /\ pushing /= 0 /\ origin < target
     /\ defers < MaxDefer
-    /\ lastPushGo' = GoAfterNoPush
+    /\ lastPushGo' = DropPushGo("goStaysOnEnd")
     /\ target' = 0
     /\ pushing' = 0
     /\ defers' = defers + 1
@@ -452,28 +483,45 @@ SendRevert(t) ==
 -----------------------------------------------------------------------------
 (* Workers and the board *)
 
-\* Gap decideDuringPush excused: while a push in flight takes an item's
-\* merge, no new post replaces the item, and Nil does not reject it or
-\* approve it with comments (a new part sent it back to waiting).
-NoDecideDuringPush(t) ==
-    "decideDuringPush" \in KnownGaps =>
-        ~(pushing /= 0 /\ HasItem(t) /\ items[t].mc /= 0 /\ HoldSeq(t) <= pushing)
+\* checkNotPushing: the item's merge, not pushed, is in the push in
+\* flight. bug: the mutant that drops this check at one call site.
+\* noPushStart (52047b9) had no check.
+PushHolds(t, bug) ==
+    /\ "noPushStart" \notin Bugs /\ bug \notin Bugs
+    /\ pushing /= 0 /\ HasItem(t) /\ items[t].mc /= 0 /\ ~PushedMerge(t)
+    /\ HoldSeq(t) <= pushing
+
+\* checkNotOnGitHub: origin/main has the item's merge or an unpushed part
+\* of its task. onOrigin reads refs/remotes/origin/main of Main's
+\* checkout, which git push moves.
+OnGitHub(t) ==
+    /\ items[t].mc /= 0
+    /\ \/ items[t].mc <= origin
+       \/ HasU(t) /\ \E p \in Parts(unpushed[t]) : p.c <= origin
 
 \* POST /api/signoff (put): replaces the item; refused while rejected. It
-\* keeps the merge only when that merge is not pushed, and the holds.
-PostItem(t) ==
+\* keeps the merge only when that merge is not pushed, then with its
+\* covered merges (postDropsCovered: not), and the holds. The ghost sd
+\* stays with a kept merge: the item stands for the same sign-off.
+PostOK(t) ==
     /\ t \notin NoneTasks
     /\ posts[t] < MaxPosts
     /\ t = EditsTask => editsBoard /= "unfiled"
     /\ ~(HasItem(t) /\ items[t].dec = "rejected")
-    /\ NoDecideDuringPush(t)
+
+PostItem(t) ==
+    /\ PostOK(t)
+    /\ ~(HasItem(t) /\ PushHolds(t, "postDuringPush"))
     /\ LET keep == HasItem(t) /\ items[t].mc /= 0
                     /\ ("repostTakesPushedMerge" \in Bugs \/ ~PushedMerge(t))
        IN items' = [items EXCEPT ![t] =
              [mc |-> IF keep THEN items[t].mc ELSE 0,
               m |-> IF keep THEN items[t].m ELSE 0,
               dec |-> "none", rev |-> "none", edits |-> "",
-              holds |-> IF "holdsLostOnRepost" \in Bugs THEN {} ELSE Holds(t)]]
+              holds |-> IF "holdsLostOnRepost" \in Bugs THEN {} ELSE Holds(t),
+              cov |-> IF keep /\ "postDropsCovered" \notin Bugs THEN CoveredC(t)
+                      ELSE {},
+              sd |-> IF keep THEN items[t].sd ELSE {}]]
     /\ posts' = [posts EXCEPT ![t] = posts[t] + 1]
     /\ UNCHANGED <<main, origin, unpushed, shas, seqN, spans, lastPushGo,
                    pushWoken, pushing, editsBoard, rep, wake, target, undos, defers,
@@ -494,11 +542,12 @@ CloseEdits ==
 \* Approve, with comments (files the changes task) or without.
 Approve(t, comments) ==
     /\ State(t) = "waiting"
-    /\ comments => NoDecideDuringPush(t)
+    /\ comments => ~PushHolds(t, "commentsDuringPush")
     /\ comments => (EditsTask \in Tasks /\ t /= EditsTask
                      /\ editsBoard = "unfiled")
     /\ items' = [items EXCEPT ![t].dec = "approved",
-                              ![t].edits = IF comments THEN EditsTask ELSE ""]
+                              ![t].edits = IF comments THEN EditsTask ELSE "",
+                              ![t].sd = @ \cup Covered(t)]
     /\ editsBoard' = IF comments THEN "open" ELSE editsBoard
     /\ cleared' = cleared \cup Covered(t)
     /\ grant' = [grant EXCEPT ![t] = Covered(t) \ cleared]
@@ -509,29 +558,33 @@ Approve(t, comments) ==
                    pushWoken, pushing, rep, wake, target, posts, undos, defers,
                    rejectedG>>
 
-\* Reject (recordReject): the revert request waits for the hold.
+\* Reject (checkReject, recordReject): the revert request waits for the
+\* hold. Refused while a push takes the merge and once origin/main has it.
 Reject(t) ==
     /\ State(t) = "waiting"
-    /\ NoDecideDuringPush(t)
-    \* Gap rejectedPart excused: Nil does not reject a task while Main has a
-    \* merge of it not reported.
-    /\ "rejectedPart" \in KnownGaps => ~(rep /= NoRep /\ rep.t = t)
-    /\ items' = [items EXCEPT ![t].dec = "rejected", ![t].rev = "held"]
+    /\ ~PushHolds(t, "rejectDuringPush")
+    /\ "rejectOnOrigin" \notin Bugs => ~OnGitHub(t)
+    /\ items' = [items EXCEPT ![t].dec = "rejected", ![t].rev = "held",
+                              ![t].sd = @ \cup Covered(t)]
     /\ rejectedG' = rejectedG \cup Covered(t)
     /\ UNCHANGED <<main, origin, unpushed, shas, seqN, spans, lastPushGo,
                    pushWoken, pushing, editsBoard, rep, wake, target, posts, undos,
                    defers, cleared, holdG, grant>>
 
 \* Undo (checkUndo, undo, undoDecision): an approval whose merge is not
-\* pushed and not in a push in flight; a rejection until Main has the
-\* revert request. An approval's changes task closes as obsolete when no
-\* worker started it.
+\* pushed, not in a push in flight, and none of whose covered merges is on
+\* origin/main (undoSeesUnpushedOnly: only its merge and the unpushed
+\* parts, the 375c12f check; undoOnOrigin: no check); a rejection
+\* until Main has the revert request. An approval's changes task closes as
+\* obsolete when no worker started it.
 Undo(t) ==
     /\ undos < MaxUndo
     /\ \/ /\ State(t) = "approved"
-          /\ "noPushStart" \notin Bugs =>
-               /\ ~PushedMerge(t)
-               /\ ~(pushing /= 0 /\ HoldSeq(t) <= pushing)
+          /\ "noPushStart" \notin Bugs => ~PushedMerge(t)
+          /\ ~PushHolds(t, "none")
+          /\ "undoOnOrigin" \notin Bugs =>
+               IF "undoSeesUnpushedOnly" \in Bugs THEN ~OnGitHub(t)
+               ELSE ~\E c \in CoveredC(t) : c <= origin
        \/ State(t) = "rejected" /\ items[t].rev = "held"
     /\ items' = [items EXCEPT ![t] = [@ EXCEPT !.dec = "none", !.rev = "none",
                                                !.edits = "",
@@ -674,9 +727,33 @@ W_Button == lastPushGo = 0
 W_NoneOut ==
     ~\E c \in 1..origin : main[c].k = "merge" /\ main[c].t \in NoneTasks
 W_Undo == undos = 0
+\* The guard of the inert runs is reached: a post the push in flight
+\* refuses (MCTwo), and a push-start that refuses a Push button go (MCLive).
+W_PostDuringPush ==
+    ~\E t \in Tasks : PostOK(t) /\ HasItem(t) /\ PushHolds(t, "postDuringPush")
+WA_RefusedGo ==
+    [][~(/\ pushing = 0 /\ target /= 0 /\ origin < target
+         /\ lastPushGo = target /\ target' = 0 /\ pushing' = 0)]_vars
 
 \* Nil cannot reject a merge on origin/main: an approval Main pushed leaves
-\* the list, and Undo refuses a pushed merge.
+\* the list, and Undo and Reject refuse a merge origin/main has.
 NoRejectOnOrigin ==
     ~\E t \in Tasks : State(t) = "rejected" /\ items[t].mc <= origin
+
+\* A rejection takes back every merge the item stood for: what Nil's
+\* approvals and rejections of it covered, parts a push took included. At
+\* the report of its revert, none is in the tree.
+RejectRevertsTask ==
+    [][(/\ rep /= NoRep /\ rep.k = "revert" /\ rep' = NoRep
+        /\ State(rep.t) = "rejected")
+       => \A c \in items[rep.t].sd : ~Effective(c, Len(main))]_vars
+
+\* Why mergedDropsCovered is inert: every step that gives an item its merge
+\* (put keeping it, merged, a re-report) also puts it in covered, so at the
+\* next merge report covered holds the old merge already (invariant).
+MergeInCovered ==
+    \A t \in Tasks : (HasItem(t) /\ items[t].mc /= 0) => items[t].mc \in items[t].cov
+
+\* Nil cannot take back an approval of a merge on origin/main.
+NoUndoOnOrigin == [][\A c \in cleared : c <= origin => c \in cleared']_vars
 =============================================================================

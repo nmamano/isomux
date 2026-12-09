@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Model-check the push gate model (formal/push-gate/README.md).
 #
-#   formal/push-gate/check.sh          every model, witness, mutant and gap
+#   formal/push-gate/check.sh          every model, witness, mutant, inert guard and gap
 #   formal/push-gate/check.sh MCTwo    one model (a .cfg name in this folder)
 #
 # A model passes when TLC finds no violation. A witness, a mutant and a gap
@@ -10,6 +10,8 @@
 #   - mutant: a past bug put back (Bugs); the property must catch it;
 #   - gap: a finding left out of KnownGaps; the property must still see it,
 #     so the run flips red when a fix lands and the gap is still declared.
+# An inert guard passes when TLC finds no violation with it off (README
+# "Teeth"): the guard has no effect in the model.
 #
 # Needs java 11 or newer. Fetches tla2tools.jar once into the cache folder and
 # checks its sha256. Env: TLC_WORKERS (default 4), TLC_HEAP (default 4g),
@@ -116,10 +118,12 @@ models=(MCTwo MCEdits MCNone MCLive MCLiveEdits MCLiveRepost)
 witnesses=(
   MCTwo:W_Push MCTwo:W_RevertOnOrigin MCTwo:W_TwoParts MCTwo:W_Button
   MCTwo:W_Undo MCEdits:W_EditsWithIt MCNone:W_NoneOut
+  MCTwo:W_PostDuringPush MCLive:WA_RefusedGo
 )
 
-# <label>:<bugs put back>:<base cfg>:<property> (README "Teeth"). The last
-# four put back the old code of the four fixes of isomux-loop ce5b83e.
+# <label>:<bugs put back>:<base cfg>:<property> (README "Teeth"). The
+# entries from keepDecision on put back the code before the fixes of
+# isomux-loop ce5b83e, 8f5421b and 375c12f, one guard per mutant.
 mutants=(
   'noItemFailOpen:"noItemFailOpen":MCTwo:PushOnlySignedOff'
   'noSpans:"noSpans":MCTwo:PushNoRejected'
@@ -132,18 +136,31 @@ mutants=(
   'keepDecision:"keepDecision":MCTwo:PushOnlySignedOff'
   'revertLast:"revertLast":MCTwo:PushNoRejected'
   'wakeOnce:"wakeOnce":MCLive:SignedOffGetsPushed'
+  'rejectDuringPush:"rejectDuringPush":MCTwo:PushNoRejected'
+  'commentsDuringPush:"commentsDuringPush":MCEdits:PushOnlySignedOff'
+  'rejectedStays:"rejectedStays":MCTwo:PushOnlySignedOff'
+  'editsAtPoint:"editsAtPoint":MCEdits:PushOnlySignedOff'
+  'goStaysOnEnd:"goStaysOnEnd":MCLive:SignedOffGetsPushed'
+  'undoOnOrigin:"undoOnOrigin":MCTwo:NoUndoOnOrigin'
+  'rejectOnOrigin:"rejectOnOrigin":MCTwo:NoRejectOnOrigin'
+  'undoSeesUnpushedOnly:"undoSeesUnpushedOnly":MCTwo:NoUndoOnOrigin'
+  'revertUnpushedOnly:"revertUnpushedOnly":MCTwo:RejectRevertsTask'
+  'postDropsCovered:"postDropsCovered":MCTwo:RejectRevertsTask'
+)
+
+# <label>:<bugs put back>:<base cfg>:<property> that must still hold
+# (README "Teeth": guards with no effect in the model).
+inert=(
+  'postDuringPush:"postDuringPush":MCTwo:PushNoRejected'
+  'goStaysOnRefusal:"goStaysOnRefusal":MCLive:SignedOffGetsPushed'
+  'lastPartOnly:"lastPartOnly":MCTwo:PushOnlySignedOff'
+  'mergedDropsCovered:"mergedDropsCovered":MCTwo:RejectRevertsTask'
 )
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses
-# (README "Assumptions").
+# (README "Gaps").
 gaps=(
   lostReport:MCTwo:PushOnlySignedOff
-  decideDuringPush:MCTwo:PushNoRejected
-  decideDuringPush:MCEdits:PushOnlySignedOff
-  failedGo:MCLive:SignedOffGetsPushed
-  rejectedPart:MCTwo:PushOnlySignedOff
-  oldPointEdits:MCEdits:PushOnlySignedOff
-  lateReport:MCTwo:NoRejectOnOrigin
 )
 
 if [ $# -gt 0 ]; then
@@ -161,6 +178,20 @@ for entry in "${mutants[@]}"; do
   IFS=: read -r label bugs base prop <<<"$entry"
   derive "$base" "$work/$label.cfg" "$prop" "$bugs" ""
   expect "$label" "$work/$label.cfg" "$prop"
+done
+for entry in "${inert[@]}"; do
+  IFS=: read -r label bugs base prop <<<"$entry"
+  derive "$base" "$work/inert-$label.cfg" "$prop" "$bugs" ""
+  log="$work/inert-$label.log"
+  code=$(tlc "$work/inert-$label.cfg" "$log")
+  if [ "$code" = 0 ] && grep -q "No error has been found" "$log"; then
+    echo "ok    inert $label: $prop holds with it off: $(summary "$log")"
+  else
+    cp "$log" "$logs/push-gate-inert-$label.log"
+    echo "FAIL  inert $label (TLC exit $code): $prop does not hold with it off; log in $logs/push-gate-inert-$label.log"
+    grep -m1 "^Error:" "$log" || true
+    failed=1
+  fi
 done
 for entry in "${gaps[@]}"; do
   IFS=: read -r gap base prop <<<"$entry"
