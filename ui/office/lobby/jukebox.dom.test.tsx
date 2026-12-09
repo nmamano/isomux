@@ -352,16 +352,36 @@ describe("record player in the lobby", () => {
     view.unmount();
   });
 
-  it("leaving the lobby stops the music", async () => {
+  it("keeps playing when the member leaves the lobby and comes back, until a press stops it", async () => {
     const view = render(scene(true));
-    const player = propsLayer(view.container).querySelector("[data-no-pan]")!;
-    click(player);
+    click(propsLayer(view.container).querySelector("[data-no-pan]")!);
     await settleResumes();
     const state = renderHook(() => useJukebox());
     expect(state.result.current.playing).toBe(true);
+    const queued = audibleSources().length;
+    expect(queued).toBeGreaterThan(0);
+    const playingLabel = keyControls(view.container)[0].getAttribute(
+      "aria-label",
+    );
+    // Another room or an agent chat takes the lobby off the page.
     view.unmount();
+    expect(state.result.current.playing).toBe(true);
+    expect(audibleSources().length).toBe(queued);
+    // Back in the lobby, the player shows the take that still plays.
+    const back = render(scene(true));
+    const layer = propsLayer(back.container);
+    expect(
+      layer.querySelector("[data-no-pan] animateTransform"),
+    ).not.toBeNull();
+    const button = keyControls(back.container)[0];
+    expect(button.getAttribute("aria-label")).toBe(playingLabel);
+    act(() => {
+      fireEvent.keyDown(button, { key: "Enter" });
+    });
     expect(state.result.current.playing).toBe(false);
     expect(audibleSources().length).toBe(0);
+    expect(layer.querySelector("[data-no-pan] animateTransform")).toBeNull();
     state.unmount();
+    back.unmount();
   });
 });
