@@ -11,6 +11,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { homedir } from "os";
+import { basename, dirname } from "path";
 import { STATE_ROOT } from "./config.ts";
 import { evaluateProposedAction, type PolicyContext } from "./safety-policy.ts";
 
@@ -244,6 +245,131 @@ describe("curl writes the files its output options name", () => {
     `curl --output-dir /tmp -O ${url}`,
     `curl -D /tmp/h ${url}`,
   ])("allows %p", (command) => allows(command));
+
+  // curl --expand-<option> is <option> with {{name}} filled in from
+  // --variable (curl 8.3) (task 4226708c).
+  it.each([
+    `curl --expand-output ~/.isomux/x ${url}`,
+    `curl --expand-outp ~/.isomux/x ${url}`,
+    `curl --expand-output-dir ~/.isomux -O ${url}`,
+    `curl --expand-dump-header ~/.isomux/h ${url}`,
+    `curl --expand-write-out '%output{~/.isomux/x}x' ${url}`,
+  ])("denies %p", (command) => {
+    expect(reason(command)).toBe(stateRoot);
+  });
+
+  it("denies an --expand-output target that a variable fills in", () => {
+    expect(
+      decide(`curl --variable x=/tmp --expand-output '{{x}}/y' ${url}`, {
+        cwd: "/tmp",
+      }).decision,
+    ).toBe("deny");
+  });
+
+  it("denies an -o name that holds a URL glob match", () => {
+    // #1 is the text {..} matched, which can hold / and .. (task 4226708c).
+    expect(
+      decide(`curl -o '/tmp/t-x/#1' 'https://example.com/{a,b}'`, {
+        cwd: "/tmp",
+      }).decision,
+    ).toBe("deny");
+    allows(`curl -o '/tmp/t-x/a' 'https://example.com/{a,b}'`, { cwd: "/tmp" });
+  });
+
+  // An upload to a file: URL writes that file (task 4226708c).
+  it.each([
+    `curl -T /tmp/a file://${STATE_ROOT}/x`,
+    `curl --upload-file /tmp/a FILE://localhost${STATE_ROOT}/x`,
+    `curl -T /tmp/a --url file://${STATE_ROOT}/x`,
+    // A URL that ends in / gets the uploaded file's name.
+    `curl -T /tmp/a file://${STATE_ROOT}/`,
+    // One slash, and %XX, which curl decodes.
+    `curl -T /tmp/a file:${STATE_ROOT}/x`,
+    `curl -T /tmp/a 'file:///tmp/%2e%2e${STATE_ROOT}/x'`,
+  ])("denies %p", (command) => {
+    expect(reason(command, { cwd: "/tmp" })).toBe(stateRoot);
+  });
+
+  it.each([
+    'for f in $(ls /tmp/t-x); do curl -T /tmp/a "file://$f"; done',
+    // The scheme itself is not known: f can be ile:///<path>.
+    'for f in $(ls /tmp/t-x); do curl -T /tmp/a "f$f"; done',
+    'for f in $(ls /tmp/t-x); do curl -T /tmp/a fi"$f"; done',
+    // curl expands {a,b} and [a-z] in the URL: each of these writes
+    // <state root>/x.
+    `curl -T /tmp/a 'file://${dirname(STATE_ROOT)}/{${basename(STATE_ROOT)},y}/x'`,
+    `curl -T /tmp/a 'file://${STATE_ROOT.slice(0, -1)}[${STATE_ROOT.at(-1)}-${STATE_ROOT.at(-1)}]/x'`,
+    "curl -T /tmp/a 'file:///tmp/{..}" + STATE_ROOT + "/x'",
+  ])("denies an upload to a URL the hook does not know: %p", (command) => {
+    expect(decide(command, { cwd: "/tmp" }).decision).toBe("deny");
+  });
+
+  it.each([
+    `curl -T /tmp/a file:///tmp/t-x/b`,
+    `curl -T /tmp/a https://example.com${STATE_ROOT}/x`,
+    'for f in $(ls /tmp/t-x); do curl -T /tmp/a "https://example.com/$f"; done',
+  ])("allows %p", (command) => allows(command, { cwd: "/tmp" }));
+
+  it.each([
+    `curl --expand-output /tmp/x ${url}`,
+    `curl --variable x=1 --expand-data '{{x}}' ${url}`,
+  ])("allows %p", (command) => allows(command));
+});
+
+// -O, --remote-name and --remote-name-all save each URL under its last path
+// segment, -J under a name the server picks, in the --output-dir directory
+// or the current one (task 4226708c).
+describe("curl writes the file -O names into its directory", () => {
+  const url = "https://example.com/d/f?q=1#x";
+  const state = { cwd: STATE_ROOT };
+  it.each([
+    `curl -O ${url}`,
+    `curl -sO ${url}`,
+    `curl --remote-name ${url}`,
+    `curl --remote-n ${url}`,
+    `curl --remote-name-all ${url}`,
+    `curl ${url} -O`,
+    `curl -s https://example.com/a -O ${url}`,
+  ])("denies %p in the state root", (command) => {
+    // The same name written as a literal path.
+    expect(reason(command, state)).toBe(reason("touch f", state));
+  });
+
+  it("denies -O into the state root from a cd", () => {
+    expect(reason(`cd ~/.isomux && curl -O ${url}`)).toBe(stateRoot);
+  });
+
+  it.each([
+    // The name is not known: the server picks it, or the URL holds a
+    // value or a URL glob.
+    `curl -OJ ${url}`,
+    `curl -J -O ${url}`,
+    `curl --remote-header-name --remote-name ${url}`,
+    'for f in $(ls /tmp/t-x); do curl -O "https://example.com/$f"; done',
+    "curl -O 'https://example.com/{a,b}'",
+    "curl -O 'https://example.com/[1-3]'",
+    // No path segment.
+    "curl -O https://example.com/",
+  ])("denies %p in the state root", (command) => {
+    // Without the -O flags the same line is allowed there.
+    const plain = command.replace(
+      / (-OJ|-J -O|--remote-header-name --remote-name|-O)(?= )/,
+      "",
+    );
+    expect(plain).not.toBe(command);
+    expect(decide(plain, state).decision).toBe("allow");
+    expect(decide(command, state).decision).toBe("deny");
+  });
+
+  it.each([
+    `curl -O ${url}`,
+    `curl -OJ ${url}`,
+    `curl --remote-name-all ${url} https://example.com/g`,
+    'for f in $(ls /tmp/t-x); do curl -O "https://example.com/$f"; done',
+    `curl --output-dir /tmp -O ${url}`,
+  ])("allows %p in /tmp", (command) => {
+    allows(command, { cwd: "/tmp" });
+  });
 });
 
 describe("rsync's own write options", () => {

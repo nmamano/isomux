@@ -1733,48 +1733,118 @@ function awkPayloads(args: ShellWord[]): Payload[] {
   );
 }
 
+type CurlValue = {
+  name: string;
+  value: ShellWord;
+  /** The argument word that holds the value, and where the value starts in
+   *  its text: 0 for a word of its own, after the = or the option letter
+   *  for an attached value. */
+  word: ShellWord;
+  from: number;
+  /** curl takes the word as this value under every reading. */
+  sure: boolean;
+  /** Read through --expand-<option>. */
+  expand: boolean;
+};
+
 /**
- * Each option value of a curl call, under every option it can belong to
- * (getopt.ts). A word an ambiguous option may take is still read as a word
- * of its own, so the scan stays on every reading.
+ * A curl call as getopt reads it (getopt.ts): each option value under every
+ * option it can belong to, the options that take no value, and the operands
+ * (URLs). A word an ambiguous option may take is still read as a word of its
+ * own, so the scan stays on every reading. --expand-<option> (curl 8.3) reads
+ * as <option>; a value that holds {{name}} is filled in from --variable, a
+ * value the hook does not know.
  */
-function curlValues(args: ShellWord[]): { name: string; value: ShellWord }[] {
-  const values: { name: string; value: ShellWord }[] = [];
+function curlParse(args: ShellWord[]): {
+  values: CurlValue[];
+  flags: string[];
+  operands: ShellWord[];
+} {
+  const values: CurlValue[] = [];
+  const flags: string[] = [];
+  const operands: ShellWord[] = [];
+  const unknownExpansion = (value: ShellWord): ShellWord =>
+    value.text.includes("{{")
+      ? { ...value, dynamic: true, outputAt: [{ at: 0, quoted: true }] }
+      : value;
   for (let i = 0; i < args.length; i++) {
     const word = args[i];
     if (word.redirect) continue;
     const text = word.text;
-    if (text === "--") break;
+    if (text === "--") {
+      operands.push(...args.slice(i + 1).filter((w) => !w.redirect));
+      break;
+    }
     if (text.startsWith("--")) {
       const eq = text.indexOf("=");
-      const names = longReadings(
-        text.slice(2, eq === -1 ? undefined : eq),
-        CURL_LONG_OPTIONS,
-      );
+      let name = text.slice(2, eq === -1 ? undefined : eq);
+      const expand = name.startsWith("expand-");
+      if (expand) name = name.slice("expand-".length);
+      const names = longReadings(name, CURL_LONG_OPTIONS);
       const takes = names
         .filter((name) => CURL_VALUE_OPTIONS.includes(name))
         .map((name) => `--${name}`);
+      flags.push(
+        ...names
+          .filter((name) => !CURL_VALUE_OPTIONS.includes(name))
+          .map((name) => `--${name}`),
+      );
+      const sure = takes.length > 0 && takes.length === names.length;
       if (eq !== -1) {
+        const value = { ...word, text: text.slice(eq + 1) };
         for (const name of takes)
-          values.push({ name, value: { ...word, text: text.slice(eq + 1) } });
+          values.push({
+            name,
+            value: expand ? unknownExpansion(value) : value,
+            word,
+            from: eq + 1,
+            sure,
+            expand,
+          });
         continue;
       }
       const next = args[i + 1];
       if (!takes.length || !next) continue;
-      for (const name of takes) values.push({ name, value: next });
-      if (takes.length === names.length) i++;
+      for (const name of takes)
+        values.push({
+          name,
+          value: expand ? unknownExpansion(next) : next,
+          word: next,
+          from: 0,
+          sure,
+          expand,
+        });
+      if (sure) i++;
       continue;
     }
-    if (text.length < 2 || !text.startsWith("-")) continue;
+    if (text.length < 2 || !text.startsWith("-")) {
+      if (text !== "-") operands.push(word);
+      continue;
+    }
     for (let j = 1; j < text.length; j++) {
-      if (!CURL_VALUE_SHORT.has(text[j])) continue;
+      if (!CURL_VALUE_SHORT.has(text[j])) {
+        flags.push(`-${text[j]}`);
+        continue;
+      }
       const rest = text.slice(j + 1);
       const value = rest ? { ...word, text: rest } : args[++i];
-      if (value) values.push({ name: `-${text[j]}`, value });
+      if (value)
+        values.push({
+          name: `-${text[j]}`,
+          value,
+          word: rest ? word : value,
+          from: rest ? j + 1 : 0,
+          sure: true,
+          expand: false,
+        });
       break;
     }
   }
-  return values;
+  return { values, flags, operands };
+}
+
+function curlValues(args: ShellWord[]): { name: string; value: ShellWord }[] {
+  return curlParse(args).values;
 }
 
 // Values that are a file curl sends, or whose text it prints.
@@ -1847,11 +1917,21 @@ function curlReads(args: ShellWord[]): string[] {
 }
 
 /** The files a curl call writes, -w's %output{FILE} and %output{>>FILE}
- *  included. */
+ *  included, the file -O names in its directory, and an upload's file:
+ *  URL. */
 function curlWrites(args: ShellWord[]): ShellWord[] {
   const out: ShellWord[] = [];
-  for (const { name, value } of curlValues(args)) {
-    if (CURL_WRITE_OPTIONS.includes(name) && value.text !== "-")
+  const { values, flags, operands } = curlParse(args);
+  for (const { name, value } of values) {
+    // #1 in -o is the text a URL glob ({a,b}, [1-3]) matched, which may hold
+    // a / and ..: a name the hook does not know.
+    if ((name === "-o" || name === "--output") && /#\d/.test(value.text))
+      out.push({
+        ...value,
+        dynamic: true,
+        outputAt: [{ at: 0, quoted: true }],
+      });
+    else if (CURL_WRITE_OPTIONS.includes(name) && value.text !== "-")
       out.push(value);
     if (name === "-w" || name === "--write-out")
       for (const match of value.text.matchAll(/%output\{(?:>>)?([^}]*)\}/g))
@@ -1859,9 +1939,216 @@ function curlWrites(args: ShellWord[]): ShellWord[] {
           ...value,
           text: match[1],
           dynamic: /[$`*?[\]{}]/.test(match[1]),
+          ...(value.outputAt ? { outputAt: value.outputAt } : {}),
         });
   }
+  const urls = [
+    ...operands,
+    ...values.filter(({ name }) => name === "--url").map((v) => v.value),
+  ];
+  // An upload to a file: URL writes that file; a URL that ends in / gets
+  // the uploaded file's name. Every URL is taken as an upload target.
+  const uploads = values
+    .filter(({ name }) => name === "-T" || name === "--upload-file")
+    .map((v) => v.value);
+  for (const url of uploads.length ? urls : [])
+    out.push(...curlFileUploads(url, uploads));
+  // -O saves each URL under its last path segment, -J under a name the
+  // server picks, in --output-dir or the current directory. Every URL is
+  // taken as saved, whatever -O it pairs with.
+  if (!flags.some((flag) => CURL_REMOTE_NAME_OPTIONS.includes(flag)))
+    return out;
+  const headerName = flags.some((flag) =>
+    ["-J", "--remote-header-name"].includes(flag),
+  );
+  const directories = values
+    .filter(({ name }) => name === "--output-dir")
+    .map((v) => v.value);
+  for (const url of urls) {
+    const name = headerName ? null : curlRemoteName(url);
+    // An unknown name is any name in the directory.
+    const file = name ?? "*";
+    if (!directories.length)
+      out.push({ text: `./${file}`, quoted: true, dynamic: name === null });
+    for (const directory of directories)
+      out.push({
+        ...directory,
+        text: `${directory.text}/${file}`,
+        raw: `${directory.raw ?? directory.text}/${file}`,
+        dynamic: Boolean(directory.dynamic) || name === null,
+      });
+  }
   return out;
+}
+
+/** The files an upload to `url` writes: its path when it is a file: URL
+ *  (with the uploaded file's name after a trailing /), an unknown target
+ *  when the hook cannot tell its scheme or path, else none. */
+function curlFileUploads(url: ShellWord, uploads: ShellWord[]): ShellWord[] {
+  const unknown: ShellWord = {
+    ...url,
+    dynamic: true,
+    outputAt: [{ at: 0, quoted: true }],
+  };
+  const expansions = [
+    ...(url.refs ?? []).map((ref) => ref.at),
+    ...(url.outputAt ?? []).map((output) => output.at),
+  ];
+  const first = expansions.length ? Math.min(...expansions) : url.text.length;
+  // The scheme is the text before the first :. An expansion before it can
+  // make it file:, unless the text before the expansion already rules that
+  // out.
+  const known = url.text.slice(0, first);
+  const colon = known.indexOf(":");
+  if (colon === -1)
+    return first < url.text.length && "file:".startsWith(known.toLowerCase())
+      ? [unknown]
+      : [];
+  if (known.slice(0, colon).toLowerCase() !== "file") return [];
+  // A URL glob ({a,b}, [1-3]) can name any file, .. included.
+  if (expansions.length || /[{}[\]]/.test(url.text)) return [unknown];
+  // file:/path or file://[host]/path; curl decodes %XX in the path.
+  let rest = url.text.slice(colon + 1);
+  if (rest.startsWith("//")) {
+    const slash = rest.indexOf("/", 2);
+    rest = slash === -1 ? "" : rest.slice(slash);
+  }
+  if (!rest.startsWith("/")) return [unknown];
+  let path: string;
+  try {
+    path = decodeURIComponent(rest.split(/[?#]/)[0]);
+  } catch {
+    return [unknown];
+  }
+  if (!path.endsWith("/")) return [{ text: path, quoted: true }];
+  return uploads.map((upload) => {
+    const name = upload.text.split("/").pop() ?? "";
+    const literal =
+      name &&
+      name !== "-" &&
+      name !== "." &&
+      name !== ".." &&
+      !/[$`*?[\]{}]/.test(name);
+    return literal
+      ? { text: path + name, quoted: true }
+      : { text: `${path}*`, quoted: true, dynamic: true };
+  });
+}
+
+const CURL_REMOTE_NAME_OPTIONS = ["-O", "--remote-name", "--remote-name-all"];
+
+/** The file name -O gives a URL: its last path segment, or null when the
+ *  hook does not know it (an expansion, a URL glob, no segment). */
+function curlRemoteName(url: ShellWord): string | null {
+  if (url.refs?.length || url.outputAt?.length) return null;
+  const path = url.text
+    .split("#")[0]
+    .split("?")[0]
+    .replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//, "");
+  if (/[{}[\]]/.test(path)) return null;
+  const slash = path.indexOf("/");
+  if (slash === -1) return null;
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  return name && name !== "." && name !== ".." ? name : null;
+}
+
+// curl options whose value is text curl sends, or a file it reads; never a
+// file it writes. An unknown value of one adds no write.
+const CURL_SENT_OPTIONS = [
+  "-d",
+  "--data",
+  "--data-ascii",
+  "--data-binary",
+  "--data-raw",
+  "--data-urlencode",
+  "--json",
+  "-H",
+  "--header",
+  "--proxy-header",
+  "-F",
+  "--form",
+  "--form-string",
+  "--url-query",
+];
+
+/**
+ * The argument words curl takes, under every reading, as the value of an
+ * option in CURL_SENT_OPTIONS (not through --expand-, whose value can name a
+ * variable), or as a URL that cannot be an option: its first character is
+ * literal (curlParse reads a word that starts with - as options). Each maps
+ * to the offset where quotedThroughout starts to read it.
+ */
+function curlInertWords(args: ShellWord[]): Map<ShellWord, number> {
+  const words = new Map<ShellWord, number>();
+  const { values, operands } = curlParse(args);
+  const unsure = new Set<ShellWord>();
+  for (const { name, word, from, sure, expand } of values) {
+    if (sure && !expand && CURL_SENT_OPTIONS.includes(name))
+      words.set(word, from);
+    else unsure.add(word);
+  }
+  for (const word of unsure) words.delete(word);
+  for (const word of operands) {
+    const raw = word.raw ?? word.text;
+    if (
+      unsure.has(word) ||
+      words.has(word) ||
+      !word.text ||
+      word.refs?.some((ref) => ref.at === 0) ||
+      word.outputAt?.some((output) => output.at === 0)
+    )
+      continue;
+    // The literal text before the first quote, $ or escape.
+    const literal = raw.search(/["'$`\\]/);
+    words.set(word, literal === -1 ? raw.length : literal);
+  }
+  return words;
+}
+
+/**
+ * Whether the text of a word from offset `from` is all inside quotes as
+ * written: "..." (with its $ and $() inside) or '...', after a literal
+ * prefix bash does not change. bash then makes it one word, with no field
+ * splitting and no glob.
+ */
+function quotedThroughout(word: ShellWord, from: number): boolean {
+  const raw = word.raw;
+  const prefix = word.text.slice(0, from);
+  if (raw === undefined || raw.slice(0, from) !== prefix) return false;
+  if (/[$`*?[\]{}]/.test(prefix)) return false;
+  let k = from;
+  if (k === raw.length) return false;
+  while (k < raw.length) {
+    const quote = raw[k];
+    if (quote === "'") {
+      const end = raw.indexOf("'", k + 1);
+      if (end === -1) return false;
+      k = end + 1;
+      continue;
+    }
+    if (quote !== '"') return false;
+    k++;
+    for (;;) {
+      if (k >= raw.length) return false;
+      const ch = raw[k];
+      if (ch === '"') break;
+      if (ch === "\\") k += 2;
+      else if (ch === "`") {
+        const end = raw.indexOf("`", k + 1);
+        if (end === -1) return false;
+        k = end + 1;
+      } else if (raw.startsWith("$(", k)) {
+        let depth = 0;
+        for (; k < raw.length; k++) {
+          if (raw[k] === "(") depth++;
+          else if (raw[k] === ")" && --depth === 0) break;
+        }
+        k++;
+      } else k++;
+    }
+    k++;
+  }
+  return true;
 }
 
 /**
@@ -8600,6 +8887,67 @@ function shellWriteFlow(
     return flows;
   };
 
+  // Removes from unknown each word that bash keeps as one word (quoted
+  // throughout) and that curl takes as a value it sends or a URL
+  // (curlInertWords): whatever its text, it adds no write. curl must be the
+  // command, not a wrapper's, and each word before it must be literal or such
+  // a word too, known or not, or an expansion there can move the parse
+  // (x=-H; curl $x -d).
+  const dropSentValues = (
+    words: ShellWord[],
+    unknown: ShellWord[],
+    firstWord: number,
+  ) => {
+    const candidates = commandCandidates(words);
+    const sent = (word: ShellWord): boolean => {
+      const at = words.indexOf(word);
+      let held = false;
+      for (const candidate of candidates) {
+        const start = words.length - candidate.args.length;
+        if (at < start) continue;
+        held = true;
+        if (candidate.name !== "curl") return false;
+        const from = curlInertWords(candidate.args).get(word);
+        if (from === undefined || !quotedThroughout(word, from)) return false;
+        // "$@" and ${A[@]} make a word per value, even quoted.
+        const value = expandWord(word, variables);
+        if (
+          value.unresolvable ||
+          value.results.some((pieces) =>
+            pieces.some(
+              (piece) =>
+                (piece.hole && !piece.hole.quoted) ||
+                (piece.split && piece.text),
+            ),
+          )
+        )
+          return false;
+        // A wrapper's words before curl can change which word runs.
+        if (
+          words
+            .slice(firstWord, start - 1)
+            .some(
+              (earlier) =>
+                !earlier.redirect &&
+                (earlier.quoted ||
+                  ![...BLOCK_PARTS, "{"].includes(earlier.text)),
+            )
+        )
+          return false;
+        const before = candidate.args.slice(0, at - start);
+        if (
+          before.some(
+            (earlier) => !earlier.redirect && earlier.dynamic && !sent(earlier),
+          )
+        )
+          return false;
+      }
+      return held;
+    };
+    const kept = unknown.filter((word) => !sent(word));
+    unknown.splice(0, unknown.length, ...kept);
+  };
+
   // bash expands, splits and removes empty words before a command reads its
   // arguments, so an expansion can change the command, its flags and which
   // word it writes. Check the writes of each word list bash may make, on top
@@ -8692,6 +9040,7 @@ function shellWriteFlow(
     );
     if (combinations > VARIABLE_VALUE_CAP)
       unknown.push(...words.filter((_, i) => alternatives[i].length > 1));
+    else dropSentValues(words, unknown, firstWord);
     if (unknown.length) {
       const candidates = commandCandidates(words);
       // A name word with an expansion may name any command.

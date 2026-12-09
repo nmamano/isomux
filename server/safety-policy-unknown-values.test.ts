@@ -161,6 +161,15 @@ describe("a glob in a systemd unit path", () => {
     expect([unit, nonLiteral]).toContain(reason(command, context));
   });
 
+  it("fails closed on a name -O takes from an unknown URL", () => {
+    // curl saves the URL under its last path segment: any unit name.
+    const command =
+      'for f in $(ls /tmp/t-x); do curl -O "https://example.com/$f"; done';
+    expect([unit, nonLiteral]).toContain(
+      reason(command, { ...context, cwd: `${HOME}/.config/systemd/user` }),
+    );
+  });
+
   it("allows a glob outside the unit directories", () => {
     expect(decide("touch ~/.config/foo/*.conf", context).decision).toBe(
       "allow",
@@ -359,6 +368,108 @@ describe("an unknown word in a command that may write", () => {
     expect(reason('read S; sed "$S" /tmp/a')).toBe(
       reason("sed '1e true' /tmp/a"),
     );
+  });
+});
+
+// curl takes a quoted word after a data option as that option's value,
+// whatever its text, so an unknown value there adds no write; the -o target
+// is still checked (task 4226708c). f comes from command output: unknown.
+describe("an unknown value curl sends as data", () => {
+  const loop = (body: string) => `for f in $(ls /tmp/t-x); do ${body}; done`;
+  const url = "localhost:4000/r";
+
+  it.each([
+    "-d",
+    "--data",
+    "--data-ascii",
+    "--data-binary",
+    "--data-raw",
+    "--data-urlencode",
+    "--json",
+    "-H",
+    "--header",
+    "--proxy-header",
+    "-F",
+    "--form",
+    "--form-string",
+    "--url-query",
+  ])("allows an unknown value of %p next to -o", (option) => {
+    // The enabling condition: f is unknown, so the same word as the -o
+    // target fails closed.
+    expect(reason(loop(`curl -s -o /dev/null -o "x$f" ${url}`))).toBe(
+      nonLiteral,
+    );
+    expect(
+      decide(loop(`curl -s -o /dev/null ${option} "x$f" ${url}`)).decision,
+    ).toBe("allow");
+  });
+
+  it.each([
+    // The task's line.
+    loop(
+      `curl -s -o /dev/null -X POST localhost:4000/api/agents/a/read-file -H 'Content-Type: application/json' -d "{\\"path\\":\\"/tmp/t-x/$f\\"}"`,
+    ),
+    loop(`curl -s -o /tmp/t-x/out -H "X: $f" ${url}`),
+    // The value attached to its option.
+    loop(`curl -o /tmp/t-x/out --data="$f" ${url}`),
+    loop(`curl -o /tmp/t-x/out -sd"$f" ${url}`),
+    // An earlier unknown data value does not move the parse.
+    loop(`curl -H "X: $f" -d "$f" -o /tmp/t-x/out ${url}`),
+    // Quoted command output is one word too.
+    `curl -o /tmp/t-x/out -d "$(cat /tmp/t-x/p)" ${url}`,
+    // A URL whose first character is literal and not - is never an
+    // option.
+    loop(`curl -o /tmp/t-x/out "localhost:4000/$f"`),
+    // Earlier sent values and URLs that hold a name the office gives the
+    // shell: one word each, whatever the value.
+    loop(
+      `curl -s -o /dev/null -H "Authorization: Bearer $ISOMUX_AGENT_TOKEN" -d "$f" ${url}`,
+    ),
+    loop(
+      `curl -s -o /dev/null "localhost:4000/api/agents/$ISOMUX_AGENT_ID/read-file" -d "$f"`,
+    ),
+  ])("allows %p", (command) => {
+    expect(decide(command).decision).toBe("allow");
+  });
+
+  it.each([
+    // The -o target itself.
+    loop(`curl -s -o "$f" ${url}`),
+    loop(`curl -s -d x -o "/tmp/$f" ${url}`),
+    loop(`curl -od"$f" ${url}`),
+    // Unquoted: f can split into -o <path>.
+    loop(`curl -o /tmp/t-x/out -d $f ${url}`),
+    // An unquoted glob after the quotes: any number of words.
+    loop(`curl -o /tmp/t-x/out -d "$f"* ${url}`),
+    // "$@" and "${a[@]}" give any number of words.
+    `curl -o /tmp/t-x/out -d "$@" ${url}`,
+    `read -a a; curl -o /tmp/t-x/out -d "\${a[@]}" ${url}`,
+    // Options whose value can name a written file.
+    loop(`curl -o /tmp/t-x/out -w "$f" ${url}`),
+    loop(`curl -o /tmp/t-x/out -K "$f" ${url}`),
+    loop(`curl -o /tmp/t-x/out --variable "$f" ${url}`),
+    loop(`curl -o /tmp/t-x/out --expand-data "$f" ${url}`),
+    // A URL operand that can be an option: no literal first character, a
+    // leading -, an unquoted reference, or the value of an option that is
+    // not sent.
+    loop(`curl -o /tmp/t-x/out "$f"`),
+    loop(`curl -o /tmp/t-x/out "-$f"`),
+    loop(`curl -o /tmp/t-x/out 'h'$f`),
+    loop(`curl -o /tmp/t-x/out --url "x$f"`),
+    // The unknown text is in the option, not its value.
+    loop(`curl -o /tmp/t-x/out "--$f=x" ${url}`),
+    loop(`curl -o /tmp/t-x/out "-s\${f}d" x ${url}`),
+    // --hea reads as --header and as --head, which takes no value.
+    loop(`curl -o /tmp/t-x/out --hea "$f" ${url}`),
+    // An earlier word that bash expands can take the -d, so f is read as
+    // an option: bash runs curl -o /tmp/t-x/out -H -d <f>.
+    loop(`x=-H; curl -o /tmp/t-x/out $x -d "$f" ${url}`),
+    loop(`x=-H; curl -o /tmp/t-x/out "$x" -d "$f" ${url}`),
+    // A wrapper holds the word too.
+    loop(`env curl -o /tmp/t-x/out -d "$f" ${url}`),
+    loop(`timeout 5 curl -o /tmp/t-x/out -d "$f" ${url}`),
+  ])("denies %p", (command) => {
+    expect(reason(command)).toBe(nonLiteral);
   });
 });
 
