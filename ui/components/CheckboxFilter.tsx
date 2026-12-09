@@ -3,7 +3,7 @@
 // each with a count. An All box checks or clears every choice, and each
 // choice's Only button checks it alone (task 286eaa5d).
 
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { useI18n } from "../i18n.tsx";
 import { noTranslate } from "../no-translate.ts";
 import { FilterChevron } from "./ChevronSelect.tsx";
@@ -110,6 +110,7 @@ export function CheckboxFilter<T extends string>({
   const { t } = useI18n();
   const rootRef = useRef<HTMLDivElement>(null);
   const allRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   // Only is beside the label, not in it: a button in a label would toggle
   // the checkbox too.
   const optionRow = (o: FilterOption<T>) => (
@@ -188,6 +189,26 @@ export function CheckboxFilter<T extends string>({
       document.removeEventListener("focusin", onOutside);
     };
   }, [open, onOpenChange]);
+  // The list opens under the button's left edge. When the button sits at the
+  // right of a narrow screen (a phone), the list moves left so that it stays
+  // in the viewport and its counts show (task 98a78092).
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!open || !list) return;
+    function place() {
+      if (!list) return;
+      list.style.transform = "";
+      const margin = 12;
+      const rect = list.getBoundingClientRect();
+      const viewport = document.documentElement.clientWidth;
+      let shift = Math.min(0, viewport - margin - rect.right);
+      shift = Math.max(shift, margin - rect.left);
+      if (shift < 0) list.style.transform = `translateX(${shift}px)`;
+    }
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  });
   const rowStyle: React.CSSProperties = {
     display: "flex",
     alignItems: "center",
@@ -241,6 +262,7 @@ export function CheckboxFilter<T extends string>({
       </button>
       {open && (
         <div
+          ref={listRef}
           role="group"
           aria-label={label}
           style={{
