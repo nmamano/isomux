@@ -11,6 +11,9 @@ import { basePath, type Target } from "./target.ts";
 
 const KEY = "isomux:mcpSignIn";
 const MAX_AGE_MS = 15 * 60_000;
+// The wall clock can step back between the write and the read (an NTP fix,
+// a resumed machine): a note stamped this far ahead is still this tab's.
+const CLOCK_STEP_MS = 60_000;
 
 export type SignInNote = { server: string; target: Target };
 
@@ -39,7 +42,8 @@ export function takeSignIn(now = Date.now()): SignInNote | null {
     };
     if (typeof note.server !== "string" || typeof note.at !== "number")
       return null;
-    if (now - note.at > MAX_AGE_MS || note.at > now) return null;
+    if (now - note.at > MAX_AGE_MS || note.at - now > CLOCK_STEP_MS)
+      return null;
     const kind = note.target?.kind;
     const username = note.target?.username;
     if (kind === "office") return { server: note.server, target: { kind } };

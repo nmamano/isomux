@@ -36,6 +36,22 @@ describe("the MCP sign-in note", () => {
     expect(takeSignIn(Date.now() + 16 * 60_000)).toBeNull();
   });
 
+  // The wall clock can step back between the write and the read (NTP, a VM
+  // resume, ci:remote's desktop by up to ~3 s): the note is still read.
+  it("is read when the clock steps back a few seconds after the write", () => {
+    rememberSignIn({ server: "linear", target: { kind: "office" } });
+    expect(takeSignIn(Date.now() - 3000)).toEqual({
+      server: "linear",
+      target: { kind: "office" },
+    });
+  });
+
+  // A stamp far ahead is refused, or it would never go stale.
+  it("refuses a note stamped far in the future", () => {
+    rememberSignIn({ server: "linear", target: { kind: "office" } });
+    expect(takeSignIn(Date.now() - 60 * 60_000)).toBeNull();
+  });
+
   it("refuses a note of another shape", () => {
     store.set(
       "isomux:mcpSignIn",
