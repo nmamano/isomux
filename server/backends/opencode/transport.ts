@@ -1388,17 +1388,71 @@ export class OpenCodeTransport {
         const chosen = `msg_isomux-input-${randomUUID()}`;
         promptInput = chosen;
         promptOut = true;
-        this.promptSent = true;
-        this.promptSentAt = Date.now();
-        const response = await this.request(`/api/session/${session}/prompt`, {
-          method: "POST",
-          signal: controller.signal,
-          body: JSON.stringify({
-            id: chosen,
-            text: turnText,
-            ...(files.length > 0 ? { files } : {}),
-          }),
-        });
+        const postPrompt = () => {
+          this.promptSent = true;
+          this.promptSentAt = Date.now();
+          return this.request(`/api/session/${session}/prompt`, {
+            method: "POST",
+            signal: controller!.signal,
+            body: JSON.stringify({
+              id: chosen,
+              text: turnText,
+              ...(files.length > 0 ? { files } : {}),
+            }),
+          });
+        };
+        let response: Response;
+        try {
+          response = await postPrompt();
+        } catch (error) {
+          const gone = stringField(asRecord(error), "locationNotFound");
+          if (!gone) throw error;
+          // The session's folder is gone (a model can move its session with
+          // OpenCode's session.move tool, into a folder deleted later). The
+          // session goes back to the agent's folder and the prompt goes once
+          // more, with the same id: the 404 took no input. No steer is
+          // admitted until then, or it would run before the input.
+          this.promptSent = false;
+          try {
+            await this.request(`/api/session/${session}/move`, {
+              method: "POST",
+              signal: controller.signal,
+              body: JSON.stringify({ directory: this.cwd }),
+            });
+          } catch (moveError) {
+            // Only OpenCode's refusal drops the session (the manager starts
+            // a new conversation); a move with no answer fails as today.
+            if (typeof asRecord(moveError).statusCode !== "number")
+              throw moveError;
+            throw Object.assign(moveError as Error, {
+              sessionNotFound: sessionId,
+            });
+          }
+          // The move runs a busy period of its own (session.execution.started
+          // and .succeeded, 2.4.4): its end comes before this input is
+          // delivered, so decideEarly skips it.
+          if (stale()) return;
+          if (this.abortRequested) {
+            emitHere({ kind: "turn_completed", status: "interrupted" });
+            return;
+          }
+          emitHere({
+            kind: "system_text",
+            text: msg("systemEntries.openCodeSessionMoved", {
+              from: gone,
+              to: this.cwd,
+            }),
+          });
+          try {
+            response = await postPrompt();
+          } catch (againError) {
+            if (stringField(asRecord(againError), "locationNotFound"))
+              throw Object.assign(againError as Error, {
+                sessionNotFound: sessionId,
+              });
+            throw againError;
+          }
+        }
         const input = stringField(
           asRecord(asRecord(await response.json()).data),
           "id",
@@ -4113,16 +4167,13 @@ export class OpenCodeTransport {
       },
     });
     if (!response.ok) {
-      const sessionNotFound =
+      const notFound =
         response.status === 404
-          ? await sessionNotFoundIn(response)
+          ? await notFoundIn(response)
           : (await response.body?.cancel().catch(() => undefined), undefined);
       throw Object.assign(
         new Error(`OpenCode HTTP ${response.status} at ${url.pathname}.`),
-        {
-          statusCode: response.status,
-          ...(sessionNotFound ? { sessionNotFound } : {}),
-        },
+        { statusCode: response.status, ...notFound },
       );
     }
     return response;
@@ -4459,11 +4510,17 @@ export type OpenCodeSafeErrorSink = (
 // reviewed class name of a local one.
 // OpenCode answers a route of a session it does not have with 404 and
 // {"_tag":"SessionNotFoundError","sessionID":...} (2.2.5, measured
-// 2026-11-15): that id. Reads at most 4 KiB of the body.
+// 2026-11-15): that id, as sessionNotFound. 2.4.4 answers the prompt of a
+// session whose folder is gone with 404 and
+// {"_tag":"LocationNotFoundError","location":{"directory":...}} (measured
+// 2026-12-09): that folder, as locationNotFound. Reads at most 4 KiB of the
+// body.
 const SESSION_NOT_FOUND_BODY_MAX = 4096;
-async function sessionNotFoundIn(
+async function notFoundIn(
   response: Response,
-): Promise<string | undefined> {
+): Promise<
+  { sessionNotFound: string } | { locationNotFound: string } | undefined
+> {
   const reader = response.body?.getReader();
   if (!reader) return undefined;
   const chunks: Uint8Array[] = [];
@@ -4483,8 +4540,18 @@ async function sessionNotFoundIn(
   if (size > SESSION_NOT_FOUND_BODY_MAX) return undefined;
   try {
     const body = asRecord(JSON.parse(Buffer.concat(chunks).toString("utf8")));
-    if (body._tag !== "SessionNotFoundError") return undefined;
-    return stringField(body, "sessionID") ?? undefined;
+    if (body._tag === "SessionNotFoundError") {
+      const sessionNotFound = stringField(body, "sessionID");
+      return sessionNotFound ? { sessionNotFound } : undefined;
+    }
+    if (body._tag === "LocationNotFoundError") {
+      const locationNotFound = stringField(
+        asRecord(body.location),
+        "directory",
+      );
+      return locationNotFound ? { locationNotFound } : undefined;
+    }
+    return undefined;
   } catch {
     return undefined;
   }

@@ -4759,6 +4759,8 @@ Cosas que puedes hacer por él:
     "Este turno usa tus claves de API anteriores.",
   "systemEntries.openCodeTurnRetried":
     "El servidor de OpenCode dejó de funcionar. Isomux está enviando el mensaje de nuevo a un servidor nuevo.",
+  "systemEntries.openCodeSessionMoved":
+    "La carpeta {from} ya no existe. Esta sesión continúa en {to}.",
   "systemEntries.codexInterruptFallback":
     "Codex no atendió la interrupción a tiempo; se pasa a una sesión nueva.",
   "systemEntries.deliveryStalled":

@@ -16,7 +16,7 @@ An agent resumes from its engine's own files (for Claude Code, the project trans
 
 ## When nothing helps
 
-Isomux runs no missing-file preflight for Claude. When the engine answers that it has no conversation for the current session ("No conversation found"), the office drops the id, starts a new conversation and says so in the chat (`recoverGoneSession`), for office and member agents alike. A cwd change on a session gone at both ends applies the folder and starts fresh.
+Isomux runs no missing-file preflight for Claude. When the engine answers that it has no conversation for the current session ("No conversation found"), the office drops the id, starts a new conversation and says so in the chat (`recoverGoneSession`), for office and member agents alike. OpenCode's 404 `SessionNotFoundError` takes the same path. OpenCode's 404 `LocationNotFoundError` (the session's folder is gone, for example a worktree its model moved it into with OpenCode's `session.move` tool) first moves the session back to the agent's folder and sends the prompt again, so the agent keeps its context; only OpenCode's refusal of that move, or a second such 404, starts a new conversation. A cwd change on a session gone at both ends applies the folder and starts fresh.
 
 ## Backup, move, export
 

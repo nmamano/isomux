@@ -172,6 +172,7 @@ type Route =
   | "model.select"
   | "interrupt"
   | "fork"
+  | "session.move"
   | "delete"
   | "permission.list"
   | "permission.request"
@@ -867,6 +868,57 @@ export function fakeOpenCode(options: FakeOptions = {}) {
               row.state = "promoting";
         interruptWaiters.splice(0).forEach((resolve) => resolve());
         return json({ interrupted: true });
+      });
+    // 2.4.4's session move: POST /api/session/:id/move {directory} puts the
+    // session in that folder. The stream carries the frames measured on the
+    // real 2.4.4 (2026-12-09, task e3d8c811), the move's own busy period
+    // included, before the 204.
+    if (method === "POST" && rest[2] === "move")
+      return r("session.move", async () => {
+        const directory = (bodyOf(init) as { directory?: unknown } | undefined)
+          ?.directory;
+        const at = Date.now();
+        emit(
+          {
+            id: `evt_move_resolved_${at}`,
+            created: at,
+            type: "worktree.resolved",
+            data: { projectID: "prj_fake", directory, previous: "global" },
+          },
+          {
+            id: `evt_move_project_${at}`,
+            created: at,
+            type: "project.updated",
+            location: { directory },
+            data: { id: "prj_fake" },
+          },
+          {
+            id: `evt_move_moved_${at}`,
+            created: at,
+            type: "session.moved",
+            data: {
+              sessionID: id,
+              location: { directory },
+              projectID: "prj_fake",
+              subpath: "",
+            },
+          },
+          {
+            id: `evt_move_started_${at}`,
+            created: at,
+            type: "session.execution.started",
+            data: { sessionID: id },
+          },
+          {
+            id: `evt_move_succeeded_${at}`,
+            created: at,
+            type: "session.execution.succeeded",
+            data: { sessionID: id },
+          },
+        );
+        // The frames reach the stream reader before the answer does.
+        await settleUntil(() => false, 20);
+        return new Response(null, { status: 204 });
       });
     if (method === "POST" && rest[2] === "fork")
       return r("fork", () =>
