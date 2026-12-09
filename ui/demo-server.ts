@@ -3380,7 +3380,7 @@ function demoAskEntries(): AskMemberWire[] {
       step: {
         kind: "member-email",
         userId: users.get("marco")?.id ?? "demo-marco",
-        email: "marco.ruiz@example.com",
+        email: "marco@example.com",
       },
     },
     // One from the back room, so its plate shows the count dot too.

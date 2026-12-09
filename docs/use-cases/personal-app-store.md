@@ -14,7 +14,7 @@ Agents build apps for you on the spot, such as a to-do list or a dashboard. Isom
 
 <div class="shots">
 <img src="/use-cases/apps-page.jpeg" alt="The Apps page with six running apps in two columns: business-health, commit-plot, game-video, loop, policy-elo and todo. Each row has a preview of the app, its address, a one-line description, the agent that created it and the owner" width="1600" height="638" loading="lazy">
-<img src="/use-cases/app-chat.jpeg" alt="A demo standup board app with its chat panel open beside it: the agent Dev PM says what is blocked today" width="1340" height="900" loading="lazy">
+<img src="/use-cases/app-chat.jpeg" alt="A demo standup board app with its chat panel open beside it: the member asks the agent Dev PM what is blocked today, and Dev PM answers" width="1340" height="900" loading="lazy">
 </div>
 
 More in the post [The Personal App Store](https://nilmamano.com/blog/personal-software-suites).
