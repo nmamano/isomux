@@ -5127,6 +5127,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "This is a demo. To connect real Claude, Codex, and OpenCode agents:",
   "demo.banner.long":
     "This is a demo office. To connect real Claude, Codex, and OpenCode agents:",
+  "demo.banner.hosted": "Hosted",
+  "demo.banner.enterprise": "Enterprise",
   "demo.reply":
     "This is a demo - your message was not actually sent to Claude. To use Isomux for real, follow the setup instructions at [isomux.com](https://isomux.com).",
   "demo.receptionistReply":

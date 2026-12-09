@@ -4,7 +4,7 @@
 // string>).
 
 import { describe, expect, it } from "bun:test";
-import { landingUrl, hostedUrl } from "./site-url.ts";
+import { landingUrl, hostedUrl, enterpriseUrl } from "./site-url.ts";
 
 describe("site urls", () => {
   // English stays at the root: the exact URL the office has always opened.
@@ -20,5 +20,14 @@ describe("site urls", () => {
     expect(hostedUrl("es")).toBe("https://isomux.com/es/hosted");
     expect(hostedUrl("ca")).toBe("https://isomux.com/ca/hosted");
     expect(hostedUrl("zh")).toBe("https://isomux.com/zh/hosted");
+  });
+
+  // The site has one enterprise page. The es and ca landing pages link it with
+  // ?lang=, which picks the Spanish video; en and zh link it bare.
+  it("sends each language to the one enterprise page", () => {
+    expect(enterpriseUrl("en")).toBe("https://isomux.com/enterprise");
+    expect(enterpriseUrl("es")).toBe("https://isomux.com/enterprise?lang=es");
+    expect(enterpriseUrl("ca")).toBe("https://isomux.com/enterprise?lang=ca");
+    expect(enterpriseUrl("zh")).toBe("https://isomux.com/enterprise");
   });
 });

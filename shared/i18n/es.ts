@@ -5247,6 +5247,8 @@ Cosas que puedes hacer por él:
     "Esto es una demo. Para conectar agentes reales de Claude, Codex y OpenCode:",
   "demo.banner.long":
     "Esta es una oficina de demostración. Para conectar agentes reales de Claude, Codex y OpenCode:",
+  "demo.banner.hosted": "Hosted",
+  "demo.banner.enterprise": "Empresas",
   "demo.reply":
     "Esto es una demo: tu mensaje no se ha enviado a Claude. Para usar Isomux de verdad, sigue las instrucciones de instalación en [isomux.com](https://isomux.com).",
   "demo.receptionistReply":

@@ -4668,6 +4668,8 @@ export const zh: Catalog = {
     "这是演示。要连接真实的 Claude、Codex 和 OpenCode 智能体：",
   "demo.banner.long":
     "这是演示办公室。要连接真实的 Claude、Codex 和 OpenCode 智能体：",
+  "demo.banner.hosted": "托管",
+  "demo.banner.enterprise": "企业",
   "demo.reply":
     "这是演示，消息并未实际发送给 Claude。要正式使用 Isomux，请按照 [isomux.com](https://isomux.com) 上的设置说明操作。",
   "demo.receptionistReply":
