@@ -387,7 +387,23 @@ export function authorizeGuard(
 ): AuthzOutcome {
   const decision = decide(guardRequest(auth, identity, params, body, deps));
   if (decision.allow) return ALLOW;
-  if (decision.code === "forbidden") return FORBIDDEN;
+  if (decision.code === "forbidden") {
+    // An agent that calls a route for its own agent with another agent's id
+    // (a helper script another agent wrote, task a53955b1) learns both ids:
+    // its own and the one it sent, so the reason tells it nothing new.
+    if (
+      auth.guard === "agentParamMustEqualTokenAgent" &&
+      identity.scope === "agent" &&
+      identity.agentId &&
+      params.id !== undefined &&
+      params.id !== identity.agentId
+    )
+      return {
+        ...FORBIDDEN,
+        message: `Your token is for agent ${identity.agentId}; the path names agent ${params.id}.`,
+      } as AuthzOutcome;
+    return FORBIDDEN;
+  }
   return { ok: false, status: 500, code: decision.code };
 }
 
