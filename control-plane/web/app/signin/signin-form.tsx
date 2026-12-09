@@ -15,6 +15,7 @@ import {
   startedSignInProduct,
   type SignInProduct,
 } from "../../lib/signin-product";
+import { trackSignupStep } from "../../lib/analytics";
 
 const EMAIL_LINK_PROVIDER = "email-link";
 /** The error Auth.js puts on the sign-in page when a Credentials sign-in is
@@ -155,6 +156,7 @@ export function SignInForm({
           data-testid="signin-google"
           onClick={() => {
             recordSignInStart(product);
+            trackSignupStep("signin_google");
             void signIn("google", { callbackUrl: home });
           }}
         >
@@ -247,7 +249,10 @@ function EmailLinkRequest({
           product === "hosted" ? { email } : { email, product },
         ),
       });
-      if (response.ok) setSentTo(email.trim());
+      if (response.ok) {
+        trackSignupStep("signin_email_sent");
+        setSentTo(email.trim());
+      }
       // The server words its refusals in the visitor's language.
       else setRefusal((await response.text()) || t("signIn.emailFailed"));
     } catch {

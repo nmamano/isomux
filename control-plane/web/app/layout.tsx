@@ -1,45 +1,8 @@
 import "./globals.css";
 import type { Metadata } from "next";
-import Script from "next/script";
 import { TopBar } from "../components/top-bar";
 import { SignupSourceCapture } from "./signup-source-capture";
-
-const analyticsBootstrap = `
-  (function () {
-    // Unknown routes fail closed. Add a route here before it can report.
-    var normalizedPath = location.pathname === "/signup" ? "/signup" : null;
-    if (location.hostname !== "cloud.isomux.com" || normalizedPath === null) {
-      return;
-    }
-
-    // Keep this ID and config aligned with site/analytics.js.
-    var measurementId = "G-6QKGF1LV4X";
-    window.dataLayer = window.dataLayer || [];
-    window.gtag = function () {
-      window.dataLayer.push(arguments);
-    };
-    window.gtag("js", new Date());
-    window.gtag("config", measurementId, {
-      anonymize_ip: true,
-      allow_google_signals: false,
-      allow_ad_personalization_signals: false,
-      // Every event from this config (page_view, outbound clicks) reports the
-      // normalized page and no referrer, never the URL's office name or error.
-      page_location: "https://cloud.isomux.com" + normalizedPath,
-      page_referrer: "",
-      send_page_view: false,
-    });
-    window.gtag("event", "page_view", {
-      page_location: "https://cloud.isomux.com" + normalizedPath,
-      page_referrer: "",
-    });
-
-    var tag = document.createElement("script");
-    tag.async = true;
-    tag.src = "https://www.googletagmanager.com/gtag/js?id=" + measurementId;
-    document.head.appendChild(tag);
-  })();
-`;
+import { AnalyticsRoute } from "./analytics-route";
 
 export const metadata: Metadata = {
   title: "Hosted Isomux",
@@ -74,9 +37,7 @@ export default function RootLayout({
         />
       </head>
       <body>
-        <Script id="google-analytics" strategy="afterInteractive">
-          {analyticsBootstrap}
-        </Script>
+        <AnalyticsRoute />
         <SignupSourceCapture />
         {/* The chrome lives here rather than in a wrapper component, so that no
             page has to give up its own <main> to get it. The bar carries the

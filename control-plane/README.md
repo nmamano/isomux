@@ -1880,6 +1880,34 @@ reservation kept. No account id, email or office name.
 - **Daily count by source:**
   `select to_char(to_timestamp(paid_at / 1000) at time zone 'UTC', 'YYYY-MM-DD') as day, utm_source, referrer_host, count(*) from first_paid_checkouts group by 1, 2, 3 order by 1;`
 
+## Analytics on the signup funnel
+
+GA4 (`web/lib/analytics.ts`, stream G-6QKGF1LV4X, shared with isomux.com)
+reports only `/`, `/signin` and `/signup` on cloud.isomux.com. Every other page
+can hold an office name or an invite link.
+
+- **Per route.** `app/analytics-route.tsx` syncs at each full load and client
+  navigation: a page view on a funnel page; Google's `ga-disable-<id>` flag on
+  any other page once gtag runs in the tab. A step event checks the current
+  path itself, because a page's effects can run before the layout's.
+- **The page is pinned.** History page views, outbound clicks and form events
+  are on for the stream, and gtag takes their location from the last
+  config or set, else the real URL. So each config and set carries the bare
+  page and an empty referrer, with `send_page_view: false`. Keep the pin.
+- **Steps**, one event each with no parameters: `hosted_home_view` (signed
+  out only), `hosted_signin_view` (not for a visitor sent home),
+  `hosted_signin_google`, `hosted_signin_email_sent` (accepted only),
+  `hosted_signup_view`, `hosted_key_saved` (once per page) and
+  `hosted_checkout_start`. gtag sends the last one at pagehide, so the move to
+  Stripe does not wait. Payment and the office build are on the office page,
+  outside GA: `first_paid_checkouts` counts them.
+- **The signed-in dashboard is `/` too.** It reports only because its links stay
+  inside the app. A link there to `<name>.isomux.app` would send the office
+  name as an outbound click.
+- **isomux.com.** `site/enterprise.html` sends `enterprise_contact_sent`, with
+  no parameters, when the server accepts the contact form. The enterprise pages
+  on cloud.isomux.com send nothing.
+
 ## Critical-issue status pages
 
 The enterprise agreement (section 7) promises a written update at least every

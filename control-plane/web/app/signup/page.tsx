@@ -5,6 +5,7 @@ import { plans, signupPageState } from "../../lib/services.server";
 import { OFFICE_DOMAIN } from "../../../signup";
 import { SignupForm } from "../../components/signup-form";
 import { PolicyNotice } from "../../components/policy-notice";
+import { ContinueSignupForm, SignupView } from "../../components/signup-steps";
 import { DocumentLanguage } from "../../lib/i18n/document-language";
 import { languageForRequest } from "../../lib/i18n/request.server";
 import { translatorFor } from "../../lib/i18n/translate";
@@ -44,6 +45,7 @@ export default async function Signup({
   return (
     <main lang={language}>
       <DocumentLanguage language={language} />
+      <SignupView />
       <p className="back-link">
         <Link href="/">&larr; {t("common.backToOffices")}</Link>
       </p>
@@ -58,7 +60,7 @@ export default async function Signup({
         </p>
       )}
       {state.kind === "continue" && !settingUpAnother ? (
-        <form className="form card" method="post" action="/api/signup">
+        <ContinueSignupForm>
           <input type="hidden" name="signupIntent" value="continue" />
           <input type="hidden" name="officeName" value={state.officeName} />
           <PolicyNotice language={language} />
@@ -69,7 +71,7 @@ export default async function Signup({
           >
             {t("signup.continue")}
           </button>
-        </form>
+        </ContinueSignupForm>
       ) : (
         <SignupForm
           language={language}

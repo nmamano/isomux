@@ -71,7 +71,7 @@ window.isomuxFirstTouch = function (loc, referrer, storage, doc) {
     // Storage can be off in a private window; the links then go out untagged.
   }
 
-  // Keep this ID and config aligned with control-plane/web/app/layout.tsx.
+  // Keep this ID and config aligned with control-plane/web/lib/analytics.ts.
   var MEASUREMENT_ID = "G-6QKGF1LV4X";
 
   window.dataLayer = window.dataLayer || [];

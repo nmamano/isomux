@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useSessionProbe } from "../lib/use-session";
 import type { OfficeCard } from "../lib/session-view";
 import { DocumentLanguage } from "../lib/i18n/document-language";
@@ -9,6 +9,7 @@ import { useLanguage } from "../lib/i18n/use-language";
 import { webTranslatorFor, type WebTranslator } from "../lib/i18n/rich";
 import type { SupportedLanguageCode } from "../lib/i18n/languages";
 import { customerPriceLine } from "../components/plan-copy";
+import { trackSignupStep } from "../lib/analytics";
 
 /**
  * The landing page's body, on the client, so that `page.tsx` can be prerendered.
@@ -42,6 +43,15 @@ export function HomeView() {
   useEffect(() => {
     if (enterpriseOnly) window.location.replace("/enterprise");
   }, [enterpriseOnly]);
+  // A funnel step only once the visitor is known to be signed out: the hero
+  // also shows while the probe has no answer.
+  const signedOut = probe.state === "signed-out";
+  const homeViewSent = useRef(false);
+  useEffect(() => {
+    if (!signedOut || homeViewSent.current) return;
+    homeViewSent.current = true;
+    trackSignupStep("home_view");
+  }, [signedOut]);
   if (enterpriseOnly) return <DocumentLanguage language={language} />;
   return (
     <>

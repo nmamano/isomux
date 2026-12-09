@@ -11,6 +11,7 @@ import {
 } from "./server-administrator-key";
 import type { SupportedLanguageCode } from "../lib/i18n/languages";
 import { signupSourceFields } from "../lib/signup-source";
+import { trackSignupStep } from "../lib/analytics";
 import { webTranslatorFor } from "../lib/i18n/rich";
 
 type SignupResponse = {
@@ -59,6 +60,8 @@ export function SignupForm({
 }) {
   const [key, setKey] = useState<ServerAdministratorKey | null>(null);
   const [saved, setSaved] = useState(false);
+  /** The key-saved step goes once per page, however often the box is ticked. */
+  const keySavedSent = useRef(false);
   const [copied, setCopied] = useState(false);
   const [revealed, setRevealed] = useState(false);
   const [error, setError] = useState<FormError | null>(
@@ -175,6 +178,8 @@ export function SignupForm({
         );
         return;
       }
+      // gtag sends the step at pagehide, so the move does not wait for it.
+      trackSignupStep("checkout_start");
       window.location.assign(result.checkoutUrl);
     } catch {
       setError(asError("signup.checkoutError"));
@@ -283,7 +288,14 @@ export function SignupForm({
             <input
               type="checkbox"
               checked={saved}
-              onChange={(event) => setSaved(event.target.checked)}
+              onChange={(event) => {
+                const checked = event.target.checked;
+                if (checked && !keySavedSent.current) {
+                  keySavedSent.current = true;
+                  trackSignupStep("key_saved");
+                }
+                setSaved(checked);
+              }}
               disabled={!key}
             />{" "}
             {t("signup.keySaved")}

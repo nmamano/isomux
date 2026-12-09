@@ -1,9 +1,10 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useSessionProbe } from "../../lib/use-session";
 import { SIGNIN_PRODUCTS, type SignInProduct } from "../../lib/signin-product";
+import { trackSignupStep } from "../../lib/analytics";
 
 /**
  * The guard that keeps a signed-in visitor off the sign-in page.
@@ -42,6 +43,16 @@ export function SignedInRedirect({
     if (probe.state === "signed-in")
       router.replace(SIGNIN_PRODUCTS[product].home);
   }, [probe.state, router, product]);
+
+  // The sign-in view counts only a visitor who stays on the form: one the
+  // guard sends home is not counted. The enterprise page is outside the
+  // analytics path gate.
+  const viewSent = useRef(false);
+  useEffect(() => {
+    if (probe.state !== "signed-out" || viewSent.current) return;
+    viewSent.current = true;
+    trackSignupStep("signin_view");
+  }, [probe.state]);
 
   return null;
 }

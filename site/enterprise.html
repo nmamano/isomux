@@ -770,6 +770,11 @@
             })
             .then(function (result) {
               if (result.ok) {
+                // A sent form, with nothing of what was typed in it.
+                // site/analytics.js defines gtag on isomux.com only.
+                if (typeof window.gtag === "function") {
+                  window.gtag("event", "enterprise_contact_sent");
+                }
                 form.replaceChildren(status);
                 status.textContent =
                   "Thanks, we got your message. We reply to " +
