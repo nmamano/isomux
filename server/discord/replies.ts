@@ -125,7 +125,14 @@ const fail = (
 function postError(
   reason: DiscordWriteFailure["reason"] | "not_linked",
   what: "reply" | "message",
-): { status: 502 | 504; code: string; error: string } {
+): { status: 429 | 502 | 504; code: string; error: string } {
+  if (reason === "rate_limited")
+    return {
+      status: 429,
+      code: "too_many_sends",
+      error:
+        "Discord is limiting this bot's messages. Wait a minute, then try again.",
+    };
   if (reason === "unknown")
     return {
       status: 504,
@@ -144,6 +151,26 @@ function postError(
           ? "The Discord bot is not connected. Check Integrations › Messaging, then send again."
           : "The Discord bot is not connected right now. Try again in a few minutes, and tell the member if it still fails.",
     };
+  if (reason === "unauthorized")
+    return {
+      status: 502,
+      code: "messaging_not_linked",
+      error:
+        what === "reply"
+          ? "Discord refused the bot's token. Check Integrations › Messaging, then send again."
+          : "Discord refused the bot's token. Tell the member to check Integrations › Messaging.",
+    };
+  // Discord refused the post (no permission, the channel or message is
+  // gone, an archived or locked thread): the same post fails again.
+  if (reason === "forbidden" || reason === "not_found" || reason === "rejected")
+    return {
+      status: 502,
+      code: "messaging_send_failed",
+      error:
+        what === "reply"
+          ? `Discord refused the reply (${reason}), so sending it again fails too.`
+          : `Discord refused the message (${reason}), so sending it again fails too. Tell the member.`,
+    };
   return {
     status: 502,
     code: "messaging_send_failed",
@@ -151,6 +178,19 @@ function postError(
       what === "reply"
         ? `Discord did not post the reply (${reason}). Try again.`
         : `Discord did not post the message (${reason}). Try again.`,
+  };
+}
+
+// A failed post of a Send answer. An answer fails with 502 at most, so a
+// 429 keeps its code too_many_sends and becomes a 502.
+function answerFailure(
+  reason: Parameters<typeof postError>[0],
+): MessagingAnswerResult {
+  const failure = postError(reason, "reply");
+  return {
+    kind: "fail",
+    ...failure,
+    status: failure.status === 429 ? 502 : failure.status,
   };
 }
 
@@ -384,7 +424,7 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
       )
         return gone("that route no longer reaches you");
       const view = deps.bot(userId, route.botId);
-      if (!view) return { kind: "fail", ...postError("not_linked", "reply") };
+      if (!view) return answerFailure("not_linked");
       const channelId =
         typeof draft.channelId === "string" ? draft.channelId : undefined;
       const where = placeOf(deps, userId, route, view, channelId);
@@ -419,7 +459,7 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
       if (!result.ok) {
         if (result.reason === "unauthorized")
           deps.tokenRefused(userId, route.botId);
-        return { kind: "fail", ...postError(result.reason, "reply") };
+        return answerFailure(result.reason);
       }
       ring.add(sentAskKey(entry.id));
       return {

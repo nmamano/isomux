@@ -474,59 +474,122 @@ describe("discord replies: a route that posts as the bot", () => {
     });
   });
 
-  it("Discord's refusals are 502, a network error or timeout is 504; only a refused token tells the supervisor", async () => {
-    const cases: [DiscordPostResult, string, boolean][] = [
+  // MUTANT: a refusal (403, 404, other 4xx) that still says to try again,
+  // as before task bfca596b (dies on the advice column of that reason); a
+  // 401 left as messaging_send_failed; a 429 left as 502 on the send route,
+  // or passed as 429 to the answer path (whose fail allows no 429).
+  it("per Discord failure, the send route and a Send answer the same code; a refusal gives no retry advice, a 5xx does; only a refused token tells the supervisor", async () => {
+    // [Discord's answer, send route, Send answer, supervisor told, retry
+    // advice (null: not checked here)]
+    const cases: [
+      DiscordPostResult,
+      string,
+      string,
+      boolean,
+      boolean | null,
+    ][] = [
       [
         { ok: false, reason: "unauthorized", error: "401" },
-        "502 messaging_send_failed",
+        "502 messaging_not_linked",
+        "502 messaging_not_linked",
         true,
+        false,
       ],
       [
         { ok: false, reason: "forbidden", error: "403" },
         "502 messaging_send_failed",
+        "502 messaging_send_failed",
+        false,
         false,
       ],
       [
         { ok: false, reason: "not_found", error: "404" },
         "502 messaging_send_failed",
+        "502 messaging_send_failed",
+        false,
         false,
       ],
       [
         { ok: false, reason: "rejected", error: "400 archived" },
         "502 messaging_send_failed",
+        "502 messaging_send_failed",
+        false,
         false,
       ],
       [
         { ok: false, reason: "rate_limited", error: "429" },
-        "502 messaging_send_failed",
+        "429 too_many_sends",
+        "502 too_many_sends",
         false,
+        null,
       ],
       [
         { ok: false, reason: "failed", error: "500" },
         "502 messaging_send_failed",
+        "502 messaging_send_failed",
         false,
+        true,
       ],
       [
         { ok: false, reason: "unknown", error: "timeout" },
         "504 messaging_send_unknown",
+        "504 messaging_send_unknown",
         false,
+        null,
       ],
     ];
-    for (const [answer, expected, refused] of cases) {
-      const t = harness();
-      const route = t.add();
-      t.h.answers.push(answer);
-      const r = await t.replies.reply("agent-a", route.id, { text: "hi" });
-      expect({
-        reason: answer.ok || answer.reason,
-        r: outcome(r),
-        refused: t.h.refused,
-      }).toEqual({
-        reason: answer.ok || answer.reason,
-        r: expected,
-        refused: refused ? [`${U}:${BOT}`] : [],
+    // Retry advice: the error tells the agent or member to try the same send
+    // again. The 5xx row is the positive control that keeps this check live.
+    const advisesRetry = (error: string) => /\btry again\b/i.test(error);
+    // Every row, compared at once, so a red run names each wrong reason.
+    const got: unknown[] = [];
+    const want: unknown[] = [];
+    for (const [
+      answer,
+      sendExpected,
+      answerExpected,
+      refused,
+      advice,
+    ] of cases) {
+      const reason = answer.ok || answer.reason;
+      // The send route.
+      const s = harness();
+      const sRoute = s.add();
+      s.h.answers.push(answer);
+      const r = await s.replies.reply("agent-a", sRoute.id, { text: "hi" });
+      // A Send of a draft.
+      const a = harness();
+      const aRoute = a.add({ replyMode: "ask" });
+      const entry = await drafted(a, aRoute, { text: "hi" });
+      a.h.answers.push(answer);
+      const res = await a.replies.answer(entry, sendAnswer, () => {});
+      // The failure was Discord's answer to a post on both paths.
+      expect([reason, s.h.posts.length, a.h.posts.length]).toEqual([
+        reason,
+        1,
+        1,
+      ]);
+      const sendError = r.ok ? "" : r.error;
+      const answerError = res.kind === "fail" ? res.error : "";
+      got.push({
+        reason,
+        send: outcome(r),
+        answer: res.kind === "fail" ? `${res.status} ${res.code}` : res.kind,
+        refused: [s.h.refused, a.h.refused],
+        advice:
+          advice === null
+            ? null
+            : [advisesRetry(sendError), advisesRetry(answerError)],
+      });
+      want.push({
+        reason,
+        send: sendExpected,
+        answer: answerExpected,
+        refused: refused ? [[`${U}:${BOT}`], [`${U}:${BOT}`]] : [[], []],
+        advice: advice === null ? null : [advice, advice],
       });
     }
+    expect(got).toEqual(want);
   });
 
   it("a bot that is not connected is 502 messaging_not_linked and reaches no post", async () => {
@@ -775,7 +838,7 @@ describe("discord replies: the member's answer", () => {
     );
     const second = await t.replies.answer(entry, sendAnswer, () => {});
     expect(second.kind === "fail" && `${second.status} ${second.code}`).toBe(
-      "502 messaging_send_failed",
+      "502 messaging_not_linked",
     );
     expect(t.h.refused).toEqual([`${U}:${BOT}`]);
     const third = await t.replies.answer(entry, sendAnswer, () => {});
