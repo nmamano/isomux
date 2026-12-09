@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from "bun:test";
+import { afterEach, beforeAll, expect, it } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createConnection } from "node:net";
 import { join } from "node:path";
@@ -9,6 +9,14 @@ import {
   BODY_HIGH_WATER_MARK,
   StreamingRequestBody,
 } from "./authority-request.ts";
+import { warmCapabilities } from "../../policy/capabilities.ts";
+
+// The office builds the capability sets at boot. Without that, the first
+// request's admission builds them on the event loop (about 0.6 s here, more
+// on a GitHub runner) and the first-bytes case times out.
+beforeAll(() => {
+  expect(warmCapabilities()).toBeNull();
+});
 
 const cleanup: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
@@ -65,9 +73,7 @@ function fixture(onRequest?: (req: Request) => Promise<Response>) {
   return { seen, connect, head };
 }
 
-// Quarantined (task 7e0533ff): on GitHub runners the first bytes do not
-// reach the handler within 500 ms.
-it.skip("forwards the first body bytes before the client sends the rest", async () => {
+it("forwards the first body bytes before the client sends the rest", async () => {
   let first!: () => void;
   const gotFirst = new Promise<void>((resolve) => {
     first = resolve;
