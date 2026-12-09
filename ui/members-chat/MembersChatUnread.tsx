@@ -20,8 +20,8 @@ export function MembersChatUnread() {
         width: 5,
         height: 5,
         borderRadius: "50%",
-        background: "var(--purple)",
-        boxShadow: "0 0 4px var(--purple)",
+        background: "var(--accent)",
+        boxShadow: "0 0 4px var(--accent)",
       }}
     />
   );

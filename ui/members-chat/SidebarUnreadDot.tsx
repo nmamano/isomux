@@ -16,8 +16,8 @@ export function SidebarUnreadDot() {
         width: 6,
         height: 6,
         borderRadius: "50%",
-        background: "var(--purple)",
-        boxShadow: "0 0 4px var(--purple)",
+        background: "var(--accent)",
+        boxShadow: "0 0 4px var(--accent)",
       }}
     />
   );
