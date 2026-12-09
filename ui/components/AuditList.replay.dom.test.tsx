@@ -112,9 +112,7 @@ function clickCell(dialog: HTMLElement, col: number, row: number) {
   fireEvent.mouseUp(screen, at);
 }
 
-// Quarantined (task 4837c43c, P1): under CI load the replay dialog was not
-// found within the waitFor after the Replay click.
-it.skip("replays a recorded session that cannot write the clipboard or open a page, and pauses", async () => {
+it("replays a recorded session that cannot write the clipboard or open a page, and pauses", async () => {
   setApiShim(async () => ({
     items: [row(2, { id: RECORDING }), row(1)],
     nextBefore: null,
@@ -155,9 +153,17 @@ it.skip("replays a recorded session that cannot write the clipboard or open a pa
     expect(replay).toHaveLength(1);
 
     fireEvent.click(replay[0]);
-    const dialog = await waitFor(() => view.getByRole("dialog"), {
-      interval: 10,
-    });
+    // Poll with queryByRole: a getByRole that misses builds an error with a
+    // dump of the whole page, and under load one such miss used up the
+    // waitFor's time (task 4837c43c).
+    const dialog = await waitFor(
+      () => {
+        const found = view.queryByRole("dialog");
+        if (!found) throw new Error("no replay dialog yet");
+        return found;
+      },
+      { interval: 10 },
+    );
     // xterm draws a space inside a link as a no-break space.
     const screen = () =>
       (dialog.querySelector(".xterm-rows")?.textContent ?? "").replace(
