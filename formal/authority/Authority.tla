@@ -1303,31 +1303,48 @@ Candidates(i) ==
 \* A model turns families of steps off to stay small (Features).
 F(x) == x \in Features
 
+\* The CI splits the last step of a run into parts, one job each
+\* (check.sh MCPack/<k>, README "Run it"). Part k takes at the last step only
+\* the step families in LastParts[k], and the part after them every other
+\* family, so a new family or a wrong name here is never left out. Every step
+\* before the last is in each part, so the parts together check what one run
+\* checks. LastPart 0, the default, takes every family.
+LastParts == << {"WritePrompt"}, {"WriteText"}, {"Spawn", "SetAccess"} >>
+LastPart == 0
+ASSUME LastPart \in 0..Len(LastParts) + 1
+TakesLast(x) ==
+    CASE LastPart = 0 -> TRUE
+      [] LastPart <= Len(LastParts) -> x \in LastParts[LastPart]
+      [] OTHER -> \A k \in 1..Len(LastParts) : x \notin LastParts[k]
+\* An IF, not a disjunction: TLC takes each true disjunct of a step as its
+\* own branch, so a disjunction would make every step before the last twice.
+Last(x) == IF depth < MaxSteps - 1 THEN TRUE ELSE TakesLast(x)
+
 Act(i, it) ==
-    \/ PromptOK(i, it, "spawn") /\ Spawn(i, it)
-    \/ PromptOK(i, it, "revive") /\ Revive(i, it) /\ F("kill")
-    \/ PromptOK(i, it, "kill") /\ Kill(i, it) /\ F("kill")
-    \/ SetAccess(i, it)
-    \/ PromptOK(i, it, "setManager") /\ SetManager(i, it) /\ F("setManager")
-    \/ PromptOK(i, it, "message") /\ Message(i, it)
-    \/ PromptOK(i, it, "ask") /\ WriteOut(i, it)
-    \/ Answer(i, it)
-    \/ PromptOK(i, it, "instrAgent") /\ WritePrompt(i, it) /\ F("instructions")
-    \/ PromptOK(i, it, "memory") /\ WriteText(i, it)
-    \/ PromptOK(i, it, "schedule") /\ Schedule(i, it)
-    \/ PromptOK(i, it, "hook") /\ Hook(i, it)
-    \/ PromptOK(i, it, "app") /\ RegisterApp(i, it)
-    \/ PromptOK(i, it, "shell") /\ Shell(i, it)
-    \/ PromptOK(i, it, "createMember") /\ CreateMember(i, it) /\ F("members")
-    \/ Invite(i, it) /\ F("members")
-    \/ OwnerEdit(i, it) /\ F("ownerEdit")
-    \/ MintToken(i, it)
+    \/ Last("Spawn") /\ PromptOK(i, it, "spawn") /\ Spawn(i, it)
+    \/ Last("Revive") /\ PromptOK(i, it, "revive") /\ Revive(i, it) /\ F("kill")
+    \/ Last("Kill") /\ PromptOK(i, it, "kill") /\ Kill(i, it) /\ F("kill")
+    \/ Last("SetAccess") /\ SetAccess(i, it)
+    \/ Last("SetManager") /\ PromptOK(i, it, "setManager") /\ SetManager(i, it) /\ F("setManager")
+    \/ Last("Message") /\ PromptOK(i, it, "message") /\ Message(i, it)
+    \/ Last("WriteOut") /\ PromptOK(i, it, "ask") /\ WriteOut(i, it)
+    \/ Last("Answer") /\ Answer(i, it)
+    \/ Last("WritePrompt") /\ PromptOK(i, it, "instrAgent") /\ WritePrompt(i, it) /\ F("instructions")
+    \/ Last("WriteText") /\ PromptOK(i, it, "memory") /\ WriteText(i, it)
+    \/ Last("Schedule") /\ PromptOK(i, it, "schedule") /\ Schedule(i, it)
+    \/ Last("Hook") /\ PromptOK(i, it, "hook") /\ Hook(i, it)
+    \/ Last("RegisterApp") /\ PromptOK(i, it, "app") /\ RegisterApp(i, it)
+    \/ Last("Shell") /\ PromptOK(i, it, "shell") /\ Shell(i, it)
+    \/ Last("CreateMember") /\ PromptOK(i, it, "createMember") /\ CreateMember(i, it) /\ F("members")
+    \/ Last("Invite") /\ Invite(i, it) /\ F("members")
+    \/ Last("OwnerEdit") /\ OwnerEdit(i, it) /\ F("ownerEdit")
+    \/ Last("MintToken") /\ MintToken(i, it)
 
 Step ==
     \/ \E i \in LiveIds : \E it \in Candidates(i) : Act(i, it)
-    \/ \E s \in Scheds : Fire(s)
-    \/ \E h \in Hooks : Deliver(h)
-    \/ \E a \in Agents : Browse(a) /\ F("browse")
+    \/ Last("Fire") /\ \E s \in Scheds : Fire(s)
+    \/ Last("Deliver") /\ \E h \in Hooks : Deliver(h)
+    \/ Last("Browse") /\ \E a \in Agents : Browse(a) /\ F("browse")
 
 Init ==
     /\ member = InitMember

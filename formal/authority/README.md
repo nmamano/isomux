@@ -9,9 +9,10 @@ formal/authority/check.sh               # every model and every witness
 formal/authority/check.sh MCPack        # one model (a .cfg name)
 formal/authority/check.sh MCFull        # every step family at once (about 25 minutes)
 formal/authority/check.sh Trace         # the guards against the server's checks (under a minute)
+formal/authority/check.sh MCPack/2      # part 2 of MCPack's last step (the CI split)
 ```
 
-It needs Java 11 or newer, and bun for `Trace`. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/.cache/isomux-tla` and checks its sha256. `TLC_WORKERS` and `TLC_HEAP` set the threads and the heap. Run the full check on a machine with free cores: with 8 workers and a 6 GB heap it takes about an hour. `conformance.test.ts` and `trace.test.ts` run in the normal test suite. The GitHub workflow `formal-authority.yml` runs `check.sh Trace MCPack` on each push or pull request that changes `server/`, `shared/` or the models; Isomux Main reads its result at each tick. The local check is the test suite: the workflow is a backstop.
+It needs Java 11 or newer, and bun for `Trace`. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/.cache/isomux-tla` and checks its sha256. `TLC_WORKERS` and `TLC_HEAP` set the threads and the heap. Run the full check on a machine with free cores: with 8 workers and a 6 GB heap it takes about an hour. `conformance.test.ts` and `trace.test.ts` run in the normal test suite. The GitHub workflow `formal-authority.yml` runs `Trace` and `MCPack` on each push or pull request that changes `server/`, `shared/` or the models; Isomux Main reads its result at each tick. It splits `MCPack` into parallel jobs, `MCPack/1` to `MCPack/<n>`: each job takes every step up to the last, and at the last step only the step families of its part (`LastParts` in `Authority.tla`; the last part takes every other family). Together the parts check every step one run checks. About 96% of the run's generated successors come from the last step, so each job takes under half the time of one run. Only the CI splits: a plain model name runs the whole model. The local check is the test suite: the workflow is a backstop.
 
 ## What the model holds
 
@@ -93,7 +94,7 @@ A property that holds because a step is unreachable proves nothing. Each witness
 
 ## Bounds
 
-Each model runs to `MaxSteps` steps from the start state, with 2 agent slots, 1 token, app, schedule and webhook where the model has them, and 2 items in an agent's context (`MaxCtx`). The agent slots are symmetric. A chain longer than `MaxSteps` is not checked. With one worker the bound is exact; with more workers TLC may reach a state first by a longer chain, and then some chains near `MaxSteps` are cut.
+Each model runs to `MaxSteps` steps from the start state, with 2 agent slots, 1 token, app, schedule and webhook where the model has them, and 2 items in an agent's context (`MaxCtx`). The agent slots are symmetric. A chain longer than `MaxSteps` is not checked. With one worker the bound is exact; with more workers TLC may reach a state first by a longer chain, and then some chains near `MaxSteps` are cut. A CI part of `MCPack` has the same bound and the same states before the last step.
 
 Last full run, 2026-12-05, TLA+ 1.7.4, 8 workers. `MCFull` last ran on 2026-12-03, before tasks df0026db, 06452ac6 and 333ed613 changed the model: its numbers are from that run. `MCTaintPrompt` and the prompt witnesses ran again after task 1e0d0e5f, with 4 workers: 12.7M distinct states, 14 min.
 

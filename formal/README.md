@@ -1,6 +1,6 @@
 # Formal models
 
-Models of parts of Isomux that a tool checks. Run them on a machine with free cores. CI runs only the authority model's trace check and `MCPack` (`.github/workflows/formal-authority.yml`); the nightly re-runs every model (below).
+Models of parts of Isomux that a tool checks. Run them on a machine with free cores. CI runs only the authority model's trace check and `MCPack`, split into parallel jobs (`.github/workflows/formal-authority.yml`); the nightly re-runs every model (below).
 
 A conformance test compares the constants a spec copies with the code. A new one reads its spec's conformance block with `formal/tla-literal.ts`.
 

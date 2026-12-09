@@ -6,6 +6,8 @@
 #   formal/authority/check.sh MCFull     every step family at once (about an hour)
 #   formal/authority/check.sh Trace      the model's guards against the server's
 #                                        checks (trace.ts, Trace.tla; about a minute)
+#   formal/authority/check.sh MCPack/2   part 2 of MCPack's last step (LastParts
+#                                        in Authority.tla; the CI runs each part)
 #
 # A model passes when TLC finds no violation. A witness passes when TLC finds
 # a step that matches it and no other check fails: a witness that holds means
@@ -69,18 +71,25 @@ failed=0
 
 # A model: no violation (TLC exit 0). Trace first writes the lines it checks.
 check_model() {
-  local name=$1 log="$work/$1.log" module=MC.tla code
+  local name=$1 cfg="$here/$1.cfg" log="$work/${1//\//-}.log" module=MC.tla code
+  # MCPack/<k>: MCPack, taking at its last step only the families of part k.
+  if [[ "$name" == */* ]]; then
+    local part=${name#*/}
+    [[ "$part" =~ ^[0-9]+$ ]] || { echo "check.sh: $name: the part must be a number" >&2; exit 2; }
+    cfg="$work/${name%%/*}-$part.cfg"
+    { cat "$here/${name%%/*}.cfg"; echo "CONSTANT LastPart = $part"; } >"$cfg"
+  fi
   if [ "$name" = Trace ]; then
     command -v bun >/dev/null || { echo "check.sh: Trace needs bun" >&2; exit 2; }
     bun "$here/trace.ts" "$work/TraceLines.tla"
     module=Trace.tla
   fi
-  code=$(tlc "$here/$name.cfg" "$log" "$module")
+  code=$(tlc "$cfg" "$log" "$module")
   if [ "$code" = 0 ] && grep -q "No error has been found" "$log"; then
     echo "ok    $name: $(summary "$log")"
   else
-    cp "$log" "$logs/$name.log"
-    echo "FAIL  $name (TLC exit $code); trace in $logs/$name.log"
+    cp "$log" "$logs/${name//\//-}.log"
+    echo "FAIL  $name (TLC exit $code); trace in $logs/${name//\//-}.log"
     if [ "$name" = Trace ]; then
       # The failing line names its office by index: keep the module.
       cp "$work/TraceLines.tla" "$logs/TraceLines.tla"
