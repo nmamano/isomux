@@ -1039,7 +1039,7 @@ option (it ships 9.6, which is well past the 8.2 that introduced it, but the
 whole ceiling rests on it so it gets tested rather than assumed - authenticate
 either side of the boundary, and boot a box whose deadline passed while it was
 powered off); what the
-rescue console can actually reach, since decision 1 rests on it;
+rescue system can actually reach, since decision 1 rests on it;
 that `claude` and `codex` log in headlessly from the terminal panel on a real
 hosted box; Let's Encrypt's current rate limits before relying on any number;
 Stripe's `payment_method_collection: if_required` behaviour on a 100%-off

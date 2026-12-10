@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   ContaboAdapter,
@@ -318,6 +326,9 @@ describe("create outcome classes", () => {
  * the drop-in path, and each keyword hardening_is_effective requires with the
  * values it accepts (sshd -T spellings, lowercase).
  */
+/** cloud-init runs the executable files here once per instance. */
+const PER_INSTANCE_SCRIPTS = "/var/lib/cloud/scripts/per-instance/";
+
 const HARDENING = (() => {
   const script = readFileSync(
     join(import.meta.dir, "../../deploy/harden-ssh.sh"),
@@ -412,9 +423,19 @@ describe("the run key travels in cloud-init user data", () => {
     // checked; the SSH drop-in decides without it.
     expect(Object.keys(doc)).toEqual(["write_files"]);
     const files = doc.write_files as Record<string, unknown>[];
-    // The run key and the SSH hardening, nothing else.
+    // The run key, the SSH hardening and one per-instance script, nothing
+    // else.
+    const scripts = files.filter(
+      (f) =>
+        typeof f.path === "string" && f.path.startsWith(PER_INSTANCE_SCRIPTS),
+    );
+    expect(scripts).toHaveLength(1);
     expect(files.map((f) => f.path).sort()).toEqual(
-      ["/root/.ssh/authorized_keys", HARDENING.dropin].sort(),
+      [
+        "/root/.ssh/authorized_keys",
+        HARDENING.dropin,
+        scripts[0].path as string,
+      ].sort(),
     );
     return files;
   }
@@ -474,6 +495,88 @@ describe("the run key travels in cloud-init user data", () => {
     }
   }
 
+  /**
+   * Root's password is locked at the first boot (task b074da84): Contabo's
+   * cloud-config gives root a password that Contabo knows, and its VNC console
+   * takes it. cloud-init runs per-instance scripts in its final stage, after
+   * set_passwords. Per instance, not per boot: a password set later from the
+   * rescue system must survive a reboot, and a reinstall is a new instance.
+   *
+   * The script runs here with only stub commands on PATH, so the test reads
+   * each call as the shell parses it, not as the YAML spells it.
+   */
+  function expectRootLockEntry(body: Record<string, unknown> | null) {
+    const entry = writtenFiles(body).find(
+      (f) =>
+        typeof f.path === "string" && f.path.startsWith(PER_INSTANCE_SCRIPTS),
+    )!;
+    // A plain file name in the per-instance folder: cloud-init runs only the
+    // executable files directly in it.
+    expect((entry.path as string).slice(PER_INSTANCE_SCRIPTS.length)).toMatch(
+      /^[A-Za-z0-9._-]+$/,
+    );
+    expect(entry.owner).toBe("root:root");
+    expect(entry.permissions).toBe("0700");
+    expect(entry.append ?? false).toBe(false);
+    // Written in the init stage, so it is on disk when the final stage looks.
+    expect(entry.defer ?? false).toBe(false);
+    expect(entry).not.toHaveProperty("encoding");
+    expect(typeof entry.content).toBe("string");
+    const script = entry.content as string;
+    const [shebang, ...rest] = script.split("\n");
+    const interpreter = /^#!(\/(?:usr\/)?bin\/(?:sh|bash|dash))$/.exec(shebang);
+    expect(interpreter).not.toBeNull();
+    // Every command is a bare name, so the stub PATH below catches all of
+    // them and nothing on this machine runs.
+    for (const raw of rest) {
+      const line = raw.trim();
+      if (line === "" || line.startsWith("#")) continue;
+      expect(line.split(/\s+/)[0]).not.toContain("/");
+    }
+
+    const dir = mkdtempSync(join(tmpdir(), "contabo-root-lock-"));
+    try {
+      const bin = join(dir, "bin");
+      const log = join(dir, "calls.log");
+      mkdirSync(bin);
+      // Each stub logs its name and arguments, one call per line with the
+      // arguments separated by a tab.
+      for (const name of ["usermod", "passwd", "chpasswd"]) {
+        writeFileSync(
+          join(bin, name),
+          `#!/bin/sh\nprintf '%s' "${name}" >> "${log}"\nfor a in "$@"; do printf '\\t%s' "$a" >> "${log}"; done\nprintf '\\n' >> "${log}"\n`,
+          { mode: 0o755 },
+        );
+      }
+      const file = join(dir, "lock");
+      writeFileSync(file, script, { mode: 0o700 });
+      const run = Bun.spawnSync([interpreter![1], file], {
+        env: { PATH: bin },
+      });
+      expect(run.stderr.toString()).toBe("");
+      expect(run.exitCode).toBe(0);
+      const calls = (existsSync(log) ? readFileSync(log, "utf8") : "")
+        .split("\n")
+        .filter((l) => l !== "")
+        .map((l) => l.split("\t"));
+      // One call: usermod sets root's hash to a fixed locked value. Not
+      // passwd -l, which keeps Contabo's hash behind a "!" for passwd -u to
+      // restore, and never an empty value, which is a console login with no
+      // password.
+      expect(calls).toHaveLength(1);
+      const [name, flag, value, user] = calls[0];
+      expect([name, flag, user, calls[0].length]).toEqual([
+        "usermod",
+        "-p",
+        "root",
+        4,
+      ]);
+      expect(["!", "*"]).toContain(value);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
   const lineOf = (k: SshPublicKey) => `${k.algorithm} ${k.blob} isomux-cp`;
 
   test("create sends no key-store reference, writes each key as a bare line in root's authorized_keys, and turns off SSH passwords from the first boot", async () => {
@@ -490,6 +593,7 @@ describe("the run key travels in cloud-init user data", () => {
     expect(sent.map((s) => s.method)).toEqual(["POST"]);
     expect(keyFileEntry(sent[0].body)).toEqual([lineOf(KEY), lineOf(SK_KEY)]);
     expectHardeningEntry(sent[0].body);
+    expectRootLockEntry(sent[0].body);
     expect(sent[0].body!.defaultUser).toBe("root");
   });
 
@@ -505,6 +609,7 @@ describe("the run key travels in cloud-init user data", () => {
     ]);
     expect(keyFileEntry(sent[0].body)).toEqual([lineOf(KEY)]);
     expectHardeningEntry(sent[0].body);
+    expectRootLockEntry(sent[0].body);
   });
 
   test("no keys: the body carries no user data and no key-store reference", async () => {

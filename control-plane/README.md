@@ -227,8 +227,8 @@ image's default user, where revocation never looks.
 Measured on a live reinstall (2026-11-15): Contabo accepts a body with
 `userData` and neither secret field, merges our `write_files` entry into its own
 cloud-config, and the key lands in root's file only; the run key logs in, the
-expiry rewrite and revocation work, and the box keeps a root password that
-Contabo's own cloud-config sets.
+expiry rewrite and revocation work, and Contabo's own cloud-config sets a root
+password.
 
 The same `write_files` list also writes the installer's SSH hardening file,
 `/etc/ssh/sshd_config.d/00-isomux-hardening.conf` (no password or
@@ -239,6 +239,23 @@ first boot instead of only after the install's harden step. Measured on the
 release test box, 2026-11-15, before the install: `sshd -T` shows root by key
 only and no password logins, and SSH refuses root's Contabo password, whose
 hash stays in `/etc/shadow`.
+
+Contabo knows that password, and its VNC console takes it. So the list also
+writes a script to cloud-init's per-instance scripts folder, which runs once
+in the final stage, after Contabo's password step, and replaces root's hash
+with `!` (`usermod -p '!' root`). No product path uses root's password: every
+login is by key. Per instance, not per boot:
+a password that a repair from Contabo's rescue system sets survives the next
+reboot, and a reinstall locks again. Boxes made before this change keep the
+password (no contact after setup).
+
+Measured on a live reinstall of a test box: after cloud-init, `passwd -S root`
+shows L and root's shadow field is exactly `!`; the run key and the box key log
+in as root; the container install completes. A password set from Contabo's
+rescue system (chroot, `passwd root`) holds after a reboot into the normal
+system, with no new lock. `cloud-init status` reports an error there from
+Contabo's own merged `bootcmd`, not from our user data: never read that status
+as a failed box.
 
 ### Reinstall works on a cancel-scheduled instance, and preserves the term
 

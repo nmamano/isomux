@@ -120,9 +120,28 @@ const SSH_HARDENING_LINES =
   "PermitRootLogin prohibit-password\n";
 
 /**
- * The cloud-init user data that puts our keys on the box at its first boot and
- * turns off SSH password logins, or undefined when there are no keys (without
- * a key, no login would be left).
+ * A script that cloud-init's scripts_per_instance module runs once per
+ * instance, in the final stage, after set_passwords gave root the password
+ * that Contabo's cloud-config sets and that Contabo's VNC console takes. It
+ * replaces that hash with "!": SSH logs in by key only, and nothing in the
+ * product uses root's password.
+ *
+ * Per instance, not per boot: a password that a repair from Contabo's rescue
+ * system sets must survive the next reboot. A reinstall is a new instance, so
+ * it locks again.
+ */
+const ROOT_LOCK_SCRIPT =
+  "/var/lib/cloud/scripts/per-instance/isomux-lock-root-password";
+const ROOT_LOCK_LINES =
+  "#!/bin/sh\n" +
+  "# Written at first boot by the Isomux control plane. Replaces the root\n" +
+  "# password the provider set with a lock. SSH logs in by key only.\n" +
+  "usermod -p '!' root\n";
+
+/**
+ * The cloud-init user data that puts our keys on the box at its first boot,
+ * turns off SSH password logins and locks root's password, or undefined when
+ * there are no keys (without a key, no login would be left).
  *
  * The key travels in the create call itself, so no build depends on Contabo's
  * secrets service (task e4eaba24: from 2026-11-14 that service failed every
@@ -141,8 +160,11 @@ const SSH_HARDENING_LINES =
  * logins until the install. write_files runs early in cloud-init's init
  * modules; set_passwords runs after it, writes 50-cloud-init.conf and restarts
  * ssh, and that restart already reads our 00- file. Before write_files, root
- * has no password yet. Both entries stay in one write_files list: that list is
- * what survives Contabo's merge (task e4eaba24).
+ * has no password yet.
+ *
+ * The root password lock (task b074da84): see ROOT_LOCK_SCRIPT. All entries
+ * stay in one write_files list: that list is what survives Contabo's merge
+ * (task e4eaba24), so no top-level chpasswd, users or runcmd.
  */
 export function renderUserData(
   loginUser: LoginUser,
@@ -178,7 +200,11 @@ export function renderUserData(
     `  - path: ${JSON.stringify(SSH_HARDENING_DROPIN)}\n` +
     `    content: ${JSON.stringify(SSH_HARDENING_LINES)}\n` +
     '    owner: "root:root"\n' +
-    '    permissions: "0644"\n'
+    '    permissions: "0644"\n' +
+    `  - path: ${JSON.stringify(ROOT_LOCK_SCRIPT)}\n` +
+    `    content: ${JSON.stringify(ROOT_LOCK_LINES)}\n` +
+    '    owner: "root:root"\n' +
+    '    permissions: "0700"\n'
   );
 }
 
