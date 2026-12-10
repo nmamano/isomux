@@ -4,13 +4,18 @@
 #   formal/provisioning/check.sh             every check below
 #   formal/provisioning/check.sh <label>...  only the checks with these labels
 #
-# Each check runs TLC on one base config with exactly one invariant or one
-# temporal property, so a violation names its property even when TLC prints
-# only "Temporal properties were violated". A "holds" check passes when TLC
-# finds no error. A witness, a known gap and a mutant pass only when TLC
-# reports their property violated: a change that fixes a gap or hides one
-# fails here until the spec, the README and this list change with it. A
-# parse error or a TLC crash never counts as a violation.
+# The invariant "holds" checks of one base config run as one TLC run, so the
+# state space is explored once. The group passes when TLC finds no error. When
+# it fails, TLC names the invariant: that check fails with the group's log,
+# and the rest of the group runs again as a group. Any other group failure (a
+# crash, a parse error, the disk cap) runs each check of the group alone.
+# Every other check runs TLC on one base config with exactly one property. A
+# temporal "holds" check checks liveness once, at the end of the run (-lncheck
+# final): the periodic checks re-read a growing graph and cost more than they
+# save when no violation is expected. A witness, a known gap and a mutant pass
+# only when TLC reports their property violated: a change that fixes a gap or
+# hides one fails here until the spec, the README and this list change with
+# it. A parse error or a TLC crash never counts as a violation.
 #
 # Needs java 11 or newer. Fetches tla2tools.jar once into the cache folder and
 # checks its sha256. Env: TLC_WORKERS (default 4), TLC_HEAP (default 4g),
@@ -49,14 +54,15 @@ cp "$here"/*.tla "$work"/
 logs=$cache/logs
 mkdir -p "$logs"
 
-# tlc <cfg file> <log file>: runs TLC with deadlock checking off (a finished
-# order is a state with nothing left to do), echoes its exit code. Stops the
-# run when its state files pass $disk_mb.
+# tlc <cfg file> <log file> [<TLC option>...]: runs TLC with deadlock
+# checking off (a finished order is a state with nothing left to do), echoes
+# its exit code. Stops the run when its state files pass $disk_mb.
 tlc() {
   local cfg=$1 log=$2 meta code=0 pid
+  shift 2
   meta=$(mktemp -d "$work/states-XXXX")
   (cd "$work" && exec java -Xmx"$heap" -XX:+UseParallelGC -Djava.io.tmpdir="$meta" \
-    -cp "$jar" tlc2.TLC -workers "$workers" -deadlock -metadir "$meta/s" \
+    -cp "$jar" tlc2.TLC -workers "$workers" -deadlock -metadir "$meta/s" "$@" \
     -config "$cfg" MC.tla) >"$log" 2>&1 &
   pid=$!
   while kill -0 "$pid" 2>/dev/null; do
@@ -79,17 +85,22 @@ temporal() {
   esac
 }
 
-# derive <base> <out> <property> <mutants>: <base>.cfg checking only
-# <property>, with Mutants = {<mutants>}.
+# derive <base> <out> <mutants> <property>...: <base>.cfg checking only the
+# properties (all invariants or all temporal), with Mutants = {<mutants>}.
 derive() {
-  local base=$1 out=$2 prop=$3 mutants=$4 spec=Spec kind=INVARIANT
-  if temporal "$prop"; then spec=LiveSpec kind=PROPERTY; fi
+  local base=$1 out=$2 mutants=$3 spec=Spec kind=INVARIANT prop
+  shift 3
+  if temporal "$1"; then spec=LiveSpec kind=PROPERTY; fi
   sed -e '/^INVARIANT/d' -e '/^PROPERTY/d' -e '/^SPECIFICATION/d' \
     -e "s/^    Mutants = .*/    Mutants = {$mutants}/" \
     "$here/$base.cfg" >"$out"
-  printf 'SPECIFICATION %s\n%s %s\n' "$spec" "$kind" "$prop" >>"$out"
+  printf 'SPECIFICATION %s\n%s %s\n' "$spec" "$kind" "$*" >>"$out"
   # A base cfg whose Mutants line the sed missed would run unmutated.
-  grep -qx "    Mutants = {$mutants}" "$out"
+  grep -qx "    Mutants = {$mutants}" "$out" || return 1
+  # A property missing from the cfg would pass without being checked.
+  for prop in "$@"; do
+    grep -qE "^$kind( .*)? $prop( .*)?\$" "$out" || return 1
+  done
 }
 
 summary() {
@@ -102,12 +113,14 @@ failed=0
 run() {
   local label=$1 base=$2 prop=$3 mutants=$4 want=$5
   local cfg="$work/$label.cfg" log="$work/$label.log" code pattern
-  if ! derive "$base" "$cfg" "$prop" "$mutants"; then
-    echo "FAIL  $label: $base.cfg has no Mutants line to set"
+  if ! derive "$base" "$cfg" "$mutants" "$prop"; then
+    echo "FAIL  $label: $label.cfg lacks its Mutants line or $prop"
     failed=1
     return
   fi
-  code=$(tlc "$cfg" "$log")
+  local opts=()
+  if temporal "$prop" && [ "$want" = holds ]; then opts=(-lncheck final); fi
+  code=$(tlc "$cfg" "$log" "${opts[@]}")
   if [ "${TLC_KEEP:-0}" = 1 ]; then cp "$log" "$logs/provisioning-$label.log"; fi
   if temporal "$prop"; then
     pattern="^Error: Temporal properties were violated"
@@ -130,6 +143,57 @@ run() {
   grep -m1 -E "^Error:" "$log" || true
   cp "$log" "$logs/provisioning-$label.log"
   failed=1
+}
+
+# group <base> <label>:<invariant>...: the invariant "holds" checks of one
+# base config as one TLC run (see the header).
+group() {
+  local base=$1 cfg log code entry label prop bad="" name
+  shift
+  if [ $# -eq 1 ]; then
+    IFS=: read -r label prop <<<"$1"
+    run "$label" "$base" "$prop" "" holds
+    return
+  fi
+  local labels=() props=() rest=()
+  for entry in "$@"; do
+    IFS=: read -r label prop <<<"$entry"
+    labels+=("$label")
+    props+=("$prop")
+  done
+  name="group-${labels[0]}"
+  cfg="$work/$name.cfg" log="$work/$name.log"
+  if derive "$base" "$cfg" "" "${props[@]}"; then
+    code=$(tlc "$cfg" "$log")
+    if [ "${TLC_KEEP:-0}" = 1 ]; then cp "$log" "$logs/provisioning-$name.log"; fi
+    if [ "$code" = 0 ] && grep -q "No error has been found" "$log"; then
+      for entry in "$@"; do
+        IFS=: read -r label prop <<<"$entry"
+        echo "ok    $label: $prop holds; $(summary "$log")"
+      done
+      return
+    fi
+    bad=$(sed -nE 's/^Error: Invariant (\S+) is violated.*/\1/p' "$log" | head -1)
+  fi
+  for entry in "$@"; do
+    IFS=: read -r label prop <<<"$entry"
+    if [ -n "$bad" ] && [ "$prop" = "$bad" ]; then
+      echo "FAIL  $label: $prop should hold, TLC exit $code; log in $logs/provisioning-$label.log"
+      grep -m1 -E "^Error:" "$log" || true
+      cp "$log" "$logs/provisioning-$label.log"
+      failed=1
+    else
+      rest+=("$entry")
+    fi
+  done
+  if [ -n "$bad" ] && [ ${#rest[@]} -lt $# ]; then
+    if [ ${#rest[@]} -gt 0 ]; then group "$base" "${rest[@]}"; fi
+    return
+  fi
+  for entry in "$@"; do
+    IFS=: read -r label prop <<<"$entry"
+    run "$label" "$base" "$prop" "" holds
+  done
 }
 
 # <label>:<base cfg>:<property> that must hold.
@@ -214,9 +278,24 @@ survivors=(
 
 selected() { [ $# -eq 0 ] || [[ " $* " == *" $label "* ]]; }
 
+# The selected "holds" checks: a temporal property alone (TLC builds one
+# liveness graph per property, so a group saves no time), the invariants
+# grouped by base config in the order of their first entry.
+keys=()
+declare -A members=()
 for entry in "${holds[@]}"; do
   IFS=: read -r label base prop <<<"$entry"
-  if selected "$@"; then run "$label" "$base" "$prop" "" holds; fi
+  if ! selected "$@"; then continue; fi
+  if temporal "$prop"; then
+    run "$label" "$base" "$prop" "" holds
+    continue
+  fi
+  if [ -z "${members[$base]+set}" ]; then keys+=("$base"); fi
+  members[$base]+="$label:$prop "
+done
+for base in "${keys[@]}"; do
+  read -ra entries <<<"${members[$base]}"
+  group "$base" "${entries[@]}"
 done
 for entry in "${witnesses[@]}"; do
   IFS=: read -r base prop <<<"$entry"

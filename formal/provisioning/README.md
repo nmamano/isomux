@@ -7,7 +7,7 @@ TLC checks that one paid order makes at most one box, that no box runs without a
 ## Run it
 
 ```
-formal/provisioning/check.sh                 # every check, about 8 hours with 6 workers
+formal/provisioning/check.sh                 # every check, about 5 hours with 6 workers
 formal/provisioning/check.sh safe-one-box    # one check (a label in check.sh)
 ```
 

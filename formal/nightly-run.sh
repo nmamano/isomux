@@ -20,9 +20,10 @@ export TAMARIN_RTS="-N$((threads / 2)) -M7g"
 
 # Seconds per model; the default is 1 hour. sign-in took 41 min on 4 threads
 # (Tamarin -N4, 4 TLC workers) on a busy desktop (2026-12-09). messaging
-# took 1 h 44 min with 6 workers (2026-12-08).
+# took 1 h 44 min with 6 workers (2026-12-08). provisioning took 4 h 49 min
+# on 8 threads (6 TLC workers) beside the nightly job (2026-12-10).
 declare -A limit=(
-  [provisioning]=14400 [companion]=7200 [authority]=7200 [turns]=5400
+  [provisioning]=36000 [companion]=7200 [authority]=7200 [turns]=5400
   [sign-in]=7200 [secret-proxy]=5400 [os-users]=5400 [messaging]=10800
 )
 
