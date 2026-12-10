@@ -76,7 +76,7 @@ An office whose egress allows only Bedrock also needs the AWS STS endpoint when 
 
 The server's HTTP requests (the release check, the seat count, the pager, push, and the Discord and Telegram APIs) and the agents use the company proxy in `HTTPS_PROXY`, and the secret proxy sends its traffic through it too. Mail (SMTP), the WhatsApp bridge and the Discord gateway connect directly.
 
-**Hosted Isomux** is the exception to "no access": Isomux LLC rents the server for the customer. It holds an SSH key only during the setup, and keeps the controls of a renter (reboot, power off, reinstall and the provider's rescue console). The [Hosted privacy policy](https://isomux.com/hosted-privacy) names the providers.
+**Hosted Isomux** is the exception to "no access": Isomux LLC rents the server for the customer. It holds an SSH key only during the setup, and keeps the controls of a renter (reboot, power off, reinstall and the provider's rescue system). The [Hosted privacy policy](https://isomux.com/hosted-privacy) names the providers.
 
 ### 1.5 Access control and the trust model
 
