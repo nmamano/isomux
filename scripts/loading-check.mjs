@@ -24,15 +24,13 @@
 // box on each jump) and <out-dir>/report-<name>.txt. Exit 0: nothing jumped;
 // 1: something jumped (the report lists it); 2: the check itself failed.
 //
-// playwright-core is not an Isomux dependency. The script takes it from
-// --playwright <path to its index.mjs>, else the bare "playwright-core"
-// specifier, else Nil's wallgame checkout. Google Chrome must be installed:
-// it is driven through channel "chrome".
+// Needs Google Chrome: playwright-core drives it through channel "chrome".
 
 /* global Bun */
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { chromium } from "playwright-core";
 import { layoutChanges, unstableIds } from "./loading-check-diff.ts";
 import { clickPoint, rootShown, snapshot } from "./loading-check-snapshot.ts";
 
@@ -52,7 +50,7 @@ const die = (message) => {
 
 function usage() {
   fail(
-    "usage: loading-check.sh <out-dir under /tmp> [--phone] [--light] [--warm] [--root <css>] [--name <name>] [--playwright <index.mjs>] [-- <selector>...]",
+    "usage: loading-check.sh <out-dir under /tmp> [--phone] [--light] [--warm] [--root <css>] [--name <name>] [-- <selector>...]",
   );
 }
 
@@ -67,7 +65,6 @@ let warm = false;
 let theme = "dark";
 let rootSel = "body";
 let name = "view";
-let playwrightPath = null;
 for (let i = 0; i < opts.length; i++) {
   const a = opts[i];
   if (a === "--phone") phone = true;
@@ -75,7 +72,6 @@ for (let i = 0; i < opts.length; i++) {
   else if (a === "--warm") warm = true;
   else if (a === "--root") rootSel = opts[++i] ?? usage();
   else if (a === "--name") name = opts[++i] ?? usage();
-  else if (a === "--playwright") playwrightPath = resolve(opts[++i] ?? usage());
   else if (a.startsWith("--")) usage();
   else if (outArg === null) outArg = a;
   else usage();
@@ -96,24 +92,6 @@ const toplevel = execFileSync(
 if (outDir === toplevel || outDir.startsWith(`${toplevel}/`))
   fail(`the out dir must be outside the repo: ${outDir}`);
 mkdirSync(outDir, { recursive: true });
-
-const PLAYWRIGHT_TRIES = [
-  ...(playwrightPath ? [playwrightPath] : []),
-  "playwright-core",
-  "/home/nil/nil/wallgame/node_modules/playwright-core/index.mjs",
-];
-let chromium = null;
-for (const spec of PLAYWRIGHT_TRIES) {
-  chromium = await import(spec).then(
-    (m) => m.chromium,
-    () => null,
-  );
-  if (chromium) break;
-}
-if (!chromium)
-  fail(
-    `cannot load playwright-core (tried ${PLAYWRIGHT_TRIES.join(", ")}): pass --playwright <path to playwright-core/index.mjs>. Google Chrome must be installed.`,
-  );
 
 // Build the demo bundle into the out dir and serve it.
 const serveDir = join(outDir, "serve");

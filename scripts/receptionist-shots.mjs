@@ -3,12 +3,10 @@
 //
 //   bun scripts/receptionist-shots.mjs http://localhost:9878/demo/ /tmp/recep-shots/slice-3
 //
-// playwright-core is not an isomux dependency; it is imported from the wallgame
-// checkout as internal-docs/ui-verification.md describes, and the system Chrome
-// is driven through channel "chrome".
+// Needs Google Chrome: playwright-core drives it through channel "chrome".
 
 import { mkdirSync } from "node:fs";
-import { chromium } from "/home/nil/nil/wallgame/node_modules/playwright-core/index.mjs";
+import { chromium } from "playwright-core";
 
 const [url, outDir] = process.argv.slice(2);
 if (!url || !outDir) {
@@ -26,7 +24,7 @@ const shots = [
     name: "lobby-mobile-dark",
     mode: "dark",
     viewport: { width: 390, height: 844 },
-    mobileList: true,
+    phone: true,
   },
 ];
 
@@ -36,14 +34,9 @@ try {
     const context = await browser.newContext({
       viewport: shot.viewport,
       deviceScaleFactor: 1,
-      hasTouch: !!shot.mobileList,
-      isMobile: !!shot.mobileList,
+      hasTouch: !!shot.phone,
+      isMobile: !!shot.phone,
     });
-    if (shot.mobileList) {
-      await context.addInitScript(() => {
-        localStorage.setItem("isomux-mobile-view", "list");
-      });
-    }
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror", (e) => errors.push(String(e)));
@@ -55,9 +48,7 @@ try {
     const tab = page.locator("[data-lobby-tab] button");
     await tab.waitFor({ timeout: 15000 });
     await tab.click();
-    const figure = page.locator(
-      shot.mobileList ? "[data-receptionist-row]" : "[data-receptionist]",
-    );
+    const figure = page.locator("[data-receptionist]");
     await figure.waitFor({ timeout: 15000 });
     if (shot.chat) {
       await figure.click();

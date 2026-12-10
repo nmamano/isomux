@@ -50,9 +50,7 @@ already on its line. Elements
 that still change after load (timers, animations) are left out. It writes
 `loading-<name>.png` (Loading and Loaded, a red box on each jump) for the
 sign-off packet. Exit 0: no jump; 1: jumps; 2: the check failed. A view whose
-data the demo does not serve needs a demo arm first. It needs Google Chrome
-and playwright-core: `--playwright <path to playwright-core/index.mjs>`, else
-the bare `playwright-core` package, else the path in the script.
+data the demo does not serve needs a demo arm first. It needs Google Chrome.
 
 ## Demo-bundle dialog testing
 
@@ -69,11 +67,9 @@ straight from the main checkout with `--outdir /tmp` (non-mutating).
 
 ## From a worktree
 
-Create a ready worktree from the main checkout with `scripts/worktree-setup.sh <name>`; it installs the control-plane/web dependencies too, which root tsc needs. Remove one, or a leftover folder git no longer lists, with `scripts/worktree-remove.sh <name> [--force]`. isomux itself does not
-depend on playwright-core; import it from another project's node_modules
-(e.g. `~/nil/wallgame/node_modules/playwright-core/index.mjs`) with
-`chromium.launch({channel:"chrome"})` - /usr/bin/google-chrome is installed,
-no browser download needed. Serve the demo bundle from a dir whose /demo/
+Create a ready worktree from the main checkout with `scripts/worktree-setup.sh <name>`; it installs the control-plane/web dependencies too, which root tsc needs. Remove one, or a leftover folder git no longer lists, with `scripts/worktree-remove.sh <name> [--force]`. Import playwright-core (a
+dependency of isomux) and launch the system Chrome with
+`chromium.launch({channel:"chrome"})`: no browser download needed. Serve the demo bundle from a dir whose /demo/
 path matches demo.html's absolute /demo/demo-entry.js refs. Do not pkill by
 name pattern to stop the static server - the safety hook blocks it; keep the
 PID (`$!`) and kill that. The standalone fixture is served at

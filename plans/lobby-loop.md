@@ -41,7 +41,7 @@ Run in the worktree AFTER the commit, on the committed hash:
 
 Read the exit= line of each log; never a pipeline status. A gate failure is fixed in the slice (amend before the hash is used for a log) or queued; gates are never weakened.
 Once, before the final report: `(echo $H; systemd-run --user --scope -q -p MemoryMax=2G bunx tsc --noEmit; echo exit=$?) > /tmp/lobby-tsc.log 2>&1` (about 54 s).
-Baseline (2026-09-05, 101414e): tsc exit=0, ui/office 37 pass, eslint clean, Chrome 151.0.7922.137, playwright-core 1.62.1 at ~/nil/wallgame/node_modules (not needed: plain `google-chrome --headless --screenshot` works).
+Baseline (2026-09-05, 101414e): tsc exit=0, ui/office 37 pass, eslint clean, Chrome 151.0.7922.137, playwright-core 1.62.1 (not needed: plain `google-chrome --headless --screenshot` works).
 Safety hook: every write target in a shell command must be an ABSOLUTE path (relative `mkdir -p plans` was blocked).
 
 ## Standing rails (prohibitions)

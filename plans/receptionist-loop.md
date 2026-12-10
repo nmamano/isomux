@@ -67,7 +67,7 @@ Run in the worktree AFTER the commit, on the committed hash:
 Scoped test set (grow it as files appear): server/test-support/receptionist.test.ts, server/test-support/onboarding.test.ts, server/test-support/routes-agents-rest.test.ts, server/test-support/routes-agents-manifest.test.ts, server/test-support/projection.test.ts, server/test-support/guard-deps.test.ts, server/test-support/guards.test.ts, server/test-support/emit.test.ts, server/test-support/system-prompt.test.ts, server/test-support/routes-rooms-rest.test.ts, api/chat-prompt.test.ts, ui/office, ui/store.test.ts, ui/components/AgentListView.test.ts (if created), ui/demo-server.test.ts.
 Read the exit= line of each log; never a pipeline status. A gate failure is fixed in the slice or queued; gates are never weakened.
 Once, before the final report: `(echo $H; systemd-run --user --scope -q -p MemoryMax=2G bunx tsc --noEmit; echo exit=$?) > /tmp/recep-tsc.log 2>&1` (about 60 s).
-Baseline (2026-09-05, b01bb5d): tsc exit=0; Chrome 151.0.7922.137; bun 1.3.11; playwright-core at ~/nil/wallgame/node_modules.
+Baseline (2026-09-05, b01bb5d): tsc exit=0; Chrome 151.0.7922.137; bun 1.3.11; playwright-core.
 Safety hook: every write target in a shell command must be an ABSOLUTE path; invoke scripts with `bash`, never chmod +x.
 
 ## Standing rails (prohibitions)
