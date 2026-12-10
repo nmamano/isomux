@@ -1435,13 +1435,18 @@ async function command(c: Connection, msg: Fields): Promise<Fields> {
   // The office's capture kick draws a tab or a popup, never a frame.
   if (kick && child !== undefined) throw new Error("Unsupported page command");
   // Never let the client broaden auto-attach to unrelated targets or popups.
+  // Workers attach only so that the extension can start them (workerStarted).
   const commandParams =
     args.method === "Target.setAutoAttach"
       ? {
           autoAttach: true,
           waitForDebuggerOnStart: true,
           flatten: true,
-          filter: [{ type: "iframe", exclude: false }, { exclude: true }],
+          filter: [
+            { type: "iframe", exclude: false },
+            { type: "worker", exclude: false },
+            { exclude: true },
+          ],
         }
       : args.method === "Page.startScreencast"
         ? { ...SCREENCAST_KICK_PARAMS }
@@ -1928,9 +1933,49 @@ async function configure(office: string, reset = true): Promise<void> {
 
 // A tab belongs to at most one office: each office reads only its own tabs.
 chrome.debugger.onEvent.addListener((source, method, params = {}) => {
+  if (workerStarted(source, method, params)) return;
   for (const c of [...connections.values()])
     debuggerEvent(c, source, method, params);
 });
+// Chrome pauses a dedicated worker at its start while auto-attach waits for
+// the debugger, also when the filter leaves workers out, and then sends no
+// attach for it: the page's worker never runs. So workers attach too, and the
+// extension resumes each one, then detaches it. The office never sees them.
+function workerStarted(
+  source: { tabId?: number; sessionId?: string },
+  method: string,
+  params: Fields,
+): boolean {
+  if (method !== "Target.attachedToTarget") return false;
+  const worker = params.sessionId;
+  if (
+    typeof source.tabId !== "number" ||
+    typeof worker !== "string" ||
+    fields(params.targetInfo).type !== "worker"
+  )
+    return false;
+  const tabId = source.tabId;
+  void (async () => {
+    try {
+      await chrome.debugger.sendCommand(
+        { tabId, sessionId: worker },
+        "Runtime.runIfWaitingForDebugger",
+      );
+    } catch {
+      // The worker or its page is gone.
+    }
+    try {
+      await chrome.debugger.sendCommand(
+        { tabId, sessionId: source.sessionId },
+        "Target.detachFromTarget",
+        { sessionId: worker },
+      );
+    } catch {
+      // The worker or its page is gone.
+    }
+  })();
+  return true;
+}
 function debuggerEvent(
   c: Connection,
   source: { tabId?: number; sessionId?: string },

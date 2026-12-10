@@ -2359,3 +2359,65 @@ test.skipIf(process.env.ISOMUX_TEST_BROWSER_EXTENSION !== "1")(
   },
   90_000,
 );
+
+// Task 53425c48: Chrome starts a dedicated worker paused for the debugger
+// when the extension's auto-attach waits, and sends no attach for a worker
+// the filter excludes, so every page that waits on a worker hung (Substack's
+// photo cropper at "Preparing image..."). The page and its cross-site frame
+// each start a blob: worker and a URL worker and show their answers.
+const WORKERS_PAGE = `<p id="out"></p><script>
+const out = document.getElementById("out");
+const seen = [];
+const blob = URL.createObjectURL(
+  new Blob(['onmessage = () => postMessage("pong")'], { type: "text/javascript" }),
+);
+for (const [name, src] of [["blob", blob], ["url", "/wk.js"]]) {
+  const worker = new Worker(src);
+  worker.onmessage = (event) => {
+    seen.push(name + ":" + event.data);
+    seen.sort();
+    out.textContent = seen.join(" ");
+  };
+  worker.postMessage("ping");
+}
+</script>`;
+
+test.skipIf(process.env.ISOMUX_TEST_BROWSER_EXTENSION !== "1")(
+  "dedicated workers run in an offered tab, in the page and in a cross-site frame",
+  async () => {
+    await withOfferedTab(
+      (url) =>
+        url.pathname === "/wk.js"
+          ? new Response('onmessage = () => postMessage("pong")', {
+              headers: { "Content-Type": "text/javascript" },
+            })
+          : html(
+              url.pathname === "/frame"
+                ? WORKERS_PAGE
+                : url.pathname === "/workers"
+                  ? WORKERS_PAGE +
+                    `<iframe src="http://localhost:${url.port}/frame"></iframe>`
+                  : "<title>Start</title>",
+            ),
+      async ({ origin, act, closeSetup }) => {
+        const { ok } = expectations(act);
+        // Only the agent's client stays on the tab, as in a member's browser.
+        await closeSetup();
+        ok(await act({ action: "goto", url: `${origin}/workers` }));
+        const answers = async (framePath?: number[]) => {
+          const body = { action: "text", selector: "#out", framePath };
+          const deadline = Date.now() + 5000;
+          let text = ok(await act(body)).text;
+          while (text !== "blob:pong url:pong" && Date.now() < deadline) {
+            await Bun.sleep(100);
+            text = ok(await act(body)).text;
+          }
+          return text;
+        };
+        expect(await answers()).toBe("blob:pong url:pong");
+        expect(await answers([0])).toBe("blob:pong url:pong");
+      },
+    );
+  },
+  60_000,
+);

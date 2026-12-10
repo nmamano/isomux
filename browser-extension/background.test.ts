@@ -131,6 +131,7 @@ async function harness(
   let evaluation: () => Promise<unknown> = async () => ({});
   let focus: () => Promise<unknown> = async () => ({});
   let chooser: () => Promise<unknown> = async () => ({});
+  let resume: () => Promise<unknown> = async () => ({});
   const intercepted: Array<{ tabId: number; params: unknown }> = [];
   // A tab that shows a JavaScript dialog: from the command `from` on, no
   // command to the tab answers. chrome.debugger.detach rejects the pending
@@ -562,6 +563,7 @@ async function harness(
       focused.push({ tabId: target.tabId, params });
       return focus();
     }
+    if (method === "Runtime.runIfWaitingForDebugger") return resume();
     const made = madeTabs.get(target.tabId);
     if (method === "Target.getTargetInfo" && made)
       return Promise.resolve({
@@ -742,8 +744,23 @@ async function harness(
     answerEvaluation: (value: unknown) => {
       evaluation = async () => value;
     },
-    cdpEvent: (tabId: number, method: string, params: Fields) =>
-      cdpEvent({ tabId }, method, params),
+    cdpEvent: (
+      tabId: number,
+      method: string,
+      params: Fields,
+      sessionId?: string,
+    ) => cdpEvent(sessionId ? { tabId, sessionId } : { tabId }, method, params),
+    // Chrome's answer to Runtime.runIfWaitingForDebugger waits until the
+    // returned function runs; with fail, it rejects then.
+    holdResume: (fail = false) => {
+      let finish: (() => void) | undefined;
+      resume = () =>
+        new Promise<unknown>((resolve, reject) => {
+          finish = () =>
+            fail ? reject(new Error("No target with given id")) : resolve({});
+        });
+      return () => finish?.();
+    },
     frames,
     removeTab: () => {
       getTab = async () => {
@@ -988,6 +1005,196 @@ test("built worker does not dispatch stale-generation or disconnected commands",
   expect(h.calls.filter((call) => call === "Runtime.evaluate")).toHaveLength(1);
   expect(h.calls).toContain("detach");
 });
+
+// Chrome starts a dedicated worker paused when auto-attach waits for the
+// debugger, also when the filter excludes workers, and then sends no attach
+// for it (task 53425c48). So the filter takes workers, and the extension
+// resumes each one and detaches from it; the office never sees it.
+const AUTO_ATTACH = {
+  autoAttach: true,
+  waitForDebuggerOnStart: true,
+  flatten: true,
+  filter: [
+    { type: "iframe", exclude: false },
+    { type: "worker", exclude: false },
+    { exclude: true },
+  ],
+};
+
+test("a client's setAutoAttach reaches Chrome with the extension's filter, which takes workers", async () => {
+  const h = await harness();
+  await h.offer();
+  const sends = [
+    { autoAttach: true, waitForDebuggerOnStart: true, flatten: true },
+    {
+      autoAttach: true,
+      waitForDebuggerOnStart: false,
+      flatten: false,
+      filter: [{ exclude: false }],
+    },
+  ];
+  sends.forEach((params, i) =>
+    h.command(2 + i, "cdp", { method: "Target.setAutoAttach", params }),
+  );
+  await settle();
+  expect(
+    h.commands
+      .filter((c) => c.method === "Target.setAutoAttach")
+      .map((c) => c.params),
+  ).toEqual([AUTO_ATTACH, AUTO_ATTACH]);
+  h.socket.close();
+});
+
+test("a worker attach is resumed, then detached from its parent session, on the tab, a frame and a popup; the office gets nothing and the connection stays", async () => {
+  const h = await harness();
+  await h.offer();
+  h.navigation(7, 8);
+  await settle();
+  h.cdpEvent(7, "Target.attachedToTarget", {
+    sessionId: "frame-1",
+    targetInfo: { type: "iframe", targetId: "frame-target" },
+    waitingForDebugger: true,
+  });
+  await settle();
+  const forwarded = () =>
+    h.socket.sent.filter(
+      (m) => m.kind === "event" && m.method === "Target.attachedToTarget",
+    ).length;
+  // The enabling condition: an iframe attach still reaches the office.
+  expect(forwarded()).toBe(1);
+  const workers: Array<[tabId: number, parent?: string]> = [
+    [7, undefined],
+    [7, "frame-1"],
+    [8, undefined],
+  ];
+  for (const [i, [tabId, parent]] of workers.entries()) {
+    const finish = h.holdResume();
+    const worker = `worker-${i}`;
+    h.cdpEvent(
+      tabId,
+      "Target.attachedToTarget",
+      {
+        sessionId: worker,
+        targetInfo: { type: "worker", targetId: `worker-target-${i}` },
+        waitingForDebugger: true,
+      },
+      parent,
+    );
+    for (let n = 0; n < 3; n++) await settle();
+    const mine = () =>
+      h.commands
+        .filter(
+          (c) =>
+            c.method === "Runtime.runIfWaitingForDebugger" ||
+            (c.method === "Target.detachFromTarget" &&
+              fields(c.params).sessionId === worker),
+        )
+        .map((c) => ({
+          tabId: c.tabId,
+          sessionId: c.sessionId,
+          method: c.method,
+          params: c.params,
+        }));
+    const run = {
+      tabId,
+      sessionId: worker,
+      method: "Runtime.runIfWaitingForDebugger",
+      params: undefined,
+    };
+    // The detach waits for the resume's answer.
+    expect(mine()).toEqual([run]);
+    finish();
+    for (let n = 0; n < 3; n++) await settle();
+    expect(mine()).toEqual([
+      run,
+      {
+        tabId,
+        sessionId: parent,
+        method: "Target.detachFromTarget",
+        params: { sessionId: worker },
+      },
+    ]);
+    h.commands.length = 0;
+    // Chrome reports the detach of the worker; the office gets nothing.
+    h.cdpEvent(
+      tabId,
+      "Target.detachedFromTarget",
+      { sessionId: worker, targetId: `worker-target-${i}` },
+      parent,
+    );
+    await settle();
+  }
+  expect(forwarded()).toBe(1);
+  expect(
+    h.socket.sent.filter(
+      (m) =>
+        m.kind === "event" &&
+        JSON.stringify(m.params).includes("worker-target"),
+    ),
+  ).toEqual([]);
+  // The connection stays, and the frame session still takes commands.
+  expect(h.socket.readyState).toBe(1);
+  h.command(9, "cdp", {
+    method: "Runtime.evaluate",
+    sessionId: "frame-1",
+    params: {},
+  });
+  await settle();
+  expect(result(h.socket, 9)?.error).toBeUndefined();
+  expect(result(h.socket, 9)).toBeDefined();
+  h.socket.close();
+});
+
+test("a worker whose resume fails is still detached, and the connection stays", async () => {
+  const h = await harness();
+  await h.offer();
+  const finish = h.holdResume(true);
+  h.cdpEvent(7, "Target.attachedToTarget", {
+    sessionId: "worker-gone",
+    targetInfo: { type: "worker", targetId: "worker-target" },
+    waitingForDebugger: true,
+  });
+  await settle();
+  expect(
+    h.commands.filter((c) => c.method === "Runtime.runIfWaitingForDebugger"),
+  ).toHaveLength(1);
+  finish();
+  for (let n = 0; n < 3; n++) await settle();
+  expect(
+    h.commands
+      .filter((c) => c.method === "Target.detachFromTarget")
+      .map((c) => ({
+        tabId: c.tabId,
+        sessionId: c.sessionId,
+        params: c.params,
+      })),
+  ).toEqual([
+    { tabId: 7, sessionId: undefined, params: { sessionId: "worker-gone" } },
+  ]);
+  expect(h.socket.readyState).toBe(1);
+  h.socket.close();
+});
+
+for (const type of ["page", "service_worker", "shared_worker"])
+  test(`an attach of a ${type} still ends the connection, with no resume`, async () => {
+    const h = await harness();
+    await h.offer();
+    expect(h.socket.readyState).toBe(1);
+    h.cdpEvent(7, "Target.attachedToTarget", {
+      sessionId: "other-1",
+      targetInfo: { type, targetId: "other-target" },
+      waitingForDebugger: true,
+    });
+    for (let n = 0; n < 3; n++) await settle();
+    expect(h.socket.readyState).toBe(3);
+    expect(
+      h.commands.filter(
+        (c) =>
+          c.method === "Runtime.runIfWaitingForDebugger" ||
+          c.method === "Target.detachFromTarget",
+      ),
+    ).toEqual([]);
+  });
 
 test("Off while the tab lookup is pending prevents debugger attachment", async () => {
   const h = await harness();

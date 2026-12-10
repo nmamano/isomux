@@ -550,6 +550,10 @@ Seen 2026-10-25 on the Contabo panel: the page and its iframe were blank for the
 
 The bridge fixes both with no extension change. It resumes a waiting frame (`Runtime.runIfWaitingForDebugger`, outside the action fence, as a capture kick) that attaches with no client connected, and at a retained client's close each frame that client left waiting. It keeps Chrome's attach `targetInfo` per frame and, as Chrome does, gives a client a frame attach only after that client's `Target.setAutoAttach` on the parent session returned: an earlier or held frame is announced in the same step as that result, once per client. Playwright places the frame by `parentFrameId`. The opt-in live case "a cross-site frame stays readable and rendered across agent client sessions" in `server/browser-extension-interactions.live.test.ts` covers both.
 
+### Dedicated workers (task 53425c48, 2026-12-09)
+
+Chrome (seen on 151 and 158) pauses a dedicated worker at its start when auto-attach has `waitForDebuggerOnStart`, also when the filter excludes workers, and then sends no attach for it, so the worker never runs (a page that waits on it hangs, for example an image editor). The extension's auto-attach filter therefore takes workers, and the extension resumes each worker (`Runtime.runIfWaitingForDebugger`), then detaches it; the office never sees them.
+
 ### A tab activated from a prerender (task 69602671, 2026-10-27)
 
 Chrome prerenders a page it expects the member to open, for example a site they often type in the omnibox, or a link with a speculation rule. When the tab shows that page, its main frame id is no longer its target id. Playwright finds the main frame by the page's target id, so it never sets the page up: `url()` is empty and every read waits (microsoft/playwright#41397, closed as not planned; 1.65.1 still fails). An attached debugger turns prerendering off, so the id moves only before the offer and stays fixed while the extension holds the tab.
