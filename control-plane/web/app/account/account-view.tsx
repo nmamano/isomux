@@ -221,11 +221,20 @@ function AppsWithAccess({
       <ul className="app-grants">
         {shown.map((app) => (
           <li key={app.grantId} data-testid="app-grant">
-            {/* First in the row, so a long name or host never pushes it off
-                a phone screen; the CSS shows it at the end on a wide one.
-                The first click asks and the second revokes. Asking changes
-                only labels and shows Cancel in space it always holds, so no
-                row moves. */}
+            <div className="app-grant-name">
+              <strong>{app.clientName}</strong>{" "}
+              <span className="note">{app.clientHost}</span>
+            </div>
+            <div className="app-grant-note note">
+              {app.scopes.includes("read") && t("apps.scopeRead")}
+              {" · "}
+              {t("apps.connected", { date: day(app.createdAt) })}
+              {app.lastUsedAt !== null &&
+                ` · ${t("apps.lastUsed", { date: day(app.lastUsedAt) })}`}
+            </div>
+            {/* The CSS shows the actions at the end of the name's line. The
+                first click asks and the second revokes. Asking shows Cancel
+                to the left of Revoke, which does not move. */}
             <div className="app-grant-actions">
               <button
                 type="button"
@@ -259,18 +268,6 @@ function AppsWithAccess({
                     : t("apps.revoke")}
                 </span>
               </button>
-            </div>
-            <div className="app-grant-text">
-              <strong>{app.clientName}</strong>{" "}
-              <span className="note">{app.clientHost}</span>
-              <br />
-              <span className="note">
-                {app.scopes.includes("read") && t("apps.scopeRead")}
-                {" · "}
-                {t("apps.connected", { date: day(app.createdAt) })}
-                {app.lastUsedAt !== null &&
-                  ` · ${t("apps.lastUsed", { date: day(app.lastUsedAt) })}`}
-              </span>
             </div>
           </li>
         ))}

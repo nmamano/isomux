@@ -1435,32 +1435,41 @@ main .auth-sub:has(+ .auth-steps) {
   padding: 0;
   margin: 0;
 }
+/* The name and the actions share the first line, the note spans the row
+   below. A long name or host wraps, so it never pushes Revoke off a phone.
+   The actions hold the top of their cell: when Cancel shows and the name
+   wraps, Revoke does not move from under the pointer. */
 .app-grants li {
-  display: flex;
-  flex-direction: row-reverse;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 16px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "name actions"
+    "note note";
+  align-items: start;
+  gap: 4px 16px;
   padding: 10px 0;
   border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
 }
 .app-grants li:first-child {
   border-top: 0;
 }
-.app-grant-text {
-  flex: 1 1 16rem;
-  min-width: 0;
-  max-width: 100%;
-  overflow-wrap: anywhere;
+.app-grant-name {
+  grid-area: name;
+  align-self: center;
+}
+.app-grant-note {
+  grid-area: note;
 }
 .app-grant-actions {
+  grid-area: actions;
   display: flex;
   gap: 8px;
 }
-/* Cancel holds its space while it is hidden, so asking moves nothing. */
+/* Cancel shows only while Revoke asks. It opens to the left of Revoke,
+   which stays where it is. */
 .app-grant-idle {
-  visibility: hidden;
+  display: none;
 }
 /* Revoke is as wide as its widest label in either state: both labels sit,
    hidden, in the same grid cell as the one shown. */
