@@ -899,17 +899,24 @@ function rollSessionUsage(
 
 // The cost a resumed Claude CLI restores, read after the roll on the agent's
 // host and before the run's first report: the base becomes the lower of it
-// and the last reported total. No-op once the run has usage. A failed read or
-// save logs and saves nothing: the base stays the last reported total.
+// and the last reported total. No-op once the run has usage.
+//
+// A failed read or save throws (usageNotSaved), and the start must stop, as
+// for the roll: the base would stay the last reported total while the CLI
+// counts on from the lower restored cost, and the run would count too little.
 export function setRestoredResumeCost(
   agentId: string,
   sessionId: string,
   restoredCostUSD: number,
 ): void {
-  updateSessionsMap(agentId, (map) => {
+  try {
+    const map = readSessionsMap(agentId);
     const existing = map[sessionId];
-    return !!existing && refineResumeCostBase(existing, restoredCostUSD);
-  });
+    if (existing && refineResumeCostBase(existing, restoredCostUSD))
+      saveSessionsMap(agentId, map);
+  } catch (err) {
+    throw usageNotSavedError(err);
+  }
 }
 
 // The refine of setRestoredResumeCost and its cron-run mirror

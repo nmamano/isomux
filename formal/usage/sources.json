@@ -9,7 +9,7 @@
         "accumulateSessionUsage": "a67d54ca8f4808171c477940a0f781c19d0eddc1efee7288fe7e08d0d60baf0e",
         "rollSessionUsageOnResume": "c3a43c9039974fdf627346ee5e9fb53e4cc06323c72af03dacfe6f256c2ed32d",
         "setResumeCostBase": "f525d19df28a723c9080c1061de47b60e8cd5a20775cb702ba0ef212c1114faf",
-        "setRestoredResumeCost": "09250ffe7ca6874e29bb284f928ef309935db36298c3caa437259bc0e82e5d35",
+        "setRestoredResumeCost": "51b71e843c3b0a57115fd97f725a4bdc0c24401a4113eca89d56529fa77a8709",
         "refineResumeCostBase": "2f519cb7bf80e3729cd793dbbe4c82a7b5e41e6487dcbc25d21619d6e0ee5a3b"
       }
     },
@@ -21,7 +21,7 @@
         "accumulateRunSessionUsage": "81907b7ed9af156608bc0491bfaad20b0680f8a8d8274ed7c8a2275fbb7c4389",
         "rollRunSessionUsageOnResume": "90a763d8f87bdd426f6b9fa95962333fc04e62e73193def9367720587080bdd1",
         "persistRunSessionFork": "77f10b535d2911ce4a25268f2200fe3f8bed4ccb2ef1f8239eee88ba488c6249",
-        "setRunRestoredResumeCost": "ac2c2279237853453b3d7ab338e2241909a007cbbfc476e512bc5598e0405e78"
+        "setRunRestoredResumeCost": "5890253f19c534f809a2a892e62a02911de435975c23055e133fbd14bc1c91d6"
       }
     },
     {
@@ -84,13 +84,15 @@
       "path": "server/agent-runner/runner.ts",
       "symbols": {
         "handleRequest": "6591a3039f8bdbe41af05135f418a0f47f9a4081b1d1863b513fa51689f6e2f8",
-        "startChild": "d564bf83df6ff16541b4d627288f51af4bb2ffb201e656cc9c7747fd453919a4"
+        "startChild": "d564bf83df6ff16541b4d627288f51af4bb2ffb201e656cc9c7747fd453919a4",
+        "startRunner": "f2e743d3104aa950e22a55bb09600f1960801e2f4ad1d5575558275ce9376526",
+        "stopGroup": "6bb618896268ca45d62eb05355c05d362a389dfc44c1a5c4f1fdc97b36c53b03"
       }
     },
     {
       "path": "server/agent-runner/client.ts",
       "symbols": {
-        "RunnerChild.constructor": "995c8f3d4e87db441c30d74912d157f5dcd736ae5cf49910f3fc880a9ff8347e"
+        "RunnerChild.constructor": "1702ca1f1a02a4de21482bb86a17c89a2ac146ac7ef18c4c081c9bffc85f4e97"
       }
     }
   ]

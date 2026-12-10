@@ -257,6 +257,78 @@ describe("agent runner spawn", () => {
     expect(seen).toEqual([null, null, null, null, 2.5]);
   });
 
+  // Task 99f1d1ec (formal/usage F4): on a runner host the restored cost comes
+  // in "spawned", after the CLI started. When the office cannot save it,
+  // onRestoredCost throws: the client stops the child, passes none of its
+  // output on (no report of it may reach the ledger), and fails the start
+  // with that error. The fake runner sends the child's output in the same
+  // write as "spawned".
+  // MUTANTS: the throw escapes the socket handler; the client does not
+  // signal the child; the stdout frame after "spawned" is still pushed; the
+  // child ends with "exit" and no error.
+  it("stops the child when its restored cost cannot be saved", async () => {
+    const controls: { type: string; op?: string }[] = [];
+    await fakeRunner((socket) => {
+      const decode = createFrameDecoder();
+      let answered = false;
+      // No signal: end as a clean exit, so the test fails instead of hanging.
+      const timer = setTimeout(
+        () => socket.end(encodeJson({ type: "exit", code: 0, signal: null })),
+        2000,
+      );
+      socket.on("data", (chunk: Buffer) => {
+        for (const frame of decode(chunk)) {
+          if (frame.type !== FRAME_JSON) continue;
+          const message = JSON.parse(frame.payload.toString());
+          controls.push(message);
+          if (!answered) {
+            answered = true;
+            socket.write(
+              Buffer.concat([
+                encodeJson({ type: "spawned", pid: 1, restoredCostUSD: 0 }),
+                encodeFrame(FRAME_STDOUT, Buffer.from('{"type":"system"}\n')),
+              ]),
+            );
+          } else if (message.type === "signal") {
+            clearTimeout(timer);
+            socket.end(
+              encodeJson({ type: "exit", code: null, signal: message.signal }),
+            );
+          }
+        }
+      });
+    });
+    const failure = new Error("usage not saved");
+    let calls = 0;
+    const child = new RunnerChild(
+      socketPath,
+      ["x"],
+      {},
+      {
+        costState: { path: join(dir, "t.jsonl"), sessionId: "s" },
+        onRestoredCost: () => {
+          calls++;
+          throw failure;
+        },
+      },
+    );
+    let out = "";
+    const errors: unknown[] = [];
+    const exits: unknown[] = [];
+    child.stdout.on("data", (chunk: Buffer) => (out += chunk.toString()));
+    const ended = new Promise((resolve) => child.stdout.once("end", resolve));
+    child.on("error", (e) => errors.push(e));
+    child.on("exit", (code) => exits.push(code));
+    await new Promise((resolve) => child.once("close", resolve));
+    await ended;
+    expect(calls).toBe(1);
+    expect(controls.some((c) => c.type === "signal")).toBe(true);
+    expect(out).toBe("");
+    expect(exits).toEqual([]);
+    expect(errors.length).toBe(1);
+    expect((errors[0] as Error).message).toBe(failure.message);
+  });
+
   it("drains late input after the exit report until the peer closes", async () => {
     start();
     const socket = connect({ path: socketPath, allowHalfOpen: true });

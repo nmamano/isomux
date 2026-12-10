@@ -2354,7 +2354,9 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     // last cost-state. The roll records the last report; the backend reads
     // the cost-state on the run's host after the resume step, before the CLI
     // starts, and onRestoredCost lowers the base to it (as agent-manager
-    // createSession).
+    // createSession). A refine that cannot be saved throws and stops the
+    // start: out of resumeSession on the office host; on a runner host the
+    // runner child is killed and its start fails.
     const claude = run.agentTypeSnapshot === "claude";
     rollRunSessionUsageOnResume(
       run.cronjobId,
@@ -2481,6 +2483,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       }
     }
     revokeRunToken(jobId, runId);
+    restoredCostRolls.delete(runId);
     try {
       session.close();
     } catch {}
@@ -2633,8 +2636,10 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       } catch (err) {
         // buildRunSessionOptions minted this turn's RUN token before resume.
         // Resume failed before installResumedActive, so endRun never runs
-        // for it - revoke here so the token doesn't outlive the attempt.
+        // for it - revoke here so the token doesn't outlive the attempt. The
+        // failure can be the refine's (setRunRestoredResumeCost throws).
         revokeRunToken(jobId, runId);
+        restoredCostRolls.delete(runId);
         const failed = msg("systemEntries.scheduleRun.resumeFailed", {
           error: errorText(err),
         });
@@ -3104,6 +3109,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       // before this fork resume; it failed before installResumedActive, so
       // endRun never runs for it - revoke here.
       revokeRunToken(jobId, runId);
+      restoredCostRolls.delete(runId);
       failEdit(
         msg("systemEntries.scheduleRun.forkStartFailed", {
           error: errorText(err),

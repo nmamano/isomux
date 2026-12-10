@@ -446,17 +446,21 @@ function rollRunSessionUsage(
   saveRunSessionsMap(jobId, runId, map);
 }
 
-// Mirror of setRestoredResumeCost (agent side).
+// Mirror of setRestoredResumeCost (agent side): a failed read or save throws.
 export function setRunRestoredResumeCost(
   jobId: string,
   runId: string,
   sessionId: string,
   restoredCostUSD: number,
 ): void {
-  updateRunSessionsMap(jobId, runId, (map) => {
+  try {
+    const map = readRunSessionsMap(jobId, runId);
     const existing = map[sessionId];
-    return !!existing && refineResumeCostBase(existing, restoredCostUSD);
-  });
+    if (existing && refineResumeCostBase(existing, restoredCostUSD))
+      saveRunSessionsMap(jobId, runId, map);
+  } catch (err) {
+    throw usageNotSavedError(err);
+  }
 }
 
 export function accumulateRunSessionUsage(

@@ -27,7 +27,8 @@ CONSTANTS
     Unreadable,   \* a resume can fail to read the Claude transcript
     WriteFail,    \* a sessions.json save can fail
     ReadFail,     \* the read of a write can fail (readSessionsMap throws)
-    RefineFail,   \* the refine's write can fail too (finding F4)
+    RefineFail,   \* the refine's own write can fail too
+    OfficeNull,   \* a Claude resume's answer can be null while the CLI reads the row
     Redeliver,    \* OpenCode can report a turn's completion again
     Mutant        \* "none", or the name of one wrong version (README.md)
 
@@ -73,8 +74,7 @@ Present == [s \in {x \in Sessions : led[x] # Absent} |-> led[s]]
 Outcomes == {"ok"} \cup (IF WriteFail THEN {"fail"} ELSE {})
                    \cup (IF ReadFail THEN {"readFail"} ELSE {})
 
-\* The outcomes of the refine's write. Its failure is finding F4: the base
-\* stays the last report, above the cost the CLI restores (README.md).
+\* The outcomes of the refine's own write.
 RefineOutcomes == IF RefineFail THEN Outcomes ELSE {"ok"}
 
 \* A write whose read failed saves nothing (updateSessionsMap). Mutant
@@ -124,7 +124,8 @@ Init ==
 (* backend then reads the cost the CLI restores on the agent's host, after *)
 (* the resume step and before the CLI starts, and refines the base to it   *)
 (* (setRestoredResumeCost). Both are one step here: no report of the new   *)
-(* process can come between them (README.md, assumption A5).               *)
+(* process can come between them (README.md, assumption A5). A refine      *)
+(* whose read or save fails stops the start, as a roll's does.             *)
 
 \* The roll's restoredCostUSD.
 Restore == IF Engine # "claude" \/ Mutant = "NoBase" THEN NoCost
@@ -182,6 +183,15 @@ Refine(d, s, outcome) ==
     IF d[s] = Absent \/ outcome # "ok" THEN d
     ELSE [d EXCEPT ![s] = RefineLedger(d[s], s)]
 
+\* The refine throws, and the start stops (setRestoredResumeCost): its read
+\* fails, or it saves and the save fails. On a runner host the CLI has
+\* started and is killed before any output (README.md, A5). Mutant
+\* "RefineGoesOn": the start goes on, as before task 99f1d1ec.
+RefineStops(d, s, outcome) ==
+    /\ Mutant # "RefineGoesOn"
+    /\ \/ outcome = "readFail"
+       \/ outcome = "fail" /\ d[s] # Absent /\ RefineLedger(d[s], s) # d[s]
+
 \* Whether a resumed process refines: a Claude one, and not the NoBase
 \* mutant (the code before a resume base) or the NoRefine mutant (the code
 \* before task a68f2849 for a transcript the office could not read).
@@ -192,33 +202,39 @@ Refines == Engine = "claude" /\ Mutant \notin {"NoBase", "NoRefine"}
 \* resume whose host cannot read the transcript (`readable` FALSE; a
 \* missing or unreadable file) always stops: the CLI cannot read it either,
 \* and the engine's error starts a new conversation. The refine runs only
-\* for a start that runs, with its own write outcome.
-Start(s, readable, outcome, refineOutcome, fails) ==
+\* for a start that runs, with its own write outcome, and only on an
+\* answer: `answered` FALSE (OfficeNull) is a null answer while the CLI
+\* reads the row (README.md, A5): no refine, and the start goes on.
+Start(s, readable, answered, outcome, refineOutcome, fails) ==
     LET stops == s \in hadRun /\ RollStops(s, outcome)
-        refines == s \in hadRun /\ Refines /\ ~fails /\ ~stops
+        asks == s \in hadRun /\ Refines /\ ~fails /\ ~stops
+        refines == asks /\ answered
+        rolled == Roll(s, outcome)
+        refineStops == refines /\ RefineStops(rolled, s, refineOutcome)
+        halts == fails \/ stops \/ refineStops
     IN
     /\ alive = None
     /\ s \in created
     /\ starts < MaxStarts
     /\ readable \in (IF Engine = "claude" /\ Unreadable THEN BOOLEAN ELSE {TRUE})
     /\ (s \in hadRun /\ ~readable) => fails
+    /\ answered \in (IF asks /\ OfficeNull THEN BOOLEAN ELSE {TRUE})
     /\ ~refines => refineOutcome = "ok"
     /\ starts' = starts + 1
     /\ IF s \in hadRun
-       THEN LET rolled == Roll(s, outcome)
-            IN /\ led' = IF refines THEN Refine(rolled, s, refineOutcome)
-                         ELSE rolled
-               /\ seen' = seen \cup RollTags(IF led[s] = Absent THEN EmptyLedger
-                                             ELSE led[s])
-                            \cup (IF stops THEN {"rollStop-" \o outcome} ELSE {})
-                            \cup (IF refines /\ rolled[s] # Absent
-                                  THEN RefineTags(rolled[s], s) ELSE {})
-                            \cup (IF refines /\ refineOutcome # "ok"
-                                     /\ rolled[s] # Absent
-                                  THEN {"refineWrite-" \o refineOutcome} ELSE {})
-                            \cup (IF ~readable THEN {"unreadable"} ELSE {})
+       THEN /\ led' = IF refines THEN Refine(rolled, s, refineOutcome)
+                     ELSE rolled
+            /\ seen' = seen \cup RollTags(IF led[s] = Absent THEN EmptyLedger
+                                          ELSE led[s])
+                         \cup (IF stops THEN {"rollStop-" \o outcome} ELSE {})
+                         \cup (IF refines /\ rolled[s] # Absent
+                               THEN RefineTags(rolled[s], s) ELSE {})
+                         \cup (IF refineStops THEN {"refineStop-" \o refineOutcome}
+                               ELSE {})
+                         \cup (IF ~answered THEN {"officeNull"} ELSE {})
+                         \cup (IF ~readable THEN {"unreadable"} ELSE {})
        ELSE UNCHANGED <<led, seen>>
-    /\ IF fails \/ stops
+    /\ IF halts
        THEN UNCHANGED <<alive, pc, reached, lastCum, resumedProc, baselineSet, pend>>
        ELSE /\ alive' = s
             \* The CLI counts on from the session's last cost-state; spend
@@ -235,7 +251,7 @@ Start(s, readable, outcome, refineOutcome, fails) ==
                                        uid |-> NoId, dTok |-> 0, dCost |-> 0,
                                        replay |-> TRUE]}
                           ELSE {None})
-    /\ hadRun' = hadRun \cup (IF fails \/ stops THEN {} ELSE {s})
+    /\ hadRun' = hadRun \cup (IF halts THEN {} ELSE {s})
     /\ UNCHANGED <<created, forkOf, dup, cs, tTotal>>
     /\ UNCHANGED <<spentTok, spentCost, gapTok, gapCost, forkBase, turns>>
 
@@ -411,9 +427,9 @@ NewSession(fork, outcome) ==
     /\ UNCHANGED <<spentTok, spentCost, gapTok, gapCost, turns, starts>>
 
 Next ==
-    \/ \E s \in Sessions, r \in BOOLEAN, o \in Outcomes, ro \in RefineOutcomes,
-          f \in BOOLEAN :
-          Start(s, r, o, ro, f)
+    \/ \E s \in Sessions, r \in BOOLEAN, a \in BOOLEAN, o \in Outcomes,
+          ro \in RefineOutcomes, f \in BOOLEAN :
+          Start(s, r, a, o, ro, f)
     \/ \E tok \in Values, c \in Values : Turn(tok, c)
     \/ \E o \in Outcomes : Deliver(o)
     \/ \E o \in Outcomes : DeliverAgain(o)
@@ -481,7 +497,11 @@ TypeOK ==
 W(tag) == tag \notin seen
 W_RefineRestored == W("refineRestored")
 W_RefineMinReported == W("refineMinReported")
-W_RefineWriteFail == W("refineWrite-fail")
+\* A refine whose save or read fails stops the start.
+W_RefineWriteFail == W("refineStop-fail")
+W_RefineReadFail == W("refineStop-readFail")
+\* A null answer while the CLI reads the row: no refine.
+W_OfficeNull == W("officeNull")
 W_Unreadable == W("unreadable")
 W_RollLastReported == W("rollLastReported")
 W_RollZeroSkip == W("rollZeroSkip")

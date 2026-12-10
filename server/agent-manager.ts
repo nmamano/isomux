@@ -6519,6 +6519,9 @@ export function createAgentManager(deps: ManagerDeps) {
         const agentId = managed.info.id;
         // A runner answers at each spawn with a resume step; an answer after
         // the run's first report changes nothing (setRestoredResumeCost).
+        // A refine that cannot be saved throws and stops the start, as the
+        // roll's: out of resumeSession on the office host; on a runner host
+        // the runner child is killed and its start fails.
         onRestoredCost = (restoredCostUSD) => {
           if (restoredCostUSD === null || managed.restoredCostRoll !== roll)
             return;

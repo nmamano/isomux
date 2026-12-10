@@ -1212,6 +1212,93 @@ describe("CronjobManager RUN token lifecycle on RESUMED turns (Follow-up #11)", 
     }
   });
 
+  // Task 99f1d1ec (formal/usage F4): onRestoredCost runs inside
+  // resumeSession, as in the local Claude backend. A refine that cannot be
+  // saved stops the resume; the next resume on a working disk counts the
+  // run from the restored cost.
+  // MUTANT: the refine logs and goes on (the resume starts and run 2 counts
+  // 0 of its 1).
+  it("stops a resumed Claude run whose refine cannot be saved", async () => {
+    const fake = new FakeBackend({
+      session: {
+        onSend: (_t, _a, s) =>
+          s.completeTurn({
+            text: "reply",
+            usage: {
+              inputTokens: 1,
+              outputTokens: 1,
+              cacheReadInputTokens: 0,
+              cacheCreationInputTokens: 0,
+            },
+            cost: 1,
+          }),
+      },
+    });
+    let file = "";
+    let failSave = true;
+    let refines = 0;
+    let minted: string | undefined;
+    const resumeSession = fake.resumeSession.bind(fake);
+    fake.resumeSession = (sessionId, opts) => {
+      if (opts.onRestoredCost) {
+        refines++;
+        minted = opts.env?.ISOMUX_AGENT_TOKEN;
+        // A directory at the temp path: the refine's save fails.
+        if (failSave) mkdirSync(file + ".tmp", { recursive: true });
+        try {
+          opts.onRestoredCost(0);
+        } finally {
+          if (failSave) rmSync(file + ".tmp", { recursive: true });
+        }
+      }
+      return resumeSession(sessionId, opts);
+    };
+    const { mgr, job, run } = await primaryRunThenLeaf(fake, {
+      persistence: {
+        ...makeFakeCronPersistence(),
+        loadRunSessionsMap: cronPersistence.loadRunSessionsMap,
+        accumulateRunSessionUsage: cronPersistence.accumulateRunSessionUsage,
+        rollRunSessionUsageOnResume:
+          cronPersistence.rollRunSessionUsageOnResume,
+        setRunRestoredResumeCost: cronPersistence.setRunRestoredResumeCost,
+      },
+    });
+    const sid =
+      mgr.findRun(job.id, run.id)!.currentSessionId ?? run.rootSessionId;
+    file = join(STATE_ROOT, "cronjobs", job.id, run.id, "sessions.json");
+    const stored = () =>
+      cronPersistence.loadRunSessionsMap(job.id, run.id)[sid];
+    try {
+      // Run 1 reported 1 and was killed before a cost-state: the CLI
+      // restores 0.
+      const sessionsBefore = fake.resumeSessionCount;
+      expect(
+        await mgr.sendRunMessage(job.id, run.id, "next", "Nil"),
+      ).toMatchObject({ ok: false, code: "resume_failed" });
+      expect(refines).toBe(1);
+      expect(fake.resumeSessionCount).toBe(sessionsBefore);
+      expect(typeof minted).toBe("string");
+      expect(resolveToken(minted!)).toBeNull();
+      // The roll saved (base 1); the refine saved nothing.
+      expect(stored().resumeCostBaseUSD).toBe(1);
+
+      failSave = false;
+      expect(
+        await mgr.sendRunMessage(job.id, run.id, "again", "Nil"),
+      ).toMatchObject({ ok: true });
+      await waitFor(
+        () => mgr.findRun(job.id, run.id)?.status === "completed",
+        "resumed turn finalized",
+      );
+      expect(refines).toBe(2);
+      // Run 2 reports 0 + 1.
+      expect(stored().usage?.costUSD).toBe(1);
+      expect(stored().priorRunsUsage?.costUSD).toBe(1);
+    } finally {
+      fake.sessions.forEach((session) => session.close());
+    }
+  });
+
   it("a resumed turn injects a fresh RUN bearer resolving to {cron-run, job, run}; finalize revokes it", async () => {
     let sends = 0;
     const fake = new FakeBackend({

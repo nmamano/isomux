@@ -338,9 +338,11 @@ describe("schedule run sessions.json", () => {
   });
 });
 
-// The refine runs in the backend's onRestoredCost callback, after the roll
-// (on a runner host, inside the socket's message handler): a failed read or
-// save logs and saves nothing, and never throws.
+// The refine runs in the backend's onRestoredCost callback, after the roll.
+// Task 99f1d1ec (formal/usage F4): a failed read or save throws, as the roll
+// does, and the start stops. A start that went on would count the new run
+// from the last report while the CLI counts on from the lower restored cost.
+// MUTANT: the refine logs and saves nothing (the code before the task).
 describe("the resume's refine after a failed read or save", () => {
   // After the roll: no current-run usage, base 3. The refine to 2 saves.
   const ROLLED = JSON.stringify({
@@ -367,11 +369,11 @@ describe("the resume's refine after a failed read or save", () => {
     },
   ];
   for (const side of sides) {
-    it(`${side.name} does not throw and keeps the file on a failed save`, () => {
+    it(`${side.name} throws and keeps the file on a failed save`, () => {
       seed(side.file, ROLLED);
       armSaveFault(side.file);
       const before = bytesOf(side.file);
-      side.refine();
+      expect(() => side.refine()).toThrow();
       expect(bytesOf(side.file)).toBe(before);
       // Enabling condition: without the fault, the refine saves (3 -> 2).
       rmSync(side.file + ".tmp", { recursive: true });
@@ -379,11 +381,11 @@ describe("the resume's refine after a failed read or save", () => {
       expect(side.base()).toBe(2);
     });
 
-    it(`${side.name} does not throw and keeps the file on a failed read`, () => {
+    it(`${side.name} throws and keeps the file on a failed read`, () => {
       READ_FAULTS[0].arm(side.file);
       const before = bytesOf(side.file);
       expect(() => JSON.parse(readFileSync(side.file, "utf-8"))).toThrow();
-      side.refine();
+      expect(() => side.refine()).toThrow();
       expect(bytesOf(side.file)).toBe(before);
     });
   }
@@ -451,5 +453,105 @@ describe("agent resume after a failed roll save", () => {
     expect(errors.length).toBe(1);
     expect(bytesOf(file)).toBe(before);
     expect(loadSessionsMap(info.id)[sid]?.usage).toEqual(usage(20, 8, 1.1));
+  });
+});
+
+// Task 99f1d1ec, through the manager: on an office host the backend calls
+// onRestoredCost inside resumeSession, before the CLI starts, so a refine
+// that cannot be saved stops the start as a failed roll does.
+// MUTANT: the refine logs and goes on (a process starts; after the next
+// resume the run counts 0 of its 1).
+describe("agent resume after a failed refine save", () => {
+  const claudeHome = () => join(STATE_ROOT, "claude-home");
+
+  it("starts no process and shows the error; the next resume counts the full cost", async () => {
+    setTestManagedOfficeEnv({ CLAUDE_CONFIG_DIR: claudeHome() });
+    const fake = new FakeBackend({
+      session: {
+        onSend: (_t, _a, s) =>
+          s.completeTurn({ text: "reply", usage: tokens(1, 1), cost: 1 }),
+      },
+    });
+    activeFakes.push(fake);
+    const events: Parameters<EventHandler>[0][] = [];
+    const mgr = createAgentManager({
+      resolveBackend: () => fake,
+      officeState: new OfficeState({
+        rooms: [{ id: "room-a", name: "room-a", prompt: null }],
+      }),
+      initialRooms: [],
+      eventSink: (e) => events.push(e),
+    });
+    mgr.configureAgentTurnDeps();
+    const info = (await mgr.spawn(
+      "Refine",
+      STATE_ROOT,
+      "default",
+      undefined,
+      undefined,
+      "room-a",
+    ))!;
+    await mgr.sendMessage(info.id, "hi"); // run 1 reports 1, then is killed
+    const sid = fake.sessionForAgent(info.id)!.sessionId;
+    const file = agentFile(info.id);
+    const stored = () => loadSessionsMap(info.id)[sid];
+    const deadline = Date.now() + 2000;
+    while (!stored()?.usage) {
+      if (Date.now() > deadline) throw new Error("usage not persisted");
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    const dir = claudeProjectDir(info.cwd, { CLAUDE_CONFIG_DIR: claudeHome() });
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `${sid}.jsonl`), "");
+
+    // As the office-host backend: the CLI restores 0 (no cost-state), and
+    // the answer comes inside resumeSession, before the process starts.
+    let failSave = true;
+    let refines = 0;
+    let rolled = "";
+    const resumeSession = fake.resumeSession.bind(fake);
+    fake.resumeSession = (sessionId, opts) => {
+      if (opts.onRestoredCost) {
+        refines++;
+        rolled = bytesOf(file);
+        if (failSave) armSaveFault(file);
+        try {
+          opts.onRestoredCost(0);
+        } finally {
+          if (failSave) rmSync(file + ".tmp", { recursive: true });
+        }
+      }
+      return resumeSession(sessionId, opts);
+    };
+    const started = fake.createSessionCount + fake.resumeSessionCount;
+    events.length = 0;
+
+    await mgr.resume(info.id, sid);
+
+    expect(refines).toBe(1);
+    expect(fake.createSessionCount + fake.resumeSessionCount).toBe(started);
+    expect(mgr.getAgent(info.id)?.state).toBe("error");
+    const errors = events.filter(
+      (e) =>
+        (e as { type?: string }).type === "log_entry" &&
+        (e as { entry?: { kind?: string } }).entry?.kind === "error",
+    );
+    expect(errors.length).toBe(1);
+    // The roll before the refine saved (base 1); the refine saved nothing.
+    expect(bytesOf(file)).toBe(rolled);
+    expect(stored()?.resumeCostBaseUSD).toBe(1);
+
+    // A working disk: the refine saves, and run 2 reports 0 + 1.
+    failSave = false;
+    await mgr.resume(info.id, sid);
+    expect(refines).toBe(2);
+    await mgr.sendMessage(info.id, "again");
+    const deadline2 = Date.now() + 2000;
+    while (stored()?.usage === undefined) {
+      if (Date.now() > deadline2) throw new Error("run 2 usage not persisted");
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    expect(stored()?.usage?.costUSD).toBe(1);
+    expect(stored()?.priorRunsUsage?.costUSD).toBe(1);
   });
 });

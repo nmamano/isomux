@@ -106,8 +106,7 @@ check_witness() {
 }
 
 # The expected violation of each model; none for a model that must hold.
-# Findings (README.md): MCClaudeRefineFail F4. Mutants: each wrong version
-# must break its property.
+# Mutants: each wrong version must break its property.
 declare -A expects=(
   [Trace]=""
   [MCClaude]=""
@@ -120,8 +119,7 @@ declare -A expects=(
   [MCOpenCodeFaults]=""
   [MCClaudeUnreadable]=""
   [MCClaudeIOFail]=""
-  [MCClaudeRefineFail]=CountedOnce
-  [MCClaudeRefineFailSafe]=""
+  [MCClaudeOfficeNull]=""
   [MutNoBase]=NoDoubleCount
   [MutNoMin]=CountedOnce
   [MutNoRefine]=CountedOnce
@@ -133,17 +131,19 @@ declare -A expects=(
   [MutReadWipes]=LifetimeNeverDrops
   [MutRollGoesOn]=CountedOnce
   [MutRollGoesOnDrops]=LifetimeNeverDrops
+  [MutRefineGoesOn]=CountedOnce
 )
 models=(Trace MCClaude MCCodex MCOpenCode MCCodexWriteFail MCOpenCodeWriteFail
   MCClaudeFaults MCCodexFaults MCOpenCodeFaults
-  MCClaudeUnreadable MCClaudeIOFail MCClaudeRefineFail
-  MCClaudeRefineFailSafe
+  MCClaudeUnreadable MCClaudeIOFail MCClaudeOfficeNull
   MutNoBase MutNoMin MutNoRefine MutLastReportedNoBase MutRollKeepsCur MutNoDedupe
-  MutCodexNoBaseline MutForkBase MutReadWipes MutRollGoesOn MutRollGoesOnDrops)
+  MutCodexNoBaseline MutForkBase MutReadWipes MutRollGoesOn MutRollGoesOnDrops
+  MutRefineGoesOn)
 # <witness cfg>:<witness>
 witnesses=(
   MCWitness:W_RefineRestored MCWitness:W_RefineMinReported
-  MCWitness:W_RefineWriteFail MCWitness:W_Unreadable
+  MCWitness:W_RefineWriteFail MCWitness:W_RefineReadFail
+  MCWitness:W_OfficeNull MCWitness:W_Unreadable
   MCWitness:W_RollLastReported MCWitness:W_RollZeroSkip MCWitness:W_RollMoves
   MCWitness:W_AccBased MCWitness:W_AccReanchor MCWitness:W_Lost
   MCWitness:W_KillPastCostState MCWitness:W_Fork MCWitness:W_Fresh

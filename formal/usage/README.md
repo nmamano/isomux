@@ -21,7 +21,7 @@ It needs Java 11 or newer, and bun for the trace check. It fetches `tla2tools.ja
   - **Claude**: the cost is cumulative for the process. The CLI writes a cost-state row (its counter) at any step and at a clean end, never at a kill. A resumed process counts on from the last cost-state. The roll records the last report, and the agent's host then reads the last cost-state from the transcript and lowers the base to it (A5). A host that cannot read the transcript (`Unreadable`: a missing or unreadable file) stops the start: the CLI cannot read it either.
   - **Codex**: no cost. The thread total counts tokens from the thread start, and the adapter sends deltas. On a resumed thread, the adapter can get a replay of old usage (a delta of zero), and the first report of its own turn sets the baseline to the total minus the last turn.
   - **OpenCode**: the cost of each turn, with a usage id. A completion can come again (`Redeliver`).
-- **Faults**: a lost report, a kill, a failed `sessions.json` save (`WriteFail`: on the report, the roll and the fork), and a failed read (`ReadFail`). A write whose read or save fails saves nothing. A roll whose read fails, or whose save fails, stops the start.
+- **Faults**: a lost report, a kill, a failed `sessions.json` save (`WriteFail`: on the report, the roll and the fork; `RefineFail`: on the refine), and a failed read (`ReadFail`). A write whose read or save fails saves nothing. A roll or a refine whose read fails, or whose save fails, stops the start. `OfficeNull`: the office's read of the restored cost gives null while the CLI reads the row (A5).
 
 ## What it proves
 
@@ -33,15 +33,14 @@ It needs Java 11 or newer, and bun for the trace check. It fetches `tla2tools.ja
 
 ## The models
 
-| Model                                                 | Engine and faults                                           | Expected                                                                |
-| ----------------------------------------------------- | ----------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `MCClaude`, `MCCodex`, `MCOpenCode`                   | Lost reports and kills (OpenCode: also a second completion) | Every property holds.                                                   |
-| `MCCodexWriteFail`, `MCOpenCodeWriteFail`             | As above, and failed writes                                 | Every property holds.                                                   |
-| `MCClaudeIOFail`                                      | Claude, as above, and failed reads and saves                | Every property holds.                                                   |
-| `MCClaudeFaults`, `MCCodexFaults`, `MCOpenCodeFaults` | Every fault together, but a failed refine                   | Every property holds.                                                   |
-| `MCClaudeUnreadable`                                  | Claude, a resume that cannot read the transcript            | Every property holds.                                                   |
-| `MCClaudeRefineFail`                                  | Claude, failed writes, also of the refine (`RefineFail`)    | Breaks `CountedOnce` (F4).                                              |
-| `MCClaudeRefineFailSafe`                              | Every Claude fault, also a failed refine                    | `NoDoubleCount` and `LifetimeNeverDrops` hold; F4 breaks `CountedOnce`. |
+| Model                                                 | Engine and faults                                           | Expected                                                                     |
+| ----------------------------------------------------- | ----------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `MCClaude`, `MCCodex`, `MCOpenCode`                   | Lost reports and kills (OpenCode: also a second completion) | Every property holds.                                                        |
+| `MCCodexWriteFail`, `MCOpenCodeWriteFail`             | As above, and failed writes                                 | Every property holds.                                                        |
+| `MCClaudeIOFail`                                      | Claude, as above, and failed reads and saves                | Every property holds.                                                        |
+| `MCClaudeFaults`, `MCCodexFaults`, `MCOpenCodeFaults` | Every fault together, but `OfficeNull`                      | Every property holds.                                                        |
+| `MCClaudeUnreadable`                                  | Claude, a resume that cannot read the transcript            | Every property holds.                                                        |
+| `MCClaudeOfficeNull`                                  | Claude, a null answer while the CLI reads the row (A5)      | `NoDoubleCount` and `LifetimeNeverDrops` hold; `CountedOnce` is not claimed. |
 
 Each mutant model is a wrong version of the code, and must break its property:
 
@@ -57,16 +56,13 @@ Each mutant model is a wrong version of the code, and must break its property:
 | `MutForkBase`                         | The lifetime subtracts a fork's base, as before task 84d3ef54.                                                                                           | `CountedOnce`                       |
 | `MutReadWipes`                        | A failed read gives `{}`, and the write saves only its own session.                                                                                      | `LifetimeNeverDrops`                |
 | `MutRollGoesOn`, `MutRollGoesOnDrops` | The start goes on after the roll's save fails.                                                                                                           | `CountedOnce`, `LifetimeNeverDrops` |
+| `MutRefineGoesOn`                     | The start goes on after the refine's save fails, as before task 99f1d1ec.                                                                                | `CountedOnce`                       |
 
-The witnesses (`W_*` in `Usage.tla`) show that each branch of the ledger code runs in a model that holds: each kind of roll and refine, a resume that cannot read the transcript, the re-anchor, the dedupe, the Codex replay and baseline, a lost report, a kill past the last cost-state, a fork that counts, a fresh session, the failed reads and saves of a report, a roll whose read or save fails, and a refine whose save fails.
+The witnesses (`W_*` in `Usage.tla`) show that each branch of the ledger code runs in a model that holds: each kind of roll and refine, a resume that cannot read the transcript, the re-anchor, the dedupe, the Codex replay and baseline, a lost report, a kill past the last cost-state, a fork that counts, a fresh session, the failed reads and saves of a report, a roll or a refine whose read or save fails, and a null answer.
 
 ## Known gaps
 
-Each gap is a model that must break its property (`check.sh`): when a fix lands, that model fails until the spec and `check.sh` change with it. Task a68f2849 fixed F1, and task d3401bdb fixed F2 and F3; each fix is now the model of the code, and the old code is a mutant.
-
-| Gap | Fault                        | Breaks        | Trace                                                                                                                                                                                                                                                                                                                          | Task     |
-| --- | ---------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------- |
-| F4  | a failed write of the refine | `CountedOnce` | A run counts a cost of 1 and is killed before a cost-state. The resume's roll sets the base to the last report, 1. The refine's write fails, so the base stays 1 while the CLI counts on from 0. The new process reports 1, and 1 less the base counts 0: the second run's cost is lost. It counts too little, never too much. | 99f1d1ec |
+None open. Each gap was a model that had to break its property (`check.sh`), so a fix failed there until the spec and `check.sh` changed with it. Tasks a68f2849 (F1), d3401bdb (F2, F3) and 99f1d1ec (F4) fixed them; each fix is now the model of the code, and the old code is a mutant.
 
 ## Conformance
 
@@ -80,7 +76,7 @@ Each gap is a model that must break its property (`check.sh`): when a fix lands,
 - **A2.** Codex replays old usage only under a turn id that the new process did not start, and the first report of an own turn has the total before the turn plus the last turn.
 - **A3.** An OpenCode completion comes again only while it is the last completion of its session. The transport sends one completion per turn (`turnEmitter`: `if (state.settled()) return;`). An older completion that comes after a newer one is counted again: the dedupe keeps only the latest usage id, an accepted limit (`internal-docs/opencode-oc1-scope.md`, PM ruling 2026-10-11). The model does not show that this cannot happen; it leaves it out.
 - **A4.** A `sessions.json` write is atomic: it saves all of the entry or nothing.
-- **A5.** The roll and the refine of a Claude resume are one step: no report of the new process comes between them. On an office host, `resumeSession` reads the cost-state and calls `onRestoredCost` synchronously, before the SDK starts the CLI. On a runner host (an isolated member), the runner reads it as the member and sends it in its `spawned` message, before any output of the CLI on the same socket. The refine has its own write, which can fail (`RefineFail`, F4). Outside the model: a read error that the office has and the CLI does not (for example EIO, or EACCES as the office user) gives null while the CLI restores the row; the base then stays the last report.
+- **A5.** The roll and the refine of a Claude resume are one step: no report of the new process comes between them. On an office host, `resumeSession` reads the cost-state and calls `onRestoredCost` synchronously, before the SDK starts the CLI. On a runner host (an isolated member), the runner reads it as the member and sends it in its `spawned` message, before any output of the CLI on the same socket. The refine has its own write; a failed read or save throws and stops the start, as the roll's does. On an office host the throw leaves `resumeSession` before the CLI starts. On a runner host the CLI has started: `RunnerChild` kills it and passes on none of its output, so no report of it reaches the ledger. The CLI runs from its start until the kill and can spend in that window (the SDK may have sent the prompt); that spend is not counted (too little, never twice), and the model leaves it out. A server restart ends a runner's CLI too: the runner stops the process group when the server's connection closes (`server/agent-runner/runner.ts`, `close` and `stopGroup`). A read error that the office has and the CLI does not (for example EIO, or EACCES as the office user) gives null while the CLI restores the row (`OfficeNull`): the base stays the last report, and the run counts too little, never too much (`MCClaudeOfficeNull`).
 - **A6.** A write reads the whole map first. A read that fails for a reason other than a missing file throws, and the write saves nothing (`updateSessionsMap`, `updateRunSessionsMap`).
 
 ## What it leaves out

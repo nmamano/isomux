@@ -373,6 +373,9 @@ export class RunnerChild extends EventEmitter implements AgentChild {
     this.stderr =
       options.stderr === "ignore" ? null : new Readable({ read() {} });
     let startError: NodeJS.ErrnoException | null = null;
+    // The restored cost could not be saved: the child is killed and none of
+    // its output goes on.
+    let stopped = false;
     this.stream = stream = new RunnerStream(
       socketPath,
       {
@@ -394,26 +397,37 @@ export class RunnerChild extends EventEmitter implements AgentChild {
             // send any value: a forged one is harmless, as the base becomes
             // the lower of it and the last report, so it can only raise the
             // member's own count.
+            // A throw (the refine could not be saved) stops the start: the
+            // child's group is killed and the throw is the start error.
             if (options.costState && options.onRestoredCost) {
               const cost = message.restoredCostUSD;
-              options.onRestoredCost(
-                typeof cost === "number" && Number.isFinite(cost) && cost >= 0
-                  ? cost
-                  : null,
-              );
+              try {
+                options.onRestoredCost(
+                  typeof cost === "number" && Number.isFinite(cost) && cost >= 0
+                    ? cost
+                    : null,
+                );
+              } catch (err) {
+                stopped = true;
+                startError =
+                  err instanceof Error ? err : new Error(String(err));
+                this.signalGroup("SIGKILL");
+                return;
+              }
             }
             this.emit("spawn");
           } else if (message.type === "exit") {
             this.exitCode = message.code;
             this.signalCode = message.signal as NodeJS.Signals | null;
-          } else if (message.type === "error")
+          } else if (message.type === "error" && !stopped)
             startError = errnoError(message.code, message.message);
         },
         stdout: (chunk) => {
+          if (stopped) return;
           if (!this.stdout.push(chunk)) stream?.pause();
         },
         stderr: (chunk) => {
-          this.stderr?.push(chunk);
+          if (!stopped) this.stderr?.push(chunk);
         },
         close: () => this.finish(argv[0], startError),
       },

@@ -158,7 +158,9 @@ export interface SpawnChildOptions {
   prepare?: SessionFilesPrepare;
   // A runner host reads the cost a resumed Claude CLI restores from this
   // transcript after the prepare, and calls onRestoredCost with it before
-  // any output of the child (server/agent-runner/frames.ts).
+  // any output of the child (server/agent-runner/frames.ts). A throw from
+  // onRestoredCost kills the child and fails its start; none of its output
+  // goes on (RunnerChild).
   costState?: CostStateRead;
   onRestoredCost?: (restoredCostUSD: number | null) => void;
 }
