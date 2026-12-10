@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1050 720" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#a0aec0"/></marker></defs>
+<rect width="1050" height="720" fill="#1c2128"/>
+<rect x="20" y="160" width="160" height="100" rx="12" fill="#2d333b" stroke="#a0aec0" stroke-width="2"/>
+<text x="100" y="196" font-size="18" font-weight="700" fill="#a0aec0" text-anchor="middle">Members</text>
+<text x="100" y="218" font-size="12" font-weight="500" fill="#a0aec0" text-anchor="middle">browser, phone, API,</text>
+<text x="100" y="236" font-size="12" font-weight="500" fill="#a0aec0" text-anchor="middle">paired computer,</text>
+<text x="100" y="252" font-size="12" font-weight="500" fill="#a0aec0" text-anchor="middle">browser extension</text>
+<rect x="20" y="24" width="160" height="72" rx="10" fill="#1b2e24" stroke="#4fc27a" stroke-width="1.5"/>
+<text x="100" y="52" font-size="14" font-weight="700" fill="#4fc27a" text-anchor="middle">Browser speech</text>
+<text x="100" y="72" font-size="12" font-weight="500" fill="#e2e8f0" text-anchor="middle">voice input, read aloud</text>
+<text x="100" y="88" font-size="11" font-weight="500" fill="#e2e8f0" text-anchor="middle">e.g. Chrome to Google</text>
+<line x1="100" y1="158" x2="100" y2="98" stroke="#a0aec0" stroke-width="1.8" marker-end="url(#ar)"/>
+<rect x="20" y="560" width="160" height="70" rx="12" fill="#2d333b" stroke="#a0aec0" stroke-width="2"/>
+<text x="100" y="590" font-size="16" font-weight="700" fill="#a0aec0" text-anchor="middle">Webhooks</text>
+<text x="100" y="612" font-size="13" font-weight="500" fill="#a0aec0" text-anchor="middle">signed, e.g. GitHub</text>
+<rect x="200" y="14" width="570" height="694" rx="14" fill="#231f33" stroke="#b794f4" stroke-width="2"/>
+<text x="222" y="44" font-size="19" font-weight="700" fill="#b794f4" text-anchor="start">Your machine or cloud account</text>
+<text x="222" y="66" font-size="14" font-weight="500" fill="#b794f4" text-anchor="start" opacity="0.85">Isomux LLC has no access (self-hosted)</text>
+<rect x="222" y="140" width="110" height="90" rx="10" fill="#22272e" stroke="#b794f4" stroke-width="1.5"/>
+<text x="277" y="176" font-size="15" font-weight="700" fill="#b794f4" text-anchor="middle">TLS</text>
+<text x="277" y="196" font-size="12" font-weight="500" fill="#b794f4" text-anchor="middle">Caddy or your</text>
+<text x="277" y="212" font-size="12" font-weight="500" fill="#b794f4" text-anchor="middle">load balancer</text>
+<line x1="182" y1="200" x2="220" y2="185" stroke="#a0aec0" stroke-width="1.8" marker-end="url(#ar)" marker-start="url(#ar)"/>
+<line x1="180" y1="595" x2="277" y2="595" stroke="#a0aec0" stroke-width="1.8"/>
+<line x1="277" y1="595" x2="277" y2="232" stroke="#a0aec0" stroke-width="1.8" marker-end="url(#ar)"/>
+<rect x="352" y="84" width="390" height="358" rx="12" fill="#2e1f22" stroke="#fc8181" stroke-width="2" stroke-dasharray="7 5"/>
+<text x="368" y="108" font-size="15" font-weight="700" fill="#fc8181" text-anchor="start">The office's OS user</text>
+<text x="368" y="126" font-size="12" font-weight="500" fill="#fc8181" text-anchor="start" opacity="0.9">a shell here can read everything in this box</text>
+<line x1="334" y1="170" x2="370" y2="170" stroke="#a0aec0" stroke-width="1.8" marker-end="url(#ar)" marker-start="url(#ar)"/>
+<rect x="372" y="140" width="350" height="60" rx="10" fill="#22272e" stroke="#63a4e8" stroke-width="1.5"/>
+<text x="390" y="164" font-size="15" font-weight="700" fill="#63a4e8" text-anchor="start">Isomux server</text>
+<text x="390" y="186" font-size="12" font-weight="500" fill="#e2e8f0" text-anchor="start">sign-in, room access, packs, audit log, hooks</text>
+<rect x="372" y="210" width="350" height="52" rx="10" fill="#22272e" stroke="#63a4e8" stroke-width="1.5"/>
+<text x="390" y="232" font-size="15" font-weight="700" fill="#63a4e8" text-anchor="start">Agents, terminals, apps, runs</text>
+<text x="390" y="251" font-size="12" font-weight="500" fill="#e2e8f0" text-anchor="start">of members without their own OS user</text>
+<rect x="372" y="272" width="350" height="46" rx="10" fill="#22272e" stroke="#63a4e8" stroke-width="1.5"/>
+<text x="390" y="292" font-size="15" font-weight="700" fill="#63a4e8" text-anchor="start">Secret proxy</text>
+<text x="390" y="310" font-size="12" font-weight="500" fill="#e2e8f0" text-anchor="start">agents hold placeholders, not values</text>
+<rect x="372" y="328" width="350" height="104" rx="10" fill="#22272e" stroke="#63a4e8" stroke-width="1.5"/>
+<text x="390" y="350" font-size="15" font-weight="700" fill="#63a4e8" text-anchor="start">State directory and backups (disk)</text>
+<text x="390" y="370" font-size="12" font-weight="500" fill="#e2e8f0" text-anchor="start">conversations, files, tasks, memory, audit log</text>
+<text x="390" y="387" font-size="12" font-weight="500" fill="#e2e8f0" text-anchor="start">token hashes; secrets, sign-ins in plain text (0600)</text>
+<text x="390" y="404" font-size="12" font-weight="500" fill="#e2e8f0" text-anchor="start">engine transcripts in each OS user's home</text>
+<text x="390" y="421" font-size="12" font-weight="500" fill="#e2e8f0" text-anchor="start">disk encryption, e.g. EBS; backups on the disk</text>
+<rect x="352" y="458" width="390" height="96" rx="12" fill="#2e2519" stroke="#f6ad55" stroke-width="2" stroke-dasharray="7 5"/>
+<text x="368" y="482" font-size="14" font-weight="700" fill="#f6ad55" text-anchor="start">A member's own OS user (optional, one per member)</text>
+<text x="368" y="503" font-size="12" font-weight="500" fill="#e2e8f0" text-anchor="start">their agents, terminals, apps, files and sign-ins;</text>
+<text x="368" y="520" font-size="12" font-weight="500" fill="#e2e8f0" text-anchor="start">they cannot read the office's or other members' files;</text>
+<text x="368" y="537" font-size="12" font-weight="500" fill="#e2e8f0" text-anchor="start">the office's OS user can still read and act as them</text>
+<rect x="352" y="570" width="390" height="122" rx="12" fill="#16302e" stroke="#4fd1c5" stroke-width="2"/>
+<text x="368" y="594" font-size="14" font-weight="700" fill="#4fd1c5" text-anchor="start">Agents below Standard</text>
+<text x="368" y="615" font-size="12" font-weight="500" fill="#e2e8f0" text-anchor="start">run as their member's OS user; a tool limit, not an OS user:</text>
+<text x="368" y="632" font-size="12" font-weight="500" fill="#e2e8f0" text-anchor="start">no shell; reach the office only through a limited token;</text>
+<text x="368" y="649" font-size="12" font-weight="500" fill="#e2e8f0" text-anchor="start">Folder and Web: files only in their own folder;</text>
+<text x="368" y="666" font-size="12" font-weight="500" fill="#e2e8f0" text-anchor="start">Web: also the web</text>
+<rect x="800" y="84" width="236" height="76" rx="10" fill="#1b2e24" stroke="#4fc27a" stroke-width="1.5"/>
+<text x="918" y="110" font-size="14" font-weight="700" fill="#4fc27a" text-anchor="middle">Mail, pager, chat bridges</text>
+<text x="918" y="130" font-size="12" font-weight="500" fill="#e2e8f0" text-anchor="middle">only when turned on</text>
+<text x="918" y="148" font-size="12" font-weight="500" fill="#e2e8f0" text-anchor="middle">bridges: messages in and out</text>
+<rect x="800" y="172" width="236" height="76" rx="10" fill="#1b2e24" stroke="#4fc27a" stroke-width="1.5"/>
+<text x="918" y="198" font-size="14" font-weight="700" fill="#4fc27a" text-anchor="middle">GitHub</text>
+<text x="918" y="218" font-size="12" font-weight="500" fill="#e2e8f0" text-anchor="middle">release check and updates</text>
+<text x="918" y="236" font-size="12" font-weight="500" fill="#e2e8f0" text-anchor="middle">the owner applies each update</text>
+<rect x="800" y="260" width="236" height="76" rx="10" fill="#1b2e24" stroke="#4fc27a" stroke-width="1.5"/>
+<text x="918" y="286" font-size="14" font-weight="700" fill="#4fc27a" text-anchor="middle">cloud.isomux.com</text>
+<text x="918" y="306" font-size="12" font-weight="500" fill="#e2e8f0" text-anchor="middle">Enterprise only:</text>
+<text x="918" y="324" font-size="12" font-weight="500" fill="#e2e8f0" text-anchor="middle">office id and seat count</text>
+<rect x="800" y="348" width="236" height="76" rx="10" fill="#1b2e24" stroke="#4fc27a" stroke-width="1.5"/>
+<text x="918" y="380" font-size="14" font-weight="700" fill="#4fc27a" text-anchor="middle">APIs that a secret lists</text>
+<text x="918" y="402" font-size="12" font-weight="500" fill="#e2e8f0" text-anchor="middle">the value goes only there</text>
+<rect x="800" y="436" width="236" height="76" rx="10" fill="#1b2e24" stroke="#4fc27a" stroke-width="1.5"/>
+<text x="918" y="462" font-size="14" font-weight="700" fill="#4fc27a" text-anchor="middle">Model provider</text>
+<text x="918" y="482" font-size="12" font-weight="500" fill="#e2e8f0" text-anchor="middle">Bedrock, Vertex, Anthropic, OpenAI,</text>
+<text x="918" y="500" font-size="12" font-weight="500" fill="#e2e8f0" text-anchor="middle">OpenCode providers; speech (OpenAI)</text>
+<rect x="800" y="524" width="236" height="76" rx="10" fill="#1b2e24" stroke="#4fc27a" stroke-width="1.5"/>
+<text x="918" y="550" font-size="14" font-weight="700" fill="#4fc27a" text-anchor="middle">The web</text>
+<text x="918" y="570" font-size="12" font-weight="500" fill="#e2e8f0" text-anchor="middle">agents' shells and web tools;</text>
+<text x="918" y="588" font-size="12" font-weight="500" fill="#e2e8f0" text-anchor="middle">below Standard: Web only</text>
+<rect x="800" y="612" width="236" height="76" rx="10" fill="#1b2e24" stroke="#4fc27a" stroke-width="1.5"/>
+<text x="918" y="638" font-size="14" font-weight="700" fill="#4fc27a" text-anchor="middle">Engine vendors</text>
+<text x="918" y="658" font-size="12" font-weight="500" fill="#e2e8f0" text-anchor="middle">Claude WebFetch check, sign-in,</text>
+<text x="918" y="676" font-size="12" font-weight="500" fill="#e2e8f0" text-anchor="middle">Codex updates, OpenCode catalog</text>
+<line x1="722" y1="150" x2="798" y2="122" stroke="#a0aec0" stroke-width="1.8" marker-end="url(#ar)" marker-start="url(#ar)"/>
+<line x1="722" y1="170" x2="798" y2="210" stroke="#a0aec0" stroke-width="1.8" marker-end="url(#ar)"/>
+<line x1="722" y1="190" x2="798" y2="298" stroke="#a0aec0" stroke-width="1.8" marker-end="url(#ar)"/>
+<line x1="722" y1="295" x2="798" y2="386" stroke="#a0aec0" stroke-width="1.8" marker-end="url(#ar)"/>
+<line x1="722" y1="236" x2="756" y2="236" stroke="#a0aec0" stroke-width="1.8"/>
+<line x1="742" y1="506" x2="756" y2="506" stroke="#a0aec0" stroke-width="1.8"/>
+<line x1="742" y1="631" x2="756" y2="631" stroke="#a0aec0" stroke-width="1.8"/>
+<line x1="756" y1="236" x2="756" y2="650" stroke="#a0aec0" stroke-width="1.8"/>
+<line x1="756" y1="474" x2="798" y2="474" stroke="#a0aec0" stroke-width="1.8" marker-end="url(#ar)"/>
+<line x1="756" y1="562" x2="798" y2="562" stroke="#a0aec0" stroke-width="1.8" marker-end="url(#ar)"/>
+<line x1="756" y1="650" x2="798" y2="650" stroke="#a0aec0" stroke-width="1.8" marker-end="url(#ar)"/>
+</svg>

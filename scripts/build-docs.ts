@@ -338,6 +338,11 @@ export const SECURITY_AUDIT_LEGACY_LINKS: Record<string, string> = {
   "bootstrap-window-exposure": "/docs/security-audit#43-first-owner",
   "trust-model-boundaries": "/docs/security-audit#32-what-follows",
   "wire-level-notes": "/docs/security-audit#42-browser-surface",
+  // Sections that the IT front part moved (task 2ffba883).
+  "1-summary": "/docs/security-audit#15-access-control-and-the-trust-model",
+  "9-what-is-formally-verified":
+    "/docs/security-audit#17-what-is-formally-verified",
+  "10-findings": "/docs/security-audit#9-findings",
 };
 
 export const LEGACY_LINKS: Record<string, Record<string, string>> = {

@@ -10,7 +10,9 @@ credentials or private customer data unless we ask for them through a secure
 channel.
 
 Nil Mamano owns the response. He will acknowledge the report, assess it, and
-coordinate a fix and release. We do not publish a response-time promise yet.
+coordinate a fix and release. An Enterprise Contract sets the response times
+for its customers ([sample agreement](https://isomux.com/isomux-sample-agreement.pdf),
+section 7).
 
 ## Safe harbor
 

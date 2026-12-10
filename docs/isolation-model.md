@@ -32,7 +32,7 @@ The server and everything it starts (agents, terminals, apps, scheduled runs) ru
 - **Messages across rooms.** An agent or an app can message an agent in any room. When the sender's manager cannot see that room, Isomux tells the receiving agent to share only what that manager may see. This is an instruction, not a check. An agent stops only agents in its manager's rooms.
 - **Per-agent process namespaces.** On Linux, each agent session sees only its own processes. An agent can still start a process outside its namespace, or read the files of the OS user ([audit, section 3.2](security-audit.md#32-what-follows)).
 - **Safety hooks.** They stop known forms of mistakes, such as `git reset --hard`. A script, an interpreter or a renamed program gets past them ([audit, section 6.3](security-audit.md#63-safety-hooks)).
-- **Codex sandbox settings.** A Codex agent's sandbox limits only which files its own commands can change. The agent keeps network access, so it can use the office API. Claude and OpenCode agents at Standard and Privileged have no sandbox ([audit, section 1](security-audit.md#1-summary)).
+- **Codex sandbox settings.** A Codex agent's sandbox limits only which files its own commands can change. The agent keeps network access, so it can use the office API. Claude and OpenCode agents at Standard and Privileged have no sandbox ([audit, section 1.5](security-audit.md#15-access-control-and-the-trust-model)).
 
 ## Secrets
 

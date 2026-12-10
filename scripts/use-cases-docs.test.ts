@@ -386,4 +386,23 @@ describe("every built docs page", () => {
     // Proves the reader found links at all: every page has a sidebar.
     expect(checked).toBeGreaterThan(builtDocsPaths().length);
   });
+
+  // Diagrams and screenshots: a wrong src shows a broken image and passes the
+  // link check above, which reads only a[href].
+  it("resolves every local image", () => {
+    let images = 0;
+    for (const path of builtDocsPaths()) {
+      for (const img of docAt(path).querySelectorAll("img[src]")) {
+        const src = img.getAttribute("src")!;
+        if (/^(https?:|data:)/.test(src)) continue;
+        const image = `${path} -> ${src}`;
+        expect(src.startsWith("/"), image).toBe(true);
+        const url = new URL(src, "https://isomux.com");
+        expect(servedFile(url.pathname), image).not.toBeNull();
+        images++;
+      }
+    }
+    // Proves the reader found images at all.
+    expect(images).toBeGreaterThan(0);
+  });
 });
