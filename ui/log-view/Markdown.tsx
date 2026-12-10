@@ -9,7 +9,6 @@ import {
 import { Marked, Renderer, type Token } from "marked";
 import { useI18n } from "../i18n.tsx";
 import type { Translator } from "../../shared/i18n/translate.ts";
-import { markedHighlight } from "marked-highlight";
 import hljs from "highlight.js/lib/core";
 import javascript from "highlight.js/lib/languages/javascript";
 import typescript from "highlight.js/lib/languages/typescript";
@@ -74,20 +73,23 @@ hljs.registerLanguage("plaintext", plaintext);
 hljs.registerLanguage("text", plaintext);
 hljs.registerLanguage("txt", plaintext);
 
-const marked = new Marked(
-  markedHighlight({
-    langPrefix: "hljs language-",
-    // Every Markdown code block opens <pre><code class="hljs, which raw HTML
-    // cannot (the sanitizer drops class), so renderMarkdown finds them.
-    emptyLangClass: "hljs",
-    highlight(code, lang) {
-      if (lang && hljs.getLanguage(lang)) {
-        return hljs.highlight(code, { language: lang }).value;
-      }
-      return hljs.highlightAuto(code).value;
+// Every Markdown code block opens <pre><code class="hljs, which raw HTML
+// cannot (the sanitizer drops class), so renderMarkdown finds them. The
+// language is the first word of the info string. highlight.js escapes the
+// code it returns.
+const marked = new Marked({
+  renderer: {
+    code({ text, lang: info }) {
+      const lang = (info ?? "").match(/\S*/)![0];
+      const html =
+        lang && hljs.getLanguage(lang)
+          ? hljs.highlight(text, { language: lang }).value
+          : hljs.highlightAuto(text).value;
+      const cls = lang ? `hljs language-${escapeAttrValue(lang)}` : "hljs";
+      return `<pre><code class="${cls}">${html.replace(/\n$/, "")}\n</code></pre>`;
     },
-  }),
-);
+  },
+});
 
 marked.setOptions({
   breaks: true,

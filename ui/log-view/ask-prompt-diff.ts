@@ -1,5 +1,3 @@
-import { diffWordsWithSpace } from "diff";
-
 // An ask prompt can hold ```diff blocks, for copy changes: a line that starts
 // with "-" is removed, "+" is added, any other line is a heading. Text
 // outside the blocks stays inline markdown.
@@ -39,7 +37,7 @@ export type PromptSegment =
 
 // Above this many characters in a pair, the lines show without word marks:
 // the word diff is quadratic, and two different 500-character lines already
-// take about 20 ms.
+// take up to about 5 ms on a desktop.
 export const WORD_DIFF_MAX_CHARS = 1000;
 
 const OPEN = /^```diff[ \t]*$/;
@@ -201,7 +199,7 @@ function diffLines(source: string[]): DiffLine[] {
 
 function markWords(removed: DiffLine, added: DiffLine) {
   if (removed.text.length + added.text.length > WORD_DIFF_MAX_CHARS) return;
-  const changes = diffWordsWithSpace(removed.text, added.text);
+  const changes = diffWords(removed.text, added.text);
   removed.words = words(
     changes
       .filter((c) => !c.added)
@@ -212,6 +210,52 @@ function markWords(removed: DiffLine, added: DiffLine) {
       .filter((c) => !c.removed)
       .map((c) => ({ text: c.value, changed: c.added })),
   );
+}
+
+// A token is one Han, kana or Thai character (these scripts write without
+// spaces), a word of letters, marks, digits and "_", a run of blanks, or any
+// other single character.
+const TOKEN =
+  /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Thai}]|(?:(?![\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Thai}])[\p{L}\p{M}\p{N}_])+|\s+|./gsu;
+
+type Change = { value: string; added: boolean; removed: boolean };
+
+// The longest common token sequence of the two lines, as runs of kept,
+// removed and added text.
+function diffWords(before: string, after: string): Change[] {
+  const a = before.match(TOKEN) ?? [];
+  const b = after.match(TOKEN) ?? [];
+  const width = b.length + 1;
+  // common[i * width + j]: the common length of a[i..] and b[j..].
+  const common = new Uint16Array((a.length + 1) * width);
+  for (let i = a.length - 1; i >= 0; i--)
+    for (let j = b.length - 1; j >= 0; j--)
+      common[i * width + j] =
+        a[i] === b[j]
+          ? common[(i + 1) * width + j + 1] + 1
+          : Math.max(common[(i + 1) * width + j], common[i * width + j + 1]);
+  const changes: Change[] = [];
+  const push = (value: string, added: boolean, removed: boolean) => {
+    const last = changes[changes.length - 1];
+    if (last && last.added === added && last.removed === removed)
+      last.value += value;
+    else changes.push({ value, added, removed });
+  };
+  let i = 0;
+  let j = 0;
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i] === b[j]) {
+      push(a[i], false, false);
+      i++;
+      j++;
+    } else if (
+      j === b.length ||
+      (i < a.length && common[(i + 1) * width + j] >= common[i * width + j + 1])
+    )
+      push(a[i++], false, true);
+    else push(b[j++], true, false);
+  }
+  return changes;
 }
 
 // Blanks at the edges of a changed run are not marked, a blank between two

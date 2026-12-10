@@ -79,6 +79,7 @@ export const WHOLE_TREE_TESTS: Record<string, string[]> = {
   "deploy/install-docs.test.ts": ["**/*.md"],
   "formal/provisioning/conformance.test.ts": ["control-plane/**/*.ts"],
   "scripts/bun-pins.test.ts": ["**/*Dockerfile"],
+  "scripts/dependency-pins.test.ts": ["**/package.json"],
   "scripts/eslint-config.test.ts": ["**/*.{ts,tsx,js,mjs,cjs}"],
   // treeWalkers reads every test and each source file a test imports.
   "scripts/gate-tests.test.ts": ["**/*.{ts,tsx,js,jsx,mjs,cjs,mts,cts}"],

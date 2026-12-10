@@ -3,3 +3,7 @@
 # temp state (never the real ~/.isomux). See server/test-support/preload.ts.
 [test]
 preload = ["./server/test-support/preload.ts"]
+
+# `bun add` pins the exact version (scripts/dependency-pins.test.ts).
+[install]
+exact = true

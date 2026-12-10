@@ -65,6 +65,10 @@ For new and changed code. A diff that breaks one does not pass review.
 - A process that moves through steps keeps one explicit state (one union value), not several flags that only make sense together (`internal-docs/implicit-state-machines.md`).
 - On a hot path (request, WebSocket, boot, turn start), independent async calls run in parallel, not one after another.
 
+## Dependencies
+
+Add a dependency only when no Bun built-in does the job and our own code would be long or easy to get wrong. A package that shipped code imports or runs goes in `dependencies`, any other in `devDependencies`. Every version is exact: `scripts/dependency-pins.test.ts` fails on a range.
+
 ## Formatting and linting
 
 Run prettier ONLY AFTER final human approval for commit. Do NOT format changes before human review. In particular, only run `prettier --write` after final approval; it changes files in disk which corrupts agent context and triggers file re-reads.

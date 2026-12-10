@@ -205,6 +205,62 @@ describe("word marks", () => {
       expect(l.words!.map((w) => w.text).join("")).toBe(l.text);
   });
 
+  // What counts as one word (task 41c8491e): a run of letters, marks, digits
+  // and "_"; one character of a script written without blanks; one
+  // punctuation code point.
+  it.each([
+    ["a Chinese line, per character", "我喜欢猫", "我喜欢狗", ["猫"], ["狗"]],
+    [
+      "a Japanese line, per character",
+      "ファイルを保存しました",
+      "ファイルを削除しました",
+      ["保存"],
+      ["削除"],
+    ],
+    [
+      "a Cyrillic line, per word",
+      "Сохранить файл",
+      "Сохранить папку",
+      ["файл"],
+      ["папку"],
+    ],
+    [
+      "digits inside one word",
+      "Retry after 30 seconds",
+      "Retry after 31 seconds",
+      ["30"],
+      ["31"],
+    ],
+    [
+      "an underscore inside one word",
+      "Set old_name here",
+      "Set new_name here",
+      ["old_name"],
+      ["new_name"],
+    ],
+    [
+      "punctuation outside the word",
+      "Save the file.",
+      "Save the files.",
+      ["file"],
+      ["files"],
+    ],
+    ["an emoji as one character", "Done 👍", "Done 👎", ["👍"], ["👎"]],
+  ])("marks %s", (_name, before, after, removedRuns, addedRuns) => {
+    const [removed, added] = diffLines(
+      splitAskPrompt(`\`\`\`diff\n- ${before}\n+ ${after}\n\`\`\``),
+    );
+    const changed = (l: DiffLine) =>
+      merged(l.words!)
+        .filter((w) => w.changed)
+        .map((w) => w.text);
+    expect(changed(removed)).toStrictEqual(removedRuns);
+    expect(changed(added)).toStrictEqual(addedRuns);
+    // Each line's words spell the line.
+    expect(removed.words!.map((w) => w.text).join("")).toBe(before);
+    expect(added.words!.map((w) => w.text).join("")).toBe(after);
+  });
+
   it.each([
     ["runs of unequal length", "- a b\n- c d\n+ a x"],
     ["a context line between the runs", "- a b\nWhere:\n+ a x"],

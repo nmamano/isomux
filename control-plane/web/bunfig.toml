@@ -1,0 +1,3 @@
+# `bun add` pins the exact version (scripts/dependency-pins.test.ts).
+[install]
+exact = true
