@@ -16,7 +16,7 @@
         "createAgentManager.dropUnresumableSession": "166cbe2237c728e89dd3c09ef319303a80599190cc39809db28da82d0c8c88c4",
         "createAgentManager.flushQueue": "35631e02e8cd44f7535e5447a2f48151c548ce630182edfd054ef3898ed76ad7",
         "createAgentManager.flushStillWanted": "8660742f176f92f77911d4dbc8d67425b6c33accc51dec00607c4f3af18b3ba4",
-        "createAgentManager.newConversation": "7ece4246660dd31baa7b90a4f56282d18c940e1c668e59a384595a03bde4a44d",
+        "createAgentManager.newConversation": "0ed0385f2e18d3ff79423fcdd5c8a7f41abb72494ae1b20da3045ffedf45cd0f",
         "createAgentManager.ownedTurnFailure": "f8f4931e2f0ad1d39cbddcb8db01bcc0dd01d8aeb3f7c1fe47e525a499c0098f",
         "createAgentManager.pickAutoResumeSessionId": "c0a07ed6d9a09f5bd0058b6e2f9a0c67d3393681dc1a461bb747a809bf378d1f",
         "createAgentManager.recoverGoneSession": "205557a47e44d4c6bab9f7ade046c5266c2feda8a03efe1c50709c83f6a237c1",
@@ -68,13 +68,13 @@
     {
       "path": "server/agent-restore.ts",
       "symbols": {
-        "createAgentRestore.restoreOrReviveAgent": "73691e41e8cfe6b176762bd7264f8f7aad56c61be768a925eadeddfa2b4e2140"
+        "createAgentRestore.restoreOrReviveAgent": "39ddae1aecff5e300d79d266ab53f1673d1b8a9d19b78ed42f276bbe5e8d695c"
       }
     },
     {
       "path": "server/agent-turn.ts",
       "symbols": {
-        "runAgentTurn": "02376e28c7a1cc4cefbab204722e8a882192215b1b8ae01173980679a3111b8b"
+        "runAgentTurn": "b3f335e2d6f21781ed33431cceca665c4d466318dc25faf56a17bfd8c8b280c7"
       }
     }
   ]

@@ -67,17 +67,17 @@
     },
     {
       "path": "server/agent-host-move.ts",
-      "file": "b624a65c44082173a7af2153e051adf0411b2b59b52c785a06a6f79c3314de89"
+      "file": "4f7742583bbf02b62d2215914008cb38db18a2747667e45c9f461378d1d50333"
     },
     {
       "path": "server/member-move-out.ts",
-      "file": "b34f8e458c4a99aac599155b106655db7a1eee5f36416ad2db943e848a901a77"
+      "file": "7f22cd4b747f1ded5039fb65a36ab3396ef39b655dd1b33484685a43924de650"
     },
     {
       "path": "server/identity/member-reach.ts",
       "symbols": {
         "MEMBER_REACH": "950320f55b61ca9ac5844623e9823d5ec33364a0dac9a1182f0d4f78352364d7",
-        "REACH_TABLE": "524180fcaf826755d77cdd91dcde81f6ecce8a45bb831e580978bc141dba5f64",
+        "REACH_TABLE": "7eab0b7eb5525c9e5016d6bffd425a4cc7f19631a35d70da2b8cb1038b22e3fc",
         "reachRuleRefusal": "5dce77f1f3c52fc406a736fff0b4fc89e5db7c86a45a771ef3f094077db1d663",
         "memberReachRefusal": "144cd3dff7914dd232ab6a937230dc5897f1d65a09f445eeb1673c46d968c0d3",
         "agentReachRefusal": "4af112cc793507807cbae89dc6a19065c227d31cf5d5fba7f95c49ea673199b8"

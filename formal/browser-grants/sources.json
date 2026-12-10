@@ -1,5 +1,4 @@
 {
-  "recordedAt": "3eb67f760e17e7e65dd00ca98166f95ae74360a4",
   "sources": [
     {
       "path": "browser-extension/background.ts",
@@ -50,7 +49,7 @@
     {
       "path": "server/browser-extension-session.ts",
       "symbols": {
-        "ExtensionBrowserSessions.extensionAction": "7b3b1051ce204c942bc9b18b7b8819d2cb4749fc85394a917bb99535f6180496"
+        "ExtensionBrowserSessions.extensionAction": "c3d7cd77ef33a5d3a96d7a52bae38bea2f36f807899a96509cf9906a11669405"
       }
     }
   ]

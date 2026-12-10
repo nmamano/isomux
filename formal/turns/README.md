@@ -121,7 +121,7 @@ A property that holds because a step is unreachable proves nothing. Each witness
 
 ## Left out
 
-- Steers (at tool boundaries and pushed), permission and pick flows, the automatic handoff, usage caps, limit resumes, the provider fallback and kill.
+- Steers (at tool boundaries and pushed), permission and pick flows, the automatic handoff, the last reply a handoff carries into the fresh chat, usage caps, limit resumes, the provider fallback and kill.
 - More than one agent, and the chat lines.
 - Time: the watchdog's ages, the idle and background hold times, the context-sample wait and the engine-turn grace. A step that waits for a timer may happen whenever its guard holds. The idle release's 6 h cap on an open tool call is not modelled: a busy desk state already holds the release.
 - A process that ends before it reports a session id: the model gives each process its id when it starts.

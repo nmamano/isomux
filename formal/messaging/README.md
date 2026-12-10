@@ -138,6 +138,7 @@ Other tests already pin these:
 - What the agent does with the text (prompt injection).
 - How the WhatsApp bridge, Discord and the Telegram Bot API work inside, and the Telegram bot's token (security audit 4.10).
 - The rate limits (20 sends in 10 minutes, 5 drafts per route), beyond the slot bounds.
+- The member's change of a draft's priority: it keeps the draft open, unsent, with the same text and version.
 - The step asks that create a route (`whatsapp-route`, `discord-route`, `telegram-route`).
 - How long the chat log keeps messages.
 - A queued message that waits in the agent's queue when its route is removed: the model ends a delivery at the enqueue, and a kill drops the queue.

@@ -80,4 +80,4 @@ No finding is open.
 
 ## Not in the model
 
-CDP payloads, the office gate and office pages, dialogs, frames, capture kicks, share, mute, files and reload, the metadata check of the extension, the Playwright session's queue and fences (a fence only holds commands back), legacy scopes (`agent`, `all`, `office` from extensions before 0.6.0), and timing values. Expiry is one step with no clock: a grant's deadline can pass at any time. A popup chain is at most 3 popups deep (the code allows 8).
+CDP payloads, the office gate and office pages, the refusal of Chrome Web Store pages, dialogs, frames, capture kicks, share, mute, files and reload, the metadata check of the extension, the Playwright session's queue and fences (a fence only holds commands back), legacy scopes (`agent`, `all`, `office` from extensions before 0.6.0), and timing values. Expiry is one step with no clock: a grant's deadline can pass at any time. A popup chain is at most 3 popups deep (the code allows 8).

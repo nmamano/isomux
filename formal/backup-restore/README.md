@@ -31,7 +31,7 @@ It needs java 11 or newer. The whole run (7 models, 15 witnesses, 12 mutants, 7 
 - State outside the state root is not in a copy, and a restore does not touch it: the box's OS users, the root lock marker, browser cookies and device-side credentials, and `~/.claude`.
 - The restore follows the runbook: the whole state root aside, no merge. A copy laid over a live state root is not modelled.
 - The copy is from a release with today's exclusions. A copy from an older release may still hold credentials (the runbook says so); the `backupSecrets` mutant is that case, and the properties catch it. A copy without the marker (a `.tar.gz` copy or an older release) gets it by hand in the runbook; the `noRestoredBoot` mutant is a restore without it.
-- A restore also brings back, and starts again, what the model leaves out: schedules and apps deleted or stopped after the copy (the boot mints app tokens again and restarts the apps that ran in the copy), webhook rows (dead until an owner gives each hook a new secret, which then also revives a hook that was deleted), and room membership.
+- A restore also brings back, and starts again, what the model leaves out: schedules and apps deleted or stopped after the copy (the boot writes each app's launcher again from its record, mints app tokens again, and restarts the apps that ran in the copy and those that failed for want of a launcher), webhook rows (dead until an owner gives each hook a new secret, which then also revives a hook that was deleted), and room membership.
 
 ## What it proves
 

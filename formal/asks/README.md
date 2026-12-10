@@ -119,7 +119,7 @@ Task 3d7c839e fixed gap 5 (`noDurableMark`): a server stop between the delivery 
 - Messaging reply drafts: their answer path is the messaging routes model's (task e7548a11).
 - Step asks that close by their reconcile (`store.remove`), and the reply a command run sends (a reply with its mark, as a member's).
 - The box password of the os-user step (`asks.runAction`), pass-on cards, app secret requests, variable and MCP server requests, and the Discord bot request: its connect is the one await in a save, and it marks the request busy (`request_busy`); it is personal to the manager and gives no value to another target.
-- `simplify/undo`: it closes nothing and carries no value.
+- `simplify/undo` and the member's change of an ask's priority (`asks.setPriority`): they close nothing and carry no value, and a priority change keeps the ask's text and version.
 - Paged asks and their ack.
 - The sudo run's own stages (sudo's checks of the password, the run, a restart during it): the [sudo model](../sudo/README.md) has them. Here a run is one step.
 - A kept app's secret request after a manager move (`MAY_ANSWER`'s `secretPersonalOtherMoved` rows are checked by the conformance test, not by the model: in the model a move always withdraws the request).

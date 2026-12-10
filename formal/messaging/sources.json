@@ -78,13 +78,13 @@
     {
       "path": "server/asks.ts",
       "symbols": {
-        "createAskStore": "1717b0b0ca464ba9d755a58c691daa969cba51dc576082d9dceb8b1baf5e5b9c"
+        "createAskStore": "9bec36fb3871015af8cf2517b39b24f971baa63ae65a8c3dc63d2ebfed33b180"
       }
     },
     {
       "path": "server/routes/handlers/asks.ts",
       "symbols": {
-        "askHandlers": "008e103a2a4df4f9d89bd6a4f162b6b88235b9db927159a8ea3c713b454b8a09"
+        "askHandlers": "3f2386437d3084ed8df9a20b7da48457b5d11515e100d85e865cd75aa9fedd9b"
       }
     },
     {
