@@ -4400,6 +4400,7 @@ export const zh: Catalog = {
     "此智能体以系统用户 {user} 运行，该用户无法打开其文件夹 {path}。此文件夹位于办公室的主目录或数据文件夹中，或包含其中之一：共享它会让 {user} 读取办公室的文件。请点击日志视图标题栏中的智能体名称选择其他文件夹。",
   "systemEntries.memberSkillUnreadable":
     "无法从此智能体的文件夹读取项目技能 /{name}。",
+  "systemEntries.usageNotSaved": "无法读取或保存此对话的用量：{error}",
   "systemEntries.folderNotAllowed": "此智能体无法在其文件夹中启动。{reason}",
   "systemEntries.resumeFolderNotAllowed":
     "不允许使用此对话的文件夹 {path}。{reason}",

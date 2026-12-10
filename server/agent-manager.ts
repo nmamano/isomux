@@ -2108,8 +2108,8 @@ export function createAgentManager(deps: ManagerDeps) {
     // unwind. What keeps the pair safe is narrower than "nothing can fail",
     // though - it is that every step newConversation runs BEFORE the engine
     // change is deliberately non-throwing: emitQueueUpdate does no disk I/O,
-    // persistQueueState is the best-effort wrapper, and persistSessionTopic's
-    // I/O errors are swallowed inside load/saveSessionsMap. Let any of them
+    // persistQueueState is the best-effort wrapper, and persistSessionTopic
+    // logs its I/O errors inside updateSessionsMap. Let any of them
     // start propagating and this branch half-applies - the new name lands, the
     // engine does not - and then it needs the snapshot/revert treatment the
     // normal path gets. Pinned by "a failing session-topic write does NOT

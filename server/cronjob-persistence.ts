@@ -19,11 +19,13 @@ import {
   readdirSync,
 } from "fs";
 import type { Cronjob, CronjobRun, LogEntry } from "../shared/types.ts";
+import { errMessage } from "../shared/errors.ts";
 import {
   prepareLogEntry,
   atomicWriteFileSync,
   refineResumeCostBase,
   setResumeCostBase,
+  usageNotSavedError,
   type PersistedUsage,
   type RestoredCostUSD,
 } from "./persistence.ts";
@@ -283,16 +285,43 @@ type RunSessionsMap = Record<
   }
 >;
 
+// Mirror of readSessionsMap (agent side): a missing file is {}; any other
+// read or parse error throws.
+function readRunSessionsMap(jobId: string, runId: string): RunSessionsMap {
+  const file = sessionsMapFile(jobId, runId);
+  if (!existsSync(file)) return {};
+  return JSON.parse(readFileSync(file, "utf-8")) as RunSessionsMap;
+}
+
+// For readers that show the map: a read error logs and gives {}.
 export function loadRunSessionsMap(
   jobId: string,
   runId: string,
 ): RunSessionsMap {
   try {
-    const file = sessionsMapFile(jobId, runId);
-    if (!existsSync(file)) return {};
-    return JSON.parse(readFileSync(file, "utf-8")) as RunSessionsMap;
-  } catch {
+    return readRunSessionsMap(jobId, runId);
+  } catch (err) {
+    console.error(
+      `Failed to read run sessions map ${jobId}/${runId}: ${errMessage(err)}`,
+    );
     return {};
+  }
+}
+
+// Mirror of updateSessionsMap (agent side): a failed read saves nothing.
+function updateRunSessionsMap(
+  jobId: string,
+  runId: string,
+  change: (map: RunSessionsMap) => boolean | void,
+): boolean {
+  try {
+    const map = readRunSessionsMap(jobId, runId);
+    if (change(map) === false) return false;
+    saveRunSessionsMap(jobId, runId, map);
+    return true;
+  } catch (err) {
+    console.error(`Failed to update run sessions map ${jobId}/${runId}:`, err);
+    return false;
   }
 }
 
@@ -310,27 +339,28 @@ export function ensureRunSessionClaudeConfigDir(
   sessionId: string,
   root: string,
 ): string {
-  const map = loadRunSessionsMap(jobId, runId);
-  const existing = map[sessionId];
-  if (existing?.claudeConfigDir) return existing.claudeConfigDir;
-  map[sessionId] = {
-    ...(existing ?? { topic: null, lastModified: Date.now() }),
-    claudeConfigDir: root,
-  };
-  saveRunSessionsMap(jobId, runId, map);
-  return root;
+  let pinned = root;
+  updateRunSessionsMap(jobId, runId, (map) => {
+    const existing = map[sessionId];
+    if (existing?.claudeConfigDir) {
+      pinned = existing.claudeConfigDir;
+      return false;
+    }
+    map[sessionId] = {
+      ...(existing ?? { topic: null, lastModified: Date.now() }),
+      claudeConfigDir: root,
+    };
+  });
+  return pinned;
 }
 
+// Throws when the save fails.
 function saveRunSessionsMap(jobId: string, runId: string, map: RunSessionsMap) {
-  try {
-    mkdirSync(runDir(jobId, runId), { recursive: true });
-    atomicWriteFileSync(
-      sessionsMapFile(jobId, runId),
-      JSON.stringify(map, null, 2),
-    );
-  } catch (err) {
-    console.error(`Failed to save run sessions map ${jobId}/${runId}:`, err);
-  }
+  mkdirSync(runDir(jobId, runId), { recursive: true });
+  atomicWriteFileSync(
+    sessionsMapFile(jobId, runId),
+    JSON.stringify(map, null, 2),
+  );
 }
 
 // Mirror of persistSessionFork (agent side) for cronjob runs. Records that
@@ -343,28 +373,42 @@ export function persistRunSessionFork(
   forkedFrom: string,
   forkMessageId: string,
 ) {
-  const map = loadRunSessionsMap(jobId, runId);
-  const existing = map[sessionId] ?? { topic: null, lastModified: 0 };
-  map[sessionId] = {
-    ...existing,
-    topic: existing.topic ?? null,
-    lastModified: Date.now(),
-    forkedFrom,
-    forkMessageId,
-  };
-  saveRunSessionsMap(jobId, runId, map);
+  updateRunSessionsMap(jobId, runId, (map) => {
+    const existing = map[sessionId] ?? { topic: null, lastModified: 0 };
+    map[sessionId] = {
+      ...existing,
+      topic: existing.topic ?? null,
+      lastModified: Date.now(),
+      forkedFrom,
+      forkMessageId,
+    };
+  });
 }
 
 // Mirror of rollSessionUsageOnResume (agent side): roll the current-run usage
 // into the prior-runs accumulator before the resume call, and record the cost
-// a resumed Claude process counts on from (`restoredCostUSD`).
+// a resumed Claude process counts on from (`restoredCostUSD`). A failed read
+// or save throws, and the resume stops, as on the agent side.
 export function rollRunSessionUsageOnResume(
   jobId: string,
   runId: string,
   sessionId: string,
   restoredCostUSD: RestoredCostUSD = null,
 ) {
-  const map = loadRunSessionsMap(jobId, runId);
+  try {
+    rollRunSessionUsage(jobId, runId, sessionId, restoredCostUSD);
+  } catch (err) {
+    throw usageNotSavedError(err);
+  }
+}
+
+function rollRunSessionUsage(
+  jobId: string,
+  runId: string,
+  sessionId: string,
+  restoredCostUSD: RestoredCostUSD,
+) {
+  const map = readRunSessionsMap(jobId, runId);
   const existing = map[sessionId];
   if (!existing) return;
   const baseChanged = setResumeCostBase(existing, restoredCostUSD);
@@ -409,10 +453,10 @@ export function setRunRestoredResumeCost(
   sessionId: string,
   restoredCostUSD: number,
 ): void {
-  const map = loadRunSessionsMap(jobId, runId);
-  const existing = map[sessionId];
-  if (existing && refineResumeCostBase(existing, restoredCostUSD))
-    saveRunSessionsMap(jobId, runId, map);
+  updateRunSessionsMap(jobId, runId, (map) => {
+    const existing = map[sessionId];
+    return !!existing && refineResumeCostBase(existing, restoredCostUSD);
+  });
 }
 
 export function accumulateRunSessionUsage(
@@ -423,50 +467,50 @@ export function accumulateRunSessionUsage(
   runCostUSD: number,
   accounting?: { costMode?: "turn"; usageId?: string },
 ): void {
-  const map = loadRunSessionsMap(jobId, runId);
-  const existing = map[sessionId] ?? { topic: null, lastModified: 0 };
-  const prev = existing.usage;
-  const isTurnCost = accounting?.costMode === "turn";
-  // Keep only the latest key, atomically with its totals. Resume preserves it.
-  if (
-    isTurnCost &&
-    accounting.usageId &&
-    existing.lastAccountedUsageId === accounting.usageId
-  )
-    return;
-  const next: PersistedUsage = {
-    inputTokens: (prev?.inputTokens ?? 0) + turnTokens.inputTokens,
-    outputTokens: (prev?.outputTokens ?? 0) + turnTokens.outputTokens,
-    cacheReadInputTokens:
-      (prev?.cacheReadInputTokens ?? 0) + turnTokens.cacheReadInputTokens,
-    cacheCreationInputTokens:
-      (prev?.cacheCreationInputTokens ?? 0) +
-      turnTokens.cacheCreationInputTokens,
-    costUSD: 0,
-  };
-  let resumeCostBaseUSD = existing.resumeCostBaseUSD;
-  if (isTurnCost) next.costUSD = (prev?.costUSD ?? 0) + runCostUSD;
-  else {
-    // As accumulateSessionUsage: with a resume base, re-anchor instead of
-    // going down; without one, cumulative cost overwrites.
-    const counted = prev?.costUSD ?? 0;
+  updateRunSessionsMap(jobId, runId, (map) => {
+    const existing = map[sessionId] ?? { topic: null, lastModified: 0 };
+    const prev = existing.usage;
+    const isTurnCost = accounting?.costMode === "turn";
+    // Keep only the latest key, atomically with its totals. Resume preserves it.
     if (
-      resumeCostBaseUSD !== undefined &&
-      runCostUSD - resumeCostBaseUSD < counted
+      isTurnCost &&
+      accounting.usageId &&
+      existing.lastAccountedUsageId === accounting.usageId
     )
-      resumeCostBaseUSD = runCostUSD - counted;
-    next.costUSD = runCostUSD - (resumeCostBaseUSD ?? 0);
-  }
-  map[sessionId] = {
-    ...existing,
-    ...(resumeCostBaseUSD !== undefined ? { resumeCostBaseUSD } : {}),
-    usage: next,
-    lastModified: Date.now(),
-    ...(isTurnCost && accounting.usageId
-      ? { lastAccountedUsageId: accounting.usageId }
-      : {}),
-  };
-  saveRunSessionsMap(jobId, runId, map);
+      return false;
+    const next: PersistedUsage = {
+      inputTokens: (prev?.inputTokens ?? 0) + turnTokens.inputTokens,
+      outputTokens: (prev?.outputTokens ?? 0) + turnTokens.outputTokens,
+      cacheReadInputTokens:
+        (prev?.cacheReadInputTokens ?? 0) + turnTokens.cacheReadInputTokens,
+      cacheCreationInputTokens:
+        (prev?.cacheCreationInputTokens ?? 0) +
+        turnTokens.cacheCreationInputTokens,
+      costUSD: 0,
+    };
+    let resumeCostBaseUSD = existing.resumeCostBaseUSD;
+    if (isTurnCost) next.costUSD = (prev?.costUSD ?? 0) + runCostUSD;
+    else {
+      // As accumulateSessionUsage: with a resume base, re-anchor instead of
+      // going down; without one, cumulative cost overwrites.
+      const counted = prev?.costUSD ?? 0;
+      if (
+        resumeCostBaseUSD !== undefined &&
+        runCostUSD - resumeCostBaseUSD < counted
+      )
+        resumeCostBaseUSD = runCostUSD - counted;
+      next.costUSD = runCostUSD - (resumeCostBaseUSD ?? 0);
+    }
+    map[sessionId] = {
+      ...existing,
+      ...(resumeCostBaseUSD !== undefined ? { resumeCostBaseUSD } : {}),
+      usage: next,
+      lastModified: Date.now(),
+      ...(isTurnCost && accounting.usageId
+        ? { lastAccountedUsageId: accounting.usageId }
+        : {}),
+    };
+  });
 }
 
 // False when the write failed; the error is logged here. Only the run-message

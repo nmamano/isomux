@@ -4944,6 +4944,8 @@ Cosas que puedes hacer por él:
     "Este agente se ejecuta como el usuario del sistema {user}, que no puede abrir su carpeta {path}. Esta carpeta está dentro de la carpeta personal o de datos de la oficina, o contiene una de ellas: compartirla permitiría a {user} leer los archivos de la oficina. Haz clic en el nombre del agente en la cabecera de la vista del registro para elegir otra carpeta.",
   "systemEntries.memberSkillUnreadable":
     "No se pudo leer la habilidad de proyecto /{name} de la carpeta de este agente.",
+  "systemEntries.usageNotSaved":
+    "No se puede leer ni guardar el uso de esta conversación: {error}",
   "systemEntries.folderNotAllowed":
     "Este agente no puede iniciarse en su carpeta. {reason}",
   "systemEntries.resumeFolderNotAllowed":

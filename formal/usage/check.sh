@@ -106,8 +106,7 @@ check_witness() {
 }
 
 # The expected violation of each model; none for a model that must hold.
-# Findings (README.md): MCClaudeRollFail and
-# MCClaudeRollFailDrops F2, MCReadFailDrops F3. Mutants: each wrong version
+# Findings (README.md): MCClaudeRefineFail F4. Mutants: each wrong version
 # must break its property.
 declare -A expects=(
   [Trace]=""
@@ -120,9 +119,9 @@ declare -A expects=(
   [MCCodexFaults]=""
   [MCOpenCodeFaults]=""
   [MCClaudeUnreadable]=""
-  [MCClaudeRollFail]=CountedOnce
-  [MCClaudeRollFailDrops]=LifetimeNeverDrops
-  [MCReadFailDrops]=LifetimeNeverDrops
+  [MCClaudeIOFail]=""
+  [MCClaudeRefineFail]=CountedOnce
+  [MCClaudeRefineFailSafe]=""
   [MutNoBase]=NoDoubleCount
   [MutNoMin]=CountedOnce
   [MutNoRefine]=CountedOnce
@@ -131,12 +130,16 @@ declare -A expects=(
   [MutNoDedupe]=NoDoubleCount
   [MutCodexNoBaseline]=NoDoubleCount
   [MutForkBase]=CountedOnce
+  [MutReadWipes]=LifetimeNeverDrops
+  [MutRollGoesOn]=CountedOnce
+  [MutRollGoesOnDrops]=LifetimeNeverDrops
 )
 models=(Trace MCClaude MCCodex MCOpenCode MCCodexWriteFail MCOpenCodeWriteFail
   MCClaudeFaults MCCodexFaults MCOpenCodeFaults
-  MCClaudeUnreadable MCClaudeRollFail MCClaudeRollFailDrops MCReadFailDrops
+  MCClaudeUnreadable MCClaudeIOFail MCClaudeRefineFail
+  MCClaudeRefineFailSafe
   MutNoBase MutNoMin MutNoRefine MutLastReportedNoBase MutRollKeepsCur MutNoDedupe
-  MutCodexNoBaseline MutForkBase)
+  MutCodexNoBaseline MutForkBase MutReadWipes MutRollGoesOn MutRollGoesOnDrops)
 # <witness cfg>:<witness>
 witnesses=(
   MCWitness:W_RefineRestored MCWitness:W_RefineMinReported
@@ -144,7 +147,8 @@ witnesses=(
   MCWitness:W_RollLastReported MCWitness:W_RollZeroSkip MCWitness:W_RollMoves
   MCWitness:W_AccBased MCWitness:W_AccReanchor MCWitness:W_Lost
   MCWitness:W_KillPastCostState MCWitness:W_Fork MCWitness:W_Fresh
-  MCWitness:W_AccWriteFail MCWitness:W_RollWriteFail
+  MCWitness:W_AccWriteFail MCWitness:W_AccReadFail
+  MCWitness:W_RollWriteFail MCWitness:W_RollReadFail
   MCWitness:W_ForkCounts MCWitnessCodex:W_ForkCounts
   MCWitnessOpenCode:W_ForkCounts
   MCWitnessCodex:W_AccReplay MCWitnessCodex:W_CodexResumedTokens

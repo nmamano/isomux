@@ -200,6 +200,50 @@ describe("planPrune (transcripts)", () => {
     expect(skipCount(plan, "fork-ancestor")).toBe(2);
   });
 
+  // Task d3401bdb: loadSessionsMap is the strict reader and throws when an
+  // agent's sessions.json cannot be read. Without the map, a fork ancestor
+  // looks like any old session, so that agent's transcripts must all stay; the
+  // other agents still prune.
+  it("spares every transcript of an agent whose sessions map cannot be read", () => {
+    const logs = fourOldSessions();
+    writeAged(join(logs, "agent-b", "b-old.jsonl"), "b".repeat(10), 400);
+    const policy = { olderThanDays: 30, keepPerAgent: 0 };
+    const unreadable = (agentId: string) => {
+      if (agentId === "agent-a") throw new Error("EIO: sessions.json");
+      return {};
+    };
+    const plan = planPrune(
+      "transcripts",
+      policy,
+      deps(logs, { loadSessionsMap: unreadable }),
+    );
+    expect(plan.candidates.map((c) => c.path)).toEqual(["agent-b/b-old.jsonl"]);
+
+    // The map reads at plan time and fails in apply's fresh plan. A fork made
+    // since the plan can have turned a candidate into an ancestor, so none of
+    // that agent's candidates go.
+    let failing = false;
+    const d = deps(logs, {
+      loadSessionsMap: (agentId): Record<string, { forkedFrom?: string }> => {
+        if (failing && agentId === "agent-a") throw new Error("EIO");
+        return agentId === "agent-a" ? { newest: { forkedFrom: "third" } } : {};
+      },
+    });
+    const planned = planPrune("transcripts", policy, d);
+    expect(planned.candidates.map((c) => c.path).sort()).toEqual([
+      "agent-a/newest.jsonl",
+      "agent-a/oldest.jsonl",
+      "agent-a/second.jsonl",
+      "agent-b/b-old.jsonl",
+    ]);
+    failing = true;
+    const result = applyPrune(planned, d);
+    expect(result.deleted).toBe(1);
+    expect(existsSync(join(logs, "agent-b", "b-old.jsonl"))).toBe(false);
+    for (const name of ["newest", "second", "third", "oldest"])
+      expect(existsSync(join(logs, "agent-a", `${name}.jsonl`))).toBe(true);
+  });
+
   it("ignores sessions.json and anything that is not a .jsonl", () => {
     const logs = join(tempDir(), "logs");
     writeAged(join(logs, "agent-a", "old.jsonl"), "x".repeat(10), 90);

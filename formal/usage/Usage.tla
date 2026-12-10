@@ -25,8 +25,9 @@ CONSTANTS
     LoseReports,  \* a report can be lost while its process runs
     Kills,        \* a process can be killed (no cost-state written at its end)
     Unreadable,   \* a resume can fail to read the Claude transcript
-    WriteFail,    \* a sessions.json write can fail (saveSessionsMap logs it)
-    ReadFail,     \* the load of a write can return {} (loadSessionsMap)
+    WriteFail,    \* a sessions.json save can fail
+    ReadFail,     \* the read of a write can fail (readSessionsMap throws)
+    RefineFail,   \* the refine's write can fail too (finding F4)
     Redeliver,    \* OpenCode can report a turn's completion again
     Mutant        \* "none", or the name of one wrong version (README.md)
 
@@ -68,20 +69,29 @@ SumOver(f) ==
 \* The entries on disk, as LLifetime reads them.
 Present == [s \in {x \in Sessions : led[x] # Absent} |-> led[s]]
 
-\* The outcomes of one sessions.json write.
+\* The outcomes of one sessions.json write: its read fails, or its save.
 Outcomes == {"ok"} \cup (IF WriteFail THEN {"fail"} ELSE {})
-                   \cup (IF ReadFail THEN {"wipe"} ELSE {})
+                   \cup (IF ReadFail THEN {"readFail"} ELSE {})
 
-\* The disk after a write of s, whose load gave `existing`, that writes `l`.
-\* "wipe": the load gave {}, so only s's entry is saved.
+\* The outcomes of the refine's write. Its failure is finding F4: the base
+\* stays the last report, above the cost the CLI restores (README.md).
+RefineOutcomes == IF RefineFail THEN Outcomes ELSE {"ok"}
+
+\* A write whose read failed saves nothing (updateSessionsMap). Mutant
+\* "ReadWipes": the read gives {} and the write saves only s's entry, as
+\* before task d3401bdb.
+Wipes(outcome) == outcome = "readFail" /\ Mutant = "ReadWipes"
+Saved(outcome) == outcome = "ok" \/ Wipes(outcome)
+
+\* The disk after a write of s that writes `l`.
 Write(outcome, s, l) ==
     CASE outcome = "ok"   -> [led EXCEPT ![s] = l]
-      [] outcome = "fail" -> led
-      [] outcome = "wipe" -> [x \in Sessions |-> IF x = s THEN l ELSE Absent]
+      [] Wipes(outcome)   -> [x \in Sessions |-> IF x = s THEN l ELSE Absent]
+      [] OTHER            -> led
 
 \* The ledger a write of s starts from.
 Loaded(outcome, s) ==
-    IF outcome = "wipe" \/ led[s] = Absent THEN EmptyLedger ELSE led[s]
+    IF Wipes(outcome) \/ led[s] = Absent THEN EmptyLedger ELSE led[s]
 
 Init ==
     /\ led = [s \in Sessions |-> Absent]
@@ -149,13 +159,25 @@ RefineTags(l, s) ==
     IN (IF cs[s] > 0 /\ cs[s] <= lastReported THEN {"refineRestored"} ELSE {})
        \cup (IF cs[s] > lastReported THEN {"refineMinReported"} ELSE {})
 
-Roll(s, outcome) ==
-    IF led[s] = Absent \/ outcome = "wipe"
-    THEN led  \* the load found no entry: nothing is written
-    ELSE Write(outcome, s, RollLedger(led[s]))
+\* The roll saves: s has an entry and the roll changes it.
+RollSaves(s) == led[s] # Absent /\ RollLedger(led[s]) # led[s]
 
-\* The disk d after the refine of s. Its own write: a load that gives {}
-\* finds no entry and writes nothing, as a failed write.
+\* The roll throws, and the start stops (rollSessionUsageOnResume): its read
+\* fails, or it saves and the save fails. Mutant "RollGoesOn": the start
+\* goes on, as before task d3401bdb.
+RollStops(s, outcome) ==
+    /\ Mutant # "RollGoesOn"
+    /\ \/ outcome = "readFail"
+       \/ outcome = "fail" /\ RollSaves(s)
+
+Roll(s, outcome) ==
+    IF outcome = "ok" /\ RollSaves(s)
+    THEN [led EXCEPT ![s] = RollLedger(led[s])]
+    ELSE led
+
+\* The disk d after the refine of s. Its own write: a read or a save that
+\* fails saves nothing (also before task d3401bdb: the lenient load gave {},
+\* which has no entry to refine).
 Refine(d, s, outcome) ==
     IF d[s] = Absent \/ outcome # "ok" THEN d
     ELSE [d EXCEPT ![s] = RefineLedger(d[s], s)]
@@ -172,22 +194,23 @@ Refines == Engine = "claude" /\ Mutant \notin {"NoBase", "NoRefine"}
 \* and the engine's error starts a new conversation. The refine runs only
 \* for a start that runs, with its own write outcome.
 Start(s, readable, outcome, refineOutcome, fails) ==
+    LET stops == s \in hadRun /\ RollStops(s, outcome)
+        refines == s \in hadRun /\ Refines /\ ~fails /\ ~stops
+    IN
     /\ alive = None
     /\ s \in created
     /\ starts < MaxStarts
     /\ readable \in (IF Engine = "claude" /\ Unreadable THEN BOOLEAN ELSE {TRUE})
     /\ (s \in hadRun /\ ~readable) => fails
-    /\ (~(s \in hadRun /\ Refines /\ ~fails)) => refineOutcome = "ok"
+    /\ ~refines => refineOutcome = "ok"
     /\ starts' = starts + 1
     /\ IF s \in hadRun
        THEN LET rolled == Roll(s, outcome)
-                refines == Refines /\ ~fails
             IN /\ led' = IF refines THEN Refine(rolled, s, refineOutcome)
                          ELSE rolled
                /\ seen' = seen \cup RollTags(IF led[s] = Absent THEN EmptyLedger
                                              ELSE led[s])
-                            \cup (IF outcome # "ok" /\ led[s] # Absent
-                                  THEN {"rollWrite-" \o outcome} ELSE {})
+                            \cup (IF stops THEN {"rollStop-" \o outcome} ELSE {})
                             \cup (IF refines /\ rolled[s] # Absent
                                   THEN RefineTags(rolled[s], s) ELSE {})
                             \cup (IF refines /\ refineOutcome # "ok"
@@ -195,7 +218,7 @@ Start(s, readable, outcome, refineOutcome, fails) ==
                                   THEN {"refineWrite-" \o refineOutcome} ELSE {})
                             \cup (IF ~readable THEN {"unreadable"} ELSE {})
        ELSE UNCHANGED <<led, seen>>
-    /\ IF fails
+    /\ IF fails \/ stops
        THEN UNCHANGED <<alive, pc, reached, lastCum, resumedProc, baselineSet, pend>>
        ELSE /\ alive' = s
             \* The CLI counts on from the session's last cost-state; spend
@@ -212,7 +235,7 @@ Start(s, readable, outcome, refineOutcome, fails) ==
                                        uid |-> NoId, dTok |-> 0, dCost |-> 0,
                                        replay |-> TRUE]}
                           ELSE {None})
-    /\ hadRun' = hadRun \cup (IF fails THEN {} ELSE {s})
+    /\ hadRun' = hadRun \cup (IF fails \/ stops THEN {} ELSE {s})
     /\ UNCHANGED <<created, forkOf, dup, cs, tTotal>>
     /\ UNCHANGED <<spentTok, spentCost, gapTok, gapCost, forkBase, turns>>
 
@@ -275,20 +298,21 @@ Accumulate(r, outcome) ==
        /\ seen' = seen \cup AccTags(l, r)
                        \cup (IF outcome # "ok" THEN {"accWrite-" \o outcome} ELSE {})
 
-\* The report reaches the server. A failed write loses the turn's tokens
-\* and a turn cost for good; a cumulative cost is carried by the next one.
+\* The report reaches the server. A write that saves nothing loses the
+\* turn's tokens and a turn cost for good; a cumulative cost is carried by
+\* the next one.
 Deliver(outcome) ==
     /\ pend # None
     /\ outcome \in Outcomes
     /\ Accumulate(pend, outcome)
-    /\ reached' = IF Engine = "claude" /\ outcome # "fail"
+    /\ reached' = IF Engine = "claude" /\ Saved(outcome)
                   THEN [reached EXCEPT ![alive] = pend.cost] ELSE reached
-    /\ gapTok' = gapTok + (IF outcome = "fail" THEN pend.dTok ELSE 0)
-    /\ gapCost' = gapCost + (IF outcome = "fail" /\ pend.mode = "turn"
+    /\ gapTok' = gapTok + (IF ~Saved(outcome) THEN pend.dTok ELSE 0)
+    /\ gapCost' = gapCost + (IF ~Saved(outcome) /\ pend.mode = "turn"
                              THEN pend.dCost ELSE 0)
     \* `lost`: the gap above holds this turn until a later delivery counts it.
     /\ dup' = IF Engine = "opencode" /\ ~pend.replay
-              THEN [dup EXCEPT ![alive] = [r |-> pend, lost |-> outcome = "fail"]]
+              THEN [dup EXCEPT ![alive] = [r |-> pend, lost |-> ~Saved(outcome)]]
               ELSE dup
     /\ pend' = None
     /\ UNCHANGED <<created, hadRun, forkOf, alive, pc, cs, tTotal, lastCum,
@@ -387,7 +411,7 @@ NewSession(fork, outcome) ==
     /\ UNCHANGED <<spentTok, spentCost, gapTok, gapCost, turns, starts>>
 
 Next ==
-    \/ \E s \in Sessions, r \in BOOLEAN, o \in Outcomes, ro \in Outcomes,
+    \/ \E s \in Sessions, r \in BOOLEAN, o \in Outcomes, ro \in RefineOutcomes,
           f \in BOOLEAN :
           Start(s, r, o, ro, f)
     \/ \E tok \in Values, c \in Values : Turn(tok, c)
@@ -471,7 +495,10 @@ W_KillPastCostState == W("killPastCostState")
 W_Fork == W("fork")
 W_Fresh == W("fresh")
 W_AccWriteFail == W("accWrite-fail")
-W_RollWriteFail == W("rollWrite-fail")
+W_AccReadFail == W("accWrite-readFail")
+\* A roll whose save or read fails stops the start.
+W_RollWriteFail == W("rollStop-fail")
+W_RollReadFail == W("rollStop-readFail")
 \* A fork's own turn is counted in its ledger.
 W_ForkCounts ==
     ~(forkOf[S2] # None /\ led[S2] # Absent

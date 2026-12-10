@@ -69,6 +69,7 @@
 import { join, resolve, sep, dirname } from "path";
 import { readdirSync, lstatSync, realpathSync, rmSync, unlinkSync } from "fs";
 import { removeMemberShareFile } from "./member-share-files.ts";
+import { errMessage } from "../shared/errors.ts";
 import {
   lstat as lstatAsync,
   readdir as readdirAsync,
@@ -131,7 +132,9 @@ export interface PruneDeps {
   // that window the complement would strip the recency floor from every live
   // agent. An agent the wiring cannot prove killed keeps its floor.
   killedAgentIds: ReadonlySet<string>;
-  // server/persistence.ts loadSessionsMap, narrowed to what pruning needs.
+  // server/persistence.ts readSessionsMap, narrowed to what pruning needs.
+  // It throws when the map cannot be read: the agent's transcripts are then
+  // all spared, since any of them can be a fork's ancestor.
   loadSessionsMap(agentId: string): Record<string, { forkedFrom?: string }>;
   // Attachment filenames owed to messages still sitting in this agent's queue,
   // or NULL when the queue state could not be determined.
@@ -444,8 +447,17 @@ function planTranscripts(
     const keepNewest = deps.killedAgentIds.has(agentId)
       ? 0
       : policy.keepPerAgent;
+    let sessions: Record<string, { forkedFrom?: string }>;
+    try {
+      sessions = deps.loadSessionsMap(agentId);
+    } catch (err) {
+      console.error(
+        `Prune spares ${agentId}: its sessions map: ${errMessage(err)}`,
+      );
+      continue;
+    }
     const forkAncestors = new Set<string>();
-    for (const meta of Object.values(deps.loadSessionsMap(agentId))) {
+    for (const meta of Object.values(sessions)) {
       if (meta?.forkedFrom) forkAncestors.add(meta.forkedFrom);
     }
 

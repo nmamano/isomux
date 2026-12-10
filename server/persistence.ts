@@ -1,5 +1,10 @@
 import { redactLogEntry, redactSecretText } from "./log-redaction.ts";
-import { renderLogText, type LogPart } from "../shared/i18n/log-message.ts";
+import {
+  msg,
+  renderLogText,
+  type LogPart,
+} from "../shared/i18n/log-message.ts";
+import { LocalizedError } from "./localized-error.ts";
 import { translatorFor } from "../shared/i18n/translate.ts";
 import { SUPPORTED_LANGUAGES } from "../shared/languages.ts";
 import type { RoomPet } from "../shared/pets.ts";
@@ -368,26 +373,52 @@ type SessionsMap = Record<
   }
 >;
 
+// The agent's sessions map. A missing file is {}; any other read or parse
+// error throws. Every write reads through this one: a write after a failed
+// read would save a map without the agent's other sessions.
+export function readSessionsMap(agentId: string): SessionsMap {
+  const filePath = join(LOGS_DIR, agentId, "sessions.json");
+  if (!existsSync(filePath)) return {};
+  return JSON.parse(readFileSync(filePath, "utf-8")) as SessionsMap;
+}
+
+// For readers that show the map: a read error logs and gives {}.
 export function loadSessionsMap(agentId: string): SessionsMap {
   try {
-    const filePath = join(LOGS_DIR, agentId, "sessions.json");
-    if (!existsSync(filePath)) return {};
-    return JSON.parse(readFileSync(filePath, "utf-8")) as SessionsMap;
-  } catch {
+    return readSessionsMap(agentId);
+  } catch (err) {
+    console.error(
+      `Failed to read sessions map of ${agentId}: ${errMessage(err)}`,
+    );
     return {};
   }
 }
 
+// Throws when the save fails.
 function saveSessionsMap(agentId: string, map: SessionsMap) {
+  const agentDir = join(LOGS_DIR, agentId);
+  mkdirSync(agentDir, { recursive: true });
+  atomicWriteFileSync(
+    join(agentDir, "sessions.json"),
+    JSON.stringify(map, null, 2),
+  );
+}
+
+// Read, change and save the map. `change` returns false when it changed
+// nothing, and nothing is saved. A failed read or save logs and returns
+// false; a failed read saves nothing.
+function updateSessionsMap(
+  agentId: string,
+  change: (map: SessionsMap) => boolean | void,
+): boolean {
   try {
-    const agentDir = join(LOGS_DIR, agentId);
-    mkdirSync(agentDir, { recursive: true });
-    atomicWriteFileSync(
-      join(agentDir, "sessions.json"),
-      JSON.stringify(map, null, 2),
-    );
+    const map = readSessionsMap(agentId);
+    if (change(map) === false) return false;
+    saveSessionsMap(agentId, map);
+    return true;
   } catch (err) {
-    console.error("Failed to save sessions map:", err);
+    console.error(`Failed to update sessions map of ${agentId}:`, err);
+    return false;
   }
 }
 
@@ -398,15 +429,15 @@ function persistSessionFirstUserMessage(
 ) {
   const preview = sessionMessagePreview(content);
   if (!preview) return;
-  const map = loadSessionsMap(agentId);
-  const existing = map[sessionId];
-  if (existing?.firstUserMessage) return;
-  map[sessionId] = {
-    ...(existing ?? { topic: null, lastModified: 0 }),
-    firstUserMessage: preview,
-    lastModified: existing?.lastModified ?? Date.now(),
-  };
-  saveSessionsMap(agentId, map);
+  updateSessionsMap(agentId, (map) => {
+    const existing = map[sessionId];
+    if (existing?.firstUserMessage) return false;
+    map[sessionId] = {
+      ...(existing ?? { topic: null, lastModified: 0 }),
+      firstUserMessage: preview,
+      lastModified: existing?.lastModified ?? Date.now(),
+    };
+  });
 }
 
 const LEGACY_SESSION_PREVIEW_BYTES = 64 * 1024;
@@ -433,14 +464,13 @@ export function persistSessionTopic(
   sessionId: string,
   topic: string | null,
 ) {
-  const map = loadSessionsMap(agentId);
-  const existing = map[sessionId];
-  map[sessionId] = {
-    ...existing,
-    topic,
-    lastModified: Date.now(),
-  };
-  saveSessionsMap(agentId, map);
+  updateSessionsMap(agentId, (map) => {
+    map[sessionId] = {
+      ...map[sessionId],
+      topic,
+      lastModified: Date.now(),
+    };
+  });
 }
 
 // The stored summary and its marker, or null when the session has none. A
@@ -471,7 +501,8 @@ export function loadSessionSummaryState(
 
 // Store a summary write. Keeps lastModified as it is, so a write never moves
 // a session in the resume picker or the logs index. Writes nothing and returns
-// false when the agent's log directory or the session's entry is gone.
+// false when the agent's log directory or the session's entry is gone, or the
+// map cannot be read or saved.
 export function persistSessionSummary(
   agentId: string,
   sessionId: string,
@@ -480,17 +511,16 @@ export function persistSessionSummary(
   // saveSessionsMap creates the directory: a write that lands after the
   // agent's logs are gone must not recreate them.
   if (!existsSync(join(LOGS_DIR, agentId))) return false;
-  const map = loadSessionsMap(agentId);
-  const existing = map[sessionId];
-  if (!existing) return false;
-  map[sessionId] = {
-    ...existing,
-    summary: write.summary,
-    summaryThroughEntryId: write.throughEntryId,
-    summaryAt: write.at,
-  };
-  saveSessionsMap(agentId, map);
-  return true;
+  return updateSessionsMap(agentId, (map) => {
+    const existing = map[sessionId];
+    if (!existing) return false;
+    map[sessionId] = {
+      ...existing,
+      summary: write.summary,
+      summaryThroughEntryId: write.throughEntryId,
+      summaryAt: write.at,
+    };
+  });
 }
 
 // Persist the cwd a session runs in. Source of truth for per-session cwd; the
@@ -501,10 +531,10 @@ export function persistSessionCwd(
   sessionId: string,
   cwd: string,
 ) {
-  const map = loadSessionsMap(agentId);
-  const existing = map[sessionId] ?? { topic: null, lastModified: 0 };
-  map[sessionId] = { ...existing, cwd, lastModified: Date.now() };
-  saveSessionsMap(agentId, map);
+  updateSessionsMap(agentId, (map) => {
+    const existing = map[sessionId] ?? { topic: null, lastModified: 0 };
+    map[sessionId] = { ...existing, cwd, lastModified: Date.now() };
+  });
 }
 
 // Read a session's stored cwd. Returns null when the session has no recorded
@@ -528,16 +558,20 @@ export function ensureSessionCwd(
   sessionId: string,
   fallbackCwd: string,
 ): string {
-  const map = loadSessionsMap(agentId);
-  const existing = map[sessionId];
-  if (existing?.cwd) return existing.cwd;
-  map[sessionId] = {
-    ...(existing ?? { topic: null, lastModified: 0 }),
-    cwd: fallbackCwd,
-    lastModified: existing?.lastModified ?? Date.now(),
-  };
-  saveSessionsMap(agentId, map);
-  return fallbackCwd;
+  let cwd = fallbackCwd;
+  updateSessionsMap(agentId, (map) => {
+    const existing = map[sessionId];
+    if (existing?.cwd) {
+      cwd = existing.cwd;
+      return false;
+    }
+    map[sessionId] = {
+      ...(existing ?? { topic: null, lastModified: 0 }),
+      cwd: fallbackCwd,
+      lastModified: existing?.lastModified ?? Date.now(),
+    };
+  });
+  return cwd;
 }
 
 // Stamp each listed session that has no manager yet with `manager`, creating
@@ -549,18 +583,19 @@ export function stampSessionManagers(
   sessionIds: readonly string[],
   manager: { userId: string | null; name: string | null },
 ): void {
-  const map = loadSessionsMap(agentId);
-  let changed = false;
-  for (const sessionId of sessionIds) {
-    const existing = map[sessionId];
-    if (existing?.manager) continue;
-    map[sessionId] = {
-      ...(existing ?? { topic: null, lastModified: Date.now() }),
-      manager,
-    };
-    changed = true;
-  }
-  if (changed) saveSessionsMap(agentId, map);
+  updateSessionsMap(agentId, (map) => {
+    let changed = false;
+    for (const sessionId of sessionIds) {
+      const existing = map[sessionId];
+      if (existing?.manager) continue;
+      map[sessionId] = {
+        ...(existing ?? { topic: null, lastModified: Date.now() }),
+        manager,
+      };
+      changed = true;
+    }
+    return changed;
+  });
 }
 
 // The manager a session was born under, or undefined when it was born under
@@ -584,15 +619,19 @@ export function ensureSessionClaudeConfigDir(
   sessionId: string,
   root: string,
 ): string {
-  const map = loadSessionsMap(agentId);
-  const existing = map[sessionId];
-  if (existing?.claudeConfigDir) return existing.claudeConfigDir;
-  map[sessionId] = {
-    ...(existing ?? { topic: null, lastModified: Date.now() }),
-    claudeConfigDir: root,
-  };
-  saveSessionsMap(agentId, map);
-  return root;
+  let pinned = root;
+  updateSessionsMap(agentId, (map) => {
+    const existing = map[sessionId];
+    if (existing?.claudeConfigDir) {
+      pinned = existing.claudeConfigDir;
+      return false;
+    }
+    map[sessionId] = {
+      ...(existing ?? { topic: null, lastModified: Date.now() }),
+      claudeConfigDir: root,
+    };
+  });
+  return pinned;
 }
 
 // A conversation moved to another account folder
@@ -604,14 +643,14 @@ export function setSessionClaudeConfigDir(
   sessionId: string,
   root: string | null,
 ): void {
-  const map = loadSessionsMap(agentId);
-  const entry = {
-    ...(map[sessionId] ?? { topic: null, lastModified: Date.now() }),
-  };
-  if (root === null) delete entry.claudeConfigDir;
-  else entry.claudeConfigDir = root;
-  map[sessionId] = entry;
-  saveSessionsMap(agentId, map);
+  updateSessionsMap(agentId, (map) => {
+    const entry = {
+      ...(map[sessionId] ?? { topic: null, lastModified: Date.now() }),
+    };
+    if (root === null) delete entry.claudeConfigDir;
+    else entry.claudeConfigDir = root;
+    map[sessionId] = entry;
+  });
 }
 
 // The engine config a session runs under. Mirrors the per-session cwd model:
@@ -657,17 +696,17 @@ export function stampSessionEngineConfig(
   sessionId: string,
   cfg: SessionEngineConfig,
 ) {
-  const map = loadSessionsMap(agentId);
-  const existing = map[sessionId] ?? { topic: null, lastModified: 0 };
-  map[sessionId] = {
-    ...existing,
-    agentType: cfg.agentType,
-    modelFamily: cfg.modelFamily,
-    effort: cfg.effort,
-    permissionMode: cfg.permissionMode,
-    codexSandbox: cfg.codexSandbox,
-  };
-  saveSessionsMap(agentId, map);
+  updateSessionsMap(agentId, (map) => {
+    const existing = map[sessionId] ?? { topic: null, lastModified: 0 };
+    map[sessionId] = {
+      ...existing,
+      agentType: cfg.agentType,
+      modelFamily: cfg.modelFamily,
+      effort: cfg.effort,
+      permissionMode: cfg.permissionMode,
+      codexSandbox: cfg.codexSandbox,
+    };
+  });
 }
 
 // One-time backfill: stamp the agent's CURRENT engine config onto every session
@@ -684,22 +723,23 @@ export function backfillSessionEngineConfigs(
   agentId: string,
   cfg: SessionEngineConfig,
 ) {
-  const map = loadSessionsMap(agentId);
-  let changed = false;
-  for (const sid of Object.keys(map)) {
-    const e = map[sid];
-    if (e.agentType) continue;
-    map[sid] = {
-      ...e,
-      agentType: cfg.agentType,
-      modelFamily: cfg.modelFamily,
-      effort: cfg.effort,
-      permissionMode: cfg.permissionMode,
-      codexSandbox: cfg.codexSandbox,
-    };
-    changed = true;
-  }
-  if (changed) saveSessionsMap(agentId, map);
+  updateSessionsMap(agentId, (map) => {
+    let changed = false;
+    for (const sid of Object.keys(map)) {
+      const e = map[sid];
+      if (e.agentType) continue;
+      map[sid] = {
+        ...e,
+        agentType: cfg.agentType,
+        modelFamily: cfg.modelFamily,
+        effort: cfg.effort,
+        permissionMode: cfg.permissionMode,
+        codexSandbox: cfg.codexSandbox,
+      };
+      changed = true;
+    }
+    return changed;
+  });
 }
 
 export function persistSessionFork(
@@ -712,17 +752,17 @@ export function persistSessionFork(
   // session's cwd at fork time, so a fork keeps working in the same directory.
   cwd: string,
 ) {
-  const map = loadSessionsMap(agentId);
-  const existing = map[sessionId] ?? { topic: null, lastModified: 0 };
-  map[sessionId] = {
-    ...existing,
-    topic,
-    cwd,
-    lastModified: Date.now(),
-    forkedFrom,
-    forkMessageId,
-  };
-  saveSessionsMap(agentId, map);
+  updateSessionsMap(agentId, (map) => {
+    const existing = map[sessionId] ?? { topic: null, lastModified: 0 };
+    map[sessionId] = {
+      ...existing,
+      topic,
+      cwd,
+      lastModified: Date.now(),
+      forkedFrom,
+      forkMessageId,
+    };
+  });
 }
 
 // Accumulate a turn's usage into the session's current-run bucket. Token
@@ -735,52 +775,52 @@ export function accumulateSessionUsage(
   runCostUSD: number,
   accounting?: { costMode?: "turn"; usageId?: string },
 ): void {
-  const map = loadSessionsMap(agentId);
-  const existing = map[sessionId] ?? { topic: null, lastModified: 0 };
-  const prev = existing.usage;
-  const isTurnCost = accounting?.costMode === "turn";
-  // Keep only the latest key, atomically with its totals. Resume preserves it.
-  if (
-    isTurnCost &&
-    accounting.usageId &&
-    existing.lastAccountedUsageId === accounting.usageId
-  )
-    return;
-  const next: PersistedUsage = {
-    inputTokens: (prev?.inputTokens ?? 0) + turnTokens.inputTokens,
-    outputTokens: (prev?.outputTokens ?? 0) + turnTokens.outputTokens,
-    cacheReadInputTokens:
-      (prev?.cacheReadInputTokens ?? 0) + turnTokens.cacheReadInputTokens,
-    cacheCreationInputTokens:
-      (prev?.cacheCreationInputTokens ?? 0) +
-      turnTokens.cacheCreationInputTokens,
-    costUSD: 0,
-  };
-  let resumeCostBaseUSD = existing.resumeCostBaseUSD;
-  if (isTurnCost) next.costUSD = (prev?.costUSD ?? 0) + runCostUSD;
-  else {
-    // After a resume with a known base, a cumulative cost never goes down
-    // within the run. A report below what the run already counted means the
-    // backend counted on from a lower base than recorded: re-anchor so only
-    // later growth counts. Without a base, cumulative cost overwrites.
-    const counted = prev?.costUSD ?? 0;
+  updateSessionsMap(agentId, (map) => {
+    const existing = map[sessionId] ?? { topic: null, lastModified: 0 };
+    const prev = existing.usage;
+    const isTurnCost = accounting?.costMode === "turn";
+    // Keep only the latest key, atomically with its totals. Resume preserves it.
     if (
-      resumeCostBaseUSD !== undefined &&
-      runCostUSD - resumeCostBaseUSD < counted
+      isTurnCost &&
+      accounting.usageId &&
+      existing.lastAccountedUsageId === accounting.usageId
     )
-      resumeCostBaseUSD = runCostUSD - counted;
-    next.costUSD = runCostUSD - (resumeCostBaseUSD ?? 0);
-  }
-  map[sessionId] = {
-    ...existing,
-    ...(resumeCostBaseUSD !== undefined ? { resumeCostBaseUSD } : {}),
-    usage: next,
-    lastModified: Date.now(),
-    ...(isTurnCost && accounting.usageId
-      ? { lastAccountedUsageId: accounting.usageId }
-      : {}),
-  };
-  saveSessionsMap(agentId, map);
+      return false;
+    const next: PersistedUsage = {
+      inputTokens: (prev?.inputTokens ?? 0) + turnTokens.inputTokens,
+      outputTokens: (prev?.outputTokens ?? 0) + turnTokens.outputTokens,
+      cacheReadInputTokens:
+        (prev?.cacheReadInputTokens ?? 0) + turnTokens.cacheReadInputTokens,
+      cacheCreationInputTokens:
+        (prev?.cacheCreationInputTokens ?? 0) +
+        turnTokens.cacheCreationInputTokens,
+      costUSD: 0,
+    };
+    let resumeCostBaseUSD = existing.resumeCostBaseUSD;
+    if (isTurnCost) next.costUSD = (prev?.costUSD ?? 0) + runCostUSD;
+    else {
+      // After a resume with a known base, a cumulative cost never goes down
+      // within the run. A report below what the run already counted means the
+      // backend counted on from a lower base than recorded: re-anchor so only
+      // later growth counts. Without a base, cumulative cost overwrites.
+      const counted = prev?.costUSD ?? 0;
+      if (
+        resumeCostBaseUSD !== undefined &&
+        runCostUSD - resumeCostBaseUSD < counted
+      )
+        resumeCostBaseUSD = runCostUSD - counted;
+      next.costUSD = runCostUSD - (resumeCostBaseUSD ?? 0);
+    }
+    map[sessionId] = {
+      ...existing,
+      ...(resumeCostBaseUSD !== undefined ? { resumeCostBaseUSD } : {}),
+      usage: next,
+      lastModified: Date.now(),
+      ...(isTurnCost && accounting.usageId
+        ? { lastAccountedUsageId: accounting.usageId }
+        : {}),
+    };
+  });
 }
 
 // Called at resume time to roll the current-run usage into the prior-runs
@@ -789,12 +829,37 @@ export function accumulateSessionUsage(
 // cumulative cost counts on from (setRestoredResumeCost): it becomes
 // `resumeCostBaseUSD`, which the next run's cumulative costs subtract (see
 // RestoredCostUSD).
+//
+// A failed read or save throws (usageNotSaved), and the resume must stop: a
+// new process whose roll was not saved would overwrite the previous run's
+// cost, or count the restored cost again.
 export function rollSessionUsageOnResume(
   agentId: string,
   sessionId: string,
   restoredCostUSD: RestoredCostUSD = null,
 ) {
-  const map = loadSessionsMap(agentId);
+  try {
+    rollSessionUsage(agentId, sessionId, restoredCostUSD);
+  } catch (err) {
+    throw usageNotSavedError(err);
+  }
+}
+
+// The error that stops a resume whose usage roll could not be read or saved.
+// Shared with the cron-run mirror (server/cronjob-persistence.ts).
+export function usageNotSavedError(err: unknown): LocalizedError {
+  return new LocalizedError(
+    msg("systemEntries.usageNotSaved", { error: errMessage(err) }),
+    { cause: err },
+  );
+}
+
+function rollSessionUsage(
+  agentId: string,
+  sessionId: string,
+  restoredCostUSD: RestoredCostUSD,
+) {
+  const map = readSessionsMap(agentId);
   const existing = map[sessionId];
   if (!existing) return;
   const baseChanged = setResumeCostBase(existing, restoredCostUSD);
@@ -834,16 +899,17 @@ export function rollSessionUsageOnResume(
 
 // The cost a resumed Claude CLI restores, read after the roll on the agent's
 // host and before the run's first report: the base becomes the lower of it
-// and the last reported total. No-op once the run has usage.
+// and the last reported total. No-op once the run has usage. A failed read or
+// save logs and saves nothing: the base stays the last reported total.
 export function setRestoredResumeCost(
   agentId: string,
   sessionId: string,
   restoredCostUSD: number,
 ): void {
-  const map = loadSessionsMap(agentId);
-  const existing = map[sessionId];
-  if (existing && refineResumeCostBase(existing, restoredCostUSD))
-    saveSessionsMap(agentId, map);
+  updateSessionsMap(agentId, (map) => {
+    const existing = map[sessionId];
+    return !!existing && refineResumeCostBase(existing, restoredCostUSD);
+  });
 }
 
 // The refine of setRestoredResumeCost and its cron-run mirror
@@ -968,7 +1034,14 @@ export function listAgentSessions(agentId: string): {
         };
       })
       .sort((a, b) => b.lastModified - a.lastModified);
-    if (backfilledPreview) saveSessionsMap(agentId, sessionsMap);
+    // A failed read gave {}: no entry, so no backfill and no save.
+    if (backfilledPreview) {
+      try {
+        saveSessionsMap(agentId, sessionsMap);
+      } catch (err) {
+        console.error(`Failed to save sessions map of ${agentId}:`, err);
+      }
+    }
     return sessions;
   } catch {
     return [];

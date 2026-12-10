@@ -7,7 +7,7 @@ import { engineSessionsRoot } from "./engine-session-store.ts";
 import { AsksUnavailableError } from "./asks.ts";
 import { STATE_ROOT } from "./config.ts";
 import { agentManager, askStore, storageRoots } from "./office-managers.ts";
-import { loadSessionsMap, peekMessageQueuesRaw } from "./persistence.ts";
+import { readSessionsMap, peekMessageQueuesRaw } from "./persistence.ts";
 import type { RouteHandler } from "./routes/executor.ts";
 import {
   StorageBusyError,
@@ -147,7 +147,8 @@ export function createStorageOps(applied: () => void): StorageOps {
           .filter((id): id is string => id !== null),
       ),
       killedAgentIds: agentManager.getKilledAgentIds(),
-      loadSessionsMap: (agentId) => loadSessionsMap(agentId),
+      // The strict read: a map that cannot be read spares the agent.
+      loadSessionsMap: (agentId) => readSessionsMap(agentId),
       queuedAttachments: (agentId) =>
         queued === null ? null : (queued.get(agentId) ?? new Set<string>()),
     };

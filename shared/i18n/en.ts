@@ -4827,6 +4827,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "This agent runs as the OS user {user}, which cannot open its folder {path}. This folder is in the office's home or data folder, or contains one of them: sharing it would let {user} read the office's files. Click the agent name in the log view header to pick another folder.",
   "systemEntries.memberSkillUnreadable":
     "The project skill /{name} could not be read from this agent's folder.",
+  "systemEntries.usageNotSaved":
+    "Cannot read or save the usage of this conversation: {error}",
   "systemEntries.folderNotAllowed":
     "This agent cannot start in its folder. {reason}",
   "systemEntries.resumeFolderNotAllowed":

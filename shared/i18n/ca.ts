@@ -4947,6 +4947,8 @@ Coses que pots fer per ell:
     "Aquest agent s'executa com l'usuari del sistema {user}, que no pot obrir la seva carpeta {path}. Aquesta carpeta és dins de la carpeta personal o de dades de l'oficina, o en conté una: compartir-la permetria a {user} llegir els fitxers de l'oficina. Fes clic al nom de l'agent a la capçalera de la vista del registre per triar una altra carpeta.",
   "systemEntries.memberSkillUnreadable":
     "No s'ha pogut llegir l'habilitat de projecte /{name} de la carpeta d'aquest agent.",
+  "systemEntries.usageNotSaved":
+    "No es pot llegir ni desar l'ús d'aquesta conversa: {error}",
   "systemEntries.folderNotAllowed":
     "Aquest agent no es pot iniciar a la seva carpeta. {reason}",
   "systemEntries.resumeFolderNotAllowed":
