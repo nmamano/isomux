@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   OfficeOrigins,
+  chromeStorePage,
   officeAppSignIn,
   officePageRefused,
 } from "./browser-office-gate";
@@ -100,4 +101,49 @@ test("the app sign-in hop is exactly /auth/app on a known office", () => {
   ];
   for (const [url, hop] of cases)
     expect({ url, hop: officeAppSignIn(url, offices) }).toEqual({ url, hop });
+});
+
+// Task 13dd1400: Chrome keeps extensions off every page of its store hosts
+// and their sub-domains (extension_urls::IsWebstoreDomain, a host match);
+// the session tests own what browser control does with such a page.
+test("a Chrome Web Store page is any http(s) page on a store host or its sub-domain", () => {
+  const cases: [url: string, store: boolean][] = [
+    ["https://chromewebstore.google.com/", true],
+    [
+      "https://chromewebstore.google.com/detail/x/abcdefghijklmnop?hl=en#y",
+      true,
+    ],
+    ["https://chrome.google.com/webstore/devconsole", true],
+    // Chrome matches the host, not the /webstore path.
+    ["https://chrome.google.com/", true],
+    ["https://chrome.google.com/intl/en/", true],
+    ["https://sub.chromewebstore.google.com/", true],
+    ["https://a.b.chrome.google.com/x", true],
+    // The host after URL normalisation.
+    ["HTTPS://ChromeWebStore.Google.COM/x", true],
+    ["https://chromewebstore%2Egoogle.com/", true],
+    ["https://chromewebstore.google.com./", true],
+    ["http://chromewebstore.google.com/", true],
+    ["https://chromewebstore.google.com:8443/", true],
+    ["https://user:pw@chrome.google.com/webstore", true],
+    // Lookalikes.
+    ["https://chromewebstore.google.com../", false],
+    ["https://chromewebstore.google.com.evil.example/", false],
+    ["https://evilchromewebstore.google.com/", false],
+    ["https://xchrome.google.com/webstore", false],
+    ["https://google.com/", false],
+    ["https://www.google.com/chrome/", false],
+    ["https://chromewebstore.google.com@evil.example/", false],
+    ["https://evil.example/?u=https://chromewebstore.google.com/", false],
+    ["https://evil.example/chromewebstore.google.com/", false],
+    // Not an http(s) page.
+    ["ws://chromewebstore.google.com/", false],
+    ["ftp://chrome.google.com/webstore", false],
+    ["chrome://extensions", false],
+    ["about:blank", false],
+    ["not a url", false],
+    ["", false],
+  ];
+  for (const [url, store] of cases)
+    expect({ url, store: chromeStorePage(url) }).toEqual({ url, store });
 });

@@ -788,6 +788,57 @@ test("a goto to a known office is refused before any navigation", async () => {
   }
 });
 
+// Task 13dd1400: Chrome keeps extensions off Chrome Web Store pages, and its
+// refusal reaches the agent as the bare action_failed. The session knows the
+// URL before it acts, so it fails a goto there at once with its own reason.
+// The stand-in page fails every goto as Chrome fails one on a store page.
+const STORE_REFUSAL =
+  "page.goto: Protocol error (Page.navigate): The extensions gallery cannot be scripted.";
+
+test("a goto to a Chrome Web Store page fails before any navigation, with its own reason", async () => {
+  const h = await gateSession();
+  try {
+    await h.warm();
+    h.page.onGoto = async () => {
+      throw new Error(STORE_REFUSAL);
+    };
+    // The enabling case: the same Chrome failure on a goto the session
+    // cannot recognise reaches the page and gives the bare action_failed.
+    const bare = await h.sessions.run("agent", {
+      action: "goto",
+      url: "https://other.test/x",
+    });
+    expect(h.page.gotos).toEqual(["https://other.test/x"]);
+    expect(bare).toMatchObject({
+      ok: false,
+      status: 500,
+      code: "action_failed",
+    });
+    for (const url of [
+      "https://chrome.google.com/webstore/devconsole",
+      "https://chromewebstore.google.com/",
+    ]) {
+      const result = await h.sessions.run("agent", { action: "goto", url });
+      expect({ url, result }).toEqual({
+        url,
+        result: {
+          ok: false,
+          status: 500,
+          code: "action_failed",
+          error: expect.any(String),
+        },
+      });
+      expect((result as { error: string }).error).not.toBe(
+        (bare as { error: string }).error,
+      );
+    }
+    // Nothing more reached the page.
+    expect(h.page.gotos).toEqual(["https://other.test/x"]);
+  } finally {
+    h.stop();
+  }
+});
+
 // Task 6bc36bc6: Chrome commits its error page after page.goto throws a
 // network error, and a goto sent at once met that commit. The failed goto
 // returns after the main frame's commit (an event: page.url() may already be
@@ -930,6 +981,52 @@ test("an open whose goto fails closes the new tab and returns the goto's error",
         (m) => m.method === "detach" && m.assignment === h.grant(),
       )?.params,
     ).toEqual({ close: true });
+    expect(h.service.bridge.targets("member", "agent")).toEqual([]);
+  } finally {
+    h.stop();
+  }
+});
+
+test("an open to a Chrome Web Store page makes no tab and fails with its own reason", async () => {
+  const h = await gateSession(5000, true);
+  try {
+    h.page.onGoto = async () => {
+      throw new Error(STORE_REFUSAL);
+    };
+    // The enabling case: an open whose goto Chrome fails this way makes a
+    // tab and gives the bare action_failed.
+    const bare = await h.sessions.run("agent", {
+      action: "open",
+      url: `${SITE}/page`,
+    });
+    expect(bare).toMatchObject({
+      ok: false,
+      status: 500,
+      code: "action_failed",
+    });
+    expect(h.commands.filter((m) => m.method === "open")).toHaveLength(1);
+    expect(h.page.gotos).toEqual([`${SITE}/page`]);
+    for (const url of [
+      "https://chromewebstore.google.com/detail/x/abcdefghijklmnopabcdefghijklmnop",
+      "https://chrome.google.com/webstore/devconsole",
+    ]) {
+      const result = await h.sessions.run("agent", { action: "open", url });
+      expect({ url, result }).toEqual({
+        url,
+        result: {
+          ok: false,
+          status: 500,
+          code: "action_failed",
+          error: expect.any(String),
+        },
+      });
+      expect((result as { error: string }).error).not.toBe(
+        (bare as { error: string }).error,
+      );
+    }
+    // No tab was made and nothing reached the page.
+    expect(h.commands.filter((m) => m.method === "open")).toHaveLength(1);
+    expect(h.page.gotos).toEqual([`${SITE}/page`]);
     expect(h.service.bridge.targets("member", "agent")).toEqual([]);
   } finally {
     h.stop();

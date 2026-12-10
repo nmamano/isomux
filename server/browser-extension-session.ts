@@ -66,7 +66,11 @@ import {
   commitsErrorPage,
   errorPageWaitMs,
 } from "./browser-extension-bridge-helpers";
-import { httpOrigin, officePageRefused } from "./browser-office-gate";
+import {
+  chromeStorePage,
+  httpOrigin,
+  officePageRefused,
+} from "./browser-office-gate";
 import {
   EXTENSION_MUTE_PACKAGE,
   extensionOutdated,
@@ -129,6 +133,8 @@ const failure = (
 ): BrowserResult => ({ ok: false, status: 500, code, error });
 const OFFICE_REFUSED =
   'Browser control refuses an Isomux office page that the member who offered this tab did not offer. Go to another page, or ask that member to offer a tab that shows this page. If that tab already shows as offered, they must turn Use this tab off and on again for it. The new offer has a new target: use action "tabs" to find it.';
+const STORE_REFUSED =
+  "Chrome does not let extensions act on Chrome Web Store pages. Ask the member to do this step in Chrome.";
 // The page data of a refused office page never reaches the agent: no url,
 // title, text, snapshot, screenshot or dialog.
 const officeRefused = (): BrowserResult => ({
@@ -711,6 +717,7 @@ export class ExtensionBrowserSessions {
     const url = params.url!.href;
     if (officePageRefused(url, undefined, bridge.offices.all()))
       return officeRefused();
+    if (chromeStorePage(url)) return failure("action_failed", STORE_REFUSED);
     const opened = await bridge.open(member, agent, params.browser);
     if (!opened.ok) {
       // Without a browser named, open tries every browser of the manager
@@ -869,6 +876,8 @@ export class ExtensionBrowserSessions {
       )
     )
       return officeRefused();
+    if (params.action === "goto" && chromeStorePage(params.url!.href))
+      return failure("action_failed", STORE_REFUSED);
     if (params.action === "close") {
       this.end(key);
       connection.revoke(agent, target);

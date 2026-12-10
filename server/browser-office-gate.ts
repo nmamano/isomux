@@ -1,6 +1,7 @@
-// Browser control may not take an agent to an Isomux office page that the
-// member did not offer. Every office response carries this header; the bridge
-// learns office origins from it.
+// Pages browser control refuses before it acts. An agent may not go to an
+// Isomux office page that the member did not offer: every office response
+// carries this header, and the bridge learns office origins from it. Chrome
+// does not let extensions act on Chrome Web Store pages.
 import { httpOrigin } from "../shared/browser-extension-protocol";
 
 export { httpOrigin };
@@ -22,6 +23,23 @@ export function officePageRefused(
     origin !== (offerOrigin && httpOrigin(offerOrigin))
   );
 }
+
+/** True when url is an http(s) page that Chrome keeps extensions off: a
+ * Chrome Web Store host (extension_urls::IsWebstoreDomain in Chromium). */
+export function chromeStorePage(url: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+  const host = parsed.hostname.replace(/\.$/, "");
+  return CHROME_STORE_HOSTS.some(
+    (store) => host === store || host.endsWith(`.${store}`),
+  );
+}
+const CHROME_STORE_HOSTS = ["chrome.google.com", "chromewebstore.google.com"];
 
 /** True when url is the app sign-in hop (APP_MINT_PATH) of a known office:
  * its pathname is exactly that path. */
