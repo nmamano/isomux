@@ -3091,8 +3091,9 @@ const demoApps: (AppWire & { canManage: true })[] = demoAppFixtures.map(
 
 // The WhatsApp chats and rows the whatsapp-route ask's card reads (task
 // 0b53ff37). No phone is linked in the demo, so the Integrations card shows
-// none of them; the ask's card lists the two AntiFeed beta groups, and one
-// already goes to Dev PM, so Apply moves it.
+// none of them. The ask names the AntiFeed Beta Testers group, so its card
+// matches that one chat and Apply is ready; Beta Feedback already goes to
+// Dev PM.
 const DEMO_WA_TESTERS = "120363000000000001@g.us";
 const DEMO_WA_FEEDBACK = "120363000000000002@g.us";
 const demoWhatsAppChats: WhatsAppChatSeen[] = [
@@ -3283,7 +3284,7 @@ let demoAsks: AskMemberWire[] | null = null;
 const DEMO_UNKNOWN_EMAIL_ASK = "dea0ac0c";
 // Jonas's work address: he is a member with no sign-in email yet, and his
 // post in the AntiFeed Support room chat says why he typed it.
-const DEMO_UNKNOWN_EMAIL = "jonas@antifeed.example";
+const DEMO_UNKNOWN_EMAIL = "jonas@antifeed.com";
 
 function demoAskEntries(): AskMemberWire[] {
   if (demoAsks) return demoAsks;
@@ -3346,8 +3347,8 @@ function demoAskEntries(): AskMemberWire[] {
       link: "/integrations/mcp",
       options: ["Done"],
     },
-    // An action ask (task 0b53ff37): a WhatsApp chat routed to Support. Two
-    // chats match, so the card asks the viewer to pick one.
+    // An action ask (task 0b53ff37): a WhatsApp chat routed to Support. One
+    // chat matches, so Apply is ready.
     {
       id: "dea0ac09",
       agentId: "demo-support",
@@ -3358,7 +3359,7 @@ function demoAskEntries(): AskMemberWire[] {
       updatedAt: now - 2 * 60_000,
       step: {
         kind: "whatsapp-route",
-        chatName: "AntiFeed Beta",
+        chatName: "AntiFeed Beta Testers",
         agentId: "demo-support",
       },
     },

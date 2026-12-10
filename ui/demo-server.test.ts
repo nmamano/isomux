@@ -46,6 +46,11 @@ import { demoAppMockContent } from "./demo-app.ts";
 import { addRawListener, removeRawListener } from "./ws.ts";
 import { isomuxRequestForToolCall } from "./log-view/tool-call-groups.ts";
 import { isActionStep } from "../shared/action-steps.ts";
+import {
+  whatsappChatMatches,
+  type WhatsAppChatSeen,
+  type WhatsAppRoute,
+} from "../shared/whatsapp.ts";
 
 function sumBucket(rows: UsageBucketWire[]): UsageBucketWire {
   return rows.reduce(
@@ -369,6 +374,46 @@ describe("demo asks", () => {
       };
     });
     expect(inInbox).toEqual(opened.map(({ id, chat }) => ({ id, ask: chat })));
+  });
+
+  // Task 5f45d0a6: a whatsapp-route ask names one chat, so its card matches
+  // only that chat (the card's rule: the seen chats and the rows that match
+  // the step) and Apply is ready without a pick.
+  it("matches each whatsapp-route ask to the one chat its prompt names", async () => {
+    const { mod, asks } = await freshDemo("asks-wa");
+    const seen = (await mod.demoApi(
+      "GET",
+      "/api/whatsapp/chats",
+    )) as WhatsAppChatSeen[];
+    const rows = (await mod.demoApi(
+      "GET",
+      "/api/whatsapp/routes",
+    )) as WhatsAppRoute[];
+    const waAsks = asks.filter((a) => a.step?.kind === "whatsapp-route");
+    // The condition this test needs: the demo seeds such an ask.
+    expect(waAsks.length).toBeGreaterThan(0);
+    const got = waAsks.map((a) => {
+      const step = a.step as { chatName: string; phone?: string };
+      const matched = new Set<string>();
+      for (const c of seen)
+        if (whatsappChatMatches(c, step)) matched.add(c.chat);
+      for (const r of rows) {
+        const s = seen.find((c) => c.chat === r.chat);
+        if (whatsappChatMatches(r, step) || (s && whatsappChatMatches(s, step)))
+          matched.add(r.chat);
+      }
+      const names = [...matched].map(
+        (chat) => seen.find((c) => c.chat === chat)?.name ?? chat,
+      );
+      return {
+        id: a.id,
+        matches: names.length,
+        named: names.every((n) => a.prompt.includes(n)),
+      };
+    });
+    expect(got).toEqual(
+      waAsks.map((a) => ({ id: a.id, matches: 1, named: true })),
+    );
   });
 });
 
