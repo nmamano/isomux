@@ -6004,12 +6004,18 @@ function isProtectedRelativeCandidate(filePath: string): boolean {
     .some((segment) => segment === ".isomux");
 }
 
-function denyMissingCwd(toolName: string, filePath: string): PolicyDecision {
+/** writer: the command that writes to the target, when it is one of its
+ *  words (not a redirect). */
+function denyMissingCwd(
+  toolName: string,
+  filePath: string,
+  writer?: string,
+): PolicyDecision {
   return deny(
     `BLOCKED by Isomux safety hooks\n\n` +
       `Reason: Isomux could not resolve the relative path because the tool call ` +
       `did not include a non-empty absolute agent cwd.\n\n` +
-      `${toolName} target: ${filePath}\n\n` +
+      `${toolName} target: ${filePath}${writtenBy(writer)}\n\n` +
       `Tell the member that the safety hook received a missing or invalid cwd, ` +
       `and use an absolute write target.`,
   );
@@ -8480,12 +8486,19 @@ function denyUnreadValue(command: string): PolicyDecision {
   );
 }
 
+/** The target line's note on the command that writes to the target. */
+function writtenBy(writer: string | undefined): string {
+  return writer === undefined ? "" : ` (written by \`${writer}\`)`;
+}
+
 /** movedBy: the command name word (as written) that alone left the
- *  directory unknown. */
+ *  directory unknown. writer: the command that writes to the target, when
+ *  it is one of its words (not a redirect). */
 function denyShellPath(
   filePath: string,
   nonLiteral: boolean,
   movedBy?: string,
+  writer?: string,
 ): PolicyDecision {
   const named = !nonLiteral && movedBy !== undefined;
   return deny(
@@ -8495,7 +8508,7 @@ function denyShellPath(
         : named
           ? `Reason: Isomux could not resolve the relative write target because the command named by \`${movedBy}\` may change the shell directory.\n\n`
           : `Reason: Isomux could not resolve the relative write target after a shell directory change.\n\n`) +
-      `Bash target: ${filePath}\n\n` +
+      `Bash target: ${filePath}${writtenBy(writer)}\n\n` +
       `Tell the member which shell target could not be resolved, and use an absolute write target` +
       (named ? ` or a literal command name.` : `.`),
   );
@@ -8574,23 +8587,29 @@ function shellWriteFlow(
   // A write target passes only when the hook knows every value bash can give
   // it. bash expands braces, then parameters and ~, then globs. A value the
   // hook does not know (command output, unknownReference) fails closed; a
-  // glob is denied when some path it can match would be denied.
-  const checkTarget = (target: ShellWord, directories: DirectorySet) => {
+  // glob is denied when some path it can match would be denied. writer:
+  // the command that writes to the target, when it is one of its words; a
+  // refusal names it.
+  const checkTarget = (
+    target: ShellWord,
+    directories: DirectorySet,
+    writer?: string,
+  ) => {
     if (!target.dynamic) {
-      checkExpansion(target, target.text, false, directories);
+      checkExpansion(target, target.text, false, directories, writer);
       return;
     }
     if (target.outputAt?.length) {
-      decision = denyShellPath(target.text, true);
+      decision = denyShellPath(target.text, true, undefined, writer);
       return;
     }
     const texts = expandWordBraces(target.text);
     if (!texts) {
-      decision = denyShellPath(target.text, true);
+      decision = denyShellPath(target.text, true, undefined, writer);
       return;
     }
     for (const text of texts) {
-      checkExpansion(target, text, texts.length > 1, directories);
+      checkExpansion(target, text, texts.length > 1, directories, writer);
       if (decision) return;
     }
   };
@@ -8600,6 +8619,7 @@ function shellWriteFlow(
     text: string,
     braced: boolean,
     directories: DirectorySet,
+    writer?: string,
   ) => {
     const { state, unresolvable, unknown, expanded, results } = target.dynamic
       ? expandVariables({ text, raw: target.raw }, variables)
@@ -8616,7 +8636,7 @@ function shellWriteFlow(
       return;
     }
     if (unresolvable || unknown || tilde.unresolvable) {
-      decision = denyShellPath(target.text, true);
+      decision = denyShellPath(target.text, true, undefined, writer);
       return;
     }
     for (const result of tilde.results) {
@@ -8634,15 +8654,16 @@ function shellWriteFlow(
             ? mayNameIsomuxSegment(result.text)
             : namesIsomuxSegment(result.text)))
       ) {
-        decision = denyShellPath(target.text, true);
+        decision = denyShellPath(target.text, true, undefined, writer);
         return;
       }
       const glob = dynamic && hasGlob(result.text);
       if (glob && mayBeDotSegment(result.text)) {
-        decision = denyShellPath(target.text, true);
+        decision = denyShellPath(target.text, true, undefined, writer);
         return;
       }
-      if (checkResolved(result.text, target, directories, glob)) return;
+      if (checkResolved(result.text, target, directories, glob, false, writer))
+        return;
     }
   };
   // text is the target after expansion; messages name the target as written.
@@ -8654,6 +8675,7 @@ function shellWriteFlow(
     // A value the hook does not know passes: a directory it cannot
     // resolve is skipped, not denied.
     knownOnly = false,
+    writer?: string,
   ): boolean => {
     for (const directory of directories) {
       const resolved = resolvePath(text, directory, shell.home);
@@ -8667,7 +8689,7 @@ function shellWriteFlow(
       ) {
         decision =
           directory === null
-            ? denyMissingCwd("Bash", target.text)
+            ? denyMissingCwd("Bash", target.text, writer)
             : denyShellPath(
                 target.text,
                 Boolean(target.dynamic),
@@ -8675,6 +8697,7 @@ function shellWriteFlow(
                   !directories.has(UNKNOWN_DIRECTORY)
                   ? directory.movedBy
                   : undefined,
+                writer,
               );
         return true;
       }
@@ -8991,7 +9014,11 @@ function shellWriteFlow(
     for (const target of redirects) checkTarget(target, shellDirectories);
     const directories = runDirectories(candidate, shellDirectories);
     for (const target of writeTargets(candidate)) {
-      checkTarget(target, directories);
+      checkTarget(
+        target,
+        directories,
+        target.redirect ? undefined : candidate.name,
+      );
     }
     if (!decision)
       checkVariableFiles(
@@ -9009,6 +9036,7 @@ function shellWriteFlow(
           dynamicDirectoryTarget(directory)
             ? new Set([UNKNOWN_DIRECTORY])
             : new Set(resolveDirectory(directory.text, directories)),
+          "rsync",
         );
     // A refusal of the write targets above stands: it names the target.
     if (candidate.name === "sed" && !decision) {
@@ -9027,6 +9055,7 @@ function shellWriteFlow(
             checkTarget(
               { text: file, quoted: true, dynamic: file.includes("$") },
               directories,
+              "sed",
             );
       }
     }
