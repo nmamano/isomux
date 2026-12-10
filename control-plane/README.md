@@ -2171,7 +2171,14 @@ app's client metadata document, and the tables are in `app-access-ddl.ts`
   `reinstate_office` and `manage_billing` give `/office/<name>?confirm=cancel|uncancel|reinstate|billing`.
   The office page points at the button for that change and sends nothing on
   its own; the person's click is the confirmation, and the page makes any
-  Stripe session. The MCP layer makes no Stripe call. Service messages are in
+  Stripe session. The `license` scope lists `rename_license_office` and
+  `remove_license_office` (by the office id `get_license` gives; the same
+  `renameOfficeFor` and `removeOfficeFor` as the account page) and three
+  links to `/enterprise`: `start_license` (`?company=&plan=&seats=`, the
+  set-up form filled in), `set_seats` (`?confirm=seats&from=&to=`: the Seats
+  card shows the quote with its Confirm in the first render; a stale `from`
+  fills nothing) and `manage_license_billing` (`?confirm=billing`, standard
+  licenses only). The MCP layer makes no Stripe call. Service messages are in
   the account's language, else English (an account has no stored language
   today). Each tool call is audited `app.call` with actor `app:<grant id>` and
   the client id in the detail; the client-chosen name is never an actor.

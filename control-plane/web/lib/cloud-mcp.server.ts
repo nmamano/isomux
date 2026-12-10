@@ -17,6 +17,12 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { AppCaller, AppScope } from "../../app-access";
+import {
+  MAX_COMPANY_LENGTH,
+  MAX_OFFICE_NAME_LENGTH,
+  MAX_SEATS,
+} from "../../enterprise";
+import { MIN_SEATS } from "../../enterprise-billing";
 import { DEFAULT_LANGUAGE, type SupportedLanguageCode } from "./i18n/languages";
 import { refusalText } from "./i18n/refusal-text";
 import { translatorFor } from "./i18n/translate";
@@ -30,6 +36,8 @@ import {
   officesForAccount,
   plans,
   recordAppCallFor,
+  removeOfficeFor,
+  renameOfficeFor,
   restartOfficeFor,
   type ProgressView,
 } from "./services.server";
@@ -232,6 +240,9 @@ function buildServer(caller: AppCaller, site: string): McpServer {
               }
             : null,
           offices: view.offices.map((office) => ({
+            // The office's own random id, which the license tools take; it
+            // grants nothing without the enterprise secret.
+            id: office.id,
             name: office.name,
             members: office.members,
           })),
@@ -240,6 +251,7 @@ function buildServer(caller: AppCaller, site: string): McpServer {
     );
   }
   if (has("offices")) registerOfficeTools(server, caller, audited, site);
+  if (has("license")) registerLicenseTools(server, caller, audited, site);
   return server;
 }
 
@@ -399,6 +411,197 @@ function registerOfficeTools(
       }),
     );
   }
+}
+
+const LICENSE_OFFICE = z
+  .string()
+  .min(1)
+  .max(100)
+  .describe("The office id, as get_license gives it.");
+
+/** A refusal with no service words: a code, and the facts that go with it. */
+function refused(error: string, facts: Record<string, unknown> = {}) {
+  return {
+    isError: true,
+    content: [
+      { type: "text" as const, text: JSON.stringify({ error, ...facts }) },
+    ],
+  };
+}
+
+/** The domain's office-change refusals, as the tools name them. */
+function officeChangeRefusal(reason: "no_account" | "not_found" | "invalid") {
+  return refused(reason === "no_account" ? "no_license" : reason);
+}
+
+/** The "license" scope: an Isomux for Enterprise license's offices as tools,
+ * through the same facade functions as the account page's routes; a new
+ * license, a seat change and billing as links to the account page. */
+function registerLicenseTools(
+  server: McpServer,
+  caller: AppCaller,
+  audited: Audited,
+  site: string,
+): void {
+  const link = (path: string, params: [string, string][]) => {
+    const url = new URL(path, site);
+    for (const [name, value] of params) url.searchParams.set(name, value);
+    return json({ url: url.href });
+  };
+  const license = async () =>
+    (await enterpriseAccountFor(caller.accountId)).view;
+
+  server.registerTool(
+    "rename_license_office",
+    {
+      title: "Rename license office",
+      description:
+        "Name one office of your Isomux for Enterprise license, as it shows on the license page.",
+      inputSchema: {
+        office: LICENSE_OFFICE,
+        name: z
+          .string()
+          .min(1)
+          .max(MAX_OFFICE_NAME_LENGTH)
+          .describe("The new name."),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    audited(
+      "rename_license_office",
+      async ({ office, name }: { office: string; name: string }) => {
+        const result = await renameOfficeFor(caller.accountId, {
+          office,
+          name,
+        });
+        return result.ok
+          ? json({ renamed: true })
+          : officeChangeRefusal(result.reason);
+      },
+    ),
+  );
+
+  server.registerTool(
+    "remove_license_office",
+    {
+      title: "Remove license office",
+      description:
+        "Remove one office that was shut down from your Isomux for Enterprise license: its members stop counting toward the seats. An office that checks in again rejoins.",
+      inputSchema: { office: LICENSE_OFFICE },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    audited("remove_license_office", async ({ office }: { office: string }) => {
+      const result = await removeOfficeFor(caller.accountId, { office });
+      return result.ok
+        ? json({ removed: true })
+        : officeChangeRefusal(result.reason);
+    }),
+  );
+
+  server.registerTool(
+    "start_license",
+    {
+      title: "Start license",
+      description:
+        "A link to the Isomux for Enterprise set-up form, with the company, plan and seats filled in. The person checks them and signs the agreement there." +
+        LINK_NOTE,
+      inputSchema: {
+        company: z.string().min(1).max(MAX_COMPANY_LENGTH).optional(),
+        plan: z.enum(["monthly", "yearly"]).optional(),
+        seats: z
+          .number()
+          .int()
+          .optional()
+          .describe(`From ${MIN_SEATS} to ${MAX_SEATS}.`),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    audited(
+      "start_license",
+      async ({
+        company,
+        plan,
+        seats,
+      }: {
+        company?: string;
+        plan?: "monthly" | "yearly";
+        seats?: number;
+      }) => {
+        if (await license()) return refused("exists");
+        if (seats !== undefined && (seats < MIN_SEATS || seats > MAX_SEATS))
+          return refused("invalid", {
+            field: "seats",
+            min: MIN_SEATS,
+            max: MAX_SEATS,
+          });
+        const params: [string, string][] = [];
+        if (company !== undefined) params.push(["company", company]);
+        if (plan !== undefined) params.push(["plan", plan]);
+        if (seats !== undefined) params.push(["seats", String(seats)]);
+        return link("/enterprise", params);
+      },
+    ),
+  );
+
+  server.registerTool(
+    "set_seats",
+    {
+      title: "Set seats",
+      description:
+        "A link to the Isomux for Enterprise license page with a seat change from the current count to a new one filled in; the page shows its cost. from must be the current count (get_license seats)." +
+        LINK_NOTE,
+      inputSchema: {
+        from: z.number().int().describe("The current seat count."),
+        to: z
+          .number()
+          .int()
+          .describe(`The new seat count, from ${MIN_SEATS} to ${MAX_SEATS}.`),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    audited("set_seats", async ({ from, to }: { from: number; to: number }) => {
+      const view = await license();
+      if (!view) return refused("no_license");
+      if (view.kind === "standard" && view.signature === null)
+        return refused("not_signed");
+      if (to < MIN_SEATS || to > MAX_SEATS)
+        return refused("invalid", { min: MIN_SEATS, max: MAX_SEATS });
+      if (from !== view.seats) return refused("stale", { seats: view.seats });
+      if (to === from) return refused("unchanged");
+      return link("/enterprise", [
+        ["confirm", "seats"],
+        ["from", String(from)],
+        ["to", String(to)],
+      ]);
+    }),
+  );
+
+  server.registerTool(
+    "manage_license_billing",
+    {
+      title: "Manage license billing",
+      description:
+        "A link to the Isomux for Enterprise license page where the person sees invoices and updates the payment method. A license with a negotiated contract has no such page: its invoices come by email." +
+        LINK_NOTE,
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    audited("manage_license_billing", async () => {
+      const view = await license();
+      if (!view) return refused("no_license");
+      if (view.kind !== "standard") return refused("not_offered");
+      return link("/enterprise", [["confirm", "billing"]]);
+    }),
+  );
 }
 
 function officeSummary(office: ProgressView) {

@@ -19,6 +19,7 @@ import type { EnterpriseOfficeView, EnterpriseView } from "../../enterprise";
 import { AGREEMENT_HTML } from "../lib/enterprise-agreement-text";
 import type { SupportedLanguageCode } from "../lib/i18n/languages";
 import { translatorFor, type Translator } from "../lib/i18n/translate";
+import { AppConfirm, confirmTarget, useAppConfirm } from "./app-confirm";
 
 type T = Translator["t"];
 type Tn = Translator["tn"];
@@ -96,16 +97,23 @@ export function EnterpriseSetup({
   language,
   email,
   maxSeats,
+  initialCompany,
+  initialPlan,
+  initialSeats,
 }: {
   language: SupportedLanguageCode;
   email: string;
   maxSeats: number;
+  /** An app's link can fill these in (?company=, ?plan=, ?seats=). */
+  initialCompany?: string;
+  initialPlan?: EnterprisePlan;
+  initialSeats?: number;
 }) {
   const { t } = translatorFor(language);
-  const [company, setCompany] = useState("");
+  const [company, setCompany] = useState(initialCompany ?? "");
   const [billingEmail, setBillingEmail] = useState(email);
-  const [plan, setPlan] = useState<EnterprisePlan>("monthly");
-  const [seats, setSeats] = useState("50");
+  const [plan, setPlan] = useState<EnterprisePlan>(initialPlan ?? "monthly");
+  const [seats, setSeats] = useState(String(initialSeats ?? 50));
   const [refusal, setRefusal] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -362,6 +370,9 @@ export function EnterpriseAccount({
   pdfPath,
   maxSeats,
   maxOfficeName,
+  confirm,
+  confirmFrom,
+  confirmTo,
 }: {
   language: SupportedLanguageCode;
   view: EnterpriseView;
@@ -370,16 +381,40 @@ export function EnterpriseAccount({
   maxSeats: number;
   /** enterprise.ts MAX_OFFICE_NAME_LENGTH, from the server page. */
   maxOfficeName: number;
+  /** The ?confirm= of an app's link ("seats" or "billing"), else ignored. */
+  confirm?: string;
+  /** A seats link's from and to (?from=, ?to=). */
+  confirmFrom?: number;
+  confirmTo?: number;
 }) {
   const { t, tn } = translatorFor(language);
   const start = view.contractStart ?? now;
   // Here, not in Seats: a removed office's members leave the Seats count.
   const [inUse, setInUse] = useState(view.inUse);
+  const confirmAction =
+    confirm === "seats" || confirm === "billing" ? confirm : null;
+  const mainRef = useRef<HTMLElement>(null);
+  /** The link's change has no button on this page: not offered now. */
+  const confirmMissing = useAppConfirm(mainRef, confirmAction !== null);
   return (
-    <main lang={language}>
+    <main lang={language} ref={mainRef}>
       <h1>{t("enterprise.heading")}</h1>
       <p className="lead">{view.company}</p>
+      {confirmAction && confirmMissing && (
+        <AppConfirm
+          action={confirmAction}
+          offered={false}
+          text={t("enterprise.appConfirm.notOffered")}
+        />
+      )}
       <Seats
+        link={
+          confirmAction === "seats" &&
+          confirmFrom !== undefined &&
+          confirmTo !== undefined
+            ? { from: confirmFrom, to: confirmTo }
+            : null
+        }
         t={t}
         tn={tn}
         language={language}
@@ -398,7 +433,14 @@ export function EnterpriseAccount({
         onRemoved={(members) => setInUse((n) => Math.max(0, n - members))}
       />
       {view.secret && <Secret t={t} initial={view.secret} />}
-      <Billing t={t} language={language} view={view} start={start} now={now} />
+      <Billing
+        t={t}
+        language={language}
+        view={view}
+        start={start}
+        now={now}
+        linked={confirmAction === "billing"}
+      />
       <div className="card">
         <h2>{t("enterprise.agreementCard.heading")}</h2>
         {view.signature ? (
@@ -435,12 +477,15 @@ function Billing({
   view,
   start,
   now,
+  linked,
 }: {
   t: T;
   language: SupportedLanguageCode;
   view: EnterpriseView;
   start: number;
   now: number;
+  /** An app's link points at the portal button. */
+  linked: boolean;
 }) {
   const [refusal, setRefusal] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -501,6 +546,15 @@ function Billing({
         </p>
       )}
       <p>{t("enterprise.billing.invoices", { email: view.billingEmail })}</p>
+      {standard && linked && (
+        <AppConfirm
+          action="billing"
+          offered
+          text={t("appConfirm.offered", {
+            button: t("enterprise.billing.portal"),
+          })}
+        />
+      )}
       {standard && (
         <p>
           <button
@@ -508,6 +562,7 @@ function Billing({
             data-action="billing-portal"
             disabled={busy}
             onClick={() => void openPortal()}
+            {...confirmTarget(linked)}
           >
             {t("enterprise.billing.portal")}
           </button>
@@ -519,6 +574,7 @@ function Billing({
 }
 
 function Seats({
+  link,
   t,
   tn,
   language,
@@ -529,6 +585,8 @@ function Seats({
   inUse,
   setInUse,
 }: {
+  /** An app's link to a seat change (?confirm=seats&from=&to=). */
+  link: { from: number; to: number } | null;
   t: T;
   tn: Tn;
   language: SupportedLanguageCode;
@@ -540,9 +598,67 @@ function Seats({
   setInUse: (inUse: number) => void;
 }) {
   const [seats, setSeats] = useState(view.seats);
-  const [draft, setDraft] = useState(String(view.seats));
-  const [quote, setQuote] = useState<string | null>(null);
-  const [refusal, setRefusal] = useState<string | null>(null);
+  /** The link's from is the count now, so its change is filled in. A stale
+   * from fills nothing. */
+  const linked = link !== null && link.from === view.seats;
+  /** The cost of a change to `to`, or the reason it cannot be made; null for
+   * no change. */
+  function reviewOf(
+    to: number,
+    current: number,
+  ): { quote: string } | { refusal: string } | null {
+    if (!Number.isInteger(to) || to < MIN_SEATS || to > maxSeats)
+      return {
+        refusal: t("enterprise.invalid.seats", {
+          min: MIN_SEATS,
+          max: maxSeats,
+        }),
+      };
+    if (to === current) return null;
+    if (view.plan === "yearly" && to < current)
+      return {
+        refusal: t("enterprise.seats.yearlyDecrease", {
+          date: day(language, renewalDate(start, now)),
+        }),
+      };
+    if (to < inUse)
+      return { refusal: tn("enterprise.seats.belowInUse", inUse) };
+    // A negotiated price is not ours to compute here.
+    if (view.kind === "negotiated")
+      return { quote: tn("enterprise.seats.quoteNegotiated", to) };
+    const q = quoteSeatChange(view.plan, start, now, current, to);
+    return {
+      quote:
+        q.plan === "monthly"
+          ? q.lowering
+            ? tn("enterprise.seats.quoteMonthlyLower", to, {
+                total: usd(language, q.monthTotalUsd),
+              })
+            : tn("enterprise.seats.quoteMonthly", to, {
+                total: usd(language, q.monthTotalUsd),
+              })
+          : tn("enterprise.seats.quoteYearly", q.monthsLeft, {
+              added: q.added,
+              price: usd(language, ADDED_SEAT_MONTH_USD),
+              amount: usd(language, q.amountUsd),
+              date: day(language, q.invoicedAt),
+            }),
+    };
+  }
+  // In the first render, so the quote, its Confirm and the callout above it
+  // are in the server HTML for the app's link.
+  const [initialReview] = useState(() =>
+    linked ? reviewOf(link.to, view.seats) : null,
+  );
+  const [draft, setDraft] = useState(String(linked ? link.to : view.seats));
+  const [quote, setQuote] = useState<string | null>(
+    initialReview && "quote" in initialReview ? initialReview.quote : null,
+  );
+  const [refusal, setRefusal] = useState<string | null>(
+    initialReview && "refusal" in initialReview ? initialReview.refusal : null,
+  );
+  /** The quote on screen is the one the app's link asked for. */
+  const [fromLink, setFromLink] = useState(quote !== null);
   const [busy, setBusy] = useState(false);
 
   /** The cost of the change, or the reason it cannot be made. */
@@ -550,48 +666,11 @@ function Seats({
     event.preventDefault();
     setRefusal(null);
     setQuote(null);
-    const to = Number(draft);
-    if (!Number.isInteger(to) || to < MIN_SEATS || to > maxSeats) {
-      setRefusal(
-        t("enterprise.invalid.seats", { min: MIN_SEATS, max: maxSeats }),
-      );
-      return;
-    }
-    if (to === seats) return;
-    if (view.plan === "yearly" && to < seats) {
-      setRefusal(
-        t("enterprise.seats.yearlyDecrease", {
-          date: day(language, renewalDate(start, now)),
-        }),
-      );
-      return;
-    }
-    if (to < inUse) {
-      setRefusal(tn("enterprise.seats.belowInUse", inUse));
-      return;
-    }
-    // A negotiated price is not ours to compute here.
-    if (view.kind === "negotiated") {
-      setQuote(tn("enterprise.seats.quoteNegotiated", to));
-      return;
-    }
-    const q = quoteSeatChange(view.plan, start, now, seats, to);
-    setQuote(
-      q.plan === "monthly"
-        ? q.lowering
-          ? tn("enterprise.seats.quoteMonthlyLower", to, {
-              total: usd(language, q.monthTotalUsd),
-            })
-          : tn("enterprise.seats.quoteMonthly", to, {
-              total: usd(language, q.monthTotalUsd),
-            })
-        : tn("enterprise.seats.quoteYearly", q.monthsLeft, {
-            added: q.added,
-            price: usd(language, ADDED_SEAT_MONTH_USD),
-            amount: usd(language, q.amountUsd),
-            date: day(language, q.invoicedAt),
-          }),
-    );
+    setFromLink(false);
+    const result = reviewOf(Number(draft), seats);
+    if (!result) return;
+    if ("quote" in result) setQuote(result.quote);
+    else setRefusal(result.refusal);
   }
 
   async function confirm() {
@@ -621,6 +700,13 @@ function Seats({
       <p>
         <strong>{tn("enterprise.seats.inUse", seats, { inUse })}</strong>
       </p>
+      {link !== null && !linked && (
+        <AppConfirm
+          action="seats"
+          offered={false}
+          text={t("enterprise.seats.stale", { seats: view.seats })}
+        />
+      )}
       <form className="form enterprise-inline" onSubmit={review}>
         <label>
           {t("enterprise.seats.newCount")}{" "}
@@ -634,6 +720,7 @@ function Seats({
             onChange={(event) => {
               setDraft(event.target.value);
               setQuote(null);
+              setFromLink(false);
             }}
           />
         </label>
@@ -642,11 +729,21 @@ function Seats({
       {quote && (
         <div className="callout" data-testid="seat-quote">
           <p>{quote}</p>
+          {fromLink && (
+            <AppConfirm
+              action="seats"
+              offered
+              text={t("appConfirm.offered", {
+                button: t("enterprise.seats.confirm"),
+              })}
+            />
+          )}
           <button
             className="btn-primary"
             type="button"
             disabled={busy}
             onClick={() => void confirm()}
+            {...confirmTarget(fromLink)}
           >
             {t("enterprise.seats.confirm")}
           </button>{" "}

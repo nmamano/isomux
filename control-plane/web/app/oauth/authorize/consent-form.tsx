@@ -82,10 +82,11 @@ export function ConsentForm({
         <ul data-testid="consent-scopes">
           {scopes.includes("read") && <li>{t("consent.scopeRead")}</li>}
           {scopes.includes("offices") && <li>{t("consent.scopeOffices")}</li>}
+          {scopes.includes("license") && <li>{t("consent.scopeLicense")}</li>}
         </ul>
         <p className="note" data-testid="consent-limits">
-          {scopes.includes("offices")
-            ? t("consent.cannotOffices")
+          {scopes.includes("offices") || scopes.includes("license")
+            ? t("consent.cannotMore")
             : t("consent.cannot")}
         </p>
         {failed && (

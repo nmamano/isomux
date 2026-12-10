@@ -228,6 +228,7 @@ function AppsWithAccess({
             <div className="app-grant-note note">
               {app.scopes.includes("read") && `${t("apps.scopeRead")} · `}
               {app.scopes.includes("offices") && `${t("apps.scopeOffices")} · `}
+              {app.scopes.includes("license") && `${t("apps.scopeLicense")} · `}
               {t("apps.connected", { date: day(app.createdAt) })}
               {app.lastUsedAt !== null &&
                 ` · ${t("apps.lastUsed", { date: day(app.lastUsedAt) })}`}

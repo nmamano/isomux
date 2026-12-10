@@ -69,6 +69,8 @@ export const zh: Catalog = {
   "apps.scopeRead":
     "可以查看你的账户、你的办公室及其状态，以及你的企业版许可证",
   "apps.scopeOffices": "可以重启你的办公室，并准备由你确认的变更",
+  "apps.scopeLicense":
+    "可以重命名和移除你的许可证下的办公室，并准备由你确认的变更",
   "apps.connected": "连接于 {date}",
   "apps.lastUsed": "上次使用于 {date}",
   "apps.revoke": "撤销",
@@ -82,8 +84,10 @@ export const zh: Catalog = {
   "consent.cannot": "它不能更改任何内容。你可以在账户页面撤销它的访问权限。",
   "consent.scopeOffices":
     "重启你的办公室，并准备新办公室、取消或账单变更，由你在此确认",
-  "consent.cannotOffices":
+  "consent.cannotMore":
     "它不能更改其他任何内容。你可以在账户页面撤销它的访问权限。",
+  "consent.scopeLicense":
+    "重命名和移除你的许可证下的办公室，并准备新的许可证或席位变更，由你在此确认",
   "consent.allow": "允许",
   "consent.deny": "拒绝",
   "consent.failed": "操作未成功。请重试。",
@@ -264,7 +268,7 @@ export const zh: Catalog = {
   "office.plan.noCharge": "，不收费",
   "office.plan.periodEnds": "本期于 {date} 结束",
   "office.plan.nextInvoice": "下次发票日期为 {date}",
-  "office.appConfirm.offered":
+  "appConfirm.offered":
     "一个应用请求了此变更。要进行变更，请选择下方的“{button}”。",
   "office.appConfirm.notOffered": "一个应用请求了此办公室目前不提供的变更。",
   "office.billingPortal": "发票与付款",
@@ -432,6 +436,8 @@ export const zh: Catalog = {
     "席位数不能低于正在使用的 {count} 个席位。",
   "enterprise.seats.yearlyDecrease":
     "按年方案的席位数只能在续约时（{date}）减少。",
+  "enterprise.appConfirm.notOffered":
+    "一个应用请求了你的许可证目前不提供的变更。",
   "enterprise.seats.stale": "席位数已在此期间变为 {seats}。请重新检查此更改。",
   "enterprise.offices.heading": "办公室",
   "enterprise.offices.empty":

@@ -91,6 +91,8 @@ export const ca: Catalog = {
     "Pot veure el teu compte, les teves oficines i el seu estat, i la teva llicència Enterprise",
   "apps.scopeOffices":
     "Pot reiniciar les teves oficines i preparar canvis perquè els confirmis",
+  "apps.scopeLicense":
+    "Pot canviar el nom de les oficines de la teva llicència, treure-les i preparar canvis perquè els confirmis",
   "apps.connected": "Connectada el {date}",
   "apps.lastUsed": "Últim ús el {date}",
   "apps.revoke": "Revoca",
@@ -108,8 +110,10 @@ export const ca: Catalog = {
     "No pot canviar res. Pots revocar-ne l'accés a la pàgina del teu compte.",
   "consent.scopeOffices":
     "Reiniciar les teves oficines i preparar una oficina nova, una cancel·lació o un canvi de facturació perquè el confirmis aquí",
-  "consent.cannotOffices":
+  "consent.cannotMore":
     "No pot canviar res més. Pots revocar-ne l'accés a la pàgina del teu compte.",
+  "consent.scopeLicense":
+    "Canviar el nom de les oficines de la teva llicència i treure-les, i preparar una llicència nova o un canvi de places perquè el confirmis aquí",
   "consent.allow": "Permet",
   "consent.deny": "Denega",
   "consent.failed": "No ha funcionat. Torna-ho a provar.",
@@ -339,7 +343,7 @@ export const ca: Catalog = {
   "office.plan.noCharge": ", sense càrrec",
   "office.plan.periodEnds": "el període acaba el {date}",
   "office.plan.nextInvoice": "propera factura {date}",
-  "office.appConfirm.offered":
+  "appConfirm.offered":
     "Una app ha demanat aquest canvi. Per fer-lo, selecciona {button} a sota.",
   "office.appConfirm.notOffered":
     "Una app ha demanat un canvi que aquesta oficina no ofereix ara.",
@@ -534,6 +538,8 @@ export const ca: Catalog = {
     "El nombre de places no pot baixar de les {count} places en ús.",
   "enterprise.seats.yearlyDecrease":
     "Al pla anual, el nombre de places només baixa a la renovació, el {date}.",
+  "enterprise.appConfirm.notOffered":
+    "Una app ha demanat un canvi que la teva llicència no ofereix ara.",
   "enterprise.seats.stale":
     "El nombre de places ha canviat a {seats} mentrestant. Revisa el canvi de nou.",
   "enterprise.offices.heading": "Oficines",

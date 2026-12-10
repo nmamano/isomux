@@ -16,8 +16,8 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Store } from "./store.ts";
 
-/** The scopes this build offers. S3 adds "license". */
-export const APP_SCOPES = ["read", "offices"] as const;
+/** The scopes this build offers. */
+export const APP_SCOPES = ["read", "offices", "license"] as const;
 export type AppScope = (typeof APP_SCOPES)[number];
 
 /** Token prefix: Isomux MCP credential. */

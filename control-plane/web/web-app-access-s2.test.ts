@@ -96,8 +96,8 @@ const view: ProgressView = {
 
 let session: Session | null = null;
 let caller: AppCaller = {
-  accountId: "account-1",
-  grantId: "grant-1",
+  accountId: "account-s2",
+  grantId: "grant-s2",
   clientId: CLIENT_ID,
   scopes: ["read", "offices"],
 };
@@ -168,7 +168,7 @@ await mock.module("./lib/services.server", () => ({
     registered.includes(given),
   createAppGrantFor: async (input: { scopes: readonly AppScope[] }) => {
     grantCalls.push(input);
-    return { ok: true, code: "code-s2", grantId: "grant-1" };
+    return { ok: true, code: "code-s2", grantId: "grant-s2" };
   },
   exchangeAppCodeFor: async () => {
     tokenCalls += 1;
@@ -188,7 +188,7 @@ await mock.module("./lib/services.server", () => ({
   appGrantsFor: async () => appGrants,
   accountSettings: async () => ({ email: "owner@example.test", google: true }),
   officeRouteForAccount: async (accountId: string, routeKey: string) =>
-    ownsAny && accountId === "account-1"
+    ownsAny && accountId === "account-s2"
       ? { ...view, officeName: routeKey }
       : null,
   plans: async () =>
@@ -230,13 +230,13 @@ afterAll(async () => {
 
 beforeEach(() => {
   session = {
-    accountId: "account-1",
+    accountId: "account-s2",
     user: { email: "owner@example.test" },
     expires: new Date(Date.now() + 3_600_000).toISOString(),
   };
   caller = {
-    accountId: "account-1",
-    grantId: "grant-1",
+    accountId: "account-s2",
+    grantId: "grant-s2",
     clientId: CLIENT_ID,
     scopes: ["read", "offices"],
   };
@@ -646,7 +646,7 @@ describe("pages that show the offices scope or take the links", () => {
     );
     expect(response.status).toBe(303);
     expect(grantCalls.map((g) => [...g.scopes])).toStrictEqual([
-      ["read", "offices"],
+      ["read", "offices", "license"],
     ]);
   });
 

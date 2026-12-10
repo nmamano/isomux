@@ -92,6 +92,8 @@ export const es: Catalog = {
     "Puede ver tu cuenta, tus oficinas y su estado, y tu licencia Enterprise",
   "apps.scopeOffices":
     "Puede reiniciar tus oficinas y preparar cambios para que los confirmes",
+  "apps.scopeLicense":
+    "Puede cambiar el nombre de las oficinas de tu licencia, quitarlas y preparar cambios para que los confirmes",
   "apps.connected": "Conectada el {date}",
   "apps.lastUsed": "Último uso el {date}",
   "apps.revoke": "Revocar",
@@ -109,8 +111,10 @@ export const es: Catalog = {
     "No puede cambiar nada. Puedes revocar su acceso en la página de tu cuenta.",
   "consent.scopeOffices":
     "Reiniciar tus oficinas y preparar una oficina nueva, una cancelación o un cambio de facturación para que lo confirmes aquí",
-  "consent.cannotOffices":
+  "consent.cannotMore":
     "No puede cambiar nada más. Puedes revocar su acceso en la página de tu cuenta.",
+  "consent.scopeLicense":
+    "Cambiar el nombre de las oficinas de tu licencia y quitarlas, y preparar una licencia nueva o un cambio de puestos para que lo confirmes aquí",
   "consent.allow": "Permitir",
   "consent.deny": "Denegar",
   "consent.failed": "No ha funcionado. Vuelve a intentarlo.",
@@ -339,7 +343,7 @@ export const es: Catalog = {
   "office.plan.noCharge": ", sin cargo",
   "office.plan.periodEnds": "el periodo termina el {date}",
   "office.plan.nextInvoice": "próxima factura {date}",
-  "office.appConfirm.offered":
+  "appConfirm.offered":
     "Una app ha pedido este cambio. Para hacerlo, selecciona {button} abajo.",
   "office.appConfirm.notOffered":
     "Una app ha pedido un cambio que esta oficina no ofrece ahora.",
@@ -534,6 +538,8 @@ export const es: Catalog = {
     "El número de puestos no puede bajar de los {count} puestos en uso.",
   "enterprise.seats.yearlyDecrease":
     "En el plan anual, el número de puestos solo baja en la renovación, el {date}.",
+  "enterprise.appConfirm.notOffered":
+    "Una app ha pedido un cambio que tu licencia no ofrece ahora.",
   "enterprise.seats.stale":
     "El número de puestos ha cambiado a {seats} mientras tanto. Revisa el cambio de nuevo.",
   "enterprise.offices.heading": "Oficinas",

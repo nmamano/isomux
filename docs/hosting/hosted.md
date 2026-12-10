@@ -58,7 +58,7 @@ A new office comes with the `Isomux mail relay` set up in `Settings` → `Office
 
 ## Connect an agent to your account
 
-Claude, ChatGPT and other MCP clients can read your Isomux Cloud account at `https://cloud.isomux.com/mcp`: your offices, their status and your Enterprise license. Add it as a custom connector, sign in, and select **Allow**. The app can also restart an office. For a new office, a cancellation or a billing change, it gives you a link to the page where you confirm it. Your account page lists the apps with access, and **Revoke** ends one. To work with the agents in an office, use the office's own MCP ([developer API](../developer-api.md#reach-your-office-over-mcp)).
+Claude, ChatGPT and other MCP clients can read your Isomux Cloud account at `https://cloud.isomux.com/mcp`: your offices, their status and your Enterprise license. Add it as a custom connector, sign in, and select **Allow**. The app can also restart an office, and rename or remove your license's offices. For a new office, a cancellation, a new license, a seat change or a billing change, it gives you a link to the page where you confirm it. Your account page lists the apps with access, and **Revoke** ends one. To work with the agents in an office, use the office's own MCP ([developer API](../developer-api.md#reach-your-office-over-mcp)).
 
 ## Update the office
 

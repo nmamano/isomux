@@ -94,6 +94,8 @@ export const en = {
     "Can see your account, your offices and their status, and your Enterprise license",
   "apps.scopeOffices":
     "Can restart your offices and prepare changes for you to confirm",
+  "apps.scopeLicense":
+    "Can rename and remove your license's offices and prepare changes for you to confirm",
   "apps.connected": "Connected {date}",
   "apps.lastUsed": "Last used {date}",
   "apps.revoke": "Revoke",
@@ -111,8 +113,10 @@ export const en = {
     "It cannot change anything. You can revoke its access on your account page.",
   "consent.scopeOffices":
     "Restart your offices, and prepare a new office, a cancellation or a billing change for you to confirm here",
-  "consent.cannotOffices":
+  "consent.cannotMore":
     "It cannot change anything else. You can revoke its access on your account page.",
+  "consent.scopeLicense":
+    "Rename and remove your license's offices, and prepare a new license or a seat change for you to confirm here",
   "consent.allow": "Allow",
   "consent.deny": "Deny",
   "consent.failed": "That did not work. Try again.",
@@ -341,7 +345,7 @@ export const en = {
   "office.plan.noCharge": ", no charge",
   "office.plan.periodEnds": "period ends {date}",
   "office.plan.nextInvoice": "next invoice {date}",
-  "office.appConfirm.offered":
+  "appConfirm.offered":
     "An app asked for this change. To make it, select {button} below.",
   "office.appConfirm.notOffered":
     "An app asked for a change that this office does not offer now.",
@@ -548,6 +552,8 @@ export const en = {
     "The seat count cannot go below the {count} seats in use.",
   "enterprise.seats.yearlyDecrease":
     "On the yearly plan, the seat count goes down only at renewal, on {date}.",
+  "enterprise.appConfirm.notOffered":
+    "An app asked for a change that your license does not offer now.",
   "enterprise.seats.stale":
     "The seat count changed to {seats} in the meantime. Check the change again.",
 

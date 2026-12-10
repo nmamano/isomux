@@ -14,6 +14,7 @@ import {
   type RefusalTable,
 } from "../lib/i18n/refusal-text";
 import { SUPPORT_EMAIL } from "../lib/support-email";
+import { AppConfirm, confirmTarget, useAppConfirm } from "./app-confirm";
 
 export { refusalText, type RefusalTable };
 
@@ -405,40 +406,11 @@ function confirmActionOf(value: string | undefined): ConfirmAction | null {
 }
 
 /** Marks the button an app's link points at. */
-function confirmTarget(
+function confirmTargetFor(
   current: ConfirmAction | null,
   action: ConfirmAction,
 ): { "data-confirm-target"?: string } {
-  return current === action ? { "data-confirm-target": "" } : {};
-}
-
-/** What an app's link asked for, just above the button that does it, or, with
- * no `button`, that the office does not offer it now. Focus comes here, never
- * to the button: the button acts on one click, so a focused one would act on a
- * Space or Enter meant to scroll the page. The person's click on the button is
- * the confirmation; the page sends nothing on its own. */
-function AppConfirm({
-  i18n,
-  action,
-  button,
-}: {
-  i18n: WebTranslator;
-  action: ConfirmAction;
-  button: string | null;
-}) {
-  return (
-    <p
-      className="callout"
-      data-testid="app-confirm"
-      data-action={action}
-      data-offered={button === null ? "false" : "true"}
-      tabIndex={-1}
-    >
-      {button === null
-        ? i18n.t("office.appConfirm.notOffered")
-        : i18n.t("office.appConfirm.offered", { button })}
-    </p>
-  );
+  return confirmTarget(current === action);
 }
 
 function confirmCallout(
@@ -448,7 +420,11 @@ function confirmCallout(
   button: string,
 ) {
   return current === action ? (
-    <AppConfirm i18n={i18n} action={action} button={button} />
+    <AppConfirm
+      action={action}
+      offered
+      text={i18n.t("appConfirm.offered", { button })}
+    />
   ) : null;
 }
 
@@ -488,7 +464,7 @@ export function OfficeView({
   const confirmAction = confirmActionOf(confirm);
   const mainRef = useRef<HTMLElement>(null);
   /** The link's action has no button on this page: it is not offered now. */
-  const [confirmMissing, setConfirmMissing] = useState(false);
+  const confirmMissing = useAppConfirm(mainRef, confirmAction !== null);
   const invitePathOffered =
     view.origin === "adopted" || view.handoff.invite.mintedAt !== null;
   // Set once the box is powered off, for a failed payment and for a subscription
@@ -522,31 +498,6 @@ export function OfficeView({
   const hasRunningStep = [...view.steps, ...view.otherOperations].some(
     (step) => step.state === "active" || step.state === "checking",
   );
-
-  // Once, after mount: bring the button an app's link points at into view and
-  // focus the callout above it.
-  useEffect(() => {
-    if (!confirmAction) return;
-    const main = mainRef.current;
-    if (!main) return;
-    const target = main.querySelector<HTMLElement>("[data-confirm-target]");
-    if (!target) {
-      setConfirmMissing(true);
-      return;
-    }
-    target.scrollIntoView({ block: "center" });
-    main
-      .querySelector<HTMLElement>('[data-testid="app-confirm"]')
-      ?.focus({ preventScroll: true });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
-    if (!confirmMissing) return;
-    mainRef.current
-      ?.querySelector<HTMLElement>('[data-testid="app-confirm"]')
-      ?.focus();
-  }, [confirmMissing]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -772,7 +723,7 @@ export function OfficeView({
             data-testid="billing-portal"
             disabled={portalBusy}
             onClick={() => void openPortal()}
-            {...confirmTarget(confirmAction, "billing")}
+            {...confirmTargetFor(confirmAction, "billing")}
           >
             {i18n.t("office.billingPortal")}
           </button>
@@ -1075,7 +1026,11 @@ export function OfficeView({
         )}
       </div>
       {confirmAction && confirmMissing && (
-        <AppConfirm i18n={i18n} action={confirmAction} button={null} />
+        <AppConfirm
+          action={confirmAction}
+          offered={false}
+          text={i18n.t("office.appConfirm.notOffered")}
+        />
       )}
       {!view.subscription && view.checkoutOver && (
         // Continue is refused once the checkout is over: the name is free, and
@@ -1218,7 +1173,7 @@ export function OfficeView({
                     <button
                       data-testid="reinstate-button"
                       onClick={() => void reinstate()}
-                      {...confirmTarget(confirmAction, "reinstate")}
+                      {...confirmTargetFor(confirmAction, "reinstate")}
                     >
                       {reinstateLabel}
                     </button>
@@ -1554,7 +1509,7 @@ function CancelPanel({
               className="btn-primary"
               data-testid="uncancel-button"
               onClick={() => onAct("/api/uncancel", "uncancel")}
-              {...confirmTarget(confirmAction, "uncancel")}
+              {...confirmTargetFor(confirmAction, "uncancel")}
             >
               {i18n.t("office.cancel.keep")}
             </button>
@@ -1592,7 +1547,7 @@ function CancelPanel({
             className="btn-primary"
             data-testid="uncancel-button"
             onClick={() => onAct("/api/uncancel", "uncancel")}
-            {...confirmTarget(confirmAction, "uncancel")}
+            {...confirmTargetFor(confirmAction, "uncancel")}
           >
             {i18n.t("office.cancel.keep")}
           </button>
@@ -1622,7 +1577,7 @@ function CancelPanel({
         <button
           data-testid="cancel-button"
           onClick={() => onAct("/api/cancel", "cancel")}
-          {...confirmTarget(confirmAction, "cancel")}
+          {...confirmTargetFor(confirmAction, "cancel")}
         >
           {i18n.t("office.cancel.cancel")}
         </button>

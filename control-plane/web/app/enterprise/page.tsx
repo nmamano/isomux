@@ -32,12 +32,36 @@ export const metadata: Metadata = {
  * form when the signed-in account has none, the agreement until a standard
  * account is signed, then the one account page.
  */
-export default async function Enterprise() {
+/** An integer query value, or undefined. */
+function integerParam(
+  value: string | string[] | undefined,
+): number | undefined {
+  if (typeof value !== "string" || !/^\d{1,9}$/.test(value)) return undefined;
+  return Number(value);
+}
+
+export default async function Enterprise({
+  searchParams,
+}: {
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+} = {}) {
   const session = await auth();
   const accountId = session?.accountId;
   if (!accountId) redirect("/enterprise/signin");
   const { view, now } = await enterpriseAccountFor(accountId);
   const language = await languageForRequest();
+  // An app's link (lib/cloud-mcp.server.ts): a filled-in set-up form, or a
+  // change on the account page for the person to confirm.
+  const query = (await searchParams) ?? {};
+  const company = typeof query.company === "string" ? query.company : undefined;
+  const plan =
+    query.plan === "monthly" || query.plan === "yearly"
+      ? query.plan
+      : undefined;
+  const seats = integerParam(query.seats);
+  const confirm = typeof query.confirm === "string" ? query.confirm : undefined;
+  const from = integerParam(query.from);
+  const to = integerParam(query.to);
   if (!view) {
     const settings = await accountSettings(accountId);
     // Not the enterprise sign-in page: its guard sees the session and sends
@@ -50,6 +74,9 @@ export default async function Enterprise() {
           language={language}
           email={settings.email}
           maxSeats={MAX_SEATS}
+          {...(company === undefined ? {} : { initialCompany: company })}
+          {...(plan === undefined ? {} : { initialPlan: plan })}
+          {...(seats === undefined ? {} : { initialSeats: seats })}
         />
       </>
     );
@@ -66,6 +93,9 @@ export default async function Enterprise() {
         pdfPath={AGREEMENT.publicPath}
         maxSeats={MAX_SEATS}
         maxOfficeName={MAX_OFFICE_NAME_LENGTH}
+        {...(confirm === undefined ? {} : { confirm })}
+        {...(from === undefined ? {} : { confirmFrom: from })}
+        {...(to === undefined ? {} : { confirmTo: to })}
       />
     </>
   );

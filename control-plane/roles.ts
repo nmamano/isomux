@@ -1349,6 +1349,7 @@ export const AUDITED_WEB_SURFACES: Readonly<Record<string, readonly string[]>> =
     ],
     enterprise: [
       "AGREEMENT",
+      "MAX_COMPANY_LENGTH",
       "MAX_OFFICE_NAME_LENGTH",
       "MAX_SEATS",
       "changeSeats",
@@ -1450,6 +1451,8 @@ export const WEB_TABLE_FREE: Readonly<Record<string, string>> = {
   "client-metadata:redirectMatches": "compares two redirect URIs",
   "enterprise:AGREEMENT":
     "the standard agreement's version, PDF path and hash, a constant",
+  "enterprise:MAX_COMPANY_LENGTH":
+    "the company name's length bound, a constant",
   "enterprise:MAX_OFFICE_NAME_LENGTH":
     "the office name's length bound, a constant",
   "enterprise:MAX_SEATS": "the seat count's sanity bound, a constant",
