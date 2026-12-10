@@ -18,12 +18,12 @@ threads=${OMP_NUM_THREADS:-8}
 export TLC_WORKERS=$((threads > 4 ? threads - 2 : 2)) TLC_HEAP=5g TLC_JOBS=1 TLC_DISK_MB=20000
 export TAMARIN_RTS="-N$((threads / 2)) -M7g"
 
-# Seconds per model; the default is 1 hour. sign-in on 4 threads (Tamarin
-# -N2) proved 56 lemmas in 2 hours and did not end (2026-12-06). messaging
+# Seconds per model; the default is 1 hour. sign-in took 41 min on 4 threads
+# (Tamarin -N4, 4 TLC workers) on a busy desktop (2026-12-09). messaging
 # took 1 h 44 min with 6 workers (2026-12-08).
 declare -A limit=(
   [provisioning]=14400 [companion]=7200 [authority]=7200 [turns]=5400
-  [sign-in]=14400 [secret-proxy]=5400 [os-users]=5400 [messaging]=10800
+  [sign-in]=7200 [secret-proxy]=5400 [os-users]=5400 [messaging]=10800
 )
 
 mkdir -p results

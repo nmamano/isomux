@@ -13,7 +13,7 @@ It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/
 
 ## What formal/sign-in already proves
 
-`formal/sign-in` (Tamarin) proves the links against a network attacker: a link is secret until it leaks, it works once, a newer link of the same kind ends the older one, and a member delete ends the links made before it. This model does not repeat that. A link here is a name, and who holds it is not modelled. It adds what the sign-in model leaves out: failed writes, owners made later, the legacy and bootstrap rows, a restore that lands inside a delete, and the two auth mutex links of the delete's end (sign-in has them as one `Evict` step).
+`formal/sign-in` proves that a link is secret until it leaks, against a network attacker (Tamarin), and that it works once, a newer link of the same kind ends the older one, and a member delete ends the links made before it (TLA+). A link here is a name, and who holds it is not modelled. This model adds what the sign-in model leaves out: failed writes, owners made later, the legacy and bootstrap rows, a restore that lands inside a delete, and the two auth mutex links of the delete's end (sign-in has them as one `Evict` step).
 
 ## What the model holds
 
