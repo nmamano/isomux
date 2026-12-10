@@ -37,6 +37,8 @@ export type LimitDecision =
 
 export interface Limiter {
   take: (key: string, now?: number) => LimitDecision;
+  /** Whether `key` has used up its window, without counting a request. */
+  over: (key: string, now?: number) => boolean;
 }
 
 /**
@@ -56,6 +58,14 @@ export function createLimiter({
   const windows = new Map<string, { count: number; start: number }>();
 
   return {
+    over(key, now = Date.now()) {
+      const current = windows.get(key);
+      return (
+        current !== undefined &&
+        now - current.start < windowMs &&
+        current.count >= limit
+      );
+    },
     take(key, now = Date.now()) {
       const current = windows.get(key);
       if (current && now - current.start < windowMs) {
@@ -173,9 +183,11 @@ export const mailRelayMakeLimiter = createLimiter({
 });
 
 /** The Isomux Cloud MCP's OAuth endpoints (/oauth/token, /oauth/revoke) and
- * /mcp, per client address, before any lookup: it bounds the database load
- * of made-up codes and tokens. Every Claude and ChatGPT user calls from
- * those companies' addresses, so it is wide; the per-grant and per-account
+ * /mcp, per client address: it bounds the database load of made-up codes and
+ * tokens. Every Claude and ChatGPT user calls from those companies'
+ * addresses, so /mcp and /oauth/token count only a lookup that failed, and
+ * refuse an address over the limit before the lookup; a call that needs no
+ * lookup and a valid credential spend nothing. The per-grant and per-account
  * limits below are the real quotas (task 9889a8f9). */
 export const appIpLimiter = createLimiter({
   limit: 6000,
@@ -270,6 +282,28 @@ export function limitRequest(
   return decision.allowed
     ? null
     : tooManyRequests(request, decision.retryAfterSeconds);
+}
+
+/** A refusal when the request's address has used up `limiter`, or null; it
+ * counts nothing. For the routes that count only failed lookups. */
+export function refuseIfOver(
+  limiter: Limiter,
+  request: Request,
+  now?: number,
+): Response | null {
+  const key = clientKey(request.headers);
+  if (!limiter.over(key, now)) return null;
+  // Over the limit, take counts nothing and says when the window ends.
+  const decision = limiter.take(key, now);
+  return tooManyRequests(
+    request,
+    decision.allowed ? 1 : decision.retryAfterSeconds,
+  );
+}
+
+/** Count one failed lookup against the request's address. */
+export function spendFailure(limiter: Limiter, request: Request): void {
+  limiter.take(clientKey(request.headers));
 }
 
 const COUNTED_AUTH_ACTIONS = ["signin", "callback"];

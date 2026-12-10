@@ -287,3 +287,26 @@ describe("the sign-in quota in front of Auth.js", () => {
     ).toBeNull();
   });
 });
+
+// over() lets a route refuse before a lookup without spending a request: the
+// Isomux Cloud MCP checks it first and takes only when a lookup failed
+// (task 9889a8f9 S2).
+describe("over", () => {
+  test("is true only while the key's window is used up, and never counts", () => {
+    const limiter = createLimiter({ limit: 2, windowMs: WINDOW, maxKeys: 10 });
+    const t0 = 1_000_000;
+    expect(limiter.over("k", t0)).toBe(false);
+    for (let i = 0; i < 5; i += 1) limiter.over("k", t0);
+    expect(limiter.take("k", t0).allowed).toBe(true);
+    expect(limiter.over("k", t0)).toBe(false);
+    expect(limiter.take("k", t0).allowed).toBe(true);
+    expect(limiter.over("k", t0)).toBe(true);
+    expect(limiter.over("other", t0)).toBe(false);
+    expect(limiter.over("k", t0 + WINDOW - 1)).toBe(true);
+    expect(limiter.over("k", t0 + WINDOW)).toBe(false);
+    // A new window, untouched by the over() calls before it.
+    expect(limiter.take("k", t0 + WINDOW).allowed).toBe(true);
+    expect(limiter.take("k", t0 + WINDOW).allowed).toBe(true);
+    expect(limiter.take("k", t0 + WINDOW).allowed).toBe(false);
+  });
+});

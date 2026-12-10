@@ -19,8 +19,10 @@ export const dynamic = "force-dynamic";
  */
 export default async function Office({
   params,
+  searchParams,
 }: {
   params: Promise<{ officeKey: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const session = await auth();
   const accountId = session?.accountId;
@@ -29,6 +31,8 @@ export default async function Office({
   const language = await languageForRequest();
   const { t } = translatorFor(language);
   const { officeKey } = await params;
+  // An app's link to a billing change (lib/cloud-mcp.server.ts).
+  const { confirm } = await searchParams;
   const view = await officeRouteForAccount(accountId, officeKey);
   // Not yours and not there look the same from out here.
   if (!view) notFound();
@@ -47,6 +51,7 @@ export default async function Office({
         language={language}
         initial={view}
         instanceId={view.instanceId}
+        {...(typeof confirm === "string" ? { confirm } : {})}
       />
     </>
   );

@@ -584,6 +584,15 @@ main strong {
   border-left-color: var(--danger);
   background: var(--danger-tint);
 }
+/* The callout an app's link opens, which takes focus without a ring, and
+   the button it points at. */
+.callout[tabindex="-1"]:focus {
+  outline: none;
+}
+[data-confirm-target] {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
 /* A callout that asks for one step: the sentences on the left, the button
    on the right, until the line runs out. */
 .callout-action > form {

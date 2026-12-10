@@ -45,12 +45,15 @@ export function SignupForm({
   domain,
   initialName,
   initialError = null,
+  initialPlan,
   plans,
 }: {
   language: SupportedLanguageCode;
   domain: string;
   initialName: string;
   initialError?: string | null;
+  /** The plan checked first, when a link named one. */
+  initialPlan?: string;
   plans: Array<{
     id: string;
     label: string;
@@ -58,6 +61,11 @@ export function SignupForm({
     customerPrice: CustomerPrice | null;
   }>;
 }) {
+  // A link from an app can name the plan; a plan this site does not sell
+  // leaves the first one checked.
+  const checkedPlan = plans.some((plan) => plan.id === initialPlan)
+    ? initialPlan
+    : plans[0]?.id;
   const [key, setKey] = useState<ServerAdministratorKey | null>(null);
   const [saved, setSaved] = useState(false);
   /** The key-saved step goes once per page, however often the box is ticked. */
@@ -208,13 +216,13 @@ export function SignupForm({
         <fieldset>
           <legend>{t("signup.choosePlan")}</legend>
           <div className="plan-grid">
-            {plans.map((plan, index) => (
+            {plans.map((plan) => (
               <label key={plan.id} className="plan-option">
                 <input
                   type="radio"
                   name="plan"
                   value={plan.id}
-                  defaultChecked={index === 0}
+                  defaultChecked={plan.id === checkedPlan}
                 />
                 <strong>{plan.label}</strong>
                 <span className="note">{plan.specification}</span>

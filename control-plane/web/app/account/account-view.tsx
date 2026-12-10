@@ -226,8 +226,8 @@ function AppsWithAccess({
               <span className="note">{app.clientHost}</span>
             </div>
             <div className="app-grant-note note">
-              {app.scopes.includes("read") && t("apps.scopeRead")}
-              {" · "}
+              {app.scopes.includes("read") && `${t("apps.scopeRead")} · `}
+              {app.scopes.includes("offices") && `${t("apps.scopeOffices")} · `}
               {t("apps.connected", { date: day(app.createdAt) })}
               {app.lastUsedAt !== null &&
                 ` · ${t("apps.lastUsed", { date: day(app.lastUsedAt) })}`}

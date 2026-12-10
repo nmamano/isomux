@@ -6,7 +6,7 @@
 // redirect. Every other refusal goes back to the app's checked redirect URI
 // with error, state and iss (RFC 9207).
 
-import type { AppScope } from "../../app-access";
+import { APP_SCOPES, type AppScope } from "../../app-access";
 import type { ClientMetadata } from "../../client-metadata";
 import {
   appAccessOrigins,
@@ -14,8 +14,8 @@ import {
   appRedirectMatches,
 } from "./services.server";
 
-/** The scopes this build offers (app-access.ts APP_SCOPES). */
-export const APP_SCOPES_OFFERED: readonly AppScope[] = ["read"];
+/** The scopes this build offers. */
+export const APP_SCOPES_OFFERED: readonly AppScope[] = APP_SCOPES;
 
 /** The authorize parameters, as the page reads them and the form posts them
  * back. */

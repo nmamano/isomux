@@ -1322,6 +1322,7 @@ export const WEB_REACHABLE: readonly ReachableVerb[] = [
 export const AUDITED_WEB_SURFACES: Readonly<Record<string, readonly string[]>> =
   {
     "app-access": [
+      "APP_SCOPES",
       "createGrant",
       "exchangeCode",
       "grantsForAccount",
@@ -1443,6 +1444,7 @@ export const AUDITED_WEB_STORE_CALLS: readonly string[] = [
  */
 export const WEB_TABLE_FREE: Readonly<Record<string, string>> = {
   "boot:DATABASE_IDENTITY_ENV": "the name of an environment variable",
+  "app-access:APP_SCOPES": "the scopes an app may be granted, a constant",
   "client-metadata:fetchClientMetadata":
     "fetches an app's client metadata document over HTTPS; no database",
   "client-metadata:redirectMatches": "compares two redirect URIs",

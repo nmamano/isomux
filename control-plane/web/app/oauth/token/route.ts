@@ -1,4 +1,8 @@
-import { limitRequest, appIpLimiter } from "../../../lib/rate-limit.server";
+import {
+  appIpLimiter,
+  refuseIfOver,
+  spendFailure,
+} from "../../../lib/rate-limit.server";
 import { noStoreJson, readForm } from "../../../lib/oauth.server";
 import {
   exchangeAppCodeFor,
@@ -11,10 +15,11 @@ export const dynamic = "force-dynamic";
  * The token endpoint of the Isomux Cloud MCP (task 9889a8f9): an app spends
  * its authorization code, or rotates its refresh token. Public clients only
  * (PKCE, no secret), so there is no client authentication and no session.
- * Errors are RFC 6749 5.2 JSON.
+ * Errors are RFC 6749 5.2 JSON. The per-address limit counts only a refused
+ * code or refresh token (a lookup that failed) and refuses before the lookup.
  */
 export async function POST(request: Request): Promise<Response> {
-  const limited = limitRequest(appIpLimiter, request);
+  const limited = refuseIfOver(appIpLimiter, request);
   if (limited) return limited;
   const form = await readForm(request);
   if (!form) return oauthError("invalid_request");
@@ -30,6 +35,7 @@ export async function POST(request: Request): Promise<Response> {
     )
       return oauthError("invalid_request");
     return answer(
+      request,
       await exchangeAppCodeFor({
         code: field("code"),
         codeVerifier: field("code_verifier"),
@@ -43,6 +49,7 @@ export async function POST(request: Request): Promise<Response> {
     if (!field("refresh_token") || !field("client_id"))
       return oauthError("invalid_request");
     return answer(
+      request,
       await refreshAppTokensFor({
         refreshToken: field("refresh_token"),
         clientId: field("client_id"),
@@ -54,9 +61,13 @@ export async function POST(request: Request): Promise<Response> {
 }
 
 function answer(
+  request: Request,
   result: Awaited<ReturnType<typeof exchangeAppCodeFor>>,
 ): Response {
-  if (!result.ok) return oauthError(result.error);
+  if (!result.ok) {
+    spendFailure(appIpLimiter, request);
+    return oauthError(result.error);
+  }
   const { tokens } = result;
   return noStoreJson({
     access_token: tokens.accessToken,

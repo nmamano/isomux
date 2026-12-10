@@ -68,6 +68,7 @@ export const zh: Catalog = {
   "apps.heading": "有访问权限的应用",
   "apps.scopeRead":
     "可以查看你的账户、你的办公室及其状态，以及你的企业版许可证",
+  "apps.scopeOffices": "可以重启你的办公室，并准备由你确认的变更",
   "apps.connected": "连接于 {date}",
   "apps.lastUsed": "上次使用于 {date}",
   "apps.revoke": "撤销",
@@ -79,6 +80,10 @@ export const zh: Catalog = {
   "consent.asks": "{app} 想要使用你的 Isomux Cloud 账户（{email}）。它可以：",
   "consent.scopeRead": "查看你的账户、你的办公室及其状态，以及你的企业版许可证",
   "consent.cannot": "它不能更改任何内容。你可以在账户页面撤销它的访问权限。",
+  "consent.scopeOffices":
+    "重启你的办公室，并准备新办公室、取消或账单变更，由你在此确认",
+  "consent.cannotOffices":
+    "它不能更改其他任何内容。你可以在账户页面撤销它的访问权限。",
   "consent.allow": "允许",
   "consent.deny": "拒绝",
   "consent.failed": "操作未成功。请重试。",
@@ -259,6 +264,9 @@ export const zh: Catalog = {
   "office.plan.noCharge": "，不收费",
   "office.plan.periodEnds": "本期于 {date} 结束",
   "office.plan.nextInvoice": "下次发票日期为 {date}",
+  "office.appConfirm.offered":
+    "一个应用请求了此变更。要进行变更，请选择下方的“{button}”。",
+  "office.appConfirm.notOffered": "一个应用请求了此办公室目前不提供的变更。",
   "office.billingPortal": "发票与付款",
   "office.action.openBillingPortal": "打开付款页面",
   "office.cancel.pendingCancel":
@@ -320,6 +328,7 @@ export const zh: Catalog = {
   "errors.reinstatementReconciling": "我们仍在处理你之前的付款。请稍后再查看。",
 
   "refusals.requestNotYours": "找不到该办公室。",
+  "refusals.requestNotFound": "找不到该办公室。",
   "refusals.requestNoBox": "你的服务器尚未订购。",
   "refusals.requestWindowNotStarted":
     "Hosted Isomux Provisioning 尚未持有服务器密钥，因此无法创建邀请。",

@@ -2155,14 +2155,26 @@ app's client metadata document, and the tables are in `app-access-ddl.ts`
   `/oauth/revoke` (RFC 7009) ends the token's whole grant.
 - **The MCP.** `POST /mcp`, stateless Streamable HTTP, Bearer only: the session
   cookie is never read. A missing or bad token answers 401 with
-  `WWW-Authenticate: Bearer resource_metadata=...`. Limits: 6000 per address
-  per 10 minutes (Claude and ChatGPT users share their company's addresses),
-  120 per grant per minute, 600 per account per 10 minutes. The `read` scope
+  `WWW-Authenticate: Bearer resource_metadata=...`. Limits: 120 per grant per
+  minute and 600 per account per 10 minutes. The per-address limit (6000 per
+  10 minutes; Claude and ChatGPT users share their company's addresses) counts
+  only a lookup that failed: a bad bearer at `/mcp`, a refused code or refresh
+  token at `/oauth/token`. An address over it gets 429 before the lookup. A
+  call with no bearer and a valid credential spend nothing. The `read` scope
   lists `get_account`, `list_offices`, `get_office_status` (by office name) and
   `get_license`; their answers leave out instance ids, SSH targets, the owner
   invite, our access window, the enterprise secret and billing email, and any
-  Stripe link. Each tool call is audited `app.call` with actor `app:<grant id>`
-  and the client id in the detail; the client-chosen name is never an actor.
+  Stripe link. The `offices` scope lists `restart_office` (the same
+  `restartOfficeFor` as `/api/restart`; another account's office is
+  `not_found`) and the billing changes as links: `create_office` gives
+  `/signup?name=&plan=&another=1`, and `cancel_office`, `undo_cancel`,
+  `reinstate_office` and `manage_billing` give `/office/<name>?confirm=cancel|uncancel|reinstate|billing`.
+  The office page points at the button for that change and sends nothing on
+  its own; the person's click is the confirmation, and the page makes any
+  Stripe session. The MCP layer makes no Stripe call. Service messages are in
+  the account's language, else English (an account has no stored language
+  today). Each tool call is audited `app.call` with actor `app:<grant id>` and
+  the client id in the detail; the client-chosen name is never an actor.
 - **Apps with access.** The account page lists the grants an app has used,
   with Revoke (`POST /api/apps/revoke`, audited `app.revoked`).
 - Rows stay: nothing in this build deletes grants, codes or tokens.

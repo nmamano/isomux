@@ -11,6 +11,12 @@ import * as servicesModule from "../../lib/services.server";
 import type { SignupPageState } from "../../lib/services.server";
 
 let pageState: SignupPageState = { kind: "new" };
+let planOptions: {
+  id: string;
+  label: string;
+  specification: string;
+  customerPrice: null;
+}[] = [];
 
 // Outside a Next request `auth()` and `next/headers` throw, and the services
 // need a database: the session, the language and the page state are
@@ -33,7 +39,7 @@ await mock.module("../../lib/i18n/request.server", () => ({
 }));
 await mock.module("../../lib/services.server", () => ({
   ...realServices,
-  plans: async () => [],
+  plans: async () => planOptions,
   signupPageState: async () => pageState,
 }));
 afterAll(async () => {
@@ -62,6 +68,7 @@ async function visit(
 
 beforeEach(() => {
   pageState = { kind: "new" };
+  planOptions = [];
 });
 
 test("a paid account goes home, unless a link names the office to set up", async () => {
@@ -75,4 +82,33 @@ test("a paid account goes home, unless a link names the office to set up", async
   expect(linked.html).toContain('value="acme"');
 
   expect((await visit({ another: "1" })).redirectedTo).toBeNull();
+});
+
+// The Isomux Cloud MCP's create_office link names a plan (task 9889a8f9 S2):
+// that radio is the one checked. A plan the page does not offer leaves the
+// first one checked, as with no plan.
+test("a link that names a plan checks that plan", async () => {
+  planOptions = ["office", "team", "studio"].map((id) => ({
+    id,
+    label: id,
+    specification: "spec",
+    customerPrice: null,
+  }));
+  pageState = { kind: "paid" };
+  const checked = async (params: Record<string, string>) => {
+    const { html } = await visit(params);
+    const radios = [...html.matchAll(/<input[^>]*name="plan"[^>]*>/g)].map(
+      (m) => m[0],
+    );
+    expect(radios.length).toBe(3);
+    return radios
+      .filter((tag) => /\schecked(=|\s|\/|>)/.test(tag))
+      .map((tag) => /value="([^"]*)"/.exec(tag)?.[1]);
+  };
+
+  expect(await checked({ another: "1", name: "acme", plan: "team" })).toEqual([
+    "team",
+  ]);
+  expect(await checked({ another: "1" })).toEqual(["office"]);
+  expect(await checked({ another: "1", plan: "nope" })).toEqual(["office"]);
 });

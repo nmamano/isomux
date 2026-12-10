@@ -89,6 +89,8 @@ export const ca: Catalog = {
   "apps.heading": "Apps amb accés",
   "apps.scopeRead":
     "Pot veure el teu compte, les teves oficines i el seu estat, i la teva llicència Enterprise",
+  "apps.scopeOffices":
+    "Pot reiniciar les teves oficines i preparar canvis perquè els confirmis",
   "apps.connected": "Connectada el {date}",
   "apps.lastUsed": "Últim ús el {date}",
   "apps.revoke": "Revoca",
@@ -104,6 +106,10 @@ export const ca: Catalog = {
     "Veure el teu compte, les teves oficines i el seu estat, i la teva llicència Enterprise",
   "consent.cannot":
     "No pot canviar res. Pots revocar-ne l'accés a la pàgina del teu compte.",
+  "consent.scopeOffices":
+    "Reiniciar les teves oficines i preparar una oficina nova, una cancel·lació o un canvi de facturació perquè el confirmis aquí",
+  "consent.cannotOffices":
+    "No pot canviar res més. Pots revocar-ne l'accés a la pàgina del teu compte.",
   "consent.allow": "Permet",
   "consent.deny": "Denega",
   "consent.failed": "No ha funcionat. Torna-ho a provar.",
@@ -333,6 +339,10 @@ export const ca: Catalog = {
   "office.plan.noCharge": ", sense càrrec",
   "office.plan.periodEnds": "el període acaba el {date}",
   "office.plan.nextInvoice": "propera factura {date}",
+  "office.appConfirm.offered":
+    "Una app ha demanat aquest canvi. Per fer-lo, selecciona {button} a sota.",
+  "office.appConfirm.notOffered":
+    "Una app ha demanat un canvi que aquesta oficina no ofereix ara.",
   "office.billingPortal": "Factures i pagament",
   "office.action.openBillingPortal": "obrir la pàgina de pagament",
 
@@ -405,6 +415,7 @@ export const ca: Catalog = {
     "Encara estem processant el teu pagament anterior. Torna-ho a consultar d'aquí a un moment.",
 
   "refusals.requestNotYours": "No hem trobat aquesta oficina.",
+  "refusals.requestNotFound": "No hem trobat aquesta oficina.",
   "refusals.requestNoBox": "El teu servidor encara no s'ha demanat.",
   "refusals.requestWindowNotStarted":
     "Hosted Isomux Provisioning encara no té una clau del teu servidor, així que no pot crear una invitació.",

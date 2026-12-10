@@ -92,6 +92,8 @@ export const en = {
   "apps.heading": "Apps with access",
   "apps.scopeRead":
     "Can see your account, your offices and their status, and your Enterprise license",
+  "apps.scopeOffices":
+    "Can restart your offices and prepare changes for you to confirm",
   "apps.connected": "Connected {date}",
   "apps.lastUsed": "Last used {date}",
   "apps.revoke": "Revoke",
@@ -107,6 +109,10 @@ export const en = {
     "See your account, your offices and their status, and your Enterprise license",
   "consent.cannot":
     "It cannot change anything. You can revoke its access on your account page.",
+  "consent.scopeOffices":
+    "Restart your offices, and prepare a new office, a cancellation or a billing change for you to confirm here",
+  "consent.cannotOffices":
+    "It cannot change anything else. You can revoke its access on your account page.",
   "consent.allow": "Allow",
   "consent.deny": "Deny",
   "consent.failed": "That did not work. Try again.",
@@ -335,6 +341,10 @@ export const en = {
   "office.plan.noCharge": ", no charge",
   "office.plan.periodEnds": "period ends {date}",
   "office.plan.nextInvoice": "next invoice {date}",
+  "office.appConfirm.offered":
+    "An app asked for this change. To make it, select {button} below.",
+  "office.appConfirm.notOffered":
+    "An app asked for a change that this office does not offer now.",
   "office.billingPortal": "Invoices and payment",
   "office.action.openBillingPortal": "open the payment page",
 
@@ -414,6 +424,7 @@ export const en = {
   // reinstatement.ts), keyed by table and code: the office page derives the key
   // from the code the server sends beside its English.
   "refusals.requestNotYours": "We could not find that office.",
+  "refusals.requestNotFound": "We could not find that office.",
   "refusals.requestNoBox": "Your server has not been ordered yet.",
   "refusals.requestWindowNotStarted":
     "Hosted Isomux Provisioning does not have a key to your server yet, so it cannot create an invite.",

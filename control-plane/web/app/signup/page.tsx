@@ -34,6 +34,7 @@ export default async function Signup({
   const params = await searchParams;
   const error = typeof params.error === "string" ? params.error : null;
   const name = typeof params.name === "string" ? params.name : "";
+  const plan = typeof params.plan === "string" ? params.plan : undefined;
   const settingUpAnother = params.another === "1";
   const [options, state] = await Promise.all([
     plans(),
@@ -76,6 +77,7 @@ export default async function Signup({
         <SignupForm
           language={language}
           initialName={name}
+          {...(plan === undefined ? {} : { initialPlan: plan })}
           initialError={error}
           domain={OFFICE_DOMAIN}
           plans={options}

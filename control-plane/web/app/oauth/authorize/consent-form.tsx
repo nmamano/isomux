@@ -79,8 +79,15 @@ export function ConsentForm({
           {t("consent.from", { host: app.host })}
         </p>
         <p>{t("consent.asks", { app: app.name, email })}</p>
-        <ul>{scopes.includes("read") && <li>{t("consent.scopeRead")}</li>}</ul>
-        <p className="note">{t("consent.cannot")}</p>
+        <ul data-testid="consent-scopes">
+          {scopes.includes("read") && <li>{t("consent.scopeRead")}</li>}
+          {scopes.includes("offices") && <li>{t("consent.scopeOffices")}</li>}
+        </ul>
+        <p className="note" data-testid="consent-limits">
+          {scopes.includes("offices")
+            ? t("consent.cannotOffices")
+            : t("consent.cannot")}
+        </p>
         {failed && (
           <p className="callout callout-danger" role="alert">
             {t("consent.failed")}

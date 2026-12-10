@@ -1042,12 +1042,17 @@ export async function confirmHandoff(
   return customerRequest("confirmHandoff", accountId, instanceId);
 }
 
-/** Restart the server at the provider. */
-export async function requestRestart(
+/** Restart the server at the provider, for the dashboard's /api/restart and the Isomux Cloud
+ * MCP's restart_office: the call and its refusal mapping, after each caller's
+ * own authentication. An office that is not the account's answers
+ * "not_found", the same as one that does not exist. */
+export async function restartOfficeFor(
   accountId: string,
   instanceId: string,
 ): Promise<RequestResult> {
-  return customerRequest("requestRestart", accountId, instanceId);
+  const result = await customerRequest("requestRestart", accountId, instanceId);
+  if (result.ok || result.code !== "not_yours") return result;
+  return { ok: false, code: "not_found", reason: result.reason };
 }
 
 // ------------------------------------------------------------ cancellation

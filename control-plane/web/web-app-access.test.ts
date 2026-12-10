@@ -424,7 +424,7 @@ describe("Cloud MCP OAuth discovery", () => {
       expect(await response.json()).toStrictEqual({
         resource: RESOURCE,
         authorization_servers: [ORIGIN],
-        scopes_supported: ["read"],
+        scopes_supported: ["read", "offices"],
         bearer_methods_supported: ["header"],
       });
     }
@@ -442,7 +442,7 @@ describe("Cloud MCP OAuth discovery", () => {
       token_endpoint_auth_methods_supported: ["none"],
       client_id_metadata_document_supported: true,
       authorization_response_iss_parameter_supported: true,
-      scopes_supported: ["read"],
+      scopes_supported: ["read", "offices"],
     });
   });
 

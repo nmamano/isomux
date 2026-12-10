@@ -90,6 +90,8 @@ export const es: Catalog = {
   "apps.heading": "Apps con acceso",
   "apps.scopeRead":
     "Puede ver tu cuenta, tus oficinas y su estado, y tu licencia Enterprise",
+  "apps.scopeOffices":
+    "Puede reiniciar tus oficinas y preparar cambios para que los confirmes",
   "apps.connected": "Conectada el {date}",
   "apps.lastUsed": "Último uso el {date}",
   "apps.revoke": "Revocar",
@@ -105,6 +107,10 @@ export const es: Catalog = {
     "Ver tu cuenta, tus oficinas y su estado, y tu licencia Enterprise",
   "consent.cannot":
     "No puede cambiar nada. Puedes revocar su acceso en la página de tu cuenta.",
+  "consent.scopeOffices":
+    "Reiniciar tus oficinas y preparar una oficina nueva, una cancelación o un cambio de facturación para que lo confirmes aquí",
+  "consent.cannotOffices":
+    "No puede cambiar nada más. Puedes revocar su acceso en la página de tu cuenta.",
   "consent.allow": "Permitir",
   "consent.deny": "Denegar",
   "consent.failed": "No ha funcionado. Vuelve a intentarlo.",
@@ -333,6 +339,10 @@ export const es: Catalog = {
   "office.plan.noCharge": ", sin cargo",
   "office.plan.periodEnds": "el periodo termina el {date}",
   "office.plan.nextInvoice": "próxima factura {date}",
+  "office.appConfirm.offered":
+    "Una app ha pedido este cambio. Para hacerlo, selecciona {button} abajo.",
+  "office.appConfirm.notOffered":
+    "Una app ha pedido un cambio que esta oficina no ofrece ahora.",
   "office.billingPortal": "Facturas y pago",
   "office.action.openBillingPortal": "abrir la página de pago",
 
@@ -405,6 +415,7 @@ export const es: Catalog = {
     "Todavía estamos procesando tu pago anterior. Vuelve a consultarlo en un momento.",
 
   "refusals.requestNotYours": "No hemos encontrado esa oficina.",
+  "refusals.requestNotFound": "No hemos encontrado esa oficina.",
   "refusals.requestNoBox": "Tu servidor todavía no se ha pedido.",
   "refusals.requestWindowNotStarted":
     "Hosted Isomux Provisioning todavía no tiene una clave de tu servidor, así que no puede crear una invitación.",

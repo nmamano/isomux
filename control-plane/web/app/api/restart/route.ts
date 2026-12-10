@@ -1,7 +1,7 @@
 import { auth } from "../../../auth";
 import {
   checkTrustedOrigin,
-  requestRestart,
+  restartOfficeFor,
 } from "../../../lib/services.server";
 
 export const dynamic = "force-dynamic";
@@ -28,6 +28,6 @@ export async function POST(request: Request): Promise<Response> {
     typeof body?.instanceId === "string" ? body.instanceId : "";
   if (!instanceId) return new Response("bad request", { status: 400 });
 
-  const result = await requestRestart(accountId, instanceId);
+  const result = await restartOfficeFor(accountId, instanceId);
   return Response.json(result, { status: result.ok ? 200 : 409 });
 }

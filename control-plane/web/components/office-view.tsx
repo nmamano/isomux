@@ -8,8 +8,14 @@ import type { SupportedLanguageCode } from "../lib/i18n/languages";
 import { webTranslatorFor, type WebTranslator } from "../lib/i18n/rich";
 import { MailRelayPanel } from "./mail-relay-panel";
 import { keyFrom, type PlainMessageKey } from "../lib/i18n/translate";
-import { en } from "../lib/i18n/en";
+import {
+  derivedKey,
+  refusalText,
+  type RefusalTable,
+} from "../lib/i18n/refusal-text";
 import { SUPPORT_EMAIL } from "../lib/support-email";
+
+export { refusalText, type RefusalTable };
 
 /** Fast while the office is being built, slow once it is serving. The server
  * side of this is a read of rows already in the database, so the cost of the
@@ -87,15 +93,6 @@ function keyForId(
   return derivedKey(`${namespace}.label`, id);
 }
 
-/** `prefix` plus `id` as one PascalCase segment, if English holds that key. */
-function derivedKey(prefix: string, id: string): PlainMessageKey | undefined {
-  const pascal = id
-    .replace(/[-_](\w)/g, (_, c: string) => c.toUpperCase())
-    .replace(/^\w/, (c) => c.toUpperCase());
-  const key = `${prefix}${pascal}`;
-  return Object.hasOwn(en, key) ? (key as PlainMessageKey) : undefined;
-}
-
 /** The word for a step's state. A state is not an operation kind, so unlike the
  * kinds it may be spelled here. */
 function stateWord(i18n: WebTranslator, state: string): string {
@@ -111,31 +108,6 @@ function fromId(
   delivered: string,
 ): string {
   const key = keyForId(namespace, id);
-  return key ? i18n.t(key) : delivered;
-}
-
-/** The control-plane table a refusal code comes from. Codes repeat across
- * tables with different words, so the table is part of the key. */
-export type RefusalTable = "request" | "cancel" | "reinstatement";
-
-/**
- * The catalog text for a refusal `code`, or the English the server sent.
- *
- * The server sends a code beside every refusal its tables word (control-plane/
- * requests.ts, cancel.ts, reinstatement.ts), and the key is derived from it the
- * way `keyForId` derives a step's: `refusals.<table><Code>`. A code we have no
- * key for reads as the server's English, never as a key.
- */
-export function refusalText(
-  i18n: WebTranslator,
-  table: RefusalTable,
-  code: unknown,
-  delivered: string,
-): string {
-  const key =
-    typeof code === "string" && code
-      ? derivedKey(`refusals.${table}`, code)
-      : undefined;
   return key ? i18n.t(key) : delivered;
 }
 
@@ -421,14 +393,76 @@ function refusalOf(
   return refusalText(i18n, table, data.code, reasonOf(data, fallback));
 }
 
+/** The billing changes an app's link can point at (lib/cloud-mcp.server.ts
+ * gives /office/<name>?confirm=<action>). */
+const CONFIRM_ACTIONS = ["cancel", "uncancel", "reinstate", "billing"] as const;
+type ConfirmAction = (typeof CONFIRM_ACTIONS)[number];
+
+function confirmActionOf(value: string | undefined): ConfirmAction | null {
+  return (CONFIRM_ACTIONS as readonly string[]).includes(value ?? "")
+    ? (value as ConfirmAction)
+    : null;
+}
+
+/** Marks the button an app's link points at. */
+function confirmTarget(
+  current: ConfirmAction | null,
+  action: ConfirmAction,
+): { "data-confirm-target"?: string } {
+  return current === action ? { "data-confirm-target": "" } : {};
+}
+
+/** What an app's link asked for, just above the button that does it, or, with
+ * no `button`, that the office does not offer it now. Focus comes here, never
+ * to the button: the button acts on one click, so a focused one would act on a
+ * Space or Enter meant to scroll the page. The person's click on the button is
+ * the confirmation; the page sends nothing on its own. */
+function AppConfirm({
+  i18n,
+  action,
+  button,
+}: {
+  i18n: WebTranslator;
+  action: ConfirmAction;
+  button: string | null;
+}) {
+  return (
+    <p
+      className="callout"
+      data-testid="app-confirm"
+      data-action={action}
+      data-offered={button === null ? "false" : "true"}
+      tabIndex={-1}
+    >
+      {button === null
+        ? i18n.t("office.appConfirm.notOffered")
+        : i18n.t("office.appConfirm.offered", { button })}
+    </p>
+  );
+}
+
+function confirmCallout(
+  i18n: WebTranslator,
+  current: ConfirmAction | null,
+  action: ConfirmAction,
+  button: string,
+) {
+  return current === action ? (
+    <AppConfirm i18n={i18n} action={action} button={button} />
+  ) : null;
+}
+
 export function OfficeView({
   language,
   initial,
   instanceId,
+  confirm,
 }: {
   language: SupportedLanguageCode;
   initial: ProgressView;
   instanceId: string;
+  /** The ?confirm= of an app's link: one of CONFIRM_ACTIONS, else ignored. */
+  confirm?: string;
 }) {
   // THE LANGUAGE IS A PROP FROM THE SERVER RENDER, so it is fixed for the life
   // of this component: the switch writes a cookie and reloads rather than
@@ -451,6 +485,10 @@ export function OfficeView({
   const [billingProblem, setBillingProblem] = useState<string | null>(null);
   const [portalBusy, setPortalBusy] = useState(false);
   const [portalProblem, setPortalProblem] = useState<string | null>(null);
+  const confirmAction = confirmActionOf(confirm);
+  const mainRef = useRef<HTMLElement>(null);
+  /** The link's action has no button on this page: it is not offered now. */
+  const [confirmMissing, setConfirmMissing] = useState(false);
   const invitePathOffered =
     view.origin === "adopted" || view.handoff.invite.mintedAt !== null;
   // Set once the box is powered off, for a failed payment and for a subscription
@@ -484,6 +522,31 @@ export function OfficeView({
   const hasRunningStep = [...view.steps, ...view.otherOperations].some(
     (step) => step.state === "active" || step.state === "checking",
   );
+
+  // Once, after mount: bring the button an app's link points at into view and
+  // focus the callout above it.
+  useEffect(() => {
+    if (!confirmAction) return;
+    const main = mainRef.current;
+    if (!main) return;
+    const target = main.querySelector<HTMLElement>("[data-confirm-target]");
+    if (!target) {
+      setConfirmMissing(true);
+      return;
+    }
+    target.scrollIntoView({ block: "center" });
+    main
+      .querySelector<HTMLElement>('[data-testid="app-confirm"]')
+      ?.focus({ preventScroll: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!confirmMissing) return;
+    mainRef.current
+      ?.querySelector<HTMLElement>('[data-testid="app-confirm"]')
+      ?.focus();
+  }, [confirmMissing]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -697,19 +760,32 @@ export function OfficeView({
   const portalButton = view.subscription &&
     view.subscription.endedAt === null &&
     !view.ended && (
-      <p className="action">
-        <button
-          data-testid="billing-portal"
-          disabled={portalBusy}
-          onClick={() => void openPortal()}
-        >
-          {i18n.t("office.billingPortal")}
-        </button>
-      </p>
+      <>
+        {confirmCallout(
+          i18n,
+          confirmAction,
+          "billing",
+          i18n.t("office.billingPortal"),
+        )}
+        <p className="action">
+          <button
+            data-testid="billing-portal"
+            disabled={portalBusy}
+            onClick={() => void openPortal()}
+            {...confirmTarget(confirmAction, "billing")}
+          >
+            {i18n.t("office.billingPortal")}
+          </button>
+        </p>
+      </>
     );
   // A payment-suspended office comes back when the open invoice is paid, so
   // the portal comes before Cancel my office there (Nil, 2026-11-10).
   const portalFirst = view.serviceState === "suspended";
+  const reinstateLabel =
+    view.lifecycle?.phase === "reinstatement_pending"
+      ? i18n.t("office.reinstate.return")
+      : i18n.t("office.reinstate.reinstate");
 
   const reinstate = async (): Promise<void> => {
     setBillingProblem(null);
@@ -964,7 +1040,7 @@ export function OfficeView({
   );
 
   return (
-    <main lang={language}>
+    <main lang={language} ref={mainRef}>
       <div className="page-head" data-testid="office-header">
         <h1 data-testid="office-hostname">{view.hostname}</h1>
         <span
@@ -998,6 +1074,9 @@ export function OfficeView({
           </a>
         )}
       </div>
+      {confirmAction && confirmMissing && (
+        <AppConfirm i18n={i18n} action={confirmAction} button={null} />
+      )}
       {!view.subscription && view.checkoutOver && (
         // Continue is refused once the checkout is over: the name is free, and
         // a new signup for it starts afresh. Shown for an ended office too: the
@@ -1122,20 +1201,26 @@ export function OfficeView({
               <CancelPanel
                 i18n={i18n}
                 view={view}
+                confirmAction={confirmAction}
                 pending={billing}
                 onAct={(path, label) => void billingAct(path, label)}
               />
               {view.lifecycle?.reinstate.allowed && (
                 <>
                   <PolicyNotice language={language} />
+                  {confirmCallout(
+                    i18n,
+                    confirmAction,
+                    "reinstate",
+                    reinstateLabel,
+                  )}
                   <p className="action">
                     <button
                       data-testid="reinstate-button"
                       onClick={() => void reinstate()}
+                      {...confirmTarget(confirmAction, "reinstate")}
                     >
-                      {view.lifecycle.phase === "reinstatement_pending"
-                        ? i18n.t("office.reinstate.return")
-                        : i18n.t("office.reinstate.reinstate")}
+                      {reinstateLabel}
                     </button>
                   </p>
                 </>
@@ -1293,11 +1378,13 @@ function instant(value: number): string {
 function CancelPanel({
   i18n,
   view,
+  confirmAction,
   pending,
   onAct,
 }: {
   i18n: WebTranslator;
   view: ProgressView;
+  confirmAction: ConfirmAction | null;
   pending: "cancel" | "uncancel" | null;
   onAct: (
     path: "/api/cancel" | "/api/uncancel",
@@ -1456,11 +1543,18 @@ function CancelPanel({
           </p>
           <p>{i18n.t("office.cancel.scheduledLaunchRetention")}</p>
           <RefundNotice i18n={i18n} />
+          {confirmCallout(
+            i18n,
+            confirmAction,
+            "uncancel",
+            i18n.t("office.cancel.keep"),
+          )}
           <p className="action">
             <button
               className="btn-primary"
               data-testid="uncancel-button"
               onClick={() => onAct("/api/uncancel", "uncancel")}
+              {...confirmTarget(confirmAction, "uncancel")}
             >
               {i18n.t("office.cancel.keep")}
             </button>
@@ -1487,11 +1581,18 @@ function CancelPanel({
             graceEnd: day(graceEnd),
           })}
         </p>
+        {confirmCallout(
+          i18n,
+          confirmAction,
+          "uncancel",
+          i18n.t("office.cancel.keep"),
+        )}
         <p className="action">
           <button
             className="btn-primary"
             data-testid="uncancel-button"
             onClick={() => onAct("/api/uncancel", "uncancel")}
+            {...confirmTarget(confirmAction, "uncancel")}
           >
             {i18n.t("office.cancel.keep")}
           </button>
@@ -1511,10 +1612,17 @@ function CancelPanel({
         {i18n.t("office.cancel.caveat")}
       </p>
       <RefundNotice i18n={i18n} />
+      {confirmCallout(
+        i18n,
+        confirmAction,
+        "cancel",
+        i18n.t("office.cancel.cancel"),
+      )}
       <p className="action">
         <button
           data-testid="cancel-button"
           onClick={() => onAct("/api/cancel", "cancel")}
+          {...confirmTarget(confirmAction, "cancel")}
         >
           {i18n.t("office.cancel.cancel")}
         </button>
