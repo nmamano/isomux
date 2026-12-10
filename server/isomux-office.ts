@@ -704,8 +704,8 @@ import {
 } from "./managed-env-migration.ts";
 import {
   loadAgentHistory,
-  loadSessionsMap,
   readEnvFile,
+  readSessionCwds,
 } from "./persistence.ts";
 import { collectMoveOutsideFolders } from "./office-move-outside.ts";
 import type { MoveOutsideFolders } from "../shared/office-move.ts";
@@ -2091,12 +2091,15 @@ function buildOfficeMoveFrontDoor(seams: MoveSeams): OfficeMoveFrontDoor {
     const history = loadAgentHistory();
     for (const a of agents) add(a.cwd);
     for (const h of Object.values(history)) add(h.cwd);
-    for (const id of new Set([
-      ...agents.map((a) => a.id),
-      ...Object.keys(history),
-    ]))
-      for (const session of Object.values(loadSessionsMap(id)))
-        add(session?.cwd);
+    // A history-only agent by its last name; a strict read: a session the
+    // office cannot read fails the check, with the agent's name.
+    const named = new Map(agents.map((a) => [a.id, a.name]));
+    for (const [id, h] of Object.entries(history))
+      if (!named.has(id)) named.set(id, h.name || id);
+    for (const cwd of readSessionCwds(
+      [...named].map(([id, name]) => ({ id, name })),
+    ))
+      add(cwd);
     for (const room of agentManager.getRooms()) add(room.cwd);
     for (const app of appRegistry.list()) {
       add(app.cwd);

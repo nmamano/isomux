@@ -23,6 +23,7 @@
 import { rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { AuditActor } from "../shared/audit.ts";
+import { errMessage } from "../shared/errors.ts";
 import type { MoveOutsideFolders } from "../shared/office-move.ts";
 import { endOfficeLeftovers } from "./office-lockdown-route.ts";
 import {
@@ -388,7 +389,7 @@ export function createOfficeMoveFrontDoor(
       return fail(
         500,
         "lock_failed",
-        "The office could not read its folders outside the home. It is not locked.",
+        `The office could not read its folders outside the home: ${errMessage(err)}. It is not locked.`,
       );
     }
     const agreed = (pf.result.outsideFolders?.move ?? [])

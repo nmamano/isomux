@@ -379,7 +379,12 @@ async function move(
 ): Promise<AgentHostMoveResult> {
   const { agent, from, to, changedBy, clamp, fromHost, toHost } = input;
   const agentId = agent.id;
-  const moveAgent = { id: agentId, agentType: agent.agentType, cwd: agent.cwd };
+  const moveAgent = {
+    id: agentId,
+    name: agent.name,
+    agentType: agent.agentType,
+    cwd: agent.cwd,
+  };
   // The folder and the apps, by the new host's rule.
   const cwdFits = await folderFits(agent.cwd, from, to.id);
   const cwd = cwdFits ? null : { from: agent.cwd, to: deps.agentHome(to.id) };

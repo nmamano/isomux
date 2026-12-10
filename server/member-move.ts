@@ -35,7 +35,7 @@ import { officeUsageTarget } from "./member-usage-cap.ts";
 import { profileKeyForOwner } from "./opencode-profile-keys.ts";
 import {
   getSessionClaudeConfigDir,
-  loadSessionsMap,
+  readSessionsMapOf,
   setSessionClaudeConfigDir,
 } from "./persistence.ts";
 import {
@@ -73,6 +73,8 @@ export function setMemberMoveDeps(over: Partial<MemberMoveDeps> | null): void {
 
 export interface MemberMoveAgent {
   id: string;
+  // For an error that names the agent.
+  name: string;
   agentType: string;
   // For a session with no cwd of its own (persisted before per-session cwd).
   cwd: string;
@@ -211,7 +213,7 @@ function addSessions(
     where.carriedBy !== null && within(path, where.carriedBy);
   const seenCodex = new Set<string>();
   for (const agent of agents) {
-    const sessions = loadSessionsMap(agent.id);
+    const sessions = readSessionsMapOf(agent);
     for (const [sessionId, session] of Object.entries(sessions)) {
       const agentType = session.agentType ?? agent.agentType;
       if (agentType === "codex") {

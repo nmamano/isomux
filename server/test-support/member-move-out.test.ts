@@ -118,7 +118,7 @@ const put = (path: string, text: string) => {
   writeFileSync(path, text);
 };
 const agents = (type: string): MemberMoveAgent[] => [
-  { id: agentId, agentType: type, cwd: CWD },
+  { id: agentId, name: agentId, agentType: type, cwd: CWD },
 ];
 
 // The runner's files-out stream for one request, run in process.
@@ -386,8 +386,8 @@ describe("the untrusted stream", () => {
     p = planMemberMoveOut(
       alice,
       [
-        { id: agentId, agentType: "codex", cwd: CWD },
-        { id: claudeAgent, agentType: "claude", cwd: CWD },
+        { id: agentId, name: agentId, agentType: "codex", cwd: CWD },
+        { id: claudeAgent, name: claudeAgent, agentType: "claude", cwd: CWD },
       ],
       hostFor(alice),
     );
@@ -683,7 +683,7 @@ describe("one agent's files on a manager change", () => {
         join(claudeProjectDirIn(officeClaude(), CWD), session),
       );
     const p = planAgentMoveOut(
-      { id: agentId, agentType: "claude", cwd: CWD },
+      { id: agentId, name: agentId, agentType: "claude", cwd: CWD },
       alice,
       hostFor(alice),
       [],
@@ -740,7 +740,7 @@ describe("one agent's files on a manager change", () => {
         join(ISOMUX_CODEX_HOME, rolloutRel(OTHER_THREAD)),
       );
       const p = planAgentMoveOut(
-        { id: agentId, agentType: "codex", cwd: CWD },
+        { id: agentId, name: agentId, agentType: "codex", cwd: CWD },
         alice,
         hostFor(alice),
         [],

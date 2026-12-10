@@ -382,6 +382,34 @@ export function readSessionsMap(agentId: string): SessionsMap {
   return JSON.parse(readFileSync(filePath, "utf-8")) as SessionsMap;
 }
 
+// For a plan that must see every session (a member or agent move): the
+// strict read, with an error that names the agent.
+export function readSessionsMapOf(agent: {
+  id: string;
+  name: string;
+}): SessionsMap {
+  try {
+    return readSessionsMap(agent.id);
+  } catch (err) {
+    throw new Error(
+      `cannot read the conversations of ${agent.name}: ${errMessage(err)}`,
+      { cause: err },
+    );
+  }
+}
+
+// The cwd of each session of `agents`, by the strict read: the folders an
+// office move must take.
+export function readSessionCwds(
+  agents: { id: string; name: string }[],
+): string[] {
+  const cwds: string[] = [];
+  for (const agent of agents)
+    for (const session of Object.values(readSessionsMapOf(agent)))
+      if (session?.cwd) cwds.push(session.cwd);
+  return cwds;
+}
+
 // For readers that show the map: a read error logs and gives {}.
 export function loadSessionsMap(agentId: string): SessionsMap {
   try {

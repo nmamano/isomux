@@ -64,7 +64,7 @@ import {
 } from "./member-move.ts";
 import { spaceNeeded, type MoveOutInput } from "./member-move-receive.ts";
 import { profileKeyForOwner } from "./opencode-profile-keys.ts";
-import { getSessionClaudeConfigDir, loadSessionsMap } from "./persistence.ts";
+import { readSessionsMapOf } from "./persistence.ts";
 import {
   officePersonalProviderHome,
   personalProviderHome,
@@ -188,7 +188,7 @@ export function planMemberMoveOut(
   const seen = new Set<string>();
   for (const agent of agents) {
     for (const [sessionId, session] of Object.entries(
-      loadSessionsMap(agent.id),
+      readSessionsMapOf(agent),
     )) {
       if (seen.has(sessionId)) continue;
       seen.add(sessionId);
@@ -204,7 +204,7 @@ export function planMemberMoveOut(
         });
       } else if (agentType === "claude") {
         const cwd = session.cwd || agent.cwd;
-        const pin = getSessionClaudeConfigDir(agent.id, sessionId);
+        const pin = session.claudeConfigDir;
         const root =
           pin && memberRoots.includes(resolve(pin))
             ? resolve(pin)
@@ -264,9 +264,7 @@ export function planAgentMoveOut(
   );
   const memberRoots = isolatedMemberClaudeRoots(memberEnv, fromUserId);
   const officeClaude = resolve(claudeConfigRoot(buildOfficeEnv()));
-  for (const [sessionId, session] of Object.entries(
-    loadSessionsMap(agent.id),
-  )) {
+  for (const [sessionId, session] of Object.entries(readSessionsMapOf(agent))) {
     const agentType = session.agentType ?? agent.agentType;
     if (agentType === "codex")
       add({
@@ -280,6 +278,7 @@ export function planAgentMoveOut(
         agentId: agent.id,
         sessionId,
         cwd: session.cwd || agent.cwd,
+        pin: session.claudeConfigDir,
         memberRoots,
         memberEnv,
         officeClaude,
@@ -297,13 +296,14 @@ function addClaudeSession(
     agentId: string;
     sessionId: string;
     cwd: string;
+    // The session's pinned root, from the plan's read of the map.
+    pin: string | undefined;
     memberRoots: string[];
     memberEnv: Record<string, string | undefined>;
     officeClaude: string;
   },
 ): void {
-  const { agentId, sessionId, cwd, officeClaude } = session;
-  const pin = getSessionClaudeConfigDir(agentId, sessionId);
+  const { agentId, sessionId, cwd, pin, officeClaude } = session;
   const root =
     pin && session.memberRoots.includes(resolve(pin))
       ? resolve(pin)

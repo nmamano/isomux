@@ -5737,6 +5737,7 @@ export function createAgentManager(deps: ManagerDeps) {
       .filter((managed) => managed.info.userId === userId)
       .map((managed) => ({
         id: managed.info.id,
+        name: managed.info.name,
         agentType: managed.info.agentType,
         cwd: managed.info.cwd,
       }));

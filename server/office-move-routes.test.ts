@@ -609,6 +609,33 @@ describe("the lock", () => {
     });
   });
 
+  // Task d0bfc030. MUTANT: the refusal without the cause (the message the
+  // lock had before the task).
+  it("refuses with 500 lock_failed, naming the cause, when the folders outside the home cannot be read at the lock, and writes nothing", async () => {
+    const b = bed();
+    const session = await pair(b);
+    const id = await readyPreflight(b, session);
+    const cause = `cannot read the conversations of Mapper ${crypto.randomUUID()}`;
+    Object.defineProperty(b.outside, "value", {
+      get() {
+        throw new Error(cause);
+      },
+    });
+    const res = await b.call("POST", "/api/move/lock", {
+      session,
+      body: { preflightId: id },
+    });
+    expect(`${res.status} ${code(res)}`).toBe("500 lock_failed");
+    expect(
+      (res.body?.error as { message?: string } | undefined)?.message,
+    ).toContain(cause);
+    expect(b.locks).toEqual([]);
+    expect(existsSync(join(b.root, MOVE_UNITS_FILE))).toBe(false);
+    expect(readMoveState(b.root, new Date(b.clock.now)).current?.state).toBe(
+      "paired",
+    );
+  });
+
   it("refuses with 409 no_service_manager unless the office's unit restarts it always", async () => {
     const b = bed();
     const session = await pair(b);

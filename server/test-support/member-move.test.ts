@@ -293,7 +293,7 @@ describe("a Claude session of the member", () => {
     setSessionClaudeConfigDir(agentId, SESSION, null);
   });
   const agents = (): MemberMoveAgent[] => [
-    { id: agentId, agentType: "claude", cwd: CWD },
+    { id: agentId, name: agentId, agentType: "claude", cwd: CWD },
   ];
   const officeRoot = () => resolve(claudeConfigRoot(buildOfficeEnv()));
   const projectDir = (root: string) =>
@@ -415,7 +415,7 @@ describe("a Codex session of the member", () => {
     setSessionClaudeConfigDir(agentId, THREAD, null);
   });
   const agents = (): MemberMoveAgent[] => [
-    { id: agentId, agentType: "codex", cwd: CWD },
+    { id: agentId, name: agentId, agentType: "codex", cwd: CWD },
   ];
   const rollout = (codexHome: string) =>
     join(
@@ -507,7 +507,7 @@ describe("a move that a server stop cut", () => {
     mkdirSync(join(transcript, ".."), { recursive: true });
     writeFileSync(transcript, "MOVED");
     const agents: MemberMoveAgent[] = [
-      { id: agentId, agentType: "claude", cwd: CWD },
+      { id: agentId, name: agentId, agentType: "claude", cwd: CWD },
     ];
     setSessionClaudeConfigDir(agentId, SESSION, null);
     expect(await connectWith(agents)).toEqual([]);
@@ -618,7 +618,7 @@ describe("one agent's files on a manager change", () => {
     setSessionClaudeConfigDir(a, SESSION_A2, zoeClaude());
     setSessionClaudeConfigDir(b, SESSION_B, null);
     const plan = planAgentMoveIn(
-      { id: a, agentType: "claude", cwd: CWD },
+      { id: a, name: a, agentType: "claude", cwd: CWD },
       zoe,
       alice,
       [],
@@ -760,7 +760,7 @@ describe("one agent's files on a manager change", () => {
       madeDirs: [],
     } as unknown as MoveOutResult;
     const plan = planAgentMoveInFromOut(
-      { id: a, agentType: "claude", cwd: CWD },
+      { id: a, name: a, agentType: "claude", cwd: CWD },
       out,
       alice,
     );
@@ -811,7 +811,7 @@ describe("one agent's files on a manager change", () => {
       setSessionClaudeConfigDir(a, THREAD, null);
       setSessionClaudeConfigDir(b, THREAD_B, null);
       const plan = planAgentMoveIn(
-        { id: a, agentType: "codex", cwd: CWD },
+        { id: a, name: a, agentType: "codex", cwd: CWD },
         zoe,
         alice,
         [],
