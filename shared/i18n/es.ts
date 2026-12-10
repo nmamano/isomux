@@ -3102,6 +3102,7 @@ Cosas que puedes hacer por él:
   "cards.userMessage.editAndBranch": "Editar y ramificar",
   "cards.failedEdit.restore": "Recuperar el texto",
   "cards.thinking.label": "Pensando...",
+  "cards.carriedReply.label": "De la sesión anterior",
   "cards.toolCall.input": "Entrada",
   "cards.toolCall.output": "Salida",
   "cards.toolCall.denied": "Denegado",

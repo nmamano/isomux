@@ -3006,6 +3006,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "cards.userMessage.editAndBranch": "Edit & branch",
   "cards.failedEdit.restore": "Restore text",
   "cards.thinking.label": "Thinking...",
+  "cards.carriedReply.label": "From the previous session",
   "cards.toolCall.input": "Input",
   "cards.toolCall.output": "Output",
   "cards.toolCall.denied": "Denied",

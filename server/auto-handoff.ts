@@ -5,8 +5,9 @@
 // module holds the trigger and the words.
 
 import { defuseFileMentions } from "../shared/identity.ts";
+import { isNoUpdateReply } from "../shared/no-update.ts";
 import { AUTO_HANDOFF_DEFAULT_TOKENS } from "../shared/auto-handoff.ts";
-import type { BackgroundTask } from "../shared/types.ts";
+import type { BackgroundTask, LogEntry } from "../shared/types.ts";
 import type { ManagedAgent, SettingHandoffRequest } from "./internal-types.ts";
 
 // Nil, 2026-10-13 and 2026-10-14: hand off at the agent's token value (500k
@@ -272,4 +273,70 @@ export function joinBriefChunks(
   chunks: readonly string[],
 ): string {
   return chunks.join(agentType === "opencode" ? "" : "\n\n").trim();
+}
+
+/** The reply a handoff carries into the fresh chat (task d45313eb): the
+ *  trailing text entries of the latest turn, after its last tool step, joined
+ *  in order. NO_UPDATE replies are not taken. `skipRunningTool` (the agent is
+ *  busy) skips one trailing tool step first; `skipEntryId` (a /handoff's echo)
+ *  is passed over like a system entry. Null when nothing is left. */
+export function captureLastReply(
+  entries: readonly LogEntry[],
+  opts: { skipRunningTool: boolean; skipEntryId?: string },
+): string | null {
+  const replies: string[] = [];
+  // The call id of the tool step being passed over, once its result is seen.
+  let skippingTool: unknown = undefined;
+  let skipLeft = opts.skipRunningTool;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i];
+    if (
+      entry.kind === "system" ||
+      entry.kind === "thinking" ||
+      entry.ephemeral ||
+      entry.id === opts.skipEntryId
+    )
+      continue;
+    if (skippingTool !== undefined) {
+      if (
+        entry.kind === "tool_result" &&
+        entry.metadata?.toolUseId === skippingTool
+      )
+        continue;
+      if (
+        entry.kind === "tool_call" &&
+        entry.metadata?.toolId === skippingTool
+      ) {
+        skippingTool = undefined;
+        continue;
+      }
+      break;
+    }
+    if (entry.kind === "text") {
+      if (!isNoUpdateReply(entry)) replies.push(entry.content);
+      continue;
+    }
+    // A busy agent: its running (or just finished) tool step is not what the
+    // member reads. Only one step, and only before any reply is taken.
+    if (skipLeft && replies.length === 0) {
+      skipLeft = false;
+      if (entry.kind === "tool_call") continue;
+      if (entry.kind === "tool_result") {
+        skippingTool = entry.metadata?.toolUseId ?? null;
+        continue;
+      }
+    }
+    break;
+  }
+  if (skippingTool !== undefined) return null;
+  const reply = replies.reverse().join("\n\n").trim();
+  return reply || null;
+}
+
+/** The fresh session's one-shot block with the carried reply (task d45313eb). */
+export function lastReplyNotice(reply: string): string {
+  return (
+    "The last reply of your previous session is quoted below. The member may still be reading it, so a short message from them can refer to it.\n\n" +
+    reply
+  );
 }

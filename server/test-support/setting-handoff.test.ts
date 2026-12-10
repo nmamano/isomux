@@ -299,11 +299,12 @@ function failureLines(h: Harness): string[] {
 const systemLines = (h: Harness) =>
   h.logs.filter((e) => e.kind === "system").map((e) => e.content);
 // The system lines the chat holds now (a reset wipes the chat; h.logs
-// keeps every entry ever written).
+// keeps every entry ever written). The reply a reset carries (task d45313eb)
+// is no line: carried-reply.test.ts owns it.
 const chatSystemLines = (h: Harness, id: string) =>
   h.mgr
     .getAgentLogs(id)
-    .filter((e) => e.kind === "system")
+    .filter((e) => e.kind === "system" && e.metadata?.carriedReply !== true)
     .map((e) => e.content);
 
 // One finished member turn on the agent's current engine. Returns the
@@ -597,7 +598,13 @@ describe("no handoff", () => {
     expect(h.briefs).toHaveLength(0);
     expect(h.mgr.getAgent(info.id)?.agentType).toBe("codex");
     expect(h.mgr.getCurrentSessionId(info.id)).toBeNull();
-    expect(h.mgr.getAgentLogs(info.id)).toEqual([]);
+    // A change with no brief turn still carries the reply (task d45313eb),
+    // and writes nothing else.
+    expect(
+      h.mgr
+        .getAgentLogs(info.id)
+        .map((e) => [e.kind, e.metadata?.carriedReply, e.content]),
+    ).toEqual([["system", true, "done"]]);
     void h.mgr.sendMessage(info.id, `HELLO${MSG}`);
     await waitUntil(
       () => sent(h.codex.lastSession, `HELLO${MSG}`),
@@ -744,6 +751,14 @@ describe("two changes in a row", () => {
     const part = briefCut(info.id, c0.sessionId);
     expect(marksCut(h.briefs[0].text, part)).toBe(false);
     expect(marksCut(h.briefs[1].text, part)).toBe(false);
+    // The second change carries the reply the first one took from that
+    // conversation (task d45313eb), not one from the brief turn's.
+    expect(
+      h.mgr
+        .getAgentLogs(info.id)
+        .filter((e) => e.kind === "system" && e.metadata?.carriedReply === true)
+        .map((e) => e.content),
+    ).toEqual(["done"]);
   });
 
   it("a change after a failed brief turn: the brief names the first conversation", async () => {

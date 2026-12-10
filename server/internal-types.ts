@@ -55,6 +55,11 @@ export type AutoHandoffPhase = {
   // Set synchronously when the brief turn starts and never cleared on this
   // object: the brief turn's own idle transition must not start a second one.
   briefStarted: boolean;
+  // The reply the handoff carries into the fresh chat (task d45313eb).
+  // Undefined until captured; null when there was nothing to carry. An auto
+  // or manual phase captures at its brief turn's start, a setting phase when
+  // newConversation arms it.
+  carriedReply?: string | null;
 } & (
   | {
       // A full context (internal-docs/auto-handoff-design.md sections 2-6).
@@ -69,6 +74,9 @@ export type AutoHandoffPhase = {
       kind: "manual";
       // The member who typed /handoff, and the text after the command.
       manual: ManualHandoffRequest;
+      // The chat entry of the member's "/handoff" echo, which the capture
+      // passes over.
+      echoEntryId?: string;
     }
   | {
       // A setting change that started a new conversation (section 8).
@@ -352,7 +360,16 @@ export interface ManagedAgent {
   // second change in that window reads the same conversation. Cleared at
   // every conversation boundary (resetContextUsage) and when the failure
   // pointer goes out.
-  settingHandoffSource: { sessionId: string; cutTurn: boolean } | null;
+  settingHandoffSource: {
+    sessionId: string;
+    cutTurn: boolean;
+    // The reply the first change carried, for a second change in the window.
+    carriedReply?: string | null;
+  } | null;
+  // The fresh session's one-shot block with the reply the handoff carried
+  // (task d45313eb). Consumed by runAgentTurn on the never-before-send rule,
+  // like autoHandoffNotice; cleared at every conversation boundary.
+  lastReplyNotice: string | null;
   // The running turn's flags (TurnFlags). beginTurn replaces the record, so
   // nothing in it outlives its turn. Write through managed.turnFlags, never
   // a local copy: a write to a replaced record is lost.

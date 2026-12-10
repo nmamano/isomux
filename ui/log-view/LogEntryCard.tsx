@@ -964,6 +964,32 @@ export const LogEntryCard = memo(function LogEntryCard({
         />
       );
     case "system": {
+      // The previous session's last reply, carried into the fresh chat at a
+      // handoff (task d45313eb): drawn as the agent's reply, with Speak and
+      // a Copy of this entry only.
+      if (entry.metadata?.carriedReply === true)
+        return (
+          <div data-carried-reply="">
+            <div
+              style={{
+                fontSize: isMobile ? 13 : 11,
+                fontWeight: 600,
+                color: "var(--text-faint)",
+                margin: "4px 0 -4px",
+              }}
+            >
+              {t("cards.carriedReply.label")}
+            </div>
+            <AssistantText
+              content={entry.content}
+              copyEntryOnly
+              isMobile={isMobile}
+              timestamp={entry.timestamp}
+              tasks={tasks}
+              onOpenTask={onOpenTask}
+            />
+          </div>
+        );
       if (typeof entry.metadata?.helpContent === "string") {
         return (
           <SystemEntryCard
@@ -1963,6 +1989,7 @@ export function EditableUserMessage({
 
 function AssistantText({
   content,
+  copyEntryOnly,
   isLastInTurn,
   turnEntries,
   isMobile,
@@ -1971,6 +1998,8 @@ function AssistantText({
   onOpenTask,
 }: {
   content: string;
+  // Copy gives this entry's text, not the turn's.
+  copyEntryOnly?: boolean;
   isLastInTurn?: boolean;
   turnEntries?: LogEntry[];
   isMobile?: boolean;
@@ -1997,8 +2026,13 @@ function AssistantText({
     >
       <BubbleCorner timestamp={timestamp}>
         <SpeakButton getText={getText} />
-        {isLastInTurn && turnEntries && (
-          <CopyButton getText={() => serializeEntries(i18n, turnEntries)} />
+        {copyEntryOnly ? (
+          <CopyButton getText={getText} />
+        ) : (
+          isLastInTurn &&
+          turnEntries && (
+            <CopyButton getText={() => serializeEntries(i18n, turnEntries)} />
+          )
         )}
       </BubbleCorner>
       <Markdown content={content} tasks={tasks} onOpenTask={onOpenTask} />

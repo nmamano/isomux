@@ -21,6 +21,7 @@ import {
 import { OfficeState } from "../../shared/office-state.ts";
 import { translatorForLanguage } from "../i18n.ts";
 import { expectWorded } from "./worded.ts";
+import { stripOutboundEnvelope } from "../agent-turn.ts";
 import {
   FakeBackend,
   FakeSession,
@@ -231,8 +232,14 @@ describe("handoff carries the queue to the fresh session", () => {
     const fresh = await freshSession(fake, info.id, old);
     expect(fresh.sent).toHaveLength(1);
     const prompt = fresh.sent[0].text;
-    // The brief leads the prompt: nothing (no busy-turn note) comes before it.
-    expect(prompt.split("\n\n")[0]).toContain(BRIEF);
+    // The brief leads the prompt: nothing (no busy-turn note) comes before it
+    // but the envelope, which holds only the reply the turn had shown (task
+    // d45313eb; the fake's "..." here).
+    const payload = stripOutboundEnvelope(prompt);
+    expect(payload.split("\n\n")[0]).toContain(BRIEF);
+    expect(prompt.slice(0, prompt.length - payload.length)).toMatch(
+      /^--- begin isomux: last-reply ---\n(?:(?!--- begin isomux: )[\s\S])*\n--- end isomux: last-reply ---\n\nUser message:\n$/,
+    );
     expectInOrder(prompt, [BRIEF, "CARRIED-ONE", "CARRIED-TWO"]);
     expect(prompt).toContain("agent-sender");
     expect(fresh.sent[0].attachments).toEqual([ATTACHMENT]);
@@ -280,7 +287,10 @@ describe("handoff carries the queue to the fresh session", () => {
 
     expect((await mgr.handoff(info.id, BRIEF)).ok).toBe(true);
     await freshSession(fake, info.id, old);
-    const system = mgr.getAgentLogs(info.id).filter((e) => e.kind === "system");
+    // The reply the turn had shown comes first (task d45313eb); it is no line.
+    const system = mgr
+      .getAgentLogs(info.id)
+      .filter((e) => e.kind === "system" && e.metadata?.carriedReply !== true);
     expect(system).toHaveLength(1);
     expectWorded(system[0], "systemEntries.handedOff");
   });

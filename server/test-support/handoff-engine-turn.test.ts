@@ -413,6 +413,14 @@ describe("background work that ends during the brief turn", () => {
     expect(briefCount(old)).toBe(2);
     expectInOrder(fresh.sent[0].text, [BRIEF, NEXT]);
     expectNoFailureLine(h);
+    // The fresh chat carries the work turn's reply, taken as the first brief
+    // turn started (task d45313eb): the second brief turn takes none.
+    expect(
+      h.mgr
+        .getAgentLogs(id)
+        .filter((e) => e.kind === "system" && e.metadata?.carriedReply === true)
+        .map((e) => e.content),
+    ).toEqual(["done"]);
   });
 
   it("Claude: when no turn follows, a second brief turn hands off after the grace", async () => {

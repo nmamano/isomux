@@ -252,6 +252,8 @@ import { pushStopArm, settleStopArm } from "./stop-notice-arms.ts";
 import {
   AUTO_HANDOFF_FRESH_NOTICE,
   settingHandoffFreshNotice,
+  captureLastReply,
+  lastReplyNotice,
   autoHandoffCanArm,
   autoHandoffTokensOf,
   autoHandoffTrigger,
@@ -1173,6 +1175,8 @@ export function createAgentManager(deps: ManagerDeps) {
     ownedTurnFailure,
     handoffBody,
     isQueueIdleState,
+    captureCarriedReply,
+    lastLogEntryId: (agentId) => logCache.get(agentId)?.at(-1)?.id,
     turnsInFlightFile: deps.turnsInFlightFile,
     restartWakeClock: deps.restartWakeClock,
     serverStopping: deps.serverStopping,
@@ -6793,6 +6797,7 @@ export function createAgentManager(deps: ManagerDeps) {
       autoHandoffOpened: false,
       autoHandoffNotice: null,
       settingHandoffSource: null,
+      lastReplyNotice: null,
       turnFlags: freshTurnFlags(),
       limitResumeAt: null,
       officeFallback: false,
@@ -9842,6 +9847,9 @@ export function createAgentManager(deps: ManagerDeps) {
       autoHandoff?: AutoHandoffPhase;
       notice?: LogText;
       setting?: Omit<SettingHandoffRequest, "previousSessionId" | "cutTurn">;
+      // The agent route's capture (handoffBody with no phase), carried into
+      // the fresh chat (task d45313eb).
+      carriedReply?: string | null;
     },
   ) {
     const managed = agents.get(agentId);
@@ -9894,6 +9902,18 @@ export function createAgentManager(deps: ManagerDeps) {
           (currentSessionId
             ? { sessionId: currentSessionId, cutTurn: turnCut }
             : null));
+    // The reply the fresh chat opens with (task d45313eb): a handoff's reset
+    // gets it from its phase or, for the agent route, from handoffBody. A
+    // setting change takes it from the conversation it ends, or, as a second
+    // change in the window, takes the one the first change carried.
+    const carriedReply: string | null =
+      opts?.carriedReply ??
+      opts?.autoHandoff?.carriedReply ??
+      (opts?.setting
+        ? managed.settingHandoffSource
+          ? (managed.settingHandoffSource.carriedReply ?? null)
+          : captureCarriedReply(agentId, managed)
+        : null);
     // A handoff, or a setting change that hands off, names the background
     // work its close ends (task bf027347), read before the close clears the
     // list. The member hears of it in the fresh chat's line, the agent in a
@@ -10004,6 +10024,7 @@ export function createAgentManager(deps: ManagerDeps) {
         managed.autoHandoffNotice = settingHandoffFreshNotice(
           opts.autoHandoff.setting,
         );
+      if (carriedReply) managed.lastReplyNotice = lastReplyNotice(carriedReply);
 
       // Match /clear's behavior: wipe the chat. Without this, the timeline
       // continues across session boundaries and editing an old entry hits the
@@ -10027,6 +10048,9 @@ export function createAgentManager(deps: ManagerDeps) {
             )
           : null;
       const lines = [freshLine, endedLine].filter((l): l is LogText => !!l);
+      // The carried reply comes first, above the line that explains it.
+      if (carriedReply)
+        addLogEntry(agentId, "system", carriedReply, { carriedReply: true });
       if (lines.length > 0)
         addLogEntry(agentId, "system", joinLogText(lines, " "));
       // After resetContextUsage, which drops a wake notice.
@@ -10068,9 +10092,10 @@ export function createAgentManager(deps: ManagerDeps) {
         (opts.setting.change.kind !== "engine" ||
           managed.info.agentType === opts.setting.change.to)
       ) {
-        managed.settingHandoffSource = settingSource;
+        managed.settingHandoffSource = { ...settingSource, carriedReply };
         managed.autoHandoffPhase = {
           briefStarted: false,
+          carriedReply,
           kind: "setting",
           setting: {
             ...opts.setting,
@@ -10093,6 +10118,25 @@ export function createAgentManager(deps: ManagerDeps) {
     if (heldQueue.length > 0) requestFlush(agentId, "carried queue");
     else if (settingArmed) requestFlush(agentId, "setting handoff");
     await drained;
+  }
+
+  // The reply a handoff carries into the fresh chat (task d45313eb), from the
+  // chat as it is now. A busy agent's trailing tool step is passed over: it
+  // is the call that hands off, or a step the change cuts.
+  function captureCarriedReply(
+    agentId: string,
+    managed: ManagedAgent,
+    skipEntryId?: string,
+  ): string | null {
+    const state = managed.info.state;
+    const busy =
+      state === "thinking" ||
+      state === "tool_executing" ||
+      managed.sessionManager.pendingTurn !== null;
+    return captureLastReply(logCache.get(agentId) ?? [], {
+      skipRunningTool: busy,
+      ...(skipEntryId ? { skipEntryId } : {}),
+    });
   }
 
   // ---- Queue across a conversation change (task df2c820b) -------------------
@@ -10308,9 +10352,16 @@ export function createAgentManager(deps: ManagerDeps) {
         return { ok: false, error: "persist_failed", status: 500 };
       }
       emitQueueUpdate(agentId, managed);
+      // The agent route's carried reply (task d45313eb): taken now, from a
+      // turn that may still run the call that hands off. A phase took its
+      // own at its brief turn's start.
+      const carriedReply = auto
+        ? undefined
+        : captureCarriedReply(agentId, managed);
       await newConversation(agentId, undefined, undefined, {
         handoff: true,
         ...(auto ? { autoHandoff: auto } : {}),
+        ...(carriedReply ? { carriedReply } : {}),
       });
       // The agent may have been killed during the drain, and its queue with it.
       if (!agents.has(agentId))

@@ -145,6 +145,14 @@ export interface HandoffAndWakeDeps {
     auto?: AutoHandoffPhase,
   ) => Promise<EnqueueResult>;
   isQueueIdleState: (s: AgentState) => boolean;
+  // The reply a handoff carries (task d45313eb), from the chat as it is now.
+  captureCarriedReply: (
+    agentId: string,
+    managed: ManagedAgent,
+    skipEntryId?: string,
+  ) => string | null;
+  // The id of the chat's last entry.
+  lastLogEntryId: (agentId: string) => string | undefined;
   turnsInFlightFile: ManagerDeps["turnsInFlightFile"];
   restartWakeClock: ManagerDeps["restartWakeClock"];
   serverStopping: ManagerDeps["serverStopping"];
@@ -174,6 +182,8 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
     ownedTurnFailure,
     handoffBody,
     isQueueIdleState,
+    captureCarriedReply,
+    lastLogEntryId,
   } = deps;
 
   // Wake after a server restart (server/restart-wake.ts). turnsInFlight holds
@@ -241,6 +251,8 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
       ...userMeta,
       sdkText: manualBriefText(request),
     });
+    // The capture at the brief turn passes over this echo.
+    const echoEntryId = lastLogEntryId(agentId);
     // An armed automatic handoff with no brief yet gives way, as it does to
     // an agent's own handoff call.
     const busy =
@@ -251,6 +263,7 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
       briefStarted: false,
       kind: "manual",
       manual: request,
+      ...(echoEntryId ? { echoEntryId } : {}),
     };
     if (busy) {
       addLogEntry(agentId, "system", msg("commands.handoff.waiting"));
@@ -793,6 +806,16 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
     managed: ManagedAgent,
     phase: AutoHandoffPhase,
   ): Promise<void> {
+    // The reply the fresh chat carries (task d45313eb), taken once: a brief
+    // turn run again after an engine turn must not take the first brief. A
+    // setting phase got its reply when the change armed it: its brief turn
+    // runs in the new conversation.
+    if (phase.kind !== "setting" && phase.carriedReply === undefined)
+      phase.carriedReply = captureCarriedReply(
+        agentId,
+        managed,
+        phase.kind === "manual" ? phase.echoEntryId : undefined,
+      );
     if (phase.kind === "auto")
       addLogEntry(agentId, "system", autoHandoffLine(phase, "writing"));
     else if (phase.kind === "setting")

@@ -1,9 +1,13 @@
 // The pure parts of the automatic handoff: the trigger and OpenCode's
 // compaction point. The state machine, the brief capture and the limit the
 // member's lines name are covered in test-support/auto-handoff.test.ts.
+// captureLastReply's walk is here; the handoffs that call it are in
+// test-support/carried-reply.test.ts.
 
 import { describe, it, expect } from "bun:test";
-import { autoHandoffTrigger } from "./auto-handoff.ts";
+import { autoHandoffTrigger, captureLastReply } from "./auto-handoff.ts";
+import { NO_UPDATE } from "../shared/no-update.ts";
+import type { LogEntry } from "../shared/types.ts";
 import { openCodeAutoCompactTokens } from "./backends/opencode/adapter.ts";
 
 describe("autoHandoffTrigger", () => {
@@ -140,5 +144,120 @@ describe("OpenCode compaction point", () => {
         output: 8_000,
       }),
     ).toBe(264_000);
+  });
+});
+
+// The reply a handoff carries (task d45313eb): the trailing text entries of
+// the latest turn after its last tool step. Ids are the entry ids; a tool
+// step pairs a tool_call (metadata.toolId) with its results
+// (metadata.toolUseId), as the orchestrator writes them.
+describe("captureLastReply", () => {
+  let n = 0;
+  const e = (
+    kind: LogEntry["kind"],
+    content: string,
+    metadata?: Record<string, unknown>,
+    id = `e${++n}`,
+  ): LogEntry => ({ id, agentId: "a", timestamp: n, kind, content, metadata });
+  const user = (text = "work") => e("user_message", text);
+  const text = (t: string) => e("text", t);
+  const call = (tool: string) =>
+    e("tool_call", "Bash", { toolId: tool, input: {} });
+  const result = (tool: string) => e("tool_result", "ok", { toolUseId: tool });
+
+  it.each([
+    [
+      "joins the replies after the last tool step, in order",
+      [
+        user(),
+        text("EARLY"),
+        call("t1"),
+        result("t1"),
+        text("A"),
+        e("thinking", "hm"),
+        text("B"),
+      ],
+      false,
+      "A\n\nB",
+    ],
+    [
+      "passes over system lines and a NO_UPDATE reply",
+      [user(), text("A"), text(NO_UPDATE), e("system", "a line")],
+      false,
+      "A",
+    ],
+    [
+      "takes nothing from a turn that ended in an error",
+      [user(), text("A"), e("error", "boom")],
+      false,
+      null,
+    ],
+    [
+      "takes nothing from a turn that is only NO_UPDATE",
+      [user(), text("A"), user("next"), text(NO_UPDATE)],
+      false,
+      null,
+    ],
+    [
+      "never takes a carried entry again: a fresh chat with no reply has nothing",
+      [
+        e("system", "OLD-REPLY", { carriedReply: true }),
+        e("system", "Handed off."),
+      ],
+      false,
+      null,
+    ],
+    [
+      "an idle agent whose turn ended on a tool step has nothing",
+      [user(), text("A"), call("t1"), result("t1")],
+      false,
+      null,
+    ],
+    [
+      "a busy agent: the running tool call is passed over",
+      [user(), text("A"), call("t1")],
+      true,
+      "A",
+    ],
+    [
+      "a busy agent: a finished tool step at the end is passed over",
+      [user(), text("A"), call("t1"), result("t1")],
+      true,
+      "A",
+    ],
+    [
+      "a busy agent: only one tool step is passed over",
+      [user(), text("A"), call("t0"), result("t0"), call("t1")],
+      true,
+      null,
+    ],
+    [
+      "a busy agent with text after its last tool step takes that text",
+      [user(), text("A"), call("t1"), result("t1"), text("B")],
+      true,
+      "B",
+    ],
+    ["an empty chat has nothing", [], false, null],
+  ] as const)("%s", (_case, entries, skipRunningTool, expected) => {
+    expect(captureLastReply([...entries], { skipRunningTool })).toBe(expected);
+  });
+
+  it("passes over the /handoff echo it is given, and stops at any other member message", () => {
+    const entries = [
+      user(),
+      call("t1"),
+      result("t1"),
+      text("A"),
+      e("user_message", "/handoff", undefined, "echo"),
+      e("system", "waiting"),
+      text("B"),
+    ];
+    expect(
+      captureLastReply(entries, {
+        skipRunningTool: false,
+        skipEntryId: "echo",
+      }),
+    ).toBe("A\n\nB");
+    expect(captureLastReply(entries, { skipRunningTool: false })).toBe("B");
   });
 });

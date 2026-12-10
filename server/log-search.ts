@@ -650,6 +650,9 @@ function normalizeEntry(
   // An unknown kind is a corrupt record, not a new feature - see the
   // exhaustiveness guard on ALL_KINDS, which is what keeps that true.
   if (!KNOWN_KINDS.has(raw.kind)) return null;
+  // A reply a handoff carried into the fresh chat (task d45313eb) is a copy
+  // of an entry of the previous session: search finds it there, once.
+  if (raw.metadata?.carriedReply === true) return null;
   return {
     id: raw.id,
     timestamp: safeTimestamp(raw.timestamp),

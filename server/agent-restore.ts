@@ -483,6 +483,7 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
       autoHandoffOpened: false,
       autoHandoffNotice: null,
       settingHandoffSource: null,
+      lastReplyNotice: null,
       turnFlags: freshTurnFlags(),
       limitResumeAt: null,
       ...(p.heardFrom?.length ? { heardFrom: new Set(p.heardFrom) } : {}),

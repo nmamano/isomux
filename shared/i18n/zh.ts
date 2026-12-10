@@ -2764,6 +2764,7 @@ export const zh: Catalog = {
   "cards.userMessage.editAndBranch": "编辑并创建分支",
   "cards.failedEdit.restore": "放回输入框",
   "cards.thinking.label": "正在思考…",
+  "cards.carriedReply.label": "来自上一个会话",
   "cards.toolCall.input": "输入",
   "cards.toolCall.output": "输出",
   "cards.toolCall.denied": "已拒绝",

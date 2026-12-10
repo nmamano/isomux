@@ -176,6 +176,7 @@ export function createUsageReadings(deps: UsageReadingsDeps) {
     managed.autoHandoffWait = restore ? restore.autoHandoffWait : 0;
     managed.autoHandoffOpened = false;
     managed.autoHandoffNotice = null;
+    managed.lastReplyNotice = null;
     managed.settingHandoffSource = null;
     // A resume after a usage limit continues the old conversation, so it
     // goes with it, the edit-fork rollback included. So do the turn's flags.

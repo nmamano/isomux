@@ -3101,6 +3101,7 @@ Coses que pots fer per ell:
   "cards.userMessage.editAndBranch": "Edita i ramifica",
   "cards.failedEdit.restore": "Recupera el text",
   "cards.thinking.label": "Pensant...",
+  "cards.carriedReply.label": "De la sessió anterior",
   "cards.toolCall.input": "Entrada",
   "cards.toolCall.output": "Sortida",
   "cards.toolCall.denied": "Denegat",

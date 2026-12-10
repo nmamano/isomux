@@ -215,6 +215,12 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
     !native && managed.autoHandoffNotice
       ? { block: managed.autoHandoffNotice, gen: managed.contextGen }
       : null;
+  // Armed by newConversation with the reply a handoff carried (task
+  // d45313eb); read here for the same reason.
+  const lastReplyNotice =
+    !native && managed.lastReplyNotice
+      ? { block: managed.lastReplyNotice, gen: managed.contextGen }
+      : null;
   // Armed by a move between sign-ins (server/session-accounts.ts); read here
   // for the same reason. No generation: it describes the account, not the
   // transcript.
@@ -246,6 +252,12 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
   if (autoHandoffNotice) {
     envelopeBlocks.push(
       `--- begin isomux: auto-handoff ---\n${autoHandoffNotice.block}\n--- end isomux: auto-handoff ---`,
+    );
+  }
+  // The reply the member saw last, after the notice of the handoff.
+  if (lastReplyNotice) {
+    envelopeBlocks.push(
+      `--- begin isomux: last-reply ---\n${lastReplyNotice.block}\n--- end isomux: last-reply ---`,
     );
   }
   if (stopNotice) {
@@ -349,6 +361,8 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
       // has a turn of its own, so a later change reads it.
       managed.settingHandoffSource = null;
     }
+    if (lastReplyNotice && managed.contextGen === lastReplyNotice.gen)
+      managed.lastReplyNotice = null;
     // Compared by identity as well: an agent's abort during the send re-arms
     // the slot for a stop this turn never explained.
     if (

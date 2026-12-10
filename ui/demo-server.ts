@@ -2526,6 +2526,37 @@ const DEMO_LOGS: { agentName: string; entries: DemoLogEntry[] }[] = [
       },
     ],
   },
+  // The fresh chat after an automatic handoff, opened by the reply the
+  // previous session ended with (task d45313eb).
+  {
+    agentName: "Dev Worker 2",
+    entries: [
+      {
+        kind: "system",
+        content:
+          "Annual billing checkout is done and tested. Before I start the renewal emails, one choice:\n\n- **Send 7 days before renewal**: the usual, gives time to cancel.\n- **Send 30 days before**: required in some US states for yearly plans.\n\nI recommend 30 days: it is safe everywhere and costs nothing. Which one?",
+        metadata: { carriedReply: true },
+      },
+      {
+        kind: "system",
+        content: "Handed off automatically at 500k tokens.",
+      },
+      fromAgent(
+        "Dev Worker 2",
+        "AntiFeed Dev",
+        "[Handoff from your previous session] Annual billing: checkout done and merged. Next: renewal emails, waiting for Mei to pick 7 or 30 days before renewal. Branch billing-annual, worktree clean.",
+      ),
+      fromAgent(
+        "Dev PM",
+        "AntiFeed Dev",
+        "The release checklist is up to date. Tell me when emails are ready.",
+      ),
+      {
+        kind: "text",
+        content: "Noted. Emails wait for Mei's choice on the timing.",
+      },
+    ],
+  },
   {
     agentName: "QA Tester",
     entries: [
