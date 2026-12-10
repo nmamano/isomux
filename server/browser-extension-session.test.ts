@@ -1889,9 +1889,14 @@ async function timeoutSessionFixture(
         },
         mainFrame: () => mainFrame,
         frames: () => [],
-        // A field that fill does not type key by key: one fill, the hook.
+        // A field that fill does not type key by key (it takes the focus,
+        // and the field check says no): one fill, the hook.
         locator: () => ({
-          first: () => ({ evaluate: async () => false, fill: timeout }),
+          first: () => ({
+            focus: async () => {},
+            evaluate: async () => false,
+            fill: timeout,
+          }),
         }),
         goto: opts.gotoOk ? async () => null : timeout,
         click: async () => {

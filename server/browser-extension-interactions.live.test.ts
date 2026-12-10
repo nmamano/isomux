@@ -2073,7 +2073,7 @@ const FIELDS_PAGE = `<!doctype html><title>Fields</title>
 <input id="text" value="old"> <input id="notype"> <input id="email" type="email">
 <input id="url" type="url"> <input id="tel" type="tel"> <input id="password" type="password">
 <textarea id="area"></textarea> <textarea id="lines"></textarea>
-<input id="b40"> <input id="b41"> <input id="accent">
+<input id="accent">
 <input id="search" type="search"> <input id="number" type="number">
 <input id="combo" role="combobox"> <input id="listed" list="choices"><datalist id="choices"><option value="x"></datalist>
 <input id="auto" aria-autocomplete="list"> <input id="autonone" aria-autocomplete="none">
@@ -2110,13 +2110,12 @@ press.addEventListener("mouseup", (event) => {
 const FIELDS_DEADLINE_MS = 10_000;
 
 test.skipIf(process.env.ISOMUX_TEST_BROWSER_EXTENSION !== "1")(
-  "fill types short plain text into text fields key by key, keeps one fill elsewhere, and a click holds the press",
+  "fill types plain text into text fields key by key, keeps one fill elsewhere, and a click holds the press",
   async () => {
     await withOfferedTab(
       () => html(FIELDS_PAGE),
       async ({ act, setupPage }) => {
         const { ok } = expectations(act);
-        const forty = "abcdefghij".repeat(4);
         const rows: [string, string, boolean][] = [
           ["#text", "hello world", true],
           ["#notype", "abc", true],
@@ -2126,8 +2125,6 @@ test.skipIf(process.env.ISOMUX_TEST_BROWSER_EXTENSION !== "1")(
           ["#password", "s3cret!", true],
           ["#area", "short note", true],
           ["#autonone", "abc", true],
-          ["#b40", forty, true],
-          ["#b41", forty + "k", false],
           ["#accent", "caf\u00e9", false],
           ["#lines", "a\nb", false],
           ["#search", "abc", false],
@@ -2233,8 +2230,70 @@ test.skipIf(process.env.ISOMUX_TEST_BROWSER_EXTENSION !== "1")(
           expect(Math.abs(press.dy)).toBeLessThanOrEqual(1);
         }
       },
-      // 40 keys take about 5 s; fill types them only when they fit in the
-      // action deadline.
+      FIELDS_DEADLINE_MS,
+    );
+  },
+  60_000,
+);
+
+// How long after the click on #spawn the page adds the #later field.
+const LATE_FIELD_MS = 5000;
+const LONG_PAGE = `<!doctype html><title>Long</title>
+<input id="b50"> <input id="b80"> <button id="spawn">Spawn</button>
+<script>
+const keys = (window.keys = {});
+document.addEventListener("keydown", (event) => {
+  (keys[event.target.id] ??= []).push(event.timeStamp);
+}, true);
+document.getElementById("spawn").addEventListener("click", () => {
+  setTimeout(() => {
+    const field = document.createElement("input");
+    field.id = "later";
+    document.body.append(field);
+  }, ${LATE_FIELD_MS});
+});
+</script>`;
+
+test.skipIf(process.env.ISOMUX_TEST_BROWSER_EXTENSION !== "1")(
+  "fill types long plain text key by key when the keys fit in the time the action has left, and fills it once when they do not",
+  async () => {
+    await withOfferedTab(
+      () => html(LONG_PAGE),
+      async ({ act, setupPage }) => {
+        const { ok } = expectations(act);
+        const text = (length: number) =>
+          "abcdefghij".repeat(Math.ceil(length / 10)).slice(0, length);
+        // About 6.5 s of keys: they fit in the deadline.
+        ok(await act({ action: "fill", selector: "#b50", text: text(50) }));
+        // About 10.4 s of keys: more than the whole deadline.
+        ok(await act({ action: "fill", selector: "#b80", text: text(80) }));
+        // The field comes 5 s after the click. The keys for 50 characters
+        // fit in the deadline when the fill starts, but not in the time left
+        // when the field takes the focus.
+        ok(await act({ action: "click", selector: "#spawn" }));
+        const later = await act({
+          action: "fill",
+          selector: "#later",
+          text: text(50),
+        });
+        // The fill waited for the field.
+        expect(later.elapsed).toBeGreaterThanOrEqual(LATE_FIELD_MS - 1000);
+        ok(later);
+        const seen = await setupPage.evaluate(() =>
+          ["b50", "b80", "later"].map((id) => ({
+            id,
+            value: (document.getElementById(id) as HTMLInputElement).value,
+            keys:
+              (window as unknown as { keys: Record<string, number[]> }).keys[id]
+                ?.length ?? 0,
+          })),
+        );
+        expect(seen).toEqual([
+          { id: "b50", value: text(50), keys: 50 },
+          { id: "b80", value: text(80), keys: 0 },
+          { id: "later", value: text(50), keys: 0 },
+        ]);
+      },
       FIELDS_DEADLINE_MS,
     );
   },

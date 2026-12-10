@@ -164,8 +164,6 @@ export const PAGE_ANSWER_MS = 5000;
 // A page load older than this can no longer make a goto wait (the gap is at
 // most a few seconds), so its record goes.
 const LOAD_RECORD_MS = 60_000;
-// The longest text that fill types key by key.
-const KEYED_FILL_CHARS = 40;
 // What one typed key costs beyond its delay: the round trip of its key events
 // to Chrome, generously.
 const KEY_ROUND_TRIP_MS = 50;
@@ -439,11 +437,10 @@ async function afterErrorPage<T>(
     page.off("framenavigated", onNavigated);
   }
 }
-// Text that fill types key by key: short, printable ASCII.
+// Text that fill may type key by key: printable ASCII. Its length is
+// bounded by the time the action has left.
 const keyedText = (text: string): boolean =>
-  text.length > 0 &&
-  text.length <= KEYED_FILL_CHARS &&
-  /^[\x20-\x7e]*$/.test(text);
+  text.length > 0 && /^[\x20-\x7e]*$/.test(text);
 // Runs in the page: a plain text field with the focus, typed key by key. An
 // autocomplete box would send a request per key.
 function keyedField(element: Element): boolean {
@@ -1560,14 +1557,15 @@ export class ExtensionBrowserSessions {
             // is editable.
             if (
               keyedText(text) &&
-              // Keys that would outlast the deadline give way to one fill.
-              text.length * (keyDelay + KEY_ROUND_TRIP_MS) <=
-                inputBudget() - INPUT_RESERVE_MS &&
               (await field.focus({ timeout: preInputBudget() }).then(() =>
                 field.evaluate(keyedField, undefined, {
                   timeout: preInputBudget(),
                 }),
-              ))
+              )) &&
+              // Keys that would outlast the deadline give way to one fill.
+              // Checked after the focus, which can wait for the field.
+              text.length * (keyDelay + KEY_ROUND_TRIP_MS) <=
+                inputBudget() - INPUT_RESERVE_MS
             ) {
               // Keys replace a selected value; a clear would send a Delete.
               if (await field.inputValue({ timeout: inputBudget() }))
