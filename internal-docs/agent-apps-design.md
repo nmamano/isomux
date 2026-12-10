@@ -206,6 +206,11 @@ state is somewhere known rather than scattered wherever the agent felt like
 writing, and so it lands in the existing backup set instead of being discovered
 missing after a restore.
 
+The backup leaves out each app's launcher and token (`apps/units`). Boot
+writes a missing launcher again from the record before the token pass can
+restart an app onto it, and starts the apps that failed with no launcher after
+the token, URL and secrets passes (`server/app-launcher-reconcile.ts`).
+
 ### 7. The convention in the system prompt
 
 None of the above happens unless agents reach for it by default. The system

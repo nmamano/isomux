@@ -45,7 +45,12 @@
 // THREE GENERATED FILES PER APP, and they are regenerated on different
 // schedules, which is the detail to hold onto:
 //   - the launcher and the unit are rewritten whenever the record changes,
-//     because they are derived from it;
+//     because they are derived from it. A backup leaves the launcher out, so
+//     boot also writes a missing or stale launcher again (ensureLauncher,
+//     app-launcher-reconcile.ts), and so do Start and Restart. The unit is
+//     not compared byte for byte: a missing unit is written by the token
+//     pass, and each of its lines that can go stale (token, secrets, PATH,
+//     URL) has its own boot check, which also decides whether to restart;
 //   - the token file is written ONCE, at registration, and never regenerated,
 //     because isomux keeps only the token's hash and could not reproduce its
 //     contents. That is exactly why an update preserves an app's token instead
@@ -528,6 +533,10 @@ WantedBy=default.target
 `;
 }
 
+// What ensureLauncher found: the launcher matched its record, or it was
+// missing, or its bytes differed (both written again).
+export type LauncherCheck = "ok" | "missing" | "stale";
+
 export interface AppRuntime {
   state: AppState;
   restartCount: number;
@@ -666,6 +675,11 @@ export interface AppSupervisor {
   // entry? True when there is no unit. Boot sync regenerates a unit written
   // with another runtime folder.
   unitPathHasRuntime(appName: string): boolean;
+  // Compare the app's launcher with the one its record renders, and write it
+  // again when it is missing or differs. Only the launcher: no unit write, no
+  // daemon-reload, no activation (systemd reads the launcher at each start).
+  // Returns what it found before the write.
+  ensureLauncher(app: AppRecord): LauncherCheck;
   // The app's INSTALLED unit file, verbatim, or null when there is none. Boot
   // URL reconciliation (server/app-url-reconcile.ts) is the only caller: it
   // reads the bytes to decide whether the unit still declares the right
@@ -1069,6 +1083,16 @@ export function createAppSupervisor(
 
     removeToken(appName) {
       host.removeFile(tokenEnvPath(appName));
+    },
+
+    ensureLauncher(app) {
+      const wanted = renderLauncher(app);
+      const current = host.readFile(launcherPath(app.name));
+      if (current === wanted) return "ok";
+      stage("the app's launcher script could not be written", () =>
+        host.writeFile(launcherPath(app.name), wanted, APP_LAUNCHER_MODE),
+      );
+      return current === null ? "missing" : "stale";
     },
 
     unitPathHasRuntime(appName) {

@@ -99,6 +99,9 @@ export function createContainerAppSupervisor(
     unitInjectsSecrets: (name) => rpc("exists", { name }),
     // The worker's PATH is computed at each launch.
     unitPathHasRuntime: () => true,
+    // No launcher file: the worker reads the app's definition (in
+    // definitions.json, which the backup keeps) at each launch.
+    ensureLauncher: () => "ok",
     readUnitFile: (name) => rpc("descriptor.read", { name }),
     restoreUnitFile: (name, descriptor) =>
       rpc("descriptor.restore", { name, descriptor }),

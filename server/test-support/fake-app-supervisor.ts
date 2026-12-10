@@ -65,6 +65,12 @@ export interface FakeAppSupervisor extends AppSupervisor {
   // app to model a unit written with the wrong one; every unit write and
   // teardown removes it.
   unitsMissingRuntimePath: Set<string>;
+  // Apps whose launcher is missing, or differs from its record. A test adds
+  // an app to model a lost or stale launcher; ensureLauncher and every write
+  // of the generated files remove it. A start or restart of an app whose
+  // launcher is missing leaves it failed, as /bin/sh on a missing file does.
+  launchersMissing: Set<string>;
+  launchersStale: Set<string>;
   failProvisionToken: string | null;
   // What an app's state is right after a successful install. Default running;
   // set it to `failed` to model a unit that installed fine and whose process
@@ -101,6 +107,10 @@ export function createFakeAppSupervisor(
       lines.push(appUrlEnvDirective(url), appHostEnvDirective(host));
     return `${lines.join("\n")}\n`;
   };
+  const clearLauncherFault = (name: string): void => {
+    fake.launchersMissing.delete(name);
+    fake.launchersStale.delete(name);
+  };
   const fake: FakeAppSupervisor = {
     calls: [],
     installed: new Map(),
@@ -118,6 +128,8 @@ export function createFakeAppSupervisor(
     unitsInjectingToken: new Set(),
     unitsInjectingSecrets: new Set(),
     unitsMissingRuntimePath: new Set(),
+    launchersMissing: new Set(),
+    launchersStale: new Set(),
     failProvisionToken: null,
 
     setRuntime(name, runtime) {
@@ -146,6 +158,19 @@ export function createFakeAppSupervisor(
     unitInjectsSecrets: (name: string) => fake.unitsInjectingSecrets.has(name),
     unitPathHasRuntime: (name: string) =>
       !fake.unitsMissingRuntimePath.has(name),
+    // Recorded only when it writes, so a healthy boot adds nothing to `calls`.
+    ensureLauncher(app: AppRecord) {
+      const found = fake.launchersMissing.has(app.name)
+        ? "missing"
+        : fake.launchersStale.has(app.name)
+          ? "stale"
+          : "ok";
+      if (found !== "ok") {
+        fake.calls.push(`ensureLauncher:${app.name}`);
+        clearLauncherFault(app.name);
+      }
+      return found;
+    },
 
     // Reads, like readToken, so they stay out of `calls`.
     readUnitFile: (name: string) => fake.unitFiles.get(name) ?? null,
@@ -173,6 +198,7 @@ export function createFakeAppSupervisor(
       fake.unitsInjectingToken.add(app.name);
       fake.unitsInjectingSecrets.add(app.name);
       fake.unitsMissingRuntimePath.delete(app.name);
+      clearLauncherFault(app.name);
       fake.unitFiles.set(app.name, unitText(app));
     },
 
@@ -194,6 +220,7 @@ export function createFakeAppSupervisor(
       fake.unitsInjectingToken.add(app.name);
       fake.unitsInjectingSecrets.add(app.name);
       fake.unitsMissingRuntimePath.delete(app.name);
+      clearLauncherFault(app.name);
       fake.unitFiles.set(app.name, unitText(app));
       runtimes.set(app.name, { ...fake.installedState });
     },
@@ -218,6 +245,7 @@ export function createFakeAppSupervisor(
       fake.unitsInjectingToken.add(app.name);
       fake.unitsInjectingSecrets.add(app.name);
       fake.unitsMissingRuntimePath.delete(app.name);
+      clearLauncherFault(app.name);
       fake.unitFiles.set(app.name, unitText(app));
       const prior = runtimes.get(app.name);
       if (!prior || prior.state === "unknown") {
@@ -252,6 +280,7 @@ export function createFakeAppSupervisor(
       fake.unitsInjectingToken.delete(name);
       fake.unitsInjectingSecrets.delete(name);
       fake.unitsMissingRuntimePath.delete(name);
+      clearLauncherFault(name);
     },
 
     start(name: string) {
@@ -260,7 +289,7 @@ export function createFakeAppSupervisor(
         throw new AppSupervisorError("supervisor_failed", fake.failAction);
       }
       runtimes.set(name, {
-        state: "running",
+        state: fake.launchersMissing.has(name) ? "failed" : "running",
         restartCount: runtimes.get(name)?.restartCount ?? 0,
       });
     },
@@ -282,7 +311,7 @@ export function createFakeAppSupervisor(
         throw new AppSupervisorError("supervisor_failed", fake.failAction);
       }
       runtimes.set(name, {
-        state: "running",
+        state: fake.launchersMissing.has(name) ? "failed" : "running",
         restartCount: runtimes.get(name)?.restartCount ?? 0,
       });
     },

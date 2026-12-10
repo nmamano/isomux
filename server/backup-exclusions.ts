@@ -60,6 +60,9 @@ function backendExclusions(entry: BackendCredentialPath): BackupExclusion[] {
 // but they are not credential stores and removing them would destroy history
 // without making a copy secret-free.
 export const BACKUP_EXCLUSIONS: readonly BackupExclusion[] = [
+  // Each app's launcher and token file. Left out on purpose: the token is a
+  // credential, and boot writes both again (app-launcher-reconcile.ts writes
+  // the launcher from the record, app-token-reconcile.ts mints a new token).
   {
     id: "app-runtime-credentials",
     archivePatterns: (root) => rootedDirectory(root, "apps/units"),

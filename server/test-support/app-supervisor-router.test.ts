@@ -287,6 +287,29 @@ describe("the router sends each app to its owner's host", () => {
     expect(s.router.appUid("hello")).toBeNull();
   });
 
+  // Task 0f82b4eb: a restore of her space leaves out her launchers too.
+  // MUTANT: ensureLauncher goes to the office (dies: the office's fake
+  // answers "ok" and her launcher stays gone).
+  it("writes her missing launcher in her agent space, private, and asks the office nothing", () => {
+    const s = setup();
+    s.router.install(record());
+    s.office.calls.length = 0;
+    const runner = s.runner();
+    const launcher = runner
+      .appFiles("hello")
+      .find((path) => path.endsWith("/hello.sh"))!;
+    expect(launcher.startsWith(join(AGENT_ROOT, "apps") + "/")).toBe(true);
+    runner.fs.delete(launcher);
+    expect(s.router.ensureLauncher(record())).toBe("missing");
+    const node = runner.fs.get(launcher);
+    expect(
+      node?.kind === "file"
+        ? [node.text.includes("bun run serve.ts"), node.mode & 0o077]
+        : null,
+    ).toEqual([true, 0]);
+    expect(s.office.calls).toEqual([]);
+  });
+
   it("goes straight to the office while no member is isolated", () => {
     const s = setup({ isolated: false });
     s.router.start("hello");

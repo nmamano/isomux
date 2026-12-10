@@ -405,6 +405,10 @@ import { type AppSupervisor } from "./app-supervisor.ts";
 import { appTokens, setAppOwnerAgentResolver } from "./app-tokens.ts";
 import { appMessageLimiter } from "./app-message-limits.ts";
 import { reconcileAppTokens } from "./app-token-reconcile.ts";
+import {
+  reconcileAppLaunchers,
+  restartFailedApps,
+} from "./app-launcher-reconcile.ts";
 import { reconcileAppUrls } from "./app-url-reconcile.ts";
 import { memoryAccessDeps, memoryHandlers } from "./routes/handlers/memory.ts";
 import { memoryStore, isSafeScopeId, versionOf } from "./memory-store.ts";
@@ -3427,10 +3431,12 @@ function reconcileMemberApps(userId: string): void {
   appSupervisor.forget(userId);
   const theirs = (app: AppRecord) => app.userId === userId;
   if (!appRegistry.list().some(theirs)) return;
+  const failedApps = reconcileAppLaunchersAtBoot(theirs);
   reconcileAppTokensAtBoot(theirs);
   reconcileAppUrlsAtBoot(theirs);
   appSecrets.syncNow({ boot: true });
   stopAppsThatMayNotRun(theirs);
+  restartAppsWithLostLaunchers(failedApps);
   startAppsAfterLock((name) => appRegistry.get(name)?.userId === userId);
 }
 
@@ -3471,6 +3477,54 @@ function regenerateAppsAfterMoveIn(): void {
       );
     }
   }
+}
+
+// One-time-per-boot launcher pass (server/app-launcher-reconcile.ts): every
+// app's launcher is written again when it is missing or differs from its
+// record, before the token pass can restart an app onto it. Returns the
+// apps that failed because their launcher was missing;
+// restartAppsWithLostLaunchers starts them after the other passes.
+// ADVISORY: never throws.
+function reconcileAppLaunchersAtBoot(
+  only: (app: AppRecord) => boolean = appOwnerReachable,
+): string[] {
+  try {
+    const report = reconcileAppLaunchers({
+      list: () => appRegistry.list(),
+      skip: (app) => !only(app),
+      ensureLauncher: (record) => appSupervisor.ensureLauncher(record),
+      states: (names) => appSupervisor.states(names),
+    });
+    if (report.written.length + report.failed.length > 0)
+      console.log(
+        `[app-launchers] boot: ${report.written.length} launcher(s) written, ${report.failed.length} failed`,
+      );
+    return report.toRestart;
+  } catch (err) {
+    console.error("[app-launchers] boot reconciliation failed:", err);
+    return [];
+  }
+}
+
+// The second half of the launcher pass, after the token, URL and secrets
+// passes: the apps that failed with no launcher start again, unless the
+// office is locked or the app may not run.
+function restartAppsWithLostLaunchers(names: readonly string[]): void {
+  if (names.length === 0) return;
+  const report = restartFailedApps(names, {
+    locked: () => officeLockedNow(),
+    mayRun: (name) => {
+      const app = appRegistry.get(name);
+      return !!app && !appOwnerGone(app.userId) && appMayRun(app) === true;
+    },
+    restart: (name) => {
+      appSupervisor.restart(name);
+      appProcessStarted(name);
+    },
+  });
+  console.log(
+    `[app-launchers] boot: ${report.restarted.length} app(s) restarted, ${report.skipped.length} skipped, ${report.failed.length} failed`,
+  );
 }
 
 // One-time-per-boot convergence of app tokens (server/app-token-reconcile.ts):
@@ -3926,6 +3980,12 @@ function provisionAppToken(record: AppRecord): boolean {
     }
     return false;
   }
+}
+
+// A Start or Restart writes a lost or stale launcher first (task 0f82b4eb).
+function ensureAppLauncher(name: string): void {
+  const record = appRegistry.get(name);
+  if (record) appSupervisor.ensureLauncher(record);
 }
 
 // Before a start or restart: an app whose host holds no token that matches
@@ -4985,6 +5045,7 @@ function buildExecutorDeps(
       teardown: (name) => appSupervisor.teardown(name),
       start: (name) => {
         refuseAppThatMayNotRun(name);
+        ensureAppLauncher(name);
         ensureAppToken(name);
         appSupervisor.start(name);
         appProcessStarted(name);
@@ -4992,6 +5053,7 @@ function buildExecutorDeps(
       stop: (name) => appSupervisor.stop(name),
       restart: (name) => {
         refuseAppThatMayNotRun(name);
+        ensureAppLauncher(name);
         ensureAppToken(name);
         appSupervisor.restart(name);
         appProcessStarted(name);
@@ -8228,12 +8290,18 @@ export async function startServer(
     // the old office's home and name its machine (the app's address, PATH).
     if (readMovedIn(STATE_ROOT)?.report.units === null)
       regenerateAppsAfterMoveIn();
+    // A restore from backup has no launchers (backup-exclusions.ts): they
+    // are written before the token pass restarts anything.
+    const failedApps = reconcileAppLaunchersAtBoot();
     reconcileAppTokensAtBoot();
     // Then their addresses, on the units the pass above may just have written.
     reconcileAppUrlsAtBoot();
     // Then their vault secrets: a lost file is written again, and a unit
     // written before app secrets existed gets its line.
     await appSecrets.sync({ boot: true });
+    // Last: the apps that failed with no launcher start with their token,
+    // address and secrets in place.
+    restartAppsWithLostLaunchers(failedApps);
     // A member's apps move with their OS user (member-app-move.ts).
     setMemberAppMoveDeps({
       apps: () => appRegistry.list(),

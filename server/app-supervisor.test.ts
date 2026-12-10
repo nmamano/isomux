@@ -1299,6 +1299,59 @@ describe("app-supervisor: regenerate", () => {
   });
 });
 
+// A restore from backup leaves out apps/units (task 0f82b4eb): the unit is
+// still there and names a launcher that is gone. Only the launcher is
+// written: a unit write would hide a URL change from the URL boot pass, which
+// finds drift by reading the unit.
+describe("app-supervisor: ensureLauncher", () => {
+  const UNIT = "/units/isomux-app-hello.service";
+  const LAUNCHER = "/launchers/hello.sh";
+  const withUnit = () => {
+    const host = fakeHost();
+    host.files.set(UNIT, "UNIT AS SYSTEMD HAS IT\n");
+    return host;
+  };
+
+  // MUTANT: answer "ok" for a missing file (dies on the answer); write
+  // through regenerate (dies on the unit and on daemon-reload).
+  it("writes a missing launcher from the record, private, and touches nothing else", () => {
+    const host = withUnit();
+    const app = record({ command: "bun run serve.ts --port 21000" });
+    expect(supervisor(host).ensureLauncher(app)).toBe("missing");
+    expect(host.files.get(LAUNCHER)).toBe(renderLauncher(app));
+    expect(host.modes.get(LAUNCHER)).toBe(0o600);
+    expect(host.files.get(UNIT)).toBe("UNIT AS SYSTEMD HAS IT\n");
+    expect(host.runs).toEqual([]);
+  });
+
+  // MUTANT: check only that the file exists (dies: "ok" and the old bytes).
+  it("writes a launcher whose bytes differ from the record", () => {
+    const host = withUnit();
+    host.files.set(LAUNCHER, "#!/bin/sh\nbun run old.ts\n");
+    const app = record();
+    expect(supervisor(host).ensureLauncher(app)).toBe("stale");
+    expect(host.files.get(LAUNCHER)).toBe(renderLauncher(app));
+    expect(host.files.get(UNIT)).toBe("UNIT AS SYSTEMD HAS IT\n");
+    expect(host.runs).toEqual([]);
+  });
+
+  // MUTANT: always write (dies on the write count).
+  it("leaves a launcher that matches its record alone", () => {
+    const host = withUnit();
+    const app = record();
+    host.files.set(LAUNCHER, renderLauncher(app));
+    let writes = 0;
+    const write = host.writeFile;
+    host.writeFile = (...args) => {
+      writes++;
+      write(...args);
+    };
+    expect(supervisor(host).ensureLauncher(app)).toBe("ok");
+    expect(writes).toBe(0);
+    expect(host.runs).toEqual([]);
+  });
+});
+
 describe("app-supervisor: reading state", () => {
   it("parses blocks whatever order the properties arrive in", () => {
     // Measured on systemd 255: `show` does not echo the order asked for -

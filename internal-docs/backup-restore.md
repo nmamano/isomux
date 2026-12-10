@@ -165,7 +165,7 @@ not `~/isomux-backups`.
 
 A copy keeps office state and history, including provider sessions,
 memories, app registrations and app data. It omits known backend login files,
-managed environment files, secrets, app runtime credential files, private legacy TLS
+managed environment files, secrets, app launchers and runtime credential files, private legacy TLS
 material, Codex shell snapshots, and `engine-sessions/`
 (`server/backup-exclusions.ts`, `BACKUP_EXCLUSIONS`). `engine-sessions/` holds
 second names of the engines' own session files
@@ -581,10 +581,12 @@ every sign-in of the copy, so every member signs in again.
   conversations resume), Claude keeps them in `~/.claude` (its agents
   show their history but need a fresh session to continue). See the
   table above if any agent uses a per-user env file.
-- **Apps keep their registrations and data.** At boot, Isomux re-mints missing
-  app tokens, regenerates their unit files, and restarts only apps that were
-  running. Apps that were stopped remain stopped and use the new token when
-  started from the Apps page.
+- **Apps keep their registrations and data.** At boot, Isomux writes each
+  app's launcher again from its record, re-mints missing app tokens,
+  regenerates their unit files, and restarts the apps that were running and
+  the apps that failed because their launcher was missing. Apps that were stopped remain
+  stopped and use the new token when started from the Apps page. On a new box
+  the units are not there either, so every app comes back stopped.
 - **Restore the omitted user credentials.** Managed
   environment variables, provider logins and agent browser logins cannot be
   re-minted by Isomux.

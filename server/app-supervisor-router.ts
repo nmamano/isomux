@@ -249,6 +249,8 @@ export function createAppSupervisorRouter(
       byName(appName).unitInjectsSecrets(appName),
     unitPathHasRuntime: (appName) =>
       byName(appName).unitPathHasRuntime(appName),
+    ensureLauncher: (app) =>
+      supervisorFor(routeOwner(app.userId)).ensureLauncher(app),
     readUnitFile: (appName) => byName(appName).readUnitFile(appName),
     restoreUnitFile: (appName, contents) =>
       byName(appName).restoreUnitFile(appName, contents),
