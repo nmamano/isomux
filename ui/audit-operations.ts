@@ -9,6 +9,7 @@ export const AUDIT_OPERATIONS = [
   "asks.reply",
   "asks.rewrite",
   "asks.runCommand",
+  "asks.setPriority",
   "asks.simplify",
   "asks.simplifyUndo",
   "admin.message",

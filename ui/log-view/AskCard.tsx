@@ -105,12 +105,14 @@ import {
   type AskMemberWire,
   type AskReadFile,
   type AskTag,
+  type TaskPriority,
 } from "../../shared/types.ts";
 import type {
   AskDismissReq,
   AskPostponeReq,
   AskReplyReq,
   AskRewriteReq,
+  AskSetPriorityReq,
   AskSimplifyReq,
 } from "../../shared/contract-shapes.ts";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
@@ -141,7 +143,7 @@ import {
 import { AskStepBlock, useStepView } from "./AskStepBlock.tsx";
 import { AskIdChip } from "./AskIdChip.tsx";
 import { AskPageLine } from "./AskPageLine.tsx";
-import { PRIORITY_COLORS } from "../task-priority.ts";
+import { PRIORITY_COLORS, PRIORITY_ORDER } from "../task-priority.ts";
 import { fitComposer, placeComposerCaret } from "../composer-height.ts";
 import { citationBlock, insertCite } from "./cite.ts";
 import { AskCitePill } from "./AskCitePill.tsx";
@@ -822,6 +824,11 @@ function ReplyAskCard({
   // A paged ask's ack in flight, and its refusal.
   const [acking, setAcking] = useState(false);
   const [ackError, setAckError] = useState<string | null>(null);
+  // The member's priority pick in flight (task a3c2da07), and its refusal.
+  const [pickedPriority, setPickedPriority] = useState<TaskPriority | null>(
+    null,
+  );
+  const [priorityError, setPriorityError] = useState<string | null>(null);
   const promptRef = useRef<HTMLDivElement>(null);
   const openLink = useContext(OfficeLinkOpener);
   // An unknown-email card's address (undefined while the read is out, null
@@ -1349,6 +1356,21 @@ function ReplyAskCard({
     }
   }
 
+  // Changes the ask's priority. The pick shows until the post settles; the
+  // pushed ask brings the server's value, which a refusal shows.
+  async function pickPriority(priority: TaskPriority) {
+    setPickedPriority(priority);
+    setPriorityError(null);
+    const body: AskSetPriorityReq = { priority };
+    try {
+      await apiFetch("POST", `/api/asks/${entry.id}/priority`, body);
+    } catch (err) {
+      setPriorityError(err instanceof ApiError ? err.message : String(err));
+    } finally {
+      setPickedPriority(null);
+    }
+  }
+
   // Withdraws the simplify request. The banner stays until the pushed ask
   // clears the mark.
   async function undoSimplify() {
@@ -1455,10 +1477,11 @@ function ReplyAskCard({
     fontWeight: 600,
     cursor: "pointer",
   } as const;
-  // An answer's refusal, else a rewrite request's, else an ack's. A Send that
+  // An answer's refusal, else a rewrite request's, else an ack's, else a
+  // priority pick's. A Send that
   // went out while its agent could not be told shows the server's words
   // alone: the "Not sent" frame would contradict them (task 8f46c893).
-  const failure = error?.text ?? simplifyError ?? ackError;
+  const failure = error?.text ?? simplifyError ?? ackError ?? priorityError;
   const cardBox = {
     padding: isMobile ? "9px 10px 10px 11px" : "8px 10px 9px 11px",
     borderRadius: 8,
@@ -1894,17 +1917,32 @@ function ReplyAskCard({
       )}
       <div style={{ display: "flex", gap: 8 }}>
         {entry.priority && (
-          <span
-            data-ask-priority={entry.priority}
+          // A select drawn as the chip: a click opens the platform's list.
+          <select
+            data-ask-priority={pickedPriority ?? entry.priority}
+            aria-label={t("tasks.field.priority")}
+            value={pickedPriority ?? entry.priority}
+            onChange={(e) => void pickPriority(e.target.value as TaskPriority)}
             style={{
-              color: PRIORITY_COLORS[entry.priority],
+              appearance: "none",
+              background: "transparent",
+              border: "none",
+              padding: 0,
+              margin: 0,
+              cursor: "pointer",
+              fontFamily: "inherit",
+              color: PRIORITY_COLORS[pickedPriority ?? entry.priority],
               fontSize: isMobile ? 11 : 10,
               fontWeight: 700,
               lineHeight: `${fontSize * 1.5}px`,
             }}
           >
-            {entry.priority}
-          </span>
+            {(Object.keys(PRIORITY_ORDER) as TaskPriority[]).map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
+          </select>
         )}
         <span
           style={{

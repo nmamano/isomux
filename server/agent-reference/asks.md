@@ -20,7 +20,7 @@ For a few choices, or an answer you recommend, add 1 to 10 options: `option=<tex
 
 Every card also has the tags Dismiss, Postpone and Rewrite, each with the reply field. When one of them is your pick, send `recommendedTag=dismiss`, `postpone` or `rewrite` in place of `recommended`, and `recommendedText=` to start the field, for example `Circle back at: Monday`.
 
-`priority=` takes `P0` (most urgent) to `P4`.
+`priority=` takes `P0` (most urgent) to `P4`. The member can change it.
 
 An ask can carry at most 10 chat affordances: `commands` for the member to run (`ask-commands` page), `editFiles` to open in the editor and `readFiles` to show in the card. Paths resolve against your cwd. A read file is copied when you create or edit the ask, except a video or audio file, which the card plays from its path with no size limit: keep it there until the member answers. In the query, add one `command=`, `editFile=` or `readFile=` per item, percent-encoded (a `+` stays a plus). A command is easier in JSON: `{"text": "Sign in to the GitHub CLI?", "commands": ["gh auth login"]}`. `readFiles` lists each copy's `originalName`; a prompt line of only `![](<that name>)` shows the file there.
 

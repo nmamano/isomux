@@ -252,8 +252,6 @@ it("hands an editor or command card to the ask's agent and opens that agent's ch
   expect(cardIds(view, "a2")).toEqual(["acts"]);
 });
 
-const cardEl = (view: ReturnType<typeof render>, id: string) =>
-  view.container.querySelector<HTMLElement>(`[data-ask="${id}"]`);
 // What the member has seen (task a930c9d6, task 64d3950a): while the Asks tab
 // shows on a visible page, every open ask the member can see is marked seen,
 // whatever the filters, so the Inbox badge lights only for what came since.
@@ -451,19 +449,4 @@ describe("asks seen", () => {
       delete (document as unknown as Record<string, unknown>).visibilityState;
     }
   });
-});
-
-it("marks an ask's priority on its card, and nothing on an ask without one", () => {
-  const { view } = mount([
-    ranked("urgent", "a1", 5, "P0"),
-    ask("plain", "a2", 9),
-  ]);
-  const chip = cardEl(view, "urgent")!.querySelector<HTMLElement>(
-    "[data-ask-priority]",
-  );
-  expect(chip?.dataset.askPriority).toBe("P0");
-  expect(chip?.textContent).toBe("P0");
-  expect(
-    cardEl(view, "plain")!.querySelector("[data-ask-priority]"),
-  ).toBeNull();
 });

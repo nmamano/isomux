@@ -1394,6 +1394,11 @@ const SPEC_ROUTE_CONTRACT: Record<
     caps: ["agent:converse", "api:send-message"],
     emits: ["ask_upserted", "others_ask_upserted"],
   },
+  // The member picks the priority on the card (task a3c2da07).
+  "asks.setPriority": {
+    caps: ["agent:converse", "api:send-message"],
+    emits: ["ask_upserted", "others_ask_upserted"],
+  },
   // The ask stays open (task 30915188).
   "asks.simplify": {
     caps: ["agent:converse", "api:send-message"],
@@ -2169,6 +2174,7 @@ const SPEC_PRECONDITIONS: Record<string, RoutePrecondition[]> = {
   "asks.simplify": ["officeNotEnterpriseLocked"],
   "asks.rewrite": ["officeNotEnterpriseLocked"],
   "asks.postpone": ["officeNotEnterpriseLocked"],
+  "asks.setPriority": ["officeNotEnterpriseLocked"],
   "asks.simplifyUndo": ["officeNotEnterpriseLocked"],
   "asks.runCommand": ["officeNotEnterpriseLocked"],
   "agents.runDeniedCommand": ["officeNotEnterpriseLocked"],
@@ -2735,6 +2741,7 @@ const API_REACHABLE_OPIDS = [
   "asks.rewrite",
   "asks.postpone",
   "asks.ack",
+  "asks.setPriority",
   "asks.simplifyUndo",
   "asks.getFile",
   "agents.contextUsage",

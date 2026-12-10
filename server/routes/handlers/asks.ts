@@ -476,6 +476,12 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
   // A member named as they are now, null when there is none or they are gone.
   const byName = (userId: string | undefined) =>
     userId === undefined ? null : deps.memberName(userId);
+  // A member's edit names them; an agent's or an app's has no `by`.
+  const editedWire = ({
+    byUserId,
+    ...rest
+  }: Extract<AskEvent, { kind: "edited" }>): AskEventWire =>
+    byUserId === undefined ? rest : { ...rest, by: byName(byUserId) };
   const eventWire = (event: AskEvent): AskEventWire =>
     event.kind === "answered"
       ? {
@@ -486,23 +492,26 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
           ...(event.answer !== undefined ? { answer: event.answer } : {}),
           automate: event.automate,
         }
-      : event.kind === "simplify_requested" ||
-          event.kind === "simplify_withdrawn" ||
-          event.kind === "acked" ||
-          event.kind === "reopened"
-        ? {
-            kind: event.kind,
-            at: event.at,
-            by: byName(event.byUserId),
-            ...(event.kind === "simplify_requested" && event.text !== undefined
-              ? { text: event.text }
-              : {}),
-            ...(event.kind === "simplify_requested" &&
-            event.automate !== undefined
-              ? { automate: event.automate }
-              : {}),
-          }
-        : event;
+      : event.kind === "edited"
+        ? editedWire(event)
+        : event.kind === "simplify_requested" ||
+            event.kind === "simplify_withdrawn" ||
+            event.kind === "acked" ||
+            event.kind === "reopened"
+          ? {
+              kind: event.kind,
+              at: event.at,
+              by: byName(event.byUserId),
+              ...(event.kind === "simplify_requested" &&
+              event.text !== undefined
+                ? { text: event.text }
+                : {}),
+              ...(event.kind === "simplify_requested" &&
+              event.automate !== undefined
+                ? { automate: event.automate }
+                : {}),
+            }
+          : event;
   // A closed ask: who answered is named as they are now, null when gone.
   const closedWire = ({
     entry,
@@ -1387,6 +1396,32 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     return ok(
       askMemberWire(
         acked.entry,
+        (id) => deps.memberName(id),
+        audienceFor(ctx.identity),
+      ),
+    );
+  };
+
+  // The member picks the ask's priority on its card (task a3c2da07). Whoever
+  // may answer it may change it; the ask stays open and the agent is not
+  // told. A secret or sudo request has no priority on its card.
+  const setPriority: RouteHandler = (ctx) => {
+    const userId = ctx.identity.userId;
+    const priority = (ctx.body as { priority?: unknown } | null)?.priority;
+    if (!isValidPriority(priority)) return invalidPriority();
+    const entry = readableBy(ctx.identity, ctx.params.askId);
+    if (isPolicyFailure(entry)) return unchecked(entry);
+    if (!entry || !userId)
+      return closedOrNotFound(ctx.identity, ctx.params.askId);
+    if (entry.secret)
+      return secretRequest("A secret request has no priority to change.");
+    if (entry.sudo)
+      return sudoRequest("A sudo request has no priority to change.");
+    const set = store.setPriority(entry.id, priority, userId);
+    if (!set) return closedOrNotFound(ctx.identity, ctx.params.askId);
+    return ok(
+      askMemberWire(
+        set.entry,
         (id) => deps.memberName(id),
         audienceFor(ctx.identity),
       ),
@@ -2509,6 +2544,7 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     "asks.rewrite": guarded(rewrite),
     "asks.postpone": guarded(postpone),
     "asks.ack": guarded(ackPage),
+    "asks.setPriority": guarded(setPriority),
     "asks.simplifyUndo": guarded(simplifyUndo),
     // A file the ask references where it is, for the ask's member. An office
     // owner gets the file of another member's ask too.

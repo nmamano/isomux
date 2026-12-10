@@ -172,6 +172,7 @@ import type {
   AskRunCommandReq,
   DeniedCommandRunReq,
   AskDismissReq,
+  AskSetPriorityReq,
   AskSimplifyReq,
   AskRewriteReq,
   AskPostponeReq,
@@ -1330,6 +1331,18 @@ export const API_ROUTES: readonly RouteDef[] = [
     auth: cap(["agent:converse", "api:send-message"], "memberScope"),
     tokenArea: { area: "asks", level: "write" },
     emits: ["ask_upserted", "others_ask_upserted"],
+  }),
+  // The member picks the ask's priority on its card (task a3c2da07); the ask
+  // stays open and the agent is not told.
+  defineRoute<AskSetPriorityReq, AskMemberWire>({
+    opId: "asks.setPriority",
+    audit: { owner: "executor", targets: resourceTargets },
+    method: "POST",
+    path: "/api/asks/:askId/priority",
+    auth: cap(["agent:converse", "api:send-message"], "memberScope"),
+    tokenArea: { area: "asks", level: "write" },
+    emits: ["ask_upserted", "others_ask_upserted"],
+    preconditions: ["officeNotEnterpriseLocked"],
   }),
   // The member withdraws a simplify request the agent has not acted on yet;
   // the ask stays open.

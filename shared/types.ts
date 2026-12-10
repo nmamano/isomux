@@ -1974,12 +1974,14 @@ export type AskEvent =
   // The ask as it was opened: every editable field it had.
   | { kind: "created"; at: number; ask: Pick<AskEntry, AskEditableKey> }
   // Each field the edit changed, with its value before the edit: null when
-  // the ask did not have it. `app` names the app that edited; absent when
-  // the agent did.
+  // the ask did not have it. `app` names the app that edited, `byUserId` the
+  // member who changed the priority on the card (task a3c2da07); absent
+  // when the agent did.
   | {
       kind: "edited";
       at: number;
       app?: string;
+      byUserId?: string;
       // The office feature that re-raised its paged ask (task 74e8fc07).
       office?: string;
       // `step`: the rule step the edit added or replaced (task 33891b5b).

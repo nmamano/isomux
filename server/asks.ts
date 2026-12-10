@@ -933,6 +933,16 @@ export interface AskStore {
       step?: AskStep;
     },
   ): AskEntry | null;
+  // The member's pick of the open entry's priority on its card (task
+  // a3c2da07). Like an ack, it keeps updatedAt: the question is the same, so
+  // an answer in flight stays good and a rewrite request stays open. A change
+  // is an "edited" event with the member; the same priority writes nothing
+  // and is "unchanged". Null when the entry is gone.
+  setPriority(
+    id: string,
+    priority: TaskPriority,
+    byUserId: string,
+  ): { outcome: "changed" | "unchanged"; entry: AskEntry } | null;
   // Marks the open entry as waiting for a simpler rewrite and records the
   // member who asked; null when the entry is gone.
   // `text` is the rewrite the member asked for, absent on a bare request.
@@ -1776,6 +1786,25 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
           before,
         });
       return { ...entry };
+    },
+    setPriority(id, priority, byUserId) {
+      check();
+      const prev = entries.find((e) => e.id === id);
+      if (!prev) return null;
+      if (prev.priority === priority)
+        return { outcome: "unchanged", entry: { ...prev } };
+      const entry: AskEntry = { ...prev, priority };
+      commit(
+        entries.map((e) => (e.id === id ? entry : e)),
+        [{ kind: "upserted", entry }],
+      );
+      recordEvent(entry, {
+        kind: "edited",
+        at: now(),
+        byUserId,
+        before: { priority: prev.priority ?? null },
+      });
+      return { outcome: "changed", entry: { ...entry } };
     },
     requestSimplify(id, byUserId, text, automate) {
       check();

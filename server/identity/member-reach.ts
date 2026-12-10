@@ -220,6 +220,7 @@ export const REACH_TABLE: Readonly<Record<string, ReachRule>> = {
   "asks.rewrite": ASKS,
   "asks.postpone": ASKS,
   "asks.ack": ASKS,
+  "asks.setPriority": ASKS,
   "asks.simplifyUndo": ASKS,
   "asks.getFile": ASKS,
   "asks.appCreate": ASKS,

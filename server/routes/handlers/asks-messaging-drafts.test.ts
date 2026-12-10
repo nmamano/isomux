@@ -799,3 +799,37 @@ describe("a reply draft's Send and the may-have-gone-out mark", () => {
     expect(t.saved().find((e) => e.id === t.id)).toEqual(before);
   });
 });
+
+// The member changes a draft's priority (task a3c2da07): the card shows the
+// chip as on any reply card, and a change is no answer: the draft stays
+// open, unsent, and the agent is not told. The route's other cases:
+// server/test-support/ask-priority.test.ts.
+describe("a reply draft's priority", () => {
+  it("the member it is for changes it; the draft stays open and nothing is sent", async () => {
+    const t = rig();
+    const draft = { app: "whatsapp", routeId: "r1", text: "see you at 5" };
+    const made = t.store.create({
+      agentId: "a1",
+      memberUserId: "u1",
+      prompt: "Send to Mom?",
+      options: ["Send", "Don't send"],
+      messaging: draft,
+      priority: "P3",
+    });
+    if (!made.ok) throw new Error(made.code);
+    const handler = t.handlers["asks.setPriority"];
+    expect(typeof handler).toBe("function");
+    const result = await handler({
+      ...t.ctx(),
+      params: { askId: made.entry.id },
+      body: { priority: "P0" },
+    });
+    expect(
+      result.kind === "json" ? (result.body as AskEntry).priority : result.kind,
+    ).toBe("P0");
+    const after = t.store.get(made.entry.id);
+    expect([after?.priority, after?.messaging]).toEqual(["P0", draft]);
+    expect(after?.updatedAt).toBe(made.entry.updatedAt);
+    expect(t.delivered).toEqual([]);
+  });
+});

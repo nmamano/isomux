@@ -133,6 +133,7 @@ import {
   cronjobRunStreamId,
   generateCronjobId,
   generateUserId,
+  isValidPriority,
   ordinaryRooms,
 } from "../shared/types.ts";
 import { IN_ROOT_ORDER, OUT_OF_ROOT_ORDER } from "../shared/storage-labels.ts";
@@ -7198,6 +7199,25 @@ export async function demoApi(
           ackedAt: Date.now(),
         },
       });
+    return found.other
+      ? (demoOthersAskEntries().find((e) => e.id === entry.id) ?? entry)
+      : (demoAskEntries().find((e) => e.id === entry.id) ?? entry);
+  }
+  // asks.setPriority - the member picks the ask's priority on its card.
+  const priorityMatch = pathname.match(/^\/api\/asks\/([^/]+)\/priority$/);
+  if (priorityMatch && method === "POST") {
+    const found = demoFindAsk(decodeURIComponent(priorityMatch[1]));
+    if (!found) throw new ApiError(404, "not_found", "No such open ask.");
+    const priority = (body as { priority?: unknown } | undefined)?.priority;
+    if (!isValidPriority(priority))
+      throw new ApiError(
+        422,
+        "invalid_priority",
+        "priority must be one of P0, P1, P2, P3, P4",
+      );
+    const { entry } = found;
+    if (entry.priority !== priority)
+      demoUpdateAsk(found.other, { ...entry, priority });
     return found.other
       ? (demoOthersAskEntries().find((e) => e.id === entry.id) ?? entry)
       : (demoAskEntries().find((e) => e.id === entry.id) ?? entry);

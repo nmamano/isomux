@@ -43,6 +43,7 @@ import type {
   PagerDeliveryFailure,
   AskMemberWire,
   AskEvent,
+  TaskPriority,
   AskClosure,
   AskOutcome,
   EnvVariableSource,
@@ -1248,6 +1249,10 @@ export interface AskDismissReq {
   // ask_changed when the ask changed since. Absent: not checked.
   updatedAt?: number;
 }
+// The member's pick of an ask's priority on its card (task a3c2da07).
+export interface AskSetPriorityReq {
+  priority: TaskPriority;
+}
 export interface AskSimplifyReq {
   device?: string;
   // The ask's updatedAt as the member read it (task 41d23a98): 409
@@ -1302,13 +1307,14 @@ export type AskClosedWire = AskAgentWire & {
   events: AskEventWire[];
 };
 // An ask event as a route sends it: the member who asked for a rewrite,
-// withdrew it, acked a paged ask or answered with automate, by username,
-// null when gone.
+// withdrew it, acked a paged ask, answered with automate or changed the
+// priority, by username, null when gone.
 export type AskEventWire =
   | Exclude<
       AskEvent,
       {
         kind:
+          | "edited"
           | "simplify_requested"
           | "simplify_withdrawn"
           | "acked"
@@ -1316,6 +1322,10 @@ export type AskEventWire =
           | "reopened";
       }
     >
+  // `by` only on a member's priority change (task a3c2da07).
+  | (Omit<Extract<AskEvent, { kind: "edited" }>, "byUserId"> & {
+      by?: string | null;
+    })
   // An answer with "... and automate" (task 1b4dfa91).
   | ({ kind: "answered"; by: string | null } & Omit<
       Extract<AskEvent, { kind: "answered" }>,
