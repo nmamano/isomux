@@ -77,15 +77,22 @@ describe("only one file reaches the store", () => {
       "accountIsOperator",
       "accountSettings",
       "acknowledgeOpsInstance",
+      "appAccessOrigins",
+      "appCallerFor",
+      "appClientFor",
+      "appGrantsFor",
+      "appRedirectMatches",
       "changeAccountEmailFor",
       "changeSeatsFor",
       "checkTrustedOrigin",
       "confirmHandoff",
       "continueSignup",
+      "createAppGrantFor",
       "createEnterpriseFor",
       "emailChangeRefusalFor",
       "enterpriseAccountFor",
       "enterprisePortalFor",
+      "exchangeAppCodeFor",
       "hostedPortalFor",
       "identityForSignIn",
       "incidentsForKey",
@@ -99,7 +106,9 @@ describe("only one file reaches the store", () => {
       "plans",
       "postIncidentUpdateFor",
       "progressForAccount",
+      "recordAppCallFor",
       "recordSeatsFor",
+      "refreshAppTokensFor",
       "reinstateOffice",
       "relayMailFor",
       "remakeStatusLinkFor",
@@ -112,6 +121,8 @@ describe("only one file reaches the store", () => {
       "requestRestart",
       "requestUncancel",
       "revealInvite",
+      "revokeAppGrantFor",
+      "revokeAppTokenFor",
       "rotateIncidentKeyFor",
       "sessionEpochFor",
       // The mail relay's Resend call, swapped only by web-mail-relay.test.ts.
@@ -208,6 +219,11 @@ describe("only one file reaches the store", () => {
       // The mail relay: a key is checked inside the service, and making one
       // takes the signed-in account id and checks it owns the office.
       "../../mail-relay",
+      // App access (the Isomux Cloud MCP's OAuth): a grant is made for the
+      // signed-in account id and every token is checked inside the service;
+      // client-metadata is an HTTPS fetch with no database.
+      "../../app-access",
+      "../../client-metadata",
     ]);
     for (const specifier of specifiers) {
       expect([specifier, allowed.has(specifier)]).toEqual([specifier, true]);

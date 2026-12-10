@@ -89,6 +89,31 @@ export const en = {
   "account.googleRemoved": "Google sign-in removed.",
   "account.googleRemoveFailed":
     "We could not remove Google sign-in. Try again in a moment.",
+  "apps.heading": "Apps with access",
+  "apps.scopeRead":
+    "Can see your account, your offices and their status, and your Enterprise license",
+  "apps.connected": "Connected {date}",
+  "apps.lastUsed": "Last used {date}",
+  "apps.revoke": "Revoke",
+  "apps.revokeConfirm": "Revoke access",
+  "apps.revokeCancel": "Cancel",
+  "apps.revokeFailed":
+    "Could not revoke access. Reload the page and try again.",
+  "consent.heading": "Connect {app}",
+  "consent.from": "From {host}",
+  "consent.asks":
+    "{app} wants to use your Isomux Cloud account ({email}). It can:",
+  "consent.scopeRead":
+    "See your account, your offices and their status, and your Enterprise license",
+  "consent.cannot":
+    "It cannot change anything. You can revoke its access on your account page.",
+  "consent.allow": "Allow",
+  "consent.deny": "Deny",
+  "consent.failed": "That did not work. Try again.",
+  "consent.badRequest":
+    "This connection request is not valid. Go back to the app and connect again.",
+  "consent.signIn": "Sign in to connect {app}.",
+  "consent.signInButton": "Sign in",
   "account.confirmHeading": "Change email",
   "account.confirmButton": "Change email to {email}",
   "account.confirmDone": "Your email is now {email}.",

@@ -172,6 +172,48 @@ export const mailRelayMakeLimiter = createLimiter({
   maxKeys: MAX_KEYS,
 });
 
+/** The Isomux Cloud MCP's OAuth endpoints (/oauth/token, /oauth/revoke) and
+ * /mcp, per client address, before any lookup: it bounds the database load
+ * of made-up codes and tokens. Every Claude and ChatGPT user calls from
+ * those companies' addresses, so it is wide; the per-grant and per-account
+ * limits below are the real quotas (task 9889a8f9). */
+export const appIpLimiter = createLimiter({
+  limit: 6000,
+  windowMs: TEN_MINUTES,
+  maxKeys: MAX_KEYS,
+});
+
+/** The consent page (/oauth/authorize), per client address. It fetches the
+ * app's client metadata document before anyone signs in; the person who
+ * connects an app opens it from their own browser, a few times. */
+export const appAuthorizePageLimiter = createLimiter({
+  limit: 60,
+  windowMs: TEN_MINUTES,
+  maxKeys: MAX_KEYS,
+});
+
+/** The consent post, per signed-in account: a person allows an app now and
+ * then. */
+export const appConsentLimiter = createLimiter({
+  limit: 30,
+  windowMs: TEN_MINUTES,
+  maxKeys: MAX_KEYS,
+});
+
+/** /mcp tool calls per grant: one app's burst. */
+export const appGrantLimiter = createLimiter({
+  limit: 120,
+  windowMs: 60 * 1000,
+  maxKeys: MAX_KEYS,
+});
+
+/** /mcp tool calls per account, over all its apps. */
+export const appAccountLimiter = createLimiter({
+  limit: 600,
+  windowMs: TEN_MINUTES,
+  maxKeys: MAX_KEYS,
+});
+
 export const UNKNOWN_CLIENT = "unknown";
 
 export function clientKey(headers: Headers): string {

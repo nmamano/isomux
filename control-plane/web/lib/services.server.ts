@@ -1692,3 +1692,97 @@ export async function enterprisePortalFor(
     enterprisePortalUrl(store, client, accountId, `${origin}${returnPath}`),
   );
 }
+
+// ------------------------------------------------------------- app access
+//
+// The Isomux Cloud MCP's OAuth (task 9889a8f9): control-plane/app-access.ts
+// holds the grants, control-plane/client-metadata.ts fetches an app's client
+// metadata document. The routes are under app/.well-known, app/oauth,
+// app/api/oauth, app/api/apps and app/mcp.
+
+/** The authorization server's issuer and the MCP resource, from AUTH_URL;
+ * null when this deployment has no origin configured. */
+export function appAccessOrigins(): {
+  issuer: string;
+  resource: string;
+} | null {
+  const origin = deploymentOrigin();
+  if (!origin) return null;
+  return { issuer: origin, resource: `${origin}/mcp` };
+}
+
+/** An app's client metadata document, fetched and checked. */
+export async function appClientFor(
+  clientId: string,
+): Promise<import("../../client-metadata").ClientMetadataResult> {
+  const { fetchClientMetadata } = await import("../../client-metadata");
+  return fetchClientMetadata(clientId);
+}
+
+/** Whether a redirect URI is one the app registered. */
+export async function appRedirectMatches(
+  registered: readonly string[],
+  given: string,
+): Promise<boolean> {
+  const { redirectMatches } = await import("../../client-metadata");
+  return redirectMatches(registered, given);
+}
+
+export async function createAppGrantFor(
+  input: import("../../app-access").CreateGrantInput,
+): Promise<import("../../app-access").CreateGrantResult> {
+  const { createGrant } = await import("../../app-access");
+  return withStore((store) => createGrant(store, input));
+}
+
+export async function exchangeAppCodeFor(
+  input: import("../../app-access").ExchangeCodeInput,
+): Promise<import("../../app-access").TokenResult> {
+  const { exchangeCode } = await import("../../app-access");
+  return withStore((store) => exchangeCode(store, input));
+}
+
+export async function refreshAppTokensFor(
+  input: import("../../app-access").RefreshInput,
+): Promise<import("../../app-access").TokenResult> {
+  const { refreshTokens } = await import("../../app-access");
+  return withStore((store) => refreshTokens(store, input));
+}
+
+export async function revokeAppTokenFor(token: string): Promise<void> {
+  const { revokeToken } = await import("../../app-access");
+  return withStore((store) => revokeToken(store, token));
+}
+
+/** The app behind a bearer at /mcp, or null. */
+export async function appCallerFor(
+  bearer: string,
+): Promise<import("../../app-access").AppCaller | null> {
+  const { resolveAccessToken } = await import("../../app-access");
+  return withStore((store) => resolveAccessToken(store, bearer));
+}
+
+/** The account page's "Apps with access". */
+export async function appGrantsFor(
+  accountId: string,
+): Promise<import("../../app-access").AppGrantView[]> {
+  const { grantsForAccount } = await import("../../app-access");
+  return withStore((store) => grantsForAccount(store, accountId));
+}
+
+export async function revokeAppGrantFor(
+  accountId: string,
+  grantId: string,
+): Promise<import("../../app-access").RevokeGrantResult> {
+  const { revokeGrantFor } = await import("../../app-access");
+  return withStore((store) => revokeGrantFor(store, accountId, grantId));
+}
+
+export async function recordAppCallFor(
+  caller: import("../../app-access").AppCaller,
+  tool: string,
+  outcome: import("../../app-access").AppCallOutcome,
+): Promise<void> {
+  const { recordAppCall } = await import("../../app-access");
+  return withStore((store) => recordAppCall(store, caller, tool, outcome));
+}

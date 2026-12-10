@@ -14,11 +14,13 @@
     "e2e:i18n": "bun e2e/i18n.e2e.ts"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
     "next": "16.4.5",
     "next-auth": "5.0.0-beta.32",
     "pg": "8.23.0",
     "react": "19.2.8",
-    "react-dom": "19.2.8"
+    "react-dom": "19.2.8",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/bun": "1.3.14",

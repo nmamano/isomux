@@ -86,6 +86,31 @@ export const ca: Catalog = {
   "account.googleRemoved": "Inici de sessió amb Google tret.",
   "account.googleRemoveFailed":
     "No hem pogut treure l'inici de sessió amb Google. Torna-ho a provar d'aquí a un moment.",
+  "apps.heading": "Apps amb accés",
+  "apps.scopeRead":
+    "Pot veure el teu compte, les teves oficines i el seu estat, i la teva llicència Enterprise",
+  "apps.connected": "Connectada el {date}",
+  "apps.lastUsed": "Últim ús el {date}",
+  "apps.revoke": "Revoca",
+  "apps.revokeConfirm": "Revoca l'accés",
+  "apps.revokeCancel": "Cancel·la",
+  "apps.revokeFailed":
+    "No s'ha pogut revocar l'accés. Torna a carregar la pàgina i torna-ho a provar.",
+  "consent.heading": "Connecta {app}",
+  "consent.from": "Des de {host}",
+  "consent.asks":
+    "{app} vol fer servir el teu compte d'Isomux Cloud ({email}). Podrà:",
+  "consent.scopeRead":
+    "Veure el teu compte, les teves oficines i el seu estat, i la teva llicència Enterprise",
+  "consent.cannot":
+    "No pot canviar res. Pots revocar-ne l'accés a la pàgina del teu compte.",
+  "consent.allow": "Permet",
+  "consent.deny": "Denega",
+  "consent.failed": "No ha funcionat. Torna-ho a provar.",
+  "consent.badRequest":
+    "Aquesta sol·licitud de connexió no és vàlida. Torna a l'app i connecta't de nou.",
+  "consent.signIn": "Inicia la sessió per connectar {app}.",
+  "consent.signInButton": "Inicia la sessió",
   "account.confirmHeading": "Canvia el correu",
   "account.confirmButton": "Canvia el correu a {email}",
   "account.confirmDone": "El teu correu ara és {email}.",

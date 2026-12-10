@@ -1417,3 +1417,67 @@ main .auth-steps li {
 main .auth-sub:has(+ .auth-steps) {
   margin-bottom: 12px;
 }
+
+/* The consent page's Allow and Deny, one above the other. */
+/* An app names itself: a long name or host wraps inside the card. */
+.consent-card {
+  overflow-wrap: anywhere;
+}
+.consent-actions {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+/* The account page's apps with access: one row per app, Revoke at the end. */
+.app-grants {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.app-grants li {
+  display: flex;
+  flex-direction: row-reverse;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+.app-grants li:first-child {
+  border-top: 0;
+}
+.app-grant-text {
+  flex: 1 1 16rem;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.app-grant-actions {
+  display: flex;
+  gap: 8px;
+}
+/* Cancel holds its space while it is hidden, so asking moves nothing. */
+.app-grant-idle {
+  visibility: hidden;
+}
+/* Revoke is as wide as its widest label in either state: both labels sit,
+   hidden, in the same grid cell as the one shown. */
+main .app-grant-revoke {
+  display: inline-grid;
+  place-items: center;
+}
+.app-grant-revoke > span,
+.app-grant-revoke::before,
+.app-grant-revoke::after {
+  grid-area: 1 / 1;
+}
+.app-grant-revoke::before {
+  content: attr(data-idle);
+  visibility: hidden;
+}
+.app-grant-revoke::after {
+  content: attr(data-asking);
+  visibility: hidden;
+}

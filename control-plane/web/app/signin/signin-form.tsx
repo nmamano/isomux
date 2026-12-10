@@ -16,6 +16,7 @@ import {
   type SignInProduct,
 } from "../../lib/signin-product";
 import { trackSignupStep } from "../../lib/analytics";
+import { signInReturn } from "../../lib/consent-return";
 
 const EMAIL_LINK_PROVIDER = "email-link";
 /** The error Auth.js puts on the sign-in page when a Credentials sign-in is
@@ -157,7 +158,7 @@ export function SignInForm({
           onClick={() => {
             recordSignInStart(product);
             trackSignupStep("signin_google");
-            void signIn("google", { callbackUrl: home });
+            void signIn("google", { callbackUrl: signInReturn(home) });
           }}
         >
           <GoogleLogo />
@@ -170,7 +171,7 @@ export function SignInForm({
           onSubmit={(event) => {
             event.preventDefault();
             recordSignInStart(product);
-            void signIn("dev", { email, callbackUrl: home });
+            void signIn("dev", { email, callbackUrl: signInReturn(home) });
           }}
         >
           <h2>Developer sign-in</h2>

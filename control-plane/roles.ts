@@ -324,6 +324,28 @@ export const WEB_GRANTS: readonly TableGrant[] = [
       "the mail relay counts each office's mails per day against the office and relay-wide daily caps",
   },
   {
+    table: "app_grants",
+    verbs: ["select", "insert"],
+    updateColumns: ["last_used_at", "refresh_idle_until", "revoked_at"],
+    because:
+      "an account lets an app use the Isomux Cloud MCP, the MCP checks the grant on each call, " +
+      "and the account page lists and revokes the grants",
+  },
+  {
+    table: "app_codes",
+    verbs: ["select", "insert"],
+    updateColumns: ["used_at"],
+    because:
+      "the consent makes an authorization code and the token endpoint spends it once",
+  },
+  {
+    table: "app_tokens",
+    verbs: ["select", "insert"],
+    updateColumns: ["rotated_at"],
+    because:
+      "the token endpoint issues and rotates an app's tokens, and the MCP checks an access token",
+  },
+  {
     table: "enterprise_offices",
     verbs: ["select", "insert", "update"],
     because:
@@ -994,7 +1016,9 @@ export const WEB_REACHABLE: readonly ReachableVerb[] = [
       "signup:changeAccountEmail, signup:removeGoogleSignIn, " +
       "enterprise:createEnterprise, enterprise:signAgreement, " +
       "enterprise:changeSeats, enterprise:renewSecret, enterprise:recordSeats, " +
-      "enterprise:renameOffice, enterprise:removeOffice",
+      "enterprise:renameOffice, enterprise:removeOffice, " +
+      "app-access:createGrant, app-access:refreshTokens (a reused refresh token), " +
+      "app-access:revokeToken, app-access:revokeGrantFor, app-access:recordAppCall",
   },
   {
     table: "instance_liveness",
@@ -1017,7 +1041,8 @@ export const WEB_REACHABLE: readonly ReachableVerb[] = [
       "signup:changeAccountEmail and signup:removeGoogleSignIn audit rows; " +
       "the enterprise:createEnterprise, enterprise:signAgreement, " +
       "enterprise:changeSeats, enterprise:renewSecret, enterprise:recordSeats, " +
-      "enterprise:renameOffice and enterprise:removeOffice audit rows",
+      "enterprise:renameOffice and enterprise:removeOffice audit rows; " +
+      "the app-access audit rows (app.granted, app.revoked, app.call)",
   },
   {
     table: "enterprise_accounts",
@@ -1097,6 +1122,58 @@ export const WEB_REACHABLE: readonly ReachableVerb[] = [
     table: "mail_relay_days",
     verb: "update",
     via: "mail-relay:relayMail counts each next mail (on conflict do update)",
+  },
+  {
+    table: "app_grants",
+    verb: "select",
+    via:
+      "app-access:exchangeCode, refreshTokens, revokeToken, resolveAccessToken and " +
+      "revokeGrantFor read the grant; app-access:grantsForAccount lists them",
+  },
+  {
+    table: "app_grants",
+    verb: "insert",
+    via: "app-access:createGrant stores the consent",
+  },
+  {
+    table: "app_grants",
+    verb: "update",
+    columns: ["last_used_at", "refresh_idle_until", "revoked_at"],
+    via:
+      "app-access:exchangeCode and refreshTokens move the idle end; app-access:resolveAccessToken sets last_used_at; " +
+      "app-access:revokeToken, revokeGrantFor and a reused refresh token set revoked_at",
+  },
+  {
+    table: "app_codes",
+    verb: "select",
+    via: "app-access:exchangeCode looks up the code",
+  },
+  {
+    table: "app_codes",
+    verb: "insert",
+    via: "app-access:createGrant stores the code's hash",
+  },
+  {
+    table: "app_codes",
+    verb: "update",
+    columns: ["used_at"],
+    via: "app-access:exchangeCode marks the code used",
+  },
+  {
+    table: "app_tokens",
+    verb: "select",
+    via: "app-access:refreshTokens, revokeToken and resolveAccessToken look up a token",
+  },
+  {
+    table: "app_tokens",
+    verb: "insert",
+    via: "app-access:exchangeCode and refreshTokens store the new tokens' hashes",
+  },
+  {
+    table: "app_tokens",
+    verb: "update",
+    columns: ["rotated_at"],
+    via: "app-access:refreshTokens marks the used refresh token rotated",
   },
   {
     table: "subscriptions",
@@ -1244,8 +1321,19 @@ export const WEB_REACHABLE: readonly ReachableVerb[] = [
  */
 export const AUDITED_WEB_SURFACES: Readonly<Record<string, readonly string[]>> =
   {
+    "app-access": [
+      "createGrant",
+      "exchangeCode",
+      "grantsForAccount",
+      "recordAppCall",
+      "refreshTokens",
+      "resolveAccessToken",
+      "revokeGrantFor",
+      "revokeToken",
+    ],
     boot: ["DATABASE_IDENTITY_ENV", "proveDatabaseIdentity"],
     cancel: ["requestCancel", "requestUncancel"],
+    "client-metadata": ["fetchClientMetadata", "redirectMatches"],
     incidents: [
       "incidentsWithKey",
       "openIncident",
@@ -1355,6 +1443,9 @@ export const AUDITED_WEB_STORE_CALLS: readonly string[] = [
  */
 export const WEB_TABLE_FREE: Readonly<Record<string, string>> = {
   "boot:DATABASE_IDENTITY_ENV": "the name of an environment variable",
+  "client-metadata:fetchClientMetadata":
+    "fetches an app's client metadata document over HTTPS; no database",
+  "client-metadata:redirectMatches": "compares two redirect URIs",
   "enterprise:AGREEMENT":
     "the standard agreement's version, PDF path and hash, a constant",
   "enterprise:MAX_OFFICE_NAME_LENGTH":

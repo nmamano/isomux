@@ -32,6 +32,7 @@ import {
 import { INCIDENTS_DDL } from "./incidents-ddl.ts";
 import { ENTERPRISE_DDL } from "./enterprise-ddl.ts";
 import { MAIL_RELAY_DDL } from "./mail-relay-ddl.ts";
+import { APP_ACCESS_DDL } from "./app-access-ddl.ts";
 import { SUBSCRIPTION_PLAN_PRICE_DDL } from "./subscription-plan-price-ddl.ts";
 import type { SqlArgs } from "./store.ts";
 import {
@@ -477,6 +478,20 @@ export async function migrateMailRelayTables(
   }
 }
 
+/** Owner-role migration for app access (app-access.ts, task 9889a8f9): the
+ * OAuth grants, codes and tokens of the Isomux Cloud MCP. */
+export async function migrateAppAccessTables(
+  dsn: string,
+  options: MigrationOptions = {},
+): Promise<void> {
+  const pool = await openPool(dsn, options);
+  try {
+    await inTransaction(pool, dsn, [APP_ACCESS_DDL]);
+  } finally {
+    await pool.end().catch(() => {});
+  }
+}
+
 /**
  * Every owner-role migration, as its CLI command, in the order it shipped and
  * the order `migrate-all` runs them. deploy.sh runs `migrate-all` with the new
@@ -559,6 +574,11 @@ export const OWNER_MIGRATIONS: readonly {
     command: "migrate-mail-relay",
     run: migrateMailRelayTables,
     ready: "mail relay tables",
+  },
+  {
+    command: "migrate-app-access",
+    run: migrateAppAccessTables,
+    ready: "app access tables",
   },
 ];
 

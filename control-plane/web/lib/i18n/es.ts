@@ -87,6 +87,31 @@ export const es: Catalog = {
   "account.googleRemoved": "Inicio de sesión con Google quitado.",
   "account.googleRemoveFailed":
     "No hemos podido quitar el inicio de sesión con Google. Inténtalo de nuevo en un momento.",
+  "apps.heading": "Apps con acceso",
+  "apps.scopeRead":
+    "Puede ver tu cuenta, tus oficinas y su estado, y tu licencia Enterprise",
+  "apps.connected": "Conectada el {date}",
+  "apps.lastUsed": "Último uso el {date}",
+  "apps.revoke": "Revocar",
+  "apps.revokeConfirm": "Revocar acceso",
+  "apps.revokeCancel": "Cancelar",
+  "apps.revokeFailed":
+    "No se pudo revocar el acceso. Recarga la página y vuelve a intentarlo.",
+  "consent.heading": "Conectar {app}",
+  "consent.from": "Desde {host}",
+  "consent.asks":
+    "{app} quiere usar tu cuenta de Isomux Cloud ({email}). Podrá:",
+  "consent.scopeRead":
+    "Ver tu cuenta, tus oficinas y su estado, y tu licencia Enterprise",
+  "consent.cannot":
+    "No puede cambiar nada. Puedes revocar su acceso en la página de tu cuenta.",
+  "consent.allow": "Permitir",
+  "consent.deny": "Denegar",
+  "consent.failed": "No ha funcionado. Vuelve a intentarlo.",
+  "consent.badRequest":
+    "Esta solicitud de conexión no es válida. Vuelve a la app y conéctate de nuevo.",
+  "consent.signIn": "Inicia sesión para conectar {app}.",
+  "consent.signInButton": "Iniciar sesión",
   "account.confirmHeading": "Cambiar correo",
   "account.confirmButton": "Cambiar el correo a {email}",
   "account.confirmDone": "Tu correo ahora es {email}.",

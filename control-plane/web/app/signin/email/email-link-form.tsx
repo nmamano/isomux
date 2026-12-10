@@ -8,6 +8,7 @@ import { webTranslatorFor } from "../../../lib/i18n/rich";
 import { useLanguage } from "../../../lib/i18n/use-language";
 import { addressInSignInToken } from "../../../lib/signin-link-payload";
 import { PolicyLinks } from "../../../components/policy-notice";
+import { signInReturn } from "../../../lib/consent-return";
 import {
   SIGNIN_PRODUCTS,
   recordSignInStart,
@@ -73,7 +74,7 @@ export function EmailLinkForm() {
               recordSignInStart(link.product);
               void signIn("email-link", {
                 token: link.token,
-                callbackUrl: SIGNIN_PRODUCTS[link.product].home,
+                callbackUrl: signInReturn(SIGNIN_PRODUCTS[link.product].home),
               });
             }}
           >

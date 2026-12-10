@@ -145,6 +145,8 @@ The office is also an MCP server at `/mcp`. It takes a personal API token as the
 
 In Claude, go to **Customize → Connectors**, click **Add → Add custom connector**, enter `<office URL>/mcp`, choose **No sign in**, and add the request header `Authorization: Bearer <token>`. Claude calls from Anthropic's servers, so this works only for an office with a public address.
 
+Your Hosted offices and Enterprise license, not their content, are at the Isomux Cloud MCP, `https://cloud.isomux.com/mcp` ([Hosted Isomux](hosting-hosted.md#connect-an-agent-to-your-account)).
+
 Claude Code and Codex on another machine use the same endpoint. They call from that machine, so a private office works too:
 
 ```bash

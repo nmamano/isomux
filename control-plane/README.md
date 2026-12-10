@@ -2109,6 +2109,64 @@ reached` once per UTC day and process, for Lead SRE's check: keep that
   the route answers 503. The log names the instance, the kind, the recipient's
   domain and the outcome: never the key, the token or the full address.
 
+## App access: the Isomux Cloud MCP
+
+An app (Claude, ChatGPT, an agent) reads an account through the Isomux Cloud
+MCP at `/mcp` (task 9889a8f9). The web app is the OAuth 2.1 authorization
+server; `app-access.ts` holds the grants, `client-metadata.ts` fetches an
+app's client metadata document, and the tables are in `app-access-ddl.ts`
+(owner migration `migrate-app-access`). It never relays a call into an office.
+
+- **Discovery.** `/.well-known/oauth-protected-resource/mcp` (and the root
+  form) names `<origin>/mcp` and the issuer; `/.well-known/oauth-authorization-server`
+  advertises the code flow with PKCE S256, `token_endpoint_auth_methods_supported:
+["none"]`, `client_id_metadata_document_supported: true` and the `iss`
+  response parameter. There is no registration endpoint: Claude and ChatGPT
+  both register with a client metadata document (CIMD). The issuer is the
+  `AUTH_URL` origin.
+- **Client metadata.** The client id is an https URL on the default port, with
+  no userinfo, fragment or IP literal. Every address its host resolves to must
+  be public, and the fetch connects to the checked address, follows no
+  redirect, and stops at 5 s or 5 KB. The document must name its own URL, list
+  redirect URIs and allow the `none` token auth method. A redirect URI matches
+  exactly, except that an http loopback redirect may change its port (RFC 8252).
+  Documents are cached in the process for 10 minutes, at most 200. The
+  consent page fetches before sign-in, so it is limited to 60 per address per
+  10 minutes. The page waits at most 5 s for the lookup and 5 s for the fetch.
+  The fetch stops then; the system lookup (`dns.lookup`) cannot be cancelled
+  and runs on the 4-thread libuv pool until the resolver gives up. At most 16
+  network operations and 2 lookups run at once, each counted until it
+  settles, not until the page stops waiting.
+- **Consent.** `/oauth/authorize` checks the request: a bad client or redirect
+  shows on the page, other errors go back to the app with `error`, `state` and
+  `iss`. A signed-out visitor signs in and the browser returns to the page
+  (`lib/consent-return.ts`). Allow and Deny post to `/api/oauth/authorize`
+  (origin check, session, 30 per account per 10 minutes), which checks the
+  request again and makes the grant and its code (audited `app.granted`). The
+  page posts with fetch and navigates itself, because the CSP's `form-action`
+  does not allow the app's host.
+- **Tokens.** `/oauth/token` spends a code once (60 s, bound to the client,
+  redirect URI, resource and PKCE verifier) and rotates refresh tokens. Access
+  tokens last 1 hour; a grant ends 30 days after its last refresh and 90 days
+  after consent. A rotated refresh token used again ends the grant (audited
+  `app.revoked`, detail `reuse`). Tokens and codes are `imc_` and 32 random
+  bytes; only the sha256 is stored. A grant also ends when the account's
+  session epoch moves (an email change or a Google sign-in removal).
+  `/oauth/revoke` (RFC 7009) ends the token's whole grant.
+- **The MCP.** `POST /mcp`, stateless Streamable HTTP, Bearer only: the session
+  cookie is never read. A missing or bad token answers 401 with
+  `WWW-Authenticate: Bearer resource_metadata=...`. Limits: 6000 per address
+  per 10 minutes (Claude and ChatGPT users share their company's addresses),
+  120 per grant per minute, 600 per account per 10 minutes. The `read` scope
+  lists `get_account`, `list_offices`, `get_office_status` (by office name) and
+  `get_license`; their answers leave out instance ids, SSH targets, the owner
+  invite, our access window, the enterprise secret and billing email, and any
+  Stripe link. Each tool call is audited `app.call` with actor `app:<grant id>`
+  and the client id in the detail; the client-chosen name is never an actor.
+- **Apps with access.** The account page lists the grants an app has used,
+  with Revoke (`POST /api/apps/revoke`, audited `app.revoked`).
+- Rows stay: nothing in this build deletes grants, codes or tokens.
+
 ## Billing (Stripe test-mode account)
 
 Signup, the comped path, webhooks and the dunning ladder. Every module lives in

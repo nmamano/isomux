@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { SupportedLanguageCode } from "../../lib/i18n/languages";
 import { translatorFor, type Translator } from "../../lib/i18n/translate";
 import { SIGNIN_LINK_TTL_MS } from "../../lib/signin-link-payload";
+import type { AppGrantView } from "../../../app-access";
 
 /** The account page's body. The routes it posts to are in
  * lib/account-email-request.server.ts. */
@@ -11,10 +12,12 @@ export function AccountView({
   language,
   email,
   google,
+  apps = [],
 }: {
   language: SupportedLanguageCode;
   email: string;
   google: boolean;
+  apps?: AppGrantView[];
 }) {
   const { t } = translatorFor(language);
   return (
@@ -22,6 +25,9 @@ export function AccountView({
       <h1>{t("account.heading")}</h1>
       <ChangeEmail t={t} email={email} />
       {google && <GoogleSignIn t={t} email={email} />}
+      {apps.length > 0 && (
+        <AppsWithAccess t={t} language={language} apps={apps} />
+      )}
     </main>
   );
 }
@@ -155,6 +161,120 @@ function GoogleSignIn({ t, email }: { t: Translator["t"]; email: string }) {
           </button>
         </>
       )}
+    </div>
+  );
+}
+
+/** The apps that may use the Isomux Cloud MCP for this account, each with
+ * its Revoke (POST /api/apps/revoke). Shown only when there is one. */
+function AppsWithAccess({
+  t,
+  language,
+  apps,
+}: {
+  t: Translator["t"];
+  language: SupportedLanguageCode;
+  apps: AppGrantView[];
+}) {
+  const [revoked, setRevoked] = useState<string[]>([]);
+  const [asking, setAsking] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const day = (at: number) =>
+    new Intl.DateTimeFormat(language, { dateStyle: "medium" }).format(at);
+
+  async function revoke(grantId: string) {
+    setBusy(grantId);
+    setFailed(false);
+    try {
+      const response = await fetch("/api/apps/revoke", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ grantId }),
+      });
+      if (response.status === 401) {
+        window.location.assign("/signin");
+        return;
+      }
+      // 404: the grant had already ended, which is what was asked for.
+      if (response.ok || response.status === 404)
+        setRevoked((done) => [...done, grantId]);
+      else setFailed(true);
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(null);
+      setAsking(null);
+    }
+  }
+
+  const shown = apps.filter((app) => !revoked.includes(app.grantId));
+  if (shown.length === 0) return null;
+  return (
+    <div className="card card-narrow" data-testid="apps-with-access">
+      <h2>{t("apps.heading")}</h2>
+      {failed && (
+        <p className="callout callout-danger" role="alert">
+          {t("apps.revokeFailed")}
+        </p>
+      )}
+      <ul className="app-grants">
+        {shown.map((app) => (
+          <li key={app.grantId} data-testid="app-grant">
+            {/* First in the row, so a long name or host never pushes it off
+                a phone screen; the CSS shows it at the end on a wide one.
+                The first click asks and the second revokes. Asking changes
+                only labels and shows Cancel in space it always holds, so no
+                row moves. */}
+            <div className="app-grant-actions">
+              <button
+                type="button"
+                data-testid="app-revoke-cancel"
+                className={
+                  asking === app.grantId ? undefined : "app-grant-idle"
+                }
+                aria-hidden={asking !== app.grantId}
+                tabIndex={asking === app.grantId ? 0 : -1}
+                disabled={asking !== app.grantId || busy === app.grantId}
+                onClick={() => setAsking(null)}
+              >
+                {t("apps.revokeCancel")}
+              </button>
+              <button
+                type="button"
+                className="app-grant-revoke"
+                data-testid="app-revoke"
+                data-idle={t("apps.revoke")}
+                data-asking={t("apps.revokeConfirm")}
+                disabled={busy === app.grantId}
+                onClick={() =>
+                  asking === app.grantId
+                    ? void revoke(app.grantId)
+                    : setAsking(app.grantId)
+                }
+              >
+                <span>
+                  {asking === app.grantId
+                    ? t("apps.revokeConfirm")
+                    : t("apps.revoke")}
+                </span>
+              </button>
+            </div>
+            <div className="app-grant-text">
+              <strong>{app.clientName}</strong>{" "}
+              <span className="note">{app.clientHost}</span>
+              <br />
+              <span className="note">
+                {app.scopes.includes("read") && t("apps.scopeRead")}
+                {" · "}
+                {t("apps.connected", { date: day(app.createdAt) })}
+                {app.lastUsedAt !== null &&
+                  ` · ${t("apps.lastUsed", { date: day(app.lastUsedAt) })}`}
+              </span>
+            </div>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

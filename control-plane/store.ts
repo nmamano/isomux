@@ -38,6 +38,7 @@ import type { Pool, PoolClient, PoolConfig, QueryResult } from "pg";
 import { INCIDENTS_DDL, INCIDENT_TABLES } from "./incidents-ddl.ts";
 import { ENTERPRISE_DDL, ENTERPRISE_TABLES } from "./enterprise-ddl.ts";
 import { MAIL_RELAY_DDL, MAIL_RELAY_TABLES } from "./mail-relay-ddl.ts";
+import { APP_ACCESS_DDL, APP_ACCESS_TABLES } from "./app-access-ddl.ts";
 import {
   SUBSCRIPTION_PLAN_PRICE_DDL,
   SUBSCRIPTION_REQUIRED_COLUMNS,
@@ -350,6 +351,7 @@ export const PRODUCT_TABLES = [
   ...INCIDENT_TABLES,
   ...ENTERPRISE_TABLES,
   ...MAIL_RELAY_TABLES,
+  ...APP_ACCESS_TABLES,
 ] as const;
 
 /**
@@ -705,6 +707,7 @@ ${FIRST_PAID_CHECKOUTS_DDL}
 ${INCIDENTS_DDL}
 ${ENTERPRISE_DDL}
 ${MAIL_RELAY_DDL}
+${APP_ACCESS_DDL}
 ${SUBSCRIPTION_PLAN_PRICE_DDL}`;
 
 /**
