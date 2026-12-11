@@ -48,6 +48,7 @@ import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
+import { preSessionLogPath } from "../../server/transcript-files.ts";
 import type { AskMemberWire, LogEntry, TaskItem } from "../../shared/types.ts";
 import { claimOwner } from "../install-smoke/claim.ts";
 import { request } from "../install-smoke/http.ts";
@@ -69,6 +70,8 @@ import {
   messagingFailure,
   newOpenAsk,
   parseUsageLog,
+  readAgentEntries,
+  serverLogExcerpt,
   skillLoaded,
   slashResolved,
   usageCallsSince,
@@ -148,6 +151,23 @@ function log(engine: Engine | "run", line: string) {
   console.log(`[conformance:${engine}] ${line}`);
 }
 
+function fileSize(path: string): number {
+  try {
+    return statSync(path).size;
+  } catch {
+    return 0;
+  }
+}
+
+// The text of a file from a byte offset on; "" when it cannot be read.
+function readFrom(path: string, offset: number): string {
+  try {
+    return readFileSync(path).subarray(offset).toString("utf8");
+  } catch {
+    return "";
+  }
+}
+
 function token(): string {
   return randomBytes(3).toString("hex");
 }
@@ -221,24 +241,9 @@ class Office {
     return true;
   }
 
-  // Every entry of the agent's logs, with metadata (the logs route leaves
-  // metadata out).
+  // Every entry of the agent's logs, oldest first (readAgentEntries).
   entries(agentId: string): LogEntry[] {
-    const dir = join(this.stateRoot, "logs", agentId);
-    if (!existsSync(dir)) return [];
-    const entries: LogEntry[] = [];
-    for (const file of readdirSync(dir)) {
-      if (!file.endsWith(".jsonl")) continue;
-      for (const line of readFileSync(join(dir, file), "utf8").split("\n")) {
-        if (!line.trim()) continue;
-        try {
-          entries.push(JSON.parse(line) as LogEntry);
-        } catch {
-          // A line the office is still writing.
-        }
-      }
-    }
-    return entries.sort((a, b) => a.timestamp - b.timestamp);
+    return readAgentEntries(this.stateRoot, agentId);
   }
 
   usage() {
@@ -278,6 +283,8 @@ interface RunContext {
   // The user-skill roots in the provider homes in the run dir.
   userSkillRoots: string[];
   gitEnv: Record<string, string>;
+  // The scratch server's console output.
+  serverLog: string;
 }
 
 // The skill folders the office builds for Codex agents, which link the
@@ -460,6 +467,16 @@ async function runStep(
       await Bun.sleep(1_000);
     }
   }
+  const agents = [subject.id, peer.id];
+  // At a deadline: stop both agents' turns and wait for them to go idle, so
+  // a stuck turn does not run on into the next step.
+  const abortAndWait = async () => {
+    for (const id of agents)
+      await office.call("POST", `/api/agents/${id}/abort`).catch(() => {});
+    const abortDeadline = Date.now() + ABORT_WAIT_MS;
+    while (Date.now() < abortDeadline && !(await office.idle(agents)))
+      await Bun.sleep(1_000);
+  };
   const since = Date.now();
   const deadline =
     since + (step === "messaging" ? MESSAGING_DEADLINE_MS : STEP_DEADLINE_MS);
@@ -472,19 +489,17 @@ async function runStep(
       .entries(subject.id)
       .some((e) => e.kind === "user_message" && e.timestamp >= since)
   ) {
-    if (Date.now() > deadline) return "the office did not record the message";
+    if (Date.now() > deadline) {
+      await abortAndWait();
+      return "the office did not record the message";
+    }
     await Bun.sleep(500);
   }
-  const agents = [subject.id, peer.id];
   let settledAt: number | null = null;
   let reason: string | null = "the agents did not settle";
   for (;;) {
     if (Date.now() > deadline) {
-      for (const id of agents)
-        await office.call("POST", `/api/agents/${id}/abort`).catch(() => {});
-      const abortDeadline = Date.now() + ABORT_WAIT_MS;
-      while (Date.now() < abortDeadline && !(await office.idle(agents)))
-        await Bun.sleep(1_000);
+      await abortAndWait();
       return `timeout (${reason})`;
     }
     // Two idle reads a second apart: a reply between them wakes an agent.
@@ -1017,6 +1032,7 @@ async function main() {
         join(home, "skills"),
       ),
       gitEnv,
+      serverLog: join(runDir, "server.log"),
     };
 
     // The OpenCode model: the free model the office picked for its Free
@@ -1114,12 +1130,27 @@ async function main() {
       }
       for (const step of runSteps) {
         const at = Date.now();
+        const logFrom = fileSize(ctx.serverLog);
         let reason: string | null;
         try {
           reason = await runStep(ctx, run, step);
         } catch (error) {
           reason = (error as Error).message;
         }
+        // A fresh conversation's lines stay in the pre-session file until
+        // the engine reports its session (the system_init backfill): a file
+        // left at the end means the session never started, which a timeout
+        // alone does not tell from a slow model.
+        if (
+          reason &&
+          FRESH_STEPS.includes(step) &&
+          existsSync(
+            preSessionLogPath(
+              join(ctx.office.stateRoot, "logs", run.subject.id),
+            ),
+          )
+        )
+          reason += "; the session did not start";
         const seconds = Math.round((Date.now() - at) / 100) / 10;
         // A red step that OpenCode refused with its free usage limit says
         // nothing about the office. A green step was checked.
@@ -1144,6 +1175,11 @@ async function main() {
           engine,
           `${reason ? "FAIL" : "PASS"} ${step} (${seconds}s)${reason ? ` ${reason}` : ""}`,
         );
+        // The run dir goes at the end, so a red step prints what the server
+        // wrote meanwhile (every engine's lines: the columns run at once).
+        if (reason)
+          for (const line of serverLogExcerpt(readFrom(ctx.serverLog, logFrom)))
+            log(engine, `server: ${line}`);
       }
     };
 

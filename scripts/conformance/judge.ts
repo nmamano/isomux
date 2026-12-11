@@ -1,9 +1,13 @@
 // The checks of the conformance run (run.ts): each reads what the scratch
 // office recorded after one step - its tasks, asks, agent logs, the agents'
 // office-call record and the git log of the agent's repo - and never what
-// the model said.
-import { basename, dirname, resolve } from "node:path";
+// the model said. Also the readers of what the office wrote: the agent logs
+// and the server log.
+import { readdirSync, readFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import type { AgentReferenceUsageEvent } from "../../server/agent-reference-telemetry.ts";
+import { redactSecretText } from "../../server/log-redaction.ts";
+import { preSessionLogPath } from "../../server/transcript-files.ts";
 import type { AskMemberWire, LogEntry, TaskItem } from "../../shared/types.ts";
 import type { Engine } from "../install-smoke/check.ts";
 
@@ -300,4 +304,59 @@ export function freeLimitSkip(
   )
     ? "not checked: OpenCode free quota used up"
     : null;
+}
+
+// Every entry of an agent's logs under the state root, with metadata (the
+// logs route leaves metadata out), oldest first: its session transcripts
+// and its pre-session file. While a fresh conversation has no session id,
+// the office writes its lines to the pre-session file only, and the
+// engine's system_init copies them to the new transcript before it deletes
+// that file, so an id can be in both: it comes back once. A torn line (one
+// the office is still writing) or a line with no id is left out.
+export function readAgentEntries(
+  stateRoot: string,
+  agentId: string,
+): LogEntry[] {
+  const dir = join(stateRoot, "logs", agentId);
+  let files: string[];
+  try {
+    files = readdirSync(dir)
+      .filter((file) => file.endsWith(".jsonl"))
+      .map((file) => join(dir, file));
+  } catch {
+    return [];
+  }
+  files.push(preSessionLogPath(dir));
+  const byId = new Map<string, LogEntry>();
+  for (const file of files) {
+    let text: string;
+    try {
+      text = readFileSync(file, "utf8");
+    } catch {
+      continue;
+    }
+    for (const line of text.split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        const entry = JSON.parse(line) as LogEntry;
+        if (typeof entry?.id === "string" && !byId.has(entry.id))
+          byId.set(entry.id, entry);
+      } catch {
+        // A line the office is still writing.
+      }
+    }
+  }
+  return [...byId.values()].sort((a, b) => a.timestamp - b.timestamp);
+}
+
+// The server log lines to print under a red step: the last 60 that are not
+// empty, each redacted. The scratch server's console is not redacted, and
+// the nightly's log excerpts are copied into board tasks.
+const SERVER_LOG_EXCERPT_LINES = 60;
+export function serverLogExcerpt(text: string): string[] {
+  return text
+    .split("\n")
+    .filter((line) => line.trim())
+    .slice(-SERVER_LOG_EXCERPT_LINES)
+    .map(redactSecretText);
 }

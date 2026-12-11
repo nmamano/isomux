@@ -1,4 +1,8 @@
-import { describe, expect, it } from "bun:test";
+import { afterAll, describe, expect, it } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { preSessionLogPath } from "../../server/transcript-files.ts";
 import { agentReferenceUsageEvent } from "../../server/agent-reference-telemetry.ts";
 import type { Identity } from "../../server/identity/index.ts";
 import type { Engine } from "../install-smoke/check.ts";
@@ -11,7 +15,9 @@ import {
   messagingFailure,
   newOpenAsk,
   parseUsageLog,
+  readAgentEntries,
   replyFrom,
+  serverLogExcerpt,
   skillLoaded,
   slashResolved,
   usageCallsSince,
@@ -849,5 +855,69 @@ describe("freeLimitSkip", () => {
     );
     for (const entries of [[notice(STEP - 1)], [refusal], [unmarked], []])
       expect(freeLimitSkip(entries, STEP)).toBeNull();
+  });
+});
+
+describe("readAgentEntries", () => {
+  const root = mkdtempSync(join(tmpdir(), "conformance-judge-"));
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+  const line = (id: string, timestamp: number) =>
+    JSON.stringify({
+      id,
+      agentId: S,
+      timestamp,
+      kind: "user_message",
+      content: id,
+    });
+
+  it("reads the session transcripts and the pre-session file, each id once, oldest first", () => {
+    const dir = join(root, "logs", S);
+    mkdirSync(dir, { recursive: true });
+    // One transcript out of order, a torn last line, and a line with no id.
+    writeFileSync(
+      join(dir, "session-a.jsonl"),
+      [
+        line("c", 3),
+        line("a", 1),
+        JSON.stringify({ timestamp: 5 }),
+        '{"id":"torn',
+      ].join("\n"),
+    );
+    // The system_init backfill copies the pre-session lines into the new
+    // transcript before it deletes the file: "d" is in both for a moment.
+    writeFileSync(join(dir, "session-b.jsonl"), line("d", 4) + "\n");
+    writeFileSync(
+      preSessionLogPath(dir),
+      [line("b", 2), line("d", 4)].join("\n") + "\n",
+    );
+    // toStrictEqual: toEqual reads an entry with no id (undefined) as absent.
+    expect(readAgentEntries(root, S).map((e) => e.id)).toStrictEqual([
+      "a",
+      "b",
+      "c",
+      "d",
+    ]);
+  });
+
+  it("gives no entries for an agent with no log folder", () => {
+    expect(readAgentEntries(root, OTHER)).toEqual([]);
+  });
+});
+
+describe("serverLogExcerpt", () => {
+  it("keeps the last 60 lines that are not empty", () => {
+    const lines = Array.from({ length: 70 }, (_, i) => `line ${i + 1}`);
+    const text = [...lines.slice(0, 65), "", "  ", ...lines.slice(65), ""].join(
+      "\n",
+    );
+    expect(serverLogExcerpt(text)).toEqual(lines.slice(10));
+  });
+
+  it("does not show a secret-shaped value whole", () => {
+    const key = `sk-ant-api03-${"x".repeat(40)}`;
+    const out = serverLogExcerpt(`[opencode] request failed with ${key}\n`);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toContain("[opencode] request failed");
+    expect(out[0]).not.toContain(key);
   });
 });
