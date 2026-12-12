@@ -3509,9 +3509,9 @@ Coses que pots fer per ell:
   "cards.fileView.viewedImages":
     "Ha vist {count} imatges adjuntes (fes clic per mostrar-les)",
   "office.newRoom.door": "Sala nova",
-  "office.newRoom.title": "Obrir una sala nova?",
-  "office.newRoom.confirm": "Obrir sala",
-  "office.newRoom.failed": "No s'ha pogut obrir la sala. Torna-ho a provar.",
+  "office.newRoom.title": "Vols crear una sala nova i buida?",
+  "office.newRoom.confirm": "Crea la sala",
+  "office.newRoom.failed": "No s'ha pogut crear la sala. Torna-ho a provar.",
   "office.tabs.scrollLeft": "Desplaça les sales a l'esquerra",
   "office.tabs.scrollRight": "Desplaça les sales a la dreta",
   "office.tabs.roomSettings": "Fes doble clic per a la configuració de la sala",

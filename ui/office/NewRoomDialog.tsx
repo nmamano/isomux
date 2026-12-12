@@ -56,7 +56,7 @@ export function NewRoomDialog({ onClose }: { onClose: () => void }) {
     };
   }, [onClose]);
 
-  async function openRoom() {
+  async function createNewRoom() {
     if (submitting.current) return;
     submitting.current = true;
     setPending(true);
@@ -135,7 +135,7 @@ export function NewRoomDialog({ onClose }: { onClose: () => void }) {
             ref={confirmRef}
             style={dialogSaveBtn}
             disabled={pending}
-            onClick={() => void openRoom()}
+            onClick={() => void createNewRoom()}
           >
             {t("office.newRoom.confirm")}
           </button>
