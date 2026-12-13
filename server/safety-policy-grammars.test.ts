@@ -372,6 +372,33 @@ describe("curl writes the file -O names into its directory", () => {
   });
 });
 
+// openssl's s_client and s_server write the TLS secrets of the connection
+// to -keylogfile's file, and openssl is otherwise unnamed by the hook, so
+// the value is a write target like curl's -o (2026-12-13).
+describe("openssl's s_client and s_server write -keylogfile's file", () => {
+  const host = "-connect example.com:443";
+  it.each([
+    `openssl s_client ${host} -keylogfile ~/.isomux/k`,
+    `openssl s_client -keylogfile ~/.isomux/k ${host}`,
+    `openssl s_client -keylogfile=~/.isomux/k ${host}`,
+    `openssl s_server -accept 4443 -keylogfile ~/.isomux/k`,
+    // A wrapper still runs openssl.
+    `env openssl s_client -keylogfile ~/.isomux/k ${host}`,
+    `openssl s_client ${host} -keylogfile .isomux/k`,
+  ])("denies %p", (command) => {
+    expect(reason(command)).toBe(stateRoot);
+  });
+
+  it.each([
+    `openssl s_client ${host} -keylogfile /tmp/k`,
+    `openssl s_server -accept 4443 -keylogfile /tmp/k`,
+    // openssl refuses an option a subcommand does not take, so it writes
+    // nothing.
+    `openssl x509 -keylogfile ~/.isomux/k -in /tmp/c.pem`,
+    `openssl version -keylogfile ~/.isomux/k`,
+  ])("allows %p", (command) => allows(command));
+});
+
 describe("rsync's own write options", () => {
   const state = STATE_ROOT;
   it.each([

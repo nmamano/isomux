@@ -1952,6 +1952,10 @@ const CURL_NAMED_FILE_OPTIONS = [
   "--url-query",
   "--variable",
 ];
+// s_client and s_server take -keylogfile, which writes the TLS secrets of
+// the connection to the file it names.
+const OPENSSL_KEYLOG_SUBCOMMANDS = ["s_client", "s_server"];
+
 const CURL_WRITE_OPTIONS = [
   "-o",
   "--output",
@@ -6101,6 +6105,30 @@ function extractApplyPatchPaths(patch: unknown): string[] | null {
   return paths.length > 0 ? paths : null;
 }
 
+/**
+ * The files openssl's s_client and s_server write: -keylogfile's value, the
+ * TLS secrets of the connection it makes. openssl names no other file from
+ * an option, so the subcommand decides.
+ */
+function opensslKeyLogWrites(args: ShellWord[]): ShellWord[] {
+  const subcommand = args.find(
+    (word) => !word.redirect && !word.text.startsWith("-"),
+  );
+  if (!subcommand || !OPENSSL_KEYLOG_SUBCOMMANDS.includes(subcommand.text))
+    return [];
+  const out: ShellWord[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const word = args[i];
+    if (word.redirect) continue;
+    if (word.text === "-keylogfile") {
+      const value = args[i + 1];
+      if (value && !value.redirect) out.push(value);
+    } else if (word.text.startsWith("-keylogfile="))
+      out.push({ ...word, text: word.text.slice("-keylogfile=".length) });
+  }
+  return out;
+}
+
 function writeTargets(command: EffectiveCommand): ShellWord[] {
   const redirects = command.args.filter((word) => word.redirect === "output");
   const args = command.args.filter((word) => !word.redirect);
@@ -6123,6 +6151,8 @@ function writeTargets(command: EffectiveCommand): ShellWord[] {
   }
   if (command.wrapper) return [...redirects, ...wrapperWrites(command)];
   if (command.name === "curl") return [...redirects, ...curlWrites(args)];
+  if (command.name === "openssl")
+    return [...redirects, ...opensslKeyLogWrites(args)];
   if (AWK_COMMANDS.includes(command.name)) {
     const { programs, files, inplace } = awkCall(args);
     // awk opens a literal name as written: no ~ or glob expansion.
