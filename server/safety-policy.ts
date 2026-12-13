@@ -116,8 +116,10 @@ export const STATE_PATH_EXCLUSIONS: Readonly<Record<string, string>> = {
 // a command is a write target of that command, and a value the hook does not
 // know passes. "absolute": the program writes only an absolute value (git
 // writes 1, 2 and true to stderr). "list": a colon list of files.
+// "rehash": a colon list of directories that only rehash and c_rehash with
+// no directory operand write names in (every TLS client reads it).
 const FILE_WRITE_VARIABLES: Readonly<
-  Record<string, "any" | "absolute" | "list">
+  Record<string, "any" | "absolute" | "list" | "rehash">
 > = {
   SSLKEYLOGFILE: "any",
   HISTFILE: "any",
@@ -150,6 +152,7 @@ const FILE_WRITE_VARIABLES: Readonly<
   GIT_TRACE_CURL: "absolute",
   GIT_TRACE_REFS: "absolute",
   GIT_TRACE_FSMONITOR: "absolute",
+  SSL_CERT_DIR: "rehash",
 };
 
 // The NAME=value assignments of a listed name a word passes to a command, as
@@ -179,9 +182,20 @@ function passedAssignments(
 }
 
 /** The files a value of `name` makes a program write, as written. */
-function fileWriteValues(name: string, text: string): string[] {
+function fileWriteValues(
+  name: string,
+  text: string,
+  command?: EffectiveCommand,
+): string[] {
   if (!Object.hasOwn(FILE_WRITE_VARIABLES, name)) return [];
   const rule = FILE_WRITE_VARIABLES[name];
+  if (rule === "rehash")
+    return command && rehashesCertDirectories(command)
+      ? text
+          .split(":")
+          .filter((part) => part !== "")
+          .map((part) => `${part}/*`)
+      : [];
   // bash expands a ~ after each : of an assignment too.
   const parts = rule === "list" ? text.split(":") : [text];
   return parts.filter(
@@ -4575,6 +4589,17 @@ function commandPayloads(
     return [{ text: at.map((i) => args[i].text).join(" "), at }];
   }
   if (cmd.name === "trap") return trapPayload(args);
+  // An openssl with no subcommand runs each line of its stdin as one
+  // (LibreSSL; OpenSSL 3 prints its help).
+  if (cmd.name === "openssl" && args.every((word) => word.redirect))
+    return args.flatMap((word, i) =>
+      word.redirect === "string"
+        ? word.text
+            .split("\n")
+            .filter((line) => line.trim())
+            .map((line) => ({ text: `openssl ${line}`, at: [i] }))
+        : [],
+    );
   if (cmd.name === "source" || cmd.name === ".") {
     const file = args.findIndex((word) => !word.redirect && word.text !== "--");
     return file === -1 ? [] : scriptPayloads(args, file, variables);
@@ -6101,6 +6126,160 @@ function extractApplyPatchPaths(patch: unknown): string[] | null {
   return paths.length > 0 ? paths : null;
 }
 
+// openssl options that name a file openssl writes. Every subcommand, and
+// each cipher and digest name, parses its options with one parser, and an
+// option a subcommand does not take ends the run before it writes, so the
+// list holds for every subcommand.
+const OPENSSL_WRITE_OPTIONS = [
+  "out",
+  "keyout",
+  "keylogfile",
+  "sess_out",
+  "msgfile",
+  "writerand",
+  "outdir",
+  "certsout",
+  "CAserial",
+  "srpvfile",
+  "outpubkey",
+  "reqout",
+  "respout",
+  "certout",
+  "chainout",
+  "extracertsout",
+  "cacertsout",
+  "newkeyout",
+  "srvcertout",
+  "newwithnew",
+  "newwithold",
+  "oldwithnew",
+  "crlout",
+  "template",
+  "keyspec",
+  "reqout_only",
+  "rspout",
+];
+// The options that write stdout for the value `-`; every other option opens
+// a file named `-`.
+const OPENSSL_STDOUT_OPTIONS = ["out", "keyout"];
+// cmp's options that take a list of files, split on commas and whitespace.
+const OPENSSL_LIST_OPTIONS = ["reqout", "rspout"];
+
+/** The part of a word from start to end, with its references. */
+function wordPart(word: ShellWord, start: number, end: number): ShellWord {
+  const inside = (at: number) => at >= start && at < end;
+  return {
+    text: word.text.slice(start, end),
+    quoted: word.quoted,
+    ...(word.dynamic ? { dynamic: true } : {}),
+    ...(word.refs
+      ? {
+          refs: word.refs
+            .filter((ref) => inside(ref.at))
+            .map((ref) => ({
+              ...ref,
+              at: ref.at - start,
+              ...(ref.end === undefined ? {} : { end: ref.end - start }),
+            })),
+        }
+      : {}),
+    ...(word.quotedAt
+      ? { quotedAt: word.quotedAt.filter(inside).map((at) => at - start) }
+      : {}),
+    ...(word.outputAt
+      ? {
+          outputAt: word.outputAt
+            .filter((o) => inside(o.at))
+            .map((o) => ({ ...o, at: o.at - start })),
+        }
+      : {}),
+  };
+}
+
+/** Each option of an openssl call (`-name v`, `-name=v`, `--name v`,
+ *  `--name=v`) with its value. Every word is read: options after an operand
+ *  or `--` make openssl fail, so reading them only over-reads. */
+function opensslOptions(
+  args: ShellWord[],
+): { name: string; value: ShellWord | undefined }[] {
+  const found: { name: string; value: ShellWord | undefined }[] = [];
+  args.forEach((word, i) => {
+    const match = /^--?([A-Za-z0-9_-]+)(=?)/.exec(word.text);
+    if (!match) return;
+    const next = args[i + 1];
+    const value = match[2]
+      ? wordPart(word, match[0].length, word.text.length)
+      : next && !next.redirect
+        ? next
+        : undefined;
+    found.push({ name: match[1], value });
+  });
+  return found;
+}
+
+/**
+ * The files an openssl call writes from its words: each write option's
+ * value, x509's serial file named from -CA, cms and smime -signer under
+ * -verify, and the names rehash makes in each directory it is given.
+ */
+function opensslWrites(args: ShellWord[]): ShellWord[] {
+  const plain = args.filter((word) => !word.redirect);
+  const subcommand = plain[0]?.text;
+  if (subcommand === "rehash") return rehashWrites(plain.slice(1));
+  const options = opensslOptions(plain);
+  const out: ShellWord[] = [];
+  const value = (name: string) =>
+    options.filter((o) => o.name === name && o.value).map((o) => o.value!);
+  for (const { name, value: word } of options) {
+    if (!word || !OPENSSL_WRITE_OPTIONS.includes(name)) continue;
+    if (word.text === "-" && OPENSSL_STDOUT_OPTIONS.includes(name)) continue;
+    if (!OPENSSL_LIST_OPTIONS.includes(name)) {
+      out.push(word);
+      continue;
+    }
+    for (const part of word.text.matchAll(/[^,\s]+/g))
+      out.push(wordPart(word, part.index, part.index + part[0].length));
+  }
+  // x509 -CA keeps its serial in a file named from the CA's: openssl cuts
+  // the name at its last `.`, anywhere in the path, and adds `.srl`.
+  if (subcommand === "x509" && !value("CAserial").length)
+    for (const ca of value("CA")) {
+      const dot = ca.text.lastIndexOf(".");
+      const stem = wordPart(ca, 0, dot === -1 ? ca.text.length : dot);
+      out.push({ ...stem, text: `${stem.text}.srl` });
+    }
+  // Under -verify, -signer names the file the signer certificates go to.
+  if (
+    (subcommand === "cms" || subcommand === "smime") &&
+    options.some((o) => o.name === "verify")
+  )
+    out.push(...value("signer"));
+  return out;
+}
+
+/** rehash and c_rehash make names in each directory operand. */
+function rehashWrites(args: ShellWord[]): ShellWord[] {
+  return args
+    .filter((word) => !word.redirect && !word.text.startsWith("-"))
+    .map((directory) => ({
+      ...directory,
+      text: `${directory.text}/*`,
+      ...(directory.raw ? { raw: `${directory.raw}/*` } : {}),
+      dynamic: true,
+    }));
+}
+
+/** rehash or c_rehash with no directory operand: it links into each
+ *  directory of SSL_CERT_DIR. */
+function rehashesCertDirectories(command: EffectiveCommand): boolean {
+  const plain = command.args.filter((word) => !word.redirect);
+  if (command.name === "openssl") {
+    if (plain[0]?.text !== "rehash") return false;
+    plain.shift();
+  } else if (command.name !== "c_rehash") return false;
+  return rehashWrites(plain).length === 0;
+}
+
 function writeTargets(command: EffectiveCommand): ShellWord[] {
   const redirects = command.args.filter((word) => word.redirect === "output");
   const args = command.args.filter((word) => !word.redirect);
@@ -6123,6 +6302,8 @@ function writeTargets(command: EffectiveCommand): ShellWord[] {
   }
   if (command.wrapper) return [...redirects, ...wrapperWrites(command)];
   if (command.name === "curl") return [...redirects, ...curlWrites(args)];
+  if (command.name === "openssl") return [...redirects, ...opensslWrites(args)];
+  if (command.name === "c_rehash") return [...redirects, ...rehashWrites(args)];
   if (AWK_COMMANDS.includes(command.name)) {
     const { programs, files, inplace } = awkCall(args);
     // awk opens a literal name as written: no ~ or glob expansion.
@@ -8753,6 +8934,7 @@ function shellWriteFlow(
   const checkVariableFiles = (
     passed: ShellWord[],
     directories: DirectorySet,
+    command?: EffectiveCommand,
   ) => {
     for (const name of Object.keys(FILE_WRITE_VARIABLES)) {
       const variable = variables.get(name);
@@ -8762,7 +8944,7 @@ function shellWriteFlow(
         return;
       }
       for (const value of variable.values)
-        for (const file of fileWriteValues(name, value.text)) {
+        for (const file of fileWriteValues(name, value.text, command)) {
           checkVariableFile(file, directories);
           if (decision) return;
         }
@@ -8806,7 +8988,7 @@ function shellWriteFlow(
             return;
           }
           for (const result of results)
-            for (const file of fileWriteValues(name, result.text)) {
+            for (const file of fileWriteValues(name, result.text, command)) {
               checkVariableFile(file, directories);
               if (decision) return;
             }
@@ -9026,6 +9208,7 @@ function shellWriteFlow(
         // `env {X,V}=... cmd` runs cmd.
         words?.slice(0, words.length - candidate.args.length) ?? [],
         directories,
+        candidate,
       );
     if (candidate.name === "rsync")
       for (const { target, directory } of rsyncDestinationWrites(
