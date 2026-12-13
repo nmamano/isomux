@@ -76,6 +76,7 @@ import {
   setChatSidebar,
 } from "./device-settings.ts";
 import { presenceTabId } from "./presence-tab.ts";
+import { usePageVisible } from "./page-visible.ts";
 import { languageSeed } from "./preference-form.ts";
 import { useSelfUser } from "./hooks/useSelfUser.ts";
 import { apiFetch } from "./api.ts";
@@ -1077,15 +1078,18 @@ export function App({ routing = true }: { routing?: boolean }) {
   // through unrelated agent_updated noise (state/log changes).
   const presenceRoomId =
     focusedAgent?.roomId ?? (lobbyOpen ? LOBBY_ROOM_ID : currentRoomId);
+  // A hidden page has no ghost: an App store app opens in a new tab, and iOS
+  // keeps the hidden page's socket open.
+  const pageVisible = usePageVisible();
   useEffect(() => {
     if (!sessionContext) return;
     send({
       type: "presence_update",
-      currentRoomId: presenceRoomId,
-      focusedAgentId,
+      currentRoomId: pageVisible ? presenceRoomId : null,
+      focusedAgentId: pageVisible ? focusedAgentId : null,
       viewMode,
       // The page's wall item, so other members see the ghost beside it.
-      page: presencePageFor(page),
+      page: pageVisible ? presencePageFor(page) : null,
       // Read device inline rather than as a dep so we don't need to
       // wire a localStorage-change subscription. Device-label edits
       // happen in DeviceSettings, whose close transitions viewMode
@@ -1096,7 +1100,14 @@ export function App({ routing = true }: { routing?: boolean }) {
       // Survives a reload, so the server drops this tab's old ghost at once.
       tab: presenceTabId(),
     });
-  }, [sessionContext, presenceRoomId, focusedAgentId, viewMode, page]);
+  }, [
+    sessionContext,
+    presenceRoomId,
+    focusedAgentId,
+    viewMode,
+    page,
+    pageVisible,
+  ]);
 
   // The chat panel over the Inbox (AgentChatPanel): its agent, or null. It
   // closes when the member leaves the Inbox or its agent goes, so it does not

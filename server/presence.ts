@@ -18,8 +18,15 @@
 //     same tab id at once, so a reloaded page never shows its ghost twice
 //     while the old socket's close is late. The replaced connection's later
 //     updates are ignored.
-//   - WS close: removePresence(); broadcast only if the entry existed.
-//   - heartbeat timeout: same as close.
+//   - A hidden page (ui/page-visible.ts) sends a null room, so its ghost
+//     leaves the floor at once and comes back when the page shows again.
+//   - WS close (the socket idle timeout included): removePresence();
+//     broadcast only if the entry existed.
+//   - Every inbound frame (the page's 25 s ping included) is activity
+//     (notePresenceActivity). A connection with no frame for
+//     PRESENCE_STALE_MS is marked stale by the sweep and leaves the wire,
+//     while its socket stays open (iOS answers the socket's own pings for a
+//     suspended page); its next frame brings the ghost back.
 //
 // State is NOT persisted. A server restart wipes the map; clients re-send
 // presence_update on their reconnect path (no server-side rehydrate).
@@ -65,6 +72,46 @@ const presences = new Map<string, PresenceState>();
 // back nor drops the new one. Its close (or idle timeout) clears the id.
 const replaced = new Set<string>();
 
+// Connections that sent no frame for PRESENCE_STALE_MS. Only a frame
+// (notePresenceActivity) clears the mark, never setPresence: a lobby move
+// rewrites other members' entries and must not bring a silent ghost back.
+// Close and tab takeover drop it.
+const stale = new Set<string>();
+
+// A page that stopped sending (suspended, killed, network gone) while its
+// socket stays open leaves the wire after this long with no inbound frame.
+export const PRESENCE_STALE_MS = 60_000;
+
+// An inbound frame on the connection. Returns true when it brings a ghost
+// back on the wire (a stale entry with a room).
+export function notePresenceActivity(
+  connectionId: string,
+  now: number = Date.now(),
+): boolean {
+  const p = presences.get(connectionId);
+  if (!p) return false;
+  presences.set(connectionId, { ...p, lastSeenAt: now });
+  if (!stale.delete(connectionId)) return false;
+  return p.currentRoomId !== null;
+}
+
+// Mark the entries with no frame for PRESENCE_STALE_MS. Returns true when a
+// ghost that was on the wire (an entry with a room) left it.
+export function sweepStalePresence(now: number = Date.now()): boolean {
+  let changed = false;
+  for (const p of presences.values()) {
+    if (stale.has(p.connectionId)) continue;
+    if (now - p.lastSeenAt <= PRESENCE_STALE_MS) continue;
+    stale.add(p.connectionId);
+    if (p.currentRoomId !== null) changed = true;
+  }
+  return changed;
+}
+
+export function isPresenceStale(connectionId: string): boolean {
+  return stale.has(connectionId);
+}
+
 // The longest tab id the server keeps; a longer one counts as none.
 export const MAX_PRESENCE_TAB_ID_LENGTH = 64;
 
@@ -94,6 +141,7 @@ export function presencePageFromWire(
 export function _testClearPresence(): void {
   presences.clear();
   replaced.clear();
+  stale.clear();
 }
 
 // Upsert. Returns true if the visible-to-clients state actually changed
@@ -114,6 +162,7 @@ export function setPresence(state: PresenceState): boolean {
       ) {
         presences.delete(connectionId);
         replaced.add(connectionId);
+        stale.delete(connectionId);
         tookOver = true;
       }
     }
@@ -160,6 +209,7 @@ export function setPresence(state: PresenceState): boolean {
 // presence_list to every other client.
 export function removePresence(connectionId: string): boolean {
   replaced.delete(connectionId);
+  stale.delete(connectionId);
   return presences.delete(connectionId);
 }
 

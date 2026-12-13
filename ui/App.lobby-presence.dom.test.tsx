@@ -186,3 +186,64 @@ it("sends the shown page's wall item with the presence", async () => {
     "settings over tasks path": pathForPage("settings"),
   });
 });
+
+// A hidden page shows no ghost (task f8129cd7): an App store app opens in a
+// new tab and leaves the office page hidden with its socket open.
+it("a hidden page reports no room, page or focus, and its real position once visible", async () => {
+  const { pathForPage } = await import("./routes.ts");
+  const setVisibility = async (state: "hidden" | "visible") => {
+    await act(async () => {
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => state,
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+  };
+  const last = () => {
+    const sent = commands.filter((c) => c.type === "presence_update");
+    const update = sent[sent.length - 1];
+    return (
+      update && {
+        currentRoomId: update.currentRoomId,
+        focusedAgentId: update.focusedAgentId,
+        page: "page" in update ? (update.page ?? null) : null,
+      }
+    );
+  };
+  const shown = { currentRoomId: "lobby", focusedAgentId: null, page: "apps" };
+  const none = { currentRoomId: null, focusedAgentId: null, page: null };
+  const seen: [string, unknown][] = [];
+  try {
+    // A page that opens in a background tab is hidden from its first update.
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => "hidden",
+    });
+    window.history.replaceState(null, "", pathForPage("apps"));
+    const view = render(
+      onLanguage("en", createElement(App), {
+        lobbyOpen: true,
+        hasReceivedInitialState: true,
+        connected: true,
+      }),
+    );
+    await act(async () => {});
+    seen.push(["mounted hidden", last()]);
+    await setVisibility("visible");
+    seen.push(["visible", last()]);
+    await setVisibility("hidden");
+    seen.push(["hidden", last()]);
+    await setVisibility("visible");
+    seen.push(["visible again", last()]);
+    view.unmount();
+  } finally {
+    delete (document as unknown as Record<string, unknown>).visibilityState;
+  }
+  expect(seen).toEqual([
+    ["mounted hidden", none],
+    ["visible", shown],
+    ["hidden", none],
+    ["visible again", shown],
+  ]);
+});

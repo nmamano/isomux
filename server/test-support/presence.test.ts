@@ -22,6 +22,8 @@ import {
 } from "./harness.ts";
 import type { PresenceInfo } from "../../shared/types.ts";
 import { getUserByName } from "../users.ts";
+import { sweepStaleGhosts } from "../isomux-office.ts";
+import { PRESENCE_STALE_MS } from "../presence.ts";
 
 let server: TestServer | null = null;
 
@@ -611,5 +613,60 @@ describe("presence - a reloaded tab replaces its old ghost (task 38121b5a)", () 
       ["not a string", "kept"],
       ["other member, same tab", "kept"],
     ]);
+  });
+});
+
+describe("presence - a page that stopped sending leaves the floor (task f8129cd7)", () => {
+  // A suspended phone page can keep its socket open while its script sends
+  // nothing. The sweep takes such ghosts off every member's floor; the next
+  // frame on the socket (the page's heartbeat ping) brings the ghost back.
+  it("the sweep drops silent ghosts in one broadcast, the member stays online, and a ping brings back only that ghost", async () => {
+    server = await startTestServer();
+    const r1 = server.agentManager.getRooms()[0].id;
+    const owner = await server.seedOwner("Morgan");
+    const ownerId = getUserByName("Morgan")!.id;
+    const observer = await connectSettled(server, owner.rawSessionId);
+    const a = await connectSettled(server, owner.rawSessionId);
+    const b = await connectSettled(server, owner.rawSessionId);
+    const aCid = connectionIdOf(a);
+    const bCid = connectionIdOf(b);
+    presenceUpdate(a, r1);
+    presenceUpdate(b, r1);
+    await waitForMessageWhere(
+      observer,
+      (m) =>
+        m.type === "presence_list" &&
+        !!presenceEntry(m, aCid) &&
+        !!presenceEntry(m, bCid),
+    );
+
+    // Nobody is silent yet: no broadcast. The observer's own update then
+    // queues the next list, so exactly one new list proves the sweep sent none.
+    const beforeFresh = presenceCount(observer);
+    sweepStaleGhosts(Date.now());
+    presenceUpdate(observer, r1);
+    await waitForMessageWhere(
+      observer,
+      (m) =>
+        m.type === "presence_list" &&
+        !!presenceEntry(m, connectionIdOf(observer)),
+    );
+    expect(presenceCount(observer)).toBe(beforeFresh + 1);
+
+    // Past the limit every ghost is silent, the observer's too.
+    const beforeSweep = presenceCount(observer);
+    sweepStaleGhosts(Date.now() + PRESENCE_STALE_MS + 1);
+    await waitForPresenceAfter(observer, beforeSweep, "sweep");
+    const lists = () => bag(observer).filter((m) => m.type === "presence_list");
+    const swept = lists()[beforeSweep];
+    expect(swept.entries as PresenceInfo[]).toHaveLength(0);
+    expect(swept.onlineUserIds).toEqual([ownerId]);
+
+    // A's heartbeat: the next list has a's ghost back, b's stays off.
+    a.send({ type: "ping" });
+    await waitForPresenceAfter(observer, beforeSweep + 1, "ping");
+    const back = lists()[beforeSweep + 1];
+    expect(presenceEntry(back, aCid)?.currentRoomId).toBe(r1);
+    expect(presenceEntry(back, bCid)).toBeUndefined();
   });
 });

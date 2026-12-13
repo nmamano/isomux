@@ -111,6 +111,9 @@ import {
   moveLobbyPresence,
   presencePageFromWire,
   presenceTabFromWire,
+  notePresenceActivity,
+  sweepStalePresence,
+  isPresenceStale,
   setPresence,
   _testClearPresence,
 } from "./presence.ts";
@@ -3154,14 +3157,15 @@ function broadcast(msg: ServerMessage) {
 // Build the per-recipient presence_list. Each entry carries the sender's stable
 // currentRoomId; entries whose room isn't VISIBLE to the recipient are omitted
 // (per-recipient filter via visibleRoomProjection), as are off-scene entries
-// (currentRoomId = null) per design (UI noise + privacy). The recipient's own
+// (currentRoomId = null) per design (UI noise + privacy) and stale ones (no
+// frame for PRESENCE_STALE_MS, server/presence.ts). The recipient's own
 // session is included on the same gate; "self hidden in LogView" is a
 // client-local concern.
 function buildPresenceListFor(session: SessionLookup): PresenceInfo[] {
   const projection = visibleRoomProjection(session);
   const out: PresenceInfo[] = [];
   for (const p of listAllPresence()) {
-    if (p.currentRoomId === null) continue;
+    if (p.currentRoomId === null || isPresenceStale(p.connectionId)) continue;
     // Per-recipient visibility filter: drop ghosts whose room this session
     // can't see - unknown id, or globalToVisible < 0. Reuses the projection's
     // global roomId→index map rather than a second inline index.
@@ -3227,6 +3231,11 @@ function pushPresenceListToEachWs() {
   for (const ws of browsers) {
     sendPresenceListTo(ws);
   }
+}
+
+// Ghosts whose page stopped sending leave every member's floor.
+export function sweepStaleGhosts(now: number = Date.now()): void {
+  if (sweepStalePresence(now)) pushPresenceListToEachWs();
 }
 
 // Per-WS room ACL + view projection.
@@ -7324,6 +7333,8 @@ async function handleInboundMessage(
   ws: ServerWebSocket<OfficeWsData>,
 ) {
   const session = ws.data.session;
+  // Any frame, the ping included, shows the page is alive (server/presence.ts).
+  if (notePresenceActivity(ws.data.connectionId)) pushPresenceListToEachWs();
   try {
     switch (cmd.type) {
       case "ping":
@@ -8724,6 +8735,11 @@ export async function runOfficeMain(): Promise<void> {
     sweepUnknownEmails(askStore);
   }, 60_000);
   idleSweep.unref?.();
+  // Ghosts whose page stopped sending leave the floor (server/presence.ts).
+  setInterval(() => {
+    noteLoopActivity("timer", "stale-ghosts");
+    sweepStaleGhosts();
+  }, 10_000).unref?.();
   // Queue delivery watchdog: self-heal sweep so a queued message can never sit
   // indefinitely while its agent is idle - re-triggers
   // missed flushes and force-recovers wedged ones (see sweepStuckFlushes).
