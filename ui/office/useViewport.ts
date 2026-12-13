@@ -108,7 +108,8 @@ const PAN_BLOCKER_SELECTOR =
 // because: (a) DeskUnit preventDefaults touchstart and dispatches its own
 // clicks from touchend, so browser-synthesized clicks on a desk aren't the
 // trigger path; (b) EmptySlot and other data-no-pan click targets rely on
-// synthesized clicks, and wrapClick + didPan gate those on idle gestures.
+// synthesized clicks, and wrapClick + didGesture gate those on idle gestures
+// (a pan or a pinch sets didGesture).
 const TOUCH_PAN_BLOCKER_SELECTOR = "button, a, input, textarea, select";
 
 function clampScale(
@@ -461,8 +462,10 @@ export function useViewport(
   const gesture = useRef<Gesture>({ kind: "idle" });
   /** Scene content bounds in viewport-layer-local coords (pre-zoom). Null until measured. */
   const sceneBounds = useRef<Bounds | null>(null);
-  /** True if the most recent pointer gesture became a pan - used to suppress click-to-focus */
-  const didPan = useRef(false);
+  /** True if the most recent gesture became a pan or a pinch: wrapClick then
+   *  drops the click (or long press) that ends it. A pinch keeps it true past
+   *  the last finger's lift; the next fresh one-finger touch clears it. */
+  const didGesture = useRef(false);
   const resetClearTimer = useRef<number | null>(null);
   const restoreUserSelect = useRef<string | null>(null);
 
@@ -478,7 +481,7 @@ export function useViewport(
   }
 
   /** Abandon any in-flight gesture: release pointer capture, restore cursor and
-   *  body userSelect, clear didPan, and return the state machine to idle. Called
+   *  body userSelect, clear didGesture, and return the state machine to idle. Called
    *  when listeners detach (enabled toggle / unmount). */
   function abortAllGestures() {
     const g = gesture.current;
@@ -495,7 +498,7 @@ export function useViewport(
       document.body.style.userSelect = restoreUserSelect.current;
       restoreUserSelect.current = null;
     }
-    didPan.current = false;
+    didGesture.current = false;
     gesture.current = { kind: "idle" };
   }
 
@@ -725,11 +728,11 @@ export function useViewport(
     [],
   );
 
-  /** Wrap a click handler so it's suppressed when the click was actually a drag-pan. */
+  /** Wrap a click or long-press handler so it's suppressed when it ends a pan or a pinch. */
   const wrapClick = useCallback(
     <A extends unknown[]>(cb: (...args: A) => void) => {
       return (...args: A) => {
-        if (!didPan.current) {
+        if (!didGesture.current) {
           cb(...args);
         }
       };
@@ -819,6 +822,10 @@ export function useViewport(
         // Touch-driven pans don't use pointer capture - nothing to release.
         releasePan(gesture.current.pointerId);
       }
+      // A pinch is no tap: each finger's touchend goes to the element where
+      // that finger started, so a desk under either finger would open its
+      // agent (or its long-press menu) at the lift.
+      didGesture.current = true;
       const rect = container!.getBoundingClientRect();
       gesture.current = {
         kind: "pinching",
@@ -925,12 +932,12 @@ export function useViewport(
     function handlePointerDown(e: PointerEvent) {
       // Touch-driven pan is handled in handleTouchStart (TouchEvents are more
       // reliable than pointer events on iOS for sustained single-finger pan).
-      // Reset didPan only for non-touch pointers here - touch resets happen in
+      // Reset didGesture only for non-touch pointers here - touch resets happen in
       // handleTouchStart on a fresh single-finger tap.
       if (e.pointerType === "touch") {
         return;
       }
-      didPan.current = false;
+      didGesture.current = false;
       if (e.button !== 0) {
         return;
       }
@@ -969,7 +976,7 @@ export function useViewport(
           return;
         }
         g.committed = true;
-        didPan.current = true;
+        didGesture.current = true;
         container!.style.cursor = "grabbing";
       }
       state.current.x = g.initialSX + dx;
@@ -989,10 +996,10 @@ export function useViewport(
       }
       releasePan(e.pointerId);
       // Safe to clear here: pointer capture retargets the synthesized click to
-      // the container, not to any wrapClick'd descendant, so no stale-didPan
+      // the container, not to any wrapClick'd descendant, so no stale-didGesture
       // window exists for mouse pans. Reset anyway to make the invariant
-      // (didPan is true only between commit and end-of-gesture) explicit.
-      didPan.current = false;
+      // (didGesture is true only between commit and end-of-gesture) explicit.
+      didGesture.current = false;
       resetGesture();
     }
 
@@ -1036,9 +1043,9 @@ export function useViewport(
         return;
       }
       // DeskUnit's touch handler preventDefaults, which suppresses the
-      // synthesized pointerdown - reset didPan on a fresh tap so a post-pan
+      // synthesized pointerdown - reset didGesture on a fresh tap so a post-pan
       // tap on a desk isn't swallowed by the pan's lingering flag.
-      didPan.current = false;
+      didGesture.current = false;
       // One-finger touches at rest scale belong to the swipe-to-change-room
       // hook (iOS-gallery pattern). Once zoomed in, the user needs one-finger
       // pan to look around, so we take the gesture back.
@@ -1098,7 +1105,7 @@ export function useViewport(
             return;
           }
           g.committed = true;
-          didPan.current = true;
+          didGesture.current = true;
         }
         // Only preventDefault once the pan has committed. On iOS, a
         // preventDefault on any touchmove suppresses the browser-synthesized
@@ -1135,7 +1142,7 @@ export function useViewport(
         g.source === "touch" &&
         e.touches.length === 0
       ) {
-        // didPan is intentionally NOT cleared here - it must survive past the
+        // didGesture is intentionally NOT cleared here - it must survive past the
         // iOS-synthesized click window so wrapClick can suppress the tap that
         // follows a drag-pan. The next fresh single-finger tap clears it in
         // handleTouchStart. Do not "unify" this with handlePointerUp's reset.

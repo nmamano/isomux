@@ -1168,9 +1168,11 @@ export function OfficeView({
                             onClick={viewport.wrapClick(() =>
                               dispatch({ type: "focus", agentId: agent.id }),
                             )}
-                            onContextMenu={(e) =>
-                              onContextMenu(e.clientX, e.clientY, agent)
-                            }
+                            // A long press held during a pinch opens no menu.
+                            onContextMenu={viewport.wrapClick(
+                              (e: React.MouseEvent) =>
+                                onContextMenu(e.clientX, e.clientY, agent),
+                            )}
                             needsAttention={needsAttention.has(agent.id)}
                             askCount={askCountByAgent.get(agent.id)}
                             onSwap={(a, b) => {

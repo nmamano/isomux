@@ -39,6 +39,8 @@ const noop = () => {};
 export let snapshot: ReturnType<typeof useAppState>;
 export let dispatch: ReturnType<typeof useDispatch>;
 export let requests: unknown[] = [];
+/** The agents the office opened a context menu for, in order. */
+export const menus: string[] = [];
 let reply: () => Promise<unknown>;
 
 function Office({ creationOnly = false }: { creationOnly?: boolean }) {
@@ -61,7 +63,7 @@ function Office({ creationOnly = false }: { creationOnly?: boolean }) {
   return (
     <OfficeView
       onSpawn={noop}
-      onContextMenu={noop}
+      onContextMenu={(_x, _y, agent) => menus.push(agent.id)}
       onOpenSettings={noop}
       onEditOfficePrompt={noop}
       onOpenThemePicker={noop}
@@ -117,6 +119,7 @@ export function setupRoomDoorTests({ decorations = true } = {}) {
     sidebarOpen = false;
     window.localStorage.clear();
     requests = [];
+    menus.length = 0;
     reply = async () => ({ room: room("created", "Room 2") });
     setApiShim(async (method, path, body) => {
       if (method === "POST" && path === "/api/rooms") {

@@ -938,7 +938,10 @@ export function BackRoomScreen({
             onDrag={(on) => setDragged(on ? agent : null)}
             // A touch pan that starts on a figure does not open it.
             onOpen={viewport.wrapClick(() => onOpenAgent(agent.id))}
-            onMenu={(x, y) => onContextMenu(x, y, agent)}
+            // A long press held during a pinch opens no menu.
+            onMenu={viewport.wrapClick((x: number, y: number) =>
+              onContextMenu(x, y, agent),
+            )}
           />,
         );
       } else {

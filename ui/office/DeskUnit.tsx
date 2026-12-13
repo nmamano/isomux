@@ -423,6 +423,9 @@ function useTapAndLongPress(
 
     function handleTouchStart(e: TouchEvent) {
       e.preventDefault();
+      // A second finger on the same element (a pinch) must not leave the
+      // first timer running where nothing can cancel it.
+      cancel();
       triggered.current = false;
       const touch = e.touches[0];
       timer = setTimeout(() => {
