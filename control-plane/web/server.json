@@ -1,0 +1,31 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "com.isomux/cloud",
+  "title": "Isomux Cloud",
+  "description": "Manage your Isomux Cloud account: Hosted Isomux offices and your Enterprise license",
+  "version": "1.0.0",
+  "websiteUrl": "https://isomux.com/docs/hosting-hosted#connect-an-agent-to-your-account",
+  "repository": {
+    "url": "https://github.com/nmamano/isomux",
+    "source": "github",
+    "subfolder": "control-plane/web"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://cloud.isomux.com/mcp"
+    }
+  ],
+  "icons": [
+    {
+      "src": "https://isomux.com/favicon.png",
+      "mimeType": "image/png",
+      "sizes": ["192x192"]
+    },
+    {
+      "src": "https://isomux.com/favicon.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": ["any"]
+    }
+  ]
+}

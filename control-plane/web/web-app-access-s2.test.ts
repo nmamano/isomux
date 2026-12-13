@@ -28,6 +28,7 @@ import * as servicesModule from "./lib/services.server";
 import type { AppCaller, AppScope, TokenResult } from "../app-access.ts";
 import type { ProgressView } from "./lib/services.server";
 import { appIpLimiter } from "./lib/rate-limit.server";
+import registryEntry from "./server.json";
 
 const ORIGIN = "https://cloud.example";
 const RESOURCE = `${ORIGIN}/mcp`;
@@ -693,5 +694,52 @@ describe("pages that show the offices scope or take the links", () => {
       }),
     );
     expect(plain).not.toContain('data-testid="app-confirm"');
+  });
+});
+
+// The MCP Registry entry (task 9889a8f9 S4). The registry and the Claude
+// directory read server.json; an assistant reads initialize and the OAuth
+// metadata. These cases keep the two views of one server from drifting.
+describe("MCP Registry entry", () => {
+  test("server.json meets the registry limits the listing relies on", () => {
+    // DNS auth on isomux.com proves only names under com.isomux/.
+    expect(registryEntry.name).toMatch(/^com\.isomux\/[a-zA-Z0-9._-]+$/);
+    expect(registryEntry.description.length).toBeGreaterThan(0);
+    expect(registryEntry.description.length).toBeLessThanOrEqual(100);
+    // One exact version: the registry rejects ranges and sorts by semver.
+    expect(registryEntry.version).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(registryEntry.remotes.map((r) => r.type)).toStrictEqual([
+      "streamable-http",
+    ]);
+    const remote = new URL(registryEntry.remotes[0].url);
+    expect([remote.protocol, remote.host]).toStrictEqual([
+      "https:",
+      "cloud.isomux.com",
+    ]);
+  });
+
+  test("the registry remote is the OAuth resource the server announces", () => {
+    // The real function, not this file's stand-in: with the deployment at the
+    // remote's origin, the resource an assistant gets its token for must be
+    // the URL the registry hands it.
+    const remote = new URL(registryEntry.remotes[0].url);
+    const saved = process.env.AUTH_URL;
+    process.env.AUTH_URL = remote.origin;
+    try {
+      expect(realServices.appAccessOrigins()?.resource).toBe(
+        registryEntry.remotes[0].url,
+      );
+    } finally {
+      process.env.AUTH_URL = saved;
+    }
+  });
+
+  test("initialize reports the title and version of server.json", async () => {
+    const client = await connect();
+    const info = client.getServerVersion();
+    expect([info?.title, info?.version]).toStrictEqual([
+      registryEntry.title,
+      registryEntry.version,
+    ]);
   });
 });

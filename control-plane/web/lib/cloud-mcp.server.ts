@@ -16,6 +16,9 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+// The MCP Registry entry. When the tools change, bump its version, then
+// publish (control-plane/README.md, "Listings").
+import registryEntry from "../server.json";
 import type { AppCaller, AppScope } from "../../app-access";
 import {
   MAX_COMPANY_LENGTH,
@@ -125,7 +128,11 @@ function unauthorized(issuer: string, tokenSent: boolean): Response {
 
 function buildServer(caller: AppCaller, site: string): McpServer {
   const server = new McpServer(
-    { name: "isomux-cloud", title: "Isomux Cloud", version: "1.0.0" },
+    {
+      name: "isomux-cloud",
+      title: registryEntry.title,
+      version: registryEntry.version,
+    },
     {
       maxToolInputElements: MAX_TOOL_INPUT_ELEMENTS,
       instructions:

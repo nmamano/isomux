@@ -2185,6 +2185,17 @@ app's client metadata document, and the tables are in `app-access-ddl.ts`
 - **Apps with access.** The account page lists the grants an app has used,
   with Revoke (`POST /api/apps/revoke`, audited `app.revoked`).
 - Rows stay: nothing in this build deletes grants, codes or tokens.
+- **Listings.** The MCP Registry entry is `web/server.json` (`com.isomux/cloud`;
+  the MCP reports its title and version in `initialize`). The registry checks
+  the `com.isomux` namespace through a DNS TXT record at the `isomux.com` apex
+  (`v=MCPv1; k=ed25519; p=<public key>`). The private key stays outside the
+  repository. When the tools change, bump the semver version in the same
+  commit (minor for a new tool; major for a removed or renamed tool or a
+  changed input), and after the deploy run `mcp-publisher login dns --domain
+isomux.com` and `mcp-publisher publish` from `control-plane/web`. Claude's
+  Connectors Directory listing is managed at claude.ai/directory/manage from
+  Isomux LLC's Claude account; its slug is permanent, and the Verified review
+  asks for a test account.
 
 ## Billing (Stripe test-mode account)
 
