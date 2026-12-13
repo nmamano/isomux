@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 
 export interface VisibleArea {
   top: number;
@@ -41,4 +41,37 @@ export function useVisibleArea(active: boolean): VisibleArea | null {
     };
   }, [active]);
   return active ? area : null;
+}
+
+// While `active` (a phone Inbox), the page scroll iOS leaves after the
+// keyboard closes is undone, so the in-flow header is never under the
+// phone's top bar, which takes the tap (task 795c3626). While a text field
+// has focus the keyboard is up and iOS's scroll keeps the field in view, so
+// it stays.
+export function usePageScrollUndo(active: boolean): void {
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!active || !vv) return;
+    const update = () => {
+      if (editableFocused()) return;
+      if (window.scrollX !== 0 || window.scrollY !== 0) window.scrollTo(0, 0);
+    };
+    // The page can already be scrolled when the Inbox opens.
+    update();
+    vv.addEventListener("resize", update);
+    vv.addEventListener("scroll", update);
+    window.addEventListener("resize", update);
+    return () => {
+      vv.removeEventListener("resize", update);
+      vv.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+    };
+  }, [active]);
+}
+
+// A focused element that takes typing, so the keyboard is up.
+function editableFocused(): boolean {
+  const el = document.activeElement;
+  if (!(el instanceof HTMLElement)) return false;
+  return el.matches("input, textarea, select") || el.isContentEditable;
 }

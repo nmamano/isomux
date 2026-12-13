@@ -8,6 +8,7 @@ import { useInboxCounts } from "../inbox.ts";
 import { CHAT_PANEL_RIGHT, CHAT_PANEL_WIDTH } from "../AppWidgetPage.tsx";
 import { PHONE_TOP } from "../safe-area.ts";
 import { PageCloseButton } from "../page-close.tsx";
+import { usePageScrollUndo } from "../visible-area.ts";
 
 export function InboxView({
   onClose,
@@ -21,6 +22,7 @@ export function InboxView({
 }) {
   const { isMobile } = useAppState();
   const { t } = useI18n();
+  usePageScrollUndo(isMobile);
   // Every open ask, whatever the Asks filters: the number the bar's title
   // gives, which a phone never shows (task 760818d5).
   const { asks: openAsks } = useInboxCounts();
