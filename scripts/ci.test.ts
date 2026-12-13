@@ -10,7 +10,9 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  BUN_TEST_BUDGET_S,
   BUN_TEST_CEILING_MS,
+  bunTestBudgetLines,
   ceilingFor,
   ciVerdict,
   hasDocker,
@@ -18,7 +20,7 @@ import {
   printSummary,
   runPipeline,
 } from "./ci";
-import { STALL_LINE, stallLine } from "./test-shards";
+import { MAX_WORKERS, STALL_LINE, stallLine, workerCount } from "./test-shards";
 
 const roots: string[] = [];
 const descendants: string[] = [];
@@ -755,4 +757,83 @@ it("lifts the box stall lines of the bun test stage into the CI summary, and no 
   expect(summary("build:ui", runnerLog(true))).toEqual(
     summary("build:ui", runnerLog(false)),
   );
+});
+
+describe("the bun test time budget", () => {
+  // The budget at `workers` test processes: the stage takes about the sum of
+  // its process times over the worker count.
+  const budgetAt = (workers: number) =>
+    (BUN_TEST_BUDGET_S * MAX_WORKERS) / workers;
+  const stage = (
+    seconds: number,
+    status: "passed" | "failed" | "skipped" = "passed",
+  ) => ({
+    name: "bun test" as const,
+    log: "/nonexistent/bun-test.log",
+    seconds,
+    status,
+    ...(status === "failed" ? { exitCode: 1 } : {}),
+  });
+
+  it("is set", () => {
+    expect(BUN_TEST_BUDGET_S).toBeGreaterThan(0);
+  });
+
+  it("prints the time and the budget, and one more line only when over", () => {
+    for (const status of ["passed", "failed"] as const) {
+      const under = bunTestBudgetLines(
+        stage(budgetAt(MAX_WORKERS) * 0.9, status),
+        MAX_WORKERS,
+      );
+      expect({ status, n: under.length }).toEqual({ status, n: 1 });
+      expect(under[0]).toContain(String(Math.round(budgetAt(MAX_WORKERS))));
+      const at = bunTestBudgetLines(
+        stage(budgetAt(MAX_WORKERS), status),
+        MAX_WORKERS,
+      );
+      expect({ status, n: at.length }).toEqual({ status, n: 1 });
+      const over = bunTestBudgetLines(
+        stage(budgetAt(MAX_WORKERS) * 1.1, status),
+        MAX_WORKERS,
+      );
+      expect({ status, n: over.length }).toEqual({ status, n: 2 });
+    }
+  });
+
+  it("scales the budget with the worker count", () => {
+    const half = MAX_WORKERS / 2;
+    // Over at MAX_WORKERS, under at half of them.
+    const seconds = budgetAt(MAX_WORKERS) * 1.5;
+    expect(bunTestBudgetLines(stage(seconds), MAX_WORKERS)).toHaveLength(2);
+    const halfLines = bunTestBudgetLines(stage(seconds), half);
+    expect(halfLines).toHaveLength(1);
+    expect(halfLines[0]).toContain(String(Math.round(budgetAt(half))));
+    expect(bunTestBudgetLines(stage(budgetAt(half) * 1.1), half)).toHaveLength(
+      2,
+    );
+  });
+
+  it("prints nothing for a skipped stage", () => {
+    expect(bunTestBudgetLines(stage(0, "skipped"), MAX_WORKERS)).toHaveLength(
+      0,
+    );
+  });
+
+  it("is in the summary, at this box's worker count, without a change to the verdict", () => {
+    const seconds = budgetAt(workerCount()) * 1.1;
+    const result = stage(seconds, "passed");
+    const lines: string[] = [];
+    const log0 = console.log;
+    console.log = (...args: unknown[]) => void lines.push(args.join(" "));
+    try {
+      printSummary([result], seconds, () => "/nonexistent/no-heap.json");
+    } finally {
+      console.log = log0;
+    }
+    const printed = lines.join("\n").split("\n");
+    const want = bunTestBudgetLines(result, workerCount());
+    expect(want).toHaveLength(2);
+    for (const line of want) expect(printed).toContain(line);
+    expect(ciVerdict([result]).failed).toHaveLength(0);
+  });
 });

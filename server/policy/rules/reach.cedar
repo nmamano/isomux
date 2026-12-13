@@ -7,11 +7,7 @@
 
 // Facts no request can have (reach.ts loadReachFacts).
 @id("reach-facts-invalid")
-forbid (
-  principal,
-  action in [Action::"reach.call", Action::"prompt.answer"],
-  resource
-)
+forbid (principal, action in [Action::"reach.call", Action::"prompt.answer"], resource)
 when {
   !["open", "owners", "agent", "agentFields", "result", "roomCwd", "refuse",
     "none"].contains(resource.rule) ||
@@ -27,30 +23,18 @@ when {
 
 // An actor without their own OS user: the office is unchanged.
 @id("reach-not-isolated")
-permit (
-  principal,
-  action in [Action::"reach.call", Action::"prompt.answer"],
-  resource
-)
+permit (principal, action in [Action::"reach.call", Action::"prompt.answer"], resource)
 when { !principal.isolated };
 
 // A row that is open to every actor, a gone agent's token too.
 @id("reach-open")
-permit (
-  principal,
-  action in [Action::"reach.call", Action::"prompt.answer"],
-  resource
-)
+permit (principal, action in [Action::"reach.call", Action::"prompt.answer"], resource)
 when { resource.rule == "open" };
 
 // The actor's own agent: live, and managed by the actor or by a member on
 // the same OS user (task 12c796b2).
 @id("reach-own-agent")
-permit (
-  principal,
-  action in [Action::"reach.call", Action::"prompt.answer"],
-  resource
-)
+permit (principal, action in [Action::"reach.call", Action::"prompt.answer"], resource)
 when {
   ["agent", "agentFields"].contains(resource.rule) &&
   !principal.unresolved &&

@@ -80,11 +80,7 @@ when {
 // state the loader does not read (lookup economy) is false and the permit
 // decides it.
 @id("ask-facts-invalid")
-forbid (
-  principal is AskViewer,
-  action in [Action::"ask.see", Action::"ask.ownerView"],
-  resource is AskItem
-)
+forbid (principal is AskViewer, action in [Action::"ask.see", Action::"ask.ownerView"], resource is AskItem)
 unless {
   ["see", "sudo"].contains(resource.use) &&
   ["none", "personal", "office"].contains(resource.scope) &&

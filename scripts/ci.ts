@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { heapEnv, heapLines, readHeapReport, rssLines } from "./heap-report";
-import { stallLines } from "./test-shards";
+import { MAX_WORKERS, stallLines, workerCount } from "./test-shards";
 import { findProofTools } from "./policy-proof-tools";
 
 export type StageName =
@@ -420,6 +420,35 @@ function printLog(result: StageResult): void {
   if (bytes.length > 0 && bytes.at(-1) !== 10) process.stdout.write("\n");
 }
 
+// The bun test stage's time budget at MAX_WORKERS test processes, in
+// seconds: 162.82 s measured on the CI remote on 2026-12-13
+// (/tmp/t-726fe23b/final1.log), plus 12 s for the noise between runs of one
+// commit (about 5 s either side on that remote). A warning above it means
+// the suite grew: find the files that added seconds.
+export const BUN_TEST_BUDGET_S = 175;
+
+/**
+ * The summary lines of the bun test stage's time against its budget, scaled
+ * to `workers` test processes: the stage takes about the sum of its process
+ * times over the worker count. None for a skipped stage.
+ */
+export function bunTestBudgetLines(
+  result: StageResult,
+  workers: number,
+): string[] {
+  if (result.status === "skipped") return [];
+  const budget = (BUN_TEST_BUDGET_S * MAX_WORKERS) / workers;
+  const percent = Math.floor((result.seconds / budget) * 100);
+  const lines = [
+    `${"bun test time".padEnd(14)} ${result.seconds.toFixed(2)}s of ${Math.round(budget)}s budget at ${workers} processes (${percent}%)`,
+  ];
+  if (result.seconds > budget)
+    lines.push(
+      `⚠ bun test took ${Math.round(result.seconds)}s, over its ${Math.round(budget)}s budget: cut the cost of the files that added seconds (the stage log gives each process's time), or raise BUN_TEST_BUDGET_S in scripts/ci.ts with a new measurement`,
+    );
+  return lines;
+}
+
 export function printSummary(
   results: StageResult[],
   seconds: number,
@@ -436,6 +465,10 @@ export function printSummary(
     );
   }
   console.log(`${"total".padEnd(14)} ${seconds.toFixed(2)}s`);
+  for (const result of results)
+    if (result.name === "bun test")
+      for (const line of bunTestBudgetLines(result, workerCount()))
+        console.log(line);
   // The stage that ended last set the CI time; a skipped stage never does.
   let last: StageResult | undefined;
   for (const result of results)

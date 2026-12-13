@@ -3,7 +3,7 @@
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ACTION_TYPES, POLICY_ACTIONS, type PolicyRequest } from "./core.ts";
+import { ACTION_TYPES, type PolicyRequest } from "./core.ts";
 
 type CedarWasm = typeof import("@cedar-policy/cedar-wasm/nodejs");
 
@@ -24,6 +24,21 @@ let loaded = false;
 let tried = false;
 // Loads so far, failed ones too.
 let loads = 0;
+
+// The loaded set's policies with their action scopes (null: every action),
+// and the actions whose set this load has preparsed. A load replaces both
+// together; the WASM keeps the sets of an earlier load under the same ids
+// until a preparse writes over them, so "prepared" is per load.
+type Scoped = readonly (readonly [string, string, string[] | null])[];
+let scopes: Scoped = [];
+let prepared = new Set<string>();
+
+// The checked policies of the last few rule texts, keyed by the schema text
+// and the policy text: a test that plants a rule set and puts the shipped one
+// back reloads the same texts again and again, and parse and validate cost
+// most of a load. Written only after a text passes.
+const CHECKED_KEPT = 4;
+const checked = new Map<string, Scoped>();
 
 // Cedar's answers by request. Cedar is pure for a loaded set and an office
 // has few distinct fact sets, so nearly every call hits: a miss costs about
@@ -76,20 +91,26 @@ function policiesById(cedar: CedarWasm, text: string): Record<string, string> {
   return out;
 }
 
-// The actions a policy applies to (its action scope), or null for every
-// action.
-function policyActions(cedar: CedarWasm, policy: string): string[] | null {
-  const json = cedar.policyToJson(policy);
-  if (json.type !== "success")
-    throw new Error(`policy rule: ${errorText(json.errors)}`);
-  const scope = json.json.action as
-    | { op: "All" }
-    | { op: "==" | "in"; entity?: { id: string }; entities?: { id: string }[] };
-  if (scope.op === "All") return null;
-  return [
-    ...(scope.entity ? [scope.entity.id] : []),
-    ...(scope.entities ?? []).map((e) => e.id),
-  ];
+// The actions a policy applies to (its action scope), read from the
+// author's text, held to one-line heads; null for every action. Throws on a
+// head in any other shape. policySetTextToParts returns each policy as
+// written, so the grammar is strict and has no free text in which a false
+// match could hide. One policyToJson call per policy cost a third of a load.
+const ANNOTATION = String.raw`@[A-Za-z_][A-Za-z0-9_]*(?:\("(?:[^"\\\n]|\\.)*"\))?\s*`;
+const IDENT = "[A-Za-z_][A-Za-z0-9_]*";
+const ACTION = String.raw`Action::"[^"\\\n]*"`;
+const HEAD = new RegExp(
+  `^\\s*(?:${ANNOTATION})*(?:permit|forbid) \\(principal(?: is ${IDENT})?, action(?: == (${ACTION})| in \\[(${ACTION}(?:, ${ACTION})*)\\])?, resource(?: is ${IDENT})?\\)(?=[\\s;]|$)`,
+);
+export function policyActionScope(policy: string): string[] | null {
+  const head = HEAD.exec(policy);
+  if (!head)
+    throw new Error(
+      `a policy rule's head is not in the form the loader reads; write it on one line as permit|forbid (principal[ is Type], action[ == Action::"id" | in [Action::"id", ...]], resource[ is Type]): ${policy.slice(0, 120)}`,
+    );
+  const list = head[1] ?? head[2];
+  if (list === undefined) return null;
+  return [...list.matchAll(/Action::"([^"]*)"/g)].map((m) => m[1]);
 }
 
 // The policies of `text` whose action scope has `action`, by @id: the set
@@ -101,7 +122,7 @@ export function policiesForAction(
   const cedar = cedarWasm();
   return Object.fromEntries(
     Object.entries(policiesById(cedar, text)).filter(([, policy]) => {
-      const actions = policyActions(cedar, policy);
+      const actions = policyActionScope(policy);
       return actions === null || actions.includes(action);
     }),
   );
@@ -110,20 +131,18 @@ export function policiesForAction(
 // The preparsed set of each action: the policies whose action scope has it.
 // A policy outside an action's scope never applies to it, so the answer is
 // the whole set's; evaluating fewer policies makes a call about twice as
-// fast.
+// fast. An action's set is preparsed at its first decision after a load.
 function setId(action: string): string {
   return `isomux-policy ${action}`;
 }
 
-// Loads the WASM and preparses `policyText` (default: the shipped rules)
-// with the schema, after the schema validates it. Throws when the WASM or
-// the text does not load.
-export function loadCedarPolicies(policyText?: string): void {
-  tried = true;
-  loads += 1;
-  const cedar = cedarWasm();
-  const schema = shippedSchemaText();
-  const staticPolicies = policiesById(cedar, policyText ?? shippedPolicyText());
+// Parses `text` with the schema, after the schema validates it, and reads
+// each policy's action scope. Throws when the text does not pass.
+function checkPolicies(cedar: CedarWasm, schema: string, text: string): Scoped {
+  const staticPolicies = policiesById(cedar, text);
+  const scoped = Object.entries(staticPolicies).map(
+    ([id, policy]) => [id, policy, policyActionScope(policy)] as const,
+  );
   const valid = cedar.validate({
     schema,
     policies: { staticPolicies },
@@ -137,23 +156,42 @@ export function loadCedarPolicies(policyText?: string): void {
         .map((e) => `${e.policyId}: ${e.error.message}`)
         .join("; ")}`,
     );
-  const scopes = Object.entries(staticPolicies).map(
-    ([id, policy]) => [id, policy, policyActions(cedar, policy)] as const,
-  );
-  loaded = false;
-  answers.clear();
-  for (const action of POLICY_ACTIONS) {
-    const own = Object.fromEntries(
-      scopes
-        .filter(([, , actions]) => actions === null || actions.includes(action))
-        .map(([id, policy]) => [id, policy]),
-    );
-    const p = cedar.preparsePolicySet(setId(action), { staticPolicies: own });
-    if (p.type !== "success")
-      throw new Error(`policy rules: ${errorText(p.errors)}`);
-  }
+  return scoped;
+}
+
+// Loads the WASM and checks `policyText` (default: the shipped rules) with
+// the schema. Throws when the WASM or the text does not load; the set loaded
+// before then stays in use.
+export function loadCedarPolicies(policyText?: string): void {
+  tried = true;
+  loads += 1;
+  const cedar = cedarWasm();
+  const schema = shippedSchemaText();
+  const text = policyText ?? shippedPolicyText();
+  const key = `${schema}\0${text}`;
+  let scoped = checked.get(key);
+  if (scoped) checked.delete(key);
+  else scoped = checkPolicies(cedar, schema, text);
+  checked.set(key, scoped);
+  if (checked.size > CHECKED_KEPT) checked.delete(checked.keys().next().value!);
+  scopes = scoped;
+  prepared = new Set();
   answers.clear();
   loaded = true;
+}
+
+// Preparses the loaded set of `action` if this load has not yet.
+function prepare(cedar: CedarWasm, action: string): void {
+  if (prepared.has(action)) return;
+  const own = Object.fromEntries(
+    scopes
+      .filter(([, , actions]) => actions === null || actions.includes(action))
+      .map(([id, policy]) => [id, policy]),
+  );
+  const p = cedar.preparsePolicySet(setId(action), { staticPolicies: own });
+  if (p.type !== "success")
+    throw new Error(`policy rules: ${errorText(p.errors)}`);
+  prepared.add(action);
 }
 
 // Whether a policy set is loaded.
@@ -208,6 +246,7 @@ export function cedarDecide(req: PolicyRequest): CedarAnswer {
   ]);
   const known = answers.get(key);
   if (known) return known;
+  prepare(wasm, req.action);
   const fresh = evaluate(wasm, req);
   answers.set(key, fresh);
   // The oldest entry goes (a Map keeps insertion order).

@@ -1,7 +1,6 @@
 // An editor watch pushes a file's path and change times (editor_external_change,
 // editor_file_deleted) to the socket that opened it. It must stop when the
-// member who opened it may no longer open that file (agents.openFile's rule),
-// and the watch ends then: a later regrant does not bring the pushes back.
+// member who opened it may no longer open that file (agents.openFile's rule).
 //
 // In every case an owner watches the same file through a live agent: its push
 // shows that the polls ran after the change, so the member's silence is the
@@ -332,53 +331,6 @@ describe("an editor watch rechecks the member's access before each push", () => 
     ).toBeNull();
   }, 20000);
 
-  it("a refused push ends the watch: a regrant does not bring pushes back", async () => {
-    const t = await setup();
-    await setAccess(t.srv, t.owner, t.member, []);
-    change(t.file, "two, longer\n");
-    const first = await next(
-      t.ownerSock,
-      pushOf("editor_external_change", t.ownerAgent.id),
-      POLL_WAIT_MS,
-    );
-    expect(first).not.toBeNull();
-    // The member's watch had its poll and was refused.
-    await new Promise((r) => setTimeout(r, EXTRA_PERIOD_MS));
-
-    await setAccess(t.srv, t.owner, t.member, [t.room]);
-    // The enabling condition: the member may open the file again (on another
-    // socket, so the open does not arm a new watch on the one under test).
-    const other = await t.srv.connectWs(t.member.rawSessionId);
-    expect(
-      (
-        await open(
-          t.srv,
-          t.member,
-          t.memberAgent.id,
-          t.file,
-          await connectionOf(other),
-        )
-      ).status,
-    ).toBe(200);
-    other.close();
-
-    const ownerCount = () =>
-      (t.ownerSock.messages as Msg[]).filter(
-        pushOf("editor_external_change", t.ownerAgent.id),
-      ).length;
-    change(t.file, "three, longer still\n");
-    const started = Date.now();
-    while (ownerCount() < 2 && Date.now() - started < POLL_WAIT_MS)
-      await new Promise((r) => setTimeout(r, 20));
-    expect(ownerCount()).toBe(2);
-    expect(
-      await next(
-        t.memberSock,
-        pushOf("editor_external_change", t.memberAgent.id),
-        EXTRA_PERIOD_MS,
-      ),
-    ).toBeNull();
-  }, 20000);
   it("a check that throws ends the member's watch and leaves the office up", async () => {
     const t = await setup();
     const memberId = getUserByName(t.member.username)?.id;

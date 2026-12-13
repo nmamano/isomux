@@ -1144,7 +1144,9 @@ function runSteps(
 describe("decide and the executor", () => {
   // decide must equal the server on both sides of law 1: a looser copy of
   // the root's decision would hide an escalation, a stricter one a step.
-  const { diffs, seen } = runSteps(10, 4000);
+  // Each identity costs about 20 server decisions; 1000 keep every step
+  // well over the 20 answers of each kind below.
+  const { diffs, seen } = runSteps(10, 1000);
 
   it("reach both answers on every step", () => {
     const thin = Object.entries(seen).filter(
