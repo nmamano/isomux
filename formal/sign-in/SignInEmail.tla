@@ -4,7 +4,9 @@
 (* once, a newer one ends the older one, a link bound to an address works  *)
 (* only while its member holds that address, a confirmation confirms the   *)
 (* current address through a link mailed to it, and a signed-in browser    *)
-(* takes no other member's link and only confirms with a confirm link. The *)
+(* takes no other member's link and only confirms with a confirm link. A   *)
+(* wall link's code signs in only the browser that asked for it, once with *)
+(* the link, and not after a restart (the binding is in memory). The       *)
 (* rules are email.spthy's, with the attacker's knowledge left out: anyone *)
 (* can open any link and use any session at any time, which only adds      *)
 (* traces. See formal/sign-in/README.md.                                   *)
@@ -30,7 +32,11 @@ VARIABLES
   signedIn,  \* m -> the member signed in once (not pendingSignIn)
   rows,      \* link rows <<t, m, k, address or None>> (the address hash)
   sess,      \* session rows <<s, m, k>>
-  wall,      \* addresses with a wall request the mail job has not run yet
+  wall,      \* wall requests <<address, pending>> the mail job has not run yet
+  bind,      \* t -> the pending value of the browser that asked, 0: none
+             \* (codeBindings, in memory: a restart clears it)
+  brPend,    \* each browser's pending cookie, 0: none
+  nP,        \* pending value counter
   claimed,   \* the setup claim ran
   brM, brCookie,  \* each browser's member and session cookie
   nT, nS, nB,     \* id counters
@@ -47,14 +53,19 @@ VARIABLES
   supT,      \* links a newer one of the same member and kind ended
   killed,    \* bound links an address change to another address ended
   clean,     \* b -> the session b holds, while it is not revoked
+  askedBy,   \* p -> the browser that made the wall request of pending p
+  rowAsk,    \* t -> the browser that asked for wall link t, 0: none
+  epoch,     \* restarts so far
+  rowEpoch,  \* t -> the restarts before link t was minted
   bad,       \* the claims a step broke (one tag per claim)
   seen,      \* how many tags of Watch the run saw, in order
   step       \* steps taken (MaxSteps bounds a run)
 
 server == <<email, signedIn, rows, sess, wall, claimed, brM, brCookie>>
+code == <<bind, brPend, nP, askedBy, rowAsk, epoch, rowEpoch>>
 ghost == <<linkFor, boundTo, mailedTo, sessFor, addrOf, confSince, gSignIn,
            spentAcc, spentConf, supT, killed, clean, bad>>
-vars == <<server, nT, nS, nB, ghost, seen, step>>
+vars == <<server, code, nT, nS, nB, ghost, seen, step>>
 
 Init ==
   /\ email = [m \in M |-> <<None, FALSE>>]
@@ -63,6 +74,13 @@ Init ==
   /\ brM = [b \in 1..MaxBrowsers |-> None]
   /\ brCookie = [b \in 1..MaxBrowsers |-> 0]
   /\ nT = 0 /\ nS = 0 /\ nB = 0
+  /\ bind = [t \in 1..MaxLinks |-> 0]
+  /\ brPend = [b \in 1..MaxBrowsers |-> 0]
+  /\ nP = 0
+  /\ askedBy = [p \in 1..MaxSteps |-> 0]
+  /\ rowAsk = [t \in 1..MaxLinks |-> 0]
+  /\ epoch = 0
+  /\ rowEpoch = [t \in 1..MaxLinks |-> 0]
   /\ linkFor = [t \in 1..MaxLinks |-> <<None, None>>]
   /\ boundTo = [t \in 1..MaxLinks |-> None]
   /\ mailedTo = [t \in 1..MaxLinks |-> None]
@@ -105,6 +123,7 @@ GhostSetEmail(m, a) ==
   /\ addrOf' = [addrOf EXCEPT ![m] = a]
   /\ confSince' = [confSince EXCEPT ![m] = FALSE]
   /\ killed' = killed \cup {t \in BoundLinksOf(m) : boundTo[t] # a}
+  /\ UNCHANGED code
 
 \* setMemberEmail with a new address. A member who signed in before gets a
 \* confirm link at it (mintInvite drops the older confirm row).
@@ -138,6 +157,7 @@ RemoveEmail(m) ==
   /\ UNCHANGED <<signedIn, sess, wall, claimed, brM, brCookie, nT, nS, nB,
                  linkFor, boundTo, mailedTo, sessFor, gSignIn, spentAcc,
                  spentConf, supT, clean, bad>>
+  /\ UNCHANGED code
 
 (* ---------- Sessions ---------- *)
 
@@ -159,6 +179,7 @@ Claim(o) ==
   /\ Mark("claim")
   /\ UNCHANGED <<email, rows, wall, nT, linkFor, boundTo, mailedTo, addrOf,
                  confSince, spentAcc, spentConf, supT, killed, bad>>
+  /\ UNCHANGED code
 
 RevokeSession(s) ==
   /\ LiveSess(s)
@@ -168,6 +189,7 @@ RevokeSession(s) ==
   /\ UNCHANGED <<email, signedIn, rows, wall, claimed, brM, brCookie, nT, nS,
                  nB, linkFor, boundTo, mailedTo, sessFor, addrOf, confSince,
                  gSignIn, spentAcc, spentConf, supT, killed, bad>>
+  /\ UNCHANGED code
 
 (* ---------- Links (email.spthy MintOwnerLink, MintOwnerMailedLink,
    WallRequest, WallConfirmed, WallFirst). mintInvite drops the member's
@@ -195,6 +217,7 @@ MintOwnerLink(s, m) ==
   /\ UNCHANGED <<email, signedIn, sess, wall, claimed, brM, brCookie, nS, nB,
                  sessFor, addrOf, confSince, gSignIn, spentAcc, spentConf,
                  killed, clean, bad>>
+  /\ UNCHANGED code
 
 \* New member's mailed owner link: to a member who never signed in, bound
 \* to the address and mailed to it.
@@ -205,26 +228,51 @@ MintOwnerMailedLink(m) ==
   /\ UNCHANGED <<email, signedIn, sess, wall, claimed, brM, brCookie, nS, nB,
                  sessFor, addrOf, confSince, gSignIn, spentAcc, spentConf,
                  killed, clean, bad>>
+  /\ UNCHANGED code
 
-\* POST /auth/email-link: anyone, any address.
-WallRequest(a) ==
-  /\ a \notin wall
-  /\ wall' = wall \cup {a}
+\* POST /auth/email-link: anyone, any address, from a browser (a new one
+\* or one the run has); the answer sets a new pending cookie in it
+\* (handleEmailLinkRequest).
+WallRequest(a, who) ==
+  /\ nP < MaxSteps
+  /\ who = NewBr => nB < MaxBrowsers
+  /\ who # NewBr => who \in 1..nB
+  /\ LET b == IF who = NewBr THEN nB + 1 ELSE who
+     IN /\ brPend' = [brPend EXCEPT ![b] = nP + 1]
+        /\ askedBy' = [askedBy EXCEPT ![nP + 1] = b]
+        /\ nB' = IF who = NewBr THEN nB + 1 ELSE nB
+  /\ wall' = wall \cup {<<a, nP + 1>>}
+  /\ nP' = nP + 1
   /\ Mark("wallRequest")
   /\ UNCHANGED <<email, signedIn, rows, sess, claimed, brM, brCookie, nT, nS,
-                 nB, ghost>>
+                 bind, rowAsk, epoch, rowEpoch, ghost>>
 
 \* The mail job: a member holds the address, confirmed (WallConfirmed) or
-\* never signed in (WallFirst); an email row bound to it, mailed to it.
-WallMint(a, m) ==
-  /\ a \in wall /\ email[m][1] = a
+\* never signed in (WallFirst); an email row bound to it, mailed to it. The
+\* row's code binding holds the request's pending value (mintInvite).
+WallMint(a, p, m) ==
+  /\ <<a, p>> \in wall /\ email[m][1] = a
   /\ email[m][2] \/ ~signedIn[m]
-  /\ wall' = wall \ {a}
+  /\ wall' = wall \ {<<a, p>>}
   /\ NewRow(m, "email", a, a)
+  /\ bind' = [bind EXCEPT ![nT + 1] = p]
+  /\ rowAsk' = [rowAsk EXCEPT ![nT + 1] = askedBy[p]]
+  /\ rowEpoch' = [rowEpoch EXCEPT ![nT + 1] = epoch]
   /\ Mark(IF email[m][2] THEN "wallConfirmed" ELSE "wallFirst")
   /\ UNCHANGED <<email, signedIn, sess, claimed, brM, brCookie, nS, nB,
                  sessFor, addrOf, confSince, gSignIn, spentAcc, spentConf,
-                 killed, clean, bad>>
+                 killed, clean, bad, brPend, nP, askedBy, epoch>>
+
+\* A server restart: the code bindings (memory) and the queued mail jobs go
+\* (stopEmailSignInQueue). Rows, sessions and cookies stay.
+Restart ==
+  /\ bind' = IF "restartKeepsBinding" \in Bugs THEN bind
+             ELSE [t \in 1..MaxLinks |-> 0]
+  /\ wall' = {}
+  /\ epoch' = epoch + 1
+  /\ Mark("restart")
+  /\ UNCHANGED <<email, signedIn, rows, sess, claimed, brM, brCookie, nT, nS,
+                 nB, brPend, nP, askedBy, rowAsk, rowEpoch, ghost>>
 
 (* ---------- Opening a link (email.spthy AcceptUnbound, AcceptBound,
    AcceptConfirming, ConfirmOnly, each with its attacker twin) ---------- *)
@@ -327,7 +375,7 @@ Accept(t, who) ==
   /\ spentAcc' = spentAcc \cup {t}
   /\ nS' = nS + 1
   /\ UNCHANGED <<wall, claimed, nT, linkFor, boundTo, mailedTo, addrOf,
-                 spentConf, supT, killed>>
+                 spentConf, supT, killed, code>>
 
 \* confirmEmailInvite: a confirm row opened in browser b signed in as its
 \* member; the member still holds the address. No session.
@@ -346,14 +394,69 @@ ConfirmOnly(t, b) ==
   /\ UNCHANGED <<signedIn, sess, wall, claimed, brM, brCookie, nT, nS, nB,
                  linkFor, boundTo, mailedTo, sessFor, addrOf, gSignIn,
                  spentAcc, supT, killed, clean>>
+  /\ UNCHANGED code
+
+\* acceptEmailCode: the code of row t typed in browser b. The row's code
+\* binding holds b's pending value; the row is a live wall row of the
+\* member's current address, usable as for the link; a browser signed in as
+\* another member gets the conflict page (checked after the code). The
+\* accept is the link's (acceptRow): it spends the row, so code and link
+\* work once together. Anyone may know the code (the attacker's knowledge is
+\* left out); the claims are about the browser and the row.
+AcceptCode(t, b) ==
+  /\ nS < MaxSess /\ b \in 1..nB
+  /\ bind[t] # 0
+  /\ brPend[b] = bind[t] \/ "codeIgnoresPending" \in Bugs
+  /\ \E x \in rows :
+       /\ x[1] = t /\ x[3] = "email"
+       /\ ~(Conflict(b, x[2]) /\ "codeNoConflictCheck" \notin Bugs)
+       /\ LET m == x[2]
+              confirming == ~signedIn[m]
+          IN /\ email[m][1] = x[4] \/ "codeIgnoresAddress" \in Bugs
+             /\ confirming \/ email[m][2]
+             /\ rows' = IF "codeKeepsRow" \in Bugs THEN rows ELSE rows \ {x}
+             /\ sess' = sess \cup {<<nS + 1, m, "email">>}
+             /\ signedIn' = [signedIn EXCEPT ![m] = TRUE]
+             /\ email' = IF confirming THEN [email EXCEPT ![m][2] = TRUE]
+                         ELSE email
+             /\ sessFor' = [sessFor EXCEPT ![nS + 1] = m]
+             /\ gSignIn' = [gSignIn EXCEPT ![m] = TRUE]
+             /\ IF confirming THEN GhostConfirm(m, x[4])
+                ELSE UNCHANGED confSince
+             /\ brM' = [brM EXCEPT ![b] = m]
+             /\ brCookie' = [brCookie EXCEPT ![b] = nS + 1]
+             /\ clean' = [clean EXCEPT ![b] = {nS + 1}]
+             \* The claims of a link use, and code_in_asking_browser,
+             \* code_after_restart.
+             /\ bad' = bad \cup UseClaims(x, b)
+                  \cup Flag(t \in spentAcc, "linkTwice")
+                  \cup Flag(boundTo[t] # None
+                              /\ ~(addrOf[m] = boundTo[t] /\ confSince[m])
+                              /\ gSignIn[m],
+                            "emailLinkUnmatched")
+                  \cup Flag(rowAsk[t] # b, "codeOtherBrowser")
+                  \cup Flag(rowEpoch[t] # epoch, "codeAfterRestart")
+                  \cup (IF confirming THEN ConfirmClaims(x) ELSE {})
+             /\ MarkAny({"acceptCode",
+                         IF gSignIn[m] THEN "acceptCode:signedIn"
+                         ELSE "acceptCode:first"})
+  /\ brPend' = [brPend EXCEPT ![b] = 0]
+  /\ spentAcc' = spentAcc \cup {t}
+  /\ nS' = nS + 1
+  /\ UNCHANGED <<wall, claimed, nT, nB, linkFor, boundTo, mailedTo, addrOf,
+                 spentConf, supT, killed, bind, nP, askedBy, rowAsk, epoch,
+                 rowEpoch>>
 
 Steps ==
-  \/ \E m \in M, a \in Addrs : SetEmail(m, a) \/ WallMint(a, m)
+  \/ \E m \in M, a \in Addrs : SetEmail(m, a)
+  \/ \E m \in M, a \in Addrs, p \in 1..nP : WallMint(a, p, m)
   \/ \E m \in M : RemoveEmail(m) \/ MintOwnerMailedLink(m)
   \/ \E o \in Owners : Claim(o)
   \/ \E s \in 1..nS : RevokeSession(s)
   \/ \E s \in 1..nS, m \in M : MintOwnerLink(s, m)
-  \/ \E a \in Addrs : WallRequest(a)
+  \/ \E a \in Addrs, who \in {NewBr} \cup 1..nB : WallRequest(a, who)
+  \/ \E t \in 1..nT, b \in 1..nB : AcceptCode(t, b)
+  \/ Restart
   \/ \E t \in 1..nT, who \in {Anon, NewBr} \cup 1..nB : Accept(t, who)
   \/ \E t \in 1..nT, b \in 1..nB : ConfirmOnly(t, b)
 
@@ -398,6 +501,13 @@ NoSessionSwap == "sessionSwap" \notin bad
 \* session is the browser's current one, as for NoSessionSwap.
 ConfirmOnlyInSignedIn == "confirmMadeSession" \notin bad
 
+\* code_in_asking_browser: a wall link's code signs in only the browser that
+\* asked for the link.
+CodeInAskingBrowser == "codeOtherBrowser" \notin bad
+\* code_after_restart: a code works only while the server that minted its
+\* link runs (the binding is in memory).
+CodeEndsAtRestart == "codeAfterRestart" \notin bad
+
 \* The witness: TLC must report it violated once a run meets every tag of
 \* Watch in order.
 W == seen < Cardinality(Watch)
@@ -407,5 +517,6 @@ TypeOK ==
   /\ bad \subseteq {"linkTwice", "confirmTwice", "replacedLink",
                     "addressBound", "addressChangeLink", "confirmOtherAddress",
                     "emailLinkUnmatched", "confirmNotMailed", "sessionSwap",
-                    "confirmMadeSession"}
+                    "confirmMadeSession", "codeOtherBrowser",
+                    "codeAfterRestart"}
 =============================================================================

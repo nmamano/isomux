@@ -26,6 +26,8 @@ export interface MailVars {
   // link is built here from the configured Public URL only; the relay gets
   // the token and builds the link from the office's Hosted origin.
   token?: string;
+  // The code of a wall sign-in mail (server/mail/email-code.ts).
+  code?: string;
   language?: SupportedLanguageCode | null;
 }
 
@@ -97,6 +99,7 @@ function render(
     member: vars.memberName,
     link: vars.link ?? "",
     address: vars.address ?? "",
+    code: vars.code ?? "",
   };
   const keys = MAIL_KEYS[kind];
   return {
@@ -238,8 +241,12 @@ export const MAIL_RELAY_URL = "https://cloud.isomux.com/api/mail/v1/send";
 export const MAIL_RELAY_TIMEOUT_MS = 15_000;
 
 // The relay's name for each office kind.
+// The wall's sign-in mail is "email-code" (task f483767d): the relay derives
+// the code from the token. A relay from before the code refuses that kind
+// (400); the office then sends the mail once more as "email", the link-only
+// mail.
 export const RELAY_KIND: Record<MailKind, string> = {
-  signIn: "email",
+  signIn: "email-code",
   confirm: "confirm",
   notice: "notice",
   test: "test",
@@ -288,7 +295,9 @@ async function relaySend(
     ...(vars.token !== undefined ? { token: vars.token } : {}),
     ...(vars.language ? { language: vars.language } : {}),
   };
-  const error = await relayCall(settings.key, body);
+  let error = await relayCall(settings.key, body);
+  if (error === RELAY_ERRORS.refused && body.kind === "email-code")
+    error = await relayCall(settings.key, { ...body, kind: "email" });
   if (error) {
     recordFailure(error);
     console.error(`[mail] a ${kind} mail was not sent: ${error}`);

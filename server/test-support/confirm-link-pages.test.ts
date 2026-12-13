@@ -114,9 +114,12 @@ describe("the sign-in card's links", () => {
     expect(rules.some((d) => /(^|;)\s*color:\s*inherit\s*(;|$)/.test(d))).toBe(
       true,
     );
-    // The check-your-email page's way back sits inside the card.
+    // The code page's way back sits inside the card (task f483767d: the
+    // wall's request lands there).
     const sent = await postWall(srv, "nobody@example.com");
-    const card = await signInCard(srv, await sent.text());
+    expect(sent.headers.get("location")).toBe("/auth/email-code");
+    const page = await srv.http("/auth/email-code");
+    const card = await signInCard(srv, await page.text());
     expect(card).toMatch(/<a href="\/">/);
   });
 });

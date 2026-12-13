@@ -287,6 +287,7 @@ witnesses=(
   'b-wallConfirmed|SignInEmail|wallConfirmed' 'b-acceptAnon|SignInEmail|acceptAnon'
   'b-acceptNew|SignInEmail|acceptNew' 'b-acceptSame|SignInEmail|acceptSame'
   'b-confirmOnly|SignInEmail|confirmOnly'
+  'b-acceptCode|SignInEmail|acceptCode' 'b-restart|SignInEmail|restart'
   # core.spthy exec_* (o1 is the owner, m1 the member).
   'exec_claim|SignInLinks|useSession:claim'
   'exec_owner_link|SignInLinks|acceptBrowser:owner@m1'
@@ -304,6 +305,8 @@ witnesses=(
   'exec_confirm_only|SignInEmail|confirmOnly'
   'exec_owner_mailed_link|SignInEmail|accept:owner:confirming'
   'exec_address_back_and_forth|SignInEmail|setEmail@m1:a1 setEmail@m1:a2 setEmail@m1:a1 accept:bound'
+  'exec_wall_code_sign_in|SignInEmail|wallFirst acceptCode:first'
+  'exec_wall_code_confirmed|SignInEmail|wallConfirmed acceptCode:signedIn'
 )
 
 # <label>:<bugs put back>:<base cfg>:<property>. Each moved claim dies by a
@@ -334,6 +337,11 @@ mutants=(
   'ownerLinkBound:"ownerLinkBound":SignInEmail:ConfirmNeedsMailbox'
   'noConflictCheck:"noConflictCheck":SignInEmail:NoSessionSwap'
   'confirmMakesSession:"confirmMakesSession":SignInEmail:ConfirmOnlyInSignedIn'
+  'codeKeepsRow:"codeKeepsRow":SignInEmail:LinkSingleUse'
+  'codeIgnoresAddress:"changeKeepsRows","codeIgnoresAddress":SignInEmail:AddressBound'
+  'codeNoConflictCheck:"codeNoConflictCheck":SignInEmail:NoSessionSwap'
+  'codeIgnoresPending:"codeIgnoresPending":SignInEmail:CodeInAskingBrowser'
+  'restartKeepsBinding:"restartKeepsBinding":SignInEmail:CodeEndsAtRestart'
 )
 
 run_tlc_all() {

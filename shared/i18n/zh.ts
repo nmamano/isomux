@@ -1145,9 +1145,9 @@ export const zh: Catalog = {
     "{office} 不再使用此地址为 {member} 登录。\n\n如果这不在你的预料之中，请告诉 {office} 的所有者。",
   "mail.test.subject": "来自 {office} 的测试邮件",
   "mail.test.body": "{office} 可以发送邮件了。",
-  "mail.signIn.subject": "登录 {office}",
+  "mail.signIn.subject": "{code} 是你登录 {office} 的验证码",
   "mail.signIn.body":
-    "打开此链接，以 {member} 的身份登录 {office}。链接只能使用一次，15 分钟内有效：\n{link}\n\n如果这不是你本人的请求，请忽略此邮件。",
+    "{code}\n\n请在你发起请求的地方输入此验证码，登录 {office}。不要把它告诉任何人。\n\n或者打开此链接，以 {member} 的身份登录：\n{link}\n\n验证码和链接只能使用一次，15 分钟内有效。如果这不是你本人的请求，请忽略此邮件。",
   "mail.invite.subject": "登录 {office}",
   "mail.invite.body":
     "你已被添加到 {office}。打开此链接，以 {member} 的身份登录。链接只能使用一次，3 天内有效：\n{link}\n\n如果你没有预料到这封邮件，请忽略它。",
@@ -4589,9 +4589,22 @@ export const zh: Catalog = {
   "preAuth.emailLink.title": "查看邮箱",
   "preAuth.emailLink.heading": "查看邮箱",
   "preAuth.emailLink.body":
-    "如果 {office} 有成员使用这个邮箱，我们已向其发送登录链接。链接 15 分钟内有效。",
+    "如果 {office} 有成员使用这个邮箱，我们已向其发送验证码和登录链接。15 分钟内有效。",
   "preAuth.emailLink.back": "返回登录页",
-  "preAuth.inviteError.newEmailLink": "在登录页获取新链接",
+  "preAuth.spentLink.askOwner": "请向办公室所有者索取新链接。",
+  "preAuth.spentLink.homeScreen":
+    "如果主屏幕上有 Isomux，请打开它，并在其中用你的邮箱登录。",
+  "preAuth.spentLink.once": "每个链接只能在一个浏览器中登录一次。",
+  "preAuth.login.homeScreenApp":
+    "登录链接会在 Safari 中打开，而不是在此应用中。请先在 Safari 中打开链接，然后删除此图标，再从 Safari 将 Isomux 重新添加到主屏幕。",
+  "preAuth.login.haveCode": "我有验证码",
+  "preAuth.emailCode.signInHere": "在此浏览器中登录",
+  "preAuth.emailCode.goBack":
+    "你是在主屏幕上的 Isomux 应用中发起的请求吗？请回到该应用并输入此验证码：",
+  "preAuth.emailCode.refused":
+    "此验证码无效。请输入最新邮件中的验证码，或重新获取。",
+  "preAuth.emailCode.submit": "登录",
+  "preAuth.emailCode.label": "邮件中的验证码",
   "preAuth.emailLinkError.expired": "登录链接已过期",
   "preAuth.emailLinkError.consumed": "登录链接已被使用",
   "preAuth.login.title": "登录",

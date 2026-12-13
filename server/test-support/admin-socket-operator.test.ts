@@ -1101,7 +1101,7 @@ describe("admin revoke removes the sign-in email", () => {
     const revoke = handleRevoke({ name: "Morgan" }, undefined);
     // The job's match runs while the address is still Morgan's.
     expect(getMemberEmail(idOf("Morgan"))?.email).toBe(ATTACKER);
-    const job = runEmailSignInJob(ATTACKER, null, () => true);
+    const job = runEmailSignInJob(ATTACKER, null, "a".repeat(64), () => true);
     const [res] = await Promise.all([revoke, job]);
     expect(res.status).toBe(200);
     // The job minted and mailed: the race window was hit.

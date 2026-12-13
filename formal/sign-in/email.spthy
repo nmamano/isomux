@@ -4,6 +4,9 @@ begin
 /* Email sign-in: the wall, the confirm link, email changes and address-bound links. The lemmas here need the network attacker; SignInEmail.tla checks the others (README.md). */
 
 builtins: hashing
+/* code(t): the 10 digits of a wall link's mail (emailCodeOf), a one-way
+   function of the token: whoever knows t knows code(t). */
+functions: code/1
 
 /* Action labels the lemmas use (the rules emit them; README.md says which
    code each rule mirrors). m, o: members (o an owner); s: a session id;
@@ -19,7 +22,7 @@ builtins: hashing
    Links:     MintLink(m, k, t)  BoundTo(t, a)  Accept(t, m, s)
               ConfirmOnly(t, m)  BrowserAccept(b, t, m)  Expire(t)  Extend(t)
    Email:     SetEmail(m, a, v, o)  MailSent(a, t)  WallRequest(a)
-              ConfirmEmail(m, a)  SignIn(m)
+              ConfirmEmail(m, a)  SignIn(m)  CodeAccept(t, m, s)
    Agents:    CreateAgent(a, m)  TabUse(a, m)  OfferOfficeTab(m, scope, s)
               with scope 'mine' or 'all'
    Devices:   MintCode(m, store, c, via)  Redeem(c, m, cr)  UseCred(cr, m)
@@ -131,18 +134,24 @@ rule MintOwnerMailedLink:
   --[ MintLink(m, 'owner', ~t), BoundTo(~t, a), MailSent(a, ~t), HoldsEmail(m, a, v),
       StillPending(m), NotNone(a) ]->
     [ Row(h(~t), m, 'owner', <a, v>), !RowInfo(h(~t)), !Mail(a, ~t) ]
-rule WallRequest:
-    [ In(a) ] --[ WallRequest(a) ]-> [ WallReq(a) ]
+/* The wall's answer sets a fresh pending cookie p in the browser that asked
+   (the attacker's own, or a new browser of a human); the mail job binds the
+   row's code to h(p). The binding is in memory only (codeBindings): no Disk
+   rule reads it, and a restart only removes traces. */
+rule WallRequestAdv:
+    [ In(a), Fr(~p) ] --[ WallRequest(a) ]-> [ WallReq(a, ~p), Out(~p) ]
+rule WallRequestBrowser:
+    [ In(a), Fr(~p), Fr(~b) ] --[ WallRequest(a) ]-> [ WallReq(a, ~p), !BrPend(~b, ~p) ]
 rule WallConfirmed:
-    [ WallReq(a), !EmailSet(m, a, v), Fr(~t) ]
+    [ WallReq(a, p), !EmailSet(m, a, v), Fr(~t) ]
   --[ MintLink(m, 'email', ~t), BoundTo(~t, a), MailSent(a, ~t), HoldsEmail(m, a, v),
       IsConfirmed(m, a, v), NotNone(a) ]->
-    [ Row(h(~t), m, 'email', <a, v>), !RowInfo(h(~t)), !Mail(a, ~t) ]
+    [ Row(h(~t), m, 'email', <a, v>), !RowInfo(h(~t)), !Mail(a, ~t), !Bind(h(~t), h(p)) ]
 rule WallFirst:
-    [ WallReq(a), !EmailSet(m, a, v), Fr(~t) ]
+    [ WallReq(a, p), !EmailSet(m, a, v), Fr(~t) ]
   --[ MintLink(m, 'email', ~t), BoundTo(~t, a), MailSent(a, ~t), HoldsEmail(m, a, v),
       StillPending(m), NotNone(a) ]->
-    [ Row(h(~t), m, 'email', <a, v>), !RowInfo(h(~t)), !Mail(a, ~t) ]
+    [ Row(h(~t), m, 'email', <a, v>), !RowInfo(h(~t)), !Mail(a, ~t), !Bind(h(~t), h(p)) ]
 
 /* acceptInvite, in a signed-out browser (a new one) or by the attacker
    (In). Unbound: a row bound to no address signs in. Bound: a row bound to
@@ -182,6 +191,38 @@ rule AcceptConfirmingAdv:
     [ In(t), Row(h(t), m, k, <a, v>), Fr(~s) ]
   --[ Accept(t, m, ~s), SessionFor(~s, m, k), Held(t, m, k), SignIn(m), HoldsEmail(m, a, v),
       NotNone(a), ConfirmingOk(m, k), ConfirmEmail(m, a), Confirmed(m, a, v) ]->
+    [ !Sess(h(~s), m), Out(~s) ]
+
+/* acceptEmailCode: the code of a wall row, with the pending cookie its
+   binding holds. The human types code(t) from the mail (Got) in the browser
+   that asked; the attacker sends a pending value and a code it knows. The
+   accept is acceptRow, so the checks and the spent Row are the link's:
+   bound (a confirmed address) or confirming (a member who never signed in).
+   Five wrong tries and the 10^10 guess space are outside the symbolic
+   model: the attacker never guesses a fresh value. */
+
+rule CodeBound:
+    [ !Got(t), !BrPend(b, p), !Bind(h(t), h(p)), Row(h(t), m, 'email', <a, v>), Fr(~s) ]
+  --[ Accept(t, m, ~s), CodeAccept(t, m, ~s), SessionFor(~s, m, 'email'), Held(t, m, 'email'),
+      SignIn(m), HoldsEmail(m, a, v), NotNone(a), BoundOk(m, 'email', a, v),
+      BrowserAccept(b, t, m), BrowserSignedIn(b, m, ~s) ]->
+    [ !Sess(h(~s), m), !BrSess(b, m, ~s) ]
+rule CodeBoundAdv:
+    [ In(p), In(code(t)), !Bind(h(t), h(p)), Row(h(t), m, 'email', <a, v>), Fr(~s) ]
+  --[ Accept(t, m, ~s), CodeAccept(t, m, ~s), SessionFor(~s, m, 'email'), Held(t, m, 'email'),
+      SignIn(m), HoldsEmail(m, a, v), NotNone(a), BoundOk(m, 'email', a, v) ]->
+    [ !Sess(h(~s), m), Out(~s) ]
+rule CodeConfirming:
+    [ !Got(t), !BrPend(b, p), !Bind(h(t), h(p)), Row(h(t), m, 'email', <a, v>), Fr(~s) ]
+  --[ Accept(t, m, ~s), CodeAccept(t, m, ~s), SessionFor(~s, m, 'email'), Held(t, m, 'email'),
+      SignIn(m), HoldsEmail(m, a, v), NotNone(a), ConfirmingOk(m, 'email'), ConfirmEmail(m, a),
+      Confirmed(m, a, v), BrowserAccept(b, t, m), BrowserSignedIn(b, m, ~s) ]->
+    [ !Sess(h(~s), m), !BrSess(b, m, ~s) ]
+rule CodeConfirmingAdv:
+    [ In(p), In(code(t)), !Bind(h(t), h(p)), Row(h(t), m, 'email', <a, v>), Fr(~s) ]
+  --[ Accept(t, m, ~s), CodeAccept(t, m, ~s), SessionFor(~s, m, 'email'), Held(t, m, 'email'),
+      SignIn(m), HoldsEmail(m, a, v), NotNone(a), ConfirmingOk(m, 'email'), ConfirmEmail(m, a),
+      Confirmed(m, a, v) ]->
     [ !Sess(h(~s), m), Out(~s) ]
 
 // A confirm row in a browser signed in as its member: confirms only
@@ -276,6 +317,17 @@ lemma mailed_link_secret [heuristic=C]:
 lemma exec_wall_first_sign_in [heuristic=C]: exists-trace
   "Ex m a v o t s b #e #w #i #x #j. SetEmail(m, a, v, o) @ #e & WallRequest(a) @ #w
      & MintLink(m, 'email', t) @ #i & MailSent(a, t) @ #x & Accept(t, m, s) @ #j
+     & BrowserAccept(b, t, m) @ #j & #e < #w & #w < #i & #x < #j
+     & not (Ex #g. SignIn(m) @ #g & #g < #j) & not (Ex a2 #c. CompromiseMailbox(a2) @ #c)"
+
+
+/* 13. The wall's code signs in the browser that asked (exists-trace), with
+   no mailbox compromised and no earlier sign-in of the member. */
+// Tamarin: shows that the code rules can run with the attacker present, so no_takeover_session covers them.
+// expect: verified
+lemma exec_wall_code_sign_in : exists-trace
+  "Ex m a v o t s b #e #w #i #x #j. SetEmail(m, a, v, o) @ #e & WallRequest(a) @ #w
+     & MintLink(m, 'email', t) @ #i & MailSent(a, t) @ #x & CodeAccept(t, m, s) @ #j
      & BrowserAccept(b, t, m) @ #j & #e < #w & #w < #i & #x < #j
      & not (Ex #g. SignIn(m) @ #g & #g < #j) & not (Ex a2 #c. CompromiseMailbox(a2) @ #c)"
 

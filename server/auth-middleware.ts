@@ -5,12 +5,14 @@ import { recordAudit } from "./audit-store.ts";
 // file end-to-end and trace every request shape.
 
 import {
+  acceptEmailCode,
   acceptInvite,
   browserSessionDiagnostic,
   buildPublicOrigin,
   claimOwnership,
   confirmEmailInvite,
   clearCookieHeaders,
+  emailCodeForOtherBrowser,
   emitBrowserSessionDiagnostic,
   logoutBySessionHash,
   peekInvite,
@@ -24,7 +26,7 @@ import {
   type InvitePeek,
   type SessionLookup,
 } from "./auth.ts";
-import type { BearerRefusal, ClaimErr } from "./auth.ts";
+import type { AcceptOk, BearerRefusal, ClaimErr } from "./auth.ts";
 import { readCappedBody } from "./app-thumbnails.ts";
 import { OFFICE_MARKER_HEADER } from "./browser-office-gate.ts";
 import {
@@ -45,6 +47,14 @@ import {
 import { emailSignInLive } from "./mail/email-sign-in-settings.ts";
 import { enqueueEmailSignIn } from "./mail/email-sign-in-queue.ts";
 import { runEmailSignInJob } from "./mail/email-sign-in.ts";
+import { parseEmailCode } from "./mail/email-code.ts";
+import {
+  clearPendingCookieHeader,
+  newPendingValue,
+  pendingCookieHeader,
+  pendingHashOf,
+  readPendingCookie,
+} from "./email-code-cookie.ts";
 import {
   MAX_PANEL_FRAGMENT_CHARS,
   PANEL_HASH_KEY,
@@ -271,7 +281,12 @@ function unauthorized(
     });
   }
   return new Response(
-    renderLoginPage(translatorForVisitor(req, onBox), officeName, onBox),
+    renderLoginPage(
+      translatorForVisitor(req, onBox),
+      officeName,
+      onBox,
+      readPendingCookie(req) !== null,
+    ),
     {
       status: 401,
       headers: {
@@ -531,12 +546,16 @@ export function handleInvitePeek(
       const signedIn = redirectConsumedVisitorIfSignedIn(req);
       if (signedIn) return signedIn;
     }
-    return renderInviteError(i18n, peek.error, officeName, token, peek);
+    return renderInviteError(i18n, peek.error, officeName, token, peek, req);
   }
   if (peek.confirm)
     return renderConfirmEmailPage(i18n, req, token, peek, officeName);
   const conflict = inviteIdentityConflict(req, peek, null, onBox);
   if (conflict) return renderInviteIdentityConflict(i18n, conflict, officeName);
+  // A wall link opened in a browser that did not ask (task f483767d): the
+  // page shows the mail's code for the browser that asked, most often a
+  // Home Screen app that cannot open links.
+  const code = emailCodeForOtherBrowser(token, readPendingCookie(req));
   return new Response(
     renderAcceptPage(
       peek.language ? translatorForLanguage(peek.language) : i18n,
@@ -546,13 +565,17 @@ export function handleInvitePeek(
       null,
       officeName,
       peek,
+      undefined,
+      code,
     ),
     {
       status: 200,
       headers: {
         "Content-Type": "text/html; charset=utf-8",
-        // Another app's browser gets the in-app form (isInAppView).
-        Vary: "User-Agent",
+        // Another app's browser gets the in-app form (isInAppView); the
+        // browser that asked a wall link gets no code (the pending cookie).
+        Vary: "User-Agent, Cookie",
+        "Cache-Control": "no-store",
         ...securityHeaders(),
       },
     },
@@ -711,8 +734,21 @@ export async function handleAccept(
       officeName,
       token,
       "error" in peek ? peek : undefined,
+      req,
     );
   }
+  return finishSignIn(result, { confirmed: !!confirmPeek });
+}
+
+// The end of a good accept, for a link (handleAccept) and for a code
+// (handleEmailCodeSubmit): the audit lines, the first-owner hook, and the
+// session cookie with a redirect to the office. `confirmed`: a confirm link
+// accepted (the confirm audit when the accept confirmed the address).
+// `extraCookies`: more Set-Cookie lines (the pending cookie clear).
+export async function finishSignIn(
+  result: AcceptOk,
+  opts: { confirmed: boolean; extraCookies?: string[] },
+): Promise<Response> {
   const acceptedUser = getUserByName(result.username);
   if (acceptedUser)
     recordAudit({
@@ -721,7 +757,7 @@ export async function handleAccept(
       targets: [acceptedUser.id],
       fields: [],
     });
-  if (acceptedUser && confirmPeek && result.confirmedAddress)
+  if (acceptedUser && opts.confirmed && result.confirmedAddress)
     recordAudit({
       actor: { kind: "setup", id: acceptedUser.id, name: acceptedUser.name },
       operation: "auth.confirmEmail",
@@ -736,17 +772,14 @@ export async function handleAccept(
       console.error("[auth] onOwnerCreated threw:", err);
     }
   }
-  return new Response(null, {
-    status: 302,
-    headers: {
-      Location: "/",
-      "Set-Cookie": setCookieHeader(
-        result.rawSessionId,
-        result.absoluteExpiresAt,
-      ),
-      ...securityHeaders(),
-    },
-  });
+  const headers = new Headers({ Location: "/", ...securityHeaders() });
+  headers.append(
+    "Set-Cookie",
+    setCookieHeader(result.rawSessionId, result.absoluteExpiresAt),
+  );
+  for (const line of opts.extraCookies ?? [])
+    headers.append("Set-Cookie", line);
+  return new Response(null, { status: 302, headers });
 }
 
 // The browser's live session user, or null when signed out.
@@ -1097,37 +1130,61 @@ export async function handleEmailLinkRequest(
     countClient: clientLimitApplies(where),
     email,
   });
+  // Every answer binds this browser to the request with a new pending
+  // cookie (task f483767d), so a match does not show in the answer. The row
+  // the job mints keeps the cookie's hash: the code works only here.
+  const pending = newPendingValue();
+  const pendingHash = pendingHashOf(pending);
   if (admitted && email && emailSignInLive())
     enqueueEmailSignIn((stillCurrent) =>
-      runEmailSignInJob(email, officeName, stillCurrent),
+      runEmailSignInJob(email, officeName, pendingHash, stillCurrent),
     );
-  return renderEmailLinkSent(
-    // From the browser's languages only: the page must not depend on who is
-    // signed in.
-    translatorForRequest(null, req.headers.get("accept-language")),
-    officeName,
-  );
+  // PRG: the code page is a GET, so a reload there never mails again.
+  return new Response(null, {
+    status: 303,
+    headers: {
+      Location: "/auth/email-code",
+      "Set-Cookie": pendingCookieHeader(pending),
+      "Cache-Control": "no-store",
+      ...securityHeaders({ tokenInUrl: false }),
+    },
+  });
 }
 
-// The one answer of POST /auth/email-link. It never shows the address.
-function renderEmailLinkSent(
-  i18n: Translator,
+// The code page: where POST /auth/email-link lands, and the answer to every
+// refused code. It never shows the address, and it is the same with or
+// without the pending cookie. From the browser's languages only: the page
+// must not depend on who is signed in.
+function renderEmailCodePage(
+  req: Request,
   officeName: string | null,
+  refused: boolean,
 ): Response {
+  const i18n = translatorForRequest(null, req.headers.get("accept-language"));
   const { t } = i18n;
   const office = escapeHtml(officeName || "Isomux");
+  const err = refused
+    ? `<p class="err">${escapeHtml(t("preAuth.emailCode.refused"))}</p>`
+    : "";
   return new Response(
     baseHtml(
       i18n.language,
       authPageTitle(officeName, t("preAuth.emailLink.title")),
       signInCardHtml(`<h1>${t("preAuth.emailLink.heading")}</h1>
       <p>${t("preAuth.emailLink.body", { office })}</p>
+      <form method="POST" action="/auth/email-code" class="email-code">
+        <label>${t("preAuth.emailCode.label")}
+          <input type="text" name="code" autocomplete="one-time-code" inputmode="numeric" maxlength="200" autofocus required />
+        </label>
+        ${err}
+        <button type="submit" class="primary">${t("preAuth.emailCode.submit")}</button>
+      </form>
       <p><a href="/">${t("preAuth.emailLink.back")}</a></p>`),
       undefined,
       PREAUTH_EXTRA_CSS,
     ),
     {
-      status: 200,
+      status: refused ? 400 : 200,
       headers: {
         "Content-Type": "text/html; charset=utf-8",
         "Cache-Control": "no-store",
@@ -1146,6 +1203,53 @@ function emailLinkFormHtml(t: Translator["t"]): string {
         </label>
         <button type="submit" class="primary">${t("preAuth.login.emailButton")}</button>
       </form>`;
+}
+
+// GET /auth/email-code (task f483767d): the page after POST
+// /auth/email-link, where the person types the code from the mail.
+export function handleEmailCodePage(
+  req: Request,
+  officeName: string | null,
+): Response {
+  return renderEmailCodePage(req, officeName, false);
+}
+
+// POST /auth/email-code: the code from the mail, in the browser that asked.
+// Every refusal is the code page again with one line, the same bytes: input
+// with no code and a request with no pending cookie never reach the store.
+// A browser signed in as another member gets the conflict page, but only
+// once the code matched (acceptEmailCode).
+export async function handleEmailCodeSubmit(
+  req: Request,
+  officeName: string | null,
+  _onBox: boolean,
+): Promise<Response> {
+  if (!originValidForAuthPost(req)) {
+    return new Response("bad origin", { status: 403 });
+  }
+  const read = await readAuthForm(req);
+  if (!read.ok) return authFormRefusal(read.status);
+  const code = parseEmailCode(read.form.get("code") ?? "");
+  const pending = readPendingCookie(req);
+  if (!code || !pending) return renderEmailCodePage(req, officeName, true);
+  const session = validateSession(readSessionCookie(req));
+  const result = await acceptEmailCode(pending, code, {
+    userAgent: req.headers.get("user-agent"),
+    sessionUserId: session?.userId ?? null,
+  });
+  if (!result.ok) {
+    if (result.error === "conflict" && session)
+      return renderInviteIdentityConflict(
+        translatorForRequest(null, req.headers.get("accept-language")),
+        { current: session.username, invitee: result.invitee },
+        officeName,
+      );
+    return renderEmailCodePage(req, officeName, true);
+  }
+  return finishSignIn(result, {
+    confirmed: false,
+    extraCookies: [clearPendingCookieHeader()],
+  });
 }
 
 // Top-level router used by isomux-office.ts: returns null when the path isn't an
@@ -1195,6 +1299,13 @@ export async function tryHandleAuthRoute(
   // check: the same answer for every input and every caller.
   if (url.pathname === "/auth/email-link" && req.method === "POST") {
     return handleEmailLinkRequest(req, officeName, where);
+  }
+  // The code page and the code from the mail (task f483767d).
+  if (url.pathname === "/auth/email-code" && req.method === "GET") {
+    return handleEmailCodePage(req, officeName);
+  }
+  if (url.pathname === "/auth/email-code" && req.method === "POST") {
+    return handleEmailCodeSubmit(req, officeName, onBox);
   }
   // POST /auth/invite-renewal - ask the owner to re-enable an expired link.
   if (url.pathname === "/auth/invite-renewal" && req.method === "POST") {
@@ -1426,6 +1537,8 @@ function renderLoginPage(
   i18n: Translator,
   officeName: string | null,
   onBox: boolean,
+  // The browser asked for a sign-in mail in the last 15 minutes.
+  pendingCookie: boolean,
 ): string {
   const { t } = i18n;
   // The backdrop is a baked screenshot of the office UI served from
@@ -1435,14 +1548,27 @@ function renderLoginPage(
   // tab title already shows that name.
   const hasOfficeOwner = hasOwner();
   const heading = officeName ? escapeHtml(officeName) : "Isomux";
+  const emailLive = emailSignInLive();
+  // "I have a code" while this browser asked for a mail in the last 15
+  // minutes (the pending cookie is there; no store lookup).
+  const codeLink =
+    emailLive && pendingCookie
+      ? `<p><a href="/auth/email-code">${t("preAuth.login.haveCode")}</a></p>`
+      : "";
+  // In a Home Screen app on iOS (CSS, .app-only), links open in Safari, so
+  // the invite line hides. With no email sign-in, the app cannot sign in on
+  // its own: sign in in Safari, then add the icon again from there.
+  const standalone = emailLive
+    ? ""
+    : `<p class="app-only" data-standalone-hint="">${t("preAuth.login.homeScreenApp")}</p>`;
   const body = `
     <div class="login-bg" aria-hidden="true"></div>
     <main class="card">
       <h1>${heading}</h1>
       ${
         hasOfficeOwner
-          ? `${emailSignInLive() ? emailLinkFormHtml(t) : ""}<p>${t("preAuth.login.openInvite")}</p>
-      <p>${t("preAuth.login.alreadySignedIn")}</p>
+          ? `${emailLive ? emailLinkFormHtml(t) : ""}${codeLink}${standalone}<p class="browser-only">${t("preAuth.login.openInvite")}</p>
+      <p class="browser-only">${t("preAuth.login.alreadySignedIn")}</p>
       <p class="muted">${t("preAuth.login.askOwner")}</p>${
         onBox ? ownerCommandHtml(t) : ""
       }`
@@ -1565,6 +1691,16 @@ function signInCardHtml(inner: string): string {
 // base layout so the iso backdrop fills the viewport and the card floats
 // over it.
 const PREAUTH_EXTRA_CSS = `
+  /* A Home Screen app on iOS (task f483767d): its own cookies, and links
+     open in Safari. Keyed on an iOS-only CSS feature and the display mode,
+     never on the user agent. Android installs share the browser's cookies. */
+  .app-only { display: none; }
+  @supports (-webkit-touch-callout: none) {
+    @media (display-mode: standalone) {
+      .app-only { display: block; }
+      .browser-only { display: none; }
+    }
+  }
   body {
     max-width: none;
     margin: 0;
@@ -1645,6 +1781,15 @@ const PREAUTH_EXTRA_CSS = `
     .muted { color: #a88f60; }
   }
   .email-link { margin: 0 0 20px; }
+  .email-code-value {
+    font-size: 2rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    font-variant-numeric: tabular-nums;
+    user-select: all;
+    -webkit-user-select: all;
+    margin: 4px 0 16px;
+  }
   .owner-help { margin: 0.5em 0; }
   .owner-help summary { cursor: pointer; }
   .owner-cmd {
@@ -1734,6 +1879,8 @@ function renderAcceptPage(
   officeName: string | null,
   invite?: InvitePeek,
   chosenName?: string,
+  // The mail's code, for a wall link opened in a browser that did not ask.
+  code?: string | null,
 ): string {
   const { t } = i18n;
   const bootstrap = invite?.bootstrap ?? needsName;
@@ -1796,6 +1943,16 @@ function renderAcceptPage(
   // A legacy new-member invite and an owner-created member's first sign-in
   // ask for a language.
   const asksLanguage = !!(invite?.newUser || invite?.firstSignIn);
+  // A wall link opened where the person did not ask: the code leads (before
+  // the in-app notice too), and signing in here is the second choice. The
+  // code has no spaces, so one long-press selects all of it.
+  const codeBlock = code
+    ? `<p>${t("preAuth.emailCode.goBack")}</p>
+      <p class="email-code-value" data-email-code="">${escapeHtml(code)}</p>`
+    : "";
+  const submitLabel = code
+    ? t("preAuth.emailCode.signInHere")
+    : t("preAuth.invite.accept");
   return baseHtml(
     i18n.language,
     authPageTitle(officeName, t("preAuth.invite.titleAccept")),
@@ -1803,14 +1960,15 @@ function renderAcceptPage(
     <div class="login-bg" aria-hidden="true"></div>
     <main class="card">
       <h1>${heading}</h1>
-      ${inApp ? notice : `<p>${t("preAuth.invite.clickHint")}</p>`}
+      ${codeBlock}
+      ${inApp ? notice : code ? "" : `<p>${t("preAuth.invite.clickHint")}</p>`}
       <form method="POST" action="/auth/accept">
         <input type="hidden" name="token" value="${safeToken}" />
         ${needsName ? `<label>${t("common.displayName")} <input name="name" type="text"${focus} maxlength="64" required value="${escapeAttr(chosenName ?? invite?.label ?? "")}" /></label>` : ""}
       ${asksLanguage ? `<label>${t("preferences.language")} <select name="language">${SUPPORTED_LANGUAGES.map((l) => `<option value="${l.code}"${l.code === i18n.language ? " selected" : ""}>${l.label}</option>`).join("")}</select></label>` : ""}
       ${asksLanguage ? `<p class="muted">${t("preAuth.invite.changeLater")}</p>` : ""}
       ${err}
-        ${inApp ? anyway : `<button type="submit"${needsName ? "" : " autofocus"}>${t("preAuth.invite.accept")}</button>`}
+        ${inApp ? anyway : `<button type="submit"${needsName || code ? "" : " autofocus"}>${submitLabel}</button>`}
       </form>
     </main>
     `,
@@ -1845,28 +2003,71 @@ function redirectConsumedVisitorIfSignedIn(req: Request): Response | null {
 // store reported, so the lookup is by own property (an inherited name like
 // "constructor" must not resolve to a key) and anything unknown reads as the
 // generic sentence, exactly as the chain it replaces did.
+// Spent and expired links have their own page (renderSpentLinkPage).
 const INVITE_ERROR_KEYS = {
-  consumed: "preAuth.inviteError.consumed",
-  expired: "preAuth.inviteError.expired",
   role_mismatch: "preAuth.inviteError.roleMismatch",
   owner_exists: "preAuth.inviteError.ownerExists",
   seats_full: "preAuth.inviteError.seatsFull",
   seat_refused: "preAuth.inviteError.seatRefused",
 } as const;
 
-// An expired or spent link from the wall's email field: the sign-in page's
-// look, the reason, and the way back to the wall. Never renewable.
-function renderEmailLinkError(
+// An expired or spent sign-in link in a browser with no session (task
+// f483767d): the sign-in card, the reason, and the next step. On an iPhone
+// browser with email sign-in live, the Home Screen line leads: the app there
+// has its own cookies and signs in with the email code. Then the wall's email
+// form while email sign-in is live, else ask an owner. A renewable expired
+// owner link keeps its renewal button. iPadOS Safari sends a Mac user agent,
+// so an iPad gets no Home Screen line.
+function renderSpentLinkPage(
   i18n: Translator,
   kind: "expired" | "consumed",
   officeName: string | null,
+  opts: {
+    emailLink: boolean;
+    userAgent: string | null;
+    renewToken: string | null;
+  },
 ): Response {
   const { t } = i18n;
+  const emailLive = emailSignInLive();
+  const iPhone = /(?:iPhone|iPad|iPod)/.test(opts.userAgent ?? "");
+  const heading = opts.emailLink
+    ? t(
+        kind === "expired"
+          ? "preAuth.emailLinkError.expired"
+          : "preAuth.emailLinkError.consumed",
+      )
+    : t("preAuth.inviteError.heading");
+  const reason = opts.emailLink
+    ? ""
+    : `<p>${escapeHtml(t(kind === "expired" ? "preAuth.inviteError.expired" : "preAuth.inviteError.consumed"))}</p>`;
+  const once =
+    kind === "consumed"
+      ? `<p>${escapeHtml(t("preAuth.spentLink.once"))}</p>`
+      : "";
+  const homeScreen =
+    iPhone && emailLive
+      ? `<p data-home-screen-hint="">${escapeHtml(t("preAuth.spentLink.homeScreen"))}</p>`
+      : "";
+  const renew = opts.renewToken
+    ? `<form method="POST" action="/auth/invite-renewal">
+      <input type="hidden" name="token" value="${escapeAttr(opts.renewToken)}" />
+      <button type="submit">${escapeHtml(t("preAuth.inviteError.askOwner"))}</button>
+    </form>`
+    : "";
+  const next = emailLive
+    ? emailLinkFormHtml(t)
+    : opts.renewToken
+      ? ""
+      : `<p>${escapeHtml(t("preAuth.spentLink.askOwner"))}</p>`;
   const body = baseHtml(
     i18n.language,
-    authPageTitle(officeName, t("preAuth.login.title")),
-    signInCardHtml(`<h1>${escapeHtml(t(kind === "expired" ? "preAuth.emailLinkError.expired" : "preAuth.emailLinkError.consumed"))}</h1>
-      <p><a href="/">${escapeHtml(t("preAuth.inviteError.newEmailLink"))}</a></p>`),
+    authPageTitle(
+      officeName,
+      opts.emailLink ? t("preAuth.login.title") : t("common.titleInvite"),
+    ),
+    signInCardHtml(`<h1>${escapeHtml(heading)}</h1>
+      ${homeScreen}${reason}${once}${renew}${next}`),
     undefined,
     PREAUTH_EXTRA_CSS,
   );
@@ -1874,6 +2075,7 @@ function renderEmailLinkError(
     status: 410,
     headers: {
       "Content-Type": "text/html; charset=utf-8",
+      Vary: "User-Agent",
       ...securityHeaders(),
     },
   });
@@ -1881,42 +2083,44 @@ function renderEmailLinkError(
 
 // `token`: the link the visitor holds. An expired link an owner can still
 // extend gets the renewal button (task 1492af52), on every page that reports
-// it expired.
+// it expired. `req`: the visitor, for the spent and expired pages.
 function renderInviteError(
   i18n: Translator,
   kind: string,
   officeName: string | null,
   token?: string,
-  // The peek's flags. A link from the wall's email field: its own page, in
-  // the sign-in page's look, that points back to the wall. A confirm link:
-  // its own page, never the invite's.
+  // The peek's flags. A link from the wall's email field: its own heading,
+  // in the sign-in page's look. A confirm link: its own page, never the
+  // invite's.
   link?: { emailLink?: true; confirmLink?: true },
+  req?: Request,
 ): Response {
-  if (link?.emailLink && (kind === "expired" || kind === "consumed"))
-    return renderEmailLinkError(i18n, kind, officeName);
   if (link?.confirmLink)
     return renderConfirmLinkError(
       i18n,
       kind === "expired" || kind === "consumed" ? kind : "not_found",
       officeName,
     );
+  if (kind === "expired" || kind === "consumed")
+    return renderSpentLinkPage(i18n, kind, officeName, {
+      emailLink: !!link?.emailLink,
+      userAgent: req?.headers.get("user-agent") ?? null,
+      renewToken:
+        kind === "expired" &&
+        !link?.emailLink &&
+        !!token &&
+        expiredInviteRenewal(token) !== null
+          ? token
+          : null,
+    });
   const { t } = i18n;
   const key = Object.prototype.hasOwnProperty.call(INVITE_ERROR_KEYS, kind)
     ? INVITE_ERROR_KEYS[kind as keyof typeof INVITE_ERROR_KEYS]
     : "preAuth.inviteError.generic";
-  const renewable =
-    kind === "expired" && !!token && expiredInviteRenewal(token) !== null;
-  const text = renewable
-    ? `<p>${escapeHtml(t("preAuth.inviteError.expired"))}</p>
-    <form method="POST" action="/auth/invite-renewal">
-      <input type="hidden" name="token" value="${escapeAttr(token)}" />
-      <button type="submit">${escapeHtml(t("preAuth.inviteError.askOwner"))}</button>
-    </form>`
-    : `<p>${escapeHtml(t(key))}</p>`;
   const body = baseHtml(
     i18n.language,
     authPageTitle(officeName, t("common.titleInvite")),
-    `<h1>${t("preAuth.inviteError.heading")}</h1>${text}`,
+    `<h1>${t("preAuth.inviteError.heading")}</h1><p>${escapeHtml(t(key))}</p>`,
   );
   return new Response(body, {
     status: 410, // Gone - invite was once valid (or never)

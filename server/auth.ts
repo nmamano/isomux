@@ -30,6 +30,13 @@ import { isRemovedMemberName } from "./removed-members.ts";
 import { discardSetupKey } from "./setup-key.ts";
 import { officeIdFile, readOrCreateOfficeId } from "./office-id.ts";
 import {
+  EMAIL_CODE_WRONG_TRIES,
+  codeBindings,
+  dropCodeBindings,
+  emailCodeOf,
+  type CodeBinding,
+} from "./mail/email-code.ts";
+import {
   SUPPORTED_LANGUAGES,
   type SupportedLanguageCode,
 } from "../shared/languages.ts";
@@ -511,6 +518,9 @@ export interface MintOptions {
   // delete ended that session: the mint checks it again inside its mutex
   // section and refuses (CALLER_SIGNED_OUT).
   callerSessionIdHash: string | null;
+  // Wall rows only: sha256 of the asking browser's pending cookie. The mint
+  // then keeps the row's code binding in memory (codeBindings).
+  pendingHash?: string;
 }
 
 export interface MintResult {
@@ -544,6 +554,7 @@ function insertInvite(invite: StoredInvite, removeKeys: string[]): void {
     for (const [k, v] of removed) invites!.set(k, v);
     throw err;
   }
+  dropCodeBindings(removeKeys);
 }
 
 export async function mintInvite(
@@ -588,6 +599,12 @@ export async function mintInvite(
       bootstrap: false,
     };
     insertInvite(invite, prior);
+    if (opts.pendingHash && opts.kind === "email")
+      codeBindings.set(hash, {
+        pendingHash: opts.pendingHash,
+        codeHash: hashOf(emailCodeOf(raw)),
+        wrongTries: 0,
+      });
     return { ok: true, rawToken: raw, invite };
   });
 }
@@ -619,6 +636,7 @@ function removeInvitesOf(user: { id: string }): number {
     for (const [k, v] of removed) invites!.set(k, v);
     throw err;
   }
+  dropCodeBindings(removed.map(([k]) => k));
   return removed.length;
 }
 
@@ -968,246 +986,262 @@ export async function acceptInvite(
     // accepted via prefix matching in the future.
     if (!safeHashEq(invite.tokenHash, hash))
       return { ok: false, error: "not_found" };
-    if (invite.consumed) return { ok: false, error: "consumed" };
-    if (invite.expiresAt < Date.now()) return { ok: false, error: "expired" };
+    return acceptRow(invite, ctx);
+  });
+}
 
-    // Bootstrap invites are stale the moment an owner exists. Rechecked
-    // under the mutex so concurrent acceptances serialize: if a sibling
-    // bootstrap accept just minted an owner, this one fails closed. Sweep
-    // all unconsumed bootstrap invites in the same mutation so the next
-    // attempt sees them as `consumed` rather than retracing this check.
-    if (invite.bootstrap && hasOwner()) {
-      markAllUnconsumedBootstrapInvitesConsumed();
-      return { ok: false, error: "owner_exists" };
-    }
+// The accept of one row, found by its token (acceptInvite) or by the asking
+// browser's pending cookie (acceptEmailCode). Caller holds the mutex.
+function acceptRow(
+  invite: StoredInvite,
+  ctx: {
+    userAgent: string | null;
+    chosenName?: string | null;
+    language?: string | null;
+  },
+): AcceptOk | AcceptErr {
+  if (invite.consumed) return { ok: false, error: "consumed" };
+  if (invite.expiresAt < Date.now()) return { ok: false, error: "expired" };
 
-    const target = inviteTarget(invite);
-    if (target === "gone") return { ok: false, error: "not_found" };
-    if (!addressStillHeld(invite)) return { ok: false, error: "not_found" };
-    if (invite.kind === "email" && !emailLinkUsable(invite, target))
-      return { ok: false, error: "not_found" };
-    // The accept page asks for a language on a legacy new-member invite and
-    // on an owner-created member's first sign-in.
-    const asksLanguage = !!invite.newUser || !!target?.pendingSignIn;
+  // Bootstrap invites are stale the moment an owner exists. Rechecked
+  // under the mutex so concurrent acceptances serialize: if a sibling
+  // bootstrap accept just minted an owner, this one fails closed. Sweep
+  // all unconsumed bootstrap invites in the same mutation so the next
+  // attempt sees them as `consumed` rather than retracing this check.
+  if (invite.bootstrap && hasOwner()) {
+    markAllUnconsumedBootstrapInvitesConsumed();
+    return { ok: false, error: "owner_exists" };
+  }
+
+  const target = inviteTarget(invite);
+  if (target === "gone") return { ok: false, error: "not_found" };
+  if (!addressStillHeld(invite)) return { ok: false, error: "not_found" };
+  if (invite.kind === "email" && !emailLinkUsable(invite, target))
+    return { ok: false, error: "not_found" };
+  // The accept page asks for a language on a legacy new-member invite and
+  // on an owner-created member's first sign-in.
+  const asksLanguage = !!invite.newUser || !!target?.pendingSignIn;
+  if (
+    asksLanguage &&
+    ctx.language != null &&
+    !SUPPORTED_LANGUAGES.some((l) => l.code === ctx.language)
+  )
+    return { ok: false, error: "invalid_language" };
+  // An unnamed invite asks the recipient for their display name.
+  let chosenName: string | null = target ? target.name : invite.username;
+  if (target) {
+    if (target.role !== invite.role)
+      return { ok: false, error: "role_mismatch" };
+  } else if (invite.username === null) {
+    const raw = (ctx.chosenName ?? "").trim();
+    if (!raw) return { ok: false, error: "needs_name" };
+    // Cheap shape check; mirrors the constraints implicit elsewhere in the
+    // codebase (display names sent to other agents, used as map keys, etc).
+    if (raw.length > 64) return { ok: false, error: "invalid_name" };
+    if (!/^[\p{L}\p{N} ._'-]+$/u.test(raw))
+      return { ok: false, error: "invalid_name" };
+    chosenName = raw;
+  }
+  if (!chosenName) return { ok: false, error: "invalid_name" };
+
+  // Idempotent upsert of user record. The role-preservation rule applies
+  // to *member* invites: accepting one for an existing user must not flip
+  // their role. Bootstrap is the one exception - it's the first-owner
+  // recovery / pre-auth-migration path. If no owner exists and a
+  // bootstrap invite is being accepted, promote the chosen user (creating
+  // them if needed, or promoting an existing pre-auth member record).
+  //
+  // For the bootstrap branch we capture a rollback closure from
+  // commitBootstrapOwnerUser. Without it, a downstream persist failure
+  // (invite-consumed write or session create+persist) would leave the
+  // office with an owner record but no session, and the Step-1
+  // owner_exists guard would block recovery on retry.
+  let userRecord = target ?? getUserByName(chosenName);
+  if (invite.newUser && (userRecord || isRemovedMemberName(chosenName)))
+    return { ok: false, error: "name_taken" };
+  let userRollback: (() => void) | null = null;
+  let confirmedAddress = false;
+  if (target) {
+    userRecord = target;
+    // A link bound to an address (a wall link, or an owner link mailed
+    // from Create member) confirms a never-signed-in member's address,
+    // before the first sign-in mark clears. A confirm row confirms for any
+    // member (task ad870d94: a member with no session, for example a
+    // restored one, signs in with it). If the confirm cannot be saved, the
+    // member still signs in (they opened the mail) and the address stays
+    // unconfirmed; a never-signed-in member keeps the mark, so the wall
+    // still matches the address and they can try again. The language they
+    // chose is stored either way.
     if (
-      asksLanguage &&
-      ctx.language != null &&
-      !SUPPORTED_LANGUAGES.some((l) => l.code === ctx.language)
-    )
-      return { ok: false, error: "invalid_language" };
-    // An unnamed invite asks the recipient for their display name.
-    let chosenName: string | null = target ? target.name : invite.username;
-    if (target) {
-      if (target.role !== invite.role)
-        return { ok: false, error: "role_mismatch" };
-    } else if (invite.username === null) {
-      const raw = (ctx.chosenName ?? "").trim();
-      if (!raw) return { ok: false, error: "needs_name" };
-      // Cheap shape check; mirrors the constraints implicit elsewhere in the
-      // codebase (display names sent to other agents, used as map keys, etc).
-      if (raw.length > 64) return { ok: false, error: "invalid_name" };
-      if (!/^[\p{L}\p{N} ._'-]+$/u.test(raw))
-        return { ok: false, error: "invalid_name" };
-      chosenName = raw;
-    }
-    if (!chosenName) return { ok: false, error: "invalid_name" };
-
-    // Idempotent upsert of user record. The role-preservation rule applies
-    // to *member* invites: accepting one for an existing user must not flip
-    // their role. Bootstrap is the one exception - it's the first-owner
-    // recovery / pre-auth-migration path. If no owner exists and a
-    // bootstrap invite is being accepted, promote the chosen user (creating
-    // them if needed, or promoting an existing pre-auth member record).
-    //
-    // For the bootstrap branch we capture a rollback closure from
-    // commitBootstrapOwnerUser. Without it, a downstream persist failure
-    // (invite-consumed write or session create+persist) would leave the
-    // office with an owner record but no session, and the Step-1
-    // owner_exists guard would block recovery on retry.
-    let userRecord = target ?? getUserByName(chosenName);
-    if (invite.newUser && (userRecord || isRemovedMemberName(chosenName)))
-      return { ok: false, error: "name_taken" };
-    let userRollback: (() => void) | null = null;
-    let confirmedAddress = false;
-    if (target) {
-      userRecord = target;
-      // A link bound to an address (a wall link, or an owner link mailed
-      // from Create member) confirms a never-signed-in member's address,
-      // before the first sign-in mark clears. A confirm row confirms for any
-      // member (task ad870d94: a member with no session, for example a
-      // restored one, signs in with it). If the confirm cannot be saved, the
-      // member still signs in (they opened the mail) and the address stays
-      // unconfirmed; a never-signed-in member keeps the mark, so the wall
-      // still matches the address and they can try again. The language they
-      // chose is stored either way.
-      if (
-        invite.addressHash &&
-        (target.pendingSignIn || invite.kind === "confirm")
-      ) {
-        try {
-          confirmedAddress = confirmMemberEmail(target.id, invite.addressHash);
-        } catch {
-          confirmedAddress = false;
-        }
-        if (!confirmedAddress)
-          console.error(
-            "[auth] a sign-in email link signed in, but its address was not confirmed",
-          );
+      invite.addressHash &&
+      (target.pendingSignIn || invite.kind === "confirm")
+    ) {
+      try {
+        confirmedAddress = confirmMemberEmail(target.id, invite.addressHash);
+      } catch {
+        confirmedAddress = false;
       }
-      const keepFirstSignIn =
-        !!target.pendingSignIn && !!invite.addressHash && !confirmedAddress;
-      userRollback = completeFirstSignIn(
-        target.id,
-        ctx.language as SupportedLanguageCode | null | undefined,
-        keepFirstSignIn,
-      );
-    } else if (invite.bootstrap) {
-      const committed = commitBootstrapOwnerUser(chosenName);
-      userRecord = committed.user;
-      userRollback = committed.rollback;
-    } else if (!userRecord) {
-      // Legacy new-member invite (the only other row kind that reaches here).
-      // An owner invite seeds EMPTY grants (rule covers owner access)
-      // but notifRooms from current rooms (so the new owner is notified for
-      // their office by default). A member invite seeds allowedRooms from the
-      // grants the owner attached at mint time (pruned to rooms that still
-      // exist - a room can be deleted between mint and accept); claimUser then
-      // seeds notifRooms from those grants. A grant-less member invite lands on
-      // the [] defaults - no grants, no notifs - until an owner grants access
-      // or they create a room.
-      const liveRooms = new Set(snapshotRoomIds());
-      const grantRooms = (invite.allowedRooms ?? []).filter((id) =>
-        liveRooms.has(id),
-      );
-      userRecord = claimUser(chosenName, {
-        role: invite.role,
-        language:
-          (ctx.language as SupportedLanguageCode | null | undefined) ??
-          invite.language,
-        memberPrompt: invite.memberPrompt,
-        ...(invite.role === "owner" ? { notifRooms: snapshotRoomIds() } : {}),
-        ...(invite.role === "member" && grantRooms.length > 0
-          ? { allowedRooms: grantRooms }
-          : {}),
-      });
-      // Retry must still be able to create the user if persistence fails below.
-      const createdId = userRecord.id;
-      userRollback = () => {
-        deleteUserById(createdId);
-      };
+      if (!confirmedAddress)
+        console.error(
+          "[auth] a sign-in email link signed in, but its address was not confirmed",
+        );
     }
-
-    // Create the session. Identity is the stable user.id; the username
-    // field on the wire is derived at validate time from the live user
-    // record, so a later rename flows through automatically.
-    const { raw: rawSessionId, hash: sessionHash, prefix } = randomToken();
-    const now = Date.now();
-    const rollingTtlMs = 30 * 24 * 60 * 60 * 1000;
-    // Session absolute cap is 1 year. This is a deliberate
-    // usability/security trade-off: the cookie carries HttpOnly,
-    // SameSite=Lax, Secure-on-HTTPS, host-only scope, and a
-    // per-message server-side recheck that propagates a revoke
-    // within ~1s, so the residual risk of a long session is
-    // dominated by shared-device scenarios where the user forgot to
-    // sign out (covered in the security audit's external-access
-    // analysis under "session lifetime on shared devices"). The
-    // 30-day rolling refresh still evicts truly idle sessions long
-    // before the absolute cap fires; the absolute cap exists as a
-    // hard upper bound for sessions kept warm by continued use.
-    const absoluteTtlMs = 365 * 24 * 60 * 60 * 1000;
-    const session: StoredSession = {
-      sessionIdHash: sessionHash,
-      sessionPrefix: prefix,
-      userId: userRecord.id,
-      createdAt: now,
-      lastSeenAt: now,
-      expiresAt: now + rollingTtlMs,
-      absoluteExpiresAt: now + absoluteTtlMs,
-      userAgent: ctx.userAgent,
-      source: sessionSourceOf(invite),
+    const keepFirstSignIn =
+      !!target.pendingSignIn && !!invite.addressHash && !confirmedAddress;
+    userRollback = completeFirstSignIn(
+      target.id,
+      ctx.language as SupportedLanguageCode | null | undefined,
+      keepFirstSignIn,
+    );
+  } else if (invite.bootstrap) {
+    const committed = commitBootstrapOwnerUser(chosenName);
+    userRecord = committed.user;
+    userRollback = committed.rollback;
+  } else if (!userRecord) {
+    // Legacy new-member invite (the only other row kind that reaches here).
+    // An owner invite seeds EMPTY grants (rule covers owner access)
+    // but notifRooms from current rooms (so the new owner is notified for
+    // their office by default). A member invite seeds allowedRooms from the
+    // grants the owner attached at mint time (pruned to rooms that still
+    // exist - a room can be deleted between mint and accept); claimUser then
+    // seeds notifRooms from those grants. A grant-less member invite lands on
+    // the [] defaults - no grants, no notifs - until an owner grants access
+    // or they create a room.
+    const liveRooms = new Set(snapshotRoomIds());
+    const grantRooms = (invite.allowedRooms ?? []).filter((id) =>
+      liveRooms.has(id),
+    );
+    userRecord = claimUser(chosenName, {
+      role: invite.role,
+      language:
+        (ctx.language as SupportedLanguageCode | null | undefined) ??
+        invite.language,
+      memberPrompt: invite.memberPrompt,
+      ...(invite.role === "owner" ? { notifRooms: snapshotRoomIds() } : {}),
+      ...(invite.role === "member" && grantRooms.length > 0
+        ? { allowedRooms: grantRooms }
+        : {}),
+    });
+    // Retry must still be able to create the user if persistence fails below.
+    const createdId = userRecord.id;
+    userRollback = () => {
+      deleteUserById(createdId);
     };
+  }
 
-    // Fail-closed ordering: persist the invite-consumed flag BEFORE the
-    // session. If we issued a cookie but the invite stayed live, the
-    // bearer URL would still be redeemable for a second session - the
-    // worse failure mode. The downside of this ordering is that on a rare
-    // mid-flow disk failure the invite ends up consumed without a session
-    // having been created (the user re-clicks and sees 410); we accept
-    // that UX cost to preserve the one-time-bearer guarantee.
-    const prevConsumed = invite.consumed;
-    invite.consumed = true;
-    invite.consumedAt = now;
+  // Create the session. Identity is the stable user.id; the username
+  // field on the wire is derived at validate time from the live user
+  // record, so a later rename flows through automatically.
+  const { raw: rawSessionId, hash: sessionHash, prefix } = randomToken();
+  const now = Date.now();
+  const rollingTtlMs = 30 * 24 * 60 * 60 * 1000;
+  // Session absolute cap is 1 year. This is a deliberate
+  // usability/security trade-off: the cookie carries HttpOnly,
+  // SameSite=Lax, Secure-on-HTTPS, host-only scope, and a
+  // per-message server-side recheck that propagates a revoke
+  // within ~1s, so the residual risk of a long session is
+  // dominated by shared-device scenarios where the user forgot to
+  // sign out (covered in the security audit's external-access
+  // analysis under "session lifetime on shared devices"). The
+  // 30-day rolling refresh still evicts truly idle sessions long
+  // before the absolute cap fires; the absolute cap exists as a
+  // hard upper bound for sessions kept warm by continued use.
+  const absoluteTtlMs = 365 * 24 * 60 * 60 * 1000;
+  const session: StoredSession = {
+    sessionIdHash: sessionHash,
+    sessionPrefix: prefix,
+    userId: userRecord.id,
+    createdAt: now,
+    lastSeenAt: now,
+    expiresAt: now + rollingTtlMs,
+    absoluteExpiresAt: now + absoluteTtlMs,
+    userAgent: ctx.userAgent,
+    source: sessionSourceOf(invite),
+  };
+
+  // Fail-closed ordering: persist the invite-consumed flag BEFORE the
+  // session. If we issued a cookie but the invite stayed live, the
+  // bearer URL would still be redeemable for a second session - the
+  // worse failure mode. The downside of this ordering is that on a rare
+  // mid-flow disk failure the invite ends up consumed without a session
+  // having been created (the user re-clicks and sees 410); we accept
+  // that UX cost to preserve the one-time-bearer guarantee.
+  const prevConsumed = invite.consumed;
+  invite.consumed = true;
+  invite.consumedAt = now;
+  try {
+    persistInvites();
+  } catch (err) {
+    invite.consumed = prevConsumed;
+    invite.consumedAt = null;
+    // Roll back the bootstrap user mutation too (created owner or
+    // promoted member). Without this, a persist failure here would
+    // strand the office with an owner on disk and no session.
+    if (userRollback) userRollback();
+    throw err;
+  }
+  sessions!.set(sessionHash, session);
+  try {
+    persistSessions();
+  } catch (err) {
+    // Session-persist failure: roll the session out of memory AND roll
+    // the invite back to unconsumed so the user can retry. If the
+    // invite-revert write also fails we have a permanently-consumed
+    // invite with no usable session - catastrophic but isolated: log
+    // loudly, propagate to the caller, the user sees 500 and the owner
+    // mints a fresh invite.
+    sessions!.delete(sessionHash);
+    invite.consumed = prevConsumed;
+    invite.consumedAt = null;
     try {
       persistInvites();
-    } catch (err) {
-      invite.consumed = prevConsumed;
-      invite.consumedAt = null;
-      // Roll back the bootstrap user mutation too (created owner or
-      // promoted member). Without this, a persist failure here would
-      // strand the office with an owner on disk and no session.
-      if (userRollback) userRollback();
-      throw err;
+    } catch (revertErr) {
+      console.error(
+        "[auth] catastrophic: invite consumed on disk but session " +
+          "persist + revert both failed; this invite is now permanently " +
+          "unusable. Mint a replacement.",
+        err,
+        revertErr,
+      );
     }
-    sessions!.set(sessionHash, session);
-    try {
-      persistSessions();
-    } catch (err) {
-      // Session-persist failure: roll the session out of memory AND roll
-      // the invite back to unconsumed so the user can retry. If the
-      // invite-revert write also fails we have a permanently-consumed
-      // invite with no usable session - catastrophic but isolated: log
-      // loudly, propagate to the caller, the user sees 500 and the owner
-      // mints a fresh invite.
-      sessions!.delete(sessionHash);
-      invite.consumed = prevConsumed;
-      invite.consumedAt = null;
-      try {
-        persistInvites();
-      } catch (revertErr) {
-        console.error(
-          "[auth] catastrophic: invite consumed on disk but session " +
-            "persist + revert both failed; this invite is now permanently " +
-            "unusable. Mint a replacement.",
-          err,
-          revertErr,
-        );
-      }
-      // Bootstrap owner rollback fires regardless of the invite-revert
-      // outcome - the office state on disk must not be left with an
-      // owner record but no session.
-      if (userRollback) userRollback();
-      throw err;
-    }
+    // Bootstrap owner rollback fires regardless of the invite-revert
+    // outcome - the office state on disk must not be left with an
+    // owner record but no session.
+    if (userRollback) userRollback();
+    throw err;
+  }
 
-    // Fire the post-accept hook so the dispatcher in isomux-office.ts can fan an
-    // updated invite/session list out to owner WSes. Without this, a
-    // browser that minted the invite while a *separate* browser opens
-    // /auth/accept would never see its Access pane refresh - that flow
-    // doesn't touch the WS dispatch path and was the gap in the
-    // earlier "real-time invites" fix (which only covered reconnect).
-    try {
-      onInviteConsumedHook();
-    } catch (err) {
-      console.error("[auth] onInviteConsumedHook threw:", err);
-    }
+  // Spent: the code of the same mail goes with the link.
+  dropCodeBindings([invite.tokenHash]);
 
-    // Sweep any sibling bootstrap invites now that this office has an owner.
-    if (invite.bootstrap) {
-      markAllUnconsumedBootstrapInvitesConsumed();
-    }
+  // Fire the post-accept hook so the dispatcher in isomux-office.ts can fan an
+  // updated invite/session list out to owner WSes. Without this, a
+  // browser that minted the invite while a *separate* browser opens
+  // /auth/accept would never see its Access pane refresh - that flow
+  // doesn't touch the WS dispatch path and was the gap in the
+  // earlier "real-time invites" fix (which only covered reconnect).
+  try {
+    onInviteConsumedHook();
+  } catch (err) {
+    console.error("[auth] onInviteConsumedHook threw:", err);
+  }
 
-    return {
-      ok: true,
-      rawSessionId,
-      expiresAt: session.expiresAt,
-      absoluteExpiresAt: session.absoluteExpiresAt,
-      username: userRecord.name,
-      role: userRecord.role,
-      isBootstrap: invite.bootstrap,
-      inviteNeedsName: invite.username === null,
-      ...(confirmedAddress ? { confirmedAddress: true as const } : {}),
-    };
-  });
+  // Sweep any sibling bootstrap invites now that this office has an owner.
+  if (invite.bootstrap) {
+    markAllUnconsumedBootstrapInvitesConsumed();
+  }
+
+  return {
+    ok: true,
+    rawSessionId,
+    expiresAt: session.expiresAt,
+    absoluteExpiresAt: session.absoluteExpiresAt,
+    username: userRecord.name,
+    role: userRecord.role,
+    isBootstrap: invite.bootstrap,
+    inviteNeedsName: invite.username === null,
+    ...(confirmedAddress ? { confirmedAddress: true as const } : {}),
+  };
 }
 
 // The address a confirm row confirms, while the member still holds the
@@ -1497,6 +1531,7 @@ function removeInvites(keys: string[]): void {
     for (const [k, v] of removed) invites!.set(k, v);
     throw err;
   }
+  dropCodeBindings(keys);
 }
 
 // The owner-list wire of a row: marked expired, and extendable when an owner
@@ -2856,6 +2891,8 @@ export function _testSetSessionExpiry(
 export function _testResetState() {
   invites = null;
   sessions = null;
+  // A restart ends every pending email code (codeBindings).
+  codeBindings.clear();
   wsBySession.clear();
   // Repeated in-process harness boots must not inherit a prior run's mutex
   // chain, persist throttle, or boot state. Reset them so each boot starts
@@ -2883,4 +2920,79 @@ export function _testResetBootState(): void {
 
 export function _testResetOwnerClaimedInThisProcess(): void {
   ownerClaimedInThisProcess = false;
+}
+
+export type EmailCodeResult =
+  | AcceptOk
+  | AcceptErr
+  | { ok: false; error: "wrong_code" }
+  // The code matched in a browser signed in as another member; nothing spent.
+  | { ok: false; error: "conflict"; invitee: string };
+
+// POST /auth/email-code (task f483767d). Every refusal before the code
+// matches is "wrong_code" and writes nothing, so no binding and a wrong code
+// do the same work. The member check comes after the code matched: a wrong
+// code never tells who holds an address. A dead code leaves the link working.
+// A wall row creates no member (no seat gate); no language is asked, so the
+// member's stored language stays.
+export async function acceptEmailCode(
+  rawPending: string,
+  code: string,
+  ctx: { userAgent: string | null; sessionUserId: string | null },
+): Promise<EmailCodeResult> {
+  return mutate(() => {
+    ensureLoaded();
+    const pendingHash = hashOf(rawPending);
+    const codeHash = hashOf(code);
+    let key: string | null = null;
+    let binding: CodeBinding | null = null;
+    for (const [k, b] of codeBindings)
+      if (safeHashEq(b.pendingHash, pendingHash)) {
+        key = k;
+        binding = b;
+      }
+    const refused = { ok: false as const, error: "wrong_code" as const };
+    if (key === null || binding === null) return refused;
+    const row = invites!.get(key);
+    if (!row || row.kind !== "email") return refused;
+    if (row.consumed || row.expiresAt < Date.now()) return refused;
+    if (binding.wrongTries >= EMAIL_CODE_WRONG_TRIES) return refused;
+    if (!safeHashEq(binding.codeHash, codeHash)) {
+      binding.wrongTries++;
+      return refused;
+    }
+    const target = inviteTarget(row);
+    if (!target || target === "gone") return refused;
+    if (!addressStillHeld(row) || !emailLinkUsable(row, target)) return refused;
+    if (ctx.sessionUserId !== null && ctx.sessionUserId !== target.id)
+      return { ok: false, error: "conflict", invitee: target.name };
+    return acceptRow(row, { userAgent: ctx.userAgent });
+  });
+}
+
+// The code for the /i/ page of a live, bound wall row in a browser that did
+// not ask; null otherwise (after a restart: no binding, no code).
+export function emailCodeForOtherBrowser(
+  rawToken: string,
+  rawPending: string | null,
+): string | null {
+  ensureLoaded();
+  if (!rawToken) return null;
+  const hash = hashOf(rawToken);
+  const row = invites!.get(hash);
+  if (!row || !safeHashEq(row.tokenHash, hash)) return null;
+  const binding = codeBindings.get(hash);
+  if (row.kind !== "email" || !binding) return null;
+  if (row.consumed || row.expiresAt < Date.now()) return null;
+  const asked = rawPending !== null && hashOf(rawPending);
+  return asked && safeHashEq(binding.pendingHash, asked)
+    ? null
+    : emailCodeOf(rawToken);
+}
+
+// The pending cookie's name this boot writes and reads (email-code-cookie.ts).
+export function emailCodeCookieName(): string {
+  if (officeId === undefined) loadOfficeId();
+  const prefix = buildPublicOrigin().isHttps ? "__Host-" : "";
+  return `${prefix}isomux_email_code_${officeId}`;
 }

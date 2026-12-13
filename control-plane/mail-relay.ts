@@ -17,7 +17,7 @@
 // operator revokes from the CLI (revokeMailRelayKeys). The provisioner issues
 // one for a new box in the installer's first step (issueMailRelayKey).
 
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { officeStillServed } from "./office-served.ts";
 import {
   RELAY_LANGUAGES,
@@ -40,9 +40,12 @@ export const MAIL_RELAY_TOTAL_DAILY_CAP = 50;
 export const MAIL_RELAY_FIELD_MAX = 100;
 /** Longest name the mail shows, after sanitizeRelayName. */
 export const MAIL_RELAY_NAME_MAX = 60;
-/** The relay's kinds. "email" is the office's sign-in mail. */
+/** The relay's kinds. "email-code" is the office's sign-in mail (task
+ * f483767d); "email" is the link-only sign-in mail of offices from before the
+ * code, and of an office whose "email-code" this relay refused. */
 export const MAIL_RELAY_KINDS = [
   "email",
+  "email-code",
   "confirm",
   "notice",
   "test",
@@ -52,9 +55,20 @@ export type MailRelayKind = (typeof MAIL_RELAY_KINDS)[number];
 /** The kinds that carry a link, so a token. The others must not have one. */
 export const MAIL_RELAY_LINK_KINDS: readonly MailRelayKind[] = [
   "email",
+  "email-code",
   "confirm",
   "invite",
 ];
+/** The relay's copy of the office's emailCodeOf (server/mail/email-code.ts),
+ * held equal by a drift test: the code of an "email-code" mail. */
+export function relayEmailCodeOf(token: string): string {
+  const mac = createHmac("sha256", Buffer.from(token, "utf8"))
+    .update("isomux email sign-in code v1")
+    .digest();
+  return (mac.readBigUInt64BE(0) % 10_000_000_000n)
+    .toString()
+    .padStart(10, "0");
+}
 /** An office's /i/ token: 32 bytes in base64url. */
 export const MAIL_RELAY_TOKEN_SHAPE = /^[A-Za-z0-9_-]{43}$/;
 /** The office host suffix a link may use: exactly one label under it. */
@@ -239,6 +253,11 @@ export function renderRelayMail(
     member: member || neutral.member,
     address: req.to,
     link: link ?? "",
+    // The relay derives the code: the office never sends it.
+    code:
+      req.kind === "email-code" && req.token !== null
+        ? relayEmailCodeOf(req.token)
+        : "",
   };
   const template = RELAY_TEMPLATES[req.language][req.kind];
   return {

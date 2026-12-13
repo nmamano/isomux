@@ -1262,9 +1262,9 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "{office} no longer uses this address to sign in {member}.\n\nIf you did not expect this, tell an owner of {office}.",
   "mail.test.subject": "Test mail from {office}",
   "mail.test.body": "{office} can send mail.",
-  "mail.signIn.subject": "Sign in to {office}",
+  "mail.signIn.subject": "{code} is your code for {office}",
   "mail.signIn.body":
-    "Open this link to sign in to {office} as {member}. It works once, for 15 minutes:\n{link}\n\nIf you did not ask for this, ignore this mail.",
+    "{code}\n\nType this code where you asked to sign in to {office}. Do not give it to anyone.\n\nOr open this link to sign in as {member}:\n{link}\n\nThe code and the link work once, for 15 minutes. If you did not ask for this, ignore this mail.",
   "mail.invite.subject": "Sign in to {office}",
   "mail.invite.body":
     "You were added to {office}. Open this link to sign in as {member}. It works once, for 3 days:\n{link}\n\nIf you did not expect this mail, ignore it.",
@@ -5043,9 +5043,22 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "preAuth.emailLink.title": "check your email",
   "preAuth.emailLink.heading": "Check your email",
   "preAuth.emailLink.body":
-    "If a member of {office} has this email, we sent them a sign-in link. It works for 15 minutes.",
+    "If a member of {office} has this email, we sent them a code and a sign-in link. They work for 15 minutes.",
   "preAuth.emailLink.back": "Back to sign-in",
-  "preAuth.inviteError.newEmailLink": "Get a new link on the sign-in page",
+  "preAuth.spentLink.askOwner": "Ask the office owner for a new link.",
+  "preAuth.spentLink.homeScreen":
+    "If Isomux is on your Home Screen, open it and sign in there with your email.",
+  "preAuth.spentLink.once": "Each link signs in one browser, once.",
+  "preAuth.login.homeScreenApp":
+    "Sign-in links open in Safari, not in this app. Open the link in Safari, then remove this icon and add Isomux to your Home Screen again from Safari.",
+  "preAuth.login.haveCode": "I have a code",
+  "preAuth.emailCode.signInHere": "Sign in in this browser",
+  "preAuth.emailCode.goBack":
+    "Did you ask from the Isomux app on your Home Screen? Go back to the app and type this code:",
+  "preAuth.emailCode.refused":
+    "This code does not work. Type the code from the newest email, or ask for a new one.",
+  "preAuth.emailCode.submit": "Sign in",
+  "preAuth.emailCode.label": "Code from the email",
   "preAuth.emailLinkError.expired": "Sign-in link expired",
   "preAuth.emailLinkError.consumed": "Sign-in link already used",
   "preAuth.login.title": "sign in",

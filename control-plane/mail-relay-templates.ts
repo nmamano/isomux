@@ -9,19 +9,24 @@ import type { MailRelayKind } from "./mail-relay.ts";
 export const RELAY_LANGUAGES = ["en", "ca", "es", "zh"] as const;
 export type RelayLanguage = (typeof RELAY_LANGUAGES)[number];
 
-/** One kind's subject and body, with {office}, {member}, {address} and
- * {link} placeholders as in the office catalogs. */
+/** One kind's subject and body, with {office}, {member}, {address}, {link}
+ * and {code} placeholders as in the office catalogs. */
 export interface RelayTemplate {
   subject: string;
   body: string;
 }
 
-/** Per language, per relay kind ("email" is the office's mail.signIn). */
+/** Per language, per relay kind ("email-code" is the office's mail.signIn;
+ * "email" is its link-only mail from before the code, task f483767d). */
 export const RELAY_TEMPLATES: Record<
   RelayLanguage,
   Record<MailRelayKind, RelayTemplate>
 > = {
   en: {
+    "email-code": {
+      subject: "{code} is your code for {office}",
+      body: "{code}\n\nType this code where you asked to sign in to {office}. Do not give it to anyone.\n\nOr open this link to sign in as {member}:\n{link}\n\nThe code and the link work once, for 15 minutes. If you did not ask for this, ignore this mail.",
+    },
     email: {
       subject: "Sign in to {office}",
       body: "Open this link to sign in to {office} as {member}. It works once, for 15 minutes:\n{link}\n\nIf you did not ask for this, ignore this mail.",
@@ -44,6 +49,10 @@ export const RELAY_TEMPLATES: Record<
     },
   },
   ca: {
+    "email-code": {
+      subject: "{code} és el teu codi per a {office}",
+      body: "{code}\n\nEscriu aquest codi on l'has demanat per iniciar la sessió a {office}. No el donis a ningú.\n\nO obre aquest enllaç per iniciar la sessió com a {member}:\n{link}\n\nEl codi i l'enllaç funcionen una vegada, durant 15 minuts. Si no ho has demanat, ignora aquest correu.",
+    },
     email: {
       subject: "Inicia la sessió a {office}",
       body: "Obre aquest enllaç per iniciar la sessió a {office} com a {member}. Funciona una vegada, durant 15 minuts:\n{link}\n\nSi no ho has demanat, ignora aquest correu.",
@@ -66,6 +75,10 @@ export const RELAY_TEMPLATES: Record<
     },
   },
   es: {
+    "email-code": {
+      subject: "{code} es tu código para {office}",
+      body: "{code}\n\nEscribe este código donde lo pediste para iniciar sesión en {office}. No se lo des a nadie.\n\nO abre este enlace para iniciar sesión como {member}:\n{link}\n\nEl código y el enlace funcionan una vez, durante 15 minutos. Si no lo pediste, ignora este correo.",
+    },
     email: {
       subject: "Inicia sesión en {office}",
       body: "Abre este enlace para iniciar sesión en {office} como {member}. Funciona una vez, durante 15 minutos:\n{link}\n\nSi no lo pediste, ignora este correo.",
@@ -88,6 +101,10 @@ export const RELAY_TEMPLATES: Record<
     },
   },
   zh: {
+    "email-code": {
+      subject: "{code} 是你登录 {office} 的验证码",
+      body: "{code}\n\n请在你发起请求的地方输入此验证码，登录 {office}。不要把它告诉任何人。\n\n或者打开此链接，以 {member} 的身份登录：\n{link}\n\n验证码和链接只能使用一次，15 分钟内有效。如果这不是你本人的请求，请忽略此邮件。",
+    },
     email: {
       subject: "登录 {office}",
       body: "打开此链接，以 {member} 的身份登录 {office}。链接只能使用一次，15 分钟内有效：\n{link}\n\n如果这不是你本人的请求，请忽略此邮件。",

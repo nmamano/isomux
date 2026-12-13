@@ -9,6 +9,7 @@
 import type { AskStore } from "../asks.ts";
 import type { UserRecord } from "../../shared/types.ts";
 import { mintInvite } from "../auth.ts";
+import { emailCodeOf } from "./email-code.ts";
 import { getUserById, listUsers } from "../users.ts";
 import {
   addressHash,
@@ -40,6 +41,10 @@ export function matchableMemberCount(): number {
 export async function runEmailSignInJob(
   email: string,
   officeName: string | null,
+  // sha256 of the asking browser's pending cookie (task f483767d): the
+  // mail's code works only there. Required, so no caller mints a mail whose
+  // code never works.
+  pendingHash: string,
   // From the queue: false once the server stopped. Required, so no caller
   // can leave it out. No await runs between this check and the mint.
   stillCurrent: () => boolean,
@@ -67,6 +72,7 @@ export async function runEmailSignInJob(
     addressHash: addressHash(email),
     // The sign-in wall: nobody is signed in.
     callerSessionIdHash: null,
+    pendingHash,
   });
   if (!minted.ok || !stillCurrent()) return;
   onEmailLinkMinted();
@@ -75,6 +81,7 @@ export async function runEmailSignInJob(
     memberName: member.name,
     officeName: officeName || FALLBACK_OFFICE_NAME,
     token: minted.rawToken,
+    code: emailCodeOf(minted.rawToken),
     language: member.language,
   });
 }

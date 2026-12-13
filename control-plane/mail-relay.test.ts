@@ -20,8 +20,10 @@
 //     days never count; the relay-wide refusal is logged once a day;
 //   - a new key stops the old one; only the account that owns the office
 //     makes one; making and revoking are audited, and no raw key is stored;
-//   - drift: the relay's copies of normalizeEmail, the language codes and
-//     the five mail templates (all four languages) match the office's.
+//   - drift: the relay's copies of normalizeEmail, the language codes, the
+//     mail templates (all four languages) and the code of a sign-in mail
+//     (emailCodeOf) match the office's; "email", the link-only mail of
+//     offices from before the code, stays for them (task f483767d).
 //
 // The web route (limiters, Bearer, statuses) is in web-mail-relay.test.ts.
 
@@ -47,6 +49,7 @@ import {
   MAIL_RELAY_TOTAL_DAILY_CAP,
   normalizeRelayEmail,
   relayLink,
+  relayEmailCodeOf,
   relayMail,
   renderRelayMail,
   revokeMailRelayKeys,
@@ -73,6 +76,7 @@ import {
   leastPrivilegedDsn,
 } from "./testing/least-privilege.ts";
 import { expectRejection } from "../server/test-support/expect-rejection.ts";
+import { emailCodeOf } from "../server/mail/email-code.ts";
 import { normalizeEmail } from "../shared/member-email.ts";
 import { SUPPORTED_LANGUAGES } from "../shared/languages.ts";
 import { translatorFor } from "../shared/i18n/translate.ts";
@@ -223,9 +227,27 @@ describe("the relay's copies match the office", () => {
     );
   });
 
+  test("the relay's code is the office's emailCodeOf (task f483767d)", () => {
+    const tokens = [
+      TOKEN,
+      ...Array.from({ length: 100 }, (_, i) =>
+        createHash("sha256").update(`relay token ${i}`).digest("base64url"),
+      ),
+    ];
+    const office = tokens.map((t) => emailCodeOf(t));
+    // The enabling condition: a code with a leading zero is in the fixture.
+    expect(office.some((c) => c.startsWith("0"))).toBe(true);
+    expect(tokens.map((t) => relayEmailCodeOf(t))).toEqual(office);
+  });
+
   test("each kind in each language renders as the office renders it", () => {
-    const officeKey: Record<MailRelayKind, string> = {
-      email: "signIn",
+    // "email" is the link-only mail of offices from before the code (task
+    // f483767d): the office no longer renders it, so it has no office copy
+    // to drift from. The office's sign-in mail is "email-code".
+    // Record<string, ...>: the kind list is MAIL_RELAY_KINDS; a kind with no
+    // entry here fails the render below.
+    const officeKey: Record<string, string> = {
+      "email-code": "signIn",
       confirm: "confirm",
       notice: "notice",
       test: "test",
@@ -234,6 +256,7 @@ describe("the relay's copies match the office", () => {
     const link = "https://acme.isomux.app/i/" + TOKEN;
     for (const language of RELAY_LANGUAGES)
       for (const kind of MAIL_RELAY_KINDS) {
+        if (kind === "email") continue;
         const req: RelayMailRequest = {
           to: "casey@example.com",
           kind,
@@ -251,6 +274,7 @@ describe("the relay's copies match the office", () => {
           member: "Casey",
           link: MAIL_RELAY_LINK_KINDS.includes(kind) ? link : "",
           address: "casey@example.com",
+          code: emailCodeOf(TOKEN),
         };
         const k = officeKey[kind];
         const mail = renderRelayMail(
@@ -266,6 +290,63 @@ describe("the relay's copies match the office", () => {
           text: t(`mail.${k}.body`, params),
         });
       }
+  });
+});
+
+describe("the code mail (task f483767d)", () => {
+  test("email-code carries the token's code in its subject and alone on its first line, then the link, in every language", () => {
+    const link = "https://acme.isomux.app/i/" + TOKEN;
+    const code = emailCodeOf(TOKEN);
+    for (const language of RELAY_LANGUAGES) {
+      const mail = renderRelayMail(
+        {
+          to: "casey@example.com",
+          kind: "email-code" as MailRelayKind,
+          memberName: "Casey",
+          officeName: "Acme Labs",
+          token: TOKEN,
+          language,
+        },
+        link,
+      );
+      expect({ language, has: mail.subject.includes(code) }).toEqual({
+        language,
+        has: true,
+      });
+      expect(
+        mail.text
+          .split("\n")
+          .find((l) => l.trim() !== "")
+          ?.trim(),
+      ).toBe(code);
+      expect(mail.text.indexOf(code)).toBeLessThan(mail.text.indexOf(link));
+    }
+  });
+
+  test("email, the link-only mail of older offices, still carries its link and no code", () => {
+    const link = "https://acme.isomux.app/i/" + TOKEN;
+    for (const language of RELAY_LANGUAGES) {
+      const mail = renderRelayMail(
+        {
+          to: "casey@example.com",
+          kind: "email",
+          memberName: "Casey",
+          officeName: "Acme Labs",
+          token: TOKEN,
+          language,
+        },
+        link,
+      );
+      expect(mail.text).toContain(link);
+      expect(mail.text + mail.subject).not.toContain(emailCodeOf(TOKEN));
+    }
+  });
+
+  test("a code in the body is refused: the relay derives it", () => {
+    expect(checkRelayBody(body({ kind: "email-code" }))).not.toBeNull();
+    expect(
+      checkRelayBody(body({ kind: "email-code", code: emailCodeOf(TOKEN) })),
+    ).toBeNull();
   });
 });
 

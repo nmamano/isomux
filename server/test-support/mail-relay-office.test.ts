@@ -26,6 +26,7 @@ import {
   type TestServer,
 } from "./harness.ts";
 import {
+  MIN,
   api,
   acceptForm,
   capture,
@@ -40,9 +41,13 @@ import {
 } from "./email-sign-in-fixture.ts";
 import {
   RELAY_ERRORS,
+  mailLastError,
   setMailRelayForTest,
+  setOnMailFailureStreak,
   type RelayBody,
 } from "../mail/mail-send.ts";
+import { emailCodeOf } from "../mail/email-code.ts";
+import { _testSetEmailLinkClock } from "../mail/email-sign-in-limits.ts";
 import { MAIL_SETTINGS_FILE } from "../mail/mail-settings.ts";
 import { getMemberEmail } from "../mail/member-emails.ts";
 import { getUserByName } from "../users.ts";
@@ -250,7 +255,7 @@ describe("a relay call", () => {
     ).not.toBeNull();
   });
 
-  it("the test mail has no token; the wall's sign-in mail is kind email with a live token", async () => {
+  it("the test mail has no token; the wall's sign-in mail is kind email-code with a live token and no code", async () => {
     const { srv, owner, calls } = await relayOffice();
     const t = await testMail(srv, owner);
     expect(t.status).toBe(200);
@@ -260,9 +265,95 @@ describe("a relay call", () => {
     expect((await setSwitch(srv, owner, true)).status).toBe(200);
     calls.length = 0;
     await wallAndWait(srv, "morgan@example.com");
-    expect(calls.map((c) => c.body.kind)).toEqual(["email"]);
+    expect(calls.map((c) => c.body.kind)).toEqual(["email-code"]);
     expect(isLive(String(calls[0].body.token))).toBe(true);
     expect(calls[0].raw).not.toContain("http");
+    // The relay derives the code from the token (task f483767d): the body
+    // carries the same fields as before, never the code.
+    expect(Object.keys(calls[0].body).sort()).toEqual(
+      ["kind", "language", "memberName", "officeName", "to", "token"].filter(
+        (k) => k in calls[0].body,
+      ),
+    );
+    expect(calls[0].raw).not.toContain(
+      emailCodeOf(String(calls[0].body.token)),
+    );
+  });
+});
+
+describe("a relay that does not know the code mail yet (task f483767d)", () => {
+  it("a 400 to email-code is sent once more as the link mail, with the same token", async () => {
+    const { srv, owner } = await relayOffice();
+    expect((await setSwitch(srv, owner, true)).status).toBe(200);
+    const calls = fakeRelay(() =>
+      calls.length % 2 === 1
+        ? Response.json({ error: "bad_request" }, { status: 400 })
+        : Response.json({ ok: true }),
+    );
+    for (let i = 0; i < 2; i++) {
+      _testSetEmailLinkClock(() => Date.now() + (i + 1) * 61 * MIN);
+      await wallAndWait(srv, "morgan@example.com");
+    }
+    expect(calls.map((c) => c.body.kind)).toEqual([
+      "email-code",
+      "email",
+      "email-code",
+      "email",
+    ]);
+    for (let i = 0; i < calls.length; i += 2)
+      expect(calls[i + 1].body).toEqual({ ...calls[i].body, kind: "email" });
+    expect(isLive(String(calls[2].body.token))).toBe(true);
+    expect(mailLastError()).toBeNull();
+  });
+
+  it("a mail whose both calls are refused counts as one failure: the owners' page comes at the third mail, not the second", async () => {
+    const { srv, owner } = await relayOffice();
+    expect((await setSwitch(srv, owner, true)).status).toBe(200);
+    let pages = 0;
+    setOnMailFailureStreak(() => pages++);
+    try {
+      const calls = fakeRelay(() =>
+        Response.json({ error: "bad_request" }, { status: 400 }),
+      );
+      const pagesAfter: number[] = [];
+      for (let i = 0; i < 3; i++) {
+        _testSetEmailLinkClock(() => Date.now() + (i + 1) * 61 * MIN);
+        await wallAndWait(srv, "morgan@example.com");
+        pagesAfter.push(pages);
+      }
+      // The enabling condition: each mail made both calls.
+      expect(calls.length).toBe(6);
+      expect(pagesAfter).toEqual([0, 0, 1]);
+      expect(mailLastError()?.message).toBe(RELAY_ERRORS.refused);
+    } finally {
+      setOnMailFailureStreak(() => {});
+    }
+  });
+
+  it("no second call on 401, 429, a 5xx or no answer", async () => {
+    const { srv, owner } = await relayOffice();
+    expect((await setSwitch(srv, owner, true)).status).toBe(200);
+    const answers: [string, () => Response][] = [
+      ["401", () => Response.json({ error: "bad_key" }, { status: 401 })],
+      ["429", () => Response.json({ error: "daily_cap" }, { status: 429 })],
+      ["503", () => Response.json({}, { status: 503 })],
+      [
+        "network",
+        () => {
+          throw new TypeError("fetch failed");
+        },
+      ],
+    ];
+    let i = 0;
+    for (const [name, respond] of answers) {
+      const calls = fakeRelay(respond);
+      _testSetEmailLinkClock(() => Date.now() + ++i * 61 * MIN);
+      await wallAndWait(srv, "morgan@example.com");
+      expect({ name, kinds: calls.map((c) => c.body.kind) }).toEqual({
+        name,
+        kinds: ["email-code"],
+      });
+    }
   });
 });
 

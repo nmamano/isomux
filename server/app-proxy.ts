@@ -33,6 +33,7 @@ import { createAppPortCheck } from "./app-port-owner.ts";
 import { anyMemberOsUser } from "./member-os-users.ts";
 import { APP_COOKIE_NAME } from "./app-auth.ts";
 import { isSessionCookieName } from "./auth.ts";
+import { isEmailCodeCookieName } from "./email-code-cookie.ts";
 import { setAppFramingPolicy } from "./app-framing.ts";
 import { framedDocumentRequest, injectAppView } from "./app-view-script.ts";
 import {
@@ -108,14 +109,20 @@ const RELAY_OWNED_HEADER_PREFIX = "x-isomux-";
 // reason one level up - an app handed a live office session could act as that
 // user against the office API. No browser sends any of them to a child host (all
 // are host-only), so a request carrying one was hand-built, and there is
-// nothing to preserve for it.
+// nothing to preserve for it. The pending cookie of an email sign-in
+// (isomux_email_code_<office id>) goes too: with the code from the mail it
+// signs a browser in.
 //
 // Names are matched EXACTLY (an office id is exactly 12 lowercase hex
 // characters), and cookie names are case-sensitive (RFC 6265): an app's own
 // `isomux_session_id` or `ISOMUX_SESSION` is its own business and passes
 // through.
 function isStrippedCookieName(name: string): boolean {
-  return name === APP_COOKIE_NAME || isSessionCookieName(name);
+  return (
+    name === APP_COOKIE_NAME ||
+    isSessionCookieName(name) ||
+    isEmailCodeCookieName(name)
+  );
 }
 
 // Statuses defined to carry no body. A `Response` built with one of these and a

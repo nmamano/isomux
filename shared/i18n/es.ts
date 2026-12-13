@@ -1291,9 +1291,9 @@ Cosas que puedes hacer por él:
     "{office} ya no usa esta dirección para iniciar la sesión de {member}.\n\nSi no lo esperabas, avisa a un propietario de {office}.",
   "mail.test.subject": "Correo de prueba de {office}",
   "mail.test.body": "{office} puede enviar correos.",
-  "mail.signIn.subject": "Inicia sesión en {office}",
+  "mail.signIn.subject": "{code} es tu código para {office}",
   "mail.signIn.body":
-    "Abre este enlace para iniciar sesión en {office} como {member}. Funciona una vez, durante 15 minutos:\n{link}\n\nSi no lo pediste, ignora este correo.",
+    "{code}\n\nEscribe este código donde lo pediste para iniciar sesión en {office}. No se lo des a nadie.\n\nO abre este enlace para iniciar sesión como {member}:\n{link}\n\nEl código y el enlace funcionan una vez, durante 15 minutos. Si no lo pediste, ignora este correo.",
   "mail.invite.subject": "Inicia sesión en {office}",
   "mail.invite.body":
     "Te añadieron a {office}. Abre este enlace para iniciar sesión como {member}. Funciona una vez, durante 3 días:\n{link}\n\nSi no esperabas este correo, ignóralo.",
@@ -5158,10 +5158,24 @@ Cosas que puedes hacer por él:
   "preAuth.emailLink.title": "revisa tu correo",
   "preAuth.emailLink.heading": "Revisa tu correo",
   "preAuth.emailLink.body":
-    "Si un miembro de {office} tiene este correo, le enviamos un enlace para iniciar sesión. Funciona durante 15 minutos.",
+    "Si un miembro de {office} tiene este correo, le enviamos un código y un enlace para iniciar sesión. Funcionan durante 15 minutos.",
   "preAuth.emailLink.back": "Volver a iniciar sesión",
-  "preAuth.inviteError.newEmailLink":
-    "Obtén un enlace nuevo en la página de inicio de sesión",
+  "preAuth.spentLink.askOwner":
+    "Pide un enlace nuevo al propietario de la oficina.",
+  "preAuth.spentLink.homeScreen":
+    "Si tienes Isomux en tu pantalla de inicio, ábrelo e inicia sesión allí con tu correo.",
+  "preAuth.spentLink.once":
+    "Cada enlace inicia sesión en un solo navegador, una sola vez.",
+  "preAuth.login.homeScreenApp":
+    "Los enlaces para iniciar sesión se abren en Safari, no en esta app. Abre el enlace en Safari y después elimina este icono y vuelve a añadir Isomux a tu pantalla de inicio desde Safari.",
+  "preAuth.login.haveCode": "Tengo un código",
+  "preAuth.emailCode.signInHere": "Iniciar sesión en este navegador",
+  "preAuth.emailCode.goBack":
+    "¿Lo pediste desde la app de Isomux de tu pantalla de inicio? Vuelve a la app y escribe este código:",
+  "preAuth.emailCode.refused":
+    "Este código no funciona. Escribe el código del correo más reciente o pide uno nuevo.",
+  "preAuth.emailCode.submit": "Iniciar sesión",
+  "preAuth.emailCode.label": "Código del correo",
   "preAuth.emailLinkError.expired": "Enlace de inicio de sesión caducado",
   "preAuth.emailLinkError.consumed": "Enlace de inicio de sesión ya usado",
   "preAuth.login.title": "iniciar sesión",

@@ -92,7 +92,8 @@ function clock() {
   _testSetUnknownEmailClock(() => Date.now() + offset);
 }
 
-const unknown = (email: string) => runEmailSignInJob(email, "Acme", () => true);
+const unknown = (email: string) =>
+  runEmailSignInJob(email, "Acme", "a".repeat(64), () => true);
 
 async function openCards(
   srv: TestServer,

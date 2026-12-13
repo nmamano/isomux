@@ -6,7 +6,8 @@
 //     live only while those still hold;
 //   - POST /auth/email-link answers the same bytes for a member's address, an
 //     unknown one, a refused input, a limit hit, the switch off and a
-//     signed-in browser, never echoes the address, and sets no cookie;
+//     signed-in browser (a 303 to the code page, task f483767d), never echoes
+//     the address, and sets no cookie but a new pending one;
 //   - nothing that depends on a match runs before the answer is returned;
 //   - the wall matches a confirmed address, and an unconfirmed one only of a
 //     member who never signed in; the link is built from the configured
@@ -29,6 +30,7 @@ import { describe, it, expect, afterEach, setSystemTime } from "bun:test";
 import { chmodSync } from "fs";
 import type { TestServer } from "./harness.ts";
 import {
+  emailCodeCookieName,
   listActiveSessionsForUserId,
   mintInvite,
   peekInvite,
@@ -81,6 +83,8 @@ import {
 afterEach(resetEmailFixture);
 
 const en = translatorFor("en").t;
+// A pending-cookie hash for the job's direct calls (task f483767d).
+const PENDING = "a".repeat(64);
 
 const styleOf = (html: string) => html.match(/<style>[\s\S]*?<\/style>/)?.[0];
 const h1Of = (html: string) => html.match(/<h1>([\s\S]*?)<\/h1>/)?.[1];
@@ -107,9 +111,9 @@ async function expectEmailLinkError(
   const html = await res.text();
   const card = await signInCard(srv, html);
   expect(h1Of(card)).toBe(en(heading));
-  expect(card).toContain(
-    `<a href="/">${en("preAuth.inviteError.newEmailLink")}</a>`,
-  );
+  // Email sign-in is live in these cases: the wall's email form, in the card
+  // (task f483767d), so a new mail is one step away.
+  expect(hasEmailForm(card)).toBe(true);
   expect(html).toContain(`- ${en("preAuth.login.title")}</title>`);
   expect(html).not.toContain(en("preAuth.inviteError.heading"));
   expect(html).not.toContain('action="/auth/invite-renewal"');
@@ -242,20 +246,21 @@ describe("email sign-in: a job across a server stop", () => {
     const { srv, owner } = await office();
     await confirmedMember(srv, owner, "Pia", "pia@example.com");
     // Stopped before the job started: no link, no mail.
-    await runEmailSignInJob("pia@example.com", "Acme", () => false);
+    await runEmailSignInJob("pia@example.com", "Acme", PENDING, () => false);
     expect(emailRowsOf("Pia")).toEqual([]);
     expect(sent).toEqual([]);
     // Stopped while the mint ran: the row may exist, but no mail goes out.
     await runEmailSignInJob(
       "pia@example.com",
       "Acme",
+      PENDING,
       () => emailRowsOf("Pia").length === 0,
     );
     expect(emailRowsOf("Pia").length).toBe(1);
     expect(sent).toEqual([]);
     // The same job while current mails the link (the case is live).
     _testSetEmailLinkClock(() => Date.now() + 2 * MIN);
-    await runEmailSignInJob("pia@example.com", "Acme", () => true);
+    await runEmailSignInJob("pia@example.com", "Acme", PENDING, () => true);
     expect(mailsTo("pia@example.com", "signIn").length).toBe(1);
   });
 });
@@ -265,12 +270,22 @@ describe("email sign-in: the answer", () => {
     const { srv, owner } = await office();
     const pia = await confirmedMember(srv, owner, "Pia", "pia@example.com");
 
+    // The pending cookie's value is new on every answer (task f483767d);
+    // everything else, its attributes included, is the same bytes.
+    const pendingName = emailCodeCookieName();
+    const pendingValues: string[] = [];
     type Answer = { status: number; headers: string[]; body: string };
     const answer = async (res: Response): Promise<Answer> => ({
       status: res.status,
       headers: [...res.headers.entries()]
         .filter(([k]) => k !== "date" && k !== "content-length")
-        .map(([k, v]) => `${k}: ${v}`)
+        .map(([k, v]) => {
+          if (k !== "set-cookie" || !v.startsWith(`${pendingName}=`))
+            return `${k}: ${v}`;
+          const value = v.split(";")[0].slice(pendingName.length + 1);
+          pendingValues.push(value);
+          return `${k}: ${v.replace(value, "<pending>")}`;
+        })
         .sort(),
       body: await res.text(),
     });
@@ -303,12 +318,16 @@ describe("email sign-in: the answer", () => {
     ]);
 
     const first = cases[0][1];
-    expect(first.status).toBe(200);
-    // The answer sits in the sign-in page's card.
-    expect(h1Of(await signInCard(srv, first.body))).toBe(
-      en("preAuth.emailLink.heading"),
-    );
-    expect(first.headers.some((h) => h.startsWith("set-cookie"))).toBe(false);
+    // PRG: a 303 to the code page, so a reload there mails nothing again.
+    expect(first.status).toBe(303);
+    expect(first.headers).toContain("location: /auth/email-code");
+    // The only cookie is the pending one, with a new value every time.
+    expect(first.headers.filter((h) => h.startsWith("set-cookie"))).toEqual([
+      expect.stringMatching(
+        new RegExp(`^set-cookie: ${pendingName}=<pending>;`),
+      ),
+    ]);
+    expect(new Set(pendingValues).size).toBe(cases.length);
     for (const [name, a] of cases) {
       expect({ name, a }).toEqual({ name, a: first });
       expect(a.body).not.toContain("example.com");
@@ -327,7 +346,7 @@ describe("email sign-in: the answer", () => {
     const release = _testHoldEmailSignInQueue();
     try {
       const res = await postWall(srv, "pia@example.com");
-      expect(res.status).toBe(200);
+      expect(res.status).toBe(303);
       await res.text();
       // Answered, and still nothing minted or mailed.
       expect(emailRowsOf("Pia")).toEqual([]);
@@ -541,14 +560,19 @@ describe("email sign-in: the office day cap", () => {
 
     // Unknown addresses send nothing and take nothing from the cap.
     for (let i = 0; i < 60; i++)
-      await runEmailSignInJob(`nobody${i}@example.com`, "Acme", () => true);
+      await runEmailSignInJob(
+        `nobody${i}@example.com`,
+        "Acme",
+        PENDING,
+        () => true,
+      );
     expect(sent).toEqual([]);
 
     for (let i = 0; i < cap; i++)
-      await runEmailSignInJob("pia@example.com", "Acme", () => true);
+      await runEmailSignInJob("pia@example.com", "Acme", PENDING, () => true);
     expect(mailsTo("pia@example.com", "signIn").length).toBe(cap);
-    await runEmailSignInJob("pia@example.com", "Acme", () => true);
-    await runEmailSignInJob("pia@example.com", "Acme", () => true);
+    await runEmailSignInJob("pia@example.com", "Acme", PENDING, () => true);
+    await runEmailSignInJob("pia@example.com", "Acme", PENDING, () => true);
     expect(mailsTo("pia@example.com", "signIn").length).toBe(cap);
     expect(pages).toEqual([cap]);
     void pia;
