@@ -1,6 +1,7 @@
 import { ordinaryRooms } from "../shared/types.ts";
 import { localTimeZone } from "../shared/time-zone.ts";
 import { LinkedImageLightbox } from "./log-view/attachment-download.tsx";
+import { HomeScreenFiles } from "./log-view/file-viewer.tsx";
 import { ChatLinksToBrowser } from "./log-view/chat-link-browser.tsx";
 import { LogPrefetcher } from "./log-prefetch.ts";
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
@@ -1878,6 +1879,7 @@ export function App({ routing = true }: { routing?: boolean }) {
               <AskRefsProvider open={openAsk}>
                 <style>{CSS + OFFICE_PAGE_CSS}</style>
                 <LinkedImageLightbox />
+                <HomeScreenFiles />
                 <ChatLinksToBrowser />
                 <ConnectionBanner />
                 <UpdateOverlay />

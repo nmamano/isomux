@@ -440,6 +440,14 @@ describe("members chat", () => {
         /(^|;\s*)sandbox allow-scripts$/,
       );
       expect(got.headers.get("x-content-type-options")).toBe("nosniff");
+      // Only the office's own pages may frame it: the iPhone Home Screen
+      // file viewer (task dd755695). One frame-ancestors directive, so a
+      // stricter one left beside it cannot block the viewer.
+      const csp = got.headers.get("content-security-policy") ?? "";
+      expect(csp.match(/frame-ancestors [^;]*/g)).toEqual([
+        "frame-ancestors 'self'",
+      ]);
+      expect(got.headers.get("x-frame-options")).toBe("SAMEORIGIN");
 
       // A filename the chat does not hold is refused, and traversal is a 404.
       const bogus = await api(server, "/api/members-chat", {

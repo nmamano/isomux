@@ -50,6 +50,14 @@ const HTTPS_OFFICE_CSP = [
   "upgrade-insecure-requests",
 ].join("; ");
 
+// A file in chat (untrustedFileHeaders): the office policy, except that the
+// office's own pages may frame it (the iPhone Home Screen file viewer, task
+// dd755695), and sandboxed, so it runs in an opaque origin.
+function fileCsp(officeCsp: string): string {
+  expect(officeCsp).toContain("frame-ancestors 'none'");
+  return `${officeCsp.replace("frame-ancestors 'none'", "frame-ancestors 'self'")}; sandbox allow-scripts`;
+}
+
 async function officePageCsp(port: number, host: string): Promise<string> {
   const res = await raw(port, {
     host,
@@ -68,7 +76,7 @@ describe("office CSP", () => {
 
     expect(await officePageCsp(srv.port, "localhost")).toBe(HTTP_OFFICE_CSP);
     expect(untrustedFileHeaders()["Content-Security-Policy"]).toBe(
-      `${HTTP_OFFICE_CSP}; sandbox allow-scripts`,
+      fileCsp(HTTP_OFFICE_CSP),
     );
   });
 
@@ -78,7 +86,7 @@ describe("office CSP", () => {
 
     expect(await officePageCsp(srv.port, OFFICE_HOST)).toBe(HTTPS_OFFICE_CSP);
     expect(untrustedFileHeaders()["Content-Security-Policy"]).toBe(
-      `${HTTPS_OFFICE_CSP}; sandbox allow-scripts`,
+      fileCsp(HTTPS_OFFICE_CSP),
     );
   });
 });

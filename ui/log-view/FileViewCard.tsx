@@ -177,6 +177,9 @@ function FileChip({
         href={src}
         target="_blank"
         rel="noopener noreferrer"
+        // The name the iPhone Home Screen file viewer shows and saves under
+        // (ui/home-screen-file.ts); the path has only the stored name.
+        data-file-name={att.originalName}
         style={{
           display: "inline-flex",
           alignItems: "center",

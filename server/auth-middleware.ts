@@ -163,7 +163,11 @@ export function checkOrigin(req: Request): boolean {
 export function securityHeaders(opts?: {
   tokenInUrl?: boolean;
   imgSources?: string[];
+  // Who may frame the response: no one, or the office's own pages (a file in
+  // chat, for the iPhone Home Screen file viewer).
+  frameAncestors?: "none" | "self";
 }): Record<string, string> {
+  const frameAncestors = opts?.frameAncestors ?? "none";
   const tokenInUrl = opts?.tokenInUrl ?? true;
   const { origin, isHttps } = buildPublicOrigin();
   const appDomain = deriveAppHostDomain(origin, isHttps);
@@ -187,7 +191,7 @@ export function securityHeaders(opts?: {
     "connect-src 'self'",
     "font-src 'self'",
     "form-action 'self'",
-    "frame-ancestors 'none'",
+    `frame-ancestors '${frameAncestors}'`,
     `frame-src ${frameSources.join(" ")}`,
     `img-src ${imageSources.join(" ")}`,
     "object-src 'none'",
@@ -203,7 +207,7 @@ export function securityHeaders(opts?: {
       ? "no-referrer"
       : "strict-origin-when-cross-origin",
     "X-Content-Type-Options": "nosniff",
-    "X-Frame-Options": "DENY",
+    "X-Frame-Options": frameAncestors === "self" ? "SAMEORIGIN" : "DENY",
     // Browser control finds office pages by this header.
     [OFFICE_MARKER_HEADER]: "1",
   };
@@ -221,14 +225,20 @@ export function securityHeaders(opts?: {
 // rejects its Origin. withSecurityHeaders keeps a header that is already set,
 // so this policy replaces the office one on these responses.
 //
+// The office's own pages may frame the file (frame-ancestors 'self',
+// X-Frame-Options SAMEORIGIN): the iPhone Home Screen office shows a file in
+// a frame, because a file opened as a page there leaves no way back
+// (ui/log-view/file-viewer.tsx). Other origins, app hosts too, may not.
+//
 // The cache is private because access is checked per viewer: a shared cache
 // must not serve the file to someone else. It is not immutable: storage
 // pruning deletes unreferenced attachments, and a later save of the same name
 // with other bytes then reuses the URL.
 export function untrustedFileHeaders(): Record<string, string> {
-  const officeCsp = securityHeaders()["Content-Security-Policy"];
+  const office = securityHeaders({ frameAncestors: "self" });
   return {
-    "Content-Security-Policy": `${officeCsp}; sandbox allow-scripts`,
+    "Content-Security-Policy": `${office["Content-Security-Policy"]}; sandbox allow-scripts`,
+    "X-Frame-Options": office["X-Frame-Options"],
     "X-Content-Type-Options": "nosniff",
     "Cache-Control": "private, no-cache",
   };

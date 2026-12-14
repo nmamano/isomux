@@ -262,8 +262,8 @@ A stolen mail relay key can only mail the office's own sign-in links, at most 20
 - **Origin.** The operator sets the public origin in the office configuration. The server never takes it from the `Host` or `X-Forwarded-Host` header, which stops DNS rebinding and Host-header attacks.
 - **WebSocket.** A browser connection needs a valid cookie and an exact Origin match. A request with an `Authorization` header never falls back to the cookie.
 - **Cross-site requests.** The server rejects a POST, PUT, PATCH or DELETE with a wrong Origin. The accept and sign-out forms need the office Origin, or `Sec-Fetch-Site: same-origin` when the browser sends none.
-- **Headers.** Each office page has a Content Security Policy with `frame-ancestors 'none'` and `X-Content-Type-Options: nosniff`. Pages that can have a token in the URL send `Referrer-Policy: no-referrer`. HTTPS offices send HSTS.
-- **Files that agents and members show.** Each file route sends a `sandbox` Content Security Policy, so an HTML or SVG file runs in an opaque origin with no session cookie and no office WebSocket. The file routes check room access.
+- **Headers.** Each office page other than a file route has a Content Security Policy with `frame-ancestors 'none'` and `X-Content-Type-Options: nosniff`. Pages that can have a token in the URL send `Referrer-Policy: no-referrer`. HTTPS offices send HSTS.
+- **Files that agents and members show.** Each file route sends a `sandbox` Content Security Policy, so an HTML or SVG file runs in an opaque origin with no session cookie and no office WebSocket. Only the office's own pages may frame a file (`frame-ancestors 'self'`). The file routes check room access.
 
 ### 4.3 First owner
 
