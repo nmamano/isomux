@@ -39,8 +39,9 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 # bend runs from its own checkout, so it reads no bunfig.toml or .env of
-# this repository.
-bend() { (cd "$bend" && bun bend2/main.ts "$@"); }
+# this repository. BEND_NO_TELEMETRY=1 skips bend's daily update check: its
+# notice comes after the verdict line, and it calls an outside origin.
+bend() { (cd "$bend" && BEND_NO_TELEMETRY=1 bun bend2/main.ts "$@"); }
 
 # core.mjs: the JavaScript build of core.bend, under a header with the
 # sha256 of the core.bend it was built from (conformance.test.ts checks it).
