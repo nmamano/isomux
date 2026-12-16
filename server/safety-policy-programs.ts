@@ -1862,7 +1862,9 @@ function rehashesCertDirectories(command: EffectiveCommand): boolean {
  *  expansion there can add one (`x=-o; curl $x u`). */
 export function writesFromWords(command: EffectiveCommand): boolean {
   return (
-    Boolean(command.wrapper) ||
+    (Boolean(command.wrapper) &&
+      (Boolean(WRAPPERS[command.name]?.writes?.length) ||
+        command.name === "flock")) ||
     WRITE_COMMANDS.includes(command.name) ||
     COPY_COMMANDS.includes(command.name) ||
     AWK_COMMANDS.includes(command.name) ||
@@ -1992,6 +1994,24 @@ const DD_READ_KEYS = [
 // openssl options whose value is a file openssl only reads.
 const OPENSSL_READ_OPTIONS = ["in", "inkey", "CAfile", "untrusted"];
 
+/**
+ * The index in a wrapper's args where the command it runs may start, the
+ * farthest one, past env's NAME=VALUE words: the words before it are the
+ * wrapper's own. args.length when it runs no command.
+ */
+export function wrapperOwnEnd(command: EffectiveCommand): number {
+  const { starts } = wrapperParse(command.name, command.args);
+  if (!starts.length) return command.args.length;
+  let end = starts[starts.length - 1];
+  if (command.name === "env")
+    while (
+      end < command.args.length &&
+      (command.args[end].redirect || ASSIGNMENT.test(command.args[end].text))
+    )
+      end++;
+  return end;
+}
+
 /** A word a command only reads: the offset where quotedThroughout starts
  *  to read it, and whether the command's options have ended for certain
  *  before it. An option's value has, whatever its text. */
@@ -2012,13 +2032,29 @@ export function readOnlyWords(
 ): Map<ShellWord, ReadWord> {
   const args = command.args.filter((word) => !word.redirect);
   const name = command.name;
-  if (command.wrapper) return new Map();
   const words =
     name === "curl" ? curlInertWords(args) : new Map<ShellWord, ReadWord>();
   const add = (word: ShellWord | undefined, from: number, ended = true) => {
     if (word) words.set(word, { from, ended });
   };
-  if (name === "sed") {
+  if (command.wrapper) {
+    // A wrapper's own option values, and env's NAME=VALUE words. A payload
+    // value is code, not a value it reads.
+    const spec = WRAPPERS[name];
+    const parse = wrapperParse(name, command.args);
+    const payloads = new Set(
+      parse.options
+        .filter((option) => spec?.payload?.includes(option.name))
+        .map((option) => option.value),
+    );
+    const own = command.args.slice(0, wrapperOwnEnd(command));
+    for (const word of parse.held)
+      if (own.includes(word) && !payloads.has(word)) add(word, 0);
+    if (name === "env")
+      for (const word of own)
+        if (!word.redirect && ASSIGNMENT.test(word.text))
+          add(word, word.text.indexOf("=") + 1);
+  } else if (name === "sed") {
     const end = sedOptionsEnd(args);
     if (!sedInPlace(args))
       for (const i of sedInputFiles(args))

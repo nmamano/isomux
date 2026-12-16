@@ -544,8 +544,8 @@ describe("an unknown word a writer only reads", () => {
     loop(`perl -ne print "$f"`),
     // The source of a copy names the file written in the directory.
     loop(`cp "$f" /tmp/t-x/`),
-    // A wrapper holds the word too.
-    loop(`timeout 5 curl -s -o /dev/null "$f"`),
+    // A wrapper with literal words is read through: sed keeps its own
+    // refusal (task 19bcd751).
     loop(`env sed -n 1p "$f"`),
   ])("denies %p", (command) => {
     expect(reason(command, at)).toBe(unknownWord);
@@ -557,18 +557,17 @@ describe("an unknown word a writer only reads", () => {
   // makes sed edit its input in place; -iinplace does the same in awk after
   // -f or -e; -delete makes find delete the tree below the working folder
   // (task 8a808f7d; eb3749cc read these as operands).
+  // curl and awk take `--` before the word: the refusal offers it where no
+  // later word can be an option, and known text first where one can
+  // (task 19bcd751). sed and find keep the refusal for any unknown word.
   it.each([
-    // eb3749cc's own lines, as written.
+    // eb3749cc's curl line, as written.
     'while read u; do curl -s -o /dev/null -w "%{http_code}" "$u"; done < /tmp/file',
-    'f=$(ls dir/*.srt | head -1); [ -n "$f" ] && sed -n 1,200p "$f" | grep ...',
-    // curl: before, between and after the options.
+    // curl: before and between the options.
     loop(`curl -s -o /dev/null "$f"`),
     loop(`curl -o /tmp/t-x/out "$f"`),
-    loop(`curl -s "$f" -o /tmp/t-x/out`),
     loop(`curl --output-dir /tmp/t-x -o out "$f"`),
     loop(`curl -o /tmp/t-x/out -d "$f" "$f"`),
-    `curl -s localhost:4000/r | while read f; do curl -s "$f" -o /dev/null; done`,
-    `curl -s localhost:4000/r | while read i; do curl -s -X DELETE "$i" -o /dev/null; done`,
     // An empty literal, a brace and command output still start with the
     // value.
     loop(`curl -s -o /dev/null ''"$f"`),
@@ -576,6 +575,32 @@ describe("an unknown word a writer only reads", () => {
     loop(`curl -s -o /dev/null "$(cat /tmp/t-x/u)"`),
     // A -- that is an option's value ends nothing.
     loop(`curl -s -o /dev/null -H -- "$f"`),
+    // awk: with -f or -e the first operand is in option position.
+    loop(
+      `awk -f /tmp/t-x/p.awk -e '{print > "/tmp/t-x/out"}' "$f" /tmp/t-x/in`,
+    ),
+    loop(`awk -e '{print > "/tmp/t-x/out"}' "$f"`),
+    // A wrapper with literal words is read through.
+    loop(`timeout 5 curl -s -o /dev/null "$f"`),
+  ])("denies %p and offers --", (command) => {
+    fUnknown();
+    expect(fixed(command)).toBe(dashHint());
+  });
+
+  it.each([
+    // curl: before an option.
+    loop(`curl -s "$f" -o /tmp/t-x/out`),
+    `curl -s localhost:4000/r | while read f; do curl -s "$f" -o /dev/null; done`,
+    `curl -s localhost:4000/r | while read i; do curl -s -X DELETE "$i" -o /dev/null; done`,
+  ])("denies %p and offers known text first", (command) => {
+    fUnknown();
+    expect(fixed(command)).toBe(leadHint());
+  });
+
+  it.each([
+    // eb3749cc's sed line, as written.
+    'f=$(ls dir/*.srt | head -1); [ -n "$f" ] && sed -n 1,200p "$f" | grep ...',
+    // A -- that is an option's value ends nothing.
     loop(`sed -n -e -- "$f" > /tmp/t-x/out`),
     // sed: getopt reads options after operands too.
     loop(`sed -n 1p "$f" > /tmp/t-x/out`),
@@ -583,15 +608,10 @@ describe("an unknown word a writer only reads", () => {
     loop(`sed -n -e 1p "$f" /tmp/t-x/in`),
     loop(`sed -E -n 's/a/b/w /tmp/t-x/out' "$f" "$f"`),
     loop(`sed -n 1p /tmp/t-x/in "$f" > /tmp/t-x/out`),
-    // awk: with -f or -e the first operand is in option position.
-    loop(
-      `awk -f /tmp/t-x/p.awk -e '{print > "/tmp/t-x/out"}' "$f" /tmp/t-x/in`,
-    ),
-    // A first operand that is a glob can match a file named -iinplace, and
-    // a known first operand that starts with - is an option.
+    // awk: a first operand that is a glob can match a file named
+    // -iinplace, and a known first operand that starts with - is an option.
     loop(`awk -e '{print > "/tmp/t-x/out"}' * "$f"`),
     loop(`x=-f; awk -e '{print > "/tmp/t-x/out"}' "$x" "$f"`),
-    loop(`awk -e '{print > "/tmp/t-x/out"}' "$f"`),
     // find: a start path is read as the expression when it starts with -.
     loop(`find "$f" -name '*.srt'`),
     loop(`find -L "$f" /tmp/t-x -type f -fprint /tmp/t-x/out`),
@@ -643,22 +663,28 @@ describe("an unknown word a writer only reads", () => {
 // spaces, so i='x -o /tmp/y' makes curl write /tmp/y. Where the same word in
 // double quotes passes, the refusal says to quote it instead of to write a
 // literal (task 8a808f7d).
+const at = { cwd: "/tmp" };
+
+// A denial without the paragraph that names the word and its command:
+// the part that is the same for every word refused for one reason.
+function fixed(command: string): string {
+  const result = decide(command, at);
+  if (result.decision !== "deny") throw new Error(`not denied: ${command}`);
+  return result.reason
+    .split("\n\n")
+    .filter((part) => !part.includes("(in `"))
+    .join("\n\n");
+}
+
+// The refusals that offer `--` before the word, and known text first
+// (task 19bcd751).
+const dashHint = () => fixed('read u; curl -s "$u"');
+const leadHint = () => fixed('read u; curl -s "$u" -o /dev/null');
+
 describe("an unknown word that passes once quoted", () => {
-  const at = { cwd: "/tmp" };
   const src = "curl -s localhost:4000/r";
   const read = (body: string) => `${src} | while read i; do ${body}; done`;
   const each = (body: string) => `for i in $(${src}); do ${body}; done`;
-
-  // A denial without the paragraph that names the word and its command:
-  // the part that is the same for every word refused for one reason.
-  function fixed(command: string): string {
-    const result = decide(command, at);
-    if (result.decision !== "deny") throw new Error(`not denied: ${command}`);
-    return result.reason
-      .split("\n\n")
-      .filter((part) => !part.includes("(in `"))
-      .join("\n\n");
-  }
 
   const taskLine = read(
     `curl -s -X DELETE localhost:4000/api/agents/a/scheduled-messages/$i -H "Authorization: Bearer $ISOMUX_AGENT_TOKEN" -o /dev/null -w "%{http_code}\\n"`,
@@ -742,14 +768,13 @@ describe("an unknown word that passes once quoted", () => {
 
   // Words that stay refused when quoted keep the advice they had.
   it.each([
-    // The value can be an option, quoted or not.
-    read(`curl -s -o /dev/null $i`),
+    // The value can be an option, quoted or not. The word starts with a
+    // known dash: an option as written, where `--` would change the line.
     read(`curl -s -o /dev/null -$i localhost:4000/r`),
-    read(`curl -s -o /dev/null ''$i`),
-    read(`curl -s -o /dev/null -H -- $i`),
+    // A writer that is not offered `--` (task 19bcd751).
     read(`sed -n 1p $i > /tmp/t-x/out`),
-    read(`awk -e '{print > "/tmp/t-x/out"}' $i /tmp/t-x/in`),
     read(`find $i -fprint /tmp/t-x/out`),
+    'read i; openssl x509 "$i"',
     // A glob after the quotes gives any number of words.
     read(`curl -s -o /dev/null "localhost:4000/r/$i"*`),
     // The word is where the command writes or reads a config or script.
@@ -759,6 +784,193 @@ describe("an unknown word that passes once quoted", () => {
   ])("refuses %p with the advice for any unknown word", (command) => {
     expect(fixed(command)).toBe(unknownFixed());
     expect(fixed(command)).not.toBe(quoteHint());
+  });
+});
+
+// A command whose options can add a write is checked for unknown words
+// even when it does not write as written: `read i; curl localhost/$i`
+// with i='x -o /path' makes curl write /path, and so does a quoted word
+// whose value starts with `-o` (task 19bcd751). Commands that cannot write
+// through an option stay allowed. A wrapper is checked for its own words
+// only: the command it runs is checked for the rest.
+describe("an unknown word that can add a write option", () => {
+  const quoteHint = () => fixed("read i; curl localhost:4000/x/$i");
+  const unknownFixed = () => fixed("cp $(ls a) x");
+
+  it("has four refusals, one for each fix", () => {
+    const hints = [quoteHint(), dashHint(), leadHint(), unknownFixed()];
+    expect(new Set(hints).size).toBe(hints.length);
+  });
+
+  // Each row: a line refused only because bash can split the word, and the
+  // same line with the word quoted, which passes.
+  it.each([
+    ["read i; curl localhost:4000/x/$i", 'read i; curl localhost:4000/x/"$i"'],
+    [
+      "for id in $(cat ids); do curl localhost:4000/x/$id; done",
+      'for id in $(cat ids); do curl localhost:4000/x/"$id"; done',
+    ],
+    ["read i; awk '{print}' $i", `read i; awk '{print}' "$i"`],
+    ["read i; openssl x509 -in $i", 'read i; openssl x509 -in "$i"'],
+    // A wrapper's own option value: i='%e -o /x' makes time write /x.
+    ["read i; time -f $i cat x", 'read i; time -f "$i" cat x'],
+    ["read v; strace -e $v ls", 'read v; strace -e "$v" ls'],
+    // A wrapper with literal words is read through.
+    ["read i; sudo curl localhost/$i", 'read i; sudo curl localhost/"$i"'],
+  ])(
+    "refuses %p, says to quote the word, and passes it quoted",
+    (line, quoted) => {
+      expect(fixed(line)).toBe(quoteHint());
+      expect(decide(quoted, at).decision).toBe("allow");
+    },
+  );
+
+  // Each row: a line refused because the word's value starts where curl or
+  // awk reads options, the form the refusal offers, and the line with that
+  // form, which passes.
+  it.each([
+    ['read u; curl -s "$u"', '-- "$u"', 'read u; curl -s -- "$u"'],
+    ["read u; curl -s $u", '-- "$u"', 'read u; curl -s -- "$u"'],
+    [
+      'u=$(jq -r .url f); curl -s "$u"',
+      '-- "$u"',
+      'u=$(jq -r .url f); curl -s -- "$u"',
+    ],
+    ['read i; curl "$i"', '-- "$i"', 'read i; curl -- "$i"'],
+    // A later word that is a URL is no option (task 8b962a45).
+    [
+      'read u; curl -s "$u" https://example.com',
+      '-- "$u"',
+      'read u; curl -s -- "$u" https://example.com',
+    ],
+    // A wrapper with literal words is read through.
+    [
+      'read i; nice -n 5 curl "$i"',
+      '-- "$i"',
+      'read i; nice -n 5 curl -- "$i"',
+    ],
+    [
+      'read i; curl localhost:4000/r "$i"',
+      '-- "$i"',
+      'read i; curl localhost:4000/r -- "$i"',
+    ],
+    [
+      "read i; curl -s -o /dev/null $i",
+      '-- "$i"',
+      'read i; curl -s -o /dev/null -- "$i"',
+    ],
+    // `--` is -H's value here; the word after it is still an option.
+    [
+      "read i; curl -s -o /dev/null -H -- $i",
+      '-- "$i"',
+      'read i; curl -s -o /dev/null -H -- -- "$i"',
+    ],
+    // awk -f with a program file the hook does not read: i=-iinplace makes
+    // gawk edit /tmp/t-x/in in place.
+    [
+      "read i; awk -f /tmp/t-x/p.awk $i /tmp/t-x/in",
+      '-- "$i"',
+      'read i; awk -f /tmp/t-x/p.awk -- "$i" /tmp/t-x/in',
+    ],
+    [
+      'read i; gawk -f /tmp/t-x/p.awk "$i" /tmp/t-x/in',
+      '-- "$i"',
+      'read i; gawk -f /tmp/t-x/p.awk -- "$i" /tmp/t-x/in',
+    ],
+    [
+      `read i; awk -e '{print > "/tmp/t-x/out"}' $i /tmp/t-x/in`,
+      '-- "$i"',
+      `read i; awk -e '{print > "/tmp/t-x/out"}' -- "$i" /tmp/t-x/in`,
+    ],
+  ])("refuses %p, offers %p, and passes with it", (line, offered, withDash) => {
+    expect(fixed(line)).toBe(dashHint());
+    const result = decide(line, at);
+    expect(result.decision === "deny" ? result.reason : "").toContain(offered);
+    expect(decide(withDash, at).decision).toBe("allow");
+  });
+
+  it("offers `--` for a word that starts with an empty quote", () => {
+    expect(fixed("read i; curl -s -o /dev/null ''$i")).toBe(dashHint());
+  });
+
+  // Each row: a line where `--` would make a later option a URL or a file,
+  // and the line with known text before the word, which passes.
+  it.each([
+    [
+      'read u; curl -s "$u" -o /dev/null',
+      'read u; curl -s "https://h/$u" -o /dev/null',
+    ],
+    [
+      "read u; curl -s $u -o /dev/null",
+      'read u; curl -s "https://h/$u" -o /dev/null',
+    ],
+    [
+      'read u v; curl -s "$u" "$v"',
+      'read u v; curl -s "https://h/$u" "https://h/$v"',
+    ],
+    [
+      'read i j; awk -f /tmp/t-x/p.awk "$i" "$j"',
+      'read i j; awk -f /tmp/t-x/p.awk ./"$i" ./"$j"',
+    ],
+  ])(
+    "refuses %p, says to put known text first, and passes with it",
+    (line, led) => {
+      expect(fixed(line)).toBe(leadHint());
+      expect(decide(led, at).decision).toBe("allow");
+    },
+  );
+
+  it.each([
+    // Commands that cannot write through an option.
+    "read i; cat $i",
+    "read i; ls $i",
+    "read i; grep foo $i",
+    "read i; echo $i",
+    "read i; jq . $i",
+    "read i; timeout 5 cat $i",
+    // Values curl only sends.
+    'read i; curl localhost:4000/r -H "$i"',
+    'read i; curl -s -X POST localhost:4000/r -d "$i"',
+    // The word is the wrapped command's: that command decides.
+    'read i; env FOO=1 cat "$i"',
+    'read i; xargs -n1 grep "$i"',
+    "read i; xargs grep $i",
+    'read i; time -p cat "$i"',
+    "read i; strace cat $i",
+    // A quoted value of a wrapper's own option cannot be an option.
+    'read v; env FOO="$v" ls',
+    'read v; env -u "$v" cat x',
+    'read d; env -C "$d" ls',
+    'read n; xargs -n "$n" cat',
+    'read f; time -f "$f" ls',
+    'read f; strace -e "$f" ls',
+    // A wrapper with literal words is read through: curl reads the URL.
+    'read i; timeout 5 curl -s "https://h/$i"',
+    'read i; time -f "%e" curl -s "https://h/$i"',
+    'read i; strace -f curl -s "https://h/$i"',
+    // A quoted value the wrapper takes for certain as its option's value,
+    // or as env's NAME=VALUE, cannot move the command.
+    'read u i; sudo -u "$u" curl -s "https://h/$i"',
+    'read v i; env TOKEN="$v" curl -s "https://h/$i"',
+    // An assignment before the command is never an option, quoted or not.
+    'read v; TOKEN="$v" curl -s "https://h/x"',
+    'read v i; TOKEN="$v" curl -s "https://h/$i"',
+    'read v; X="$v" cp a b',
+    // A later word is the command's first word or one more assignment.
+    'read v; X="$v" Y=$v curl -s "https://h/$v"',
+    'read v; X="$v" bash x.sh $(ls a)',
+  ])("allows %p", (command) => {
+    expect(decide(command, at).decision).toBe("allow");
+  });
+
+  it.each([
+    // t='5 tee /x' makes the command tee.
+    'read t i; timeout $t curl -s "https://h/$i"',
+    // timeout's duration is an operand, not an option's value: t=-k makes
+    // timeout read curl as the kill delay.
+    'read t i; timeout "$t" curl -s "https://h/$i"',
+  ])("refuses %p, whose wrapper word can move the command", (command) => {
+    expect(decide(command, at).decision).toBe("deny");
   });
 });
 
@@ -847,11 +1059,18 @@ describe("an unknown value curl sends as data", () => {
     // an option: bash runs curl -o /tmp/t-x/out -H -d <f>.
     loop(`x=-H; curl -o /tmp/t-x/out $x -d "$f" ${url}`),
     loop(`x=-H; curl -o /tmp/t-x/out "$x" -d "$f" ${url}`),
-    // A wrapper holds the word too.
-    loop(`env curl -o /tmp/t-x/out -d "$f" ${url}`),
-    loop(`timeout 5 curl -o /tmp/t-x/out -d "$f" ${url}`),
   ])("denies %p", (command) => {
     expect(reason(command)).toBe(unknownWord);
+  });
+
+  // A wrapper with literal words is read through, as the line without it
+  // (task 19bcd751).
+  it.each([
+    loop(`env curl -o /tmp/t-x/out -d "$f" ${url}`),
+    loop(`timeout 5 curl -o /tmp/t-x/out -d "$f" ${url}`),
+  ])("allows %p", (command) => {
+    expect(reason(loop(`curl -s -o "$f" ${url}`))).toBe(nonLiteral);
+    expect(decide(command).decision).toBe("allow");
   });
 
   it.each([

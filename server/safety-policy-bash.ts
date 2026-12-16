@@ -5,6 +5,7 @@
 
 import { basename, dirname, isAbsolute, normalize } from "path";
 import {
+  AWK_COMMANDS,
   COMMAND_KEYWORDS,
   programName,
   SHELL_COMMANDS,
@@ -60,7 +61,6 @@ import {
   VARIABLE_VALUE_CAP,
 } from "./safety-policy-expansion.ts";
 import {
-  COPY_COMMANDS,
   denyUnreadValue,
   dynamicDirectoryTarget,
   FILE_WRITE_VARIABLES,
@@ -74,7 +74,7 @@ import {
   sedScript,
   sedScriptWords,
   strayHoledWord,
-  WRITE_COMMANDS,
+  wrapperOwnEnd,
   writesFromWords,
   writeTargets,
 } from "./safety-policy-programs.ts";
@@ -171,20 +171,14 @@ function unionDirectories(...sets: DirectorySet[]): DirectorySet {
   return new Set(sets.flatMap((set) => [...set]));
 }
 
-/** Commands whose writes the hook reads from their words, besides writeTargets. */
-const EXPANSION_CHECKED_COMMANDS = [
-  ...WRITE_COMMANDS,
-  ...COPY_COMMANDS,
-  ...SHELL_COMMANDS,
-  "mv",
-  "ln",
-  "sed",
-  "perl",
-  "dd",
-  "truncate",
-  "find",
-  "eval",
-];
+/** Commands whose words are code: an unknown word there may run anything.
+ *  The commands whose writes the hook reads from their words are
+ *  writesFromWords. */
+const CODE_COMMANDS = [...SHELL_COMMANDS, "eval"];
+
+/** Commands that read an unknown word that may start with - as an option,
+ *  and take `--` to end their options before it (task 19bcd751). */
+const DASH_COMMANDS = ["curl", ...AWK_COMMANDS];
 
 /** The target line's note on the command that writes to the target. */
 function writtenBy(writer: string | undefined): string {
@@ -215,15 +209,15 @@ function denyShellPath(
 }
 
 /** The index of the first word after the assignments that start a simple
- *  command. bash does not split those assignments. */
+ *  command. bash does not split those assignments. A quoted value keeps
+ *  the word an assignment (X="$v"); a quoted name does not ("X=1"). */
 function commandStart(words: ShellWord[]): number {
   let first = 0;
-  while (
-    first < words.length &&
-    !words[first].quoted &&
-    ASSIGNMENT.test(words[first].text)
-  )
-    first++;
+  const assignment = (word: ShellWord) =>
+    word.quoted
+      ? word.raw !== undefined && ASSIGNMENT.test(word.raw)
+      : ASSIGNMENT.test(word.text);
+  while (first < words.length && assignment(words[first])) first++;
   return first;
 }
 
@@ -236,6 +230,40 @@ function denyUnknownWord(word: ShellWord, command: string): PolicyDecision {
       `Reason: Isomux could not read a word of this command: it holds command output or a value Isomux does not know, and the command may read it as an option, a file to write or a command to run.\n\n` +
       `Bash word: ${word.raw ?? word.text} (in \`${command}\`)\n\n` +
       `Tell the member which word Isomux could not read, and write it as a literal.`,
+  );
+}
+
+/** How a refused unknown word passes, when one change in how it is
+ *  written makes it read only (dropReadWords). */
+type Advice = { kind: "quote" | "dash"; fixed: string } | { kind: "lead" };
+
+/** Why an unknown word whose value may start with - is refused. */
+const DASH_REASON = `Reason: Isomux could not read a word of this command, and its value may start with -, so the command may read it as an option that writes a file.\n\n`;
+
+/** An unknown word whose value may start with -, where the command reads
+ *  options and `--` before the word passes (task 19bcd751). */
+function denyDashWord(
+  word: ShellWord,
+  command: string,
+  fixed: string,
+): PolicyDecision {
+  return deny(
+    `BLOCKED by Isomux safety hooks\n\n` +
+      DASH_REASON +
+      `Bash word: ${word.raw ?? word.text} (in \`${command}\`)\n` +
+      `Fixed: ${fixed}\n\n` +
+      `Write the word as fixed.`,
+  );
+}
+
+/** As denyDashWord, where a later word of the command can be an option,
+ *  which `--` would turn into an operand. */
+function denyLeadWord(word: ShellWord, command: string): PolicyDecision {
+  return deny(
+    `BLOCKED by Isomux safety hooks\n\n` +
+      DASH_REASON +
+      `Bash word: ${word.raw ?? word.text} (in \`${command}\`)\n\n` +
+      `Start the word with known text, such as ./ for a file or the full URL. Do not add -- before it: the command would then read a later option as an operand.`,
   );
 }
 
@@ -927,10 +955,11 @@ function shellWriteFlow(
 
   // Removes from unknown each word that bash keeps as one word (quoted
   // throughout) and that every command holding it only reads (readOnlyWords:
-  // a curl URL, a sed input file): whatever its text, it adds no write. The
-  // command must not be a wrapper's, and each word before it must be literal
-  // or such a word too, known or not, or an expansion there can move the
-  // parse (x=-H; curl $x -d).
+  // a curl URL, a sed input file): whatever its text, it adds no write. A
+  // wrapper holds only its own words. Each word before the command must be
+  // literal, so the candidates hold every reading of a wrapper's words, and
+  // each word before it in the command literal or such a word too, known or
+  // not, or an expansion there can move the parse (x=-H; curl $x -d).
   // A known value that starts with - is an option, whatever the parse of
   // the word as written: x=-H; curl "$x" -d "$f". So is an unknown one
   // where the command's options have not ended: curl "$f" with f=-K-.
@@ -948,51 +977,85 @@ function shellWriteFlow(
     const { text, hole } = leadingText(pieces);
     return hole && !text;
   };
-  // Returns the words it keeps that fail only because bash can split or
-  // glob them, each with the same word in double quotes, which is read
-  // only (task 8a808f7d).
+  // Whether a word may be an option: it starts with -, or with a value the
+  // hook does not know.
+  const mayBeOption = (word: ShellWord): boolean => {
+    if (word.redirect) return false;
+    if (!word.dynamic && !word.refs && !word.outputAt)
+      return word.text.length > 1 && word.text.startsWith("-");
+    if (word.outputAt?.length) return true;
+    const value = expandWord(word, variables);
+    return (
+      value.unresolvable ||
+      value.results.some(
+        (pieces) =>
+          leadingUnknown(pieces) ||
+          (leadingText(pieces).text.length > 1 && leadingDash(pieces)),
+      )
+    );
+  };
+  // Returns the advice for each word it keeps that a change in how it is
+  // written makes read only: in double quotes, where bash can split or glob
+  // it (task 8a808f7d); after --, or with known text first, where its value
+  // may start with - (task 19bcd751).
   const dropReadWords = (
     words: ShellWord[],
     unknown: ShellWord[],
     firstWord: number,
-  ): Map<ShellWord, string> => {
+  ): Map<ShellWord, Advice> => {
     const candidates = commandCandidates(words);
     const suggestions = new Map<ShellWord, string>();
     // "read": the word adds no write. "quote": it would in double quotes.
-    const reading = (word: ShellWord): "read" | "quote" | false => {
+    // "dash": it would after -- (and in quotes). "lead": with known text
+    // first, where a later word can be an option and -- would make it an
+    // operand.
+    const reading = (
+      word: ShellWord,
+    ): "read" | "quote" | "dash" | "lead" | false => {
       const at = words.indexOf(word);
       let held = false;
       let result: "read" | "quote" = "read";
+      let option: "dash" | "lead" | null = null;
       let quoted: string | null = null;
       for (const candidate of candidates) {
         const start = words.length - candidate.args.length;
         if (at < start) continue;
+        if (candidate.wrapper && at - start >= wrapperOwnEnd(candidate))
+          continue;
         held = true;
         const entry = readOnlyWords(candidate).get(word);
         if (entry === undefined) return false;
         const value = expandWord(word, variables);
         if (
           value.unresolvable ||
-          (entry.from === 0 && value.results.some(leadingDash)) ||
-          (!entry.ended && value.results.some(leadingUnknown))
+          (entry.from === 0 && value.results.some(leadingDash))
         )
           return false;
-        // A wrapper's words before the command can change which word runs.
+        if (!entry.ended && value.results.some(leadingUnknown)) {
+          if (!DASH_COMMANDS.includes(candidate.name)) return false;
+          const later = candidate.args.slice(at - start + 1).some(mayBeOption);
+          option = later || option === "lead" ? "lead" : "dash";
+        }
+        // A wrapper's words before the command can change which word runs,
+        // unless each is literal, or unknown and stays in place (mayMove: a
+        // held option value, or a quoted word with known text first).
         if (
           words
             .slice(firstWord, start - 1)
             .some(
               (earlier) =>
                 !earlier.redirect &&
+                !literal(earlier) &&
                 (earlier.quoted ||
-                  ![...BLOCK_PARTS, "{"].includes(earlier.text)),
+                  ![...BLOCK_PARTS, "{"].includes(earlier.text)) &&
+                (!unknownName(earlier) || mayMove(earlier, candidate.held)),
             )
         )
           return false;
         for (const earlier of candidate.args.slice(0, at - start)) {
           if (earlier.redirect || !earlier.dynamic) continue;
           const read = reading(earlier);
-          if (!read) return false;
+          if (read !== "read" && read !== "quote") return false;
           if (read === "quote") result = "quote";
         }
         // "$@" and ${A[@]} make a word per value, even quoted.
@@ -1013,17 +1076,39 @@ function shellWriteFlow(
       }
       if (held && quoted) suggestions.set(word, quoted);
       else suggestions.delete(word);
-      return held && result;
+      // No candidate holds a word of a wrapper that is not one: it has no
+      // write or payload of its own, so its word only reads where it stays
+      // in place (sudo -u "$u" curl …), and an option value it holds for
+      // certain does once quoted.
+      if (!held) {
+        const next = candidates.find(
+          (candidate) => words.length - candidate.args.length > at,
+        );
+        if (!next || !unknownName(word)) return false;
+        if (!mayMove(word, next.held)) return "read";
+        const inQuotes = next.held?.includes(word) && quotedWord(word, 0);
+        if (!inQuotes) return false;
+        suggestions.set(word, inQuotes);
+        return "quote";
+      }
+      return option ?? result;
     };
-    const quotable = new Map<ShellWord, string>();
+    const advice = new Map<ShellWord, Advice>();
     const kept = unknown.filter((word) => {
       const read = reading(word);
       const quoted = suggestions.get(word);
-      if (read === "quote" && quoted) quotable.set(word, quoted);
+      if (read === "quote" && quoted)
+        advice.set(word, { kind: "quote", fixed: quoted });
+      if (read === "dash")
+        advice.set(word, {
+          kind: "dash",
+          fixed: `-- ${quoted ?? word.raw ?? word.text}`,
+        });
+      if (read === "lead") advice.set(word, { kind: "lead" });
       return read !== "read";
     });
     unknown.splice(0, unknown.length, ...kept);
-    return quotable;
+    return advice;
   };
 
   // The commands of a word list that may act on an unknown word: not a
@@ -1071,6 +1156,8 @@ function shellWriteFlow(
     const firstWord = commandStart(words);
     const ifs = ifsCandidates(variables);
     const unknown: ShellWord[] = [];
+    // The word as written that each word of an expanded list comes from.
+    const origins = new Map<ShellWord, ShellWord>();
     let changed = false;
     // Words that are code, not arguments: a command's name (simple checks
     // the words after an unknown one), eval's words and a shell's -c
@@ -1134,13 +1221,17 @@ function shellWriteFlow(
           const fields = splitFields(pieces, value);
           lists.set(
             JSON.stringify(fields),
-            fields.map((text) => ({
-              text,
-              quoted: word.quoted,
-              dynamic: /[$`*?[\]{}]/.test(text),
-              raw: text,
-              ...(word.outputAt ? { outputAt: word.outputAt } : {}),
-            })),
+            fields.map((text) => {
+              const field: ShellWord = {
+                text,
+                quoted: word.quoted,
+                dynamic: /[$`*?[\]{}]/.test(text),
+                raw: text,
+                ...(word.outputAt ? { outputAt: word.outputAt } : {}),
+              };
+              origins.set(field, word);
+              return field;
+            }),
           );
         }
       }
@@ -1150,10 +1241,10 @@ function shellWriteFlow(
       (count, lists) => count * lists.length,
       1,
     );
-    let quotable = new Map<ShellWord, string>();
+    let advice = new Map<ShellWord, Advice>();
     if (combinations > VARIABLE_VALUE_CAP)
       unknown.push(...words.filter((_, i) => alternatives[i].length > 1));
-    else quotable = dropReadWords(words, unknown, firstWord);
+    else advice = dropReadWords(words, unknown, firstWord);
     // Each word list bash may make, when there are at most the cap.
     const expandedLists = (): ShellWord[][] | null => {
       if (combinations > VARIABLE_VALUE_CAP) return null;
@@ -1165,16 +1256,29 @@ function shellWriteFlow(
       return lists;
     };
     if (unknown.length) {
-      // A name word with an expansion may name any command.
+      // A name word with an expansion may name any command. A command
+      // whose writes the hook reads from its words may write through an
+      // unknown word even where it writes nothing as written:
+      // read i; curl localhost/$i with i='x -o /path'. A wrapper counts
+      // only for an unknown word among its own words; the command it runs
+      // is a candidate of its own.
+      const isUnknown = (word: ShellWord) =>
+        unknown.includes(origins.get(word) ?? word);
       const mayWrite = (list: ShellWord[]) =>
         activeCandidates(list).find((candidate) => {
-          const nameWord = list[list.length - candidate.args.length - 1];
+          const start = list.length - candidate.args.length;
+          const nameWord = list[start - 1];
           return (
             unknown.includes(nameWord) ||
             Boolean(nameWord?.refs) ||
             Boolean(nameWord?.outputAt) ||
-            EXPANSION_CHECKED_COMMANDS.includes(candidate.name) ||
-            writeTargets(candidate).length > 0
+            CODE_COMMANDS.includes(candidate.name) ||
+            writeTargets(candidate).length > 0 ||
+            (writesFromWords(candidate) &&
+              (!candidate.wrapper ||
+                candidate.args
+                  .slice(0, wrapperOwnEnd(candidate))
+                  .some(isUnknown)))
           );
         });
       // An expansion can make the write: x=-o; curl $x "$f". Past the cap
@@ -1185,11 +1289,16 @@ function shellWriteFlow(
         (lists === null
           ? activeCandidates(words).find(writesFromWords)
           : lists.map(mayWrite).find(Boolean));
-      const quoted = quotable.get(unknown[0]);
+      const fix = advice.get(unknown[0]);
       if (writer)
-        decision = quoted
-          ? denyUnquotedWord(unknown[0], writer.name, quoted)
-          : denyUnknownWord(unknown[0], writer.name);
+        decision =
+          fix?.kind === "quote"
+            ? denyUnquotedWord(unknown[0], writer.name, fix.fixed)
+            : fix?.kind === "dash"
+              ? denyDashWord(unknown[0], writer.name, fix.fixed)
+              : fix?.kind === "lead"
+                ? denyLeadWord(unknown[0], writer.name)
+                : denyUnknownWord(unknown[0], writer.name);
       return;
     }
     if (!changed) return;

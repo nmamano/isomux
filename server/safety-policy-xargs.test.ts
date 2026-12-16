@@ -200,11 +200,11 @@ const refused: Refusal[] = [
   { command: "xargs -n $(ls a) ./x.sh /tmp/x", plain: [UNKNOWN_WRITE] },
   { command: "xargs -n $(ls a) ./x.sh ~/.isomux/x", plain: [UNKNOWN_WRITE] },
   { command: "echo /tmp/a | xargs -P $(nproc) touch", plain: [UNKNOWN_WRITE] },
-  // A command that may write keeps the rule for a word the hook cannot
-  // read in its list (not the runs: the run is touch /tmp/a).
+  // A quoted -P value is xargs's own option value, which it only reads:
+  // each run is judged (task 19bcd751).
   {
-    command: 'echo /tmp/a | xargs -P "$(nproc)" touch',
-    plain: ["bash $(echo -c) 'touch /tmp/x'"],
+    command: 'echo ~/.isomux/x | xargs -P "$(nproc)" touch',
+    plain: [WRITE],
   },
   // An unread -P value leaves the input read; an unread -I string may be
   // in any word, a reader's too.
@@ -262,6 +262,8 @@ const allowed: string[] = [
   "echo x.txt | xargs cat",
   "echo .isomux/x | xargs -I{} touch /tmp/{}",
   "echo /tmp/a | sudo xargs touch",
+  // A quoted -P value is xargs's own option value (task 19bcd751).
+  'echo /tmp/a | xargs -P "$(nproc)" touch',
   "echo /tmp/a | /usr/bin/xargs touch",
   // Without -n2 the last item is cp's target: reading the state root.
   `echo /tmp/a ${home}/.isomux/x /tmp/b | xargs cp`,
