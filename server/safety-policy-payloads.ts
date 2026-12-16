@@ -40,6 +40,7 @@ import {
   AWK_COMMANDS,
   awkPayloads,
   findExpression,
+  perlOpens,
 } from "./safety-policy-programs.ts";
 
 /** A short-option cluster carrying `c`, e.g. `-c`, `-lc`, `-ec`. */
@@ -56,7 +57,8 @@ const SHELL_COMMAND_FLAG = /^-[A-Za-z]*c[A-Za-z]*$/;
  * - source or `.` of stdin or a process substitution (scriptPayloads);
  * - a wrapper's payload option (su -c, script -c, flock -c, env -S), sg's
  *   command and watch's words, joined;
- * - an awk program's literal command lines (system, print |, | getline).
+ * - an awk program's literal command lines (system, print |, | getline);
+ * - a perl -n loop operand that opens a command (`cmd|`, `|cmd`).
  */
 export function commandPayloads(
   cmd: EffectiveCommand,
@@ -91,6 +93,7 @@ export function commandPayloads(
   if (SHELL_COMMANDS.includes(cmd.name))
     return shellCommandPayloads(args, variables);
   if (AWK_COMMANDS.includes(cmd.name)) return awkPayloads(args);
+  if (cmd.name === "perl") return perlOpens(args).commands;
   const spec = WRAPPERS[cmd.name];
   if (!spec || !cmd.wrapper) return [];
   const parse = wrapperParse(cmd.name, args);

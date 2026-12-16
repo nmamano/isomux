@@ -48,7 +48,7 @@ The checks: **write** (protected writes: the state root, office systemd units), 
 | grep family, rg, ag | The operands after the pattern; `-f`, `--include`, `--exclude-from`, `-g`, `--ignore-file` values | | |
 | sed | The operands after the script; `-f`; the files of `r` and `R` in the script (`server/sed-script.ts`) | `-i` operands; `w`, `W`, `s///w` files; `e` refuses | A `-f` script file. |
 | awk, gawk, mawk, nawk | The operands after the program; `-f`, `-E`/`--exec`, `-i`, `--include`; `getline < "f"` and `@include "f"` with a literal file (`server/awk-script.ts`) | `print`/`printf` `> "f"` and `>> "f"`; operands with `-i inplace` or `@include "inplace"`; the literal lines of `system()`, `print \| "…"`, `print \|& "…"`, `"…" \| getline` and `"…" \|& getline` as payloads. A literal is one string, strings side by side, or either in parentheses. | Computed: a target or a line awk builds (`print > $1`, `system("rm " f)`). The text of a `-f` program file. |
-| perl | | `-i` operands | Program text (interpreter). |
+| perl | | `-i` operands; with the `-n` loop (`-n`, `-p`, `-a`, `-F`) and no `-i`, the file of an operand perl opens for write (`>f`, `>>f`, `+<f`) and the line of a pipe operand (`cmd\|`, `\|cmd`) as a payload | Program text (interpreter), and the operands an explicit `<>` in it opens. |
 | cp, mv, ln, install, scp, rsync | sources | destinations, names below a directory destination | |
 | rsync | | `--backup-dir`, `--log-file`, `-T`/`--temp-dir`, `--partial-dir`, `--write-batch`, `--only-write-batch`; a relative backup, temp or partial directory is also below each destination | |
 | dd | `if=` | `of=` | |

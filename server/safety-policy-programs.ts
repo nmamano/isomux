@@ -1880,7 +1880,7 @@ export function writeTargets(command: EffectiveCommand): ShellWord[] {
   }
   if (command.name === "perl") {
     const { inPlace, files } = perlSwitches(args);
-    return inPlace ? [...redirects, ...files] : redirects;
+    return [...redirects, ...(inPlace ? files : perlOpens(args).writes)];
   }
   if (!WRITE_COMMANDS.includes(command.name)) return redirects;
   return [...redirects, ...args.filter((word) => !word.text.startsWith("-"))];
@@ -2129,17 +2129,21 @@ function truncateFileOperands(args: ShellWord[]): ShellWord[] {
 }
 
 /**
- * Perl's switch walk: whether the one-liner edits in place, and its input
- * files without the program text. A switch that takes the rest of its cluster
- * as a value ends the cluster, so `-MList::Util` and the program after `-e`
- * never read as `-i`.
+ * Perl's switch walk: whether the one-liner edits in place, whether it runs
+ * the -n loop (-n, -p, and -a and -F, which turn it on), and its input files
+ * without the program text. A switch that takes the rest of its cluster as a
+ * value ends the cluster, so `-MList::Util` and the program after `-e` never
+ * read as `-i`. The walk ends at the first word that is not a switch, as
+ * perl's does: a later `-i` is a file name.
  */
 function perlSwitches(args: ShellWord[]): {
   inPlace: boolean;
+  loop: boolean;
   files: ShellWord[];
 } {
   const files: ShellWord[] = [];
   let inPlace = false;
+  let loop = false;
   let programFromFlag = false;
   let endOfOptions = false;
   for (let i = 0; i < args.length; i++) {
@@ -2150,12 +2154,14 @@ function perlSwitches(args: ShellWord[]): {
       continue;
     }
     if (endOfOptions || !/^-[^-]/.test(text)) {
+      endOfOptions = true;
       files.push(word);
       continue;
     }
     for (let j = 1; j < text.length; j++) {
       const flag = text[j];
       const rest = text.slice(j + 1);
+      if ("npa".includes(flag)) loop = true;
       if (flag === "e" || flag === "E") {
         programFromFlag = true;
         if (!rest) i++;
@@ -2170,7 +2176,12 @@ function perlSwitches(args: ShellWord[]): {
         if (!rest) i++;
         break;
       }
-      if ("MmxFDV".includes(flag)) break;
+      // The rest of the cluster is the field pattern.
+      if (flag === "F") {
+        loop = true;
+        break;
+      }
+      if ("MmxDV".includes(flag)) break;
       if (flag === "d" && /^[t:]/.test(rest)) break;
       if (flag === "0") j += /^(?:x[0-9a-fA-F]*|[0-7]*)/.exec(rest)![0].length;
       else if (flag === "l") j += /^[0-7]*/.exec(rest)![0].length;
@@ -2179,7 +2190,45 @@ function perlSwitches(args: ShellWord[]): {
     }
   }
   if (!programFromFlag) files.shift();
-  return { inPlace, files };
+  return { inPlace, loop, files };
+}
+
+/**
+ * What perl's -n loop opens: <> reads each file operand with the 2-arg open,
+ * so an operand can name a file perl writes (`>x`, `>>x`, `+<x`) or a command
+ * it runs (`cmd|`, `|cmd`). -i opens its operands raw. Only a literal word is
+ * read; a word with an expansion is read again with its values (commandLines,
+ * checkExpandedWords), or denied when the hook does not know them.
+ */
+export function perlOpens(args: ShellWord[]): {
+  writes: ShellWord[];
+  commands: Payload[];
+} {
+  const plain = args.filter((word) => !word.redirect);
+  const { inPlace, loop, files } = perlSwitches(plain);
+  const writes: ShellWord[] = [];
+  const commands: Payload[] = [];
+  if (!loop || inPlace) return { writes, commands };
+  for (const word of files) {
+    if (word.refs?.length || word.outputAt?.length) continue;
+    // perl trims whitespace at both ends; \s also takes more than perl's.
+    const name = word.text.trim();
+    const mode = /^\+?(?:>>|>|<)/.exec(name)?.[0];
+    if (mode && mode !== "<") {
+      // A '&' right after the mode is a dup and a lone '-' is stdout; the
+      // whitespace after the mode goes only after that check.
+      if (name[mode.length] === "&") continue;
+      const path = name.slice(mode.length).trimStart();
+      if (path === "-") continue;
+      // perl opens the name as written: no ~ or glob expansion.
+      writes.push({ text: path, quoted: true, dynamic: path.includes("$") });
+    } else if (mode) continue;
+    else if (name.startsWith("|"))
+      commands.push({ text: name.slice(1), at: [args.indexOf(word)] });
+    else if (name.length > 1 && name.endsWith("|"))
+      commands.push({ text: name.slice(0, -1), at: [args.indexOf(word)] });
+  }
+  return { writes, commands };
 }
 
 export function dynamicDirectoryTarget(target: ShellWord | undefined): boolean {
