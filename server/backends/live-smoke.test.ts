@@ -34,7 +34,6 @@ import { join } from "path";
 
 import { claudeProjectDir, findCodexRolloutPath } from "../cwd-utils.ts";
 import { renderLogText, type LogText } from "../../shared/i18n/log-message.ts";
-import { CODEX_MODELS } from "../../shared/types.ts";
 import { translatorFor } from "../../shared/i18n/translate.ts";
 import { LIVE, liveEngineEnv } from "../test-support/live-gate.ts";
 import { prepareLiveCodexSignIn } from "../test-support/live-codex-signin.ts";
@@ -455,13 +454,6 @@ for (const cfg of PROVIDERS) {
     it(
       "a resume reads the system prompt it is launched with",
       async () => {
-        // Codex runs on its default model here: gpt-6-luna answers from the
-        // thread's first prompt again one turn after an update, in about 1
-        // ask in 3, also without a resume (task b083a4ad).
-        const model =
-          cfg.name === "codex"
-            ? { ...cfg, modelFamily: CODEX_MODELS[0].value }
-            : cfg;
         await prepare(cfg);
         const cwd = newCwd(cfg);
         const oldWord = `plover${randomBytes(4).toString("hex")}`;
@@ -477,7 +469,7 @@ for (const cfg of PROVIDERS) {
         // prompt the session records.
         const first = await runTurns(
           cfg,
-          openSession(model, cwd, undefined, promptWith(oldWord)),
+          openSession(cfg, cwd, undefined, promptWith(oldWord)),
           [ask],
         );
         expect(first.sessionId, told(cfg, first.turns)).not.toBe("");
@@ -493,7 +485,7 @@ for (const cfg of PROVIDERS) {
 
         const resumed = await runTurns(
           cfg,
-          openSession(model, cwd, first.sessionId, promptWith(newWord)),
+          openSession(cfg, cwd, first.sessionId, promptWith(newWord)),
           [ask],
         );
         expect(resumed.turns[0].status, told(cfg, resumed.turns)).toBe(
@@ -527,27 +519,37 @@ for (const cfg of PROVIDERS) {
         // Codex carries a changed prompt as one update in the thread's
         // rollout (task d6550a09). A second resume with the same prompt adds
         // none: an update the adapter cannot read back (a Codex rollout
-        // format change) would add a prompt copy at every resume.
+        // format change) would add a prompt copy at every resume. Its reply
+        // is not checked: one turn after an update, gpt-6-luna sometimes
+        // answers from the thread's first prompt (2 asks in 16, task
+        // 7e816f53) while the rollout is the same as in a pass.
         if (cfg.name === "codex") {
           const again = await runTurns(
             cfg,
-            openSession(model, cwd, first.sessionId, promptWith(newWord)),
+            openSession(cfg, cwd, first.sessionId, promptWith(newWord)),
             [ask],
           );
           expect(again.turns[0].status, told(cfg, again.turns)).toBe(
             "completed",
           );
-          expect(again.turns[0].text.toLowerCase()).toContain(newWord);
           const path = findCodexRolloutPath(first.sessionId, ENGINE_ENV);
           expect(path).toBeTruthy();
-          const updates = readFileSync(path!, "utf8")
+          const developerTexts = readFileSync(path!, "utf8")
             .split("\n")
             .filter((line) => line.includes('"response_item"'))
             .map((line) => JSON.parse(line) as { payload?: Item })
             .filter((entry) => entry.payload?.role === "developer")
             .flatMap((entry) => entry.payload?.content ?? [])
-            .filter((part) => part.text?.includes(newWord));
-          expect(updates).toHaveLength(1);
+            .map((part) => part.text ?? "");
+          // The launch prompt from thread/start and the one update.
+          const withOld = developerTexts.filter((text) =>
+            text.includes(oldWord),
+          );
+          const withNew = developerTexts.filter((text) =>
+            text.includes(newWord),
+          );
+          expect(withOld).toHaveLength(1);
+          expect(withNew).toHaveLength(1);
         }
       },
       TEST_TIMEOUT_MS,
