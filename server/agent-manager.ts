@@ -7070,9 +7070,6 @@ export function createAgentManager(deps: ManagerDeps) {
   // parking flush.running forever.
   async function boundedPreSessionWait<T>(
     p: Promise<T>,
-    agentId: string,
-    managed: ManagedAgent,
-    label: string,
   ): Promise<{ timedOut: false; value: T } | { timedOut: true }> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -7113,9 +7110,6 @@ export function createAgentManager(deps: ManagerDeps) {
         if (pending) {
           const waited = await boundedPreSessionWait(
             pending.promise.catch(() => {}),
-            agentId,
-            managed,
-            "pending turn",
           );
           if (waited.timedOut) {
             // The turn that owned this deferred never settled while the state
@@ -7154,9 +7148,6 @@ export function createAgentManager(deps: ManagerDeps) {
       if (managed.sessionManager.abortPromise) {
         const waited = await boundedPreSessionWait(
           managed.sessionManager.abortPromise.catch(() => {}),
-          agentId,
-          managed,
-          "abort handoff",
         );
         if (waited.timedOut) {
           run.rerun = true;
@@ -7176,12 +7167,7 @@ export function createAgentManager(deps: ManagerDeps) {
       }
       const accountCheck = alignAccount(agentId, managed);
       if (accountCheck) {
-        const checked = await boundedPreSessionWait(
-          accountCheck,
-          agentId,
-          managed,
-          "account check",
-        );
+        const checked = await boundedPreSessionWait(accountCheck);
         if (checked.timedOut) {
           run.rerun = true;
           return;
