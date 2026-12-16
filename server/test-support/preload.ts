@@ -32,6 +32,7 @@ import {
 import { _testResetStateCaches } from "../state-cache-resets.ts";
 import { takePolicyEvents } from "../policy/policy-events.ts";
 import { _testStateProbes } from "../test-state-probes.ts";
+import { watchTestFiles } from "./file-boundary.ts";
 
 // Next builds its request store once, at load, from globalThis.AsyncLocalStorage,
 // and falls back to a fake whose exit() throws. A Next server sets the global
@@ -237,6 +238,10 @@ afterAll(() => {
 // Last, so that the DOM harness's baseline holds what this preload set.
 recordStartGlobals();
 
+// After every environment change of this preload: the baseline of the
+// files that share a process (file-boundary.ts).
+const testFiles = watchTestFiles();
+
 // A test's agent managers stop after it: a backend session it left open can
 // end later, and that manager's chat line would land in the next test's state
 // (task 7a54c6a3). These hooks wrap every file's own: a manager made at a
@@ -313,8 +318,15 @@ afterEach(() => {
   );
 });
 afterAll(() => {
+  testFiles.finish();
+  const failures: string[] = [];
+  if (testFiles.leaks.length > 0)
+    failures.push(
+      `a test file left state that the next file in its process would get (put back):\n${testFiles.leaks.join("\n")}`,
+    );
   if (leftAtEnd.length > 0)
-    throw new Error(
+    failures.push(
       `the run ended with process state changed (for example a beforeAll with no afterAll):\n${leftAtEnd.join("\n")}`,
     );
+  if (failures.length > 0) throw new Error(failures.join("\n"));
 });

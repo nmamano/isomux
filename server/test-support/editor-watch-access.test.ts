@@ -7,11 +7,20 @@
 // check, not a slow poll. formal/terminals/gaps.test.ts keeps the plain room
 // revoke (WATCH_RECHECKS_ACCESS).
 
-import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  spyOn,
+} from "bun:test";
 import { rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { AgentInfo } from "../../shared/types.ts";
+import { setWatchPollMsForTests } from "../file-editor.ts";
 import * as executor from "../routes/executor.ts";
 import { getUserByName } from "../users.ts";
 import {
@@ -33,13 +42,18 @@ afterEach(async () => {
   server = null;
 });
 
-// The watch polls once a second; a deletion is confirmed on the second poll
-// that misses the file.
+// The watches here poll every 50 ms (once a second in the office); a
+// deletion is confirmed on the second poll that misses the file. The waits
+// for the owner's push end when it comes.
+const WATCH_POLL_MS = 50;
 const POLL_WAIT_MS = 2500;
 const DELETE_WAIT_MS = 4000;
-// Each watch has its own timer: give the member's one more period after the
+// Each watch has its own timer: give the member's ten more periods after the
 // owner's push.
-const EXTRA_PERIOD_MS = 1200;
+const EXTRA_PERIOD_MS = 10 * WATCH_POLL_MS;
+
+beforeAll(() => setWatchPollMsForTests(WATCH_POLL_MS));
+afterAll(() => setWatchPollMsForTests());
 
 async function send(
   srv: TestServer,

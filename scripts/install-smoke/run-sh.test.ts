@@ -48,6 +48,7 @@ case "$1 $2" in
     [[ $STUB_MODE == build-hangs ]] && { echo "stub-build-progress"; exec sleep 30; }
     cat >/dev/null; exit 0 ;;
   "image inspect") echo "sha256:0 linux/amd64" ;;
+  "cp "*/isomux.git) echo "served $(git --git-dir="$2" rev-parse --verify --quiet refs/heads/smoke)" >> "${base}/calls.log" ;;
   "run "*) [[ $STUB_MODE == checks-fail ]] && exit 1
     [[ $STUB_MODE == free-limit ]] && echo "$STUB_CHECK_LINE" ;;
 esac
@@ -67,6 +68,8 @@ exit 0`,
   // leaves a file in the bare repo, as a half-written pack would, and each
   // fetch records whether it found one. fsck exits with STUB_FSCK (0 by
   // default; 124 is what timeout returns when it stops the command).
+  // A fetch that passes fetches nothing: a real one packs the whole tree of
+  // HEAD, about a second of CPU per run. Only STUB_GIT=real-fetch runs it.
   stub(
     "git",
     `if [[ $1 == init && $STUB_GIT == init-fails ]]; then echo "fatal: stub-init-failed" >&2; exit 1; fi
@@ -78,6 +81,7 @@ if [[ $1 == -C && $3 == fetch ]]; then
     mkdir -p "$2/objects/pack"; : > "$2/objects/pack/tmp_pack_stub"
     echo "fatal: stub-try-$n inflate: data stream error" >&2; exit 128
   fi
+  [[ $STUB_GIT == real-fetch ]] || exit 0
 fi
 [[ $1 == clone ]] || exec "${GIT}" "$@"
 d="\${@: -1}/deploy/kubernetes-latest"; mkdir -p "$d"; printf '#!/bin/sh\\n' > "$d/deploy.sh"; chmod +x "$d/deploy.sh"`,
@@ -633,9 +637,17 @@ describe("run.sh serve-revision retry", () => {
     expect(r.out).toContain("stub-try-2");
   }, 60_000);
 
+  // The one case with a real fetch: the box gets a repo with this commit as
+  // its smoke branch.
   it("runs no fsck and prints no retry line when the first try passes", async () => {
-    const r = await run("passes", "installer-gate");
+    const r = await run("passes", "installer-gate", { STUB_GIT: "real-fetch" });
     expect(r.code, r.out).toBe(0);
+    const head = Bun.spawnSync(["git", "rev-parse", "HEAD"], {
+      cwd: join(import.meta.dir, "../.."),
+    })
+      .stdout.toString()
+      .trim();
+    expect(r.calls).toContain(`served ${head}`);
     expect(gitCalls(r.calls, "fetch")).toHaveLength(1);
     expect(gitCalls(r.calls, "fsck")).toEqual([]);
     expect(r.out).not.toMatch(/second try/i);

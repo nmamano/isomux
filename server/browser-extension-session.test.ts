@@ -37,6 +37,9 @@ import {
 import { BROWSER_UPLOAD_CHUNK_BYTES } from "./browser-upload";
 
 const origin = "chrome-extension://" + "a".repeat(32);
+// The sessions here wait 200 ms for work to settle (1 s in the office): ten
+// times the 20 ms a fixture's late work takes.
+const SETTLEMENT_GRACE_MS = 200;
 
 const closedError = () =>
   new Error("Target page, context or browser has been closed");
@@ -67,6 +70,10 @@ for (const phase of [
       () => "member",
       () => true,
       () => actionMs,
+      undefined,
+      undefined,
+      undefined,
+      () => SETTLEMENT_GRACE_MS,
     );
     let now = performance.now();
     const initialNow = now;
@@ -318,6 +325,7 @@ async function gateSession(
     pageAnswer === undefined ? undefined : () => pageAnswer,
     // No wait between page loads: these tests are about the gate.
     { gapMs: () => 0 },
+    () => SETTLEMENT_GRACE_MS,
   );
   // Page commands that reached the extension, by CDP method.
   const reached: string[] = [];
@@ -1469,6 +1477,10 @@ test("queued browser work cannot cross Off into a replacement tab offer", async 
     () => "member",
     () => true,
     () => 500,
+    undefined,
+    undefined,
+    undefined,
+    () => SETTLEMENT_GRACE_MS,
   );
   try {
     const { code } = store.pair("member");
@@ -1552,6 +1564,10 @@ test("connected extension without an offered tab rejects agent actions without c
     () => "member",
     () => true,
     () => 500,
+    undefined,
+    undefined,
+    undefined,
+    () => SETTLEMENT_GRACE_MS,
   );
   try {
     const { code } = store.pair("member");
@@ -1607,6 +1623,10 @@ test("agents learn which of their manager's browsers is out of date", async () =
     (agent) => owners[agent],
     () => true,
     () => 500,
+    undefined,
+    undefined,
+    undefined,
+    () => SETTLEMENT_GRACE_MS,
   );
   // An extension socket as the server opens one, paired by its hello.
   const connect = (member: string, name: string, extra: object) => {
@@ -1712,6 +1732,10 @@ test("the out-of-date line for a store browser differs from the unpacked one, an
     (agent) => `member-${agent}`,
     () => true,
     () => 500,
+    undefined,
+    undefined,
+    undefined,
+    () => SETTLEMENT_GRACE_MS,
   );
   const connect = (member: string, name: string, extra: object) => {
     const ws = {
@@ -1815,6 +1839,9 @@ async function timeoutSessionFixture(
     opts.pageAnswer === undefined ? undefined : () => opts.pageAnswer!,
     // No wait between page loads: these tests are about timeouts.
     { gapMs: () => 0 },
+    // The watchdog case is about the office's grace: its work settles at
+    // 1.2 s, after the watchdog and within the grace.
+    () => (held === "watchdog" ? 1000 : SETTLEMENT_GRACE_MS),
   );
   const { code } = store.pair("member");
   const { credential } = store.redeem(code, origin, () => true);
@@ -2658,6 +2685,10 @@ test("Playwright initialization timeout retains the offer while outstanding init
     () => "member",
     () => true,
     () => 20,
+    undefined,
+    undefined,
+    undefined,
+    () => SETTLEMENT_GRACE_MS,
   );
   const diagnostics = spyOn(console, "info").mockImplementation(() => {});
   // Model Playwright's initialization failure only after a real CDP command

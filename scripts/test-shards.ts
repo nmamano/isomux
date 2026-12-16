@@ -4,6 +4,8 @@
 //
 // Processes do not share state: the preload gives each one its own ISOMUX_HOME
 // and app port block, and control-plane/testing/pg.ts names its schemas by run.
+// Some files share a process (plan, below); the preload prints each file's
+// time there, as this runner does for each process.
 import {
   closeSync,
   mkdtempSync,
@@ -80,9 +82,49 @@ export function workerCount(threads = availableParallelism()): number {
 // (287 files, 180 s on a loaded 8-thread box, 2026-11-02; no file got slower
 // later in the process). The first UI file of each DOM process loads the
 // graph inside its 5 s cap, so a cap red in that file can be the cold start.
+const DOM_FILE = /\.dom\.test\.[a-z]+$/;
+
+// The server/test-support files share processes too. Each loads the server's
+// module graph for a few fast tests: 8 of them took 24.8 s in a process each
+// and 10.2 s in one (2026-12-16). A file's process comes from a hash of its
+// own path, so adding or removing a file changes no other file's process
+// mates, and a file that leaks into another shows on the merge that put them
+// together. The preload puts back the environment and the clock a file leaves
+// for the next one and fails the process (server/test-support/file-boundary.ts).
 // Every other file gets a process of its own, so a slow file never waits
 // behind others.
-const DOM_FILE = /\.dom\.test\.[a-z]+$/;
+const SHARED_FILE = /^server\/test-support\/[^/]+\.test\.ts$/;
+
+/**
+ * Set for the shared processes, where a file that leaves state for the next
+ * one fails the run (server/test-support/file-boundary.ts). Elsewhere (a
+ * gate, a `bun test` of several files) it is put back and printed.
+ */
+export const SHARED_PROCESS_ENV = "ISOMUX_TEST_SHARED_PROCESS";
+
+/** The processes the shared files are hashed into: about 8 files each. */
+export const SHARED_PROCESSES = 48;
+
+/**
+ * Shared files that keep a process of their own, each with the leak seen in
+ * a shared process.
+ */
+export const SHARED_EXCLUDED: Record<string, string> = {};
+
+/** The shared process of a file: FNV-1a of its path, mod SHARED_PROCESSES. */
+export function sharedProcessOf(file: string): number {
+  let hash = 0x811c9dc5;
+  for (const byte of new TextEncoder().encode(file)) {
+    hash ^= byte;
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash % SHARED_PROCESSES;
+}
+
+/** Whether a file runs in a shared process. */
+export function shared(file: string): boolean {
+  return SHARED_FILE.test(file) && !(file in SHARED_EXCLUDED);
+}
 
 // These files rebuild site/docs (build-docs deletes the directory first),
 // so in two processes at once one reads pages the other has just removed
@@ -105,7 +147,9 @@ export const DOM_FILES_PER_PROCESS = 72;
 /**
  * The files of each process, the DOM processes first: they are the longest.
  * The DOM files are dealt round-robin in input order, so the files of one
- * directory, which often cost the same, spread over the processes.
+ * directory, which often cost the same, spread over the processes. Then the
+ * docs group, the shared processes and every other file alone. Within a
+ * process the files are sorted.
  */
 export function plan(files: string[], workers: number): string[][] {
   const domFiles = files.filter((file) => DOM_FILE.test(file));
@@ -117,10 +161,16 @@ export function plan(files: string[], workers: number): string[][] {
     domFiles.filter((_, index) => index % count === process),
   );
   const docs = files.filter((file) => DOCS_BUILD_FILES.includes(file));
+  const sharedFiles = files.filter((file) => shared(file));
+  const byHash = Array.from({ length: SHARED_PROCESSES }, (_, process) =>
+    sharedFiles.filter((file) => sharedProcessOf(file) === process).sort(),
+  ).filter((group) => group.length > 0);
   const rest = files
-    .filter((file) => !DOM_FILE.test(file) && !docs.includes(file))
+    .filter(
+      (file) => !DOM_FILE.test(file) && !docs.includes(file) && !shared(file),
+    )
     .map((file) => [file]);
-  return [...dom, ...(docs.length > 0 ? [docs] : []), ...rest];
+  return [...dom, ...(docs.length > 0 ? [docs] : []), ...byHash, ...rest];
 }
 
 export type Counts = {
@@ -279,6 +329,9 @@ async function runFiles(
     exitCode = await Bun.spawn(["bun", "test", ...files.map((f) => `./${f}`)], {
       stdout: fd,
       stderr: fd,
+      env: files.some(shared)
+        ? { ...process.env, [SHARED_PROCESS_ENV]: "1" }
+        : process.env,
     }).exited;
   } finally {
     closeSync(fd);

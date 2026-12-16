@@ -572,6 +572,12 @@ export interface FileWatcher {
 }
 
 const WATCH_POLL_MS = 1000;
+let watchPollMs = WATCH_POLL_MS;
+
+/** Tests only: the poll period of watches installed after the call. */
+export function setWatchPollMsForTests(ms: number = WATCH_POLL_MS): void {
+  watchPollMs = ms;
+}
 
 // How many CONSECUTIVE polls must see the path missing before the watch
 // declares it deleted. Atomic rename-replace (how agent tooling saves) never
@@ -644,7 +650,7 @@ export function watchFile(
       mtime: Math.floor(st.mtimeMs),
       rev: noteSig(absPath, s),
     });
-  }, WATCH_POLL_MS);
+  }, watchPollMs);
   // Don't let watch timers hold the process open on shutdown.
   timer.unref?.();
   return { timer };
@@ -702,7 +708,7 @@ function watchOnHost(
           }
         },
       );
-    }, WATCH_POLL_MS),
+    }, watchPollMs),
   };
   watcher.timer.unref?.();
   return watcher;

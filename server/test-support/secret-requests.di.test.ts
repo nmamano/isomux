@@ -37,14 +37,13 @@ import {
 
 // An office agent running this suite has its own GH_TOKEN stand-in and proxy
 // variables in the host env; the manager would hand them to the fake session.
-for (const name of [
-  "GH_TOKEN",
-  "HTTPS_PROXY",
-  "https_proxy",
-  "HTTP_PROXY",
-  "http_proxy",
-])
-  delete process.env[name];
+// The afterAll at the end gives them back to the files after this one.
+const hostEnv = Object.fromEntries(
+  ["GH_TOKEN", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"].map(
+    (name) => [name, process.env[name]],
+  ),
+);
+for (const name of Object.keys(hostEnv)) delete process.env[name];
 
 const VALUE = "ghp_FAKEdiaskFAKEdiaskFAKEdiaskFAKEdiask0";
 const KEY = Buffer.alloc(32, 9);
@@ -488,5 +487,9 @@ it("an outcome during a turn waits as a notice, on disk too, and goes out as the
 });
 
 // Later files in the same bun process: none of this file's members or their
-// files on disk (task 3a93528c).
-afterAll(() => resetStateRoot(STATE_ROOT));
+// files on disk (task 3a93528c), and the host env as it was.
+afterAll(() => {
+  resetStateRoot(STATE_ROOT);
+  for (const [name, value] of Object.entries(hostEnv))
+    if (value !== undefined) process.env[name] = value;
+});

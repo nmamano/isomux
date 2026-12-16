@@ -242,6 +242,9 @@ export interface OpenCodeSupervisorOptions {
   config?: Record<string, unknown>;
   serverCwd?: string;
   idleShutdownMs?: number;
+  // Tests only: how long a stop waits after the SIGTERM before it kills the
+  // server's tree (3 s in the office).
+  stopGraceMsForTests?: number;
   launchEnv?: Record<string, string | undefined>;
   // A models.dev-shaped catalog file the server reads in place of models.dev,
   // with no fetch: for tests and offline use. Production needs the real one.
@@ -327,6 +330,7 @@ export class OpenCodeSupervisor {
   private configRevision: string;
   private readonly serverCwd: string;
   private readonly idleShutdownMs: number;
+  private readonly stopGraceMsForTests: number | undefined;
   private launchEnv: Record<string, string | undefined>;
   private readonly modelsCatalog: string | undefined;
   private environmentRevision: string;
@@ -364,6 +368,7 @@ export class OpenCodeSupervisor {
     this.configRevision = this.computeConfigRevision(this.config);
     this.serverCwd = options.serverCwd ?? AGENT_ROOT;
     this.idleShutdownMs = options.idleShutdownMs ?? OPENCODE_IDLE_SHUTDOWN_MS;
+    this.stopGraceMsForTests = options.stopGraceMsForTests;
     this.launchEnv = options.launchEnv ?? {};
     this.modelsCatalog = options.modelsCatalog;
     this.environmentRevision = options.environmentRevision ?? "default";
@@ -803,6 +808,10 @@ export class OpenCodeSupervisor {
         OPENCODE_SERVER_ACTION: "stop",
         OPENCODE_PROFILE_DIR: this.profileDir,
         OPENCODE_SERVER_RECORD: this.recordPath,
+        ISOMUX_TEST_OPENCODE_STOP_GRACE_MS:
+          this.stopGraceMsForTests === undefined
+            ? undefined
+            : String(this.stopGraceMsForTests),
       },
       output: "ignore",
     });

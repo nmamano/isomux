@@ -55,6 +55,12 @@ const CODEX_LAUNCH_FAILED_MESSAGE = `Isomux's bundled Codex CLI failed to launch
 // subprocess group. Long enough for a healthy process to flush and exit, short
 // enough that a hung (mid-turn) process is reclaimed promptly.
 export const CODEX_KILL_GRACE_MS = 2000;
+let killGraceMs = CODEX_KILL_GRACE_MS;
+
+// Tests shorten the grace; null restores the default.
+export function setCodexKillGraceMsForTests(ms: number | null): void {
+  killGraceMs = ms ?? CODEX_KILL_GRACE_MS;
+}
 
 // How often the end of a group is checked during its grace.
 const GROUP_POLL_MS = 25;
@@ -879,7 +885,7 @@ export class JsonRpcLiteClient {
     // whole group - launcher AND the native codex grandchild - without
     // depending on the launcher forwarding signals.
     child.signalGroup("SIGTERM");
-    const deadline = Date.now() + CODEX_KILL_GRACE_MS;
+    const deadline = Date.now() + killGraceMs;
     while (Date.now() < deadline) {
       await Bun.sleep(Math.min(GROUP_POLL_MS, deadline - Date.now()));
       if (groupGone()) return;

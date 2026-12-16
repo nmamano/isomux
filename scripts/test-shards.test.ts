@@ -3,6 +3,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -14,12 +15,16 @@ import {
   DOCS_BUILD_FILES,
   DOM_FILES_PER_PROCESS,
   MAX_WORKERS,
+  SHARED_EXCLUDED,
+  SHARED_PROCESSES,
   STALL_LINE,
   STALL_MARK,
   failed,
   parseCounts,
   plan,
   ranDuringStall,
+  shared,
+  sharedProcessOf,
   stallLine,
   stallLines,
   testFiles,
@@ -447,6 +452,145 @@ it("runs the DOM processes first, then the docs group, then every other file alo
     DOCS_BUILD_FILES,
     ...rest.map((file) => [file]),
   ]);
+});
+
+const sharedFiles = (count: number, from = 0) =>
+  Array.from(
+    { length: count },
+    (_, i) =>
+      `server/test-support/s${String(from + i).padStart(4, "0")}.test.ts`,
+  );
+// The processes of the shared files among a plan's processes, by file.
+const mates = (processes: string[][]) =>
+  new Map(
+    processes
+      .filter((files) => files[0]!.startsWith("server/test-support/"))
+      .flatMap((files) => files.map((file) => [file, files] as const)),
+  );
+
+it("puts each server/test-support file in the process its own path hashes to, sorted", () => {
+  const files = sharedFiles(200);
+  const processes = plan([...files].reverse(), 8);
+  // The enabling condition: the files spread over most processes, with
+  // several files in some.
+  expect(processes.length).toBeGreaterThan(SHARED_PROCESSES / 2);
+  expect(processes.some((group) => group.length > 1)).toBe(true);
+  expect(processes.flat().sort()).toEqual(files);
+  for (const group of processes) {
+    expect(group).toEqual([...group].sort());
+    expect(new Set(group.map(sharedProcessOf)).size).toBe(1);
+  }
+  expect(
+    new Set(processes.map((group) => sharedProcessOf(group[0]!))).size,
+  ).toBe(processes.length);
+});
+
+it("keeps every other file's process mates when a shared file comes or goes", () => {
+  // 96 files: one more or one fewer changes the file count over 8, so a
+  // process count taken from the file count would move files too.
+  const before = sharedFiles(96);
+  const was = mates(plan(before, 8));
+  const prefix = "server/test-support/";
+  const changes: ({ add: string } | { remove: string })[] = [
+    // A new file that sorts first, one in the middle and one last: a place
+    // taken from the file's position in the list moves the files after it.
+    { add: `${prefix}a.test.ts` },
+    { add: `${prefix}s0047a.test.ts` },
+    { add: `${prefix}z.test.ts` },
+    { remove: before[0]! },
+    { remove: before[47]! },
+  ];
+  let joined = 0;
+  for (const change of changes) {
+    const after =
+      "add" in change
+        ? [...before, change.add].sort()
+        : before.filter((file) => file !== change.remove);
+    const now = mates(plan(after, 8));
+    const moved = "add" in change ? change.add : change.remove;
+    for (const file of before) {
+      if (file === moved) continue;
+      expect(
+        now.get(file)!.filter((mate) => mate !== moved),
+        file,
+      ).toEqual(was.get(file)!.filter((mate) => mate !== moved));
+    }
+    if ("add" in change && now.get(change.add)!.length > 1) joined++;
+  }
+  // The enabling condition: a new file joined a process of earlier files.
+  expect(joined).toBeGreaterThan(0);
+});
+
+it("runs the shared processes after the docs group and before the files alone", () => {
+  const dom = domFiles(2);
+  const shared = sharedFiles(3);
+  const alone = ["server/a.test.ts", "server/test-support/x/y.test.ts"];
+  const processes = plan(
+    [...dom, ...DOCS_BUILD_FILES, ...shared, ...alone].sort(),
+    8,
+  );
+  const kind = (files: string[]): string =>
+    files[0]!.endsWith(".dom.test.tsx")
+      ? "dom"
+      : files[0] === DOCS_BUILD_FILES[0]
+        ? "docs"
+        : shared.includes(files[0]!)
+          ? "shared"
+          : "alone";
+  const sharedProcesses = new Set(shared.map(sharedProcessOf)).size;
+  expect(processes.map(kind)).toEqual([
+    "dom",
+    "docs",
+    ...Array<string>(sharedProcesses).fill("shared"),
+    "alone",
+    "alone",
+  ]);
+});
+
+it("runs an excluded shared file alone, and names a reason for each", () => {
+  for (const [file, reason] of Object.entries(SHARED_EXCLUDED)) {
+    expect(file).toMatch(/^server\/test-support\/[^/]+\.test\.ts$/);
+    expect(reason.trim()).not.toBe("");
+  }
+  // A file whose process has other files: excluded, it leaves them.
+  const files = sharedFiles(96);
+  const excluded = files.find(
+    (file) =>
+      files.filter((mate) => sharedProcessOf(mate) === sharedProcessOf(file))
+        .length > 1,
+  )!;
+  expect(plan(files, 8)).not.toContainEqual([excluded]);
+  SHARED_EXCLUDED[excluded] = "a leak seen in a shared process";
+  try {
+    const processes = plan(files, 8);
+    expect(processes).toContainEqual([excluded]);
+    expect(processes.flat().sort()).toEqual(files);
+  } finally {
+    delete SHARED_EXCLUDED[excluded];
+  }
+});
+
+// A mock.module stays for every later file of the process; the preload's
+// put-back at each file's start (server/test-support/file-boundary.ts) does
+// not undo it.
+it("keeps each server/test-support file that calls mock.module out of the shared processes", () => {
+  const dir = join(import.meta.dir, "../server/test-support");
+  const files = readdirSync(dir)
+    .map((name) => `server/test-support/${name}`)
+    .filter((file) => shared(file));
+  expect(files.length).toBeGreaterThan(SHARED_PROCESSES);
+  const mocking = files.filter((file) =>
+    /\bmock\.module\s*\(/.test(
+      readFileSync(
+        join(dir, file.slice("server/test-support/".length)),
+        "utf8",
+      ),
+    ),
+  );
+  expect(
+    mocking,
+    "a mock.module reaches the other files of its shared process: add each file to SHARED_EXCLUDED in scripts/test-shards.ts, with that reason",
+  ).toEqual([]);
 });
 
 it("starts no DOM process when there are no DOM files", () => {

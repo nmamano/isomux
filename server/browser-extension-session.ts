@@ -606,6 +606,7 @@ export class ExtensionBrowserSessions {
     private fenceCeiling: () => number = () => FENCE_CEILING_MS,
     private pageAnswer: () => number = () => PAGE_ANSWER_MS,
     pace: BrowserPace = {},
+    private settlementGrace: () => number = () => SETTLEMENT_GRACE_MS,
   ) {
     this.pace = { ...DEFAULT_PACE, ...pace };
   }
@@ -989,7 +990,7 @@ export class ExtensionBrowserSessions {
       await Promise.race([
         connection.drain(grant),
         new Promise<void>((resolve) => {
-          drainTimer = setTimeout(resolve, SETTLEMENT_GRACE_MS);
+          drainTimer = setTimeout(resolve, this.settlementGrace());
         }),
       ]);
       clearTimeout(drainTimer);
@@ -1025,7 +1026,7 @@ export class ExtensionBrowserSessions {
       await Promise.race([
         old.browser.close().catch(() => {}),
         new Promise<void>((resolve) => {
-          closeTimer = setTimeout(resolve, SETTLEMENT_GRACE_MS);
+          closeTimer = setTimeout(resolve, this.settlementGrace());
         }),
       ]);
       clearTimeout(closeTimer);
@@ -2023,7 +2024,7 @@ export class ExtensionBrowserSessions {
       // that never settles fences it only until the ceiling.
       const fence = connection.fence(
         grant,
-        SETTLEMENT_GRACE_MS + this.fenceCeiling(),
+        this.settlementGrace() + this.fenceCeiling(),
         () => {
           diagnostic("fence_ceiling");
           this.retire(key, connection, grant, "fence_ceiling");
@@ -2041,7 +2042,7 @@ export class ExtensionBrowserSessions {
       await Promise.race([
         settled,
         new Promise<void>((resolve) => {
-          grace = setTimeout(resolve, SETTLEMENT_GRACE_MS);
+          grace = setTimeout(resolve, this.settlementGrace());
         }),
       ]);
       clearTimeout(grace);
@@ -2063,7 +2064,8 @@ export class ExtensionBrowserSessions {
                 timedOut = true;
                 resolve(timedOutResult());
               },
-              Math.max(0, deadline - performance.now()) + SETTLEMENT_GRACE_MS,
+              Math.max(0, deadline - performance.now()) +
+                this.settlementGrace(),
             );
           }),
         ]);

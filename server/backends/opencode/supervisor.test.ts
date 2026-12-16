@@ -215,18 +215,24 @@ function gateConfig(
   };
 }
 
+// The stop's wait after the SIGTERM in the kill cases, which are not about
+// its length (3 s in the office).
+const STOP_GRACE_MS = 1000;
+
 function makeSupervisor(
   path: string,
   config?: Record<string, unknown>,
   idleShutdownMs = 1000,
   launchEnv: Record<string, string | undefined> = {},
   binary?: string,
+  stopGraceMsForTests?: number,
 ) {
   const supervisor = new OpenCodeSupervisor({
     profileDir: join(path, "profile"),
     serverCwd: path,
     config,
     idleShutdownMs,
+    stopGraceMsForTests,
     // Never the OS user's real OpenCode folder: a missing one is left out.
     launchEnv: {
       OPENCODE_CONFIG_DIR: join(path, "member-opencode"),
@@ -4123,7 +4129,15 @@ const { spawn } = await import("node:child_process");
 const tool = spawn("sh", ["-c", "dd if=/dev/zero bs=${blockMb}M count=2 status=none | sleep 30"], { stdio: "ignore", detached: true });
 appendFileSync(${JSON.stringify(children)}, tool.pid + "\\n");`,
     );
-    const supervisor = makeSupervisor(path, undefined, 1000, {}, binary);
+    // The kill follows the SIGTERM by 1 s here (3 s in the office).
+    const supervisor = makeSupervisor(
+      path,
+      undefined,
+      1000,
+      {},
+      binary,
+      STOP_GRACE_MS,
+    );
     const lease = await supervisor.acquire();
     const [shell] = (await launches(children)).map(Number);
     strays.push(shell);
@@ -4191,8 +4205,8 @@ appendFileSync(${JSON.stringify(children)}, tool.pid + "\\n");`,
       const padded = join(path, "padded");
       const padding = 200;
       const marker = `0.000${process.pid}${Date.now() % 1_000_000}`;
-      // From 2 s on: about 1 s before the kill, which follows the SIGTERM
-      // by 3 s.
+      // From 0.5 s on: about 0.5 s before the kill, which follows the
+      // SIGTERM by 1 s here (STOP_GRACE_MS).
       const churn = `setTimeout(() => {
   const live = [];
   (function next() {
@@ -4202,7 +4216,7 @@ appendFileSync(${JSON.stringify(children)}, tool.pid + "\\n");`,
     if (live.length > 3) live.shift().kill("SIGKILL");
     setImmediate(next);
   })();
-}, 2_000);`;
+}, 500);`;
       const tool = `const { spawn } = require("node:child_process");
 const { appendFileSync } = require("node:fs");
 process.on("SIGTERM", () => {});
@@ -4243,7 +4257,14 @@ spawn(process.execPath, ["-e", ${JSON.stringify(tool)}], { stdio: "ignore", deta
         { stdio: "ignore", detached: true },
       );
       try {
-        const supervisor = makeSupervisor(path, undefined, 1000, {}, binary);
+        const supervisor = makeSupervisor(
+          path,
+          undefined,
+          1000,
+          {},
+          binary,
+          STOP_GRACE_MS,
+        );
         const lease = await supervisor.acquire();
         const deadline = Date.now() + 5_000;
         while (!existsSync(padded) && Date.now() < deadline)

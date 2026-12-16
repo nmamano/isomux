@@ -6,7 +6,7 @@
 // The process cases run in a real subprocess: the subprocess gets the stop
 // signal and must die by it, which would stop the test runner in-process.
 
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, onTestFinished, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
@@ -22,6 +22,7 @@ import {
   CODEX_KILL_GRACE_MS,
   JsonRpcLiteClient,
   liveCodexClientCount,
+  setCodexKillGraceMsForTests,
   stopAllCodexClients,
 } from "./client.ts";
 import { groupAlive, killGroup } from "../../test-support/fake-codex-group.ts";
@@ -32,6 +33,9 @@ const STOP_MODULE = `${import.meta.dir}/../../server-stop.ts`;
 // Far past a green run (about 2.5 s: the grace of a group that ignores
 // SIGTERM, plus the subprocess start).
 const HANG_MS = 8_000;
+
+// The grace of the cases that are not about its length (2 s in the office).
+const SHORT_GRACE_MS = 300;
 
 const dirs: string[] = [];
 
@@ -197,6 +201,7 @@ describe("the office's stop ends its Codex App Servers", () => {
       dir,
       fake,
       `
+      codex.setCodexKillGraceMsForTests(${SHORT_GRACE_MS});
       const live = client("ignore", ${JSON.stringify(join(dir, "home-live"))});
       await live.start();
       // Its launcher exits on its own and leaves its worker in the group.
@@ -218,6 +223,9 @@ describe("the office's stop ends its Codex App Servers", () => {
       dir,
       fake,
       `
+      // The signal comes some 150 ms into the close's grace: the grace
+      // must outlast it, also on a loaded box.
+      codex.setCodexKillGraceMsForTests(1000);
       const closing = client("ignore", ${JSON.stringify(join(dir, "home-closing"))});
       await closing.start();
       await new Promise((resolve) => setTimeout(resolve, 150));
@@ -307,6 +315,8 @@ describe("stopAllCodexClients", () => {
   }, 10_000);
 
   test("a launcher that exits on its own leaves no group behind while the office runs", async () => {
+    setCodexKillGraceMsForTests(SHORT_GRACE_MS);
+    onTestFinished(() => setCodexKillGraceMsForTests(null));
     const { dir, fake } = scratch();
     const client = fakeClient(dir, fake, "self-exit", join(dir, "home"));
     const launcherExit = new Promise<void>((resolve) =>
@@ -320,6 +330,6 @@ describe("stopAllCodexClients", () => {
     expect(groupAlive(pgid)).toBe(true);
 
     // No close() and no stop: the client ends the group itself.
-    expect(await goneWithin(pgid, CODEX_KILL_GRACE_MS + 1_000)).toBe(true);
+    expect(await goneWithin(pgid, SHORT_GRACE_MS + 1_000)).toBe(true);
   }, 10_000);
 });

@@ -72,6 +72,10 @@ interface ServerRecord {
 const profileDir = required("OPENCODE_PROFILE_DIR");
 const recordPath = required("OPENCODE_SERVER_RECORD");
 const action = process.env.OPENCODE_SERVER_ACTION ?? "start";
+// How long a stop waits after the SIGTERM before it kills the tree. Only a
+// test shortens it (OpenCodeSupervisorOptions.stopGraceMsForTests).
+const stopGraceMs =
+  Number(process.env.ISOMUX_TEST_OPENCODE_STOP_GRACE_MS) || 3_000;
 // macOS has no flock CLI, so there the supervisor asks this helper to take the
 // record lock itself, before it reads or writes the record. Linux runs the
 // helper under flock(1) instead.
@@ -205,7 +209,7 @@ async function stop(record: ServerRecord): Promise<void> {
     } catch {}
     // 2.1.4 took up to 1.14 s to exit on SIGTERM with 16 turns (gate P7b),
     // and it stops its own shell tools on the way out.
-    if (await exited(record, 3_000)) return;
+    if (await exited(record, stopGraceMs)) return;
   }
   // Also reached when an isolated server did not exit in time.
   // 2.1.4 starts each shell tool as the leader of its own process group
@@ -251,7 +255,7 @@ async function stopIsolated(record: ServerRecord): Promise<boolean> {
     (hop) => hop.parentPid === record.pid,
   );
   signalIsolated(record.pid, "SIGTERM", "command");
-  if (!(await exited(record, 3_000))) return false;
+  if (!(await exited(record, stopGraceMs))) return false;
   if (!init) return true;
   signalIfSame(init.pid, init.pid, init.startTicks, "SIGKILL");
   return exited(init, 2_000);

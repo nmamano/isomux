@@ -1392,7 +1392,9 @@ describe("provider auth affordances", () => {
               dir,
             });
             await h.mgr.sendMessage(h.agentId, command, "tester");
-            await h.settled();
+            // This path writes its line and returns before the command
+            // would be written (server/agent-auth.ts), and skips the account
+            // check that h.settled() waits for.
             await settle(() =>
               h.mgr
                 .getAgentLogs(h.agentId)
