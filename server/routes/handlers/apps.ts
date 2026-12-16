@@ -390,8 +390,10 @@ function toWire(
   shortUrl: string | null,
 ): AppWire {
   const { state, restartCount, startError } = runtime ?? UNKNOWN_RUNTIME;
+  // The run intent stays in the record: the boot reads it, no client does.
+  const { shouldRun: _intent, ...shown } = record;
   return {
-    ...record,
+    ...shown,
     state,
     restartCount,
     ...(startError ? { startError } : {}),
@@ -1143,14 +1145,24 @@ export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
     // rewrites the unit and restarts what was running.)
     // start and restart also take the app out of the archive: a member who
     // runs an app again wants it back on the page.
-    "apps.start": actionHandler(deps, (name) => deps.start(name), true),
-    "apps.stop": actionHandler(deps, (name) => deps.stop(name), false),
-    "apps.restart": actionHandler(deps, (name) => deps.restart(name), true),
+    // Each also records the run intent (AppRecord.shouldRun): a restore onto
+    // a new box starts the apps whose record says they should run.
+    "apps.start": actionHandler(deps, (name) => deps.start(name), {
+      unarchives: true,
+      shouldRun: true,
+    }),
+    "apps.stop": actionHandler(deps, (name) => deps.stop(name), {
+      shouldRun: false,
+    }),
+    "apps.restart": actionHandler(deps, (name) => deps.restart(name), {
+      unarchives: true,
+      shouldRun: true,
+    }),
 
     // Asks every open widget of the app to reload it once it serves (task
     // d7ac4f73): the agent decides when the member sees a change.
     // No supervisor verb: the app's process is left alone.
-    "apps.reload": actionHandler(deps, (name) => requestAppReload(name), false),
+    "apps.reload": actionHandler(deps, (name) => requestAppReload(name), {}),
 
     // A shared flag that moves a stopped app out of the way on the Apps page.
     // A running app cannot be archived: it would be hidden while it serves.
@@ -1369,7 +1381,9 @@ function announced(what: string, send: () => void): void {
 function actionHandler(
   deps: AppsDeps,
   act: (name: string) => void,
-  unarchives: boolean,
+  // unarchives: the verb takes the app out of the archive. shouldRun: the
+  // run intent the verb records; absent leaves it.
+  after: { unarchives?: boolean; shouldRun?: boolean },
 ): RouteHandler {
   return (ctx) => {
     const refused = refuseUnsupportedHost(deps);
@@ -1380,15 +1394,19 @@ function actionHandler(
       // A throw here escapes to renderRegistryError, so nothing is announced -
       // a verb that failed changed nothing to tell anyone about.
       act(record.name);
-      if (unarchives && record.archived === true) {
-        // AFTER the verb, which has happened: a failure to clear the flag must
-        // not turn a start that worked into an error. The app shows as running
-        // whatever the flag says, and the next start clears it.
+      const patch: { archived?: false; shouldRun?: boolean } = {};
+      if (after.unarchives && record.archived === true) patch.archived = false;
+      if (after.shouldRun !== undefined && record.shouldRun !== after.shouldRun)
+        patch.shouldRun = after.shouldRun;
+      if (Object.keys(patch).length > 0) {
+        // AFTER the verb, which has happened: a failure to write the record
+        // must not turn a start that worked into an error. The app shows as
+        // running whatever the record says, and the next verb writes it.
         try {
-          record = deps.update(record.name, { archived: false }) ?? record;
+          record = deps.update(record.name, patch) ?? record;
         } catch (err) {
           console.error(
-            `[apps] "${record.name}" started but is still archived:`,
+            `[apps] "${record.name}" changed but its record was not updated:`,
             err,
           );
         }
@@ -1426,8 +1444,17 @@ function archiveHandler(deps: AppsDeps, archived: boolean): RouteHandler {
           "Isomux cannot tell whether the app is running. Stop the app first, then archive it, or delete it.",
         );
       }
-      if ((record.archived === true) !== archived) {
-        const after = deps.update(record.name, { archived });
+      // Archive says "do not run": it clears the run intent too, so a
+      // restore onto a new box does not start an app hidden on the page (a
+      // failed app can be archived). Unarchive leaves the intent alone.
+      if (
+        (record.archived === true) !== archived ||
+        (archived && record.shouldRun !== false)
+      ) {
+        const after = deps.update(record.name, {
+          archived,
+          ...(archived ? { shouldRun: false } : {}),
+        });
         if (!after) return fail(404, "not_found");
         record = after;
       }

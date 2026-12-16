@@ -11,7 +11,7 @@
 //   her pack does not allow stops.
 import { afterAll, afterEach, describe, expect, it } from "bun:test";
 import { resetStateRoot } from "./temp-state.ts";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createMember, updateUserById } from "../users.ts";
 import { mintAgentToken } from "../identity/tokens.ts";
@@ -257,6 +257,56 @@ describe("at her runner's connect", () => {
     expect(
       supervisor.calls.slice(before).filter((c) => c === "stop:alice-pack"),
     ).toEqual(["stop:alice-pack"]);
+  });
+
+  // Task e921f24d. Her units live in her own systemd folder, so a restore
+  // onto a new box finds none; her apps meant to run start at her runner's
+  // connect, and a record from before the run intent gets one there.
+  // MUTANTS: reconcileMemberApps without the start (dies: no install); the
+  // no-unit list read after the token pass (dies the same way); without the
+  // seed (dies: absent).
+  it("starts her app meant to run that has no unit, and seeds her record with none", async () => {
+    const o = await office();
+    for (const name of ["alice-new", "alice-rest", "alice-old"]) {
+      const reg = await o.call("POST", "/api/apps", {
+        name,
+        command: "bun run serve.ts",
+        cwd: "~",
+      });
+      expect(reg.status).toBe(201);
+    }
+    expect((await o.call("POST", "/api/apps/alice-rest/stop")).status).toBe(
+      200,
+    );
+    const supervisor = o.hers.supervisor!;
+    // A new box: none of her units, tokens or launchers.
+    for (const name of ["alice-new", "alice-rest"]) {
+      supervisor.unitFiles.delete(name);
+      supervisor.installed.delete(name);
+      supervisor.tokenFiles.delete(name);
+      supervisor.unitsInjectingToken.delete(name);
+      supervisor.unitsInjectingSecrets.delete(name);
+      supervisor.setRuntime(name, { state: "unknown", restartCount: 0 });
+    }
+    // alice-old keeps its unit and runs; its record is from before.
+    const file = join(STATE_ROOT, "apps", "apps.json");
+    const raw = JSON.parse(readFileSync(file, "utf8")) as {
+      apps: { name: string; shouldRun?: boolean }[];
+    };
+    for (const app of raw.apps)
+      if (app.name === "alice-old") delete app.shouldRun;
+    writeFileSync(file, JSON.stringify(raw));
+    expect(appRegistry.get("alice-old")).not.toHaveProperty("shouldRun");
+    expect(appRegistry.get("alice-new")?.shouldRun).toBe(true);
+    expect(appRegistry.get("alice-rest")?.shouldRun).toBe(false);
+
+    const before = supervisor.calls.length;
+    expect(await connectMemberHost(o.alice)).toBe(true);
+    expect(
+      supervisor.calls.slice(before).filter((c) => c.startsWith("install:")),
+    ).toEqual(["install:alice-new"]);
+    expect(supervisor.unitFiles.has("alice-rest")).toBe(true);
+    expect(appRegistry.get("alice-old")?.shouldRun).toBe(true);
   });
 });
 

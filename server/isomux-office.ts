@@ -414,6 +414,11 @@ import {
   reconcileAppLaunchers,
   restartFailedApps,
 } from "./app-launcher-reconcile.ts";
+import {
+  appsWithoutUnit,
+  seedRunIntent,
+  startWantedApps,
+} from "./app-run-intent.ts";
 import { reconcileAppUrls } from "./app-url-reconcile.ts";
 import { memoryAccessDeps, memoryHandlers } from "./routes/handlers/memory.ts";
 import { memoryStore, isSafeScopeId, versionOf } from "./memory-store.ts";
@@ -3447,13 +3452,16 @@ function reconcileMemberApps(userId: string): void {
   appSupervisor.forget(userId);
   const theirs = (app: AppRecord) => app.userId === userId;
   if (!appRegistry.list().some(theirs)) return;
+  const noUnit = appsWithoutUnitAtBoot(theirs);
   const failedApps = reconcileAppLaunchersAtBoot(theirs);
   reconcileAppTokensAtBoot(theirs);
   reconcileAppUrlsAtBoot(theirs);
   appSecrets.syncNow({ boot: true });
   stopAppsThatMayNotRun(theirs);
   restartAppsWithLostLaunchers(failedApps);
+  startWantedAppsAtBoot(noUnit);
   startAppsAfterLock((name) => appRegistry.get(name)?.userId === userId);
+  seedAppRunIntent(theirs);
 }
 
 // Starts the apps a lock stopped (restartAppsAfterLock) whose owner is
@@ -3541,6 +3549,68 @@ function restartAppsWithLostLaunchers(names: readonly string[]): void {
   console.log(
     `[app-launchers] boot: ${report.restarted.length} app(s) restarted, ${report.skipped.length} skipped, ${report.failed.length} failed`,
   );
+}
+
+// Before any boot pass writes a unit: the apps with no unit on their host,
+// as after a restore onto a new box (server/app-run-intent.ts). ADVISORY.
+function appsWithoutUnitAtBoot(
+  only: (app: AppRecord) => boolean = appOwnerReachable,
+): string[] {
+  try {
+    return appsWithoutUnit({
+      list: () => appRegistry.list(),
+      skip: (app) => !only(app),
+      readUnitFile: (name) => appSupervisor.readUnitFile(name),
+    });
+  } catch (err) {
+    console.error("[apps] boot: the app units could not be listed:", err);
+    return [];
+  }
+}
+
+// After the launcher, token, URL and secrets passes: the apps that had no
+// unit and whose record says they should run are installed (written,
+// enabled, started), unless the office is locked or the app may not run.
+function startWantedAppsAtBoot(names: readonly string[]): void {
+  if (names.length === 0) return;
+  const report = startWantedApps(names, {
+    locked: () => officeLockedNow(),
+    get: (name) => appRegistry.get(name),
+    mayRun: (app) => !appOwnerGone(app.userId) && appMayRun(app) === true,
+    install: (app) => {
+      appSupervisor.install(app);
+      appProcessStarted(app.name);
+    },
+  });
+  if (report.started.length + report.failed.length > 0)
+    console.log(
+      `[apps] boot: ${report.started.length} app(s) with no unit started, ${report.skipped.length} skipped, ${report.failed.length} failed`,
+    );
+}
+
+// Records written before the run intent existed get one from the app's
+// state. After startAppsAfterLock, so an app a lock stopped reads running.
+// ADVISORY.
+function seedAppRunIntent(
+  only: (app: AppRecord) => boolean = appOwnerReachable,
+): void {
+  try {
+    const report = seedRunIntent({
+      list: () => appRegistry.list(),
+      skip: (app) => !only(app),
+      locked: () => officeLockedNow(),
+      states: (names) => appSupervisor.states(names),
+      setShouldRun: (name, value) => {
+        appRegistry.update(name, { shouldRun: value });
+      },
+    });
+    if (report.seeded.length > 0)
+      console.log(
+        `[apps] boot: run intent recorded for ${report.seeded.length} app(s)`,
+      );
+  } catch (err) {
+    console.error("[apps] boot: the run intent could not be recorded:", err);
+  }
 }
 
 // One-time-per-boot convergence of app tokens (server/app-token-reconcile.ts):
@@ -7686,6 +7756,8 @@ function runBackgroundBoot(
     const app = appRegistry.get(name);
     return !app || appOwnerReachable(app);
   });
+  // Then records from before the run intent existed get one.
+  if (appHostingUnsupported() === null) seedAppRunIntent();
   try {
     finishMoveAtBoot(officeMoveSeams);
   } catch (err) {
@@ -8315,6 +8387,9 @@ export async function startServer(
   if (appsOff !== null) {
     console.log(`[apps] app hosting is off: ${appsOff}`);
   } else {
+    // First, before any pass below writes a unit: the apps with none (a
+    // restore onto a new box). The ones meant to run start at the end.
+    const noUnit = appsWithoutUnitAtBoot();
     // The first boot after a move-in (slice 2c-1): the app units came with
     // the old office's home and name its machine (the app's address, PATH).
     if (readMovedIn(STATE_ROOT)?.report.units === null)
@@ -8331,6 +8406,8 @@ export async function startServer(
     // Last: the apps that failed with no launcher start with their token,
     // address and secrets in place.
     restartAppsWithLostLaunchers(failedApps);
+    // Then the apps that had no unit and were meant to run.
+    startWantedAppsAtBoot(noUnit);
     // A member's apps move with their OS user (member-app-move.ts).
     setMemberAppMoveDeps({
       apps: () => appRegistry.list(),

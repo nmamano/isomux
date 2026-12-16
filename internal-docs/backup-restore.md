@@ -590,7 +590,11 @@ every sign-in of the copy, so every member signs in again.
   regenerates their unit files, and restarts the apps that were running and
   the apps that failed because their launcher was missing. Apps that were stopped remain
   stopped and use the new token when started from the Apps page. On a new box
-  the units are not there either, so every app comes back stopped.
+  the units are not there either: the boot writes them, and starts the apps
+  whose record says they should run (a start, restart or registration was
+  the last verb, not a stop or archive; older records get the mark from the
+  app's state at the first boot of the release that added it). A copy taken
+  before that boot has no mark, so its apps come back stopped.
 - **Restore the omitted user credentials.** Managed
   environment variables, provider logins and agent browser logins cannot be
   re-minted by Isomux.

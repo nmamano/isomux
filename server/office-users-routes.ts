@@ -342,6 +342,19 @@ export function createUsersRoutes(
       try {
         if (!appSupervisor.provablyNotRunning(app.name))
           appSupervisor.stop(app.name);
+        // The heir did not ask for it to run: a restore onto a new box does
+        // not start it (app-run-intent.ts). Best effort: a failed write must
+        // not keep the app from passing to the heir.
+        if (app.shouldRun !== false) {
+          try {
+            appRegistry.update(app.name, { shouldRun: false });
+          } catch (err) {
+            console.error(
+              `[users] app ${app.name} passes to the heir still marked to run:`,
+              err,
+            );
+          }
+        }
         const { moved } = moveApps([app], memberId, heir);
         for (const m of moved)
           passed.push({ name: m.name, createdAt: m.createdAt });

@@ -1,0 +1,308 @@
+// An app's run intent (AppRecord.shouldRun, task e921f24d) through the real
+// routes and the real boot path.
+//
+// The units live outside the state root (~/.config/systemd/user), so a
+// backup has none. On the same box they survive a restore; on a new box
+// they do not, and the boot passes wrote each one again with nothing
+// started. The record now keeps whether a member or agent last asked the
+// app to run, and the boot starts those apps when it finds no unit.
+//
+// The supervisor is the harness's fake. A new box is a FRESH fake, with no
+// unit, token or launcher. The fake's install is the verb that writes,
+// enables and starts (app-supervisor.ts install); its regenerate writes the
+// files and starts nothing.
+
+import { afterEach, describe, expect, it } from "bun:test";
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { startTestServer, type TestServer } from "./harness.ts";
+import { anAgentToken, registerApp } from "./app-host-test-kit.ts";
+import { createFakeAppSupervisor } from "./fake-app-supervisor.ts";
+import { runBackupOnceForTest } from "../backup.ts";
+import { OFFICE_DATABASE } from "../audit-store.ts";
+
+let server: TestServer | null = null;
+const scratch: string[] = [];
+afterEach(async () => {
+  await server?.stop();
+  server = null;
+  for (const dir of scratch.splice(0)) {
+    Bun.spawnSync(["chmod", "-R", "u+rwX", dir]);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const post = (srv: TestServer, token: string, path: string) =>
+  srv.http(path, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+
+const appsFile = (root: string) => join(root, "apps", "apps.json");
+
+type Stored = { name: string; shouldRun?: unknown };
+
+// What apps.json holds for each app: its shouldRun, or "absent".
+function intent(root: string): Record<string, unknown> {
+  const raw = JSON.parse(readFileSync(appsFile(root), "utf8")) as {
+    apps: Stored[];
+  };
+  return Object.fromEntries(
+    raw.apps.map((a) => [a.name, "shouldRun" in a ? a.shouldRun : "absent"]),
+  );
+}
+
+async function states(
+  srv: TestServer,
+  token: string,
+): Promise<Record<string, string>> {
+  const res = await srv.http("/api/apps", {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  expect(res.status).toBe(200);
+  const apps = (await res.json()) as { name: string; state: string }[];
+  return Object.fromEntries(apps.map((a) => [a.name, a.state]));
+}
+
+describe("the verbs that set the run intent", () => {
+  // MUTANTS: stop does not write false (dies after the first stop); start or
+  // restart do not write true (dies after them); reload writes either value
+  // (dies on the two reload checks); a write keyed on the `unarchives` flag
+  // (dies: reload true, or stop unchanged); archive leaves true (dies on
+  // shelved false); the write before the verb (dies: the refused start).
+  it("register, start and restart set it; stop and archive clear it; reload and a refused start leave it", async () => {
+    const srv = await startTestServer();
+    server = srv;
+    const token = await anAgentToken(srv);
+    await registerApp(srv, token, "hello");
+    const root = srv.stateRoot;
+    expect(intent(root).hello).toBe(true);
+
+    expect((await post(srv, token, "/api/apps/hello/reload")).status).toBe(200);
+    expect(intent(root).hello).toBe(true);
+
+    expect((await post(srv, token, "/api/apps/hello/stop")).status).toBe(200);
+    expect(intent(root).hello).toBe(false);
+    const reload = await post(srv, token, "/api/apps/hello/reload");
+    expect(reload.status).toBe(200);
+    expect(intent(root).hello).toBe(false);
+
+    expect((await post(srv, token, "/api/apps/hello/start")).status).toBe(200);
+    expect(intent(root).hello).toBe(true);
+    expect((await post(srv, token, "/api/apps/hello/stop")).status).toBe(200);
+    expect((await post(srv, token, "/api/apps/hello/restart")).status).toBe(
+      200,
+    );
+    expect(intent(root).hello).toBe(true);
+
+    // A start the supervisor refuses changes nothing.
+    expect((await post(srv, token, "/api/apps/hello/stop")).status).toBe(200);
+    srv.appSupervisor.failAction = "systemd said no";
+    const refused = await post(srv, token, "/api/apps/hello/start");
+    expect(refused.status).not.toBe(200);
+    srv.appSupervisor.failAction = null;
+    expect(intent(root).hello).toBe(false);
+
+    // A failed app can be archived (only a running one cannot); archiving
+    // says "do not run", and unarchiving does not take it back.
+    await registerApp(srv, token, "shelved");
+    srv.appSupervisor.setRuntime("shelved", {
+      state: "failed",
+      restartCount: 3,
+    });
+    expect(intent(root).shelved).toBe(true);
+    expect((await post(srv, token, "/api/apps/shelved/archive")).status).toBe(
+      200,
+    );
+    expect(intent(root).shelved).toBe(false);
+    expect((await post(srv, token, "/api/apps/shelved/unarchive")).status).toBe(
+      200,
+    );
+    expect(intent(root).shelved).toBe(false);
+  });
+
+  // MUTANT: toWire passes the record through (dies on every check).
+  it("is not on the wire", async () => {
+    const srv = await startTestServer();
+    server = srv;
+    const token = await anAgentToken(srv);
+    await registerApp(srv, token, "hello");
+    expect(intent(srv.stateRoot).hello).toBe(true);
+    const auth = { headers: { Authorization: `Bearer ${token}` } };
+    const list = (await (await srv.http("/api/apps", auth)).json()) as object[];
+    expect(list.length).toBe(1);
+    expect(list[0]).not.toHaveProperty("shouldRun");
+    const one = await (await srv.http("/api/apps/hello", auth)).json();
+    expect(one).toHaveProperty("name", "hello");
+    expect(one).not.toHaveProperty("shouldRun");
+    const stopped = await (
+      await post(srv, token, "/api/apps/hello/stop")
+    ).json();
+    expect(stopped).toHaveProperty("name", "hello");
+    expect(stopped).not.toHaveProperty("shouldRun");
+  });
+});
+
+describe("a restore onto a new box", () => {
+  // MUTANTS: startWantedApps not wired (dies: wanted not installed); the
+  // no-unit list read after the token pass wrote the units (dies the same
+  // way); every no-unit app installed (dies: resting, shelved installed);
+  // the start on every boot, units or not (dies on the second boot).
+  it("starts the apps that were meant to run, with no member step, and only once", async () => {
+    const first = await startTestServer();
+    server = first;
+    const token = await anAgentToken(first);
+    for (const name of ["wanted", "resting", "shelved"])
+      await registerApp(first, token, name);
+    expect((await post(first, token, "/api/apps/resting/stop")).status).toBe(
+      200,
+    );
+    first.appSupervisor.setRuntime("shelved", {
+      state: "failed",
+      restartCount: 5,
+    });
+    expect((await post(first, token, "/api/apps/shelved/archive")).status).toBe(
+      200,
+    );
+    expect(intent(first.stateRoot)).toEqual({
+      wanted: true,
+      resting: false,
+      shelved: false,
+    });
+
+    // The daily backup, as it runs in production.
+    const backupDir = mkdtempSync(join(tmpdir(), "run-intent-backup-"));
+    scratch.push(backupDir);
+    const root = first.stateRoot;
+    const copy = await runBackupOnceForTest(
+      {
+        backupDir,
+        stateRootParent: dirname(root),
+        stateRootName: basename(root),
+        retention: 7,
+        minHeadroomBytes: 0,
+      },
+      { now: () => Date.now(), availableBytes: () => 1e12, diskBytes: () => 0 },
+    );
+    const copyRoot = join(backupDir, copy, basename(root));
+    expect(intent(copyRoot)).toEqual(intent(root));
+
+    // A new box: no unit, token file or launcher for any app.
+    const newBox = createFakeAppSupervisor();
+    expect(newBox.unitFiles.size).toBe(0);
+    // The runbook's restore with the service stopped: the state root is
+    // replaced by the copy (cp -a). The office database is the one file kept
+    // in place: the harness holds it open across boots, and no app state
+    // lives in it.
+    const kept = ["", "-wal", "-shm"].map((end) => OFFICE_DATABASE + end);
+    const restore = () => {
+      for (const entry of readdirSync(root))
+        if (!kept.includes(entry))
+          rmSync(join(root, entry), { recursive: true, force: true });
+      for (const entry of readdirSync(copyRoot)) {
+        if (kept.includes(entry)) continue;
+        const cp = Bun.spawnSync(
+          ["cp", "-a", join(copyRoot, entry), join(root, entry)],
+          { stderr: "pipe" },
+        );
+        expect(cp.stderr.toString()).toBe("");
+        expect(cp.exitCode).toBe(0);
+      }
+    };
+
+    const srv = await first.restart({
+      beforeBoot: restore,
+      appSupervisor: newBox,
+    });
+    server = srv;
+    expect(srv.appSupervisor).toBe(newBox);
+    const installs = newBox.calls.filter((c) => c.startsWith("install:"));
+    expect(installs).toEqual(["install:wanted"]);
+    // Every app has its unit again; only the wanted one runs.
+    for (const name of ["wanted", "resting", "shelved"])
+      expect(newBox.unitFiles.has(name)).toBe(true);
+    const after = await states(srv, await anAgentToken(srv));
+    expect(after.wanted).toBe("running");
+    expect(after.resting).not.toBe("running");
+    expect(after.shelved).not.toBe("running");
+    expect(
+      newBox.calls.filter(
+        (c) =>
+          c === "start:resting" ||
+          c === "restart:resting" ||
+          c === "start:shelved" ||
+          c === "restart:shelved",
+      ),
+    ).toEqual([]);
+    expect(intent(root)).toEqual({
+      wanted: true,
+      resting: false,
+      shelved: false,
+    });
+
+    // The next boot on this box finds the units: nothing more to start.
+    newBox.calls.length = 0;
+    const again = await srv.restart();
+    server = again;
+    expect(again.appSupervisor).toBe(newBox);
+    expect(newBox.calls.filter((c) => c.startsWith("install:"))).toEqual([]);
+  });
+});
+
+describe("the first boot after the run intent existed", () => {
+  // MUTANTS: seedRunIntent not wired (dies: every value absent); seeded from
+  // something other than the state (dies on down or crashed); unknown
+  // seeded (dies on lost); archived not read (dies on shelved).
+  it("seeds each record from the app's state; an unknown state waits for a later boot", async () => {
+    const first = await startTestServer();
+    server = first;
+    const token = await anAgentToken(first);
+    for (const name of ["up", "down", "crashed", "lost", "shelved"])
+      await registerApp(first, token, name);
+    expect((await post(first, token, "/api/apps/down/stop")).status).toBe(200);
+    const fake = first.appSupervisor;
+    fake.setRuntime("crashed", { state: "failed", restartCount: 5 });
+    fake.setRuntime("shelved", { state: "failed", restartCount: 5 });
+    expect((await post(first, token, "/api/apps/shelved/archive")).status).toBe(
+      200,
+    );
+    // systemd does not answer for this one.
+    fake.setRuntime("lost", { state: "unknown", restartCount: 0 });
+
+    // The records as a release before this change wrote them.
+    const root = first.stateRoot;
+    const strip = () => {
+      const raw = JSON.parse(readFileSync(appsFile(root), "utf8")) as {
+        apps: Stored[];
+      };
+      for (const app of raw.apps) delete app.shouldRun;
+      writeFileSync(appsFile(root), JSON.stringify(raw));
+    };
+    fake.calls.length = 0;
+    const srv = await first.restart({ beforeBoot: strip });
+    server = srv;
+    // The units are there (same box): nothing is installed.
+    expect(fake.calls.filter((c) => c.startsWith("install:"))).toEqual([]);
+    expect(intent(root)).toEqual({
+      up: true,
+      down: false,
+      crashed: true,
+      lost: "absent",
+      shelved: false,
+    });
+
+    // A later boot that can read it seeds it.
+    fake.setRuntime("lost", { state: "stopped", restartCount: 0 });
+    const again = await srv.restart();
+    server = again;
+    expect(intent(root).lost).toBe(false);
+    expect(intent(root).up).toBe(true);
+  });
+});

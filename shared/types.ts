@@ -2180,6 +2180,12 @@ export interface AppRecord {
   // Set by a member to move a stopped app out of the way. Starting the app
   // clears it.
   archived?: boolean;
+  // Whether a member or agent last asked the app to run: registration,
+  // start and restart set it, stop and archive clear it. A boot that finds
+  // no unit for the app (a restore onto a new box) starts it when it is
+  // true (server/app-run-intent.ts). Absent on a record from before it
+  // existed, until the boot seeds it. Not on the wire.
+  shouldRun?: boolean;
 }
 
 // What an app is doing. The registry persists NO state field: a stored

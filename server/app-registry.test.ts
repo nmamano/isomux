@@ -598,6 +598,48 @@ describe("app-registry: thumbnail version and archive flag", () => {
   });
 });
 
+describe("app-registry: run intent (task e921f24d)", () => {
+  // MUTANTS: register leaves it out (dies on the first read); false deleted
+  // like archived (dies on raw false - absent means "not seeded yet", which
+  // the boot would overwrite from the runtime state); update drops it on an
+  // unrelated patch (dies on the command patch).
+  it("register writes true; update sets and flips it, and keeps false on disk", () => {
+    const reg = make();
+    reg.register(registerInput("hello"));
+    const raw = () =>
+      JSON.parse(readFileSync(join(dir, "apps.json"), "utf8")).apps[0];
+    expect(raw().shouldRun).toBe(true);
+    expect(reg.update("hello", { shouldRun: false })?.shouldRun).toBe(false);
+    expect(raw().shouldRun).toBe(false);
+    expect(make().get("hello")?.shouldRun).toBe(false);
+    make().update("hello", { command: "bun run other.ts" });
+    expect(raw().shouldRun).toBe(false);
+    make().update("hello", { shouldRun: true });
+    expect(make().get("hello")?.shouldRun).toBe(true);
+  });
+
+  it("a record with no value loads with none", () => {
+    writeFileSync(
+      join(dir, "apps.json"),
+      JSON.stringify([
+        {
+          name: "hello",
+          port: APP_PORT_MIN,
+          command: "bun run serve.ts",
+          cwd: "/tmp",
+          userId: "u-owner",
+          username: "Nil",
+          createdBy: "Isomuxer2",
+          createdAt: 1,
+        },
+      ]),
+    );
+    const app = make().get("hello");
+    expect(app?.name).toBe("hello");
+    expect(app).not.toHaveProperty("shouldRun");
+  });
+});
+
 describe("app-registry: corruption fails LOUD, never empty", () => {
   // A well-formed record, as a base for the per-field damage cases below.
   // Each argument is one record's overrides.
@@ -788,6 +830,7 @@ describe("app-registry: corruption fails LOUD, never empty", () => {
       envelope({ thumbnailUpdatedAt: "1" }),
     ],
     ["apps.json", "a non-boolean archived", envelope({ archived: "yes" })],
+    ["apps.json", "a non-boolean shouldRun", envelope({ shouldRun: "yes" })],
     // Each record is fine on its own; together they describe a world in which a
     // name or a port gets handed out twice.
     [

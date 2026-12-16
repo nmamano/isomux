@@ -753,7 +753,8 @@ describe("routes/apps: archive ordering", () => {
             archived: true,
           },
         });
-        expect(updates).toEqual([{ archived: true }]);
+        // Archive also clears the run intent (task e921f24d).
+        expect(updates).toEqual([{ archived: true, shouldRun: false }]);
       } else {
         expect(result).toMatchObject({ kind: "error", status: 409, code });
         expect(updates).toEqual([]);

@@ -124,7 +124,16 @@ export interface TestServer extends ServerHandle {
   // dead. For persistence / boot-migration ORDERING tests - e.g. asserting the
   // 3b owner-access migration runs at boot against real persisted owners +
   // rooms. Test-support ONLY; see bootTestServer's header.
-  restart(): Promise<TestServer>;
+  restart(next?: RestartOpts): Promise<TestServer>;
+}
+
+export interface RestartOpts {
+  // Runs after the stop and before the boot: a test that replaces the state
+  // root's files (a restore from a backup copy) does it here.
+  beforeBoot?: () => void;
+  // Boot with this supervisor instead of the one carried across: a restore
+  // onto a new box, whose systemd has none of the office's units.
+  appSupervisor?: FakeAppSupervisor;
 }
 
 export interface StartTestServerOpts {
@@ -569,16 +578,20 @@ async function bootTestServer(
       }
     }
 
-    async function restart(): Promise<TestServer> {
+    async function restart(next: RestartOpts = {}): Promise<TestServer> {
       // Stop this instance (releases the single-instance lock) and re-boot
       // WITHOUT wiping STATE_ROOT, so every load() re-reads the files this run
       // persisted - exercising the real boot path (incl. boot migrations)
       // against real on-disk state. Returns the fresh TestServer.
       await stop();
+      next.beforeBoot?.();
       // The supervisor is carried across deliberately: systemd outlives the
       // isomux process, so a restart that forgot which apps were running would
       // model the opposite of the property apps are supposed to have.
-      return bootTestServer({ ...opts, appSupervisor }, { wipe: false });
+      return bootTestServer(
+        { ...opts, appSupervisor: next.appSupervisor ?? appSupervisor },
+        { wipe: false },
+      );
     }
 
     return {

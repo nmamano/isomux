@@ -447,6 +447,7 @@ function isLegacyPersistedApp(
     createdAt,
     thumbnailUpdatedAt,
     archived,
+    shouldRun,
   } = value;
   return (
     // The name is the key AND a path component, so it is re-checked against the
@@ -478,7 +479,8 @@ function isLegacyPersistedApp(
     (thumbnailUpdatedAt === undefined ||
       (Number.isSafeInteger(thumbnailUpdatedAt) &&
         (thumbnailUpdatedAt as number) >= 0)) &&
-    (archived === undefined || typeof archived === "boolean")
+    (archived === undefined || typeof archived === "boolean") &&
+    (shouldRun === undefined || typeof shouldRun === "boolean")
   );
 }
 
@@ -847,6 +849,8 @@ export interface UpdateAppInput {
   thumbnailUpdatedAt?: number;
   // true sets the flag; false removes the key.
   archived?: boolean;
+  // Sets the record's run intent (AppRecord.shouldRun).
+  shouldRun?: boolean;
 }
 
 export interface AppRegistry {
@@ -1037,6 +1041,8 @@ export function createAppRegistry(
           ? { messageTargetAgentId: input.createdByAgentId }
           : {}),
         createdAt: at,
+        // Registration installs and starts the app.
+        shouldRun: true,
         registrationGen,
       };
       const { registrationGen: _serverHeld, ...publicRecord } = persisted;
@@ -1130,6 +1136,9 @@ export function createAppRegistry(
       }
       if (patch.archived === true) updated.archived = true;
       else if (patch.archived === false) delete updated.archived;
+      // false is kept, not deleted: absent means "not seeded yet", which the
+      // boot would overwrite from the runtime state (app-run-intent.ts).
+      if (patch.shouldRun !== undefined) updated.shouldRun = patch.shouldRun;
       withRegistrationGeneration(
         updated,
         appRegistrationGeneration(apps[index]),

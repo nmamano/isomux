@@ -207,6 +207,14 @@ describe("removing a member: their apps", () => {
     });
     const stops = calls.slice(mark).filter((c) => c.startsWith("stop:"));
     expect(stops.sort()).toEqual(["stop:browser-app", "stop:killed-app"]);
+    // The heir did not ask for the stopped ones to run: a restore onto a new
+    // box does not start them (task e921f24d). The live agent's app still
+    // runs, and keeps its run intent.
+    expect({
+      live: appRegistry.get("live-app")?.shouldRun,
+      killed: appRegistry.get("killed-app")?.shouldRun,
+      browser: appRegistry.get("browser-app")?.shouldRun,
+    }).toEqual({ live: true, killed: false, browser: false });
     // Removed members counts the two apps that passed without an agent.
     const [entry] = await listRemoved(srv, owner.rawSessionId);
     expect(entry.passed.apps).toBe(2);
