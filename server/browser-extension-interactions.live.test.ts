@@ -2239,7 +2239,7 @@ test.skipIf(process.env.ISOMUX_TEST_BROWSER_EXTENSION !== "1")(
 // How long after the click on #spawn the page adds the #later field.
 const LATE_FIELD_MS = 5000;
 const LONG_PAGE = `<!doctype html><title>Long</title>
-<input id="b50"> <input id="b80"> <button id="spawn">Spawn</button>
+<input id="b30"> <input id="b80"> <button id="spawn">Spawn</button>
 <script>
 const keys = (window.keys = {});
 document.addEventListener("keydown", (event) => {
@@ -2263,8 +2263,9 @@ test.skipIf(process.env.ISOMUX_TEST_BROWSER_EXTENSION !== "1")(
         const { ok } = expectations(act);
         const text = (length: number) =>
           "abcdefghij".repeat(Math.ceil(length / 10)).slice(0, length);
-        // About 6.5 s of keys: they fit in the deadline.
-        ok(await act({ action: "fill", selector: "#b50", text: text(50) }));
+        // About 3.9 s of keys: they fit in the deadline after the field
+        // checks, the reserve and the read-back.
+        ok(await act({ action: "fill", selector: "#b30", text: text(30) }));
         // About 10.4 s of keys: more than the whole deadline.
         ok(await act({ action: "fill", selector: "#b80", text: text(80) }));
         // The field comes 5 s after the click. The keys for 50 characters
@@ -2280,7 +2281,7 @@ test.skipIf(process.env.ISOMUX_TEST_BROWSER_EXTENSION !== "1")(
         expect(later.elapsed).toBeGreaterThanOrEqual(LATE_FIELD_MS - 1000);
         ok(later);
         const seen = await setupPage.evaluate(() =>
-          ["b50", "b80", "later"].map((id) => ({
+          ["b30", "b80", "later"].map((id) => ({
             id,
             value: (document.getElementById(id) as HTMLInputElement).value,
             keys:
@@ -2289,7 +2290,7 @@ test.skipIf(process.env.ISOMUX_TEST_BROWSER_EXTENSION !== "1")(
           })),
         );
         expect(seen).toEqual([
-          { id: "b50", value: text(50), keys: 50 },
+          { id: "b30", value: text(30), keys: 30 },
           { id: "b80", value: text(80), keys: 0 },
           { id: "later", value: text(50), keys: 0 },
         ]);
@@ -2298,6 +2299,195 @@ test.skipIf(process.env.ISOMUX_TEST_BROWSER_EXTENSION !== "1")(
     );
   },
   60_000,
+);
+
+// Task ed1532b6: a fill on a remote Chrome cost ~470 ms a key, not the
+// estimated 130 ms. The keys ran into the deadline and left a cut value.
+// Here each keydown holds the page ~1.9 s, which the estimate does not see.
+// After 10 keys (~21 s), the last 5 keys fit at the estimate (0.65 s) but
+// not at the measured cost (~10 s, past the deadline).
+const SLOW_KEY_MS = 1900;
+const SLOW_DEADLINE_MS = 27_500;
+const SLOW_KEYS_PAGE = `<!doctype html><title>Slow keys</title>
+<input id="slow">
+<script>
+const keys = (window.keys = []);
+document.getElementById("slow").addEventListener("keydown", () => {
+  keys.push(performance.now());
+  const until = performance.now() + ${SLOW_KEY_MS};
+  while (performance.now() < until);
+});
+</script>`;
+
+test.skipIf(process.env.ISOMUX_TEST_BROWSER_EXTENSION !== "1")(
+  "fill sets the whole text at once when the keys turn out slower than the estimate",
+  async () => {
+    await withOfferedTab(
+      () => html(SLOW_KEYS_PAGE),
+      async ({ act, setupPage }) => {
+        const { ok } = expectations(act);
+        // 15 keys at the estimate (~2 s) fit in the deadline; at the real
+        // cost (~2 s each, ~30 s) they do not.
+        const text = "abcdefghijklmno";
+        const filled = await act({ action: "fill", selector: "#slow", text });
+        ok(filled);
+        expect(filled.elapsed).toBeLessThan(SLOW_DEADLINE_MS);
+        const seen = await setupPage.evaluate(() => ({
+          value: (document.getElementById("slow") as HTMLInputElement).value,
+          keys: (window as unknown as { keys: number[] }).keys,
+        }));
+        console.log("Slow keys:", seen.keys.length);
+        expect(seen.value).toBe(text);
+        // The fill started with keys (the estimate let them in), and the
+        // keys were really slow: the case this test is about.
+        expect(seen.keys.length).toBeGreaterThan(0);
+        expect(seen.keys.length).toBeLessThan(text.length);
+        const gaps = seen.keys.slice(1).map((at, i) => at - seen.keys[i]!);
+        expect(Math.min(...gaps)).toBeGreaterThanOrEqual(SLOW_KEY_MS);
+      },
+      SLOW_DEADLINE_MS,
+    );
+  },
+  90_000,
+);
+
+// Fields that do not keep the whole text: a length limit, page scripts that
+// cut or change the value after the input, browser value sanitization, and
+// fields that leave the page after the input.
+const CHECKED_PAGE = `<!doctype html><title>Checked</title>
+<input id="max" maxlength="20" value="keep"> <textarea id="maxarea" maxlength="20"></textarea>
+<input id="max20" maxlength="20"> <input id="num" type="number" maxlength="2">
+<input id="cut"> <input id="cutfill"> <input id="upper">
+<input id="email" type="email"> <input id="lines"> <input id="crlf">
+<input id="vanish"> <input id="vanishkeys">
+<script>
+const keys = (window.keys = {});
+document.addEventListener("keydown", (event) => {
+  keys[event.target.id] = (keys[event.target.id] ?? 0) + 1;
+}, true);
+const $ = (id) => document.getElementById(id);
+// 100 ms after each input, the page cuts the value to 10 characters.
+for (const id of ["cut", "cutfill"])
+  $(id).addEventListener("input", (event) => {
+    setTimeout(() => (event.target.value = event.target.value.slice(0, 10)), 100);
+  });
+// 100 ms after each input, the page changes the value to upper case.
+$("upper").addEventListener("input", (event) => {
+  setTimeout(() => (event.target.value = event.target.value.toUpperCase()), 100);
+});
+// The field leaves the page 50 ms after the input.
+$("vanish").addEventListener("input", (event) => {
+  setTimeout(() => event.target.remove(), 50);
+});
+// The field leaves the page when the last key is in.
+$("vanishkeys").addEventListener("input", (event) => {
+  if (event.target.value === "abc") event.target.remove();
+});
+</script>`;
+
+test.skipIf(process.env.ISOMUX_TEST_BROWSER_EXTENSION !== "1")(
+  "fill reports a field that does not keep the whole text, and only that",
+  async () => {
+    await withOfferedTab(
+      () => html(CHECKED_PAGE),
+      async ({ act, setupPage }) => {
+        const { ok, failed } = expectations(act);
+        const ascii = (length: number) =>
+          "abcdefghij".repeat(Math.ceil(length / 10)).slice(0, length);
+        // Not plain ASCII: the one-fill path.
+        const accented = "é".repeat(30);
+        const fill = (selector: string, text: string) =>
+          act({ action: "fill", selector, text });
+        const refused = (timed: Timed) => {
+          const result = failed(timed);
+          expect(result.code).toBe("action_failed");
+          return result.error;
+        };
+
+        // A length limit refuses the text before any input, and the error
+        // names the limit. Keys and one fill alike.
+        expect(refused(await fill("#max", ascii(30)))).toContain("20");
+        expect(refused(await fill("#maxarea", accented))).toContain("20");
+        // Text at the limit fits; a number field has no limit in Chrome.
+        ok(await fill("#max20", ascii(20)));
+        ok(await fill("#num", "123"));
+
+        // A page script cuts the value after the input: the error gives how
+        // much of the text the field holds. Keys and one fill alike.
+        const cut = refused(await fill("#cut", ascii(30)));
+        expect(cut).toContain("10");
+        expect(cut).toContain("30");
+        expect(cut).not.toContain(ascii(10));
+        const cutFill = refused(await fill("#cutfill", accented));
+        expect(cutFill).toContain("10");
+        expect(cutFill).toContain("30");
+        // A page script changes the value after the input: another error,
+        // which does not echo the value.
+        const upper = refused(await fill("#upper", "abcdef"));
+        expect(upper).not.toBe(cut);
+        expect(upper.toLowerCase()).not.toContain("abcdef");
+
+        // The browser's own handling is not a change: an email field drops
+        // the spaces at the ends, and a one-line field takes a line break
+        // as a space.
+        ok(await fill("#email", " a@b.co "));
+        ok(await fill("#lines", "a\nb"));
+        ok(await fill("#crlf", "a\r\nb"));
+
+        // A field that leaves the page after the input answers at once.
+        const vanish = await fill("#vanish", accented);
+        ok(vanish);
+        expect(vanish.elapsed).toBeLessThan(FIELDS_DEADLINE_MS / 2);
+        const vanishKeys = await fill("#vanishkeys", "abc");
+        ok(vanishKeys);
+        expect(vanishKeys.elapsed).toBeLessThan(FIELDS_DEADLINE_MS / 2);
+
+        const seen = await setupPage.evaluate(() => {
+          const value = (id: string) =>
+            (document.getElementById(id) as HTMLInputElement | null)?.value ??
+            null;
+          return {
+            values: Object.fromEntries(
+              ["max", "maxarea", "max20", "num", "email", "lines", "crlf"].map(
+                (id) => [id, value(id)],
+              ),
+            ),
+            gone: [value("vanish"), value("vanishkeys")],
+            keys: (window as unknown as { keys: Record<string, number> }).keys,
+          };
+        });
+        expect(seen.values).toEqual({
+          max: "keep",
+          maxarea: "",
+          max20: ascii(20),
+          num: "123",
+          email: "a@b.co",
+          lines: "a b",
+          crlf: "a b",
+        });
+        expect(seen.gone).toEqual([null, null]);
+        // The refused keyed text sent no key; the others took the keyed
+        // path this test means.
+        expect({
+          max: seen.keys.max ?? 0,
+          max20: seen.keys.max20 ?? 0,
+          cut: (seen.keys.cut ?? 0) > 0,
+          upper: (seen.keys.upper ?? 0) > 0,
+          email: (seen.keys.email ?? 0) > 0,
+          vanishkeys: seen.keys.vanishkeys ?? 0,
+        }).toEqual({
+          max: 0,
+          max20: 20,
+          cut: true,
+          upper: true,
+          email: true,
+          vanishkeys: 3,
+        });
+      },
+      FIELDS_DEADLINE_MS,
+    );
+  },
+  90_000,
 );
 
 const PACE_DEADLINE_MS = 4000;

@@ -173,6 +173,12 @@ const LOAD_RECORD_MS = 60_000;
 // What one typed key costs beyond its delay: the round trip of its key events
 // to Chrome, generously.
 const KEY_ROUND_TRIP_MS = 50;
+// Fill types this many keys between two checks of the time the rest needs,
+// counted at the measured cost of the keys so far (task ed1532b6).
+const KEY_CHUNK = 5;
+// How long fill lets a page script act on the input before it reads the
+// field back.
+const FILL_SETTLE_MS = 300;
 // An in-page goto that starts no navigation in this time goes through
 // Page.navigate instead: Chrome held the script, or the page cancelled the
 // navigation.
@@ -465,6 +471,44 @@ function keyedField(element: Element): boolean {
     ["text", "email", "url", "tel", "password"].includes(element.type)
   );
 }
+// Runs in the page: the value the field takes for the text, and the length
+// limit the browser applies to typed and inserted text. A one-line input
+// takes a line break as a space and sanitizes the rest by its type (an email
+// field drops the spaces at the ends). Other elements are not read back.
+type FieldFacts = { expected: string | null; maxLength: number | null };
+function fillFacts(element: Element, text: string): FieldFacts {
+  const doc = element.ownerDocument;
+  if (element instanceof HTMLTextAreaElement) {
+    const probe = doc.createElement("textarea");
+    probe.value = text;
+    return {
+      expected: probe.value,
+      maxLength: element.maxLength >= 0 ? element.maxLength : null,
+    };
+  }
+  if (element instanceof HTMLInputElement) {
+    const probe = doc.createElement("input");
+    probe.type = element.type;
+    probe.value = text.replace(/\r\n|\r|\n/g, " ");
+    const limited = ["text", "search", "url", "tel", "email", "password"];
+    return {
+      expected: probe.value,
+      maxLength:
+        limited.includes(element.type) && element.maxLength >= 0
+          ? element.maxLength
+          : null,
+    };
+  }
+  return { expected: null, maxLength: null };
+}
+// Runs in the page: the value of the field, or null when it left the page.
+function fieldValue(elements: Element[]): string | null {
+  const element = elements[0];
+  return element instanceof HTMLInputElement ||
+    element instanceof HTMLTextAreaElement
+    ? element.value
+    : null;
+}
 const NOT_PERFORMED = {
   click: "The click was not performed",
   select: "The option was not selected",
@@ -473,6 +517,19 @@ const NOT_PERFORMED = {
 } as const;
 const notPerformed = (action: keyof typeof NOT_PERFORMED, reason: string) =>
   failure("action_failed", `${NOT_PERFORMED[action]}: ${reason}.`);
+const fillTooLong = (maxLength: number) =>
+  notPerformed("fill", `the field takes at most ${maxLength} characters`);
+// A field that does not hold the text after the fill. The value is not
+// echoed: it can be a password.
+const fillChanged = (value: string, expected: string) =>
+  failure(
+    "action_failed",
+    value.length > 0 &&
+      value.length < expected.length &&
+      expected.startsWith(value)
+      ? `The field holds only the first ${value.length} of ${expected.length} characters.`
+      : "The page changed the text in the field. Read the field before you go on.",
+  );
 const notChecked = (wanted: boolean, reason: string) =>
   failure(
     "action_failed",
@@ -1560,7 +1617,37 @@ export class ExtensionBrowserSessions {
           const keyDelay = this.pace.keyDelayMs();
           const inputs = session.transport.inputs;
           inputsAtClick = inputs;
+          // A page script can change the value after the input: the field is
+          // read once the page had FILL_SETTLE_MS to act. A field that left
+          // the page reads as undefined, and is not compared.
+          const readBack = async (): Promise<string | undefined> => {
+            const wait = Math.min(
+              FILL_SETTLE_MS,
+              deadline - TITLE_RESERVE_MS - performance.now(),
+            );
+            if (wait > 0)
+              await new Promise((resolve) => setTimeout(resolve, wait));
+            if (timedOut) return undefined;
+            try {
+              // evaluateAll does not wait for a match.
+              return (await field.evaluateAll(fieldValue)) ?? undefined;
+            } catch {
+              return undefined;
+            }
+          };
           try {
+            // Waits for the field, as the input does. Before any input: a
+            // text over the field's length limit is refused whole.
+            const { expected, maxLength } = await field.evaluate(
+              fillFacts,
+              text,
+              { timeout: preInputBudget() },
+            );
+            if (maxLength !== null && (expected ?? text).length > maxLength) {
+              diagnostic("fill_too_long");
+              return fillTooLong(maxLength);
+            }
+            let value: string | undefined;
             // Keys go to the focused element: a field that cannot take the
             // focus (disabled, hidden) gets one fill, which waits until it
             // is editable.
@@ -1574,19 +1661,65 @@ export class ExtensionBrowserSessions {
               // Keys that would outlast the deadline give way to one fill.
               // Checked after the focus, which can wait for the field.
               text.length * (keyDelay + KEY_ROUND_TRIP_MS) <=
-                inputBudget() - INPUT_RESERVE_MS
+                inputBudget() - INPUT_RESERVE_MS - FILL_SETTLE_MS
             ) {
               // Keys replace a selected value; a clear would send a Delete.
               if (await field.inputValue({ timeout: inputBudget() }))
                 await field.selectText({ timeout: inputBudget() });
-              await field.pressSequentially(text, {
-                delay: keyDelay,
-                timeout: inputBudget(),
-              });
-              // An input mask or a script rewrote the keys: set the text.
-              if ((await field.inputValue({ timeout: inputBudget() })) !== text)
+              // The keys can cost more than the estimate (a remote Chrome, a
+              // busy page): before each chunk, the rest is counted at the
+              // cost measured so far, and one fill sets the text when the
+              // rest would not fit. The first chunk also pays a one-time cost
+              // (half a second or more on a local Chrome), so the measure
+              // starts after it.
+              let measureStart = 0;
+              let measureKeys = 0;
+              let typed = 0;
+              while (typed < text.length) {
+                if (typed > measureKeys) {
+                  const keyCost = Math.max(
+                    keyDelay + KEY_ROUND_TRIP_MS,
+                    (performance.now() - measureStart) / (typed - measureKeys),
+                  );
+                  if (
+                    (text.length - typed) * keyCost >
+                    inputBudget() - INPUT_RESERVE_MS - FILL_SETTLE_MS
+                  )
+                    break;
+                }
+                const chunk = text.slice(typed, typed + KEY_CHUNK);
+                await field.pressSequentially(chunk, {
+                  delay: keyDelay,
+                  timeout: inputBudget(),
+                });
+                typed += chunk.length;
+                if (measureKeys === 0) {
+                  measureStart = performance.now();
+                  measureKeys = typed;
+                }
+              }
+              if (typed === text.length) value = await readBack();
+              // The rest of the keys, or an input mask or a script rewrote
+              // the keys: set the text.
+              if (
+                typed < text.length ||
+                (value !== undefined && value !== expected)
+              ) {
                 await field.fill(text, { timeout: inputBudget() });
-            } else await field.fill(text, { timeout: preInputBudget() });
+                value = await readBack();
+              }
+            } else {
+              await field.fill(text, { timeout: preInputBudget() });
+              if (expected !== null) value = await readBack();
+            }
+            if (
+              expected !== null &&
+              value !== undefined &&
+              value !== expected
+            ) {
+              diagnostic("fill_changed");
+              return fillChanged(value, expected);
+            }
           } catch (error) {
             // Before any key, and only when the call log proves that the
             // field was not changed: a fill sets some fields by script.
