@@ -30,7 +30,7 @@ Inventory of 2026-12-04 (main at ac98b0d73). The counts are of that commit.
 | 18 | Sudo and secret requests: who answers an ask | `sudo-requests.ts`, `secret-requests.ts`, `step-asks*.ts` | predicates |
 | 19 | Sign-in, WS upgrade, invites, sessions, owner recovery | `auth-middleware.ts`, `admin-socket.ts` | authentication |
 | 20 | Usage caps | `member-usage-cap.ts`, `cron-agent-limits.ts`, `message-queue.ts` `enqueueCapRefusal` | limits |
-| 21 | Safety hooks on tool calls | `server/safety-policy.ts` | command parsing; not a boundary (security audit) |
+| 21 | Safety hooks on tool calls | `server/safety-policy.ts` and its `safety-policy-*.ts` modules | command parsing; not a boundary (security audit) |
 
 What the inventory shows:
 

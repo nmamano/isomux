@@ -1,6 +1,6 @@
 # Safety hook: what each check reads
 
-This table is the canonical list of the commands and shell forms the Bash safety check reads (`server/safety-policy.ts`), and what each check sees in them. Update it with every change to a grammar. `internal-docs/safety-hooks.md` describes the checks themselves.
+This table is the canonical list of the commands and shell forms the Bash safety check reads (`server/safety-policy.ts` and its modules; the program grammars are in `server/safety-policy-programs.ts`), and what each check sees in them. Update it with every change to a grammar. `internal-docs/safety-hooks.md` describes the checks themselves.
 
 The rule for what is in scope: a command is understood when at least one check lists it. For such a command, every check reads its full grammar: its options in any order, short options clustered, and a long option by any prefix (`server/getopt.ts`). A prefix that names more than one option reads as each of them, and the command is refused when any reading is refused: the hook cannot know which program or version runs, and the program itself refuses an ambiguous prefix. A command that no check lists is not understood, and every check misses it. `docs/security-audit.md` section 6.3 says this for members.
 

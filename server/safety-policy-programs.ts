@@ -1,0 +1,2188 @@
+/**
+ * What each program reads and writes, by its options: copy commands, the file
+ * readers (grep, rg, ag, sed, awk), curl, find, openssl, rsync, perl,
+ * apply_patch texts, sed scripts and the variables that make a program write.
+ */
+
+import { basename, isAbsolute } from "path";
+import { awkProgramEffects } from "./awk-script.ts";
+import { CURL_LONG_OPTIONS, CURL_VALUE_OPTIONS } from "./curl-options.ts";
+import { longReadings } from "./getopt.ts";
+import { WRAPPERS } from "./shell-wrappers.ts";
+import {
+  longOptions,
+  SED_LONG_OPTIONS,
+  sedScriptEffects,
+  sedScriptParts,
+  type SedHole,
+} from "./sed-script.ts";
+import { denyMessage, type PolicyDecision } from "./safety-policy-core.ts";
+import {
+  ASSIGNMENT,
+  commandCandidates,
+  type EffectiveCommand,
+  type Payload,
+  type ShellWord,
+  wrapperParse,
+} from "./safety-policy-shell.ts";
+import { expandWord } from "./safety-policy-expansion.ts";
+
+// Variables that name a file a program writes: a key log, a history, a
+// trace, an index, or a config file a subcommand changes. A folder a program
+// writes below is not in this class. Each value a line gives one of these to
+// a command is a write target of that command, and a value the hook does not
+// know passes. "absolute": the program writes only an absolute value (git
+// writes 1, 2 and true to stderr). "list": a colon list of files.
+// "rehash": a colon list of directories that only rehash and c_rehash with
+// no directory operand write names in (every TLS client reads it).
+export const FILE_WRITE_VARIABLES: Readonly<
+  Record<string, "any" | "absolute" | "list" | "rehash">
+> = {
+  SSLKEYLOGFILE: "any",
+  HISTFILE: "any",
+  LESSHISTFILE: "any",
+  GIT_INDEX_FILE: "any",
+  LD_DEBUG_OUTPUT: "any",
+  NODE_REPL_HISTORY: "any",
+  PYTHON_HISTORY: "any",
+  PSQL_HISTORY: "any",
+  MYSQL_HISTFILE: "any",
+  SQLITE_HISTORY: "any",
+  REDISCLI_HISTFILE: "any",
+  GDBHISTFILE: "any",
+  CCACHE_LOGFILE: "any",
+  GIT_CONFIG_GLOBAL: "any",
+  GIT_CONFIG_SYSTEM: "any",
+  GIT_CONFIG: "any",
+  AWS_CONFIG_FILE: "any",
+  AWS_SHARED_CREDENTIALS_FILE: "any",
+  KUBECONFIG: "list",
+  GIT_TRACE: "absolute",
+  GIT_TRACE2: "absolute",
+  GIT_TRACE2_EVENT: "absolute",
+  GIT_TRACE2_PERF: "absolute",
+  GIT_TRACE_PACKET: "absolute",
+  GIT_TRACE_PACK_ACCESS: "absolute",
+  GIT_TRACE_PERFORMANCE: "absolute",
+  GIT_TRACE_SETUP: "absolute",
+  GIT_TRACE_SHALLOW: "absolute",
+  GIT_TRACE_CURL: "absolute",
+  GIT_TRACE_REFS: "absolute",
+  GIT_TRACE_FSMONITOR: "absolute",
+  SSL_CERT_DIR: "rehash",
+};
+
+// The NAME=value assignments of a listed name a word passes to a command, as
+// the name and the value's offsets in the word: NAME=value as env and sudo
+// take it, and systemd-run's -E NAME=value, -ENAME=value, --setenv=NAME=value
+// and -p Environment=NAME=value ... (several, split on spaces).
+export function passedAssignments(
+  text: string,
+): { name: string; start: number; end: number }[] {
+  const option =
+    /^(?:--setenv=|-E|(?:--property=|-p)?Environment=)/.exec(text)?.[0] ?? "";
+  const found: { name: string; start: number; end: number }[] = [];
+  const parts = option.endsWith("Environment=")
+    ? text.slice(option.length).matchAll(/\S+/g)
+    : [Object.assign([text.slice(option.length)], { index: 0 })];
+  for (const part of parts) {
+    const match = ASSIGNMENT.exec(part[0]);
+    if (!match || !Object.hasOwn(FILE_WRITE_VARIABLES, match[1])) continue;
+    const at = option.length + part.index;
+    found.push({
+      name: match[1],
+      start: at + match[0].length,
+      end: at + part[0].length,
+    });
+  }
+  return found;
+}
+
+/** The files a value of `name` makes a program write, as written. */
+export function fileWriteValues(
+  name: string,
+  text: string,
+  command?: EffectiveCommand,
+): string[] {
+  if (!Object.hasOwn(FILE_WRITE_VARIABLES, name)) return [];
+  const rule = FILE_WRITE_VARIABLES[name];
+  if (rule === "rehash")
+    return command && rehashesCertDirectories(command)
+      ? text
+          .split(":")
+          .filter((part) => part !== "")
+          .map((part) => `${part}/*`)
+      : [];
+  // bash expands a ~ after each : of an assignment too.
+  const parts = rule === "list" ? text.split(":") : [text];
+  return parts.filter(
+    (part) => part !== "" && (rule !== "absolute" || /^[/~]/.test(part)),
+  );
+}
+
+// Copy-like commands: only the destination (copyOperands) is a write target.
+// Reading from ~/.isomux/ via these is fine; only writing to it should be
+// blocked. A source that is a sensitive file is a read of it, as `cat` is.
+export const COPY_COMMANDS = ["cp", "rsync", "scp", "install"];
+
+// Per command, the flags that take the next word as their value, so the value
+// is not taken for a source. A flag in no set takes nothing, which can only
+// over-block. Optional-argument long options (`--backup`, `--preserve`) take
+// a value only with `=`, so they stay out. mv and ln give a file a new name
+// the way a copy does: their sources are reads too.
+const SAME_NAME_FLAGS = ["-S", "--suffix", "-t", "--target-directory"];
+export const COPY_VALUE_FLAGS: Record<string, Set<string>> = {
+  cp: new Set([...SAME_NAME_FLAGS, "--sparse", "--no-preserve"]),
+  mv: new Set(SAME_NAME_FLAGS),
+  ln: new Set(SAME_NAME_FLAGS),
+  install: new Set([
+    ...SAME_NAME_FLAGS,
+    "-m",
+    "--mode",
+    "-o",
+    "--owner",
+    "-g",
+    "--group",
+    "--strip-program",
+  ]),
+  scp: new Set(["-c", "-F", "-i", "-J", "-l", "-o", "-P", "-S", "-D", "-X"]),
+  rsync: new Set([
+    "-e",
+    "--rsh",
+    "-f",
+    "--filter",
+    "-T",
+    "--temp-dir",
+    "-B",
+    "--block-size",
+    "-M",
+    "--remote-option",
+    "-@",
+    "--modify-window",
+    "--exclude",
+    "--include",
+    "--exclude-from",
+    "--include-from",
+    "--files-from",
+    "--rsync-path",
+    "--partial-dir",
+    "--backup-dir",
+    "--suffix",
+    "--compare-dest",
+    "--copy-dest",
+    "--link-dest",
+    "--chmod",
+    "--chown",
+    "--usermap",
+    "--groupmap",
+    "--port",
+    "--password-file",
+    "--log-file",
+    "--log-file-format",
+    "--out-format",
+    "--bwlimit",
+    "--timeout",
+    "--contimeout",
+    "--max-size",
+    "--min-size",
+    "--max-delete",
+    "--info",
+    "--debug",
+    "--iconv",
+    "--address",
+    "--sockopts",
+    "--outbuf",
+    "--skip-compress",
+    "--compress-level",
+    "--compress-choice",
+    "--checksum-choice",
+    "--stop-after",
+    "--stop-at",
+    "--write-batch",
+    "--only-write-batch",
+    "--read-batch",
+    "--max-alloc",
+    "--copy-as",
+    "--early-input",
+    "--protocol",
+    "--checksum-seed",
+    "--stderr",
+    "--cc",
+    "--zc",
+    "--zl",
+  ]),
+};
+const TARGET_DIRECTORY_FLAGS = new Set(["-t", "--target-directory"]);
+
+// GNU cp, mv, ln and install take any unambiguous prefix of a long option
+// (`cp --targ=dir`), so a name is resolved against the full list of each
+// (coreutils 9.4 `--help`). rsync and scp take no prefixes.
+const GNU_LONG_OPTIONS: Record<string, string[]> = {
+  cp: [
+    "archive",
+    "attributes-only",
+    "backup",
+    "context",
+    "copy-contents",
+    "debug",
+    "dereference",
+    "force",
+    "help",
+    "interactive",
+    "link",
+    "no-clobber",
+    "no-dereference",
+    "no-preserve",
+    "no-target-directory",
+    "one-file-system",
+    "parents",
+    "preserve",
+    "recursive",
+    "reflink",
+    "remove-destination",
+    "sparse",
+    "strip-trailing-slashes",
+    "suffix",
+    "symbolic-link",
+    "target-directory",
+    "update",
+    "verbose",
+    "version",
+  ],
+  mv: [
+    "backup",
+    "context",
+    "debug",
+    "force",
+    "help",
+    "interactive",
+    "no-clobber",
+    "no-copy",
+    "no-target-directory",
+    "strip-trailing-slashes",
+    "suffix",
+    "target-directory",
+    "update",
+    "verbose",
+    "version",
+  ],
+  ln: [
+    "backup",
+    "directory",
+    "force",
+    "help",
+    "interactive",
+    "logical",
+    "no-dereference",
+    "no-target-directory",
+    "physical",
+    "relative",
+    "suffix",
+    "symbolic",
+    "target-directory",
+    "verbose",
+    "version",
+  ],
+  install: [
+    "backup",
+    "compare",
+    "context",
+    "debug",
+    "directory",
+    "group",
+    "help",
+    "mode",
+    "no-target-directory",
+    "owner",
+    "preserve-context",
+    "preserve-timestamps",
+    "strip",
+    "strip-program",
+    "suffix",
+    "target-directory",
+    "verbose",
+    "version",
+  ],
+};
+
+/** The long option a word names: an exact name, else the one option it is a
+ *  prefix of. An ambiguous or unknown prefix makes the program exit with an
+ *  error, so it names nothing. */
+function longOptionName(command: string, name: string): string | null {
+  const options = GNU_LONG_OPTIONS[command];
+  if (!options) return name;
+  const bare = name.slice(2);
+  if (options.includes(bare)) return name;
+  const matches = options.filter((option) => option.startsWith(bare));
+  return matches.length === 1 ? `--${matches[0]}` : null;
+}
+
+/** What one copy-like command reads and writes. Only `--` ends the options:
+ *  these programs parse options after the shell removed the quotes, so
+ *  `cp '-t' dir file` is a -t. An input redirection is read; an output
+ *  redirection is neither (writeTargets adds it on its own). */
+export function copyOperands(command: EffectiveCommand): {
+  sources: ShellWord[];
+  destinations: ShellWord[];
+} {
+  const valueFlags = COPY_VALUE_FLAGS[command.name] ?? new Set<string>();
+  const args = command.args;
+  const inputs: ShellWord[] = [];
+  const operands: ShellWord[] = [];
+  let target: ShellWord | undefined;
+  let directories = false;
+  let endOfOptions = false;
+  for (let i = 0; i < args.length; i++) {
+    const word = args[i];
+    if (word.redirect) {
+      if (word.redirect === "input") inputs.push(word);
+      continue;
+    }
+    const tok = word.text;
+    if (endOfOptions || tok.length < 2 || !tok.startsWith("-")) {
+      operands.push(word);
+      continue;
+    }
+    if (tok === "--") {
+      endOfOptions = true;
+      continue;
+    }
+    if (tok.startsWith("--")) {
+      const eq = tok.indexOf("=");
+      const name = longOptionName(
+        command.name,
+        eq === -1 ? tok : tok.slice(0, eq),
+      );
+      if (name === null) continue;
+      if (command.name === "install" && name === "--directory")
+        directories = true;
+      let value: ShellWord | undefined;
+      if (eq !== -1) value = { ...word, text: tok.slice(eq + 1) };
+      else if (valueFlags.has(name)) value = args[++i];
+      if (value && TARGET_DIRECTORY_FLAGS.has(name)) target = value;
+      continue;
+    }
+    // A cluster's first value letter takes the rest of it, or the next word.
+    for (let j = 1; j < tok.length; j++) {
+      const flag = `-${tok[j]}`;
+      if (command.name === "install" && flag === "-d") directories = true;
+      if (!valueFlags.has(flag)) continue;
+      const attached = tok.slice(j + 1);
+      const value = attached ? { ...word, text: attached } : args[++i];
+      if (value && TARGET_DIRECTORY_FLAGS.has(flag)) target = value;
+      break;
+    }
+  }
+  // install -d creates every operand as a directory and reads nothing.
+  if (directories) return { sources: inputs, destinations: operands };
+  if (target)
+    return { sources: [...inputs, ...operands], destinations: [target] };
+  // With one operand ln links it into the cwd, so it is read; for the others
+  // it stays the write target it always was.
+  if (operands.length === 1 && command.name === "ln")
+    return { sources: [...inputs, ...operands], destinations: [] };
+  return {
+    sources: [...inputs, ...operands.slice(0, -1)],
+    destinations: operands.slice(-1),
+  };
+}
+
+// scp and rsync send an operand to a remote host when it names one: a colon
+// before the first slash, or a bracketed host (`[::1]:/x`, `u@[::1]:x`). The
+// rule is the one both programs share (OpenSSH colon(), rsync
+// parse_hostspec()): a leading colon, or a bracket in any other form, makes a
+// local path. An expanded word is never remote: an expansion can hold a slash
+// before the colon, or split the word into a local last operand.
+const REMOTE_COPY_COMMANDS = ["scp", "rsync"];
+const BRACKETED_HOST = /^(?:[^/[\]:]*@)?\[[^\]/]+\]:/;
+
+function isRemoteOperand(command: string, word: ShellWord): boolean {
+  if (!REMOTE_COPY_COMMANDS.includes(command)) return false;
+  if (word.redirect || word.dynamic) return false;
+  const text = word.text;
+  const colon = text.indexOf(":");
+  if (colon <= 0) return false;
+  if (BRACKETED_HOST.test(text)) return true;
+  const slash = text.indexOf("/");
+  return (slash === -1 || colon < slash) && !/[[\]]/.test(text.slice(0, colon));
+}
+
+/** The path part of a remote operand: what follows its host part. */
+function remotePath(text: string): string {
+  const bracketed = BRACKETED_HOST.exec(text);
+  return text.slice(bracketed ? bracketed[0].length : text.indexOf(":") + 1);
+}
+
+// Commands whose positional operands are write targets. Interpreters, text
+// processors, dd and truncate need command-specific handling in writeTargets:
+// their operands are programs, input files or option values, not destinations.
+export const WRITE_COMMANDS = [
+  "cp",
+  "mv",
+  "rm",
+  "mkdir",
+  "rmdir",
+  "touch",
+  "chmod",
+  "chown",
+  "tee",
+  "install",
+  "rsync",
+  "scp",
+  "ln",
+];
+
+/** Bash commands that read file contents. Every bare operand is a path. */
+const FILE_READ_COMMANDS = [
+  "cat",
+  "head",
+  "tail",
+  "less",
+  "more",
+  "bat",
+  "batcat",
+  "strings",
+  "xxd",
+  "hexdump",
+  "od",
+  "base64",
+  "nl",
+  "tac",
+  "cut",
+  // Every operand counts, SQL included: a statement is never a sensitive name.
+  "sqlite3",
+];
+
+// Per-command grammar for the Bash-side readers.
+// `cat .env` is easy: every bare operand is a path. `grep`, `rg`, `sed` and
+// `awk` are not - their FIRST bare operand is the pattern or the script, so the
+// naive "check every non-flag word" rule denies `grep id_rsa ~/.ssh/config` for
+// something the agent was searching FOR, not reading.
+//
+// Telling the two apart needs to know, per command, which flags eat the next
+// token: `rg -r id_rsa KEY notes.txt` names no path at all (`-r` is rg's
+// --replace), while `grep -r id_rsa notes.txt` does (grep's -r is boolean
+// --recursive). The same letter, opposite arity, which is why this is keyed by
+// command name - the same reasoning as WRAPPERS in shell-wrappers.ts.
+//
+// A flag in no set is UNKNOWN and treated as consuming NOTHING. That direction
+// is deliberate: guessing "consumes a value" would step over a real path and
+// miss a secret read, while guessing "stands alone" at worst checks a flag's
+// value as if it were a path, which can only over-block.
+type ReaderGrammar = {
+  /** Flags that consume the next token as their value. */
+  value: Set<string>;
+  /** Value flags whose value names a file the command reads - a pattern file
+   *  (`grep -f patterns`) or a file SELECTOR (`grep --include=.env`, which is
+   *  the same request as naming the file, and the same thing isSensitiveFile
+   *  already checks for the Grep tool's `glob` field). */
+  pathValue: Set<string>;
+  /** True when the first bare operand is a pattern/script rather than a path. */
+  firstOperandIsPattern: boolean;
+  /** Flags that SUPPLY the pattern/script, so every bare operand is a path. */
+  patternFlags: Set<string>;
+  /** pathValue flags whose value is a GLOB with rg's negation grammar, where a
+   *  leading `!` means "exclude". Only these: everywhere else a leading `!` is
+   *  an ordinary first character of a filename (`grep -f '!patterns.pem'`). */
+  negatableGlobs: Set<string>;
+  /** Every long option name of the program, for its prefixes (getopt.ts).
+   *  Absent: the program reads only the full names. */
+  long?: readonly string[];
+};
+
+function plainReader(): ReaderGrammar {
+  // Deliberately empty flag sets: with no first-operand ambiguity to resolve,
+  // every non-flag token is a path candidate, exactly as it was before this
+  // table existed. A value that is not a path (`head -n 5 .env`: the `5`) gets
+  // checked and simply isn't sensitive.
+  return {
+    value: new Set(),
+    pathValue: new Set(),
+    firstOperandIsPattern: false,
+    patternFlags: new Set(),
+    negatableGlobs: new Set(),
+  };
+}
+
+const GREP_GRAMMAR: ReaderGrammar = {
+  value: new Set([
+    "-e",
+    "--regexp",
+    "-f",
+    "--file",
+    "-m",
+    "--max-count",
+    "-A",
+    "--after-context",
+    "-B",
+    "--before-context",
+    "-C",
+    "--context",
+    "-d",
+    "--directories",
+    "-D",
+    "--devices",
+    "--include",
+    "--exclude",
+    "--exclude-from",
+    "--exclude-dir",
+    "--label",
+    "--binary-files",
+    "--group-separator",
+  ]),
+  pathValue: new Set(["-f", "--file", "--exclude-from", "--include"]),
+  firstOperandIsPattern: true,
+  patternFlags: new Set(["-e", "--regexp", "-f", "--file"]),
+  // grep's --include has no negation grammar; --exclude is the negative form
+  // and is not a pathValue at all.
+  negatableGlobs: new Set(),
+  // GNU grep 3.11 --help.
+  long: [
+    "after-context",
+    "basic-regexp",
+    "before-context",
+    "binary",
+    "binary-files",
+    "byte-offset",
+    "color",
+    "colour",
+    "context",
+    "count",
+    "dereference-recursive",
+    "devices",
+    "directories",
+    "exclude",
+    "exclude-dir",
+    "exclude-from",
+    "extended-regexp",
+    "file",
+    "files-with-matches",
+    "files-without-match",
+    "fixed-strings",
+    "group-separator",
+    "help",
+    "ignore-case",
+    "include",
+    "initial-tab",
+    "invert-match",
+    "label",
+    "line-buffered",
+    "line-number",
+    "line-regexp",
+    "max-count",
+    "no-filename",
+    "no-group-separator",
+    "no-ignore-case",
+    "no-messages",
+    "null",
+    "null-data",
+    "only-matching",
+    "perl-regexp",
+    "quiet",
+    "recursive",
+    "regexp",
+    "silent",
+    "text",
+    "version",
+    "with-filename",
+    "word-regexp",
+  ],
+};
+
+const RG_GRAMMAR: ReaderGrammar = {
+  value: new Set([
+    "-e",
+    "--regexp",
+    "-f",
+    "--file",
+    "-g",
+    "--glob",
+    "--iglob",
+    "-t",
+    "--type",
+    "-T",
+    "--type-not",
+    "--type-add",
+    "-m",
+    "--max-count",
+    "-A",
+    "--after-context",
+    "-B",
+    "--before-context",
+    "-C",
+    "--context",
+    "-M",
+    "--max-columns",
+    // rg's -r is --replace and takes a value; grep's -r is boolean --recursive.
+    "-r",
+    "--replace",
+    "-d",
+    "--max-depth",
+    "--max-filesize",
+    "--ignore-file",
+    "--path-separator",
+    "--sort",
+    "--sortr",
+    "--pre",
+    "--colors",
+    "-j",
+    "--threads",
+    "-E",
+    "--encoding",
+    "--context-separator",
+    "--field-match-separator",
+  ]),
+  pathValue: new Set([
+    "-f",
+    "--file",
+    "--ignore-file",
+    "-g",
+    "--glob",
+    "--iglob",
+  ]),
+  firstOperandIsPattern: true,
+  patternFlags: new Set(["-e", "--regexp", "-f", "--file"]),
+  negatableGlobs: new Set(["-g", "--glob", "--iglob"]),
+};
+
+const AG_GRAMMAR: ReaderGrammar = {
+  value: new Set([
+    "-A",
+    "--after",
+    "-B",
+    "--before",
+    "-C",
+    "--context",
+    "-m",
+    "--max-count",
+    "-G",
+    "--file-search-regex",
+    "--ignore",
+    "--path-to-ignore",
+    "--workers",
+  ]),
+  pathValue: new Set(["--path-to-ignore"]),
+  firstOperandIsPattern: true,
+  patternFlags: new Set(),
+  negatableGlobs: new Set(),
+  // ag 2.2 (getopt_long).
+  long: [
+    "ackmate",
+    "after",
+    "all-text",
+    "all-types",
+    "before",
+    "break",
+    "case-sensitive",
+    "color",
+    "color-line-number",
+    "color-match",
+    "color-path",
+    "column",
+    "context",
+    "count",
+    "debug",
+    "depth",
+    "file-search-regex",
+    "filename",
+    "filename-pattern",
+    "files-with-matches",
+    "files-without-matches",
+    "fixed-strings",
+    "follow",
+    "group",
+    "heading",
+    "help",
+    "hidden",
+    "ignore",
+    "ignore-case",
+    "ignore-dir",
+    "invert-match",
+    "line-numbers",
+    "list-file-types",
+    "literal",
+    "max-count",
+    "multiline",
+    "nobreak",
+    "nocolor",
+    "nofilename",
+    "nogroup",
+    "noheading",
+    "nomultiline",
+    "nopager",
+    "norecurse",
+    "one-device",
+    "only-matching",
+    "pager",
+    "parallel",
+    "passthrough",
+    "passthru",
+    "path-to-ignore",
+    "print-long-lines",
+    "print0",
+    "recurse",
+    "search-binary",
+    "search-files",
+    "search-zip",
+    "silent",
+    "skip-vcs-ignores",
+    "smart-case",
+    "stats",
+    "unrestricted",
+    "version",
+    "vimgrep",
+    "width",
+    "word-regexp",
+    "workers",
+  ],
+};
+
+const SED_GRAMMAR: ReaderGrammar = {
+  // `-i` takes an OPTIONAL suffix that GNU sed only accepts attached (`-i.bak`),
+  // so on its own it consumes nothing and stays out of `value`.
+  value: new Set(["-e", "--expression", "-f", "--file", "-l", "--line-length"]),
+  pathValue: new Set(["-f", "--file"]),
+  firstOperandIsPattern: true,
+  patternFlags: new Set(["-e", "--expression", "-f", "--file"]),
+  negatableGlobs: new Set(),
+  long: SED_LONG_OPTIONS,
+};
+
+// GNU awk 5.2 --help.
+const GAWK_LONG_OPTIONS = [
+  "assign",
+  "bignum",
+  "characters-as-bytes",
+  "copyright",
+  "debug",
+  "dump-variables",
+  "exec",
+  "field-separator",
+  "file",
+  "gen-pot",
+  "help",
+  "include",
+  "lint",
+  "lint-old",
+  "load",
+  "no-optimize",
+  "non-decimal-data",
+  "optimize",
+  "posix",
+  "pretty-print",
+  "profile",
+  "re-interval",
+  "sandbox",
+  "source",
+  "trace",
+  "traditional",
+  "use-lc-numeric",
+  "version",
+];
+
+const AWK_GRAMMAR: ReaderGrammar = {
+  value: new Set([
+    "-F",
+    "--field-separator",
+    "-v",
+    "--assign",
+    "-f",
+    "--file",
+    "--source",
+    "-e",
+    "--include",
+    "-i",
+    "-E",
+    "--exec",
+    "-l",
+    "--load",
+  ]),
+  pathValue: new Set(["-f", "--file", "--include", "-i", "-E", "--exec"]),
+  firstOperandIsPattern: true,
+  patternFlags: new Set(["-f", "--file", "--source", "-e", "-E", "--exec"]),
+  negatableGlobs: new Set(),
+  long: GAWK_LONG_OPTIONS,
+};
+
+export const READER_GRAMMAR: Record<string, ReaderGrammar> = {
+  ...Object.fromEntries(FILE_READ_COMMANDS.map((c) => [c, plainReader()])),
+  grep: GREP_GRAMMAR,
+  egrep: GREP_GRAMMAR,
+  fgrep: GREP_GRAMMAR,
+  rgrep: GREP_GRAMMAR,
+  rg: RG_GRAMMAR,
+  ag: AG_GRAMMAR,
+  sed: SED_GRAMMAR,
+  awk: AWK_GRAMMAR,
+  gawk: AWK_GRAMMAR,
+  mawk: AWK_GRAMMAR,
+  nawk: AWK_GRAMMAR,
+};
+
+/**
+ * The path-valued arguments of one reader invocation.
+ *
+ * `args` comes from the shared shell parser (parseCommands -> commandCandidates),
+ * so quoting, wrappers, assignment prefixes, command substitutions and `bash -c`
+ * payloads are already resolved before we get here.
+ *
+ * One left-to-right pass collects operands and notes whether a pattern-supplying
+ * flag appeared; the first-operand drop happens at the END so it survives GNU's
+ * option permutation (`grep .env -e KEY` really does read .env).
+ */
+export function readerPathOperands(
+  args: ShellWord[],
+  g: ReaderGrammar,
+): string[] {
+  const out = new Set<string>();
+  let branches = 0;
+  // rg spells an EXCLUSION as `-g '!*.pem'`. Excluding a file is not reading
+  // it, and treating it as a path would deny the safest form of the command.
+  // Scoped to the flags that actually have that grammar: for anything else a
+  // leading `!` is just the first character of a filename, and a redirect
+  // target (no flag) is never a glob.
+  type State = { operands: string[]; paths: string[]; saw: boolean };
+  const pushPath = (state: State, v: string, flag?: string) => {
+    if (flag && g.negatableGlobs.has(flag) && v.startsWith("!")) return;
+    state.paths.push(v);
+  };
+  // A long option names each option it is a prefix of (getopt.ts). Readings
+  // that act alike walk on together; each other way to act walks on its own.
+  const readings = (name: string): string[] => {
+    const bare = name.slice(2);
+    const options = g.long ?? [];
+    const found = g.long ? longReadings(bare, options) : [];
+    if (found.length) return found.map((r) => `--${r}`);
+    return g.value.has(name) || g.patternFlags.has(name) ? [name] : [];
+  };
+  const walk = (from: number, state: State, endOfOptions: boolean) => {
+    if (++branches > 64) {
+      // Past the bound, every word may be a path.
+      for (const arg of args) out.add(arg.text);
+      return;
+    }
+    for (let i = from; i < args.length; i++) {
+      const arg = args[i];
+      // `cat < .env`: a file the command reads, but never a positional
+      // operand, so it must not be mistaken for the pattern slot.
+      if (arg.redirect) {
+        if (arg.redirect === "input") pushPath(state, arg.text);
+        continue;
+      }
+      const tok = arg.text;
+      if (!endOfOptions && tok === "--") {
+        endOfOptions = true;
+        continue;
+      }
+      // A quoted word is data the shell handed over whole, never option
+      // syntax: `grep -- '-v'` and `sed 's/-x/y/'` are operands even though
+      // they start with a dash.
+      if (
+        !endOfOptions &&
+        !arg.quoted &&
+        tok.length > 1 &&
+        tok.startsWith("-")
+      ) {
+        if (tok.startsWith("--")) {
+          const eq = tok.indexOf("=");
+          const names = readings(eq === -1 ? tok : tok.slice(0, eq));
+          const ways = new Map<string, string>();
+          for (const name of names) {
+            const key = [
+              g.value.has(name),
+              g.pathValue.has(name),
+              g.patternFlags.has(name),
+            ].join();
+            if (!ways.has(key)) ways.set(key, name);
+          }
+          const [first, ...others] = [...ways.values()];
+          const apply = (name: string | undefined, s: State): number => {
+            if (name === undefined) return 0;
+            if (g.patternFlags.has(name)) s.saw = true;
+            if (eq !== -1) {
+              if (g.pathValue.has(name)) pushPath(s, tok.slice(eq + 1), name);
+              return 0;
+            }
+            if (!g.value.has(name)) return 0;
+            const v = args[i + 1];
+            if (v !== undefined && g.pathValue.has(name))
+              pushPath(s, v.text, name);
+            return 1;
+          };
+          for (const name of others) {
+            const copy = {
+              operands: [...state.operands],
+              paths: [...state.paths],
+              saw: state.saw,
+            };
+            walk(i + 1 + apply(name, copy), copy, endOfOptions);
+          }
+          i += apply(first, state);
+          continue;
+        }
+        // Short-option cluster: `-rn`, `-ie`, `-A3`. The first value-taking
+        // letter takes the rest of the cluster if non-empty, else the next
+        // token - GNU behaviour, and what makes `-ne PATTERN` read PATTERN as
+        // -e's value.
+        for (let j = 1; j < tok.length; j++) {
+          const f = `-${tok[j]}`;
+          if (g.patternFlags.has(f)) state.saw = true;
+          if (!g.value.has(f)) continue;
+          const attached = tok.slice(j + 1);
+          const v = attached.length ? attached : args[++i]?.text;
+          if (v !== undefined && g.pathValue.has(f)) pushPath(state, v, f);
+          break;
+        }
+        continue;
+      }
+      state.operands.push(tok);
+    }
+    const operands = [...state.operands];
+    if (g.firstOperandIsPattern && !state.saw) operands.shift();
+    for (const path of [...state.paths, ...operands]) out.add(path);
+  };
+  walk(0, { operands: [], paths: [], saw: false }, false);
+  return [...out];
+}
+
+export const AWK_COMMANDS = ["awk", "gawk", "mawk", "nawk"];
+
+/**
+ * An awk call's program words, its file operands, and whether gawk's inplace
+ * extension (`-i inplace`) edits those files. The program is each -e or
+ * --source value, or else the first operand; a -f file is not read, as a
+ * script file of bash is not. A program word that holds an expansion is not
+ * read: bash computes it.
+ */
+function awkCall(args: ShellWord[]): {
+  programs: { word: ShellWord; at: number }[];
+  files: ShellWord[];
+  inplace: boolean;
+} {
+  const programs: { word: ShellWord; at: number }[] = [];
+  const operands: { word: ShellWord; at: number }[] = [];
+  let fromFile = false;
+  let inplace = false;
+  let endOfOptions = false;
+  const takeValue = (names: string[], value: ShellWord, at: number) => {
+    if (names.some((n) => ["-e", "--source"].includes(n)))
+      programs.push({ word: value, at });
+    if (names.some((n) => ["-f", "--file", "-E", "--exec"].includes(n)))
+      fromFile = true;
+    if (
+      names.some((n) => ["-i", "--include"].includes(n)) &&
+      /^inplace(?:\.awk)?$/.test(value.text)
+    )
+      inplace = true;
+  };
+  for (let i = 0; i < args.length; i++) {
+    const word = args[i];
+    if (word.redirect) continue;
+    const text = word.text;
+    if (endOfOptions || text.length < 2 || !text.startsWith("-")) {
+      operands.push({ word, at: i });
+      // Options end at the first operand.
+      endOfOptions = true;
+      continue;
+    }
+    if (text === "--") {
+      endOfOptions = true;
+      continue;
+    }
+    if (text.startsWith("--")) {
+      const eq = text.indexOf("=");
+      const names = longReadings(
+        text.slice(2, eq === -1 ? undefined : eq),
+        GAWK_LONG_OPTIONS,
+      ).map((name) => `--${name}`);
+      const value =
+        eq !== -1
+          ? { ...word, text: text.slice(eq + 1) }
+          : names.some((n) => AWK_GRAMMAR.value.has(n))
+            ? args[++i]
+            : undefined;
+      if (value) takeValue(names, value, eq !== -1 ? i : i);
+      continue;
+    }
+    for (let j = 1; j < text.length; j++) {
+      const flag = `-${text[j]}`;
+      if (!AWK_GRAMMAR.value.has(flag)) continue;
+      const rest = text.slice(j + 1);
+      const at = rest ? i : i + 1;
+      const value = rest ? { ...word, text: rest } : args[++i];
+      if (value) takeValue([flag], value, at);
+      break;
+    }
+  }
+  if (!programs.length && !fromFile && operands.length)
+    programs.push(operands.shift()!);
+  const literal = programs.filter(
+    ({ word }) => !word.refs?.length && !word.outputAt?.length,
+  );
+  // `@include "inplace"` in the program edits in place too.
+  if (literal.some(({ word }) => awkProgramEffects(word.text).inplace))
+    inplace = true;
+  return {
+    programs: literal,
+    files: operands
+      .map(({ word }) => word)
+      .filter((word) => word.text !== "-" && !ASSIGNMENT.test(word.text)),
+    inplace,
+  };
+}
+
+/** The command lines an awk program runs (system, print |, | getline). */
+export function awkPayloads(args: ShellWord[]): Payload[] {
+  return awkCall(args).programs.flatMap(({ word, at }) =>
+    awkProgramEffects(word.text).commands.map((text) => ({ text, at: [at] })),
+  );
+}
+
+type CurlValue = {
+  name: string;
+  value: ShellWord;
+  /** The argument word that holds the value, and where the value starts in
+   *  its text: 0 for a word of its own, after the = or the option letter
+   *  for an attached value. */
+  word: ShellWord;
+  from: number;
+  /** curl takes the word as this value under every reading. */
+  sure: boolean;
+  /** Read through --expand-<option>. */
+  expand: boolean;
+};
+
+/**
+ * A curl call as getopt reads it (getopt.ts): each option value under every
+ * option it can belong to, the options that take no value, and the operands
+ * (URLs). A word an ambiguous option may take is still read as a word of its
+ * own, so the scan stays on every reading. --expand-<option> (curl 8.3) reads
+ * as <option>; a value that holds {{name}} is filled in from --variable, a
+ * value the hook does not know.
+ */
+function curlParse(args: ShellWord[]): {
+  values: CurlValue[];
+  flags: string[];
+  operands: ShellWord[];
+} {
+  const values: CurlValue[] = [];
+  const flags: string[] = [];
+  const operands: ShellWord[] = [];
+  const unknownExpansion = (value: ShellWord): ShellWord =>
+    value.text.includes("{{")
+      ? { ...value, dynamic: true, outputAt: [{ at: 0, quoted: true }] }
+      : value;
+  for (let i = 0; i < args.length; i++) {
+    const word = args[i];
+    if (word.redirect) continue;
+    const text = word.text;
+    if (text === "--") {
+      operands.push(...args.slice(i + 1).filter((w) => !w.redirect));
+      break;
+    }
+    if (text.startsWith("--")) {
+      const eq = text.indexOf("=");
+      let name = text.slice(2, eq === -1 ? undefined : eq);
+      const expand = name.startsWith("expand-");
+      if (expand) name = name.slice("expand-".length);
+      const names = longReadings(name, CURL_LONG_OPTIONS);
+      const takes = names
+        .filter((name) => CURL_VALUE_OPTIONS.includes(name))
+        .map((name) => `--${name}`);
+      flags.push(
+        ...names
+          .filter((name) => !CURL_VALUE_OPTIONS.includes(name))
+          .map((name) => `--${name}`),
+      );
+      const sure = takes.length > 0 && takes.length === names.length;
+      if (eq !== -1) {
+        const value = { ...word, text: text.slice(eq + 1) };
+        for (const name of takes)
+          values.push({
+            name,
+            value: expand ? unknownExpansion(value) : value,
+            word,
+            from: eq + 1,
+            sure,
+            expand,
+          });
+        continue;
+      }
+      const next = args[i + 1];
+      if (!takes.length || !next) continue;
+      for (const name of takes)
+        values.push({
+          name,
+          value: expand ? unknownExpansion(next) : next,
+          word: next,
+          from: 0,
+          sure,
+          expand,
+        });
+      if (sure) i++;
+      continue;
+    }
+    if (text.length < 2 || !text.startsWith("-")) {
+      if (text !== "-") operands.push(word);
+      continue;
+    }
+    for (let j = 1; j < text.length; j++) {
+      if (!CURL_VALUE_SHORT.has(text[j])) {
+        flags.push(`-${text[j]}`);
+        continue;
+      }
+      const rest = text.slice(j + 1);
+      const value = rest ? { ...word, text: rest } : args[++i];
+      if (value)
+        values.push({
+          name: `-${text[j]}`,
+          value,
+          word: rest ? word : value,
+          from: rest ? j + 1 : 0,
+          sure: true,
+          expand: false,
+        });
+      break;
+    }
+  }
+  return { values, flags, operands };
+}
+
+export function curlValues(
+  args: ShellWord[],
+): { name: string; value: ShellWord }[] {
+  return curlParse(args).values;
+}
+
+// Values that are a file curl sends, or whose text it prints.
+const CURL_DATA_OPTIONS = [
+  "-d",
+  "--data",
+  "--data-ascii",
+  "--data-binary",
+  "--json",
+  "-H",
+  "--header",
+  "--proxy-header",
+  "-w",
+  "--write-out",
+];
+const CURL_FILE_OPTIONS = [
+  "-T",
+  "--upload-file",
+  "-K",
+  "--config",
+  "--etag-compare",
+];
+// `[name]@file`: an = before the @ makes the rest content.
+const CURL_NAMED_FILE_OPTIONS = [
+  "--data-urlencode",
+  "--url-query",
+  "--variable",
+];
+const CURL_WRITE_OPTIONS = [
+  "-o",
+  "--output",
+  "--output-dir",
+  "-D",
+  "--dump-header",
+  "-c",
+  "--cookie-jar",
+  "--trace",
+  "--trace-ascii",
+  "--stderr",
+  "--libcurl",
+  "--etag-save",
+  "--hsts",
+  "--alt-svc",
+  "--ssl-sessions",
+];
+
+/** The files a curl call sends, or prints (-w @file). */
+function curlReads(args: ShellWord[]): string[] {
+  const files: string[] = [];
+  for (const { name, value } of curlValues(args)) {
+    const text = value.text;
+    if (CURL_FILE_OPTIONS.includes(name)) files.push(text);
+    else if (CURL_DATA_OPTIONS.includes(name)) {
+      if (text.startsWith("@")) files.push(text.slice(1));
+    } else if (CURL_NAMED_FILE_OPTIONS.includes(name)) {
+      const at = text.indexOf("@");
+      if (at !== -1 && !text.slice(0, at).includes("="))
+        files.push(text.slice(at + 1));
+    } else if (name === "-b" || name === "--cookie") {
+      // A value without = is a cookie file.
+      if (!text.includes("=")) files.push(text);
+    } else if (name === "-F" || name === "--form") {
+      // name=@file or name=<file, with ;type= and the like after it.
+      const content = text.slice(text.indexOf("=") + 1);
+      if (text.includes("=") && /^[@<]/.test(content))
+        files.push(content.slice(1).split(";")[0]);
+    }
+  }
+  return files;
+}
+
+/** The files a curl call writes, -w's %output{FILE} and %output{>>FILE}
+ *  included, the file -O names in its directory, and an upload's file:
+ *  URL. */
+function curlWrites(args: ShellWord[]): ShellWord[] {
+  const out: ShellWord[] = [];
+  const { values, flags, operands } = curlParse(args);
+  for (const { name, value } of values) {
+    // #1 in -o is the text a URL glob ({a,b}, [1-3]) matched, which may hold
+    // a / and ..: a name the hook does not know.
+    if ((name === "-o" || name === "--output") && /#\d/.test(value.text))
+      out.push({
+        ...value,
+        dynamic: true,
+        outputAt: [{ at: 0, quoted: true }],
+      });
+    else if (CURL_WRITE_OPTIONS.includes(name) && value.text !== "-")
+      out.push(value);
+    if (name === "-w" || name === "--write-out")
+      for (const match of value.text.matchAll(/%output\{(?:>>)?([^}]*)\}/g))
+        out.push({
+          ...value,
+          text: match[1],
+          dynamic: /[$`*?[\]{}]/.test(match[1]),
+          ...(value.outputAt ? { outputAt: value.outputAt } : {}),
+        });
+  }
+  const urls = [
+    ...operands,
+    ...values.filter(({ name }) => name === "--url").map((v) => v.value),
+  ];
+  // An upload to a file: URL writes that file; a URL that ends in / gets
+  // the uploaded file's name. Every URL is taken as an upload target.
+  const uploads = values
+    .filter(({ name }) => name === "-T" || name === "--upload-file")
+    .map((v) => v.value);
+  for (const url of uploads.length ? urls : [])
+    out.push(...curlFileUploads(url, uploads));
+  // -O saves each URL under its last path segment, -J under a name the
+  // server picks, in --output-dir or the current directory. Every URL is
+  // taken as saved, whatever -O it pairs with.
+  if (!flags.some((flag) => CURL_REMOTE_NAME_OPTIONS.includes(flag)))
+    return out;
+  const headerName = flags.some((flag) =>
+    ["-J", "--remote-header-name"].includes(flag),
+  );
+  const directories = values
+    .filter(({ name }) => name === "--output-dir")
+    .map((v) => v.value);
+  for (const url of urls) {
+    const name = headerName ? null : curlRemoteName(url);
+    // An unknown name is any name in the directory.
+    const file = name ?? "*";
+    if (!directories.length)
+      out.push({ text: `./${file}`, quoted: true, dynamic: name === null });
+    for (const directory of directories)
+      out.push({
+        ...directory,
+        text: `${directory.text}/${file}`,
+        raw: `${directory.raw ?? directory.text}/${file}`,
+        dynamic: Boolean(directory.dynamic) || name === null,
+      });
+  }
+  return out;
+}
+
+/** The files an upload to `url` writes: its path when it is a file: URL
+ *  (with the uploaded file's name after a trailing /), an unknown target
+ *  when the hook cannot tell its scheme or path, else none. */
+function curlFileUploads(url: ShellWord, uploads: ShellWord[]): ShellWord[] {
+  const unknown: ShellWord = {
+    ...url,
+    dynamic: true,
+    outputAt: [{ at: 0, quoted: true }],
+  };
+  const expansions = [
+    ...(url.refs ?? []).map((ref) => ref.at),
+    ...(url.outputAt ?? []).map((output) => output.at),
+  ];
+  const first = expansions.length ? Math.min(...expansions) : url.text.length;
+  // The scheme is the text before the first :. An expansion before it can
+  // make it file:, unless the text before the expansion already rules that
+  // out.
+  const known = url.text.slice(0, first);
+  const colon = known.indexOf(":");
+  if (colon === -1)
+    return first < url.text.length && "file:".startsWith(known.toLowerCase())
+      ? [unknown]
+      : [];
+  if (known.slice(0, colon).toLowerCase() !== "file") return [];
+  // A URL glob ({a,b}, [1-3]) can name any file, .. included.
+  if (expansions.length || /[{}[\]]/.test(url.text)) return [unknown];
+  // file:/path or file://[host]/path; curl decodes %XX in the path.
+  let rest = url.text.slice(colon + 1);
+  if (rest.startsWith("//")) {
+    const slash = rest.indexOf("/", 2);
+    rest = slash === -1 ? "" : rest.slice(slash);
+  }
+  if (!rest.startsWith("/")) return [unknown];
+  let path: string;
+  try {
+    path = decodeURIComponent(rest.split(/[?#]/)[0]);
+  } catch {
+    return [unknown];
+  }
+  if (!path.endsWith("/")) return [{ text: path, quoted: true }];
+  return uploads.map((upload) => {
+    const name = upload.text.split("/").pop() ?? "";
+    const literal =
+      name &&
+      name !== "-" &&
+      name !== "." &&
+      name !== ".." &&
+      !/[$`*?[\]{}]/.test(name);
+    return literal
+      ? { text: path + name, quoted: true }
+      : { text: `${path}*`, quoted: true, dynamic: true };
+  });
+}
+
+const CURL_REMOTE_NAME_OPTIONS = ["-O", "--remote-name", "--remote-name-all"];
+
+/** The file name -O gives a URL: its last path segment, or null when the
+ *  hook does not know it (an expansion, a URL glob, no segment). */
+function curlRemoteName(url: ShellWord): string | null {
+  if (url.refs?.length || url.outputAt?.length) return null;
+  const path = url.text
+    .split("#")[0]
+    .split("?")[0]
+    .replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//, "");
+  if (/[{}[\]]/.test(path)) return null;
+  const slash = path.indexOf("/");
+  if (slash === -1) return null;
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  return name && name !== "." && name !== ".." ? name : null;
+}
+
+// curl options whose value is text curl sends, or a file it reads; never a
+// file it writes. An unknown value of one adds no write.
+const CURL_SENT_OPTIONS = [
+  "-d",
+  "--data",
+  "--data-ascii",
+  "--data-binary",
+  "--data-raw",
+  "--data-urlencode",
+  "--json",
+  "-H",
+  "--header",
+  "--proxy-header",
+  "-F",
+  "--form",
+  "--form-string",
+  "--url-query",
+];
+
+/**
+ * The argument words curl takes, under every reading, as the value of an
+ * option in CURL_SENT_OPTIONS (not through --expand-, whose value can name a
+ * variable), or as a URL that cannot be an option: its first character is
+ * literal (curlParse reads a word that starts with - as options). Each maps
+ * to the offset where quotedThroughout starts to read it.
+ */
+export function curlInertWords(args: ShellWord[]): Map<ShellWord, number> {
+  const words = new Map<ShellWord, number>();
+  const { values, operands } = curlParse(args);
+  const unsure = new Set<ShellWord>();
+  for (const { name, word, from, sure, expand } of values) {
+    if (sure && !expand && CURL_SENT_OPTIONS.includes(name))
+      words.set(word, from);
+    else unsure.add(word);
+  }
+  for (const word of unsure) words.delete(word);
+  for (const word of operands) {
+    const raw = word.raw ?? word.text;
+    if (
+      unsure.has(word) ||
+      words.has(word) ||
+      !word.text ||
+      word.refs?.some((ref) => ref.at === 0) ||
+      word.outputAt?.some((output) => output.at === 0)
+    )
+      continue;
+    // The literal text before the first quote, $ or escape.
+    const literal = raw.search(/["'$`\\]/);
+    words.set(word, literal === -1 ? raw.length : literal);
+  }
+  return words;
+}
+
+/**
+ * Whether the text of a word from offset `from` is all inside quotes as
+ * written: "..." (with its $ and $() inside) or '...', after a literal
+ * prefix bash does not change. bash then makes it one word, with no field
+ * splitting and no glob.
+ */
+export function quotedThroughout(word: ShellWord, from: number): boolean {
+  const raw = word.raw;
+  const prefix = word.text.slice(0, from);
+  if (raw === undefined || raw.slice(0, from) !== prefix) return false;
+  if (/[$`*?[\]{}]/.test(prefix)) return false;
+  let k = from;
+  if (k === raw.length) return false;
+  while (k < raw.length) {
+    const quote = raw[k];
+    if (quote === "'") {
+      const end = raw.indexOf("'", k + 1);
+      if (end === -1) return false;
+      k = end + 1;
+      continue;
+    }
+    if (quote !== '"') return false;
+    k++;
+    for (;;) {
+      if (k >= raw.length) return false;
+      const ch = raw[k];
+      if (ch === '"') break;
+      if (ch === "\\") k += 2;
+      else if (ch === "`") {
+        const end = raw.indexOf("`", k + 1);
+        if (end === -1) return false;
+        k = end + 1;
+      } else if (raw.startsWith("$(", k)) {
+        let depth = 0;
+        for (; k < raw.length; k++) {
+          if (raw[k] === "(") depth++;
+          else if (raw[k] === ")" && --depth === 0) break;
+        }
+        k++;
+      } else k++;
+    }
+    k++;
+  }
+  return true;
+}
+
+/**
+ * The files a command reads that are not its operands: a wrapper's own
+ * (xargs -a), a sed script's r and R files, an awk program's getline and
+ * @include files, dd's if= and the files curl sends.
+ */
+export function commandReads(cmd: EffectiveCommand): string[] {
+  if (cmd.wrapper) {
+    const spec = WRAPPERS[cmd.name];
+    return wrapperParse(cmd.name, cmd.args)
+      .options.filter((o) => spec?.reads?.includes(o.name) && o.value)
+      .map((o) => o.value!.text);
+  }
+  if (cmd.name === "sed") {
+    const script = sedScript(cmd.args);
+    return script
+      ? (sedScriptEffects(script.text, script.holes)?.reads ?? [])
+      : [];
+  }
+  if (AWK_COMMANDS.includes(cmd.name))
+    return awkCall(cmd.args).programs.flatMap(
+      ({ word }) => awkProgramEffects(word.text).reads,
+    );
+  if (cmd.name === "dd")
+    return cmd.args
+      .filter((word) => !word.redirect && word.text.startsWith("if="))
+      .map((word) => word.text.slice("if=".length));
+  if (cmd.name === "curl") return curlReads(cmd.args);
+  return [];
+}
+
+// curl short options that take the next word as their value (curl 8.5.0
+// `--help all`). The long ones are in server/curl-options.ts.
+const CURL_VALUE_SHORT = new Set("EKCbcdDFPHmoxUQreXYytzTuAw");
+
+const FIND_EXEC_ACTIONS = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
+const FIND_FILE_ACTIONS = new Set(["-fprint", "-fprint0", "-fls", "-fprintf"]);
+const FIND_EXPRESSION_START = new Set(["(", "!", ","]);
+
+/**
+ * What a find invocation names: its start paths (`.` when it names none), the
+ * command lists its -exec family runs, whether it has -delete, and the files
+ * the -fprint family creates or truncates. A list ends at `;`, or at `+`
+ * right after `{}`; with no end it runs to the last word.
+ */
+export function findExpression(args: ShellWord[]): {
+  starts: ShellWord[];
+  lists: { words: ShellWord[]; inDirectory: boolean }[];
+  deletes: boolean;
+  files: ShellWord[];
+} {
+  const words = args.filter((word) => !word.redirect);
+  let i = 0;
+  while (i < words.length) {
+    const text = words[i].text;
+    if (["-H", "-L", "-P"].includes(text) || /^-O\d*$/.test(text)) i++;
+    else if (text === "-D") i += 2;
+    else break;
+  }
+  const starts: ShellWord[] = [];
+  for (; i < words.length; i++) {
+    const text = words[i].text;
+    if (text.startsWith("-") || FIND_EXPRESSION_START.has(text)) break;
+    starts.push(words[i]);
+  }
+  if (starts.length === 0) starts.push({ text: ".", quoted: false });
+  const lists: { words: ShellWord[]; inDirectory: boolean }[] = [];
+  const files: ShellWord[] = [];
+  let deletes = false;
+  for (; i < words.length; i++) {
+    const text = words[i].text;
+    if (text === "-delete") deletes = true;
+    else if (FIND_FILE_ACTIONS.has(text)) {
+      if (words[i + 1]) files.push(words[i + 1]);
+      i += text === "-fprintf" ? 2 : 1;
+    } else if (FIND_EXEC_ACTIONS.has(text)) {
+      const list: ShellWord[] = [];
+      for (i++; i < words.length; i++) {
+        const word = words[i].text;
+        if (word === ";" || (word === "+" && list.at(-1)?.text === "{}")) break;
+        list.push(words[i]);
+      }
+      lists.push({ words: list, inDirectory: text.endsWith("dir") });
+    }
+  }
+  return { starts, lists, deletes, files };
+}
+
+// Whitespace an engine may strip around a patch line: JS \s, plus U+0085,
+// which Rust's str::trim (Codex's parser) strips and JS does not. To find a
+// line's kind, stripping more than an engine only adds paths or accepts a
+// patch it then rejects; a path itself is read both ways (patchHeaderPaths).
+const PATCH_TRIM = /^[\s\u0085]+|[\s\u0085]+$/g;
+const patchTrim = (text: string) => text.replace(PATCH_TRIM, "");
+// The file a header names, as each engine reads it: OpenCode trims the path
+// with JS trim, Codex with Rust's. Both are checked when they differ, for
+// example around a U+0085. Null when one is empty or holds a NUL.
+function patchHeaderPaths(rest: string): string[] | null {
+  const paths = [...new Set([rest.trim(), patchTrim(rest)])];
+  return paths.every((path) => path && !path.includes("\0")) ? paths : null;
+}
+// OpenCode's heredoc wrapper: `<<'EOF'` or `cat <<EOF` around the patch.
+const PATCH_HEREDOC = /^(?:cat\s+)?<<(['"]?)(\w+)\1\s*\n([\s\S]*?)\n\2\s*$/;
+
+/**
+ * Paths named by a patch: Codex's apply_patch envelope and OpenCode's patch
+ * tool.
+ *
+ * Patch content is data, not shell text. The text is read as the engines
+ * read it: trimmed, unwrapped from a heredoc, one "\r" dropped per line, and
+ * each control line matched after its leading whitespace is stripped, so an
+ * indented header cannot hide a file. A move touches both its Update source and
+ * destination. Null means the envelope does not identify a complete,
+ * supported path set; the caller denies that as unverifiable rather than
+ * treating it as a runtime checker fault.
+ */
+export function extractApplyPatchPaths(patch: unknown): string[] | null {
+  if (typeof patch !== "string") return null;
+  const text = patchTrim(patch);
+  const lines = (text.match(PATCH_HEREDOC)?.[3] ?? text)
+    .split("\n")
+    .map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line));
+  if (patchTrim(lines[0]) !== "*** Begin Patch") return null;
+  if (lines.length < 2 || patchTrim(lines.at(-1)!) !== "*** End Patch")
+    return null;
+  const paths: string[] = [];
+  let section: "add" | "delete" | "update" | null = null;
+  let movedCurrentUpdate = false;
+  for (const raw of lines.slice(1, -1)) {
+    const line = raw.replace(/^[\s\u0085]+/, "");
+    const header = line.match(/^\*\*\* (Add|Delete|Update) File: ([^]+)$/);
+    if (header) {
+      const named = patchHeaderPaths(header[2]);
+      if (!named) return null;
+      const operation = header[1];
+      if (operation === "Add") section = "add";
+      else if (operation === "Delete") section = "delete";
+      else if (operation === "Update") section = "update";
+      else return null;
+      movedCurrentUpdate = false;
+      paths.push(...named);
+      continue;
+    }
+    const move = line.match(/^\*\*\* Move to: ([^]+)$/);
+    if (move) {
+      const named = patchHeaderPaths(move[1]);
+      if (section !== "update" || movedCurrentUpdate || !named) return null;
+      movedCurrentUpdate = true;
+      paths.push(...named);
+      continue;
+    }
+    const control = raw.trimEnd();
+    if (control.startsWith("*** ") && control !== "*** End of File")
+      return null;
+  }
+  return paths.length > 0 ? paths : null;
+}
+
+// openssl options that name a file openssl writes. Every subcommand, and
+// each cipher and digest name, parses its options with one parser, and an
+// option a subcommand does not take ends the run before it writes, so the
+// list holds for every subcommand.
+const OPENSSL_WRITE_OPTIONS = [
+  "out",
+  "keyout",
+  "keylogfile",
+  "sess_out",
+  "msgfile",
+  "writerand",
+  "outdir",
+  "certsout",
+  "CAserial",
+  "srpvfile",
+  "outpubkey",
+  "reqout",
+  "respout",
+  "certout",
+  "chainout",
+  "extracertsout",
+  "cacertsout",
+  "newkeyout",
+  "srvcertout",
+  "newwithnew",
+  "newwithold",
+  "oldwithnew",
+  "crlout",
+  "template",
+  "keyspec",
+  "reqout_only",
+  "rspout",
+];
+// The options that write stdout for the value `-`; every other option opens
+// a file named `-`.
+const OPENSSL_STDOUT_OPTIONS = ["out", "keyout"];
+// cmp's options that take a list of files, split on commas and whitespace.
+const OPENSSL_LIST_OPTIONS = ["reqout", "rspout"];
+
+/** The part of a word from start to end, with its references. */
+function wordPart(word: ShellWord, start: number, end: number): ShellWord {
+  const inside = (at: number) => at >= start && at < end;
+  return {
+    text: word.text.slice(start, end),
+    quoted: word.quoted,
+    ...(word.dynamic ? { dynamic: true } : {}),
+    ...(word.refs
+      ? {
+          refs: word.refs
+            .filter((ref) => inside(ref.at))
+            .map((ref) => ({
+              ...ref,
+              at: ref.at - start,
+              ...(ref.end === undefined ? {} : { end: ref.end - start }),
+            })),
+        }
+      : {}),
+    ...(word.quotedAt
+      ? { quotedAt: word.quotedAt.filter(inside).map((at) => at - start) }
+      : {}),
+    ...(word.outputAt
+      ? {
+          outputAt: word.outputAt
+            .filter((o) => inside(o.at))
+            .map((o) => ({ ...o, at: o.at - start })),
+        }
+      : {}),
+  };
+}
+
+/** Each option of an openssl call (`-name v`, `-name=v`, `--name v`,
+ *  `--name=v`) with its value. Every word is read: options after an operand
+ *  or `--` make openssl fail, so reading them only over-reads. */
+function opensslOptions(
+  args: ShellWord[],
+): { name: string; value: ShellWord | undefined }[] {
+  const found: { name: string; value: ShellWord | undefined }[] = [];
+  args.forEach((word, i) => {
+    const match = /^--?([A-Za-z0-9_-]+)(=?)/.exec(word.text);
+    if (!match) return;
+    const next = args[i + 1];
+    const value = match[2]
+      ? wordPart(word, match[0].length, word.text.length)
+      : next && !next.redirect
+        ? next
+        : undefined;
+    found.push({ name: match[1], value });
+  });
+  return found;
+}
+
+/**
+ * The files an openssl call writes from its words: each write option's
+ * value, x509's serial file named from -CA, cms and smime -signer under
+ * -verify, and the names rehash makes in each directory it is given.
+ */
+function opensslWrites(args: ShellWord[]): ShellWord[] {
+  const plain = args.filter((word) => !word.redirect);
+  const subcommand = plain[0]?.text;
+  if (subcommand === "rehash") return rehashWrites(plain.slice(1));
+  const options = opensslOptions(plain);
+  const out: ShellWord[] = [];
+  const value = (name: string) =>
+    options.filter((o) => o.name === name && o.value).map((o) => o.value!);
+  for (const { name, value: word } of options) {
+    if (!word || !OPENSSL_WRITE_OPTIONS.includes(name)) continue;
+    if (word.text === "-" && OPENSSL_STDOUT_OPTIONS.includes(name)) continue;
+    if (!OPENSSL_LIST_OPTIONS.includes(name)) {
+      out.push(word);
+      continue;
+    }
+    for (const part of word.text.matchAll(/[^,\s]+/g))
+      out.push(wordPart(word, part.index, part.index + part[0].length));
+  }
+  // x509 -CA keeps its serial in a file named from the CA's: openssl cuts
+  // the name at its last `.`, anywhere in the path, and adds `.srl`.
+  if (subcommand === "x509" && !value("CAserial").length)
+    for (const ca of value("CA")) {
+      const dot = ca.text.lastIndexOf(".");
+      const stem = wordPart(ca, 0, dot === -1 ? ca.text.length : dot);
+      out.push({ ...stem, text: `${stem.text}.srl` });
+    }
+  // Under -verify, -signer names the file the signer certificates go to.
+  if (
+    (subcommand === "cms" || subcommand === "smime") &&
+    options.some((o) => o.name === "verify")
+  )
+    out.push(...value("signer"));
+  return out;
+}
+
+/** rehash and c_rehash make names in each directory operand. */
+function rehashWrites(args: ShellWord[]): ShellWord[] {
+  return args
+    .filter((word) => !word.redirect && !word.text.startsWith("-"))
+    .map((directory) => ({
+      ...directory,
+      text: `${directory.text}/*`,
+      ...(directory.raw ? { raw: `${directory.raw}/*` } : {}),
+      dynamic: true,
+    }));
+}
+
+/** rehash or c_rehash with no directory operand: it links into each
+ *  directory of SSL_CERT_DIR. */
+function rehashesCertDirectories(command: EffectiveCommand): boolean {
+  const plain = command.args.filter((word) => !word.redirect);
+  if (command.name === "openssl") {
+    if (plain[0]?.text !== "rehash") return false;
+    plain.shift();
+  } else if (command.name !== "c_rehash") return false;
+  return rehashWrites(plain).length === 0;
+}
+
+export function writeTargets(command: EffectiveCommand): ShellWord[] {
+  const redirects = command.args.filter((word) => word.redirect === "output");
+  const args = command.args.filter((word) => !word.redirect);
+  if (command.name === "dd") {
+    const outputs = args.filter((word) => word.text.startsWith("of="));
+    return [
+      ...redirects,
+      ...outputs.map((output) => ({
+        ...output,
+        text: output.text.slice("of=".length),
+      })),
+    ];
+  }
+  if (command.name === "truncate")
+    return [...redirects, ...truncateFileOperands(args)];
+  // -delete removes each start path and what is below it.
+  if (command.name === "find") {
+    const { starts, deletes, files } = findExpression(args);
+    return [...redirects, ...files, ...(deletes ? starts : [])];
+  }
+  if (command.wrapper) return [...redirects, ...wrapperWrites(command)];
+  if (command.name === "curl") return [...redirects, ...curlWrites(args)];
+  if (command.name === "openssl") return [...redirects, ...opensslWrites(args)];
+  if (command.name === "c_rehash") return [...redirects, ...rehashWrites(args)];
+  if (AWK_COMMANDS.includes(command.name)) {
+    const { programs, files, inplace } = awkCall(args);
+    // awk opens a literal name as written: no ~ or glob expansion.
+    const literal = (text: string): ShellWord => ({
+      text,
+      quoted: true,
+      dynamic: text.includes("$"),
+    });
+    return [
+      ...redirects,
+      ...programs.flatMap(({ word }) =>
+        awkProgramEffects(word.text).writes.map(literal),
+      ),
+      ...(inplace ? files : []),
+    ];
+  }
+  if (COPY_COMMANDS.includes(command.name))
+    return [
+      ...redirects,
+      ...[
+        ...copyOperands({ ...command, args }).destinations,
+        ...namesInDirectory({ ...command, args }),
+        ...(command.name === "rsync" ? rsyncWrites(args) : []),
+      ].filter((word) => !isRemoteOperand(command.name, word)),
+    ];
+  if (command.name === "mv" || command.name === "ln")
+    return [
+      ...redirects,
+      ...args.filter((word) => !word.text.startsWith("-")),
+      ...namesInDirectory({ ...command, args }),
+    ];
+  // A program parses its options after the shell removed the quotes, so a
+  // quoted flag (`sed '-i'`) is still a flag.
+  if (command.name === "sed") {
+    const inPlace = args.some(
+      (word) =>
+        /^-[^-]*i/.test(word.text) ||
+        (word.text.startsWith("--") &&
+          longOptions(word.text.slice(2).split("=")[0]).includes("in-place")),
+    );
+    return inPlace
+      ? [
+          ...redirects,
+          ...readerPathOperands(args, SED_GRAMMAR).map(
+            (text) =>
+              args.find((word) => word.text === text) ?? {
+                text,
+                quoted: false,
+              },
+          ),
+        ]
+      : redirects;
+  }
+  if (command.name === "perl") {
+    const { inPlace, files } = perlSwitches(args);
+    return inPlace ? [...redirects, ...files] : redirects;
+  }
+  if (!WRITE_COMMANDS.includes(command.name)) return redirects;
+  return [...redirects, ...args.filter((word) => !word.text.startsWith("-"))];
+}
+
+// rsync's options that name a file or directory it writes (rsync takes
+// only full long names). A relative backup, partial or temp directory is
+// below the destination, so it counts there as well as in the cwd.
+const RSYNC_WRITE_OPTIONS = [
+  "--backup-dir",
+  "--log-file",
+  "-T",
+  "--temp-dir",
+  "--partial-dir",
+  "--write-batch",
+  "--only-write-batch",
+];
+const RSYNC_DESTINATION_RELATIVE = [
+  "--backup-dir",
+  "-T",
+  "--temp-dir",
+  "--partial-dir",
+];
+
+function rsyncOptionWrites(
+  args: ShellWord[],
+): { name: string; value: ShellWord }[] {
+  const found: { name: string; value: ShellWord }[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const word = args[i];
+    if (word.redirect) continue;
+    const text = word.text;
+    if (text === "--") break;
+    if (text.startsWith("--")) {
+      const eq = text.indexOf("=");
+      const name = eq === -1 ? text : text.slice(0, eq);
+      if (!RSYNC_WRITE_OPTIONS.includes(name)) continue;
+      const value =
+        eq !== -1 ? { ...word, text: text.slice(eq + 1) } : args[i + 1];
+      if (value) found.push({ name, value });
+      continue;
+    }
+    if (text.length < 2 || !text.startsWith("-")) continue;
+    // A cluster: -T takes the rest of the word or the next word; the other
+    // value letters end the cluster too (COPY_VALUE_FLAGS).
+    for (let j = 1; j < text.length; j++) {
+      const flag = `-${text[j]}`;
+      if (!COPY_VALUE_FLAGS.rsync.has(flag)) continue;
+      const rest = text.slice(j + 1);
+      if (flag === "-T") {
+        const value = rest ? { ...word, text: rest } : args[i + 1];
+        if (value) found.push({ name: flag, value });
+      }
+      break;
+    }
+  }
+  return found;
+}
+
+/** The files and directories rsync's options write, as written. */
+function rsyncWrites(args: ShellWord[]): ShellWord[] {
+  return rsyncOptionWrites(args).map(({ value }) => value);
+}
+
+/** A relative backup, partial or temp directory, with each destination it
+ *  can be below. */
+export function rsyncDestinationWrites(
+  args: ShellWord[],
+): { target: ShellWord; directory: ShellWord }[] {
+  const destinations = copyOperands({ name: "rsync", args }).destinations;
+  return rsyncOptionWrites(args)
+    .filter(
+      ({ name, value }) =>
+        RSYNC_DESTINATION_RELATIVE.includes(name) &&
+        !isAbsolute(value.text) &&
+        !value.text.startsWith("~"),
+    )
+    .flatMap(({ value }) =>
+      destinations
+        .filter((d) => !isRemoteOperand("rsync", d))
+        .map((directory) => ({ target: value, directory })),
+    );
+}
+
+/**
+ * The files a wrapper writes itself: an option's file (strace -o, time -o,
+ * script -O), flock's lock file, and script's typescript (./typescript when
+ * it names none).
+ */
+function wrapperWrites(command: EffectiveCommand): ShellWord[] {
+  const spec = WRAPPERS[command.name];
+  if (!spec) return [];
+  const parse = wrapperParse(command.name, command.args);
+  const out = parse.options
+    .filter((option) => spec.writes?.includes(option.name) && option.value)
+    .map((option) => option.value!);
+  const operand = parse.operands[0];
+  if (command.name === "flock" && operand && !/^\d+$/.test(operand.text))
+    out.push(operand);
+  if (
+    command.name === "script" &&
+    !parse.options.some((o) =>
+      ["-h", "-V", "--help", "--version"].includes(o.name),
+    )
+  )
+    out.push(
+      operand ?? { text: "typescript", quoted: false, raw: "typescript" },
+    );
+  return out;
+}
+
+// The paths a copy, move or link makes when its destination is a directory:
+// each literal source's name below it. A name can be what makes a write
+// protected (a systemd unit, protectedSystemdWrite). A source that is not
+// literal adds nothing, as its name is unknown.
+function namesInDirectory(command: EffectiveCommand): ShellWord[] {
+  const { sources, destinations } = copyOperands(command);
+  const out: ShellWord[] = [];
+  for (const destination of destinations)
+    for (const source of sources) {
+      if (source.redirect || source.dynamic || /[$`*?[\]{}]/.test(source.text))
+        continue;
+      // A remote source keeps its name on the path after the host part.
+      const path = isRemoteOperand(command.name, source)
+        ? remotePath(source.text)
+        : source.text;
+      const name = basename(path);
+      if (!name || name === "." || name === "..") continue;
+      out.push({
+        ...destination,
+        text: `${destination.text.replace(/\/+$/, "")}/${name}`,
+      });
+    }
+  return out;
+}
+
+/** Output operands of truncate, excluding option values that are only read. */
+function truncateFileOperands(args: ShellWord[]): ShellWord[] {
+  const operands: ShellWord[] = [];
+  let endOfOptions = false;
+  for (let i = 0; i < args.length; i++) {
+    const word = args[i];
+    if (!endOfOptions && word.text === "--") {
+      endOfOptions = true;
+      continue;
+    }
+    if (
+      !endOfOptions &&
+      ["-r", "--reference", "-s", "--size"].includes(word.text)
+    ) {
+      i++;
+      continue;
+    }
+    if (!endOfOptions && word.text.startsWith("-")) continue;
+    operands.push(word);
+  }
+  return operands;
+}
+
+/**
+ * Perl's switch walk: whether the one-liner edits in place, and its input
+ * files without the program text. A switch that takes the rest of its cluster
+ * as a value ends the cluster, so `-MList::Util` and the program after `-e`
+ * never read as `-i`.
+ */
+function perlSwitches(args: ShellWord[]): {
+  inPlace: boolean;
+  files: ShellWord[];
+} {
+  const files: ShellWord[] = [];
+  let inPlace = false;
+  let programFromFlag = false;
+  let endOfOptions = false;
+  for (let i = 0; i < args.length; i++) {
+    const word = args[i];
+    const text = word.text;
+    if (!endOfOptions && text === "--") {
+      endOfOptions = true;
+      continue;
+    }
+    if (endOfOptions || !/^-[^-]/.test(text)) {
+      files.push(word);
+      continue;
+    }
+    for (let j = 1; j < text.length; j++) {
+      const flag = text[j];
+      const rest = text.slice(j + 1);
+      if (flag === "e" || flag === "E") {
+        programFromFlag = true;
+        if (!rest) i++;
+        break;
+      }
+      // The rest of the cluster is the backup extension (`-pi.bak`).
+      if (flag === "i") {
+        inPlace = true;
+        break;
+      }
+      if (flag === "I") {
+        if (!rest) i++;
+        break;
+      }
+      if ("MmxFDV".includes(flag)) break;
+      if (flag === "d" && /^[t:]/.test(rest)) break;
+      if (flag === "0") j += /^(?:x[0-9a-fA-F]*|[0-7]*)/.exec(rest)![0].length;
+      else if (flag === "l") j += /^[0-7]*/.exec(rest)![0].length;
+      else if (flag === "C")
+        j += /^(?:\d+|[IOEioeSDALa]*)/.exec(rest)![0].length;
+    }
+  }
+  if (!programFromFlag) files.shift();
+  return { inPlace, files };
+}
+
+export function dynamicDirectoryTarget(target: ShellWord | undefined): boolean {
+  return (
+    !target ||
+    target.dynamic ||
+    target.text.includes("$") ||
+    target.text.includes("``")
+  );
+}
+
+/**
+ * The script of a sed command and its holes: the script words joined with
+ * newlines. null when there is none, or a script word still holds a
+ * reference: checkExpandedWords reads that one after expansion. An
+ * arithmetic $(( )) stands as $() in a word; it is a number, read as 1.
+ */
+export function sedScript(
+  args: ShellWord[],
+): { text: string; holes: SedHole[] } | null {
+  const parts = sedScriptParts(args);
+  if (
+    parts.length === 0 ||
+    parts.some(
+      ({ index }) => args[index].refs?.length || args[index].outputAt?.length,
+    )
+  )
+    return null;
+  let text = "";
+  const holes: SedHole[] = [];
+  parts.forEach(({ index, offset }, n) => {
+    if (n > 0) text += "\n";
+    const word = args[index];
+    const starts = new Set((word.holes ?? []).map((hole) => hole.start));
+    for (let k = offset; k < word.text.length;) {
+      if (starts.has(k)) {
+        holes.push({ start: text.length, end: text.length + 1 });
+        text += word.text[k++];
+      } else if (word.text.startsWith("$()", k)) {
+        text += "1";
+        k += 3;
+      } else text += word.text[k++];
+    }
+  });
+  return { text, holes };
+}
+
+/**
+ * The indices of the words that hold a sed script, for each sed the words
+ * name as written. A name from a value can be any command: its words get no
+ * sed reading.
+ */
+export function sedScriptWords(words: ShellWord[]): Set<number> {
+  const indices = new Set<number>();
+  for (const candidate of commandCandidates(words)) {
+    if (candidate.name !== "sed") continue;
+    const start = words.length - candidate.args.length;
+    for (const { index } of sedScriptParts(candidate.args))
+      indices.add(start + index);
+  }
+  return indices;
+}
+
+/**
+ * The words bash may give a sed script word that holds an unknown value,
+ * each hole as one character, or null when the value can be more than text:
+ * a reference or output not in double quotes (bash splits it, and a word
+ * can be -i), "$@", or a value the hook cannot follow.
+ */
+export function sedHoledWords(
+  word: ShellWord,
+  expansion: ReturnType<typeof expandWord>,
+): ShellWord[] | null {
+  if (expansion.unresolvable) return null;
+  // A known value outside quotes is split by bash: "s/a/$P/"$K with
+  // K="g -i" gives -i a word of its own.
+  if (word.refs?.some((ref) => !ref.quoted)) return null;
+  const out: ShellWord[] = [];
+  for (const pieces of expansion.results) {
+    let text = "";
+    const holes: SedHole[] = [];
+    for (const piece of pieces) {
+      if (piece.hole) {
+        if (!piece.hole.quoted) return null;
+        holes.push({ start: text.length, end: text.length + 1 });
+        text += "1";
+      } else text += piece.text;
+    }
+    out.push({
+      text,
+      quoted: word.quoted,
+      dynamic: /[$`*?[\]{}]/.test(text),
+      raw: word.raw ?? word.text,
+      holes,
+    });
+  }
+  return out;
+}
+
+/**
+ * A word with holes that no sed of the list reads as its script, from its
+ * start: after expansion it is an operand or an option, where the value is
+ * unknown.
+ */
+export function strayHoledWord(list: ShellWord[]): ShellWord | null {
+  const read = new Set<ShellWord>();
+  for (const candidate of commandCandidates(list)) {
+    if (candidate.name !== "sed") continue;
+    for (const { index, offset } of sedScriptParts(candidate.args)) {
+      const word = candidate.args[index];
+      if ((word.holes ?? []).every((hole) => hole.start >= offset))
+        read.add(word);
+    }
+  }
+  return list.find((word) => word.holes && !read.has(word)) ?? null;
+}
+
+/** A value bash runs as code (linePayloads) that the hook cannot read. */
+export function denyUnreadValue(command: string): PolicyDecision {
+  return denyMessage(
+    "Isomux could not read a command that bash runs from a value (a prompt " +
+      "variable such as PS4, ${NAME@P}, or an alias) because the value or its " +
+      "name is not literal. Set both to literal text on the same command.",
+    command,
+  );
+}

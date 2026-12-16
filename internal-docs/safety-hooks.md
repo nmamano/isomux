@@ -6,6 +6,16 @@ These checks reduce accidents by honest agents. They are not complete prevention
 
 `internal-docs/safety-hook-grammars.md` lists every command and shell form the Bash check reads, what each check sees in it, and what it misses (task e2daebfa). A command one check lists gets its full grammar in every check: wrappers, option order and clusters, long-option prefixes, and the files and command lines it names inside its own text.
 
+The policy's one entry point is `server/safety-policy.ts` (`evaluateProposedAction`). Its modules form a chain, each importing only the ones above it in this list:
+
+- `safety-policy-core.ts`: the decision and action types, deny and allow, the state root, path resolution.
+- `safety-policy-shell.ts`: shell words, heredocs, the command parser, wrappers.
+- `safety-policy-expansion.ts`: the values a line gives its names, and their expansion.
+- `safety-policy-programs.ts`: what each program reads and writes, by its options.
+- `safety-policy-payloads.ts`: code a line runs from text (`eval`, `trap`, `source`, `-c`, aliases, `find -exec`).
+- `safety-policy-rules.ts`: secrets, process environments, tunnels, the admin socket, process kills, systemd units, destructive git and rm.
+- `safety-policy-bash.ts`: the Bash check, which applies the rules to each command of a line.
+
 ## Security boundary
 
 In a standard Isomux install, the server, its agents, and the Codex checker run as the same operating-system user. File mode bits can exclude other users, but they do not isolate processes that share that user ID. An agent that acts adversarially with the same user permissions can change files that the server can change. Stronger isolation requires running Isomux under a dedicated operating-system identity, separate from the owner's account, and may require stronger isolation between agents.

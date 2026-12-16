@@ -2,8 +2,8 @@
 // its safety hook reads it (task 25015e41). The session sets
 // CODEX_CONFINE_ENV in the app-server's environment, and Codex runs the hook
 // with that environment. The hook is built from it (safety-hook-build.ts):
-// its imports beyond what the hook already loads (safety-policy.ts) go into
-// the hook too.
+// its imports beyond what the hook already loads (safety-policy.ts and its
+// modules) go into the hook too.
 
 import { isAbsolute } from "path";
 import type { AgentAccess } from "../../../shared/agent-access.ts";

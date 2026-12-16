@@ -1,0 +1,1395 @@
+/**
+ * The Bash check: where each command of a line writes, in which directory,
+ * and which rule denies it.
+ */
+
+import { basename, dirname, isAbsolute, normalize } from "path";
+import { COMMAND_KEYWORDS, SHELL_COMMANDS } from "./shell-wrappers.ts";
+import { sedScriptEffects } from "./sed-script.ts";
+import {
+  type AgentShell,
+  allow,
+  deny,
+  denyMessage,
+  isAtOrBelowStateRoot,
+  policyCwd,
+  type PolicyDecision,
+  resolvePath,
+} from "./safety-policy-core.ts";
+import {
+  ASSIGNMENT,
+  commandCandidates,
+  type EffectiveCommand,
+  type FindBudget,
+  memo,
+  setEvaluationMemo,
+  parseCommands,
+  type ShellSyntax,
+  type ShellWord,
+  stripHeredocBodies,
+  TooDeep,
+  type Variables,
+} from "./safety-policy-shell.ts";
+import {
+  BLOCK_PARTS,
+  childVariables,
+  collectVariables,
+  DIRECTORY_COMMANDS,
+  expandTilde,
+  expandVariables,
+  expandWord,
+  expandWordBraces,
+  globMayReachStateRoot,
+  hasGlob,
+  ifsCandidates,
+  lineMayMove,
+  lineMove,
+  LOOP_KEYWORDS,
+  mayBeDotSegment,
+  mayNameIsomuxSegment,
+  namesIsomuxSegment,
+  PAYLOAD_READ_CAP,
+  PAYLOAD_TEXT_CAP,
+  seededVariables,
+  splitFields,
+  VARIABLE_VALUE_CAP,
+} from "./safety-policy-expansion.ts";
+import {
+  COPY_COMMANDS,
+  curlInertWords,
+  denyUnreadValue,
+  dynamicDirectoryTarget,
+  FILE_WRITE_VARIABLES,
+  fileWriteValues,
+  passedAssignments,
+  quotedThroughout,
+  rsyncDestinationWrites,
+  sedHoledWords,
+  sedScript,
+  sedScriptWords,
+  strayHoledWord,
+  WRITE_COMMANDS,
+  writeTargets,
+} from "./safety-policy-programs.ts";
+import {
+  collectCommands,
+  commandLines,
+  commandPayloads,
+  findBudget,
+  findRunsPastCap,
+  linePayloads,
+  shellPayloads,
+  takeFindRuns,
+  valuesSetOnLine,
+  withNamesExpanded,
+} from "./safety-policy-payloads.ts";
+import {
+  bashForeignEnvironWord,
+  bashPrintsEnvironments,
+  bashProcSearchRoot,
+  bashSensitiveReadTarget,
+  bashStoreSearchRoot,
+  checkOutboundTunnel,
+  checkProcessKill,
+  denyProcSearch,
+  denyStoreSearch,
+  destructiveReason,
+  ENVIRON_REASON,
+  globSystemdWrite,
+  isWrapperName,
+  protectedSystemdReason,
+  protectedSystemdWrite,
+  systemctlReason,
+  usesAdminSocket,
+} from "./safety-policy-rules.ts";
+
+export function isProtectedRelativeCandidate(filePath: string): boolean {
+  if (isAbsolute(filePath) || filePath.startsWith("~/") || filePath === "~") {
+    return false;
+  }
+  return normalize(filePath)
+    .split("/")
+    .some((segment) => segment === ".isomux");
+}
+
+/** writer: the command that writes to the target, when it is one of its
+ *  words (not a redirect). */
+export function denyMissingCwd(
+  toolName: string,
+  filePath: string,
+  writer?: string,
+): PolicyDecision {
+  return deny(
+    `BLOCKED by Isomux safety hooks\n\n` +
+      `Reason: Isomux could not resolve the relative path because the tool call ` +
+      `did not include a non-empty absolute agent cwd.\n\n` +
+      `${toolName} target: ${filePath}${writtenBy(writer)}\n\n` +
+      `Tell the member that the safety hook received a missing or invalid cwd, ` +
+      `and use an absolute write target.`,
+  );
+}
+
+export function denyUnverifiablePath(
+  toolName: string,
+  rule: string,
+): PolicyDecision {
+  return deny(
+    `BLOCKED by Isomux safety hooks\n\n` +
+      `Reason: Isomux could not tell which file ${toolName} would touch, so it could not check ` +
+      `it against ${rule}. Guarded tools are denied rather than waved through when their input ` +
+      `shape isn't recognized.\n\n` +
+      `Tell the member which tool and which input fields hit this, so the guard can be updated.`,
+  );
+}
+
+// null means the envelope omitted cwd; UNKNOWN_DIRECTORY means a shell operation
+// made it unresolvable; a NamedMove means only a command named by an
+// expansion (movedBy, as written) may have moved it. Keep the causes separate
+// for the denial message.
+const UNKNOWN_DIRECTORY = Symbol("unknown shell directory");
+type NamedMove = { movedBy: string };
+type ShellDirectory = string | null | typeof UNKNOWN_DIRECTORY | NamedMove;
+type DirectorySet = Set<ShellDirectory>;
+type DirectoryFlow = { success: DirectorySet; failure: DirectorySet };
+
+function unionDirectories(...sets: DirectorySet[]): DirectorySet {
+  return new Set(sets.flatMap((set) => [...set]));
+}
+
+/** Commands whose writes the hook reads from their words, besides writeTargets. */
+const EXPANSION_CHECKED_COMMANDS = [
+  ...WRITE_COMMANDS,
+  ...COPY_COMMANDS,
+  ...SHELL_COMMANDS,
+  "mv",
+  "ln",
+  "sed",
+  "perl",
+  "dd",
+  "truncate",
+  "find",
+  "eval",
+];
+
+/** The target line's note on the command that writes to the target. */
+function writtenBy(writer: string | undefined): string {
+  return writer === undefined ? "" : ` (written by \`${writer}\`)`;
+}
+
+/** movedBy: the command name word (as written) that alone left the
+ *  directory unknown. writer: the command that writes to the target, when
+ *  it is one of its words (not a redirect). */
+function denyShellPath(
+  filePath: string,
+  nonLiteral: boolean,
+  movedBy?: string,
+  writer?: string,
+): PolicyDecision {
+  const named = !nonLiteral && movedBy !== undefined;
+  return deny(
+    `BLOCKED by Isomux safety hooks\n\n` +
+      (nonLiteral
+        ? `Reason: Isomux could not resolve the write target because it is not a literal path.\n\n`
+        : named
+          ? `Reason: Isomux could not resolve the relative write target because the command named by \`${movedBy}\` may change the shell directory.\n\n`
+          : `Reason: Isomux could not resolve the relative write target after a shell directory change.\n\n`) +
+      `Bash target: ${filePath}${writtenBy(writer)}\n\n` +
+      `Tell the member which shell target could not be resolved, and use an absolute write target` +
+      (named ? ` or a literal command name.` : `.`),
+  );
+}
+
+function denySedScript(script: string): PolicyDecision {
+  return deny(
+    `BLOCKED by Isomux safety hooks\n\n` +
+      `Reason: Isomux cannot check what this sed script writes, reads or runs.\n\n` +
+      `Bash target: ${script}\n\n` +
+      `Tell the member which sed script Isomux refused, and do that step without sed.`,
+  );
+}
+
+/**
+ * True when bash may look a relative cd target up through CDPATH or a
+ * cdable_vars variable. It never does for an absolute, `~`, `.` or `..` target.
+ */
+function cdMaySearch(target: string): boolean {
+  return !(
+    isAbsolute(target) ||
+    target === "~" ||
+    target.startsWith("~/") ||
+    /^\.\.?(?:\/|$)/.test(target)
+  );
+}
+
+function shellWriteDecision(
+  command: string,
+  initialCwd: unknown,
+  shell: AgentShell,
+): PolicyDecision | null {
+  return shellWriteFlow(command, initialCwd, shell, 0).decision;
+}
+
+function shellWriteFlow(
+  command: string,
+  initialCwd: unknown,
+  shell: AgentShell,
+  depth: number,
+  inheritedDirectories?: DirectorySet,
+  inheritedCdSearch = false,
+  inheritedVariables?: Variables,
+  runBudget: FindBudget = findBudget(),
+): { decision: PolicyDecision | null; flow: DirectoryFlow } {
+  // CDPATH and cdable_vars can send a relative cd anywhere, so with either
+  // named on the line such a cd leaves the directory unresolved.
+  const cdSearch =
+    inheritedCdSearch || /\b(?:CDPATH|cdable_vars)\b/.test(command);
+  const syntax: ShellSyntax[] = [];
+  parseCommands(stripHeredocBodies(command), false, true, syntax);
+  const variables = collectVariables(
+    syntax,
+    inheritedVariables ?? seededVariables(shell, initialCwd),
+  );
+  // bash sets PWD at each directory change: after one, it is unknown.
+  if (lineMayMove(syntax))
+    variables.set("PWD", {
+      values: [],
+      state: false,
+      unresolvable: false,
+      unknown: true,
+    });
+  let decision: PolicyDecision | null = null;
+  const unchanged = (directories: DirectorySet): DirectoryFlow => ({
+    success: directories,
+    failure: directories,
+  });
+  const denyStateRoot = () =>
+    denyMessage(
+      "Writing to ~/.isomux/ is not allowed. This directory is managed by the Isomux server. " +
+        "Read operations (cat, ls, grep, etc.) are permitted. " +
+        "Do not write there another way, such as through a script or a variable.",
+      command,
+    );
+  // A write target passes only when the hook knows every value bash can give
+  // it. bash expands braces, then parameters and ~, then globs. A value the
+  // hook does not know (command output, unknownReference) fails closed; a
+  // glob is denied when some path it can match would be denied. writer:
+  // the command that writes to the target, when it is one of its words; a
+  // refusal names it.
+  const checkTarget = (
+    target: ShellWord,
+    directories: DirectorySet,
+    writer?: string,
+  ) => {
+    if (!target.dynamic) {
+      checkExpansion(target, target.text, false, directories, writer);
+      return;
+    }
+    if (target.outputAt?.length) {
+      decision = denyShellPath(target.text, true, undefined, writer);
+      return;
+    }
+    const texts = expandWordBraces(target.text);
+    if (!texts) {
+      decision = denyShellPath(target.text, true, undefined, writer);
+      return;
+    }
+    for (const text of texts) {
+      checkExpansion(target, text, texts.length > 1, directories, writer);
+      if (decision) return;
+    }
+  };
+  // text is the target, or one word of its brace expansion.
+  const checkExpansion = (
+    target: ShellWord,
+    text: string,
+    braced: boolean,
+    directories: DirectorySet,
+    writer?: string,
+  ) => {
+    const { state, unresolvable, unknown, expanded, results } = target.dynamic
+      ? expandVariables({ text, raw: target.raw }, variables)
+      : {
+          state: false,
+          unresolvable: false,
+          unknown: false,
+          expanded: false,
+          results: [{ text, raws: [] }],
+        };
+    const tilde = expandTilde(results, variables);
+    if (state || tilde.state) {
+      decision = denyStateRoot();
+      return;
+    }
+    if (unresolvable || unknown || tilde.unresolvable) {
+      decision = denyShellPath(target.text, true, undefined, writer);
+      return;
+    }
+    for (const result of tilde.results) {
+      // Do not turn a shell expansion into a fictitious literal directory.
+      // This tightening is bounded to .isomux; a variable that holds a path
+      // outside the state root stays allowed.
+      const dynamic =
+        expanded || tilde.expanded || braced
+          ? /[$`*?[\]{}]/.test(result.text)
+          : Boolean(target.dynamic);
+      if (
+        dynamic &&
+        (result.raws.some(namesIsomuxSegment) ||
+          (/[$`]/.test(result.text)
+            ? mayNameIsomuxSegment(result.text)
+            : namesIsomuxSegment(result.text)))
+      ) {
+        decision = denyShellPath(target.text, true, undefined, writer);
+        return;
+      }
+      const glob = dynamic && hasGlob(result.text);
+      if (glob && mayBeDotSegment(result.text)) {
+        decision = denyShellPath(target.text, true, undefined, writer);
+        return;
+      }
+      if (checkResolved(result.text, target, directories, glob, false, writer))
+        return;
+    }
+  };
+  // text is the target after expansion; messages name the target as written.
+  const checkResolved = (
+    text: string,
+    target: ShellWord,
+    directories: DirectorySet,
+    glob = false,
+    // A value the hook does not know passes: a directory it cannot
+    // resolve is skipped, not denied.
+    knownOnly = false,
+    writer?: string,
+  ): boolean => {
+    for (const directory of directories) {
+      const resolved = resolvePath(text, directory, shell.home);
+      if (resolved === null && knownOnly) continue;
+      // null is a missing envelope cwd; any other directory that does not
+      // resolve is one the line made unknown, and fails closed. A directory
+      // change on the line wins over a command named by an expansion.
+      if (
+        resolved === null &&
+        (directory !== null || isProtectedRelativeCandidate(text))
+      ) {
+        decision =
+          directory === null
+            ? denyMissingCwd("Bash", target.text, writer)
+            : denyShellPath(
+                target.text,
+                Boolean(target.dynamic),
+                typeof directory === "object" &&
+                  !directories.has(UNKNOWN_DIRECTORY)
+                  ? directory.movedBy
+                  : undefined,
+                writer,
+              );
+        return true;
+      }
+      if (
+        resolved !== null &&
+        (isAtOrBelowStateRoot(resolved) ||
+          (glob && globMayReachStateRoot(resolved, shell.home)))
+      ) {
+        decision = denyStateRoot();
+        return true;
+      }
+      const systemd =
+        resolved === null
+          ? null
+          : (protectedSystemdWrite(resolved, shell.units) ??
+            (glob ? globSystemdWrite(resolved, shell.units) : null));
+      if (systemd !== null) {
+        decision = denyMessage(protectedSystemdReason(systemd), command);
+        return true;
+      }
+    }
+    return false;
+  };
+
+  // A file a variable makes a program write (FILE_WRITE_VARIABLES), in each
+  // directory the program may run in. bash does not glob an assignment, but
+  // the hook does not know whether the value came from one or from a word
+  // env takes, so a glob is read as the paths it can match.
+  const checkVariableFile = (text: string, directories: DirectorySet) => {
+    const tilde = expandTilde([{ text, raws: [] }], variables);
+    if (tilde.state) {
+      decision = denyStateRoot();
+      return;
+    }
+    const target: ShellWord = { text, quoted: true };
+    for (const result of tilde.results)
+      if (
+        checkResolved(
+          result.text,
+          target,
+          directories,
+          hasGlob(result.text),
+          true,
+        )
+      )
+        return;
+  };
+  // The files the listed variables make a command write: each value a
+  // listed name holds on this line or an outer one (a flat scope, as for
+  // every name), and each NAME=value word that passes it to this command
+  // (`env V=x`, `systemd-run --setenv=V=x`), which a find run does not
+  // assign. passed: the words up to the command's name.
+  const checkVariableFiles = (
+    passed: ShellWord[],
+    directories: DirectorySet,
+    command?: EffectiveCommand,
+  ) => {
+    for (const name of Object.keys(FILE_WRITE_VARIABLES)) {
+      const variable = variables.get(name);
+      if (!variable) continue;
+      if (variable.state) {
+        decision = denyStateRoot();
+        return;
+      }
+      for (const value of variable.values)
+        for (const file of fileWriteValues(name, value.text, command)) {
+          checkVariableFile(file, directories);
+          if (decision) return;
+        }
+    }
+    for (const word of passed) {
+      if (word.redirect) continue;
+      // bash expands braces in an argument word before the program reads
+      // it; a reference keeps its offset only in a word braces leave as is.
+      const texts = expandWordBraces(word.text);
+      if (!texts) {
+        if (
+          Object.keys(FILE_WRITE_VARIABLES).some((n) => word.text.includes(n))
+        )
+          decision = denyShellPath(word.text, true);
+        if (decision) return;
+        continue;
+      }
+      const braced = texts.length !== 1 || texts[0] !== word.text;
+      for (const text of texts)
+        for (const { name, start, end } of passedAssignments(text)) {
+          const { state, results } = expandVariables(
+            {
+              text: text.slice(start, end),
+              ...(braced
+                ? {}
+                : {
+                    refs: (word.refs ?? [])
+                      .filter((ref) => ref.at >= start && ref.at < end)
+                      .map((ref) => ({
+                        at: ref.at - start,
+                        ...(ref.end === undefined
+                          ? {}
+                          : { end: ref.end - start }),
+                      })),
+                  }),
+            },
+            variables,
+          );
+          if (state) {
+            decision = denyStateRoot();
+            return;
+          }
+          for (const result of results)
+            for (const file of fileWriteValues(name, result.text, command)) {
+              checkVariableFile(file, directories);
+              if (decision) return;
+            }
+        }
+    }
+  };
+
+  // The directory after a command named by expansion (as written), one per
+  // word so sets dedupe. An unknown directory already in place stays.
+  const namedMoves = new Map<string, NamedMove>();
+  const namedMove = (word: string, from: DirectorySet): ShellDirectory => {
+    if (from.has(UNKNOWN_DIRECTORY)) return UNKNOWN_DIRECTORY;
+    let move = namedMoves.get(word);
+    if (!move) namedMoves.set(word, (move = { movedBy: word }));
+    return move;
+  };
+
+  // Where a literal directory operand leads from each directory, as cd goes:
+  // ~ expands from HOME as the line sets it.
+  const resolveDirectory = (
+    text: string,
+    directories: DirectorySet,
+  ): ShellDirectory[] => {
+    const tilde = expandTilde([{ text, raws: [] }], variables);
+    if (tilde.state || tilde.unresolvable) return [UNKNOWN_DIRECTORY];
+    return [...directories].flatMap((directory) =>
+      tilde.results.map(
+        (result) =>
+          resolvePath(result.text, directory, shell.home) ?? UNKNOWN_DIRECTORY,
+      ),
+    );
+  };
+
+  // A command name with an expansion runs whatever it expands to: a variable,
+  // a substitution, a glob or a brace expansion ({cd,~}). It is known only
+  // when each value is a plain name; ${X:-cd} and the like are not read. The
+  // keywords [, [[ and { are no expansion.
+  const expandedNameMayMove = (word: ShellWord): boolean => {
+    if (!/[$`*?[{]/.test(word.text) || ["[", "[[", "{"].includes(word.text))
+      return false;
+    if (
+      !/^(?:[^$`*?[{]|\$[A-Za-z_][A-Za-z0-9_]*(?![A-Za-z0-9_])|\$\{[A-Za-z_][A-Za-z0-9_]*\})*$/.test(
+        word.text,
+      )
+    )
+      return true;
+    const { state, unresolvable, results } = expandVariables(word, variables);
+    return (
+      state ||
+      unresolvable ||
+      results.some((result) => {
+        const name = result.text.replace(/^.*\//, "");
+        return (
+          !/^[A-Za-z0-9_.+/-]+$/.test(result.text) ||
+          DIRECTORY_COMMANDS.includes(name) ||
+          isWrapperName(name) ||
+          SHELL_COMMANDS.includes(name)
+        );
+      })
+    );
+  };
+
+  // True when a command name word holds command output, or a value the hook
+  // does not have: unknown, or a name the line never sets.
+  const unknownName = (word: ShellWord | undefined): boolean => {
+    if (!word?.dynamic) return false;
+    if (word.outputAt?.length) return true;
+    if (!word.refs) return false;
+    const { unresolvable, unknown, results } = expandVariables(word, variables);
+    return (
+      unresolvable ||
+      unknown ||
+      results.some((result) => /\$/.test(result.text))
+    );
+  };
+
+  const simple = (
+    node: Extract<ShellSyntax, { words: ShellWord[] }>,
+    directories: DirectorySet,
+  ): DirectoryFlow => {
+    for (const substitution of node.substitutions) {
+      // Substitutions run in a child shell; their cd cannot move the parent.
+      walk(substitution, directories);
+    }
+    const redirects = node.words.filter((word) => word.redirect === "output");
+    const commandWords = node.words.filter(
+      (word) => word.redirect !== "output",
+    );
+    const candidates = commandCandidates(commandWords);
+    if (candidates.length === 0) {
+      for (const target of redirects) checkTarget(target, directories);
+      // A program no candidate stands for: gdb with no --args.
+      if (
+        commandWords.some(
+          (word) =>
+            !ASSIGNMENT.test(word.text) &&
+            !COMMAND_KEYWORDS.includes(word.text),
+        )
+      )
+        checkVariableFiles(commandWords, directories);
+    }
+    let success = directories;
+    let failure = directories;
+    for (const candidate of candidates) {
+      const nestedFlows = checkCandidateWrites(
+        candidate,
+        redirects,
+        directories,
+        commandWords,
+      );
+      // A command named by a value the hook does not have can be any
+      // command, so each of its other words can be a write target.
+      if (
+        unknownName(
+          commandWords[commandWords.length - candidate.args.length - 1],
+        )
+      )
+        for (const word of candidate.args)
+          if (!word.redirect) checkTarget(word, directories);
+      // A coproc runs in a child, as a background job does, and a program
+      // such as env or timeout cannot run the shell's own cd.
+      if (candidate.child) {
+        // its cd cannot move this shell
+      } else if (candidate.name === "popd" || candidate.name === "pushd") {
+        success = new Set([UNKNOWN_DIRECTORY]);
+      } else if (candidate.name === "cd") {
+        const target = candidate.args.find(
+          (word) => !word.text.startsWith("-"),
+        );
+        if (
+          dynamicDirectoryTarget(target) ||
+          (cdSearch && cdMaySearch(target!.text))
+        ) {
+          success = new Set([UNKNOWN_DIRECTORY]);
+        } else {
+          // cd ~ goes where a write to ~ does.
+          success = new Set(resolveDirectory(target!.text, directories));
+        }
+      }
+      // eval runs its payload in this shell, so the payload's directory flow
+      // becomes this command's; bash -c runs it in a child. An expansion in the
+      // payload, or a payload past the nesting limit, can hold any cd.
+      const evalFollows =
+        candidate.name === "eval" &&
+        depth < 4 &&
+        !candidate.args.some((word) => !word.redirect && word.dynamic);
+      if (candidate.name === "eval" && !evalFollows) {
+        success = failure = new Set([UNKNOWN_DIRECTORY]);
+      }
+      if (evalFollows && nestedFlows.length)
+        ({ success, failure } = nestedFlows.at(-1)!);
+      // A trap payload runs in this shell before later commands (DEBUG), and
+      // a command name from an expansion can be cd.
+      const nameWord =
+        commandWords[commandWords.length - candidate.args.length - 1];
+      if (
+        candidate.name === "trap" &&
+        candidate.args.some(
+          (word) => !word.redirect && !word.text.startsWith("-"),
+        )
+      ) {
+        success = failure = new Set([UNKNOWN_DIRECTORY]);
+      } else if (expandedNameMayMove(nameWord)) {
+        success = failure = new Set([
+          namedMove(
+            nameWord.raw ?? nameWord.text,
+            unionDirectories(directories, success),
+          ),
+        ]);
+      }
+    }
+    if (!decision) checkExpandedWords(commandWords, redirects, directories);
+    // A failed cd leaves the old directory in place. && takes only success;
+    // || takes only failure; ; and newline must preserve both possibilities.
+    return { success, failure };
+  };
+
+  // The writes of one command: its write targets, its find runs and the
+  // shell payloads it runs. Returns the directory flow of each payload.
+  // Where a command runs after its wrappers' directory changes (env -C,
+  // sudo -D, su -l, systemd-run). Its redirects still open in the shell's
+  // directory.
+  const runDirectories = (
+    candidate: EffectiveCommand,
+    directories: DirectorySet,
+  ): DirectorySet => {
+    let current = directories;
+    for (const step of candidate.cwd ?? [])
+      current =
+        step === "unknown"
+          ? new Set([UNKNOWN_DIRECTORY])
+          : step === "home"
+            ? new Set(resolveDirectory("~", current))
+            : dynamicDirectoryTarget(step)
+              ? new Set([UNKNOWN_DIRECTORY])
+              : new Set(resolveDirectory(step.text, current));
+    return current;
+  };
+  const checkCandidateWrites = (
+    candidate: EffectiveCommand,
+    redirects: ShellWord[],
+    shellDirectories: DirectorySet,
+    words?: ShellWord[],
+  ): DirectoryFlow[] => {
+    for (const target of redirects) checkTarget(target, shellDirectories);
+    const directories = runDirectories(candidate, shellDirectories);
+    for (const target of writeTargets(candidate)) {
+      checkTarget(
+        target,
+        directories,
+        target.redirect ? undefined : candidate.name,
+      );
+    }
+    if (!decision)
+      checkVariableFiles(
+        // The name too: braces can make it an assignment, as
+        // `env {X,V}=... cmd` runs cmd.
+        words?.slice(0, words.length - candidate.args.length) ?? [],
+        directories,
+        candidate,
+      );
+    if (candidate.name === "rsync")
+      for (const { target, directory } of rsyncDestinationWrites(
+        candidate.args,
+      ))
+        checkTarget(
+          target,
+          dynamicDirectoryTarget(directory)
+            ? new Set([UNKNOWN_DIRECTORY])
+            : new Set(resolveDirectory(directory.text, directories)),
+          "rsync",
+        );
+    // A refusal of the write targets above stands: it names the target.
+    if (candidate.name === "sed" && !decision) {
+      const script = sedScript(candidate.args);
+      if (script) {
+        const effects = sedScriptEffects(script.text, script.holes);
+        // An e command, a script sed refuses that may hold a file command
+        // (it opens each w file as it compiles it) or an unknown value
+        // outside data.
+        if (!effects || effects.runs || effects.holeOutsideData)
+          decision = denySedScript(script.text);
+        // sed does no ~ or glob expansion on a file name. A name Isomux
+        // sets to a state path stays as written (${NAME}) in the text.
+        else
+          for (const file of effects.files)
+            checkTarget(
+              { text: file, quoted: true, dynamic: file.includes("$") },
+              directories,
+              "sed",
+            );
+      }
+    }
+    // A find list is a command of its own, run in a child. The first
+    // refusal stands: a later run would only name the same write again.
+    const runs = takeFindRuns(candidate, runBudget);
+    if (!runs) decision = denyShellPath("{}", true);
+    else {
+      for (const run of runs) {
+        if (decision) break;
+        // -execdir runs in the directory of each path: the one that holds
+        // S for S itself, and S or below it for the rest.
+        const start = run.directory;
+        const runDirectories = !start
+          ? directories
+          : dynamicDirectoryTarget(start)
+            ? new Set<ShellDirectory>([UNKNOWN_DIRECTORY])
+            : new Set<ShellDirectory>(
+                // dirname of the text would turn `~` and `..` into `.`.
+                resolveDirectory(start.text, directories).flatMap(
+                  (path): ShellDirectory[] =>
+                    typeof path === "string" ? [dirname(path), path] : [path],
+                ),
+              );
+        simple({ words: run.words, substitutions: [] }, runDirectories);
+      }
+    }
+    const flows: DirectoryFlow[] = [];
+    if (depth < 4) {
+      // eval, trap and a mapfile callback run their line in this shell; any
+      // other payload runs in a child shell, which gets a name only if it is
+      // exported, so each name may be empty there.
+      const sameShell = ["eval", "trap", "mapfile", "readarray"].includes(
+        candidate.name,
+      );
+      for (const payload of shellPayloads(candidate, variables)) {
+        const nested = shellWriteFlow(
+          payload,
+          initialCwd,
+          shell,
+          depth + 1,
+          directories,
+          cdSearch,
+          sameShell ? variables : childVariables(variables),
+          runBudget,
+        );
+        if (nested.decision) decision = nested.decision;
+        flows.push(nested.flow);
+      }
+    }
+    return flows;
+  };
+
+  // Removes from unknown each word that bash keeps as one word (quoted
+  // throughout) and that curl takes as a value it sends or a URL
+  // (curlInertWords): whatever its text, it adds no write. curl must be the
+  // command, not a wrapper's, and each word before it must be literal or such
+  // a word too, known or not, or an expansion there can move the parse
+  // (x=-H; curl $x -d).
+  const dropSentValues = (
+    words: ShellWord[],
+    unknown: ShellWord[],
+    firstWord: number,
+  ) => {
+    const candidates = commandCandidates(words);
+    const sent = (word: ShellWord): boolean => {
+      const at = words.indexOf(word);
+      let held = false;
+      for (const candidate of candidates) {
+        const start = words.length - candidate.args.length;
+        if (at < start) continue;
+        held = true;
+        if (candidate.name !== "curl") return false;
+        const from = curlInertWords(candidate.args).get(word);
+        if (from === undefined || !quotedThroughout(word, from)) return false;
+        // "$@" and ${A[@]} make a word per value, even quoted.
+        const value = expandWord(word, variables);
+        if (
+          value.unresolvable ||
+          value.results.some((pieces) =>
+            pieces.some(
+              (piece) =>
+                (piece.hole && !piece.hole.quoted) ||
+                (piece.split && piece.text),
+            ),
+          )
+        )
+          return false;
+        // A wrapper's words before curl can change which word runs.
+        if (
+          words
+            .slice(firstWord, start - 1)
+            .some(
+              (earlier) =>
+                !earlier.redirect &&
+                (earlier.quoted ||
+                  ![...BLOCK_PARTS, "{"].includes(earlier.text)),
+            )
+        )
+          return false;
+        const before = candidate.args.slice(0, at - start);
+        if (
+          before.some(
+            (earlier) => !earlier.redirect && earlier.dynamic && !sent(earlier),
+          )
+        )
+          return false;
+      }
+      return held;
+    };
+    const kept = unknown.filter((word) => !sent(word));
+    unknown.splice(0, unknown.length, ...kept);
+  };
+
+  // bash expands, splits and removes empty words before a command reads its
+  // arguments, so an expansion can change the command, its flags and which
+  // word it writes. Check the writes of each word list bash may make, on top
+  // of the words as written. Where the words are unknown, a command that may
+  // write fails closed.
+  const checkExpandedWords = (
+    words: ShellWord[],
+    redirects: ShellWord[],
+    directories: DirectorySet,
+  ) => {
+    // bash does not split the assignments before the command.
+    let firstWord = 0;
+    while (
+      firstWord < words.length &&
+      !words[firstWord].quoted &&
+      ASSIGNMENT.test(words[firstWord].text)
+    )
+      firstWord++;
+    const ifs = ifsCandidates(variables);
+    const unknown: ShellWord[] = [];
+    let changed = false;
+    // Words that are code, not arguments: a command's name (simple checks
+    // the words after an unknown one), eval's words and a shell's -c
+    // payload. Unknown code is not covered, as a script is not.
+    const codeWords = new Set<number>();
+    for (const candidate of commandCandidates(words)) {
+      const start = words.length - candidate.args.length;
+      codeWords.add(start - 1);
+      for (const payload of commandPayloads(candidate))
+        for (const k of payload.at) codeWords.add(start + k);
+    }
+    const sedWords = sedScriptWords(words);
+    const alternatives = words.map((word, index): ShellWord[][] => {
+      // Stdin text is no argument; a shell's stdin script is code.
+      if (index < firstWord || word.redirect === "string") return [[word]];
+      const code = codeWords.has(index);
+      // A sed script word is read as sed gets it: checkCandidateWrites
+      // reads no script word that still holds a reference.
+      const sed =
+        sedWords.has(index) &&
+        Boolean(word.refs?.length || word.outputAt?.length);
+      if (sed) {
+        const expansion = expandWord(word, variables);
+        if (expansion.results.some((pieces) => pieces.some((p) => p.hole))) {
+          const holed = sedHoledWords(word, expansion);
+          if (!holed) {
+            unknown.push(word);
+            return [[word]];
+          }
+          changed = true;
+          return holed.map((alternative) => [alternative]);
+        }
+      }
+      // Command output can be any words, quoted or not.
+      if (!code && word.outputAt?.length) unknown.push(word);
+      if (!word.refs) return [[word]];
+      // Code is checked with the values the line sets even where eval or
+      // source may change them: `P='touch …'; eval "$P"`.
+      const expansion = expandWord(
+        word,
+        code ? valuesSetOnLine(variables) : variables,
+      );
+      if (expansion.unresolvable || (expansion.unknownValue && !code))
+        unknown.push(word);
+      if (!expansion.changed && !sed) return [[word]];
+      changed = true;
+      const lists = new Map<string, ShellWord[]>();
+      for (const pieces of expansion.results) {
+        const splits = pieces.some((piece) => piece.split && piece.text);
+        if (splits && !ifs) unknown.push(word);
+        for (const value of splits && ifs ? ifs : [""]) {
+          const fields = splitFields(pieces, value);
+          lists.set(
+            JSON.stringify(fields),
+            fields.map((text) => ({
+              text,
+              quoted: word.quoted,
+              dynamic: /[$`*?[\]{}]/.test(text),
+              raw: text,
+              ...(word.outputAt ? { outputAt: word.outputAt } : {}),
+            })),
+          );
+        }
+      }
+      return [...lists.values()];
+    });
+    const combinations = alternatives.reduce(
+      (count, lists) => count * lists.length,
+      1,
+    );
+    if (combinations > VARIABLE_VALUE_CAP)
+      unknown.push(...words.filter((_, i) => alternatives[i].length > 1));
+    else dropSentValues(words, unknown, firstWord);
+    if (unknown.length) {
+      const candidates = commandCandidates(words);
+      // A name word with an expansion may name any command.
+      const mayWrite = candidates.some((candidate) => {
+        const nameWord = words[words.length - candidate.args.length - 1];
+        return (
+          unknown.includes(nameWord) ||
+          Boolean(nameWord?.refs) ||
+          Boolean(nameWord?.outputAt) ||
+          EXPANSION_CHECKED_COMMANDS.includes(candidate.name) ||
+          writeTargets(candidate).length > 0
+        );
+      });
+      if (mayWrite) decision = denyShellPath(unknown[0].text, true);
+      return;
+    }
+    if (!changed) return;
+    let lists: ShellWord[][] = [[]];
+    for (const options of alternatives)
+      lists = lists.flatMap((list) =>
+        options.map((option) => [...list, ...option]),
+      );
+    for (const list of lists) {
+      const stray = strayHoledWord(list);
+      if (stray) {
+        decision = denyShellPath(stray.raw ?? stray.text, true);
+        return;
+      }
+      for (const candidate of commandCandidates(list)) {
+        checkCandidateWrites(candidate, redirects, directories, list);
+        if (decision) return;
+      }
+    }
+  };
+
+  const walk = (
+    nodes: ShellSyntax[],
+    directories: DirectorySet,
+  ): DirectoryFlow => {
+    type Node =
+      | {
+          kind: "simple";
+          command: Extract<ShellSyntax, { words: ShellWord[] }>;
+        }
+      | { kind: "group"; body: Node; redirects: Node[] }
+      | { kind: "job"; body: Node }
+      | { kind: "binary"; operator: string; left: Node; right: Node }
+      | { kind: "empty" };
+    const empty: Node = { kind: "empty" };
+    const precedence: Record<string, number> = {
+      ";": 1,
+      "\n": 1,
+      "&&": 2,
+      "||": 2,
+      "|": 3,
+      "|&": 3,
+    };
+    const values: Node[] = [];
+    const operators: string[] = [];
+    const starts: number[] = [];
+    // Token index of each open (, of each statement separator at depth 0,
+    // and of the first syntax this grammar cannot follow.
+    const parens: number[] = [];
+    const separators: number[] = [];
+    let index = 0;
+    let needsValue = true;
+    let opaqueAt = Infinity;
+    const markOpaque = (at: number) => {
+      opaqueAt = Math.min(opaqueAt, at);
+    };
+    const reduce = () => {
+      const operator = operators.pop()!;
+      const right = values.pop() ?? empty;
+      const left = values.pop() ?? empty;
+      values.push({ kind: "binary", operator, left, right });
+    };
+    const append = (node: Node) => {
+      if (!needsValue) {
+        const previous = values.at(-1);
+        if (
+          previous?.kind === "group" &&
+          node.kind === "simple" &&
+          node.command.words.every(
+            (word) => word.redirect || /^\d+$/.test(word.text),
+          )
+        ) {
+          previous.redirects.push(node);
+          return;
+        }
+        // Functions and other syntax outside this small shell grammar do not
+        // establish a trustworthy directory. Still inspect every named target.
+        markOpaque(index);
+        const left = values.pop() ?? empty;
+        values.push({ kind: "binary", operator: ";", left, right: node });
+      } else values.push(node);
+      needsValue = false;
+    };
+    // Build the precedence tree with stacks, so long lists and deeply nested
+    // groups use linear space instead of recursion and repeated array copies.
+    for (; index < nodes.length; index++) {
+      const token = nodes[index];
+      if ("words" in token) {
+        const words = token.words.filter((word) => word.redirect !== "output");
+        const candidates = commandCandidates(words);
+        // A function body runs at the call, not where it is defined, and a
+        // loop body can run its cd any number of times.
+        const head = candidates.length
+          ? words.slice(0, words.length - candidates[0].args.length)
+          : words;
+        if (
+          head.some(
+            (word) =>
+              word.text === "function" || LOOP_KEYWORDS.includes(word.text),
+          )
+        )
+          markOpaque(index);
+        append({ kind: "simple", command: token });
+      } else if (token.operator === "(") {
+        if (!needsValue) markOpaque(index);
+        operators.push("(");
+        starts.push(values.length);
+        parens.push(index);
+        needsValue = true;
+      } else if (token.operator === ")") {
+        if (needsValue && operators.at(-1) !== "(") values.push(empty);
+        while (operators.length && operators.at(-1) !== "(") reduce();
+        if (operators.pop() !== "(") markOpaque(index);
+        parens.pop();
+        const start = starts.pop() ?? 0;
+        const body = values.length > start ? values.pop()! : empty;
+        needsValue = true;
+        append({ kind: "group", body, redirects: [] });
+      } else {
+        if (needsValue) {
+          // Newlines after &&, ||, or | continue the same command.
+          if (token.operator === "\n") continue;
+          values.push(empty);
+        } else if (
+          (token.operator === ";" || token.operator === "\n") &&
+          parens.length === 0
+        )
+          separators.push(index);
+        // & ends one and-or list and makes it a job; the list after it runs
+        // in the parent as after ;.
+        let operator = token.operator;
+        if (operator === "&") {
+          while (
+            operators.length &&
+            operators.at(-1) !== "(" &&
+            precedence[operators.at(-1)!] >= precedence["&&"]
+          )
+            reduce();
+          values.push({ kind: "job", body: values.pop() ?? empty });
+          operator = ";";
+        }
+        while (
+          operators.length &&
+          operators.at(-1) !== "(" &&
+          precedence[operators.at(-1)!] >= precedence[operator]
+        )
+          reduce();
+        operators.push(operator);
+        needsValue = true;
+      }
+    }
+    if (needsValue && operators.length) values.push(empty);
+    while (operators.length) {
+      if (operators.at(-1) === "(") operators.pop();
+      else reduce();
+    }
+    // An unclosed ( is found only here, but its index can come before a
+    // function found earlier: take the smallest index of all.
+    for (const at of parens) markOpaque(at);
+    // A ( after a value leaves an extra value; it is marked where it opens.
+    if (values.length > 1 && opaqueAt === Infinity) markOpaque(0);
+    const opaque = opaqueAt !== Infinity;
+    // Statements before the first opaque one run in order and leave the
+    // suffix's input exact. The suffix holds no separator before its opaque
+    // token, so it does not split again.
+    const split = separators.findLast((at) => at < opaqueAt);
+    if (opaque && split !== undefined) {
+      const prefix = walk(nodes.slice(0, split), directories);
+      return walk(
+        nodes.slice(split + 1),
+        unionDirectories(prefix.success, prefix.failure),
+      );
+    }
+    // Opaque syntax has no complete command grammar. A keyword list here
+    // could hide a directory change behind an unrecognized control word.
+    // The shell removes quotes, so 'cd' runs cd; eval can run one. A literal
+    // directory command wins over a command name from an expansion.
+    let movedBy: string | null = null;
+    const hasDirectoryChange = nodes.some((node) => {
+      if (!("words" in node)) return false;
+      const words = node.words.filter((word) => !word.redirect);
+      if (words.some((word) => DIRECTORY_COMMANDS.includes(word.text)))
+        return true;
+      for (const candidate of commandCandidates(words)) {
+        const nameWord = words[words.length - candidate.args.length - 1];
+        if (expandedNameMayMove(nameWord))
+          movedBy ??= nameWord.raw ?? nameWord.text;
+      }
+      return false;
+    });
+    let result = unchanged(directories);
+    const pending: Array<() => void> = [];
+    const schedule = (
+      node: Node,
+      input: DirectorySet,
+      receive: (flow: DirectoryFlow) => void,
+    ) => {
+      const finish = (flow: DirectoryFlow) => pending.push(() => receive(flow));
+      pending.push(() => {
+        if (decision || input.size === 0 || node.kind === "empty") {
+          finish(unchanged(input));
+          return;
+        }
+        if (node.kind === "simple") {
+          finish(
+            simple(
+              node.command,
+              opaque && hasDirectoryChange
+                ? new Set([UNKNOWN_DIRECTORY])
+                : opaque && movedBy !== null
+                  ? new Set([namedMove(movedBy, input)])
+                  : input,
+            ),
+          );
+          return;
+        }
+        if (node.kind === "job") {
+          // A job runs in a child and returns at once.
+          schedule(node.body, input, () => finish(unchanged(input)));
+          return;
+        }
+        if (node.kind === "group") {
+          schedule(node.body, input, () => {
+            // A group's redirects open in the parent, and cd in the child
+            // never changes either parent status branch.
+            finish(unchanged(input));
+            for (const redirect of node.redirects)
+              schedule(redirect, input, () => {});
+          });
+          return;
+        }
+        schedule(node.left, input, (left) => {
+          switch (node.operator) {
+            case "&&":
+              schedule(node.right, left.success, (right) =>
+                finish({
+                  success: right.success,
+                  failure: unionDirectories(left.failure, right.failure),
+                }),
+              );
+              break;
+            case "||":
+              schedule(node.right, left.failure, (right) =>
+                finish({
+                  success: unionDirectories(left.success, right.success),
+                  failure: right.failure,
+                }),
+              );
+              break;
+            case "|":
+            case "|&":
+              schedule(node.right, input, () => finish(unchanged(input)));
+              break;
+            default: {
+              const next = unionDirectories(left.success, left.failure);
+              schedule(node.right, next, finish);
+            }
+          }
+        });
+      });
+    };
+    for (const node of values)
+      schedule(node, directories, (flow) => {
+        result = flow;
+      });
+    while (pending.length) pending.pop()!();
+    return result;
+  };
+
+  const start: DirectorySet =
+    inheritedDirectories ?? new Set([policyCwd(initialCwd)]);
+  const flow = walk(syntax, start);
+  // A prompt runs at each command and an alias anywhere on the line: after
+  // a directory change, in a directory the hook does not know.
+  if (!decision && depth < 4) {
+    const move = lineMove(syntax);
+    const directories: DirectorySet =
+      move === null
+        ? start
+        : new Set([move === true ? UNKNOWN_DIRECTORY : namedMove(move, start)]);
+    for (const payload of linePayloads(command).texts) {
+      const nested = shellWriteFlow(
+        payload,
+        initialCwd,
+        shell,
+        depth + 1,
+        directories,
+        cdSearch,
+        variables,
+        runBudget,
+      );
+      if (nested.decision) {
+        decision = nested.decision;
+        break;
+      }
+    }
+  }
+  return { decision, flow };
+}
+
+export function checkBashSafety(
+  commandValue: unknown,
+  cwd: unknown,
+  codexHome: string | null | undefined,
+  shell: AgentShell,
+): PolicyDecision {
+  const outer = memo;
+  setEvaluationMemo({
+    parses: [0, 1, 2, 3].map(() => new Map<string, ShellWord[][]>()),
+    lines: new Map(),
+    commands: [0, 1].map(() => new Map<string, EffectiveCommand[]>()),
+    candidates: new WeakMap(),
+    variables: new Map(),
+    linePayloads: new Map(),
+    pastWrapperCap: false,
+    payloads: {
+      left: PAYLOAD_READ_CAP,
+      text: PAYLOAD_TEXT_CAP + 4 * String(commandValue).length,
+    },
+  });
+  try {
+    return checkBashCommand(commandValue, cwd, codexHome, shell);
+  } catch (error) {
+    // Nested past NESTING_CAP, or past the payload budget: no check sees
+    // every command the line may run.
+    if (error instanceof TooDeep) return denyShellPath("{}", true);
+    throw error;
+  } finally {
+    setEvaluationMemo(outer);
+  }
+}
+
+function checkBashCommand(
+  commandValue: unknown,
+  cwd: unknown,
+  codexHome: string | null | undefined,
+  shell: AgentShell,
+): PolicyDecision {
+  const command = commandValue;
+  if (typeof command !== "string" || !command) return allow();
+
+  // Past the budget no check follows every find list, so refuse first.
+  if (findRunsPastCap(command)) return denyShellPath("{}", true);
+  // Past the wrapper budget no check sees every command the line may run.
+  if (memo?.pastWrapperCap) return denyShellPath("{}", true);
+
+  const protectedWrite = shellWriteDecision(command, cwd, shell);
+  if (protectedWrite) return protectedWrite;
+
+  const systemctl = systemctlReason(command, shell.units);
+  if (systemctl) return denyMessage(systemctl, command);
+
+  // Check process kills. This one gets the raw command: it does its own
+  // quote handling (quoted payloads hide a command word, quoted prose does not
+  // reach command position), which blanket quote stripping would defeat.
+  const killReason = checkProcessKill(command);
+  if (killReason) return denyMessage(killReason, command);
+
+  if (usesAdminSocket(command)) {
+    return denyMessage(
+      `The Isomux admin socket mints owner sign-in links, and an ` +
+        `agent may not use it. This text check covers recognized command ` +
+        `forms only.`,
+      command,
+      "none",
+    );
+  }
+
+  const tunnel = checkOutboundTunnel(command);
+  if (tunnel) {
+    return denyMessage(
+      `An agent may not open a tunnel (\`${tunnel.form}\`). ` +
+        `This text check covers recognized command forms only; a renamed binary ` +
+        `or interpreter can bypass it.`,
+      command,
+    );
+  }
+
+  // Check sensitive file reads via shell commands (cat .env, grep KEY .env,
+  // sed -n 1p id_rsa, ...). Runs on the RAW command, not quote-blanked text: the
+  // reader grammar needs the words themselves, quotes resolved rather than
+  // blanked, and a wrapper or `bash -c` payload hides the reader entirely.
+  const storeSearch = bashStoreSearchRoot(command, cwd);
+  if (storeSearch !== null) return denyStoreSearch(storeSearch, "Bash");
+
+  const environWord = bashForeignEnvironWord(command, cwd);
+  if (environWord !== null || bashPrintsEnvironments(command))
+    return denyMessage(ENVIRON_REASON, command, "none");
+
+  const procSearch = bashProcSearchRoot(command, cwd);
+  if (procSearch !== null) return denyProcSearch(procSearch, "Bash");
+
+  const secretTarget = bashSensitiveReadTarget(command, cwd, codexHome);
+  if (secretTarget) {
+    return denyMessage(
+      `"${basename(secretTarget)}" may contain secrets. Agents are not allowed ` +
+        `to read sensitive files (.env, private keys, credentials, etc.). ` +
+        `If you need a value from this file, ask the member to provide it.`,
+      command,
+      "none",
+    );
+  }
+
+  // Each command is judged on its own: a safe fragment such as
+  // `git checkout -b x` must not let `&& git reset --hard` through with it.
+  // The parser supplies the commands, so a `bash -c` payload and a
+  // substitution inside double quotes are judged as well, and a quoted
+  // flag reads as the flag.
+  const runsLn = collectCommands(command).some((cmd) => cmd.name === "ln");
+  for (const line of commandLines(command)) {
+    const stripped = stripHeredocBodies(line);
+    for (const words of withNamesExpanded(
+      stripped,
+      parseCommands(stripped, true, true),
+    )) {
+      const reason = destructiveReason(words, runsLn);
+      if (reason) return denyMessage(reason, command);
+    }
+  }
+
+  // The checks above can build lists the first walk did not (an expanded
+  // payload, for example), and each list has its own wrapper budget. Read
+  // the flag again so that no check order can let a cut walk through.
+  if (memo?.pastWrapperCap) return denyShellPath("{}", true);
+  // Last, so that a check that reads the line gives its own reason first.
+  if (commandLines(command).some((line) => linePayloads(line).unknown))
+    return denyUnreadValue(command);
+  return allow();
+}
