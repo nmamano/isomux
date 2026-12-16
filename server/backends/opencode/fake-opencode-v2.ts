@@ -232,7 +232,7 @@ export interface FakeOptions {
   hold?: Partial<Record<Route, "always" | "first" | "later">>;
   // How GET /api/info answers. A frozen server accepts the connection and
   // never answers; a killed one that is not reaped yet refuses it.
-  health?: "healthy" | "silent" | "refused";
+  health?: "healthy" | "silent" | "refused" | "busy";
   // Turns played in order, one per prompt.
   turns?: FakeTurn[];
   // Each prompt's input stays a pending inbox row after its answer, with its
@@ -980,6 +980,13 @@ export function fakeOpenCode(options: FakeOptions = {}) {
         return hold("info", init, async () =>
           json({ version: OPENCODE_CLI_VERSION }),
         );
+      // A busy server answers late: the first health request misses its
+      // deadline, the next one finds it free. The count already holds this
+      // request, so the first one is the one that is held.
+      if (health === "busy" && (counts.get("info") ?? 0) <= 1)
+        return hold("info", init, async () =>
+          json({ version: OPENCODE_CLI_VERSION }),
+        );
       if (health === "refused")
         throw Object.assign(new TypeError("Unable to connect."), {
           code: "ConnectionRefused",
@@ -1097,6 +1104,9 @@ export interface FakeLeaseOptions {
   beginTurnGate?: () => Promise<void> | void;
   // The lease's pid at each read, for a server the supervisor replaced.
   currentPid?: () => number;
+  // The office replaced the engine this lease holds: the wait resolves
+  // true. Default: no replacement came.
+  awaitReplacement?: (pid: number) => Promise<boolean>;
   onRecover?: () => void;
 }
 
@@ -1163,6 +1173,8 @@ export function fakeSupervisor(options: FakeLeaseOptions = {}) {
           turnsEnded++;
         },
         serverStopped: () => options.serverStopped?.() ?? false,
+        awaitReplacement: async (pid: number) =>
+          (await options.awaitReplacement?.(pid)) ?? false,
         markUnresponsive: (pid: number, afterPrompt: boolean) =>
           marked.push({ pid, afterPrompt }),
         release: () => {

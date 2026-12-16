@@ -2846,7 +2846,23 @@ export class OpenCodeTransport {
           }
           deliver({ value: null, connection: id });
         } catch (error) {
-          if (id === connection) deliver({ error, connection: id });
+          if (id !== connection) return;
+          // The stream broke. The office may have replaced the engine under
+          // this turn: it stops the old engine, whose socket resets, and the
+          // new engine still has the session. So the turn waits for that
+          // replacement and goes on there, as it does after a drop. When no
+          // replacement came, the engine is simply gone and the turn fails.
+          void lease.awaitReplacement(serverPid).then((replaced) => {
+            if (id !== connection) return;
+            if (!replaced) {
+              deliver({ error, connection: id });
+              return;
+            }
+            void recover("drop").catch(() => {
+              if (id === connection && !signal.aborted && !settled)
+                deliver({ error, connection: id });
+            });
+          });
         }
       })();
     };
@@ -2916,15 +2932,50 @@ export class OpenCodeTransport {
       };
     };
     // The server did not answer: it is marked, and the supervisor replaces it.
+    // The turn's work is not lost: the session lives on and the engine that
+    // answers next can serve it. So the turn waits for that replacement and
+    // goes on there, as a silent stream does. When no replacement comes, the
+    // engine is simply gone and the turn fails.
+    let replacementWaited = false;
     const unresponsive = (): void => {
+      if (replacementWaited) {
+        // A second time: the replacement did not bring the turn back.
+        reportSilence("marked");
+        lease.markUnresponsive(serverPid, this.promptSent);
+        fail(
+          new OpenCodeTurnFailure(OPENCODE_SERVER_UNRESPONSIVE_FAILURE, {
+            cause: new Error(),
+          }),
+          "",
+        );
+        return;
+      }
+      replacementWaited = true;
       reportSilence("marked");
       lease.markUnresponsive(serverPid, this.promptSent);
-      fail(
-        new OpenCodeTurnFailure(OPENCODE_SERVER_UNRESPONSIVE_FAILURE, {
-          cause: new Error(),
-        }),
-        "",
-      );
+      void lease.awaitReplacement(serverPid).then((replaced) => {
+        if (!replaced || signal.aborted || settled) {
+          fail(
+            new OpenCodeTurnFailure(OPENCODE_SERVER_UNRESPONSIVE_FAILURE, {
+              cause: new Error(),
+            }),
+            "",
+          );
+          return;
+        }
+        // The engine that answers now has the session: the turn goes on
+        // there. The recovery reports the silence's outcome.
+        void recover("silence").catch(() => {
+          if (signal.aborted || settled) return;
+          reportSilence("error");
+          fail(
+            new OpenCodeTurnFailure(OPENCODE_SERVER_UNRESPONSIVE_FAILURE, {
+              cause: new Error(),
+            }),
+            "",
+          );
+        });
+      });
     };
     // The server answers, so only this turn fails. The turn's end stops its
     // session (send).

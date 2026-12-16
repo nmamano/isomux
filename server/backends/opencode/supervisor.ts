@@ -229,6 +229,13 @@ export interface OpenCodeLease {
   endTurn(): void;
   // True when the server process with this pid is gone or was replaced.
   serverStopped(pid: number): boolean;
+  // Resolves true when the engine with this pid was replaced while the
+  // lease waited: the office stops an engine under a live turn when it is
+  // marked unresponsive or when its config changes, and a new engine
+  // answers on another port. A turn whose stream broke at that moment goes
+  // on on the new engine, so it asks here first. False when no replacement
+  // came: the engine is simply gone.
+  awaitReplacement(pid: number): Promise<boolean>;
   // A turn on this pid missed its deadline. After the prompt was submitted,
   // the next turn entry or acquisition replaces that server. Before it, the
   // server is replaced only while no other turn is active on it.
@@ -513,6 +520,34 @@ export class OpenCodeSupervisor {
           !processIdentityMatches(pid, record.startTicks) ||
           !processIsRunning(pid)
         );
+      },
+      awaitReplacement: async (pid) => {
+        // The engine this turn's stream was on. The office replaces it under
+        // a live turn when it is marked unresponsive or when its config
+        // changes: the old engine is stopped, so its socket resets, and a new
+        // engine answers on another port. The turn waits for that.
+        for (let attempt = 0; attempt < 128; attempt++) {
+          const server = this.server;
+          if (server.phase === "stopping") {
+            await server.done.catch(() => undefined);
+            continue;
+          }
+          if (server.phase === "starting") {
+            await server.done.catch(() => undefined);
+            continue;
+          }
+          const record = this.record;
+          // The record names another engine: the replacement came.
+          if (record !== null && record.pid !== pid) return true;
+          // No engine is up yet: the start that follows the stop is on its
+          // way. Wait for it, bounded.
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, 100);
+            timer.unref?.();
+          });
+        }
+        // No replacement came: the engine is simply gone.
+        return false;
       },
       markUnresponsive: (pid, afterPrompt) => {
         if (this.record?.pid !== pid) return;

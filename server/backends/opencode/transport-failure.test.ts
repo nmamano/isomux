@@ -1184,6 +1184,142 @@ it("recovers a turn's first stream once, and fails it alone when the new stream 
   expect(turn.lease.marked).toEqual([]);
 });
 
+// The stream can also break rather than go quiet: the office replaced the
+// engine under the turn, so the old engine's socket resets while the
+// session lives on. The turn then dies with "OpenCode event stream failed"
+// and the member loses it, although the engine that answers now still has
+// the session. A break under a replaced engine is the same fact as a
+// The agent's message, as the engine stores it: its id is the prompt's
+// input id (the fake names it msg_input_<n>).
+const INPUT_1 = "msg_input_1";
+
+// silence: this stream is gone, the engine may not be. The turn moves to a
+// new stream and catches up, exactly as a silent stream does.
+it("moves a turn whose stream breaks when its engine was replaced to a new stream, with the text it missed, once", async () => {
+  const answer = "msg_answer";
+  const turn = driven({
+    lease: { awaitReplacement: async () => true },
+    fake: {
+      session: () => ({ time: { created: 1, updated: 2_000 } }),
+      active: () => ({ [FAKE_SESSION]: { type: "running" } }),
+      messages: () => [
+        messageItems.user("msg_earlier", "hi", 1),
+        messageItems.assistant("msg_earlier_answer", [
+          { type: "text", text: "Earlier" },
+        ]),
+        messageItems.idle("msg_earlier_idle", "succeeded"),
+        messageItems.user(INPUT_1, "go", 1_001),
+        messageItems.assistant(
+          answer,
+          [{ type: "text", text: "Hello there" }],
+          {
+            created: 1_002,
+            finished: false,
+          },
+        ),
+      ],
+    },
+  });
+  await turn.sendDelivered();
+  turn.fake.emit(f.stepStarted(answer), f.textDelta(answer, "Hello"));
+  await settleUntil(() => false);
+  // The office replaces the engine under the turn: the old one is stopped
+  // and its socket resets. The new engine answers, and it still has the
+  // session.
+  turn.fake.failStreams();
+  await settleUntil(() => turn.fake.count("event") > 1);
+  expect(turn.fake.count("event"), "a second subscription").toBe(2);
+  expect(turn.completions, "the turn goes on").toEqual([]);
+  expect(turn.errors, "no failure is reported").toEqual([]);
+  expect(turn.lease.marked, "the server is not marked").toEqual([]);
+  turn.fake.emit(
+    f.textDelta(answer, ", done"),
+    f.textEnded(answer, "Hello there, done"),
+    f.stepEnded(answer),
+    f.succeeded(),
+  );
+  await settleUntil(() => turn.completions.length > 0);
+  expect(turn.completions).toMatchObject([{ status: "completed" }]);
+  expect(turn.texts).toEqual(["Hello there, done"]);
+  expect(turn.fake.prompts(), "the prompt is never sent again").toBe(1);
+});
+
+it("goes on when the office replaces the engine a turn's stream went silent on", async () => {
+  const answer = "msg_answer";
+  let wedged = true;
+  const turn = driven({
+    lease: {
+      // The office replaced the engine: the new one answers.
+      awaitReplacement: async () => {
+        wedged = false;
+        return true;
+      },
+    },
+    fake: {
+      // The engine answers late while it is wedged.
+      health: "busy",
+      override: (route, { init }) => {
+        // The wedged engine does not answer the session read at all, so the
+        // recovery bound passes.
+        if (route !== "session.get" || !wedged) return undefined;
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            "abort",
+            () => reject(new DOMException("aborted", "AbortError")),
+            { once: true },
+          );
+        });
+      },
+      active: () => ({ [FAKE_SESSION]: { type: "running" } }),
+      messages: () => [
+        messageItems.user("msg_earlier", "hi", 1),
+        messageItems.assistant("msg_earlier_answer", [
+          { type: "text", text: "Earlier" },
+        ]),
+        messageItems.idle("msg_earlier_idle", "succeeded"),
+        messageItems.user(INPUT_1, "go", 1_001),
+        messageItems.assistant(
+          answer,
+          [{ type: "text", text: "Hello there" }],
+          {
+            created: 1_002,
+            finished: false,
+          },
+        ),
+      ],
+    },
+  });
+  await turn.sendDelivered();
+  turn.fake.emit(f.stepStarted(answer), f.textDelta(answer, "Hello"));
+  // The frame is on the stream before the deadline is missed: a frame re-arms
+  // it.
+  await settleUntil(() => turn.texts.length > 0);
+  await missStreamDeadline(turn);
+  // The health probe times out: the engine does not answer it.
+  turn.clock.advance(PROBE_MS);
+  await settleUntil(() => turn.fake.count("event") === 2);
+  // The recovery bound passes: the engine answers neither the session nor
+  // the messages, so the office marks it and replaces it.
+  turn.clock.advance(DEADLINE_MS);
+  await settleUntil(() => turn.fake.count("event") === 3);
+  expect(turn.fake.count("event"), "a third subscription").toBe(3);
+  expect(turn.completions, "the turn goes on").toEqual([]);
+  expect(turn.errors, "no failure is reported").toEqual([]);
+  expect(turn.lease.marked, "the engine is marked for replacement").toEqual([
+    { pid: 4242, afterPrompt: true },
+  ]);
+  turn.fake.emit(
+    f.textDelta(answer, ", done"),
+    f.textEnded(answer, "Hello there, done"),
+    f.stepEnded(answer),
+    f.succeeded(),
+  );
+  await settleUntil(() => turn.completions.length > 0);
+  expect(turn.completions).toMatchObject([{ status: "completed" }]);
+  expect(turn.texts).toEqual(["Hello there, done"]);
+  expect(turn.fake.prompts(), "the prompt is never sent again").toBe(1);
+});
+
 it("shows a request the turn's session asked while its stream was silent, once", async () => {
   const asked = f.asked("per_in_silence", "pwd");
   const turn = driven({
