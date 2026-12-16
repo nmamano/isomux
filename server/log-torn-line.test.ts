@@ -64,7 +64,11 @@ describe("a torn log line", () => {
   });
 
   it("reads a whole transcript as before", () => {
-    write([entry("a"), entry("b"), entry("c")].map((e) => JSON.stringify(e)).join("\n"));
+    write(
+      [entry("a"), entry("b"), entry("c")]
+        .map((e) => JSON.stringify(e))
+        .join("\n"),
+    );
     expect(loadLog(AGENT, SID).map((e) => e.id)).toEqual(["a", "b", "c"]);
   });
 });

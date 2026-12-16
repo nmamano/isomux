@@ -264,7 +264,11 @@ function logEntriesInLine(line: string): (LogEntry & { images?: string[] })[] {
       // without the newline between them), or the tail does (a write cut
       // short before the newline).
       let cut = -1;
-      for (let i = rest.indexOf("}{"); i !== -1; i = rest.indexOf("}{", i + 1)) {
+      for (
+        let i = rest.indexOf("}{");
+        i !== -1;
+        i = rest.indexOf("}{", i + 1)
+      ) {
         try {
           JSON.parse(rest.slice(0, i + 1));
           cut = i + 1;
