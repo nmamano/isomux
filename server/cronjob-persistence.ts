@@ -20,6 +20,7 @@ import {
 } from "fs";
 import type { Cronjob, CronjobRun, LogEntry } from "../shared/types.ts";
 import { errMessage } from "../shared/errors.ts";
+import { transcriptEntries } from "./jsonl-line.ts";
 import {
   prepareLogEntry,
   atomicWriteFileSync,
@@ -550,9 +551,8 @@ export function loadRunLog(
   try {
     const file = sessionLogFile(jobId, runId, sessionId);
     if (!existsSync(file)) return [];
-    const content = readFileSync(file, "utf-8").trim();
-    if (!content) return [];
-    return content.split("\n").map((line) => JSON.parse(line) as LogEntry);
+    // A torn line costs only its cut part; the file is never rewritten here.
+    return transcriptEntries<LogEntry>(readFileSync(file, "utf-8"), file);
   } catch (err) {
     console.error(
       `Failed to load run log ${jobId}/${runId}/${sessionId}:`,

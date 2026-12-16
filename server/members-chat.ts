@@ -47,6 +47,7 @@ import {
   MAX_UPLOAD_BYTES,
 } from "../shared/types.ts";
 import { atomicWriteFileSync, sanitizeFilename } from "./persistence.ts";
+import { jsonlValues } from "./jsonl-line.ts";
 
 // The content cap lives in shared/types.ts so the composer counts the same
 // characters the server measures.
@@ -268,16 +269,11 @@ export function createMembersChatStore(
       cache.set(month, folded);
       return folded;
     }
-    for (const raw of text.split("\n")) {
-      if (!raw.trim()) continue;
-      let line: Line;
-      try {
-        line = JSON.parse(raw) as Line;
-      } catch {
-        // A torn last line (the process died mid-append) is the only way a
-        // bad line gets here; skipping it loses at most that one write.
-        continue;
-      }
+    // A torn line (a write cut short, or a lost newline) costs only its cut
+    // part.
+    for (const value of jsonlValues(text)) {
+      const line = value as Line;
+      if (!line || typeof line !== "object") continue;
       if (line.op === "post") {
         if (folded.byId.has(line.id) || folded.order.includes(line.id)) {
           continue;

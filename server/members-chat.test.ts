@@ -11,6 +11,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
@@ -118,6 +119,26 @@ describe("post and fold", () => {
     const fresh = createMembersChatStore(dir);
     expect(fresh.get(a)).not.toBeNull();
     expect(fresh.page().messages.map((m) => m.id)).toEqual([a]);
+  });
+
+  it("keeps the whole posts of a torn line", () => {
+    const [a] = postN(1);
+    const file = join(dir, "2026-08.jsonl");
+    // A cut write; the next post lands on the same line.
+    appendFileSync(file, '{"op":"post","id":"2026');
+    // The store folds its own append back, so the cut line also decides
+    // whether this post returns its message.
+    const b = store.post({ ...nil, content: "after the cut" })?.id;
+    expect(b).toEqual(expect.any(String));
+    clock += 1000;
+    // A lost newline: the last two posts end up on one line.
+    const [c, d] = postN(2);
+    const text = readFileSync(file, "utf8");
+    const glued = text.replace(/\n(?=[^\n]*\n$)/, "");
+    writeFileSync(file, glued);
+    expect(glued.split("\n").filter(Boolean)).toHaveLength(3);
+    const fresh = createMembersChatStore(dir);
+    expect(fresh.page().messages.map((m) => m.id)).toEqual([a, b, c, d]);
   });
 });
 

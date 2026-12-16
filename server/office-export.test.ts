@@ -569,13 +569,20 @@ test("a name that is a path cannot write outside the export dir", async () => {
   expect(readdirSync(dir).sort()).toEqual([".isomux", "out"]);
 });
 
-test("a torn last line is dropped quietly; a file it cannot read is listed as skipped and the export goes on", async () => {
+test("a torn line keeps its whole entries and drops only the cut part, quietly; a file it cannot read is listed as skipped and the export goes on", async () => {
   const b = bed();
   seedOffice(b.stateRoot);
   write(
     join(b.stateRoot, "logs", "agent-one", "s-torn.jsonl"),
     jsonl([entry("agent-one", 1, "text", "before-the-tear")]) +
-      '{"id":"e2","agentId":"agent-one","kin',
+      // A cut write, and the next append on the same line.
+      '{"id":"e2","agentId":"agent-one","kin' +
+      JSON.stringify(entry("agent-one", 3, "text", "after-the-tear")) +
+      // A lost newline: two whole entries on one line.
+      JSON.stringify(entry("agent-one", 4, "text", "glued-first")) +
+      jsonl([entry("agent-one", 5, "text", "glued-second")]) +
+      // A torn last line.
+      '{"id":"e6","agentId":"agent-one","kin',
   );
   write(join(b.stateRoot, "memory", "office.md"), "kept-memory-line");
   const locked = join(b.stateRoot, "memory", "agents", "locked.md");
@@ -589,9 +596,14 @@ test("a torn last line is dropped quietly; a file it cannot read is listed as sk
     freeBytes: PLENTY,
   });
 
-  expect(readFileSync(sessionFile(b.outDir, "s-torn"), "utf8")).toContain(
+  const torn = readFileSync(sessionFile(b.outDir, "s-torn"), "utf8");
+  for (const kept of [
     "before-the-tear",
-  );
+    "after-the-tear",
+    "glued-first",
+    "glued-second",
+  ])
+    expect(torn).toContain(kept);
   expect(allText(b.outDir)).toContain("kept-memory-line");
   expect(summary.skipped).toHaveLength(1);
   expect(summary.skipped[0]).toContain("locked.md");

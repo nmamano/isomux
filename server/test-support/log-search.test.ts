@@ -421,7 +421,7 @@ describe("log search: results, ordering and bounds", () => {
     }
   });
 
-  it("skips malformed and blank JSONL lines instead of failing the scan", async () => {
+  it("skips malformed and blank JSONL lines, and keeps the whole entries of a torn line", async () => {
     const agent = "agent-logsearch-torn";
     mkdirSync(join(LOGS_DIR, agent), { recursive: true });
     writeFileSync(
@@ -432,6 +432,12 @@ describe("log search: results, ordering and bounds", () => {
         "",
         JSON.stringify({ id: "g2", kind: "text" }), // no content field
         JSON.stringify(entry("g3", "text", "good two findme", 2)),
+        // A short write: a cut entry, then the next append on the same line.
+        JSON.stringify(entry("g4", "text", "cut findme", 3)).slice(0, 30) +
+          JSON.stringify(entry("g5", "text", "after the cut findme", 4)),
+        // A lost newline: two whole entries on one line.
+        JSON.stringify(entry("g6", "text", "glued one findme", 5)) +
+          JSON.stringify(entry("g7", "text", "glued two findme", 6)),
       ].join("\n") + "\n",
     );
     const res = await searchLogs(
@@ -440,7 +446,28 @@ describe("log search: results, ordering and bounds", () => {
       q("q=findme"),
       scan,
     );
-    expect(res.results.map((r) => r.entryId).sort()).toEqual(["g1", "g3"]);
+    expect(res.results.map((r) => r.entryId).sort()).toEqual([
+      "g1",
+      "g3",
+      "g5",
+      "g6",
+      "g7",
+    ]);
+    // Retrieval (fileLogSource.readEntries) reads the same entries.
+    const got = await retrieveSession(
+      fileLogSource(LOGS_DIR),
+      agent,
+      "s",
+      q("session=s&tier=full"),
+    );
+    expect(got.entries.map((e) => e.entryId)).toEqual([
+      "g1",
+      "g2",
+      "g3",
+      "g5",
+      "g6",
+      "g7",
+    ]);
   });
 
   it("keeps the newest hits without buffering one snippet per match", async () => {

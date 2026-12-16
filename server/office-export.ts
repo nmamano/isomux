@@ -36,6 +36,7 @@ import { parseDotenv } from "./persistence.ts";
 import { scrubPatterns } from "./secret-proxy/scrub.ts";
 import { createSecretStore } from "./secret-store.ts";
 import { storedTopic } from "./stored-session-text.ts";
+import { jsonlValues } from "./jsonl-line.ts";
 import {
   resolveTranscript,
   sessionIdOfTranscript,
@@ -1100,19 +1101,11 @@ function decodeUtf8(data: Buffer): string | null {
   }
 }
 
-// JSONL entries; a line that does not parse (a torn last line while the
-// office writes) is dropped.
+// JSONL entries; a torn line (a write cut short, or a lost newline) costs
+// only its cut part.
 function parseJsonl(text: string): Record<string, unknown>[] {
-  const entries: Record<string, unknown>[] = [];
-  for (const line of text.split("\n")) {
-    if (!line.trim()) continue;
-    try {
-      const value = JSON.parse(line) as unknown;
-      if (value && typeof value === "object")
-        entries.push(value as Record<string, unknown>);
-    } catch {
-      // Torn or corrupt: dropped.
-    }
-  }
-  return entries;
+  return jsonlValues(text).filter(
+    (value): value is Record<string, unknown> =>
+      !!value && typeof value === "object",
+  );
 }

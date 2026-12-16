@@ -23,6 +23,7 @@ import { join } from "path";
 import { existsSync } from "fs";
 import { readdir, stat } from "fs/promises";
 import type { LogEntry } from "../shared/types.ts";
+import { jsonlLineValues } from "./jsonl-line.ts";
 import { isSafeId, type LogSource, type SessionMeta } from "./log-search.ts";
 import { PRE_SESSION_LOG_ID } from "../shared/contract-shapes.ts";
 import {
@@ -128,12 +129,10 @@ export function fileLogSource(logsDir: string): LogSource {
       if (!dir || !isSafeId(sessionId)) return [];
       const out: LogEntry[] = [];
       for await (const line of streamFileLines(dir, sessionId)) {
-        if (line.length === 0) continue;
-        try {
-          const entry = JSON.parse(line) as LogEntry;
+        // A torn line gives its whole entries rather than failing the read.
+        for (const value of jsonlLineValues(line).values) {
+          const entry = value as LogEntry | null;
           if (typeof entry?.id === "string") out.push(entry);
-        } catch {
-          // Skip a malformed line rather than failing the whole read.
         }
       }
       return out;

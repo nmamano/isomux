@@ -24,6 +24,7 @@
 // is only applied when it is provably a superset test.
 
 import type { LogEntry } from "../shared/types.ts";
+import { jsonlLineValues } from "./jsonl-line.ts";
 import { storedSummary, storedTopic } from "./stored-session-text.ts";
 // The response shapes are the WIRE contract, so they live in shared/ next to
 // every other route shape; this module only implements them.
@@ -893,18 +894,15 @@ export async function searchLogs(
         if (prefilter !== null && !line.toLowerCase().includes(prefilter)) {
           continue;
         }
-        let entry: LogEntry;
-        try {
-          entry = JSON.parse(line) as LogEntry;
-        } catch {
-          continue; // a torn or malformed line is skipped, never fatal
+        // A torn line gives its whole entries and is never fatal. Only the id
+        // is required, matching readEntries and the reconstructed path. A
+        // missing `content` is handled by consider() as empty rather than
+        // skipped here, so the same entry behaves identically whether it was
+        // reached by a scan or by session=.
+        for (const value of jsonlLineValues(line).values) {
+          const entry = value as LogEntry | null;
+          if (typeof entry?.id === "string") consider(entry, sessionId);
         }
-        // Only the id is required, matching readEntries and the reconstructed
-        // path. A missing `content` is handled by consider() as empty rather
-        // than skipped here, so the same entry behaves identically whether it
-        // was reached by a scan or by session=.
-        if (typeof entry?.id !== "string") continue;
-        consider(entry, sessionId);
       }
     }
   }

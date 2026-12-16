@@ -14,6 +14,7 @@ import type { AgentAccess } from "../shared/agent-access.ts";
 import { basename, join, dirname } from "path";
 import { STATE_ROOT } from "./config.ts";
 import { mimeTypeForFilename } from "./mime-types.ts";
+import { jsonlValues, transcriptEntries } from "./jsonl-line.ts";
 import {
   TRANSCRIPT_SUFFIX,
   inflateTranscript,
@@ -209,7 +210,7 @@ export function appendPreSessionLog(agentId: string, entry: LogEntry): void {
   );
 }
 
-// Its entries, oldest first; [] when there is no file. A torn line is skipped.
+// Its entries, oldest first; [] when there is no file.
 export function loadPreSessionLog(agentId: string): LogEntry[] {
   let content: string;
   try {
@@ -217,17 +218,10 @@ export function loadPreSessionLog(agentId: string): LogEntry[] {
   } catch {
     return [];
   }
-  const out: LogEntry[] = [];
-  for (const line of content.split("\n")) {
-    if (!line) continue;
-    try {
-      const entry = JSON.parse(line) as LogEntry;
-      if (typeof entry?.id === "string") out.push(entry);
-    } catch {
-      // A torn line (a crash mid-append) costs only that line.
-    }
-  }
-  return out;
+  // A torn line (a crash mid-append) costs only its cut part.
+  return jsonlValues(content).filter(
+    (e): e is LogEntry => typeof (e as LogEntry | null)?.id === "string",
+  );
 }
 
 // Replaces the file with `entries` (ephemeral ones left out); an empty list
@@ -245,14 +239,16 @@ export function writePreSessionLog(agentId: string, entries: LogEntry[]): void {
   );
 }
 
+// An entry written before attachments: it names its image files.
+type OldLogEntry = LogEntry & { images?: string[] };
+
 export function loadLog(agentId: string, sessionId: string): LogEntry[] {
   try {
     const logFile = resolveTranscript(join(LOGS_DIR, agentId), sessionId);
     if (!logFile) return [];
-    const content = readTranscriptSync(logFile).trim();
-    if (!content) return [];
-    return content.split("\n").map((line) => {
-      const entry = JSON.parse(line) as LogEntry & { images?: string[] };
+    // A torn line costs only its cut part; the file is never rewritten here.
+    const text = readTranscriptSync(logFile);
+    return transcriptEntries<OldLogEntry>(text, logFile.path).map((entry) => {
       if (entry.images && !entry.attachments) {
         entry.attachments = entry.images.map((filename) => {
           const mediaType = mimeTypeForFilename(filename);
