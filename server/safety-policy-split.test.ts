@@ -27,6 +27,7 @@ function reason(command: string, cwd = tmpCwd): string {
 // the hook cannot resolve.
 const stateRoot = reason("cp a ~/.isomux/x");
 const nonLiteral = reason('cat > "$X/.isomux/x"');
+const unknownWord = reason("cp $(ls a) x");
 
 describe("an unquoted variable that bash splits into words", () => {
   it.each([
@@ -168,7 +169,7 @@ describe("a split the hook cannot follow", () => {
     // An IFS the hook cannot read.
     "IFS=$X; D=/tmp/a; touch $D",
   ])("denies %p", (command) => {
-    expect(reason(command)).toBe(nonLiteral);
+    expect(reason(command)).toBe(unknownWord);
   });
 
   it.each([
@@ -180,7 +181,7 @@ describe("a split the hook cannot follow", () => {
     'C=touch; $C ${U:-"q"} ~/.isomux/x',
   ])("denies %p, where an expansion names the command", (command) => {
     // The other words are unknown, but the command is touch or cp.
-    expect([nonLiteral, stateRoot]).toContain(reason(command));
+    expect([nonLiteral, stateRoot, unknownWord]).toContain(reason(command));
   });
 
   it("denies past the cap when an expansion names the command", () => {
@@ -188,7 +189,7 @@ describe("a split the hook cannot follow", () => {
     const command =
       names.map((n) => `${n}=a || ${n}=b; `).join("") +
       `C=touch; $C ${names.map((n) => `$${n}`).join(" ")} ~/.isomux/x`;
-    expect([nonLiteral, stateRoot]).toContain(reason(command));
+    expect([nonLiteral, stateRoot, unknownWord]).toContain(reason(command));
   });
 
   it("denies past the cap on word combinations, and stays fast", () => {
@@ -198,7 +199,7 @@ describe("a split the hook cannot follow", () => {
       names.map((n) => `${n}=/tmp/p || ${n}=/tmp/q; `).join("") +
       `touch ${names.map((n) => `$${n}`).join(" ")}`;
     const started = performance.now();
-    expect(reason(command)).toBe(nonLiteral);
+    expect(reason(command)).toBe(unknownWord);
     expect(performance.now() - started).toBeLessThan(1000);
   });
 

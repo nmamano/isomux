@@ -13,6 +13,7 @@ import {
   extractSubstitutions,
   type FindBudget,
   type LinePayloads,
+  maskBracedReferences,
   memo,
   memoized,
   nestedReferences,
@@ -40,10 +41,154 @@ import {
   awkPayloads,
   findExpression,
   perlOpens,
+  quotedThroughout,
 } from "./safety-policy-programs.ts";
 
 /** A short-option cluster carrying `c`, e.g. `-c`, `-lc`, `-ec`. */
 const SHELL_COMMAND_FLAG = /^-[A-Za-z]*c[A-Za-z]*$/;
+
+/**
+ * Shells that read their options as POSIX sh does: options up to the first
+ * operand, `-c` (or `+c`) a flag that makes that operand the command line.
+ * CHECKED_SHELLS were run with each shape in the task 2ecda2ce tests; for
+ * the rest the hook also keeps the older reading (the word after -c).
+ */
+export const CHECKED_SHELLS = ["bash", "rbash", "sh", "dash", "ash"];
+export const POSIX_SHELLS = [
+  ...CHECKED_SHELLS,
+  "zsh",
+  "ksh",
+  "mksh",
+  "yash",
+  "posh",
+];
+
+/** How a POSIX shell reads its words (shellInvocation). */
+export type ShellInvocation = {
+  /** A cluster held c: the first operand is the command line. */
+  command: boolean;
+  /** A cluster held s: the script is stdin and every operand is data. */
+  stdin: boolean;
+  /** The first operand, or -1. Without -c or -s, the script file. */
+  first: number;
+  /** `--`, a lone `-` or a lone `+` came before it: it cannot be an option. */
+  ended: boolean;
+};
+
+/**
+ * A POSIX shell's words as written, read as bash, dash and ash read them:
+ * options run up to the first operand, `--`, a lone `-` or a lone `+`; a
+ * short cluster starts with - or +, and each o and O in it takes the next
+ * word. bash's --rcfile and --init-file take the next word (rcValue);
+ * busybox ash skips every --word and takes none.
+ */
+export function shellInvocation(
+  args: ShellWord[],
+  rcValue = true,
+): ShellInvocation {
+  const call: ShellInvocation = {
+    command: false,
+    stdin: false,
+    first: -1,
+    ended: false,
+  };
+  let values = 0;
+  for (let i = 0; i < args.length; i++) {
+    const text = args[i].text;
+    if (args[i].redirect) continue;
+    if (values > 0) {
+      values--;
+      continue;
+    }
+    if (!call.ended && (text === "--" || text === "-" || text === "+")) {
+      call.ended = true;
+      continue;
+    }
+    if (!call.ended && /^[-+]./.test(text)) {
+      if (text === "--rcfile" || text === "--init-file")
+        values = rcValue ? 1 : 0;
+      else if (!text.startsWith("--"))
+        for (const letter of text.slice(1)) {
+          if (letter === "c") call.command = true;
+          else if (letter === "s") call.stdin = true;
+          else if (letter === "o" || letter === "O") values++;
+        }
+      continue;
+    }
+    call.first = i;
+    break;
+  }
+  return call;
+}
+
+/**
+ * Each reading of a POSIX shell's words: one, or with --rcfile or
+ * --init-file both bash's (it takes a value) and busybox ash's (it does
+ * not). A check reads every one.
+ */
+export function shellInvocations(args: ShellWord[]): ShellInvocation[] {
+  const bash = shellInvocation(args);
+  if (!args.some((w) => w.text === "--rcfile" || w.text === "--init-file"))
+    return [bash];
+  const ash = shellInvocation(args, false);
+  return sameReading(bash, ash) ? [bash] : [bash, ash];
+}
+
+function sameReading(a: ShellInvocation, b: ShellInvocation): boolean {
+  return (
+    a.first === b.first &&
+    a.command === b.command &&
+    a.stdin === b.stdin &&
+    a.ended === b.ended
+  );
+}
+
+/** A word with no expansion: bash passes it as written. */
+export function literal(word: ShellWord): boolean {
+  return !word.dynamic && !word.refs?.length && !word.outputAt?.length;
+}
+
+/**
+ * True when no expansion can make the first operand of a POSIX shell an
+ * option, so the words after it keep their places: it is literal, comes
+ * after `--` or `-`, or is the last word; or it is quoted throughout and
+ * holds a literal / (bash, dash and ash refuse an option word with a / and
+ * run nothing). An unknown first operand can be -c and turn the next word
+ * into the command line.
+ */
+export function shellFirstOperandFixed(
+  args: ShellWord[],
+  call: ShellInvocation,
+): boolean {
+  if (call.first === -1) return true;
+  const word = args[call.first];
+  return (
+    literal(word) ||
+    call.ended ||
+    args.slice(call.first + 1).every((after) => after.redirect) ||
+    (quotedThroughout(word, 0) && maskBracedReferences(word).includes("/"))
+  );
+}
+
+/**
+ * The index of the first word a checked shell passes on as data ($0 or a
+ * positional parameter, never an option, code or a write target) when no
+ * expansion can move it: each word before the first operand is literal and
+ * the first operand is fixed (shellFirstOperandFixed). Otherwise null.
+ */
+export function shellDataStart(name: string, args: ShellWord[]): number | null {
+  if (!CHECKED_SHELLS.includes(name)) return null;
+  // The readings must agree on which word is code and which is data.
+  const calls = shellInvocations(args);
+  if (calls.length > 1) return null;
+  const call = calls[0];
+  const end = call.first === -1 ? args.length : call.first;
+  if (!args.slice(0, end).every((word) => word.redirect || literal(word)))
+    return null;
+  if (!shellFirstOperandFixed(args, call)) return null;
+  if (call.first === -1) return args.length;
+  return call.stdin && !call.command ? call.first : call.first + 1;
+}
 
 /**
  * The command lines a command runs through a shell (task e2daebfa), each
@@ -90,7 +235,7 @@ export function commandPayloads(
   if (cmd.name === "compgen" || cmd.name === "complete")
     return completionPayloads(cmd.name, args);
   if (SHELL_COMMANDS.includes(cmd.name))
-    return shellCommandPayloads(args, variables);
+    return shellCommandPayloads(cmd.name, args, variables);
   if (AWK_COMMANDS.includes(cmd.name)) return awkPayloads(args);
   if (cmd.name === "perl") return perlOpens(args).commands;
   const spec = WRAPPERS[cmd.name];
@@ -421,7 +566,10 @@ function historyRuns(
         (texts.includes("histexpand") ||
           texts.some((text) => /^-[A-Za-z]*[iH]/.test(text)))
       )
-        for (const payload of shellCommandPayloads(candidate.args))
+        for (const payload of shellCommandPayloads(
+          candidate.name,
+          candidate.args,
+        ))
           scripts.push(payload.text);
     }
   if (turnsOn) scripts.push(line);
@@ -567,6 +715,43 @@ function aliasVariants(
 /** A shell's `-c` lines, or with neither `-c` nor a script operand, its
  *  stdin script. A script operand can be stdin too (scriptPayloads). */
 function shellCommandPayloads(
+  name: string,
+  args: ShellWord[],
+  variables?: Variables,
+): Payload[] {
+  if (!POSIX_SHELLS.includes(name)) return legacyShellPayloads(args, variables);
+  const payloads: Payload[] = [];
+  const add = (found: Payload[]) => {
+    for (const payload of found)
+      if (
+        !payloads.some(
+          (p) => p.at[0] === payload.at[0] && p.text === payload.text,
+        )
+      )
+        payloads.push(payload);
+  };
+  for (const call of shellInvocations(args)) {
+    if (call.command) {
+      if (call.first !== -1)
+        add([{ text: args[call.first].text, at: [call.first] }]);
+    } else if (!call.stdin && call.first !== -1)
+      add(scriptPayloads(args, call.first, variables));
+    else
+      args.forEach((word, i) => {
+        if (word.redirect === "string") add([{ text: word.text, at: [i] }]);
+      });
+  }
+  // A shell whose option parse was not checked: read the line both ways.
+  if (!CHECKED_SHELLS.includes(name)) add(legacyShellPayloads(args, variables));
+  return payloads;
+}
+
+/**
+ * The payloads of a shell read as fish, csh and tcsh take `-c`: the word
+ * after a cluster that holds c. With no `-c`, the first operand is the
+ * script file; `-s` and `-` read the script from stdin.
+ */
+function legacyShellPayloads(
   args: ShellWord[],
   variables?: Variables,
 ): Payload[] {

@@ -25,11 +25,14 @@ function reason(command: string, cwd: string): string {
 }
 
 // The denials a grid cell may get: a write into office state, a target the
-// hook cannot resolve, and a relative target after a cd it cannot resolve.
+// hook cannot resolve, a relative target after a cd it cannot resolve, and
+// an unknown word.
 const FAIL_CLOSED = [
   reason("cp a ~/.isomux/x", "/tmp"),
   reason('cat > "$X/.isomux/x"', "/tmp"),
   reason("read d; cd $d && echo hi > f", "/tmp"),
+  // A word the hook cannot read in a command that may write.
+  reason("cp $(ls a) x", "/tmp"),
 ];
 
 function denies(command: string, cwd: string) {

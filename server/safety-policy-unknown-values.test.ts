@@ -31,6 +31,8 @@ function reason(command: string, context?: PolicyContext): string {
 // the hook cannot resolve.
 const stateRoot = reason("cp a ~/.isomux/x");
 const nonLiteral = reason('cat > "$X/.isomux/x"');
+// A word the hook cannot read, in a command that may write.
+const unknownWord = reason("cp $(ls a) x");
 
 describe("a glob in a write target", () => {
   // Each glob row, with a literal path it can match. The literal is denied
@@ -180,7 +182,6 @@ describe("a glob in a systemd unit path", () => {
 describe("a positional or special parameter in a write target", () => {
   it.each([
     // The lines of c816e271.
-    'set -- -t ~/.isomux; cp "$@" x',
     "bash -c 'touch $1' _ ~/.isomux/x",
     "bash -c 'touch \"$0\"' ~/.isomux/x",
     'f() { touch "$1"; }; f ~/.isomux/x',
@@ -197,10 +198,17 @@ describe("a positional or special parameter in a write target", () => {
     'for f in "$@"; do touch "$f"; done',
     // The cost Nil chose: these fail closed too.
     'find . -exec sh -c \'mv "$1" "${1%.a}.b"\' _ {} \\;',
-    // A positional parameter that makes another word the target.
-    "bash -c 'cp \"$1\" ~/.isomux x' _ -t",
   ])("denies %p", (command) => {
     expect(reason(command)).toBe(nonLiteral);
+  });
+
+  it.each([
+    // A parameter that is a word of a command that may write: it can be
+    // the option that makes another word the target.
+    'set -- -t ~/.isomux; cp "$@" x',
+    "bash -c 'cp \"$1\" ~/.isomux x' _ -t",
+  ])("denies %p", (command) => {
+    expect(reason(command)).toBe(unknownWord);
   });
 
   it.each([
@@ -328,10 +336,12 @@ describe("command output in a write target", () => {
     "x=$(mktemp); echo hi > $x",
     'echo hi > "$(git rev-parse --show-toplevel)/x"',
     "touch /tmp/t-x/log-$(date +%s)",
-    // A command that writes, with an unknown word.
-    'cp "$(cat /tmp/p)" /tmp/t-x/out',
   ])("denies %p", (command) => {
     expect(reason(command)).toBe(nonLiteral);
+  });
+
+  it("denies a command that writes, with an unknown word", () => {
+    expect(reason('cp "$(cat /tmp/p)" /tmp/t-x/out')).toBe(unknownWord);
   });
 
   it.each([
@@ -356,10 +366,14 @@ describe("an unknown word in a command that may write", () => {
     'read X; dd if=/dev/zero "$X"',
     // f can be --target-directory=~/.isomux.
     'while read f; do cp "$f" /tmp/out/; done < /tmp/list',
-    // The mv source is written too.
-    'while read f; do mv "$f" /tmp/out/; done < /tmp/list',
   ])("denies %p", (command) => {
-    expect(reason(command)).toBe(nonLiteral);
+    expect(reason(command)).toBe(unknownWord);
+  });
+
+  it("denies an mv source, which is written too", () => {
+    expect(reason('while read f; do mv "$f" /tmp/out/; done < /tmp/list')).toBe(
+      nonLiteral,
+    );
   });
 
   it("denies a sed script from an unknown word", () => {
@@ -455,20 +469,9 @@ describe("an unknown word a writer only reads", () => {
     loop(`curl -so"$f" ${url}`),
     loop(`curl --output-dir "$f" -o out ${url}`),
     loop(`curl -D "$f" -o /dev/null ${url}`),
-    // -O and -J name the written file from the URL; -O anywhere.
-    loop(`curl -O "$f"`),
-    loop(`curl --remote-name "$f"`),
-    loop(`curl -OJ "$f"`),
-    loop(`curl -sO "$f"`),
-    loop(`curl --remote-name-all "$f"`),
-    loop(`curl -s "$f" -O`),
-    loop(`curl -O ${url}/a "$f"`),
     // An upload writes a file: URL.
     loop(`curl -T /tmp/t-x/a "$f"`),
     loop(`curl --upload-file /tmp/t-x/a --url "$f"`),
-    // A config file the hook does not read can set remote-name-all.
-    loop(`curl -K /tmp/t-x/cfg -o /dev/null "$f"`),
-    loop(`curl --config /tmp/t-x/cfg -o /dev/null "$f"`),
     // sed in place, in each spelling and place of -i.
     loop(`sed -i 1d "$f"`),
     loop(`sed -i.bak 1d "$f"`),
@@ -477,8 +480,6 @@ describe("an unknown word a writer only reads", () => {
     loop(`sed -ni 1p "$f"`),
     loop(`sed 1d -i "$f"`),
     loop(`sed -n 1p "$f" -i`),
-    // sed: the file of its script.
-    loop(`sed -f "$f" /tmp/t-x/in`),
     // awk in place.
     loop(`awk -i inplace 1 "$f"`),
     loop(`awk --include=inplace 1 "$f"`),
@@ -486,30 +487,53 @@ describe("an unknown word a writer only reads", () => {
     // file below it; -fprint writes its value.
     loop(`find "$f" -delete`),
     loop(`find "$f" -name x -exec rm {} \\;`),
-    loop(`find "$f" -execdir cat {} +`),
     loop(`find "$f" -ok rm {} \\;`),
     loop(`find /tmp/t-x -fprint "$f"`),
-    // dd: of=, a bare word (it can be of=...), an unquoted value (it can
-    // split into of=...), and a key dd does not have.
+    // dd: of=.
     loop(`dd if=/tmp/t-x/in of="$f"`),
-    loop(`dd if=/tmp/t-x/in "$f"`),
-    loop(`dd if=$f of=/tmp/t-x/out`),
-    loop(`dd if=/tmp/t-x/in foo="$f" of=/tmp/t-x/out`),
     // truncate: the file it resizes.
     loop(`truncate -s 0 "$f"`),
     loop(`truncate -r /tmp/t-x/in "$f"`),
     // openssl: an output.
     loop(`openssl x509 -in /tmp/t-x/c -out "$f"`),
+    // The source of a move is written too.
+    loop(`mv "$f" /tmp/t-x/`),
+  ])("denies %p", (command) => {
+    expect(reason(command, at)).toBe(nonLiteral);
+  });
+
+  // The word itself is what the command may read as an option or a file
+  // it writes.
+  it.each([
+    // -O and -J name the written file from the URL; -O anywhere.
+    loop(`curl -O "$f"`),
+    loop(`curl --remote-name "$f"`),
+    loop(`curl -OJ "$f"`),
+    loop(`curl -sO "$f"`),
+    loop(`curl --remote-name-all "$f"`),
+    loop(`curl -s "$f" -O`),
+    loop(`curl -O ${url}/a "$f"`),
+    // A config file the hook does not read can set remote-name-all.
+    loop(`curl -K /tmp/t-x/cfg -o /dev/null "$f"`),
+    loop(`curl --config /tmp/t-x/cfg -o /dev/null "$f"`),
+    // sed: the file of its script.
+    loop(`sed -f "$f" /tmp/t-x/in`),
+    // find: an -exec family {} names a file below the start path.
+    loop(`find "$f" -execdir cat {} +`),
+    // dd: a bare word (it can be of=...), an unquoted value (it can split
+    // into of=...), and a key dd does not have.
+    loop(`dd if=/tmp/t-x/in "$f"`),
+    loop(`dd if=$f of=/tmp/t-x/out`),
+    loop(`dd if=/tmp/t-x/in foo="$f" of=/tmp/t-x/out`),
     // perl -n opens its files with a 2-arg open: '>x' writes x.
     loop(`perl -ne print "$f"`),
     // The source of a copy names the file written in the directory.
     loop(`cp "$f" /tmp/t-x/`),
-    loop(`mv "$f" /tmp/t-x/`),
     // A wrapper holds the word too.
     loop(`timeout 5 curl -s -o /dev/null "$f"`),
     loop(`env sed -n 1p "$f"`),
   ])("denies %p", (command) => {
-    expect(reason(command, at)).toBe(nonLiteral);
+    expect(reason(command, at)).toBe(unknownWord);
   });
 
   it("denies a sed script from the word", () => {
@@ -529,7 +553,7 @@ describe("an unknown word a writer only reads", () => {
     `read f; x=inplace; awk -i $x 1 "$f"`,
     `read f; x=-out; openssl x509 -in /tmp/t-x/c $x "$f"`,
   ])("denies %p", (command) => {
-    expect(reason(command, at)).toBe(nonLiteral);
+    expect(reason(command, at)).toBe(unknownWord);
   });
 
   it("checks more word lists than it can follow by the command", () => {
@@ -541,7 +565,7 @@ describe("an unknown word a writer only reads", () => {
     // A writer whose write an expansion can make fails closed.
     expect(
       reason(`${values} read f; x=-o; curl -s ${words} $x "$f" ${url}`, at),
-    ).toBe(nonLiteral);
+    ).toBe(unknownWord);
     // A command that writes nothing whatever its words passes.
     expect(decide(`${values} read f; echo ${words} "$f"`, at).decision).toBe(
       "allow",
@@ -612,10 +636,6 @@ describe("an unknown value curl sends as data", () => {
   });
 
   it.each([
-    // The -o target itself.
-    loop(`curl -s -o "$f" ${url}`),
-    loop(`curl -s -d x -o "/tmp/$f" ${url}`),
-    loop(`curl -od"$f" ${url}`),
     // Unquoted: f can split into -o <path>.
     loop(`curl -o /tmp/t-x/out -d $f ${url}`),
     // An unquoted glob after the quotes: any number of words.
@@ -646,6 +666,15 @@ describe("an unknown value curl sends as data", () => {
     // A wrapper holds the word too.
     loop(`env curl -o /tmp/t-x/out -d "$f" ${url}`),
     loop(`timeout 5 curl -o /tmp/t-x/out -d "$f" ${url}`),
+  ])("denies %p", (command) => {
+    expect(reason(command)).toBe(unknownWord);
+  });
+
+  it.each([
+    // The -o target itself.
+    loop(`curl -s -o "$f" ${url}`),
+    loop(`curl -s -d x -o "/tmp/$f" ${url}`),
+    loop(`curl -od"$f" ${url}`),
   ])("denies %p", (command) => {
     expect(reason(command)).toBe(nonLiteral);
   });

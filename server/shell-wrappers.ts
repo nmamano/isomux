@@ -860,7 +860,9 @@ export const WRAPPERS: Record<string, WrapperSpec> = {
 
 // A shell's options: `-c`'s value is the payload, which commandPayloads reads.
 // Taking it as a value here keeps it out of command position. bash reads
-// only full long names.
+// only full long names. This reading only adds command candidates;
+// shellInvocation (safety-policy-payloads.ts) decides which word is code
+// and which words are data.
 export const SHELL_SPEC: WrapperSpec = {
   shortValue: "coO",
   shortFlag: "lisexuvnrabefhkmptBCEHPT",

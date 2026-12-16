@@ -83,6 +83,12 @@ import {
   findBudget,
   findRunsPastCap,
   linePayloads,
+  literal,
+  POSIX_SHELLS,
+  shellDataStart,
+  shellFirstOperandFixed,
+  shellInvocation,
+  shellInvocations,
   shellPayloads,
   takeFindRuns,
   valuesSetOnLine,
@@ -201,6 +207,18 @@ function denyShellPath(
       `Bash target: ${filePath}${writtenBy(writer)}\n\n` +
       `Tell the member which shell target could not be resolved, and use an absolute write target` +
       (named ? ` or a literal command name.` : `.`),
+  );
+}
+
+/** A word the hook cannot read, in a command that may write or run what
+ *  it names. The reason is the same for each word, so a caller can compare
+ *  it; the word line names the word as written and its command. */
+function denyUnknownWord(word: ShellWord, command: string): PolicyDecision {
+  return deny(
+    `BLOCKED by Isomux safety hooks\n\n` +
+      `Reason: Isomux could not read a word of this command: it holds command output or a value Isomux does not know, and the command may read it as an option, a file to write or a command to run.\n\n` +
+      `Bash word: ${word.raw ?? word.text} (in \`${command}\`)\n\n` +
+      `Tell the member which word Isomux could not read, and write it as a literal.`,
   );
 }
 
@@ -601,6 +619,10 @@ function shellWriteFlow(
     }
     let success = directories;
     let failure = directories;
+    // Each candidate's name word, by its index in commandWords.
+    const nameAt = (candidate: EffectiveCommand) =>
+      commandWords.length - candidate.args.length - 1;
+    const active = activeCandidates(commandWords).map(nameAt);
     for (const candidate of candidates) {
       const nestedFlows = checkCandidateWrites(
         candidate,
@@ -609,8 +631,10 @@ function shellWriteFlow(
         commandWords,
       );
       // A command named by a value the hook does not have can be any
-      // command, so each of its other words can be a write target.
+      // command, so each of its other words can be a write target. A
+      // shell's script file is no command name: the shell runs it.
       if (
+        active.includes(nameAt(candidate)) &&
         unknownName(
           commandWords[commandWords.length - candidate.args.length - 1],
         )
@@ -872,6 +896,44 @@ function shellWriteFlow(
     unknown.splice(0, unknown.length, ...kept);
   };
 
+  // The commands of a word list that may act on an unknown word: not a
+  // checked shell whose words cannot move (shellDataStart), nor what its
+  // script file or data words name. Each such word is code the shell runs
+  // as a script, or data it passes on.
+  // A word before the shell's name that the hook cannot read (a wrapper's
+  // option value) can split into a command that takes the shell's words as
+  // operands: `timeout $(…) bash x.sh F`. The assignments that start the
+  // line are not split.
+  const activeCandidates = (list: ShellWord[]): EffectiveCommand[] => {
+    const candidates = commandCandidates(list);
+    const inert = new Set<number>();
+    let firstWord = 0;
+    while (
+      firstWord < list.length &&
+      !list[firstWord].quoted &&
+      ASSIGNMENT.test(list[firstWord].text)
+    )
+      firstWord++;
+    for (const candidate of candidates) {
+      const start = list.length - candidate.args.length;
+      const data = shellDataStart(candidate.name, candidate.args);
+      if (data === null) continue;
+      if (
+        !list
+          .slice(firstWord, start - 1)
+          .every((word) => word.redirect || literal(word))
+      )
+        continue;
+      inert.add(start - 1);
+      const { first } = shellInvocation(candidate.args);
+      for (let k = start + (first === -1 ? data : first); k < list.length; k++)
+        inert.add(k);
+    }
+    return candidates.filter(
+      (candidate) => !inert.has(list.length - candidate.args.length - 1),
+    );
+  };
+
   // bash expands, splits and removes empty words before a command reads its
   // arguments, so an expansion can change the command, its flags and which
   // word it writes. Check the writes of each word list bash may make, on top
@@ -897,12 +959,21 @@ function shellWriteFlow(
     // the words after an unknown one), eval's words and a shell's -c
     // payload. Unknown code is not covered, as a script is not.
     const codeWords = new Set<number>();
+    const notCode: number[] = [];
     for (const candidate of commandCandidates(words)) {
       const start = words.length - candidate.args.length;
       codeWords.add(start - 1);
       for (const payload of commandPayloads(candidate))
         for (const k of payload.at) codeWords.add(start + k);
+      // An unknown first operand of a shell may be an option: then a later
+      // word is the code, and it is no code word itself.
+      if (POSIX_SHELLS.includes(candidate.name)) {
+        for (const call of shellInvocations(candidate.args))
+          if (!shellFirstOperandFixed(candidate.args, call))
+            notCode.push(start + call.first);
+      }
     }
+    for (const k of notCode) codeWords.delete(k);
     const sedWords = sedScriptWords(words);
     const alternatives = words.map((word, index): ShellWord[][] => {
       // Stdin text is no argument; a shell's stdin script is code.
@@ -978,7 +1049,7 @@ function shellWriteFlow(
     if (unknown.length) {
       // A name word with an expansion may name any command.
       const mayWrite = (list: ShellWord[]) =>
-        commandCandidates(list).some((candidate) => {
+        activeCandidates(list).find((candidate) => {
           const nameWord = list[list.length - candidate.args.length - 1];
           return (
             unknown.includes(nameWord) ||
@@ -991,13 +1062,12 @@ function shellWriteFlow(
       // An expansion can make the write: x=-o; curl $x "$f". Past the cap
       // of word lists, a command that writes through its words may.
       const lists = changed ? expandedLists() : [];
-      if (
-        mayWrite(words) ||
+      const writer =
+        mayWrite(words) ??
         (lists === null
-          ? commandCandidates(words).some(writesFromWords)
-          : lists.some(mayWrite))
-      )
-        decision = denyShellPath(unknown[0].text, true);
+          ? activeCandidates(words).find(writesFromWords)
+          : lists.map(mayWrite).find(Boolean));
+      if (writer) decision = denyUnknownWord(unknown[0], writer.name);
       return;
     }
     if (!changed) return;

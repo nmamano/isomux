@@ -32,6 +32,7 @@ function reason(command: string, context?: PolicyContext): string {
 // the hook cannot resolve.
 const stateRoot = reason("cp a ~/.isomux/x");
 const nonLiteral = reason('cat > "$X/.isomux/x"');
+const unknownWord = reason("cp $(ls a) x");
 // The reference denial of a sed script the hook does not let pass: it runs
 // a command.
 const sedRefusal = reason("sed '1e true' /tmp/f");
@@ -337,12 +338,17 @@ describe("an unknown value in a sed script", () => {
     'read P; sed "s/a/$P/" "$P"',
     'read P; sed -f "$P" /tmp/f',
     "read P; sed -l \"$P\" 's/a/b/' /tmp/f",
+    // A known value outside quotes splits: bash gives "1a <P>x" and -i.
+    'K="x -i"; read P; sed "1a $P"$K ~/.isomux/x',
+  ])("denies %p", (command) => {
+    expect(reason(command)).toBe(unknownWord);
+  });
+
+  it.each([
     // A command name from a value.
     'read P; C=sed; $C "s/a/$P/" /tmp/f',
     // An expansion turns the script word into a file operand of -i.
     'O="-i -e p"; read P; sed "s/a/$P/" $O',
-    // A known value outside quotes splits: bash gives "1a <P>x" and -i.
-    'K="x -i"; read P; sed "1a $P"$K ~/.isomux/x',
   ])("denies %p", (command) => {
     expect(reason(command)).toBe(nonLiteral);
   });
