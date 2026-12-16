@@ -408,7 +408,16 @@ async function gateSession(
     viewport = { width: 1280, height: 720, visibilityState: "visible" };
     // Set: the evaluate fails, as one that a navigation cuts.
     evaluateError: Error | undefined;
-    async evaluate() {
+    // A goto in the page (location.assign) runs onAssign with its URL.
+    assigned: string[] = [];
+    onAssign: (url: string) => void = () => {};
+    async evaluate(_fn?: unknown, arg?: unknown) {
+      if (typeof arg === "string") {
+        this.assigned.push(arg);
+        await Bun.sleep(0);
+        this.onAssign(arg);
+        return;
+      }
       this.calls.push("evaluate");
       await this.ready();
       if (this.evaluateError) throw this.evaluateError;
@@ -432,7 +441,16 @@ async function gateSession(
       return this.closed;
     }
     // One main frame, as Playwright's, at the page's URL.
-    readonly frame = { url: () => this.current };
+    // The main frame's next navigation, which the test ends: a goto in the
+    // page waits for it.
+    navigation = Promise.withResolvers<void>();
+    readonly frame = {
+      url: () => this.current,
+      waitForNavigation: () => {
+        this.navigation = Promise.withResolvers<void>();
+        return this.navigation.promise;
+      },
+    };
     mainFrame() {
       return this.frame;
     }
@@ -889,6 +907,215 @@ for (const [name, error, from, commitMs, [least, most]] of [
       h.stop();
     }
   });
+
+// Task 05f10c78: a navigation that the page started (a client redirect, the
+// load of an earlier click) can commit while a goto loads, and Playwright
+// then fails page.goto as interrupted. The goto sent no input, so the
+// session loads its URL once more in the same action; a second interrupt
+// fails with its own error. The log names no URL.
+const OTHER = "https://other.test/x";
+const interrupted = (url: string) =>
+  new Error(
+    `page.goto: Navigation to "${url}" is interrupted by another navigation to "${SITE}/next"`,
+  );
+// The office's log lines while run runs.
+async function logged<T>(run: () => Promise<T>) {
+  const lines: string[] = [];
+  const info = spyOn(console, "info").mockImplementation((...args) => {
+    lines.push(args.map(String).join(" "));
+  });
+  try {
+    return { result: await run(), lines };
+  } finally {
+    info.mockRestore();
+  }
+}
+const noPageData = (lines: string[]) => {
+  expect(lines.filter((l) => /other\.test|site\.test/.test(l))).toEqual([]);
+};
+for (const [name, url, inPage] of [
+  ["from another site", OTHER, false],
+  // The goto runs in the page; no navigation starts, so page.goto runs.
+  ["in the page, through its page.goto", `${SITE}/x`, true],
+] as const) {
+  test(`a goto ${name} that a page navigation interrupts once loads on its second try`, async () => {
+    const h = await gateSession();
+    try {
+      await h.warm();
+      h.page.onGoto = async (to) => {
+        if (h.page.gotos.length === 1) throw interrupted(to);
+      };
+      const { result, lines } = await logged(() =>
+        h.sessions.run("agent", { action: "goto", url }),
+      );
+      // The goto took the path named.
+      expect(h.page.assigned).toEqual(inPage ? [url] : []);
+      expect(result).toMatchObject({ ok: true, url });
+      expect(h.page.gotos).toEqual([url, url]);
+      expect(h.navigated).toEqual([url]);
+      // The retry is in the log, without page data.
+      expect(lines.some((l) => l.includes("[browser-extension]"))).toBe(true);
+      noPageData(lines);
+    } finally {
+      h.stop();
+    }
+  }, 15_000);
+
+  test(`a goto ${name} that page navigations interrupt twice fails with its own error after two tries`, async () => {
+    const h = await gateSession();
+    try {
+      await h.warm();
+      // The enabling case: a goto failure the session does not recognise
+      // gives the bare action_failed.
+      h.page.onGoto = async () => {
+        throw new Error("page.goto: something else");
+      };
+      const bare = await h.sessions.run("agent", { action: "goto", url });
+      expect(bare).toMatchObject({ ok: false, code: "action_failed" });
+      h.page.gotos = [];
+      h.page.assigned = [];
+      h.page.onGoto = async (to) => {
+        throw interrupted(to);
+      };
+      const { result, lines } = await logged(() =>
+        h.sessions.run("agent", { action: "goto", url }),
+      );
+      expect(h.page.assigned).toEqual(inPage ? [url] : []);
+      expect(result).toEqual({
+        ok: false,
+        status: 500,
+        code: "action_failed",
+        error: expect.any(String),
+      });
+      expect((result as { error: string }).error).not.toBe(
+        (bare as { error: string }).error,
+      );
+      // Two tries, never a third.
+      expect(h.page.gotos).toEqual([url, url]);
+      expect(lines.some((l) => l.includes("navigation_interrupted"))).toBe(
+        true,
+      );
+      noPageData(lines);
+    } finally {
+      h.stop();
+    }
+  }, 15_000);
+}
+
+// A goto in the page waits for the main frame's next navigation. A
+// navigation is the goto's own when its request is for the goto's URL (a
+// request has no fragment) or a redirect of such a request. When the wait
+// ends on another one, the goto runs page.goto once; its own outcomes stay.
+type Nav = { url: string; from?: string };
+for (const [name, steps, retried, outcome] of [
+  [
+    "ends on a page navigation, and the goto's own never started",
+    ["request /b", "commit /b", "load"],
+    true,
+    { ok: true, url: `${SITE}/x#top` },
+  ],
+  [
+    "ends on a page navigation that commits before the goto's own",
+    ["request /x", "request /b", "commit /b", "load"],
+    true,
+    { ok: true, url: `${SITE}/x#top` },
+  ],
+  [
+    "ends on the abort of a page navigation that the goto's own replaced",
+    ["request /b", "request /x", "fail /b", "abort"],
+    true,
+    { ok: true, url: `${SITE}/x#top` },
+  ],
+  [
+    "ends on the goto's own load",
+    ["request /x", "commit /x#top", "load"],
+    false,
+    { ok: true, url: `${SITE}/x#top` },
+  ],
+  [
+    "ends on the load of a server redirect of the goto's own",
+    ["request /x", "redirect /y from /x", "commit /y", "load"],
+    false,
+    { ok: true, url: `${SITE}/y` },
+  ],
+  [
+    "ends on the abort of the goto's own",
+    ["request /x", "fail /x", "abort"],
+    false,
+    { ok: false, error: expect.stringContaining("net::ERR_ABORTED") },
+  ],
+  [
+    "ends on the abort of the goto's own after its answer (a 204)",
+    ["request /x", "respond /x", "abort"],
+    false,
+    { ok: false, error: expect.stringContaining("net::ERR_ABORTED") },
+  ],
+  [
+    "ends on the goto's own load, and the page then rewrites its URL",
+    ["request /x", "commit /x", "commit /x?ref=1", "load"],
+    false,
+    { ok: true, url: `${SITE}/x?ref=1` },
+  ],
+  [
+    "ends on a route the page makes itself for the goto's URL (no request)",
+    ["commit /x", "load"],
+    false,
+    { ok: true, url: `${SITE}/x` },
+  ],
+] as const)
+  test(`a goto in the page whose wait ${name} ${retried ? "loads its URL once more" : "keeps its outcome"}`, async () => {
+    const h = await gateSession();
+    try {
+      await h.warm();
+      const url = `${SITE}/x#top`;
+      const requests = new Map<string, { url: () => string }>();
+      const request = ({ url: path, from }: Nav) => {
+        const r = {
+          url: () => `${SITE}${path}`,
+          isNavigationRequest: () => true,
+          frame: () => h.page.mainFrame(),
+          redirectedFrom: () => (from ? requests.get(from) : null) ?? null,
+          failure: () => null,
+        };
+        requests.set(path, r);
+        h.page.emit("request", r);
+      };
+      h.page.onAssign = () => {
+        for (const step of steps) {
+          const [verb, path, , from] = step.split(" ");
+          if (verb === "request") request({ url: path });
+          else if (verb === "redirect") request({ url: path, from });
+          else if (verb === "respond") {
+            const r = requests.get(path)!;
+            h.page.emit("response", { request: () => r, status: () => 204 });
+          } else if (verb === "fail") {
+            const r = requests.get(path)!;
+            Object.assign(r, {
+              failure: () => ({ errorText: "net::ERR_ABORTED" }),
+            });
+            h.page.emit("requestfailed", r);
+          } else if (verb === "commit") {
+            h.page.current = `${SITE}${path}`;
+            h.page.emit("framenavigated", h.page.mainFrame());
+          } else if (verb === "load") h.page.navigation.resolve();
+          else
+            h.page.navigation.reject(
+              new Error(`page.waitForNavigation: net::ERR_ABORTED`),
+            );
+        }
+      };
+      const { result, lines } = await logged(() =>
+        h.sessions.run("agent", { action: "goto", url }),
+      );
+      // The goto ran in the page.
+      expect(h.page.assigned).toEqual([url]);
+      expect(result).toMatchObject(outcome);
+      expect(h.page.gotos).toEqual(retried ? [url] : []);
+      noPageData(lines);
+    } finally {
+      h.stop();
+    }
+  }, 15_000);
 
 // Agent tabs (task 73a9fb57): open makes a tab in the member's browser and
 // runs a goto on it, as one action.

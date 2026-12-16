@@ -185,6 +185,15 @@ const FILL_SETTLE_MS = 300;
 const IN_PAGE_START_MS = 1000;
 const PAGE_UNANSWERED_ERROR = `The page did not answer within ${PAGE_ANSWER_MS / 1000} s. Control remains on. It may still be loading: try once more. If it fails again, use another tab.`;
 class PageUnansweredError extends Error {}
+// A goto that navigations in the tab replaced on its tries (task 05f10c78).
+const NAVIGATION_REPLACED_ERROR =
+  "The goto did not finish: another navigation in the tab replaced it. No input was sent. Read the tab before you try again.";
+class NavigationReplacedError extends Error {
+  // False when no time was left for the second try.
+  constructor(readonly retried: boolean) {
+    super();
+  }
+}
 // A scoped read whose selector matches no element (task f63edd81).
 // The page's bytes did not match the size it reported.
 const DOWNLOAD_INCOMPLETE_ERROR =
@@ -291,6 +300,11 @@ const PLAYWRIGHT_CLOSED_TARGET =
   "Target page, context or browser has been closed";
 // Pace and input of a person (task 806eadc5).
 const PAGE_NOT_LOADED = "The page did not load.";
+const withoutHash = (href: string): string => {
+  const parsed = new URL(href);
+  parsed.hash = "";
+  return parsed.href;
+};
 // A goto to another page of the current origin runs in the page, so that the
 // site sees the headers of a link click (Sec-Fetch-Site same-origin and a
 // Referer). An opaque origin never does, and a hash change on the same
@@ -298,13 +312,14 @@ const PAGE_NOT_LOADED = "The page did not load.";
 const inPageGoto = (current: string, url: string): boolean => {
   const from = httpOrigin(current);
   if (from === undefined || from !== httpOrigin(url)) return false;
-  const base = (href: string) => {
-    const parsed = new URL(href);
-    parsed.hash = "";
-    return parsed.href;
-  };
-  return base(current) !== base(url) || new URL(url).hash === "";
+  return withoutHash(current) !== withoutHash(url) || new URL(url).hash === "";
 };
+// Worded as Playwright words it, so that errorClass reads
+// navigation_interrupted and the goto gets its second try.
+const pageNavigationInterrupted = (url: string) =>
+  new Error(
+    `Navigation to "${url}" is interrupted by another navigation in the page`,
+  );
 // Navigates the page with location.assign and waits for its load. A failed
 // load rejects as page.goto does. A navigation that the page cancels goes
 // through page.goto. False when the page ends on Chrome's error page.
@@ -320,8 +335,27 @@ async function gotoInPage(
   const start = new Promise<void>((resolve) => {
     started = resolve;
   });
+  // The goto's own requests: one for its URL (a request has no fragment),
+  // and each server redirect of one.
+  const own = new Set<Request>();
+  const ownUrls = new Set<string>();
+  let lastOwn: Request | undefined;
+  // The last one has an answer or failed: its own outcome ends the goto.
+  let ownSettled = false;
+  const target = withoutHash(url);
   const onRequest = (request: Request) => {
-    if (request.isNavigationRequest() && request.frame() === main) started();
+    if (!request.isNavigationRequest() || request.frame() !== main) return;
+    const from = request.redirectedFrom();
+    if (from ? own.has(from) : withoutHash(request.url()) === target) {
+      own.add(request);
+      ownUrls.add(withoutHash(request.url()));
+      lastOwn = request;
+      ownSettled = false;
+    }
+    started();
+  };
+  const onFailed = (request: Request) => {
+    if (request === lastOwn) ownSettled = true;
   };
   // A load that finishes with no new document (a 204 or 205) ends the goto
   // as Chrome ends page.goto: aborted.
@@ -331,12 +365,17 @@ async function gotoInPage(
     abort = reject;
   });
   noCommit.catch(() => {});
+  // The URL of the first main-frame navigation, the one that ends the wait.
+  // The page can change its URL later (history API), so it is read here.
+  let endedAt: string | undefined;
   const onNavigated = (frame: Frame) => {
     if (frame !== main) return;
+    endedAt ??= frame.url();
     committed = true;
     started();
   };
   const onFinished = (request: Request) => {
+    if (request === lastOwn) ownSettled = true;
     if (
       !committed &&
       request.isNavigationRequest() &&
@@ -352,11 +391,13 @@ async function gotoInPage(
     const request = response.request();
     if (request.isNavigationRequest() && request.frame() === main)
       status = response.status();
+    if (request === lastOwn) ownSettled = true;
   };
   page.on("request", onRequest);
   page.on("framenavigated", onNavigated);
   page.on("response", onResponse);
   page.on("requestfinished", onFinished);
+  page.on("requestfailed", onFailed);
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     // Chrome can hold the script while another navigation is on its way;
@@ -385,7 +426,7 @@ async function gotoInPage(
     ]);
     if (cancelled && failed) throw failed.error;
     if (cancelled) await page.goto(url, { waitUntil: "load", timeout });
-    else
+    else {
       await Promise.race([
         noCommit,
         navigated.catch((error: unknown) => {
@@ -399,17 +440,63 @@ async function gotoInPage(
             status !== 205
           )
             throw new Error("Download is starting");
+          // The abort of a page navigation that the goto's own replaced,
+          // while the goto's own still loads.
+          if (
+            error instanceof Error &&
+            error.message.includes("net::ERR_ABORTED") &&
+            lastOwn &&
+            !ownSettled
+          )
+            throw pageNavigationInterrupted(url);
           throw error;
         }),
       ]);
+      // The wait ended on a navigation that the page started. A page that
+      // routes the goto's URL itself sends no request.
+      const at = endedAt ?? page.url();
+      if (
+        !at.startsWith("chrome-error:") &&
+        withoutHash(at) !== target &&
+        !ownUrls.has(withoutHash(at))
+      )
+        throw pageNavigationInterrupted(url);
+    }
   } finally {
     page.off("requestfinished", onFinished);
+    page.off("requestfailed", onFailed);
     clearTimeout(timer);
     page.off("request", onRequest);
     page.off("framenavigated", onNavigated);
     page.off("response", onResponse);
   }
   return !page.url().startsWith("chrome-error:");
+}
+// Runs a goto, and once more in the time left when a navigation that the
+// page started replaced it: a goto sends no input, so its second load is the
+// same request (task 05f10c78). A second such failure ends the goto.
+async function gotoPastInterrupt<T>(
+  deadline: number,
+  first: () => Promise<T>,
+  again: (timeout: number) => Promise<T>,
+  retried: () => void,
+): Promise<T> {
+  try {
+    return await first();
+  } catch (error) {
+    if (errorClass(error) !== "navigation_interrupted") throw error;
+  }
+  const left = deadline - performance.now();
+  if (left <= 0) throw new NavigationReplacedError(false);
+  try {
+    const result = await again(left);
+    retried();
+    return result;
+  } catch (error) {
+    if (errorClass(error) === "navigation_interrupted")
+      throw new NavigationReplacedError(true);
+    throw error;
+  }
 }
 // The network error code on an error's first line.
 const netError = (error: unknown): string | undefined =>
@@ -1386,14 +1473,27 @@ export class ExtensionBrowserSessions {
             const url = params.url!.href;
             if (
               !(await afterErrorPage(page, deadline, () =>
-                gotoInPage(page, url, timeout),
+                gotoPastInterrupt(
+                  deadline,
+                  () => gotoInPage(page, url, timeout),
+                  async (left) => {
+                    await page.goto(url, { waitUntil: "load", timeout: left });
+                    return !page.url().startsWith("chrome-error:");
+                  },
+                  () => diagnostic("goto_retried"),
+                ),
               ))
             )
               return failure("action_failed", PAGE_NOT_LOADED);
           } else {
             const url = params.url!.toString();
             await afterErrorPage(page, deadline, () =>
-              page.goto(url, { waitUntil: "load", timeout }),
+              gotoPastInterrupt(
+                deadline,
+                () => page.goto(url, { waitUntil: "load", timeout }),
+                (left) => page.goto(url, { waitUntil: "load", timeout: left }),
+                () => diagnostic("goto_retried"),
+              ),
             );
           }
           session.opened = true;
@@ -2084,6 +2184,18 @@ export class ExtensionBrowserSessions {
         }
         if (error instanceof MissingSelectorError)
           return failure("action_failed", MISSING_SELECTOR_ERROR);
+        if (error instanceof NavigationReplacedError) {
+          console.info(
+            "[browser-extension] " +
+              JSON.stringify({
+                reason: "action_failed",
+                action: params.action,
+                errorClass: "navigation_interrupted",
+                retried: error.retried,
+              }),
+          );
+          return failure("action_failed", NAVIGATION_REPLACED_ERROR);
+        }
         // The bridge failed a command whose answer was too large to relay.
         if (connection.answersTooLarge(grant) > tooLarge)
           return failure("action_failed", ANSWER_TOO_LARGE_ERROR);
