@@ -31,8 +31,9 @@ function reason(command: string, context?: PolicyContext): string {
 // the hook cannot resolve.
 const stateRoot = reason("cp a ~/.isomux/x");
 const nonLiteral = reason('cat > "$X/.isomux/x"');
-// A word the hook cannot read, in a command that may write.
-const unknownWord = reason("cp $(ls a) x");
+// A word the hook cannot read, in a command that may write, where no
+// rewrite of the word passes: perl opens its files with a 2-arg open.
+const unknownWord = reason("perl -ne print $(ls a)");
 
 describe("a glob in a write target", () => {
   // Each glob row, with a literal path it can match. The literal is denied
@@ -109,8 +110,9 @@ describe("a glob in a write target", () => {
     ["cp a /tmp/t-x/**/y", "/tmp"],
     ["D=/tmp/t-x; touch $D/*.log", "/tmp"],
     ["for f in /tmp/t-x/*.log; do mv $f $f.bak; done", "/tmp"],
-    // * never matches . or .., even with dotglob.
-    ["touch *", "/tmp/t-x"],
+    // * never matches . or .., even with dotglob. (`--`: a file named -r
+    // is an option, task fbfeac7f.)
+    ["touch -- *", "/tmp/t-x"],
     // A segment that cannot be .isomux.
     ["touch ~/nil/*.txt", home],
     ["touch ~/a*/x", home],
@@ -172,6 +174,22 @@ describe("a glob in a systemd unit path", () => {
     );
   });
 
+  // wget saves a URL under its last path segment, or under the
+  // --default-page name for a URL that ends in / (task fbfeac7f).
+  it.each([
+    `wget -P ~/.config/systemd/user https://example.com/${OFFICE}`,
+    `wget -P ~/.config/systemd/user --default-page=${OFFICE} https://example.com/`,
+    `wget -P ~/.config/systemd/user --default-page ${OFFICE} https://example.com/a/`,
+  ])("denies %p", (command) => {
+    expect(
+      decide(
+        "wget -P ~/.config/systemd/user https://example.com/a.txt",
+        context,
+      ).decision,
+    ).toBe("allow");
+    expect([unit, nonLiteral]).toContain(reason(command, context));
+  });
+
   it("allows a glob outside the unit directories", () => {
     expect(decide("touch ~/.config/foo/*.conf", context).decision).toBe(
       "allow",
@@ -206,9 +224,16 @@ describe("a positional or special parameter in a write target", () => {
     // A parameter that is a word of a command that may write: it can be
     // the option that makes another word the target.
     'set -- -t ~/.isomux; cp "$@" x',
-    "bash -c 'cp \"$1\" ~/.isomux x' _ -t",
   ])("denies %p", (command) => {
     expect(reason(command)).toBe(unknownWord);
+  });
+
+  // The same word in a payload: the refusal offers `--` before the word,
+  // and shows no line (task fbfeac7f).
+  it("denies a parameter in a payload that can be an option", () => {
+    const command = "bash -c 'cp \"$1\" ~/.isomux x' _ -t";
+    expect(reason(command)).toBe(reason('read u; curl -s "$u"'));
+    expect(fixOf(command, { cwd: home })).toBeUndefined();
   });
 
   it.each([
@@ -341,7 +366,9 @@ describe("command output in a write target", () => {
   });
 
   it("denies a command that writes, with an unknown word", () => {
-    expect(reason('cp "$(cat /tmp/p)" /tmp/t-x/out')).toBe(unknownWord);
+    expect(fixOf('cp "$(cat /tmp/p)" /tmp/t-x/out', { cwd: home })).toBe(
+      'cp -- "$(cat /tmp/p)" /tmp/t-x/out',
+    );
   });
 
   it.each([
@@ -360,14 +387,24 @@ describe("an unknown word in a command that may write", () => {
   it.each([
     // One quoted word, but bash gives the command its text: a flag, an
     // operand or a script that names the write target.
-    // bash: cp -t ~/.isomux x.
-    'read T; cp "$T" ~/.isomux x',
     // bash: dd of=~/.isomux/x.
     'read X; dd if=/dev/zero "$X"',
-    // f can be --target-directory=~/.isomux.
-    'while read f; do cp "$f" /tmp/out/; done < /tmp/list',
   ])("denies %p", (command) => {
     expect(reason(command)).toBe(unknownWord);
+  });
+
+  // cp takes `--` before the word (task fbfeac7f).
+  it.each([
+    // bash: cp -t ~/.isomux x.
+    ['read T; cp "$T" ~/.isomux x', 'read T; cp -- "$T" ~/.isomux x'],
+    // f can be --target-directory=~/.isomux.
+    [
+      'while read f; do cp "$f" /tmp/out/; done < /tmp/list',
+      'while read f; do cp -- "$f" /tmp/out/; done < /tmp/list',
+    ],
+  ])("denies %p and shows %p", (command, fix) => {
+    expect(reason(command)).toBe(reason('read u; curl -s "$u"'));
+    expect(fixOf(command, { cwd: home })).toBe(fix);
   });
 
   it("denies an mv source, which is written too", () => {
@@ -542,11 +579,6 @@ describe("an unknown word a writer only reads", () => {
     loop(`dd if=/tmp/t-x/in foo="$f" of=/tmp/t-x/out`),
     // perl -n opens its files with a 2-arg open: '>x' writes x.
     loop(`perl -ne print "$f"`),
-    // The source of a copy names the file written in the directory.
-    loop(`cp "$f" /tmp/t-x/`),
-    // A wrapper with literal words is read through: sed keeps its own
-    // refusal (task 19bcd751).
-    loop(`env sed -n 1p "$f"`),
   ])("denies %p", (command) => {
     expect(reason(command, at)).toBe(unknownWord);
   });
@@ -559,7 +591,7 @@ describe("an unknown word a writer only reads", () => {
   // (task 8a808f7d; eb3749cc read these as operands).
   // curl and awk take `--` before the word: the refusal offers it where no
   // later word can be an option, and known text first where one can
-  // (task 19bcd751). sed and find keep the refusal for any unknown word.
+  // (task 19bcd751). find keeps the refusal for any unknown word.
   it.each([
     // eb3749cc's curl line, as written.
     'while read u; do curl -s -o /dev/null -w "%{http_code}" "$u"; done < /tmp/file',
@@ -585,32 +617,84 @@ describe("an unknown word a writer only reads", () => {
   ])("denies %p and offers --", (command) => {
     fUnknown();
     expect(fixed(command)).toBe(dashHint());
+    expect(fixOf(command)).toBeDefined();
   });
 
+  // curl takes the word as the value of --url, which is never an option
+  // (task fbfeac7f).
   it.each([
     // curl: before an option.
-    loop(`curl -s "$f" -o /tmp/t-x/out`),
-    `curl -s localhost:4000/r | while read f; do curl -s "$f" -o /dev/null; done`,
-    `curl -s localhost:4000/r | while read i; do curl -s -X DELETE "$i" -o /dev/null; done`,
-  ])("denies %p and offers known text first", (command) => {
+    [
+      loop(`curl -s "$f" -o /tmp/t-x/out`),
+      loop(`curl -s --url "$f" -o /tmp/t-x/out`),
+    ],
+    [
+      `curl -s localhost:4000/r | while read f; do curl -s "$f" -o /dev/null; done`,
+      `curl -s localhost:4000/r | while read f; do curl -s --url "$f" -o /dev/null; done`,
+    ],
+    [
+      `curl -s localhost:4000/r | while read i; do curl -s -X DELETE "$i" -o /dev/null; done`,
+      `curl -s localhost:4000/r | while read i; do curl -s -X DELETE --url "$i" -o /dev/null; done`,
+    ],
+  ])("denies %p and shows the word as the value of --url", (command, fix) => {
     fUnknown();
-    expect(fixed(command)).toBe(leadHint());
+    expect(fixOf(command)).toBe(fix);
+  });
+
+  // sed and cp take `--` too (task fbfeac7f). Each row: the line, and the
+  // fixed line its refusal shows.
+  it.each([
+    // eb3749cc's sed line, as written.
+    [
+      'f=$(ls dir/*.srt | head -1); [ -n "$f" ] && sed -n 1,200p "$f" | grep ...',
+      'f=$(ls dir/*.srt | head -1); [ -n "$f" ] && sed -n 1,200p -- "$f" | grep ...',
+    ],
+    // A -- that is an option's value ends nothing.
+    [
+      loop(`sed -n -e -- "$f" > /tmp/t-x/out`),
+      loop(`sed -n -e -- -- "$f" > /tmp/t-x/out`),
+    ],
+    // sed: getopt reads options after operands too.
+    [
+      loop(`sed -n 1p "$f" > /tmp/t-x/out`),
+      loop(`sed -n 1p -- "$f" > /tmp/t-x/out`),
+    ],
+    [
+      loop(`sed -n 'w /tmp/t-x/out' "$f"`),
+      loop(`sed -n 'w /tmp/t-x/out' -- "$f"`),
+    ],
+    [
+      loop(`sed -n -e 1p "$f" /tmp/t-x/in`),
+      loop(`sed -n -e 1p -- "$f" /tmp/t-x/in`),
+    ],
+    [
+      loop(`sed -n 1p /tmp/t-x/in "$f" > /tmp/t-x/out`),
+      loop(`sed -n 1p /tmp/t-x/in -- "$f" > /tmp/t-x/out`),
+    ],
+    // A wrapper with literal words is read through.
+    [loop(`env sed -n 1p "$f"`), loop(`env sed -n 1p -- "$f"`)],
+    // The source of a copy into a directory with no protected name below.
+    [loop(`cp "$f" /tmp/t-x/`), loop(`cp -- "$f" /tmp/t-x/`)],
+  ])("denies %p and shows %p", (command, fix) => {
+    fUnknown();
+    expect(fixed(command)).toBe(dashHint());
+    expect(fixOf(command)).toBe(fix);
+  });
+
+  // A later word can be an option, so `--` would change the line.
+  it.each([
+    loop(`sed -E -n 's/a/b/w /tmp/t-x/out' "$f" "$f"`),
+    // awk: a first operand that is a glob can match a file named
+    // -iinplace.
+    loop(`awk -e '{print > "/tmp/t-x/out"}' * "$f"`),
+  ])("denies %p", (command) => {
+    fUnknown();
+    expect(decide(command, at).decision).toBe("deny");
+    fixOf(command);
   });
 
   it.each([
-    // eb3749cc's sed line, as written.
-    'f=$(ls dir/*.srt | head -1); [ -n "$f" ] && sed -n 1,200p "$f" | grep ...',
-    // A -- that is an option's value ends nothing.
-    loop(`sed -n -e -- "$f" > /tmp/t-x/out`),
-    // sed: getopt reads options after operands too.
-    loop(`sed -n 1p "$f" > /tmp/t-x/out`),
-    loop(`sed -n 'w /tmp/t-x/out' "$f"`),
-    loop(`sed -n -e 1p "$f" /tmp/t-x/in`),
-    loop(`sed -E -n 's/a/b/w /tmp/t-x/out' "$f" "$f"`),
-    loop(`sed -n 1p /tmp/t-x/in "$f" > /tmp/t-x/out`),
-    // awk: a first operand that is a glob can match a file named
-    // -iinplace, and a known first operand that starts with - is an option.
-    loop(`awk -e '{print > "/tmp/t-x/out"}' * "$f"`),
+    // awk: a known first operand that starts with - is an option.
     loop(`x=-f; awk -e '{print > "/tmp/t-x/out"}' "$x" "$f"`),
     // find: a start path is read as the expression when it starts with -.
     loop(`find "$f" -name '*.srt'`),
@@ -679,7 +763,29 @@ function fixed(command: string): string {
 // The refusals that offer `--` before the word, and known text first
 // (task 19bcd751).
 const dashHint = () => fixed('read u; curl -s "$u"');
-const leadHint = () => fixed('read u; curl -s "$u" -o /dev/null');
+const leadHint = () => fixed('read i j; awk -f /tmp/t-x/p.awk "$i" "$j"');
+
+// The lines of a refusal, without the echo of the command.
+function refusalLines(command: string, context: PolicyContext = at): string {
+  const result = decide(command, context);
+  if (result.decision !== "deny") throw new Error(`not denied: ${command}`);
+  return result.reason
+    .split("\n")
+    .filter((line) => !line.startsWith("Command:"))
+    .join("\n");
+}
+
+// The fixed line a refusal shows, if any: the reason shows it, and the
+// check allows it (task fbfeac7f).
+function fixOf(command: string, context: PolicyContext = at) {
+  const result = decide(command, context);
+  if (result.decision !== "deny") throw new Error(`not denied: ${command}`);
+  if (result.fix !== undefined) {
+    expect(result.reason).toContain(result.fix);
+    expect(decide(result.fix, context).decision).toBe("allow");
+  }
+  return result.fix;
+}
 
 describe("an unknown word that passes once quoted", () => {
   const src = "curl -s localhost:4000/r";
@@ -690,7 +796,7 @@ describe("an unknown word that passes once quoted", () => {
     `curl -s -X DELETE localhost:4000/api/agents/a/scheduled-messages/$i -H "Authorization: Bearer $ISOMUX_AGENT_TOKEN" -o /dev/null -w "%{http_code}\\n"`,
   );
   const quoteHint = () => fixed(taskLine);
-  const unknownFixed = () => fixed("cp $(ls a) x");
+  const unknownFixed = () => fixed("perl -ne print $(ls a)");
 
   it("refuses the task's line with its own advice", () => {
     expect(quoteHint()).not.toBe(unknownFixed());
@@ -763,16 +869,24 @@ describe("an unknown word that passes once quoted", () => {
     (unquoted, quoted) => {
       expect(fixed(unquoted)).toBe(quoteHint());
       expect(decide(quoted, at).decision).toBe("allow");
+      expect(fixOf(unquoted)).toBeDefined();
     },
   );
 
-  // Words that stay refused when quoted keep the advice they had.
+  // A word that needs quotes and `--` gets both (task fbfeac7f).
+  it("refuses a sed input file that can split and shows it quoted after --", () => {
+    const line = read(`sed -n 1p $i > /tmp/t-x/out`);
+    expect(fixed(line)).toBe(dashHint());
+    expect(fixOf(line)).toBe(read(`sed -n 1p -- "$i" > /tmp/t-x/out`));
+  });
+
+  // Words that stay refused when quoted keep the advice they had, and show
+  // no fixed line.
   it.each([
     // The value can be an option, quoted or not. The word starts with a
     // known dash: an option as written, where `--` would change the line.
     read(`curl -s -o /dev/null -$i localhost:4000/r`),
     // A writer that is not offered `--` (task 19bcd751).
-    read(`sed -n 1p $i > /tmp/t-x/out`),
     read(`find $i -fprint /tmp/t-x/out`),
     'read i; openssl x509 "$i"',
     // A glob after the quotes gives any number of words.
@@ -784,6 +898,7 @@ describe("an unknown word that passes once quoted", () => {
   ])("refuses %p with the advice for any unknown word", (command) => {
     expect(fixed(command)).toBe(unknownFixed());
     expect(fixed(command)).not.toBe(quoteHint());
+    expect(fixOf(command)).toBeUndefined();
   });
 });
 
@@ -795,7 +910,7 @@ describe("an unknown word that passes once quoted", () => {
 // only: the command it runs is checked for the rest.
 describe("an unknown word that can add a write option", () => {
   const quoteHint = () => fixed("read i; curl localhost:4000/x/$i");
-  const unknownFixed = () => fixed("cp $(ls a) x");
+  const unknownFixed = () => fixed("perl -ne print $(ls a)");
 
   it("has four refusals, one for each fix", () => {
     const hints = [quoteHint(), dashHint(), leadHint(), unknownFixed()];
@@ -822,6 +937,7 @@ describe("an unknown word that can add a write option", () => {
     (line, quoted) => {
       expect(fixed(line)).toBe(quoteHint());
       expect(decide(quoted, at).decision).toBe("allow");
+      expect(fixOf(line)).toBe(quoted);
     },
   );
 
@@ -887,6 +1003,7 @@ describe("an unknown word that can add a write option", () => {
     const result = decide(line, at);
     expect(result.decision === "deny" ? result.reason : "").toContain(offered);
     expect(decide(withDash, at).decision).toBe("allow");
+    expect(fixOf(line)).toBe(withDash);
   });
 
   it("offers `--` for a word that starts with an empty quote", () => {
@@ -894,29 +1011,36 @@ describe("an unknown word that can add a write option", () => {
   });
 
   // Each row: a line where `--` would make a later option a URL or a file,
-  // and the line with known text before the word, which passes.
+  // the line with known text before the word, which passes, and the fixed
+  // line the refusal shows: curl takes the word as the value of --url
+  // (task fbfeac7f).
   it.each([
     [
       'read u; curl -s "$u" -o /dev/null',
       'read u; curl -s "https://h/$u" -o /dev/null',
+      'read u; curl -s --url "$u" -o /dev/null',
     ],
     [
       "read u; curl -s $u -o /dev/null",
       'read u; curl -s "https://h/$u" -o /dev/null',
+      'read u; curl -s --url "$u" -o /dev/null',
     ],
     [
       'read u v; curl -s "$u" "$v"',
       'read u v; curl -s "https://h/$u" "https://h/$v"',
+      undefined,
     ],
     [
       'read i j; awk -f /tmp/t-x/p.awk "$i" "$j"',
       'read i j; awk -f /tmp/t-x/p.awk ./"$i" ./"$j"',
+      undefined,
     ],
   ])(
     "refuses %p, says to put known text first, and passes with it",
-    (line, led) => {
-      expect(fixed(line)).toBe(leadHint());
+    (line, led, fix) => {
       expect(decide(led, at).decision).toBe("allow");
+      const shown = fixOf(line);
+      if (fix !== undefined) expect(shown).toBe(fix);
     },
   );
 
@@ -1192,4 +1316,311 @@ describe("a default or alternative word in a write target", () => {
       );
     },
   );
+});
+
+// One rule for a command that can write through its words: a word the hook
+// cannot read (a variable, command output, a glob) is refused unless the
+// command cannot read it as an option, and the refusal shows the line
+// rewritten so that the check allows it (task fbfeac7f; fe8df601, abc8ea04).
+// A glob can match a file named -i or -e1w.bashrc.
+describe("a refusal's fixed line", () => {
+  const root = STATE_ROOT;
+
+  // Each row: the line, the word the refusal names as written, the fixed
+  // line, and the working folder.
+  it.each([
+    // fe8df601's lines: a glob in the home folder.
+    ["sed -e s/a/b/ *", "*", "sed -e s/a/b/ -- *", home],
+    [
+      `awk -e '{print > "/tmp/x"}' *`,
+      "*",
+      `awk -e '{print > "/tmp/x"}' -- *`,
+      home,
+    ],
+    [
+      'for f in *; do sed -e s/a/b/ "$f"; done',
+      '"$f"',
+      'for f in *; do sed -e s/a/b/ -- "$f"; done',
+      home,
+    ],
+    // getopt reads options after operands too.
+    ["sed -e s/a/b/ x *", "*", "sed -e s/a/b/ x -- *", home],
+    // The glob is the in-place file: a file named -e1w.bashrc makes the
+    // script an input file.
+    ["sed -i s/a/b/ *", "*", "sed -i s/a/b/ -- *", "/tmp"],
+    // Each glob form.
+    ["sed -e s/a/b/ ?x", "?x", "sed -e s/a/b/ -- ?x", home],
+    ["sed -e s/a/b/ [-]x", "[-]x", "sed -e s/a/b/ -- [-]x", home],
+    ["sed -e s/a/b/ {*,x}", "{*,x}", "sed -e s/a/b/ -- {*,x}", home],
+    [
+      "shopt -s extglob\nsed -e s/a/b/ @(x)",
+      "@(x)",
+      "shopt -s extglob\nsed -e s/a/b/ -- @(x)",
+      home,
+    ],
+    [
+      "shopt -s extglob\nsed -e s/a/b/ +(x)",
+      "+(x)",
+      "shopt -s extglob\nsed -e s/a/b/ -- +(x)",
+      home,
+    ],
+    [
+      "shopt -s extglob\nsed -e s/a/b/ !(x)",
+      "!(x)",
+      "shopt -s extglob\nsed -e s/a/b/ -- !(x)",
+      home,
+    ],
+    // A writer with no output option: a file named -r makes rm recursive.
+    ["rm *.log", "*.log", "rm -- *.log", home],
+    ["chmod +x *.sh", "*.sh", "chmod +x -- *.sh", home],
+    ["chmod -x *.sh", "*.sh", "chmod -x -- *.sh", home],
+    ["cp * /tmp/t-x/", "*", "cp -- * /tmp/t-x/", "/tmp"],
+    // No `--`: known text first.
+    ["find * -name x", "*", "find ./* -name x", home],
+    // An option's value: the first match is the value, a later one can
+    // be -i. `--` there would be the value; the program gets the pattern.
+    ["sed -f * x", "*", "sed -f '*' x", home],
+    ["find . -name *.ts", "*.ts", "find . -name '*.ts'", home],
+    [
+      "rsync -a --exclude *.o src/ /tmp/x",
+      "*.o",
+      "rsync -a --exclude '*.o' src/ /tmp/x",
+      home,
+    ],
+    // A glob after an empty quote, a known value that is a glob, and a
+    // value an array takes from one.
+    ["sed -e s/a/b/ ''*", "''*", "sed -e s/a/b/ -- ''*", home],
+    ['sed -e s/a/b/ ""*', '""*', 'sed -e s/a/b/ -- ""*', home],
+    ["p='*'; sed -e s/a/b/ $p", "$p", "p='*'; sed -e s/a/b/ -- $p", home],
+    [
+      'a=(*); sed -e s/a/b/ "${a[0]}"',
+      '"${a[0]}"',
+      'a=(*); sed -e s/a/b/ -- "${a[0]}"',
+      home,
+    ],
+    // Values the hook does not know.
+    ['read f; cp "$f" /tmp/x', '"$f"', 'read f; cp -- "$f" /tmp/x', "/tmp"],
+    ['read f; sed s/a/b/ "$f"', '"$f"', 'read f; sed s/a/b/ -- "$f"', "/tmp"],
+    [
+      'read u; curl -s "$u" -o /tmp/out',
+      '"$u"',
+      'read u; curl -s --url "$u" -o /tmp/out',
+      "/tmp",
+    ],
+    // abc8ea04's lines: sort and wget read options. The word needs quotes
+    // and --.
+    ["read i; sort $i", "$i", 'read i; sort -- "$i"', "/tmp"],
+    ['read i; wget "$i"', '"$i"', 'read i; wget -- "$i"', "/tmp"],
+    ['read i; shuf "$i"', '"$i"', 'read i; shuf -- "$i"', "/tmp"],
+    // The other copy commands.
+    [
+      'read f; rsync -a "$f" /tmp/x',
+      '"$f"',
+      'read f; rsync -a -- "$f" /tmp/x',
+      "/tmp",
+    ],
+    ['read f; scp "$f" /tmp/x', '"$f"', 'read f; scp -- "$f" /tmp/x', "/tmp"],
+    [
+      'read f; install "$f" /tmp/x',
+      '"$f"',
+      'read f; install -- "$f" /tmp/x',
+      "/tmp",
+    ],
+    // Two words in two commands: each is fixed.
+    [
+      'read a b; cp "$a" /tmp/x && cp "$b" /tmp/y',
+      '"$a"',
+      'read a b; cp -- "$a" /tmp/x && cp -- "$b" /tmp/y',
+      "/tmp",
+    ],
+    [
+      "read a b; curl -s localhost/$a localhost/$b",
+      "localhost/$a",
+      'read a b; curl -s localhost/"$a" localhost/"$b"',
+      "/tmp",
+    ],
+    // The word on a later line, and after a line continuation.
+    ['read f\ncp "$f" /tmp/x', '"$f"', 'read f\ncp -- "$f" /tmp/x', "/tmp"],
+    [
+      'read f; cp \\\n"$f" /tmp/x',
+      '"$f"',
+      'read f; cp \\\n-- "$f" /tmp/x',
+      "/tmp",
+    ],
+  ])("refuses %p, names %p and shows %p", (line, word, fix, cwd) => {
+    const result = decide(line, { cwd });
+    expect(result.decision).toBe("deny");
+    expect(result.decision === "deny" ? result.reason : "").toContain(word);
+    expect(fixOf(line, { cwd })).toBe(fix);
+  });
+
+  it.each([
+    'read f; cp -- "$f" /tmp/x',
+    'read f; cp ./"$f" /tmp/x',
+    'read f; sort -o /tmp/x -- "$f"',
+    'read f; sort -k 2 -t , -- "$f"',
+    'read f; shuf -n 1 -- "$f"',
+    'read u; wget -O /tmp/x -- "$u"',
+    'read u; curl -s --url "$u" -o /tmp/out',
+    "sed -e s/a/b/ ./*",
+    "sed -e s/a/b/ -- *",
+    "sed -e s/a/b/ x*",
+    "sed -i s/a/b/ -- *.md",
+    "rm -- *.log",
+    'for f in ./*; do sed -e s/a/b/ "$f"; done',
+    // Commands that cannot write through an option.
+    "read f; cat $f",
+    "grep x *",
+    "ls *",
+  ])("allows %p", (command) => {
+    expect(decide(command, { cwd: "/tmp" }).decision).toBe("allow");
+  });
+
+  // An unknown copy source names the file written in a directory: the name
+  // can be .isomux. Each row is refused with no line; its twin into
+  // /tmp/x passes.
+  it.each([
+    'read f; cp -- "$f" ~',
+    'read f; cp -r -- "$f" ~',
+    'read f; cp -t ~ -- "$f"',
+    'read f; rsync -a -- "$f" ~',
+    'read f; scp -- "$f" ~',
+  ])("refuses %p with no fixed line", (command) => {
+    expect(decide(command.replace("~", "/tmp/x"), at).decision).toBe("allow");
+    expect(fixOf(command, at)).toBeUndefined();
+    // The refusal names the word whose name it does not know.
+    expect(refusalLines(command, at)).toContain('"$f"');
+  });
+
+  // A recursive copy of a source whose name the hook does not know writes
+  // a tree below that name: two folders above office state, it reaches it.
+  it("denies a recursive copy of an unknown source", () => {
+    const line = `read f; cp -- "$f" ${dirname(dirname(STATE_ROOT))}`;
+    expect(decide(line, at).decision).toBe("allow");
+    expect(reason(line.replace("cp", "cp -r"), at)).toBe(nonLiteral);
+  });
+
+  // A tree copy of a folder's contents writes every name below the
+  // destination.
+  it.each([
+    "rsync -a /tmp/t-x/d/ ~/",
+    "cp -r /tmp/t-x/d/. ~/",
+    "cp -a /tmp/t-x/d/. ~",
+  ])("denies %p", (command) => {
+    expect(decide(command.replace(/~\/?$/, "/tmp/x/"), at).decision).toBe(
+      "allow",
+    );
+    expect(reason(command, at)).toBe(nonLiteral);
+  });
+
+  // When no rewrite of the line passes, the refusal names the word or the
+  // target that stops it.
+  it.each([
+    ['read f; cp "$f" ~', '"$f"'],
+    ['read a b; cp "$a" /tmp/x && perl -ne print "$b"', '"$b"'],
+  ])("refuses %p and names %p", (command, word) => {
+    expect(fixOf(command, at)).toBeUndefined();
+    expect(refusalLines(command, at)).toContain(word);
+  });
+
+  it.each([
+    // perl opens a file name with a 2-arg open: 'cmd|' runs cmd, also
+    // after --.
+    ['read f; perl -pe 1 -- "$f"', "perl -pe 1 -- /tmp/t-x/in"],
+    // mv removes its source.
+    ['read f; mv -- "$f" /tmp/x', "mv -- /tmp/t-x/in /tmp/x"],
+    // A word in a payload.
+    ["bash -c 'read f; cp \"$f\" /tmp/x'", "bash -c 'cp /tmp/t-x/in /tmp/x'"],
+  ])("refuses %p with no fixed line", (command, literal) => {
+    expect(decide(literal, at).decision).toBe("allow");
+    expect(fixOf(command)).toBeUndefined();
+  });
+
+  // abc8ea04: sort, shuf and wget write through options, as their literal
+  // twins do.
+  it.each([
+    "sort -o ~/.isomux/x a",
+    `sort -o${root}/x a`,
+    `sort --output=${root}/x a`,
+    `sort --output ${root}/x a`,
+    "shuf -o ~/.isomux/x a",
+    `shuf --output=${root}/x a`,
+    // Temporary files go in the -T folder.
+    "sort -T ~/.isomux a",
+    `sort --temporary-directory=${root} a`,
+    "wget -O ~/.isomux/x u",
+    `wget --output-document=${root}/x u`,
+    `wget -qO${root}/x u`,
+    "wget -o ~/.isomux/log u",
+    `wget --output-file=${root}/log u`,
+    "wget -a ~/.isomux/log u",
+    `wget --append-output=${root}/log u`,
+    // Without -O, wget saves in the -P folder or the working folder.
+    "wget -P ~/.isomux u",
+    `wget --directory-prefix=${root} u`,
+    "cd ~/.isomux && wget u",
+    "wget --save-cookies ~/.isomux/c u",
+    `wget --hsts-file=${root}/h u`,
+    `wget --warc-file=${root}/w u`,
+    `wget --warc-tempdir=${root} u`,
+    `wget --rejected-log=${root}/r u`,
+  ])("denies %p", (command) => {
+    expect(reason(command)).toBe(stateRoot);
+  });
+
+  // wget saves a URL under its last path segment, as curl -O does.
+  it.each([
+    "wget https://example.com/file.tar.gz",
+    "wget -q https://example.com/",
+    "wget -c https://example.com/a/b.zip https://example.com/c",
+  ])("allows %p in the home folder", (command) => {
+    expect(decide("curl -O https://example.com/file.tar.gz").decision).toBe(
+      "allow",
+    );
+    expect(decide(command).decision).toBe("allow");
+  });
+
+  it.each([
+    'read u; wget -- "$u"',
+    "wget --content-disposition https://example.com/f",
+    "wget --trust-server-names https://example.com/f",
+    "wget -i /tmp/t-x/urls",
+    "wget -r https://example.com/",
+  ])("denies %p in the home folder", (command) => {
+    expect(decide(command, { cwd: "/tmp/t-x" }).decision).toBe("allow");
+    expect(decide(command).decision).toBe("deny");
+  });
+
+  // rsync runs its -e and --rsync-path values as commands.
+  it.each([
+    "rsync -e 'touch ~/.isomux/x' h:x /tmp/x",
+    "rsync --rsh='touch ~/.isomux/x' h:x /tmp/x",
+    "rsync --rsync-path 'touch ~/.isomux/x' h:x /tmp/x",
+  ])("denies %p", (command) => {
+    expect(decide("rsync -e 'ssh -p 2222' h:x /tmp/x", at).decision).toBe(
+      "allow",
+    );
+    expect(reason(command, at)).toBe(stateRoot);
+  });
+
+  it("denies wget run in office state", () => {
+    expect(reason("wget u", { cwd: root })).toBe(stateRoot);
+    // stdout is no file.
+    expect(decide("wget -qO- u", { cwd: root }).decision).toBe("allow");
+    expect(decide("wget -O - u", { cwd: root }).decision).toBe("allow");
+  });
+
+  // Options that run a program, or set a write in a way the hook does not
+  // read. Each twin without the option passes.
+  it.each([
+    "wget -e robots=off -O /tmp/x u",
+    "wget --execute=robots=off -O /tmp/x u",
+    "wget --config=/tmp/t-x/rc -O /tmp/x u",
+    "wget --use-askpass=/bin/true -O /tmp/x u",
+    "sort --compress-program=gzip -o /tmp/x a",
+  ])("denies %p", (command) => {
+    expect(decide("wget -O /tmp/x u", at).decision).toBe("allow");
+    expect(decide("sort -o /tmp/x a", at).decision).toBe("allow");
+    expect(decide(command, at).decision).toBe("deny");
+  });
 });

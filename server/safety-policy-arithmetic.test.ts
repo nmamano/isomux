@@ -155,6 +155,21 @@ describe("a substitution inside an extglob group", () => {
   it("allows a plain group", () => allows("ls @(a|b) /tmp"));
 });
 
+// Where a command starts, bash reads `!(` as `!` and a subshell, even
+// after `time`: the subshell runs (task fbfeac7f).
+describe("a ! before ( where a command starts", () => {
+  it.each([
+    `time !(${WRITE})`,
+    `time -p !(${WRITE})`,
+    `true && !(${WRITE})`,
+    `! !(${WRITE})`,
+    `if !(${WRITE}); then :; fi`,
+    `while !(${WRITE}); do break; done`,
+  ])("denies %p", (command) => {
+    expect(reason(command)).toBe(reason(WRITE));
+  });
+});
+
 describe("a substitution inside an unquoted ${ }", () => {
   // ${x:-WORD} and ${x:=WORD} expand WORD when x is unset, so a command
   // substitution in WORD runs.

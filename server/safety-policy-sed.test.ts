@@ -32,7 +32,7 @@ function reason(command: string, context?: PolicyContext): string {
 // the hook cannot resolve.
 const stateRoot = reason("cp a ~/.isomux/x");
 const nonLiteral = reason('cat > "$X/.isomux/x"');
-const unknownWord = reason("cp $(ls a) x");
+const unknownWord = reason("perl -ne print $(ls a)");
 // The reference denial of a sed script the hook does not let pass: it runs
 // a command.
 const sedRefusal = reason("sed '1e true' /tmp/f");

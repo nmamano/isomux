@@ -48,6 +48,8 @@ import {
   globMayReachStateRoot,
   hasGlob,
   ifsCandidates,
+  leadingGlob,
+  startsWithGlob,
   lineMayMove,
   lineMove,
   LOOP_KEYWORDS,
@@ -61,10 +63,12 @@ import {
   VARIABLE_VALUE_CAP,
 } from "./safety-policy-expansion.ts";
 import {
+  codeOption,
   denyUnreadValue,
   dynamicDirectoryTarget,
   FILE_WRITE_VARIABLES,
   fileWriteValues,
+  optionPlace,
   passedAssignments,
   quotedThroughout,
   quotedWord,
@@ -177,8 +181,30 @@ function unionDirectories(...sets: DirectorySet[]): DirectorySet {
 const CODE_COMMANDS = [...SHELL_COMMANDS, "eval"];
 
 /** Commands that read an unknown word that may start with - as an option,
- *  and take `--` to end their options before it (task 19bcd751). */
-const DASH_COMMANDS = ["curl", ...AWK_COMMANDS];
+ *  and take `--` to end their options before it (tasks 19bcd751,
+ *  fbfeac7f). find and openssl take no `--`. */
+const DASH_COMMANDS = [
+  "curl",
+  ...AWK_COMMANDS,
+  "sed",
+  "sort",
+  "shuf",
+  "wget",
+  "cp",
+  "install",
+  "scp",
+  "rsync",
+  "mv",
+  "ln",
+  "rm",
+  "rmdir",
+  "touch",
+  "chmod",
+  "chown",
+  "mkdir",
+  "truncate",
+  "tee",
+];
 
 /** The target line's note on the command that writes to the target. */
 function writtenBy(writer: string | undefined): string {
@@ -234,52 +260,89 @@ function denyUnknownWord(word: ShellWord, command: string): PolicyDecision {
 }
 
 /** How a refused unknown word passes, when one change in how it is
- *  written makes it read only (dropReadWords). */
-type Advice = { kind: "quote" | "dash"; fixed: string } | { kind: "lead" };
+ *  written makes it read only (dropReadWords): `fixed` is the word as
+ *  rewritten. pattern: the word is a glob bash expands. */
+type Advice =
+  | { kind: "quote" | "dash"; fixed: string; pattern: boolean }
+  | { kind: "lead"; pattern: boolean };
+
+/** How the command may read a word as an option, and the fix: -- before
+ *  it, the pattern quoted (an option's value), the value of curl's --url,
+ *  ./ before it, or known text first (no rewrite). Worst last. */
+const OPTION_FIXES = ["dash", "pattern", "url", "dot", "lead"] as const;
+type OptionFix = (typeof OPTION_FIXES)[number];
+type Reading = "read" | "quote" | OptionFix;
 
 /** Why an unknown word whose value may start with - is refused. */
-const DASH_REASON = `Reason: Isomux could not read a word of this command, and its value may start with -, so the command may read it as an option that writes a file.\n\n`;
+const DASH_REASON = `Reason: Isomux could not read a word of this command, and its value may start with -, so the command may read it as an option that writes a file.`;
+/** Why a glob is refused where its matches may start with -. */
+const GLOB_REASON = `Reason: Bash replaces this word with the names of the files it matches, and the command may read a name that starts with - as an option that writes a file.`;
+/** Why a word bash can split is refused. */
+const SPLIT_REASON = `Reason: Bash can split a value in this word into more words, and the command may read one as an option or a file to write.`;
 
-/** An unknown word whose value may start with -, where the command reads
- *  options and `--` before the word passes (task 19bcd751). */
-function denyDashWord(
-  word: ShellWord,
-  command: string,
-  fixed: string,
-): PolicyDecision {
-  return deny(
-    `BLOCKED by Isomux safety hooks\n\n` +
-      DASH_REASON +
-      `Bash word: ${word.raw ?? word.text} (in \`${command}\`)\n` +
-      `Fixed: ${fixed}\n\n` +
-      `Write the word as fixed.`,
-  );
+/** A refusal of a word with a fix, for the rounds that check the fixed
+ *  line (checkBashSafety): the line rewritten, and the refusal that shows
+ *  it. */
+type LineFix = {
+  line: string;
+  shown: (line: string) => string;
+};
+const lineFixes = new WeakMap<PolicyDecision, LineFix>();
+
+/** The word line of a refusal: the word as written and its command. */
+function wordLine(word: ShellWord, command: string): string {
+  return `Bash word: ${word.raw ?? word.text} (in \`${command}\`)`;
 }
 
-/** As denyDashWord, where a later word of the command can be an option,
- *  which `--` would turn into an operand. */
+/** A word that one change in how it is written makes pass: in double
+ *  quotes (task 8a808f7d), after --, with ./ first, or as curl's --url
+ *  value (tasks 19bcd751, fbfeac7f). With `line`, the line rewritten that
+ *  way, which checkBashSafety shows once the check allows it; without, the
+ *  word rewritten. */
+function denyFixableWord(
+  word: ShellWord,
+  command: string,
+  advice: Extract<Advice, { fixed: string }>,
+  line: string | null,
+): PolicyDecision {
+  const reason =
+    advice.kind === "quote"
+      ? SPLIT_REASON
+      : advice.pattern
+        ? GLOB_REASON
+        : DASH_REASON;
+  const head = `BLOCKED by Isomux safety hooks\n\n${reason}\n\n${wordLine(word, command)}\n`;
+  const decision =
+    advice.kind === "quote"
+      ? deny(`${head}Quoted: ${advice.fixed}\n\nWrite the word as quoted.`)
+      : deny(`${head}Fixed: ${advice.fixed}\n\nWrite the word as fixed.`);
+  if (line !== null)
+    lineFixes.set(decision, {
+      line,
+      shown: (fixed) => `${head}Fixed line: ${fixed}\n\nRun the fixed line.`,
+    });
+  return decision;
+}
+
+/** An unknown word whose value may start with -, where a later word of the
+ *  command can be an option, which `--` would turn into an operand. */
 function denyLeadWord(word: ShellWord, command: string): PolicyDecision {
   return deny(
     `BLOCKED by Isomux safety hooks\n\n` +
-      DASH_REASON +
-      `Bash word: ${word.raw ?? word.text} (in \`${command}\`)\n\n` +
+      `${DASH_REASON}\n\n` +
+      `${wordLine(word, command)}\n\n` +
       `Start the word with known text, such as ./ for a file or the full URL. Do not add -- before it: the command would then read a later option as an operand.`,
   );
 }
 
-/** A word refused only because bash can split or glob a value in it,
- *  where the same word in double quotes passes (task 8a808f7d). */
-function denyUnquotedWord(
-  word: ShellWord,
-  command: string,
-  quoted: string,
-): PolicyDecision {
+/** An option that runs a program, or sets a write Isomux does not read
+ *  (sort --compress-program, wget -e; task fbfeac7f). */
+function denyCodeOption(option: string, command: string): PolicyDecision {
   return deny(
     `BLOCKED by Isomux safety hooks\n\n` +
-      `Reason: Bash can split a value in this word into more words, and the command may read one as an option or a file to write.\n\n` +
-      `Bash word: ${word.raw ?? word.text} (in \`${command}\`)\n` +
-      `Quoted: ${quoted}\n\n` +
-      `Write the word as quoted.`,
+      `Reason: Isomux cannot check what this option makes the command run or write.\n\n` +
+      `Bash option: ${option} (in \`${command}\`)\n\n` +
+      `Tell the member which option Isomux refused, and do that step without it.`,
   );
 }
 
@@ -328,7 +391,22 @@ function shellWriteFlow(
   const cdSearch =
     inheritedCdSearch || /\b(?:CDPATH|cdable_vars)\b/.test(command);
   const syntax: ShellSyntax[] = [];
-  parseCommands(stripHeredocBodies(command), false, true, syntax);
+  const stripped = stripHeredocBodies(command);
+  parseCommands(stripped, false, true, syntax);
+  // The words a refusal can rewrite in place: those of the line as the
+  // member wrote it, not of a payload, a substitution or a line with a
+  // heredoc body (task fbfeac7f).
+  const editable = new Set<ShellWord>();
+  if (depth === 0 && stripped === command)
+    for (const token of syntax)
+      if ("words" in token) for (const word of token.words) editable.add(word);
+  // The line with a word as written replaced by `fixed`, or null.
+  const rewrite = (word: ShellWord, fixed: string): string | null => {
+    const span = word.span;
+    if (!editable.has(word) || !span || word.raw === undefined) return null;
+    if (command.slice(span[0], span[1]) !== word.raw) return null;
+    return command.slice(0, span[0]) + fixed + command.slice(span[1]);
+  };
   const variables = collectVariables(
     syntax,
     inheritedVariables ?? seededVariables(shell, initialCwd),
@@ -363,7 +441,16 @@ function shellWriteFlow(
     target: ShellWord,
     directories: DirectorySet,
     writer?: string,
-  ) => {
+  ): void => {
+    // A target made from a name the hook does not know is refused as that
+    // name, which the member wrote (task fbfeac7f).
+    if (target.shown !== undefined) {
+      const before = decision;
+      checkTarget({ ...target, shown: undefined }, directories, writer);
+      if (decision && decision !== before)
+        decision = denyShellPath(target.shown, true, undefined, writer);
+      return;
+    }
     if (!target.dynamic) {
       checkExpansion(target, target.text, false, directories, writer);
       return;
@@ -872,6 +959,8 @@ function shellWriteFlow(
             : new Set(resolveDirectory(directory.text, directories)),
           "rsync",
         );
+    const code = decision ? null : codeOption(candidate);
+    if (code) decision = denyCodeOption(code, candidate.name);
     // A refusal of the write targets above stands: it names the target.
     if (candidate.name === "sed" && !decision) {
       const script = sedScript(candidate.args);
@@ -963,17 +1052,46 @@ function shellWriteFlow(
   // A known value that starts with - is an option, whatever the parse of
   // the word as written: x=-H; curl "$x" -d "$f". So is an unknown one
   // where the command's options have not ended: curl "$f" with f=-K-.
-  const leadingText = (pieces: { text: string; hole?: unknown }[]) => {
+  // A glob a for loop walks counts as unknown where it comes first: a name
+  // it matches can start with - (task fbfeac7f).
+  type Piece = { text: string; hole?: unknown; glob?: true; split?: boolean };
+  const leadingText = (pieces: Piece[]) => {
     let text = "";
     for (const piece of pieces) {
-      if (piece.hole) return { text, hole: true };
+      if (piece.hole || (piece.glob && !text)) return { text, hole: true };
       text += piece.text;
     }
     return { text, hole: false };
   };
-  const leadingDash = (pieces: { text: string; hole?: unknown }[]) =>
+  const leadingDash = (pieces: Piece[]) =>
     leadingText(pieces).text.startsWith("-");
-  const leadingUnknown = (pieces: { text: string; hole?: unknown }[]) => {
+  // A glob value first: its text is known, its first character is not.
+  // An unquoted expansion first whose known value bash globs: p='*'; $p.
+  const expandsGlob = (pieces: Piece[]) => {
+    const first = pieces.find((piece) => piece.text || piece.hole);
+    return Boolean(
+      first &&
+      !first.hole &&
+      !first.glob &&
+      first.split &&
+      startsWithGlob(first.text),
+    );
+  };
+  const globFirst = (pieces: Piece[]) =>
+    Boolean(pieces.find((piece) => piece.text || piece.hole)?.glob) ||
+    expandsGlob(pieces);
+  // A word bash globs at its start: a glob as written, or an unquoted
+  // expansion of one. Quotes would change it, so it is never quoted.
+  const bashGlobs = (word: ShellWord): boolean =>
+    leadingGlob(word) ||
+    (Boolean(word.refs) &&
+      expandWord(word, variables).results.some(expandsGlob));
+  // A word whose value is a known glob that may start with -: a glob as
+  // written, or a value a for loop takes from one.
+  const patternWord = (word: ShellWord): boolean =>
+    leadingGlob(word) ||
+    (Boolean(word.refs) && expandWord(word, variables).results.some(globFirst));
+  const leadingUnknown = (pieces: Piece[]) => {
     const { text, hole } = leadingText(pieces);
     return hole && !text;
   };
@@ -981,6 +1099,7 @@ function shellWriteFlow(
   // hook does not know.
   const mayBeOption = (word: ShellWord): boolean => {
     if (word.redirect) return false;
+    if (leadingGlob(word)) return true;
     if (!word.dynamic && !word.refs && !word.outputAt)
       return word.text.length > 1 && word.text.startsWith("-");
     if (word.outputAt?.length) return true;
@@ -1009,32 +1128,69 @@ function shellWriteFlow(
     // "dash": it would after -- (and in quotes). "lead": with known text
     // first, where a later word can be an option and -- would make it an
     // operand.
-    const reading = (
-      word: ShellWord,
-    ): "read" | "quote" | "dash" | "lead" | false => {
+    const reading = (word: ShellWord): Reading | false => {
       const at = words.indexOf(word);
       let held = false;
       let result: "read" | "quote" = "read";
-      let option: "dash" | "lead" | null = null;
+      let option: OptionFix | null = null;
       let quoted: string | null = null;
+      // A known glob: the command may read a name it matches as an option,
+      // and a glob as an option's value gives its later matches as words
+      // of their own. bash must glob it, so it is never quoted.
+      const pattern = patternWord(word);
+      const glob = bashGlobs(word);
       for (const candidate of candidates) {
         const start = words.length - candidate.args.length;
         if (at < start) continue;
         if (candidate.wrapper && at - start >= wrapperOwnEnd(candidate))
           continue;
         held = true;
-        const entry = readOnlyWords(candidate).get(word);
-        if (entry === undefined) return false;
+        let entry = readOnlyWords(candidate).get(word);
+        const place = pattern ? optionPlace(candidate, word) : null;
+        if (entry === undefined) {
+          if (!pattern) return false;
+          // A command that cannot write through its words reads a name.
+          if (!writesFromWords(candidate)) continue;
+          // A write target's pattern is checked as a target.
+          entry = { from: 0, ended: false };
+        }
+        // A name a loop took is one word: as an option's value it is no
+        // option.
+        if (pattern)
+          entry = {
+            ...entry,
+            ended: Boolean(place?.ended) || (!glob && Boolean(place?.value)),
+          };
         const value = expandWord(word, variables);
         if (
           value.unresolvable ||
           (entry.from === 0 && value.results.some(leadingDash))
         )
           return false;
-        if (!entry.ended && value.results.some(leadingUnknown)) {
-          if (!DASH_COMMANDS.includes(candidate.name)) return false;
-          const later = candidate.args.slice(at - start + 1).some(mayBeOption);
-          option = later || option === "lead" ? "lead" : "dash";
+        if (!entry.ended && (pattern || value.results.some(leadingUnknown))) {
+          const index = at - start;
+          const later = candidate.args.slice(index + 1).some(mayBeOption);
+          const dash =
+            DASH_COMMANDS.includes(candidate.name) && !place?.value && !later;
+          // A glob as an option's value gives its later matches as words of
+          // their own; the program wants the pattern: quote it.
+          const fix: OptionFix | null = dash
+            ? "dash"
+            : pattern && place?.value
+              ? "pattern"
+              : pattern
+                ? "dot"
+                : candidate.name === "curl"
+                  ? "url"
+                  : DASH_COMMANDS.includes(candidate.name)
+                    ? "lead"
+                    : null;
+          if (!fix) return false;
+          if (
+            !option ||
+            OPTION_FIXES.indexOf(fix) > OPTION_FIXES.indexOf(option)
+          )
+            option = fix;
         }
         // A wrapper's words before the command can change which word runs,
         // unless each is literal, or unknown and stays in place (mayMove: a
@@ -1059,6 +1215,7 @@ function shellWriteFlow(
           if (read === "quote") result = "quote";
         }
         // "$@" and ${A[@]} make a word per value, even quoted.
+        if (glob) continue;
         if (
           !quotedThroughout(word, entry.from) ||
           value.results.some((pieces) =>
@@ -1081,6 +1238,7 @@ function shellWriteFlow(
       // in place (sudo -u "$u" curl …), and an option value it holds for
       // certain does once quoted.
       if (!held) {
+        if (pattern) return "read";
         const next = candidates.find(
           (candidate) => words.length - candidate.args.length > at,
         );
@@ -1097,14 +1255,26 @@ function shellWriteFlow(
     const kept = unknown.filter((word) => {
       const read = reading(word);
       const quoted = suggestions.get(word);
+      const written = quoted ?? word.raw ?? word.text;
+      const pattern = bashGlobs(word);
       if (read === "quote" && quoted)
-        advice.set(word, { kind: "quote", fixed: quoted });
+        advice.set(word, { kind: "quote", fixed: quoted, pattern });
       if (read === "dash")
-        advice.set(word, {
-          kind: "dash",
-          fixed: `-- ${quoted ?? word.raw ?? word.text}`,
-        });
-      if (read === "lead") advice.set(word, { kind: "lead" });
+        advice.set(word, { kind: "dash", fixed: `-- ${written}`, pattern });
+      if (read === "dot")
+        advice.set(word, { kind: "dash", fixed: `./${written}`, pattern });
+      if (read === "pattern") {
+        const raw = word.raw ?? word.text;
+        const fixed = leadingGlob(word)
+          ? /^[^'"$`\\]*$/.test(raw)
+            ? `'${raw}'`
+            : null
+          : quotedWord(word, 0);
+        if (fixed) advice.set(word, { kind: "dash", fixed, pattern });
+      }
+      if (read === "url")
+        advice.set(word, { kind: "dash", fixed: `--url ${written}`, pattern });
+      if (read === "lead") advice.set(word, { kind: "lead", pattern });
       return read !== "read";
     });
     unknown.splice(0, unknown.length, ...kept);
@@ -1202,6 +1372,8 @@ function shellWriteFlow(
       }
       // Command output can be any words, quoted or not.
       if (!code && word.outputAt?.length) unknown.push(word);
+      // A glob can match a name that starts with - (task fbfeac7f).
+      if (!code && !word.refs && leadingGlob(word)) unknown.push(word);
       if (!word.refs) return [[word]];
       // Code is checked with the values the line sets even where eval or
       // source may change them: `P='touch …'; eval "$P"`.
@@ -1209,7 +1381,10 @@ function shellWriteFlow(
         word,
         code ? valuesSetOnLine(variables) : variables,
       );
-      if (expansion.unresolvable || (expansion.unknownValue && !code))
+      if (
+        expansion.unresolvable ||
+        (!code && (expansion.unknownValue || expansion.results.some(globFirst)))
+      )
         unknown.push(word);
       if (!expansion.changed && !sed) return [[word]];
       changed = true;
@@ -1292,13 +1467,16 @@ function shellWriteFlow(
       const fix = advice.get(unknown[0]);
       if (writer)
         decision =
-          fix?.kind === "quote"
-            ? denyUnquotedWord(unknown[0], writer.name, fix.fixed)
-            : fix?.kind === "dash"
-              ? denyDashWord(unknown[0], writer.name, fix.fixed)
-              : fix?.kind === "lead"
-                ? denyLeadWord(unknown[0], writer.name)
-                : denyUnknownWord(unknown[0], writer.name);
+          fix?.kind === "quote" || fix?.kind === "dash"
+            ? denyFixableWord(
+                unknown[0],
+                writer.name,
+                fix,
+                rewrite(unknown[0], fix.fixed),
+              )
+            : fix?.kind === "lead"
+              ? denyLeadWord(unknown[0], writer.name)
+              : denyUnknownWord(unknown[0], writer.name);
       return;
     }
     if (!changed) return;
@@ -1595,7 +1773,49 @@ function shellWriteFlow(
   return { decision, flow };
 }
 
+/** How many words of one line a refusal fixes in turn. */
+const FIX_ROUNDS = 8;
+
+/**
+ * The check of a Bash command. A refusal of a word that one change in how
+ * it is written makes pass shows the line with that change, once the check
+ * allows the line: each round fixes the next refused word. When no round
+ * gives a line the check allows, the refusal is the one that stopped the
+ * rounds, which names what no rewrite fixes (task fbfeac7f).
+ */
 export function checkBashSafety(
+  commandValue: unknown,
+  cwd: unknown,
+  codexHome: string | null | undefined,
+  shell: AgentShell,
+): PolicyDecision {
+  const first = checkBashOnce(commandValue, cwd, codexHome, shell);
+  const pending = lineFixes.get(first);
+  if (!pending) return first;
+  let line = pending.line;
+  let last: PolicyDecision = first;
+  for (let round = 0; round < FIX_ROUNDS; round++) {
+    const next = checkBashOnce(line, cwd, codexHome, shell);
+    if (next.decision === "allow")
+      return { decision: "deny", reason: pending.shown(line), fix: line };
+    last = next;
+    const more = lineFixes.get(next);
+    if (!more) break;
+    line = more.line;
+  }
+  // The refusal no rewrite fixes holds for the line as written too: it
+  // names the word or target that blocks it. Its echo shows that line.
+  if (last.decision !== "deny") return last;
+  return {
+    decision: "deny",
+    reason: last.reason.replaceAll(
+      `\n\nCommand: ${line}`,
+      `\n\nCommand: ${String(commandValue)}`,
+    ),
+  };
+}
+
+function checkBashOnce(
   commandValue: unknown,
   cwd: unknown,
   codexHome: string | null | undefined,

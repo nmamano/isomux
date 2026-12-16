@@ -28,6 +28,19 @@ import {
   wrapperParse,
 } from "./safety-policy-shell.ts";
 import { expandWord } from "./safety-policy-expansion.ts";
+import {
+  CODE_OPTIONS,
+  layoutWith,
+  OPTION_DIRECTORY_WRITES,
+  OPTION_WRITES,
+  type OptionLayout,
+  type OptionTable,
+  SHUF_TABLE,
+  SORT_TABLE,
+  WGET_TABLE,
+  WGET_NAMING_OPTIONS,
+  WGET_TREE_OPTIONS,
+} from "./safety-policy-options.ts";
 
 // Variables that name a file a program writes: a key log, a history, a
 // trace, an index, or a config file a subcommand changes. A folder a program
@@ -1879,9 +1892,13 @@ export function writesFromWords(command: EffectiveCommand): boolean {
       "curl",
       "openssl",
       "c_rehash",
+      ...OPTION_WRITERS,
     ].includes(command.name)
   );
 }
+
+/** Writers whose options the hook reads from optionLayout (task fbfeac7f). */
+const OPTION_WRITERS = ["sort", "shuf", "wget"];
 
 export function writeTargets(command: EffectiveCommand): ShellWord[] {
   const redirects = command.args.filter((word) => word.redirect === "output");
@@ -1923,6 +1940,8 @@ export function writeTargets(command: EffectiveCommand): ShellWord[] {
       ...(inplace ? files : []),
     ];
   }
+  if (OPTION_WRITERS.includes(command.name))
+    return [...redirects, ...optionWrites({ ...command, args })];
   if (COPY_COMMANDS.includes(command.name))
     return [
       ...redirects,
@@ -2054,6 +2073,19 @@ export function readOnlyWords(
       for (const word of own)
         if (!word.redirect && ASSIGNMENT.test(word.text))
           add(word, word.text.indexOf("=") + 1);
+  } else if (OPTION_WRITERS.includes(name)) {
+    for (const [word, read] of optionReads({ ...command, args }))
+      words.set(word, read);
+  } else if (COPY_COMMANDS.includes(name)) {
+    // A copy reads its sources; rsync --remove-source-files removes them.
+    // A source's name is a write below a directory (namesInDirectory).
+    const layout = optionLayout(name, args);
+    const removes =
+      name === "rsync" &&
+      args.some((word) => /^--remove-(?:source|sent)-files$/.test(word.text));
+    if (layout && !removes)
+      for (const source of copyOperands({ ...command, args }).sources)
+        add(source, literalPrefix(source), layout.ended.has(source));
   } else if (name === "sed") {
     const end = sedOptionsEnd(args);
     if (!sedInPlace(args))
@@ -2204,21 +2236,51 @@ function wrapperWrites(command: EffectiveCommand): ShellWord[] {
 }
 
 // The paths a copy, move or link makes when its destination is a directory:
-// each literal source's name below it. A name can be what makes a write
-// protected (a systemd unit, protectedSystemdWrite). A source that is not
-// literal adds nothing, as its name is unknown.
+// each source's name below it. A name can be what makes a write protected
+// (a systemd unit, protectedSystemdWrite). A source whose name the hook
+// does not know names any file there, .isomux too, and a recursive copy
+// everything below that name: a glob target (task fbfeac7f).
 function namesInDirectory(command: EffectiveCommand): ShellWord[] {
   const { sources, destinations } = copyOperands(command);
   const out: ShellWord[] = [];
+  const below = copiesTrees(command) ? "/**" : "";
   for (const destination of destinations)
     for (const source of sources) {
-      if (source.redirect || source.dynamic || /[$`*?[\]{}]/.test(source.text))
+      if (source.redirect) continue;
+      if (source.dynamic || /[$`*?[\]{}]/.test(source.text)) {
+        // Each expansion in the name may be any text; a name with none is
+        // checked in each word list bash makes (checkExpandedWords).
+        const name = basename(source.text);
+        if (!/[$`*?[\]{}]/.test(name)) continue;
+        const pattern = /[{}]/.test(name)
+          ? "*"
+          : name.replace(
+              /\$\{[^}]*\}|\$\([^)]*\)|`[^`]*`|\$(?:[A-Za-z_][A-Za-z0-9_]*|[0-9@*#?$!-])/g,
+              "*",
+            );
+        out.push({
+          ...belowDirectory(destination, `${pattern}${below}`),
+          shown: `${(destination.raw ?? destination.text).replace(/\/+$/, "")}/<${source.raw ?? source.text}>`,
+        });
         continue;
+      }
       // A remote source keeps its name on the path after the host part.
       const path = isRemoteOperand(command.name, source)
         ? remotePath(source.text)
         : source.text;
       const name = basename(path);
+      // A tree copy of a folder's contents (cp -r d/. ~, rsync -a d/ ~)
+      // writes every name below the destination.
+      if (
+        below &&
+        (name === "." || (command.name === "rsync" && /\/$/.test(path)))
+      ) {
+        out.push({
+          ...belowDirectory(destination, "**"),
+          shown: `${(destination.raw ?? destination.text).replace(/\/+$/, "")}/<${source.raw ?? source.text}>`,
+        });
+        continue;
+      }
       if (!name || name === "." || name === "..") continue;
       out.push({
         ...destination,
@@ -2226,6 +2288,24 @@ function namesInDirectory(command: EffectiveCommand): ShellWord[] {
       });
     }
   return out;
+}
+
+/** Whether a copy copies a directory tree: cp -r, -R or -a, scp -r, and
+ *  rsync, which recurses with -a or -r and can with an options file. */
+function copiesTrees(command: EffectiveCommand): boolean {
+  if (command.name === "rsync") return true;
+  if (!["cp", "scp"].includes(command.name)) return false;
+  const layout = optionLayout(command.name, command.args);
+  return Boolean(
+    layout?.options.some((option) =>
+      option.names.some((name) =>
+        (command.name === "cp"
+          ? ["-r", "-R", "-a", "--recursive", "--archive"]
+          : ["-r"]
+        ).includes(name),
+      ),
+    ),
+  );
 }
 
 /** Output operands of truncate, excluding option values that are only read. */
@@ -2477,4 +2557,219 @@ export function denyUnreadValue(command: string): PolicyDecision {
       "name is not literal. Set both to literal text on the same command.",
     command,
   );
+}
+
+/** The value options of the writers whose operands the hook reads. */
+function optionTable(name: string): OptionTable | null {
+  if (name === "sort") return SORT_TABLE;
+  if (name === "shuf") return SHUF_TABLE;
+  if (name === "wget") return WGET_TABLE;
+  if (name === "sed")
+    return { value: SED_GRAMMAR.value, long: SED_LONG_OPTIONS };
+  if (AWK_COMMANDS.includes(name))
+    return {
+      value: AWK_GRAMMAR.value,
+      long: GAWK_LONG_OPTIONS,
+      firstOperandEnds: true,
+    };
+  if (COPY_VALUE_FLAGS[name])
+    return { value: COPY_VALUE_FLAGS[name], long: GNU_LONG_OPTIONS[name] };
+  if (name === "touch")
+    return {
+      value: new Set(["-d", "--date", "-r", "--reference", "-t"]),
+    };
+  if (name === "chown") return { value: new Set(["--from", "--reference"]) };
+  if (name === "chmod") return { value: new Set(["--reference"]) };
+  if (name === "mkdir") return { value: new Set(["-m", "--mode"]) };
+  if (name === "truncate")
+    return { value: new Set(["-r", "--reference", "-s", "--size"]) };
+  if (["rm", "rmdir", "tee"].includes(name)) return { value: new Set() };
+  return null;
+}
+
+/**
+ * A command's words as getopt reads them, or null for a command whose
+ * options the hook does not lay out (task fbfeac7f).
+ */
+export function optionLayout(
+  name: string,
+  args: ShellWord[],
+): OptionLayout | null {
+  const table = optionTable(name);
+  return table ? layoutWith(table, args) : null;
+}
+
+/** The option of a command that runs a program, or sets a write the hook
+ *  does not read: sort --compress-program, wget -e. */
+export function codeOption(command: EffectiveCommand): string | null {
+  const names = CODE_OPTIONS[command.name];
+  const layout = names && optionLayout(command.name, command.args);
+  if (!layout) return null;
+  const option = layout.options.find((o) =>
+    o.names.some((n) => names.includes(n)),
+  );
+  return option ? (command.args[option.at]?.raw ?? option.names[0]) : null;
+}
+
+/** A word for every path below a directory word: `<dir>/<pattern>`, read
+ *  as a glob target. */
+function belowDirectory(directory: ShellWord, pattern: string): ShellWord {
+  return {
+    ...directory,
+    text: `${directory.text.replace(/\/+$/, "") || "/"}/${pattern}`.replace(
+      /^\/\//,
+      "/",
+    ),
+    quoted: false,
+    dynamic: true,
+  };
+}
+
+/** What sort, shuf and wget write (task fbfeac7f): each write option's
+ *  file, a temp directory's files, a WARC file's names, and for wget with
+ *  no -O each file it saves below -P or the working folder. `-` is stdout.
+ *  A directory comes after the files below it, so that a refusal of the
+ *  directory itself is the one the check gives. */
+function optionWrites(command: EffectiveCommand): ShellWord[] {
+  const layout = optionLayout(command.name, command.args);
+  if (!layout) return [];
+  const has = (names: string[]) =>
+    layout.options.filter((o) => o.names.some((n) => names.includes(n)));
+  const out: ShellWord[] = [];
+  for (const { value } of has(OPTION_WRITES[command.name] ?? []))
+    if (value && value.text !== "-") out.push(value);
+  for (const { value } of has(OPTION_DIRECTORY_WRITES[command.name] ?? []))
+    if (value) out.push(belowDirectory(value, "*"), value);
+  if (command.name !== "wget") return out;
+  for (const { value } of has(["--warc-file"]))
+    if (value) out.push({ ...value, text: `${value.text}*`, dynamic: true });
+  // wget saves each URL under its name in -P or the working folder. A
+  // recursive or -x download makes folders named by the URL below it, and
+  // a name from the server, a URL list or an unknown URL is any name.
+  const documents = has(["-O", "--output-document"]);
+  if (!documents.length) {
+    const prefix = has(["-P", "--directory-prefix"]).at(-1)?.value ?? {
+      text: ".",
+      quoted: false,
+      raw: ".",
+    };
+    const tree = has(WGET_TREE_OPTIONS).length > 0;
+    const page = has(["--default-page"]).at(-1)?.value;
+    const names = layout.operands.map((url) => wgetRemoteName(url, page));
+    if (
+      tree ||
+      has(WGET_NAMING_OPTIONS).length ||
+      names.some((name) => name === null)
+    )
+      out.push(belowDirectory(prefix, tree ? "**" : "*"));
+    else
+      for (const name of names)
+        out.push({
+          ...prefix,
+          text: `${prefix.text.replace(/\/+$/, "")}/${name}`,
+          raw: `${(prefix.raw ?? prefix.text).replace(/\/+$/, "")}/${name}`,
+          quoted: true,
+        });
+    out.push(prefix);
+  }
+  if (
+    has(["-b", "--background"]).length &&
+    !has(["-o", "--output-file", "-a", "--append-output"]).length
+  )
+    out.push({ text: "wget-log*", quoted: false, dynamic: true });
+  return out;
+}
+
+/** The name wget saves a URL under: its last path segment with the query,
+ *  the --default-page name (index.html by default) for none, or null when
+ *  the hook does not know it (an expansion, a %-escape wget decodes). A
+ *  `.N` wget adds on a clash names no other folder. */
+function wgetRemoteName(url: ShellWord, page?: ShellWord): string | null {
+  const unknown = (word: ShellWord) =>
+    Boolean(word.refs?.length || word.outputAt?.length);
+  if (unknown(url) || url.text.includes("%")) return null;
+  if (page && (unknown(page) || page.dynamic)) return null;
+  const rest = url.text
+    .split("#")[0]
+    .replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//, "");
+  const query = rest.indexOf("?");
+  const path = query === -1 ? rest : rest.slice(0, query);
+  const slash = path.indexOf("/");
+  const segment = slash === -1 ? "" : path.slice(path.lastIndexOf("/") + 1);
+  const name =
+    (segment || page?.text || "index.html") +
+    (query === -1 ? "" : rest.slice(query));
+  return name.includes("/") || name === "." || name === ".." ? null : name;
+}
+
+/** The words sort, shuf and wget only read: operands (input files, URLs)
+ *  and option values that are not a write or a program. */
+function optionReads(command: EffectiveCommand): Map<ShellWord, ReadWord> {
+  const words = new Map<ShellWord, ReadWord>();
+  const layout = optionLayout(command.name, command.args);
+  if (!layout) return words;
+  for (const operand of layout.operands)
+    words.set(operand, {
+      from: literalPrefix(operand),
+      ended: layout.ended.has(operand),
+    });
+  const skip = [
+    ...(OPTION_WRITES[command.name] ?? []),
+    ...(OPTION_DIRECTORY_WRITES[command.name] ?? []),
+    ...(CODE_OPTIONS[command.name] ?? []),
+    "-P",
+    "--directory-prefix",
+    "--warc-file",
+  ];
+  for (const option of layout.options)
+    if (
+      option.value &&
+      layout.values.has(option.value) &&
+      !option.names.some((n) => skip.includes(n))
+    )
+      words.set(option.value, { from: 0, ended: true });
+  return words;
+}
+
+/** The program rsync runs to reach a remote host (-e, --rsh) and the one
+ *  it runs there (--rsync-path): each a command line of its own. */
+export function rsyncPayloads(args: ShellWord[]): Payload[] {
+  const layout = optionLayout("rsync", args);
+  if (!layout) return [];
+  return layout.options
+    .filter(
+      (option) =>
+        option.value &&
+        option.names.some((name) =>
+          ["-e", "--rsh", "--rsync-path"].includes(name),
+        ),
+    )
+    .map((option) => ({ text: option.value!.text, at: [option.at] }));
+}
+
+/** Whether a word of a command is an option's value as written (a value
+ *  is never an option), and whether a `--` that ends the options comes
+ *  before it. null where the hook does not lay out the command's options. */
+export function optionPlace(
+  command: EffectiveCommand,
+  word: ShellWord,
+): { value: boolean; ended: boolean } | null {
+  // find reads each word after its start paths as its expression, never
+  // as an option; a glob there gives its later matches as tests or actions.
+  if (command.name === "find")
+    return {
+      value: !findExpression(command.args).starts.includes(word),
+      ended: false,
+    };
+  if (command.name === "curl") {
+    const parse = curlParse(command.args);
+    return {
+      value: parse.values.some((option) => option.value === word),
+      ended: parse.ended.has(word),
+    };
+  }
+  const layout = optionLayout(command.name, command.args);
+  return layout
+    ? { value: layout.values.has(word), ended: layout.ended.has(word) }
+    : null;
 }

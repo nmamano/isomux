@@ -42,6 +42,7 @@ import {
   findExpression,
   perlOpens,
   quotedThroughout,
+  rsyncPayloads,
 } from "./safety-policy-programs.ts";
 import { type XargsOption, xargsRuns } from "./xargs-input.ts";
 
@@ -239,6 +240,7 @@ export function commandPayloads(
     return shellCommandPayloads(cmd.name, args, variables);
   if (AWK_COMMANDS.includes(cmd.name)) return awkPayloads(args);
   if (cmd.name === "perl") return perlOpens(args).commands;
+  if (cmd.name === "rsync") return rsyncPayloads(args);
   const spec = WRAPPERS[cmd.name];
   if (!spec || !cmd.wrapper) return [];
   const parse = wrapperParse(cmd.name, args);

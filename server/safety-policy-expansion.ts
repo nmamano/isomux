@@ -462,6 +462,24 @@ export function expandWordBraces(text: string): string[] | null {
 }
 
 /**
+ * True when bash may glob a word into words whose first character it does
+ * not know: the word as written starts with an unquoted glob, also inside
+ * a brace group (`*`, `?x`, `[-]x`, `{*,x}`, `@(x)`). Such a word can match
+ * a file named like an option, -i (task fbfeac7f).
+ */
+export function leadingGlob(word: ShellWord): boolean {
+  if (word.redirect || word.raw === undefined) return false;
+  return (expandWordBraces(word.raw) ?? [word.raw]).some((text) =>
+    startsWithGlob(text.replace(/^(?:''|""|\$'')+/, "")),
+  );
+}
+
+/** Whether text starts with a glob: * ?, a [...] class or an extglob. */
+export function startsWithGlob(text: string): boolean {
+  return /^(?:[*?]|[@!+]\()/.test(text) || /^\[.*\]/.test(text);
+}
+
+/**
  * True when a glob path can match a path at or below the state root: the
  * state root itself, or the .isomux in the home folder that resolvePath maps
  * to it. `**` spans any number of segments.
@@ -791,6 +809,8 @@ type ExpansionPiece = {
   quote?: true;
   /** A value the hook does not know, as written: a reference or `$()`. */
   hole?: { quoted: boolean };
+  /** A glob a for loop walks: a name it matches can start with -. */
+  glob?: true;
 };
 
 /**
@@ -899,7 +919,11 @@ export function expandWord(
     const asWritten: ExpansionPiece = { text: `\${${name}}`, split: false };
     const values: ExpansionPiece[] = hasValues
       ? [
-          ...variable!.values.map((value) => ({ text: value.text, split })),
+          ...variable!.values.map((value): ExpansionPiece => ({
+            text: value.text,
+            split,
+            ...(value.glob ? { glob: true as const } : {}),
+          })),
           ...(variable!.state ? [asWritten] : []),
         ]
       : [asWritten];
@@ -1309,6 +1333,14 @@ export function collectVariables(
         for (const field of splitFields(pieces, one))
           push(variable, { text: field, raws });
   };
+  // A for list word or an array element that is a glob gives the names it
+  // matches, which can start with - (leadingGlob, task fbfeac7f).
+  const assignListWord = (name: string, word: ShellWord) => {
+    assignFields(name, word);
+    if (leadingGlob(word))
+      for (const value of entry(name).values)
+        if (value.text === word.text) value.glob = true;
+  };
   // ${N:=w} and ${N=w} give N the value w for the rest of the line;
   // ${!N:=w} gives it to the name N holds. Only the references bash
   // expands count, also those nested in an operator word: one in '...' or
@@ -1583,7 +1615,7 @@ export function collectVariables(
             markUnknown(entry(candidate.args[0].text));
           else
             for (const word of candidate.args.slice(2))
-              assignFields(candidate.args[0].text, word);
+              assignListWord(candidate.args[0].text, word);
         } else if (candidate.name === "let") {
           for (const word of candidate.args)
             assignArithmetic(word.text, Boolean(word.outputAt?.length));
@@ -1644,7 +1676,7 @@ export function collectVariables(
             // [k]=v gives element k the value v, not split; [k]+=v joins.
             const keyed = /^\[[^\]]*\](\+?)=/.exec(word.text);
             if (!keyed) {
-              assignFields(name, word);
+              assignListWord(name, word);
               continue;
             }
             const raw = word.raw ?? word.text;

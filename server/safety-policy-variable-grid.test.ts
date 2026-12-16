@@ -32,7 +32,7 @@ const FAIL_CLOSED = [
   reason('cat > "$X/.isomux/x"', "/tmp"),
   reason("read d; cd $d && echo hi > f", "/tmp"),
   // A word the hook cannot read in a command that may write.
-  reason("cp $(ls a) x", "/tmp"),
+  reason("perl -ne print $(ls a)", "/tmp"),
 ];
 
 function denies(command: string, cwd: string) {

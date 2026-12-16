@@ -404,6 +404,12 @@ export type ShellWord = {
   dynamic?: boolean;
   /** The word as written, with its quotes and substitution bodies. */
   raw?: string;
+  /** Where raw sits in the text the parse read: [start, end) offsets
+   *  (task fbfeac7f). */
+  span?: [number, number];
+  /** A write target the hook made from a word whose name it does not know,
+   *  as a refusal names it: `~/<"$f">` for a copy of "$f" into ~. */
+  shown?: string;
   /**
    * Each `$` bash expands (in bare text or in "..."), as its offset in text,
    * and whether it was inside quotes. A `$` from '...', $'...' or \$ is none.
@@ -850,6 +856,7 @@ function parseUncached(
 
   const endWord = () => {
     const raw = wordStart < 0 ? cur : cmd.slice(wordStart, i);
+    const span: [number, number] | null = wordStart < 0 ? null : [wordStart, i];
     wordStart = -1;
     // An explicit empty word (`''`, `""`) is still an argument: `git -C ''`
     // gives -C its value rather than the next word.
@@ -865,6 +872,7 @@ function parseUncached(
         quoted: curQuoted,
         dynamic: curDynamic,
         raw,
+        ...(span ? { span } : {}),
         ...expansion,
       });
     else if (
@@ -944,7 +952,14 @@ function parseUncached(
 
   while (i < cmd.length) {
     const ch = cmd[i];
-    if (!" \t;|&\n()<>".includes(ch) && !(syntax && ch === "#" && !cur)) mark();
+    // A line continuation before a word is not part of it.
+    const continuation = ch === "\\" && cmd[i + 1] === "\n";
+    if (
+      !" \t;|&\n()<>".includes(ch) &&
+      !(syntax && ch === "#" && !cur) &&
+      !continuation
+    )
+      mark();
 
     // $(( )) and $[ ] give a number: only the substitutions in them run.
     const expansion = arithmeticExpansion(cmd, i);
@@ -1189,8 +1204,27 @@ function parseUncached(
     // An extglob group (@(a|b), !(x), +( *( ?( ) is part of its word. A
     // lone ! before ( is the negation of a subshell.
     // A substitution in the group runs. An unclosed group is not one.
+    // After a command's name, !( opens a group too: bash refuses it
+    // without extglob, so it runs no subshell (task fbfeac7f). Keywords,
+    // `time` and its options, and assignments come before a name: there
+    // `!(` negates a subshell (`time !(…)`, `if !(…)`).
+    let named = false;
+    let afterTime = false;
+    for (const word of words) {
+      const text = word.quoted ? null : word.text;
+      if (text !== null && COMMAND_KEYWORDS.includes(text)) afterTime = false;
+      else if (text === "time") afterTime = true;
+      else if (afterTime && text?.startsWith("-")) continue;
+      else if (text !== null && ASSIGNMENT.test(text)) afterTime = false;
+      else {
+        named = true;
+        break;
+      }
+    }
     const groupEnd =
-      ch === "(" && /[@!+*?]$/.test(cur) && cur !== "!"
+      ch === "(" &&
+      /[@!+*?]$/.test(cur) &&
+      (cur !== "!" || (named && !curQuoted))
         ? matchClose(cmd, i, "word")
         : cmd.length;
     if (groupEnd < cmd.length) {
@@ -1911,7 +1945,13 @@ export type FindBudget = { left: number; text: number };
  * the line never sets otherwise holds what the office gave the shell, and
  * STATE_PATH_VARIABLES lists which of those are state paths.
  */
-export type VariableValue = { text: string; raws: string[] };
+export type VariableValue = {
+  text: string;
+  raws: string[];
+  /** A glob a for loop walks: the names it matches can start with -
+   *  (leadingGlob). */
+  glob?: true;
+};
 /** A word that gives a value: its text after NAME=, and the references bash
  *  expands in it (refs, offsets in text). */
 export type ValueWord = {

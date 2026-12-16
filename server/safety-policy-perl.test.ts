@@ -34,7 +34,7 @@ const SAFE = `${CWD}/out`;
 // The reference denials: a literal write to office state, a destructive
 // command, and a word the hook cannot know.
 const stateRoot = reason("cp a ~/.isomux/x");
-const unknownWord = reason("cp $(ls a) x");
+const unknownWord = reason("perl -ne print $(ls a)");
 // The command lines the run rows send to sh, with the reason each one gets
 // in a child shell alone.
 const WRITE_CMD = "touch ~/.isomux/y";

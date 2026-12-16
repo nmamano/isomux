@@ -52,7 +52,15 @@ export const STATE_PATH_EXCLUSIONS: Readonly<Record<string, string>> = {
 };
 
 export type PolicyDecision =
-  { decision: "allow" } | { decision: "deny"; reason: string };
+  | { decision: "allow" }
+  | {
+      decision: "deny";
+      reason: string;
+      /** A shell refusal's fixed line: the command rewritten so that the
+       *  check allows it, which the reason shows. Set only when the check
+       *  allowed it (task fbfeac7f). */
+      fix?: string;
+    };
 
 // The reason of a call an engine's hook refuses because its check failed: a
 // hook that cannot check a call never lets it run.
