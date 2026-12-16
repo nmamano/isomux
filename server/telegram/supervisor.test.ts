@@ -140,6 +140,7 @@ function fakeBot(
         });
       },
       sendMessage: async () => ({ messageId: 1 }),
+      sendFiles: async () => ({ messageId: 1 }),
       answerCallbackQuery: async () => {},
       getFile: async (fileId) => ({
         file_id: fileId,
@@ -374,6 +375,48 @@ describe("telegram supervisor: connect", () => {
     const long = "x".repeat(4096 - "Office\n".length);
     await h.supervisor.send("u1", { ...ROUTE, prefix: "Office" }, long);
     expect(sent[1]).toBe(`Office\n${long}`);
+  });
+
+  // Task 7ba3ea5d: with files the text is the caption, in one call.
+  test("send with files is one sendFiles call: the text with the row's prefix is the caption, with the reply target and the files as given; an empty list sends a message", async () => {
+    const messages: string[] = [];
+    const uploads: unknown[] = [];
+    const h = harness(
+      fakeBot({
+        sendMessage: async ({ text }) => {
+          messages.push(text);
+          return { messageId: 9 };
+        },
+        sendFiles: async (req) => {
+          uploads.push(req);
+          return { messageId: 12 };
+        },
+      }),
+    );
+    await h.supervisor.connect("u1", TOKEN_A);
+    const files = [
+      {
+        name: "shot.png",
+        mediaType: "image/png",
+        data: new Uint8Array([1, 2, 3]),
+      },
+    ];
+    expect(
+      await h.supervisor.send(
+        "u1",
+        { ...ROUTE, prefix: "Office" },
+        "done",
+        "77",
+        files,
+      ),
+    ).toEqual({ messageId: 12 });
+    expect(uploads).toEqual([
+      { chat: ROUTE.chat, caption: "Office\ndone", replyTo: "77", files },
+    ]);
+    expect(messages).toEqual([]);
+    await h.supervisor.send("u1", ROUTE, "plain", undefined, []);
+    expect(messages).toEqual(["plain"]);
+    expect(uploads).toHaveLength(1);
   });
 });
 

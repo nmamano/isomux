@@ -12,7 +12,7 @@
 // member: two pollers of one bot split its updates.
 
 import type { Attachment } from "../../shared/types.ts";
-import type { TelegramApi, TelegramUpdate } from "./api.ts";
+import type { TelegramApi, TelegramSendFile, TelegramUpdate } from "./api.ts";
 import { createTelegramApi } from "./api.ts";
 import { buildTelegramBlock } from "./block.ts";
 import { formatMessagingSenderPrefix } from "../../shared/identity.ts";
@@ -115,12 +115,14 @@ export interface TelegramSupervisor {
   // The chats the bot has seen, newest first, from the store.
   chatsSeen(userId: string): TelegramChatSeen[];
   // Sends one message to a routed chat, with the route's prefix; replyTo is
-  // the message id it answers.
+  // the message id it answers. With files, one sendFiles call: the text with
+  // the prefix is the caption of the last file (task 7ba3ea5d).
   send(
     userId: string,
     route: TelegramRoute,
     text: string,
     replyTo?: string,
+    files?: TelegramSendFile[],
   ): Promise<{ messageId: number }>;
   shutdown(): Promise<void>;
 }
@@ -301,7 +303,7 @@ export function createTelegramSupervisor(
       return readChatsSeen(deps.stateRoot, userId);
     },
 
-    async send(userId, route, text, replyTo) {
+    async send(userId, route, text, replyTo, files) {
       const member = runtimes.get(userId);
       const api =
         member?.api ??
@@ -311,6 +313,13 @@ export function createTelegramSupervisor(
         })();
       if (!api) throw new Error("telegram bot is not connected");
       const prefix = route.prefix ? `${route.prefix}\n` : "";
+      if (files && files.length > 0)
+        return api.sendFiles({
+          chat: route.chat,
+          caption: `${prefix}${text}`,
+          ...(replyTo ? { replyTo } : {}),
+          files,
+        });
       return api.sendMessage({
         chat: route.chat,
         text: `${prefix}${text}`,

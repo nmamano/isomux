@@ -17,15 +17,11 @@
 // the route's server (task 93e10bbb); every check then runs on the route,
 // the agent and the bot as they are after the lookup. Discord reopens an
 // archived thread when the bot posts in it, unless it is locked.
-// Files (task cf48e9d0): `files` names at most DISCORD_FILES_MAX paths, sent
-// only by an agent at Standard or privileged (403 files_not_allowed: below
-// it the office would read past the agent's folder). After the checks above
-// and the send or draft cap, each path is checked as an ask's read file
-// (readFileRefusal: a credential store is 403), the sizes together are at
-// most DISCORD_FILES_MAX_BYTES, and then each file is copied into the
-// agent's files dir. Then every check and the cap run again, with no wait
-// before the draft or the count of the try. A refused file uses no try. A draft carries the copies
-// as its read files, so the card shows them, and the Send posts their bytes.
+// Files (task cf48e9d0): at most DISCORD_FILES_MAX paths and
+// DISCORD_FILES_MAX_BYTES together, taken as server/messaging/reply-files.ts
+// says, after the checks above and the send or draft cap. Then every check
+// and the cap run again, with no wait before the draft or the count of the
+// try. A refused file uses no try.
 
 import { isPolicyFailure } from "../policy/schedules.ts";
 import { uncheckedAnswer } from "../messaging/replies.ts";
@@ -36,7 +32,7 @@ import {
   type DiscordRoute,
 } from "../../shared/discord.ts";
 import type { AskEntry, Attachment } from "../../shared/types.ts";
-import { agentAccessOf, type AgentAccess } from "../../shared/agent-access.ts";
+import type { AgentAccess } from "../../shared/agent-access.ts";
 import type { AskStore } from "../asks.ts";
 import type { IdRing } from "../whatsapp/routes-store.ts";
 import {
@@ -56,18 +52,20 @@ import {
 } from "../messaging/replies.ts";
 import type { DiscordBotView } from "./inbound.ts";
 import type {
-  DiscordPostFile,
   DiscordRest,
   DiscordRestFailure,
   DiscordWriteFailure,
 } from "./rest.ts";
 import type { DiscordRoutes } from "./routes.ts";
 import {
-  readFileRefusal,
-  type PathRefusal,
-  type ReadFileCheck,
-} from "../affordance-checks.ts";
-import type { AskReadFileCopy } from "../agent-affordances.ts";
+  filesNotAllowed,
+  readReplyCopies,
+  replyFilesField,
+  takeReplyFiles,
+  type ReplyFileBytes,
+  type ReplyFilesDeps,
+  type ReplyFilesLimits,
+} from "../messaging/reply-files.ts";
 
 export const DISCORD_REPLY_MAX_CHARS = 2000;
 export const DISCORD_DRAFTS_PER_ROUTE_MAX = 5;
@@ -79,6 +77,12 @@ export const DISCORD_NONCE_MAX = 25;
 // on a server with no boosts, for all the files together.
 export const DISCORD_FILES_MAX = 10;
 export const DISCORD_FILES_MAX_BYTES = 10 * 1024 * 1024;
+const DISCORD_FILES: ReplyFilesLimits = {
+  app: "Discord",
+  maxFiles: DISCORD_FILES_MAX,
+  maxBytes: DISCORD_FILES_MAX_BYTES,
+  limit: "10 MiB",
+};
 export const DISCORD_SEND_OPTION = "Send";
 export const DISCORD_DONT_SEND_OPTION = "Don't send";
 
@@ -100,14 +104,10 @@ export interface DiscordRepliesDeps {
   sent(userId: string): IdRing;
   // A 401 on a post: the supervisor marks the bot dead and pages once.
   tokenRefused(userId: string, botId: string): void;
-  // A path of the agent's, checked as an ask's read file (credential stores
-  // refused), with no size cap; null when the agent is gone.
-  probeFile(agentId: string, rawPath: string): Promise<ReadFileCheck | null>;
-  // A copy of a path that passed probeFile into the agent's files dir; null
-  // when the agent is gone.
-  copyFile(agentId: string, absPath: string): Promise<AskReadFileCopy | null>;
-  // The bytes of a file in the agent's files dir, or null when it is gone.
-  fileBytes(agentId: string, filename: string): Promise<Uint8Array | null>;
+  // A reply's files (server/messaging/reply-files.ts).
+  probeFile: ReplyFilesDeps["probeFile"];
+  copyFile: ReplyFilesDeps["copyFile"];
+  fileBytes: ReplyFileBytes;
   now(): number;
   // A random nonce of at most DISCORD_NONCE_MAX characters.
   newNonce(): string;
@@ -296,30 +296,6 @@ function lookupError(
 const MISSING_CHANNEL =
   "the bot cannot see channelId: it does not exist, or the bot may not view it (a private thread needs the bot added)";
 
-// The access stops that may send files: the ones with a shell.
-const mayAttach = (agent: { access?: AgentAccess; privileged?: boolean }) => {
-  const access = agentAccessOf(agent);
-  return access === "standard" || access === "privileged";
-};
-
-// A path refused as an ask's read file is, with the reply's code.
-const fileRefused = (
-  refusal: Pick<PathRefusal, "kind" | "path" | "size" | "message">,
-): MessagingReplyFailure => {
-  const r = readFileRefusal(refusal, "invalid_files", "reply");
-  return fail(r.status, r.code, r.error);
-};
-
-const filesTooLarge = (total: number): MessagingReplyFailure =>
-  fail(
-    400,
-    "invalid_files",
-    `the files are ${total} bytes together; Discord takes at most ${DISCORD_FILES_MAX_BYTES} (10 MiB)`,
-  );
-
-const sizeOf = (files: { size: number }[]) =>
-  files.reduce((sum, f) => sum + f.size, 0);
-
 // Where a reply on `route` goes: the channelId when it is a text channel or
 // a thread that the route covers now, else the route's own channel when the
 // route is a channel route on a text channel. A refusal names why.
@@ -454,31 +430,15 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
       return refused(
         fail(400, "invalid_reply_to", "replyTo must be a Discord message id"),
       );
-    const files = body.files ?? [];
-    if (
-      !Array.isArray(files) ||
-      files.length > DISCORD_FILES_MAX ||
-      files.some((f) => typeof f !== "string" || f === "")
-    )
-      return refused(
-        fail(
-          400,
-          "invalid_files",
-          `files must be a list of at most ${DISCORD_FILES_MAX} paths`,
-        ),
-      );
-    if (files.length > 0 && !mayAttach(agent))
-      return refused(
-        fail(
-          403,
-          "files_not_allowed",
-          "an agent below Standard access cannot send files",
-        ),
-      );
+    const field = replyFilesField(body.files, DISCORD_FILES);
+    if (!field.ok) return refused(field);
+    const files = field.paths;
+    const notAllowed = filesNotAllowed(agent, files);
+    if (notAllowed) return refused(notAllowed);
     const view = deps.bot(userId, route.botId);
     if (!view)
       return refused({ ok: false, ...postError("not_linked", "message") });
-    const fields = { text, channelId, replyTo, files: files as string[] };
+    const fields = { text, channelId, replyTo, files };
     const where = placeOf(deps, userId, route, view, channelId);
     if (!where.ok)
       return { kind: "place", userId, route, view, fields, ...where };
@@ -500,52 +460,6 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
     if (c.isThread && c.guildId === route.guildId && c.parentId !== null)
       view.addThread(route.guildId, channelId, c.parentId);
     return "done";
-  }
-
-  // The reply's files, checked, then copied into the agent's files dir. The
-  // sizes are checked before any copy, and again on the copies (a file can
-  // grow in between).
-  async function takeFiles(
-    agentId: string,
-    paths: string[],
-  ): Promise<{ ok: true; files: Attachment[] } | MessagingReplyFailure> {
-    const probes: { path: string; size: number }[] = [];
-    for (const raw of paths) {
-      const probe = await deps.probeFile(agentId, raw);
-      if (!probe) return notFound;
-      if (!probe.ok) return fileRefused(probe);
-      probes.push(probe);
-    }
-    if (sizeOf(probes) > DISCORD_FILES_MAX_BYTES)
-      return filesTooLarge(sizeOf(probes));
-    const files: Attachment[] = [];
-    for (const { path } of probes) {
-      const copied = await deps.copyFile(agentId, path);
-      if (!copied) return notFound;
-      if (!copied.ok)
-        return copied.kind === "save_failed"
-          ? fail(422, "invalid_files", `could not save a copy of ${path}`)
-          : fileRefused(copied);
-      files.push(copied.attachment);
-    }
-    if (sizeOf(files) > DISCORD_FILES_MAX_BYTES)
-      return filesTooLarge(sizeOf(files));
-    return { ok: true, files };
-  }
-
-  // The bytes of the copies, as the post carries them; null when one is
-  // gone.
-  async function readCopies(
-    agentId: string,
-    files: Attachment[],
-  ): Promise<DiscordPostFile[] | null> {
-    const out: DiscordPostFile[] = [];
-    for (const f of files) {
-      const data = await deps.fileBytes(agentId, f.filename);
-      if (!data) return null;
-      out.push({ name: f.originalName, mediaType: f.mediaType, data });
-    }
-    return out;
   }
 
   return {
@@ -620,7 +534,13 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
 
       let attachments: Attachment[] = [];
       if (paths.length > 0) {
-        const taken = await takeFiles(agentId, paths);
+        const taken = await takeReplyFiles(
+          deps,
+          agentId,
+          paths,
+          DISCORD_FILES,
+          notFound,
+        );
         if (!taken.ok) return taken;
         attachments = taken.files;
         // The copy took time: the route, the agent, the place and the cap
@@ -661,7 +581,7 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
 
       // A try counts: one that failed may still have gone out.
       recentTries().push(deps.now());
-      const files = await readCopies(agentId, attachments);
+      const files = await readReplyCopies(deps.fileBytes, agentId, attachments);
       if (!files)
         return fail(
           502,
@@ -808,7 +728,11 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
         };
 
       // The files the card showed: the copies made with the draft.
-      const files = await readCopies(entry.agentId, entry.readFiles ?? []);
+      const files = await readReplyCopies(
+        deps.fileBytes,
+        entry.agentId,
+        entry.readFiles ?? [],
+      );
       if (!files)
         return refusedSendAnswer(
           "Discord",

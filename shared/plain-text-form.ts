@@ -50,8 +50,8 @@ export const MESSAGE_PLAIN_TEXT_PARAMS = {
   deliverAt: "string",
   clientMessageId: "string",
 } as const satisfies PlainTextParams<SendMessageReq>;
-// A reply to a messaging route: the body is the text; Discord's channel, the
-// message it answers and its files (file= repeats) go in the query.
+// A reply to a messaging route: the body is the text; its files (file=
+// repeats), Discord's channel and the message it answers go in the query.
 export const MESSAGING_REPLY_PLAIN_TEXT_PARAMS = {
   channelId: "string",
   replyTo: "string",

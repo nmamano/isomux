@@ -26,6 +26,7 @@ import {
   WHATSAPP_PAIRING_COOLDOWN_MS,
   WHATSAPP_RSS_LIMIT,
   WHATSAPP_RSS_SAMPLE_MS,
+  WHATSAPP_FILES_SEND_TIMEOUT_MS,
   WHATSAPP_SEND_TIMEOUT_MS,
   createWhatsAppSupervisor,
   type BridgeChild,
@@ -1389,5 +1390,101 @@ describe("whatsapp supervisor: a reply send (slice 2b)", () => {
     });
     expect(h.childOf(U)[0].sent.some((c) => c.op === "send")).toBe(false);
     expect(h.spawns).toHaveLength(1);
+  });
+});
+
+// Task 7ba3ea5d: a send with files. The bridge sends the text, then each
+// file; an upload takes longer than a text, and a failure after some parts
+// went out may have sent the reply.
+describe("whatsapp supervisor: a reply send with files", () => {
+  const MOM = "447700900123@s.whatsapp.net";
+  const FILES = [
+    {
+      path: "/office/logs/agent-a/files/abc.png",
+      name: "shot.png",
+      mediaType: "image/png",
+    },
+    {
+      path: "/office/logs/agent-a/files/def.txt",
+      name: "notes.txt",
+      mediaType: "text/plain",
+    },
+  ];
+  const req = (requestId: string, files?: typeof FILES) => ({
+    requestId,
+    chat: MOM,
+    text: "see you at 5",
+    ...(files ? { files } : {}),
+  });
+  function track<T>(p: Promise<T>): { done: boolean; value?: T } {
+    const t: { done: boolean; value?: T } = { done: false };
+    void p.then((v) => {
+      t.done = true;
+      t.value = v;
+    });
+    return t;
+  }
+
+  it("the files go to the bridge with the send, and the answer carries every part's id", async () => {
+    const h = harness();
+    const child = await bootLinked(h);
+    child.emit({ ev: "open" });
+    const one = track(h.sup.send(U, req("ask-1", FILES)));
+    expect(child.sent.at(-1)).toEqual({ op: "send", ...req("ask-1", FILES) });
+    child.emit({
+      ev: "sent",
+      requestId: "ask-1",
+      id: "T1",
+      ids: ["T1", "F2", "F3"],
+    });
+    await settle();
+    expect(one).toEqual({
+      done: true,
+      value: { ok: true, id: "T1", ids: ["T1", "F2", "F3"] },
+    });
+  });
+
+  it(`a send with files waits ${WHATSAPP_FILES_SEND_TIMEOUT_MS} ms before it is unknown; a send without files keeps the short wait`, async () => {
+    expect(WHATSAPP_FILES_SEND_TIMEOUT_MS).toBeGreaterThan(
+      WHATSAPP_SEND_TIMEOUT_MS,
+    );
+    const h = harness();
+    const child = await bootLinked(h);
+    child.emit({ ev: "open" });
+    const upload = track(h.sup.send(U, req("ask-1", FILES)));
+    const text = track(h.sup.send(U, req("ask-2")));
+    // An empty list is a text send.
+    const empty = track(h.sup.send(U, { ...req("ask-3"), files: [] }));
+    await h.clock.advance(WHATSAPP_SEND_TIMEOUT_MS);
+    expect([upload.done, text.done, empty.done]).toEqual([false, true, true]);
+    expect(text.value).toEqual({ ok: false, reason: "unknown" });
+    await h.clock.advance(
+      WHATSAPP_FILES_SEND_TIMEOUT_MS - WHATSAPP_SEND_TIMEOUT_MS - 1,
+    );
+    expect(upload.done).toBe(false);
+    await h.clock.advance(1);
+    expect(upload).toEqual({
+      done: true,
+      value: { ok: false, reason: "unknown" },
+    });
+  });
+
+  it("a failure after some parts went out is unknown (it may have gone out); a failure with none out is failed", async () => {
+    const h = harness();
+    const child = await bootLinked(h);
+    child.emit({ ev: "open" });
+    const partial = track(h.sup.send(U, req("ask-1", FILES)));
+    const none = track(h.sup.send(U, req("ask-2", FILES)));
+    child.emit({ ev: "send-failed", requestId: "ask-1", partial: true });
+    child.emit({ ev: "send-failed", requestId: "ask-2" });
+    await settle();
+    expect(partial).toEqual({
+      done: true,
+      value: { ok: false, reason: "unknown" },
+    });
+    expect(none).toEqual({
+      done: true,
+      value: { ok: false, reason: "failed" },
+    });
   });
 });

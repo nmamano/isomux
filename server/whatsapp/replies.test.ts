@@ -114,6 +114,9 @@ function harness() {
         },
       },
       sent: (userId) => openIdRing(root, userId, "sent"),
+      probeFile: () => Promise.reject(new Error("no files in this rig")),
+      copyFile: () => Promise.reject(new Error("no files in this rig")),
+      filePath: () => null,
       chatLog: (userId, chat) => {
         const log = openChatLog(root, userId, chat);
         if (!flags.logThrows) return log;

@@ -71,6 +71,15 @@ describe("whatsapp bridge protocol", () => {
       },
       { ev: "sent", requestId: "ask-1", id: "3EB0SENT" },
       { ev: "send-failed", requestId: "ask-1" },
+      // A send with files (task 7ba3ea5d): every part's id, and a failure
+      // after some parts went out.
+      {
+        ev: "sent",
+        requestId: "ask-1",
+        id: "3EB0SENT",
+        ids: ["3EB0SENT", "3EB0IMG", "3EB0DOC"],
+      },
+      { ev: "send-failed", requestId: "ask-1", partial: true },
     ];
     for (const event of events)
       expect(parseBridgeEvent(JSON.stringify(event))).toEqual(event);

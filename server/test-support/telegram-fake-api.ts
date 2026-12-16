@@ -54,6 +54,7 @@ export function fakeTelegramApi(): FakeTelegramApi {
         });
       },
       sendMessage: async () => ({ messageId: 1 }),
+      sendFiles: async () => ({ messageId: 1 }),
       getFile: async (fileId) => {
         files.push(fileId);
         return { file_id: fileId, file_path: `documents/${fileId}.txt` };

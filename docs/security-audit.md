@@ -308,7 +308,7 @@ A webhook lets an outside service, such as GitHub, send a message to an agent or
 
 - **Only chosen chats.** The bridge passes on only messages from chats on the member's list. The member names each chat; an agent never sees a contact's own WhatsApp name.
 - **What reaches the agent.** The messages arrive in a data block, as for webhooks. A contact can still write text that the model follows.
-- **Replies.** By default a reply opens an ask, and it goes out only when the member answers Send from a browser session. The agent cannot edit a draft after the member can see it. The member can turn off the Send step for one chat, from a browser session. Then the agent sends as the member, to that chat only.
+- **Replies.** By default a reply opens an ask, and it goes out only when the member answers Send from a browser session. The agent cannot edit a draft after the member can see it. The member can turn off the Send step for one chat, from a browser session. Then the agent sends as the member, to that chat only. A reply can attach files, checked and copied as on Discord (section 4.9).
 - **Saved messages.** The last 100 messages of each chosen chat are kept for that chat's agent only.
 
 ### 4.9 Discord

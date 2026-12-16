@@ -4,20 +4,20 @@
       "path": "server/messaging/replies.ts",
       "symbols": {
         "taggedDraftAnswer": "bce6750c40d002744b03c5a413ac365d0cff32862d4b72e1ef79aaba6ec4ea53",
-        "createMessagingReplies": "24f538a80da0da4672de34c7b9853678464cbc6860800abeaf3fe233051e84e8"
+        "createMessagingReplies": "7825d75900d0036a26181d6dc67a0908084da3ce527a86acaf2e601bf318909e"
       }
     },
     {
       "path": "server/whatsapp/replies.ts",
       "symbols": {
-        "createWhatsAppReplies": "6f8d317bb967b032e8138ecef6db8a8eab69b0762264cf5082d9c3003db71a99",
+        "createWhatsAppReplies": "ccae249e4c2c0184f40d6a69dcaf6c17fc785f484b0fbe4e90dab0a4ff271c17",
         "isWhatsAppSendAnswer": "cd70fa717f2631e97d26cfd445d816db31939c0d63ac1b4f91ba509965cbb559"
       }
     },
     {
       "path": "server/discord/replies.ts",
       "symbols": {
-        "createDiscordReplies": "1040c1c2fc49528e38db1d2cde4b321d45754b3bc6912c4038c96c6b9f47129f",
+        "createDiscordReplies": "f0694c3c582adbf0afe3fa30a6674d8ebd2cf37c6c3a5f310e58154f162d7154",
         "placeOf": "b8bbe4a9c60a05e1f462aead0594703941fdc2c52c5d90f6ebb2185015887a1e"
       }
     },
@@ -48,7 +48,7 @@
     {
       "path": "server/telegram/replies.ts",
       "symbols": {
-        "createTelegramReplies": "4f7f2a9635646e78919455f9263bdf7a5f8305354df99bc0ee9585bdaf46814b"
+        "createTelegramReplies": "9207a2670231de5072938417e6113c7ef82a8622d3b65a38fe0867b9d1563433"
       }
     },
     {
@@ -66,13 +66,13 @@
     {
       "path": "server/telegram/supervisor.ts",
       "symbols": {
-        "createTelegramSupervisor": "18a0798fb78ad7f4cf13566b572cfc282ccbedd1beec1f34af1aabd483b593ed"
+        "createTelegramSupervisor": "a15013d632bc32e403c41f676d65cd3255892274b8849e1b8acda8e05acef154"
       }
     },
     {
       "path": "server/whatsapp/bridge/bridge.ts",
       "symbols": {
-        "sendReply": "9e2d165d0753493d07102387df2a9d973af8c2a5a3d3ce4fc76f7402367311e1"
+        "sendReply": "4a6cb27fca4379bc63a73797f66df60cccbda48730b5dc622e41d0d450ea76af"
       }
     },
     {

@@ -11,9 +11,17 @@
 //
 // Telegram has no nonce, so a Send records its ask in the member's sent ring
 // and a second Send sends nothing more.
+//
+// Files (task 7ba3ea5d): at most TELEGRAM_FILES_MAX paths and
+// TELEGRAM_FILES_MAX_BYTES together, taken as server/messaging/reply-files.ts
+// says, after the field checks and the send or draft cap. Then every check
+// and the cap run again, with no wait before the draft or the count of the
+// try. With files the text is the caption of the last file: with the prefix
+// and its line break at most TELEGRAM_CAPTION_MAX_CHARS. They go out as
+// documents in one call, so a Send is still one try.
 
 import { TELEGRAM_APP, type TelegramRoute } from "../../shared/telegram.ts";
-import type { AskEntry } from "../../shared/types.ts";
+import type { AskEntry, Attachment } from "../../shared/types.ts";
 import { isPolicyFailure } from "../policy/schedules.ts";
 import type { AskStore } from "../asks.ts";
 import type { IdRing } from "../whatsapp/routes-store.ts";
@@ -31,6 +39,16 @@ import {
   type MessagingAppReplies,
   type MessagingReplyFailure,
 } from "../messaging/replies.ts";
+import type { AgentAccess } from "../../shared/agent-access.ts";
+import {
+  filesNotAllowed,
+  readReplyCopies,
+  replyFilesField,
+  takeReplyFiles,
+  type ReplyFileBytes,
+  type ReplyFilesDeps,
+  type ReplyFilesLimits,
+} from "../messaging/reply-files.ts";
 import type { TelegramApiError } from "./api.ts";
 import type { TelegramRoutes } from "./routes.ts";
 import type { TelegramSupervisor } from "./supervisor.ts";
@@ -40,6 +58,18 @@ export const TELEGRAM_REPLY_MAX_CHARS = 4096;
 export const TELEGRAM_DRAFTS_PER_ROUTE_MAX = 5;
 export const TELEGRAM_SENDS_MAX = 20;
 export const TELEGRAM_SENDS_WINDOW_MS = 10 * 60_000;
+// The files of one reply (task 7ba3ea5d): a media group's limit, and the
+// Bot API's upload limit, for all the files together. With files the text is
+// the caption of the last one, which Telegram caps.
+export const TELEGRAM_FILES_MAX = 10;
+export const TELEGRAM_FILES_MAX_BYTES = 50 * 1000 * 1000;
+export const TELEGRAM_CAPTION_MAX_CHARS = 1024;
+const TELEGRAM_FILES: ReplyFilesLimits = {
+  app: "Telegram",
+  maxFiles: TELEGRAM_FILES_MAX,
+  maxBytes: TELEGRAM_FILES_MAX_BYTES,
+  limit: "50 MB",
+};
 export const TELEGRAM_SEND_OPTION = "Send";
 export const TELEGRAM_DONT_SEND_OPTION = "Don't send";
 
@@ -48,14 +78,24 @@ const MESSAGE_ID_RE = /^[0-9]{1,15}$/;
 
 export interface TelegramRepliesDeps {
   routes: Pick<TelegramRoutes, "get" | "rowMember" | "check">;
-  // The agent as it is now, or null when it is gone.
-  agent(agentId: string): { userId: string | null; name: string } | null;
+  // The agent as it is now, or null when it is gone. `access` and
+  // `privileged` as on the agent's record (agentAccessOf).
+  agent(agentId: string): {
+    userId: string | null;
+    name: string;
+    access?: AgentAccess;
+    privileged?: boolean;
+  } | null;
   // Whether the member's bot can send now: connected, not dead.
   botLive(userId: string): boolean;
   supervisor: Pick<TelegramSupervisor, "send">;
   asks: Pick<AskStore, "create" | "listForAgent">;
   // The ask ids whose reply went out, per member.
   sent(userId: string): IdRing;
+  // A reply's files (server/messaging/reply-files.ts).
+  probeFile: ReplyFilesDeps["probeFile"];
+  copyFile: ReplyFilesDeps["copyFile"];
+  fileBytes: ReplyFileBytes;
   now(): number;
 }
 
@@ -80,16 +120,21 @@ const noteAfterFirstLine = (text: string) =>
 const sentLength = (route: TelegramRoute, text: string) =>
   (route.prefix ? route.prefix.length + 1 : 0) + text.length;
 
+// The most a sent text may be: a message, or with files a caption.
+const maxSent = (withFiles: boolean) =>
+  withFiles ? TELEGRAM_CAPTION_MAX_CHARS : TELEGRAM_REPLY_MAX_CHARS;
+
 function draftPrompt(routeName: string, text: string) {
   return `Telegram reply to ${JSON.stringify(routeName)}:\n\n${quoteDraft(text)}`;
 }
 
 const sentAskKey = (askId: string) => `ask:${askId}`;
 
-// A failed send as the route answers it.
+// A failed send as the route answers it. withFiles: the send carried files.
 function sendError(
   error: unknown,
   what: "reply" | "message",
+  withFiles = false,
 ): { status: 429 | 502 | 504; code: string; error: string } {
   const kind = (error as TelegramApiError | null)?.kind;
   if (kind === "rate_limited")
@@ -118,15 +163,17 @@ function sendError(
           : "Telegram refused the bot's token. Tell the member to check Integrations › Messaging.",
     };
   // Telegram refused what was sent: the same send fails again.
-  if (kind === "bad_request")
+  if (kind === "bad_request") {
+    const sent = `the ${what}${withFiles ? " or its files" : ""}`;
     return {
       status: 502,
       code: "messaging_send_failed",
       error:
         what === "reply"
-          ? "Telegram refused the reply (bad_request), so sending it again fails too."
-          : "Telegram refused the message (bad_request), so sending it again fails too. Tell the member.",
+          ? `Telegram refused ${sent} (bad_request), so sending it again fails too.`
+          : `Telegram refused ${sent} (bad_request), so sending it again fails too. Tell the member.`,
     };
+  }
   return {
     status: 502,
     code: "messaging_send_failed",
@@ -157,72 +204,159 @@ export function createTelegramReplies(
 
   return {
     async reply(agentId, routeId, body) {
-      const agent = deps.agent(agentId);
-      const userId = deps.routes.rowMember(agentId, routeId);
-      const route = userId ? deps.routes.get(userId, routeId) : null;
-      if (!agent || !userId || !route || route.agentId !== agentId)
-        return notFound;
-      const problem = route.dead ?? deps.routes.check(userId, route);
-      // A failure of the policy core is a 500 with its code, never "dead".
-      if (isPolicyFailure(problem))
-        return fail(500, problem.failure, "Isomux could not check the route");
-      if (problem)
-        return fail(
-          409,
-          "messaging_route_dead",
-          "this route no longer delivers; the member must fix it on the Integrations page",
+      // The checks up to the cap, in order. Run again after the files are
+      // copied: the route, the agent and the cap as they are then decide.
+      const gate = ():
+        | MessagingReplyFailure
+        | {
+            ok: true;
+            userId: string;
+            route: TelegramRoute;
+            text: string;
+            replyTo: string | undefined;
+            paths: string[];
+          } => {
+        const agent = deps.agent(agentId);
+        const userId = deps.routes.rowMember(agentId, routeId);
+        const route = userId ? deps.routes.get(userId, routeId) : null;
+        if (!agent || !userId || !route || route.agentId !== agentId)
+          return notFound;
+        const problem = route.dead ?? deps.routes.check(userId, route);
+        // A failure of the policy core is a 500 with its code, never "dead".
+        if (isPolicyFailure(problem))
+          return fail(500, problem.failure, "Isomux could not check the route");
+        if (problem)
+          return fail(
+            409,
+            "messaging_route_dead",
+            "this route no longer delivers; the member must fix it on the Integrations page",
+          );
+        if (route.replyMode === "read")
+          return fail(
+            409,
+            "messaging_read_only",
+            "this route is read only: you cannot answer in Telegram",
+          );
+        const { text, channelId, replyTo } = body;
+        const field = replyFilesField(body.files, TELEGRAM_FILES);
+        const paths = field.ok ? field.paths : [];
+        const room =
+          maxSent(paths.length > 0) -
+          (route.prefix ? route.prefix.length + 1 : 0);
+        if (
+          typeof text !== "string" ||
+          text.trim() === "" ||
+          text.length > room
+        )
+          return fail(
+            400,
+            "invalid_text",
+            paths.length > 0
+              ? `with files, text must be 1 to ${room} characters (Telegram's caption limit)`
+              : `text must be 1 to ${room} characters`,
+          );
+        if (channelId !== undefined)
+          return fail(
+            400,
+            "invalid_request",
+            "channelId is for Discord: a Telegram route is one chat",
+          );
+        if (
+          replyTo !== undefined &&
+          (typeof replyTo !== "string" || !MESSAGE_ID_RE.test(replyTo))
+        )
+          return fail(
+            400,
+            "invalid_reply_to",
+            "replyTo must be a Telegram message id (the messageId of a line)",
+          );
+        if (!field.ok) return field;
+        const notAllowed = filesNotAllowed(agent, paths);
+        if (notAllowed) return notAllowed;
+        if (!deps.botLive(userId))
+          return { ok: false, ...notLinked("message") };
+        const capped = overCap(userId, route);
+        if (capped) return capped;
+        return {
+          ok: true,
+          userId,
+          route,
+          text,
+          replyTo,
+          paths,
+        };
+      };
+
+      // The cap of the route's mode, read now: a draft cap or a send cap.
+      const recentSends = (userId: string) => {
+        const key = `${userId}\n${routeId}`;
+        const now = deps.now();
+        const recent = (sends.get(key) ?? []).filter(
+          (t) => now - t < TELEGRAM_SENDS_WINDOW_MS,
         );
-      if (route.replyMode === "read")
-        return fail(
-          409,
-          "messaging_read_only",
-          "this route is read only: you cannot answer in Telegram",
+        sends.set(key, recent);
+        return recent;
+      };
+      const overCap = (
+        userId: string,
+        route: TelegramRoute,
+      ): MessagingReplyFailure | null => {
+        if (route.replyMode === "ask") {
+          const open = deps.asks
+            .listForAgent(agentId)
+            .filter(
+              (e) =>
+                e.messaging?.app === TELEGRAM_APP &&
+                e.messaging.routeId === routeId,
+            ).length;
+          return open >= TELEGRAM_DRAFTS_PER_ROUTE_MAX
+            ? fail(
+                429,
+                "too_many_drafts",
+                `at most ${TELEGRAM_DRAFTS_PER_ROUTE_MAX} replies to one route wait for the member`,
+              )
+            : null;
+        }
+        return recentSends(userId).length >= TELEGRAM_SENDS_MAX
+          ? fail(
+              429,
+              "too_many_sends",
+              `at most ${TELEGRAM_SENDS_MAX} messages to one route in ${TELEGRAM_SENDS_WINDOW_MS / 60_000} minutes; wait before you send again`,
+            )
+          : null;
+      };
+
+      let checked = gate();
+      if (!checked.ok) return checked;
+      let attachments: Attachment[] = [];
+      if (checked.paths.length > 0) {
+        const taken = await takeReplyFiles(
+          deps,
+          agentId,
+          checked.paths,
+          TELEGRAM_FILES,
+          notFound,
         );
-      const { text, channelId, replyTo } = body;
-      const room =
-        TELEGRAM_REPLY_MAX_CHARS - (route.prefix ? route.prefix.length + 1 : 0);
-      if (typeof text !== "string" || text.trim() === "" || text.length > room)
-        return fail(
-          400,
-          "invalid_text",
-          `text must be 1 to ${room} characters`,
-        );
-      if (channelId !== undefined)
-        return fail(
-          400,
-          "invalid_request",
-          "channelId is for Discord: a Telegram route is one chat",
-        );
-      if (
-        replyTo !== undefined &&
-        (typeof replyTo !== "string" || !MESSAGE_ID_RE.test(replyTo))
-      )
-        return fail(
-          400,
-          "invalid_reply_to",
-          "replyTo must be a Telegram message id (the messageId of a line)",
-        );
-      if (!deps.botLive(userId)) return { ok: false, ...notLinked("message") };
+        if (!taken.ok) return taken;
+        attachments = taken.files;
+        // The copy took time: every check and the cap as they are now
+        // decide, with no wait from here to the draft or the count of the
+        // try.
+        checked = gate();
+        if (!checked.ok) return checked;
+      }
+      const { userId, route, text, replyTo } = checked;
 
       if (route.replyMode === "ask") {
-        const open = deps.asks
-          .listForAgent(agentId)
-          .filter(
-            (e) =>
-              e.messaging?.app === TELEGRAM_APP &&
-              e.messaging.routeId === routeId,
-          ).length;
-        if (open >= TELEGRAM_DRAFTS_PER_ROUTE_MAX)
-          return fail(
-            429,
-            "too_many_drafts",
-            `at most ${TELEGRAM_DRAFTS_PER_ROUTE_MAX} replies to one route wait for the member`,
-          );
         const made = deps.asks.create({
           agentId,
           memberUserId: userId,
           prompt: draftPrompt(route.name, text),
           options: [TELEGRAM_SEND_OPTION, TELEGRAM_DONT_SEND_OPTION],
+          // The card shows the copies, and the Send sends them.
+          ...(attachments.length > 0
+            ? { affordances: { readFiles: attachments } }
+            : {}),
           messaging: {
             app: TELEGRAM_APP,
             routeId,
@@ -235,25 +369,29 @@ export function createTelegramReplies(
         return { ok: true, askId: made.entry.id };
       }
 
-      const key = `${userId}\n${routeId}`;
-      const now = deps.now();
-      const recent = (sends.get(key) ?? []).filter(
-        (t) => now - t < TELEGRAM_SENDS_WINDOW_MS,
-      );
-      sends.set(key, recent);
-      if (recent.length >= TELEGRAM_SENDS_MAX)
-        return fail(
-          429,
-          "too_many_sends",
-          `at most ${TELEGRAM_SENDS_MAX} messages to one route in ${TELEGRAM_SENDS_WINDOW_MS / 60_000} minutes; wait before you send again`,
-        );
       // A try counts: one that failed may still have gone out.
-      recent.push(now);
+      recentSends(userId).push(deps.now());
+      const files = await readReplyCopies(deps.fileBytes, agentId, attachments);
+      if (!files)
+        return fail(
+          502,
+          "messaging_send_failed",
+          "Isomux could not read the copy of a file, so nothing went out. Try again.",
+        );
       try {
-        const sent = await deps.supervisor.send(userId, route, text, replyTo);
+        const sent = await deps.supervisor.send(
+          userId,
+          route,
+          text,
+          replyTo,
+          files.length > 0 ? files : undefined,
+        );
         return { ok: true, sent: true, messageId: String(sent.messageId) };
       } catch (error) {
-        return { ok: false, ...sendError(error, "message") };
+        return {
+          ok: false,
+          ...sendError(error, "message", files.length > 0),
+        };
       }
     },
 
@@ -331,22 +469,41 @@ export function createTelegramReplies(
       )
         return gone("that route no longer reaches you");
       if (!deps.botLive(userId)) return { kind: "fail", ...notLinked("reply") };
-      if (sentLength(route, draft.text) > TELEGRAM_REPLY_MAX_CHARS)
+      // The files the card showed: the copies made with the draft.
+      const attached = entry.readFiles ?? [];
+      const max = maxSent(attached.length > 0);
+      if (sentLength(route, draft.text) > max)
         return {
           kind: "deliver",
           outcome: "replied",
           text: maybeOut
-            ? `${mayHaveGoneOutOpening("Telegram", label)} It cannot go out again, because with the route's prefix it is now over ${TELEGRAM_REPLY_MAX_CHARS} characters.`
-            : `Not sent: with the route's prefix, your Telegram reply to ${label} is over ${TELEGRAM_REPLY_MAX_CHARS} characters.`,
+            ? `${mayHaveGoneOutOpening("Telegram", label)} It cannot go out again, because with the route's prefix it is now over ${max} characters.`
+            : `Not sent: with the route's prefix, your Telegram reply to ${label} is over ${max} characters.`,
           refusal: {
             status: 409,
             code: "messaging_text_too_long",
             error: refusalText(
-              `with the route's prefix, the reply is over ${TELEGRAM_REPLY_MAX_CHARS} characters.`,
+              `with the route's prefix, the reply is over ${max} characters.`,
               maybeOut,
             ),
           },
         };
+      const files = await readReplyCopies(
+        deps.fileBytes,
+        entry.agentId,
+        attached,
+      );
+      if (!files)
+        return refusedSendAnswer(
+          "Telegram",
+          label,
+          "one of its files is gone from the office",
+          {
+            code: "messaging_files_gone",
+            reason: "one of the reply's files is gone from the office.",
+          },
+          maybeOut,
+        );
 
       // After every check that can refuse; a throw stops the send (task
       // 9bc398c2).
@@ -357,9 +514,10 @@ export function createTelegramReplies(
           route,
           draft.text,
           typeof draft.replyTo === "string" ? draft.replyTo : undefined,
+          files.length > 0 ? files : undefined,
         );
       } catch (error) {
-        const failure = sendError(error, "reply");
+        const failure = sendError(error, "reply", files.length > 0);
         return {
           kind: "fail",
           status: failure.status === 429 ? 502 : failure.status,

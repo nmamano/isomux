@@ -13,7 +13,24 @@ export type BridgeCommand =
   // An approved reply (slice 2b). requestId is the ask id: the bridge keeps
   // the ids it sent for its life, so a retry with the same id answers with
   // the first message id and sends nothing.
-  | { op: "send"; requestId: string; chat: string; text: string };
+  // With files (task 7ba3ea5d): the text goes first, then each file as its
+  // own message, in order. path is a copy in the agent's files dir. A retry
+  // with the same id resumes at the first part that did not go out.
+  | {
+      op: "send";
+      requestId: string;
+      chat: string;
+      text: string;
+      files?: BridgeSendFile[];
+    };
+
+// One file of a send: JPEG and PNG up to WHATSAPP_IMAGE_MAX_BYTES go as an
+// image, every other file as a document with its name.
+export interface BridgeSendFile {
+  path: string;
+  name: string;
+  mediaType: string;
+}
 
 export type BridgeEvent =
   | { ev: "qr"; code: string }
@@ -32,8 +49,10 @@ export type BridgeEvent =
   // it was sent (ms). No text, no sender.
   | { ev: "activity"; chat: string; at: number }
   // The answer to a send: the WhatsApp message id, or a failure.
-  | { ev: "sent"; requestId: string; id: string }
-  | { ev: "send-failed"; requestId: string }
+  // id is the text's message id; ids holds every part's, the text first.
+  | { ev: "sent"; requestId: string; id: string; ids?: string[] }
+  // partial: some parts went out before the failure.
+  | { ev: "send-failed"; requestId: string; partial?: true }
   | BridgeMessage;
 
 // A text message in a routed chat. sender is the participant in a group and
@@ -106,13 +125,27 @@ export function parseBridgeEvent(line: string): BridgeEvent | null {
         Number.isFinite(e.at)
         ? { ev: "activity", chat: e.chat, at: e.at }
         : null;
-    case "sent":
-      return typeof e.requestId === "string" && typeof e.id === "string"
-        ? { ev: "sent", requestId: e.requestId, id: e.id }
-        : null;
+    case "sent": {
+      if (typeof e.requestId !== "string" || typeof e.id !== "string")
+        return null;
+      const ids =
+        Array.isArray(e.ids) && e.ids.every((id) => typeof id === "string")
+          ? e.ids
+          : null;
+      return {
+        ev: "sent",
+        requestId: e.requestId,
+        id: e.id,
+        ...(ids ? { ids } : {}),
+      };
+    }
     case "send-failed":
       return typeof e.requestId === "string"
-        ? { ev: "send-failed", requestId: e.requestId }
+        ? {
+            ev: "send-failed",
+            requestId: e.requestId,
+            ...(e.partial === true ? { partial: true as const } : {}),
+          }
         : null;
     case "message":
       return parseMessage(e);

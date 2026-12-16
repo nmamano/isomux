@@ -318,7 +318,7 @@ function buildServer(
       "messaging_reply",
       {
         description:
-          "Reply on a route of your manager in a messaging app (WhatsApp, Discord, Telegram). routeId is in the message's label line. By the route's setting, the reply waits for your manager's Send in their Inbox (the answer comes to your chat) or goes out at once (status sent). Discord only: channelId is the channel or thread to post in, from the message you answer; it is required when the delivery says so. files are paths of files to attach, at most 10 and 10 MiB together. replyTo is the messageId you answer. After a 504, the message may have gone out: do not send it again.",
+          "Reply on a route of your manager in a messaging app (WhatsApp, Discord, Telegram). routeId is in the message's label line. By the route's setting, the reply waits for your manager's Send in their Inbox (the answer comes to your chat) or goes out at once (status sent). Discord only: channelId is the channel or thread to post in, from the message you answer; it is required when the delivery says so. files are paths of files to attach, at most 10, and together at most 10 MiB on Discord, 50 MB on Telegram and 100 MB on WhatsApp. replyTo is the messageId you answer. After a 504, the message may have gone out: do not send it again.",
         inputSchema: {
           routeId: z.string().min(1),
           text: z.string().min(1),

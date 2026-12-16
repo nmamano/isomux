@@ -1,4 +1,5 @@
-// The Bot API, as this server uses it: four calls and one file download.
+// The Bot API, as this server uses it: four calls, the file sends of a reply
+// (sendDocument, sendMediaGroup) and one file download.
 //
 // Everything goes through an injected `fetch`, so the tests never touch the
 // network and the transport's failure handling can be exercised exactly
@@ -8,6 +9,8 @@
 // description, parameters: { retry_after } }`. A network failure is not an
 // answer at all, and is a different kind: the caller retries it, and never
 // treats it as the bot being refused.
+
+import { randomBytes } from "crypto";
 
 export type TelegramErrorKind =
   | "unauthorized"
@@ -104,9 +107,28 @@ export interface TelegramApi {
     replyTo?: string;
     disablePreview?: boolean;
   }): Promise<{ messageId: number }>;
+  // Files as documents in one call (task 7ba3ea5d): sendDocument for one,
+  // sendMediaGroup for 2 to 10. The caption goes on the last file. Answers
+  // the first message's id.
+  sendFiles(req: {
+    chat: string;
+    caption: string;
+    replyTo?: string;
+    files: TelegramSendFile[];
+  }): Promise<{ messageId: number }>;
   getFile(fileId: string): Promise<TelegramFileRef>;
   downloadFile(path: string): Promise<Uint8Array>;
 }
+
+// One file of a sendFiles call.
+export interface TelegramSendFile {
+  name: string;
+  mediaType: string;
+  data: Uint8Array;
+}
+
+// How long a sendFiles call may take: an upload of up to 50 MB.
+export const TELEGRAM_UPLOAD_TIMEOUT_MS = 5 * 60_000;
 
 export const TELEGRAM_API_BASE = "https://api.telegram.org";
 export const TELEGRAM_FILE_BASE = "https://api.telegram.org/file";
@@ -145,6 +167,49 @@ function failure(
   return new TelegramApiError("bad_request", description);
 }
 
+// A multipart/form-data body, built by hand: FormData turns each line break
+// of a text field into CRLF, and a caption must reach Telegram as written.
+// A name or file name has its quotes and line breaks percent-encoded, as
+// FormData does.
+class MultipartBody {
+  readonly contentType: string;
+  readonly body: Uint8Array<ArrayBuffer>;
+  constructor(fields: [string, string][], files: [string, TelegramSendFile][]) {
+    const boundary = `isomux-${randomBytes(16).toString("hex")}`;
+    const quoted = (v: string) =>
+      v.replace(/"/g, "%22").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+    const enc = new TextEncoder();
+    const parts: Uint8Array[] = [];
+    const head = (name: string) =>
+      `--${boundary}\r\nContent-Disposition: form-data; name="${quoted(name)}"`;
+    for (const [name, value] of fields)
+      parts.push(enc.encode(`${head(name)}\r\n\r\n${value}\r\n`));
+    for (const [name, file] of files)
+      parts.push(
+        enc.encode(
+          `${head(name)}; filename="${quoted(file.name)}"\r\nContent-Type: ${file.mediaType.replace(/[\r\n]/g, "")}\r\n\r\n`,
+        ),
+        file.data,
+        enc.encode("\r\n"),
+      );
+    parts.push(enc.encode(`--${boundary}--\r\n`));
+    const body = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let at = 0;
+    for (const p of parts) {
+      body.set(p, at);
+      at += p.length;
+    }
+    this.body = body;
+    this.contentType = `multipart/form-data; boundary=${boundary}`;
+  }
+}
+
+// The message a send answers; the send still goes out when it was deleted.
+const replyParameters = (replyTo: string) => ({
+  message_id: Number(replyTo),
+  allow_sending_without_reply: true,
+});
+
 export interface TelegramApiOptions {
   fetch?: typeof fetch;
   // A call that Telegram never answers must not hold the poll loop forever.
@@ -173,13 +238,26 @@ export function createTelegramApi(
     params?: Record<string, unknown>,
     signal?: AbortSignal,
   ): Promise<T> {
+    return post<T>(method, params ?? {}, requestTimeoutMs, signal);
+  }
+
+  // A JSON call, or a multipart one (MultipartBody).
+  async function post<T>(
+    method: string,
+    params: Record<string, unknown> | MultipartBody,
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<T> {
     let response: Response;
     try {
-      const timeout = AbortSignal.timeout(requestTimeoutMs);
+      const timeout = AbortSignal.timeout(timeoutMs);
+      const form = params instanceof MultipartBody;
       response = await doFetch(`${TELEGRAM_API_BASE}/bot${token}/${method}`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(params ?? {}),
+        headers: {
+          "content-type": form ? params.contentType : "application/json",
+        },
+        body: form ? params.body : JSON.stringify(params),
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
     } catch (error) {
@@ -222,13 +300,7 @@ export function createTelegramApi(
         chat_id: req.chat,
         text: req.text,
         ...(req.replyTo
-          ? {
-              reply_parameters: {
-                message_id: Number(req.replyTo),
-                // The reply still goes out when the message was deleted.
-                allow_sending_without_reply: true,
-              },
-            }
+          ? { reply_parameters: replyParameters(req.replyTo) }
           : {}),
         ...(req.disablePreview
           ? { link_preview_options: { is_disabled: true } }
@@ -237,6 +309,56 @@ export function createTelegramApi(
       if (!sent || typeof sent.message_id !== "number")
         throw new TelegramApiError("bad_request", "sendMessage: no message id");
       return { messageId: sent.message_id };
+    },
+
+    sendFiles: async (req) => {
+      const fields: [string, string][] = [["chat_id", req.chat]];
+      if (req.replyTo)
+        fields.push([
+          "reply_parameters",
+          JSON.stringify(replyParameters(req.replyTo)),
+        ]);
+      if (req.files.length === 1) {
+        fields.push(["caption", req.caption]);
+        const sent = await post<TelegramMessage>(
+          "sendDocument",
+          new MultipartBody(fields, [["document", req.files[0]]]),
+          TELEGRAM_UPLOAD_TIMEOUT_MS,
+        );
+        if (!sent || typeof sent.message_id !== "number")
+          throw new TelegramApiError(
+            "bad_request",
+            "sendDocument: no message id",
+          );
+        return { messageId: sent.message_id };
+      }
+      // One part per file, named in the media list; the caption on the last.
+      const last = req.files.length - 1;
+      fields.push([
+        "media",
+        JSON.stringify(
+          req.files.map((_, i) => ({
+            type: "document",
+            media: `attach://file${i}`,
+            ...(i === last ? { caption: req.caption } : {}),
+          })),
+        ),
+      ]);
+      const sent = await post<TelegramMessage[]>(
+        "sendMediaGroup",
+        new MultipartBody(
+          fields,
+          req.files.map((f, i): [string, TelegramSendFile] => [`file${i}`, f]),
+        ),
+        TELEGRAM_UPLOAD_TIMEOUT_MS,
+      );
+      const first = Array.isArray(sent) ? sent[0] : undefined;
+      if (!first || typeof first.message_id !== "number")
+        throw new TelegramApiError(
+          "bad_request",
+          "sendMediaGroup: no message id",
+        );
+      return { messageId: first.message_id };
     },
 
     getFile: async (fileId) => {

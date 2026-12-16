@@ -420,10 +420,12 @@ export function createAgentAffordances(deps: AgentAffordancesDeps) {
   // both show this copy, so the member sees the bytes of the moment the agent
   // sent it. Null when the agent is gone.
   // An office agent's file is read with this process's fs, as before; an
-  // isolated member's through their host, at most MAX_READ_FILE_BYTES.
+  // isolated member's through their host, at most maxBytes (a messaging
+  // reply's files pass their app's cap).
   async function copyAskReadFile(
     agentId: string,
     absPath: string,
+    maxBytes: number = MAX_READ_FILE_BYTES,
   ): Promise<AskReadFileCopy | null> {
     const managed = agents.get(agentId);
     if (!managed) return null;
@@ -433,14 +435,14 @@ export function createAgentAffordances(deps: AgentAffordancesDeps) {
       data =
         host.kind === "local"
           ? readFileSync(absPath)
-          : await host.fs.readBytes(absPath, MAX_READ_FILE_BYTES);
+          : await host.fs.readBytes(absPath, maxBytes);
     } catch (err) {
       if ((err as NodeJS.ErrnoException)?.code === "EFBIG")
         return {
           ok: false,
           kind: "too_large",
           path: absPath,
-          size: MAX_READ_FILE_BYTES + 1,
+          size: maxBytes + 1,
         };
       return {
         ok: false,

@@ -33,6 +33,7 @@ import {
   type BridgeCommand,
   type BridgeEvent,
   type BridgeMessage,
+  type BridgeSendFile,
 } from "./protocol.ts";
 import type { BridgeInstaller } from "./installer.ts";
 import {
@@ -129,11 +130,16 @@ export interface WhatsAppHooks {
 
 // How long a send waits for the bridge's answer.
 export const WHATSAPP_SEND_TIMEOUT_MS = 15_000;
+// How long a send with files waits: the bridge uploads up to
+// WHATSAPP_FILES_MAX_BYTES (task 7ba3ea5d).
+export const WHATSAPP_FILES_SEND_TIMEOUT_MS = 5 * 60_000;
 
 // A send: the message id, or why there is none. "unknown": no answer in
-// WHATSAPP_SEND_TIMEOUT_MS, so the message may have gone out.
+// time, or a failure after some parts went out, so the message may have
+// gone out.
+// ids: every part's message id, the text first (a send with files).
 export type WhatsAppSendResult =
-  | { ok: true; id: string }
+  | { ok: true; id: string; ids?: string[] }
   | { ok: false; reason: "not_linked" | "failed" | "unknown" };
 
 export type WhatsAppLinkResult =
@@ -158,10 +164,17 @@ export interface WhatsAppSupervisor {
   // WHATSAPP_CHATS_SEEN_MAX: newest message first, then the chats with no
   // message in the order seen.
   chatsSeen(userId: string): WhatsAppChatSeen[];
-  // Sends text to a chat through the member's open bridge (slice 2b).
+  // Sends text to a chat through the member's open bridge (slice 2b), and
+  // its files after it (task 7ba3ea5d). A send that failed after some parts
+  // went out is "unknown".
   send(
     userId: string,
-    req: { requestId: string; chat: string; text: string },
+    req: {
+      requestId: string;
+      chat: string;
+      text: string;
+      files?: BridgeSendFile[];
+    },
   ): Promise<WhatsAppSendResult>;
 }
 
@@ -554,10 +567,18 @@ export function createWhatsAppSupervisor(
         hook("message", (h) => h.onMessage(m.userId, event));
         return;
       case "sent":
-        rec.sends.get(event.requestId)?.settle({ ok: true, id: event.id });
+        rec.sends.get(event.requestId)?.settle({
+          ok: true,
+          id: event.id,
+          ...(event.ids ? { ids: event.ids } : {}),
+        });
         return;
       case "send-failed":
-        rec.sends.get(event.requestId)?.settle({ ok: false, reason: "failed" });
+        // Some parts went out: the message may count as sent.
+        rec.sends.get(event.requestId)?.settle({
+          ok: false,
+          reason: event.partial ? "unknown" : "failed",
+        });
         return;
     }
   }
@@ -831,9 +852,12 @@ export function createWhatsAppSupervisor(
       if (waiting) return waiting.promise;
       let resolve!: (result: WhatsAppSendResult) => void;
       const promise = new Promise<WhatsAppSendResult>((r) => (resolve = r));
+      // A send with files waits for the uploads.
       const timer = clock.setTimeout(
         () => pending.settle({ ok: false, reason: "unknown" }),
-        WHATSAPP_SEND_TIMEOUT_MS,
+        (req.files?.length ?? 0) > 0
+          ? WHATSAPP_FILES_SEND_TIMEOUT_MS
+          : WHATSAPP_SEND_TIMEOUT_MS,
       );
       const pending: PendingSend = {
         promise,

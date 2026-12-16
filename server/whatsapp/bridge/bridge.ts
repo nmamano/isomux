@@ -16,6 +16,7 @@
 // names the member saved leave it.
 
 import { randomBytes } from "crypto";
+import { statSync } from "fs";
 import { createInterface } from "readline";
 import { join } from "path";
 
@@ -25,7 +26,13 @@ type Command =
   | { op: "link"; method: "code"; phone: string }
   | { op: "logout" }
   | { op: "stop" }
-  | { op: "send"; requestId: string; chat: string; text: string };
+  | {
+      op: "send";
+      requestId: string;
+      chat: string;
+      text: string;
+      files?: { path: string; name: string; mediaType: string }[];
+    };
 
 type Event =
   | { ev: "qr"; code: string }
@@ -36,8 +43,8 @@ type Event =
   | { ev: "log"; text: string }
   | { ev: "chat"; chat: string; name: string; group: boolean }
   | { ev: "activity"; chat: string; at: number }
-  | { ev: "sent"; requestId: string; id: string }
-  | { ev: "send-failed"; requestId: string }
+  | { ev: "sent"; requestId: string; id: string; ids?: string[] }
+  | { ev: "send-failed"; requestId: string; partial?: true }
   | {
       ev: "message";
       id: string;
@@ -156,7 +163,7 @@ interface Socket {
   groupFetchAllParticipating(): Promise<Record<string, Group>>;
   sendMessage(
     jid: string,
-    content: { text: string },
+    content: Record<string, unknown>,
   ): Promise<{ key: MessageKey } | undefined>;
   requestPairingCode(phone: string): Promise<string>;
   logout(): Promise<void>;
@@ -272,35 +279,102 @@ let startWanted = false;
 const names = new Map<string, string>();
 const announcedChats = new Map<string, string>();
 // The replies sent, by request id (the ask id), for this process's life: a
-// retry of a send that went out answers with its message id and sends
-// nothing. A restart loses this; the server keeps its own record of the asks
-// whose reply went out, so only a send cut by the restart can go twice.
-const sends = new Map<string, Promise<string | null>>();
+// retry of a send that went out answers with its message ids and sends
+// nothing. A send is its text, then each file as its own message; `ids`
+// holds the ids of the parts that went out, in order, so a retry after a
+// failure resumes at the first part that did not, and a retry while a run
+// is in flight waits for that run. A restart loses this; the server keeps
+// its own record of the asks whose reply went out, so only a send cut by
+// the restart can go twice.
+interface SendRecord {
+  ids: string[];
+  run: Promise<void> | null;
+}
+const sends = new Map<string, SendRecord>();
+
+type SendFile = { path: string; name: string; mediaType: string };
+
+// JPEG and PNG up to WhatsApp's image limit go as images; the bridge
+// imports nothing from Isomux, so the number is its own
+// (WHATSAPP_IMAGE_MAX_BYTES in server/whatsapp/replies.ts).
+const IMAGE_MAX_BYTES = 16 * 1000 * 1000;
+const IMAGE_TYPES = new Set(["image/jpeg", "image/png"]);
+
+// A file part as Baileys takes it, streamed from its path; null when the
+// file is gone or not a file.
+function fileContent(f: SendFile): Record<string, unknown> | null {
+  let size: number;
+  try {
+    const st = statSync(f.path);
+    if (!st.isFile()) return null;
+    size = st.size;
+  } catch {
+    return null;
+  }
+  // Baileys falls back to image/jpeg for an image without a type.
+  return IMAGE_TYPES.has(f.mediaType) && size <= IMAGE_MAX_BYTES
+    ? { image: { url: f.path }, mimetype: f.mediaType }
+    : { document: { url: f.path }, fileName: f.name, mimetype: f.mediaType };
+}
 
 function sendReply(cmd: Extract<Command, { op: "send" }>): void {
-  let pending = sends.get(cmd.requestId);
-  if (!pending) {
+  const requestId = cmd.requestId;
+  const files = cmd.files ?? [];
+  const parts = 1 + files.length;
+  let rec = sends.get(requestId);
+  if (!rec) {
+    rec = { ids: [], run: null };
+    sends.set(requestId, rec);
+  }
+  const record = rec;
+  const answer = () => {
+    if (record.ids.length === parts)
+      send({
+        ev: "sent",
+        requestId,
+        id: record.ids[0],
+        ...(files.length > 0 ? { ids: [...record.ids] } : {}),
+      });
+    else {
+      // A failure with no part out is not a send: the next try sends it all.
+      if (record.ids.length === 0) sends.delete(requestId);
+      send({
+        ev: "send-failed",
+        requestId,
+        ...(record.ids.length > 0 ? { partial: true as const } : {}),
+      });
+    }
+  };
+  if (record.ids.length === parts) return answer();
+  if (!record.run) {
     const s = sock;
     // Only to a routed chat, and only on an open connection.
-    if (!s || !open || !allow?.has(cmd.chat)) {
-      send({ ev: "send-failed", requestId: cmd.requestId });
-      return;
+    if (!s || !open || !allow?.has(cmd.chat)) return answer();
+    // Every part still to send, checked before the first goes out.
+    const todo: Record<string, unknown>[] = [];
+    for (let i = record.ids.length; i < parts; i++) {
+      if (i === 0) {
+        todo.push({ text: cmd.text });
+        continue;
+      }
+      const content = fileContent(files[i - 1]);
+      if (!content) return answer();
+      todo.push(content);
     }
-    pending = s
-      .sendMessage(cmd.chat, { text: cmd.text })
-      .then((m) => m?.key.id ?? null)
-      .catch(() => null);
-    sends.set(cmd.requestId, pending);
+    record.run = (async () => {
+      for (const content of todo) {
+        const id = await s
+          .sendMessage(cmd.chat, content)
+          .then((m) => m?.key.id ?? null)
+          .catch(() => null);
+        if (!id) return;
+        record.ids.push(id);
+      }
+    })().finally(() => {
+      record.run = null;
+    });
   }
-  const requestId = cmd.requestId;
-  void pending.then((id) => {
-    if (id) send({ ev: "sent", requestId, id });
-    else {
-      // A failure is not a send: the next try goes out.
-      sends.delete(requestId);
-      send({ ev: "send-failed", requestId });
-    }
-  });
+  void record.run.then(answer);
 }
 
 // The messages in arrival order.
@@ -688,7 +762,15 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (
       typeof cmd.requestId === "string" &&
       typeof cmd.chat === "string" &&
-      typeof cmd.text === "string"
+      typeof cmd.text === "string" &&
+      (cmd.files === undefined ||
+        (Array.isArray(cmd.files) &&
+          cmd.files.every(
+            (f) =>
+              typeof f?.path === "string" &&
+              typeof f.name === "string" &&
+              typeof f.mediaType === "string",
+          )))
     )
       sendReply(cmd);
   } else if (cmd.op === "logout") {

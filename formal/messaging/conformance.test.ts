@@ -310,6 +310,10 @@ function waRig(): Rig {
     },
     sent: (userId) => openIdRing(root, userId, "sent"),
     chatLog: (userId, chat) => openChatLog(root, userId, chat),
+    // No case here sends files (the replies tests do).
+    probeFile: () => Promise.reject(new Error("no files in this rig")),
+    copyFile: () => Promise.reject(new Error("no files in this rig")),
+    filePath: () => null,
     memberName: () => "Morgan",
     now: () => T0,
   });
@@ -586,6 +590,10 @@ function tgRig(): Rig {
     supervisor,
     asks,
     sent: (userId) => openSeenRing(root, userId, SENT_FILE),
+    // No case here sends files (the replies tests do).
+    probeFile: () => Promise.reject(new Error("no files in this rig")),
+    copyFile: () => Promise.reject(new Error("no files in this rig")),
+    fileBytes: () => Promise.reject(new Error("no files in this rig")),
     now: () => T0,
   });
   let id = "";

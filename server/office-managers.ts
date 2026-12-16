@@ -1050,17 +1050,43 @@ export function createManagers(
       onShutdown: () => whatsappInbound.flushAll(),
     },
   });
+  // A reply's files are checked and copied as an ask's read files, as the
+  // host of the agent's manager (server/messaging/reply-files.ts).
+  const replyFiles = {
+    probeFile: async (agentId: string, rawPath: string) => {
+      const agent = agentManager.getAgent(agentId);
+      return agent
+        ? probeReadFile(rawPath, agent.cwd, hostFor(agent.userId), {
+            capped: false,
+          })
+        : null;
+    },
+    copyFile: (agentId: string, absPath: string, maxBytes: number) =>
+      agentManager.copyAskReadFile(agentId, absPath, maxBytes),
+    fileBytes: async (agentId: string, filename: string) => {
+      const path = getFilePath(agentId, filename);
+      if (!path) return null;
+      try {
+        return new Uint8Array(await Bun.file(path).arrayBuffer());
+      } catch {
+        return null;
+      }
+    },
+  };
   whatsappReplies = createWhatsAppReplies({
     routes,
     agent: (agentId) => {
       const info = agentManager.getAgent(agentId);
-      return info ? { userId: info.userId } : null;
+      return info ? { userId: info.userId, access: agentAccessOf(info) } : null;
     },
     asks: askStore,
     supervisor: whatsappSupervisor,
     sent: (userId) => openIdRing(STATE_ROOT, userId, "sent"),
     chatLog: (userId, chat) => openChatLog(STATE_ROOT, userId, chat),
     memberName: (userId) => getUserById(userId)?.name ?? "the member",
+    probeFile: replyFiles.probeFile,
+    copyFile: replyFiles.copyFile,
+    filePath: (agentId, filename) => getFilePath(agentId, filename),
     now: () => Date.now(),
   });
   const discordClock = {
@@ -1168,27 +1194,7 @@ export function createManagers(
     sent: (userId) => openDiscordSentRing(STATE_ROOT, userId),
     tokenRefused: (userId, botId) =>
       discordSupervisor.tokenRefused(userId, botId),
-    // A reply's files are checked and copied as an ask's read files, as the
-    // host of the agent's manager.
-    probeFile: async (agentId, rawPath) => {
-      const agent = agentManager.getAgent(agentId);
-      return agent
-        ? probeReadFile(rawPath, agent.cwd, hostFor(agent.userId), {
-            capped: false,
-          })
-        : null;
-    },
-    copyFile: (agentId, absPath) =>
-      agentManager.copyAskReadFile(agentId, absPath),
-    fileBytes: async (agentId, filename) => {
-      const path = getFilePath(agentId, filename);
-      if (!path) return null;
-      try {
-        return new Uint8Array(await Bun.file(path).arrayBuffer());
-      } catch {
-        return null;
-      }
-    },
+    ...replyFiles,
     now: () => Date.now(),
     newNonce: () => randomBytes(12).toString("hex"),
   });
@@ -1262,22 +1268,25 @@ export function createManagers(
     routes: telegramRoutes,
     agent: (agentId) => {
       const info = agentManager.getAgent(agentId);
-      return info ? { userId: info.userId, name: info.name } : null;
+      return info
+        ? { userId: info.userId, name: info.name, access: agentAccessOf(info) }
+        : null;
     },
     botLive: (userId) => telegramSupervisor.canSend(userId),
     // Called at send time: a test may stub the office's supervisor.
     supervisor: {
-      send: (userId, route, text, replyTo) =>
-        telegramSupervisor.send(userId, route, text, replyTo),
+      send: (userId, route, text, replyTo, files) =>
+        telegramSupervisor.send(userId, route, text, replyTo, files),
     },
     asks: askStore,
     sent: (userId) => openSeenRing(STATE_ROOT, userId, SENT_FILE),
+    ...replyFiles,
     now: () => Date.now(),
   });
   messagingReplies = createMessagingReplies({
     whatsapp: {
       reply: (agentId, routeId, body) =>
-        whatsappReplies.reply(agentId, routeId, body.text),
+        whatsappReplies.reply(agentId, routeId, body.text, body.files),
       answer: (entry, input, beforeSend) =>
         whatsappReplies.answer(entry, input, beforeSend),
       read: (agentId, routeId, limit) =>

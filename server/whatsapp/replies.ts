@@ -2,13 +2,20 @@
 // row. By default the reply is a draft, an ask to the row's member, and only
 // the member's Send answer sends it. On a row where the member turned the Send
 // step off (sendDirect, task 70fae82c), the reply goes out at once.
+//
+// Files (task 7ba3ea5d): at most WHATSAPP_FILES_MAX paths and
+// WHATSAPP_FILES_MAX_BYTES together, taken as server/messaging/reply-files.ts
+// says, after the field checks and the send or draft cap. Then every check
+// and the cap run again, with no wait before the draft or the count of the
+// try. The bridge sends the text, then each copy from disk as its own
+// message.
 
 import type { PolicyFailure } from "../policy/core.ts";
 import { isPolicyFailure } from "../policy/schedules.ts";
 import { uncheckedAnswer } from "../messaging/replies.ts";
 import type { MessagingReadResult } from "../../shared/messaging.ts";
-import type { AskEntry } from "../../shared/types.ts";
-import { WHATSAPP_APP } from "../../shared/whatsapp.ts";
+import type { AskEntry, Attachment } from "../../shared/types.ts";
+import { WHATSAPP_APP, type WhatsAppRoute } from "../../shared/whatsapp.ts";
 import { randomUUID } from "crypto";
 import type { AskStore } from "../asks.ts";
 import {
@@ -23,6 +30,16 @@ import { WHATSAPP_CHAT_LOG_MAX, type ChatLog } from "./chat-log.ts";
 import type { IdRing } from "./routes-store.ts";
 import type { WhatsAppRoutes } from "./routes.ts";
 import type { WhatsAppSupervisor } from "./supervisor.ts";
+import type { AgentAccess } from "../../shared/agent-access.ts";
+import {
+  filesNotAllowed,
+  replyFilesField,
+  takeReplyFiles,
+  type ReplyFilePath,
+  type ReplyFilesDeps,
+  type ReplyFilesLimits,
+} from "../messaging/reply-files.ts";
+import type { BridgeSendFile } from "./protocol.ts";
 
 export const WHATSAPP_REPLY_MAX_CHARS = 4000;
 // Open drafts per row: a sixth gets 429 until the member answers one.
@@ -31,13 +48,30 @@ export const WHATSAPP_DRAFTS_PER_ROUTE_MAX = 5;
 // reply loop with a bot cannot flood the member's number. In memory only.
 export const WHATSAPP_DIRECT_SENDS_MAX = 20;
 export const WHATSAPP_DIRECT_SENDS_WINDOW_MS = 10 * 60_000;
+// The files of one reply (task 7ba3ea5d): the bridge streams them from
+// disk, so the cap is WhatsApp's document limit on older clients. JPEG and
+// PNG up to WHATSAPP_IMAGE_MAX_BYTES go as images, WhatsApp's image limit.
+export const WHATSAPP_FILES_MAX = 10;
+export const WHATSAPP_FILES_MAX_BYTES = 100 * 1000 * 1000;
+export const WHATSAPP_IMAGE_MAX_BYTES = 16 * 1000 * 1000;
+const WHATSAPP_FILES: ReplyFilesLimits = {
+  app: "WhatsApp",
+  maxFiles: WHATSAPP_FILES_MAX,
+  maxBytes: WHATSAPP_FILES_MAX_BYTES,
+  limit: "100 MB",
+};
 export const WHATSAPP_SEND_OPTION = "Send";
 export const WHATSAPP_DONT_SEND_OPTION = "Don't send";
 
 export interface WhatsAppRepliesDeps {
   routes: Pick<WhatsAppRoutes, "get" | "check" | "rowMember">;
-  // The agent as it is now, or null when it is gone.
-  agent(agentId: string): { userId: string | null } | null;
+  // The agent as it is now, or null when it is gone. `access` and
+  // `privileged` as on the agent's record (agentAccessOf).
+  agent(agentId: string): {
+    userId: string | null;
+    access?: AgentAccess;
+    privileged?: boolean;
+  } | null;
   asks: Pick<AskStore, "create" | "listForAgent">;
   supervisor: Pick<WhatsAppSupervisor, "send">;
   // The ids the agents sent, per member (the own-send filter and the quote
@@ -47,6 +81,11 @@ export interface WhatsAppRepliesDeps {
   // reads it.
   chatLog(userId: string, chat: string): ChatLog;
   memberName(userId: string): string;
+  // A reply's files (server/messaging/reply-files.ts). The bridge reads the
+  // copies from disk, so a Send looks up their paths, never their bytes.
+  probeFile: ReplyFilesDeps["probeFile"];
+  copyFile: ReplyFilesDeps["copyFile"];
+  filePath: ReplyFilePath;
   now(): number;
 }
 
@@ -57,15 +96,15 @@ export type WhatsAppReadResult =
   | { ok: false; status: 400 | 404 | 409 | 500; code: string; error: string };
 
 // A draft that waits for the member (askId), or a direct send that went out.
+type WhatsAppReplyFailure = {
+  ok: false;
+  status: 400 | 403 | 404 | 409 | 422 | 429 | 500 | 502 | 504;
+  code: string;
+  error: string;
+};
+
 export type WhatsAppReplyResult =
-  | { ok: true; askId: string }
-  | { ok: true; sent: true }
-  | {
-      ok: false;
-      status: 400 | 404 | 409 | 429 | 500 | 502 | 504;
-      code: string;
-      error: string;
-    };
+  { ok: true; askId: string } | { ok: true; sent: true } | WhatsAppReplyFailure;
 
 // What the asks handler does with a member's answer to a draft.
 //   deliver: tell the agent `text` as the answer and close the ask with
@@ -92,10 +131,12 @@ export interface WhatsAppReplies {
   // route id space is shared by every messaging app of a member: today it
   // holds WhatsApp rows only, so the id names a WhatsApp row. A second app
   // either keeps its ids unique per member or the path gains the app.
+  // files: the paths of files to attach (task 7ba3ea5d), unchecked.
   reply(
     agentId: string,
     routeId: string,
     text: unknown,
+    files?: unknown,
   ): Promise<WhatsAppReplyResult>;
   // GET /api/messaging/routes/:routeId/messages by agent `agentId`: the
   // last `limit` lines of the row's chat log (1 to WHATSAPP_CHAT_LOG_MAX,
@@ -202,6 +243,28 @@ export function createWhatsAppReplies(
   // The times of each row's recent direct sends, by member and row id.
   const directSends = new Map<string, number[]>();
 
+  // The copies as the bridge reads them: each one's path in the agent's
+  // files dir, never its bytes. Null when one is gone.
+  function bridgeFiles(
+    agentId: string,
+    files: Attachment[],
+  ): BridgeSendFile[] | null {
+    const out: BridgeSendFile[] = [];
+    for (const f of files) {
+      const path = deps.filePath(agentId, f.filename);
+      if (!path) return null;
+      out.push({ path, name: f.originalName, mediaType: f.mediaType });
+    }
+    return out;
+  }
+
+  // Every part's id of a send that went out: the own-send filter and the
+  // quote trigger (A7).
+  function markSent(userId: string, result: { id: string; ids?: string[] }) {
+    const ring = deps.sent(userId);
+    for (const id of result.ids ?? [result.id]) ring.add(id);
+  }
+
   // An agent's send in the chat log, or its echo, logged first, marked as
   // the agent's.
   // The message already went out: a log that cannot be written never fails
@@ -275,51 +338,131 @@ export function createWhatsAppReplies(
       return { ok: true, messages };
     },
 
-    async reply(agentId, routeId, text) {
-      const agent = deps.agent(agentId);
-      // The row's member: the agent's manager, or an office owner who routed
-      // a chat to it (task 0b53ff37).
-      const userId = deps.routes.rowMember(agentId, routeId);
-      const route = userId ? deps.routes.get(userId, routeId) : null;
-      if (!agent || !userId || !route || route.agentId !== agentId)
-        return notFound;
-      if (
-        typeof text !== "string" ||
-        text.trim() === "" ||
-        text.length > WHATSAPP_REPLY_MAX_CHARS
-      )
-        return {
-          ok: false,
-          status: 400,
-          code: "invalid_text",
-          error: `text must be 1 to ${WHATSAPP_REPLY_MAX_CHARS} characters`,
-        };
-      const problem = route.dead ?? deps.routes.check(userId, route);
-      // A failure of the policy core is a 500 with its code, never "dead".
-      if (isPolicyFailure(problem)) return uncheckedRoute(problem);
-      if (problem) return { ok: false, ...routeDead };
-      if (route.sendDirect === true) {
+    async reply(agentId, routeId, text, files) {
+      // The checks up to the cap, in order. Run again after the files are
+      // copied: the row, the agent and the cap as they are then decide.
+      const gate = ():
+        | WhatsAppReplyFailure
+        | {
+            ok: true;
+            userId: string;
+            route: WhatsAppRoute;
+            text: string;
+            paths: string[];
+          } => {
+        const agent = deps.agent(agentId);
+        // The row's member: the agent's manager, or an office owner who
+        // routed a chat to it (task 0b53ff37).
+        const userId = deps.routes.rowMember(agentId, routeId);
+        const route = userId ? deps.routes.get(userId, routeId) : null;
+        if (!agent || !userId || !route || route.agentId !== agentId)
+          return notFound;
+        if (
+          typeof text !== "string" ||
+          text.trim() === "" ||
+          text.length > WHATSAPP_REPLY_MAX_CHARS
+        )
+          return {
+            ok: false,
+            status: 400,
+            code: "invalid_text",
+            error: `text must be 1 to ${WHATSAPP_REPLY_MAX_CHARS} characters`,
+          };
+        const field = replyFilesField(files, WHATSAPP_FILES);
+        if (!field.ok) return field;
+        const notAllowed = filesNotAllowed(agent, field.paths);
+        if (notAllowed) return notAllowed;
+        const problem = route.dead ?? deps.routes.check(userId, route);
+        // A failure of the policy core is a 500 with its code, never "dead".
+        if (isPolicyFailure(problem)) return uncheckedRoute(problem);
+        if (problem) return { ok: false, ...routeDead };
+        const capped = overCap(userId, route);
+        if (capped) return capped;
+        return { ok: true, userId, route, text, paths: field.paths };
+      };
+
+      // The cap of the row's mode, read now: a draft cap or a send cap.
+      const recentSends = (userId: string) => {
         const key = `${userId}\n${routeId}`;
         const now = deps.now();
         const recent = (directSends.get(key) ?? []).filter(
           (t) => now - t < WHATSAPP_DIRECT_SENDS_WINDOW_MS,
         );
         directSends.set(key, recent);
-        if (recent.length >= WHATSAPP_DIRECT_SENDS_MAX)
-          return {
-            ok: false,
-            status: 429,
-            code: "too_many_sends",
-            error: `at most ${WHATSAPP_DIRECT_SENDS_MAX} messages to one row in ${WHATSAPP_DIRECT_SENDS_WINDOW_MS / 60_000} minutes; wait before you send again`,
-          };
+        return recent;
+      };
+      const overCap = (
+        userId: string,
+        route: WhatsAppRoute,
+      ): WhatsAppReplyFailure | null => {
+        if (route.sendDirect === true)
+          return recentSends(userId).length >= WHATSAPP_DIRECT_SENDS_MAX
+            ? {
+                ok: false,
+                status: 429,
+                code: "too_many_sends",
+                error: `at most ${WHATSAPP_DIRECT_SENDS_MAX} messages to one row in ${WHATSAPP_DIRECT_SENDS_WINDOW_MS / 60_000} minutes; wait before you send again`,
+              }
+            : null;
+        const open = deps.asks
+          .listForAgent(agentId)
+          .filter(
+            (e) =>
+              e.messaging?.app === WHATSAPP_APP &&
+              e.messaging.routeId === routeId,
+          ).length;
+        return open >= WHATSAPP_DRAFTS_PER_ROUTE_MAX
+          ? {
+              ok: false,
+              status: 429,
+              code: "too_many_drafts",
+              error: `at most ${WHATSAPP_DRAFTS_PER_ROUTE_MAX} replies to one row wait for the member`,
+            }
+          : null;
+      };
+
+      let checked = gate();
+      if (!checked.ok) return checked;
+      let attachments: Attachment[] = [];
+      if (checked.paths.length > 0) {
+        const taken = await takeReplyFiles(
+          deps,
+          agentId,
+          checked.paths,
+          WHATSAPP_FILES,
+          notFound,
+        );
+        if (!taken.ok) return taken;
+        attachments = taken.files;
+        // The copy took time: every check and the cap as they are now
+        // decide, with no wait from here to the draft or the count of the
+        // try.
+        checked = gate();
+        if (!checked.ok) return checked;
+      }
+      const { userId, route } = checked;
+
+      if (route.sendDirect === true) {
+        const key = `${userId}\n${routeId}`;
         // A try counts: one that failed may still have gone out. Not linked
         // is the exception: that answer comes before the bridge.
-        recent.push(now);
-        const outgoing = whatsappOutgoingText(text, route.prefix);
+        const now = deps.now();
+        recentSends(userId).push(now);
+        const sendFiles = bridgeFiles(agentId, attachments);
+        if (!sendFiles)
+          return {
+            ok: false,
+            status: 502,
+            code: "messaging_send_failed",
+            error:
+              "Isomux could not read the copy of a file, so nothing went out. Try again.",
+          };
+        const outgoing = whatsappOutgoingText(checked.text, route.prefix);
         const result = await deps.supervisor.send(userId, {
           requestId: randomUUID(),
           chat: route.chat,
           text: outgoing,
+          ...(sendFiles.length > 0 ? { files: sendFiles } : {}),
         });
         if (!result.ok) {
           // The map's list: another call may have pruned it meanwhile.
@@ -329,30 +472,20 @@ export function createWhatsAppReplies(
           return { ok: false, ...sendError(result.reason, "message") };
         }
         // The own-send filter and the quote trigger (A7).
-        deps.sent(userId).add(result.id);
+        markSent(userId, result);
         logSend(userId, route.chat, result.id, outgoing);
         return { ok: true, sent: true };
       }
-      const open = deps.asks
-        .listForAgent(agentId)
-        .filter(
-          (e) =>
-            e.messaging?.app === WHATSAPP_APP &&
-            e.messaging.routeId === routeId,
-        ).length;
-      if (open >= WHATSAPP_DRAFTS_PER_ROUTE_MAX)
-        return {
-          ok: false,
-          status: 429,
-          code: "too_many_drafts",
-          error: `at most ${WHATSAPP_DRAFTS_PER_ROUTE_MAX} replies to one row wait for the member`,
-        };
       const made = deps.asks.create({
         agentId,
         memberUserId: userId,
-        prompt: draftPrompt(route.name, text),
+        prompt: draftPrompt(route.name, checked.text),
         options: [WHATSAPP_SEND_OPTION, WHATSAPP_DONT_SEND_OPTION],
-        messaging: { app: WHATSAPP_APP, routeId, text },
+        // The card shows the copies, and the Send sends them.
+        ...(attachments.length > 0
+          ? { affordances: { readFiles: attachments } }
+          : {}),
+        messaging: { app: WHATSAPP_APP, routeId, text: checked.text },
       });
       if (!made.ok)
         return {
@@ -443,20 +576,36 @@ export function createWhatsAppReplies(
           maybeOut,
         );
 
-      // A4: the ask id is the request id, so the bridge sends a retry once.
+      // The files the card showed: the copies made with the draft.
+      const sendFiles = bridgeFiles(entry.agentId, entry.readFiles ?? []);
+      if (!sendFiles)
+        return refusedSendAnswer(
+          "WhatsApp",
+          label,
+          "one of its files is gone from the office",
+          {
+            code: "messaging_files_gone",
+            reason: "one of the reply's files is gone from the office.",
+          },
+          maybeOut,
+        );
+
+      // A4: the ask id is the request id, so the bridge sends a retry once
+      // (with files, each part once).
       const outgoing = whatsappOutgoingText(draft.text, route.prefix);
       beforeSend();
       const result = await deps.supervisor.send(userId, {
         requestId: entry.id,
         chat: route.chat,
         text: outgoing,
+        ...(sendFiles.length > 0 ? { files: sendFiles } : {}),
       });
       if (!result.ok)
         return { kind: "fail", ...sendError(result.reason, "reply") };
       // The ask key first: it is the guard against a second send. The
-      // message id feeds the own-send filter and the quote trigger (A7).
+      // message ids feed the own-send filter and the quote trigger (A7).
       ring.add(sentAskKey(entry.id));
-      ring.add(result.id);
+      markSent(userId, result);
       logSend(userId, route.chat, result.id, outgoing);
       return {
         kind: "deliver",

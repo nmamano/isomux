@@ -198,8 +198,8 @@ export function refusedSendAnswer(
   };
 }
 
-// The body of a reply: text, and on Discord the channel, the message it
-// answers and the paths of its files. Unchecked: each app checks its own
+// The body of a reply: text, the paths of its files, and on Discord the
+// channel and the message it answers. Unchecked: each app checks its own
 // fields.
 export interface MessagingReplyBody {
   text?: unknown;
@@ -299,17 +299,6 @@ export function createMessagingReplies(
       const app = deps.routeApp(agentId, routeId);
       if (app === null) return notFound;
       if (app === "discord") return deps.discord.reply(agentId, routeId, body);
-      // An empty list sends nothing more; any other files would be dropped.
-      if (
-        body.files !== undefined &&
-        !(Array.isArray(body.files) && body.files.length === 0)
-      )
-        return {
-          ok: false,
-          status: 400,
-          code: "invalid_field",
-          error: "files are for Discord routes only",
-        };
       if (app === "telegram")
         return deps.telegram.reply(agentId, routeId, body);
       if (body.channelId !== undefined || body.replyTo !== undefined)

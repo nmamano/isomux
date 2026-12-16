@@ -136,40 +136,27 @@ describe("messaging replies: the dispatch", () => {
     expect(calls.filter((c) => c.startsWith("whatsapp"))).toEqual([]);
   });
 
-  // Task cf48e9d0: files are Discord's. A WhatsApp or Telegram route
-  // refuses a list with files, or a files field that is not a list, so no
-  // file is dropped without a word; an empty list sends nothing more and
-  // passes.
-  it("a WhatsApp or Telegram route with files is 400 invalid_field and its app is not asked; an empty list passes; Discord gets its files as sent", async () => {
+  // Task 7ba3ea5d: every app takes files and checks them itself, so the
+  // routing passes the field as sent, whatever it holds.
+  it("each app gets its route's files as sent, a list or not, and checks them itself", async () => {
     const { calls, replies } = harness();
-    for (const routeId of ["r_1", "t_1"])
-      for (const files of [["shot.png"], ["a.png", "b.png"], "shot.png"]) {
-        const r = await replies.reply("agent-a", routeId, {
-          text: "hi",
-          files,
-        });
-        expect({
-          routeId,
-          files,
-          outcome: r.ok ? "ok" : `${r.status} ${r.code}`,
-        }).toEqual({
-          routeId,
-          files,
-          outcome: "400 invalid_field",
-        });
-      }
-    expect(calls.filter((c) => !c.startsWith("routeApp"))).toEqual([]);
-    for (const routeId of ["r_1", "t_1"])
-      expect(
-        (await replies.reply("agent-a", routeId, { text: "hi", files: [] })).ok,
-      ).toBe(true);
-    const discordBody = { text: "hi", files: ["shot.png", "notes.txt"] };
-    expect((await replies.reply("agent-a", "d_1", discordBody)).ok).toBe(true);
-    expect(calls.filter((c) => !c.startsWith("routeApp"))).toEqual([
-      `whatsapp.reply agent-a r_1 ${JSON.stringify({ text: "hi", files: [] })}`,
-      `telegram.reply agent-a t_1 ${JSON.stringify({ text: "hi", files: [] })}`,
-      `discord.reply agent-a d_1 ${JSON.stringify(discordBody)}`,
-    ]);
+    const bodies = [
+      { text: "hi", files: ["shot.png", "notes.txt"] },
+      { text: "hi", files: "shot.png" },
+      { text: "hi", files: [] },
+    ];
+    for (const routeId of ["r_1", "t_1", "d_1"])
+      for (const body of bodies)
+        expect((await replies.reply("agent-a", routeId, body)).ok).toBe(true);
+    const app = { r_1: "whatsapp", t_1: "telegram", d_1: "discord" };
+    expect(calls.filter((c) => !c.startsWith("routeApp"))).toEqual(
+      (["r_1", "t_1", "d_1"] as const).flatMap((routeId) =>
+        bodies.map(
+          (body) =>
+            `${app[routeId]}.reply agent-a ${routeId} ${JSON.stringify(body)}`,
+        ),
+      ),
+    );
   });
 
   it("a draft's answer goes to its own app; a draft of an app this release does not know never reaches Discord", async () => {
