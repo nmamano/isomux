@@ -12,7 +12,6 @@ import { useAppState, useTheme } from "../../store.tsx";
 import { roomPaletteIndex } from "../grid.ts";
 import { hospitalColors } from "./hospital/palette.ts";
 import { isRoomTint, tintSceneVars } from "./tint.ts";
-import { homeLookOf, homeSceneVars, type HomeLook } from "./home/look.ts";
 import { FirstAidCabinet, HospitalProps, Wainscot } from "./hospital/props.tsx";
 import {
   FramedLandscape,
@@ -28,8 +27,7 @@ import {
 //
 // Adding a preset is: one entry in ROOM_PRESETS, one id in
 // shared/room-skins.ts, its name in the four languages, and its tile drawing in
-// ui/components/RoomDecorPicker.tsx. The home looks (home/) also replace the
-// desks with furniture, which the scene draws from the skin itself.
+// ui/components/RoomDecorPicker.tsx.
 
 /** The two room-dependent defaults: the sill alternates between the trailing
  *  plant and the blossom jar from room to room, and hospital rooms alternate
@@ -38,18 +36,6 @@ interface PresetContext {
   blossom: boolean;
   hospitalIndex: number;
 }
-
-const HOME_PRESET = (ctx: PresetContext): ResolvedRoomDecor => ({
-  walls: "office",
-  curtains: "none",
-  sill: ctx.blossom ? "blossom" : "trailing",
-  wallArt: "neon",
-  trim: "none",
-  cabinet: "none",
-  floorPlant: "plant",
-  ward: "none",
-  pet: "shown",
-});
 
 export const ROOM_PRESETS: Record<
   RoomSkin,
@@ -78,11 +64,6 @@ export const ROOM_PRESETS: Record<
     ward: "beds",
     pet: "none",
   }),
-  // The home looks draw their furniture from the skin itself (home/), so
-  // their decor is the office's: the room's own palette, the neon, the plant.
-  den: HOME_PRESET,
-  kitchen: HOME_PRESET,
-  living: HOME_PRESET,
 };
 
 function presetContext(roomId: string, rooms: RoomWire[]): PresetContext {
@@ -136,31 +117,13 @@ export function useCurrentRoomDecor(): ResolvedRoomDecor {
   return resolveRoomDecor(room, rooms);
 }
 
-/** The skin the scene is being drawn in right now; the lobby draws the
- *  office. */
-export function useCurrentRoomSkin(): RoomSkin {
-  const { currentRoomId, rooms, lobbyOpen } = useAppState();
-  const room = rooms.find((r) => r.id === currentRoomId);
-  if (lobbyOpen || !room || room.type === "lobby") return DEFAULT_ROOM_SKIN;
-  return effectiveRoomSkin(room);
-}
-
-/** The home look the scene is drawn in right now, or null for desks. */
-export function useCurrentHomeLook(): HomeLook | null {
-  return homeLookOf(useCurrentRoomSkin());
-}
-
 /** The scene palette's variable overrides for a `walls` choice. The office
- *  palette is the theme's own, so it overrides nothing; under a home look the
- *  theme choice is the look's own walls and floor. A tint wins over both. */
+ *  palette is the theme's own, so it overrides nothing. */
 export function sceneVarsFor(
   walls: ResolvedRoomDecor["walls"],
   themeId: string,
-  look: HomeLook | null = null,
-  mode: "dark" | "light" = "dark",
 ): Record<string, string> {
-  if (isRoomTint(walls)) return tintSceneVars(walls, themeId);
-  return look ? homeSceneVars(look, mode) : {};
+  return isRoomTint(walls) ? tintSceneVars(walls, themeId) : {};
 }
 
 /** The scene container's variable overrides for the current room. Spread into
@@ -168,9 +131,8 @@ export function sceneVarsFor(
  *  scene - the tab bar, the HUD, the panels - is touched. */
 export function useRoomSkinVars(): Record<string, string> {
   const { walls } = useCurrentRoomDecor();
-  const { theme, mode } = useTheme();
-  const look = useCurrentHomeLook();
-  return sceneVarsFor(walls, theme, look, mode);
+  const { theme } = useTheme();
+  return sceneVarsFor(walls, theme);
 }
 
 /** The wall pieces a room's decor hangs, in scene coordinates. Mounted last

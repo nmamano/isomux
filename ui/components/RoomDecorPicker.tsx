@@ -34,9 +34,6 @@ import {
   sceneVarsFor,
 } from "../office/skins/index.tsx";
 import { HospitalProps } from "../office/skins/hospital/props.tsx";
-import { HomeTileRoom } from "../office/skins/home/HomeRoom.tsx";
-import { HomeTileDrawing } from "../office/skins/home/HomeSpot.tsx";
-import { homeLookOf } from "../office/skins/home/look.ts";
 import { NeonSign, RoomNamePlate, WindowPlant } from "../office/Floor.tsx";
 import { BlossomJar, CornerPlant, PlantDefs } from "../office/plants.tsx";
 import { PetCorner, PetDefs, drawnPet } from "../office/RoomProps.tsx";
@@ -113,7 +110,6 @@ const SHARED = {
   blossom: "room-decor-blossom",
   floorPlant: "room-decor-floor-plant",
   ward: "room-decor-ward",
-  neon: "room-decor-neon",
 } as const;
 
 /** The id of the shared drawing of a pet, by the pair the scene draws. */
@@ -158,9 +154,6 @@ function SharedDefs({ pets }: { pets: RoomPet[] }) {
         <g id={SHARED.ward}>
           <HospitalProps />
         </g>
-        <g id={SHARED.neon}>
-          <NeonSign color={TILE_NEON} />
-        </g>
         {[...ids].map(([id, pet]) => (
           <g key={id} id={id}>
             <PetCorner pet={pet} defs={false} />
@@ -174,26 +167,22 @@ function SharedDefs({ pets }: { pets: RoomPet[] }) {
 function Thumb({
   box,
   walls,
-  skin,
   size,
   children,
 }: {
   box: Box;
   walls: ResolvedRoomDecor["walls"];
-  // The preset the tile is drawn under: a home look brings its own walls and
-  // floor.
-  skin: RoomSkin;
   size: { width: number; height: number };
   children?: ReactNode;
 }) {
-  const { theme, mode } = useTheme();
+  const { theme } = useTheme();
   return (
     <svg
       aria-hidden="true"
       width={size.width}
       height={size.height}
       viewBox={box.join(" ")}
-      style={sceneVarsFor(walls, theme, homeLookOf(skin), mode)}
+      style={sceneVarsFor(walls, theme)}
     >
       <Shared id={SHARED.base} />
       {children}
@@ -232,7 +221,7 @@ function SlotDrawing<S extends Exclude<RoomDecorSlot, "pet">>({
     case "wallArt":
       if (value === "name") return <RoomNamePlate name={roomName} />;
       return value === "neon" ? (
-        <Shared id={SHARED.neon} />
+        <NeonSign color={TILE_NEON} />
       ) : (
         <DecorWallPieces
           decor={{
@@ -261,20 +250,14 @@ function SlotDrawing<S extends Exclude<RoomDecorSlot, "pet">>({
 function RoomDrawing({
   decor,
   roomName,
-  skin,
 }: {
   decor: ResolvedRoomDecor;
   roomName: string;
-  skin: RoomSkin;
 }) {
-  const home = homeLookOf(skin);
-  const { mode } = useTheme();
   return (
     <>
-      {home && <HomeTileRoom look={home} dark={mode === "dark"} />}
-      {home && <HomeTileDrawing look={home} />}
       <DecorWallPieces decor={decor} />
-      {decor.wallArt === "neon" && <Shared id={SHARED.neon} />}
+      {decor.wallArt === "neon" && <NeonSign color={TILE_NEON} />}
       {decor.wallArt === "name" && <RoomNamePlate name={roomName} />}
       <SlotDrawing slot="sill" value={decor.sill} roomName={roomName} />
       <SlotDrawing slot="ward" value={decor.ward} roomName={roomName} />
@@ -297,9 +280,6 @@ const PRESET_KEY: Record<
 > = {
   office: "office.skin.office",
   hospital: "office.skin.hospital",
-  den: "office.skin.den",
-  kitchen: "office.skin.kitchen",
-  living: "office.skin.living",
 };
 
 const SPECIES_KEY: Record<
@@ -470,13 +450,8 @@ export const RoomDecorPicker = memo(function RoomDecorPicker({
             selected: look.skin === skin,
             select: () => onChange(pickPreset(look, skin)),
             picture: (
-              <Thumb
-                box={ROOM_BOX}
-                walls={drawn.walls}
-                skin={skin}
-                size={PRESET_TILE}
-              >
-                <RoomDrawing decor={drawn} roomName={room.name} skin={skin} />
+              <Thumb box={ROOM_BOX} walls={drawn.walls} size={PRESET_TILE}>
+                <RoomDrawing decor={drawn} roomName={room.name} />
               </Thumb>
             ),
           };
@@ -502,7 +477,6 @@ export const RoomDecorPicker = memo(function RoomDecorPicker({
                       ? (value as ResolvedRoomDecor["walls"])
                       : decor.walls
                   }
-                  skin={look.skin}
                   size={TILE}
                 >
                   <SlotDrawing slot={s} value={value} roomName={room.name} />
@@ -521,14 +495,7 @@ export const RoomDecorPicker = memo(function RoomDecorPicker({
             label: t("office.decor.none"),
             selected: decor.pet === "none",
             select: () => onChange(pickDecor(look, "pet", "none")),
-            picture: (
-              <Thumb
-                box={PET_BOX}
-                walls={decor.walls}
-                skin={look.skin}
-                size={TILE}
-              />
-            ),
+            picture: <Thumb box={PET_BOX} walls={decor.walls} size={TILE} />,
           },
           ...PET_SPECIES.map((species) => ({
             id: species,
@@ -542,12 +509,7 @@ export const RoomDecorPicker = memo(function RoomDecorPicker({
                 }),
               ),
             picture: (
-              <Thumb
-                box={PET_BOX}
-                walls={decor.walls}
-                skin={look.skin}
-                size={TILE}
-              >
+              <Thumb box={PET_BOX} walls={decor.walls} size={TILE}>
                 <Shared id={petId({ species, coat: 0 })} />
               </Thumb>
             ),
@@ -567,12 +529,7 @@ export const RoomDecorPicker = memo(function RoomDecorPicker({
               select: () =>
                 onChange(pickPet(look, { species: pet.species, coat })),
               picture: (
-                <Thumb
-                  box={PET_BOX}
-                  walls={decor.walls}
-                  skin={look.skin}
-                  size={TILE}
-                >
+                <Thumb box={PET_BOX} walls={decor.walls} size={TILE}>
                   <Shared id={petId({ species: pet.species, coat })} />
                 </Thumb>
               ),

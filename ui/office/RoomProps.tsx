@@ -1,7 +1,5 @@
 import { memo, useState, type ReactElement } from "react";
 import { SCENE_W, SCENE_H, VB_X, VB_Y } from "./grid.ts";
-import { HomeProps } from "./skins/home/HomeRoom.tsx";
-import type { HomeLook } from "./skins/home/look.ts";
 import { CornerPlant } from "./plants.tsx";
 import {
   DEFAULT_ROOM_PET,
@@ -15,11 +13,7 @@ import { useAppState } from "../store.tsx";
 import { apiFetch } from "../api.ts";
 import type { RoomRenameReq } from "../../shared/contract-shapes.ts";
 import { PetPicker } from "./PetPicker.tsx";
-import {
-  DecorProps,
-  useCurrentHomeLook,
-  useCurrentRoomDecor,
-} from "./skins/index.tsx";
+import { DecorProps, useCurrentRoomDecor } from "./skins/index.tsx";
 import type { ResolvedRoomDecor } from "../../shared/room-decor.ts";
 
 // Every sleeper is drawn curled on the cushion, centred on (0,0), facing left,
@@ -685,7 +679,6 @@ export function RoomProps() {
   const [picker, setPicker] = useState<{ x: number; y: number } | null>(null);
   const pet = room?.pet ?? null;
   const { ward, floorPlant, pet: petShown } = useCurrentRoomDecor();
-  const look = useCurrentHomeLook();
 
   // No optimistic write: the room projection broadcasts room_pet_updated to
   // every client, so the scene repaints from the same event everyone else gets.
@@ -705,7 +698,6 @@ export function RoomProps() {
       <PropsScene
         pet={pet}
         ward={ward}
-        look={look}
         floorPlant={floorPlant}
         petShown={petShown}
         onPetClick={(x, y) => setPicker({ x, y })}
@@ -730,14 +722,12 @@ export function RoomProps() {
 const PropsScene = memo(function PropsScene({
   pet,
   ward,
-  look,
   floorPlant,
   petShown,
   onPetClick,
 }: {
   pet: RoomPet | null;
   ward: ResolvedRoomDecor["ward"];
-  look: HomeLook | null;
   floorPlant: ResolvedRoomDecor["floorPlant"];
   petShown: ResolvedRoomDecor["pet"];
   onPetClick: (x: number, y: number) => void;
@@ -753,7 +743,6 @@ const PropsScene = memo(function PropsScene({
       {/* The ward furniture, when the room has it. First in the props layer,
           so the plant and the pet below stay in front of it. */}
       <DecorProps ward={ward} />
-      <HomeProps look={look} />
 
       {/* Potted plant - west corner of office. Drawn in ui/office/plants.tsx,
           which the window plant and the desk plants also draw from. */}

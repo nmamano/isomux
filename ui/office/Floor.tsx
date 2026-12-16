@@ -26,12 +26,7 @@ import {
   PlantDefs,
 } from "./plants.tsx";
 import { useAppState } from "../store.tsx";
-import {
-  DecorWalls,
-  useCurrentHomeLook,
-  useCurrentRoomDecor,
-} from "./skins/index.tsx";
-import { HomeFloor, HomeWalls } from "./skins/home/HomeRoom.tsx";
+import { DecorWalls, useCurrentRoomDecor } from "./skins/index.tsx";
 import {
   DOOR_LABEL_SIZE,
   fitDoorLabel,
@@ -64,7 +59,6 @@ const VB = `${VB_X} ${VB_Y} ${SCENE_W} ${SCENE_H}`;
 // desk8Cable: the cable belongs to the desk at slot 8, so a room without
 // that desk shows no cable.
 export function Floor({ desk8Cable = true }: { desk8Cable?: boolean }) {
-  const look = useCurrentHomeLook();
   // Floor diamond matches wall bottom edges (2:1 isometric ratio):
   // back=(120,40), left=(-355,277.5), right=(595,277.5), front=(120,515)
   const backX = FLOOR_BACK_X,
@@ -233,14 +227,12 @@ export function Floor({ desk8Cable = true }: { desk8Cable?: boolean }) {
     >
       {slabs}
       {tiles}
-      <HomeFloor look={look} />
 
       {/* Desk 8's cable: out from under the desk, across to the lip, over
           the side of the slab and off the edge of the world. Each run is a
           dark body under a thin offset highlight, which is what makes a
           stroke read as a round cable rather than a drawn line. */}
-      {/* A home place has no desk, so no cable. */}
-      {desk8Cable && !look && (
+      {desk8Cable && (
         <g aria-hidden="true">
           <path
             d={cableFloor}
@@ -1047,7 +1039,6 @@ export function Walls({
   const roomIndex = rooms.findIndex((r) => r.id === currentRoomId);
   const roomName = rooms[roomIndex]?.name ?? "";
   const { sill, wallArt } = useCurrentRoomDecor();
-  const homeLook = useCurrentHomeLook();
   const neon = NEON_COLORS[roomPaletteIndex(roomIndex, NEON_COLORS.length)];
   const [now, setNow] = useState(new Date());
   useEffect(() => {
@@ -1753,7 +1744,6 @@ export function Walls({
           sibling - a band along the bottom of a wall must not paint over a door
           swinging out of it. */}
       <DecorWalls />
-      <HomeWalls look={homeLook} />
     </svg>
   );
 }
