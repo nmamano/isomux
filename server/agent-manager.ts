@@ -7079,7 +7079,10 @@ export function createAgentManager(deps: ManagerDeps) {
       return await Promise.race([
         p.then((value) => ({ timedOut: false as const, value })),
         new Promise<{ timedOut: true }>((resolve) => {
-          timer = setTimeout(() => resolve({ timedOut: true }), preSessionWaitMs);
+          timer = setTimeout(
+            () => resolve({ timedOut: true }),
+            preSessionWaitMs,
+          );
         }),
       ]);
     } finally {
@@ -7190,7 +7193,10 @@ export function createAgentManager(deps: ManagerDeps) {
           if (continues.size > 0) {
             drainQueueItems(agentId, managed, continues);
             const entry = managed.info.userId
-              ? fallbackState().entry(managed.info.userId, managed.info.agentType)
+              ? fallbackState().entry(
+                  managed.info.userId,
+                  managed.info.agentType,
+                )
               : null;
             if (entry) armLimitResume(agentId, managed, entry.until);
           }
