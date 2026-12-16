@@ -96,6 +96,8 @@ export type ComputerActResult =
       // Only on `scroll` (shared/computer-protocol.ts ComputerResult).
       moved?: boolean;
       overlap?: boolean;
+      // Only on `drag`.
+      changed?: boolean;
     }
   | { ok: false; status: number; code: string; error: string };
 
@@ -418,6 +420,11 @@ export class ComputerService {
       action === "scroll" && typeof v.moved === "boolean" ? v.moved : undefined;
     const overlap =
       moved === true && typeof v.overlap === "boolean" ? v.overlap : undefined;
+    // Only a drag tells whether the window changed.
+    const changed =
+      action === "drag" && typeof v.changed === "boolean"
+        ? v.changed
+        : undefined;
     const outdated = action === "apps" ? this.outdatedComputers(member) : [];
     return {
       ok: true,
@@ -429,6 +436,7 @@ export class ComputerService {
       ...(detail !== undefined ? { detail } : {}),
       ...(moved !== undefined ? { moved } : {}),
       ...(overlap !== undefined ? { overlap } : {}),
+      ...(changed !== undefined ? { changed } : {}),
       ...(image ? { png: image } : {}),
       ...(outdated.length ? { outdatedComputers: outdated } : {}),
     };

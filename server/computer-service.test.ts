@@ -880,3 +880,81 @@ test("a scroll's moved and overlap reach the agent only as booleans, overlap onl
     expect([answer, await act(body, answer)]).toEqual([answer, want]);
   t.stop();
 });
+
+test("a drag reaches the computer with only its fields, and its changed reaches the agent only as a boolean, only on a drag", async () => {
+  const t = setup();
+  const s = t.online("m1");
+  // The start and end, by element or pixels; the driver's own drag fields
+  // (button, duration, steps, raw coordinates) are dropped.
+  for (const [body, want] of [
+    [
+      {
+        window: 42,
+        element: "s00000001:2",
+        toX: 10,
+        toY: 20,
+        button: "right",
+        duration_ms: 1,
+        steps: 2,
+        from_x: 3,
+        delivery_mode: "foreground",
+      },
+      { window: 42, element: "s00000001:2", toX: 10, toY: 20 },
+    ],
+    [
+      { window: 42, x: 1, y: 2, toElement: "s00000001:3", to_x: 9, pid: 7140 },
+      { window: 42, x: 1, y: 2, toElement: "s00000001:3" },
+    ],
+  ] as const) {
+    const pending = t.service.act("m1", agent, { action: "drag", ...body });
+    await s.answer({ ok: true, detail: "d" });
+    expect((await pending).ok).toBe(true);
+    const call = s.calls().at(-1)!;
+    expect([call.action, call.args]).toEqual(["drag", want]);
+  }
+  const act = async (body: Record<string, unknown>, answer: Frame) => {
+    const pending = t.service.act("m1", agent, body);
+    await s.answer({ ok: true, detail: "d", ...answer });
+    const result = await pending;
+    expect(result.ok).toBe(true);
+    return result.ok
+      ? {
+          changed: (result as { changed?: unknown }).changed,
+          moved: result.moved,
+        }
+      : undefined;
+  };
+  const drag = { action: "drag", window: 1, x: 1, y: 1, toX: 2, toY: 2 };
+  const scroll = { action: "scroll", window: 1, direction: "up" };
+  const cases: [
+    Record<string, unknown>,
+    Frame,
+    { changed?: unknown; moved?: boolean },
+  ][] = [
+    [drag, { changed: true }, { changed: true, moved: undefined }],
+    [drag, { changed: false }, { changed: false, moved: undefined }],
+    [drag, {}, { changed: undefined, moved: undefined }],
+    // Not a boolean.
+    [drag, { changed: "yes" }, { changed: undefined, moved: undefined }],
+    // A scroll's moved is not a drag's.
+    [drag, { moved: true }, { changed: undefined, moved: undefined }],
+    // Not a drag.
+    [
+      scroll,
+      { changed: true, moved: true },
+      { changed: undefined, moved: true },
+    ],
+    [
+      { action: "click", window: 1, x: 1, y: 1 },
+      { changed: false },
+      { changed: undefined, moved: undefined },
+    ],
+  ];
+  for (const [body, answer, want] of cases)
+    expect([body, answer, await act(body, answer)]).toEqual([
+      body,
+      answer,
+      want,
+    ]);
+  t.stop();
+});

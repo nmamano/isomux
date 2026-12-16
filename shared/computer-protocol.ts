@@ -30,6 +30,7 @@ export const COMPUTER_ACTIONS = [
   "type",
   "key",
   "scroll",
+  "drag",
 ] as const;
 export type ComputerAction = (typeof COMPUTER_ACTIONS)[number];
 
@@ -48,6 +49,8 @@ export const COMPUTER_ACTION_FIELDS: Record<ComputerAction, readonly string[]> =
     type: ["window", "element", "text"],
     key: ["window", "element", "keys"],
     scroll: ["window", "element", "x", "y", "direction", "amount"],
+    // The start is element or x,y; the end is toElement or toX,toY.
+    drag: ["window", "element", "x", "y", "toElement", "toX", "toY"],
   };
 
 export interface ComputerAgent {
@@ -96,6 +99,9 @@ export type ComputerResult =
       // Only with moved: true. Some content stayed in view, at a new place;
       // false means the scroll may have skipped content.
       overlap?: boolean;
+      // Only on `drag`, when the companion could tell: the window looks
+      // different after the drag.
+      changed?: boolean;
     }
   | { kind: "result"; id: string; ok: false; code: string; error: string };
 

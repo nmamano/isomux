@@ -1,5 +1,5 @@
 // One office call -> checks -> at most one Cua Driver input call (a scroll
-// also reads the window before and after, for the scroll check). Every check
+// and a drag also read the window before and after, for their check). Every check
 // lives here: field validation (only the fixed fields of the action), the
 // window's own app (resolved by the companion, never taken from the office),
 // the grant decision and prompt, and the driver args.
@@ -48,10 +48,17 @@ const SCROLL_READS = 3;
 // (COMPUTER_CALL_MS): a read past it gives no `moved`, not a timed-out
 // scroll.
 const CHECK_READ_MS = 5_000;
-// The driver session of the scroll check's reads: a read in another session
-// leaves the agent's element ids and the frame of its pixel clicks as they
-// are (Cua Driver snapshot_store.rs, per-session snapshots).
-const SCROLL_CHECK_SESSION = "isomux-scroll-check";
+// The driver session of the reads that check a scroll or a drag: a read in
+// another session leaves the agent's element ids and the frame of its pixel
+// clicks as they are (Cua Driver snapshot_store.rs, per-session snapshots).
+export const CHECK_SESSION = "isomux-scroll-check";
+
+const DRAG_DETAIL = {
+  changed:
+    "The window changed. Read it to check that the drag did what you wanted.",
+  unchanged:
+    "Nothing in the window changed: the app may not take a drag there.",
+};
 
 const SCROLL_DETAIL = {
   moved: "The view moved.",
@@ -95,7 +102,8 @@ export interface CoreDeps {
   used?(agent: ComputerCall["agent"], app: string): void;
   // Tests only: PROMPT_WAIT_MS.
   promptWaitMs?: number;
-  // Tests only: SCROLL_SETTLE, the waits before the reads after a scroll.
+  // Tests only: SCROLL_SETTLE, the waits before the reads after a scroll or
+  // a drag.
   scrollSettle?: { firstMs: number; nextMs: number };
 }
 
@@ -178,8 +186,30 @@ const ELEMENT = /^(s[0-9a-f]{8}):(\d{1,6})$/;
 const IMAGES_KEPT = 4;
 
 // Each row of a snapshot, with its rectangle in pixels of that read's
-// screenshot when the driver gave one.
-type Snapshot = { window: number; rows: Map<number, PixelRect | undefined> };
+// screenshot when the driver gave one, and whether that read took a
+// screenshot (without one, the rectangles point to pixels that do not exist).
+type Snapshot = {
+  window: number;
+  rows: Map<number, PixelRect | undefined>;
+  screenshot: boolean;
+};
+
+// A read of the window for the drag check: its rows and its screenshot.
+type View = { rows: ScrollRow[]; png?: string };
+
+// The same rows and the same screenshot bytes (or no screenshot in both).
+const sameView = (a: View, b: View) =>
+  sameRows(a.rows, b.rows) && a.png === b.png;
+
+// Whether the window changed between two reads: other rows, or both
+// screenshots and other bytes (the driver encodes equal pixels as equal
+// bytes). Undefined when the rows are the same and a screenshot is missing:
+// a canvas can change with no change in the rows.
+function viewChanged(before: View, after: View): boolean | undefined {
+  if (!sameRows(before.rows, after.rows)) return true;
+  if (before.png === undefined || after.png === undefined) return undefined;
+  return before.png !== after.png;
+}
 
 // The rows of a get_window_state read: the indexes of its markdown tree
 // ("[N] Role ..." lines), and each one's `screenshot_frame` from the
@@ -490,6 +520,62 @@ export function createCore(given: CoreDeps): Core {
     };
   }
 
+  // Where an element of the window's last read is, as a drag end: the
+  // centre of its frame, in pixels of that read's screenshot (the driver's
+  // drag takes pixels of the window's last screenshot).
+  function elementCentre(
+    window: number,
+    value: unknown,
+  ): { x: number; y: number } {
+    const [snapshot, row] = element(window, value).split(":");
+    if (lastRead.get(window) !== snapshot)
+      refuse(
+        "element_unknown",
+        "That element is not from the last state of this window. Read the window again.",
+      );
+    const read = snapshots.get(snapshot)!;
+    const frame = read.screenshot ? read.rows.get(Number(row)) : undefined;
+    if (!frame)
+      refuse(
+        "element_unplaced",
+        "That element has no position in the window's screenshot.",
+      );
+    const x = frame!.x + frame!.w / 2;
+    const y = frame!.y + frame!.h / 2;
+    // The image of that read, when it is still kept, tells whether the
+    // centre is inside it.
+    const kept = images.get(window);
+    const size =
+      kept?.snapshot === snapshot && kept.png ? pngSize(kept.png) : undefined;
+    if (x < 0 || y < 0 || (size && (x >= size.width || y >= size.height)))
+      refuse(
+        "element_unplaced",
+        "That element is outside the window's screenshot. Scroll it into view, then read the window again.",
+      );
+    return { x, y };
+  }
+
+  // One end of a drag: an element or both pixel coordinates.
+  function dragEnd(
+    window: number,
+    element: unknown,
+    x: unknown,
+    y: unknown,
+  ): { x: number; y: number } {
+    if ((element === undefined) === (x === undefined && y === undefined))
+      refuse(
+        "bad_target",
+        "Give the start as element or x and y, and the end as toElement or toX and toY.",
+      );
+    if (element !== undefined) return elementCentre(window, element);
+    if (!isCoord(x) || !isCoord(y))
+      refuse(
+        "bad_point",
+        "Each end needs both coordinates, as window pixel numbers.",
+      );
+    return { x: x as number, y: y as number };
+  }
+
   const point = (args: Record<string, unknown>) => {
     if (args.x === undefined && args.y === undefined) return undefined;
     if (!isCoord(args.x) || !isCoord(args.y))
@@ -535,7 +621,7 @@ export function createCore(given: CoreDeps): Core {
             ...base,
             tree_format: "elements",
             include_screenshot: false,
-            session: SCROLL_CHECK_SESSION,
+            session: CHECK_SESSION,
           },
           CHECK_READ_MS,
         ),
@@ -545,24 +631,64 @@ export function createCore(given: CoreDeps): Core {
     }
   }
 
-  // Reads the window after a scroll until two reads agree (at most
-  // SCROLL_READS), and compares the last one with the read before.
+  // A read of the window for the drag check: tree and screenshot, in the
+  // check session. A read with no rows (a canvas) is a good read: its
+  // screenshot decides. Undefined when the read failed or is degraded.
+  async function viewRead(base: {
+    pid: number;
+    window_id: number;
+  }): Promise<View | undefined> {
+    try {
+      const result = await deps.driver.call(
+        "get_window_state",
+        {
+          ...base,
+          tree_format: "elements",
+          include_screenshot: true,
+          session: CHECK_SESSION,
+        },
+        CHECK_READ_MS,
+      );
+      if (
+        result.isError ||
+        !result.structured ||
+        result.structured.degraded === true
+      )
+        return undefined;
+      const png = result.images.find((i) => i.mimeType === "image/png")?.data;
+      return { rows: scrollRows(result) ?? [], ...(png ? { png } : {}) };
+    } catch {
+      return undefined;
+    }
+  }
+
+  // Reads the window after an input until two reads agree (at most
+  // SCROLL_READS), and gives the last one. Undefined when a read failed.
+  async function settledRead<T>(
+    read: () => Promise<T | undefined>,
+    same: (a: T, b: T) => boolean,
+  ): Promise<T | undefined> {
+    const settle = deps.scrollSettle ?? SCROLL_SETTLE;
+    await sleep(settle.firstMs);
+    let last = await read();
+    for (let n = 1; n < SCROLL_READS && last; n++) {
+      await sleep(settle.nextMs);
+      const next = await read();
+      if (!next) return undefined;
+      const settled = same(last, next);
+      last = next;
+      if (settled) break;
+    }
+    return last;
+  }
+
+  // Compares the settled read after a scroll with the read before.
   async function scrollCheck(
     base: { pid: number; window_id: number },
     before: ScrollRow[],
     direction: ScrollDirection,
   ): Promise<ReturnType<typeof scrollEffect>> {
-    const settle = deps.scrollSettle ?? SCROLL_SETTLE;
-    await sleep(settle.firstMs);
-    let last = await checkRead(base);
-    for (let n = 1; n < SCROLL_READS && last; n++) {
-      await sleep(settle.nextMs);
-      const next = await checkRead(base);
-      if (!next) return undefined;
-      const settled = sameRows(last, next);
-      last = next;
-      if (settled) break;
-    }
+    const last = await settledRead(() => checkRead(base), sameRows);
     return last ? scrollEffect(before, last, direction) : undefined;
   }
 
@@ -755,7 +881,11 @@ export function createCore(given: CoreDeps): Core {
         )?.data;
         const rows = parseRows(result);
         if (snapshot) {
-          remember(snapshot, { window: t.window, rows });
+          remember(snapshot, {
+            window: t.window,
+            rows,
+            screenshot: captured !== undefined,
+          });
           keepRead(t.window, snapshot, captured);
         }
         // Frames only with a screenshot: with none, they point to pixels
@@ -914,6 +1044,29 @@ export function createCore(given: CoreDeps): Core {
             : effect.overlap
               ? SCROLL_DETAIL.moved
               : SCROLL_DETAIL.jumped,
+        };
+      }
+      case "drag": {
+        const from = dragEnd(t.window, args.element, args.x, args.y);
+        const to = dragEnd(t.window, args.toElement, args.toX, args.toY);
+        deps.log(`${agent.name} drags in ${name}`);
+        const before = await viewRead(base);
+        // A straight line at the driver's own speed.
+        const result = await input("drag", {
+          ...base,
+          from_x: from.x,
+          from_y: from.y,
+          to_x: to.x,
+          to_y: to.y,
+        });
+        if (!result.ok || !before) return result;
+        const after = await settledRead(() => viewRead(base), sameView);
+        const changed = after ? viewChanged(before, after) : undefined;
+        if (changed === undefined) return result;
+        return {
+          ...result,
+          changed,
+          detail: changed ? DRAG_DETAIL.changed : DRAG_DETAIL.unchanged,
         };
       }
     }

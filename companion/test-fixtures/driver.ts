@@ -28,6 +28,10 @@ export interface FakeRead {
   observations?: Record<string, unknown>[];
   degraded?: string;
   error?: boolean;
+  // The screenshot this read delivers (base64 PNG), instead of the window's.
+  png?: string;
+  // This read delivers no screenshot (Screen Recording off).
+  noScreenshot?: boolean;
 }
 
 // The 8-byte PNG signature plus a little body: enough to be "a PNG".
@@ -44,6 +48,7 @@ export const INPUT_TOOLS = new Set([
   "press_key",
   "hotkey",
   "scroll",
+  "drag",
   "launch_app",
 ]);
 
@@ -159,9 +164,14 @@ export function fakeDriver(
               : {}),
           }),
           images:
-            args.include_screenshot === false
+            args.include_screenshot === false || read?.noScreenshot
               ? []
-              : [{ mimeType: "image/png", data: w.png ?? PNG_BASE64 }],
+              : [
+                  {
+                    mimeType: "image/png",
+                    data: read?.png ?? w.png ?? PNG_BASE64,
+                  },
+                ],
         };
       }
       if (name === "list_windows") {
