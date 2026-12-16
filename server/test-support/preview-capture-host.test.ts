@@ -37,6 +37,7 @@ import {
   parseUrlProbeReply,
   URL_PROBE_ERROR_MAX,
 } from "../preview-probe.ts";
+import { encodePng, image } from "./png-fixture.ts";
 
 let scripts: string;
 let handoff: string;
@@ -250,6 +251,13 @@ describe("a member's capture", () => {
         expect(arg).not.toContain("47111");
         expect(arg).not.toContain("rig-secret-token");
       }
+      // Task 9bd377fb: the viewport is the pinned screen, in fullscreen.
+      // --window-size makes the browser shoot the top of the page, not the
+      // part a #fragment scrolled to. The office path builds the same argv.
+      // MUTANT: --window-size back (dies here).
+      expect(argv).toContain("--screen-info={0,0 1280x800}");
+      expect(argv).toContain("--start-fullscreen");
+      expect(argv.filter((a) => a.startsWith("--window-size"))).toEqual([]);
       expect(readFileSync(join(handoff, "page.mode"), "utf8").trim()).toBe(
         "600",
       );
@@ -281,6 +289,46 @@ describe("a member's capture", () => {
       if (!r.ok) throw new Error(`capture failed: ${r.error}`);
       expect(Buffer.compare(r.png, PNG_BYTES)).toBe(0);
       expect(leftovers(s)).toEqual([]);
+    } finally {
+      s.done();
+    }
+  });
+
+  // Task 9bd377fb. MUTANT: no blank check on the host path (dies: expected
+  // page_blank, got ok).
+  it("fails a one-color screenshot as page_blank, and removes the folder", async () => {
+    const file = join(scripts, "blank.png");
+    writeFileSync(file, encodePng(image(64, 48, [255, 255, 255])));
+    const browser = script("blank.sh", `${ARGS}\ncp "${file}" "$out"`);
+    const s = standIn({});
+    try {
+      const r = await capturePreviewOnHost({ url: URL_WITH_TOKEN }, s.host, {
+        findBrowser: () => browser,
+        pollMs: 10,
+      });
+      expectFail(r, "page_blank");
+      expect(leftovers(s)).toEqual([]);
+    } finally {
+      s.done();
+    }
+  });
+
+  // MUTANT: every decoded PNG called blank (dies: expected ok).
+  it("returns a screenshot with a second color as it is", async () => {
+    const png = encodePng(
+      image(64, 48, [255, 255, 255], [[0, 47, [255, 255, 254]]]),
+    );
+    const file = join(scripts, "two-color.png");
+    writeFileSync(file, png);
+    const browser = script("two-color.sh", `${ARGS}\ncp "${file}" "$out"`);
+    const s = standIn({});
+    try {
+      const r = await capturePreviewOnHost({ url: URL_WITH_TOKEN }, s.host, {
+        findBrowser: () => browser,
+        pollMs: 10,
+      });
+      if (!r.ok) throw new Error(`capture failed: ${r.error}`);
+      expect(Buffer.compare(r.png, png)).toBe(0);
     } finally {
       s.done();
     }

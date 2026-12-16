@@ -54,7 +54,8 @@ type AffordanceResult =
 
 // preview-url's richer result: async (headless-browser capture), and the
 // manager owns the per-failure `code` (invalid_request / capture_busy /
-// no_browser / unreachable / capture_failed / save_failed / capture_timeout)
+// no_browser / unreachable / capture_failed / save_failed / capture_timeout /
+// page_blank)
 // instead of the handler passing a fixed one.
 type PreviewAffordanceResult =
   | { ok: true; path: string }

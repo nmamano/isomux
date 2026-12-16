@@ -15,9 +15,10 @@
 //     Chrome). Deliberate: it converts the overwhelmingly common failure (dev
 //     server not running) into a precise `unreachable` error instead of a
 //     screenshot of Chrome's own error page. Disclosed in the agent prompt.
-//   - Past pre-flight, success means "Chrome produced a PNG" - which can be a
-//     rendered error page (e.g. the app's 500 page). Chrome's CLI exits 0 on
-//     navigation errors, so exit codes cannot distinguish those.
+//   - Past pre-flight, success means "Chrome produced a PNG of more than one
+//     color" - which can be a rendered error page (e.g. the app's 500 page).
+//     Chrome's CLI exits 0 on navigation errors, so exit codes cannot
+//     distinguish those. A one-color PNG is `page_blank`: nothing rendered.
 //   - `wait` maps to --virtual-time-budget: a best-effort render budget that
 //     fast-forwards page timers, NOT a wall-clock sleep (the CLI has no
 //     post-load sleep surface).
@@ -37,6 +38,8 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { pathToFileURL } from "url";
 import { spawn } from "child_process";
+import { inflate } from "zlib";
+import { promisify } from "util";
 import type { AgentHost } from "./agent-host.ts";
 import { NOT_READY_PATH } from "./member-hosts.ts";
 import { parseUrlProbeReply, type UrlProbeReply } from "./preview-probe.ts";
@@ -48,7 +51,8 @@ export type PreviewErrorCode =
   | "no_browser"
   | "unreachable"
   | "capture_failed"
-  | "capture_timeout";
+  | "capture_timeout"
+  | "page_blank";
 
 export interface PreviewFailure {
   ok: false;
@@ -279,6 +283,150 @@ function isCompletePng(data: Buffer): boolean {
 }
 
 const FILE_POLL_INTERVAL_MS = 100;
+const PAGE_BLANK_ERROR =
+  "the screenshot is a single color: the page did not render or shows nothing; try a larger wait";
+const inflateAsync = promisify(inflate);
+
+/**
+ * True only when `png` decodes and every pixel has the same color. A PNG this
+ * decoder cannot read is not blank.
+ */
+export async function isBlankPng(png: Uint8Array): Promise<boolean> {
+  const buf = Buffer.from(png.buffer, png.byteOffset, png.byteLength);
+  if (
+    buf.length < PNG_SIGNATURE.length ||
+    !buf.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)
+  )
+    return false;
+  let width = 0;
+  let height = 0;
+  let bpp = 0;
+  const idat: Buffer[] = [];
+  let pos = PNG_SIGNATURE.length;
+  let first = true;
+  let ended = false;
+  while (pos + 8 <= buf.length) {
+    const len = buf.readUInt32BE(pos);
+    const type = buf.toString("latin1", pos + 4, pos + 8);
+    const end = pos + 12 + len; // length, type, data, CRC
+    if (end > buf.length) return false;
+    const data = buf.subarray(pos + 8, pos + 8 + len);
+    if (first) {
+      // IHDR comes first: width, height, depth, color type, compression,
+      // filter method, interlace. Chrome writes 8-bit RGB or RGBA.
+      if (type !== "IHDR" || len !== 13) return false;
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      const colorType = data[9];
+      if (
+        data[8] !== 8 ||
+        (colorType !== 2 && colorType !== 6) ||
+        data[10] !== 0 ||
+        data[11] !== 0 ||
+        data[12] !== 0
+      )
+        return false;
+      // A host writes this file: no inflate for a size no capture can have.
+      if (width < 1 || height < 1 || width > MAX_DIM || height > MAX_DIM)
+        return false;
+      bpp = colorType === 6 ? 4 : 3;
+      first = false;
+    } else if (type === "IDAT") {
+      idat.push(data);
+    } else if (type === "IEND") {
+      ended = true;
+      break;
+    }
+    pos = end;
+  }
+  if (first || !ended || idat.length === 0) return false;
+  const stride = width * bpp;
+  const rawSize = (stride + 1) * height;
+  let raw: Buffer;
+  try {
+    raw = await inflateAsync(Buffer.concat(idat), {
+      maxOutputLength: rawSize,
+    });
+  } catch {
+    return false; // not zlib, or more data than the image holds
+  }
+  if (raw.length !== rawSize) return false;
+  return await isOneColor(raw, stride, height, bpp);
+}
+
+const ROWS_PER_YIELD = 128;
+
+// Undoes the row filters in place and stops at the first byte that differs
+// from the first pixel. Yields to the event loop between row batches: a
+// 2560x2560 shot is about 20 MB of rows.
+async function isOneColor(
+  raw: Buffer,
+  stride: number,
+  height: number,
+  bpp: number,
+): Promise<boolean> {
+  const rowLen = stride + 1;
+  // The first pixel's channels repeated over a row: what every row must hold.
+  const want = Buffer.alloc(stride);
+  for (let y = 0; y < height; y++) {
+    if (y > 0 && y % ROWS_PER_YIELD === 0) await new Promise(setImmediate);
+    const row = y * rowLen + 1;
+    const prev = y > 0 ? row - rowLen : -1;
+    if (!unfilterRow(raw, raw[row - 1], row, prev, stride, bpp)) return false;
+    if (y === 0) {
+      for (let i = 0; i < stride; i++) want[i] = raw[row + (i % bpp)];
+    }
+    if (raw.compare(want, 0, stride, row, row + stride) !== 0) return false;
+  }
+  return true;
+}
+
+// One row's PNG filter undone in place; false for an unknown filter type.
+// `prev` is the offset of the row above, -1 for the first row.
+function unfilterRow(
+  raw: Buffer,
+  filter: number,
+  row: number,
+  prev: number,
+  stride: number,
+  bpp: number,
+): boolean {
+  switch (filter) {
+    case 0:
+      return true;
+    case 1:
+      for (let i = bpp; i < stride; i++)
+        raw[row + i] = (raw[row + i] + raw[row + i - bpp]) & 0xff;
+      return true;
+    case 2:
+      if (prev < 0) return true;
+      for (let i = 0; i < stride; i++)
+        raw[row + i] = (raw[row + i] + raw[prev + i]) & 0xff;
+      return true;
+    case 3:
+      for (let i = 0; i < stride; i++) {
+        const a = i >= bpp ? raw[row + i - bpp] : 0;
+        const b = prev >= 0 ? raw[prev + i] : 0;
+        raw[row + i] = (raw[row + i] + ((a + b) >> 1)) & 0xff;
+      }
+      return true;
+    case 4:
+      for (let i = 0; i < stride; i++) {
+        const a = i >= bpp ? raw[row + i - bpp] : 0;
+        const b = prev >= 0 ? raw[prev + i] : 0;
+        const c = prev >= 0 && i >= bpp ? raw[prev + i - bpp] : 0;
+        const p = a + b - c;
+        const pa = Math.abs(p - a);
+        const pb = Math.abs(p - b);
+        const pc = Math.abs(p - c);
+        const pred = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+        raw[row + i] = (raw[row + i] + pred) & 0xff;
+      }
+      return true;
+    default:
+      return false;
+  }
+}
 
 // The page the browser starts at: it goes on to `url` at once. The URL is
 // a JSON string with "<" escaped, so no URL can end the script element.
@@ -433,16 +581,10 @@ function browserArgs(o: {
   return [
     "--headless=new",
     `--screenshot=${o.outPath}`,
-    `--window-size=${o.width},${o.height}`,
-    // In --headless=new the page viewport is the window size MINUS an ~87px
-    // virtual browser-UI strip, while --screenshot captures the full
-    // window-sized canvas - pages that paint their background via
-    // viewport-sized elements (100vh containers) get an unpainted white
-    // band at the bottom. Fullscreen removes the virtual UI, but sizes the
-    // window to the virtual SCREEN (default 800x600), not --window-size -
-    // so pin the screen to the requested size too. Result: viewport ==
-    // window == screen == canvas (verified empirically on Chrome 145,
-    // 2026-07-12).
+    // The size comes from a fullscreen window on a virtual screen of the
+    // requested size: viewport == screen == PNG. No --window-size: with it,
+    // --screenshot clips at the top of the document, so a page scrolled to a
+    // #fragment comes out blank (Chrome 151, 2026-12-16).
     `--screen-info={0,0 ${o.width}x${o.height}}`,
     "--start-fullscreen",
     "--hide-scrollbars",
@@ -501,6 +643,10 @@ function noBrowser(): PreviewFailure {
       `then ${BROWSER_ABSOLUTE_PATHS.join(", ")}); ` +
       "install one or point ISOMUX_PREVIEW_BROWSER at an executable",
   );
+}
+
+function pageBlank(): PreviewFailure {
+  return fail(500, "page_blank", PAGE_BLANK_ERROR);
 }
 
 function captureBusy(): PreviewFailure {
@@ -658,6 +804,7 @@ export async function capturePreview(
         `screenshot is ${(png.length / (1024 * 1024)).toFixed(1)} MB - over the ${MAX_PNG_BYTES / (1024 * 1024)} MB cap`,
       );
     }
+    if (await isBlankPng(png)) return pageBlank();
 
     return {
       ok: true,
@@ -1007,6 +1154,7 @@ export async function capturePreviewOnHost(
         );
       }
     }
+    if (await isBlankPng(outcome.png)) return pageBlank();
     return {
       ok: true,
       png: outcome.png,

@@ -19,11 +19,21 @@ import { tmpdir } from "os";
 import { join } from "path";
 import {
   capturePreview,
+  isBlankPng,
   BROWSER_CANDIDATES,
   BROWSER_ABSOLUTE_PATHS,
   type PreviewCaptureDeps,
   type PreviewResult,
 } from "../preview-capture.ts";
+import {
+  encodePng,
+  ihdr,
+  image,
+  PNG_SIG,
+  pngChunk,
+  type PngImage,
+} from "./png-fixture.ts";
+import { deflateSync } from "zlib";
 
 let scriptDir: string;
 let tmpBase: string;
@@ -314,6 +324,204 @@ describe("preview-capture: happy path + concurrency", () => {
   });
 });
 
+// isBlankPng (task 9bd377fb): a screenshot of one color is a page that did
+// not render. The PNGs come from ./png-fixture.ts, an encoder that shares no
+// code with the decoder.
+describe("isBlankPng", () => {
+  // Odd sizes, so no row or pixel count lines up by luck. Channel values over
+  // 127, so an Average filter that sums in 8 bits decodes them wrong.
+  const W = 7;
+  const H = 5;
+  const COLORS = { RGB: [200, 250, 180], RGBA: [200, 250, 180, 230] };
+  const lastChannelOff = (c: number[]) =>
+    c.map((v, i) => (i === c.length - 1 ? v - 1 : v));
+  const shapes: Array<[string, (c: number[]) => PngImage, boolean]> = [
+    ["one color", (c) => image(W, H, c), true],
+    [
+      "last pixel of the last row off in its last channel",
+      (c) => image(W, H, c, [[W - 1, H - 1, lastChannelOff(c)]]),
+      false,
+    ],
+    [
+      "first pixel of the second row off in its first channel",
+      (c) => image(W, H, c, [[0, 1, [c[0]! - 1, ...c.slice(1)]]]),
+      false,
+    ],
+  ];
+  const filterSets: Record<string, number[]> = {
+    none: [0],
+    sub: [1],
+    up: [2],
+    average: [3],
+    paeth: [4],
+    mixed: [4, 3, 2, 1, 0],
+  };
+
+  // MUTANTS: a filter decoded wrong (a one-color image no longer decodes to
+  // one color), bpp 4 for RGB, a check that stops before the last pixel or
+  // compares only the first channel.
+  it("decodes every filter type, RGB and RGBA, to the right verdict", async () => {
+    const wrong: string[] = [];
+    for (const [colorName, color] of Object.entries(COLORS))
+      for (const [filterName, filters] of Object.entries(filterSets))
+        for (const [shapeName, make, blank] of shapes) {
+          const got = await isBlankPng(encodePng(make(color), { filters }));
+          if (got !== blank)
+            wrong.push(`${colorName} ${filterName} ${shapeName}: ${got}`);
+        }
+    expect(wrong).toEqual([]);
+  });
+
+  // Chrome splits its IDAT data and may write other chunks before it.
+  // MUTANT: only the first IDAT read (dies: false).
+  it("joins split IDAT chunks and skips other chunks", async () => {
+    const png = encodePng(image(W, H, COLORS.RGB), {
+      filters: [4, 1],
+      idatChunk: 5,
+      extraChunks: [
+        pngChunk("sRGB", new Uint8Array([0])),
+        pngChunk("tEXt", Buffer.from("Software\0test")),
+      ],
+    });
+    expect(await isBlankPng(png)).toBe(true);
+  });
+
+  // A blank PNG written straight from raw rows (filter 0), fast at any size.
+  function uniformRgb(width: number, height: number): Buffer {
+    const rowLen = 1 + width * 3;
+    const raw = Buffer.alloc(rowLen * height, 0x7f);
+    for (let y = 0; y < height; y++) raw[y * rowLen] = 0;
+    return Buffer.concat([
+      PNG_SIG,
+      ihdr({ width, height }),
+      pngChunk("IDAT", deflateSync(raw)),
+      pngChunk("IEND", new Uint8Array(0)),
+    ]);
+  }
+
+  // The host path reads a PNG that the member's host wrote: the decoder never
+  // inflates for a size the office cannot capture.
+  // MUTANT: no size check before the inflate (dies on 2561 and 0).
+  it("reads a blank PNG of the largest viewport, and none larger or empty", async () => {
+    expect(await isBlankPng(uniformRgb(2560, 2560))).toBe(true);
+    expect(await isBlankPng(uniformRgb(2561, 1))).toBe(false);
+    expect(await isBlankPng(uniformRgb(1, 2561))).toBe(false);
+    expect(await isBlankPng(uniformRgb(0, 1))).toBe(false);
+    expect(await isBlankPng(uniformRgb(1, 0))).toBe(false);
+  });
+
+  // A PNG the decoder cannot read is not blank: the capture never fails
+  // because of the decoder. Each file below would read as one color if the
+  // decoder ignored what makes it unreadable.
+  // MUTANTS: the interlace, color type or bit depth not checked; an unknown
+  // filter read as filter 0; short data padded instead of refused.
+  it("calls every file it cannot read not blank, and never throws", async () => {
+    const blank = (
+      o: { colorType?: number; bitDepth?: number; interlace?: number },
+      raw: Buffer,
+    ) =>
+      Buffer.concat([
+        PNG_SIG,
+        ihdr({ width: 2, height: 2, ...o }),
+        ...(o.colorType === 3
+          ? [pngChunk("PLTE", new Uint8Array([9, 9, 9]))]
+          : []),
+        pngChunk("IDAT", deflateSync(raw)),
+        pngChunk("IEND", new Uint8Array(0)),
+      ]);
+    const good = encodePng(image(2, 2, COLORS.RGB));
+    const files: Record<string, Buffer> = {
+      empty: Buffer.alloc(0),
+      "not a png": Buffer.from("notapng"),
+      // What the fake browsers of these tests write.
+      "signature and IEND only": Buffer.concat([
+        PNG_SIG,
+        Buffer.from("IHDRfakepixels"),
+        Buffer.from([0, 0, 0, 0]),
+        Buffer.from("IEND"),
+        Buffer.from([0xae, 0x42, 0x60, 0x82]),
+      ]),
+      "no IDAT": Buffer.concat([
+        PNG_SIG,
+        ihdr({ width: 2, height: 2 }),
+        pngChunk("IEND", new Uint8Array(0)),
+      ]),
+      "cut in the middle of a chunk": good.subarray(0, good.length - 20),
+      "IDAT not zlib": Buffer.concat([
+        PNG_SIG,
+        ihdr({ width: 2, height: 2 }),
+        pngChunk("IDAT", Buffer.from("not zlib data at all")),
+        pngChunk("IEND", new Uint8Array(0)),
+      ]),
+      palette: blank({ colorType: 3 }, Buffer.from([0, 0, 0, 0, 0, 0])),
+      gray: blank({ colorType: 0 }, Buffer.from([0, 9, 9, 0, 9, 9])),
+      "16-bit": blank(
+        { bitDepth: 16 },
+        Buffer.concat([
+          Buffer.from([0]),
+          Buffer.alloc(12, 9),
+          Buffer.from([0]),
+          Buffer.alloc(12, 9),
+        ]),
+      ),
+      interlaced: blank(
+        { interlace: 1 },
+        Buffer.from([0, 9, 9, 9, 9, 9, 9, 0, 9, 9, 9, 9, 9, 9]),
+      ),
+      "unknown filter type": blank(
+        {},
+        Buffer.from([5, 9, 9, 9, 9, 9, 9, 0, 9, 9, 9, 9, 9, 9]),
+      ),
+      "one row short": blank({}, Buffer.from([0, 9, 9, 9, 9, 9, 9])),
+    };
+    const wrong: string[] = [];
+    for (const [name, png] of Object.entries(files)) {
+      const got = await isBlankPng(png).catch(
+        (err: unknown) => `threw ${String(err)}`,
+      );
+      if (got !== false) wrong.push(`${name}: ${got}`);
+    }
+    expect(wrong).toEqual([]);
+  });
+});
+
+describe("preview-capture: a one-color screenshot", () => {
+  function copyBrowser(name: string, png: Buffer): string {
+    const file = join(scriptDir, `${name}.png`);
+    writeFileSync(file, png);
+    return script(`${name}.sh`, `${FIND_OUT}\ncp "${file}" "$out"`);
+  }
+
+  // MUTANT: no blank check after the read (dies: expected page_blank, got ok).
+  it("fails as page_blank and removes the temp dir", async () => {
+    const browser = copyBrowser(
+      "blank-browser",
+      encodePng(image(64, 48, [255, 255, 255])),
+    );
+    const r = await capturePreview(
+      { url: "http://127.0.0.1:3000/#comments" },
+      deps({ findBrowser: () => browser }),
+    );
+    expectFail(r, 500, "page_blank");
+    expect(tmpLeftovers()).toEqual([]);
+  });
+
+  // MUTANT: every decoded PNG called blank (dies: expected ok).
+  it("returns a screenshot with a second color as it is", async () => {
+    const png = encodePng(
+      image(64, 48, [255, 255, 255], [[63, 47, [254, 255, 255]]]),
+    );
+    const browser = copyBrowser("two-color-browser", png);
+    const r = await capturePreview(
+      { url: "http://127.0.0.1:3000/" },
+      deps({ findBrowser: () => browser }),
+    );
+    if (!r.ok) throw new Error(`expected ok, got ${r.code}: ${r.error}`);
+    expect(Buffer.compare(r.png, png)).toBe(0);
+    expect(tmpLeftovers()).toEqual([]);
+  });
+});
+
 // A real browser run, found by the production lookup. Opt-in, because most
 // machines that run the suite have no Chrome; the macOS CI job turns it on.
 describe.skipIf(process.env.ISOMUX_TEST_REAL_PREVIEW !== "1")(
@@ -334,6 +542,52 @@ describe.skipIf(process.env.ISOMUX_TEST_REAL_PREVIEW !== "1")(
         });
         if (!r.ok) throw new Error(`expected ok, got ${r.code}: ${r.error}`);
         expect(r.png.subarray(1, 4).toString()).toBe("PNG");
+      } finally {
+        void server.stop(true);
+      }
+    }, 30_000);
+
+    // Task 9bd377fb. A #fragment scrolls the page. With --window-size, the
+    // browser shoots the top of the page, which it never painted: one color.
+    // MUTANT: --window-size back in the argv (dies: page_blank).
+    it("shows the part of a long page that a #fragment scrolls to", async () => {
+      const server = Bun.serve({
+        port: 0,
+        hostname: "127.0.0.1",
+        fetch: () =>
+          new Response(
+            `<body style="margin:0;background:#fff"><div style="height:4000px"></div><div id="target" style="width:200px;height:200px;background:#c00"></div><div style="height:4000px"></div></body>`,
+            { headers: { "content-type": "text/html" } },
+          ),
+      });
+      try {
+        const r = await capturePreview({
+          url: `http://127.0.0.1:${server.port}/#target`,
+          viewport: { width: 390, height: 844 },
+        });
+        if (!r.ok) throw new Error(`expected ok, got ${r.code}: ${r.error}`);
+      } finally {
+        void server.stop(true);
+      }
+    }, 30_000);
+
+    // The blank check reads what this browser really writes.
+    // MUTANT: isBlankPng refuses the color type the browser writes (dies: ok).
+    it("fails a page of one color as page_blank", async () => {
+      const server = Bun.serve({
+        port: 0,
+        hostname: "127.0.0.1",
+        fetch: () =>
+          new Response(`<body style="background:#2a6"></body>`, {
+            headers: { "content-type": "text/html" },
+          }),
+      });
+      try {
+        const r = await capturePreview({
+          url: `http://127.0.0.1:${server.port}/`,
+        });
+        if (r.ok) throw new Error("expected page_blank, got ok");
+        expect(r.code).toBe("page_blank");
       } finally {
         void server.stop(true);
       }
