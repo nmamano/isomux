@@ -67,6 +67,7 @@ import {
   fileWriteValues,
   passedAssignments,
   quotedThroughout,
+  quotedWord,
   readOnlyWords,
   rsyncDestinationWrites,
   sedHoledWords,
@@ -235,6 +236,22 @@ function denyUnknownWord(word: ShellWord, command: string): PolicyDecision {
       `Reason: Isomux could not read a word of this command: it holds command output or a value Isomux does not know, and the command may read it as an option, a file to write or a command to run.\n\n` +
       `Bash word: ${word.raw ?? word.text} (in \`${command}\`)\n\n` +
       `Tell the member which word Isomux could not read, and write it as a literal.`,
+  );
+}
+
+/** A word refused only because bash can split or glob a value in it,
+ *  where the same word in double quotes passes (task 8a808f7d). */
+function denyUnquotedWord(
+  word: ShellWord,
+  command: string,
+  quoted: string,
+): PolicyDecision {
+  return deny(
+    `BLOCKED by Isomux safety hooks\n\n` +
+      `Reason: Bash can split a value in this word into more words, and the command may read one as an option or a file to write.\n\n` +
+      `Bash word: ${word.raw ?? word.text} (in \`${command}\`)\n` +
+      `Quoted: ${quoted}\n\n` +
+      `Write the word as quoted.`,
   );
 }
 
@@ -915,42 +932,49 @@ function shellWriteFlow(
   // or such a word too, known or not, or an expansion there can move the
   // parse (x=-H; curl $x -d).
   // A known value that starts with - is an option, whatever the parse of
-  // the word as written: x=-H; curl "$x" -d "$f".
-  const leadingDash = (pieces: { text: string; hole?: unknown }[]) => {
+  // the word as written: x=-H; curl "$x" -d "$f". So is an unknown one
+  // where the command's options have not ended: curl "$f" with f=-K-.
+  const leadingText = (pieces: { text: string; hole?: unknown }[]) => {
     let text = "";
     for (const piece of pieces) {
-      if (piece.hole) break;
+      if (piece.hole) return { text, hole: true };
       text += piece.text;
     }
-    return text.startsWith("-");
+    return { text, hole: false };
   };
+  const leadingDash = (pieces: { text: string; hole?: unknown }[]) =>
+    leadingText(pieces).text.startsWith("-");
+  const leadingUnknown = (pieces: { text: string; hole?: unknown }[]) => {
+    const { text, hole } = leadingText(pieces);
+    return hole && !text;
+  };
+  // Returns the words it keeps that fail only because bash can split or
+  // glob them, each with the same word in double quotes, which is read
+  // only (task 8a808f7d).
   const dropReadWords = (
     words: ShellWord[],
     unknown: ShellWord[],
     firstWord: number,
-  ) => {
+  ): Map<ShellWord, string> => {
     const candidates = commandCandidates(words);
-    const sent = (word: ShellWord): boolean => {
+    const suggestions = new Map<ShellWord, string>();
+    // "read": the word adds no write. "quote": it would in double quotes.
+    const reading = (word: ShellWord): "read" | "quote" | false => {
       const at = words.indexOf(word);
       let held = false;
+      let result: "read" | "quote" = "read";
+      let quoted: string | null = null;
       for (const candidate of candidates) {
         const start = words.length - candidate.args.length;
         if (at < start) continue;
         held = true;
-        const from = readOnlyWords(candidate).get(word);
-        if (from === undefined || !quotedThroughout(word, from)) return false;
-        // "$@" and ${A[@]} make a word per value, even quoted.
+        const entry = readOnlyWords(candidate).get(word);
+        if (entry === undefined) return false;
         const value = expandWord(word, variables);
         if (
           value.unresolvable ||
-          value.results.some((pieces) =>
-            pieces.some(
-              (piece) =>
-                (piece.hole && !piece.hole.quoted) ||
-                (piece.split && piece.text),
-            ),
-          ) ||
-          (from === 0 && value.results.some(leadingDash))
+          (entry.from === 0 && value.results.some(leadingDash)) ||
+          (!entry.ended && value.results.some(leadingUnknown))
         )
           return false;
         // A wrapper's words before the command can change which word runs.
@@ -965,18 +989,41 @@ function shellWriteFlow(
             )
         )
           return false;
-        const before = candidate.args.slice(0, at - start);
+        for (const earlier of candidate.args.slice(0, at - start)) {
+          if (earlier.redirect || !earlier.dynamic) continue;
+          const read = reading(earlier);
+          if (!read) return false;
+          if (read === "quote") result = "quote";
+        }
+        // "$@" and ${A[@]} make a word per value, even quoted.
         if (
-          before.some(
-            (earlier) => !earlier.redirect && earlier.dynamic && !sent(earlier),
+          !quotedThroughout(word, entry.from) ||
+          value.results.some((pieces) =>
+            pieces.some(
+              (piece) =>
+                (piece.hole && !piece.hole.quoted) ||
+                (piece.split && piece.text),
+            ),
           )
-        )
-          return false;
+        ) {
+          quoted = quotedWord(word, entry.from);
+          if (!quoted) return false;
+          result = "quote";
+        }
       }
-      return held;
+      if (held && quoted) suggestions.set(word, quoted);
+      else suggestions.delete(word);
+      return held && result;
     };
-    const kept = unknown.filter((word) => !sent(word));
+    const quotable = new Map<ShellWord, string>();
+    const kept = unknown.filter((word) => {
+      const read = reading(word);
+      const quoted = suggestions.get(word);
+      if (read === "quote" && quoted) quotable.set(word, quoted);
+      return read !== "read";
+    });
     unknown.splice(0, unknown.length, ...kept);
+    return quotable;
   };
 
   // The commands of a word list that may act on an unknown word: not a
@@ -1103,9 +1150,10 @@ function shellWriteFlow(
       (count, lists) => count * lists.length,
       1,
     );
+    let quotable = new Map<ShellWord, string>();
     if (combinations > VARIABLE_VALUE_CAP)
       unknown.push(...words.filter((_, i) => alternatives[i].length > 1));
-    else dropReadWords(words, unknown, firstWord);
+    else quotable = dropReadWords(words, unknown, firstWord);
     // Each word list bash may make, when there are at most the cap.
     const expandedLists = (): ShellWord[][] | null => {
       if (combinations > VARIABLE_VALUE_CAP) return null;
@@ -1137,7 +1185,11 @@ function shellWriteFlow(
         (lists === null
           ? activeCandidates(words).find(writesFromWords)
           : lists.map(mayWrite).find(Boolean));
-      if (writer) decision = denyUnknownWord(unknown[0], writer.name);
+      const quoted = quotable.get(unknown[0]);
+      if (writer)
+        decision = quoted
+          ? denyUnquotedWord(unknown[0], writer.name, quoted)
+          : denyUnknownWord(unknown[0], writer.name);
       return;
     }
     if (!changed) return;

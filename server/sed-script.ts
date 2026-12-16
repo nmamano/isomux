@@ -405,17 +405,27 @@ export function sedInputFiles(
   return parts.length || fromFile ? operands : operands.slice(1);
 }
 
+/** The index of the `--` that ends sed's options, or -1. getopt reads
+ *  options after operands too, so only that word ends them. */
+export function sedOptionsEnd(
+  args: readonly { text: string; redirect?: string }[],
+): number {
+  return sedArguments(args).end;
+}
+
 /** sed's argv as getopt reads it: the -e values, the operands' indices,
  *  and whether a -f file gives the script. */
 function sedArguments(args: readonly { text: string; redirect?: string }[]): {
   parts: SedScriptPart[];
   operands: number[];
   fromFile: boolean;
+  end: number;
 } {
   const parts: SedScriptPart[] = [];
   const operands: number[] = [];
   let fromFile = false;
   let endOfOptions = false;
+  let end = -1;
   for (let k = 0; k < args.length; k++) {
     if (args[k].redirect) continue;
     const word = args[k].text;
@@ -425,6 +435,7 @@ function sedArguments(args: readonly { text: string; redirect?: string }[]): {
     }
     if (word === "--") {
       endOfOptions = true;
+      end = k;
       continue;
     }
     if (word.startsWith("--")) {
@@ -458,5 +469,5 @@ function sedArguments(args: readonly { text: string; redirect?: string }[]): {
       break;
     }
   }
-  return { parts, operands, fromFile };
+  return { parts, operands, fromFile, end };
 }

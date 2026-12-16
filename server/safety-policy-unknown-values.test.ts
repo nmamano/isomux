@@ -389,8 +389,12 @@ describe("an unknown word in a command that may write", () => {
 // a find start path, dd's if=, truncate's -r, openssl's -in. One quoted
 // unknown word there adds no write, so the line passes on its real write
 // target (task eb3749cc). The word is read as the parse sees it, as an
-// operand or an option's value, whatever its text. The same word where the
-// command writes, or where the command can write through it, fails closed.
+// operand or an option's value. An operand whose first character comes from
+// the value is read only where options have ended before it (after `--`,
+// after awk's program text or first operand): elsewhere the value can be an
+// option, such as curl -K- or sed -i (task 8a808f7d). The same word where
+// the command writes, or where the command can write through it, fails
+// closed.
 describe("an unknown word a writer only reads", () => {
   const loop = (body: string) => `for f in $(ls /tmp/t-x); do ${body}; done`;
   const url = "localhost:4000/r";
@@ -402,11 +406,11 @@ describe("an unknown word a writer only reads", () => {
   const fUnknown = () =>
     expect(reason(loop(`touch "$f"`), at)).toBe(nonLiteral);
 
-  it("allows the task's lines", () => {
+  it("allows the task's lines once options have ended", () => {
     const curlLine =
-      'while read u; do curl -s -o /dev/null -w "%{http_code}" "$u"; done < /tmp/file';
+      'while read u; do curl -s -o /dev/null -w "%{http_code}" -- "$u"; done < /tmp/file';
     const sedLine =
-      'f=$(ls dir/*.srt | head -1); [ -n "$f" ] && sed -n 1,200p "$f" | grep ...';
+      'f=$(ls dir/*.srt | head -1); [ -n "$f" ] && sed -n 1,200p -- "$f" | grep ...';
     // u and f are unknown there: the same word written to fails closed.
     expect(
       reason(
@@ -421,26 +425,38 @@ describe("an unknown word a writer only reads", () => {
   });
 
   it.each([
-    // curl: a URL operand or --url value, with no -O, -T or -K.
-    loop(`curl -s -o /dev/null "$f"`),
-    loop(`curl -o /tmp/t-x/out "$f"`),
-    loop(`curl -s "$f" -o /tmp/t-x/out`),
+    // curl: a URL operand after `--` or with a literal first character,
+    // or a --url value, with no -O, -T or -K.
+    loop(`curl -s -o /dev/null -- "$f"`),
+    loop(`curl -o /tmp/t-x/out -- "$f"`),
+    loop(`curl -s -o /tmp/t-x/out -- "$f"`),
     loop(`curl -o /tmp/t-x/out --url "$f"`),
     loop(`curl -o /tmp/t-x/out --url "x$f"`),
-    loop(`curl --output-dir /tmp/t-x -o out "$f"`),
-    loop(`curl -o /tmp/t-x/out -d "$f" "$f"`),
-    // sed: an input file, not in place; the script writes a literal file.
-    loop(`sed -n 1p "$f" > /tmp/t-x/out`),
-    loop(`sed -n 'w /tmp/t-x/out' "$f"`),
-    loop(`sed -n -e 1p "$f" /tmp/t-x/in`),
+    loop(`curl --output-dir /tmp/t-x -o out -- "$f"`),
+    loop(`curl -o /tmp/t-x/out -d "$f" -- "$f"`),
+    loop(`curl -s -o /dev/null "localhost:4000/$f"`),
+    // sed: an input file after `--` or with a literal first character,
+    // not in place; the script writes a literal file.
+    loop(`sed -n 1p -- "$f" > /tmp/t-x/out`),
+    loop(`sed -n 'w /tmp/t-x/out' "./$f"`),
+    loop(`sed -n -e 1p -- "$f" /tmp/t-x/in`),
     loop(`sed --expression=1p -- "$f"`),
-    loop(`sed -E -n 's/a/b/w /tmp/t-x/out' "$f" "$f"`),
-    // awk: an input file, not in place.
+    loop(`sed -E -n 's/a/b/w /tmp/t-x/out' -- "$f" "$f"`),
+    // awk: an input file after the program text, after `--`, or after a
+    // first operand; not in place.
     loop(`awk '{print > "/tmp/t-x/out"}' "$f"`),
     loop(`awk -F, -v n=1 '{print $n > "/tmp/t-x/out"}' "$f"`),
-    // find: a start path, with no -delete and no -exec family.
-    loop(`find "$f" -name '*.srt'`),
-    loop(`find -L "$f" /tmp/t-x -type f -fprint /tmp/t-x/out`),
+    loop(`awk -e '{print > "/tmp/t-x/out"}' -- "$f"`),
+    loop(`awk -f /tmp/t-x/p.awk -e '{print > "/tmp/t-x/out"}' -- "$f"`),
+    loop(
+      `awk -f /tmp/t-x/p.awk -e '{print > "/tmp/t-x/out"}' /tmp/t-x/in "$f"`,
+    ),
+    loop(`x=/tmp/t-x/in; awk -e '{print > "/tmp/t-x/out"}' "$x" "$f"`),
+    // find: a start path with a literal first character, with no -delete
+    // and no -exec family.
+    loop(`find "./$f" -name '*.srt'`),
+    loop(`find -L "./$f" /tmp/t-x -type f -fprint /tmp/t-x/out`),
+    loop(`find "/tmp/t-x/$f" -name '*.srt' -fprint /tmp/t-x/out`),
     // dd: the value of a key dd only reads.
     loop(`dd if="$f" of=/dev/null`),
     loop(`dd if="$f" of=/tmp/t-x/out bs=1k count="$f" skip="$f"`),
@@ -520,10 +536,9 @@ describe("an unknown word a writer only reads", () => {
     loop(`sed -f "$f" /tmp/t-x/in`),
     // find: an -exec family {} names a file below the start path.
     loop(`find "$f" -execdir cat {} +`),
-    // dd: a bare word (it can be of=...), an unquoted value (it can split
-    // into of=...), and a key dd does not have.
+    // dd: a bare word (it can be of=...) and a key dd does not have. An
+    // unquoted value is in "an unknown word that passes once quoted".
     loop(`dd if=/tmp/t-x/in "$f"`),
-    loop(`dd if=$f of=/tmp/t-x/out`),
     loop(`dd if=/tmp/t-x/in foo="$f" of=/tmp/t-x/out`),
     // perl -n opens its files with a 2-arg open: '>x' writes x.
     loop(`perl -ne print "$f"`),
@@ -533,6 +548,56 @@ describe("an unknown word a writer only reads", () => {
     loop(`timeout 5 curl -s -o /dev/null "$f"`),
     loop(`env sed -n 1p "$f"`),
   ])("denies %p", (command) => {
+    expect(reason(command, at)).toBe(unknownWord);
+  });
+
+  // An operand whose first character comes from the value, before options
+  // have ended: the value can be an option. bash: a line -K- from the same
+  // output makes curl read a config that writes any file; a file named -i
+  // makes sed edit its input in place; -iinplace does the same in awk after
+  // -f or -e; -delete makes find delete the tree below the working folder
+  // (task 8a808f7d; eb3749cc read these as operands).
+  it.each([
+    // eb3749cc's own lines, as written.
+    'while read u; do curl -s -o /dev/null -w "%{http_code}" "$u"; done < /tmp/file',
+    'f=$(ls dir/*.srt | head -1); [ -n "$f" ] && sed -n 1,200p "$f" | grep ...',
+    // curl: before, between and after the options.
+    loop(`curl -s -o /dev/null "$f"`),
+    loop(`curl -o /tmp/t-x/out "$f"`),
+    loop(`curl -s "$f" -o /tmp/t-x/out`),
+    loop(`curl --output-dir /tmp/t-x -o out "$f"`),
+    loop(`curl -o /tmp/t-x/out -d "$f" "$f"`),
+    `curl -s localhost:4000/r | while read f; do curl -s "$f" -o /dev/null; done`,
+    `curl -s localhost:4000/r | while read i; do curl -s -X DELETE "$i" -o /dev/null; done`,
+    // An empty literal, a brace and command output still start with the
+    // value.
+    loop(`curl -s -o /dev/null ''"$f"`),
+    loop(`curl -s -o /dev/null "\${f}x"`),
+    loop(`curl -s -o /dev/null "$(cat /tmp/t-x/u)"`),
+    // A -- that is an option's value ends nothing.
+    loop(`curl -s -o /dev/null -H -- "$f"`),
+    loop(`sed -n -e -- "$f" > /tmp/t-x/out`),
+    // sed: getopt reads options after operands too.
+    loop(`sed -n 1p "$f" > /tmp/t-x/out`),
+    loop(`sed -n 'w /tmp/t-x/out' "$f"`),
+    loop(`sed -n -e 1p "$f" /tmp/t-x/in`),
+    loop(`sed -E -n 's/a/b/w /tmp/t-x/out' "$f" "$f"`),
+    loop(`sed -n 1p /tmp/t-x/in "$f" > /tmp/t-x/out`),
+    // awk: with -f or -e the first operand is in option position.
+    loop(
+      `awk -f /tmp/t-x/p.awk -e '{print > "/tmp/t-x/out"}' "$f" /tmp/t-x/in`,
+    ),
+    // A first operand that is a glob can match a file named -iinplace, and
+    // a known first operand that starts with - is an option.
+    loop(`awk -e '{print > "/tmp/t-x/out"}' * "$f"`),
+    loop(`x=-f; awk -e '{print > "/tmp/t-x/out"}' "$x" "$f"`),
+    loop(`awk -e '{print > "/tmp/t-x/out"}' "$f"`),
+    // find: a start path is read as the expression when it starts with -.
+    loop(`find "$f" -name '*.srt'`),
+    loop(`find -L "$f" /tmp/t-x -type f -fprint /tmp/t-x/out`),
+    loop(`find /tmp/t-x "$f" -fprint /tmp/t-x/out`),
+  ])("denies %p", (command) => {
+    fUnknown();
     expect(reason(command, at)).toBe(unknownWord);
   });
 
@@ -571,6 +636,129 @@ describe("an unknown word a writer only reads", () => {
       "allow",
     );
     expect(decide(`${values} echo ${words}`, at).decision).toBe("allow");
+  });
+});
+
+// An unquoted value bash can split is refused: `read i` keeps inner
+// spaces, so i='x -o /tmp/y' makes curl write /tmp/y. Where the same word in
+// double quotes passes, the refusal says to quote it instead of to write a
+// literal (task 8a808f7d).
+describe("an unknown word that passes once quoted", () => {
+  const at = { cwd: "/tmp" };
+  const src = "curl -s localhost:4000/r";
+  const read = (body: string) => `${src} | while read i; do ${body}; done`;
+  const each = (body: string) => `for i in $(${src}); do ${body}; done`;
+
+  // A denial without the paragraph that names the word and its command:
+  // the part that is the same for every word refused for one reason.
+  function fixed(command: string): string {
+    const result = decide(command, at);
+    if (result.decision !== "deny") throw new Error(`not denied: ${command}`);
+    return result.reason
+      .split("\n\n")
+      .filter((part) => !part.includes("(in `"))
+      .join("\n\n");
+  }
+
+  const taskLine = read(
+    `curl -s -X DELETE localhost:4000/api/agents/a/scheduled-messages/$i -H "Authorization: Bearer $ISOMUX_AGENT_TOKEN" -o /dev/null -w "%{http_code}\\n"`,
+  );
+  const quoteHint = () => fixed(taskLine);
+  const unknownFixed = () => fixed("cp $(ls a) x");
+
+  it("refuses the task's line with its own advice", () => {
+    expect(quoteHint()).not.toBe(unknownFixed());
+  });
+
+  // Each row: the line as refused, and the same line with the word quoted,
+  // which passes.
+  it.each([
+    [
+      taskLine,
+      read(
+        `curl -s -X DELETE "localhost:4000/api/agents/a/scheduled-messages/$i" -H "Authorization: Bearer $ISOMUX_AGENT_TOKEN" -o /dev/null -w "%{http_code}\\n"`,
+      ),
+    ],
+    [
+      taskLine,
+      read(
+        `curl -s -X DELETE localhost:4000/api/agents/a/scheduled-messages/"$i" -H "Authorization: Bearer $ISOMUX_AGENT_TOKEN" -o /dev/null -w "%{http_code}\\n"`,
+      ),
+    ],
+    // Each method and each place of -o.
+    [
+      read(`curl -s -X DELETE -o /dev/null localhost:4000/r/$i`),
+      read(`curl -s -X DELETE -o /dev/null "localhost:4000/r/$i"`),
+    ],
+    [
+      read(`curl -s -X POST localhost:4000/r/$i -o /dev/null`),
+      read(`curl -s -X POST "localhost:4000/r/$i" -o /dev/null`),
+    ],
+    [
+      read(`curl -s --request DELETE localhost:4000/r/$i -o /tmp/t-x/out`),
+      read(`curl -s --request DELETE "localhost:4000/r/$i" -o /tmp/t-x/out`),
+    ],
+    [
+      read(`curl -s localhost:4000/r/$i -o /dev/null`),
+      read(`curl -s localhost:4000/r/"$i" -o /dev/null`),
+    ],
+    // A value split from command output in a for list.
+    [
+      each(`curl -s -X DELETE localhost:4000/r/$i -o /dev/null`),
+      each(`curl -s -X DELETE "localhost:4000/r/$i" -o /dev/null`),
+    ],
+    [each(`curl -o /dev/null 'h'$i`), each(`curl -o /dev/null 'h'"$i"`)],
+    // Values curl and dd only read.
+    [
+      read(`curl -o /tmp/t-x/out -d $i localhost:4000/r`),
+      read(`curl -o /tmp/t-x/out -d "$i" localhost:4000/r`),
+    ],
+    [read(`dd if=$i of=/tmp/t-x/out`), read(`dd if="$i" of=/tmp/t-x/out`)],
+    // After `--`, and in the other readers.
+    [read(`curl -s -o /dev/null -- $i`), read(`curl -s -o /dev/null -- "$i"`)],
+    [
+      read(`sed -n 1p ./$i > /tmp/t-x/out`),
+      read(`sed -n 1p "./$i" > /tmp/t-x/out`),
+    ],
+    [
+      read(`sed -n 1p -- $i > /tmp/t-x/out`),
+      read(`sed -n 1p -- "$i" > /tmp/t-x/out`),
+    ],
+    [
+      read(`awk '{print > "/tmp/t-x/out"}' $i`),
+      read(`awk '{print > "/tmp/t-x/out"}' "$i"`),
+    ],
+    [
+      read(`find ./$i -fprint /tmp/t-x/out`),
+      read(`find "./$i" -fprint /tmp/t-x/out`),
+    ],
+  ])(
+    "refuses %p, says to quote the word, and passes it quoted",
+    (unquoted, quoted) => {
+      expect(fixed(unquoted)).toBe(quoteHint());
+      expect(decide(quoted, at).decision).toBe("allow");
+    },
+  );
+
+  // Words that stay refused when quoted keep the advice they had.
+  it.each([
+    // The value can be an option, quoted or not.
+    read(`curl -s -o /dev/null $i`),
+    read(`curl -s -o /dev/null -$i localhost:4000/r`),
+    read(`curl -s -o /dev/null ''$i`),
+    read(`curl -s -o /dev/null -H -- $i`),
+    read(`sed -n 1p $i > /tmp/t-x/out`),
+    read(`awk -e '{print > "/tmp/t-x/out"}' $i /tmp/t-x/in`),
+    read(`find $i -fprint /tmp/t-x/out`),
+    // A glob after the quotes gives any number of words.
+    read(`curl -s -o /dev/null "localhost:4000/r/$i"*`),
+    // The word is where the command writes or reads a config or script.
+    read(`curl -s -o /dev/null -K $i localhost:4000/r`),
+    read(`curl -s -w $i -o /tmp/t-x/out localhost:4000/r`),
+    read(`sed -f ./$i /tmp/t-x/in`),
+  ])("refuses %p with the advice for any unknown word", (command) => {
+    expect(fixed(command)).toBe(unknownFixed());
+    expect(fixed(command)).not.toBe(quoteHint());
   });
 });
 
@@ -636,8 +824,6 @@ describe("an unknown value curl sends as data", () => {
   });
 
   it.each([
-    // Unquoted: f can split into -o <path>.
-    loop(`curl -o /tmp/t-x/out -d $f ${url}`),
     // An unquoted glob after the quotes: any number of words.
     loop(`curl -o /tmp/t-x/out -d "$f"* ${url}`),
     // "$@" and "${a[@]}" give any number of words.
@@ -648,12 +834,10 @@ describe("an unknown value curl sends as data", () => {
     loop(`curl -o /tmp/t-x/out -K "$f" ${url}`),
     loop(`curl -o /tmp/t-x/out --variable "$f" ${url}`),
     loop(`curl -o /tmp/t-x/out --expand-data "$f" ${url}`),
-    // A URL operand that is an option as written: a leading -, or an
-    // unquoted reference that can split. A quoted unknown word with no
-    // literal first character is read as the operand curl's parse sees
-    // (task eb3749cc, "an unknown word a writer only reads").
+    // A URL operand that is an option as written: a leading -. An
+    // unquoted value that can split is in "an unknown word that passes
+    // once quoted".
     loop(`curl -o /tmp/t-x/out "-$f"`),
-    loop(`curl -o /tmp/t-x/out 'h'$f`),
     // The unknown text is in the option, not its value.
     loop(`curl -o /tmp/t-x/out "--$f=x" ${url}`),
     loop(`curl -o /tmp/t-x/out "-s\${f}d" x ${url}`),

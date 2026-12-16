@@ -14,6 +14,7 @@ import {
   SED_LONG_OPTIONS,
   sedScriptEffects,
   sedInputFiles,
+  sedOptionsEnd,
   sedScriptParts,
   type SedHole,
 } from "./sed-script.ts";
@@ -957,12 +958,17 @@ function awkCall(args: ShellWord[]): {
   programs: { word: ShellWord; at: number }[];
   files: ShellWord[];
   inplace: boolean;
+  /** The operands after options have ended: after `--` or after the
+   *  first operand. awk reads options up to its first operand. */
+  ended: Set<ShellWord>;
 } {
   const programs: { word: ShellWord; at: number }[] = [];
   const operands: { word: ShellWord; at: number }[] = [];
+  const ended = new Set<ShellWord>();
   let fromFile = false;
   let inplace = false;
   let endOfOptions = false;
+  let optionsEnded = false;
   const takeValue = (names: string[], value: ShellWord, at: number) => {
     if (names.some((n) => ["-e", "--source"].includes(n)))
       programs.push({ word: value, at });
@@ -980,12 +986,15 @@ function awkCall(args: ShellWord[]): {
     const text = word.text;
     if (endOfOptions || text.length < 2 || !text.startsWith("-")) {
       operands.push({ word, at: i });
+      if (optionsEnded) ended.add(word);
+      optionsEnded = true;
       // Options end at the first operand.
       endOfOptions = true;
       continue;
     }
     if (text === "--") {
       endOfOptions = true;
+      optionsEnded = true;
       continue;
     }
     if (text.startsWith("--")) {
@@ -1027,6 +1036,7 @@ function awkCall(args: ShellWord[]): {
       .map(({ word }) => word)
       .filter((word) => word.text !== "-" && !ASSIGNMENT.test(word.text)),
     inplace,
+    ended,
   };
 }
 
@@ -1063,10 +1073,13 @@ function curlParse(args: ShellWord[]): {
   values: CurlValue[];
   flags: string[];
   operands: ShellWord[];
+  /** The operands after a `--` that ends the options. */
+  ended: Set<ShellWord>;
 } {
   const values: CurlValue[] = [];
   const flags: string[] = [];
   const operands: ShellWord[] = [];
+  const ended = new Set<ShellWord>();
   const unknownExpansion = (value: ShellWord): ShellWord =>
     value.text.includes("{{")
       ? { ...value, dynamic: true, outputAt: [{ at: 0, quoted: true }] }
@@ -1076,7 +1089,10 @@ function curlParse(args: ShellWord[]): {
     if (word.redirect) continue;
     const text = word.text;
     if (text === "--") {
-      operands.push(...args.slice(i + 1).filter((w) => !w.redirect));
+      for (const rest of args.slice(i + 1).filter((w) => !w.redirect)) {
+        operands.push(rest);
+        ended.add(rest);
+      }
       break;
     }
     if (text.startsWith("--")) {
@@ -1144,7 +1160,7 @@ function curlParse(args: ShellWord[]): {
       break;
     }
   }
-  return { values, flags, operands };
+  return { values, flags, operands, ended };
 }
 
 export function curlValues(
@@ -1384,9 +1400,9 @@ const CURL_SENT_OPTIONS = [
  * a --url value, count only with no -O, -T or -K. Each maps to the offset
  * where quotedThroughout starts to read it.
  */
-function curlInertWords(args: ShellWord[]): Map<ShellWord, number> {
-  const words = new Map<ShellWord, number>();
-  const { values, flags, operands } = curlParse(args);
+function curlInertWords(args: ShellWord[]): Map<ShellWord, ReadWord> {
+  const words = new Map<ShellWord, ReadWord>();
+  const { values, flags, operands, ended } = curlParse(args);
   // -O and -T make a file name from each URL, and a config file can set
   // them: there a URL is no plain read.
   const urlsRead = !(
@@ -1402,12 +1418,11 @@ function curlInertWords(args: ShellWord[]): Map<ShellWord, number> {
       !expand &&
       (CURL_SENT_OPTIONS.includes(name) || (name === "--url" && urlsRead))
     )
-      words.set(word, from);
+      words.set(word, { from, ended: true });
     else unsure.add(word);
   }
   for (const word of unsure) words.delete(word);
   for (const word of operands) {
-    const raw = word.raw ?? word.text;
     const expansionFirst =
       word.refs?.some((ref) => ref.at === 0) ||
       word.outputAt?.some((output) => output.at === 0);
@@ -1418,11 +1433,38 @@ function curlInertWords(args: ShellWord[]): Map<ShellWord, number> {
       (expansionFirst && !urlsRead)
     )
       continue;
-    // The literal text before the first quote, $ or escape.
-    const literal = raw.search(/["'$`\\]/);
-    words.set(word, literal === -1 ? raw.length : literal);
+    words.set(word, { from: literalPrefix(word), ended: ended.has(word) });
   }
   return words;
+}
+
+// The offset after the quoted part that opens at k in raw ('...' or "...",
+// with its $(), backticks and escapes), or -1.
+function quotedPartEnd(raw: string, k: number): number {
+  if (raw[k] === "'") {
+    const end = raw.indexOf("'", k + 1);
+    return end === -1 ? -1 : end + 1;
+  }
+  if (raw[k] !== '"') return -1;
+  k++;
+  for (;;) {
+    if (k >= raw.length) return -1;
+    const ch = raw[k];
+    if (ch === '"') return k + 1;
+    if (ch === "\\") k += 2;
+    else if (ch === "`") {
+      const end = raw.indexOf("`", k + 1);
+      if (end === -1) return -1;
+      k = end + 1;
+    } else if (raw.startsWith("$(", k)) {
+      let depth = 0;
+      for (; k < raw.length; k++) {
+        if (raw[k] === "(") depth++;
+        else if (raw[k] === ")" && --depth === 0) break;
+      }
+      k++;
+    } else k++;
+  }
 }
 
 /**
@@ -1439,36 +1481,70 @@ export function quotedThroughout(word: ShellWord, from: number): boolean {
   let k = from;
   if (k === raw.length) return false;
   while (k < raw.length) {
-    const quote = raw[k];
-    if (quote === "'") {
-      const end = raw.indexOf("'", k + 1);
-      if (end === -1) return false;
-      k = end + 1;
-      continue;
-    }
-    if (quote !== '"') return false;
-    k++;
-    for (;;) {
-      if (k >= raw.length) return false;
-      const ch = raw[k];
-      if (ch === '"') break;
-      if (ch === "\\") k += 2;
-      else if (ch === "`") {
-        const end = raw.indexOf("`", k + 1);
-        if (end === -1) return false;
-        k = end + 1;
-      } else if (raw.startsWith("$(", k)) {
-        let depth = 0;
-        for (; k < raw.length; k++) {
-          if (raw[k] === "(") depth++;
-          else if (raw[k] === ")" && --depth === 0) break;
-        }
-        k++;
-      } else k++;
-    }
-    k++;
+    k = quotedPartEnd(raw, k);
+    if (k === -1) return false;
   }
   return true;
+}
+
+/**
+ * The word as written with its unquoted rest in double quotes, where that
+ * makes it quoted throughout from `from` with the same text: the rest is
+ * plain text and expansions that give one word in quotes (no "$@"), with
+ * no quote, escape, glob, brace or tilde. Else null.
+ */
+export function quotedWord(word: ShellWord, from: number): string | null {
+  const raw = word.raw;
+  if (raw === undefined) return null;
+  let k = from;
+  while (raw[k] === "'" || raw[k] === '"') {
+    k = quotedPartEnd(raw, k);
+    if (k === -1) return null;
+  }
+  const rest = raw.slice(k);
+  if (!rest.startsWith("$") && !rest.startsWith("`")) return null;
+  // The end of the $(...) or ${...} that opens at j, or -1.
+  const closing = (j: number, open: string, close: string) => {
+    let depth = 0;
+    for (let i = j + 1; i < rest.length; i++) {
+      if (rest[i] === open) depth++;
+      else if (rest[i] === close && --depth === 0) return i;
+    }
+    return -1;
+  };
+  for (let j = 0; j < rest.length;) {
+    const ch = rest[j];
+    if (ch === "$") {
+      const next = rest[j + 1] ?? "";
+      if (next === "(" || next === "{") {
+        const end = closing(j, next, next === "(" ? ")" : "}");
+        // ${a[@]} makes a word per value, even quoted.
+        if (end === -1 || (next === "{" && rest.slice(j, end).includes("@")))
+          return null;
+        j = end + 1;
+      } else if (/[A-Za-z_]/.test(next)) {
+        j += 2;
+        while (j < rest.length && /\w/.test(rest[j])) j++;
+      } else if (/[0-9#?$!-]/.test(next)) j += 2;
+      // "$@" makes a word per value; $'...' and $"..." are quotes.
+      else return null;
+    } else if (ch === "`") {
+      const end = rest.indexOf("`", j + 1);
+      if (end === -1) return null;
+      j = end + 1;
+    } else if (/["'\\*?[\]{}~\s]/.test(ch)) return null;
+    else j++;
+  }
+  const quoted = `${raw.slice(0, k)}"${rest}"`;
+  return quotedThroughout({ ...word, raw: quoted }, from) ? quoted : null;
+}
+
+// The offset of the first quote, $, backtick or escape in a word as
+// written: the literal text before it is the same in the word's text.
+function literalPrefix(word: ShellWord): number {
+  const raw = word.raw ?? word.text;
+  const literal = raw.search(/["'$`\\]/);
+  return literal === -1 ? raw.length : literal;
 }
 
 /**
@@ -1916,34 +1992,47 @@ const DD_READ_KEYS = [
 // openssl options whose value is a file openssl only reads.
 const OPENSSL_READ_OPTIONS = ["in", "inkey", "CAfile", "untrusted"];
 
+/** A word a command only reads: the offset where quotedThroughout starts
+ *  to read it, and whether the command's options have ended for certain
+ *  before it. An option's value has, whatever its text. */
+export type ReadWord = { from: number; ended: boolean };
+
 /**
  * The argument words a command only reads under every reading of its
- * options: a value it sends, an input file, a URL. Each maps to the offset
- * where quotedThroughout starts to read it. A word with an unknown value
- * there adds no write. The parsers read a word as written, so a word that
- * starts with an expansion is an operand or an option's value, not an
- * option. A write target of the command is never one.
+ * options: a value it sends, an input file, a URL. A word with an unknown
+ * value there adds no write. The parsers read a word as written, so they
+ * read a word that starts with an expansion as an operand or an option's
+ * value. An operand where options have not ended is an option when its
+ * value starts with -, so the caller reads it only when its first
+ * character is known (curl -K-, sed -i, find -delete; task 8a808f7d). A
+ * write target of the command is never one.
  */
 export function readOnlyWords(
   command: EffectiveCommand,
-): Map<ShellWord, number> {
+): Map<ShellWord, ReadWord> {
   const args = command.args.filter((word) => !word.redirect);
   const name = command.name;
   if (command.wrapper) return new Map();
   const words =
-    name === "curl" ? curlInertWords(args) : new Map<ShellWord, number>();
-  const add = (word: ShellWord | undefined, from: number) => {
-    if (word) words.set(word, from);
+    name === "curl" ? curlInertWords(args) : new Map<ShellWord, ReadWord>();
+  const add = (word: ShellWord | undefined, from: number, ended = true) => {
+    if (word) words.set(word, { from, ended });
   };
   if (name === "sed") {
-    if (!sedInPlace(args)) for (const i of sedInputFiles(args)) add(args[i], 0);
+    const end = sedOptionsEnd(args);
+    if (!sedInPlace(args))
+      for (const i of sedInputFiles(args))
+        add(args[i], literalPrefix(args[i]), end !== -1 && i > end);
   } else if (AWK_COMMANDS.includes(name)) {
-    const { files, inplace } = awkCall(args);
-    if (!inplace) for (const file of files) add(file, 0);
+    const { files, inplace, ended } = awkCall(args);
+    if (!inplace)
+      for (const file of files) add(file, literalPrefix(file), ended.has(file));
   } else if (name === "find") {
-    // An -exec family {} names a file below the start.
+    // An -exec family {} names a file below the start. find reads a start
+    // that starts with - as its expression.
     const { starts, lists } = findExpression(args);
-    if (!lists.length) for (const start of starts) add(start, 0);
+    if (!lists.length)
+      for (const start of starts) add(start, literalPrefix(start), false);
   } else if (name === "dd") {
     for (const word of args) {
       const eq = word.text.indexOf("=");
