@@ -196,6 +196,34 @@ describe("queue flush triggers, with no watchdog sweep", () => {
     expect(deliveries(h, info.id, "HELD")).toBe(1);
   });
 
+  it("a flush whose pending turn never settles releases its slot and re-requests", async () => {
+    const h = makeHarness();
+    const info = await spawn(h);
+    await idleWithSession(h, info.id);
+    const prevWait = h.mgr._testSetPreSessionWait(50);
+
+    // A turn that never settles over an idle agent: the state gate lets a
+    // flush start, and the flush parks on the turn that will not end.
+    h.mgr._testParkPendingTurn(info.id);
+    const runsBefore = h.mgr._testFlushRuns(info.id);
+    enqueue(h, info.id, "STRANDED");
+    await waitUntil(
+      () => h.mgr._testFlushRuns(info.id) > runsBefore,
+      "the flush started",
+    );
+
+    // The pre-session wait outlives its budget: the flush settles the
+    // stranded turn, gives up its slot and re-requests, instead of parking
+    // flush.running forever and boxing the watchdog into session replacement
+    // every cooldown.
+    await waitUntil(
+      () => h.mgr._testFlushRuns(info.id) > runsBefore + 1,
+      "the flush re-requested",
+    );
+    expect(deliveries(h, info.id, "STRANDED")).toBe(1);
+    h.mgr._testSetPreSessionWait(prevWait);
+  });
+
   it("a message queued while a flush's turn runs goes out when that turn ends, with one more flush", async () => {
     const h = makeHarness();
     const info = await spawn(h);

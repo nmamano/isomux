@@ -1088,11 +1088,19 @@ describe("free space", () => {
 
     const a = await runBackupOnceForTest(config(f), deps({ now }));
     fs.appendFileSync(small, "+");
-    // The big file is a link now. The rule of older releases (the newest
-    // backup's size plus a quarter) would refuse this run.
+    // The big file is a link now: the copy itself is a single byte, but the
+    // pre-run headroom scales with the last generation's newBytes (~1 MB), so
+    // 900 kB is refused even though the copy would fit.
+    await expect(
+      runBackupOnceForTest(
+        config(f),
+        deps({ now, availableBytes: () => 900_000 }),
+      ),
+    ).rejects.toThrow();
+    // Above the 2 GiB headroom floor, the run passes and links the big file.
     const b = await runBackupOnceForTest(
       config(f),
-      deps({ now, availableBytes: () => 900_000 }),
+      deps({ now, availableBytes: () => 2_200_000_000 }),
     );
     expect(copies(f.backupDir)).toEqual([a, b]);
   });

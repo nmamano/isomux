@@ -101,6 +101,26 @@ const HEALTH_SLACK_MS = 2 * HOUR_MS;
 // The margin the free-space check keeps, and how often (in bytes copied)
 // the run checks again.
 const MIN_HEADROOM_BYTES = 256 * 1024 * 1024; // 256 MiB
+// The pre-run headroom (task 2026-12-08): a fixed 256 MiB let a nightly run
+// start a multi-GiB copy with too little space left, because the members are
+// copied fresh each night and are not in the office plan. The last
+// generation's newBytes is the best predictor of this one's, so the pre-run
+// floor scales with it instead of staying a constant. The mid-run "space ran
+// out" guards keep their own smaller floor.
+const HEADROOM_FLOOR_BYTES = 2 * 1024 * 1024 * 1024; // 2 GiB
+const HEADROOM_GROWTH = 1.1;
+
+// The margin the pre-run free-space check keeps: the last generation's new
+// bytes grown a little, never less than the floor.
+function preRunHeadroom(config: BackupConfig): number {
+  const newest = newestVerifiedBackup(config);
+  const marker =
+    newest?.kind === "folder"
+      ? readCopyMarker(dirname(newest.path), newest.file)
+      : null;
+  const last = marker?.newBytes ?? 0;
+  return Math.max(HEADROOM_FLOOR_BYTES, Math.ceil(last * HEADROOM_GROWTH));
+}
 const FILENAME_PATTERN = /^isomux-(\d{4}-\d{2}-\d{2})(?:-(\d+))?\.tar\.gz$/;
 const PARTIAL_PATTERN = /^\.isomux-backup-.*\.partial$/;
 
@@ -1467,7 +1487,7 @@ async function runBackup(
     copyBytes +
     plan.folders * FOLDER_BYTES +
     plan.entries.length * MANIFEST_BYTES_PER_ENTRY +
-    Math.max(config.minHeadroomBytes, copyBytes / 4);
+    Math.max(preRunHeadroom(config), copyBytes / 4);
   const available = deps.availableBytes(config.backupDir);
   if (available < required) {
     throw new Error(
