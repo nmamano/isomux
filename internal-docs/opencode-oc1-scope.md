@@ -561,8 +561,10 @@ only actor for the session. A remote abort is not reachable in S3 and would be
 reported as a failed unexplained idle.
 
 A dropped SSE stream moves the active turn to a new stream, at most twice per
-turn, and the turn catches up from the session's state; a server that stopped
-or does not answer health fails the turn at once. Failed-tool recovery means that OpenCode reports the tool result
+turn, and the turn catches up from the session's state; a server that stopped,
+refuses health or answers it with an error fails the turn at once. A server too
+busy to answer health in time still gets the new stream. A drop the transport
+cannot recover fails with the lost-stream line, not the socket error. Failed-tool recovery means that OpenCode reports the tool result
 to the model and the same server turn continues to final reasoning and text; it
 does not mean transport recovery.
 5. **S4 - durable conversations.** Prove process loss, isolated Isomux
@@ -947,7 +949,10 @@ session, the last frame and the turn's own last frame with their times, what
 the turn waited on (no prompt yet, a permission request, a running tool, a
 provider retry, a model request), the health probe, how the recovery ended,
 and OpenCode's log. It carries OpenCode type and tool names only, never a
-frame body. A turn that fails because its server stopped answering or
+frame body. Each drop of a turn's stream writes one `event_stream_dropped`
+line with the same fields, whether it reset or ended, the dropped stream's
+chunk count, and how the drop ended: recovered, completed, server stopped,
+ended, or failed with the guard that failed it. A turn that fails because its server stopped answering or
 stopped, before the run sent any frame beyond its input's queueing and before
 any steer, goes once more to the replacement server (GitHub #87): first it
 cancels the lost input's pending inbox row, which a frozen 2.2.7 or 2.4.4 server keeps

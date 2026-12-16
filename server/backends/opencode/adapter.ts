@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { openCodeAuthorityBrokerForEnv } from "./authority-broker.ts";
 import {
   logOpenCodeError,
+  logOpenCodeStreamDrop,
   logOpenCodeStreamSilence,
   logOpenCodeTurnRetry,
   OpenCodeFreeLimitError,
@@ -264,6 +265,7 @@ class OpenCodeServerSession implements BackendSession {
       contractShapeSink,
       safeErrorSink,
       streamSilenceSink: logOpenCodeStreamSilence,
+      streamDropSink: logOpenCodeStreamDrop,
       turnRetrySink: logOpenCodeTurnRetry,
       completedStepSink: (breakdown) => {
         this.latestContextBreakdown = breakdown;

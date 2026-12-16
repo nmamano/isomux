@@ -231,8 +231,9 @@ export interface FakeOptions {
   // "first": only the first request of the route; "later": every one after it.
   hold?: Partial<Record<Route, "always" | "first" | "later">>;
   // How GET /api/info answers. A frozen server accepts the connection and
-  // never answers; a killed one that is not reaped yet refuses it.
-  health?: "healthy" | "silent" | "refused";
+  // never answers; a killed one that is not reaped yet refuses it. An
+  // unhealthy one answers with an error status.
+  health?: "healthy" | "silent" | "refused" | "unhealthy";
   // Turns played in order, one per prompt.
   turns?: FakeTurn[];
   // Each prompt's input stays a pending inbox row after its answer, with its
@@ -984,6 +985,7 @@ export function fakeOpenCode(options: FakeOptions = {}) {
         throw Object.assign(new TypeError("Unable to connect."), {
           code: "ConnectionRefused",
         });
+      if (health === "unhealthy") return json({ message: "failed" }, 500);
     }
     const custom = options.override?.(matched.route, { url, init, emit });
     if (custom) return custom;

@@ -123,8 +123,12 @@ export function detectOpenCodeAuthError(text: string): boolean {
   return text.includes(OPENCODE_AUTH_FAILURE);
 }
 
-export const OPENCODE_SERVER_STOPPED_FAILURE =
-  "The OpenCode server stopped during this turn. Send your message again.";
+import {
+  OPENCODE_EVENT_STREAM_LOST_FAILURE,
+  OPENCODE_SERVER_STOPPED_FAILURE,
+} from "./failure-texts.ts";
+
+export { OPENCODE_EVENT_STREAM_LOST_FAILURE, OPENCODE_SERVER_STOPPED_FAILURE };
 
 export const OPENCODE_SERVER_UNRESPONSIVE_FAILURE =
   "The OpenCode server stopped responding during this turn. Send your message again.";
@@ -132,9 +136,6 @@ export const OPENCODE_SERVER_UNRESPONSIVE_FAILURE =
 // The pauses before a turn moves from a dropped stream to a new one, one per
 // drop: a turn that loses more streams than this fails.
 const OPENCODE_STREAM_DROP_PAUSES_MS = [1_000, 3_000];
-
-export const OPENCODE_EVENT_STREAM_LOST_FAILURE =
-  "OpenCode stopped sending updates for this turn. Send your message again.";
 
 export const OPENCODE_SAFETY_PLUGIN_MISSING_FAILURE =
   "OpenCode did not load the Isomux safety checks for this folder, so this turn did not run. Tell the office owner and check the Isomux service logs.";
@@ -297,6 +298,7 @@ export interface OpenCodeTransportOptions {
   contractShapeSink?: (shape: string) => void;
   safeErrorSink?: OpenCodeSafeErrorSink;
   streamSilenceSink?: OpenCodeStreamSilenceSink;
+  streamDropSink?: OpenCodeStreamDropSink;
   turnRetrySink?: OpenCodeTurnRetrySink;
   completedStepSink?: (breakdown: OpenCodeContextBreakdown) => void;
   eventStreamDeadlineMs?: number;
@@ -494,6 +496,7 @@ export class OpenCodeTransport {
   private readonly contractShapeSink?: (shape: string) => void;
   private readonly safeErrorSink?: OpenCodeSafeErrorSink;
   private readonly streamSilenceSink?: OpenCodeStreamSilenceSink;
+  private readonly streamDropSink?: OpenCodeStreamDropSink;
   private readonly turnRetrySink?: OpenCodeTurnRetrySink;
   private readonly completedStepSink?: (
     breakdown: OpenCodeContextBreakdown,
@@ -628,6 +631,7 @@ export class OpenCodeTransport {
     this.contractShapeSink = options.contractShapeSink;
     this.safeErrorSink = options.safeErrorSink;
     this.streamSilenceSink = options.streamSilenceSink;
+    this.streamDropSink = options.streamDropSink;
     this.turnRetrySink = options.turnRetrySink;
     this.completedStepSink = options.completedStepSink;
     this.eventStreamDeadlineMs =
@@ -2834,6 +2838,7 @@ export class OpenCodeTransport {
     // before, so neither fails the turn.
     let connection = 0;
     let connectionChunks = 0;
+    let connectionLastChunkAt = 0;
     const pump = (current: ReadableStreamDefaultReader<Uint8Array>): void => {
       const id = ++connection;
       connectionChunks = 0;
@@ -2845,6 +2850,7 @@ export class OpenCodeTransport {
             if (id !== connection) return;
             if (done) break;
             connectionChunks++;
+            connectionLastChunkAt = Date.now();
             armDeadline();
             deliver({ value, at: Date.now() });
           }
@@ -2875,10 +2881,8 @@ export class OpenCodeTransport {
         console.error("OpenCode stream silence sink failed.");
       }
     };
-    const silenceAtDeadline = (): Omit<
-      OpenCodeStreamSilence,
-      "probe" | "outcome"
-    > => {
+    // What the turn waits on now: the fields the silence and drop lines share.
+    const turnState = () => {
       const permissions = [...this.pendingPermissions.keys()].map(
         (id) => permissionNames.get(id) ?? "unknown",
       );
@@ -2900,8 +2904,6 @@ export class OpenCodeTransport {
       return {
         ...(this.agentId ? { agentId: this.agentId } : {}),
         sessionId,
-        silence: recoveries + 1,
-        deadlineAt: new Date().toISOString(),
         ...(lastEvent ? { lastEvent } : {}),
         ...(lastTurnEvent ? { lastTurnEvent } : {}),
         ...(this.promptSent
@@ -2919,6 +2921,56 @@ export class OpenCodeTransport {
         ...(openCodeLog ? { openCodeLog } : {}),
       };
     };
+    const silenceAtDeadline = (): Omit<
+      OpenCodeStreamSilence,
+      "probe" | "outcome"
+    > => ({
+      ...turnState(),
+      silence: recoveries + 1,
+      deadlineAt: new Date().toISOString(),
+    });
+    // One journal line per drop, written where its end is known: before the
+    // failure's own line, as the silence line is.
+    let drops = 0;
+    let dropped: {
+      report: Omit<OpenCodeStreamDrop, "outcome" | "reason">;
+      reason?: OpenCodeDropFailure;
+    } | null = null;
+    const dropAt = (error?: unknown): void => {
+      const safe = error === undefined ? null : allowTransportError(error);
+      dropped = {
+        report: {
+          ...turnState(),
+          drop: drops + 1,
+          droppedAt: new Date().toISOString(),
+          how: safe ? "reset" : "ended",
+          ...(safe?.name ? { errorName: safe.name } : {}),
+          ...(safe?.code ? { errorCode: safe.code } : {}),
+          chunks: connectionChunks,
+          ...(connectionChunks > 0
+            ? { sinceLastChunkMs: Date.now() - connectionLastChunkAt }
+            : {}),
+          promptConfirmed: turn.id !== null,
+        },
+      };
+    };
+    const reportDrop = (
+      outcome: OpenCodeDropOutcome,
+      reason?: OpenCodeDropFailure,
+    ): void => {
+      const current = dropped;
+      dropped = null;
+      if (!current) return;
+      try {
+        this.streamDropSink?.({
+          ...current.report,
+          outcome,
+          ...(outcome === "failed" && reason ? { reason } : {}),
+        });
+      } catch {
+        console.error("OpenCode stream drop sink failed.");
+      }
+    };
     // The server did not answer: it is marked, and the supervisor replaces it.
     const unresponsive = (): void => {
       reportSilence("marked");
@@ -2935,6 +2987,7 @@ export class OpenCodeTransport {
     const failAlone = (): void => {
       if (settled || signal.aborted) return;
       reportSilence("failed_alone");
+      reportDrop("failed", "resubscribe_failed");
       fail(
         new OpenCodeTurnFailure(OPENCODE_EVENT_STREAM_LOST_FAILURE, {
           cause: new Error(),
@@ -2948,8 +3001,9 @@ export class OpenCodeTransport {
     // up on what the silent one missed, or fails alone. T2: /api/event
     // replays nothing, so the catch-up comes from the session's state.
     // A "drop" (the stream reset or ended) never marks the server: a server
-    // that does not answer health gives false, and the turn fails as the
-    // drop alone would. A drop is not a silence: it has its own bound.
+    // that refuses health or answers it with an error gives false, and one
+    // too busy to answer it in time (silent) still gets the new stream, or
+    // the turn fails alone. A drop is not a silence: it has its own bound.
     let recoveries = 0;
     const recover = async (mode: "silence" | "drop"): Promise<boolean> => {
       // The first stream may be recovered even when it got nothing after its
@@ -2961,8 +3015,13 @@ export class OpenCodeTransport {
       void reader.cancel().catch(() => undefined);
       const probe = await this.probeServer(lease);
       if (silence) silence.probe = probe;
+      if (dropped) dropped.report.probe = probe;
       if (signal.aborted || settled) return true;
-      if (mode === "drop" && probe !== "healthy") return false;
+      // A drop on a server too busy to answer health (silent) goes on.
+      if (mode === "drop" && (probe === "refused" || probe === "unhealthy")) {
+        if (dropped) dropped.reason = "server_unhealthy";
+        return false;
+      }
       if (probe === "refused" || probe === "unhealthy") {
         unresponsive();
         return true;
@@ -3010,7 +3069,7 @@ export class OpenCodeTransport {
         if (signal.aborted || settled) return true;
         // A server that answered health is kept: its folder may be stuck
         // while other folders' turns run on it.
-        if (expired && probe === "silent") unresponsive();
+        if (mode === "silence" && expired && probe === "silent") unresponsive();
         else failAlone();
         return true;
       } finally {
@@ -3037,6 +3096,7 @@ export class OpenCodeTransport {
         // settles the turn from what it missed and the outcome.
         void next.body.cancel().catch(() => undefined);
         reportSilence("completed");
+        reportDrop("completed");
         deliver({
           value: sseFrames([
             ...missed,
@@ -3054,6 +3114,7 @@ export class OpenCodeTransport {
         data,
       }));
       reportSilence("recovered");
+      reportDrop("recovered");
       deliver({
         value: sseFrames([...missed, ...asked]),
         fresh: true,
@@ -3067,11 +3128,17 @@ export class OpenCodeTransport {
     // the connection, not the turn: after a pause, the turn moves to a new
     // stream as after a silence. Only a turn OpenCode confirmed (its id) on a
     // stream that delivered something; a stopped server fails at once, so
-    // the turn is retried on its replacement. False: the turn fails as today.
-    let drops = 0;
+    // the turn is retried on its replacement. False: the turn fails, and the
+    // drop's line names the reason.
     const recoverFromDrop = async (): Promise<boolean> => {
-      if (turn.id === null || connectionChunks === 0) return false;
-      if (drops >= OPENCODE_STREAM_DROP_PAUSES_MS.length) return false;
+      const refuse = (reason: OpenCodeDropFailure): false => {
+        if (dropped) dropped.reason = reason;
+        return false;
+      };
+      if (turn.id === null) return refuse("prompt_unconfirmed");
+      if (connectionChunks === 0) return refuse("nothing_received");
+      if (drops >= OPENCODE_STREAM_DROP_PAUSES_MS.length)
+        return refuse("drop_limit");
       if (settled || signal.aborted) return false;
       // No stream is open, so nothing re-arms the deadline until recover().
       this.deadlineScheduler.clearTimeout(deadline);
@@ -3081,6 +3148,29 @@ export class OpenCodeTransport {
       if (await this.serverGone(lease, serverPid)) return false;
       if (settled || signal.aborted) return false;
       return recover("drop");
+    };
+    // A stream that ended or failed with the turn open. A drop of the turn's
+    // stream on a server that runs fails in member words; the error line keeps
+    // its cause. Any other failure keeps its own words.
+    const failStream = async (error: unknown, context: string) => {
+      const failure = await streamFailure(error);
+      if (signal.aborted || settled) return;
+      if (!dropped) {
+        fail(failure, context);
+        return;
+      }
+      if (failure !== error) {
+        reportDrop("server_stopped");
+        fail(failure, context);
+        return;
+      }
+      reportDrop("failed", dropped.reason);
+      fail(
+        new OpenCodeTurnFailure(OPENCODE_EVENT_STREAM_LOST_FAILURE, {
+          cause: error,
+        }),
+        "",
+      );
     };
     armDeadline();
     pump(reader);
@@ -3214,9 +3304,12 @@ export class OpenCodeTransport {
             // A drop of a connection a recovery left is stale.
             if (read.connection !== undefined && read.connection !== connection)
               continue;
-            if (read.connection !== undefined && (await recoverFromDrop())) {
-              if (settled || signal.aborted) break;
-              continue;
+            if (read.connection !== undefined) {
+              dropAt("error" in read ? read.error : undefined);
+              if (await recoverFromDrop()) {
+                if (settled || signal.aborted) break;
+                continue;
+              }
             }
             if ("error" in read) throw read.error;
             break;
@@ -3637,17 +3730,19 @@ export class OpenCodeTransport {
         }
         if (!signal.aborted && !settled) {
           this.deadlineScheduler.clearTimeout(deadline);
-          const failure = await streamFailure(new Error());
-          if (!signal.aborted)
-            fail(failure, "OpenCode event stream ended before turn completion");
+          await failStream(
+            new Error(),
+            "OpenCode event stream ended before turn completion",
+          );
         }
       } catch (error) {
         if (!signal.aborted && !settled) {
           this.deadlineScheduler.clearTimeout(deadline);
-          const failure = await streamFailure(error);
-          if (!signal.aborted) fail(failure, "OpenCode event stream failed");
+          await failStream(error, "OpenCode event stream failed");
         }
       } finally {
+        // The turn ended or was stopped while its drop was open.
+        reportDrop("ended");
         this.deadlineScheduler.clearTimeout(deadline);
         this.deadlineScheduler.clearTimeout(progressTimer);
       }
@@ -4500,6 +4595,55 @@ export interface OpenCodeTurnRetry {
 
 export type OpenCodeTurnRetrySink = (
   retry: Readonly<OpenCodeTurnRetry>,
+) => void;
+
+// How a drop of the turn's stream ended. ended: the member stopped the turn,
+// or it settled, during the recovery. failed: the turn failed, for reason.
+export type OpenCodeDropOutcome =
+  "recovered" | "completed" | "server_stopped" | "ended" | "failed";
+
+export type OpenCodeDropFailure =
+  | "prompt_unconfirmed"
+  | "nothing_received"
+  | "drop_limit"
+  | "server_unhealthy"
+  | "resubscribe_failed";
+
+// The turn's event stream reset or ended before the turn settled. Every field
+// is Isomux-authored or an OpenCode name in a fixed shape; no frame body and
+// no error message.
+export interface OpenCodeStreamDrop {
+  agentId?: string;
+  sessionId: string;
+  // 1 for the turn's first drop.
+  drop: number;
+  droppedAt: string;
+  how: "reset" | "ended";
+  // A reset's error, from allowTransportError.
+  errorName?: string;
+  errorCode?: string;
+  // The chunks the dropped connection delivered, and the time since its last.
+  chunks: number;
+  sinceLastChunkMs?: number;
+  lastEvent?: OpenCodeStreamFrame;
+  lastTurnEvent?: OpenCodeStreamFrame;
+  promptSentAt?: string;
+  waitingOn: OpenCodeStreamSilence["waitingOn"];
+  tools?: string[];
+  permissions?: string[];
+  retryAttempt?: number;
+  subagents?: number;
+  // OpenCode answered the prompt with the turn's input id.
+  promptConfirmed: boolean;
+  probe?: OpenCodeServerProbe;
+  outcome: OpenCodeDropOutcome;
+  // Only with outcome "failed".
+  reason?: OpenCodeDropFailure;
+  openCodeLog?: string;
+}
+
+export type OpenCodeStreamDropSink = (
+  drop: Readonly<OpenCodeStreamDrop>,
 ) => void;
 
 export type OpenCodeStreamSilenceSink = (

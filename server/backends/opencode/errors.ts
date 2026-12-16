@@ -9,6 +9,7 @@ import {
 } from "../provider-text.ts";
 import type {
   OpenCodeErrorContext,
+  OpenCodeStreamDrop,
   OpenCodeStreamSilence,
   OpenCodeTurnRetry,
   SafeOpenCodeError,
@@ -191,6 +192,16 @@ export function logOpenCodeStreamSilence(
     JSON.stringify(
       redactLogEntry({ event: "event_stream_silent", ...silence }),
     ),
+  );
+}
+
+// One line per drop of a turn's event stream, in the silence line's shape.
+export function logOpenCodeStreamDrop(
+  drop: Readonly<OpenCodeStreamDrop>,
+): void {
+  console.error(
+    "[opencode]",
+    JSON.stringify(redactLogEntry({ event: "event_stream_dropped", ...drop })),
   );
 }
 

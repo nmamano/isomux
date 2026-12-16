@@ -3,13 +3,14 @@ import { Lexer, defaults } from "marked";
 import { translatorFor } from "../../../shared/i18n/translate.ts";
 import {
   logOpenCodeError,
+  logOpenCodeStreamDrop,
   logOpenCodeStreamSilence,
   openCodeErrorMessage,
   openCodeProviderRefusal,
   openCodeRetryMessage,
 } from "./errors.ts";
 import { PROVIDER_TEXT_LIMIT, providerText } from "../provider-text.ts";
-import type { OpenCodeStreamSilence } from "./transport.ts";
+import type { OpenCodeStreamDrop, OpenCodeStreamSilence } from "./transport.ts";
 import {
   renderLogText,
   type LogText,
@@ -134,6 +135,41 @@ it("logs a stream silence as one tagged line with its fields", () => {
     expect(JSON.parse(line)).toEqual({
       event: "event_stream_silent",
       ...silence,
+    });
+  } finally {
+    logged.mockRestore();
+  }
+});
+
+// Task 69853093: one line per dropped stream, in the same journal.
+it("logs a stream drop as one tagged line with its fields", () => {
+  const logged = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const drop: OpenCodeStreamDrop = {
+      agentId: "agent-1",
+      sessionId: "ses_1",
+      drop: 2,
+      droppedAt: "2026-12-15T16:44:59.000Z",
+      how: "reset",
+      errorName: "TypeError",
+      errorCode: "ECONNRESET",
+      chunks: 12,
+      sinceLastChunkMs: 4_000,
+      lastEvent: { type: "server.heartbeat", at: "2026-12-15T16:44:55.000Z" },
+      waitingOn: "model",
+      promptConfirmed: true,
+      probe: "silent",
+      outcome: "failed",
+      reason: "resubscribe_failed",
+      openCodeLog: "/profile/opencode.log",
+    };
+    logOpenCodeStreamDrop(drop);
+    expect(logged.mock.calls).toHaveLength(1);
+    const [tag, line] = logged.mock.calls[0] as [string, string];
+    expect(tag).toBe("[opencode]");
+    expect(JSON.parse(line)).toEqual({
+      event: "event_stream_dropped",
+      ...drop,
     });
   } finally {
     logged.mockRestore();

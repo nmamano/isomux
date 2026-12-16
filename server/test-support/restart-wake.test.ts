@@ -18,6 +18,10 @@ import {
   setTestManagedOfficeEnv,
 } from "./managed-office-env.ts";
 import { removeStateDir } from "./temp-state.ts";
+import {
+  OPENCODE_EVENT_STREAM_LOST_FAILURE,
+  OPENCODE_SERVER_STOPPED_FAILURE,
+} from "../backends/opencode/transport.ts";
 import { createAgentManager, type LimitResumeClock } from "../agent-manager.ts";
 import { OfficeState } from "../../shared/office-state.ts";
 import { translatorForLanguage } from "../i18n.ts";
@@ -923,6 +927,10 @@ describe("one line for a restart", () => {
     "codex subprocess exited (signal SIGTERM) mid-turn",
     "codex subprocess exited (code 143) mid-turn",
     "OpenCode event stream failed (Error/ConnectionRefused; HTTP status: unavailable).",
+    // An OpenCode stream the stop cuts, in member words, and the engine the
+    // stop killed first (task 69853093).
+    OPENCODE_EVENT_STREAM_LOST_FAILURE,
+    OPENCODE_SERVER_STOPPED_FAILURE,
   ];
   const OTHER_DEATHS = [
     "Claude Code process exited with code 1",

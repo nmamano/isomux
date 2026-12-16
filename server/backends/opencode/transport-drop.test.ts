@@ -8,7 +8,6 @@ import { afterEach, expect, it } from "bun:test";
 import {
   OPENCODE_EVENT_STREAM_LOST_FAILURE,
   OPENCODE_SERVER_STOPPED_FAILURE,
-  OPENCODE_SERVER_UNRESPONSIVE_FAILURE,
 } from "./transport.ts";
 import {
   FAKE_SESSION,
@@ -39,6 +38,11 @@ const drops = [
   ["ends", (turn: Driven) => turn.fake.endStreams()],
 ] as const;
 const running = () => ({ [FAKE_SESSION]: { type: "running" } });
+const lost = {
+  kind: "turn_completed",
+  status: "failed",
+  error: OPENCODE_EVENT_STREAM_LOST_FAILURE,
+} as const;
 
 // The turn can end while no stream is open: its end frame is lost then.
 for (const [drop, dropStream] of drops)
@@ -95,10 +99,11 @@ for (const [drop, dropStream] of drops)
     });
   }
 
-// The budget: two new streams per turn, then the drop fails the turn as
-// before. A new stream that got only its connect frame still counts as one
-// that may drop and be replaced (the silence guard is not for drops).
-it("fails a turn whose stream drops a third time as before, rejects its open request and stops its session", async () => {
+// The budget: two new streams per turn, then the drop fails the turn. A new
+// stream that got only its connect frame still counts as one that may drop
+// and be replaced (the silence guard is not for drops). The member reads the
+// lost-stream line, and the reset stays in the error journal (task 69853093).
+it("fails a turn whose stream drops a third time as a lost stream, rejects its open request and stops its session", async () => {
   const turn = driven({
     fake: {
       active: running,
@@ -120,14 +125,10 @@ it("fails a turn whose stream drops a third time as before, rejects its open req
     turn,
     () => turn.completions.length > 0 && turn.fake.interrupts() > 0,
   );
-  expect(turn.completions).toMatchObject([{ status: "failed" }]);
-  // The reset itself, as before: not a verdict about the server.
-  expect([
-    OPENCODE_SERVER_STOPPED_FAILURE,
-    OPENCODE_SERVER_UNRESPONSIVE_FAILURE,
-    OPENCODE_EVENT_STREAM_LOST_FAILURE,
-  ]).not.toContain(turn.completions[0]?.error);
-  expect(turn.errors).toMatchObject([{ code: "ECONNRESET" }]);
+  // MUTANT (the raw reset reaches the member): "OpenCode event stream
+  // failed (Error/ECONNRESET; ...)". Not a verdict about the server either.
+  expect(turn.completions).toEqual([lost]);
+  expect(turn.errors).toEqual([{ name: "Error", code: "ECONNRESET" }]);
   await stepClockUntil(turn, () => turn.fake.count("event") > 3, 5_000);
   expect(turn.fake.count("event"), "no subscription past the budget").toBe(3);
   expect(turn.lease.marked).toEqual([]);
@@ -277,4 +278,78 @@ it("recovers the first silence after a drop, and journals it as the first", asyn
   turn.complete();
   await settleUntil(() => turn.completions.length > 0);
   expect(turn.completions).toMatchObject([{ status: "completed" }]);
+});
+
+// Task 69853093: a health probe that times out (2 s) is a busy server, not a
+// stopped one: its process runs and its port takes connections. A drop on it
+// moves the turn to a new stream like a drop on a healthy server.
+it("moves a turn whose stream resets on a server too busy to answer health to a new stream", async () => {
+  const turn = driven({ fake: { active: running, health: "silent" } });
+  await turn.sendDelivered();
+  turn.fake.failStreams();
+  await settleUntil(() => false);
+  await stepClockUntil(
+    turn,
+    () => turn.fake.count("event") > 1 || turn.completions.length > 0,
+  );
+  // MUTANT (today: a drop needs a healthy probe): the raw reset fails the
+  // turn.
+  expect(turn.completions, "the drop does not fail the turn").toEqual([]);
+  expect(turn.fake.count("event"), "a second subscription").toBe(2);
+  expect(turn.fake.count("info"), "the probes ran").toBeGreaterThan(0);
+  turn.complete();
+  await settleUntil(() => turn.completions.length > 0);
+  expect(turn.completions).toMatchObject([{ status: "completed" }]);
+  expect(turn.lease.marked).toEqual([]);
+  expect(turn.drops).toMatchObject([{ probe: "silent", outcome: "recovered" }]);
+});
+
+// The new stream on a busy server is bounded like a silence's, but a drop
+// never marks the server: when the bound expires, the turn fails alone.
+it("fails a turn alone, without a mark, when its new stream after a drop on a busy server does not open in time", async () => {
+  const turn = driven({
+    fake: { active: running, health: "silent", hold: { event: "later" } },
+  });
+  await turn.sendDelivered();
+  turn.fake.failStreams();
+  await settleUntil(() => false);
+  await stepClockUntil(turn, () => turn.completions.length > 0, 60_000);
+  expect(turn.fake.count("event"), "the second subscription went out").toBe(2);
+  expect(turn.fake.heldCount("event"), "it never answered").toBe(1);
+  // MUTANT (recover's expired-and-silent branch also for a drop): the
+  // unresponsive line, and the shared server marked.
+  expect(turn.completions).toEqual([lost]);
+  expect(turn.lease.marked).toEqual([]);
+  expect(turn.drops).toMatchObject([
+    { probe: "silent", outcome: "failed", reason: "resubscribe_failed" },
+  ]);
+  turn.fake.release("event");
+});
+
+// Only a read error or an end of the turn's stream is a lost stream. Any
+// other throw in the frame loop keeps its own words, and is no drop.
+it("keeps the words of a failure in the frame loop that is not a drop", async () => {
+  const turn = driven({
+    fake: { active: running },
+    onEvent: (event) => {
+      if (event.kind === "assistant_text") throw new Error("consumer failed");
+    },
+  });
+  await turn.sendDelivered();
+  turn.fake.emit(
+    f.stepStarted("msg_answer"),
+    f.textDelta("msg_answer", "Done"),
+    f.textEnded("msg_answer", "Done"),
+  );
+  await settleUntil(() => turn.completions.length > 0);
+  expect(turn.completions).toMatchObject([{ status: "failed" }]);
+  // MUTANT (every throw in the loop mapped): the lost-stream line.
+  expect(turn.completions[0]?.error).not.toBe(
+    OPENCODE_EVENT_STREAM_LOST_FAILURE,
+  );
+  expect(turn.errors, "the frame loop's own failure").toEqual([
+    { name: "Error" },
+  ]);
+  expect(turn.fake.count("event"), "no new stream").toBe(1);
+  expect(turn.drops).toEqual([]);
 });

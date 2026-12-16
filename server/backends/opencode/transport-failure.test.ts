@@ -174,7 +174,7 @@ function stageHarness(stage: Stage) {
 
 // The last column is the step the journal line names (task 8d9561a5).
 const stages: Array<
-  [Stage, string, string, number | undefined, OpenCodeTurnStep]
+  [Stage, string | null, string, number | undefined, OpenCodeTurnStep]
 > = [
   ["acquire", "OpenCode turn failed", "Error", undefined, "acquire"],
   ["session", "OpenCode turn failed", "Error", 503, "session"],
@@ -189,22 +189,12 @@ const stages: Array<
   ["plugin", "OpenCode turn failed", "Error", 503, "safety_plugin"],
   ["instructions", "OpenCode turn failed", "Error", 503, "instructions"],
   ["model", "OpenCode turn failed", "Error", 503, "model"],
-  [
-    "reader",
-    "OpenCode event stream failed",
-    "Error",
-    undefined,
-    "event_stream",
-  ],
+  // null: the stream was lost (a read error or an end), and the member reads
+  // the lost-stream line; the cause stays in the error sink (task 69853093).
+  ["reader", null, "Error", undefined, "event_stream"],
   ["prompt", "OpenCode turn failed", "Error", 504, "prompt"],
-  [
-    "end",
-    "OpenCode event stream ended before turn completion",
-    "Error",
-    undefined,
-    "event_stream",
-  ],
-  ["race", "OpenCode event stream failed", "Error", undefined, "event_stream"],
+  ["end", null, "Error", undefined, "event_stream"],
+  ["race", null, "Error", undefined, "event_stream"],
 ];
 
 for (const [stage, context, name, statusCode, step] of stages) {
@@ -248,7 +238,10 @@ for (const [stage, context, name, statusCode, step] of stages) {
       {
         kind: "turn_completed",
         status: "failed",
-        error: `${context} (${name}${code ? `/${code}` : ""}; HTTP status: ${statusCode ?? "unavailable"}).`,
+        error:
+          context === null
+            ? OPENCODE_EVENT_STREAM_LOST_FAILURE
+            : `${context} (${name}${code ? `/${code}` : ""}; HTTP status: ${statusCode ?? "unavailable"}).`,
       },
     ]);
     expect(steps, "the journal names the failed step").toEqual([step]);
@@ -555,8 +548,7 @@ it("persists reader failure class, code and status in the agent log", async () =
       text: "go",
     });
     await settled.promise;
-    const expected =
-      "OpenCode event stream failed (Error/ConnectionRefused; HTTP status: unavailable).";
+    const expected = OPENCODE_EVENT_STREAM_LOST_FAILURE;
     // A cut stream could be the server's stop: its line waits
     // RESTART_WAKE_CLEAR_DELAY_MS for the stop to show (task 51c187f4).
     const deadline = Date.now() + RESTART_WAKE_CLEAR_DELAY_MS + 2000;
@@ -1277,40 +1269,33 @@ it("keeps a turn whose stream frames arrive while a permission reply is pending"
 
 // Task 9251ff1d: the turn end withdrew the card, but OpenCode waited on the
 // request for ever.
-// Task ae32f2e9: a stream that drops on a server that does not answer health
-// fails the turn as before, and the drop never marks the shared server.
-for (const [health, fake] of [
-  ["answers health with an error", { status: { info: 503 } }],
-  ["does not answer health", { health: "silent" }],
-] as const)
-  it(`rejects to OpenCode a request still open when its stream fails on a server that ${health}`, async () => {
-    const turn = driven({ fake });
-    await turn.sendDelivered();
-    turn.fake.emit(f.asked("per_open", "pwd"));
-    await settleUntil(() => turn.approvals.length > 0);
-    expect(turn.approvals, "the request is open").toEqual(["per_open"]);
-    turn.fake.failStreams();
-    await stepClockUntil(
-      turn,
-      () => turn.completions.length > 0 && turn.fake.replies.length > 0,
-    );
-    expect(turn.completions).toMatchObject([{ status: "failed" }]);
-    // MUTANT (a drop takes the silence's verdict): unresponsive, and marked.
-    expect([
-      OPENCODE_SERVER_STOPPED_FAILURE,
-      OPENCODE_SERVER_UNRESPONSIVE_FAILURE,
-      OPENCODE_EVENT_STREAM_LOST_FAILURE,
-    ]).not.toContain(turn.completions[0]?.error);
-    expect(turn.lease.marked).toEqual([]);
-    expect(turn.fake.count("event"), "no new stream").toBe(1);
-    expect(turn.withdrawn).toEqual(["per_open"]);
-    // MUTANT: the turn end only withdraws the card.
-    expect(turn.fake.replies.map((r) => [r.id, r.body])).toEqual([
-      ["per_open", { decision: "reject" }],
-    ]);
-    await stepClockUntil(turn, () => turn.fake.interrupts() > 0);
-    expect(turn.fake.interrupts(), "the session is stopped").toBe(1);
-  });
+// Task ae32f2e9: a stream that drops on a server that answers health with an
+// error fails the turn, and the drop never marks the shared server. A server
+// that does not answer health in time is busy, not refused: its drop moves the
+// turn to a new stream (task 69853093, transport-drop.test.ts).
+it("rejects to OpenCode a request still open when its stream fails on a server that answers health with an error", async () => {
+  const turn = driven({ fake: { status: { info: 503 } } });
+  await turn.sendDelivered();
+  turn.fake.emit(f.asked("per_open", "pwd"));
+  await settleUntil(() => turn.approvals.length > 0);
+  expect(turn.approvals, "the request is open").toEqual(["per_open"]);
+  turn.fake.failStreams();
+  await stepClockUntil(
+    turn,
+    () => turn.completions.length > 0 && turn.fake.replies.length > 0,
+  );
+  // MUTANT (a drop takes the silence's verdict): unresponsive, and marked.
+  expect(turn.completions).toEqual([streamLost]);
+  expect(turn.lease.marked).toEqual([]);
+  expect(turn.fake.count("event"), "no new stream").toBe(1);
+  expect(turn.withdrawn).toEqual(["per_open"]);
+  // MUTANT: the turn end only withdraws the card.
+  expect(turn.fake.replies.map((r) => [r.id, r.body])).toEqual([
+    ["per_open", { decision: "reject" }],
+  ]);
+  await stepClockUntil(turn, () => turn.fake.interrupts() > 0);
+  expect(turn.fake.interrupts(), "the session is stopped").toBe(1);
+});
 
 // Task 4817cf7b: a turn that failed after its prompt went out must not run on
 // unseen. 2.1.4 stops a session with /interrupt.
@@ -1691,7 +1676,9 @@ it("ends the turn as stopped when the member stops it during a folder setup wait
   expect(turn.fake.interrupts(), "no interrupt request").toBe(0);
 });
 
-it("keeps the transport text for a stream failure when the health probe times out", async () => {
+// A server too busy to answer health in time is not stopped: the lost stream
+// fails in member words (task 69853093), and the reset stays in the journal.
+it("fails a lost stream in member words, not as stopped, when the health probe times out", async () => {
   const turn = driven({
     fake: {
       health: "silent",
@@ -1706,10 +1693,9 @@ it("keeps the transport text for a stream failure when the health probe times ou
   expect(turn.completions, "waits for the probe").toEqual([]);
   turn.clock.advance(PROBE_MS);
   await settleUntil(() => turn.completions.length > 0);
-  expect(turn.completions).toMatchObject([
-    { status: "failed", error: expect.stringContaining("event stream") },
-  ]);
-  expect(turn.completions[0]?.error).not.toBe(OPENCODE_SERVER_STOPPED_FAILURE);
+  // MUTANT (a timed-out probe read as a stopped server): the stopped line.
+  expect(turn.completions).toEqual([streamLost]);
+  expect(turn.errors).toEqual([{ name: "Error", code: "ECONNRESET" }]);
 });
 
 // A dying server: its process is not reaped yet but refuses health, or its

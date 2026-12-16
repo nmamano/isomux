@@ -4,6 +4,7 @@
 import {
   OpenCodeTransport,
   type OpenCodeErrorContext,
+  type OpenCodeStreamDrop,
   type OpenCodeStreamSilence,
   type OpenCodeTransportOptions,
   type SafeOpenCodeError,
@@ -46,7 +47,8 @@ export function drivenTurn(
   const errors: SafeOpenCodeError[] = [];
   const contexts: (OpenCodeErrorContext | undefined)[] = [];
   const silences: OpenCodeStreamSilence[] = [];
-  // Both journal sinks, in the order they wrote.
+  const drops: OpenCodeStreamDrop[] = [];
+  // The journal sinks, in the order they wrote.
   const journal: string[] = [];
   const transport = new OpenCodeTransport({
     supervisor: lease.supervisor,
@@ -65,6 +67,10 @@ export function drivenTurn(
     streamSilenceSink: (silence) => {
       silences.push(silence);
       journal.push("silence");
+    },
+    streamDropSink: (drop) => {
+      drops.push(drop);
+      journal.push("drop");
     },
     ...options.transport,
   });
@@ -98,6 +104,7 @@ export function drivenTurn(
     errors,
     contexts,
     silences,
+    drops,
     journal,
     events,
     completions,

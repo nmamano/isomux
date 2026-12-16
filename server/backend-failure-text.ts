@@ -42,6 +42,10 @@ import {
   type LogText,
 } from "../shared/i18n/log-message.ts";
 import { serverStopping } from "./server-stop.ts";
+import {
+  OPENCODE_EVENT_STREAM_LOST_FAILURE,
+  OPENCODE_SERVER_STOPPED_FAILURE,
+} from "./backends/opencode/failure-texts.ts";
 
 // A process killed by signal N exits with code 128+N (POSIX shell convention,
 // which is what the SDK reports). 192 is the top of the useful range - beyond it
@@ -203,6 +207,12 @@ export function humanizeBackendFailure(raw: string): BackendFailureText {
 export function deathCouldBeServerStop(raw: string): boolean {
   // A cut stream: ours (STREAM_ENDED_MID_TURN) and OpenCode's event stream.
   if (/\bstream (?:ended|failed)\b/i.test(raw)) return true;
+  // OpenCode's words for a cut stream, and for its server stopped by the stop.
+  if (
+    raw === OPENCODE_EVENT_STREAM_LOST_FAILURE ||
+    raw === OPENCODE_SERVER_STOPPED_FAILURE
+  )
+    return true;
   if (/\bSIG[A-Z]+\b/.test(raw)) return true;
   const code = /(?:exited with code|\(code) (\d+)/i.exec(raw);
   return (

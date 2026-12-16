@@ -347,6 +347,39 @@ describe("OpenCode pinned transport", () => {
     expect(silences).toHaveLength(1);
   });
 
+  // Task 69853093: a drop before OpenCode answered the prompt fails at once,
+  // with its line.
+  it("journals a dropped event stream through the default production sink", async () => {
+    const logged = spyOn(console, "error").mockImplementation(() => {});
+    cleanup.push(() => logged.mockRestore());
+    const harness = oneShotHarness([oneShotTurn([])], 100, {
+      override: (route, { init }) => {
+        if (route !== "prompt") return undefined;
+        harness.fake.failStreams();
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            "abort",
+            () => reject(new DOMException("aborted", "AbortError")),
+            { once: true },
+          );
+        });
+      },
+    });
+    const session = harness.backend.createSession({
+      ...opts,
+      modelFamily: "gate/free",
+    });
+    cleanup.push(() => session.close());
+    await session.send("drop");
+    expect((await untilCompleted(session))?.status).toBe("failed");
+    const drops = logged.mock.calls.filter(
+      (args) =>
+        args[0] === "[opencode]" &&
+        JSON.parse(String(args[1])).event === "event_stream_dropped",
+    );
+    expect(drops).toHaveLength(1);
+  });
+
   const topicTurn = () =>
     oneShotTurn([
       oneShot.stepStarted("msg_topic"),
