@@ -35,6 +35,7 @@ import {
   serveSite,
   type SiteHandler,
 } from "./server.ts";
+import { cspAllows, resourceLoads } from "./csp-loads.ts";
 import { versionAssets } from "./version-assets.ts";
 
 const REPO = resolve(import.meta.dir, "..");
@@ -66,8 +67,12 @@ const ANALYTICS_CSP = " https://va.vercel-scripts.com";
 // alone frames nilmamano.com) admits Cloudflare Turnstile for the enterprise
 // contact form.
 const TURNSTILE = " https://challenges.cloudflare.com";
+// Both rules admit the images gtag.js loads from Google Tag Manager.
+const TAG_MANAGER_IMAGES = " https://www.googletagmanager.com";
 function cspSinceRecording(value: string): string {
-  const csp = value.replace(ANALYTICS_CSP, "");
+  const csp = value
+    .replace(ANALYTICS_CSP, "")
+    .replace(/(img-src [^;]*)/, `$1${TAG_MANAGER_IMAGES}`);
   if (!csp.includes("frame-ancestors 'self';")) return csp;
   return csp
     .replace("frame-src 'self';", `frame-src 'self'${TURNSTILE};`)
@@ -359,6 +364,89 @@ describe("parity with isomux.com on Vercel", () => {
       // Bodies the code writes (not-found, 406, chat errors) match Vercel's.
       expect(sha256(body)).toBe(row.bodySha256);
     }
+  });
+});
+
+describe("every page loads only what its CSP allows", () => {
+  const ORIGIN = "https://isomux.com";
+
+  // The clean URL of a served page: about.html -> /about, es/index.html -> /es.
+  function pageUrl(file: string): string {
+    const path = `/${file}`.replace(/\.html$/, "").replace(/\/index$/, "");
+    return path === "" ? "/" : path;
+  }
+
+  it("holds each load of each page, and of the scripts and styles it includes, to the page's CSP", async () => {
+    const handle = await site();
+    const get = (url: string) => handle(new Request(url));
+    const pages = (readdirSync(served, { recursive: true }) as string[])
+      .filter((file) => file.endsWith(".html"))
+      .map(pageUrl)
+      .sort();
+    // The same-origin scripts and styles, read once each.
+    const included = new Map<string, Promise<string | null>>();
+    const read = (url: string) => {
+      let text = included.get(url);
+      if (!text) {
+        text = get(url).then((res) => (res.ok ? res.text() : null));
+        included.set(url, text);
+      }
+      return text;
+    };
+
+    const violations: string[] = [];
+    const seen = new Set<string>();
+    for (const page of pages) {
+      const res = await get(ORIGIN + page);
+      expect(`${page} ${res.status}`).toBe(`${page} 200`);
+      const csp = res.headers.get("content-security-policy");
+      expect(csp ? page : `${page}: no CSP`).toBe(page);
+      const files: [string, "html" | "css" | "js", string][] = [
+        [ORIGIN + page, "html", await res.text()],
+      ];
+      for (let i = 0; i < files.length; i++) {
+        const [file, kind, text] = files[i];
+        for (const load of await resourceLoads(kind, text)) {
+          const url = new URL(load.url, file);
+          seen.add(`${load.directive} ${url.host}`);
+          if (
+            load.directive === "unknown" ||
+            !cspAllows(csp!, load.directive, url.href, ORIGIN)
+          )
+            violations.push(`${page}: ${file} ${load.directive} ${load.url}`);
+          // site/demo's UI bundle and its assets are build:demo output,
+          // which this copy does not build.
+          const sub =
+            load.directive === "script-src"
+              ? "js"
+              : load.directive === "style-src"
+                ? "css"
+                : null;
+          if (
+            !sub ||
+            kind !== "html" ||
+            url.origin !== ORIGIN ||
+            url.pathname.startsWith("/demo/")
+          )
+            continue;
+          const body = await read(url.href);
+          if (body !== null) files.push([url.href, sub, body]);
+        }
+      }
+    }
+
+    expect(violations).toStrictEqual([]);
+    // The walk reached the pages Google flagged and the outside hosts the
+    // site loads today, so a walk or a parser that finds nothing fails here.
+    for (const page of ["/", "/demo", "/demo/app", "/docs/how-it-works", "/es"])
+      expect(pages).toContain(page);
+    for (const load of [
+      "style-src fonts.googleapis.com",
+      "script-src challenges.cloudflare.com",
+      "script-src www.googletagmanager.com",
+      "connect-src api.github.com",
+    ])
+      expect([...seen]).toContain(load);
   });
 });
 
