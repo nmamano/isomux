@@ -14,7 +14,14 @@
 //     concurrency slot released on every path.
 
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";
-import { mkdtempSync, writeFileSync, rmSync, readdirSync, chmodSync } from "fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import {
@@ -321,6 +328,106 @@ describe("preview-capture: happy path + concurrency", () => {
     );
     expect(again.ok).toBe(true);
     expect(tmpLeftovers()).toEqual([]);
+  });
+});
+
+// Task 0ad1666c: a pre-flight that times out is a slow server, not a stopped
+// one. The capture goes on to the browser with the rest of the deadline, and
+// a capture_timeout after it says the page was slow. A refused connection
+// keeps `unreachable` (the "pre-flight network failure" test above).
+describe("preview-capture: a slow pre-flight", () => {
+  const PAGE = "http://127.0.0.1:3000/";
+  let marker: string;
+  let markedSlowBrowser: string; // records that it started, then sleeps
+  beforeAll(() => {
+    marker = join(scriptDir, "browser-started");
+    markedSlowBrowser = script(
+      "marked-slow-browser.sh",
+      `touch "${marker}"\nsleep 600`,
+    );
+  });
+  const browserRan = () => existsSync(marker);
+
+  // A fetch that times out at once, as bun's fetch rejects on
+  // AbortSignal.timeout.
+  const timedOutFetch: typeof fetch = (() =>
+    Promise.reject(
+      new DOMException("The operation timed out.", "TimeoutError"),
+    )) as unknown as typeof fetch;
+  // A fetch that waits for the real timeout signal, rejects with its reason
+  // `extraMs` later, and counts its calls.
+  let calls = 0;
+  const waitingFetch = (extraMs: number): typeof fetch =>
+    ((_url: string, init?: RequestInit) => {
+      calls++;
+      const signal = init!.signal!;
+      return new Promise((_resolve, reject) =>
+        signal.addEventListener("abort", () =>
+          setTimeout(() => reject(signal.reason), extraMs),
+        ),
+      );
+    }) as unknown as typeof fetch;
+  // A fetch that answers only after `ms`, whatever its signal does.
+  const lateFetch = (ms: number): typeof fetch =>
+    (() =>
+      new Promise((resolve) =>
+        setTimeout(() => resolve(new Response("ok")), ms),
+      )) as unknown as typeof fetch;
+
+  async function timeoutText(
+    fetchFn: typeof fetch,
+    deadlineMs: number,
+  ): Promise<{ error: string; ran: boolean }> {
+    rmSync(marker, { force: true });
+    const r = await capturePreview(
+      { url: PAGE },
+      deps({ fetchFn, findBrowser: () => markedSlowBrowser, deadlineMs }),
+    );
+    expectFail(r, 500, "capture_timeout");
+    expect(tmpLeftovers()).toEqual([]);
+    return { error: r.error, ran: browserRan() };
+  }
+
+  // MUTANT: every pre-flight error kept as unreachable (dies: expected
+  // capture to succeed, got unreachable).
+  it("captures the page after a pre-flight that timed out", async () => {
+    const r = await capturePreview(
+      { url: PAGE },
+      deps({ fetchFn: timedOutFetch }),
+    );
+    if (!r.ok) throw new Error(`expected ok, got ${r.code}: ${r.error}`);
+    expect(r.png.subarray(0, 4).toString("latin1")).toBe("\x89PNG");
+    expect(tmpLeftovers()).toEqual([]);
+  });
+
+  // The browser-run site. MUTANTS: no note at this site (dies: the texts
+  // are equal); the note after every pre-flight (dies on startsWith).
+  it("says the page was slow when the browser runs past the deadline after a slow pre-flight", async () => {
+    const slow = await timeoutText(timedOutFetch, 300);
+    const answered = await timeoutText(okFetch, 300);
+    // The enabling condition: both reached the browser run.
+    expect(slow.ran).toBe(true);
+    expect(answered.ran).toBe(true);
+    expect(slow.error).not.toBe(answered.error);
+    // The note follows the plain text, so an answered pre-flight has none.
+    expect(slow.error.startsWith(answered.error)).toBe(true);
+    expect(slow.error).toContain("300ms");
+  });
+
+  // The site before the browser starts: the real timeout signal used all of
+  // the deadline. MUTANT: no note at this site (dies: the texts are equal).
+  it("says the page was slow when the pre-flight used all of the deadline", async () => {
+    calls = 0;
+    const slow = await timeoutText(waitingFetch(50), 150);
+    expect(calls).toBe(1);
+    const answered = await timeoutText(lateFetch(200), 150);
+    // The enabling condition: neither reached the browser run.
+    expect(slow.ran).toBe(false);
+    expect(answered.ran).toBe(false);
+    expect(slow.error).not.toBe(answered.error);
+    // The note follows the plain text, so an answered pre-flight has none.
+    expect(slow.error.startsWith(answered.error)).toBe(true);
+    expect(slow.error).toContain("150ms");
   });
 });
 

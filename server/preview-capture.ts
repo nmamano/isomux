@@ -15,6 +15,10 @@
 //     Chrome). Deliberate: it converts the overwhelmingly common failure (dev
 //     server not running) into a precise `unreachable` error instead of a
 //     screenshot of Chrome's own error page. Disclosed in the agent prompt.
+//     A pre-flight that times out is not `unreachable`: a dev server can take
+//     longer to build a page on its first request, so Chrome still loads the
+//     page with the rest of the deadline, and a capture_timeout then says the
+//     page was slow.
 //   - Past pre-flight, success means "Chrome produced a PNG of more than one
 //     color" - which can be a rendered error page (e.g. the app's 500 page).
 //     Chrome's CLI exits 0 on navigation errors, so exit codes cannot
@@ -649,6 +653,23 @@ function pageBlank(): PreviewFailure {
   return fail(500, "page_blank", PAGE_BLANK_ERROR);
 }
 
+// The capture ran out of time. After a pre-flight that timed out, the text
+// says the page was slow: a dev server is usually fast once it built the page.
+function captureTimeout(
+  deadlineMs: number,
+  slowPreflightMs: number | null,
+): PreviewFailure {
+  const slow =
+    slowPreflightMs === null
+      ? ""
+      : `; the page did not answer within ${slowPreflightMs}ms (a dev server may still be building it; retry)`;
+  return fail(
+    500,
+    "capture_timeout",
+    `capture exceeded ${deadlineMs}ms${slow}`,
+  );
+}
+
 function captureBusy(): PreviewFailure {
   return fail(
     429,
@@ -692,11 +713,13 @@ export async function capturePreview(
   try {
     // Pre-flight: any HTTP response (any status) counts as reachable; only
     // network-level failure is an error. Costs the target a duplicate GET -
-    // disclosed tradeoff for a precise "server not running" message.
+    // disclosed tradeoff for a precise "server not running" message. A
+    // timeout is a slow server, not a stopped one: the capture goes on.
     const preflightMs = Math.min(
       PREFLIGHT_TIMEOUT_MS,
       Math.max(1, deadline - Date.now()),
     );
+    let slowPreflightMs: number | null = null;
     try {
       const res = await fetchFn(url.toString(), {
         signal: AbortSignal.timeout(preflightMs),
@@ -704,11 +727,14 @@ export async function capturePreview(
       });
       await res.body?.cancel().catch(() => {});
     } catch (err) {
-      return fail(
-        500,
-        "unreachable",
-        `\`${url}\` is not responding (${err instanceof Error ? err.message : String(err)}) - is the server running?`,
-      );
+      if (err instanceof Error && err.name === "TimeoutError")
+        slowPreflightMs = preflightMs;
+      else
+        return fail(
+          500,
+          "unreachable",
+          `\`${url}\` is not responding (${err instanceof Error ? err.message : String(err)}) - is the server running?`,
+        );
     }
 
     // After the pre-flight, so the pre-flight never carries the grant.
@@ -743,13 +769,10 @@ export async function capturePreview(
     });
 
     const remaining = deadline - Date.now();
-    if (remaining <= 0) {
-      return fail(500, "capture_timeout", `capture exceeded ${deadlineMs}ms`);
-    }
+    if (remaining <= 0) return captureTimeout(deadlineMs, slowPreflightMs);
     const outcome = await runBrowser(executable, args, outPath, remaining);
-    if (outcome.kind === "timeout") {
-      return fail(500, "capture_timeout", `capture exceeded ${deadlineMs}ms`);
-    }
+    if (outcome.kind === "timeout")
+      return captureTimeout(deadlineMs, slowPreflightMs);
     if (outcome.kind === "spawn_error") {
       return fail(
         500,
@@ -1038,6 +1061,7 @@ export async function capturePreviewOnHost(
   try {
     // The pre-flight, as the member: the office user makes no request to
     // the URL. A runner that fails or answers out of shape gets a fixed text.
+    // A timeout is a slow server, not a stopped one: the capture goes on.
     const timeoutMs = Math.max(
       1,
       Math.min(PREFLIGHT_TIMEOUT_MS, deadline - Date.now()),
@@ -1060,7 +1084,9 @@ export async function capturePreviewOnHost(
         "unreachable",
         `could not check whether \`${url}\` responds; retry later`,
       );
-    if (!probe.reachable)
+    const slowPreflightMs =
+      !probe.reachable && "timedOut" in probe ? timeoutMs : null;
+    if (!probe.reachable && !("timedOut" in probe))
       return fail(
         500,
         "unreachable",
@@ -1107,9 +1133,7 @@ export async function capturePreviewOnHost(
     });
 
     const remaining = deadline - Date.now();
-    if (remaining <= 0) {
-      return fail(500, "capture_timeout", `capture exceeded ${deadlineMs}ms`);
-    }
+    if (remaining <= 0) return captureTimeout(deadlineMs, slowPreflightMs);
     const outcome = await runBrowserOnHost(
       host,
       executable,
@@ -1121,7 +1145,7 @@ export async function capturePreviewOnHost(
     );
     switch (outcome.kind) {
       case "timeout":
-        return fail(500, "capture_timeout", `capture exceeded ${deadlineMs}ms`);
+        return captureTimeout(deadlineMs, slowPreflightMs);
       case "spawn_error":
         return fail(
           500,

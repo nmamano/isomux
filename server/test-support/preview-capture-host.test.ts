@@ -473,10 +473,89 @@ describe("a member's pre-flight", () => {
   });
 });
 
+// Task 0ad1666c: a pre-flight that timed out in the member's runner is a
+// slow server. The capture goes on to the browser, and a capture_timeout
+// after it says the page was slow. The plain unreachable answer keeps
+// `unreachable` (the "a member's pre-flight" rows above).
+describe("a member's slow pre-flight", () => {
+  const TIMED_OUT = { reachable: false, timedOut: true };
+  const after = (ms: number, reply: unknown) => () =>
+    new Promise((resolve) => setTimeout(() => resolve(reply), ms));
+
+  async function timeoutText(
+    probe: (input: unknown) => unknown,
+    deadlineMs: number,
+  ): Promise<{ error: string; spawned: number }> {
+    const s = standIn({ probe });
+    try {
+      const r = await capturePreviewOnHost({ url: URL_WITH_TOKEN }, s.host, {
+        findBrowser: () => slowBrowser,
+        pollMs: 10,
+        deadlineMs,
+      });
+      const error = expectFail(r, "capture_timeout");
+      expect(leftovers(s)).toEqual([]);
+      return { error, spawned: s.spawned.length };
+    } finally {
+      s.done();
+    }
+  }
+
+  // MUTANT: the timedOut answer kept as unreachable (dies: expected the
+  // capture to succeed).
+  it("captures the page after a pre-flight that timed out", async () => {
+    const s = standIn({ probe: () => TIMED_OUT });
+    try {
+      const r = await capturePreviewOnHost({ url: URL_WITH_TOKEN }, s.host, {
+        findBrowser: () => quickBrowser,
+        pollMs: 10,
+      });
+      if (!r.ok) throw new Error(`capture failed: ${r.error}`);
+      expect(Buffer.compare(r.png, PNG_BYTES)).toBe(0);
+      expect(s.ops.indexOf("runEntry:url-probe")).toBe(0);
+      expect(leftovers(s)).toEqual([]);
+    } finally {
+      s.done();
+    }
+  });
+
+  // The browser-run site. MUTANTS: no note at this site (dies: the texts
+  // are equal); the note after every pre-flight (dies on startsWith).
+  it("says the page was slow when the browser runs past the deadline after a slow pre-flight", async () => {
+    const slow = await timeoutText(() => TIMED_OUT, 300);
+    const answered = await timeoutText(() => ({ reachable: true }), 300);
+    // The enabling condition: both reached the browser run.
+    expect(slow.spawned).toBe(1);
+    expect(answered.spawned).toBe(1);
+    expect(slow.error).not.toBe(answered.error);
+    // The note follows the plain text, so an answered pre-flight has none.
+    expect(slow.error.startsWith(answered.error)).toBe(true);
+    expect(slow.error).toContain("300ms");
+  });
+
+  // The site before the browser starts: the runner answered after the
+  // deadline. MUTANT: no note at this site (dies: the texts are equal).
+  it("says the page was slow when the pre-flight used all of the deadline", async () => {
+    const slow = await timeoutText(after(200, TIMED_OUT), 150);
+    const answered = await timeoutText(after(200, { reachable: true }), 150);
+    // The enabling condition: neither reached the browser run.
+    expect(slow.spawned).toBe(0);
+    expect(answered.spawned).toBe(0);
+    expect(slow.error).not.toBe(answered.error);
+    // The note follows the plain text, so an answered pre-flight has none.
+    expect(slow.error.startsWith(answered.error)).toBe(true);
+    expect(slow.error).toContain("150ms");
+  });
+});
+
 describe("the url-probe messages", () => {
-  it("takes exactly the two reply shapes", () => {
+  it("takes exactly the three reply shapes", () => {
     expect(parseUrlProbeReply({ reachable: true })).toEqual({
       reachable: true,
+    });
+    expect(parseUrlProbeReply({ reachable: false, timedOut: true })).toEqual({
+      reachable: false,
+      timedOut: true,
     });
     const atBound = "e".repeat(URL_PROBE_ERROR_MAX);
     expect(parseUrlProbeReply({ reachable: false, error: atBound })).toEqual({
@@ -503,6 +582,23 @@ describe("the url-probe messages", () => {
       { reachable: "false", error: "x" },
     ],
     ["reachable that is not a boolean", { reachable: "true" }],
+    [
+      "a timeout reply with timedOut false",
+      { reachable: false, timedOut: false },
+    ],
+    [
+      "a timeout reply with timedOut not true",
+      { reachable: false, timedOut: "true" },
+    ],
+    [
+      "a timeout reply with an error",
+      { reachable: false, timedOut: true, error: "x" },
+    ],
+    [
+      "a timeout reply with reachable true",
+      { reachable: true, timedOut: true },
+    ],
+    ["a timeout reply with no reachable", { timedOut: true }],
     ["another key", { reachable: true, url: "x" }],
     ["an array", [{ reachable: true }]],
     ["null", null],
@@ -528,6 +624,66 @@ describe("the url-probe messages", () => {
       null,
     ])
       expect(() => checkUrlProbeInput(input)).toThrow();
+  });
+});
+
+// Task 0ad1666c: the entry itself, run as the runner runs it (bun, one JSON
+// value on stdin), against a local server.
+describe("the url-probe entry", () => {
+  const ENTRY = join(import.meta.dir, "../agent-runner/entries/url-probe.ts");
+  async function probe(url: string, timeoutMs: number): Promise<unknown> {
+    const child = Bun.spawn([process.execPath, ENTRY], {
+      stdin: new Blob([JSON.stringify({ url, timeoutMs })]),
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [out, code] = await Promise.all([
+      new Response(child.stdout).text(),
+      child.exited,
+    ]);
+    expect(code).toBe(0);
+    return JSON.parse(out);
+  }
+
+  // MUTANT: the timeout answered as the plain shape (dies on toEqual).
+  it("answers timedOut when the server does not answer in time", async () => {
+    let requests = 0;
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: () => {
+        requests++;
+        return new Promise<Response>(() => {});
+      },
+    });
+    try {
+      expect(await probe(`http://127.0.0.1:${server.port}/`, 200)).toEqual({
+        reachable: false,
+        timedOut: true,
+      });
+      // The enabling condition: the server got the request.
+      expect(requests).toBe(1);
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  // MUTANT: every failure answered as timedOut (dies on the keys).
+  it("answers the plain unreachable shape when the connection is refused", async () => {
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: () => new Response("ok"),
+    });
+    const port = server.port;
+    server.stop(true);
+    const reply = (await probe(`http://127.0.0.1:${port}/`, 2000)) as Record<
+      string,
+      unknown
+    >;
+    expect(Object.keys(reply).sort()).toEqual(["error", "reachable"]);
+    expect(reply.reachable).toBe(false);
+    expect(typeof reply.error).toBe("string");
   });
 });
 
