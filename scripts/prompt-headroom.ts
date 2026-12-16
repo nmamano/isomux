@@ -1,18 +1,20 @@
-// The gate's headroom check for the system prompt. The cap test warns when a
-// rendered prompt is over SYSTEM_PROMPT_WARN_AT of its cap, and nobody reads
-// the warning; this fails the gate of the diff that makes such a size grow,
-// so the worker who adds a line cuts one in the same task (task 3886eae4).
+// The headroom check for the system prompt, in the gate and in ci:remote
+// (task f0a2e8c3). The cap test warns when a rendered prompt is over
+// SYSTEM_PROMPT_WARN_AT of its cap, and nobody reads the warning; this fails
+// the diff that makes such a size grow, so the worker who adds a line cuts
+// one in the same task (task 3886eae4).
 //
-//   bun scripts/prompt-headroom.ts <base>
+//   bun scripts/prompt-headroom.ts <base> [<head>]
 //
-// measures the base and HEAD commits: each is copied out of git (server/ and
-// shared/, the prompt's import graph) into a temp dir, and a child bun with a
-// minimal env and a fresh office home runs that commit's
-// largestSystemPromptSizes (server/system-prompt-size.ts). It prints one line
-// per size over the share that grew, and exits 1 on any; otherwise one line
-// with the sizes at HEAD, and exits 0. A base without the size module is not
-// measured (exit 0). Exit 2: the check could not run. It imports only the caps
-// module: the size module loads the whole server, which reads the env at load.
+// measures the base and head commits (head: HEAD when not given): each is
+// copied out of git (server/ and shared/, the prompt's import graph) into a
+// temp dir, and a child bun with a minimal env and a fresh office home runs
+// that commit's largestSystemPromptSizes (server/system-prompt-size.ts). It
+// prints one line per size over the share that grew, and exits 1 on any;
+// otherwise one line with the sizes at head, and exits 0. A base without the
+// size module is not measured (exit 0). Exit 2: the check could not run. It
+// imports only the caps module: the size module loads the whole server,
+// which reads the env at load.
 import { spawnSync } from "node:child_process";
 import {
   existsSync,
@@ -30,7 +32,7 @@ import {
 } from "../server/system-prompt-caps.ts";
 import type { SystemPromptSizes } from "../server/system-prompt-size.ts";
 
-/** A size over the share of its cap that grew: its bytes at base and HEAD. */
+/** A size over the share of its cap that grew: its bytes at base and head. */
 export type PromptHeadroomViolation = {
   size: keyof SystemPromptSizes;
   before: number;
@@ -45,7 +47,7 @@ const CAPS: SystemPromptSizes = {
 };
 
 /**
- * The sizes over SYSTEM_PROMPT_WARN_AT of their cap at HEAD that are larger
+ * The sizes over SYSTEM_PROMPT_WARN_AT of their cap at head that are larger
  * than at the base.
  */
 export function promptHeadroom(
@@ -168,8 +170,8 @@ const NAMES: Record<keyof SystemPromptSizes, string> = {
 };
 
 function main(args: string[]): number {
-  if (args.length !== 1) {
-    console.log("usage: bun scripts/prompt-headroom.ts <base>");
+  if (args.length < 1 || args.length > 2) {
+    console.log("usage: bun scripts/prompt-headroom.ts <base> [<head>]");
     return 2;
   }
   const base = git("rev-parse", "--verify", "--quiet", `${args[0]}^{commit}`);
@@ -177,6 +179,13 @@ function main(args: string[]): number {
     console.log(`✗ prompt-headroom: ${args[0]} is not a commit`);
     return 2;
   }
+  const headArg = args[1] ?? "HEAD";
+  const head = git("rev-parse", "--verify", "--quiet", `${headArg}^{commit}`);
+  if (!head.ok) {
+    console.log(`✗ prompt-headroom: ${headArg} is not a commit`);
+    return 2;
+  }
+  const headSha = head.out.trim();
   const top = git("rev-parse", "--show-toplevel");
   if (!top.ok) {
     console.log("✗ prompt-headroom: not in a git checkout");
@@ -191,9 +200,9 @@ function main(args: string[]): number {
     );
     return 0;
   }
-  if (!hasSizeModule("HEAD")) {
+  if (!hasSizeModule(headSha)) {
     console.log(
-      `✗ prompt-headroom: HEAD has no ${SIZE_MODULE}, the check cannot run`,
+      `✗ prompt-headroom: ${headArg} has no ${SIZE_MODULE}, the check cannot run`,
     );
     return 2;
   }
@@ -201,7 +210,7 @@ function main(args: string[]): number {
   let after: SystemPromptSizes;
   try {
     before = measure(baseSha, args[0], top.out.trim());
-    after = measure("HEAD", "HEAD", top.out.trim());
+    after = measure(headSha, headArg, top.out.trim());
   } catch (error) {
     if (!(error instanceof CheckError)) throw error;
     console.log(`✗ prompt-headroom: ${error.message}`);

@@ -1,15 +1,17 @@
-// The gate's headroom check for the agent reference pages. CI warns when a
-// page is over AGENT_REFERENCE_WARN_AT of the cap, and nobody reads the
-// warning; this fails the gate of the diff that makes such a page grow, so
-// the worker who adds the bytes cuts or splits the page (task f3858003).
+// The headroom check for the agent reference pages, in the gate and in
+// ci:remote (task f0a2e8c3). CI warns when a page is over
+// AGENT_REFERENCE_WARN_AT of the cap, and nobody reads the warning; this
+// fails the diff that makes such a page grow, so the worker who adds the
+// bytes cuts or splits the page (task f3858003).
 //
-//   bun scripts/reference-headroom.ts <base>
+//   bun scripts/reference-headroom.ts <base> [<head>]
 //
 // compares each server/agent-reference/*.md page the diff from <base> to
-// HEAD changes, as an agent receives it. It prints one line per page that is
-// over the share and grew, and exits 1 on any; otherwise it prints one line
-// that says the check ran, and exits 0. It imports only the size module:
-// server/agent-reference.ts reads every page file when it loads.
+// <head> (HEAD when not given) changes, as an agent receives it. It prints
+// one line per page that is over the share and grew, and exits 1 on any;
+// otherwise it prints one line that says the check ran, and exits 0. It
+// imports only the size module: server/agent-reference.ts reads every page
+// file when it loads.
 import { spawnSync } from "node:child_process";
 import {
   AGENT_REFERENCE_PAGE_CAP,
@@ -17,7 +19,7 @@ import {
   compactReferenceTables,
 } from "../server/agent-reference-size.ts";
 
-/** One changed page: its text at the base and at HEAD (undefined: absent). */
+/** One changed page: its text at the base and at head (undefined: absent). */
 export type ReferencePageChange = {
   path: string;
   before: string | undefined;
@@ -32,7 +34,7 @@ export type ReferenceHeadroomViolation = {
 };
 
 /**
- * The pages whose served size at HEAD is over AGENT_REFERENCE_WARN_AT of
+ * The pages whose served size at head is over AGENT_REFERENCE_WARN_AT of
  * AGENT_REFERENCE_PAGE_CAP and larger than at the base. A new page counts
  * from 0 bytes; a deleted page never fails.
  */
@@ -66,8 +68,8 @@ function pageAt(rev: string, path: string): string | undefined {
 }
 
 function main(args: string[]): number {
-  if (args.length !== 1) {
-    console.log("usage: bun scripts/reference-headroom.ts <base>");
+  if (args.length < 1 || args.length > 2) {
+    console.log("usage: bun scripts/reference-headroom.ts <base> [<head>]");
     return 2;
   }
   const base = git("rev-parse", "--verify", "--quiet", `${args[0]}^{commit}`);
@@ -75,12 +77,19 @@ function main(args: string[]): number {
     console.log(`✗ reference-headroom: ${args[0]} is not a commit`);
     return 2;
   }
+  const headArg = args[1] ?? "HEAD";
+  const head = git("rev-parse", "--verify", "--quiet", `${headArg}^{commit}`);
+  if (!head.ok) {
+    console.log(`✗ reference-headroom: ${headArg} is not a commit`);
+    return 2;
+  }
+  const headSha = head.out.trim();
   const diff = git(
     "diff",
     "--name-only",
     "--no-renames",
     base.out.trim(),
-    "HEAD",
+    headSha,
     "--",
     PAGE_DIR,
   );
@@ -104,7 +113,7 @@ function main(args: string[]): number {
     paths.map((path) => ({
       path,
       before: pageAt(base.out.trim(), path),
-      after: pageAt("HEAD", path),
+      after: pageAt(headSha, path),
     })),
   );
   const share = AGENT_REFERENCE_WARN_AT * 100;

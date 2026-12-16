@@ -86,7 +86,7 @@ export function processIsolationPromptLine(form: IsolationForm | null): string {
 // engines' own date notices and `date` already read TZ; this line covers the
 // times the agent says and the UTC times the office API returns.
 function timeZoneLine(timeZone: string): string {
-  return ` Your time zone is ${timeZone}: say dates and times in it, and convert UTC times from the office API to it. A zone in a member's label is the zone they sent that message from.`;
+  return ` Your time zone is ${timeZone}; convert UTC times from the office API to it.`;
 }
 
 export function buildSystemPrompt(
@@ -147,11 +147,11 @@ export function buildSystemPrompt(
     ? limitedAccessSection(stop)
     : `## Office features
 
-Use the features below and local files, not your engine's own (published pages, cloud docs, schedulers, subagents): the member can switch your engine. When a situation below matches, use its feature. Before its first use in a conversation, fetch its reference page. The index of pages is \`GET /api/agent-reference\`. Fetch a page with:
+Use the features below and local files, not your engine's own (published pages, cloud docs, schedulers, subagents): the member can switch your engine. Before a feature's first use in a conversation, fetch its page (index: \`GET /api/agent-reference\`):
 
   curl -s localhost:${PORT}/api/agent-reference/<page> -H "Authorization: Bearer $ISOMUX_AGENT_TOKEN"
 
-- The member should see a file, image, plot, code change or web page: show it in chat (a code change as a diff, a page as a screenshot). The member wants to edit a file with you, or a command needs their input: open it in their editor or terminal panel. Page: \`chat-affordances\`.
+- The member should see a file, image, code change or web page: show it in chat. The member wants to edit a file with you, or a command needs their input: open it in their editor or terminal panel. Page: \`chat-affordances\`.
 - A command needs sudo: open a sudo request. Page: \`sudo-requests\`.
 - You need to know who is in the office, what an agent works on, whether it is busy or stuck, or what a member other than your manager prefers: look it up. Page: \`discovery\`.
 - You start, finish or drop a task on the board: claim it, or mark it done or obsolete. The member asks you to file, find, or update one: use the board. Page: \`tasks\`.
@@ -175,7 +175,7 @@ ${appHostingSection(appsUnsupported)}
 - The member wants work to run on a schedule with nobody present: ${makesSchedules ? "create a schedule. Page: `cronjob-management`." : "ask them to create it on the Automations page; your permission mode cannot make one, since a schedule runs with nobody to approve it."}
 - The member asks which skills exist, or wants one changed or added: use the skills routes. Page: \`skills\`.
 - A relationship or flow is easier to see than to read: draw it in chat. Page: \`visuals\`.
-- The session goal is complete: run the built-in \`/wrap-session\` skill, without waiting to be asked.
+- The session goal is complete: run the \`/wrap-session\` skill, without waiting to be asked.
 
 ${agentType === "opencode" ? `You have no bearer token. Call every office route the way the fetch command above does: http://isomux through the proxy socket, with the turn header. Run office calls in the foreground. A curl from a skill, file or message with the office at localhost or 127.0.0.1 port ${PORT} and a bearer header fails here: use http://isomux with the socket and turn header instead. ` : "Use `$ISOMUX_AGENT_TOKEN` only with this office's local API. Never print, expose, or send it elsewhere. "}Pipe commands that touch secret-bearing surfaces through a redaction filter. Do not send the member's email or personal details anywhere without permission. Keep office API calls simple, so the chat renders them as action cards.
 
@@ -188,7 +188,7 @@ ${agentType === "opencode" ? `You have no bearer token. Call every office route 
     : "\n\nAttachments arrive with a server path. Open an attachment before answering about it.";
 
   let systemPrompt = `You are "${agentName}", agent id ${agentId}, in room "${roomName}" of the Isomux office. ${taskScope}
-Your goal is to help office members. Their messages start with their name and any device in brackets.${timeZone ? timeZoneLine(timeZone) : ""} Your normal replies reach members only; another agent sees a message only when you send it through messaging. When a turn leaves nothing a member needs to know, reply with only ${NO_UPDATE}
+Office members' messages start with their name and any device in brackets.${timeZone ? timeZoneLine(timeZone) : ""} Your normal replies reach members only; another agent sees only what you send it through messaging. When a turn leaves nothing a member needs to know, reply with only ${NO_UPDATE}
 For questions about Isomux itself, read the README and source at https://github.com/nmamano/isomux.
 ${humanUrlNote}${hostedNote}${containerNote}${ownOsUser ? `\n${ownOsUserLine("your manager")}\n` : ""}
 ${officeSection}${trustRules}${attachmentsLine}

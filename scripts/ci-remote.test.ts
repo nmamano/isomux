@@ -663,6 +663,8 @@ const maskIds = (text: string) =>
   text
     .replace(/\d{8}T\d{6}Z-[0-9a-f]+/g, "<id>")
     .replace(/\b[0-9a-f]{40}\b/g, "<sha>")
+    // The headroom line names commits by their first 8 hex digits.
+    .replace(/\b[0-9a-f]{8}\b/g, "<sha8>")
     .replace(/isomux-ci-remote-[A-Za-z0-9]+/g, "<dir>");
 
 describe("ci-remote, the run history", () => {
@@ -1369,6 +1371,210 @@ describe("ci-remote --gate, the system prompt headroom", () => {
     const r = f.run(["--gate"], { target: TARGET, merge: true });
     expectFrame(r, head, 2);
     expect(f.sshCalls()).toEqual([]);
+  });
+});
+
+// --- the headroom checks in a CI run (task f0a2e8c3) ------------------------
+
+// The gate's headroom checks also run in every CI run (ci:remote <rev>, the
+// pre-push hook), here and before the remote, so a merge holds them whatever
+// its worker ran. The base is the merge base with main, or with origin/main
+// for a commit already on main.
+
+/** The lines between the last line the remote half printed and exit=<n>. */
+function afterRemote(out: string): string[] {
+  const lines = out.trimEnd().split("\n");
+  const last = lines.findLastIndex((l) => l.startsWith("remote output"));
+  expect(last, out).toBeGreaterThan(-1);
+  return lines.slice(last + 1, -1);
+}
+
+/** The size module stub and the Claude size, committed on the branch checked out. */
+function commitPrompt(f: Local, claude: number): string {
+  writeFileSync(
+    join(f.repo, "server", "system-prompt-size.ts"),
+    PROMPT_SIZE_STUB,
+  );
+  writeFileSync(
+    join(f.repo, "server", "prompt-sizes.json"),
+    promptSizes(claude),
+  );
+  git(f.repo, "add", ".");
+  git(f.repo, "commit", "-qm", `prompt at ${claude}`);
+  return git(f.repo, "rev-parse", "HEAD");
+}
+
+describe("ci-remote, the headroom checks before the remote", () => {
+  it("fails a lane whose prompt grew over the share, sending nothing and keeping the log", () => {
+    const f = local(0, 0);
+    const { base, head } = promptLane(f, CLAUDE_SHARE - 50, CLAUDE_SHARE + 40);
+    // The commit under test is not HEAD: ci:remote <rev> tests the commit.
+    git(f.repo, "checkout", "-q", "main");
+    const r = f.run([head], { target: TARGET, merge: true });
+    expect(r.status, r.out).toBe(1);
+    expect(f.sshCalls(), r.out).toEqual([]);
+    expect(f.bunCalls(), r.out).toEqual([]);
+    const flagged = promptLines(r.out, CLAUDE_SHARE + 40);
+    expect(flagged, r.out).toHaveLength(1);
+    expect(flagged[0]).toContain(String(CLAUDE_SHARE - 50));
+    // One line names what was compared: the merge base and the commit.
+    expect(
+      r.out
+        .split("\n")
+        .filter(
+          (l) => l.includes(base.slice(0, 8)) && l.includes(head.slice(0, 8)),
+        ),
+      r.out,
+    ).toHaveLength(1);
+    const log = keptLog(f, r.out, "isomux-ci");
+    expect(promptLines(read(log), CLAUDE_SHARE + 40)).toHaveLength(1);
+  });
+
+  it.each([0, 1])(
+    "runs the remote and relays its %i when the prompt over the share shrank",
+    (remoteCode) => {
+      const f = local(remoteCode, 0);
+      const { head } = promptLane(f, CLAUDE_SHARE + 40, CLAUDE_SHARE + 10);
+      const r = f.run([head], { target: TARGET, merge: true });
+      expect(r.status, r.out).toBe(remoteCode);
+      expect(f.remoteRuns(), r.out).toHaveLength(1);
+      expect(f.remoteRuns()[0]).toContain(head);
+      expect(promptLines(r.out, CLAUDE_SHARE + 10), r.out).toEqual([]);
+    },
+  );
+
+  // Both checks run, and a page that grew is red as well.
+  it("fails on a page that grew too, and shows both", () => {
+    const f = local(0, 0);
+    promptLane(f, CLAUDE_SHARE - 50, CLAUDE_SHARE + 40);
+    mkdirSync(join(f.repo, "server", "agent-reference"), { recursive: true });
+    writeFileSync(join(f.repo, REF_PAGE), refPage(SHARE_BYTES + 100));
+    git(f.repo, "add", ".");
+    git(f.repo, "commit", "-qm", "and a new page over the share");
+    const r = f.run(["HEAD"], { target: TARGET, merge: true });
+    expect(r.status, r.out).toBe(1);
+    expect(f.sshCalls(), r.out).toEqual([]);
+    expect(pageLines(r.out), r.out).toHaveLength(1);
+    expect(promptLines(r.out, CLAUDE_SHARE + 40), r.out).toHaveLength(1);
+  });
+
+  // main cut the prompt after the lane left it, and the lane did not touch
+  // it: from main's tip the lane grew it, from the merge base it did not.
+  it("measures from the merge base with main, not main's tip", () => {
+    const f = local(0, 0);
+    gateCommit(f);
+    commitPrompt(f, CLAUDE_SHARE + 40);
+    git(f.repo, "checkout", "-qb", "lane");
+    writeFileSync(join(f.repo, "f.txt"), "lane\n");
+    git(f.repo, "commit", "-qam", "lane change");
+    const head = git(f.repo, "rev-parse", "HEAD");
+    git(f.repo, "checkout", "-q", "main");
+    commitPrompt(f, CLAUDE_SHARE - 500);
+    git(f.repo, "checkout", "-q", "lane");
+    const r = f.run([head], { target: TARGET, merge: true });
+    expect(r.status, r.out).toBe(0);
+    expect(f.remoteRuns(), r.out).toHaveLength(1);
+    expect(promptLines(r.out, CLAUDE_SHARE + 40), r.out).toEqual([]);
+  });
+
+  // A push from main: the commit is on main, so the base is what origin has.
+  // The growth is in an earlier commit of the push, not in the pushed tip.
+  it("fails a push from main whose commits grew the prompt since origin/main", () => {
+    const f = local(0, 0);
+    gateCommit(f);
+    const pushed = commitPrompt(f, CLAUDE_SHARE - 50);
+    git(f.repo, "update-ref", "refs/remotes/origin/main", pushed);
+    commitPrompt(f, CLAUDE_SHARE + 40);
+    writeFileSync(join(f.repo, "f.txt"), "after the growth\n");
+    git(f.repo, "commit", "-qam", "unrelated");
+    const tip = git(f.repo, "rev-parse", "HEAD");
+    const r = f.run([], {
+      entry: HOOK,
+      target: TARGET,
+      merge: true,
+      stdin: `refs/heads/main ${tip} refs/heads/main ${pushed}\n`,
+    });
+    expect(r.status, r.out).toBe(1);
+    expect(f.sshCalls(), r.out).toEqual([]);
+    const flagged = promptLines(r.out, CLAUDE_SHARE + 40);
+    expect(flagged, r.out).toHaveLength(1);
+    expect(flagged[0]).toContain(String(CLAUDE_SHARE - 50));
+  });
+
+  // No base to compare with: the run goes on to the remote. The commit grew
+  // the prompt over the share since its parent, which no rule names a base.
+  it("goes on to the remote when the commit is on main and there is no origin/main", () => {
+    const f = local(0, 0);
+    gateCommit(f);
+    commitPrompt(f, CLAUDE_SHARE - 50);
+    const tip = commitPrompt(f, CLAUDE_SHARE + 40);
+    const r = f.run([tip], { target: TARGET, merge: true });
+    expect(r.status, r.out).toBe(0);
+    expect(f.remoteRuns(), r.out).toHaveLength(1);
+    expect(promptLines(r.out, CLAUDE_SHARE + 40), r.out).toEqual([]);
+  });
+
+  // A check that cannot run is red, not a pass: no CI run skips the headroom.
+  it("fails, sending nothing, when a check exits with another code", () => {
+    const f = local(0);
+    const { head } = promptLane(f, CLAUDE_SHARE - 50, CLAUDE_SHARE - 40);
+    writeFileSync(
+      join(f.repo, "scripts", "prompt-headroom.ts"),
+      'console.log("prompt-headroom-broke");\nprocess.exit(7);\n',
+    );
+    const r = f.run([head], { target: TARGET, merge: true });
+    expect(r.status, r.out).toBe(1);
+    expect(r.out).toContain("prompt-headroom-broke");
+    expect(f.sshCalls(), r.out).toEqual([]);
+  });
+
+  it("fails, sending nothing, when a check is missing", () => {
+    const f = local(0);
+    const { head } = promptLane(f, CLAUDE_SHARE - 50, CLAUDE_SHARE - 40);
+    rmSync(join(f.repo, "scripts", "reference-headroom.ts"));
+    const r = f.run([head], { target: TARGET, merge: true });
+    expect(r.status, r.out).toBe(1);
+    expect(f.sshCalls(), r.out).toEqual([]);
+  });
+});
+
+// The gate's local verdicts are repeated after the remote's output, next to
+// exit=<n>, where a reader of the log looks (task f0a2e8c3).
+describe("ci-remote --gate, the last lines", () => {
+  it("names a red headroom check after the remote's output", () => {
+    const f = local(0, 0);
+    const { head } = promptLane(f, CLAUDE_SHARE - 50, CLAUDE_SHARE + 40);
+    const r = f.run(["--gate"], { target: TARGET, merge: true });
+    expectFrame(r, head, 1);
+    const tail = afterRemote(r.out);
+    expect(tail, r.out).toHaveLength(1);
+    expect(tail[0]).toStartWith("✗");
+  });
+
+  // The fixture's bun stub exits 1 for the private-names check, a hit.
+  it("names each red local check, headroom and private names", () => {
+    const f = local(0, 1);
+    promptLane(f, CLAUDE_SHARE - 50, CLAUDE_SHARE + 40);
+    writeFileSync(join(f.repo, "scripts", "private-names.ts"), "// stub\n");
+    git(f.repo, "add", ".");
+    git(f.repo, "commit", "-qm", "a private-names check");
+    const r = f.run(["--gate"], { target: TARGET, merge: true });
+    expectFrame(r, git(f.repo, "rev-parse", "HEAD"), 1);
+    expect(
+      f.bunCalls().filter((l) => l.includes("private-names")),
+    ).toHaveLength(1);
+    const tail = afterRemote(r.out);
+    expect(tail, r.out).toHaveLength(2);
+    for (const line of tail) expect(line).toStartWith("✗");
+    expect(tail[0]).not.toBe(tail[1]!);
+  });
+
+  it("adds nothing when every local check passes", () => {
+    const f = local(0, 0);
+    const { head } = promptLane(f, CLAUDE_SHARE + 40, CLAUDE_SHARE + 10);
+    const r = f.run(["--gate"], { target: TARGET, merge: true });
+    expectFrame(r, head, 0);
+    expect(afterRemote(r.out), r.out).toEqual([]);
   });
 });
 

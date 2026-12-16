@@ -312,11 +312,27 @@ describe("reference-headroom CLI", () => {
     expect(r2.out).toContain(String(AT_SHARE + 300));
   });
 
-  it("exits 2 on a base git cannot resolve, or with no base", () => {
+  // ci:remote tests a commit that need not be HEAD (task f0a2e8c3): the
+  // diff and the pages are read at the head it names. HEAD has the page as
+  // the base had it, so a check of HEAD finds nothing.
+  it("compares the head it is given, not HEAD", () => {
     const dir = repo();
+    const base = commit(dir, { [PAGE]: page(AT_SHARE + 100) });
+    const grown = commit(dir, { [PAGE]: page(AT_SHARE + 300) });
     commit(dir, { [PAGE]: page(AT_SHARE + 100) });
+    const r = cli(dir, base, grown);
+    expect(r.status, r.out + r.err).toBe(1);
+    expect(r.out).toContain(String(AT_SHARE + 300));
+    const atHead = cli(dir, base);
+    expect(atHead.status, atHead.out + atHead.err).toBe(0);
+  });
+
+  it("exits 2 on a base or head git cannot resolve, or with no base", () => {
+    const dir = repo();
+    const base = commit(dir, { [PAGE]: page(AT_SHARE + 100) });
     expect(cli(dir, "no-such-ref").status).toBe(2);
+    expect(cli(dir, base, "no-such-ref").status).toBe(2);
     expect(cli(dir).status).toBe(2);
-    expect(cli(dir, "HEAD", "HEAD").status).toBe(2);
+    expect(cli(dir, "HEAD", "HEAD", "HEAD").status).toBe(2);
   });
 });

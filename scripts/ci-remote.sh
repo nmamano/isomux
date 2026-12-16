@@ -38,8 +38,11 @@
 # it runs scripts/reference-headroom.ts and scripts/prompt-headroom.ts here: an
 # agent reference page or a rendered system prompt over 90% of its cap that
 # the diff makes grow gives exit 1, whatever the remote says. So does a hit of
-# scripts/private-names.ts, which both entry points run here on the commit,
-# never in the remote half (the deny list is a gitignored file of this clone).
+# scripts/private-names.ts. Both entry points run these checks here on the
+# commit, never in the remote half (the deny list is a gitignored file of
+# this clone); a CI run measures the headroom from the merge base with main,
+# or with origin/main for a commit already on main, and is red before the
+# remote on a hit.
 # It writes no file here:
 # the caller redirects its output. The first line is the commit's sha and the
 # last is exit=<n>: 0 green, 1 red, 2 refused (nothing was sent), 3 no
@@ -166,6 +169,56 @@ private_names() {
   bun "$checker" "$sha"
 }
 
+# The checkout's headroom checks (scripts/reference-headroom.ts, task
+# f3858003, and scripts/prompt-headroom.ts, task 3886eae4) from <base> to
+# <head>, run here: an agent reference page or a rendered system prompt over
+# 90% of its cap must not grow. Both run, so the worker sees every cut to
+# make. Returns 0 green, 1 a check is red, 2 a check could not run (a missing
+# script included).
+headroom_checks() {
+  local top=$1 base=$2 head=$3 check script out status red=0
+  for check in reference-headroom prompt-headroom; do
+    script=$top/scripts/$check.ts
+    if [[ ! -f $script ]]; then
+      echo "✗ $script is missing: the headroom cannot be checked"
+      return 2
+    fi
+    out=$(cd "$top" && bun "$script" "$base" "$head" 2>&1)
+    status=$?
+    [[ -z $out ]] || echo "$out"
+    case $status in
+      0) ;;
+      1) red=1 ;;
+      *)
+        echo "✗ the $check check failed (exit $status)"
+        return 2
+        ;;
+    esac
+  done
+  return "$red"
+}
+
+# The headroom checks for one CI commit (task f0a2e8c3), so a merge holds the
+# gate's headroom whatever its worker ran. The base is the merge base with
+# main; for a commit already on main (a push), the merge base with
+# origin/main. Returns as headroom_checks, or 0 when there is no base to
+# compare with.
+ci_headroom() {
+  local sha=$1 top ref base=""
+  top=$(git rev-parse --show-toplevel) || return 2
+  for ref in main origin/main; do
+    base=$(git merge-base "$ref" "$sha" 2>/dev/null) || base=""
+    [[ -n $base && $base != "$sha" ]] && break
+    base=""
+  done
+  if [[ -z $base ]]; then
+    echo "→ headroom: no main or origin/main to compare ${sha:0:8} with, not checked"
+    return 0
+  fi
+  echo "→ headroom from ${base:0:8} to ${sha:0:8}"
+  headroom_checks "$top" "$base" "$sha"
+}
+
 # Sends one commit to the remote's bare repo as <ref>. Transport output goes
 # to stdout. A failed push gets one repair of the remote's cache and one more
 # try: a crash of the remote can leave empty object files and refs to them,
@@ -257,6 +310,12 @@ one_commit() {
     echo "✗ CI failed here before the remote: the private-names check is red (exit $status). Full output: $log" | tee -a "$log"
     return 1
   fi
+  ci_headroom "$sha" 2>&1 | tee -a "$log"
+  status=${PIPESTATUS[0]}
+  if [[ $status -ne 0 ]]; then
+    echo "✗ CI failed here before the remote: a headroom check is red (exit $status). Full output: $log" | tee -a "$log"
+    return 1
+  fi
   while :; do
     start=$(wc -c 2>/dev/null <"$log" || echo 0)
     run_remote "$sha" "$log" "$id"
@@ -301,6 +360,11 @@ gate_main() {
   # The headroom and private-names verdicts are local: they hold whatever the
   # remote said.
   ((status != 2 && (GATE_HEADROOM == 1 || GATE_PRIVATE == 1))) && status=1
+  # Repeated last, where a reader of the log looks (task f0a2e8c3).
+  if ((status != 2)); then
+    ((GATE_HEADROOM == 0)) || echo "✗ a headroom check is red: see its ✗ lines above"
+    ((GATE_PRIVATE == 0)) || echo "✗ the private-names check is red: see its lines above"
+  fi
   if ((${#GATE_NOT_RUN[@]} > 0)); then
     echo "! not run here: the diff selects control-plane tests, which need Postgres on $PG_PORT; run them here:"
     echo "  bun test ${GATE_NOT_RUN[*]}"
@@ -411,29 +475,13 @@ gate_run() {
   else
     echo "→ the diff from $base selects ${#selected[@]} test files${GATE_WEB:+ and bun run ci:web}"
     for line in "${selected[@]}"; do echo "  $line"; done
-    # An agent reference page (task f3858003) or a rendered system prompt
-    # (task 3886eae4) over 90% of its cap must not grow. The checks run
-    # before the remote, so no remote still fails them, and both run, so
-    # the worker sees every cut to make.
-    local check headroom
-    for check in reference-headroom prompt-headroom; do
-      headroom=$top/scripts/$check.ts
-      if [[ ! -f $headroom ]]; then
-        echo "✗ $headroom is missing: the gate cannot check the headroom"
-        return 2
-      fi
-      out=$(cd "$top" && bun "$headroom" "$base" 2>&1)
-      status=$?
-      [[ -z $out ]] || echo "$out"
-      case $status in
-        0) ;;
-        1) GATE_HEADROOM=1 ;;
-        *)
-          echo "✗ the $check check failed (exit $status)"
-          return 2
-          ;;
-      esac
-    done
+    # The checks run before the remote, so no remote still fails them.
+    headroom_checks "$top" "$base" HEAD
+    case $? in
+      0) ;;
+      1) GATE_HEADROOM=1 ;;
+      *) return 2 ;;
+    esac
   fi
   # Our own box and host names must not reach a tracked file.
   out=$(cd "$top" && private_names "$top/scripts/private-names.ts" "$sha" 2>&1)

@@ -430,11 +430,28 @@ describe("prompt-headroom CLI", () => {
     expect(runs(r)).toHaveLength(2);
   });
 
-  it("exits 2 on a base git cannot resolve, or with no base", () => {
+  // ci:remote tests a commit that need not be HEAD (task f0a2e8c3): the
+  // head it names is measured, and HEAD is not.
+  it("measures the head it is given, not HEAD", () => {
     const r = repo();
-    measured(r, atShare(-100));
+    const base = measured(r, atShare(-100));
+    const grown = commit(r.dir, { [SIZE_FILE]: sizesJson(atShare(300)) });
+    commit(r.dir, { [SIZE_FILE]: sizesJson(atShare(-100)) });
+    const res = cli(r.dir, [base, grown]);
+    expect(res.status, res.out).toBe(1);
+    expect(res.out).toContain(String(share("claude") + 300));
+    expect(runs(r)).toHaveLength(2);
+    // The same repo with no head given: HEAD has the base's sizes.
+    const atHead = cli(r.dir, [base]);
+    expect(atHead.status, atHead.out).toBe(0);
+  });
+
+  it("exits 2 on a base or head git cannot resolve, or with no base", () => {
+    const r = repo();
+    const base = measured(r, atShare(-100));
     expect(cli(r.dir, ["no-such-ref"]).status).toBe(2);
+    expect(cli(r.dir, [base, "no-such-ref"]).status).toBe(2);
     expect(cli(r.dir, []).status).toBe(2);
-    expect(cli(r.dir, ["HEAD", "HEAD"]).status).toBe(2);
+    expect(cli(r.dir, ["HEAD", "HEAD", "HEAD"]).status).toBe(2);
   });
 });
