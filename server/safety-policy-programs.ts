@@ -29,8 +29,17 @@ import {
 } from "./safety-policy-shell.ts";
 import { expandWord } from "./safety-policy-expansion.ts";
 import {
+  ARCHIVERS,
+  archiverCode,
+  archiverLayout,
+  archiverReads,
+  archiverWrites,
+} from "./safety-policy-archivers.ts";
+import {
+  belowDirectory,
   CODE_OPTIONS,
   layoutWith,
+  literalPrefix,
   OPTION_DIRECTORY_WRITES,
   OPTION_WRITES,
   type OptionLayout,
@@ -1554,12 +1563,6 @@ export function quotedWord(word: ShellWord, from: number): string | null {
 
 // The offset of the first quote, $, backtick or escape in a word as
 // written: the literal text before it is the same in the word's text.
-function literalPrefix(word: ShellWord): number {
-  const raw = word.raw ?? word.text;
-  const literal = raw.search(/["'$`\\]/);
-  return literal === -1 ? raw.length : literal;
-}
-
 /**
  * The files a command reads that are not its operands: a wrapper's own
  * (xargs -a), a sed script's r and R files, an awk program's getline and
@@ -1897,8 +1900,9 @@ export function writesFromWords(command: EffectiveCommand): boolean {
   );
 }
 
-/** Writers whose options the hook reads from optionLayout (task fbfeac7f). */
-const OPTION_WRITERS = ["sort", "shuf", "wget"];
+/** Writers whose options the hook reads from optionLayout (tasks fbfeac7f,
+ *  dcfc28eb). */
+const OPTION_WRITERS = ["sort", "shuf", "wget", ...ARCHIVERS];
 
 export function writeTargets(command: EffectiveCommand): ShellWord[] {
   const redirects = command.args.filter((word) => word.redirect === "output");
@@ -1940,6 +1944,8 @@ export function writeTargets(command: EffectiveCommand): ShellWord[] {
       ...(inplace ? files : []),
     ];
   }
+  if (ARCHIVERS.includes(command.name))
+    return [...redirects, ...archiverWrites({ ...command, args })];
   if (OPTION_WRITERS.includes(command.name))
     return [...redirects, ...optionWrites({ ...command, args })];
   if (COPY_COMMANDS.includes(command.name))
@@ -2073,6 +2079,9 @@ export function readOnlyWords(
       for (const word of own)
         if (!word.redirect && ASSIGNMENT.test(word.text))
           add(word, word.text.indexOf("=") + 1);
+  } else if (ARCHIVERS.includes(name)) {
+    for (const [word, read] of archiverReads({ ...command, args }))
+      words.set(word, read);
   } else if (OPTION_WRITERS.includes(name)) {
     for (const [word, read] of optionReads({ ...command, args }))
       words.set(word, read);
@@ -2595,6 +2604,7 @@ export function optionLayout(
   name: string,
   args: ShellWord[],
 ): OptionLayout | null {
+  if (ARCHIVERS.includes(name)) return archiverLayout(name, args);
   const table = optionTable(name);
   return table ? layoutWith(table, args) : null;
 }
@@ -2602,6 +2612,7 @@ export function optionLayout(
 /** The option of a command that runs a program, or sets a write the hook
  *  does not read: sort --compress-program, wget -e. */
 export function codeOption(command: EffectiveCommand): string | null {
+  if (ARCHIVERS.includes(command.name)) return archiverCode(command);
   const names = CODE_OPTIONS[command.name];
   const layout = names && optionLayout(command.name, command.args);
   if (!layout) return null;
@@ -2609,20 +2620,6 @@ export function codeOption(command: EffectiveCommand): string | null {
     o.names.some((n) => names.includes(n)),
   );
   return option ? (command.args[option.at]?.raw ?? option.names[0]) : null;
-}
-
-/** A word for every path below a directory word: `<dir>/<pattern>`, read
- *  as a glob target. */
-function belowDirectory(directory: ShellWord, pattern: string): ShellWord {
-  return {
-    ...directory,
-    text: `${directory.text.replace(/\/+$/, "") || "/"}/${pattern}`.replace(
-      /^\/\//,
-      "/",
-    ),
-    quoted: false,
-    dynamic: true,
-  };
 }
 
 /** What sort, shuf and wget write (task fbfeac7f): each write option's

@@ -12,6 +12,7 @@ import {
   WRAPPERS,
 } from "./shell-wrappers.ts";
 import { sedScriptEffects } from "./sed-script.ts";
+import { ARCHIVERS, OPTION_VARIABLES } from "./safety-policy-archivers.ts";
 import {
   type AgentShell,
   allow,
@@ -182,8 +183,10 @@ const CODE_COMMANDS = [...SHELL_COMMANDS, "eval"];
 
 /** Commands that read an unknown word that may start with - as an option,
  *  and take `--` to end their options before it (tasks 19bcd751,
- *  fbfeac7f). find and openssl take no `--`. */
+ *  fbfeac7f, dcfc28eb). find and openssl take no `--`, and unzip reads -d
+ *  after it. */
 const DASH_COMMANDS = [
+  ...ARCHIVERS.filter((name) => name !== "unzip"),
   "curl",
   ...AWK_COMMANDS,
   "sed",
@@ -343,6 +346,17 @@ function denyCodeOption(option: string, command: string): PolicyDecision {
       `Reason: Isomux cannot check what this option makes the command run or write.\n\n` +
       `Bash option: ${option} (in \`${command}\`)\n\n` +
       `Tell the member which option Isomux refused, and do that step without it.`,
+  );
+}
+
+/** A variable a program reads options from (TAR_OPTIONS, GZIP; task
+ *  dcfc28eb). */
+function denyOptionVariable(name: string, command: string): PolicyDecision {
+  return deny(
+    `BLOCKED by Isomux safety hooks\n\n` +
+      `Reason: Isomux cannot check what this variable makes the command run or write.\n\n` +
+      `Bash variable: ${name} (in \`${command}\`)\n\n` +
+      `Tell the member which variable Isomux refused, and do that step without it.`,
   );
 }
 
@@ -1847,6 +1861,99 @@ function checkBashOnce(
   }
 }
 
+/** The first offset in a word where a value the hook does not know
+ *  starts, or Infinity. */
+function unknownOffset(word: ShellWord): number {
+  return Math.min(
+    ...(word.refs ?? []).map((ref) => ref.at),
+    ...(word.outputAt ?? []).map((output) => output.at),
+  );
+}
+
+/**
+ * A word of env the hook cannot read (task dcfc28eb): before the command,
+ * it may be an option (-S runs a split string, -C changes the folder) or
+ * set any name, and an -S value is a command line. A value of a literal
+ * NAME= sets only that name. -a/--argv0 takes a value (coreutils 9.5).
+ */
+function envUnreadWord(args: ShellWord[]): ShellWord | null {
+  const words = args.filter((word) => !word.redirect);
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i];
+    const text = word.text;
+    const unknownAt = unknownOffset(word);
+    if (text === "--") {
+      const next = words[i + 1];
+      return next && Number.isFinite(unknownOffset(next)) ? next : null;
+    }
+    // A bare - is -i.
+    if (text === "-") continue;
+    if (text.startsWith("-")) {
+      if (Number.isFinite(unknownAt)) return word;
+      let value: ShellWord | undefined;
+      let split = false;
+      if (text.startsWith("--")) {
+        const eq = text.indexOf("=");
+        const bare = (eq === -1 ? text : text.slice(0, eq)).slice(2);
+        const long = ["unset", "chdir", "split-string", "argv0"].find((name) =>
+          name.startsWith(bare),
+        );
+        if (!long) continue;
+        split = long === "split-string";
+        value = eq === -1 ? words[++i] : undefined;
+      } else
+        for (let j = 1; j < text.length; j++) {
+          if (!"uCSa".includes(text[j])) continue;
+          split = text[j] === "S";
+          if (j === text.length - 1) value = words[++i];
+          break;
+        }
+      if (split && value && Number.isFinite(unknownOffset(value))) return value;
+      continue;
+    }
+    const eq = text.indexOf("=");
+    if (unknownAt < (eq === -1 ? text.length : eq)) return word;
+    if (eq !== -1 && ASSIGNMENT.test(text)) continue;
+    return null;
+  }
+  return null;
+}
+
+/**
+ * A variable a program on the line reads options from, that the line
+ * names in any word as bash gives it (TAR_OPTIONS=..., export, read; task
+ * dcfc28eb), and an env word the hook cannot read.
+ */
+function environmentDecision(command: string): PolicyDecision | null {
+  const texts = new Set<string>();
+  for (const line of commandLines(command)) {
+    const stripped = stripHeredocBodies(line);
+    for (const words of withNamesExpanded(
+      stripped,
+      parseCommands(stripped, true, true),
+    ))
+      for (const word of words) texts.add(word.text);
+  }
+  // Every command the line runs, also through find -exec and xargs.
+  const programs = new Set<string>();
+  for (const candidate of collectCommands(command)) {
+    programs.add(candidate.name);
+    if (candidate.name !== "env") continue;
+    const word = envUnreadWord(candidate.args);
+    if (word) return denyUnknownWord(word, "env");
+  }
+  for (const program of programs)
+    for (const name of OPTION_VARIABLES[program] ?? [])
+      for (const text of texts)
+        if (
+          text === name ||
+          text.startsWith(`${name}=`) ||
+          text.startsWith(`${name}+=`)
+        )
+          return denyOptionVariable(name, program);
+  return null;
+}
+
 function checkBashCommand(
   commandValue: unknown,
   cwd: unknown,
@@ -1918,6 +2025,9 @@ function checkBashCommand(
       "none",
     );
   }
+
+  const environment = environmentDecision(command);
+  if (environment) return environment;
 
   // Each command is judged on its own: a safe fragment such as
   // `git checkout -b x` must not let `&& git reset --hard` through with it.

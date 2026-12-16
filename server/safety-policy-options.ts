@@ -15,6 +15,9 @@ export type OptionTable = {
   long?: readonly string[];
   /** Options end at the first operand (POSIX awk), not only at `--`. */
   firstOperandEnds?: true;
+  /** A value letter in a cluster takes `=rest`, or else the next word and
+   *  the cluster goes on (zstd `-o=out`, `-qo out`). */
+  nextWordValues?: true;
 };
 
 // GNU coreutils sort 9.
@@ -295,10 +298,28 @@ export function layoutWith(
       continue;
     }
     // A cluster's first value letter takes the rest of it, or the next word.
+    let next = i + 1;
     for (let j = 1; j < text.length; j++) {
       const flag = `-${text[j]}`;
       if (!table.value.has(flag)) {
         layout.options.push({ names: [flag], at: i });
+        continue;
+      }
+      if (table.nextWordValues && text[j + 1] === "=") {
+        layout.options.push({
+          names: [flag],
+          value: { ...word, text: text.slice(j + 2) },
+          at: i,
+        });
+        break;
+      }
+      if (table.nextWordValues) {
+        while (args[next]?.redirect) next++;
+        if (args[next]) {
+          layout.values.add(args[next]);
+          layout.options.push({ names: [flag], value: args[next], at: next });
+          next++;
+        }
         continue;
       }
       const attached = text.slice(j + 1);
@@ -314,6 +335,7 @@ export function layoutWith(
       }
       break;
     }
+    if (table.nextWordValues) i = Math.max(i, next - 1);
   }
   return layout;
 }
@@ -362,3 +384,28 @@ export const CODE_OPTIONS: Record<string, string[]> = {
   sort: ["--compress-program"],
   wget: ["-e", "--execute", "--config", "--use-askpass"],
 };
+
+/** The offset in a word's raw text where its first quote, expansion or
+ *  escape starts: the text before it is known as written. */
+export function literalPrefix(word: ShellWord): number {
+  const raw = word.raw ?? word.text;
+  const literal = raw.search(/["'$`\\]/);
+  return literal === -1 ? raw.length : literal;
+}
+
+/** A word for every path below a directory word: `<dir>/<pattern>`, read
+ *  as a glob target. */
+export function belowDirectory(
+  directory: ShellWord,
+  pattern: string,
+): ShellWord {
+  return {
+    ...directory,
+    text: `${directory.text.replace(/\/+$/, "") || "/"}/${pattern}`.replace(
+      /^\/\//,
+      "/",
+    ),
+    quoted: false,
+    dynamic: true,
+  };
+}
