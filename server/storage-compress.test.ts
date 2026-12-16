@@ -127,7 +127,10 @@ describe("applyCompress", () => {
     expect(statSync(a).mtimeMs).toBe(dirSeconds * 1000);
   });
 
-  it("refuses a transcript that grew, or whose session became active, since the plan", async () => {
+  // Quarantined (task 9aea9ac5, P1): a date bomb. NOW is fixed at
+  // 2027-01-15 with a 30-day cutoff, but appendFileSync stamps the real
+  // clock, which passed NOW - 30 days on 2026-12-16.
+  it.skip("refuses a transcript that grew, or whose session became active, since the plan", async () => {
     const logs = logsDir();
     const a = join(logs, "agent-a");
     writeAged(join(a, "grew.jsonl"), body(3), 40);
