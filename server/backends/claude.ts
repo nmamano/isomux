@@ -321,11 +321,23 @@ const CLAUDE_MEMORY_OFF_SETTINGS: Extract<Options["settings"], object> = {
 
 // Use the flag-settings env layer so the CLI keeps the inherited environment.
 // The umbrella switch also disables updates and plugin command-source runs;
-// only vendor usage metrics and error reporting are disabled here.
+// only vendor usage metrics and error reporting are disabled here. A session
+// launch takes claudeLaunchSettings, which adds the WebFetch check below.
 export const CLAUDE_LAUNCH_SETTINGS: Extract<Options["settings"], object> = {
   ...CLAUDE_MEMORY_OFF_SETTINGS,
   env: { DISABLE_TELEMETRY: "1", DISABLE_ERROR_REPORTING: "1" },
 };
+
+// The settings of a session launch for the route `env` selects. Off the
+// Anthropic route (Bedrock, Vertex, Foundry, a gateway URL), WebFetch skips
+// its blocklist check, which sends each domain to api.anthropic.com and
+// fails when an office's egress allows only its model route.
+function claudeLaunchSettings(env: {
+  [key: string]: string | undefined;
+}): Extract<Options["settings"], object> {
+  if (claudeProviderId(env) === "anthropic") return CLAUDE_LAUNCH_SETTINGS;
+  return { ...CLAUDE_LAUNCH_SETTINGS, skipWebFetchPreflight: true };
+}
 
 // Remote MCP servers for a session (server/mcp-servers.ts). Never part of
 // SdkSessionOptions: the SDK puts the `mcpServers` option on the CLI's argv as
@@ -2438,7 +2450,7 @@ function buildSdkOpts(
     // which includes Codex-only values). Narrow at the call site, same
     // pattern as permissionMode.
     effort: limited ? undefined : (opts.effort as SdkEffortLevel),
-    settings: CLAUDE_LAUNCH_SETTINGS,
+    settings: claudeLaunchSettings(env),
     cwd: opts.cwd,
     hooks: opts.takeToolBoundaryMessage
       ? {

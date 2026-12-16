@@ -129,7 +129,7 @@ describe("JsonRpcLiteClient.close - real process reaping", () => {
     undefined,
     ["app-server", "-c", "analytics.enabled=true"],
   ]) {
-    it(`pins analytics off on the subprocess argv (${args ? "custom" : "default"} args)`, async () => {
+    it(`pins analytics and the update check off on the subprocess argv (${args ? "custom" : "default"} args)`, async () => {
       const dir = mkdtempSync(join(tmpdir(), "codex-telemetry-test-"));
       tmpDirs.push(dir);
       const argvFile = join(dir, "argv");
@@ -162,6 +162,8 @@ describe("JsonRpcLiteClient.close - real process reaping", () => {
           ...(args ?? ["app-server", "--listen", "stdio://"]),
           "-c",
           "analytics.enabled=false",
+          "-c",
+          "check_for_update_on_startup=false",
         ]);
       } finally {
         await client.close();

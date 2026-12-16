@@ -283,6 +283,8 @@ export class JsonRpcLiteClient {
     }
     // Analytics starts with the App Server, before thread config overrides.
     // A launch override also covers per-user CODEX_HOME without file writes.
+    // The office pins the engine, so the update check is off too, in case
+    // the App Server starts one.
     const baseArgs = this.opts.args ?? ["app-server", "--listen", "stdio://"];
     const officeAuth =
       this.opts.officeAuth !== undefined && baseArgs[0] === "app-server";
@@ -298,6 +300,8 @@ export class JsonRpcLiteClient {
       ...baseArgs,
       "-c",
       "analytics.enabled=false",
+      "-c",
+      "check_for_update_on_startup=false",
       ...(this.envApiKey || officeAuth
         ? ["-c", 'cli_auth_credentials_store="ephemeral"']
         : []),
