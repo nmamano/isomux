@@ -31,8 +31,32 @@ import {
 } from "../agent-manager-stops.ts";
 import { _testResetStateCaches } from "../state-cache-resets.ts";
 import { takePolicyEvents } from "../policy/policy-events.ts";
-import { _testStateProbes } from "../test-state-probes.ts";
+import {
+  _testStateProbes,
+  registerTestStateProbe,
+} from "../test-state-probes.ts";
+import {
+  setVendorReach,
+  vendorReach,
+  type VendorReach,
+} from "../backends/vendor-reach.ts";
 import { watchTestFiles } from "./file-boundary.ts";
+
+// No test sends a probe to an engine vendor's host (vendor-reach.ts): every
+// host answers, which keeps each launch as it was. A test of the probe makes
+// its own instance and puts this one back.
+const testVendorReach: VendorReach = {
+  reachNow: () => "answered",
+  reach: async () => "answered",
+};
+setVendorReach(testVendorReach);
+registerTestStateProbe("vendor reach", {
+  read: vendorReach,
+  baseline: testVendorReach,
+  show: (reach) =>
+    reach === testVendorReach ? "the preload's instance" : "another instance",
+  restore: (reach) => setVendorReach(reach as VendorReach),
+});
 
 // Next builds its request store once, at load, from globalThis.AsyncLocalStorage,
 // and falls back to a fake whose exit() throws. A Next server sets the global

@@ -525,8 +525,10 @@ import {
   type ConnectionTestFetch,
 } from "./connection-tests.ts";
 import { connectionTestsHandlers } from "./routes/handlers/connection-tests.ts";
+import { primeClaudeStartProbe } from "./backends/claude.ts";
 import {
   buildEnvForUserId,
+  buildOfficeEnv,
   claudeFamilyModelsForUserId,
   envSourceForUserId,
   timeZoneForUserId,
@@ -8791,6 +8793,15 @@ export async function runOfficeMain(): Promise<void> {
   void prepareCodexSafetyHookArtifact().catch((err) => {
     console.error("[codex safety] artifact unavailable at boot:", err);
   });
+  // A gateway office learns now whether api.anthropic.com answers, so the
+  // agents it resumes after a restart start without Claude Code's wait.
+  // Best effort: an office env file that does not parse must not stop the
+  // boot here.
+  try {
+    primeClaudeStartProbe(buildOfficeEnv());
+  } catch (err) {
+    console.error("[vendor reach] no start probe at boot:", errMessage(err));
+  }
   const handle = await startServer({
     rescue: {
       requestStop: () => requestStopForLock(applyOfficeLockEffects),

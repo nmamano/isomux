@@ -35,6 +35,7 @@ import { errMessage } from "../../../shared/errors.ts";
 import type { AgentChild } from "../../agent-host.ts";
 import { runAtServerStop, serverStopping } from "../../server-stop.ts";
 import { hostForEnv } from "../../member-hosts.ts";
+import { vendorReach } from "../vendor-reach.ts";
 import {
   codexEnvApiKeyWins,
   ISOMUX_CODEX_HOME,
@@ -208,6 +209,9 @@ type Pending = {
   reject: (err: Error) => void;
 };
 
+// The host Codex fetches its model list from (Codex 0.172.0).
+const CODEX_MODEL_LIST_HOST = "chatgpt.com";
+
 export class JsonRpcLiteClient {
   private child: AgentChild | null = null;
   private nextRequestId = 1;
@@ -302,12 +306,21 @@ export class JsonRpcLiteClient {
         : await codexEnvApiKeyWins(effectiveEnv))
         ? effectiveEnv.OPENAI_API_KEY!
         : null;
+    // Codex fetches its model list from chatgpt.com at each thread start (with
+    // an API key too): about 6 s more when a firewall refuses the host, 10 s
+    // when it drops it. When chatgpt.com does not answer, Codex uses its
+    // built-in list at once; the key does nothing for a ChatGPT login or a
+    // custom provider.
+    const listOffline =
+      baseArgs[0] === "app-server" &&
+      (await vendorReach().reach(CODEX_MODEL_LIST_HOST)) !== "answered";
     const codexArgs = [
       ...baseArgs,
       "-c",
       "analytics.enabled=false",
       "-c",
       "check_for_update_on_startup=false",
+      ...(listOffline ? ["-c", "features.api_key_model_discovery=false"] : []),
       ...(this.envApiKey || officeAuth
         ? ["-c", 'cli_auth_credentials_store="ephemeral"']
         : []),

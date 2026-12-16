@@ -62,7 +62,7 @@ def svg(t):
   text(368,594,'Agents below Standard',14,700,c['low'])
   for j,t_ in enumerate(["run as their member's OS user; a tool limit, not an OS user:",'no shell; reach the office only through a limited token;','Folder and Web: files only in their own folder;','Web: also the web']):
     text(368,615+j*17,t_,12,500,c['ink'])
-  outs=[('Mail, pager, chat bridges',['only when turned on','bridges: messages in and out']),('GitHub',['release check and updates','the owner applies each update']),('cloud.isomux.com',['Enterprise only:','office id and seat count']),('APIs that a secret lists',['the value goes only there']),('Model provider',['Bedrock, Vertex, Anthropic, OpenAI,','OpenCode providers; speech (OpenAI)']),('The web',["agents' shells and web tools;",'below Standard: Web only']),('Engine vendors',['Claude WebFetch check, sign-in,','Codex updates, OpenCode catalog'])]
+  outs=[('Mail, pager, chat bridges',['only when turned on','bridges: messages in and out']),('GitHub',['release check and updates','the owner applies each update']),('cloud.isomux.com',['Enterprise only:','office id and seat count']),('APIs that a secret lists',['the value goes only there']),('Model provider',['Bedrock, Vertex, Anthropic, OpenAI,','OpenCode providers; speech (OpenAI)']),('The web',["agents' shells and web tools;",'below Standard: Web only']),('Engine vendors',['start checks, model lists,','WebFetch check, sign-in'])]
   ys=[]
   for i,(t1,ls) in enumerate(outs):
     y=84+i*88; ys.append(y+38)

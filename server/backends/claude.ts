@@ -192,6 +192,7 @@ import { claudeStopFamily } from "../provider-fallback.ts";
 import { sanitizeTaskLabel } from "./task-label.ts";
 import { OneShotUsageLimitError } from "./one-shot-errors.ts";
 import { isUsageLimitNotice } from "../stored-session-text.ts";
+import { vendorReach } from "./vendor-reach.ts";
 
 // The terminal sign-out runs `claude` when the member has it on PATH, and
 // otherwise the binary bundled with the Agent SDK, so it never needs an
@@ -328,15 +329,64 @@ export const CLAUDE_LAUNCH_SETTINGS: Extract<Options["settings"], object> = {
   env: { DISABLE_TELEMETRY: "1", DISABLE_ERROR_REPORTING: "1" },
 };
 
-// The settings of a session launch for the route `env` selects. Off the
-// Anthropic route (Bedrock, Vertex, Foundry, a gateway URL), WebFetch skips
-// its blocklist check, which sends each domain to api.anthropic.com and
-// fails when an office's egress allows only its model route.
+// The host Claude Code calls at start on a gateway route.
+export const CLAUDE_START_HOST = "api.anthropic.com";
+
+// The routes on which Claude Code makes no start call to Anthropic.
+const CLAUDE_OWN_ROUTES = new Set(["bedrock", "vertex", "foundry"]);
+
+// Whether `env` selects a gateway URL: Anthropic's API through another host.
+function claudeGatewayRoute(env: { [key: string]: string | undefined }) {
+  const provider = claudeProviderId(env);
+  return provider !== "anthropic" && !CLAUDE_OWN_ROUTES.has(provider);
+}
+
+// At boot: on a gateway route, start the probe of the start host, so the
+// sessions the office resumes find its result.
+export function primeClaudeStartProbe(env: {
+  [key: string]: string | undefined;
+}): void {
+  if (claudeGatewayRoute(env)) vendorReach().reachNow(CLAUDE_START_HOST);
+}
+
+// The settings of a launch for the route `env` selects. Off the Anthropic
+// route (Bedrock, Vertex, Foundry, a gateway URL), WebFetch skips its
+// blocklist check, which sends each domain to api.anthropic.com and fails
+// when an office's egress allows only its model route.
+//
+// A gateway URL still counts as Anthropic's own API to Claude Code, which
+// calls api.anthropic.com at start (/api/claude_cli/bootstrap and the
+// fast-mode status, with the gateway's API key) and waits for the bootstrap
+// when a firewall drops the host: about 1.5 s at each SDK start, 10 s in
+// `claude -p` (a refused host costs nothing). When the host is silent, the
+// launch turns on CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, the bootstrap's
+// only switch.
+// Claude Code 2.1.332, read 2026-12-16, gates on it:
+// - calls to Anthropic hosts, which fail anyway: bootstrap, fast-mode
+//   status, preconnect, model catalog and capabilities, quota probe,
+//   feedback and share, changelog, promos, claude.ai connectors, org memory,
+//   Projects, DesignSync, artifacts, attachment upload, remote sessions and
+//   bridge, vitals, claude.ai plugin search and downloads;
+// - update checks (the office pins the binary);
+// - interactive-UI reads a headless session never shows: PR and MR status
+//   badges (gh, glab, git's saved sign-in), the terminal title;
+// - auto mode's "sibling docs" read through gh;
+// - fetching a marketplace plugin that is enabled but not yet installed.
+//   Installed plugins still load.
 function claudeLaunchSettings(env: {
   [key: string]: string | undefined;
 }): Extract<Options["settings"], object> {
   if (claudeProviderId(env) === "anthropic") return CLAUDE_LAUNCH_SETTINGS;
-  return { ...CLAUDE_LAUNCH_SETTINGS, skipWebFetchPreflight: true };
+  const settings = { ...CLAUDE_LAUNCH_SETTINGS, skipWebFetchPreflight: true };
+  if (
+    claudeGatewayRoute(env) &&
+    vendorReach().reachNow(CLAUDE_START_HOST) === "silent"
+  )
+    settings.env = {
+      ...settings.env,
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    };
+  return settings;
 }
 
 // Remote MCP servers for a session (server/mcp-servers.ts). Never part of
@@ -2752,7 +2802,7 @@ export function createClaudeBackend(
         // settingSources: [] skips the filesystem layers but not the
         // built-in default (auto-memory ON), so the flag layer is needed
         // here too or the /tmp cwd gets its own memory folder.
-        settings: CLAUDE_LAUNCH_SETTINGS,
+        settings: claudeLaunchSettings(env),
         env: claudeLaunchEnv(env, isomuxLabel()),
         ...(opts.isolation === "session" ? { isolate: true } : {}),
       });

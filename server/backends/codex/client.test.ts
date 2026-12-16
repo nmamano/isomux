@@ -29,6 +29,7 @@ import {
   SECRET_VALUE,
   secretAgentEnvironment,
 } from "../../test-support/secret-env-fixture.ts";
+import { setVendorReach, vendorReach, type Reach } from "../vendor-reach.ts";
 
 const tmpDirs: string[] = [];
 
@@ -166,6 +167,69 @@ describe("JsonRpcLiteClient.close - real process reaping", () => {
           "check_for_update_on_startup=false",
         ]);
       } finally {
+        await client.close();
+      }
+    }, 15_000);
+  }
+
+  // Task 7fb543c9: Codex fetches its model list from chatgpt.com at each
+  // thread start, and waits for it when a firewall refuses or drops the
+  // host. A launch whose host does not answer turns the fetch off; Codex
+  // then uses its built-in list.
+  for (const [answer, offline] of [
+    ["answered", false],
+    ["refused", true],
+    ["silent", true],
+  ] as const) {
+    it(`asks whether chatgpt.com answers, and turns the model list fetch ${offline ? "off" : "on"} when it is ${answer}`, async () => {
+      const dir = mkdtempSync(join(tmpdir(), "codex-model-list-test-"));
+      tmpDirs.push(dir);
+      const argvFile = join(dir, "argv");
+      const bin = join(dir, "codex.sh");
+      writeFileSync(
+        bin,
+        '#!/bin/sh\nprintf "%s\\n" "$@" > "$ARGV_FILE"\nexec sleep 600\n',
+      );
+      chmodSync(bin, 0o755);
+      const asked: string[] = [];
+      const ask = (host: string): Reach => {
+        asked.push(host);
+        return answer;
+      };
+      const before = vendorReach();
+      setVendorReach({ reachNow: ask, reach: async (host) => ask(host) });
+      const client = new JsonRpcLiteClient({
+        codexBin: bin,
+        env: { ...process.env, ARGV_FILE: argvFile },
+        skipSafetyPreflightForTestProbe: true,
+      });
+      try {
+        await client.start();
+        expect(
+          await waitFor(() => {
+            try {
+              return readFileSync(argvFile, "utf8").includes(
+                "check_for_update_on_startup",
+              );
+            } catch {
+              return false;
+            }
+          }, 4000),
+        ).toBe(true);
+        expect(asked.length).toBeGreaterThan(0);
+        expect(new Set(asked)).toEqual(new Set(["chatgpt.com"]));
+        expect(readFileSync(argvFile, "utf8").trim().split("\n")).toEqual([
+          "app-server",
+          "--listen",
+          "stdio://",
+          "-c",
+          "analytics.enabled=false",
+          "-c",
+          "check_for_update_on_startup=false",
+          ...(offline ? ["-c", "features.api_key_model_discovery=false"] : []),
+        ]);
+      } finally {
+        setVendorReach(before);
         await client.close();
       }
     }, 15_000);

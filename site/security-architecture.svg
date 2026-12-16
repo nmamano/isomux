@@ -79,8 +79,8 @@
 <text x="918" y="588" font-size="12" font-weight="500" fill="#2d3748" text-anchor="middle">below Standard: Web only</text>
 <rect x="800" y="612" width="236" height="76" rx="10" fill="#effaf3" stroke="#2f855a" stroke-width="1.5"/>
 <text x="918" y="638" font-size="14" font-weight="700" fill="#2f855a" text-anchor="middle">Engine vendors</text>
-<text x="918" y="658" font-size="12" font-weight="500" fill="#2d3748" text-anchor="middle">Claude WebFetch check, sign-in,</text>
-<text x="918" y="676" font-size="12" font-weight="500" fill="#2d3748" text-anchor="middle">Codex updates, OpenCode catalog</text>
+<text x="918" y="658" font-size="12" font-weight="500" fill="#2d3748" text-anchor="middle">start checks, model lists,</text>
+<text x="918" y="676" font-size="12" font-weight="500" fill="#2d3748" text-anchor="middle">WebFetch check, sign-in</text>
 <line x1="722" y1="150" x2="798" y2="122" stroke="#4a5568" stroke-width="1.8" marker-end="url(#ar)" marker-start="url(#ar)"/>
 <line x1="722" y1="170" x2="798" y2="210" stroke="#4a5568" stroke-width="1.8" marker-end="url(#ar)"/>
 <line x1="722" y1="190" x2="798" y2="298" stroke="#4a5568" stroke-width="1.8" marker-end="url(#ar)"/>
