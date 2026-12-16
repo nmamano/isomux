@@ -452,6 +452,10 @@ function dcRig(): Rig {
     tokenRefused: () => {},
     now: () => T0,
     newNonce: () => `nonce-${++nonces}`,
+    // No case here sends files (replies-files.test.ts does).
+    probeFile: () => Promise.reject(new Error("no files in this rig")),
+    copyFile: () => Promise.reject(new Error("no files in this rig")),
+    fileBytes: () => Promise.reject(new Error("no files in this rig")),
   });
   // A category route, so a reply names its channel (the draft keeps it).
   let id = "";

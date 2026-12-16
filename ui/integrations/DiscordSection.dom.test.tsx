@@ -392,7 +392,7 @@ it("each bot shows its state; a stopped one its reason and Connect again; every 
       String(DISCORD_INVITE_PERMISSIONS),
     );
   }
-  expect(String(DISCORD_INVITE_PERMISSIONS)).toBe("274877975616");
+  expect(String(DISCORD_INVITE_PERMISSIONS)).toBe("274878008384");
 });
 
 it("the reason lines differ per reason", async () => {

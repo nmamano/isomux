@@ -132,3 +132,44 @@ export async function probeReadFile(
     return { ok: false, kind: "too_large", path, size: st.size };
   return { ok: true, path, size: st.size };
 }
+
+// A refused path as an HTTP refusal, for an ask's files (noun "ask") and a
+// messaging reply's files (noun "reply"): a credential store is 403
+// forbidden_path, anything else is `code` with 422. `maxBytes`: the cap a
+// too_large read file is over.
+export function readFileRefusal(
+  refusal: Pick<PathRefusal, "kind" | "path" | "size" | "message">,
+  code: string,
+  noun: "ask" | "reply",
+  maxBytes: number = MAX_READ_FILE_BYTES,
+): { status: 403 | 422; code: string; error: string } {
+  const { path } = refusal;
+  const refused = (error: string) => ({ status: 422 as const, code, error });
+  switch (refusal.kind) {
+    case "credential":
+      return {
+        status: 403,
+        code: "forbidden_path",
+        error:
+          noun === "ask"
+            ? `${path} is a credential store. An ask cannot show it.`
+            : `${path} is a credential store. A reply cannot send it.`,
+      };
+    case "bad_path":
+      return refused("a path must not be empty");
+    case "not_found":
+      return refused(`${path} does not exist`);
+    case "not_file":
+      return refused(`${path} is not a file`);
+    case "binary":
+      return refused(`${path} is binary; the editor opens text only`);
+    case "too_large":
+      return refused(
+        code === "invalid_edit_file"
+          ? `${path} is ${refusal.size} bytes, too large for the editor`
+          : `${path} is ${refusal.size} bytes, over ${maxBytes}`,
+      );
+    case "io_error":
+      return refused(`cannot read ${path}: ${refusal.message ?? ""}`);
+  }
+}

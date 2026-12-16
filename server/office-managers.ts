@@ -100,7 +100,9 @@ import {
 import { openCodeUnsupportedReason } from "./backends/opencode/runtime.ts";
 import { codexSandboxProbe } from "./backends/codex/sandbox-probe.ts";
 import { setProcessIsolationSwitch } from "./process-isolation-state.ts";
+import { probeReadFile } from "./affordance-checks.ts";
 import {
+  getFilePath,
   loadProcessIsolation,
   loadScheduledMessagesRaw,
   saveFile,
@@ -1151,7 +1153,9 @@ export function createManagers(
     routes: discordRoutes,
     agent: (agentId) => {
       const info = agentManager.getAgent(agentId);
-      return info ? { userId: info.userId, name: info.name } : null;
+      return info
+        ? { userId: info.userId, name: info.name, access: agentAccessOf(info) }
+        : null;
     },
     // A dead bot does not post: its token or its connection is broken.
     bot: (userId, botId) =>
@@ -1164,6 +1168,27 @@ export function createManagers(
     sent: (userId) => openDiscordSentRing(STATE_ROOT, userId),
     tokenRefused: (userId, botId) =>
       discordSupervisor.tokenRefused(userId, botId),
+    // A reply's files are checked and copied as an ask's read files, as the
+    // host of the agent's manager.
+    probeFile: async (agentId, rawPath) => {
+      const agent = agentManager.getAgent(agentId);
+      return agent
+        ? probeReadFile(rawPath, agent.cwd, hostFor(agent.userId), {
+            capped: false,
+          })
+        : null;
+    },
+    copyFile: (agentId, absPath) =>
+      agentManager.copyAskReadFile(agentId, absPath),
+    fileBytes: async (agentId, filename) => {
+      const path = getFilePath(agentId, filename);
+      if (!path) return null;
+      try {
+        return new Uint8Array(await Bun.file(path).arrayBuffer());
+      } catch {
+        return null;
+      }
+    },
     now: () => Date.now(),
     newNonce: () => randomBytes(12).toString("hex"),
   });

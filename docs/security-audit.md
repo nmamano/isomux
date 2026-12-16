@@ -318,7 +318,7 @@ A member can connect their own Discord bot and route a channel, a category or a 
 - **The token** is kept in the state directory and never goes back to a browser (not against a shell, section 3.2). Isomux removes it from every log line.
 - **Only routed places.** The server drops messages that no route covers.
 - **What reaches the agent.** A data block, as for webhooks. Anyone who can post in a routed channel can write text that the model follows; on a public server that is anyone.
-- **Replies.** Per route: an ask with Send (the default, as for WhatsApp), replies at once as the bot, or read only. A post mentions nobody.
+- **Replies.** Per route: an ask with Send (the default, as for WhatsApp), replies at once as the bot, or read only. A post mentions nobody. A reply can attach files by path. The server checks each path as it checks an ask's files (credential stores are refused) and copies it, and a draft's Send posts those copies. An agent below Standard access cannot attach files, because the server reads past the agent's folder.
 
 ### 4.10 Telegram
 

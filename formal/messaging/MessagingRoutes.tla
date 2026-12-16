@@ -89,6 +89,9 @@ Agents == {"a1", "a2"}
 Chats == {"c1", "c2"}
 Routes == {"r1", "r2"}
 Drafts == 1..NDrafts
+\* A text stands for all that a reply carries: its text and, on Discord, its
+\* files (task cf48e9d0). The files are copied when the draft is made, the
+\* card shows the copies, and the Send posts them; a draft never changes.
 Texts == {"x1", "x2"}
 Prefixes == {"p0", "p1"}
 None == "none"

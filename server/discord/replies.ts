@@ -17,6 +17,15 @@
 // the route's server (task 93e10bbb); every check then runs on the route,
 // the agent and the bot as they are after the lookup. Discord reopens an
 // archived thread when the bot posts in it, unless it is locked.
+// Files (task cf48e9d0): `files` names at most DISCORD_FILES_MAX paths, sent
+// only by an agent at Standard or privileged (403 files_not_allowed: below
+// it the office would read past the agent's folder). After the checks above
+// and the send or draft cap, each path is checked as an ask's read file
+// (readFileRefusal: a credential store is 403), the sizes together are at
+// most DISCORD_FILES_MAX_BYTES, and then each file is copied into the
+// agent's files dir. Then every check and the cap run again, with no wait
+// before the draft or the count of the try. A refused file uses no try. A draft carries the copies
+// as its read files, so the card shows them, and the Send posts their bytes.
 
 import { isPolicyFailure } from "../policy/schedules.ts";
 import { uncheckedAnswer } from "../messaging/replies.ts";
@@ -26,7 +35,8 @@ import {
   isSnowflake,
   type DiscordRoute,
 } from "../../shared/discord.ts";
-import type { AskEntry } from "../../shared/types.ts";
+import type { AskEntry, Attachment } from "../../shared/types.ts";
+import { agentAccessOf, type AgentAccess } from "../../shared/agent-access.ts";
 import type { AskStore } from "../asks.ts";
 import type { IdRing } from "../whatsapp/routes-store.ts";
 import {
@@ -46,11 +56,18 @@ import {
 } from "../messaging/replies.ts";
 import type { DiscordBotView } from "./inbound.ts";
 import type {
+  DiscordPostFile,
   DiscordRest,
   DiscordRestFailure,
   DiscordWriteFailure,
 } from "./rest.ts";
 import type { DiscordRoutes } from "./routes.ts";
+import {
+  readFileRefusal,
+  type PathRefusal,
+  type ReadFileCheck,
+} from "../affordance-checks.ts";
+import type { AskReadFileCopy } from "../agent-affordances.ts";
 
 export const DISCORD_REPLY_MAX_CHARS = 2000;
 export const DISCORD_DRAFTS_PER_ROUTE_MAX = 5;
@@ -58,13 +75,23 @@ export const DISCORD_SENDS_MAX = 20;
 export const DISCORD_SENDS_WINDOW_MS = 10 * 60_000;
 // Discord refuses a longer nonce.
 export const DISCORD_NONCE_MAX = 25;
+// The files of one reply: Discord's per-message limit, and its upload limit
+// on a server with no boosts, for all the files together.
+export const DISCORD_FILES_MAX = 10;
+export const DISCORD_FILES_MAX_BYTES = 10 * 1024 * 1024;
 export const DISCORD_SEND_OPTION = "Send";
 export const DISCORD_DONT_SEND_OPTION = "Don't send";
 
 export interface DiscordRepliesDeps {
   routes: Pick<DiscordRoutes, "get" | "check" | "forPlace" | "rowMember">;
-  // The agent as it is now, or null when it is gone.
-  agent(agentId: string): { userId: string | null; name: string } | null;
+  // The agent as it is now, or null when it is gone. `access` and
+  // `privileged` as on the agent's record (agentAccessOf).
+  agent(agentId: string): {
+    userId: string | null;
+    name: string;
+    access?: AgentAccess;
+    privileged?: boolean;
+  } | null;
   // The bot's live view, or null when it is not connected.
   bot(userId: string, botId: string): DiscordBotView | null;
   rest: Pick<DiscordRest, "postMessage" | "channel">;
@@ -73,6 +100,14 @@ export interface DiscordRepliesDeps {
   sent(userId: string): IdRing;
   // A 401 on a post: the supervisor marks the bot dead and pages once.
   tokenRefused(userId: string, botId: string): void;
+  // A path of the agent's, checked as an ask's read file (credential stores
+  // refused), with no size cap; null when the agent is gone.
+  probeFile(agentId: string, rawPath: string): Promise<ReadFileCheck | null>;
+  // A copy of a path that passed probeFile into the agent's files dir; null
+  // when the agent is gone.
+  copyFile(agentId: string, absPath: string): Promise<AskReadFileCopy | null>;
+  // The bytes of a file in the agent's files dir, or null when it is gone.
+  fileBytes(agentId: string, filename: string): Promise<Uint8Array | null>;
   now(): number;
   // A random nonce of at most DISCORD_NONCE_MAX characters.
   newNonce(): string;
@@ -133,21 +168,30 @@ const fail = (
 
 // Why Discord refused a post, by its JSON error code; null when the code
 // says nothing more than the HTTP status.
-function refusedWhy(code: number | undefined): string | null {
+// withFiles: the post carried files.
+function refusedWhy(
+  code: number | undefined,
+  withFiles: boolean,
+): string | null {
   if (code === 160005)
     return "the thread is locked, and the bot needs Manage Threads to post in it";
   if (code === 50083)
     return "the thread is archived, and the bot may not reopen it";
+  if (code === 40005) return "the files are over this server's upload limit";
+  if ((code === 50001 || code === 50013) && withFiles)
+    return "the bot may not post files there (it needs Attach Files, and in a thread Send Messages in Threads)";
   if (code === 50001 || code === 50013)
     return "the bot may not post there (in a thread it needs Send Messages in Threads)";
   return null;
 }
 
-// A failed post as the route answers it. code: Discord's JSON error code.
+// A failed post as the route answers it. code: Discord's JSON error code;
+// withFiles: the post carried files.
 function postError(
   reason: DiscordWriteFailure["reason"] | "not_linked",
   what: "reply" | "message",
   code?: number,
+  withFiles = false,
 ): { status: 429 | 502 | 504; code: string; error: string } {
   if (reason === "rate_limited")
     return {
@@ -186,7 +230,9 @@ function postError(
   // Discord refused the post (no permission, the channel or message is
   // gone, an archived or locked thread): the same post fails again.
   const why =
-    reason === "forbidden" || reason === "rejected" ? refusedWhy(code) : null;
+    reason === "forbidden" || reason === "rejected"
+      ? refusedWhy(code, withFiles)
+      : null;
   if (why)
     return {
       status: 502,
@@ -220,8 +266,9 @@ function postError(
 function answerFailure(
   reason: Parameters<typeof postError>[0],
   code?: number,
+  withFiles = false,
 ): MessagingAnswerResult {
-  const failure = postError(reason, "reply", code);
+  const failure = postError(reason, "reply", code, withFiles);
   return {
     kind: "fail",
     ...failure,
@@ -248,6 +295,30 @@ function lookupError(
 // channelId is not a channel the bot can see.
 const MISSING_CHANNEL =
   "the bot cannot see channelId: it does not exist, or the bot may not view it (a private thread needs the bot added)";
+
+// The access stops that may send files: the ones with a shell.
+const mayAttach = (agent: { access?: AgentAccess; privileged?: boolean }) => {
+  const access = agentAccessOf(agent);
+  return access === "standard" || access === "privileged";
+};
+
+// A path refused as an ask's read file is, with the reply's code.
+const fileRefused = (
+  refusal: Pick<PathRefusal, "kind" | "path" | "size" | "message">,
+): MessagingReplyFailure => {
+  const r = readFileRefusal(refusal, "invalid_files", "reply");
+  return fail(r.status, r.code, r.error);
+};
+
+const filesTooLarge = (total: number): MessagingReplyFailure =>
+  fail(
+    400,
+    "invalid_files",
+    `the files are ${total} bytes together; Discord takes at most ${DISCORD_FILES_MAX_BYTES} (10 MiB)`,
+  );
+
+const sizeOf = (files: { size: number }[]) =>
+  files.reduce((sum, f) => sum + f.size, 0);
 
 // Where a reply on `route` goes: the channelId when it is a text channel or
 // a thread that the route covers now, else the route's own channel when the
@@ -309,6 +380,7 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
     text: string;
     channelId: string | undefined;
     replyTo: string | undefined;
+    files: string[];
   }
 
   // The checks of reply() in order, up to the place. "place": every check
@@ -382,10 +454,31 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
       return refused(
         fail(400, "invalid_reply_to", "replyTo must be a Discord message id"),
       );
+    const files = body.files ?? [];
+    if (
+      !Array.isArray(files) ||
+      files.length > DISCORD_FILES_MAX ||
+      files.some((f) => typeof f !== "string" || f === "")
+    )
+      return refused(
+        fail(
+          400,
+          "invalid_files",
+          `files must be a list of at most ${DISCORD_FILES_MAX} paths`,
+        ),
+      );
+    if (files.length > 0 && !mayAttach(agent))
+      return refused(
+        fail(
+          403,
+          "files_not_allowed",
+          "an agent below Standard access cannot send files",
+        ),
+      );
     const view = deps.bot(userId, route.botId);
     if (!view)
       return refused({ ok: false, ...postError("not_linked", "message") });
-    const fields = { text, channelId, replyTo };
+    const fields = { text, channelId, replyTo, files: files as string[] };
     const where = placeOf(deps, userId, route, view, channelId);
     if (!where.ok)
       return { kind: "place", userId, route, view, fields, ...where };
@@ -407,6 +500,52 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
     if (c.isThread && c.guildId === route.guildId && c.parentId !== null)
       view.addThread(route.guildId, channelId, c.parentId);
     return "done";
+  }
+
+  // The reply's files, checked, then copied into the agent's files dir. The
+  // sizes are checked before any copy, and again on the copies (a file can
+  // grow in between).
+  async function takeFiles(
+    agentId: string,
+    paths: string[],
+  ): Promise<{ ok: true; files: Attachment[] } | MessagingReplyFailure> {
+    const probes: { path: string; size: number }[] = [];
+    for (const raw of paths) {
+      const probe = await deps.probeFile(agentId, raw);
+      if (!probe) return notFound;
+      if (!probe.ok) return fileRefused(probe);
+      probes.push(probe);
+    }
+    if (sizeOf(probes) > DISCORD_FILES_MAX_BYTES)
+      return filesTooLarge(sizeOf(probes));
+    const files: Attachment[] = [];
+    for (const { path } of probes) {
+      const copied = await deps.copyFile(agentId, path);
+      if (!copied) return notFound;
+      if (!copied.ok)
+        return copied.kind === "save_failed"
+          ? fail(422, "invalid_files", `could not save a copy of ${path}`)
+          : fileRefused(copied);
+      files.push(copied.attachment);
+    }
+    if (sizeOf(files) > DISCORD_FILES_MAX_BYTES)
+      return filesTooLarge(sizeOf(files));
+    return { ok: true, files };
+  }
+
+  // The bytes of the copies, as the post carries them; null when one is
+  // gone.
+  async function readCopies(
+    agentId: string,
+    files: Attachment[],
+  ): Promise<DiscordPostFile[] | null> {
+    const out: DiscordPostFile[] = [];
+    for (const f of files) {
+      const data = await deps.fileBytes(agentId, f.filename);
+      if (!data) return null;
+      out.push({ name: f.originalName, mediaType: f.mediaType, data });
+    }
+    return out;
   }
 
   return {
@@ -438,28 +577,75 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
             ? MISSING_CHANNEL
             : gate.error,
         );
+      const paths = gate.fields.files;
+
+      // The cap of the route's mode, read now: a draft cap or a send cap.
+      // A reply over it reads no file.
+      const key = `${gate.userId}\n${routeId}`;
+      const recentTries = () => {
+        const now = deps.now();
+        const recent = (posts.get(key) ?? []).filter(
+          (t) => now - t < DISCORD_SENDS_WINDOW_MS,
+        );
+        posts.set(key, recent);
+        return recent;
+      };
+      const overCap = (route: DiscordRoute): MessagingReplyFailure | null => {
+        if (route.replyMode === "ask") {
+          const open = deps.asks
+            .listForAgent(agentId)
+            .filter(
+              (e) =>
+                e.messaging?.app === DISCORD_APP &&
+                e.messaging.routeId === routeId,
+            ).length;
+          return open >= DISCORD_DRAFTS_PER_ROUTE_MAX
+            ? fail(
+                429,
+                "too_many_drafts",
+                `at most ${DISCORD_DRAFTS_PER_ROUTE_MAX} replies to one route wait for the member`,
+              )
+            : null;
+        }
+        return recentTries().length >= DISCORD_SENDS_MAX
+          ? fail(
+              429,
+              "too_many_sends",
+              `at most ${DISCORD_SENDS_MAX} messages to one route in ${DISCORD_SENDS_WINDOW_MS / 60_000} minutes; wait before you send again`,
+            )
+          : null;
+      };
+      const capped = overCap(gate.route);
+      if (capped) return capped;
+
+      let attachments: Attachment[] = [];
+      if (paths.length > 0) {
+        const taken = await takeFiles(agentId, paths);
+        if (!taken.ok) return taken;
+        attachments = taken.files;
+        // The copy took time: the route, the agent, the place and the cap
+        // as they are now decide, with no wait from here to the draft or
+        // the count of the try.
+        const again = replyGate(agentId, routeId, body);
+        if (again.kind === "refused") return again.failure;
+        if (again.kind === "place") return fail(400, again.code, again.error);
+        gate = again;
+        const cappedNow = overCap(gate.route);
+        if (cappedNow) return cappedNow;
+      }
       const { userId, route, view, where } = gate;
       const { text, channelId, replyTo } = gate.fields;
 
       if (route.replyMode === "ask") {
-        const open = deps.asks
-          .listForAgent(agentId)
-          .filter(
-            (e) =>
-              e.messaging?.app === DISCORD_APP &&
-              e.messaging.routeId === routeId,
-          ).length;
-        if (open >= DISCORD_DRAFTS_PER_ROUTE_MAX)
-          return fail(
-            429,
-            "too_many_drafts",
-            `at most ${DISCORD_DRAFTS_PER_ROUTE_MAX} replies to one route wait for the member`,
-          );
         const made = deps.asks.create({
           agentId,
           memberUserId: userId,
           prompt: draftPrompt(route.name, where.channelName, text),
           options: [DISCORD_SEND_OPTION, DISCORD_DONT_SEND_OPTION],
+          // The card shows the copies, and the Send posts them.
+          ...(attachments.length > 0
+            ? { affordances: { readFiles: attachments } }
+            : {}),
           messaging: {
             app: DISCORD_APP,
             routeId,
@@ -473,31 +659,27 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
         return { ok: true, askId: made.entry.id };
       }
 
-      const key = `${userId}\n${routeId}`;
-      const now = deps.now();
-      const recent = (posts.get(key) ?? []).filter(
-        (t) => now - t < DISCORD_SENDS_WINDOW_MS,
-      );
-      posts.set(key, recent);
-      if (recent.length >= DISCORD_SENDS_MAX)
-        return fail(
-          429,
-          "too_many_sends",
-          `at most ${DISCORD_SENDS_MAX} messages to one route in ${DISCORD_SENDS_WINDOW_MS / 60_000} minutes; wait before you send again`,
-        );
       // A try counts: one that failed may still have gone out.
-      recent.push(now);
+      recentTries().push(deps.now());
+      const files = await readCopies(agentId, attachments);
+      if (!files)
+        return fail(
+          502,
+          "messaging_send_failed",
+          "Isomux could not read the copy of a file, so nothing went out. Try again.",
+        );
       const result = await deps.rest.postMessage(view.token, where.channelId, {
         content: outgoing(route, text),
         ...(replyTo !== undefined ? { replyTo } : {}),
         nonce: deps.newNonce(),
+        ...(files.length > 0 ? { files } : {}),
       });
       if (!result.ok) {
         if (result.reason === "unauthorized")
           deps.tokenRefused(userId, route.botId);
         return {
           ok: false,
-          ...postError(result.reason, "message", result.code),
+          ...postError(result.reason, "message", result.code, files.length > 0),
         };
       }
       return { ok: true, sent: true, messageId: result.id };
@@ -625,6 +807,20 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
           },
         };
 
+      // The files the card showed: the copies made with the draft.
+      const files = await readCopies(entry.agentId, entry.readFiles ?? []);
+      if (!files)
+        return refusedSendAnswer(
+          "Discord",
+          label,
+          "one of its files is gone from the office",
+          {
+            code: "messaging_files_gone",
+            reason: "one of the reply's files is gone from the office.",
+          },
+          maybeOut,
+        );
+
       // The nonce comes from the ask id, so a retry posts once.
       beforeSend();
       const result = await deps.rest.postMessage(view.token, where.channelId, {
@@ -633,11 +829,12 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
           ? { replyTo: draft.replyTo }
           : {}),
         nonce: nonceForAsk(entry.id),
+        ...(files.length > 0 ? { files } : {}),
       });
       if (!result.ok) {
         if (result.reason === "unauthorized")
           deps.tokenRefused(userId, route.botId);
-        return answerFailure(result.reason, result.code);
+        return answerFailure(result.reason, result.code, files.length > 0);
       }
       ring.add(sentAskKey(entry.id));
       return {

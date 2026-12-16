@@ -59,10 +59,16 @@ export type DiscordConnectCode =
   | "disconnected";
 
 // The permissions the invite link asks for: View Channels, Send Messages,
-// Send Messages in Threads, Read Message History and Add Reactions. The
-// gateway intents are in server/discord/gateway.ts (DISCORD_INTENTS).
+// Send Messages in Threads, Read Message History, Add Reactions and Attach
+// Files. The gateway intents are in server/discord/gateway.ts
+// (DISCORD_INTENTS).
 export const DISCORD_INVITE_PERMISSIONS =
-  (1n << 10n) | (1n << 11n) | (1n << 38n) | (1n << 16n) | (1n << 6n);
+  (1n << 10n) |
+  (1n << 11n) |
+  (1n << 38n) |
+  (1n << 16n) |
+  (1n << 6n) |
+  (1n << 15n);
 
 // The link that adds a bot to a server: a bot's application id is its user
 // id.

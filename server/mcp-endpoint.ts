@@ -318,15 +318,16 @@ function buildServer(
       "messaging_reply",
       {
         description:
-          "Reply on a route of your manager in a messaging app (WhatsApp, Discord). routeId is in the message's label line. By the route's setting, the reply waits for your manager's Send in their Inbox (the answer comes to your chat) or goes out at once (status sent). Discord only: channelId is the channel or thread to post in, from the message you answer; it is required when the delivery says so. replyTo is the messageId you answer. After a 504, the message may have gone out: do not send it again.",
+          "Reply on a route of your manager in a messaging app (WhatsApp, Discord, Telegram). routeId is in the message's label line. By the route's setting, the reply waits for your manager's Send in their Inbox (the answer comes to your chat) or goes out at once (status sent). Discord only: channelId is the channel or thread to post in, from the message you answer; it is required when the delivery says so. files are paths of files to attach, at most 10 and 10 MiB together. replyTo is the messageId you answer. After a 504, the message may have gone out: do not send it again.",
         inputSchema: {
           routeId: z.string().min(1),
           text: z.string().min(1),
           channelId: z.string().optional(),
           replyTo: z.string().optional(),
+          files: z.array(z.string()).optional(),
         },
       },
-      async ({ routeId, text, channelId, replyTo }) => {
+      async ({ routeId, text, channelId, replyTo, files }) => {
         const res = await call(
           "POST",
           `/api/messaging/routes/${encodeURIComponent(routeId)}/messages`,
@@ -334,6 +335,7 @@ function buildServer(
             text,
             ...(channelId !== undefined ? { channelId } : {}),
             ...(replyTo !== undefined ? { replyTo } : {}),
+            ...(files !== undefined ? { files } : {}),
           },
         );
         return res.status >= 200 && res.status < 300

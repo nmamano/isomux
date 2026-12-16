@@ -922,14 +922,17 @@ describe("/mcp for an agent below Standard", () => {
     };
     expect(Object.keys(schema.properties ?? {}).sort()).toEqual([
       "channelId",
+      "files",
       "replyTo",
       "routeId",
       "text",
     ]);
     expect([...(schema.required ?? [])].sort()).toEqual(["routeId", "text"]);
+    // Files too (task cf48e9d0): a tool that dropped them would draft.
     for (const extra of [
       { channelId: "1300000000000000002" },
       { replyTo: "1700000000000000001" },
+      { files: ["shot.png"] },
     ]) {
       const res = await call(client, "messaging_reply", {
         routeId: "r1",

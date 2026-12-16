@@ -1,6 +1,6 @@
 // The Discord REST calls the server makes itself (task 7fd44c30): the token
-// check at connect, the catch-up reads, and (slice 2) a post as the bot and
-// a reaction. Each call answers a result and
+// check at connect, the catch-up reads, and (slice 2) a post as the bot,
+// with files (task cf48e9d0), and a reaction. Each call answers a result and
 // never throws; an error text passes through `redact` before it is returned,
 // so no token reaches a log.
 
@@ -88,6 +88,14 @@ export interface DiscordPostReq {
   content: string;
   replyTo?: string;
   nonce: string;
+  // Files to attach: the post is then multipart/form-data.
+  files?: DiscordPostFile[];
+}
+
+export interface DiscordPostFile {
+  name: string;
+  mediaType: string;
+  data: Uint8Array;
 }
 
 export interface DiscordRest {
@@ -118,6 +126,26 @@ export interface DiscordRest {
   activeThreads(token: string, guildId: string): Promise<DiscordThreadsPage>;
   // GET /channels/:channelId.
   channel(token: string, channelId: string): Promise<DiscordChannelInfo>;
+}
+
+// A post with files as Discord takes it: payload_json is the post with one
+// attachment per file, and files[i] carries file i.
+function postForm(post: object, files: DiscordPostFile[]): FormData {
+  const form = new FormData();
+  form.append(
+    "payload_json",
+    JSON.stringify({
+      ...post,
+      attachments: files.map((f, id) => ({ id, filename: f.name })),
+    }),
+  );
+  files.forEach((f, id) =>
+    form.append(
+      `files[${id}]`,
+      new File([new Uint8Array(f.data)], f.name, { type: f.mediaType }),
+    ),
+  );
+  return form;
 }
 
 // Discord's thread channel types: announcement, public and private threads.
@@ -204,13 +232,17 @@ export function createDiscordRest(deps: DiscordRestDeps): DiscordRest {
   // DISCORD_RATE_LIMIT_RETRIES times with the same body. A thrown fetch is
   // unknown: the request may have reached Discord. The parsed body (undefined
   // when there is none), or a failure.
+  // A FormData body is sent as it is: it sets its own multipart content type.
   async function write(
     token: string,
     method: "POST" | "PUT",
     path: string,
     json?: unknown,
   ): Promise<{ ok: true; body: unknown } | DiscordWriteFailure> {
-    const body = json === undefined ? undefined : JSON.stringify(json);
+    const body =
+      json === undefined || json instanceof FormData
+        ? json
+        : JSON.stringify(json);
     for (let attempt = 0; ; attempt++) {
       let res: Response;
       try {
@@ -218,7 +250,7 @@ export function createDiscordRest(deps: DiscordRestDeps): DiscordRest {
           method,
           headers: {
             authorization: `Bot ${token}`,
-            ...(body !== undefined
+            ...(typeof body === "string"
               ? { "content-type": "application/json" }
               : {}),
           },
@@ -314,24 +346,26 @@ export function createDiscordRest(deps: DiscordRestDeps): DiscordRest {
     },
 
     async postMessage(token, channelId, req) {
+      const post = {
+        content: req.content,
+        nonce: req.nonce,
+        enforce_nonce: true,
+        allowed_mentions: { parse: [], replied_user: false },
+        ...(req.replyTo !== undefined
+          ? {
+              message_reference: {
+                message_id: req.replyTo,
+                fail_if_not_exists: false,
+              },
+            }
+          : {}),
+      };
+      const files = req.files ?? [];
       const res = await write(
         token,
         "POST",
         `/channels/${encodeURIComponent(channelId)}/messages`,
-        {
-          content: req.content,
-          nonce: req.nonce,
-          enforce_nonce: true,
-          allowed_mentions: { parse: [], replied_user: false },
-          ...(req.replyTo !== undefined
-            ? {
-                message_reference: {
-                  message_id: req.replyTo,
-                  fail_if_not_exists: false,
-                },
-              }
-            : {}),
-        },
+        files.length > 0 ? postForm(post, files) : post,
       );
       if (!res.ok) return res;
       // A 2xx means Discord posted it: without the id, whether it went out

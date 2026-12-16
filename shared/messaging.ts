@@ -23,6 +23,8 @@ export interface MessagingReplyReq {
   text: string;
   channelId?: string;
   replyTo?: string;
+  // Paths of files to attach (Discord only), resolved as an ask's readFiles.
+  files?: string[];
 }
 
 // A draft that waits for the member, or the message sent (messageId on

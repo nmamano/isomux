@@ -52,6 +52,7 @@ export function messagingHandlers(
         text: body.text,
         channelId: body.channelId,
         replyTo: body.replyTo,
+        files: body.files,
       });
       if (!res.ok) return fail(res.status, res.code, res.error);
       if ("sent" in res)

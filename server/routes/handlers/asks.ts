@@ -85,6 +85,7 @@ import {
 } from "../../../shared/types.ts";
 import {
   MAX_READ_FILE_BYTES,
+  readFileRefusal,
   TERMINAL_COMMAND_MAX_LEN,
   type CommandCheck,
   type EditFileCheck,
@@ -329,39 +330,13 @@ const COMMAND_REFUSALS: Record<
 const referencedInPlace = (path: string) =>
   /^(video|audio)\//.test(mimeTypeForFilename(basename(path)));
 
-// An ask's refused path as an HTTP error: a credential store is forbidden,
-// anything else is the affordance's own 422.
+// An ask's refused path as an HTTP error (readFileRefusal).
 function pathRefused(
   refusal: Pick<PathRefusal, "kind" | "path" | "size" | "message">,
   code: "invalid_edit_file" | "invalid_read_file",
 ): HandlerResult {
-  const { path } = refusal;
-  switch (refusal.kind) {
-    case "credential":
-      return fail(
-        403,
-        "forbidden_path",
-        `${path} is a credential store. An ask cannot show it.`,
-      );
-    case "bad_path":
-      return fail(422, code, "a path must not be empty");
-    case "not_found":
-      return fail(422, code, `${path} does not exist`);
-    case "not_file":
-      return fail(422, code, `${path} is not a file`);
-    case "binary":
-      return fail(422, code, `${path} is binary; the editor opens text only`);
-    case "too_large":
-      return fail(
-        422,
-        code,
-        code === "invalid_read_file"
-          ? `${path} is ${refusal.size} bytes, over ${MAX_READ_FILE_BYTES}`
-          : `${path} is ${refusal.size} bytes, too large for the editor`,
-      );
-    case "io_error":
-      return fail(422, code, `cannot read ${path}: ${refusal.message ?? ""}`);
-  }
+  const r = readFileRefusal(refusal, code, "ask");
+  return fail(r.status, r.code, r.error);
 }
 
 // The query of the history route (filter `member`) or the log route (filter

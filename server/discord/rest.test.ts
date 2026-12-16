@@ -32,6 +32,8 @@ function harness(
     calls: [] as Call[],
     // Each call's body and content type, in call order.
     bodies: [] as { body: string | null; type: string | null }[],
+    // Each call's headers and body as given, to read a multipart post.
+    inits: [] as (RequestInit | undefined)[],
     sleeps: [] as number[],
     rest: undefined as unknown as DiscordRest,
   };
@@ -47,6 +49,7 @@ function harness(
       body: typeof init?.body === "string" ? init.body : null,
       type: headers.get("content-type"),
     });
+    h.inits.push(init);
     return answer(call, h.calls.length);
   }) as typeof fetch;
   h.rest = createDiscordRest({
@@ -542,5 +545,131 @@ describe("discord rest: a refused write carries Discord's code", () => {
         });
       }
     }
+  });
+});
+
+// The form of call i, parsed as a server would read it: from the body and
+// headers the call gave (a FormData body sets its own boundary).
+async function formOf(h: ReturnType<typeof harness>, i: number) {
+  const init = h.inits[i];
+  const req = new Request(BASE, {
+    method: "POST",
+    headers: init?.headers,
+    body: init?.body ?? null,
+  });
+  expect(req.headers.get("content-type") ?? "").toContain(
+    "multipart/form-data",
+  );
+  return req.formData();
+}
+
+// A part of a form as a file: its name, its type and its bytes.
+async function fileOf(form: FormData, key: string) {
+  const part = form.get(key);
+  if (!(part instanceof Blob)) return null;
+  return {
+    name: part instanceof File ? part.name : null,
+    type: part.type,
+    bytes: Array.from(new Uint8Array(await part.arrayBuffer())),
+  };
+}
+
+describe("discord rest: a post with files", () => {
+  // Bytes that are not text, so a text encoding would change them.
+  const PNG = new Uint8Array([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 255, 128,
+  ]);
+  const NOTES = new TextEncoder().encode("line one\nline two\n");
+  const files = [
+    { name: "shot.png", mediaType: "image/png", data: PNG },
+    { name: "notes.txt", mediaType: "text/plain", data: NOTES },
+  ];
+
+  it("is multipart: payload_json is the JSON post plus one attachment per file, and files[id] carries each file's bytes", async () => {
+    const h = harness(() => json(200, { id: POST_ID, channel_id: CHANNEL }));
+    expect(
+      await h.rest.postMessage(TOKEN, CHANNEL, {
+        content: "the office, as it looks now",
+        replyTo: MSG,
+        nonce: "n-f1",
+        files,
+      }),
+    ).toEqual({ ok: true, id: POST_ID });
+    expect(h.calls).toEqual([
+      {
+        method: "POST",
+        url: `${BASE}/channels/${CHANNEL}/messages`,
+        auth: `Bot ${TOKEN}`,
+      },
+    ]);
+    const form = await formOf(h, 0);
+    expect([...new Set(form.keys())].sort()).toEqual([
+      "files[0]",
+      "files[1]",
+      "payload_json",
+    ]);
+    const payload = form.get("payload_json");
+    expect(typeof payload).toBe("string");
+    expect(JSON.parse(payload as string)).toEqual({
+      content: "the office, as it looks now",
+      nonce: "n-f1",
+      enforce_nonce: true,
+      allowed_mentions: { parse: [], replied_user: false },
+      message_reference: { message_id: MSG, fail_if_not_exists: false },
+      attachments: [
+        { id: 0, filename: "shot.png" },
+        { id: 1, filename: "notes.txt" },
+      ],
+    });
+    const shot = await fileOf(form, "files[0]");
+    expect(shot).toEqual({
+      name: "shot.png",
+      type: "image/png",
+      bytes: Array.from(PNG),
+    });
+    expect((await fileOf(form, "files[1]"))?.bytes).toEqual(Array.from(NOTES));
+    expect((await fileOf(form, "files[1]"))?.name).toBe("notes.txt");
+  });
+
+  it("a 429 is waited out and the same files are sent again under the same nonce", async () => {
+    const h = harness((_c, n) =>
+      n === 1 ? json(429, { retry_after: 0.5 }) : json(200, { id: POST_ID }),
+    );
+    expect(
+      await h.rest.postMessage(TOKEN, CHANNEL, {
+        content: "hi",
+        nonce: "n-f2",
+        files,
+      }),
+    ).toEqual({ ok: true, id: POST_ID });
+    expect(h.sleeps).toEqual([500]);
+    const sent = [];
+    for (const i of [0, 1]) {
+      const form = await formOf(h, i);
+      sent.push({
+        payload: JSON.parse(String(form.get("payload_json"))) as unknown,
+        shot: await fileOf(form, "files[0]"),
+        notes: await fileOf(form, "files[1]"),
+      });
+    }
+    expect(sent[0].shot?.bytes).toEqual(Array.from(PNG));
+    expect(sent[0].notes?.bytes).toEqual(Array.from(NOTES));
+    expect(sent[1]).toEqual(sent[0]);
+  });
+
+  it("an empty list of files posts the JSON body as with no files", async () => {
+    const h = harness(() => json(200, { id: POST_ID }));
+    await h.rest.postMessage(TOKEN, CHANNEL, {
+      content: "hi",
+      nonce: "n-f3",
+      files: [],
+    });
+    expect(h.bodies[0].type).toContain("application/json");
+    expect(JSON.parse(h.bodies[0].body ?? "null")).toEqual({
+      content: "hi",
+      nonce: "n-f3",
+      enforce_nonce: true,
+      allowed_mentions: { parse: [], replied_user: false },
+    });
   });
 });
