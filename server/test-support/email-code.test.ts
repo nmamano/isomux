@@ -1,38 +1,39 @@
 // The email code (task f483767d): a person who asks for a sign-in mail on the
-// wall can type the code from the mail in the same browser, so an iPhone Home
-// Screen app (its own cookie jar, no way to open a link) can sign in.
+// wall types the code from the mail in the same browser, so an iPhone Home
+// Screen app (its own cookie jar, no way to open a link) can sign in. Since
+// task c87cb819 the code is the only way in: the mail carries no link.
 //
 // What this freezes:
 //   - POST /auth/email-link answers 303 to the code page and sets a pending
-//     cookie; the mail carries the code (derived from the link token) in its
-//     subject and alone on its first line, then the link, in every language;
+//     cookie; the mail carries the code (derived from the row's token) in its
+//     subject and alone on its first line, and no link and no token, in every
+//     language;
 //   - POST /auth/email-code with the pending cookie of the browser that asked
 //     and the code signs that browser in once, as an email session, clears
-//     the pending cookie and spends the link with it; the link spends the
-//     code too;
+//     the pending cookie and spends the row;
 //   - every refusal (wrong code, no cookie, a cookie no row holds, a stranger
 //     who asked, a replaced, expired or spent row, an address taken away, a
 //     member removed, input with no code) is one answer, and none writes to
 //     disk;
-//   - 5 wrong tries kill the code and leave the link working; a restart ends
-//     a pending code (the binding is in memory only) and leaves the link;
+//   - 5 wrong tries kill the code; a restart ends a pending code (the binding
+//     is in memory only);
 //   - a browser signed in as another member: a wrong code gets the same
 //     refusal (it never names the member); the right code gets the conflict
-//     page and the session stays;
+//     page, the session stays and the code still works;
 //   - the code page is the same with and without the cookie and mails
-//     nothing; GET /i/ in another browser shows the code, in the browser that
-//     asked it does not;
-//   - a spent or expired link in a signed-out browser: the sign-in card, the
-//     Home Screen line first on an iPhone, the wall's email form while email
-//     sign-in is live;
+//     nothing;
+//   - a wall row's token at /i/ (live, spent or expired, in any browser) gets
+//     the page of a token no row holds, GET or POST, and spends nothing;
+//   - a spent or expired owner link in a signed-out browser: the sign-in
+//     card, the Home Screen line first on an iPhone, the wall's email form
+//     while email sign-in is live;
 //   - the wall: "I have a code" only while the pending cookie is there and
 //     email sign-in is live; the Home Screen line when email sign-in is off.
 //
-// Markup the tests read (the worker's contract): data-email-code on the
-// element that holds the code on /i/, data-home-screen-hint on the iPhone
-// line of a spent or expired link, data-standalone-hint on the wall's line
-// for a Home Screen app with no email sign-in, a link to /auth/email-code for
-// "I have a code".
+// Markup the tests read (the worker's contract): data-home-screen-hint on the
+// iPhone line of a spent or expired link, data-standalone-hint on the wall's
+// line for a Home Screen app with no email sign-in, a link to
+// /auth/email-code for "I have a code".
 //
 // Seam: startTestServer() through email-sign-in-fixture.ts (SMTP capture,
 // limits clock). Zero LLM.
@@ -44,7 +45,6 @@ import type { TestServer } from "./harness.ts";
 import {
   emailCodeCookieName,
   listActiveSessionsForUserId,
-  peekInvite,
   sessionCookieName,
   validateSession,
 } from "../auth.ts";
@@ -64,14 +64,14 @@ import {
   confirmedMember,
   fx,
   hasEmailForm,
-  isLive,
   mailsTo,
   office,
   pendingMember,
   resetEmailFixture,
   sent,
   setSwitch,
-  tokenOf,
+  wallRowLive,
+  wallTokenOf,
 } from "./email-sign-in-fixture.ts";
 
 afterEach(resetEmailFixture);
@@ -160,7 +160,7 @@ function submit(
   return srv.http("/auth/email-code", init);
 }
 
-// The newest sign-in mail to `to`, its token and its code.
+// The newest sign-in mail to `to`, its row's token and its code.
 function lastMail(to: string): {
   mail: OutgoingMail;
   token: string;
@@ -169,7 +169,7 @@ function lastMail(to: string): {
   const mails = mailsTo(to, "signIn");
   expect(mails.length).toBeGreaterThan(0);
   const mail = mails[mails.length - 1];
-  const token = tokenOf(mail);
+  const token = wallTokenOf(mail);
   return { mail, token, code: emailCodeOf(token) };
 }
 
@@ -206,7 +206,7 @@ async function answer(res: Response): Promise<Answer> {
 }
 
 describe("the wall's request", () => {
-  it("answers 303 to the code page with a fresh pending cookie, and the mail carries the code", async () => {
+  it("answers 303 to the code page with a fresh pending cookie, and the mail carries the code and no link", async () => {
     const { srv, owner } = await office();
     await confirmedMember(srv, owner, "Pia", "pia@example.com");
     const a = await ask(srv, "pia@example.com");
@@ -228,15 +228,13 @@ describe("the wall's request", () => {
     const b = await ask(srv, "pia@example.com");
     expect(b.pending).not.toBe(a.pending);
 
+    // lastMail checks the mail holds no /i/ link and no token.
     const { mail, code } = lastMail("pia@example.com");
     expectCodeInMail(mail, code);
-    expect(mail.text).toContain(mail.vars.link!);
-    expect(mail.text.indexOf(code)).toBeLessThan(
-      mail.text.indexOf(mail.vars.link!),
-    );
+    expect(mail.text).not.toMatch(/https?:\/\//);
   });
 
-  it("every language's sign-in mail has the code in its subject and alone on its first line, then the link", async () => {
+  it("every language's sign-in mail has the code in its subject and alone on its first line, and no link or token", async () => {
     await office();
     const token = "A".repeat(43);
     const code = emailCodeOf(token);
@@ -252,7 +250,13 @@ describe("the wall's request", () => {
       expect({ language, ok: r.ok }).toEqual({ language, ok: true });
       const mail = sent[0];
       expectCodeInMail(mail, code);
-      expect(mail.text).toContain(`/i/${token}`);
+      // Given the token, the office still builds no link from it.
+      expect({ language, link: mail.text.includes("/i/") }).toEqual({
+        language,
+        link: false,
+      });
+      expect(mail.text + mail.subject).not.toContain(token);
+      expect(mail.text).not.toMatch(/https?:\/\//);
     }
   });
 });
@@ -286,12 +290,13 @@ describe("the code page", () => {
 });
 
 describe("POST /auth/email-code", () => {
-  it("signs in the browser that asked, once, as an email session; the pending cookie goes and the link is spent", async () => {
+  it("signs in the browser that asked, once, as an email session; the pending cookie goes and the row is spent", async () => {
     const { srv, owner } = await office();
     const pia = await confirmedMember(srv, owner, "Pia", "pia@example.com");
     const { pending } = await ask(srv, "pia@example.com");
     const { token, code } = lastMail("pia@example.com");
     const before = listActiveSessionsForUserId(pia.id).length;
+    expect(wallRowLive(token)).toBe(true);
 
     const res = await submit(srv, code, { pending });
     expect(res.status).toBe(302);
@@ -304,7 +309,7 @@ describe("POST /auth/email-code", () => {
     const clear = setCookieLine(res, emailCodeCookieName());
     expect(clear).toBeDefined();
     expect(clear!.toLowerCase()).toMatch(/max-age=0|expires=thu, 01 jan 1970/);
-    expect(peekInvite(token)).toMatchObject({ error: "consumed" });
+    expect(wallRowLive(token)).toBe(false);
 
     // The same code again signs nobody in.
     const again = await submit(srv, code, { pending });
@@ -333,17 +338,6 @@ describe("POST /auth/email-code", () => {
       { pending },
     );
     expect(sessionUser(res)).toBe("Pia");
-  });
-
-  it("a link opened first spends the code", async () => {
-    const { srv, owner } = await office();
-    await confirmedMember(srv, owner, "Pia", "pia@example.com");
-    const { pending } = await ask(srv, "pia@example.com");
-    const { token, code } = lastMail("pia@example.com");
-    expect((await acceptForm(srv, token)).status).toBe(302);
-    const res = await submit(srv, code, { pending });
-    expect(res.status).toBe(400);
-    expect(sessionUser(res)).toBeNull();
   });
 
   it("gives one answer to every refusal, and no refusal writes to disk", async () => {
@@ -381,8 +375,8 @@ describe("POST /auth/email-code", () => {
     expect(readFileSync(invitesFile, "utf8")).toBe(fileBefore);
     expect(statSync(invitesFile).mtimeMs).toBe(statBefore.mtimeMs);
     expect(statSync(invitesFile).ino).toBe(statBefore.ino);
-    // The enabling condition: the row still signs in with its code.
-    expect(isLive(piaMail.token)).toBe(true);
+    // The enabling condition: the row is still live.
+    expect(wallRowLive(piaMail.token)).toBe(true);
 
     // Replaced: Pia asks again in another browser; the first browser's
     // cookie and code are dead.
@@ -440,7 +434,7 @@ describe("POST /auth/email-code", () => {
     expect(first.body).toMatch(/<form[^>]*action="\/auth\/email-code"/);
   });
 
-  it("5 wrong tries kill the code and leave the link working; 4 do not", async () => {
+  it("5 wrong tries kill the code; 4 do not", async () => {
     const { srv, owner } = await office();
     await confirmedMember(srv, owner, "Pia", "pia@example.com");
 
@@ -457,13 +451,9 @@ describe("POST /auth/email-code", () => {
     const dead = await submit(srv, bMail.code, b);
     expect(dead.status).toBe(400);
     expect(sessionUser(dead)).toBeNull();
-    // The link in the same mail still signs in.
-    const link = await acceptForm(srv, bMail.token);
-    expect(link.status).toBe(302);
-    expect(sessionUser(link)).toBe("Pia");
   });
 
-  it("in a browser signed in as another member: a wrong code gets the plain refusal, the right one the conflict page, and the session stays", async () => {
+  it("in a browser signed in as another member: a wrong code gets the plain refusal, the right one the conflict page, the session stays and the code still works", async () => {
     const { srv, owner } = await office();
     await confirmedMember(srv, owner, "Pia", "pia@example.com");
     const zed = await srv.seedMember("Zed");
@@ -486,8 +476,9 @@ describe("POST /auth/email-code", () => {
     expect(right.status).toBe(409);
     expect(setCookieValue(right, sessionCookieName())).toBeNull();
     expect(validateSession(zed.rawSessionId)?.username).toBe("Zed");
-    // Nothing was spent: the link still works.
-    expect(isLive(token)).toBe(true);
+    // Nothing was spent: the code still signs in the browser that asked.
+    expect(wallRowLive(token)).toBe(true);
+    expect(sessionUser(await submit(srv, code, { pending }))).toBe("Pia");
   });
 
   it("a browser signed in as the same member signs in again", async () => {
@@ -513,99 +504,122 @@ describe("POST /auth/email-code", () => {
     });
     expect(res.status).toBe(403);
     expect(sessionUser(res)).toBeNull();
-    expect(isLive(token)).toBe(true);
+    expect(wallRowLive(token)).toBe(true);
     // The enabling condition: the same post from the office's origin works.
     expect(sessionUser(await submit(srv, code, { pending }))).toBe("Pia");
   });
 });
 
-// The code block of an /i/ page, or null.
-function codeBlock(html: string): string | null {
-  const m = html.match(/<([a-z]+)[^>]*data-email-code[^>]*>([\s\S]*?)<\/\1>/);
-  return m ? m[2].replace(/<[^>]+>/g, "").trim() : null;
-}
-
 describe("a restart", () => {
-  it("ends a pending code; the link in the same mail still signs in", async () => {
+  it("ends a pending code; the row stays and signs nobody in", async () => {
     const o = await office();
     await confirmedMember(o.srv, o.owner, "Pia", "pia@example.com");
-    const { pending } = await ask(o.srv, "pia@example.com");
+    await confirmedMember(o.srv, o.owner, "Ana", "ana@example.com");
+    const ana = await ask(o.srv, "ana@example.com");
+    const anaMail = lastMail("ana@example.com");
+    const pia = await ask(o.srv, "pia@example.com");
     const { token, code } = lastMail("pia@example.com");
-    // The enabling condition: before the restart, /i/ in another browser
-    // shows the code.
-    const before = await (await o.srv.http(`/i/${token}`)).text();
-    expect(codeBlock(before)).toBe(code);
+    // The enabling condition: before the restart, a code of this office
+    // signs in.
+    expect(sessionUser(await submit(o.srv, anaMail.code, ana))).toBe("Ana");
 
     const srv = (fx.server = await o.srv.restart());
-    const after = await srv.http(`/i/${token}`);
-    expect(after.status).toBe(200);
-    const html = await after.text();
-    expect(html).toMatch(/<form method="POST" action="\/auth\/accept">/);
-    expect(html).not.toContain("data-email-code");
-
-    const res = await submit(srv, code, { pending });
+    expect(wallRowLive(token)).toBe(true);
+    const res = await submit(srv, code, pia);
     expect(res.status).toBe(400);
     expect(sessionUser(res)).toBeNull();
-    const link = await acceptForm(srv, token);
-    expect(link.status).toBe(302);
-    expect(sessionUser(link)).toBe("Pia");
   });
 });
 
-describe("GET /i/ of a wall link", () => {
-  it("in another browser shows the code before the sign-in form; in the browser that asked it does not", async () => {
+// Task c87cb819: no mail carries a wall row's token, and /i/ treats it as a
+// token no row holds, whatever the row's state and whoever asks.
+describe("a wall row's token at /i/", () => {
+  // A token of the right shape that no row holds.
+  const UNKNOWN = "Q".repeat(43);
+
+  type Page = { status: number; body: string; session: string | null };
+  async function page(res: Response): Promise<Page> {
+    return {
+      status: res.status,
+      body: await res.text(),
+      session: setCookieValue(res, sessionCookieName()),
+    };
+  }
+  // GET /i/<token> with these request headers.
+  const get = (srv: TestServer, token: string, h: Record<string, string>) =>
+    srv.http(`/i/${token}`, { redirect: "manual", headers: h });
+
+  // Each browser a person may open the token in: plain, the one that asked
+  // (its pending cookie), an iPhone, another app's browser.
+  function browsers(pending: string): [string, Record<string, string>][] {
+    return [
+      ["plain", {}],
+      ["the asking browser", cookieHeader({ pending })],
+      ["iPhone Safari", { "User-Agent": IOS_UA.safari }],
+      ["in-app", { "User-Agent": IOS_UA.instagram }],
+    ];
+  }
+
+  // The token answers as UNKNOWN does, GET and POST, in every browser, and
+  // nothing in it signs in or shows the code.
+  async function expectUnknown(
+    srv: TestServer,
+    token: string,
+    code: string,
+    pending: string,
+  ) {
+    for (const [name, h] of browsers(pending)) {
+      const want = await page(await get(srv, UNKNOWN, h));
+      const got = await page(await get(srv, token, h));
+      expect({ name, got }).toEqual({ name, got: want });
+      expect(got.body).not.toContain(code);
+      expect(got.session).toBeNull();
+    }
+    const want = await page(await acceptForm(srv, UNKNOWN));
+    const got = await page(await acceptForm(srv, token));
+    expect(got).toEqual(want);
+    expect(got.session).toBeNull();
+  }
+
+  it("a live row: the page of an unknown token in every browser, GET or POST; nothing is spent and the code then signs in", async () => {
     const { srv, owner } = await office();
     await confirmedMember(srv, owner, "Pia", "pia@example.com");
     const { pending } = await ask(srv, "pia@example.com");
     const { token, code } = lastMail("pia@example.com");
-
-    const other = await srv.http(`/i/${token}`, {
-      headers: { "User-Agent": IOS_UA.safari },
-    });
-    expect(other.status).toBe(200);
-    expect(other.headers.get("cache-control")).toContain("no-store");
-    expect(other.headers.get("vary")?.toLowerCase()).toContain("cookie");
-    const html = await other.text();
-    expect(codeBlock(html)).toBe(code);
-    const form = html.search(/<form method="POST" action="\/auth\/accept">/);
-    expect(form).toBeGreaterThan(-1);
-    expect(html.indexOf("data-email-code")).toBeLessThan(form);
-
-    // A browser that asked for someone else holds another pending cookie.
-    const elsewhere = await ask(srv, "nobody@example.com");
-    const third = await srv.http(`/i/${token}`, {
-      headers: cookieHeader({ pending: elsewhere.pending }),
-    });
-    expect(codeBlock(await third.text())).toBe(code);
-
-    const same = await srv.http(`/i/${token}`, {
-      headers: cookieHeader({ pending }),
-    });
-    expect(same.status).toBe(200);
-    const sameHtml = await same.text();
-    expect(sameHtml).not.toContain("data-email-code");
-    expect(sameHtml).not.toContain(code);
-    // Nothing was spent by the GETs.
-    expect(isLive(token)).toBe(true);
+    await expectUnknown(srv, token, code, pending);
+    expect(wallRowLive(token)).toBe(true);
+    expect(sessionUser(await submit(srv, code, { pending }))).toBe("Pia");
   });
 
-  it("in another app's browser the code leads and the in-app notice follows", async () => {
+  it("a never-signed-in member's live row: the page of an unknown token, and the member stays pending", async () => {
+    const { srv, owner } = await office();
+    const id = await pendingMember(srv, owner, "Neo", "neo@example.com");
+    const { pending } = await ask(srv, "neo@example.com");
+    const { token, code } = lastMail("neo@example.com");
+    await expectUnknown(srv, token, code, pending);
+    expect(getMemberEmail(id)?.confirmedAt ?? null).toBeNull();
+    expect(wallRowLive(token)).toBe(true);
+  });
+
+  it("a spent row and an expired row: the page of an unknown token, with no renewal", async () => {
     const { srv, owner } = await office();
     await confirmedMember(srv, owner, "Pia", "pia@example.com");
-    await ask(srv, "pia@example.com");
-    const { token, code } = lastMail("pia@example.com");
-    const page = await srv.http(`/i/${token}`, {
-      headers: { "User-Agent": IOS_UA.instagram },
-    });
-    const html = await page.text();
-    expect(codeBlock(html)).toBe(code);
-    expect(html.indexOf("data-in-app-notice")).toBeGreaterThan(-1);
-    expect(html.indexOf("data-email-code")).toBeLessThan(
-      html.indexOf("data-in-app-notice"),
-    );
+    const spent = await ask(srv, "pia@example.com");
+    const spentMail = lastMail("pia@example.com");
+    expect(sessionUser(await submit(srv, spentMail.code, spent))).toBe("Pia");
+    expect(wallRowLive(spentMail.token)).toBe(false);
+    await expectUnknown(srv, spentMail.token, spentMail.code, spent.pending);
+
+    const late = await ask(srv, "pia@example.com");
+    const lateMail = lastMail("pia@example.com");
+    setSystemTime(new Date(Date.now() + EMAIL_LINK_TTL_MS + MIN));
+    expect(wallRowLive(lateMail.token)).toBe(false);
+    await expectUnknown(srv, lateMail.token, lateMail.code, late.pending);
+    const html = await (await get(srv, lateMail.token, {})).text();
+    expect(html).not.toContain('action="/auth/invite-renewal"');
   });
 
-  it("a link with no asking browser shows no code", async () => {
+  it("an owner link's page shows no code", async () => {
     await office();
     const { rawToken } = await mintMemberLink("Ines");
     const res = await fetchPage(rawToken);
@@ -613,7 +627,6 @@ describe("GET /i/ of a wall link", () => {
     const html = await res.text();
     // The ordinary accept page, without the code.
     expect(html).toMatch(/<form method="POST" action="\/auth\/accept">/);
-    expect(html).not.toContain("data-email-code");
     expect(html).not.toContain(emailCodeOf(rawToken));
   });
 });
@@ -630,37 +643,8 @@ describe("a spent or expired link in a signed-out browser", () => {
   const cardOf = (html: string) =>
     html.match(/<main class="card">([\s\S]*?)<\/main>/)?.[1] ?? null;
 
-  it("a spent wall link on an iPhone: the card, the Home Screen line, then the email form", async () => {
-    const { srv, owner } = await office();
-    await confirmedMember(srv, owner, "Pia", "pia@example.com");
-    await ask(srv, "pia@example.com");
-    const { token } = lastMail("pia@example.com");
-    await acceptForm(srv, token);
-
-    const res = await fetchPage(token, IOS_UA.safari);
-    expect(res.status).toBe(410);
-    const card = cardOf(await res.text());
-    expect(card).not.toBeNull();
-    expect(hasEmailForm(card!)).toBe(true);
-    const hint = card!.indexOf("data-home-screen-hint");
-    expect(hint).toBeGreaterThan(-1);
-    expect(hint).toBeLessThan(card!.search(/<form[^>]*\/auth\/email-link/));
-
-    // Not an iPhone: the form, no Home Screen line.
-    const desk = cardOf(await (await fetchPage(token, DESKTOP_UA)).text());
-    expect(hasEmailForm(desk!)).toBe(true);
-    expect(desk).not.toContain("data-home-screen-hint");
-
-    // Email sign-in off: neither.
-    expect((await setSwitch(srv, owner, false)).status).toBe(200);
-    const off = cardOf(await (await fetchPage(token, IOS_UA.safari)).text());
-    expect(off).not.toBeNull();
-    expect(hasEmailForm(off!)).toBe(false);
-    expect(off).not.toContain("data-home-screen-hint");
-  });
-
-  it("a spent owner link on an iPhone gets the same page; a signed-in browser still goes to the office", async () => {
-    await office();
+  it("a spent owner link on an iPhone: the card, the Home Screen line, then the email form; with email sign-in off neither; a signed-in browser still goes to the office", async () => {
+    const { owner } = await office();
     const { rawToken } = await mintMemberLink("Ines");
     const accepted = await acceptForm(fx.server!, rawToken);
     expect(accepted.status).toBe(302);
@@ -670,8 +654,22 @@ describe("a spent or expired link in a signed-out browser", () => {
     expect(res.status).toBe(410);
     const card = cardOf(await res.text());
     expect(card).not.toBeNull();
-    expect(card).toContain("data-home-screen-hint");
     expect(hasEmailForm(card!)).toBe(true);
+    const hint = card!.indexOf("data-home-screen-hint");
+    expect(hint).toBeGreaterThan(-1);
+    expect(hint).toBeLessThan(card!.search(/<form[^>]*\/auth\/email-link/));
+
+    // Not an iPhone: the form, no Home Screen line.
+    const desk = cardOf(await (await fetchPage(rawToken, DESKTOP_UA)).text());
+    expect(hasEmailForm(desk!)).toBe(true);
+    expect(desk).not.toContain("data-home-screen-hint");
+
+    // Email sign-in off: neither.
+    expect((await setSwitch(fx.server!, owner, false)).status).toBe(200);
+    const off = cardOf(await (await fetchPage(rawToken, IOS_UA.safari)).text());
+    expect(off).not.toBeNull();
+    expect(hasEmailForm(off!)).toBe(false);
+    expect(off).not.toContain("data-home-screen-hint");
 
     const signedIn = await fetchPage(rawToken, IOS_UA.safari, session);
     expect(signedIn.status).toBe(302);

@@ -4,15 +4,15 @@ Status: Nil, 2026-11-28: "Email link, owners too", with two additions (email at 
 
 ## Goal
 
-A member who is signed out on a device signs in there without a person sending them a link. The member types their email on the sign-in wall. The office mails a one-time sign-in link to that address. The member opens the link on the device and gets a session, the same as from an invite link today.
+A member who is signed out on a device signs in there without a person sending them a link. The member types their email on the sign-in wall. The office mails a one-time code to that address. The member types the code on the device that asked and gets a session, the same as from an invite link.
 
 Self-hosted offices keep this state themselves (users.json, invites.json, sessions.json). No central database. The only outside party is the mail server the owner configures (on Hosted, optionally the control plane's mail relay).
 
 ## What stays the same
 
 - Owner-issued sign-in links (3 days), New device links (1 hour), the admin socket recovery, sessions (30 days rolling, 1 year cap), the accept page (GET /i/<token> previews, POST /auth/accept consumes).
-- Email sign-in is a new way to GET a sign-in link. It mints a sign-in link of its own kind and goes through the same accept path, the same seat gate, the same "a browser signed in as another member cannot accept" rule.
-- Permission packs and member OS users: a session from an email link is the same session. Nothing changes there.
+- Email sign-in is a new way to sign in. It mints a sign-in row of its own kind (`email`) and goes through the same accept (acceptRow), the same seat gate, the same "a browser signed in as another member cannot accept" rule.
+- Permission packs and member OS users: a session from an email code is the same session. Nothing changes there.
 
 ## Preconditions for the office switch
 
@@ -25,35 +25,35 @@ The switch is live while it is on, mail is set up and the Public URL is configur
 
 ## The flow
 
-1. A signed-out visitor opens the office. The wall (renderLoginPage) shows, below today's text, a field "Email" and a button "Email me a sign-in link".
+1. A signed-out visitor opens the office. The wall (renderLoginPage) shows, below today's text, a field "Email" and a button "Email me a code".
 2. POST /auth/email-link {email}. Origin-checked like /auth/accept, and outside every session check: a signed-in browser gets the same page. The handler validates the input (below), does the rate-limit bookkeeping, and sends the answer at once, the same for every input: a 303 to the code page with a new pending cookie (see "The email code"). Same status code, same body, same headers apart from the cookie value. The code page never shows the typed address.
-3. After the answer, a job on one serialized in-process queue looks up the member with that CONFIRMED email, and only on a match mints an email sign-in link and sends the mail. The lookup, the mint (a disk write under the auth mutex) and the SMTP send all run after the response, so the response time does not depend on a match. At most 500 jobs wait; more are dropped. The server stop drops the pending jobs.
-4. The mail has the office name, the member name, the link and one line: "If you did not ask for this, ignore this mail." The link is built from the configured Public URL only, never from Host or X-Forwarded-Host. Member and office names are encoded for the Subject (RFC 2047) and escaped in the body.
-5. The member opens the link. GET /i/<token> shows the accept page; nothing is spent until the click (mail scanners open links first). POST /auth/accept signs in the browser that opens the link.
+3. After the answer, a job on one serialized in-process queue looks up the member with that CONFIRMED email, and only on a match mints an email row and sends the mail. The lookup, the mint (a disk write under the auth mutex) and the SMTP send all run after the response, so the response time does not depend on a match. At most 500 jobs wait; more are dropped. The server stop drops the pending jobs.
+4. The mail has the code (in the subject and on the first line), the office name, the member name and one line: "If you did not ask for this, ignore this mail." No link. Member and office names are encoded for the Subject (RFC 2047) and escaped in the body.
+5. The member types the code on the code page, in the browser that asked (POST /auth/email-code, below).
 
-### Why the browser that opens the link, not the browser that asked
+### Why the browser that asked
 
-If the link signed in the browser that asked, an attacker could type a victim's email on the wall, the victim would click the mail they did not expect, and the attacker's browser would sign in. That is the classic magic-link phish. Signing in the browser that opens the link means only the mailbox holder gets a session. To sign in a device with no mail client, the member signs in on their phone and then uses New device.
+The code signs in only the browser that asked, which holds the pending cookie. A link would sign in the browser that opens it, which on an iPhone is Safari, never the Home Screen app. The magic-link phish (an attacker types a victim's email, the victim acts on a mail they did not expect, the attacker's browser signs in) needs the victim to give the attacker the code: see the phish line in "The email code". To sign in a device with no mail client, the member signs in on their phone and then uses New device.
 
-### The email code (task f483767d)
+### The email code (tasks f483767d, c87cb819)
 
-An iPhone Home Screen app has its own cookies, and every link opens in Safari, so a link never signs the app in. The mail therefore also carries a 10-digit code, in the subject and alone on the first line, that signs in the browser that asked:
+An iPhone Home Screen app has its own cookies, and every link opens in Safari, so a link never signs the app in. So the mail carries a 10-digit code, in the subject and alone on the first line, that signs in the browser that asked. Nil, 2026-12-16: the mail carries only the code, no link (task c87cb819).
 
 - POST /auth/email-link answers every input with a 303 to GET /auth/email-code (so a reload never mails again) and a new HttpOnly pending cookie (15 minutes, the session cookie's attributes, one name per office). The wall shows "I have a code" while the cookie is there.
-- The code is derived from the link token (HMAC-SHA256, 10 digits, `emailCodeOf`), so the Hosted relay renders it from the token too (kind `email-code`; an office whose `email-code` gets a 400 sends the link-only `email` once). The row's binding (sha256 of the pending cookie, sha256 of the code, the wrong tries) is in server memory only: a 10-digit hash on disk would give the code to anyone who can read the file. A restart ends every pending code; the link still works.
-- POST /auth/email-code accepts the row like the link (acceptRow), so code and link spend each other. Every refusal is one answer and writes nothing. 5 wrong tries end the code, not the link. A browser signed in as another member gets the conflict page, only after the code matched.
-- GET /i/ of a wall link in a browser that did not ask shows the code first ("go back to the app and type this code"), then "Sign in in this browser".
+- The wall row keeps a token, and the code is derived from it (HMAC-SHA256, 10 digits, `emailCodeOf`), so the Hosted relay renders the code from the token too (kind `email-code`, no link). The token never leaves the server except to the relay. No link-only fallback: the relay's `email-code` ships before the office release that sends it. The row's binding (sha256 of the pending cookie, sha256 of the code, the wrong tries) is in server memory only: a 10-digit hash on disk would give the code to anyone who can read the file. A restart ends every pending code.
+- POST /auth/email-code accepts the row through acceptRow. Every refusal is one answer and writes nothing. 5 wrong tries end the code. A browser signed in as another member gets the conflict page, only after the code matched.
+- GET /i/ and POST /auth/accept refuse a wall row's token as a token no row holds (peekInvite, acceptInvite), live, spent or expired.
 - The phish of the section above returns in one form: a person who types your address on the wall and then asks you for the code. The mail says not to give the code to anyone.
 
-### Expired or spent email links
+### Expired or spent links
 
-An expired email link does not offer the "ask the owner to re-enable" button that owner-issued links have (POST /auth/invite-renewal): anyone could use it to page owners. In a browser with no session, a spent or expired link (wall or owner link) shows the wall's email form while email sign-in is on, and on an iPhone first says to open the Home Screen app and sign in there with email.
+A wall row never offers the "ask the owner to re-enable" button that owner-issued links have (POST /auth/invite-renewal): anyone could use it to page owners, and /i/ refuses wall rows anyway. In a browser with no session, a spent or expired owner or device link shows the wall's email form while email sign-in is on, and on an iPhone first says to open the Home Screen app and sign in there with email.
 
 ## Input validation
 
 The email field takes one plain address: at most 254 characters, no CR or LF, no spaces, one `@`, no display name or list. Normalize: trim, NFC, lower case. A domain with non-ASCII characters is stored and sent in punycode; a non-ASCII local part is refused. A refused input gets the same generic answer page.
 
-## The email sign-in link, and a change to the "one link per member" rule
+## The email sign-in row, and a change to the "one link per member" rule
 
 Today a member has at most one live sign-in link: mintInvite (server/auth.ts) removes every unused row of the member, of any origin. With email sign-in on the wall, that rule becomes a free denial of service: a stranger who types a member's email would kill that member's live New device link or owner-issued link.
 
@@ -64,7 +64,7 @@ So the design changes the invariant to "at most one live link per member PER KIN
 - revokeInvitesForUser (member deleted, admin revoke) still removes every kind.
 - Settings -> You -> Sign-in links and the owner's Invites list show the kind of each row; revoke works per row as now.
 - The `email` kind: 15 minutes, single use, server-fixed TTL, never creates a member, never changes a role.
-- Sessions get a new field `source` (`invite`, `device`, `email`, `admin`, `claim`), set at accept and shown in the session lists, so a member sees "signed in by email link" on a session they do not recognize. Sessions on disk without it show no source.
+- Sessions get a new field `source` (`invite`, `device`, `email`, `admin`, `claim`), set at accept and shown in the session lists, so a member sees "Email code" on a session they do not recognize. Sessions on disk without it show no source.
 
 ## Which emails count
 
@@ -79,7 +79,7 @@ So the design changes the invariant to "at most one live link per member PER KIN
 ### What the confirmation link does
 
 - Member who has signed in before (owners included): in a browser signed in as that member, the link only confirms. In a signed-out browser, it confirms and signs in as the member, in one click (task ad870d94: a restored member had no session and no sign-in link, so the first design, which confirmed only in a signed-in browser, left them locked out). A browser signed in as another member gets the conflict page and confirms nothing. The link is an owner act: only an owner saves the address (an agent only proposes it on an action card an owner applies), and any owner can already make a 3-day sign-in link for any member, owners included, with invites.mint. The confirm link is narrower than that link: 3 days, single use, replaced by the next one, sent only to the address the owner saved, and dead when that address changes. It signs in whether email sign-in is on or off. If the confirm cannot be saved, the member still signs in and the address stays unconfirmed. Confirm links that were live when this changed became sign-in links.
-- Member who never signed in: the office mails nothing when the owner sets the email (Nil, 2026-11-28: "members don't even need a sign in link"). The owner gives the member the office URL. The member enters their email on the wall, and the wall matches it although it is not confirmed yet, because this member never signed in. The email link they get signs them in and confirms the address in one click. The accept checks the address hash, confirms the address, and only then makes the session and clears the never-signed-in mark. If the confirm write fails, the member still signs in and the mark stays, so the wall still matches the address and the member can try again; until then the owner still sees "never signed in" for that member. A wrong address here has the same risk as an owner pasting a sign-in link into the wrong chat today, and less: the stranger who owns the wrong address must also find the office URL and type that address on the wall. The owner UI shows the address back before it saves. An owner can still make and send a sign-in link as today.
+- Member who never signed in: the office mails nothing when the owner sets the email (Nil, 2026-11-28: "members don't even need a sign in link"). The owner gives the member the office URL. The member enters their email on the wall, and the wall matches it although it is not confirmed yet, because this member never signed in. The email code they get signs them in and confirms the address. The accept checks the address hash, confirms the address, and only then makes the session and clears the never-signed-in mark. If the confirm write fails, the member still signs in and the mark stays, so the wall still matches the address and the member can try again; until then the owner still sees "never signed in" for that member. A wrong address here has the same risk as an owner pasting a sign-in link into the wrong chat today, and less: the stranger who owns the wrong address must also find the office URL and type that address on the wall. The owner UI shows the address back before it saves. An owner can still make and send a sign-in link as today.
 - So the wall matches: confirmed emails of every member, and unconfirmed emails of members who never signed in. An unconfirmed email of a member who signed in before never matches; that member confirms with the link (above).
 
 ## An email no member has
@@ -88,7 +88,7 @@ The visitor sees the same answer as for a member's email, and gets no mail. The 
 
 - Unknown means no member holds the address, confirmed or not. An address held by a member who signed in before but has not confirmed it makes no card (a quiet drop): the card would be false, and Create member would fail on uniqueness.
 - The address is never in the ask. ask_history keeps prompts forever, and agents read asks. It lives in a side store, `~/.isomux/mail/unknown-email-cards.json` (card key -> address and when it was carded). The card's key and the page key are random, never derived from the address or its HMAC. No ask wire carries the address, for agents or for people: a person's browser reads it from `GET /api/unknown-email-cards/:askId` (`invite:manage`, an owner the card is for).
-- "Create member" opens the New member form with only the email filled in; role, access level and pack keep the form's normal defaults, nothing comes from the card. Create makes the member and saves the email, and mails nothing (task 64653ac7): the member opens on Sign-in, where "Email sign-in link to <email>" (shown for any never-signed-in member, enabled with a saved email) mails that address a sign-in link (`POST /api/users/:username/email/sign-in-link`, mail kind `invite`: "You were added to <office>. Open this link to sign in as <member>. It works once, for 3 days: <link>", then the line "If you did not expect this mail, ignore it."). The link is kind `owner`, 3 days, like an owner-issued first link, because the person may not read the mail at once. It carries the address hash, so it confirms the address on the first accept and dies on an address change (below). Only the mailbox holder gets it, so a visitor who typed someone else's address gets nothing. If the send is refused (mail or the Public URL gone, or the send failed), the button shows the reason and stays; the card closed at the create (the member holds the address).
+- "Create member" opens the New member form with only the email filled in; role, access level and pack keep the form's normal defaults, nothing comes from the card. Create makes the member and saves the email, and mails nothing (task 64653ac7): the member opens on Sign-in, where "Email sign-in steps to <email>" (shown for any never-signed-in member, enabled with a saved email) mails that address the sign-in steps (`POST /api/users/:username/email/sign-in-link`, mail kind `invite`, relay kind `invite-code`): the office address, where the person types this address and then the code the wall mails them (task c87cb819; before it, the mail carried a 3-day owner link bound to the address). No link and no row: the wall's code accept confirms the address. It needs email sign-in live (409 `email_sign_in_off`). If the send is refused or fails, the button shows the reason and stays; the card closed at the create (the member holds the address).
 - "Add to member" (task d65799fb) is for a person who is already a member: a picker of the members, sorted by name, the owner too. A pick writes nothing. It opens Settings on that member with the address in their sign-in email field, unsaved (another member: Sign-in; the owner themself: General), through the one-shot member-email notice. The owner presses Save: the normal member-email save, so a member who signed in before gets a confirmation link first and the field says so before Save. The card closes at the save (the member holds the address). The picker goes back to its placeholder after a pick.
 - One rule for rows that confirm: a row confirms because it carries an address hash, not because of its kind. The accept confirms when the row has an address hash and the member never signed in; it refuses a row whose address hash no longer matches the member's address. Setting or removing a member's email revokes the member's unused rows that carry an address hash, of any kind. An expired owner row whose address no longer matches gets no renewal button.
 - Card lifetime, one rule applied by one reconcile: an open card closes when a member holds its address (any email change, from the card or not), when its side entry is older than 30 days, or when its owner dismisses it. Dismiss closes only that owner's card; the other owners keep theirs, with the same key. A side entry goes when no open card carries its key, so an open card always has its address. The reconcile runs on every member-email change, on every ask close and at boot.
@@ -134,7 +134,7 @@ Hosted offices can set their own SMTP like any office. The control plane can als
 
 - Credential: a new per-office mail relay key. The control plane makes it and gives it to a new box at provisioning. The office keeps it where it keeps the SMTP password (server-only file, mode 0600, masked, on the safety hooks' sensitive list), never in the office env, which agent processes inherit. An existing box cannot get it pushed (nobody touches a customer box after setup): its owner copies the key from their cloud.isomux.com account page and pastes it in Settings -> Mail, as the Enterprise Contract secret is pasted today. Without a key, the box uses its own SMTP or has no email sign-in.
 - The key is per office and revocable from the control plane (an operator command, and a new key on the account page).
-- The relay builds each mail itself from a fixed template. The office sends only {to, kind (email-code, email, confirm, notice, test or invite), member name, office name, token}. The relay builds the link from the office's own Hosted origin, which the control plane already knows, and accepts no other host. So the key can do no more than mail this office's sign-in link to an address: no free content, no other links, nothing that turns Isomux's sender into a phishing source or harms the domain that cloud.isomux.com's own sign-in mail uses.
+- The relay builds each mail itself from a fixed template. The office sends only {to, kind (email-code, confirm, notice, test or invite-code; email and invite from older offices), member name, office name, token}. The relay builds the link, or the office address of an `invite-code`, from the office's own Hosted origin, which the control plane already knows, and accepts no other host. So the key can do no more than mail this office's address, code or confirm link to an address: no free content, no other links, nothing that turns Isomux's sender into a phishing source or harms the domain that cloud.isomux.com's own sign-in mail uses.
 - The relay cannot know which addresses an owner set on a member, so beyond the template its bound is the per-office cap (20 mails a day) and the key itself. It logs the recipient's domain only, as cloud sign-in does.
 - From: a fixed sender on Isomux's Resend domain (for example signin@mail.isomux.com, the exact domain set at implementation), with the office name in the display name.
 - As built (part 6a): the key is `imr_` and 32 random bytes, only its sha256 stored, one active key per office; the account owner makes one on the office's page (not the account page), which revokes the one before; `mail-relay-revoke` is the operator command. The body may also carry `language` (a closed enum), so a relay mail follows the member's language. Names keep only letters, marks, digits, space and `- ' & _ , ( )`; a name with nothing left reads as a neutral word. The cap is counted per office per UTC day in Postgres; old day rows stay, because nothing in the control plane deletes. The sender uses its own Resend key and From (`MAIL_RELAY_RESEND_KEY`, `MAIL_RELAY_FROM`).
@@ -162,16 +162,16 @@ Because mail goes only to addresses an owner set on a member, the office cannot 
 | Find which emails are members | Same answer page; lookup and mint run after the response; limits count unknown addresses too |
 | Mailbox flooding | Per-address, per-IP and per-office limits; mail only to addresses an owner set on a member |
 | Using up the office's day cap to turn off email sign-in | Cap scales with matchable members above the per-address day limit; owners paged; invite links and admin socket still work |
-| Use up one member's per-address day limit (about 10 requests) | Accepted: the cost of a mailbox-flood limit. That member gets no email link that day; New device, owner-issued links and the admin socket still work |
+| Use up one member's per-address day limit (about 10 requests) | Accepted: the cost of a mailbox-flood limit. That member gets no email code that day; New device, owner-issued links and the admin socket still work |
 | A Hosted box uses the relay key to send other mail | The relay builds the mail from a fixed template and the office's own origin; the office sends only the fields |
 | Strangers flood the owner with unknown-email cards | One card per address in 30 days, 5 addresses a day per office, wall limits first; the visitor's answer does not change |
 | A stranger's address reaches agents through the Inbox | The address is only in a side store; no ask wire or ask history carries it; only an owner's browser reads it |
 | Wrong address set for a never-signed-in member | The stranger must find the office URL and type the address; owner UI shows it back; same as a link pasted in the wrong chat today |
 | A stranger types a look-alike address to be invited | The card warns that nothing was checked; normal member defaults |
-| Owner fixes a wrong address after the stranger got a link | Rows that carry an address hash (email, confirm, an owner link mailed from Create member) are bound to it; a change revokes them |
+| Owner fixes a wrong address after the stranger got a link | Rows that carry an address hash (email, confirm, an owner link mailed by an older release) are bound to it; a change revokes them |
 | Kill a member's live New device or owner link from the wall | One live link per kind, not per member |
-| Link leaked (forwarded mail, archive, scanner) | 15 minutes, single use, spent only on the click (POST), a newer email link replaces it |
-| Host header poisoning of the link | Link built from the configured Public URL only; switch needs a configured Public URL |
+| Code leaked (forwarded mail, archive, scanner) | Works only in the browser that asked, 15 minutes, single use, a newer request replaces it |
+| Host header poisoning of a mailed address | The confirm link and the office address in the owner's invite mail are built from the configured Public URL only, never from Host or X-Forwarded-Host; email sign-in and the invite mail need a configured Public URL |
 | Header injection through the address or names | One plain address, no CR/LF, length cap; names encoded |
 | Owner types a wrong email | Address shown back before Save. Accepted: for a member who signed in before (an owner too), the mailbox holder gets a session from the confirm link, the same reach as an owner sign-in link pasted into the wrong chat |
 | Old confirm link confirms a newer address | Confirm row bound to the address hash; change or removal revokes it |
@@ -179,9 +179,9 @@ Because mail goes only to addresses an owner set on a member, the office cannot 
 | Agent or prompt injection redirects sign-in | Email and mail settings need a signed-in person (`invite:manage`); action card shows the address |
 | Agent writes the state files directly | Not stopped by this design (route-level rule, as for sessions.json today); per-member OS users are the hard boundary |
 | Mail settings point to an attacker's server | Human only; TLS with a verified certificate; password never reaches agents |
-| Attacker's browser signs in when the victim clicks | The link signs in the browser that opens it, never the one that asked |
+| Attacker's browser signs in with the victim's code | The code works only in the browser that asked; the attacker needs the victim to read the code out (the mail says not to give it to anyone) |
 | Login CSRF (victim opens an attacker's link) | Already true of invite links: the accept page names the member, the click is required, a signed-in browser cannot accept another member's link |
-| Owner mailbox compromised | Owner account is as strong as the mailbox (owners opt in); session lists show "signed in by email link" |
+| Owner mailbox compromised | Owner account is as strong as the mailbox (owners opt in); session lists show "Email code" |
 
 ## Passwords and passkeys
 

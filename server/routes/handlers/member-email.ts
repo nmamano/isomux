@@ -27,7 +27,6 @@ import {
   INVITE_TTL_MS,
   mintInvite,
   revokeAddressBoundInvites,
-  revokeInviteByPrefix,
 } from "../../auth.ts";
 import { getUserById } from "../../users.ts";
 import {
@@ -252,12 +251,12 @@ export function memberEmailHandlers(
       } satisfies MemberEmailSetRes);
     },
 
-    // Part 4: an owner mails a member who never signed in a sign-in link
-    // (kind owner, 3 days) to the member's address; the row carries the
-    // address hash, so it confirms the address on the first accept and dies
-    // on an address change. Refused (409) when the member has no email or
-    // signed in before, or when mail or the Public URL is missing; 502 when
-    // the send fails.
+    // An owner mails a member who never signed in an invite (task
+    // c87cb819): the office address, where they type this address on the
+    // sign-in page and then the code the wall mails them. No link and no
+    // row: the code accept confirms the address. Refused (409) when the
+    // member has no email or signed in before, or when email sign-in is not
+    // live (the switch, mail, the Public URL); 502 when the send fails.
     "memberEmail.sendSignInLink": async (ctx) => {
       const member = subject(ctx);
       if (!member) return fail(404, "not_found");
@@ -269,34 +268,14 @@ export function memberEmailHandlers(
         );
       const mine = getMemberEmail(member.id);
       if (!mine) return fail(409, "no_email", "Set the member's email first.");
-      const refusal = confirmRefusal();
-      if (refusal) return refusal;
-      const minted = await mintInvite({
-        userId: member.id,
-        kind: "owner",
-        createdBy: callerName(ctx),
-        ttlMs: INVITE_TTL_MS,
-        addressHash: addressHash(mine.email),
-        callerSessionIdHash: callerSession(ctx),
-      });
-      if (!minted.ok)
-        return minted.code === "CALLER_SIGNED_OUT"
-          ? signedOut()
-          : fail(409, minted.error);
-      deps.invitesChanged();
+      if (!emailSignInLive())
+        return fail(409, "email_sign_in_off", "Turn on email sign-in first.");
       const sent = await sendMail("invite", mine.email, {
         memberName: member.name,
         officeName: officeName(),
-        token: minted.rawToken,
         language: member.language,
       });
-      if (!sent.ok) {
-        // Nobody got the link: take it back, so the member's "Create sign-in
-        // link" button shows again (it hides while an owner link is out).
-        if ((await revokeInviteByPrefix(minted.invite.tokenPrefix)) === "ok")
-          deps.invitesChanged();
-        return fail(502, "mail_failed", sent.error);
-      }
+      if (!sent.ok) return fail(502, "mail_failed", sent.error);
       return ok({ sentTo: mine.email } satisfies MemberSignInLinkRes);
     },
 

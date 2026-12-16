@@ -22,8 +22,10 @@
 //     makes one; making and revoking are audited, and no raw key is stored;
 //   - drift: the relay's copies of normalizeEmail, the language codes, the
 //     mail templates (all four languages) and the code of a sign-in mail
-//     (emailCodeOf) match the office's; "email", the link-only mail of
-//     offices from before the code, stays for them (task f483767d).
+//     (emailCodeOf) match the office's; "email" and "invite", the link mails
+//     of offices from before task c87cb819, stay for them;
+//   - "email-code" carries the code and no link; "invite-code" carries no
+//     token and links only to https://<hostname>/ (task c87cb819).
 //
 // The web route (limiters, Bearer, statuses) is in web-mail-relay.test.ts.
 
@@ -54,7 +56,6 @@ import {
   renderRelayMail,
   revokeMailRelayKeys,
   sanitizeRelayName,
-  type MailRelayKind,
   type RelayMail,
   type RelayMailRequest,
 } from "./mail-relay.ts";
@@ -155,6 +156,27 @@ const body = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+// The kinds only offices from before task c87cb819 send.
+const OLD_LINK_KINDS: readonly string[] = ["email", "invite"];
+const ADDRESS_OF = (host: string) => `https://${host}/`;
+// The link relayMail puts in a mail of `kind` for acme.isomux.app: the
+// office address for invite-code, none for the code mail, the /i/ link for
+// the other token kinds. Strings, so the test compiles before the kind
+// exists.
+function linkFor(kind: string): string | null {
+  if (kind === "invite-code") return ADDRESS_OF("acme.isomux.app");
+  if (kind === "email-code") return null;
+  return (MAIL_RELAY_LINK_KINDS as readonly string[]).includes(kind)
+    ? "https://acme.isomux.app/i/" + TOKEN
+    : null;
+}
+// An invite-code body: no token.
+function inviteCodeBody(over: Record<string, unknown> = {}) {
+  const b: Record<string, unknown> = body({ kind: "invite-code", ...over });
+  delete b.token;
+  return b;
+}
+
 const today = () => Math.floor(clock / DAY);
 /** Other offices' counts on `day`, `total` in all, each under the office
  * cap. */
@@ -241,9 +263,10 @@ describe("the relay's copies match the office", () => {
   });
 
   test("each kind in each language renders as the office renders it", () => {
-    // "email" is the link-only mail of offices from before the code (task
-    // f483767d): the office no longer renders it, so it has no office copy
-    // to drift from. The office's sign-in mail is "email-code".
+    // "email" and "invite" are the link mails of offices from before task
+    // c87cb819: the office no longer renders them, so they have no office
+    // copy to drift from. The office's sign-in mail is "email-code", its
+    // invite "invite-code".
     // Record<string, ...>: the kind list is MAIL_RELAY_KINDS; a kind with no
     // entry here fails the render below.
     const officeKey: Record<string, string> = {
@@ -251,12 +274,13 @@ describe("the relay's copies match the office", () => {
       confirm: "confirm",
       notice: "notice",
       test: "test",
-      invite: "invite",
+      "invite-code": "invite",
     };
-    const link = "https://acme.isomux.app/i/" + TOKEN;
+    expect(MAIL_RELAY_KINDS as readonly string[]).toContain("invite-code");
     for (const language of RELAY_LANGUAGES)
       for (const kind of MAIL_RELAY_KINDS) {
-        if (kind === "email") continue;
+        if (OLD_LINK_KINDS.includes(kind)) continue;
+        const link = linkFor(kind);
         const req: RelayMailRequest = {
           to: "casey@example.com",
           kind,
@@ -272,15 +296,12 @@ describe("the relay's copies match the office", () => {
         const params = {
           office: "Acme Labs",
           member: "Casey",
-          link: MAIL_RELAY_LINK_KINDS.includes(kind) ? link : "",
+          link: link ?? "",
           address: "casey@example.com",
           code: emailCodeOf(TOKEN),
         };
         const k = officeKey[kind];
-        const mail = renderRelayMail(
-          req,
-          MAIL_RELAY_LINK_KINDS.includes(kind) ? link : null,
-        );
+        const mail = renderRelayMail(req, link);
         expect({ language, kind, ...mail }).toEqual({
           language,
           kind,
@@ -294,21 +315,23 @@ describe("the relay's copies match the office", () => {
 });
 
 describe("the code mail (task f483767d)", () => {
-  test("email-code carries the token's code in its subject and alone on its first line, then the link, in every language", () => {
-    const link = "https://acme.isomux.app/i/" + TOKEN;
+  test("email-code carries the token's code in its subject and alone on its first line, and no link and no token, in every language", async () => {
+    const o = await office();
+    const key = await keyFor(o);
+    const r = recorder();
     const code = emailCodeOf(TOKEN);
-    for (const language of RELAY_LANGUAGES) {
-      const mail = renderRelayMail(
-        {
-          to: "casey@example.com",
-          kind: "email-code" as MailRelayKind,
-          memberName: "Casey",
-          officeName: "Acme Labs",
-          token: TOKEN,
-          language,
-        },
-        link,
-      );
+    for (const language of RELAY_LANGUAGES)
+      expect(
+        await relayMail(
+          store,
+          key,
+          body({ kind: "email-code", language }),
+          r.send,
+        ),
+      ).toEqual({ ok: true });
+    expect(r.mails.length).toBe(RELAY_LANGUAGES.length);
+    for (const [i, mail] of r.mails.entries()) {
+      const language = RELAY_LANGUAGES[i];
       expect({ language, has: mail.subject.includes(code) }).toEqual({
         language,
         has: true,
@@ -319,7 +342,11 @@ describe("the code mail (task f483767d)", () => {
           .find((l) => l.trim() !== "")
           ?.trim(),
       ).toBe(code);
-      expect(mail.text.indexOf(code)).toBeLessThan(mail.text.indexOf(link));
+      expect({ language, links: mail.text.match(/https?:\/\//g) }).toEqual({
+        language,
+        links: null,
+      });
+      expect(mail.text + mail.subject).not.toContain(TOKEN);
     }
   });
 
@@ -347,6 +374,38 @@ describe("the code mail (task f483767d)", () => {
     expect(
       checkRelayBody(body({ kind: "email-code", code: emailCodeOf(TOKEN) })),
     ).toBeNull();
+  });
+});
+
+describe("the invite mail (task c87cb819)", () => {
+  test("invite-code links only to the office address from its own hostname, in every language", async () => {
+    const o = await office();
+    const key = await keyFor(o);
+    const r = recorder();
+    for (const language of RELAY_LANGUAGES)
+      expect(
+        await relayMail(store, key, inviteCodeBody({ language }), r.send),
+      ).toEqual({ ok: true });
+    expect(r.mails.length).toBe(RELAY_LANGUAGES.length);
+    for (const [i, mail] of r.mails.entries()) {
+      const language = RELAY_LANGUAGES[i];
+      // A URL ends at a space or at punctuation that follows it.
+      const links = (
+        mail.text.match(/https?:\/\/[^\s,，、。;:)）]+/g) ?? []
+      ).map((l) => l.replace(/[.]+$/, ""));
+      expect({ language, links }).toEqual({
+        language,
+        links: [ADDRESS_OF(o.host)],
+      });
+    }
+  });
+
+  test("invite-code with a token is refused; invite still needs one", () => {
+    expect(checkRelayBody(inviteCodeBody())).not.toBeNull();
+    expect(checkRelayBody(body({ kind: "invite-code" }))).toBeNull();
+    const noToken: Record<string, unknown> = body({ kind: "invite" });
+    delete noToken.token;
+    expect(checkRelayBody(noToken)).toBeNull();
   });
 });
 
@@ -403,7 +462,7 @@ describe("a name never becomes a link", () => {
     for (const language of RELAY_LANGUAGES)
       for (const kind of MAIL_RELAY_KINDS) {
         const linked = MAIL_RELAY_LINK_KINDS.includes(kind);
-        const link = linked ? "https://acme.isomux.app/i/" + TOKEN : null;
+        const link = linkFor(kind);
         const mail = renderRelayMail(
           {
             to: "casey@example.com",
@@ -605,13 +664,20 @@ describe("one relay call", () => {
     expect(await dayRows(o.id)).toEqual([]);
   });
 
-  test("an office whose hostname is not one label under isomux.app sends nothing", async () => {
+  test("an office whose hostname is not one label under isomux.app sends nothing, an invite-code neither", async () => {
     const o = await office({ name: `deep${seq}.test.isomux.app` });
     const key = await keyFor(o);
     const r = recorder();
     const res = await relayMail(store, key, body(), r.send);
     expect(res.ok).toBe(false);
+    const invite = await relayMail(store, key, inviteCodeBody(), r.send);
+    expect(invite.ok).toBe(false);
     expect(r.mails).toEqual([]);
+    // The control: a good office sends the same invite-code.
+    const good = await office();
+    expect(
+      await relayMail(store, await keyFor(good), inviteCodeBody(), r.send),
+    ).toEqual({ ok: true });
   });
 
   test("a failed send answers send_failed and still counts against the day", async () => {

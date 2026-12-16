@@ -12,7 +12,13 @@ import {
   type TestServer,
 } from "./harness.ts";
 import type { SeededIdentity } from "./harness.ts";
-import { buildPublicOrigin, listInvites, peekInvite } from "../auth.ts";
+import {
+  buildPublicOrigin,
+  emailCodeCookieName,
+  listInvites,
+  peekInvite,
+  sessionCookieName,
+} from "../auth.ts";
 import {
   setMailTransportForTest,
   type OutgoingMail,
@@ -116,6 +122,58 @@ export function tokenOf(mail: OutgoingMail): string {
   expect(link.startsWith(`${ORIGIN}/i/`)).toBe(true);
   expect(mail.text).toContain(link);
   return link.slice(`${ORIGIN}/i/`.length);
+}
+
+// The wall row's raw token from a sign-in mail (task c87cb819). The mail
+// carries the code only: no /i/ link and no token in its subject or text.
+// The token is the one the job handed sendMail (vars.token), which the relay
+// needs to derive the code.
+export function wallTokenOf(mail: OutgoingMail): string {
+  expect(mail.kind).toBe("signIn");
+  const token = mail.vars.token ?? "";
+  expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  expect(mail.text).not.toContain("/i/");
+  expect(mail.text).not.toContain(token);
+  expect(mail.subject).not.toContain(token);
+  return token;
+}
+
+// A wall row is unspent and live: it shows in the owners' invites list.
+// (peekInvite answers not_found for every wall row: /i/ never opens one.)
+export function wallRowLive(token: string): boolean {
+  return listInvites().some(
+    (i) => i.kind === "email" && i.tokenPrefix === token.slice(0, 8),
+  );
+}
+
+// The pending cookie a wall answer set.
+export function pendingOf(res: Response): string {
+  const name = emailCodeCookieName();
+  const line = res.headers.getSetCookie().find((c) => c.startsWith(`${name}=`));
+  const value = line?.split(";")[0].slice(name.length + 1) ?? "";
+  expect(value.length).toBeGreaterThan(0);
+  return value;
+}
+
+// POST /auth/email-code as the code page's form does, from a browser that
+// holds `pending` (and a session, when given).
+export function postCode(
+  srv: TestServer,
+  code: string,
+  pending: string,
+  session?: string,
+) {
+  const cookies = [`${emailCodeCookieName()}=${pending}`];
+  if (session) cookies.push(`${sessionCookieName()}=${session}`);
+  return srv.http("/auth/email-code", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      Cookie: cookies.join("; "),
+    },
+    body: new URLSearchParams({ code }).toString(),
+    redirect: "manual",
+  });
 }
 
 export function mailsTo(

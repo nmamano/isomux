@@ -55,9 +55,13 @@ import {
   confirmedMember,
   pendingMember,
   emailRowsOf,
+  postCode,
+  wallTokenOf,
 } from "./email-sign-in-fixture.ts";
 import { getMemberEmail, MAIL_DIR } from "../mail/member-emails.ts";
 import { runEmailSignInJob } from "../mail/email-sign-in.ts";
+import { emailCodeOf } from "../mail/email-code.ts";
+import { newPendingValue, pendingHashOf } from "../email-code-cookie.ts";
 
 const SERVER_UID = process.getuid?.() ?? -1;
 const OWNER_TTL_MS = 15 * 60 * 1000;
@@ -1048,11 +1052,17 @@ describe("admin revoke removes the sign-in email", () => {
   }
   const ATTACKER = "attacker@example.com";
 
-  // Accept each sign-in mail to `to` in a browser with no session; the
-  // member's live sessions after it.
-  async function signInsFromMails(srv: TestServer, to: string, name: string) {
+  // Type the code of each sign-in mail to `to` in the browser that holds
+  // `pending` (the wall mails only a code, task c87cb819); the member's live
+  // sessions after it.
+  async function signInsFromMails(
+    srv: TestServer,
+    to: string,
+    name: string,
+    pending: string,
+  ) {
     for (const mail of mailsTo(to, "signIn"))
-      await acceptForm(srv, mailTokenOf(mail));
+      await postCode(srv, emailCodeOf(wallTokenOf(mail)), pending);
     return listActiveSessionsForUserId(idOf(name)).length;
   }
 
@@ -1092,7 +1102,7 @@ describe("admin revoke removes the sign-in email", () => {
     expect(dana.body).toMatchObject({ ok: true, email: false });
   });
 
-  it("a wall link minted after the revoke, for an address matched before it, does not sign in", async () => {
+  it("a wall row minted after the revoke, for an address matched before it: its code does not sign in", async () => {
     const { srv, owner } = await mailOffice();
     await attackerAddress(srv, owner);
     // Started in this order with no await between: the revoke takes the auth
@@ -1101,12 +1111,18 @@ describe("admin revoke removes the sign-in email", () => {
     const revoke = handleRevoke({ name: "Morgan" }, undefined);
     // The job's match runs while the address is still Morgan's.
     expect(getMemberEmail(idOf("Morgan"))?.email).toBe(ATTACKER);
-    const job = runEmailSignInJob(ATTACKER, null, "a".repeat(64), () => true);
+    const pending = newPendingValue();
+    const job = runEmailSignInJob(
+      ATTACKER,
+      null,
+      pendingHashOf(pending),
+      () => true,
+    );
     const [res] = await Promise.all([revoke, job]);
     expect(res.status).toBe(200);
     // The job minted and mailed: the race window was hit.
     expect(mailsTo(ATTACKER, "signIn").length).toBe(1);
-    expect(await signInsFromMails(srv, ATTACKER, "Morgan")).toBe(0);
+    expect(await signInsFromMails(srv, ATTACKER, "Morgan", pending)).toBe(0);
     expect(getMemberEmail(idOf("Morgan"))).toBeNull();
   });
 

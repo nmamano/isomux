@@ -12,7 +12,6 @@ import {
   claimOwnership,
   confirmEmailInvite,
   clearCookieHeaders,
-  emailCodeForOtherBrowser,
   emitBrowserSessionDiagnostic,
   logoutBySessionHash,
   peekInvite,
@@ -562,10 +561,6 @@ export function handleInvitePeek(
     return renderConfirmEmailPage(i18n, req, token, peek, officeName);
   const conflict = inviteIdentityConflict(req, peek, null, onBox);
   if (conflict) return renderInviteIdentityConflict(i18n, conflict, officeName);
-  // A wall link opened in a browser that did not ask (task f483767d): the
-  // page shows the mail's code for the browser that asked, most often a
-  // Home Screen app that cannot open links.
-  const code = emailCodeForOtherBrowser(token, readPendingCookie(req));
   return new Response(
     renderAcceptPage(
       peek.language ? translatorForLanguage(peek.language) : i18n,
@@ -575,16 +570,13 @@ export function handleInvitePeek(
       null,
       officeName,
       peek,
-      undefined,
-      code,
     ),
     {
       status: 200,
       headers: {
         "Content-Type": "text/html; charset=utf-8",
-        // Another app's browser gets the in-app form (isInAppView); the
-        // browser that asked a wall link gets no code (the pending cookie).
-        Vary: "User-Agent, Cookie",
+        // Another app's browser gets the in-app form (isInAppView).
+        Vary: "User-Agent",
         "Cache-Control": "no-store",
         ...securityHeaders(),
       },
@@ -1791,14 +1783,16 @@ const PREAUTH_EXTRA_CSS = `
     .muted { color: #a88f60; }
   }
   .email-link { margin: 0 0 20px; }
-  .email-code-value {
-    font-size: 2rem;
+  /* Field labels in the office's look (ui/components/dialog-styles.ts
+     dialogLabel): small, semibold, dim. The field inside keeps its size. */
+  .card label {
+    gap: 5px;
+    font-size: 12px;
     font-weight: 600;
-    letter-spacing: 0.08em;
-    font-variant-numeric: tabular-nums;
-    user-select: all;
-    -webkit-user-select: all;
-    margin: 4px 0 16px;
+    color: #6a5530;
+  }
+  @media (prefers-color-scheme: dark) {
+    .card label { color: #a88f60; }
   }
   .owner-help { margin: 0.5em 0; }
   .owner-help summary { cursor: pointer; }
@@ -1889,8 +1883,6 @@ function renderAcceptPage(
   officeName: string | null,
   invite?: InvitePeek,
   chosenName?: string,
-  // The mail's code, for a wall link opened in a browser that did not ask.
-  code?: string | null,
 ): string {
   const { t } = i18n;
   const bootstrap = invite?.bootstrap ?? needsName;
@@ -1953,16 +1945,6 @@ function renderAcceptPage(
   // A legacy new-member invite and an owner-created member's first sign-in
   // ask for a language.
   const asksLanguage = !!(invite?.newUser || invite?.firstSignIn);
-  // A wall link opened where the person did not ask: the code leads (before
-  // the in-app notice too), and signing in here is the second choice. The
-  // code has no spaces, so one long-press selects all of it.
-  const codeBlock = code
-    ? `<p>${t("preAuth.emailCode.goBack")}</p>
-      <p class="email-code-value" data-email-code="">${escapeHtml(code)}</p>`
-    : "";
-  const submitLabel = code
-    ? t("preAuth.emailCode.signInHere")
-    : t("preAuth.invite.accept");
   return baseHtml(
     i18n.language,
     authPageTitle(officeName, t("preAuth.invite.titleAccept")),
@@ -1970,15 +1952,14 @@ function renderAcceptPage(
     <div class="login-bg" aria-hidden="true"></div>
     <main class="card">
       <h1>${heading}</h1>
-      ${codeBlock}
-      ${inApp ? notice : code ? "" : `<p>${t("preAuth.invite.clickHint")}</p>`}
+      ${inApp ? notice : `<p>${t("preAuth.invite.clickHint")}</p>`}
       <form method="POST" action="/auth/accept">
         <input type="hidden" name="token" value="${safeToken}" />
         ${needsName ? `<label>${t("common.displayName")} <input name="name" type="text"${focus} maxlength="64" required value="${escapeAttr(chosenName ?? invite?.label ?? "")}" /></label>` : ""}
       ${asksLanguage ? `<label>${t("preferences.language")} <select name="language">${SUPPORTED_LANGUAGES.map((l) => `<option value="${l.code}"${l.code === i18n.language ? " selected" : ""}>${l.label}</option>`).join("")}</select></label>` : ""}
       ${asksLanguage ? `<p class="muted">${t("preAuth.invite.changeLater")}</p>` : ""}
       ${err}
-        ${inApp ? anyway : `<button type="submit"${needsName || code ? "" : " autofocus"}>${submitLabel}</button>`}
+        ${inApp ? anyway : `<button type="submit"${needsName ? "" : " autofocus"}>${t("preAuth.invite.accept")}</button>`}
       </form>
     </main>
     `,
@@ -2033,7 +2014,6 @@ function renderSpentLinkPage(
   kind: "expired" | "consumed",
   officeName: string | null,
   opts: {
-    emailLink: boolean;
     userAgent: string | null;
     renewToken: string | null;
   },
@@ -2041,16 +2021,8 @@ function renderSpentLinkPage(
   const { t } = i18n;
   const emailLive = emailSignInLive();
   const iPhone = /(?:iPhone|iPad|iPod)/.test(opts.userAgent ?? "");
-  const heading = opts.emailLink
-    ? t(
-        kind === "expired"
-          ? "preAuth.emailLinkError.expired"
-          : "preAuth.emailLinkError.consumed",
-      )
-    : t("preAuth.inviteError.heading");
-  const reason = opts.emailLink
-    ? ""
-    : `<p>${escapeHtml(t(kind === "expired" ? "preAuth.inviteError.expired" : "preAuth.inviteError.consumed"))}</p>`;
+  const heading = t("preAuth.inviteError.heading");
+  const reason = `<p>${escapeHtml(t(kind === "expired" ? "preAuth.inviteError.expired" : "preAuth.inviteError.consumed"))}</p>`;
   const once =
     kind === "consumed"
       ? `<p>${escapeHtml(t("preAuth.spentLink.once"))}</p>`
@@ -2072,10 +2044,7 @@ function renderSpentLinkPage(
       : `<p>${escapeHtml(t("preAuth.spentLink.askOwner"))}</p>`;
   const body = baseHtml(
     i18n.language,
-    authPageTitle(
-      officeName,
-      opts.emailLink ? t("preAuth.login.title") : t("common.titleInvite"),
-    ),
+    authPageTitle(officeName, t("common.titleInvite")),
     signInCardHtml(`<h1>${escapeHtml(heading)}</h1>
       ${homeScreen}${reason}${once}${renew}${next}`),
     undefined,
@@ -2099,10 +2068,8 @@ function renderInviteError(
   kind: string,
   officeName: string | null,
   token?: string,
-  // The peek's flags. A link from the wall's email field: its own heading,
-  // in the sign-in page's look. A confirm link: its own page, never the
-  // invite's.
-  link?: { emailLink?: true; confirmLink?: true },
+  // The peek's flag. A confirm link: its own page, never the invite's.
+  link?: { confirmLink?: true },
   req?: Request,
 ): Response {
   if (link?.confirmLink)
@@ -2113,13 +2080,9 @@ function renderInviteError(
     );
   if (kind === "expired" || kind === "consumed")
     return renderSpentLinkPage(i18n, kind, officeName, {
-      emailLink: !!link?.emailLink,
       userAgent: req?.headers.get("user-agent") ?? null,
       renewToken:
-        kind === "expired" &&
-        !link?.emailLink &&
-        !!token &&
-        expiredInviteRenewal(token) !== null
+        kind === "expired" && !!token && expiredInviteRenewal(token) !== null
           ? token
           : null,
     });

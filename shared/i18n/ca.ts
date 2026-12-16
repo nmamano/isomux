@@ -682,12 +682,12 @@ Coses que pots fer per ell:
   "settings.members.signInLink.create":
     "Crea un enllaç d'inici de sessió per a {name}",
   "settings.members.signInLink.email":
-    "Envia un enllaç d'inici de sessió a {email}",
+    "Envia els passos d'inici de sessió a {email}",
   "settings.members.signInLink.emailNoAddress":
-    "Envia un enllaç d'inici de sessió",
+    "Envia els passos d'inici de sessió",
   "settings.members.signInLink.emailing": "Enviant…",
   "settings.members.signInLink.emailed":
-    "Enllaç d'inici de sessió enviat a {email}.",
+    "Passos d'inici de sessió enviats a {email}.",
   "settings.removedMembers.row": "Membres eliminats ({count})",
   "settings.removedMembers.title": "Membres eliminats",
   "settings.removedMembers.intro":
@@ -1263,7 +1263,7 @@ Coses que pots fer per ell:
   "settings.invites.columnKind": "Tipus",
   "settings.linkKind.owner": "Enllaç d'inici de sessió",
   "settings.linkKind.self": "Enllaç de dispositiu",
-  "settings.linkKind.email": "Enllaç per correu",
+  "settings.linkKind.email": "Codi per correu",
   "settings.linkKind.confirm": "Confirmació del correu",
 
   "settings.sessions.intro":
@@ -1273,7 +1273,7 @@ Coses que pots fer per ell:
   "settings.sessions.columnSource": "Entrada amb",
   "settings.sessionSource.invite": "Enllaç d'inici de sessió",
   "settings.sessionSource.device": "Enllaç de dispositiu",
-  "settings.sessionSource.email": "Enllaç per correu",
+  "settings.sessionSource.email": "Codi per correu",
   "settings.sessionSource.admin": "Ordre al servidor",
   "settings.sessionSource.claim": "Configuració de l'oficina",
   "mail.confirm.subject":
@@ -1288,10 +1288,10 @@ Coses que pots fer per ell:
   "mail.test.body": "{office} pot enviar correus.",
   "mail.signIn.subject": "{code} és el teu codi per a {office}",
   "mail.signIn.body":
-    "{code}\n\nEscriu aquest codi on l'has demanat per iniciar la sessió a {office}. No el donis a ningú.\n\nO obre aquest enllaç per iniciar la sessió com a {member}:\n{link}\n\nEl codi i l'enllaç funcionen una vegada, durant 15 minuts. Si no ho has demanat, ignora aquest correu.",
+    "{code}\n\nEscriu aquest codi on l'has demanat per iniciar la sessió a {office} com a {member}. No el donis a ningú.\n\nEl codi funciona una vegada, durant 15 minuts. Si no ho has demanat, ignora aquest correu.",
   "mail.invite.subject": "Inicia la sessió a {office}",
   "mail.invite.body":
-    "T'han afegit a {office}. Obre aquest enllaç per iniciar la sessió com a {member}. Funciona una vegada, durant 3 dies:\n{link}\n\nSi no esperaves aquest correu, ignora'l.",
+    "T'han afegit a {office} com a {member}. Per iniciar la sessió, obre {link} i escriu aquesta adreça de correu. Després escriu el codi que t'hi enviarem.\n\nSi no esperaves aquest correu, ignora'l.",
   "settings.sessions.currentSession": "Sessió actual",
   "settings.sessions.currentSessionHint":
     "Fes servir Tanca la sessió al final de la barra lateral per acabar la teva sessió actual.",
@@ -5157,11 +5157,11 @@ Coses que pots fer per ell:
   "common.titleInvite": "invitació",
   "common.ogTitleFirstTimeSetup": "Isomux - configuració inicial",
   "preAuth.login.emailLabel": "Correu electrònic",
-  "preAuth.login.emailButton": "Envia'm un enllaç d'inici de sessió",
+  "preAuth.login.emailButton": "Envia'm un codi",
   "preAuth.emailLink.title": "revisa el correu",
   "preAuth.emailLink.heading": "Revisa el correu",
   "preAuth.emailLink.body":
-    "Si un membre de {office} té aquest correu, li hem enviat un codi i un enllaç d'inici de sessió. Funcionen durant 15 minuts.",
+    "Si un membre de {office} té aquest correu, li hem enviat un codi. Funciona durant 15 minuts.",
   "preAuth.emailLink.back": "Torna a l'inici de sessió",
   "preAuth.spentLink.askOwner":
     "Demana un enllaç nou al propietari de l'oficina.",
@@ -5172,15 +5172,10 @@ Coses que pots fer per ell:
   "preAuth.login.homeScreenApp":
     "Els enllaços d'inici de sessió s'obren a Safari, no en aquesta app. Obre l'enllaç a Safari i després elimina aquesta icona i torna a afegir Isomux a la pantalla d'inici des de Safari.",
   "preAuth.login.haveCode": "Tinc un codi",
-  "preAuth.emailCode.signInHere": "Inicia la sessió en aquest navegador",
-  "preAuth.emailCode.goBack":
-    "Ho has demanat des de l'app d'Isomux de la pantalla d'inici? Torna a l'app i escriu aquest codi:",
   "preAuth.emailCode.refused":
     "Aquest codi no funciona. Escriu el codi del correu més recent o demana'n un de nou.",
   "preAuth.emailCode.submit": "Inicia la sessió",
   "preAuth.emailCode.label": "Codi del correu",
-  "preAuth.emailLinkError.expired": "Enllaç d'inici de sessió caducat",
-  "preAuth.emailLinkError.consumed": "Enllaç d'inici de sessió ja utilitzat",
   "preAuth.login.title": "iniciar la sessió",
   "preAuth.login.openInvite":
     "Obre un enllaç d'invitació per iniciar la sessió en aquest dispositiu.",

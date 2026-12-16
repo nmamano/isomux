@@ -141,13 +141,14 @@ function SignInLinkForm() {
 }
 
 // On an owner's view of a member who has not signed in yet (right after the
-// create, too): the next step, their sign-in link, minted in place, or mailed
-// to their saved sign-in email (task 64653ac7). Hidden while an unused
-// owner's link for them is out, since a new one would replace the link the
-// owner already sent (a link of another kind, such as one they asked for by
-// email, is not replaced). Once minted or mailed, the URL or the sent line
-// stays until the page closes, though the invites_list broadcast now lists
-// that link.
+// create, too): the next step, their sign-in link minted in place (task
+// 64653ac7), or an invite mailed to their saved sign-in email, which sends
+// them to the office address to sign in with that email and a code (task
+// c87cb819). Hidden while an unused owner's link for them is out, since a new
+// one would replace the link the owner already sent (a link of another kind
+// is not replaced). Once minted or mailed, the URL or the sent line stays
+// until the page closes, though the invites_list broadcast now lists a
+// minted link.
 type MailState =
   | { kind: "idle" }
   | { kind: "sending" }

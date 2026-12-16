@@ -9,6 +9,9 @@
 //     followed, and a body of exactly {to, kind, memberName, officeName,
 //     token?, language?}: the /i/ token of a link kind (the real one: it
 //     signs in), never a link, never the key;
+//   - the wall's sign-in mail is kind email-code, sent once whatever the
+//     relay answers (no link-only fallback, task c87cb819); the owner's
+//     invite is kind invite-code with no token;
 //   - the answers: 200 sends; 400, 401 and 429 each have their line; a 3xx,
 //     a 5xx, a network error or a body that never ends is "did not answer",
 //     inside the deadline; the key is in no error;
@@ -33,12 +36,15 @@ import {
   code,
   fx,
   isLive,
+  pendingMember,
   resetEmailFixture,
   sent,
   setEmail,
   setSwitch,
   wallAndWait,
+  wallRowLive,
 } from "./email-sign-in-fixture.ts";
+import { listInvites } from "../auth.ts";
 import {
   RELAY_ERRORS,
   mailLastError,
@@ -266,7 +272,7 @@ describe("a relay call", () => {
     calls.length = 0;
     await wallAndWait(srv, "morgan@example.com");
     expect(calls.map((c) => c.body.kind)).toEqual(["email-code"]);
-    expect(isLive(String(calls[0].body.token))).toBe(true);
+    expect(wallRowLive(String(calls[0].body.token))).toBe(true);
     expect(calls[0].raw).not.toContain("http");
     // The relay derives the code from the token (task f483767d): the body
     // carries the same fields as before, never the code.
@@ -281,32 +287,8 @@ describe("a relay call", () => {
   });
 });
 
-describe("a relay that does not know the code mail yet (task f483767d)", () => {
-  it("a 400 to email-code is sent once more as the link mail, with the same token", async () => {
-    const { srv, owner } = await relayOffice();
-    expect((await setSwitch(srv, owner, true)).status).toBe(200);
-    const calls = fakeRelay(() =>
-      calls.length % 2 === 1
-        ? Response.json({ error: "bad_request" }, { status: 400 })
-        : Response.json({ ok: true }),
-    );
-    for (let i = 0; i < 2; i++) {
-      _testSetEmailLinkClock(() => Date.now() + (i + 1) * 61 * MIN);
-      await wallAndWait(srv, "morgan@example.com");
-    }
-    expect(calls.map((c) => c.body.kind)).toEqual([
-      "email-code",
-      "email",
-      "email-code",
-      "email",
-    ]);
-    for (let i = 0; i < calls.length; i += 2)
-      expect(calls[i + 1].body).toEqual({ ...calls[i].body, kind: "email" });
-    expect(isLive(String(calls[2].body.token))).toBe(true);
-    expect(mailLastError()).toBeNull();
-  });
-
-  it("a mail whose both calls are refused counts as one failure: the owners' page comes at the third mail, not the second", async () => {
+describe("a refused code mail (task c87cb819: no link-only fallback)", () => {
+  it("a mail the relay refuses counts as one failure each: the owners' page comes at the third mail", async () => {
     const { srv, owner } = await relayOffice();
     expect((await setSwitch(srv, owner, true)).status).toBe(200);
     let pages = 0;
@@ -321,8 +303,11 @@ describe("a relay that does not know the code mail yet (task f483767d)", () => {
         await wallAndWait(srv, "morgan@example.com");
         pagesAfter.push(pages);
       }
-      // The enabling condition: each mail made both calls.
-      expect(calls.length).toBe(6);
+      expect(calls.map((c) => c.body.kind)).toEqual([
+        "email-code",
+        "email-code",
+        "email-code",
+      ]);
       expect(pagesAfter).toEqual([0, 0, 1]);
       expect(mailLastError()?.message).toBe(RELAY_ERRORS.refused);
     } finally {
@@ -330,10 +315,11 @@ describe("a relay that does not know the code mail yet (task f483767d)", () => {
     }
   });
 
-  it("no second call on 401, 429, a 5xx or no answer", async () => {
+  it("no second call on 400, 401, 429, a 5xx or no answer", async () => {
     const { srv, owner } = await relayOffice();
     expect((await setSwitch(srv, owner, true)).status).toBe(200);
     const answers: [string, () => Response][] = [
+      ["400", () => Response.json({ error: "bad_request" }, { status: 400 })],
       ["401", () => Response.json({ error: "bad_key" }, { status: 401 })],
       ["429", () => Response.json({ error: "daily_cap" }, { status: 429 })],
       ["503", () => Response.json({}, { status: 503 })],
@@ -354,6 +340,35 @@ describe("a relay that does not know the code mail yet (task f483767d)", () => {
         kinds: ["email-code"],
       });
     }
+  });
+});
+
+describe("the owner's invite on the relay (task c87cb819)", () => {
+  it("is kind invite-code with no token and no link, and mints nothing", async () => {
+    const { srv, owner, calls } = await relayOffice();
+    expect((await setSwitch(srv, owner, true)).status).toBe(200);
+    await pendingMember(srv, owner, "Neo", "neo@example.com");
+    calls.length = 0;
+    const before = listInvites();
+    const r = await api(srv, "/api/users/Neo/email/sign-in-link", {
+      method: "POST",
+      session: owner.rawSessionId,
+    });
+    expect(r.status).toBe(200);
+    expect(calls.map((c) => c.body.kind)).toEqual(["invite-code"]);
+    expect(Object.keys(calls[0].body).sort()).toEqual(
+      ["kind", "language", "memberName", "officeName", "to"].filter(
+        (k) => k in calls[0].body,
+      ),
+    );
+    expect(calls[0].body).toMatchObject({
+      to: "neo@example.com",
+      memberName: "Neo",
+    });
+    expect(calls[0].raw).not.toContain("http");
+    expect(calls[0].raw).not.toContain("/i/");
+    expect(listInvites()).toEqual(before);
+    expect(sent).toEqual([]);
   });
 });
 

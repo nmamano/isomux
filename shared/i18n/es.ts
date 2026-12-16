@@ -684,12 +684,12 @@ Cosas que puedes hacer por él:
   "settings.members.signInLink.create":
     "Crear enlace de inicio de sesión para {name}",
   "settings.members.signInLink.email":
-    "Enviar enlace de inicio de sesión a {email}",
+    "Enviar los pasos para iniciar sesión a {email}",
   "settings.members.signInLink.emailNoAddress":
-    "Enviar enlace de inicio de sesión",
+    "Enviar los pasos para iniciar sesión",
   "settings.members.signInLink.emailing": "Enviando…",
   "settings.members.signInLink.emailed":
-    "Enlace de inicio de sesión enviado a {email}.",
+    "Pasos para iniciar sesión enviados a {email}.",
   "settings.removedMembers.row": "Miembros eliminados ({count})",
   "settings.removedMembers.title": "Miembros eliminados",
   "settings.removedMembers.intro":
@@ -1268,7 +1268,7 @@ Cosas que puedes hacer por él:
   "settings.invites.columnKind": "Tipo",
   "settings.linkKind.owner": "Enlace de inicio de sesión",
   "settings.linkKind.self": "Enlace de dispositivo",
-  "settings.linkKind.email": "Enlace por correo",
+  "settings.linkKind.email": "Código por correo",
   "settings.linkKind.confirm": "Confirmación del correo",
 
   "settings.sessions.intro":
@@ -1278,7 +1278,7 @@ Cosas que puedes hacer por él:
   "settings.sessions.columnSource": "Entrada con",
   "settings.sessionSource.invite": "Enlace de inicio de sesión",
   "settings.sessionSource.device": "Enlace de dispositivo",
-  "settings.sessionSource.email": "Enlace por correo",
+  "settings.sessionSource.email": "Código por correo",
   "settings.sessionSource.admin": "Comando en el servidor",
   "settings.sessionSource.claim": "Configuración de la oficina",
   "mail.confirm.subject":
@@ -1293,10 +1293,10 @@ Cosas que puedes hacer por él:
   "mail.test.body": "{office} puede enviar correos.",
   "mail.signIn.subject": "{code} es tu código para {office}",
   "mail.signIn.body":
-    "{code}\n\nEscribe este código donde lo pediste para iniciar sesión en {office}. No se lo des a nadie.\n\nO abre este enlace para iniciar sesión como {member}:\n{link}\n\nEl código y el enlace funcionan una vez, durante 15 minutos. Si no lo pediste, ignora este correo.",
+    "{code}\n\nEscribe este código donde lo pediste para iniciar sesión en {office} como {member}. No se lo des a nadie.\n\nEl código funciona una vez, durante 15 minutos. Si no lo pediste, ignora este correo.",
   "mail.invite.subject": "Inicia sesión en {office}",
   "mail.invite.body":
-    "Te añadieron a {office}. Abre este enlace para iniciar sesión como {member}. Funciona una vez, durante 3 días:\n{link}\n\nSi no esperabas este correo, ignóralo.",
+    "Te añadieron a {office} como {member}. Para iniciar sesión, abre {link} y escribe esta dirección de correo. Después escribe el código que te enviaremos a ella.\n\nSi no esperabas este correo, ignóralo.",
   "settings.sessions.currentSession": "Sesión actual",
   "settings.sessions.currentSessionHint":
     "Usa Cerrar sesión al final de la barra lateral para terminar tu sesión actual.",
@@ -5154,11 +5154,11 @@ Cosas que puedes hacer por él:
   "common.titleInvite": "invitación",
   "common.ogTitleFirstTimeSetup": "Isomux - configuración inicial",
   "preAuth.login.emailLabel": "Correo electrónico",
-  "preAuth.login.emailButton": "Envíame un enlace para iniciar sesión",
+  "preAuth.login.emailButton": "Envíame un código",
   "preAuth.emailLink.title": "revisa tu correo",
   "preAuth.emailLink.heading": "Revisa tu correo",
   "preAuth.emailLink.body":
-    "Si un miembro de {office} tiene este correo, le enviamos un código y un enlace para iniciar sesión. Funcionan durante 15 minutos.",
+    "Si un miembro de {office} tiene este correo, le enviamos un código. Funciona durante 15 minutos.",
   "preAuth.emailLink.back": "Volver a iniciar sesión",
   "preAuth.spentLink.askOwner":
     "Pide un enlace nuevo al propietario de la oficina.",
@@ -5169,15 +5169,10 @@ Cosas que puedes hacer por él:
   "preAuth.login.homeScreenApp":
     "Los enlaces para iniciar sesión se abren en Safari, no en esta app. Abre el enlace en Safari y después elimina este icono y vuelve a añadir Isomux a tu pantalla de inicio desde Safari.",
   "preAuth.login.haveCode": "Tengo un código",
-  "preAuth.emailCode.signInHere": "Iniciar sesión en este navegador",
-  "preAuth.emailCode.goBack":
-    "¿Lo pediste desde la app de Isomux de tu pantalla de inicio? Vuelve a la app y escribe este código:",
   "preAuth.emailCode.refused":
     "Este código no funciona. Escribe el código del correo más reciente o pide uno nuevo.",
   "preAuth.emailCode.submit": "Iniciar sesión",
   "preAuth.emailCode.label": "Código del correo",
-  "preAuth.emailLinkError.expired": "Enlace de inicio de sesión caducado",
-  "preAuth.emailLinkError.consumed": "Enlace de inicio de sesión ya usado",
   "preAuth.login.title": "iniciar sesión",
   "preAuth.login.openInvite":
     "Abre un enlace de invitación para iniciar sesión en este dispositivo.",

@@ -16,8 +16,9 @@ export interface RelayTemplate {
   body: string;
 }
 
-/** Per language, per relay kind ("email-code" is the office's mail.signIn;
- * "email" is its link-only mail from before the code, task f483767d). */
+/** Per language, per relay kind ("email-code" is the office's mail.signIn,
+ * "invite-code" its mail.invite; "email" and "invite" are the link mails of
+ * offices from before task c87cb819). */
 export const RELAY_TEMPLATES: Record<
   RelayLanguage,
   Record<MailRelayKind, RelayTemplate>
@@ -25,7 +26,7 @@ export const RELAY_TEMPLATES: Record<
   en: {
     "email-code": {
       subject: "{code} is your code for {office}",
-      body: "{code}\n\nType this code where you asked to sign in to {office}. Do not give it to anyone.\n\nOr open this link to sign in as {member}:\n{link}\n\nThe code and the link work once, for 15 minutes. If you did not ask for this, ignore this mail.",
+      body: "{code}\n\nType this code where you asked to sign in to {office} as {member}. Do not give it to anyone.\n\nThe code works once, for 15 minutes. If you did not ask for this, ignore this mail.",
     },
     email: {
       subject: "Sign in to {office}",
@@ -47,11 +48,15 @@ export const RELAY_TEMPLATES: Record<
       subject: "Sign in to {office}",
       body: "You were added to {office}. Open this link to sign in as {member}. It works once, for 3 days:\n{link}\n\nIf you did not expect this mail, ignore it.",
     },
+    "invite-code": {
+      subject: "Sign in to {office}",
+      body: "You were added to {office} as {member}. To sign in, open {link} and type this email address. Then type the code that we send to it.\n\nIf you did not expect this mail, ignore it.",
+    },
   },
   ca: {
     "email-code": {
       subject: "{code} és el teu codi per a {office}",
-      body: "{code}\n\nEscriu aquest codi on l'has demanat per iniciar la sessió a {office}. No el donis a ningú.\n\nO obre aquest enllaç per iniciar la sessió com a {member}:\n{link}\n\nEl codi i l'enllaç funcionen una vegada, durant 15 minuts. Si no ho has demanat, ignora aquest correu.",
+      body: "{code}\n\nEscriu aquest codi on l'has demanat per iniciar la sessió a {office} com a {member}. No el donis a ningú.\n\nEl codi funciona una vegada, durant 15 minuts. Si no ho has demanat, ignora aquest correu.",
     },
     email: {
       subject: "Inicia la sessió a {office}",
@@ -73,11 +78,15 @@ export const RELAY_TEMPLATES: Record<
       subject: "Inicia la sessió a {office}",
       body: "T'han afegit a {office}. Obre aquest enllaç per iniciar la sessió com a {member}. Funciona una vegada, durant 3 dies:\n{link}\n\nSi no esperaves aquest correu, ignora'l.",
     },
+    "invite-code": {
+      subject: "Inicia la sessió a {office}",
+      body: "T'han afegit a {office} com a {member}. Per iniciar la sessió, obre {link} i escriu aquesta adreça de correu. Després escriu el codi que t'hi enviarem.\n\nSi no esperaves aquest correu, ignora'l.",
+    },
   },
   es: {
     "email-code": {
       subject: "{code} es tu código para {office}",
-      body: "{code}\n\nEscribe este código donde lo pediste para iniciar sesión en {office}. No se lo des a nadie.\n\nO abre este enlace para iniciar sesión como {member}:\n{link}\n\nEl código y el enlace funcionan una vez, durante 15 minutos. Si no lo pediste, ignora este correo.",
+      body: "{code}\n\nEscribe este código donde lo pediste para iniciar sesión en {office} como {member}. No se lo des a nadie.\n\nEl código funciona una vez, durante 15 minutos. Si no lo pediste, ignora este correo.",
     },
     email: {
       subject: "Inicia sesión en {office}",
@@ -99,11 +108,15 @@ export const RELAY_TEMPLATES: Record<
       subject: "Inicia sesión en {office}",
       body: "Te añadieron a {office}. Abre este enlace para iniciar sesión como {member}. Funciona una vez, durante 3 días:\n{link}\n\nSi no esperabas este correo, ignóralo.",
     },
+    "invite-code": {
+      subject: "Inicia sesión en {office}",
+      body: "Te añadieron a {office} como {member}. Para iniciar sesión, abre {link} y escribe esta dirección de correo. Después escribe el código que te enviaremos a ella.\n\nSi no esperabas este correo, ignóralo.",
+    },
   },
   zh: {
     "email-code": {
       subject: "{code} 是你登录 {office} 的验证码",
-      body: "{code}\n\n请在你发起请求的地方输入此验证码，登录 {office}。不要把它告诉任何人。\n\n或者打开此链接，以 {member} 的身份登录：\n{link}\n\n验证码和链接只能使用一次，15 分钟内有效。如果这不是你本人的请求，请忽略此邮件。",
+      body: "{code}\n\n请在你发起请求的地方输入此验证码，以 {member} 的身份登录 {office}。不要把它告诉任何人。\n\n验证码只能使用一次，15 分钟内有效。如果这不是你本人的请求，请忽略此邮件。",
     },
     email: {
       subject: "登录 {office}",
@@ -124,6 +137,10 @@ export const RELAY_TEMPLATES: Record<
     invite: {
       subject: "登录 {office}",
       body: "你已被添加到 {office}。打开此链接，以 {member} 的身份登录。链接只能使用一次，3 天内有效：\n{link}\n\n如果你没有预料到这封邮件，请忽略它。",
+    },
+    "invite-code": {
+      subject: "登录 {office}",
+      body: "你已被添加到 {office}，身份为 {member}。要登录，请打开 {link} 并输入此邮箱地址，然后输入我们发送到该邮箱的验证码。\n\n如果你没有预料到这封邮件，请忽略它。",
     },
   },
 };

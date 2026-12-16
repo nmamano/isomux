@@ -26,7 +26,7 @@ Section 1 is for IT and security reviewers and reads alone. Sections 2 to 8 are 
 - **Model calls go only to the route that you set.** Claude on Amazon Bedrock in your AWS account, Vertex AI in your Google Cloud project, or a provider key or sign-in (section 1.6). The agent programs also reach some hosts of their vendors, and agents with web access reach the web (section 1.4).
 - **No usage telemetry.** Isomux itself sends only an hourly release check and, under an Enterprise Contract, the seat count (section 1.4). It turns off the telemetry and error reports of the agent programs.
 - **The trust unit is the OS user.** By default, everything in an office runs as one OS user, and a member or an agent with a shell can read all that user can. Permission packs, a member's own OS user and agents below Standard contain members (section 1.5).
-- **Sign-in by link, with no passwords.** Owners invite people with one-use links, and members can sign in with an email link. There is no SSO (SAML or OIDC) and no MFA.
+- **Sign-in by link, with no passwords.** Owners invite people with one-use links, and members can sign in with an email code. There is no SSO (SAML or OIDC) and no MFA.
 - **Source available.** The code, this audit and the models are [public](https://github.com/nmamano/isomux). Report a vulnerability as [SECURITY.md](https://github.com/nmamano/isomux/blob/main/SECURITY.md) says.
 
 ### 1.2 Architecture
@@ -90,7 +90,7 @@ Give office access only to people you trust with a shell on the server, or conta
 
 The [isolation model](isolation-model.md) tells which boundaries are hard and what an admin should do.
 
-**Sign-in.** An owner invites a person with a one-use sign-in link (3 days). A member signs in another device with a device link (1 hour), or by email with a one-use link or code (15 minutes) when the owner turns it on. A session lasts 30 days after its last use and one year at most, and an owner can revoke any session. Each credential that Isomux mints is a 256-bit random value, except the 10-digit email code, and Isomux keeps most of them only as SHA-256 hashes (section 4.1). There are no passwords, no SSO and no MFA: the security of a member's email account is the security of their email sign-in.
+**Sign-in.** An owner invites a person with a one-use sign-in link (3 days). A member signs in another device with a device link (1 hour), or by email with a one-use code (15 minutes) when the owner turns it on. A session lasts 30 days after its last use and one year at most, and an owner can revoke any session. Each credential that Isomux mints is a 256-bit random value, except the 10-digit email code, and Isomux keeps most of them only as SHA-256 hashes (section 4.1). There are no passwords, no SSO and no MFA: the security of a member's email account is the security of their email sign-in.
 
 **Audit log.** The office records the changes made through its API (who, as which identity, and when), the history of tasks, memory and instructions, each use of a secret, and the terminal sessions when an owner turns recording on. Office owners, with their agents and API tokens, read it in the office or with `GET /api/audit-log`. The office export holds it as `audit.jsonl`.
 
@@ -148,7 +148,7 @@ The other models in `formal/` check reliability (turns, usage accounting, OpenCo
 
 **Encryption.** In transit: HTTPS with TLS from Caddy or your load balancer, and HSTS (section 4.2). At rest: the encryption of your disk or volume; Isomux does not encrypt files itself (section 1.3).
 
-**Identity and access.** One-use sign-in links and email links, sessions that an owner can revoke, roles, room access and permission packs (section 1.5). No SSO and no MFA.
+**Identity and access.** One-use sign-in links and email codes, sessions that an owner can revoke, roles, room access and permission packs (section 1.5). No SSO and no MFA.
 
 **Logging and monitoring.** The audit log records the changes made through the API and each use of a secret, and owners can export it (section 1.5). The server's own output goes to the systemd journal or your container platform.
 
@@ -235,22 +235,21 @@ This section is about an attacker who has no credential.
 
 ### 4.1 Credentials
 
-| Credential                                   | Lifetime                                                      |
-| -------------------------------------------- | ------------------------------------------------------------- |
-| Session cookie                               | 30 days after last use, 1 year at most                        |
-| Sign-in link from an owner                   | 3 days, one use                                               |
-| Device link (a member, for their own device) | 1 hour, one use                                               |
-| Owner recovery link                          | 15 minutes, one use                                           |
-| Email sign-in link                           | 15 minutes, one use, while the member holds that address      |
-| Email sign-in code                           | The link's lifetime, one use with the link, 5 wrong tries     |
-| Email confirmation link                      | 3 days, one use; signs in a signed-out browser as the member  |
-| Personal API token (`isomux_pat_…`)          | 30 days, 365 days or no expiry                                |
-| Agent and run tokens                         | Until the agent stops, the run ends or the server restarts    |
-| App token                                    | Until the app is deleted                                      |
-| Webhook secret                               | Until the owner rotates it or deletes the hook                |
-| Mail relay key (Hosted, `imr_…`)             | Until the account owner replaces it or an operator revokes it |
+| Credential                                   | Lifetime                                                                |
+| -------------------------------------------- | ----------------------------------------------------------------------- |
+| Session cookie                               | 30 days after last use, 1 year at most                                  |
+| Sign-in link from an owner                   | 3 days, one use                                                         |
+| Device link (a member, for their own device) | 1 hour, one use                                                         |
+| Owner recovery link                          | 15 minutes, one use                                                     |
+| Email sign-in code                           | 15 minutes, one use, 5 wrong tries, while the member holds that address |
+| Email confirmation link                      | 3 days, one use; signs in a signed-out browser as the member            |
+| Personal API token (`isomux_pat_…`)          | 30 days, 365 days or no expiry                                          |
+| Agent and run tokens                         | Until the agent stops, the run ends or the server restarts              |
+| App token                                    | Until the app is deleted                                                |
+| Webhook secret                               | Until the owner rotates it or deletes the hook                          |
+| Mail relay key (Hosted, `imr_…`)             | Until the account owner replaces it or an operator revokes it           |
 
-The email code is 10 digits derived from its link, so whoever reads the link can read the code. It works only in the browser that asked for the mail, which holds a pending cookie (15 minutes). The code and that binding are in server memory only, never on disk, and a restart ends them; the link still works. The wall sends at most 10 mails a day for an address, so an address gets at most 50 code tries a day.
+The email code is 10 digits derived from a token that never leaves the server (only the Hosted mail relay gets it, to render the code). It works only in the browser that asked for the mail, which holds a pending cookie (15 minutes). The code and that binding are in server memory only, never on disk, and a restart ends them. The wall sends at most 10 mails a day for an address, so an address gets at most 50 code tries a day.
 
 Every other credential holds 32 random bytes. Isomux stores only a SHA-256 hash, except: agent and run tokens are in process memory only, an app token is also in the app's environment file, and the webhook secret (which the HMAC check needs) and the mail relay key are in plain text.
 

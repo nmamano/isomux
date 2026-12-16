@@ -687,10 +687,10 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.members.create": "Create member",
   "settings.members.neverSignedIn": "never signed in",
   "settings.members.signInLink.create": "Create sign-in link for {name}",
-  "settings.members.signInLink.email": "Email sign-in link to {email}",
-  "settings.members.signInLink.emailNoAddress": "Email sign-in link",
+  "settings.members.signInLink.email": "Email sign-in steps to {email}",
+  "settings.members.signInLink.emailNoAddress": "Email sign-in steps",
   "settings.members.signInLink.emailing": "Sending…",
-  "settings.members.signInLink.emailed": "Sign-in link sent to {email}.",
+  "settings.members.signInLink.emailed": "Sign-in steps sent to {email}.",
   "settings.removedMembers.row": "Removed members ({count})",
   "settings.removedMembers.title": "Removed members",
   "settings.removedMembers.intro":
@@ -1241,7 +1241,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.invites.columnKind": "Type",
   "settings.linkKind.owner": "Sign-in link",
   "settings.linkKind.self": "Device link",
-  "settings.linkKind.email": "Email link",
+  "settings.linkKind.email": "Email code",
   "settings.linkKind.confirm": "Email confirmation",
 
   "settings.sessions.intro":
@@ -1251,7 +1251,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.sessions.columnSource": "Signed in with",
   "settings.sessionSource.invite": "Sign-in link",
   "settings.sessionSource.device": "Device link",
-  "settings.sessionSource.email": "Email link",
+  "settings.sessionSource.email": "Email code",
   "settings.sessionSource.admin": "Server command",
   "settings.sessionSource.claim": "Office setup",
   "mail.confirm.subject": "Confirm your sign-in email for {office}",
@@ -1264,10 +1264,10 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "mail.test.body": "{office} can send mail.",
   "mail.signIn.subject": "{code} is your code for {office}",
   "mail.signIn.body":
-    "{code}\n\nType this code where you asked to sign in to {office}. Do not give it to anyone.\n\nOr open this link to sign in as {member}:\n{link}\n\nThe code and the link work once, for 15 minutes. If you did not ask for this, ignore this mail.",
+    "{code}\n\nType this code where you asked to sign in to {office} as {member}. Do not give it to anyone.\n\nThe code works once, for 15 minutes. If you did not ask for this, ignore this mail.",
   "mail.invite.subject": "Sign in to {office}",
   "mail.invite.body":
-    "You were added to {office}. Open this link to sign in as {member}. It works once, for 3 days:\n{link}\n\nIf you did not expect this mail, ignore it.",
+    "You were added to {office} as {member}. To sign in, open {link} and type this email address. Then type the code that we send to it.\n\nIf you did not expect this mail, ignore it.",
   "settings.sessions.currentSession": "Current session",
   "settings.sessions.currentSessionHint":
     "Use Sign out at the bottom of the sidebar to end your current session.",
@@ -5039,11 +5039,11 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "common.titleInvite": "invite",
   "common.ogTitleFirstTimeSetup": "Isomux - first-time setup",
   "preAuth.login.emailLabel": "Email",
-  "preAuth.login.emailButton": "Email me a sign-in link",
+  "preAuth.login.emailButton": "Email me a code",
   "preAuth.emailLink.title": "check your email",
   "preAuth.emailLink.heading": "Check your email",
   "preAuth.emailLink.body":
-    "If a member of {office} has this email, we sent them a code and a sign-in link. They work for 15 minutes.",
+    "If a member of {office} has this email, we sent them a code. It works for 15 minutes.",
   "preAuth.emailLink.back": "Back to sign-in",
   "preAuth.spentLink.askOwner": "Ask the office owner for a new link.",
   "preAuth.spentLink.homeScreen":
@@ -5052,15 +5052,10 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "preAuth.login.homeScreenApp":
     "Sign-in links open in Safari, not in this app. Open the link in Safari, then remove this icon and add Isomux to your Home Screen again from Safari.",
   "preAuth.login.haveCode": "I have a code",
-  "preAuth.emailCode.signInHere": "Sign in in this browser",
-  "preAuth.emailCode.goBack":
-    "Did you ask from the Isomux app on your Home Screen? Go back to the app and type this code:",
   "preAuth.emailCode.refused":
     "This code does not work. Type the code from the newest email, or ask for a new one.",
   "preAuth.emailCode.submit": "Sign in",
   "preAuth.emailCode.label": "Code from the email",
-  "preAuth.emailLinkError.expired": "Sign-in link expired",
-  "preAuth.emailLinkError.consumed": "Sign-in link already used",
   "preAuth.login.title": "sign in",
   "preAuth.login.openInvite": "Open an invite link to sign in on this device.",
   "preAuth.login.alreadySignedIn":

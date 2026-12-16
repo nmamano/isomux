@@ -623,10 +623,10 @@ export const zh: Catalog = {
   "settings.members.create": "创建成员",
   "settings.members.neverSignedIn": "从未登录",
   "settings.members.signInLink.create": "为 {name} 创建登录链接",
-  "settings.members.signInLink.email": "将登录链接发送到 {email}",
-  "settings.members.signInLink.emailNoAddress": "发送登录链接",
+  "settings.members.signInLink.email": "将登录步骤发送到 {email}",
+  "settings.members.signInLink.emailNoAddress": "发送登录步骤",
   "settings.members.signInLink.emailing": "正在发送…",
-  "settings.members.signInLink.emailed": "登录链接已发送到 {email}。",
+  "settings.members.signInLink.emailed": "登录步骤已发送到 {email}。",
   "settings.removedMembers.row": "已移除的成员（{count}）",
   "settings.removedMembers.title": "已移除的成员",
   "settings.removedMembers.intro":
@@ -1125,7 +1125,7 @@ export const zh: Catalog = {
   "settings.invites.columnKind": "类型",
   "settings.linkKind.owner": "登录链接",
   "settings.linkKind.self": "设备链接",
-  "settings.linkKind.email": "邮件链接",
+  "settings.linkKind.email": "邮件验证码",
   "settings.linkKind.confirm": "邮箱确认",
   "settings.sessions.intro":
     "所有成员已登录此办公室的设备。撤销会话会使该设备退出登录。新成员通过「邀请」部分获得邀请；已有成员可在<i>登录链接</i>中自行添加设备。",
@@ -1134,7 +1134,7 @@ export const zh: Catalog = {
   "settings.sessions.columnSource": "登录方式",
   "settings.sessionSource.invite": "登录链接",
   "settings.sessionSource.device": "设备链接",
-  "settings.sessionSource.email": "邮件链接",
+  "settings.sessionSource.email": "邮件验证码",
   "settings.sessionSource.admin": "服务器命令",
   "settings.sessionSource.claim": "办公室初始设置",
   "mail.confirm.subject": "确认你在 {office} 的登录邮箱",
@@ -1147,10 +1147,10 @@ export const zh: Catalog = {
   "mail.test.body": "{office} 可以发送邮件了。",
   "mail.signIn.subject": "{code} 是你登录 {office} 的验证码",
   "mail.signIn.body":
-    "{code}\n\n请在你发起请求的地方输入此验证码，登录 {office}。不要把它告诉任何人。\n\n或者打开此链接，以 {member} 的身份登录：\n{link}\n\n验证码和链接只能使用一次，15 分钟内有效。如果这不是你本人的请求，请忽略此邮件。",
+    "{code}\n\n请在你发起请求的地方输入此验证码，以 {member} 的身份登录 {office}。不要把它告诉任何人。\n\n验证码只能使用一次，15 分钟内有效。如果这不是你本人的请求，请忽略此邮件。",
   "mail.invite.subject": "登录 {office}",
   "mail.invite.body":
-    "你已被添加到 {office}。打开此链接，以 {member} 的身份登录。链接只能使用一次，3 天内有效：\n{link}\n\n如果你没有预料到这封邮件，请忽略它。",
+    "你已被添加到 {office}，身份为 {member}。要登录，请打开 {link} 并输入此邮箱地址，然后输入我们发送到该邮箱的验证码。\n\n如果你没有预料到这封邮件，请忽略它。",
   "settings.sessions.currentSession": "当前会话",
   "settings.sessions.currentSessionHint":
     "使用侧栏底部的「退出登录」结束当前会话。",
@@ -4585,11 +4585,11 @@ export const zh: Catalog = {
   "common.titleInvite": "邀请",
   "common.ogTitleFirstTimeSetup": "Isomux：首次设置",
   "preAuth.login.emailLabel": "邮箱",
-  "preAuth.login.emailButton": "把登录链接发到我的邮箱",
+  "preAuth.login.emailButton": "把验证码发到我的邮箱",
   "preAuth.emailLink.title": "查看邮箱",
   "preAuth.emailLink.heading": "查看邮箱",
   "preAuth.emailLink.body":
-    "如果 {office} 有成员使用这个邮箱，我们已向其发送验证码和登录链接。15 分钟内有效。",
+    "如果 {office} 有成员使用这个邮箱，我们已向其发送验证码。15 分钟内有效。",
   "preAuth.emailLink.back": "返回登录页",
   "preAuth.spentLink.askOwner": "请向办公室所有者索取新链接。",
   "preAuth.spentLink.homeScreen":
@@ -4598,15 +4598,10 @@ export const zh: Catalog = {
   "preAuth.login.homeScreenApp":
     "登录链接会在 Safari 中打开，而不是在此应用中。请先在 Safari 中打开链接，然后删除此图标，再从 Safari 将 Isomux 重新添加到主屏幕。",
   "preAuth.login.haveCode": "我有验证码",
-  "preAuth.emailCode.signInHere": "在此浏览器中登录",
-  "preAuth.emailCode.goBack":
-    "你是在主屏幕上的 Isomux 应用中发起的请求吗？请回到该应用并输入此验证码：",
   "preAuth.emailCode.refused":
     "此验证码无效。请输入最新邮件中的验证码，或重新获取。",
   "preAuth.emailCode.submit": "登录",
   "preAuth.emailCode.label": "邮件中的验证码",
-  "preAuth.emailLinkError.expired": "登录链接已过期",
-  "preAuth.emailLinkError.consumed": "登录链接已被使用",
   "preAuth.login.title": "登录",
   "preAuth.login.openInvite": "打开邀请链接，在此设备上登录。",
   "preAuth.login.alreadySignedIn":

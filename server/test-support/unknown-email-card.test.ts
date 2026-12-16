@@ -15,9 +15,6 @@
 //   - a card closes when its owner dismisses it, when a member holds its
 //     address, or when its side entry is 30 days old; the side entry goes
 //     with the last card; boot drops what has no card;
-//   - memberEmail.sendSignInLink mails a never-signed-in member a 3-day owner
-//     link bound to the address: it confirms on accept, dies on an address
-//     change, and a stale one is neither accepted nor extended;
 //   - the HMAC key stays out of backups and moves; the seen file holds no
 //     plain hash of the address.
 //
@@ -36,12 +33,6 @@ import {
 } from "fs";
 import { join } from "path";
 import type { TestServer, SeededIdentity } from "./harness.ts";
-import { INVITE_TTL_MS, listInvites, mintInvite, peekInvite } from "../auth.ts";
-import {
-  addressHash,
-  getMemberEmail,
-  setMemberEmail,
-} from "../mail/member-emails.ts";
 import { runEmailSignInJob } from "../mail/email-sign-in.ts";
 import {
   noteUnknownEmail,
@@ -53,12 +44,10 @@ import {
   _testSetUnknownEmailClock,
 } from "../mail/unknown-email.ts";
 import * as managers from "../office-managers.ts";
-import { setMailTransportForTest } from "../mail/mail-send.ts";
 import { BACKUP_EXCLUSIONS } from "../backup-exclusions.ts";
 import { MOVE_BOUND_UNITS } from "../office-move-scope.ts";
 import { getAgentTokenRaw } from "../identity/tokens.ts";
 import { getUserByName, setUserRole } from "../users.ts";
-import { inThePast } from "./member-link.ts";
 import type { AskMemberWire } from "../../shared/types.ts";
 import {
   sent,
@@ -68,12 +57,8 @@ import {
   setEmail,
   setSwitch,
   readSwitch,
-  tokenOf,
-  mailsTo,
-  acceptForm,
   wallAndWait,
   office,
-  confirmedMember,
   pendingMember,
 } from "./email-sign-in-fixture.ts";
 
@@ -133,13 +118,6 @@ async function secondOwner(srv: TestServer): Promise<SeededIdentity> {
   const olga = await srv.seedMember("Olga");
   setUserRole("Olga", "owner");
   return { ...olga, role: "owner" };
-}
-
-function sendLink(srv: TestServer, who: SeededIdentity, name: string) {
-  return api(srv, `/api/users/${encodeURIComponent(name)}/email/sign-in-link`, {
-    method: "POST",
-    session: who.rawSessionId,
-  });
 }
 
 // Every file under the state root except the mail dir, recursively.
@@ -570,159 +548,5 @@ describe("unknown email: when a card closes", () => {
     );
     next = await next.restart();
     expect(sideStore()).not.toContain(STRANGER_LOCAL);
-  });
-});
-
-describe("unknown email: Create member mails a sign-in link", () => {
-  it("mails a 3-day owner link to the address; it signs in and confirms; the cards are closed", async () => {
-    const { srv, owner } = await office();
-    await unknown(STRANGER);
-    expect((await openCards(srv, owner)).length).toBe(1);
-    const id = await pendingMember(srv, owner, "Neo", STRANGER);
-    sent.length = 0;
-    const r = await sendLink(srv, owner, "Neo");
-    expect(r.status).toBe(200);
-    expect(r.body).toEqual({ sentTo: STRANGER });
-    const mails = mailsTo(STRANGER, "invite");
-    expect(mails.length).toBe(1);
-    expect(sent.length).toBe(1);
-    const token = tokenOf(mails[0]);
-    const row = listInvites().find((i) => i.username === "Neo");
-    expect(row?.kind).toBe("owner");
-    expect(row!.expiresAt - row!.createdAt).toBe(INVITE_TTL_MS);
-    expect(row?.createdBy).toBe("Morgan");
-    expect(await openCards(srv, owner)).toEqual([]);
-
-    const res = await acceptForm(srv, token);
-    expect(res.headers.get("set-cookie")).toBeTruthy();
-    expect(getMemberEmail(id)?.confirmedAt).toEqual(expect.any(Number));
-    expect(getUserByName("Neo")?.pendingSignIn).toBeFalsy();
-  });
-
-  it("an address change kills the mailed link; a plain owner link survives it", async () => {
-    const { srv, owner } = await office();
-    await pendingMember(srv, owner, "Neo", STRANGER);
-    sent.length = 0;
-    expect((await sendLink(srv, owner, "Neo")).status).toBe(200);
-    const token = tokenOf(mailsTo(STRANGER, "invite")[0]);
-    await setEmail(srv, owner, "Neo", "neo@example.com");
-    expect("error" in peekInvite(token)).toBe(true);
-    expect(listInvites().some((i) => i.username === "Neo")).toBe(false);
-
-    // A link made without an address is not bound to one.
-    const neo = getUserByName("Neo")!;
-    const plain = await mintInvite({
-      userId: neo.id,
-      createdBy: "Morgan",
-      kind: "owner",
-      ttlMs: INVITE_TTL_MS,
-      callerSessionIdHash: null,
-    });
-    if (!plain.ok) throw new Error("mint");
-    await setEmail(srv, owner, "Neo", "neo2@example.com");
-    expect("error" in peekInvite(plain.rawToken)).toBe(false);
-  });
-
-  it("a link whose address no longer matches is not accepted, and an expired one is not extended or offered for renewal", async () => {
-    const { srv, owner } = await office();
-    // Two members: a new owner link replaces the member's earlier one.
-    const id = await pendingMember(srv, owner, "Neo", STRANGER);
-    const ivy = await pendingMember(srv, owner, "Ivy", "ivy@unlisted.example");
-    const live = await mintInvite({
-      userId: id,
-      createdBy: "Morgan",
-      kind: "owner",
-      ttlMs: INVITE_TTL_MS,
-      addressHash: addressHash(STRANGER),
-      callerSessionIdHash: null,
-    });
-    if (!live.ok) throw new Error("mint");
-    const expired = await inThePast(INVITE_TTL_MS + 60_000, async () => {
-      const m = await mintInvite({
-        userId: ivy,
-        createdBy: "Morgan",
-        kind: "owner",
-        ttlMs: INVITE_TTL_MS,
-        addressHash: addressHash("ivy@unlisted.example"),
-        callerSessionIdHash: null,
-      });
-      if (!m.ok) throw new Error("mint");
-      return m;
-    });
-    // The control: before the move both links are good.
-    expect("error" in peekInvite(live.rawToken)).toBe(false);
-    const prefix = expired.invite.tokenPrefix;
-    const extendable = () =>
-      listInvites().find((i) => i.tokenPrefix === prefix)?.extendable === true;
-    expect(extendable()).toBe(true);
-    // Moved without the route's revoke, as a stale row on disk would be.
-    setMemberEmail(id, "neo@example.com");
-    setMemberEmail(ivy, "ivy2@unlisted.example");
-    expect(extendable()).toBe(false);
-    expect("error" in peekInvite(live.rawToken)).toBe(true);
-
-    const res = await acceptForm(srv, live.rawToken);
-    expect(res.headers.get("set-cookie")).toBeNull();
-    expect(getUserByName("Neo")?.pendingSignIn).toBe(true);
-
-    const ext = await api(srv, `/api/invites/${prefix}/extend`, {
-      method: "POST",
-      session: owner.rawSessionId,
-    });
-    expect(ext.status).toBeGreaterThanOrEqual(400);
-    const page = await srv.http(`/i/${expired.rawToken}`, {
-      redirect: "manual",
-    });
-    expect(await page.text()).not.toContain('action="/auth/invite-renewal"');
-  });
-
-  it("refuses a member who signed in before, a member with no email, no mail and no Public URL; a failed send is 502", async () => {
-    const { srv, owner } = await office();
-    await confirmedMember(srv, owner, "Pia", "pia@example.com");
-    const pia = await sendLink(srv, owner, "Pia");
-    expect(pia.status).toBe(409);
-    expect(code(pia)).toBe("already_signed_in");
-
-    const made = await api(srv, "/api/users", {
-      method: "POST",
-      session: owner.rawSessionId,
-      body: { name: "Bo", role: "member" },
-    });
-    expect(made.status).toBeLessThan(300);
-    const bo = await sendLink(srv, owner, "Bo");
-    expect(bo.status).toBe(409);
-    expect(code(bo)).toBe("no_email");
-
-    await pendingMember(srv, owner, "Neo", STRANGER);
-    setMailTransportForTest(async () => {
-      throw new Error("smtp down");
-    });
-    const failed = await sendLink(srv, owner, "Neo");
-    expect(failed.status).toBe(502);
-    expect(code(failed)).toBe("mail_failed");
-    // Nobody got the link: it is taken back, so the member's own sign-in
-    // link button shows again.
-    expect(listInvites().some((i) => i.username === "Neo")).toBe(false);
-
-    expect(
-      (
-        await api(srv, "/api/mail-settings", {
-          method: "DELETE",
-          session: owner.rawSessionId,
-        })
-      ).status,
-    ).toBeLessThan(300);
-    const noMail = await sendLink(srv, owner, "Neo");
-    expect(noMail.status).toBe(409);
-    expect(code(noMail)).toBe("mail_not_set_up");
-  });
-
-  it("refuses without a Public URL", async () => {
-    const { srv, owner } = await office({ publicUrl: false });
-    await pendingMember(srv, owner, "Neo", STRANGER);
-    const r = await sendLink(srv, owner, "Neo");
-    expect(r.status).toBe(409);
-    expect(code(r)).toBe("public_url_needed");
-    expect(sent).toEqual([]);
   });
 });

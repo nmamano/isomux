@@ -6,8 +6,8 @@
 // memberName, officeName, token, language}. The relay renders the mail from
 // its own copy of the office's templates (mail-relay-templates.ts) and builds
 // the link from the office's own hostname (the instance row), never from the
-// request. So a key can do no more than mail its own office's /i/ link to an
-// address, up to MAIL_RELAY_DAILY_CAP a day (and all offices together up to
+// request. So a key can do no more than mail its own office's address or /i/
+// link to an address, up to MAIL_RELAY_DAILY_CAP a day (and all offices together up to
 // MAIL_RELAY_TOTAL_DAILY_CAP: the relay shares the Resend account's free-plan
 // quota of 100 a day with cloud sign-in).
 //
@@ -40,9 +40,10 @@ export const MAIL_RELAY_TOTAL_DAILY_CAP = 50;
 export const MAIL_RELAY_FIELD_MAX = 100;
 /** Longest name the mail shows, after sanitizeRelayName. */
 export const MAIL_RELAY_NAME_MAX = 60;
-/** The relay's kinds. "email-code" is the office's sign-in mail (task
- * f483767d); "email" is the link-only sign-in mail of offices from before the
- * code, and of an office whose "email-code" this relay refused. */
+/** The relay's kinds. "email-code" is the office's sign-in mail: the code
+ * only (task c87cb819). "invite-code" is the office's invite: the office
+ * address, where the person signs in with their email and a code. "email" and
+ * "invite" are the link mails of offices from before task c87cb819. */
 export const MAIL_RELAY_KINDS = [
   "email",
   "email-code",
@@ -50,9 +51,11 @@ export const MAIL_RELAY_KINDS = [
   "notice",
   "test",
   "invite",
+  "invite-code",
 ] as const;
 export type MailRelayKind = (typeof MAIL_RELAY_KINDS)[number];
-/** The kinds that carry a link, so a token. The others must not have one. */
+/** The kinds that carry a token. The others must not have one. An
+ * "email-code" mail shows only the code derived from its token. */
 export const MAIL_RELAY_LINK_KINDS: readonly MailRelayKind[] = [
   "email",
   "email-code",
@@ -215,17 +218,40 @@ export function checkRelayBody(body: unknown): RelayMailRequest | null {
 }
 
 /**
- * The office link: https://<hostname>/i/<token>, only when `hostname` is
- * exactly one label under MAIL_RELAY_OFFICE_DOMAIN (the control plane's copy
- * of the office's isHostedOfficeOrigin). Else null.
+ * The office address: https://<hostname>/, only when `hostname` is exactly
+ * one label under MAIL_RELAY_OFFICE_DOMAIN (the control plane's copy of the
+ * office's isHostedOfficeOrigin). Else null.
  */
-export function relayLink(hostname: string, token: string): string | null {
+export function relayOfficeAddress(hostname: string): string | null {
   const suffix = `.${MAIL_RELAY_OFFICE_DOMAIN}`;
   if (!hostname.endsWith(suffix)) return null;
   const label = hostname.slice(0, -suffix.length);
   if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) return null;
-  if (!MAIL_RELAY_TOKEN_SHAPE.test(token)) return null;
-  return `https://${hostname}/i/${token}`;
+  return `https://${hostname}/`;
+}
+
+/** The office link: https://<hostname>/i/<token>, for a hostname
+ * relayOfficeAddress takes and a token of MAIL_RELAY_TOKEN_SHAPE. Else null. */
+export function relayLink(hostname: string, token: string): string | null {
+  const address = relayOfficeAddress(hostname);
+  if (!address || !MAIL_RELAY_TOKEN_SHAPE.test(token)) return null;
+  return `${address}i/${token}`;
+}
+
+/** The {link} of a checked request's mail from this hostname: the office
+ * address for "invite-code", none for "email-code" (the code only), the /i/
+ * link for the other token kinds, none for the rest. undefined when the
+ * hostname (or the token) is not one a link may use. */
+function relayLinkFor(
+  req: RelayMailRequest,
+  hostname: string,
+): string | null | undefined {
+  if (req.kind === "invite-code")
+    return relayOfficeAddress(hostname) ?? undefined;
+  if (req.token === null) return null;
+  const link = relayLink(hostname, req.token);
+  if (!link) return undefined;
+  return req.kind === "email-code" ? null : link;
 }
 
 const PLACEHOLDER = /\{(\w+)\}/g;
@@ -331,7 +357,7 @@ async function takeDailyMail(
 /**
  * One relay call, after the route's limiters: the key (an active row whose
  * office is still served, the certificate renew route's test), then the body,
- * then the link from the instance hostname, then the daily caps (the
+ * then the link or address from the instance hostname, then the daily caps (the
  * relay-wide one, then the office's, counted in mail_relay_days at
  * store.now()'s UTC day), then one send. A refused send still
  * counts against the cap. Logs the instance, the kind, the recipient's
@@ -347,15 +373,12 @@ export async function relayMail(
   if (!office) return { ok: false, reason: "bad_key" };
   const req = checkRelayBody(body);
   if (!req) return { ok: false, reason: "bad_request" };
-  let link: string | null = null;
-  if (req.token !== null) {
-    link = relayLink(office.name, req.token);
-    if (!link) {
-      console.error(
-        `[mail-relay] ${office.id}: the office's hostname is not an office address; nothing sent`,
-      );
-      return { ok: false, reason: "bad_request" };
-    }
+  const link = relayLinkFor(req, office.name);
+  if (link === undefined) {
+    console.error(
+      `[mail-relay] ${office.id}: the office's hostname is not an office address; nothing sent`,
+    );
+    return { ok: false, reason: "bad_request" };
   }
   const taken = await takeDailyMail(store, office.id);
   if (taken !== "taken") {

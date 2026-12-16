@@ -2883,8 +2883,8 @@ export interface EmailSignInReq {
   notifyUnknown?: boolean;
 }
 // POST /api/users/:username/email/sign-in-link (part 4) - an office owner
-// mails a member who never signed in a 3-day sign-in link, to the member's
-// address. No body.
+// mails a member who never signed in the office address, where they sign in
+// with their email and a code (task c87cb819). No body.
 export interface MemberSignInLinkRes {
   sentTo: string;
 }

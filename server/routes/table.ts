@@ -2986,9 +2986,10 @@ export const API_ROUTES: readonly RouteDef[] = [
     auth: cap("invite:manage", "officeOwner"),
     emits: ["invites_list"],
   }),
-  // Part 4: mail a member who never signed in a 3-day sign-in link, to their
-  // address (Email sign-in link on the member's Sign-in part, task 64653ac7).
-  // invite:manage, as minting a sign-in link.
+  // Part 4: mail a member who never signed in the office address, where they
+  // sign in with their email and a code (Email sign-in steps on the member's
+  // Sign-in part, tasks 64653ac7, c87cb819). invite:manage, as minting a
+  // sign-in link.
   defineRoute<void, MemberSignInLinkRes>({
     opId: "memberEmail.sendSignInLink",
     audit: { owner: "executor", targets: resourceTargets },

@@ -10,33 +10,32 @@
 //     the address, and sets no cookie but a new pending one;
 //   - nothing that depends on a match runs before the answer is returned;
 //   - the wall matches a confirmed address, and an unconfirmed one only of a
-//     member who never signed in; the link is built from the configured
-//     Public URL, works once for 15 minutes, signs in the browser that opens
-//     it, and confirms a never-signed-in member's address (before the first
-//     sign-in mark clears);
-//   - a new wall link replaces only the member's earlier wall link; a changed
+//     member who never signed in; the mail carries no link (task c87cb819);
+//     the code works once for 15 minutes, signs in the browser that asked,
+//     and when the confirm cannot be saved the member is still signed in and
+//     stays matchable;
+//   - a new wall row replaces only the member's earlier wall row; a changed
 //     or moved address kills it;
 //   - the per-client limit applies on the box and per forwarded client behind
 //     a declared proxy, and is skipped behind an undeclared one;
 //   - the office day cap counts sent mails only and pages once;
-//   - an expired wall link offers no renewal and points back to the wall;
-//   - the wall's button, the answer and the expired or spent link's page
-//     wear the sign-in page's look (task 68588658).
+//   - the wall's button wears the sign-in page's look (task 68588658).
 //
 // Seam: startTestServer() with a configured Public URL, the mail transport
 // replaced by a capture, the limits clock injected. Zero LLM.
 
-import { describe, it, expect, afterEach, setSystemTime } from "bun:test";
+import { describe, it, expect, afterEach } from "bun:test";
 import { chmodSync } from "fs";
 import type { TestServer } from "./harness.ts";
 import {
   emailCodeCookieName,
   listActiveSessionsForUserId,
   mintInvite,
-  peekInvite,
+  sessionCookieName,
   INVITE_TTL_MS,
   SELF_INVITE_TTL_MS,
 } from "../auth.ts";
+import { emailCodeOf } from "../mail/email-code.ts";
 import {
   getMemberEmail,
   setMemberEmail,
@@ -55,7 +54,6 @@ import {
 } from "../mail/email-sign-in.ts";
 import { officeDayCap } from "../mail/email-sign-in-limits.ts";
 import { getUserByName } from "../users.ts";
-import { translatorFor } from "../../shared/i18n/translate.ts";
 import {
   sent,
   MIN,
@@ -78,45 +76,37 @@ import {
   confirmedMember,
   pendingMember,
   emailRowsOf,
+  pendingOf,
+  postCode,
+  wallRowLive,
+  wallTokenOf,
 } from "./email-sign-in-fixture.ts";
 
 afterEach(resetEmailFixture);
 
-const en = translatorFor("en").t;
 // A pending-cookie hash for the job's direct calls (task f483767d).
 const PENDING = "a".repeat(64);
 
 const styleOf = (html: string) => html.match(/<style>[\s\S]*?<\/style>/)?.[0];
-const h1Of = (html: string) => html.match(/<h1>([\s\S]*?)<\/h1>/)?.[1];
 
-// A pre-auth page in the sign-in page's frame: the wall's stylesheet, the
-// backdrop, and a card. Returns what the card holds.
-async function signInCard(srv: TestServer, html: string): Promise<string> {
-  expect(styleOf(html)).toBe(styleOf(await wallPage(srv)));
-  expect(html).toMatch(/<div class="login-bg" aria-hidden="true"><\/div>/);
-  const card = html.match(/<main class="card">([\s\S]*?)<\/main>/);
-  expect(card).not.toBeNull();
-  return card![1];
-}
+// The answer signed a browser in: it sets a session cookie.
+const signsIn = (res: Response) =>
+  res.headers
+    .getSetCookie()
+    .some((c) => c.startsWith(`${sessionCookieName()}=`) && !/=;/.test(c));
 
-// The page of a wall link that can no longer sign in: the sign-in page's
-// look and tab title, a heading for the reason, the way back to the wall, and
-// nothing of the invite page.
-async function expectEmailLinkError(
+// Ask on the wall for `email` and wait for the job; the browser's pending
+// cookie and the code of the newest sign-in mail to `email`.
+async function askCode(
   srv: TestServer,
-  res: Response,
-  heading: "preAuth.emailLinkError.expired" | "preAuth.emailLinkError.consumed",
-) {
-  expect(res.status).toBe(410);
-  const html = await res.text();
-  const card = await signInCard(srv, html);
-  expect(h1Of(card)).toBe(en(heading));
-  // Email sign-in is live in these cases: the wall's email form, in the card
-  // (task f483767d), so a new mail is one step away.
-  expect(hasEmailForm(card)).toBe(true);
-  expect(html).toContain(`- ${en("preAuth.login.title")}</title>`);
-  expect(html).not.toContain(en("preAuth.inviteError.heading"));
-  expect(html).not.toContain('action="/auth/invite-renewal"');
+  email: string,
+  opts: { headers?: Record<string, string> } = {},
+): Promise<{ pending: string; token: string; code: string }> {
+  const res = await wallAndWait(srv, email, opts);
+  const mails = mailsTo(email, "signIn");
+  expect(mails.length).toBeGreaterThan(0);
+  const token = wallTokenOf(mails[mails.length - 1]);
+  return { pending: pendingOf(res), token, code: emailCodeOf(token) };
 }
 
 describe("email sign-in: the office switch", () => {
@@ -360,42 +350,34 @@ describe("email sign-in: the answer", () => {
   });
 });
 
-describe("email sign-in: the link", () => {
-  it("comes from the configured Public URL, lasts 15 minutes, signs in the opening browser once, as an email session", async () => {
+describe("email sign-in: the code", () => {
+  it("the mail has no link, the row lasts 15 minutes, and the code signs in the asking browser once, as an email session", async () => {
     const { srv, owner } = await office();
     const pia = await confirmedMember(srv, owner, "Pia", "pia@example.com");
-    await wallAndWait(srv, "pia@example.com", {
+    const { pending, token, code } = await askCode(srv, "pia@example.com", {
       headers: { "X-Forwarded-Host": "evil.example", Host: "evil.example" },
     });
     const mail = mailsTo("pia@example.com", "signIn")[0];
-    expect(mail).toBeDefined();
-    const token = tokenOf(mail);
-    expect(mail.vars.link).not.toContain("evil.example");
+    expect(mail.text).not.toContain("evil.example");
+    expect(mail.text).not.toMatch(/https?:\/\//);
 
     const row = emailRowsOf("Pia")[0];
     expect(row.expiresAt - row.createdAt).toBe(EMAIL_LINK_TTL_MS);
     expect(EMAIL_LINK_TTL_MS).toBe(15 * MIN);
     expect(row.extendable).toBeUndefined();
 
-    // Another member's browser cannot take it.
-    const ana = await srv.seedMember("Ana");
-    const refused = await acceptForm(srv, token, ana.rawSessionId);
-    expect(refused.headers.get("set-cookie")).toBeNull();
-    expect(isLive(token)).toBe(true);
-
     const before = listActiveSessionsForUserId(pia.id).length;
-    const res = await acceptForm(srv, token);
+    const res = await postCode(srv, code, pending);
     expect(res.status).toBe(302);
-    expect(res.headers.get("set-cookie")).toBeTruthy();
+    expect(signsIn(res)).toBe(true);
     const sessions = listActiveSessionsForUserId(pia.id);
     expect(sessions.length).toBe(before + 1);
     expect(sessions.some((s) => s.source === "email")).toBe(true);
-    expect(peekInvite(token)).toMatchObject({ error: "consumed" });
-    const again = await acceptForm(srv, token);
-    expect(again.headers.get("set-cookie")).toBeNull();
+    expect(wallRowLive(token)).toBe(false);
+    expect(signsIn(await postCode(srv, code, pending))).toBe(false);
   });
 
-  it("a new wall link replaces the member's earlier one and leaves their New device and owner links", async () => {
+  it("a new wall row replaces the member's earlier one and leaves their New device and owner links", async () => {
     const { srv, owner } = await office();
     const pia = await confirmedMember(srv, owner, "Pia", "pia@example.com");
     const self = await mintInvite({
@@ -414,28 +396,21 @@ describe("email sign-in: the link", () => {
     });
     if (!self.ok || !ownerLink.ok) throw new Error("mint");
 
-    await wallAndWait(srv, "pia@example.com");
-    const first = tokenOf(mailsTo("pia@example.com", "signIn")[0]);
+    const first = await askCode(srv, "pia@example.com");
     _testSetEmailLinkClock(() => Date.now() + 2 * MIN);
-    await wallAndWait(srv, "pia@example.com");
-    const mails = mailsTo("pia@example.com", "signIn");
-    expect(mails.length).toBe(2);
-    const second = tokenOf(mails[1]);
+    const second = await askCode(srv, "pia@example.com");
+    expect(mailsTo("pia@example.com", "signIn").length).toBe(2);
 
-    expect(peekInvite(first)).toEqual({ error: "not_found" });
-    expect(isLive(second)).toBe(true);
+    expect(wallRowLive(first.token)).toBe(false);
+    expect(wallRowLive(second.token)).toBe(true);
     expect(isLive(self.rawToken)).toBe(true);
     expect(isLive(ownerLink.rawToken)).toBe(true);
   });
 
   it("an owner signs in by email too", async () => {
     const { srv } = await office();
-    await wallAndWait(srv, "morgan@example.com");
-    const res = await acceptForm(
-      srv,
-      tokenOf(mailsTo("morgan@example.com", "signIn")[0]),
-    );
-    expect(res.headers.get("set-cookie")).toBeTruthy();
+    const { pending, code } = await askCode(srv, "morgan@example.com");
+    expect(signsIn(await postCode(srv, code, pending))).toBe(true);
   });
 });
 
@@ -450,62 +425,45 @@ describe("email sign-in: which addresses match", () => {
     expect(emailRowsOf("Pia")).toEqual([]);
   });
 
-  it("a never-signed-in member's address matches; the link signs them in and confirms it", async () => {
-    const { srv, owner } = await office();
-    const id = await pendingMember(srv, owner, "Neo", "neo@example.com");
-    await wallAndWait(srv, "neo@example.com");
-    const token = tokenOf(mailsTo("neo@example.com", "signIn")[0]);
-    const res = await acceptForm(srv, token);
-    expect(res.headers.get("set-cookie")).toBeTruthy();
-    expect(getMemberEmail(id)?.confirmedAt).toEqual(expect.any(Number));
-    expect(getUserByName("Neo")?.pendingSignIn).toBeFalsy();
-  });
-
   it("when the confirm cannot be saved, the member is signed in and stays matchable", async () => {
     const { srv, owner } = await office();
     const id = await pendingMember(srv, owner, "Neo", "neo@example.com");
-    await wallAndWait(srv, "neo@example.com");
-    const token = tokenOf(mailsTo("neo@example.com", "signIn")[0]);
+    const { pending, code } = await askCode(srv, "neo@example.com");
     chmodSync(MAIL_DIR, 0o500); // the confirm write fails
     let res: Response;
     try {
-      res = await acceptForm(srv, token, undefined, { language: "es" });
+      res = await postCode(srv, code, pending);
     } finally {
       chmodSync(MAIL_DIR, 0o700);
     }
-    expect(res.headers.get("set-cookie")).toBeTruthy();
+    expect(signsIn(res)).toBe(true);
     expect(getMemberEmail(id)?.confirmedAt).toBeNull();
     expect(getUserByName("Neo")?.pendingSignIn).toBe(true);
-    // The language picked on the accept page is kept anyway.
-    expect(getUserByName("Neo")?.language).toBe("es");
     // Still matchable: a new wall request mails a new link.
     _testSetEmailLinkClock(() => Date.now() + 2 * MIN);
     await wallAndWait(srv, "neo@example.com");
     expect(mailsTo("neo@example.com", "signIn").length).toBe(2);
   });
 
-  it("a link for an address the member no longer holds is dead", async () => {
+  it("a code for an address the member no longer holds signs nobody in", async () => {
     const { srv, owner } = await office();
     const id = await pendingMember(srv, owner, "Neo", "neo@example.com");
-    await wallAndWait(srv, "neo@example.com");
-    const token = tokenOf(mailsTo("neo@example.com", "signIn")[0]);
+    const { pending, code } = await askCode(srv, "neo@example.com");
     // The store moved under the live row (no route revoked it).
     expect(setMemberEmail(id, "neo@other.example").ok).toBe(true);
-    expect(peekInvite(token)).toEqual({ error: "not_found" });
-    const res = await acceptForm(srv, token);
-    expect(res.headers.get("set-cookie")).toBeNull();
+    expect(signsIn(await postCode(srv, code, pending))).toBe(false);
+    expect(getUserByName("Neo")?.pendingSignIn).toBe(true);
   });
 
-  it("an owner's change of the address removes the wall link from the list and kills it", async () => {
+  it("an owner's change of the address removes the wall row from the list and kills its code", async () => {
     const { srv, owner } = await office();
     await pendingMember(srv, owner, "Neo", "neo@example.com");
-    await wallAndWait(srv, "neo@example.com");
-    const token = tokenOf(mailsTo("neo@example.com", "signIn")[0]);
+    const { pending, code } = await askCode(srv, "neo@example.com");
     expect(emailRowsOf("Neo").length).toBe(1);
     const r = await setEmail(srv, owner, "Neo", "neo2@example.com");
     expect(r.status).toBe(200);
     expect(emailRowsOf("Neo")).toEqual([]);
-    expect(peekInvite(token)).toEqual({ error: "not_found" });
+    expect(signsIn(await postCode(srv, code, pending))).toBe(false);
   });
 });
 
@@ -576,52 +534,5 @@ describe("email sign-in: the office day cap", () => {
     expect(mailsTo("pia@example.com", "signIn").length).toBe(cap);
     expect(pages).toEqual([cap]);
     void pia;
-  });
-});
-
-describe("email sign-in: an expired or spent wall link", () => {
-  it("offers no renewal and points back to the wall", async () => {
-    const { srv, owner } = await office();
-    await confirmedMember(srv, owner, "Pia", "pia@example.com");
-    await wallAndWait(srv, "pia@example.com");
-    const token = tokenOf(mailsTo("pia@example.com", "signIn")[0]);
-    setSystemTime(new Date(Date.now() + EMAIL_LINK_TTL_MS + MIN));
-    expect(peekInvite(token)).toEqual({ error: "expired", emailLink: true });
-    await expectEmailLinkError(
-      srv,
-      await srv.http(`/i/${token}`),
-      "preAuth.emailLinkError.expired",
-    );
-    // Opened before it expired, submitted after.
-    await expectEmailLinkError(
-      srv,
-      await acceptForm(srv, token),
-      "preAuth.emailLinkError.expired",
-    );
-  });
-
-  it("a spent wall link carries the flag; an owner's expired link does not", async () => {
-    const { srv, owner } = await office();
-    const pia = await confirmedMember(srv, owner, "Pia", "pia@example.com");
-    await wallAndWait(srv, "pia@example.com");
-    const token = tokenOf(mailsTo("pia@example.com", "signIn")[0]);
-    await acceptForm(srv, token);
-    expect(peekInvite(token)).toEqual({ error: "consumed", emailLink: true });
-    // Opened again in a browser that is not signed in.
-    await expectEmailLinkError(
-      srv,
-      await srv.http(`/i/${token}`, { redirect: "manual" }),
-      "preAuth.emailLinkError.consumed",
-    );
-
-    const ownerLink = await mintInvite({
-      userId: pia.id,
-      kind: "owner",
-      createdBy: "Morgan",
-      ttlMs: -1000,
-      callerSessionIdHash: null,
-    });
-    if (!ownerLink.ok) throw new Error("mint");
-    expect(peekInvite(ownerLink.rawToken)).toEqual({ error: "expired" });
   });
 });

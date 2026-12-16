@@ -5,8 +5,9 @@
 (* only while its member holds that address, a confirmation confirms the   *)
 (* current address through a link mailed to it, and a signed-in browser    *)
 (* takes no other member's link and only confirms with a confirm link. A   *)
-(* wall link's code signs in only the browser that asked for it, once with *)
-(* the link, and not after a restart (the binding is in memory). The       *)
+(* wall row signs in only through its code, never as a link; the code      *)
+(* signs in only the browser that asked for it, once, and not after a      *)
+(* restart (the binding is in memory). The                                 *)
 (* rules are email.spthy's, with the attacker's knowledge left out: anyone *)
 (* can open any link and use any session at any time, which only adds      *)
 (* traces. See formal/sign-in/README.md.                                   *)
@@ -191,9 +192,10 @@ RevokeSession(s) ==
                  gSignIn, spentAcc, spentConf, supT, killed, bad>>
   /\ UNCHANGED code
 
-(* ---------- Links (email.spthy MintOwnerLink, MintOwnerMailedLink,
-   WallRequest, WallConfirmed, WallFirst). mintInvite drops the member's
-   older rows of the kind. ---------- *)
+(* ---------- Links (email.spthy MintOwnerLink, WallRequest,
+   WallConfirmed, WallFirst). mintInvite drops the member's older rows of
+   the kind. The owner's invite mail carries no link or code, so it is no
+   step. ---------- *)
 
 \* A new row t = nT + 1 of m, kind k, bound to a (or None), mailed to mail.
 NewRow(m, k, a, mail) ==
@@ -219,17 +221,6 @@ MintOwnerLink(s, m) ==
                  killed, clean, bad>>
   /\ UNCHANGED code
 
-\* New member's mailed owner link: to a member who never signed in, bound
-\* to the address and mailed to it.
-MintOwnerMailedLink(m) ==
-  /\ email[m][1] # None /\ ~signedIn[m]
-  /\ NewRow(m, "owner", email[m][1], email[m][1])
-  /\ Mark("mintOwnerMailed")
-  /\ UNCHANGED <<email, signedIn, sess, wall, claimed, brM, brCookie, nS, nB,
-                 sessFor, addrOf, confSince, gSignIn, spentAcc, spentConf,
-                 killed, clean, bad>>
-  /\ UNCHANGED code
-
 \* POST /auth/email-link: anyone, any address, from a browser (a new one
 \* or one the run has); the answer sets a new pending cookie in it
 \* (handleEmailLinkRequest).
@@ -248,8 +239,9 @@ WallRequest(a, who) ==
                  bind, rowAsk, epoch, rowEpoch, ghost>>
 
 \* The mail job: a member holds the address, confirmed (WallConfirmed) or
-\* never signed in (WallFirst); an email row bound to it, mailed to it. The
-\* row's code binding holds the request's pending value (mintInvite).
+\* never signed in (WallFirst); an email row bound to it, its code mailed
+\* to it. The row's code binding holds the request's pending value
+\* (mintInvite).
 WallMint(a, p, m) ==
   /\ <<a, p>> \in wall /\ email[m][1] = a
   /\ email[m][2] \/ ~signedIn[m]
@@ -308,15 +300,18 @@ Conflict(b, m) ==
   LiveSess(brCookie[b]) /\ brM[b] # m /\ "noConflictCheck" \notin Bugs
 SignedInAs(b, m) == LiveSess(brCookie[b]) /\ brM[b] = m
 
-\* acceptInvite on row x: unbound, or bound to the member's current address
-\* (addressStillHeld) and usable (emailLinkUsable for an email row). A
-\* confirm row, or any bound row of a member who never signed in, also
-\* confirms the address. A browser keeps one member: one that is signed out
-\* and takes another member's link is a new browser.
+\* acceptInvite on row x: never a wall row (only its code signs in); unbound,
+\* or bound to the member's current address (addressStillHeld). A confirm
+\* row, or any bound row of a member who never signed in, also confirms the
+\* address. A browser keeps one member: one that is signed out and takes
+\* another member's link is a new browser. An owner row bound to an address
+\* comes only from a release before the invite-code mail (mutant
+\* ownerLinkBound mints one): no step here mints it.
 Accept(t, who) ==
   /\ nS < MaxSess
   /\ \E x \in rows :
        /\ x[1] = t
+       /\ x[3] # "email" \/ "linkAcceptsWallRow" \in Bugs
        /\ who = NewBr => nB < MaxBrowsers
        /\ who \in 1..MaxBrowsers =>
             /\ who <= nB /\ ~Conflict(who, x[2])
@@ -326,9 +321,7 @@ Accept(t, who) ==
        /\ LET m == x[2]
               confirming == x[4] # None /\ (x[3] = "confirm" \/ ~signedIn[m])
           IN /\ x[4] # None =>
-                  /\ email[m][1] = x[4] \/ "acceptIgnoresAddress" \in Bugs
-                  /\ confirming \/ x[3] = "owner" \/ email[m][2]
-                     \/ "acceptIgnoresUsable" \in Bugs
+                  email[m][1] = x[4] \/ "acceptIgnoresAddress" \in Bugs
              /\ rows' = IF "acceptKeepsRow" \in Bugs THEN rows ELSE rows \ {x}
              /\ sess' = sess \cup {<<nS + 1, m, x[3]>>}
              /\ signedIn' = [signedIn EXCEPT ![m] = TRUE]
@@ -347,31 +340,21 @@ Accept(t, who) ==
                        /\ brCookie' = [brCookie EXCEPT ![who] = nS + 1]
                        /\ clean' = [clean EXCEPT ![who] = {nS + 1}]
                        /\ UNCHANGED <<brM, nB>>
-             \* link_single_use, confirm_single_use, email_link_matchable,
+             \* link_single_use, confirm_single_use, wall_row_code_only,
              \* confirm_in_signed_in_browser_only_confirms (a browser with a
              \* clean session of m opens m's confirm link: no session).
              /\ bad' = bad \cup UseClaims(x, who)
                   \cup Flag(t \in spentAcc, "linkTwice")
                   \cup Flag(t \in spentConf, "confirmTwice")
-                  \cup Flag(linkFor[t][2] = "email" /\ boundTo[t] # None
-                              /\ ~(addrOf[m] = boundTo[t] /\ confSince[m])
-                              /\ gSignIn[m],
-                            "emailLinkUnmatched")
+                  \cup Flag(linkFor[t][2] = "email", "wallRowAsLink")
                   \cup Flag(who \in 1..MaxBrowsers /\ linkFor[t][2] = "confirm"
                               /\ \E s0 \in clean[who] : sessFor[s0] = m,
                             "confirmMadeSession")
                   \cup (IF confirming THEN ConfirmClaims(x) ELSE {})
              /\ MarkAny({IF who = Anon THEN "acceptAnon"
                          ELSE IF who = NewBr THEN "acceptNew" ELSE "acceptSame"}
-                  \cup (IF x[4] # None THEN {"accept:bound"} ELSE {})
-                  \cup (IF x[3] = "owner" /\ x[4] # None /\ confirming
-                        THEN {"accept:owner:confirming"} ELSE {})
                   \cup (IF who = Anon THEN {}
-                        ELSE {"acceptBrowser:" \o x[3]}
-                             \cup (IF x[3] = "email"
-                                   THEN {IF gSignIn[m] THEN "acceptBrowser:email:signedIn"
-                                         ELSE "acceptBrowser:email:first"}
-                                   ELSE {})))
+                        ELSE {"acceptBrowser:" \o x[3]}))
   /\ spentAcc' = spentAcc \cup {t}
   /\ nS' = nS + 1
   /\ UNCHANGED <<wall, claimed, nT, linkFor, boundTo, mailedTo, addrOf,
@@ -400,9 +383,9 @@ ConfirmOnly(t, b) ==
 \* binding holds b's pending value; the row is a live wall row of the
 \* member's current address, usable as for the link; a browser signed in as
 \* another member gets the conflict page (checked after the code). The
-\* accept is the link's (acceptRow): it spends the row, so code and link
-\* work once together. Anyone may know the code (the attacker's knowledge is
-\* left out); the claims are about the browser and the row.
+\* accept is acceptRow: it spends the row, so the code works once. Anyone
+\* may know the code (the attacker's knowledge is left out); the claims are
+\* about the browser and the row.
 AcceptCode(t, b) ==
   /\ nS < MaxSess /\ b \in 1..nB
   /\ bind[t] # 0
@@ -413,7 +396,7 @@ AcceptCode(t, b) ==
        /\ LET m == x[2]
               confirming == ~signedIn[m]
           IN /\ email[m][1] = x[4] \/ "codeIgnoresAddress" \in Bugs
-             /\ confirming \/ email[m][2]
+             /\ confirming \/ email[m][2] \/ "codeIgnoresUsable" \in Bugs
              /\ rows' = IF "codeKeepsRow" \in Bugs THEN rows ELSE rows \ {x}
              /\ sess' = sess \cup {<<nS + 1, m, "email">>}
              /\ signedIn' = [signedIn EXCEPT ![m] = TRUE]
@@ -426,8 +409,8 @@ AcceptCode(t, b) ==
              /\ brM' = [brM EXCEPT ![b] = m]
              /\ brCookie' = [brCookie EXCEPT ![b] = nS + 1]
              /\ clean' = [clean EXCEPT ![b] = {nS + 1}]
-             \* The claims of a link use, and code_in_asking_browser,
-             \* code_after_restart.
+             \* The claims of a link use, email_link_matchable,
+             \* code_in_asking_browser and code_after_restart.
              /\ bad' = bad \cup UseClaims(x, b)
                   \cup Flag(t \in spentAcc, "linkTwice")
                   \cup Flag(boundTo[t] # None
@@ -440,17 +423,18 @@ AcceptCode(t, b) ==
              /\ MarkAny({"acceptCode",
                          IF gSignIn[m] THEN "acceptCode:signedIn"
                          ELSE "acceptCode:first"})
-  /\ brPend' = [brPend EXCEPT ![b] = 0]
+  \* The answer clears the pending cookie, but a client may keep it and
+  \* send the code again: the spent row is what refuses that.
   /\ spentAcc' = spentAcc \cup {t}
   /\ nS' = nS + 1
   /\ UNCHANGED <<wall, claimed, nT, nB, linkFor, boundTo, mailedTo, addrOf,
-                 spentConf, supT, killed, bind, nP, askedBy, rowAsk, epoch,
-                 rowEpoch>>
+                 spentConf, supT, killed, bind, brPend, nP, askedBy, rowAsk,
+                 epoch, rowEpoch>>
 
 Steps ==
   \/ \E m \in M, a \in Addrs : SetEmail(m, a)
   \/ \E m \in M, a \in Addrs, p \in 1..nP : WallMint(a, p, m)
-  \/ \E m \in M : RemoveEmail(m) \/ MintOwnerMailedLink(m)
+  \/ \E m \in M : RemoveEmail(m)
   \/ \E o \in Owners : Claim(o)
   \/ \E s \in 1..nS : RevokeSession(s)
   \/ \E s \in 1..nS, m \in M : MintOwnerLink(s, m)
@@ -485,9 +469,12 @@ AddressChangeKillsLinks == "addressChangeLink" \notin bad
 \* confirm_current_address: a ConfirmEmail(m, a) confirms the address of m's
 \* last SetEmail.
 ConfirmCurrentAddress == "confirmOtherAddress" \notin bad
-\* email_link_matchable: a wall link bound to a signs in only while m holds
+\* email_link_matchable: a wall row bound to a signs in only while m holds
 \* a and confirmed it since its last SetEmail, or m never signed in.
 EmailLinkMatchable == "emailLinkUnmatched" \notin bad
+\* wall_row_code_only: a wall row never signs in as a link (acceptInvite
+\* refuses it); only its code does.
+WallRowCodeOnly == "wallRowAsLink" \notin bad
 \* confirm_needs_mailbox: a ConfirmEmail(m, a) comes through a link mailed
 \* to a.
 ConfirmNeedsMailbox == "confirmNotMailed" \notin bad
@@ -518,5 +505,5 @@ TypeOK ==
                     "addressBound", "addressChangeLink", "confirmOtherAddress",
                     "emailLinkUnmatched", "confirmNotMailed", "sessionSwap",
                     "confirmMadeSession", "codeOtherBrowser",
-                    "codeAfterRestart"}
+                    "codeAfterRestart", "wallRowAsLink"}
 =============================================================================

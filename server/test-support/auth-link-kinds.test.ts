@@ -25,6 +25,7 @@ import { startTestServer, type TestServer } from "./harness.ts";
 import {
   mintInvite,
   acceptInvite,
+  acceptEmailCode,
   peekInvite,
   listInvites,
   revokeInvitesForUser,
@@ -45,6 +46,8 @@ import {
   getMemberEmail,
   setMemberEmail,
 } from "../mail/member-emails.ts";
+import { emailCodeOf } from "../mail/email-code.ts";
+import { newPendingValue, pendingHashOf } from "../email-code-cookie.ts";
 import type { InviteKind, SessionSource } from "../../shared/types.ts";
 
 const KINDS: readonly InviteKind[] = ["owner", "self", "email", "confirm"];
@@ -143,6 +146,12 @@ function isLive(rawToken: string): boolean {
   return !("error" in peekInvite(rawToken));
 }
 
+// The row is unspent and live, for every kind (a wall row never peeks: /i/
+// does not open it, task c87cb819).
+function rowLive(rawToken: string): boolean {
+  return listed(rawToken.slice(0, 8)) !== undefined;
+}
+
 function sessionOf(userId: string, rawSessionId: string) {
   return listActiveSessionsForUserId(userId).find(
     (s) => s.sessionPrefix === rawSessionId.slice(0, 8),
@@ -165,15 +174,15 @@ describe("auth/link kinds: a mint replaces only the member's rows of its own kin
     for (const kind of KINDS)
       current.set(kind, (await mint(dan, kind)).rawToken);
     // Enabling state: the member holds one live link of every kind at once.
-    for (const kind of KINDS) expect(isLive(current.get(kind)!)).toBe(true);
+    for (const kind of KINDS) expect(rowLive(current.get(kind)!)).toBe(true);
 
     for (const kind of KINDS) {
       const older = current.get(kind)!;
       const fresh = (await mint(dan, kind)).rawToken;
-      expect(peekInvite(older)).toEqual({ error: "not_found" });
-      expect(isLive(fresh)).toBe(true);
+      expect({ kind, older: rowLive(older) }).toEqual({ kind, older: false });
+      expect(rowLive(fresh)).toBe(true);
       for (const other of KINDS)
-        if (other !== kind) expect(isLive(current.get(other)!)).toBe(true);
+        if (other !== kind) expect(rowLive(current.get(other)!)).toBe(true);
       current.set(kind, fresh);
     }
   });
@@ -438,12 +447,11 @@ describe("auth/link kinds: the revoke cascade stays inside a kind", () => {
     const tokens = [];
     for (const kind of KINDS) tokens.push((await mint(dan, kind)).rawToken);
     const other = await mint(eve, "self", { ttlMs: SELF_INVITE_TTL_MS });
-    for (const t of tokens) expect(isLive(t)).toBe(true);
+    for (const t of tokens) expect(rowLive(t)).toBe(true);
 
     await revokeInvitesForUser({ id: dan, name: "Dan" });
-    for (const t of tokens)
-      expect(peekInvite(t)).toEqual({ error: "not_found" });
-    expect(isLive(other.rawToken)).toBe(true);
+    for (const t of tokens) expect(rowLive(t)).toBe(false);
+    expect(rowLive(other.rawToken)).toBe(true);
   });
 });
 
@@ -469,8 +477,29 @@ describe("auth/link kinds: a session records how it was signed in", () => {
     ];
     for (const c of cases) {
       const id = memberId(c.name);
-      const link = await mint(id, c.kind, { createdBy: c.createdBy });
-      const a = await acceptOk(link.rawToken);
+      // A wall row signs in only by its code, in the browser that asked.
+      const pending = newPendingValue();
+      const link =
+        c.kind === "email"
+          ? await mintInvite({
+              userId: id,
+              kind: "email",
+              createdBy: null,
+              ttlMs: INVITE_TTL_MS,
+              addressHash: confirmableHash(id),
+              callerSessionIdHash: null,
+              pendingHash: pendingHashOf(pending),
+            })
+          : await mint(id, c.kind, { createdBy: c.createdBy });
+      if ("ok" in link && !link.ok) throw new Error("mint");
+      const a =
+        c.kind === "email"
+          ? await acceptEmailCode(pending, emailCodeOf(link.rawToken), {
+              userAgent: "test",
+              sessionUserId: null,
+            })
+          : await acceptOk(link.rawToken);
+      if (!a.ok) throw new Error(`accept failed: ${a.error}`);
       expect({
         name: c.name,
         source: sessionOf(id, a.rawSessionId)?.source,

@@ -717,10 +717,6 @@ export function peekInvite(rawToken: string):
   | InvitePeek
   | {
       error: "not_found" | "consumed" | "expired" | "owner_exists";
-      // An expired or spent link from the wall's email field: its page points
-      // back to the wall. Only this flag, never the kind, so nothing else
-      // branches on a peek error by kind.
-      emailLink?: true;
       // Any error of a confirm row: its page never says invite.
       confirmLink?: true;
     } {
@@ -730,13 +726,15 @@ export function peekInvite(rawToken: string):
   const invite = invites!.get(hash);
   if (!invite) return { error: "not_found" };
   if (!safeHashEq(invite.tokenHash, hash)) return { error: "not_found" };
-  const emailFlag = invite.kind === "email" ? { emailLink: true as const } : {};
+  // A wall row is never a link: no mail carries its token, and only its
+  // code signs in (acceptEmailCode). Live, spent or expired, it reads as a
+  // token no row holds.
+  if (invite.kind === "email") return { error: "not_found" };
   const confirmFlag =
     invite.kind === "confirm" ? { confirmLink: true as const } : {};
-  if (invite.consumed)
-    return { error: "consumed", ...emailFlag, ...confirmFlag };
+  if (invite.consumed) return { error: "consumed", ...confirmFlag };
   if (invite.expiresAt < Date.now())
-    return { error: "expired", ...emailFlag, ...confirmFlag };
+    return { error: "expired", ...confirmFlag };
   // Render the same stale-invite error the accept path would. peekInvite
   // doesn't take the mutex; acceptInvite is the authoritative gate. This
   // check is for UX, not safety.
@@ -747,8 +745,6 @@ export function peekInvite(rawToken: string):
   if (invite.kind === "confirm" && !confirm)
     return { error: "not_found", ...confirmFlag };
   if (!addressStillHeld(invite)) return { error: "not_found", ...confirmFlag };
-  if (invite.kind === "email" && !emailLinkUsable(invite, target))
-    return { error: "not_found" };
   return {
     ...(confirm ? { confirm } : {}),
     ...(invite.language ? { language: invite.language } : {}),
@@ -986,6 +982,8 @@ export async function acceptInvite(
     // accepted via prefix matching in the future.
     if (!safeHashEq(invite.tokenHash, hash))
       return { ok: false, error: "not_found" };
+    // A wall row signs in only through its code (peekInvite).
+    if (invite.kind === "email") return { ok: false, error: "not_found" };
     return acceptRow(invite, ctx);
   });
 }
@@ -2968,26 +2966,6 @@ export async function acceptEmailCode(
       return { ok: false, error: "conflict", invitee: target.name };
     return acceptRow(row, { userAgent: ctx.userAgent });
   });
-}
-
-// The code for the /i/ page of a live, bound wall row in a browser that did
-// not ask; null otherwise (after a restart: no binding, no code).
-export function emailCodeForOtherBrowser(
-  rawToken: string,
-  rawPending: string | null,
-): string | null {
-  ensureLoaded();
-  if (!rawToken) return null;
-  const hash = hashOf(rawToken);
-  const row = invites!.get(hash);
-  if (!row || !safeHashEq(row.tokenHash, hash)) return null;
-  const binding = codeBindings.get(hash);
-  if (row.kind !== "email" || !binding) return null;
-  if (row.consumed || row.expiresAt < Date.now()) return null;
-  const asked = rawPending !== null && hashOf(rawPending);
-  return asked && safeHashEq(binding.pendingHash, asked)
-    ? null
-    : emailCodeOf(rawToken);
 }
 
 // The pending cookie's name this boot writes and reads (email-code-cookie.ts).

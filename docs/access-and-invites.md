@@ -22,21 +22,21 @@ The link carries the setup key. The key is also in `~/.isomux/setup-key` on the 
 ## Invite a member
 
 1. **Create the member.** In `Settings`, select `New member` at the end of the `Members` list. Fill in the name, access level, room access, special instructions and avatar, and click `Create member`. The list shows "never signed in" until they accept a link.
-2. **Send a sign-in link.** On the new member's page, click `Create sign-in link for <name>`. You can also open `Settings` → `Office` → `Invites`, select the member and click `Create sign-in link`. The URL shows once. Send it privately (Signal, text, email). If they have a sign-in email, `Email sign-in link to <email>` mails it to them instead.
+2. **Send a sign-in link.** On the new member's page, click `Create sign-in link for <name>`. You can also open `Settings` → `Office` → `Invites`, select the member and click `Create sign-in link`. The URL shows once. Send it privately (Signal, text, email). If they have a sign-in email and email sign-in is on, `Email sign-in steps to <email>` mails them the office address instead: they sign in there with that email and a code.
 
 A sign-in link works once and expires 3 days after you create it. A new link replaces the member's previous sign-in link. To give a link 3 more days, before or after it expires, click `Extend` on its row in `Invites`. A member who opens an expired link can ask you to re-enable it. The link still works after you rename the member; deleting the member revokes it.
 
-The invitee opens the link and is signed in. No installs, no accounts, no passwords. On first sign-in, the page asks for their language. A browser that is already signed in as a different member cannot accept the link.
+The invitee opens the link and is signed in. No installs, no accounts, no passwords. On first sign-in through a link, the page asks for their language. A browser that is already signed in as a different member cannot accept the link.
 
 `Outstanding invites`, in the same pane, lists every unused link with its token prefix. Revoke any of them there.
 
 ## Sign in by email
 
-A member with a sign-in email types it on the sign-in page, and the office mails them a code and a link. The code signs in where they asked: type it there. This is how an Isomux app on an iPhone Home Screen signs in, because links open in Safari. The link signs in the browser that opens it. Both work once, for 15 minutes, and five wrong codes end the code. An owner sets the email on the member's `Sign-in` page or in `New member`, and their own in `Settings` → `You` → `General`. A member who signed in before confirms the address first, from a link the office mails them. The link also signs them in.
+A member with a sign-in email types it on the sign-in page, and the office mails them a code. They type the code on the same page, in the same browser or Home Screen app. It works once, for 15 minutes, and five wrong codes end it. An owner sets the email on the member's `Sign-in` page or in `New member`, and their own in `Settings` → `You` → `General`. A member who signed in before confirms the address first, from a link the office mails them. The link also signs them in.
 
 To turn it on, set up mail in `Settings` → `Office` → `Mail` (on Hosted, the `Isomux mail relay` needs only a key from your office's page), confirm your own sign-in email in `Settings` → `You` → `General`, and turn on `Email sign-in` in `Settings` → `Office` → `Access`. It needs external access with a Public URL.
 
-When someone types an email that no member has, each owner gets a card in their Inbox. Anyone can type any address, so the card proves nothing about who asked. `Create member` opens `New member` with that email. After you create the member, click `Email sign-in link to <email>` on their `Sign-in` page to mail them a link that works for 3 days. If the person is already a member, pick them in `Add to member` instead: Settings opens on them with that email in their sign-in email field, and `Save` adds it. To stop these cards, turn off `Tell owners about unknown emails` under `Email sign-in`.
+When someone types an email that no member has, each owner gets a card in their Inbox. Anyone can type any address, so the card proves nothing about who asked. `Create member` opens `New member` with that email. After you create the member, click `Email sign-in steps to <email>` on their `Sign-in` page to tell them where to sign in. If the person is already a member, pick them in `Add to member` instead: Settings opens on them with that email in their sign-in email field, and `Save` adds it. To stop these cards, turn off `Tell owners about unknown emails` under `Email sign-in`.
 
 ## Limit a member
 

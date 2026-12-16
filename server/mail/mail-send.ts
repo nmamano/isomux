@@ -22,9 +22,11 @@ export interface MailVars {
   officeName: string;
   // The address the mail is about (the new address, in a notice).
   address?: string;
-  // The raw /i/ token of a confirm, sign-in or invite link. Over SMTP the
-  // link is built here from the configured Public URL only; the relay gets
-  // the token and builds the link from the office's Hosted origin.
+  // The raw /i/ token of a confirm link, or of a wall sign-in row. Over
+  // SMTP a confirm link is built here from the configured Public URL only;
+  // the relay gets the token and builds the link from the office's Hosted
+  // origin. A sign-in mail carries only the code derived from the token
+  // (the relay derives it again), never the link.
   token?: string;
   // The code of a wall sign-in mail (server/mail/email-code.ts).
   code?: string;
@@ -35,7 +37,7 @@ export interface MailVars {
 export interface OutgoingMail {
   kind: MailKind;
   to: string;
-  // The caller's vars and the link built from the token.
+  // The caller's vars and the link the mail carries (smtpLink).
   vars: MailVars & { link?: string };
   from: string;
   subject: string;
@@ -173,6 +175,17 @@ function recordFailure(message: string): void {
   }
 }
 
+// The {link} of an SMTP mail: the confirm link, the office address in an
+// invite (the person signs in there with their email and a code), nothing
+// in the others. The sign-in mail never carries its row's link.
+function smtpLink(kind: MailKind, vars: MailVars): string | undefined {
+  const origin = buildPublicOrigin().origin;
+  if (kind === "invite") return `${origin}/`;
+  if (kind === "confirm" && vars.token !== undefined)
+    return `${origin}/i/${vars.token}`;
+  return undefined;
+}
+
 // Render and send one mail. Never throws: a failure (no mail set up, SMTP
 // error, timeout) is returned, recorded as the last error, and counted; at 3
 // failures in a row the owners get one page.
@@ -186,10 +199,7 @@ export async function sendMail(
   if (settings.mode === "relay") return relaySend(kind, to, vars, settings);
   let mail: OutgoingMail;
   try {
-    const withLink =
-      vars.token === undefined
-        ? vars
-        : { ...vars, link: `${buildPublicOrigin().origin}/i/${vars.token}` };
+    const withLink = { ...vars, link: smtpLink(kind, vars) };
     mail = {
       kind,
       to,
@@ -240,17 +250,17 @@ export const MAIL_RELAY_URL = "https://cloud.isomux.com/api/mail/v1/send";
 // Covers the body read too. Inside the office's request time limit.
 export const MAIL_RELAY_TIMEOUT_MS = 15_000;
 
-// The relay's name for each office kind.
-// The wall's sign-in mail is "email-code" (task f483767d): the relay derives
-// the code from the token. A relay from before the code refuses that kind
-// (400); the office then sends the mail once more as "email", the link-only
-// mail.
+// The relay's name for each office kind. The wall's sign-in mail is
+// "email-code": the relay derives the code from the token and puts no link
+// in it. The invite is "invite-code": no token, and the relay links to the
+// office's own address. A refusal is a failed send, with no second try
+// under another kind.
 export const RELAY_KIND: Record<MailKind, string> = {
   signIn: "email-code",
   confirm: "confirm",
   notice: "notice",
   test: "test",
-  invite: "invite",
+  invite: "invite-code",
 };
 
 // The body of one relay call: never a link, never the key.
@@ -295,9 +305,7 @@ async function relaySend(
     ...(vars.token !== undefined ? { token: vars.token } : {}),
     ...(vars.language ? { language: vars.language } : {}),
   };
-  let error = await relayCall(settings.key, body);
-  if (error === RELAY_ERRORS.refused && body.kind === "email-code")
-    error = await relayCall(settings.key, { ...body, kind: "email" });
+  const error = await relayCall(settings.key, body);
   if (error) {
     recordFailure(error);
     console.error(`[mail] a ${kind} mail was not sent: ${error}`);
