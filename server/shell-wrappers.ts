@@ -19,6 +19,180 @@ export const COMMAND_KEYWORDS = [
   "!",
 ];
 
+/** The awk family: one program, one model. */
+export const AWK_COMMANDS = ["awk", "gawk", "mawk", "nawk"];
+
+/**
+ * The program a command name runs (task 53447e7a): another name a program is
+ * installed under reads as that program, so its checks apply. Any other name
+ * is returned as it is.
+ */
+export function programName(name: string): string {
+  const alias = PROGRAM_ALIASES.get(name);
+  if (alias) return alias;
+  const base = VERSIONED_NAME.exec(name)?.[1];
+  if (
+    base &&
+    (VERSIONED_PROGRAMS.includes(base) || SHELL_COMMANDS.includes(base))
+  )
+    return base;
+  if (name.startsWith("g") && GNU_PREFIXED.has(name.slice(1)))
+    return name.slice(1);
+  return name;
+}
+
+/** Distro names of a program: Debian (original-awk, ssed, nc.openbsd,
+ *  nodejs, the -static shells) and the Rust sudo (sudo-rs, su-rs). */
+const PROGRAM_ALIASES = new Map([
+  ["original-awk", "awk"],
+  ["ssed", "sed"],
+  ["nc.openbsd", "nc"],
+  ["nc.traditional", "nc"],
+  ["nodejs", "node"],
+  ["bash-static", "bash"],
+  ["zsh-static", "zsh"],
+  ["mksh-static", "mksh"],
+  ["sudo-rs", "sudo"],
+  ["su-rs", "su"],
+]);
+
+/** A name with a version, and maybe an arch, after it: perl5.38.2,
+ *  perl5.38-x86_64-linux-gnu, gawk-5.1.0, zsh-5.9, ksh93, openssl3. */
+const VERSIONED_NAME = /^([A-Za-z]+)-?\d+(?:\.\d+)*(?:-[A-Za-z0-9_]+)*$/;
+
+/** The programs installed under a versioned name, besides the shells. Only
+ *  these: a digit suffix on another name can be another program (killall5,
+ *  run0). */
+const VERSIONED_PROGRAMS = ["perl", "sed", "openssl", ...AWK_COMMANDS];
+
+/** GNU programs macOS Homebrew installs with a g prefix (gsed, gcp,
+ *  gtimeout): coreutils, findutils, grep, sed, tar, patch, time and which.
+ *  A closed list: gzip is not zip, gdb is not db. */
+const GNU_PREFIXED = new Set([
+  // coreutils
+  "[",
+  "arch",
+  "b2sum",
+  "base32",
+  "base64",
+  "basename",
+  "basenc",
+  "cat",
+  "chcon",
+  "chgrp",
+  "chmod",
+  "chown",
+  "chroot",
+  "cksum",
+  "comm",
+  "cp",
+  "csplit",
+  "cut",
+  "date",
+  "dd",
+  "df",
+  "dir",
+  "dircolors",
+  "dirname",
+  "du",
+  "echo",
+  "env",
+  "expand",
+  "expr",
+  "factor",
+  "false",
+  "fmt",
+  "fold",
+  "groups",
+  "head",
+  "hostid",
+  "hostname",
+  "id",
+  "install",
+  "join",
+  "kill",
+  "link",
+  "ln",
+  "logname",
+  "ls",
+  "md5sum",
+  "mkdir",
+  "mkfifo",
+  "mknod",
+  "mktemp",
+  "mv",
+  "nice",
+  "nl",
+  "nohup",
+  "nproc",
+  "numfmt",
+  "od",
+  "paste",
+  "pathchk",
+  "pinky",
+  "pr",
+  "printenv",
+  "printf",
+  "ptx",
+  "pwd",
+  "readlink",
+  "realpath",
+  "rm",
+  "rmdir",
+  "runcon",
+  "seq",
+  "sha1sum",
+  "sha224sum",
+  "sha256sum",
+  "sha384sum",
+  "sha512sum",
+  "shred",
+  "shuf",
+  "sleep",
+  "sort",
+  "split",
+  "stat",
+  "stdbuf",
+  "stty",
+  "sum",
+  "sync",
+  "tac",
+  "tail",
+  "tee",
+  "test",
+  "timeout",
+  "touch",
+  "tr",
+  "true",
+  "truncate",
+  "tsort",
+  "tty",
+  "uname",
+  "unexpand",
+  "uniq",
+  "unlink",
+  "uptime",
+  "users",
+  "vdir",
+  "wc",
+  "who",
+  "whoami",
+  "yes",
+  // findutils, grep, sed, tar, patch, time, which
+  "find",
+  "xargs",
+  "locate",
+  "updatedb",
+  "grep",
+  "egrep",
+  "fgrep",
+  "sed",
+  "tar",
+  "patch",
+  "time",
+  "which",
+]);
+
 /** Interpreters whose `-c` argument is a command line, not an ordinary string */
 export const SHELL_COMMANDS = [
   "bash",
@@ -108,7 +282,7 @@ export const SU_SPEC: WrapperSpec = {
 export const WRAPPERS: Record<string, WrapperSpec> = {
   sudo: {
     shortValue: "ugUpChrtDRTc",
-    shortFlag: "nkKbEHilPSsvAeV",
+    shortFlag: "nkKbBEHilPSsvAeV",
     longValue: [
       "user",
       "group",
@@ -137,6 +311,7 @@ export const WRAPPERS: Record<string, WrapperSpec> = {
       "shell",
       "validate",
       "askpass",
+      "bell",
       "edit",
       "help",
       "version",
@@ -676,8 +851,11 @@ export const WRAPPERS: Record<string, WrapperSpec> = {
     ],
     chdir: ["--working-directory"],
   },
-  // busybox APPLET: the next word is the command.
+  // busybox APPLET: the next word is the command. toybox and uutils
+  // coreutils are multicall programs too.
   busybox: { prefixes: false },
+  toybox: { prefixes: false },
+  coreutils: { prefixes: false },
 };
 
 // A shell's options: `-c`'s value is the payload, which commandPayloads reads.

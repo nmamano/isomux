@@ -4,7 +4,7 @@
  * commands and variables of a whole line.
  */
 
-import { SHELL_COMMANDS, WRAPPERS } from "./shell-wrappers.ts";
+import { AWK_COMMANDS, SHELL_COMMANDS, WRAPPERS } from "./shell-wrappers.ts";
 import {
   builtinOptions,
   commandCandidates,
@@ -37,7 +37,6 @@ import {
   VARIABLE_VALUE_CAP,
 } from "./safety-policy-expansion.ts";
 import {
-  AWK_COMMANDS,
   awkPayloads,
   findExpression,
   perlOpens,

@@ -113,6 +113,19 @@ const WRAPPERS = [
   "pkexec",
   "pkexec --user root",
   "busybox",
+  // Other names of the same programs (task 53447e7a): multicall binaries,
+  // the Rust sudo, and GNU tools with the g prefix (macOS Homebrew).
+  "toybox",
+  "coreutils",
+  "sudo-rs",
+  `sudo-rs -u ${me}`,
+  "gtimeout 5",
+  "gnice -n 5",
+  "gstdbuf -oL",
+  "gnohup",
+  "gchroot /",
+  "genv -i PATH=/bin",
+  "gtime -p",
   // Wrappers in a chain, and the ones the hook knew before.
   `sudo -u ${me} timeout 5`,
   "env -i PATH=/bin timeout 5",
@@ -185,6 +198,8 @@ describe("a wrapper that runs a command line through a shell", () => {
     "watch -x %",
     "trap '%' EXIT",
     "trap '%' INT TERM",
+    "su-rs -c '%'",
+    "genv -S '%'",
   ];
   const rows = PAYLOAD_WRAPPERS.flatMap((wrapper) =>
     BODIES.map((body) => [wrapper, body]),

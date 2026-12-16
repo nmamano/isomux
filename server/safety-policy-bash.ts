@@ -4,7 +4,11 @@
  */
 
 import { basename, dirname, isAbsolute, normalize } from "path";
-import { COMMAND_KEYWORDS, SHELL_COMMANDS } from "./shell-wrappers.ts";
+import {
+  COMMAND_KEYWORDS,
+  programName,
+  SHELL_COMMANDS,
+} from "./shell-wrappers.ts";
 import { sedScriptEffects } from "./sed-script.ts";
 import {
   type AgentShell,
@@ -545,7 +549,7 @@ function shellWriteFlow(
       state ||
       unresolvable ||
       results.some((result) => {
-        const name = result.text.replace(/^.*\//, "");
+        const name = programName(result.text.replace(/^.*\//, ""));
         return (
           !/^[A-Za-z0-9_.+/-]+$/.test(result.text) ||
           DIRECTORY_COMMANDS.includes(name) ||

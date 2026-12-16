@@ -7,6 +7,7 @@
 import { longReadings } from "./getopt.ts";
 import {
   COMMAND_KEYWORDS,
+  programName,
   SHELL_COMMANDS,
   SHELL_SPEC,
   WRAPPERS,
@@ -1626,19 +1627,20 @@ function uncachedCandidates(words: ShellWord[]): EffectiveCommand[] {
       if (ASSIGNMENT.test(raw)) continue; // VAR=value, VAR+=value, VAR[i]=value
       // The text after the last / outside a ${...} reference: ${c%/} is a
       // name, not a path.
-      const name = raw.slice(maskBracedReferences(word).lastIndexOf("/") + 1);
-      if (!name) continue; // a bare directory prefix, e.g. `/usr/bin/ pkill`
-      if (COMMAND_KEYWORDS.includes(name)) continue;
+      const base = raw.slice(maskBracedReferences(word).lastIndexOf("/") + 1);
+      if (!base) continue; // a bare directory prefix, e.g. `/usr/bin/ pkill`
+      if (COMMAND_KEYWORDS.includes(base)) continue;
       // `function NAME {` and `coproc NAME {` name the body that follows.
-      if (name === "function") {
+      if (base === "function") {
         i++;
         continue;
       }
-      if (name === "coproc") {
+      if (base === "coproc") {
         if (words[i + 2]?.text === "{") i++;
         context = { ...context, coproc: true, child: true };
         continue;
       }
+      const name = programName(base);
       const shell = SHELL_COMMANDS.includes(name);
       const spec = shell ? SHELL_SPEC : WRAPPERS[name];
       if (!spec && name !== "gdb") {

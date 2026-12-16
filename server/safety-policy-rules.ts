@@ -22,7 +22,7 @@ import {
   RM_LONG_OPTIONS,
 } from "./git-options.ts";
 import { longReadings } from "./getopt.ts";
-import { COMMAND_KEYWORDS, WRAPPERS } from "./shell-wrappers.ts";
+import { COMMAND_KEYWORDS, programName, WRAPPERS } from "./shell-wrappers.ts";
 import {
   deny,
   isAtOrBelow,
@@ -725,7 +725,7 @@ function packageRunnerRunsAdminCli(
     }
   }
   if (!result && i < args.length) {
-    const pkg = packageName(args[i].text);
+    const pkg = programName(packageName(args[i].text));
     result =
       ADMIN_CLI_SCRIPT.test(pkg) ||
       (SCRIPT_RUNNERS.includes(pkg) &&

@@ -8,7 +8,7 @@ import { basename, isAbsolute } from "path";
 import { awkProgramEffects } from "./awk-script.ts";
 import { CURL_LONG_OPTIONS, CURL_VALUE_OPTIONS } from "./curl-options.ts";
 import { longReadings } from "./getopt.ts";
-import { WRAPPERS } from "./shell-wrappers.ts";
+import { AWK_COMMANDS, WRAPPERS } from "./shell-wrappers.ts";
 import {
   longOptions,
   SED_LONG_OPTIONS,
@@ -945,8 +945,6 @@ export function readerPathOperands(
   walk(0, { operands: [], paths: [], saw: false }, false);
   return [...out];
 }
-
-export const AWK_COMMANDS = ["awk", "gawk", "mawk", "nawk"];
 
 /**
  * An awk call's program words, its file operands, and whether gawk's inplace
