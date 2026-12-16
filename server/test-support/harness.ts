@@ -59,6 +59,7 @@ import { _testResetEmailSignIn } from "../mail/email-sign-in-settings.ts";
 import { _testResetEmailSignInLimits } from "../mail/email-sign-in-limits.ts";
 import { _testResetUnknownEmail } from "../mail/unknown-email.ts";
 import { stopEmailSignInQueue } from "../mail/email-sign-in-queue.ts";
+import { _testStopOpenCodeServers } from "../backends/opencode/supervisor.ts";
 import { registerProductionCronjobManagerForModuleReads } from "../cronjob-manager.ts";
 import type { UserRole } from "../../shared/types.ts";
 
@@ -575,6 +576,14 @@ async function bootTestServer(
         _testResetAppHostDomain();
         // A stop that lost the race above still drops the pending jobs.
         stopEmailSignInQueue();
+        // The office stops its OpenCode servers in a stop hook that only a
+        // signal runs; this stop is in process. Without this, a server this
+        // boot started (a model list) outlived the run (task 3da9fe26).
+        await _testStopOpenCodeServers().catch((err: unknown) => {
+          console.error(
+            `[harness] could not stop the OpenCode servers: ${String(err)}`,
+          );
+        });
       }
     }
 

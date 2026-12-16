@@ -71,6 +71,7 @@ import {
   secretAgentEnvironment,
 } from "../../test-support/secret-env-fixture.ts";
 import { OPENCODE_CLI_VERSION } from "./runtime.ts";
+import { makeHealthOnlyBinary } from "../../test-support/opencode-fake-binary.ts";
 
 // Opt-in live tier (bun run test:opencode), same switch as adapter.test.ts.
 const LIVE = process.env.ISOMUX_TEST_OPENCODE === "1";
@@ -265,56 +266,6 @@ function manualIdleScheduler() {
       await scheduled();
     },
   };
-}
-
-async function makeHealthOnlyBinary(
-  path: string,
-  providerDelayMs = 0,
-  preamble = "",
-) {
-  const binary = join(path, "health-only-opencode");
-  const healthMarker = join(path, "health-only-requests");
-  const launchMarker = join(path, "health-only-launches");
-  await writeFile(
-    binary,
-    `#!/usr/bin/env bun
-import { appendFileSync } from "node:fs";
-${preamble}
-// 2.1.4 serves the port it is given (T8) and prints no address to parse.
-const port = Number(process.argv[process.argv.indexOf("--port") + 1]);
-if (!(port > 0)) process.exit(2);
-// The 2.1.4 user is always opencode (E3).
-const auth = "Basic " + btoa("opencode:" + process.env.OPENCODE_SERVER_PASSWORD);
-Bun.serve({ hostname: "127.0.0.1", port, fetch(request) {
-  if (request.headers.get("authorization") !== auth)
-    return new Response(null, { status: 401 });
-  // The OpenCode 1 import (v1-migration.bun.ts:500-510): "completed" at once
-  // for a profile without OpenCode 1 sessions, unless a preamble says else.
-  if (new URL(request.url).pathname === "/api/experimental/migration/v1")
-    return Response.json((globalThis.migrationStatus ?? (() => ({ status: "completed" })))());
-  // 2.4.4 lists a folder's plugins once their activation ended; the model
-  // list waits for that (catalog.ts).
-  if (new URL(request.url).pathname === "/api/plugin")
-    return Response.json({ data: [{ id: "opencode.agent", source: { type: "builtin" }, state: { status: "active" } }] });
-  if (new URL(request.url).pathname === "/api/model")
-    return Bun.sleep(${providerDelayMs}).then(() => Response.json({ data: [{
-      id: "m", modelID: "m", providerID: "fake", name: "M", status: "active",
-      enabled: true, variants: [], cost: [], limit: { context: 1000 },
-    }] }));
-  if (new URL(request.url).pathname !== "/api/info")
-    return new Response("not found", { status: 404 });
-  appendFileSync(${JSON.stringify(healthMarker)}, "hit\\n");
-  return Response.json({ version: ${JSON.stringify(OPENCODE_CLI_VERSION)}, pid: process.pid });
-}});
-// A launch is a server that bound its port: start-server.ts retries a port
-// another process took (R5), and that attempt is not a server (task 19522806).
-// Written before the first health answer, so before the start returns.
-appendFileSync(${JSON.stringify(launchMarker)}, process.pid + "\\n");
-await new Promise(() => {});
-`,
-  );
-  await chmod(binary, 0o700);
-  return { binary, healthMarker, launchMarker };
 }
 
 // A process runs while any of its threads does: its main thread can be a
@@ -2383,6 +2334,99 @@ describe("OpenCode shared server supervisor", () => {
       setOfficeAgentHost(localAgentHost);
     }
   });
+
+  // A test office stops in process, where the stop hook above never runs
+  // (task 3da9fe26). A fresh process: the shared supervisor keeps the binary
+  // it resolved first.
+  it("stops every server at a test office stop, and the next acquire starts a new one", async () => {
+    const path = await root();
+    const { binary } = await makeHealthOnlyBinary(path);
+    const out = join(path, "pids.json");
+    const code = `
+      const { readdirSync, readFileSync, writeFileSync } = await import("node:fs");
+      const { localAgentHost, setOfficeAgentHost } = await import(${JSON.stringify(join(import.meta.dir, "..", "..", "agent-host.ts"))});
+      const supervisorModule = await import(${JSON.stringify(join(import.meta.dir, "supervisor.ts"))});
+      setOfficeAgentHost({ ...localAgentHost, openCodeBin: () => ${JSON.stringify(binary)} });
+      // Live while any thread is: see alive() in the test file.
+      const live = (pid) => {
+        try {
+          return readdirSync("/proc/" + pid + "/task").some((tid) => {
+            try {
+              const stat = readFileSync("/proc/" + pid + "/task/" + tid + "/stat", "utf8");
+              const state = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0];
+              return state !== "Z" && state !== "X";
+            } catch { return false; }
+          });
+        } catch { return false; }
+      };
+      const env = { OPENCODE_CONFIG_DIR: ${JSON.stringify(join(path, "member-opencode"))}, GEMINI_API_KEY: "", GOOGLE_GENERATIVE_AI_API_KEY: "" };
+      const both = () => [
+        supervisorModule.openCodeSupervisorForEnvironment("source-test-stop", env, "rev"),
+        supervisorModule.openCodeSupervisor,
+      ];
+      const pids = async () => Promise.all(both().map(async (supervisor) => {
+        const lease = await supervisor.acquire();
+        const pid = lease.pid;
+        lease.release();
+        return pid;
+      }));
+      const record = (value) => writeFileSync(${JSON.stringify(out)}, JSON.stringify(value));
+      const before = await pids();
+      record({ before });
+      await supervisorModule._testStopOpenCodeServers();
+      record({ before, stopped: before.map(live) });
+      const after = await pids().catch((error) => error instanceof supervisorModule.OpenCodeSupervisorClosedError ? "closed" : String(error));
+      record({ before, stopped: before.map(live), after });
+      await supervisorModule.stopOpenCodeServers(["source-test-stop"]);
+      await supervisorModule.openCodeSupervisor.close();
+    `;
+    const read = async (): Promise<{
+      before?: number[];
+      // Whether each server of before still ran when the stop returned.
+      stopped?: boolean[];
+      after?: number[] | string;
+    }> => {
+      try {
+        return JSON.parse(await readFile(out, "utf8"));
+      } catch {
+        return {};
+      }
+    };
+    const office = spawn(process.execPath, ["-e", code], {
+      cwd: path,
+      env: { ...process.env, ISOMUX_HOME: join(path, "state") },
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    let stderr = "";
+    office.stderr!.on("data", (chunk: Buffer) => (stderr += String(chunk)));
+    const exited = new Promise<number | null>((resolve) =>
+      office.once("exit", (exitCode) => resolve(exitCode)),
+    );
+    try {
+      expect(await exited, stderr).toBe(0);
+      const result = await read();
+      // The case's condition: both supervisors ran a server of their own.
+      expect(result.before?.length).toBe(2);
+      expect(result.before![0]).not.toBe(result.before![1]);
+      expect(result.stopped, stderr).toEqual([false, false]);
+      expect(Array.isArray(result.after), String(result.after)).toBe(true);
+      const after = result.after as number[];
+      expect(after.length).toBe(2);
+      for (const [i, pid] of after.entries())
+        expect(pid, `server ${i} was not replaced`).not.toBe(result.before![i]);
+    } finally {
+      office.kill("SIGKILL");
+      // A failed stop leaves the servers: they are detached.
+      const { before = [], after } = await read();
+      for (const pid of [...before, ...(Array.isArray(after) ? after : [])])
+        if (alive(pid))
+          try {
+            process.kill(pid, "SIGKILL");
+          } catch {
+            // gone
+          }
+    }
+  }, 20_000);
 
   it("closes every supervisor at the office stop", async () => {
     const path = await root();

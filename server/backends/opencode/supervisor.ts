@@ -639,6 +639,11 @@ export class OpenCodeSupervisor {
     return (await this.replaceIdleServer()) ? "reloaded" : "pending";
   }
 
+  // Whether this process has a server here: starting, running or stopping.
+  get hasServer(): boolean {
+    return this.server.phase !== "none";
+  }
+
   // Joins a stop in flight. A stop asked during a start runs as that start
   // ends, so no server from it outlives the stop.
   shutdown(): Promise<void> {
@@ -1270,6 +1275,20 @@ export async function stopOpenCodeServers(
       await supervisor.close();
     }),
   );
+}
+
+// Tests: stop every OpenCode server this process's supervisors run, as the
+// office's stop does (below), and leave them usable for the next boot in the
+// same process. A test office stops in process, where no stop hook runs.
+export async function _testStopOpenCodeServers(): Promise<void> {
+  const supervisors = [...environmentSupervisors.values()];
+  environmentSupervisors.clear();
+  await Promise.all([
+    // It always exists: its stop helper would cost every test office stop
+    // about 0.1 s and make a profile folder, so only when it has a server.
+    openCodeSupervisor.hasServer ? openCodeSupervisor.shutdown() : undefined,
+    ...supervisors.map((supervisor) => supervisor.close()),
+  ]);
 }
 
 // Reap the OpenCode servers before the office process exits. Closed, so a

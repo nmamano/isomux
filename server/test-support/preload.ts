@@ -20,6 +20,7 @@ import { canonicalize, removeStateDir } from "./temp-state.ts";
 import {
   createTestTempRoot,
   removeTestTempRoot,
+  stopRunProcesses,
   sweepStaleTestTempRoots,
   testTempBase,
 } from "./temp-root.ts";
@@ -190,6 +191,27 @@ afterAll(() => {
     (name) => _testStateProbes().get(name)!.baseline,
     false,
   );
+});
+
+// A process a test started and did not stop (a detached server) would outlive
+// the run, which removes the folder it works in, and no sweep finds it then
+// (task 3da9fe26). Before the removals below, which need the folder: the run
+// stops what still holds a path in it, and names it, so the leak gets fixed.
+// The run does not fail: a process asked to stop may still be exiting here.
+afterAll(() => {
+  try {
+    const stopped = stopRunProcesses(tempBase, tempRoot);
+    if (stopped.length > 0)
+      console.error(
+        `[test preload] stopped ${stopped.length} process(es) the run left running: ${stopped
+          .map((p) => `${p.pid} ${p.command}`)
+          .join(", ")}`,
+      );
+  } catch (err) {
+    console.error(
+      `[test preload] could not stop the processes in ${tempRoot}: ${String(err)}`,
+    );
+  }
 });
 
 const preset = process.env.ISOMUX_HOME?.trim();

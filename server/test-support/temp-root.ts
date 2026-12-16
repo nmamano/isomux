@@ -280,16 +280,7 @@ export function sweepStaleTestTempRoots(base: string): SweepResult {
   }
   const result: SweepResult = { removed: [], killed: [] };
   if (stale.length === 0) return result;
-  if (linux) {
-    for (const pid of holders(stale)) {
-      try {
-        process.kill(pid, "SIGKILL");
-        result.killed.push(pid);
-      } catch {
-        // already gone
-      }
-    }
-  }
+  if (linux) result.killed = kill(holders(stale)).map((p) => p.pid);
   for (const root of stale) {
     try {
       rmSync(root, { recursive: true, force: true });
@@ -302,9 +293,40 @@ export function sweepStaleTestTempRoots(base: string): SweepResult {
   return result;
 }
 
-// Remove this process's own run folder at the end of a run. Refuses anything
-// that is not a run folder directly in `base`.
-export function removeTestTempRoot(base: string, root: string): void {
+export type StoppedProcess = { pid: number; command: string };
+
+// The program and its first argument, as `ps` shows them ("opencode serve").
+// Empty when the process is gone or its command line cannot be read.
+function commandOf(pid: number): string {
+  try {
+    const [program = "", first] = readFileSync(`/proc/${pid}/cmdline`, "utf8")
+      .split("\0")
+      .filter(Boolean);
+    return [basename(program), first].filter(Boolean).join(" ");
+  } catch {
+    return "";
+  }
+}
+
+// SIGKILL each process; the ones that were still there, with their commands
+// read before the kill.
+function kill(pids: number[]): StoppedProcess[] {
+  const stopped: StoppedProcess[] = [];
+  for (const pid of pids) {
+    const command = commandOf(pid);
+    try {
+      process.kill(pid, "SIGKILL");
+      stopped.push({ pid, command });
+    } catch {
+      // already gone
+    }
+  }
+  return stopped;
+}
+
+// `root` as this process's own run folder directly in `base`; throws for
+// anything else, so a wrong path never reaches a kill or a removal.
+function ownRunFolder(base: string, root: string, action: string): string {
   const realBase = realpathSync(base);
   const target = resolve(root);
   const match = RUN_NAME.exec(basename(target));
@@ -315,8 +337,22 @@ export function removeTestTempRoot(base: string, root: string): void {
     !lstatSync(target).isDirectory()
   ) {
     throw new Error(
-      `Refusing to delete ${root}: not this run's folder in ${realBase}.`,
+      `Refusing to ${action} ${root}: not this run's folder in ${realBase}.`,
     );
   }
-  rmSync(target, { recursive: true, force: true });
+  return target;
+}
+
+// At the end of a run: stop the processes that still hold a path in this
+// run's own folder (see holders), such as a detached server a test did not
+// stop, and say which they were. Linux only: elsewhere it stops nothing.
+export function stopRunProcesses(base: string, root: string): StoppedProcess[] {
+  const target = ownRunFolder(base, root, "stop the processes in");
+  return linux ? kill(holders([target])) : [];
+}
+
+// Remove this process's own run folder at the end of a run. Refuses anything
+// that is not a run folder directly in `base`.
+export function removeTestTempRoot(base: string, root: string): void {
+  rmSync(ownRunFolder(base, root, "delete"), { recursive: true, force: true });
 }

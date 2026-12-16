@@ -29,6 +29,7 @@ import { basename, dirname, join } from "path";
 import {
   createTestTempRoot,
   removeTestTempRoot,
+  stopRunProcesses,
   sweepStaleTestTempRoots,
   testTempBase,
 } from "./temp-root.ts";
@@ -525,6 +526,83 @@ describe.skipIf(!linux)("sweepStaleTestTempRoots: which processes", () => {
   });
 });
 
+// At the end of a run (task 3da9fe26): a test that started a detached server
+// and did not stop it left it running after the run removed its folder.
+describe.skipIf(!linux)("stopRunProcesses", () => {
+  it("stops the processes that hold a path in this run's folder, and only those", async () => {
+    const base = scratchDir();
+    const root = createTestTempRoot(base, heldPort().port);
+    mkdirSync(join(root, "home"));
+    writeFileSync(join(root, "log"), "");
+    const stopped = {
+      // The OpenCode server of task 3da9fe26: its cwd is the run's home.
+      cwd: orphan("sleep 1000", { cwd: join(root, "home") }),
+      tmpdir: orphan("sleep 1000", { env: { TMPDIR: root } }),
+      otherVariable: orphan("sleep 1000", {
+        env: { ISOMUX_HOME: join(root, "home") },
+      }),
+    };
+    const left = {
+      // Names the folder on its command line only, like an agent's tail -f.
+      commandLine: orphan(`tail -f ${join(root, "log")}`),
+      siblingPrefix: orphan("sleep 1000", { env: { TMPDIR: `${root}x/tmp` } }),
+      unrelated: orphan("sleep 1000"),
+    };
+    const result = stopRunProcesses(base, root);
+    expect(result.map((p) => p.pid).sort()).toEqual(
+      Object.values(stopped).sort(),
+    );
+    // Each names the program it stopped.
+    for (const p of result) expect(p.command).toMatch(/^sleep\b/);
+    for (const [name, pid] of Object.entries(stopped))
+      expect(await gone(pid), name).toBe(true);
+    for (const [name, pid] of Object.entries(left))
+      expect(alive(pid), name).toBe(true);
+    // It stops processes; the folder is the removal's.
+    expect(existsSync(root)).toBe(true);
+  });
+
+  it("refuses a folder that is not this run's own, and stops nothing in it", () => {
+    const base = scratchDir();
+    const otherBase = scratchDir();
+    const root = createTestTempRoot(base, heldPort().port);
+    const targets = {
+      notARunFolder: scratchDir(),
+      // Another run's folder: its name holds another pid.
+      otherRun: deadRoot(base),
+      otherBase: createTestTempRoot(otherBase, heldPort().port),
+      nested: join(root, `isomux-run-${process.pid}-nestd1`),
+    };
+    mkdirSync(targets.nested);
+    const holders = Object.entries(targets).map(
+      ([name, dir]) => [name, orphan("sleep 1000", { cwd: dir })] as const,
+    );
+    for (const [name, dir] of Object.entries(targets))
+      expect(() => stopRunProcesses(base, dir), name).toThrow();
+    for (const [name, pid] of holders) expect(alive(pid), name).toBe(true);
+  });
+
+  it("never stops the calling process, even when it holds a path in the folder", () => {
+    const base = scratchDir();
+    // The caller makes its own run folder, moves into it and stops what holds it.
+    const script =
+      `import { createTestTempRoot, stopRunProcesses } from ${JSON.stringify(MODULE)};` +
+      `const sentinel = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });` +
+      `const root = createTestTempRoot(${JSON.stringify(base)}, sentinel.port);` +
+      `process.chdir(root);` +
+      `console.log(JSON.stringify(stopRunProcesses(${JSON.stringify(base)}, root)));` +
+      `sentinel.stop(true);`;
+    const r = spawnSync(process.execPath, ["-e", script], {
+      cwd: base,
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+    expect(r.signal, r.stderr).toBeNull();
+    expect(r.status, r.stderr).toBe(0);
+    expect(JSON.parse(r.stdout.trim())).toEqual([]);
+  });
+});
+
 describe("removeTestTempRoot", () => {
   it("removes this run's folder with its contents", () => {
     const base = scratchDir();
@@ -643,6 +721,36 @@ describe.skipIf(!linux)("preload", () => {
     expect(existsSync(root)).toBe(false);
     expect(await gone(helper)).toBe(true);
     // The finished run removed its own folder too.
+    expect(readdirSync(base)).toEqual([]);
+  }, 60_000);
+
+  it("stops a process the run left in its folder when the run ends, and names it", async () => {
+    const base = scratchDir();
+    const out = scratchDir();
+    const run = Bun.spawn([process.execPath, "test", FIXTURE], {
+      cwd: REPO,
+      env: childEnv({
+        TMPDIR: base,
+        TEMP_ROOT_FIXTURE_OUT: join(out, "run.json"),
+        TEMP_ROOT_FIXTURE_LEAVE: "1",
+      }),
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    procs.push(run.pid);
+    const stderr = new Response(run.stderr).text();
+    const ran = await readWhenWritten(join(out, "run.json"));
+    const helper = ran.helper as number;
+    procs.push(helper);
+    const code = await run.exited;
+    expect(code, await stderr).toBe(0);
+    // The case's condition: the helper held the run's home.
+    expect(ran.home).toBe(join(ran.tmpdir as string, "home"));
+    expect(await gone(helper), "the helper outlived the run").toBe(true);
+    // The run says which process it stopped.
+    expect(await stderr).toMatch(
+      new RegExp(`\\b${helper}\\b.*sleep|sleep.*\\b${helper}\\b`),
+    );
+    // And still removed its folder.
     expect(readdirSync(base)).toEqual([]);
   }, 60_000);
 
