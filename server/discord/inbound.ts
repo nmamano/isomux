@@ -78,6 +78,9 @@ export interface DiscordBotView {
   // The text channels a route covers (a channel route: its channel when it
   // is text; a category: its text channels; a server: every text channel).
   textChannels(route: DiscordRoute): string[];
+  // Records a thread the gateway did not list (an archived one, looked up
+  // over REST), as a thread event would. No-op for an unknown guild.
+  addThread(guildId: string, threadId: string, parentId: string): void;
 }
 
 export interface DiscordInboundDeps {

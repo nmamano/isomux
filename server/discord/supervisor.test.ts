@@ -455,6 +455,43 @@ describe("discord supervisor: a running child", () => {
     expect(h.sup.guilds(U, BOT)).toEqual([]);
   });
 
+  // Task 93e10bbb: a reply looks up a thread the gateway did not list.
+  it("a thread added through the view places under its channel, as a listed one, until a thread-gone or a new session; an unknown server is a no-op", async () => {
+    const OLD = "1300000000000000020";
+    const OTHER_GUILD = "1200000000000000009";
+    const h = harness();
+    const child = await connected(h);
+    child.emit({ ev: "ready", user: { id: BOT, name: "Office Bot" } });
+    child.emit({ ev: "guild", guild: SEEN, botRoleIds: [ROLE] });
+    await settle();
+    const view = h.sup.view(U, BOT)!;
+    expect(view.place(GUILD, OLD)).toBeNull();
+    view.addThread(GUILD, OLD, GENERAL);
+    expect(view.place(GUILD, OLD)).toEqual({
+      botId: BOT,
+      guildId: GUILD,
+      channelId: GENERAL,
+      categoryId: CAT,
+      channelName: "general",
+    });
+    // A view taken later sees it too: it is the session's.
+    expect(h.sup.view(U, BOT)!.place(GUILD, OLD)).toMatchObject({
+      channelId: GENERAL,
+    });
+    view.addThread(OTHER_GUILD, OLD, GENERAL);
+    expect(view.place(OTHER_GUILD, OLD)).toBeNull();
+
+    child.emit({ ev: "thread-gone", guildId: GUILD, id: OLD });
+    await settle();
+    expect(view.place(GUILD, OLD)).toBeNull();
+
+    view.addThread(GUILD, OLD, GENERAL);
+    child.emit({ ev: "ready", user: { id: BOT, name: "Office Bot" } });
+    child.emit({ ev: "guild", guild: SEEN, botRoleIds: [ROLE] });
+    await settle();
+    expect(h.sup.view(U, BOT)!.place(GUILD, OLD)).toBeNull();
+  });
+
   it("a message goes to the inbound hook; a hook or an emit that throws never escapes, and the next event still goes", async () => {
     const h = harness();
     const child = await connected(h);

@@ -37,6 +37,21 @@ export type DiscordMe =
 export type DiscordMessagesPage =
   { ok: true; messages: DiscordMessage[] } | DiscordRestFailure;
 
+// A channel or thread by id (task 93e10bbb). missing: 403 or 404, the bot
+// cannot see it or it does not exist. isThread: Discord type 10, 11 or 12.
+export type DiscordChannelInfo =
+  | {
+      ok: true;
+      channel: {
+        id: string;
+        guildId: string | null;
+        parentId: string | null;
+        isThread: boolean;
+      };
+    }
+  | { ok: false; reason: "missing"; error: string }
+  | DiscordRestFailure;
+
 export type DiscordThreadsPage =
   | { ok: true; threads: { id: string; parentId: string }[] }
   | DiscordRestFailure;
@@ -57,6 +72,9 @@ export type DiscordWriteFailure = {
     | "failed"
     | "unknown";
   error: string;
+  // Discord's JSON error code of a refused write, when its body has a
+  // numeric one (for example 160005, the thread is locked).
+  code?: number;
 };
 
 export type DiscordPostResult = { ok: true; id: string } | DiscordWriteFailure;
@@ -98,7 +116,12 @@ export interface DiscordRest {
     },
   ): Promise<DiscordMessagesPage>;
   activeThreads(token: string, guildId: string): Promise<DiscordThreadsPage>;
+  // GET /channels/:channelId.
+  channel(token: string, channelId: string): Promise<DiscordChannelInfo>;
 }
+
+// Discord's thread channel types: announcement, public and private threads.
+const THREAD_TYPES = new Set([10, 11, 12]);
 
 const isObj = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -110,11 +133,20 @@ export function createDiscordRest(deps: DiscordRestDeps): DiscordRest {
   ): DiscordRestFailure => ({ ok: false, reason, error: deps.redact(error) });
 
   // One GET with the bot token, a 429 waited out at most
-  // DISCORD_RATE_LIMIT_RETRIES times. The parsed body, or a failure.
+  // DISCORD_RATE_LIMIT_RETRIES times. The parsed body, or a failure with
+  // Discord's HTTP status when it answered one.
   async function get(
     token: string,
     path: string,
-  ): Promise<{ ok: true; body: unknown } | DiscordRestFailure> {
+  ): Promise<
+    | { ok: true; body: unknown }
+    | { ok: false; status: number | null; failure: DiscordRestFailure }
+  > {
+    const failed = (
+      status: number | null,
+      reason: DiscordRestFailure["reason"],
+      error: string,
+    ) => ({ ok: false as const, status, failure: failure(reason, error) });
     for (let attempt = 0; ; attempt++) {
       let res: Response;
       try {
@@ -124,7 +156,7 @@ export function createDiscordRest(deps: DiscordRestDeps): DiscordRest {
           signal: AbortSignal.timeout(15_000),
         });
       } catch (err) {
-        return failure("failed", `Discord did not answer: ${String(err)}`);
+        return failed(null, "failed", `Discord did not answer: ${String(err)}`);
       }
       let body: unknown;
       try {
@@ -142,19 +174,23 @@ export function createDiscordRest(deps: DiscordRestDeps): DiscordRest {
           !(after >= 0) ||
           after > DISCORD_RATE_LIMIT_WAIT_MAX_MS
         )
-          return failure("rate_limited", "Discord rate limit");
+          return failed(429, "rate_limited", "Discord rate limit");
         await deps.sleep(Math.ceil(after));
         continue;
       }
       if (res.status === 401)
-        return failure("unauthorized", "401 Unauthorized");
+        return failed(401, "unauthorized", "401 Unauthorized");
       if (!res.ok) {
         const message =
           isObj(body) && typeof body.message === "string" ? body.message : "";
-        return failure("failed", `Discord answered ${res.status} ${message}`);
+        return failed(
+          res.status,
+          "failed",
+          `Discord answered ${res.status} ${message}`,
+        );
       }
       if (body === undefined)
-        return failure("failed", "Discord answered with no JSON");
+        return failed(res.status, "failed", "Discord answered with no JSON");
       return { ok: true, body };
     }
   }
@@ -230,14 +266,20 @@ export function createDiscordRest(deps: DiscordRestDeps): DiscordRest {
               : res.status >= 400 && res.status < 500
                 ? "rejected"
                 : "failed";
-      return writeFailure(reason, `Discord answered ${res.status} ${message}`);
+      const failed = writeFailure(
+        reason,
+        `Discord answered ${res.status} ${message}`,
+      );
+      return isObj(parsed) && typeof parsed.code === "number"
+        ? { ...failed, code: parsed.code }
+        : failed;
     }
   }
 
   return {
     async me(token) {
       const res = await get(token, "/users/@me");
-      if (!res.ok) return res;
+      if (!res.ok) return res.failure;
       const b = res.body;
       if (
         !isObj(b) ||
@@ -255,7 +297,7 @@ export function createDiscordRest(deps: DiscordRestDeps): DiscordRest {
         token,
         `/channels/${encodeURIComponent(req.channelId)}/messages?${query}`,
       );
-      if (!res.ok) return res;
+      if (!res.ok) return res.failure;
       if (!Array.isArray(res.body))
         return failure("failed", "Discord answered an unknown page shape");
       const ctx = {
@@ -316,7 +358,7 @@ export function createDiscordRest(deps: DiscordRestDeps): DiscordRest {
         token,
         `/guilds/${encodeURIComponent(guildId)}/threads/active`,
       );
-      if (!res.ok) return res;
+      if (!res.ok) return res.failure;
       const b = res.body;
       if (!isObj(b) || !Array.isArray(b.threads))
         return failure("failed", "Discord answered an unknown threads shape");
@@ -329,6 +371,29 @@ export function createDiscordRest(deps: DiscordRestDeps): DiscordRest {
         )
           threads.push({ id: t.id, parentId: t.parent_id });
       return { ok: true, threads };
+    },
+
+    async channel(token, channelId) {
+      const res = await get(
+        token,
+        `/channels/${encodeURIComponent(channelId)}`,
+      );
+      if (!res.ok)
+        return res.status === 403 || res.status === 404
+          ? { ok: false, reason: "missing", error: res.failure.error }
+          : res.failure;
+      const b = res.body;
+      if (!isObj(b) || typeof b.id !== "string")
+        return failure("failed", "Discord answered an unknown channel shape");
+      return {
+        ok: true,
+        channel: {
+          id: b.id,
+          guildId: typeof b.guild_id === "string" ? b.guild_id : null,
+          parentId: typeof b.parent_id === "string" ? b.parent_id : null,
+          isThread: THREAD_TYPES.has(b.type as number),
+        },
+      };
     },
   };
 }

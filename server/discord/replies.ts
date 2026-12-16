@@ -11,6 +11,12 @@
 // on a text channel defaults to it, every other route needs one (400
 // messaging_channel_required). The text with the prefix is at most
 // DISCORD_REPLY_MAX_CHARS UTF-16 units.
+// The gateway lists only active threads, so a thread archived before the
+// session is unknown to the bot's view. A reply or a Send that names one
+// looks it up over REST first and adds it to the view when it is a thread of
+// the route's server (task 93e10bbb); every check then runs on the route,
+// the agent and the bot as they are after the lookup. Discord reopens an
+// archived thread when the bot posts in it, unless it is locked.
 
 import { isPolicyFailure } from "../policy/schedules.ts";
 import { uncheckedAnswer } from "../messaging/replies.ts";
@@ -39,7 +45,11 @@ import {
   type MessagingReplyResult,
 } from "../messaging/replies.ts";
 import type { DiscordBotView } from "./inbound.ts";
-import type { DiscordRest, DiscordWriteFailure } from "./rest.ts";
+import type {
+  DiscordRest,
+  DiscordRestFailure,
+  DiscordWriteFailure,
+} from "./rest.ts";
 import type { DiscordRoutes } from "./routes.ts";
 
 export const DISCORD_REPLY_MAX_CHARS = 2000;
@@ -57,7 +67,7 @@ export interface DiscordRepliesDeps {
   agent(agentId: string): { userId: string | null; name: string } | null;
   // The bot's live view, or null when it is not connected.
   bot(userId: string, botId: string): DiscordBotView | null;
-  rest: Pick<DiscordRest, "postMessage">;
+  rest: Pick<DiscordRest, "postMessage" | "channel">;
   asks: Pick<AskStore, "create" | "listForAgent">;
   // The ask ids whose reply went out, per member.
   sent(userId: string): IdRing;
@@ -121,10 +131,23 @@ const fail = (
   error: string,
 ): MessagingReplyFailure => ({ ok: false, status, code, error });
 
-// A failed post as the route answers it.
+// Why Discord refused a post, by its JSON error code; null when the code
+// says nothing more than the HTTP status.
+function refusedWhy(code: number | undefined): string | null {
+  if (code === 160005)
+    return "the thread is locked, and the bot needs Manage Threads to post in it";
+  if (code === 50083)
+    return "the thread is archived, and the bot may not reopen it";
+  if (code === 50001 || code === 50013)
+    return "the bot may not post there (in a thread it needs Send Messages in Threads)";
+  return null;
+}
+
+// A failed post as the route answers it. code: Discord's JSON error code.
 function postError(
   reason: DiscordWriteFailure["reason"] | "not_linked",
   what: "reply" | "message",
+  code?: number,
 ): { status: 429 | 502 | 504; code: string; error: string } {
   if (reason === "rate_limited")
     return {
@@ -162,6 +185,17 @@ function postError(
     };
   // Discord refused the post (no permission, the channel or message is
   // gone, an archived or locked thread): the same post fails again.
+  const why =
+    reason === "forbidden" || reason === "rejected" ? refusedWhy(code) : null;
+  if (why)
+    return {
+      status: 502,
+      code: "messaging_send_failed",
+      error:
+        what === "reply"
+          ? `Discord refused the reply: ${why}. Sending it again fails too.`
+          : `Discord refused the message: ${why}. Sending it again fails too. Tell the member.`,
+    };
   if (reason === "forbidden" || reason === "not_found" || reason === "rejected")
     return {
       status: 502,
@@ -185,14 +219,35 @@ function postError(
 // 429 keeps its code too_many_sends and becomes a 502.
 function answerFailure(
   reason: Parameters<typeof postError>[0],
+  code?: number,
 ): MessagingAnswerResult {
-  const failure = postError(reason, "reply");
+  const failure = postError(reason, "reply", code);
   return {
     kind: "fail",
     ...failure,
     status: failure.status === 429 ? 502 : failure.status,
   };
 }
+
+// A thread lookup that failed, as the route answers it.
+function lookupError(
+  reason: DiscordRestFailure["reason"],
+  what: "reply" | "message",
+): { status: 429 | 502 | 504; code: string; error: string } {
+  if (reason !== "failed") return postError(reason, what);
+  return {
+    status: 502,
+    code: "messaging_send_failed",
+    error:
+      what === "reply"
+        ? "Isomux could not look up the reply's thread on Discord, so nothing went out. Try again."
+        : "Isomux could not look up channelId on Discord, so nothing went out. Try again.",
+  };
+}
+
+// channelId is not a channel the bot can see.
+const MISSING_CHANNEL =
+  "the bot cannot see channelId: it does not exist, or the bot may not view it (a private thread needs the bot added)";
 
 // Where a reply on `route` goes: the channelId when it is a text channel or
 // a thread that the route covers now, else the route's own channel when the
@@ -249,52 +304,142 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
   // The times of each route's recent posts, by member and route id.
   const posts = new Map<string, number[]>();
 
-  return {
-    async reply(agentId, routeId, body) {
-      const agent = deps.agent(agentId);
-      // The route's member: the agent's manager, or an office owner who
-      // routed a place to it (task 386ec4d6).
-      const userId = deps.routes.rowMember(agentId, routeId);
-      const route = userId ? deps.routes.get(userId, routeId) : null;
-      if (!agent || !userId || !route || route.agentId !== agentId)
-        return notFound;
-      const problem = route.dead ?? deps.routes.check(userId, route);
-      // A failure of the policy core is a 500 with its code, never "dead".
-      if (isPolicyFailure(problem))
-        return fail(500, problem.failure, "Isomux could not check the route");
-      if (problem)
-        return fail(
+  // The body's fields once they passed their checks.
+  interface ReplyFields {
+    text: string;
+    channelId: string | undefined;
+    replyTo: string | undefined;
+  }
+
+  // The checks of reply() in order, up to the place. "place": every check
+  // passed but placeOf refused.
+  function replyGate(
+    agentId: string,
+    routeId: string,
+    body: MessagingReplyBody,
+  ):
+    | { kind: "refused"; failure: MessagingReplyFailure }
+    | {
+        kind: "place";
+        userId: string;
+        route: DiscordRoute;
+        view: DiscordBotView;
+        fields: ReplyFields;
+        code: string;
+        error: string;
+      }
+    | {
+        kind: "ok";
+        userId: string;
+        route: DiscordRoute;
+        view: DiscordBotView;
+        fields: ReplyFields;
+        where: { channelId: string; channelName: string };
+      } {
+    const refused = (failure: MessagingReplyFailure) =>
+      ({ kind: "refused", failure }) as const;
+    const agent = deps.agent(agentId);
+    // The route's member: the agent's manager, or an office owner who
+    // routed a place to it (task 386ec4d6).
+    const userId = deps.routes.rowMember(agentId, routeId);
+    const route = userId ? deps.routes.get(userId, routeId) : null;
+    if (!agent || !userId || !route || route.agentId !== agentId)
+      return refused(notFound);
+    const problem = route.dead ?? deps.routes.check(userId, route);
+    // A failure of the policy core is a 500 with its code, never "dead".
+    if (isPolicyFailure(problem))
+      return refused(
+        fail(500, problem.failure, "Isomux could not check the route"),
+      );
+    if (problem)
+      return refused(
+        fail(
           409,
           "messaging_route_dead",
           "this route no longer delivers; the member must fix it on the Integrations page",
-        );
-      if (route.replyMode === "read")
-        return fail(
+        ),
+      );
+    if (route.replyMode === "read")
+      return refused(
+        fail(
           409,
           "messaging_read_only",
           "this route is read only: you cannot answer in Discord",
-        );
-      const { text, channelId, replyTo } = body;
-      const room =
-        DISCORD_REPLY_MAX_CHARS - (route.prefix ? route.prefix.length + 1 : 0);
-      if (typeof text !== "string" || text.trim() === "" || text.length > room)
+        ),
+      );
+    const { text, channelId, replyTo } = body;
+    const room =
+      DISCORD_REPLY_MAX_CHARS - (route.prefix ? route.prefix.length + 1 : 0);
+    if (typeof text !== "string" || text.trim() === "" || text.length > room)
+      return refused(
+        fail(400, "invalid_text", `text must be 1 to ${room} characters`),
+      );
+    if (channelId !== undefined && !isSnowflake(channelId))
+      return refused(
+        fail(400, "invalid_channel", "channelId must be a Discord id"),
+      );
+    if (replyTo !== undefined && !isSnowflake(replyTo))
+      return refused(
+        fail(400, "invalid_reply_to", "replyTo must be a Discord message id"),
+      );
+    const view = deps.bot(userId, route.botId);
+    if (!view)
+      return refused({ ok: false, ...postError("not_linked", "message") });
+    const fields = { text, channelId, replyTo };
+    const where = placeOf(deps, userId, route, view, channelId);
+    if (!where.ok)
+      return { kind: "place", userId, route, view, fields, ...where };
+    return { kind: "ok", userId, route, view, fields, where };
+  }
+
+  // Looks up a thread the bot's view does not know (the gateway lists only
+  // active threads) and adds it to the view when it is a thread of the
+  // route's server. "missing": the bot cannot see channelId. The caller
+  // reads the route, the agent and the bot again after it.
+  async function learnThread(
+    route: DiscordRoute,
+    view: DiscordBotView,
+    channelId: string,
+  ): Promise<"done" | "missing" | DiscordRestFailure> {
+    const found = await deps.rest.channel(view.token, channelId);
+    if (!found.ok) return found.reason === "missing" ? "missing" : found;
+    const c = found.channel;
+    if (c.isThread && c.guildId === route.guildId && c.parentId !== null)
+      view.addThread(route.guildId, channelId, c.parentId);
+    return "done";
+  }
+
+  return {
+    async reply(agentId, routeId, body) {
+      let gate = replyGate(agentId, routeId, body);
+      let missing = false;
+      // A thread the view does not know: look it up, then check it all again.
+      const asked = gate.kind === "place" ? gate.fields.channelId : undefined;
+      if (
+        gate.kind === "place" &&
+        asked !== undefined &&
+        !gate.view.place(gate.route.guildId, asked)
+      ) {
+        const learned = await learnThread(gate.route, gate.view, asked);
+        if (learned !== "done" && learned !== "missing") {
+          if (learned.reason === "unauthorized")
+            deps.tokenRefused(gate.userId, gate.route.botId);
+          return { ok: false, ...lookupError(learned.reason, "message") };
+        }
+        missing = learned === "missing";
+        gate = replyGate(agentId, routeId, body);
+      }
+      if (gate.kind === "refused") return gate.failure;
+      if (gate.kind === "place")
         return fail(
           400,
-          "invalid_text",
-          `text must be 1 to ${room} characters`,
+          gate.code,
+          missing && gate.code === "invalid_channel"
+            ? MISSING_CHANNEL
+            : gate.error,
         );
-      if (channelId !== undefined && !isSnowflake(channelId))
-        return fail(400, "invalid_channel", "channelId must be a Discord id");
-      if (replyTo !== undefined && !isSnowflake(replyTo))
-        return fail(
-          400,
-          "invalid_reply_to",
-          "replyTo must be a Discord message id",
-        );
-      const view = deps.bot(userId, route.botId);
-      if (!view) return { ok: false, ...postError("not_linked", "message") };
-      const where = placeOf(deps, userId, route, view, channelId);
-      if (!where.ok) return fail(400, where.code, where.error);
+      const { userId, route, view, where } = gate;
+      const { text, channelId, replyTo } = gate.fields;
 
       if (route.replyMode === "ask") {
         const open = deps.asks
@@ -350,7 +495,10 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
       if (!result.ok) {
         if (result.reason === "unauthorized")
           deps.tokenRefused(userId, route.botId);
-        return { ok: false, ...postError(result.reason, "message") };
+        return {
+          ok: false,
+          ...postError(result.reason, "message", result.code),
+        };
       }
       return { ok: true, sent: true, messageId: result.id };
     },
@@ -359,7 +507,7 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
       const draft = entry.messaging;
       const userId = entry.memberUserId;
       if (!draft || !userId) throw new Error("not a messaging reply draft");
-      const route = deps.routes.get(userId, draft.routeId);
+      let route = deps.routes.get(userId, draft.routeId);
       const label = JSON.stringify(route?.name ?? "the route");
       // An earlier Send may have gone out (tasks 6f8bf5b4, 9bc398c2).
       const maybeOut = draft.mayHaveGoneOut === true;
@@ -408,6 +556,33 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
           },
           maybeOut,
         );
+      const channelId =
+        typeof draft.channelId === "string" ? draft.channelId : undefined;
+      // A thread the view does not know: look it up, then read the route
+      // again, so the checks below see it as it is after the lookup.
+      let missing = false;
+      if (
+        channelId !== undefined &&
+        route &&
+        route.agentId === entry.agentId &&
+        !route.dead
+      ) {
+        const view = deps.bot(userId, route.botId);
+        if (view && !view.place(route.guildId, channelId)) {
+          const learned = await learnThread(route, view, channelId);
+          if (learned !== "done" && learned !== "missing") {
+            if (learned.reason === "unauthorized")
+              deps.tokenRefused(userId, route.botId);
+            return {
+              kind: "fail",
+              ...lookupError(learned.reason, "reply"),
+              status: 502,
+            };
+          }
+          missing = learned === "missing";
+          route = deps.routes.get(userId, draft.routeId);
+        }
+      }
       // The route, the agent and the channel as they are now decide.
       const problem =
         route && !route.dead ? deps.routes.check(userId, route) : null;
@@ -425,10 +600,13 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
         return gone("that route no longer reaches you");
       const view = deps.bot(userId, route.botId);
       if (!view) return answerFailure("not_linked");
-      const channelId =
-        typeof draft.channelId === "string" ? draft.channelId : undefined;
       const where = placeOf(deps, userId, route, view, channelId);
-      if (!where.ok) return gone("its channel no longer goes to that route");
+      if (!where.ok)
+        return gone(
+          missing
+            ? "the bot cannot see its thread (it was deleted, or the bot may not view it)"
+            : "its channel no longer goes to that route",
+        );
       const content = outgoing(route, draft.text);
       if (content.length > DISCORD_REPLY_MAX_CHARS)
         return {
@@ -459,7 +637,7 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
       if (!result.ok) {
         if (result.reason === "unauthorized")
           deps.tokenRefused(userId, route.botId);
-        return answerFailure(result.reason);
+        return answerFailure(result.reason, result.code);
       }
       ring.add(sentAskKey(entry.id));
       return {

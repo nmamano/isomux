@@ -406,6 +406,7 @@ function viewOf(): DiscordBotView {
     kindOf: (guildId, channelId) =>
       guild(guildId)?.channels.find((c) => c.id === channelId)?.kind ?? null,
     textChannels: () => [],
+    addThread: () => {},
   };
 }
 
@@ -444,6 +445,7 @@ function dcRig(): Rig {
           id: `18000000000000000${String(out.length).padStart(2, "0")}`,
         };
       },
+      channel: async () => ({ ok: false, reason: "missing", error: "" }),
     },
     asks,
     sent: (userId) => openDiscordSentRing(root, userId),

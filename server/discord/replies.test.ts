@@ -121,6 +121,7 @@ function viewOf(): DiscordBotView {
     kindOf: (guildId, channelId) =>
       guild(guildId)?.channels.find((c) => c.id === channelId)?.kind ?? null,
     textChannels: () => [],
+    addThread: () => {},
   };
 }
 
@@ -195,6 +196,7 @@ function harness() {
             }
           );
         },
+        channel: async () => ({ ok: false, reason: "missing", error: "" }),
       },
       asks,
       sent: (userId) => openDiscordSentRing(root, userId),

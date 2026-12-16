@@ -533,6 +533,9 @@ export function createDiscordSupervisor(
         };
       },
       textChannels: (route) => textChannels(guilds().get(route.guildId), route),
+      addThread(guildId, threadId, parentId) {
+        guilds().get(guildId)?.threads.set(threadId, parentId);
+      },
       kindOf: (guildId, channelId) =>
         guilds()
           .get(guildId)

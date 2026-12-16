@@ -434,3 +434,113 @@ describe("discord rest: a reaction", () => {
     }
   });
 });
+
+// Task 93e10bbb: a thread the gateway did not list is looked up by id.
+describe("discord rest: a channel by id", () => {
+  const THREAD_ID = "1900000000000000009";
+
+  it("GETs the channel as the bot; a thread (types 10, 11, 12) has its server and channel; another type is not a thread", async () => {
+    const cases: [number, boolean][] = [
+      [10, true],
+      [11, true],
+      [12, true],
+      [0, false],
+      [15, false],
+      [5, false],
+    ];
+    for (const [type, isThread] of cases) {
+      const h = harness(() =>
+        json(200, {
+          id: THREAD_ID,
+          type,
+          guild_id: GUILD,
+          parent_id: CHANNEL,
+          name: "old idea",
+          thread_metadata: { archived: true, locked: false },
+        }),
+      );
+      expect({ type, got: await h.rest.channel(TOKEN, THREAD_ID) }).toEqual({
+        type,
+        got: {
+          ok: true,
+          channel: {
+            id: THREAD_ID,
+            guildId: GUILD,
+            parentId: CHANNEL,
+            isThread,
+          },
+        },
+      });
+      expect(h.calls).toEqual([
+        {
+          method: "GET",
+          url: `${BASE}/channels/${THREAD_ID}`,
+          auth: `Bot ${TOKEN}`,
+        },
+      ]);
+    }
+    // A channel outside a server, with no parent.
+    const dm = harness(() => json(200, { id: CHANNEL, type: 1 }));
+    expect(await dm.rest.channel(TOKEN, CHANNEL)).toEqual({
+      ok: true,
+      channel: { id: CHANNEL, guildId: null, parentId: null, isThread: false },
+    });
+  });
+
+  it("403 and 404 are missing; 401 unauthorized; a 5xx, a body it cannot read or a network error failed; a 429 past the retries rate_limited; never throws, and no error text carries the token", async () => {
+    const cases: [() => Response, string][] = [
+      [
+        () => json(403, { message: `Missing Access ${TOKEN}`, code: 50001 }),
+        "missing",
+      ],
+      [() => json(404, { message: "Unknown Channel", code: 10003 }), "missing"],
+      [() => json(401, { message: "401: Unauthorized" }), "unauthorized"],
+      [() => json(500, { message: `oops ${TOKEN}` }), "failed"],
+      [() => new Response("<html>", { status: 200 }), "failed"],
+      [() => json(200, { type: 11 }), "failed"],
+      [throwing(`socket hang up for Bot ${TOKEN}`, "TypeError"), "failed"],
+      [() => json(429, { retry_after: 0.01 }), "rate_limited"],
+    ];
+    for (const [answer, reason] of cases) {
+      const res = await harness(answer).rest.channel(TOKEN, CHANNEL);
+      expect({ reason, got: res.ok ? "ok" : res.reason }).toEqual({
+        reason,
+        got: reason,
+      });
+      if (!res.ok) expect(res.error).not.toContain(TOKEN);
+    }
+  });
+});
+
+describe("discord rest: a refused write carries Discord's code", () => {
+  it("a numeric code in the body is kept, on a post and on a reaction; none, or one that is not a number, is no code", async () => {
+    const cases: [() => Response, number | undefined][] = [
+      [() => json(403, { message: "Thread is locked", code: 160005 }), 160005],
+      [() => json(400, { message: "Thread is archived", code: 50083 }), 50083],
+      [() => json(403, { message: "Missing Permissions", code: 50013 }), 50013],
+      [() => json(404, { message: "Unknown Channel", code: 10003 }), 10003],
+      [() => json(403, { message: "Missing Access" }), undefined],
+      [() => json(400, { message: "50083", code: "50083" }), undefined],
+      [() => new Response("<html>", { status: 400 }), undefined],
+    ];
+    for (const [answer, code] of cases) {
+      const post = await harness(answer).rest.postMessage(TOKEN, CHANNEL, {
+        content: "hi",
+        nonce: "n",
+      });
+      const react = await harness(answer).rest.addReaction(
+        TOKEN,
+        CHANNEL,
+        MSG,
+        "👀",
+      );
+      for (const res of [post, react]) {
+        expect(res.ok).toBe(false);
+        expect({ code, got: res.ok ? "ok" : res.code }).toEqual({
+          code,
+          got: code,
+        });
+      }
+    }
+  });
+});

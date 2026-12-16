@@ -198,6 +198,7 @@ function harness() {
     roleIds: () => [],
     place: (guildId, channelId) =>
       guildId === GUILD ? (PLACES[channelId] ?? null) : null,
+    addThread: () => {},
     textChannels: (r) =>
       r.scope === "channel" ? [r.targetId] : [GENERAL, OTHER],
     kindOf: (guildId, channelId) =>
@@ -223,6 +224,7 @@ function harness() {
       return { ok: true, threads: h.threads };
     },
     postMessage: async () => ({ ok: false, reason: "failed", error: "" }),
+    channel: async () => ({ ok: false, reason: "missing", error: "" }),
     addReaction: (token, channelId, messageId, emoji) => {
       h.reactions.push({ token, channelId, messageId, emoji });
       return h.react ? h.react() : Promise.resolve({ ok: true });
