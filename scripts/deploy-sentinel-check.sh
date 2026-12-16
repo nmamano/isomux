@@ -43,6 +43,9 @@ REQUIRED=(
   "e0963f366|a torn log line costs one entry, not the agent's transcript|server/persistence.ts|logEntriesInLine"
   "8763b5947|the MCP ask step schema (28 kinds, loose object); dropped once as 42071af33|server/mcp-endpoint.ts|ASK_STEP"
   "37a4668fd|the backup counts folder generations, not archives; dropped once as 91be1adb4|server/backup.ts|kind === \"folder\""
+  "49bc75d18|the backup's pre-run headroom scales with the last generation; dropped once as d45f596f3|server/backup.ts|HEADROOM_GROWTH"
+  "49bc75d18|the flush's pre-session waits are bounded; dropped once as 2c5919d7c|server/agent-manager.ts|PRE_SESSION_WAIT_MS"
+  "68e7936f9|one paid-lane move on a refused request; dropped once as 2c5919d7c|shared/opencode-model.ts|openCodePaidFallback"
 )
 
 # Fixes that were in a deploy and are not in the tree now. They are named
@@ -50,8 +53,6 @@ REQUIRED=(
 # knows, and a restore is pending. A witness that is back means the fix was
 # restored - move the entry to REQUIRED.
 KNOWN_DROPPED=(
-  "2c5919d7c|one paid-lane move on a refused request, and a bounded flush wait|server/agent-manager.ts|PRE_SESSION_WAIT_MS"
-  "d45f596f3|the backup's pre-run headroom scales with the last generation|server/backup.ts|HEADROOM_GROWTH"
 )
 
 tree=${1:-}
@@ -106,6 +107,7 @@ for entry in "${REQUIRED[@]}"; do
 done
 
 echo "known-dropped fixes (a restore is pending; a witness that is back means it was restored):"
+if [[ ${#KNOWN_DROPPED[@]} -eq 0 ]]; then echo "  (none: every fix that was dropped once is back)"; fi
 for entry in "${KNOWN_DROPPED[@]}"; do
   IFS='|' read -r sha what file needle <<<"$entry"
   if grep -qF -- "$needle" "$file" 2>/dev/null; then
