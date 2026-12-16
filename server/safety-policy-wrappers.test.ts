@@ -458,3 +458,102 @@ describe("the cost of a long wrapper chain", () => {
     expect(decide(command, { cwd: "/tmp" }).decision).toBe("allow");
   });
 });
+
+describe("a wrapper word the hook cannot read can become the command", () => {
+  // bash splits an unquoted expansion before the wrapper reads its words,
+  // so an option value or operand that holds command output or an unknown
+  // value can split into a command (`timeout $(…) ./x.sh F` runs
+  // `timeout 5 touch ./x.sh F` when the output is `5 touch`), or vanish
+  // and shift the next word into its place. A quoted value that may start
+  // with - can be an option instead. Each later word is then a possible
+  // write target, and the refusal names the word the hook could not read
+  // (task b81c835e).
+  const unknownWord = reason("bash $(echo -c) 'touch /tmp/x'");
+  const F = "~/.isomux/x";
+  const shapes = [
+    "timeout $(ls a) ./x.sh F",
+    "sudo -u $(ls a) ./x.sh F",
+    "nice -n $(ls a) ./x.sh F",
+    "nice -n$(ls a) ./x.sh F",
+    "nice --adjustment=$(ls a) ./x.sh F",
+    "timeout $X ./x.sh F",
+    "timeout -s $X 5 ./x.sh F",
+    "env -u $X ./x.sh F",
+    "env X=$(ls a) ./x.sh F",
+    "chroot $(ls a) ./x.sh F",
+    "chroot /x/$(ls a) ./x.sh F",
+    "xargs -n $(ls a) ./x.sh F",
+    "stdbuf -o $(ls a) ./x.sh F",
+    "U=$(id -un); sudo -u $U ./x.sh F",
+    // An empty $X vanishes, and root becomes the value of -u.
+    "sudo -u $X root touch F",
+    "nice -n $(ls a) timeout 5 ./x.sh F",
+    // GNU timeout reads `-s` as its option: timeout -s KILL 5 touch F.
+    'timeout "$(echo -s)" KILL 5 touch F',
+    // An unknown option may take -k as its value.
+    'timeout -Z -k "$(echo -s)" KILL 5 touch F',
+  ];
+  for (const shape of shapes) {
+    it(shape.replace(/F$/, F), () =>
+      expect(reason(shape.replace(/F$/, F))).toBe(unknownWord),
+    );
+    it(shape.replace(/F$/, "/tmp/x"), () =>
+      expect(decide(shape.replace(/F$/, "/tmp/x")).decision).toBe("allow"),
+    );
+  }
+
+  // The words between the moving word and the command the parse sees,
+  // and that command's own name, are later words too.
+  for (const command of [
+    "timeout $(ls a) ./x.sh",
+    "nice -n $(ls a) timeout 5 ./x.sh",
+  ])
+    it(`cd ~/.isomux && ${command}`, () => {
+      expect(reason(`cd ~/.isomux && ${command}`)).toBe(unknownWord);
+      expect(decide(`cd /tmp && ${command}`).decision).toBe("allow");
+    });
+
+  // A word that cannot move: a quoted value a wrapper takes for certain as
+  // an option's value, a quoted word that starts with a literal, an
+  // assignment that starts the line, a word after the command's name, and
+  // a here-string.
+  const allowed = [
+    `sudo -u "$U" ./x.sh ${F}`,
+    `nice -n "$(ls a)" ./x.sh ${F}`,
+    `nice -n"$(ls a)" ./x.sh ${F}`,
+    `chroot "/x/$(ls a)" ./x.sh ${F}`,
+    `env "X=$(ls a)" ./x.sh ${F}`,
+    `timeout -k "$(echo -s)" KILL 5 touch ${F}`,
+    `timeout "x$(echo -s)" KILL 5 touch ${F}`,
+    `X=$(ls a) ./x.sh ${F}`,
+    `X=$(ls a) timeout 5 ./x.sh ${F}`,
+    `timeout 5 ./x.sh $(ls a) ${F}`,
+    `timeout $(ls a) ./x.sh <<< ${F}`,
+  ];
+  for (const command of allowed)
+    it(command, () => expect(decide(command).decision).toBe("allow"));
+
+  // A write the command makes by itself keeps its own reason.
+  it(`timeout $(ls a) touch ${F}`, () =>
+    expect(reason(`timeout $(ls a) touch ${F}`)).toBe(stateRoot));
+
+  // The word line names the word as written and the nearest wrapper before
+  // it, not another wrapper or the command the parse sees.
+  const named = [
+    [`timeout $(ls zq) ./x.sh ${F}`, "$(ls zq)", "timeout", "x.sh"],
+    [`sudo -u $ZQ root touch ${F}`, "$ZQ", "sudo", "root"],
+    [`nice -n $(ls zq) timeout 5 ./x.sh ${F}`, "$(ls zq)", "nice", "timeout"],
+    [`nice -n 5 timeout $(ls zq) ./x.sh ${F}`, "$(ls zq)", "timeout", "nice"],
+  ];
+  for (const [command, word, wrapper, other] of named)
+    it(command, () => {
+      const result = decide(command);
+      expect(result.decision).toBe("deny");
+      if (result.decision !== "deny") return;
+      const line = result.reason.split("\n\n")[2];
+      expect(line).toContain(word);
+      expect(line).toContain(wrapper);
+      expect(line).not.toContain(other);
+      expect(line).not.toContain("$()");
+    });
+});

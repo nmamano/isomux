@@ -447,6 +447,9 @@ export type EffectiveCommand = {
   /** Run outside this shell: a coproc, or by a wrapper program (env,
    *  timeout, sudo); builtin and command run the shell's own builtins. */
   child?: true;
+  /** The words before the name that a wrapper takes for certain as the
+   *  value of an option that takes the next word (WrapperParse.held). */
+  held?: ShellWord[];
 };
 
 /** A wrapper's directory change: a directory word, a user's home, or unknown. */
@@ -1212,11 +1215,14 @@ function parseUncached(
 type WrapperOption = { name: string; value?: ShellWord; at: number };
 
 /** A wrapper's words before the command: its options, its operands, and
- *  each index of `args` where the command may start. */
+ *  each index of `args` where the command may start. `held`: the words it
+ *  takes for certain as the value of an option that takes the next word;
+ *  none when an option it does not know leaves two readings open. */
 type WrapperParse = {
   options: WrapperOption[];
   operands: ShellWord[];
   starts: number[];
+  held: ShellWord[];
 };
 
 /** How one option word reads: the options it names, and its value. */
@@ -1303,6 +1309,8 @@ function parseWrapper(
   const options: WrapperOption[] = [];
   const operands = new Set<ShellWord>();
   const starts = new Set<number>();
+  const held = new Set<ShellWord>();
+  let unsure = false;
   const seen = new Set<string>();
   const go = (from: number, left: number, endOfOptions: boolean) => {
     for (let i = from; i < args.length; i++) {
@@ -1333,6 +1341,8 @@ function parseWrapper(
               : undefined;
         const at = (read.value !== undefined ? i : i + 1) - offset;
         for (const name of read.names) options.push({ name, value, at });
+        if (read.unsure) unsure = true;
+        else if (read.takesNext && i + 1 < args.length) held.add(args[i + 1]);
         if (read.unsure && i + 1 < args.length) {
           for (const name of read.names)
             options.push({ name, value: args[i + 1], at: i + 1 - offset });
@@ -1357,6 +1367,7 @@ function parseWrapper(
     options,
     operands: [...operands],
     starts: [...starts].sort((a, b) => a - b),
+    held: unsure ? [] : [...held],
   };
   if (options.some((option) => spec.noCommand?.includes(option.name)))
     parse.starts = [];
@@ -1405,11 +1416,12 @@ export function wrapperParse(
       options: [],
       operands: [],
       starts: at === -1 || at + 1 >= args.length ? [] : [at + 1 - offset],
+      held: [],
     };
   }
   const shell = SHELL_COMMANDS.includes(name);
   const spec = shell ? SHELL_SPEC : WRAPPERS[name];
-  if (!spec) return { options: [], operands: [], starts: [] };
+  if (!spec) return { options: [], operands: [], starts: [], held: [] };
   const parse = parseWrapper(
     spec,
     args,
@@ -1623,7 +1635,12 @@ function uncachedCandidates(words: ShellWord[]): EffectiveCommand[] {
   // line is refused (pastWalkCap).
   let cut = false;
   const visited = new Set<number>();
-  type Context = { cwd: CwdStep[]; coproc: boolean; child: boolean };
+  type Context = {
+    cwd: CwdStep[];
+    coproc: boolean;
+    child: boolean;
+    held: ShellWord[];
+  };
   const listed = (command: EffectiveCommand, context: Context) => {
     wordsLeft -= words.length;
     if (wordsLeft < 0) {
@@ -1636,6 +1653,7 @@ function uncachedCandidates(words: ShellWord[]): EffectiveCommand[] {
       ...(context.cwd.length ? { cwd: context.cwd } : {}),
       ...(context.coproc ? { coproc: true as const } : {}),
       ...(context.child ? { child: true as const } : {}),
+      ...(context.held.length ? { held: context.held } : {}),
     });
   };
   const visit = (from: number, context: Context) => {
@@ -1682,6 +1700,7 @@ function uncachedCandidates(words: ShellWord[]): EffectiveCommand[] {
         ...context,
         cwd: [...context.cwd, ...wrapperCwd(name, parse)],
         child: context.child || (name !== "builtin" && name !== "command"),
+        held: [...context.held, ...parse.held],
       };
       // Its payloads run where its command would (su -l -c).
       if (spec?.report)
@@ -1690,7 +1709,7 @@ function uncachedCandidates(words: ShellWord[]): EffectiveCommand[] {
       return;
     }
   };
-  visit(0, { cwd: [], coproc: false, child: false });
+  visit(0, { cwd: [], coproc: false, child: false, held: [] });
   return found;
 }
 

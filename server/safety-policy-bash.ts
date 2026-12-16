@@ -8,6 +8,7 @@ import {
   COMMAND_KEYWORDS,
   programName,
   SHELL_COMMANDS,
+  WRAPPERS,
 } from "./shell-wrappers.ts";
 import { sedScriptEffects } from "./sed-script.ts";
 import {
@@ -208,6 +209,19 @@ function denyShellPath(
       `Tell the member which shell target could not be resolved, and use an absolute write target` +
       (named ? ` or a literal command name.` : `.`),
   );
+}
+
+/** The index of the first word after the assignments that start a simple
+ *  command. bash does not split those assignments. */
+function commandStart(words: ShellWord[]): number {
+  let first = 0;
+  while (
+    first < words.length &&
+    !words[first].quoted &&
+    ASSIGNMENT.test(words[first].text)
+  )
+    first++;
+  return first;
 }
 
 /** A word the hook cannot read, in a command that may write or run what
@@ -592,6 +606,55 @@ function shellWriteFlow(
     );
   };
 
+  // A wrapper word before a command's name that holds a value the hook does
+  // not have can move the command: unquoted, it can split into a command or
+  // vanish (`timeout $(…) ./x.sh F` runs `timeout 5 touch ./x.sh F`); quoted,
+  // with an expansion first, a wrapper can read it as an option. A quoted
+  // word a wrapper takes for certain as an option's value stays in place.
+  const mayMove = (word: ShellWord, held: ShellWord[] = []): boolean => {
+    if (word.redirect || !unknownName(word)) return false;
+    const expansions = [...(word.outputAt ?? []), ...(word.refs ?? [])];
+    if (expansions.some((expansion) => !expansion.quoted)) return true;
+    return (
+      expansions.some((expansion) => expansion.at === 0) && !held.includes(word)
+    );
+  };
+
+  // Each word after a moving wrapper word may be an operand of the command
+  // it becomes, so each is a possible write target, as for an unknown
+  // command name. The refusal names the moving word and its wrapper.
+  const checkMovingWord = (
+    words: ShellWord[],
+    active: EffectiveCommand[],
+    directories: DirectorySet,
+  ) => {
+    const firstWord = commandStart(words);
+    let moving = -1;
+    for (const candidate of active) {
+      const name = words.length - candidate.args.length - 1;
+      const end = moving === -1 ? name : Math.min(name, moving);
+      for (let k = firstWord; k < end; k++)
+        if (mayMove(words[k], candidate.held)) {
+          moving = k;
+          break;
+        }
+    }
+    if (moving === -1) return;
+    for (let k = moving + 1; k < words.length && !decision; k++)
+      if (!words[k].redirect) checkTarget(words[k], directories);
+    if (!decision) return;
+    let owner = moving - 1;
+    while (owner > firstWord) {
+      const name = programName(basename(words[owner].text));
+      if (Object.hasOwn(WRAPPERS, name) || SHELL_COMMANDS.includes(name)) break;
+      owner--;
+    }
+    decision = denyUnknownWord(
+      words[moving],
+      programName(basename(words[Math.max(owner, firstWord)].text)),
+    );
+  };
+
   const simple = (
     node: Extract<ShellSyntax, { words: ShellWord[] }>,
     directories: DirectorySet,
@@ -622,7 +685,8 @@ function shellWriteFlow(
     // Each candidate's name word, by its index in commandWords.
     const nameAt = (candidate: EffectiveCommand) =>
       commandWords.length - candidate.args.length - 1;
-    const active = activeCandidates(commandWords).map(nameAt);
+    const activeList = activeCandidates(commandWords);
+    const active = activeList.map(nameAt);
     for (const candidate of candidates) {
       const nestedFlows = checkCandidateWrites(
         candidate,
@@ -693,6 +757,7 @@ function shellWriteFlow(
         ]);
       }
     }
+    if (!decision) checkMovingWord(commandWords, activeList, directories);
     if (!decision) checkExpandedWords(commandWords, redirects, directories);
     // A failed cd leaves the old directory in place. && takes only success;
     // || takes only failure; ; and newline must preserve both possibilities.
@@ -907,13 +972,7 @@ function shellWriteFlow(
   const activeCandidates = (list: ShellWord[]): EffectiveCommand[] => {
     const candidates = commandCandidates(list);
     const inert = new Set<number>();
-    let firstWord = 0;
-    while (
-      firstWord < list.length &&
-      !list[firstWord].quoted &&
-      ASSIGNMENT.test(list[firstWord].text)
-    )
-      firstWord++;
+    const firstWord = commandStart(list);
     for (const candidate of candidates) {
       const start = list.length - candidate.args.length;
       const data = shellDataStart(candidate.name, candidate.args);
@@ -944,14 +1003,7 @@ function shellWriteFlow(
     redirects: ShellWord[],
     directories: DirectorySet,
   ) => {
-    // bash does not split the assignments before the command.
-    let firstWord = 0;
-    while (
-      firstWord < words.length &&
-      !words[firstWord].quoted &&
-      ASSIGNMENT.test(words[firstWord].text)
-    )
-      firstWord++;
+    const firstWord = commandStart(words);
     const ifs = ifsCandidates(variables);
     const unknown: ShellWord[] = [];
     let changed = false;
