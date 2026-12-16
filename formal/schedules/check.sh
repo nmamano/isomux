@@ -150,7 +150,7 @@ witnesses=(
   RunTarget:W_LateStart RunMemberSession:W_LateRefused
   RunMemberCommand:W_LateRefused RunTarget:W_LateRefused
   RunMemberSession:W_PackEnds RunOffice:W_Refused
-  RunNone:W_Webhook
+  RunNone:W_Webhook RunWait:W_OnThenRan
 )
 
 # <label>:<bugs put back>:<base cfg>:<property>
@@ -177,6 +177,7 @@ mutants=(
   'noSkip:"noSkip":RunTriggers:NoOverlap'
   'ignoreWait:"ignoreWait":RunWait:WaitHolds'
   'noRaise:"noRaise":RunWait:WaitHolds'
+  'turnOnKeepsSlot:"turnOnKeepsSlot":RunWait:NoCatchUpAfterOn'
   'noticeEveryFailure:"noticeEveryFailure":RunNotice:NoticeRule'
   'noFirstNotice:"noFirstNotice":RunNotice:NoticeRule'
   'noCheck:"noCheck":RunOffice:MakerLimitsAtStart'

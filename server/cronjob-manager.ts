@@ -776,28 +776,19 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       if (changes.roomId) next.roomId = changes.roomId;
       else delete next.roomId;
     }
-    // A member's change of the schedule, or turning the job on, ends a
-    // usage-limit wait.
-    if (
-      next.limitWaitUntil !== undefined &&
-      (changes.schedule !== undefined || (next.enabled && !prev.enabled))
-    ) {
-      delete next.limitWaitUntil;
-      if (changes.schedule === undefined)
-        next.nextFireAt = computeNextFire(
-          next.schedule,
-          next.lastFireAt ?? next.createdAt,
-          clock.now(),
-        );
-    }
-    if (changes.schedule !== undefined) {
+    if (changes.schedule !== undefined)
       next.schedule = clampSchedule(changes.schedule);
-      // Anchor to the most recent fire (or createdAt if never fired) so an
-      // edit can't surprise-fire immediately. The design doc originally said
-      // anchor to createdAt for "predictable cadence", but that produces
-      // immediate fires when the new period happens to align near `now`.
-      const anchor = next.lastFireAt ?? next.createdAt;
-      next.nextFireAt = computeNextFire(next.schedule, anchor, clock.now());
+    // A member's change of the schedule, or turning the job on, ends a
+    // usage-limit wait and moves the job to its first slot after now, from
+    // the last fire (or createdAt). So neither fires at once, and the slots
+    // that passed while the job was off are not caught up (task 2c05920a).
+    if (changes.schedule !== undefined || (next.enabled && !prev.enabled)) {
+      delete next.limitWaitUntil;
+      next.nextFireAt = computeNextFire(
+        next.schedule,
+        next.lastFireAt ?? next.createdAt,
+        clock.now(),
+      );
     }
     cronjobs[idx] = next;
     saveCronjobs(cronjobs);

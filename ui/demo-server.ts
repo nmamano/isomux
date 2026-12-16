@@ -6129,10 +6129,11 @@ export async function demoApi(
       else if (target) merged.target = target;
       if (command === null) delete merged.command;
       else if (command) merged.command = command;
-      if (changes.schedule) {
+      // A new schedule or a turn-on takes the first slot after now.
+      if (changes.schedule || (merged.enabled && !cronjobs[idx].enabled)) {
         const anchor = merged.lastFireAt ?? merged.createdAt;
         merged.nextFireAt = computeNextFireDemo(
-          changes.schedule,
+          merged.schedule,
           anchor,
           Date.now(),
         );

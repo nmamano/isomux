@@ -34,6 +34,10 @@ RECHECK_AFTER_AWAIT == {"memberSession", "memberCommand", "target"}
 NOTICE_EVERY == 5
 \* The triggers that count in a failure streak (unattended).
 UNATTENDED == {"scheduled", "webhook"}
+\* Turning the job on (updateCronjob) moves it to its first slot after now,
+\* from its last fire: "afterNow". The slots that passed while it was off
+\* get no run.
+TURN_ON_NEXT == "afterNow"
 \* END CONFORMANCE
 
 CONSTANTS
@@ -56,6 +60,7 @@ Limit(l) == l \in Limits
 Fam(f) == f \in Families
 
 ASSUME TICK_ORDER = "rowThenSave" /\ NOTICE_EVERY >= 1
+ASSUME TURN_ON_NEXT = "afterNow"
 ASSUME Kind \in {"session", "command", "target"} /\ Host \in {"office", "member"}
 
 \* Where the check and the start of a run are apart (an await between).
@@ -103,6 +108,9 @@ VARIABLES
     waitBroken, \* a scheduled run started before the wait was over
     lastFire,   \* the time of the last scheduled fire, or 0
     tooSoon,    \* two scheduled fires closer than a period
+    onAt,       \* the last turn-on: [at: its time or 0, overdue: the slot
+                \* the job named then had passed]
+    onCaught,   \* the tick took a slot at or before the last turn-on
     notices,    \* run -> failure notices sent for it
     noticeBad,  \* a notice went to a run that is not owed one, or twice
     noticeOwed, \* a failed run owed a notice got none
@@ -111,7 +119,7 @@ VARIABLES
 vars == <<now, up, jm, jd, rowOf, nRuns, phase, trig, slotOf, pending,
           makerOk, noPack, badStart, lateBad, catchUp, caught,
           waitOver, refusedSeen, consumed, firedAt, waitBroken, lastFire,
-          tooSoon, notices, noticeBad, noticeOwed, steps, restarts>>
+          tooSoon, onAt, onCaught, notices, noticeBad, noticeOwed, steps, restarts>>
 
 NoRow == [st |-> "none", trig |-> "none", slot |-> 0, at |-> 0]
 
@@ -154,6 +162,8 @@ Init ==
   /\ waitBroken = FALSE
   /\ lastFire = 0
   /\ tooSoon = FALSE
+  /\ onAt = [at |-> 0, overdue |-> FALSE]
+  /\ onCaught = FALSE
   /\ notices = [r \in Runs |-> 0]
   /\ noticeBad = FALSE
   /\ noticeOwed = FALSE
@@ -314,7 +324,7 @@ MemberCheck(r) ==
      ELSE EndRun(r, "failed", Null)
   /\ UNCHANGED <<now, up, nRuns, trig, slotOf, pending, makerOk, noPack,
                  badStart, lateBad, catchUp, caught, waitOver,
-                 refusedSeen, consumed, firedAt, waitBroken, lastFire, tooSoon,
+                 refusedSeen, consumed, firedAt, waitBroken, lastFire, tooSoon, onAt, onCaught,
                  steps, restarts>>
 
 \* The start after the last await: the checks again, in the start's own
@@ -330,7 +340,7 @@ LateStart(r) ==
           /\ UNCHANGED <<rowOf, notices, noticeBad, noticeOwed, jm, jd>>
   /\ UNCHANGED <<now, up, nRuns, trig, slotOf, pending, makerOk, noPack,
                  badStart, catchUp, caught, waitOver, refusedSeen,
-                 consumed, firedAt, waitBroken, lastFire, tooSoon, steps,
+                 consumed, firedAt, waitBroken, lastFire, tooSoon, onAt, onCaught, steps,
                  restarts>>
 
 \* A run ends: completed, failed, timed out (failed here), or stopped by a
@@ -344,7 +354,7 @@ End(r) ==
         /\ \E at \in (now + 1)..(now + Period) : EndRun(r, "failed", at)
   /\ UNCHANGED <<now, up, nRuns, trig, slotOf, pending, makerOk, noPack,
                  badStart, lateBad, catchUp, caught, waitOver,
-                 refusedSeen, consumed, firedAt, waitBroken, lastFire, tooSoon,
+                 refusedSeen, consumed, firedAt, waitBroken, lastFire, tooSoon, onAt, onCaught,
                  steps, restarts>>
 
 \* ---------------------------------------------------------------------------
@@ -356,6 +366,7 @@ Tick ==
   /\ Idle
   /\ Timed
   /\ jm.on /\ jm.next # Null /\ now >= jm.next
+  /\ onCaught' = (onCaught \/ (onAt.at # 0 /\ jm.next <= onAt.at))
   /\ IF InFlight /\ ~Bug("noSkip")
      THEN \* A skipped row; the next slot from the last fire.
           LET j2 == [jm EXCEPT !.next = NextSlot(jm,
@@ -383,7 +394,8 @@ Tick ==
                          caught, waitOver, consumed, firedAt, waitBroken,
                          lastFire, tooSoon>>
   /\ UNCHANGED <<now, up, makerOk, noPack, badStart, lateBad,
-                 refusedSeen, notices, noticeBad, noticeOwed, steps, restarts>>
+                 refusedSeen, notices, noticeBad, noticeOwed, steps, restarts,
+                 onAt>>
 
 \* The fire of the slot `pending`: fire() writes the row, then commit
 \* (FireSlot.commit) moves the job past the slot and saves it, then the run
@@ -417,7 +429,7 @@ TickFire ==
              /\ up' = FALSE
              /\ restarts' = restarts + 1
              /\ UNCHANGED <<jm, jd>>
-  /\ UNCHANGED <<now, makerOk, noPack, lateBad, steps>>
+  /\ UNCHANGED <<now, makerOk, noPack, lateBad, steps, onAt, onCaught>>
 
 \* Run now (a member) and a webhook delivery: no on check, no skip.
 Trigger ==
@@ -426,7 +438,7 @@ Trigger ==
   /\ \E tg \in {"manual", "webhook"} : Fire(tg, 0)
   /\ UNCHANGED <<jm, jd, pending>>
   /\ UNCHANGED <<now, up, makerOk, noPack, lateBad, catchUp, caught,
-                 waitOver, consumed, firedAt, waitBroken, lastFire, tooSoon,
+                 waitOver, consumed, firedAt, waitBroken, lastFire, tooSoon, onAt, onCaught,
                  steps, restarts>>
 
 \* ---------------------------------------------------------------------------
@@ -467,18 +479,23 @@ Change ==
         /\ UNCHANGED <<makerOk, noPack, rowOf, phase, notices, noticeBad, noticeOwed>>
      \/ /\ Fam("edit")
         /\ LET j2 == IF ~jm.on
-                     THEN \* Turned on: a wait ends, with a new next slot.
-                          IF jm.wait # Null
-                          THEN [jm EXCEPT !.on = TRUE, !.wait = Null,
+                     THEN \* Turned on: a wait ends, with the first slot
+                          \* after now (TURN_ON_NEXT). The turnOnKeepsSlot
+                          \* mutant keeps the slot when there is no wait.
+                          IF jm.wait = Null /\ Bug("turnOnKeepsSlot")
+                          THEN [jm EXCEPT !.on = TRUE]
+                          ELSE [jm EXCEPT !.on = TRUE, !.wait = Null,
                                   !.next = NextAfter(IF jm.last = Null THEN Created
                                                      ELSE jm.last, now)]
-                          ELSE [jm EXCEPT !.on = TRUE]
                      ELSE [jm EXCEPT !.on = FALSE]
            IN jm' = j2 /\ SaveJob(j2)
         /\ UNCHANGED <<makerOk, noPack, rowOf, phase, notices, noticeBad, noticeOwed>>
   /\ UNCHANGED <<now, up, nRuns, trig, slotOf, pending, badStart, lateBad,
                  catchUp, caught, waitOver, refusedSeen, consumed,
-                 firedAt, waitBroken, lastFire, tooSoon, restarts>>
+                 firedAt, waitBroken, lastFire, tooSoon, onCaught, restarts>>
+  /\ onAt' = IF ~jm.on /\ jm'.on
+             THEN [at |-> now, overdue |-> (jm.next # Null /\ jm.next <= now)]
+             ELSE onAt
 
 \* The clock: between ticks (a tick runs every minute, a step is longer),
 \* and while the server is down.
@@ -491,7 +508,7 @@ Advance ==
   /\ UNCHANGED <<up, jm, jd, rowOf, nRuns, phase, trig, slotOf, pending,
                  makerOk, noPack, badStart, lateBad, catchUp, caught,
                  waitOver, refusedSeen, consumed, firedAt, waitBroken,
-                 lastFire, tooSoon, notices, noticeBad, noticeOwed, steps,
+                 lastFire, tooSoon, onAt, onCaught, notices, noticeBad, noticeOwed, steps,
                  restarts>>
 
 \* A restart: with "crash" at any step, else between steps.
@@ -505,7 +522,7 @@ Crash ==
   /\ UNCHANGED <<now, jm, jd, rowOf, nRuns, phase, trig, slotOf, makerOk,
                  noPack, badStart, lateBad, catchUp, caught, waitOver,
                  refusedSeen, consumed, firedAt, waitBroken, lastFire,
-                 tooSoon, notices, noticeBad, noticeOwed, steps>>
+                 tooSoon, onAt, onCaught, notices, noticeBad, noticeOwed, steps>>
 
 \* Boot (startCronjobScheduler): load the job; an overdue slot of a job
 \* that is on is kept (the catch-up), unless it has its scheduled row
@@ -550,7 +567,7 @@ Boot ==
                                THEN "done" ELSE phase[r]]
   /\ UNCHANGED <<now, nRuns, trig, slotOf, pending, makerOk, noPack,
                  badStart, lateBad, caught, waitOver, refusedSeen,
-                 firedAt, waitBroken, lastFire, tooSoon, notices,
+                 firedAt, waitBroken, lastFire, tooSoon, onAt, onCaught, notices,
                  noticeBad, noticeOwed, steps, restarts>>
 
 Next ==
@@ -583,6 +600,10 @@ NoSlotLost ==
 \* the maker's limits and the owner's pack allow it at that moment.
 MakerLimitsAtStart == ~badStart /\ ~lateBad
 
+\* A job turned on runs first at a slot after the turn-on: the slots that
+\* passed while it was off get no row (a run or a skip).
+NoCatchUpAfterOn == ~onCaught
+
 \* No scheduled run starts while the usage-limit wait holds.
 WaitHolds == ~waitBroken
 
@@ -609,6 +630,10 @@ W_Webhook == ~(\E r \in Runs : trig[r] = "webhook" /\ phase[r] = "running")
 W_LateStart == ~(Split /\ \E r \in Runs : phase[r] = "running")
 W_LateRefused == ~(\E r \in Runs : phase[r] = "lateRefused")
 W_PackEnds == ~(\E r \in Runs : phase[r] = "packEnded")
+\* A turn-on after the job's slot passed, then a scheduled row.
+W_OnThenRan ==
+  ~(onAt.overdue /\ \E r \in Runs : rowOf[r].trig = "scheduled"
+                                     /\ rowOf[r].slot > onAt.at)
 \* A boot finds an overdue slot with its row (BOOT_SLOT_CHECK).
 W_SlotChecked ==
   ~(~up /\ jd.on /\ jd.next # Null /\ jd.next <= now /\ WithRow(jd.next) # {})

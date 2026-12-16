@@ -831,4 +831,35 @@ describe("Runs conformance", () => {
     expect([w.limits.checks, w.fake.createSessionCount]).toEqual([1, 1]);
     w.fake.sessions.forEach((s) => s.close());
   });
+
+  // RunWait, the turn-on of Change: a job turned on takes the first slot
+  // after now, so the slots that passed while it was off never run
+  // (NoCatchUpAfterOn). MUTANT: turnOnKeepsSlot, the turn-on keeps the
+  // stale slot unless a wait ends (dies: "keepSlot", a row at once).
+  it("TURN_ON_NEXT: a job turned on takes the first slot after now and runs nothing at once", async () => {
+    const w = runsWorld();
+    const made = w.mgr.addCronjob(job());
+    w.mgr.startCronjobScheduler();
+    const stale = made.nextFireAt!;
+    w.mgr.updateCronjob(made.id, { enabled: false });
+    const onAt = stale + 2 * HOUR + 20 * 60_000;
+    w.setNow(onAt);
+    w.tick();
+    // The enabling condition: the stored slot passed while the job was off.
+    const before = w.mgr.listCronjobs().find((j) => j.id === made.id)!;
+    expect([before.enabled, before.nextFireAt! < onAt]).toEqual([false, true]);
+    w.mgr.updateCronjob(made.id, { enabled: true });
+    w.tick();
+    await settle();
+    const next = w.mgr.listCronjobs().find((j) => j.id === made.id)!.nextFireAt;
+    const rows = w.mgr.getRunsForCronjob(made.id).map((r) => r.slotAt);
+    const measured =
+      rows.length === 0 && next !== null && next > onAt
+        ? "afterNow"
+        : rows.length === 1 && rows[0] === stale
+          ? "keepSlot"
+          : `other: next ${next}, rows ${rows.join(",")}`;
+    expect(measured).toBe(str(runsDef("TURN_ON_NEXT"), "TURN_ON_NEXT"));
+    w.fake.sessions.forEach((s) => s.close());
+  });
 });
