@@ -394,16 +394,44 @@ describe("a command name or operand from a variable set on the line", () => {
 
 describe("the cost of a long wrapper chain", () => {
   // Each unknown option makes the command's place open (two readings), and
-  // each wrapper is parsed again by each check. The line must classify in
-  // time linear-ish in its length, or be refused by a bound. On 8f3025993
-  // these lines classify in about 20 ms.
-  it.each(["timeout --q", "sudo --qq", "nice --q x"])(
+  // each wrapper is parsed again by each check. Each check also reads the
+  // whole word list of each command the line may run, so a chain that lists
+  // one command per link costs the square of its length. The line must
+  // classify in time linear-ish in its length, or be refused by a bound.
+  // These lines classify in tens of milliseconds.
+  it.each(["timeout --q", "sudo --qq", "nice --q x", "sh", "bash"])(
     "400 times %p classifies in well under a second",
     (unit) => {
       const command = `${Array(400).fill(unit).join(" ")} ls`;
       const started = performance.now();
       decide(command, { cwd: "/tmp" });
       expect(performance.now() - started).toBeLessThan(1000);
+    },
+  );
+
+  // The refusal a bound gives. Its target names no path, so no other check
+  // gives it for these lines.
+  const chain = (unit: string, count: number) =>
+    `${Array(count).fill(unit).join(" ")} ls`;
+  const pastBound = decide(chain("timeout --q", 400), { cwd: "/tmp" });
+
+  // ls is harmless: only a bound can refuse these lines.
+  it.each(["nice --q x", "sh", "bash"])(
+    "400 times %p before ls is refused by a bound",
+    (unit) => {
+      const result = decide(chain(unit, 400), { cwd: "/tmp" });
+      expect(pastBound.decision).toBe("deny");
+      expect(result.decision).toBe("deny");
+      if (result.decision === "deny" && pastBound.decision === "deny")
+        expect(result.reason).toBe(pastBound.reason);
+    },
+  );
+
+  // A bound must not be so tight that a shorter chain is refused.
+  it.each(["nice --q x", "sh", "bash"])(
+    "60 times %p before ls is allowed",
+    (unit) => {
+      expect(decide(chain(unit, 60), { cwd: "/tmp" }).decision).toBe("allow");
     },
   );
 

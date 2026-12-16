@@ -471,8 +471,9 @@ type EvaluationMemo = {
   candidates: WeakMap<ShellWord[], EffectiveCommand[]>;
   /** linePayloads, by line. */
   linePayloads: Map<string, LinePayloads>;
-  /** Set when a word list's wrappers took more than WRAPPER_STEP_CAP steps. */
-  pastWrapperCap: boolean;
+  /** Set when a word list's walk passed WRAPPER_STEP_CAP or
+   *  CANDIDATE_WORD_CAP (commandCandidates). */
+  pastWalkCap: boolean;
   /** The payloads and payload text the line has left (spendPayload). */
   payloads: FindBudget;
 };
@@ -1376,6 +1377,16 @@ const WRAPPER_STEP_CAP = 4096;
 type WrapperBudget = { left: number };
 
 /**
+ * The words the commands listed for one word list may hold in all, each
+ * counted with the whole list. Each check reads each listed command's whole
+ * word list (its args, and the words before its name), so a chain that lists
+ * one command per link (`nice --q x` ..., `sh sh sh` ...) costs the number of
+ * links times the line's length in every check, while each wrapper parse
+ * stays short. Past the cap the line is refused, as past WRAPPER_STEP_CAP.
+ */
+const CANDIDATE_WORD_CAP = 32768;
+
+/**
  * parseWrapper with each program's exceptions. The wrapper's words are
  * args[offset..], so a caller need not copy the rest of a long line.
  */
@@ -1607,17 +1618,29 @@ export function commandCandidates(words: ShellWord[]): EffectiveCommand[] {
 function uncachedCandidates(words: ShellWord[]): EffectiveCommand[] {
   const found: EffectiveCommand[] = [];
   const budget: WrapperBudget = { left: WRAPPER_STEP_CAP };
+  let wordsLeft = CANDIDATE_WORD_CAP;
+  // Past either cap the whole walk stops: the list is cut short, and the
+  // line is refused (pastWalkCap).
+  let cut = false;
   const visited = new Set<number>();
   type Context = { cwd: CwdStep[]; coproc: boolean; child: boolean };
-  const listed = (command: EffectiveCommand, context: Context) =>
+  const listed = (command: EffectiveCommand, context: Context) => {
+    wordsLeft -= words.length;
+    if (wordsLeft < 0) {
+      cut = true;
+      if (memo) memo.pastWalkCap = true;
+      return;
+    }
     found.push({
       ...command,
       ...(context.cwd.length ? { cwd: context.cwd } : {}),
       ...(context.coproc ? { coproc: true as const } : {}),
       ...(context.child ? { child: true as const } : {}),
     });
+  };
   const visit = (from: number, context: Context) => {
     for (let i = from; i < words.length; i++) {
+      if (cut) return;
       if (visited.has(i)) return;
       visited.add(i);
       const word = words[i];
@@ -1648,9 +1671,11 @@ function uncachedCandidates(words: ShellWord[]): EffectiveCommand[] {
         return;
       }
       if (shell) listed({ name, args: words.slice(i + 1) }, context);
+      if (cut) return;
       const parse = wrapperParse(name, words, budget, i + 1);
       if (budget.left < 0) {
-        if (memo) memo.pastWrapperCap = true;
+        cut = true;
+        if (memo) memo.pastWalkCap = true;
         return;
       }
       const next: Context = {

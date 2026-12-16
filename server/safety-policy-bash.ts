@@ -1308,7 +1308,7 @@ export function checkBashSafety(
     candidates: new WeakMap(),
     variables: new Map(),
     linePayloads: new Map(),
-    pastWrapperCap: false,
+    pastWalkCap: false,
     payloads: {
       left: PAYLOAD_READ_CAP,
       text: PAYLOAD_TEXT_CAP + 4 * String(commandValue).length,
@@ -1337,8 +1337,9 @@ function checkBashCommand(
 
   // Past the budget no check follows every find list, so refuse first.
   if (findRunsPastCap(command)) return denyShellPath("{}", true);
-  // Past the wrapper budget no check sees every command the line may run.
-  if (memo?.pastWrapperCap) return denyShellPath("{}", true);
+  // Past the wrapper or candidate budget no check sees every command the
+  // line may run.
+  if (memo?.pastWalkCap) return denyShellPath("{}", true);
 
   const protectedWrite = shellWriteDecision(command, cwd, shell);
   if (protectedWrite) return protectedWrite;
@@ -1415,9 +1416,9 @@ function checkBashCommand(
   }
 
   // The checks above can build lists the first walk did not (an expanded
-  // payload, for example), and each list has its own wrapper budget. Read
+  // payload, for example), and each list has its own walk budgets. Read
   // the flag again so that no check order can let a cut walk through.
-  if (memo?.pastWrapperCap) return denyShellPath("{}", true);
+  if (memo?.pastWalkCap) return denyShellPath("{}", true);
   // Last, so that a check that reads the line gives its own reason first.
   if (commandLines(command).some((line) => linePayloads(line).unknown))
     return denyUnreadValue(command);
