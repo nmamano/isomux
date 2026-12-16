@@ -584,9 +584,10 @@ main strong {
   border-left-color: var(--danger);
   background: var(--danger-tint);
 }
-/* The callout an app's link opens, which takes focus without a ring, and
-   the button it points at. */
-.callout[tabindex="-1"]:focus {
+/* The callout an app's link opens (or its line inside a callout), which
+   takes focus without a ring, and the button it points at. */
+.callout[tabindex="-1"]:focus,
+.callout [tabindex="-1"]:focus {
   outline: none;
 }
 [data-confirm-target] {

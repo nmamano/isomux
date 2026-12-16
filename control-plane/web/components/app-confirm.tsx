@@ -18,19 +18,22 @@ export function confirmTarget(marked: boolean): {
 /** What an app's link asked for, just above the button that does it, or,
  * with `offered` false, why the page does not offer it now. Focus comes here,
  * never to the button: the button acts on one click, so a focused one would
- * act on a Space or Enter meant to scroll the page. */
+ * act on a Space or Enter meant to scroll the page. `inline` gives a plain
+ * line, for a button that is already in a callout. */
 export function AppConfirm({
   action,
   offered,
   text,
+  inline = false,
 }: {
   action: string;
   offered: boolean;
   text: string;
+  inline?: boolean;
 }) {
   return (
     <p
-      className="callout"
+      className={inline ? undefined : "callout"}
       data-testid="app-confirm"
       data-action={action}
       data-offered={offered ? "true" : "false"}

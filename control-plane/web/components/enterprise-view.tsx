@@ -733,6 +733,7 @@ function Seats({
             <AppConfirm
               action="seats"
               offered
+              inline
               text={t("appConfirm.offered", {
                 button: t("enterprise.seats.confirm"),
               })}
