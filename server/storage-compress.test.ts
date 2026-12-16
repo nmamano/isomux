@@ -44,13 +44,18 @@ function logsDir(): string {
   return logs;
 }
 
+// Sets a file's mtime to `ageDays` before NOW, on a whole second.
+function stampAged(path: string, ageDays: number): number {
+  const seconds = Math.floor((NOW - ageDays * DAY_MS) / 1000);
+  utimesSync(path, seconds, seconds);
+  return seconds * 1000;
+}
+
 // A transcript whose mtime is `ageDays` before NOW, on a whole second.
 function writeAged(path: string, content: string, ageDays: number): number {
   mkdirSync(join(path, ".."), { recursive: true });
   writeFileSync(path, content);
-  const seconds = Math.floor((NOW - ageDays * DAY_MS) / 1000);
-  utimesSync(path, seconds, seconds);
-  return seconds * 1000;
+  return stampAged(path, ageDays);
 }
 
 function deps(logs: string, active: string[] = []): CompressDeps {
@@ -127,27 +132,40 @@ describe("applyCompress", () => {
     expect(statSync(a).mtimeMs).toBe(dirSeconds * 1000);
   });
 
-  // Quarantined (task 9aea9ac5, P1): a date bomb. NOW is fixed at
-  // 2027-01-15 with a 30-day cutoff, but appendFileSync stamps the real
-  // clock, which passed NOW - 30 days on 2026-12-16.
-  it.skip("refuses a transcript that grew, or whose session became active, since the plan", async () => {
+  it("refuses a transcript that changed, or whose session became active, since the plan", async () => {
     const logs = logsDir();
     const a = join(logs, "agent-a");
-    writeAged(join(a, "grew.jsonl"), body(3), 40);
+    const planned = writeAged(join(a, "grew.jsonl"), body(3), 40);
+    writeAged(join(a, "touched.jsonl"), body(3), 40);
     writeAged(join(a, "resumed.jsonl"), body(3), 40);
     const plan = planCompress(30, deps(logs));
+    expect(plan.candidates.map((c) => c.sessionId).sort()).toEqual([
+      "grew",
+      "resumed",
+      "touched",
+    ]);
+    // The append stamps the real clock, which is past NOW's cutoff: stamp
+    // the planned mtime back so only the size differs. touched.jsonl keeps
+    // its size and only its mtime moves.
     appendFileSync(join(a, "grew.jsonl"), line("late") + "\n");
+    expect(stampAged(join(a, "grew.jsonl"), 40)).toBe(planned);
+    stampAged(join(a, "touched.jsonl"), 39);
 
     const result = await applyCompress(plan, deps(logs, ["resumed"]));
 
-    expect(result.compressed).toBe(0);
     expect(
       Object.fromEntries(result.refused.map((r) => [r.path, r.reason])),
     ).toEqual({
       "agent-a/grew.jsonl": "modified-since-plan",
+      "agent-a/touched.jsonl": "modified-since-plan",
       "agent-a/resumed.jsonl": "not-in-fresh-plan",
     });
-    expect(readdirSync(a).sort()).toEqual(["grew.jsonl", "resumed.jsonl"]);
+    expect(result.compressed).toBe(0);
+    expect(readdirSync(a).sort()).toEqual([
+      "grew.jsonl",
+      "resumed.jsonl",
+      "touched.jsonl",
+    ]);
   });
 
   it("settles a crash leftover on the .jsonl's content", async () => {
