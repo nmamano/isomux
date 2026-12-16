@@ -530,7 +530,7 @@ export function formatContextNotice(
   const max = snap.maxTokens.toLocaleString("en-US");
   const advice =
     threshold >= 75
-      ? "Wrap up: finish or hand off current work; tell the member a /clear is advisable."
+      ? "Wrap up: finish or hand off current work."
       : "Budget accordingly.";
   return `[context check: ${pct}% full - ${used} / ${max} tokens. ${advice}]`;
 }
@@ -578,7 +578,7 @@ export function formatMemoryNotice(
   return (
     `[memory check: auto-loaded memory is close to its size cap - ${listed}. ` +
     `Caps are hard: a save that would put a scope over its cap is refused. ` +
-    `Offer the member specific trims, applying them through the memory READ + PUT API after approval. ` +
+    `Offer the member specific trims, applying them through the memory read and PUT routes after approval. ` +
     `Let the member know they can also edit memory in Settings.]`
   );
 }

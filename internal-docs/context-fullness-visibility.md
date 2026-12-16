@@ -105,7 +105,7 @@ Payload:
 
 ```
 [context check: 68% full - 136,000 / 200,000 tokens. Budget accordingly.]
-[context check: 87% full - 174,000 / 200,000 tokens. Wrap up: finish or hand off current work; tell the member a /clear is advisable.]
+[context check: 87% full - 174,000 / 200,000 tokens. Wrap up: finish or hand off current work.]
 ```
 
 Notices ride the next outbound send only - never start a turn on their own, so idle agents cost nothing. Both absolute tokens and percentage are included so prompts keyed to absolute sizes ("200k") work on any window. ~30 tokens of overhead, at most twice per generation.

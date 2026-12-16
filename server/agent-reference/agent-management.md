@@ -1,6 +1,6 @@
 # Agent management
 
-A privileged agent acts as itself with its manager's room access. Act on these routes only when a member asks, directly or through another agent whose chat history shows the member's request. Reach is your manager's ROOM ACCESS, not ownership: any agent in an accessible room, including another member's agent. Destructive actions require care.
+A privileged agent acts as itself with its manager's room access. Act on these routes only when a member asks, directly or through another agent whose chat history shows the member's request. Reach is your manager's room access, not ownership: any agent in an accessible room, including another member's agent.
 
 To spawn an agent, see spawning. Kill any agent with `DELETE /api/agents/:id`; kill moves the agent to the killed list. Revive with `POST /api/agents/:id/revive` and `{roomId,desk?}`. Move with `POST /api/agents/:id/move` and `{targetRoomId,desk?}`: a free front desk, `null` for the back room, or no `desk` to keep the agent's area. A revive or move that breaks the folder rules returns 422 `folder_not_allowed`. Swap two front desks with `POST /api/rooms/:roomId/swap-desks` and `{deskA,deskB}`.
 
