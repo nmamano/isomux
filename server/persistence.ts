@@ -245,23 +245,85 @@ export function writePreSessionLog(agentId: string, entries: LogEntry[]): void {
   );
 }
 
+// The entries in one log line. A torn line - two entries written without the
+// newline between them (a full disk cut the write short), or a write cut in
+// half - holds the entries that are complete; the rest is dropped. One torn
+// entry must not cost the agent its whole transcript: the pre-session log
+// already skips a torn line, and the same rule belongs here.
+function logEntriesInLine(line: string): (LogEntry & { images?: string[] })[] {
+  const out: (LogEntry & { images?: string[] })[] = [];
+  let rest = line.trim();
+  if (!rest) return out;
+  for (;;) {
+    try {
+      const entry = JSON.parse(rest) as LogEntry & { images?: string[] };
+      if (entry && typeof entry.id === "string") out.push(entry);
+      return out;
+    } catch {
+      // Split at an object boundary: the head parses (two entries written
+      // without the newline between them), or the tail does (a write cut
+      // short before the newline).
+      let cut = -1;
+      for (let i = rest.indexOf("}{"); i !== -1; i = rest.indexOf("}{", i + 1)) {
+        try {
+          JSON.parse(rest.slice(0, i + 1));
+          cut = i + 1;
+          break;
+        } catch {
+          // Not that boundary.
+        }
+      }
+      if (cut === -1)
+        // The tail parses: the head was cut short (a write that ran out of
+        // disk) and the next entry followed it on the same line.
+        for (
+          let i = rest.indexOf('{"');
+          i !== -1;
+          i = rest.indexOf('{"', i + 1)
+        ) {
+          try {
+            JSON.parse(rest.slice(i));
+            cut = i;
+            break;
+          } catch {
+            // Not that boundary.
+          }
+        }
+      if (cut === -1) return out;
+      const head = rest.slice(0, cut);
+      if (head) {
+        try {
+          const entry = JSON.parse(head) as LogEntry & { images?: string[] };
+          if (entry && typeof entry.id === "string") out.push(entry);
+        } catch {
+          // The head is torn: it is dropped, and the tail is read.
+        }
+      }
+      rest = rest.slice(cut);
+    }
+  }
+}
+
 export function loadLog(agentId: string, sessionId: string): LogEntry[] {
   try {
     const logFile = resolveTranscript(join(LOGS_DIR, agentId), sessionId);
     if (!logFile) return [];
     const content = readTranscriptSync(logFile).trim();
     if (!content) return [];
-    return content.split("\n").map((line) => {
-      const entry = JSON.parse(line) as LogEntry & { images?: string[] };
-      if (entry.images && !entry.attachments) {
-        entry.attachments = entry.images.map((filename) => {
-          const mediaType = mimeTypeForFilename(filename);
-          return { filename, originalName: filename, mediaType, size: 0 };
-        });
-        delete entry.images;
+    const out: LogEntry[] = [];
+    for (const line of content.split("\n")) {
+      for (const entry of logEntriesInLine(line)) {
+        if (entry.images && !entry.attachments) {
+          entry.attachments = entry.images.map((filename) => {
+            const mediaType = mimeTypeForFilename(filename);
+            return { filename, originalName: filename, mediaType, size: 0 };
+          });
+          delete entry.images;
+        }
+        out.push(entry);
       }
-      return entry;
-    });
+    }
+    return out;
   } catch (err) {
     console.error("Failed to load log:", err);
     return [];
