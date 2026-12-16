@@ -292,6 +292,33 @@ describe("topic generation backoff", () => {
     }
   });
 
+  // Task 7357b4b9: a usage limit that names its reset holds the automatic
+  // tries until then, not only for the doubling wait.
+  it("waits until a usage limit's reset when it is later than the wait", async () => {
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const reset = START + 3 * 24 * 60 * MINUTE;
+      const { topicCalls, topic, send } = await harness([
+        new OneShotUsageLimitError("Usage limit reached.", reset),
+        "After the reset",
+      ]);
+      await send("first");
+      expect(topicCalls()).toBe(1);
+      // Past the doubling wait, before the reset.
+      setSystemTime(START + 10 * MINUTE + 1);
+      expect(await send("after the base wait")).toBe(false);
+      setSystemTime(reset - 1);
+      expect(await send("just before the reset")).toBe(false);
+      expect(topicCalls()).toBe(1);
+      setSystemTime(reset);
+      await send("at the reset");
+      expect(topicCalls()).toBe(2);
+      expect(topic()).toBe("After the reset");
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
   it("ignores the wait after a model change", async () => {
     const errors = spyOn(console, "error").mockImplementation(() => {});
     try {

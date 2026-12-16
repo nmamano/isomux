@@ -34,6 +34,7 @@ import {
 } from "../persistence.ts";
 import { createMember } from "../users.ts";
 import { FakeBackend, type FakeSession } from "./fake-backend.ts";
+import { getBackend } from "../backends/index.ts";
 import {
   LIMIT_RESUME_BOOT_DELAY_MS,
   LIMIT_RESUME_DELAY_MS,
@@ -397,6 +398,84 @@ describe("the usage-limit notice", () => {
   });
 });
 
+// Task 7357b4b9: an OpenCode plan limit that names its reset (the OpenCode
+// Go weekly limit). The harness carries the real OpenCode capabilities. The
+// member reads the office notice with the reset and, under it, OpenCode's own
+// refusal (what hit and what to do); the agent resumes after the reset. The
+// transport's side: server/backends/opencode/transport-usage-limit.test.ts.
+describe("resume after a usage limit: OpenCode", () => {
+  const REFUSAL =
+    'The provider `opencode-go` refused the request: "OpenCode Go weekly usage limit reached."';
+
+  it("writes the notice beside OpenCode's refusal, and resumes a minute after the reset", async () => {
+    const h = makeHarness([], {
+      capabilities: getBackend("opencode").capabilities,
+    });
+    const info = await spawn(h, "opencode");
+    const reset = h.clock.now() + 3 * 24 * HOUR;
+    void h.mgr.sendMessage(info.id, "work");
+    await waitUntil(
+      () =>
+        stateOf(h, info.id) === "thinking" &&
+        texts(h.fake.sessionForAgent(info.id)).some((t) => t.endsWith("work")),
+      "member turn running",
+    );
+    const s = h.fake.sessionForAgent(info.id)!;
+    // As the transport ends the turn: the stop, then the failed end with the
+    // refusal line.
+    s.push({ kind: "usage_limit_stop", resetsAtMs: reset });
+    s.push({ kind: "turn_completed", status: "failed", error: REFUSAL });
+    await waitUntil(() => stateOf(h, info.id) === "error", "turn failed");
+    await settle();
+    const notices = h.logs.filter(
+      (e) =>
+        e.kind === "system" &&
+        Array.isArray(e.message) &&
+        e.message.some(
+          (p) =>
+            typeof p === "object" &&
+            p.key === "systemEntries.usageLimit.stopped" &&
+            p.params?.at !== undefined &&
+            (p.params.at as { time?: number }).time === reset,
+        ),
+    );
+    expect(notices).toHaveLength(1);
+    expect(
+      h.logs.filter((e) => e.kind === "error" && e.content.includes(REFUSAL)),
+    ).toHaveLength(1);
+    expect(persistedAt(info.id)).toBe(reset + LIMIT_RESUME_DELAY_MS);
+
+    await toResume(h, reset);
+    await waitUntil(() => resumesSent(h) === 1, "resume sent");
+    expect(persistedAt(info.id)).toBeUndefined();
+  });
+
+  it("a plan limit that names no reset arms nothing", async () => {
+    const h = makeHarness([], {
+      capabilities: getBackend("opencode").capabilities,
+    });
+    const info = await spawn(h, "opencode");
+    void h.mgr.sendMessage(info.id, "work");
+    await waitUntil(
+      () =>
+        stateOf(h, info.id) === "thinking" &&
+        texts(h.fake.sessionForAgent(info.id)).some((t) => t.endsWith("work")),
+      "member turn running",
+    );
+    const s = h.fake.sessionForAgent(info.id)!;
+    s.push({ kind: "usage_limit_stop" });
+    s.push({ kind: "turn_completed", status: "failed", error: REFUSAL });
+    await waitUntil(() => stateOf(h, info.id) === "error", "turn failed");
+    await settle();
+    // The refusal is the turn's one line, and nothing waits.
+    expect(
+      h.logs.filter((e) => e.kind === "error" && e.content.includes(REFUSAL)),
+    ).toHaveLength(1);
+    expect(persistedAt(info.id)).toBeUndefined();
+    expect(h.clock.pending()).toEqual([]);
+  });
+});
+
 // Task 10d7ead6: the resume finishes the member's request, so its turn end is
 // still theirs (Unread badge, sound, push). The ids live only in memory: after
 // a restart the resume has none.
@@ -688,7 +767,7 @@ describe("resume after a usage limit: when it is dropped", () => {
     expect(resumesSent(h)).toBe(0);
   });
 
-  it("an engine with no resume (OpenCode) arms nothing", async () => {
+  it("an engine with no resume arms nothing", async () => {
     const h = makeHarness([], { capabilities: { limitResume: false } });
     const info = await spawn(h, "opencode");
     // The enabling condition: the office switch is on.

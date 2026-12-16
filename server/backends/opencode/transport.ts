@@ -2676,6 +2676,7 @@ export class OpenCodeTransport {
       options: {
         authNeeded?: boolean;
         usageLimit?: boolean;
+        resetsAtMs?: number;
         freeLimit?: boolean;
       } = {},
     ): void => {
@@ -2686,6 +2687,9 @@ export class OpenCodeTransport {
       if (options.usageLimit)
         sink({
           kind: "usage_limit_stop",
+          ...(options.resetsAtMs !== undefined
+            ? { resetsAtMs: options.resetsAtMs }
+            : {}),
           ...(options.freeLimit
             ? {
                 freeLimit: {
@@ -3180,6 +3184,7 @@ export class OpenCodeTransport {
         },
         {
           usageLimit: refusal !== null && openCodePlanLimit(error, this.model),
+          resetsAtMs: error.resetsAtMs,
           freeLimit: error.name === "provider.free-limit",
         },
       );
@@ -4563,6 +4568,8 @@ export interface SafeOpenCodeError {
   message?: string;
   statusCode?: number;
   isRetryable?: boolean;
+  // A plan limit's reset (epoch ms), when OpenCode names one.
+  resetsAtMs?: number;
 }
 
 // Exception messages, paths, headers and arbitrary names can contain secrets.
@@ -4626,11 +4633,16 @@ function safeJournalName(value: unknown): string {
     : "unknown";
 }
 
-// A 2.1.4 structured error {type, message, status, response}. The response
-// body is the provider's raw answer and is never read (T10).
+// A structured error {type, message, status, response, retryAfterMs}. The
+// response body is the provider's raw answer (T10). For a plan limit, one
+// date match is read from it, the reset; nothing else of it is kept or
+// logged.
 function allowError(value: unknown): SafeOpenCodeError {
   const error = asRecord(value);
   const status = error.status;
+  const resetsAtMs = PLAN_LIMIT_TYPES.has(error.type as string)
+    ? planLimitReset(error, Date.now())
+    : undefined;
   return {
     ...(typeof error.type === "string" ? { name: error.type } : {}),
     ...(typeof error.message === "string" ? { message: error.message } : {}),
@@ -4640,7 +4652,40 @@ function allowError(value: unknown): SafeOpenCodeError {
     status <= 599
       ? { statusCode: status }
       : {}),
+    ...(resetsAtMs !== undefined ? { resetsAtMs } : {}),
   };
+}
+
+// The limits of the OpenCode Zen and Go plans behind OPENCODE_API_KEY, by the
+// 2.4.4 error type: each stops until the reset.
+const PLAN_LIMIT_TYPES = new Set([
+  "provider.quota",
+  "provider.free-limit",
+  "provider.go-limit",
+  "provider.budget-limit",
+]);
+
+// A reset further away than this is no reset, as in OpenCode's own TUI.
+const PLAN_LIMIT_MAX_RESET_MS = 45 * 24 * 60 * 60 * 1000;
+
+// When a plan limit resets, as OpenCode's TUI reads it: the body's
+// "resetsAt", else retryAfterMs. Undefined when neither is in bounds.
+function planLimitReset(
+  error: Record<string, unknown>,
+  now: number,
+): number | undefined {
+  const inBounds = (at: number) =>
+    Number.isFinite(at) && at > now && at <= now + PLAN_LIMIT_MAX_RESET_MS;
+  const body = asRecord(error.response).body;
+  if (typeof body === "string") {
+    const match = /"resetsAt"\s*:\s*"([^"]{1,64})"/.exec(body);
+    const at = match ? Date.parse(match[1]) : NaN;
+    if (inBounds(at)) return at;
+  }
+  const retryAfterMs = error.retryAfterMs;
+  if (typeof retryAfterMs === "number" && inBounds(now + retryAfterMs))
+    return now + retryAfterMs;
+  return undefined;
 }
 
 export type OpenCodeProviderFailure =
@@ -4654,14 +4699,14 @@ export type OpenCodeProviderFailure =
 const OPENCODE_KEY_PROVIDERS = new Set(["opencode", "opencode-go"]);
 
 // A refusal of the OpenCode Zen or Go plan behind OPENCODE_API_KEY: a usage
-// limit stop, which the office fallback acts on (server/provider-fallback.ts).
-// It names no reset time.
+// limit stop, which the office fallback acts on (server/provider-fallback.ts),
+// with the reset when the refusal names one.
 function openCodePlanLimit(
   error: Readonly<SafeOpenCodeError>,
   model: string,
 ): boolean {
   return (
-    (error.name === "provider.quota" || error.name === "provider.free-limit") &&
+    PLAN_LIMIT_TYPES.has(error.name ?? "") &&
     OPENCODE_KEY_PROVIDERS.has(splitModel(model)[0])
   );
 }

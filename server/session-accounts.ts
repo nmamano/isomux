@@ -963,6 +963,7 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
         ...(provider === "claude" && stop.family
           ? { family: stop.family }
           : {}),
+        ...(stop.resetsAtMs === undefined ? { guessed: true as const } : {}),
       });
       // Her agents on this engine with no live session start their next
       // turn on the office sign-in from now on: their reading and label
@@ -975,9 +976,11 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
       managed.turnFlags.limitStopFallback = true;
       return today;
     }
+    // A guessed time is no reset: a resume armed from it would meet the
+    // same limit every hour.
     if (managed.officeFallback && sameAccount(live, pair.office)) {
       const entry = fallbackState().entry(userId, provider);
-      if (entry)
+      if (entry && !entry.guessed)
         return today === null ? entry.until : Math.min(today, entry.until);
     }
     return today;

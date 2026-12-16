@@ -78,6 +78,7 @@ import {
   openCodeStopRules,
 } from "./access.ts";
 import { makeEmptyFolder } from "../empty-folder-host.ts";
+import { OneShotUsageLimitError } from "../one-shot-errors.ts";
 import { openCodeProfilePaths } from "./profile-paths.ts";
 import type { AgentMcpServer } from "../../mcp-servers.ts";
 import type { OpenCodeLimitedSession } from "./transport.ts";
@@ -145,8 +146,9 @@ const CAPABILITIES: BackendCapabilities = {
   edit: true,
   mcp: false,
   autoHandoff: true,
-  // No engine signal for a usage limit stop and its reset time.
-  limitResume: false,
+  // A plan limit's stop names its reset when OpenCode gives one; the resume
+  // arms only then.
+  limitResume: true,
 };
 const PERMISSION_MODES: PermissionModeOption[] = [
   { value: "default", label: "Ask" },
@@ -919,11 +921,11 @@ export function createOpenCodeBackend(
       try {
         const completion = (async () => {
           let text = "";
-          let freeLimit = false;
+          let limitStop:
+            Extract<NormalizedEvent, { kind: "usage_limit_stop" }> | undefined;
           for await (const event of session.stream()) {
             if (event.kind === "assistant_text") text += event.text;
-            if (event.kind === "usage_limit_stop" && event.freeLimit)
-              freeLimit = true;
+            if (event.kind === "usage_limit_stop") limitStop = event;
             if (event.kind === "approval_request") {
               await session.approve(event.approvalId, {
                 kind: "deny",
@@ -938,7 +940,12 @@ export function createOpenCodeBackend(
             }
             if (event.kind === "turn_completed") {
               if (event.status !== "completed") {
-                if (freeLimit) throw new OpenCodeFreeLimitError();
+                if (limitStop?.freeLimit) throw new OpenCodeFreeLimitError();
+                if (limitStop)
+                  throw new OneShotUsageLimitError(
+                    "OpenCode usage limit reached.",
+                    limitStop.resetsAtMs,
+                  );
                 throw new Error(
                   event.error === undefined
                     ? "OpenCode one-shot prompt failed."

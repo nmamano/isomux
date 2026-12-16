@@ -18,12 +18,19 @@ import type {
 // session.retry.scheduled with attempts 2 to 11 over 83 s (2026-10-25).
 const OPENCODE_MAX_RETRIES = 10;
 
-// The 2.1.4 error types whose message is the provider's own refusal, at any
-// status.
+// The error types whose message is the provider's own refusal, at any
+// status. 2.4.4 names its usage limits: OpenCode Go's (go-limit), a
+// workspace budget (budget-limit), one model's budget (model-budget-limit)
+// and the ChatGPT subscription limits.
 const REFUSAL_TYPES = new Set([
   "provider.rate-limit",
   "provider.quota",
   "provider.free-limit",
+  "provider.go-limit",
+  "provider.budget-limit",
+  "provider.model-budget-limit",
+  "provider.chatgpt-limit",
+  "provider.chatgpt-workspace-limit",
   "provider.content-filter",
   "provider.invalid-request",
 ]);

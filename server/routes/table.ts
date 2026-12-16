@@ -486,6 +486,9 @@ type AgentMessageAck = {
   queued?: boolean;
   steered?: boolean;
   steerDeclined?: SteerDeclineReason;
+  // Agent senders only: a usage limit stopped the receiver, which continues
+  // after this reset (ISO).
+  limitResetsAt?: string;
   // API-token senders only: the office's own timestamp on this message, the
   // same value its `to_agent` log entry carries. A client outside the office
   // reads when the office took the message from the send itself, instead of

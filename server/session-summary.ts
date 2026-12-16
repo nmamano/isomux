@@ -9,6 +9,7 @@ import { errMessage } from "../shared/errors.ts";
 import type { LogEntry } from "../shared/types.ts";
 import { redactSecretText } from "./log-redaction.ts";
 import { TIERS } from "./log-search.ts";
+import { oneShotRetryAt } from "./backends/one-shot-errors.ts";
 
 // A session with fewer conversation entries gets no paragraph: its topic and
 // first message say enough.
@@ -213,13 +214,11 @@ export function createSessionSummarizer(
             SUMMARY_RETRY_BASE_MS * 2 ** (failures - 1),
             SUMMARY_RETRY_MAX_MS,
           );
-          backoff.set(agentId, {
-            key,
-            failures,
-            retryAt: deps.now() + waitMs,
-          });
+          const now = deps.now();
+          const retryAt = oneShotRetryAt(err, now + waitMs);
+          backoff.set(agentId, { key, failures, retryAt });
           logError(
-            `Conversation summary failed for ${agentId}/${sessionId}: ${message} (next automatic attempt in ${Math.round(waitMs / 60_000)} min)`,
+            `Conversation summary failed for ${agentId}/${sessionId}: ${message} (next automatic attempt in ${Math.round((retryAt - now) / 60_000)} min)`,
           );
           return;
         }

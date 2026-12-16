@@ -20,7 +20,10 @@ import {
   resolveAgentCwd,
 } from "./agent-folder.ts";
 import { memberFolderHint } from "./member-folder-hint.ts";
-import { usageLimitStoppedText } from "./limit-resume.ts";
+import {
+  LIMIT_RESUME_DELAY_MS,
+  usageLimitStoppedText,
+} from "./limit-resume.ts";
 import type { AuditActor } from "../shared/audit.ts";
 import type { PagerEntry, PagerSource } from "../shared/types.ts";
 import type { PagerRaiseFields } from "./pager-compat.ts";
@@ -283,7 +286,10 @@ import {
   type OpenCodeFreeLimit,
 } from "./opencode-free-limit.ts";
 import { OpenCodeFreeLimitError } from "./backends/opencode/errors.ts";
-import { OneShotUsageLimitError } from "./backends/one-shot-errors.ts";
+import {
+  OneShotUsageLimitError,
+  oneShotRetryAt,
+} from "./backends/one-shot-errors.ts";
 import { effectiveProviderDirectory } from "./provider-folders.ts";
 import {
   BackendNotConfiguredError,
@@ -3692,15 +3698,13 @@ export function createAgentManager(deps: ManagerDeps) {
           TOPIC_RETRY_BASE_MS * 2 ** (failures - 1),
           TOPIC_RETRY_MAX_MS,
         );
-        managed.topicBackoff = {
-          key: backoffKey,
-          failures,
-          retryAt: Date.now() + waitMs,
-        };
+        const now = Date.now();
+        const retryAt = oneShotRetryAt(err, now + waitMs);
+        managed.topicBackoff = { key: backoffKey, failures, retryAt };
         console.error(
           `Topic generation failed for ${agentId}:`,
           text,
-          `(next automatic attempt in ${Math.round(waitMs / 60_000)} min)`,
+          `(next automatic attempt in ${Math.round((retryAt - now) / 60_000)} min)`,
         );
       }
     } finally {
@@ -4398,9 +4402,10 @@ export function createAgentManager(deps: ManagerDeps) {
       }
       case "turn_completed": {
         // A usage limit stopped this turn: its notice is the turn's one line.
-        // Read before the blocks below clear it. OpenCode writes no notice:
-        // its refusal stays the turn's error line, except for the free usage
-        // limit notice (turnFlags.freeLimitNotice).
+        // Read before the blocks below clear it. On OpenCode the refusal
+        // stays the turn's error line, after the notice when a reset is
+        // named, except for the free usage limit notice
+        // (turnFlags.freeLimitNotice).
         const limitStopped =
           (agents.get(agentId)?.turnFlags.limitStopResetsAtMs ?? null) !==
             null && agents.get(agentId)?.info.agentType !== "opencode";
@@ -4438,8 +4443,10 @@ export function createAgentManager(deps: ManagerDeps) {
             m.autoHandoffCapture.status = ev.status;
             // A usage limit stopped the brief turn: no handoff, and no
             // resume, which would ask the old session for the brief again as
-            // a normal reply. The attempt stays open (runAutoHandoff).
+            // a normal reply. The attempt stays open (runAutoHandoff). Also
+            // a stop that named no reset.
             if (
+              m.turnFlags.limitStopped ||
               m.turnFlags.limitStopResetsAtMs !== null ||
               m.turnFlags.limitStopFallback
             ) {
@@ -4740,11 +4747,12 @@ export function createAgentManager(deps: ManagerDeps) {
           );
           break;
         }
-        // OpenCode names no reset: its refusal is the turn's error line.
+        // No reset named: OpenCode's refusal, the turn's error line, is all.
         if (ev.resetsAtMs === undefined) break;
         // In place of the engine's sentence, which the adapter drops: it
         // names the server's time zone, and each reader gets the reset in
-        // their own.
+        // their own. OpenCode's refusal stays the turn's error line below
+        // it: it says what the member can do.
         addLogEntry(agentId, "system", usageLimitStoppedText(ev.resetsAtMs));
         break;
       }
@@ -11674,6 +11682,12 @@ export function createAgentManager(deps: ManagerDeps) {
     enqueueMessage,
     queueKeyDelivered,
     prepareEnqueue,
+    // The reset (epoch ms) of the usage limit the agent's resume waits for,
+    // or null when no resume is pending.
+    pendingLimitReset: (agentId: string): number | null => {
+      const dueAt = agents.get(agentId)?.limitResumeAt ?? null;
+      return dueAt === null ? null : dueAt - LIMIT_RESUME_DELAY_MS;
+    },
     addSystemNote,
     attachPagerStore,
     setGoneModel,

@@ -40,9 +40,10 @@ export type FallbackProvider = AgentBackendType;
 export type FallbackFamily = "opus" | "sonnet";
 
 export type FallbackEntry = {
-  // The member's reset time (epoch ms). For OpenCode, which reports none,
-  // the time of the next try on the member's key.
+  // The member's reset time (epoch ms). For an OpenCode stop that named no
+  // reset, the time of the next try on the member's key, and `guessed`.
   until: number;
+  guessed?: true;
   // Set for a model-scoped Claude stop: only sessions on this family fall
   // back.
   family?: FallbackFamily;
@@ -81,7 +82,7 @@ export interface ProviderFallback {
   start(
     userId: string,
     provider: FallbackProvider,
-    stop: { until: number; family?: FallbackFamily },
+    stop: { until: number; family?: FallbackFamily; guessed?: true },
   ): void;
   // A personal sign-in, sign-out or personal-provider switch: the counter
   // goes up, so an entry that is there no longer counts.
@@ -132,6 +133,7 @@ function parseState(raw: unknown): FallbackState {
           until: e.until,
           account: e.account,
           ...(family ? { family } : {}),
+          ...(e.guessed === true ? { guessed: true as const } : {}),
         };
       }
     }
@@ -190,6 +192,7 @@ export function createProviderFallback(
         until: stop.until,
         account: account(userId, provider),
         ...(stop.family ? { family: stop.family } : {}),
+        ...(stop.guessed ? { guessed: true as const } : {}),
       };
       save();
     },

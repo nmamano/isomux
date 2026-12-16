@@ -765,7 +765,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Changes only the metadata that Claude agents send to Anthropic: it says they run in Isomux, not in the Agent SDK. Nothing in Isomux changes. In Isomux's tests, SDK traffic used the 5-hour limit about twice as fast. Anthropic has not said whether this is allowed, and the risk falls on each member's Claude account. Applies to every member's Claude agents, in sessions that start after the change.",
   "settings.office.limitResume": "Resume after usage limit",
   "settings.office.limitResumeHint":
-    "When a usage limit stops a Claude or Codex agent, it continues after the limit resets.",
+    "When a usage limit stops an agent, it continues after the limit resets.",
   "settings.office.enterprise.label":
     "This office is part of an Enterprise Contract",
   "settings.office.enterprise.hint":

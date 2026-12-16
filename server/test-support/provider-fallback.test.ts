@@ -56,6 +56,7 @@ import { buildSummaryPrompt } from "../session-summary.ts";
 import { isClaudeCodeAuthenticated } from "../backends/claude-install-check.ts";
 import { isCodexAuthenticated } from "../backends/codex/native-bin.ts";
 import { OpenCodeFreeLimitError } from "../backends/opencode/errors.ts";
+import { getBackend } from "../backends/index.ts";
 import {
   clearTestManagedOfficeEnv,
   setTestManagedOfficeEnv,
@@ -1539,7 +1540,7 @@ describe("the office's own sign-in", () => {
     writeManagedUserEnv(aliceId(), { OPENCODE_API_KEY: MEMBER_KEY });
     const h = makeHarness(makeOffice(), [], {
       realOffice: true,
-      capabilities: { limitResume: false },
+      capabilities: getBackend("opencode").capabilities,
     });
     const info = await spawn(h, "opencode");
     void h.mgr.sendMessage(info.id, "work", "Alice");
@@ -1724,9 +1725,13 @@ describe("OpenCode", () => {
       (e) => e.kind === "error" && e.content.includes("Quota exceeded"),
     );
 
-  // OpenCode has no resume after a usage limit (capabilities.limitResume).
+  // The real OpenCode capabilities: since task 7357b4b9 OpenCode resumes
+  // after a usage limit that names its reset. A refusal here names none, so
+  // the office key's hour is a guess, and no resume waits for it.
   const openCodeHarness = () =>
-    makeHarness(makeOffice(), [], { capabilities: { limitResume: false } });
+    makeHarness(makeOffice(), [], {
+      capabilities: getBackend("opencode").capabilities,
+    });
 
   it("a refusal of the member's key moves her OpenCode agents to the office key, and tries her key again after an hour", async () => {
     writeManagedUserEnv(aliceId(), { OPENCODE_API_KEY: MEMBER_KEY });
@@ -1846,7 +1851,7 @@ describe("OpenCode free usage limit", () => {
     'The provider `opencode` refused the request: "Free usage limit reached."';
   const openCodeHarness = (oneShot?: FakeBackendConfig["oneShot"]) =>
     makeHarness(makeOffice(), [], {
-      capabilities: { limitResume: false },
+      capabilities: getBackend("opencode").capabilities,
       ...(oneShot !== undefined ? { oneShot } : {}),
     });
   // The notice's message keys: protocol values, not copy.
@@ -2219,7 +2224,7 @@ describe("the sign-in an agent runs on", () => {
     it("opencode: her key reads individual, and the office key office", async () => {
       writeManagedUserEnv(aliceId(), { OPENCODE_API_KEY: MEMBER_KEY });
       const h = makeHarness(makeOffice(), [], {
-        capabilities: { limitResume: false },
+        capabilities: getBackend("opencode").capabilities,
       });
       const info = await spawn(h, "opencode");
       expect(await signIn(h, info.id)).toBe("individual");

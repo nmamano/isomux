@@ -6575,6 +6575,9 @@ function buildExecutorDeps(
             message: "Sender is not a known agent.",
           };
         await agentManager.prepareEnqueue(receiverId);
+        // Read before the enqueue: the turn the message starts drops the
+        // resume.
+        const limitReset = agentManager.pendingLimitReset(receiverId);
         const result = agentManager.enqueueMessage(
           receiverId,
           {
@@ -6629,6 +6632,11 @@ function buildExecutorDeps(
             ...(result.steerDeclined === undefined
               ? {}
               : { steerDeclined: result.steerDeclined }),
+            // A usage limit stopped the receiver: it continues after this
+            // reset.
+            ...(limitReset === null || result.deduped
+              ? {}
+              : { limitResetsAt: new Date(limitReset).toISOString() }),
           };
         // enqueueMessage's error code passes through verbatim ("agent not found"
         // 404 - normally pre-empted by the messageRecipientExists precondition;

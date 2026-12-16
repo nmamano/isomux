@@ -12,6 +12,7 @@ import {
 import { folderPath } from "./catalog.ts";
 import { OpenCodeSupervisor } from "./supervisor.ts";
 import { OpenCodeFreeLimitError } from "./errors.ts";
+import { OneShotUsageLimitError } from "../one-shot-errors.ts";
 import {
   OPENCODE_AUTH_FAILURE,
   OPENCODE_EVENT_STREAM_DEADLINE_MS,
@@ -727,6 +728,59 @@ describe("OpenCode pinned transport", () => {
     expect(
       (await refusedWith("provider.quota")) instanceof OpenCodeFreeLimitError,
     ).toBe(false);
+  });
+  // Task 7357b4b9: every plan limit rejects a one-shot as a usage limit,
+  // with the reset when OpenCode gives one, so the topic and summary wait
+  // for it. Another refusal stays a plain failure.
+  it("rejects a one-shot refused with a plan limit as OneShotUsageLimitError with its reset", async () => {
+    const resetsAt = new Date(Date.now() + 3 * 24 * 60 * 60_000).toISOString();
+    const refusedWith = async (error: Record<string, unknown>) => {
+      const harness = oneShotHarness(
+        [oneShotTurn([oneShot.failed(error)])],
+        2_000,
+        {
+          models: () => [
+            modelRow("opencode", "paid", {
+              cost: [{ input: 1, output: 1, cache: { read: 0, write: 0 } }],
+            }),
+          ],
+        },
+      );
+      return rejected(
+        harness.backend.oneShotPrompt("label", {
+          cwd: "/tmp",
+          modelFamily: "opencode/paid",
+          systemPrompt: "label only",
+        }),
+      );
+    };
+    const go = await refusedWith({
+      type: "provider.go-limit",
+      status: 402,
+      message: "OpenCode Go weekly usage limit reached.",
+      response: { body: JSON.stringify({ error: { resetsAt } }) },
+    });
+    expect(go instanceof OneShotUsageLimitError).toBe(true);
+    expect(go instanceof OpenCodeFreeLimitError).toBe(false);
+    expect((go as OneShotUsageLimitError).resetsAtMs).toBe(
+      Date.parse(resetsAt),
+    );
+    // A plan limit with no reset is still a usage limit, with none.
+    const quota = await refusedWith({
+      type: "provider.quota",
+      status: 429,
+      message: "Quota exceeded for this plan.",
+    });
+    expect(quota instanceof OneShotUsageLimitError).toBe(true);
+    expect((quota as OneShotUsageLimitError).resetsAtMs).toBeUndefined();
+    // One model's budget leaves the other models: no usage limit.
+    const model = await refusedWith({
+      type: "provider.model-budget-limit",
+      status: 402,
+      message: "Model budget reached.",
+    });
+    expect(model instanceof OneShotUsageLimitError).toBe(false);
+    expect(model).toHaveProperty("message", expect.stringMatching(/\S/));
   });
   it("uses the shared attachment notice contract and fails empty input safe", async () => {
     const agentId = `opencode-attachment-${Date.now()}`;

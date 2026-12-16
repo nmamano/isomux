@@ -1647,6 +1647,33 @@ describe("automatic handoff: back-off", () => {
     expect(backoffLines(r.h)).toEqual([{ failures: N, turns: T }]);
   });
 
+  // Task 7357b4b9: an OpenCode plan limit can name no reset, and its turn
+  // fails with the provider's refusal. It is still a usage limit: a
+  // temporary failure, as one that names its reset.
+  it("a brief turn a usage limit stops with no reset is a temporary failure too", async () => {
+    const r = await armedRig();
+    for (let i = 1; i < N; i++) {
+      await message(r, `FAIL-${i}`);
+      await endTurn(r);
+    }
+    r.h.brief.answer = (s) => {
+      s.push({ kind: "assistant_text", text: "BRIEF-PART" });
+      s.push({ kind: "usage_limit_stop" });
+      s.completeTurn({ status: "failed", error: "Quota exceeded." });
+    };
+    void r.h.mgr.sendMessage(r.id, "LIMIT");
+    await waitUntil(
+      () => keyCount(r.h, RETRY_KEY) === N || backoffLines(r.h).length > 0,
+      "the brief turn's failure line",
+    );
+    await settle();
+    expect(briefs(r)).toBe(N);
+    expect(backoffLines(r.h)).toHaveLength(0);
+    expect(keyCount(r.h, RETRY_KEY)).toBe(N);
+    // No handoff: the brief is not written from the part before the stop.
+    expect(r.h.fake.sessions).toHaveLength(1);
+  });
+
   it("a turn that ends below the trigger starts the row again", async () => {
     const r = await armedRig();
     for (let i = 1; i < N; i++) {

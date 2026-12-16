@@ -96,6 +96,9 @@ export type SendAsAgentResult =
       queued?: boolean;
       steered?: boolean;
       steerDeclined?: SteerDeclineReason;
+      // A usage limit stopped the receiver, which continues after this reset
+      // (ISO).
+      limitResetsAt?: string;
     }
   | {
       ok: false;
@@ -606,6 +609,9 @@ export function conversationHandlers(
             ...(r.steerDeclined === undefined
               ? {}
               : { steerDeclined: r.steerDeclined }),
+            ...(r.limitResetsAt === undefined
+              ? {}
+              : { limitResetsAt: r.limitResetsAt }),
           });
         return fail(r.status, r.code, r.message, r.detail);
       }

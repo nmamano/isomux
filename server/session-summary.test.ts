@@ -21,6 +21,7 @@ import {
   type SessionSummaryWrite,
   type SummaryPrompt,
 } from "./session-summary.ts";
+import { OneShotUsageLimitError } from "./backends/one-shot-errors.ts";
 
 const AGENT = "agent-summary";
 const SESSION = "session-summary";
@@ -421,6 +422,29 @@ describe("conversation summary: failure backoff", () => {
     r.at(last + SUMMARY_RETRY_MAX_MS);
     await r.trigger();
     expect(r.prompts).toHaveLength(11);
+  });
+
+  // Task 7357b4b9: a usage limit that names its reset holds the summary
+  // until then, past the doubling wait and past its cap.
+  it("waits until a usage limit's reset when it is later than the wait", async () => {
+    const reset = SUMMARY_RETRY_MAX_MS + 3 * SUMMARY_RETRY_BASE_MS;
+    const r = rig({
+      entries: conversation(4),
+      replies: [
+        new OneShotUsageLimitError("Usage limit reached.", START + reset),
+      ],
+    });
+    await r.trigger();
+    expect(r.prompts).toHaveLength(1);
+    r.at(SUMMARY_RETRY_BASE_MS);
+    await r.trigger();
+    r.at(reset - 1);
+    await r.trigger();
+    expect(r.prompts).toHaveLength(1);
+    r.at(reset);
+    await r.trigger();
+    expect(r.prompts).toHaveLength(2);
+    expect(r.writes).toHaveLength(1);
   });
 
   it("does not hold another model back", async () => {
