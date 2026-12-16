@@ -243,7 +243,10 @@ import {
 } from "./command-handlers.ts";
 import { createUsageReadings } from "./usage-readings.ts";
 import { createAgentAuth, providerDisplayName } from "./agent-auth.ts";
-import { openCodeDefaultModel } from "../shared/opencode-model.ts";
+import {
+  openCodeDefaultModel,
+  openCodePaidFallback,
+} from "../shared/opencode-model.ts";
 import { createSessionAccounts } from "./session-accounts.ts";
 import { createAgentSkills } from "./agent-skills.ts";
 import { measureStorageCached, type StorageRoots } from "./storage-usage.ts";
@@ -1894,6 +1897,178 @@ export function createAgentManager(deps: ManagerDeps) {
     return search;
   }
 
+  // The refused turn's input goes back at the head of the queue as its own
+  // resend items (modelRetry, so the next refusal is not retried). Returns
+  // what was queued; a persist failure queues nothing and says so.
+  function requeueRefusedTurn(
+    agentId: string,
+    managed: ManagedAgent,
+    resend: QueuedMessage[] | null,
+  ): QueuedMessage[] {
+    if (!resend) return [];
+    const retry: QueuedMessage[] = [];
+    for (const item of resend) {
+      const { steer: _steer, ...rest } = item;
+      retry.push({
+        ...rest,
+        id: generateQueuedId([...managed.messageQueue, ...retry]),
+        echoed: true,
+        modelRetry: true,
+        queuedAt: Date.now(),
+      });
+    }
+    managed.messageQueue.unshift(...retry);
+    try {
+      persistQueueStateThrow(agentId, managed);
+    } catch (err) {
+      managed.messageQueue.splice(0, retry.length);
+      console.error(
+        `Failed to persist the message sent again for ${agentId}:`,
+        errMessage(err),
+      );
+      return [];
+    }
+    return retry;
+  }
+
+
+  // The provider refused the request's shape on a paid model: its sibling on
+  // the same provider may accept it (the 400 the paid lanes hit on
+  // 2026-12-08). One move per turn, same or cheaper family only, never back to
+  // a model that already refused, and the chat names both sides.
+  async function switchRefusedPaidModel(
+    agentId: string,
+    managed: ManagedAgent,
+    resend: QueuedMessage[] | null,
+    showFailure: () => void,
+  ): Promise<void> {
+    const refused = managed.info.modelFamily;
+    if (refused === undefined) {
+      showFailure();
+      return;
+    }
+    const token = managed.sessionManager.turnCancelToken;
+    let next: string | null = null;
+    try {
+      const models = openCodeModelLister
+        ? await openCodeModelLister({ ...managed.info })
+        : [];
+      // A free model the member picked stays theirs, and a free lane never
+      // becomes a paid one: this switch is for a model discovery does not call
+      // free (office-seeded free agents use the free search instead).
+      if (models.find((model) => model.id === refused)?.isFree === true)
+        next = null;
+      else
+        next =
+          openCodePaidFallback(
+            models,
+            refused,
+            [...managed.paidRefusedModels],
+          )?.id ?? null;
+    } catch (err) {
+      console.warn(
+        `[opencode] no model to continue ${managed.info.name} on after ${refused} was refused:`,
+        errMessage(err),
+      );
+    }
+    if (agents.get(agentId) !== managed) return;
+    if (
+      managed.sessionManager.turnCancelToken !== token ||
+      managed.info.modelFamily !== refused
+    ) {
+      // A Stop or a member's change ended this recovery; the turn still failed.
+      showFailure();
+      return;
+    }
+    if (next === null) {
+      showFailure();
+      return;
+    }
+    managed.paidRefusedModels.add(refused);
+    const retry = requeueRefusedTurn(agentId, managed, resend);
+    try {
+      await editAgent(agentId, { modelFamily: next });
+    } catch (err) {
+      console.warn(
+        `[opencode] could not move ${managed.info.name} to ${next}:`,
+        errMessage(err),
+      );
+    }
+    if (agents.get(agentId) !== managed) return;
+    if (managed.info.modelFamily !== next) {
+      if (retry.length > 0) drainQueueItems(agentId, managed, new Set(retry));
+      showFailure();
+      return;
+    }
+    addLogEntry(
+      agentId,
+      "system",
+      msg("systemEntries.paidModelSwitched", { from: refused, to: next }),
+    );
+    if (retry.length === 0) {
+      showFailure();
+      return;
+    }
+    emitQueueUpdate(agentId, managed);
+    if (isQueueIdleState(managed.info.state))
+      requestFlush(agentId, "paid model resend");
+    else updateState(agentId, "waiting_for_response");
+  }
+
+
+  // The provider refused the request as too large. Compaction is the fix a
+  // model switch cannot be: the same conversation shrinks and the refused
+  // input goes again on the same model (policy 2026-12-08: a switch only
+  // relocates a payload refusal unless the target window is larger, and the
+  // model wire does not report windows). One attempt per turn.
+  async function compactRefusedPayload(
+    agentId: string,
+    managed: ManagedAgent,
+    resend: QueuedMessage[] | null,
+    showFailure: () => void,
+  ): Promise<void> {
+    const model = managed.info.modelFamily ?? "";
+    const token = managed.sessionManager.turnCancelToken;
+    const session = managed.sessionManager.session;
+    if (!session?.compact) {
+      showFailure();
+      return;
+    }
+    try {
+      await session.compact();
+    } catch (err) {
+      console.warn(
+        `[opencode] could not compact ${managed.info.name}'s conversation after ${model} refused the payload:`,
+        errMessage(err),
+      );
+      showFailure();
+      return;
+    }
+    if (agents.get(agentId) !== managed) return;
+    if (managed.sessionManager.turnCancelToken !== token) {
+      showFailure();
+      return;
+    }
+    const retry = requeueRefusedTurn(agentId, managed, resend);
+    addLogEntry(
+      agentId,
+      "system",
+      msg(
+        retry.length > 0
+          ? "systemEntries.payloadCompactedResend"
+          : "systemEntries.payloadCompacted",
+        { model },
+      ),
+    );
+    if (retry.length === 0) {
+      showFailure();
+      return;
+    }
+    emitQueueUpdate(agentId, managed);
+    if (isQueueIdleState(managed.info.state))
+      requestFlush(agentId, "payload compacted resend");
+    else updateState(agentId, "waiting_for_response");
+  }
   // The provider refused the free model the office seeded this agent on
   // (task 0387b8de). While the search runs the agent stays busy with no turn,
   // so a new message waits in the queue and Stop ends the search. On a model
@@ -1938,30 +2113,7 @@ export function createAgentManager(deps: ManagerDeps) {
     // The message goes back at the head of the queue before the model
     // change: the change ends the busy state, and that starts a flush, which
     // must send it ahead of any message that came during the search.
-    let retry: QueuedMessage[] = [];
-    if (resend) {
-      for (const item of resend) {
-        const { steer: _steer, ...rest } = item;
-        retry.push({
-          ...rest,
-          id: generateQueuedId([...managed.messageQueue, ...retry]),
-          echoed: true,
-          modelRetry: true,
-          queuedAt: Date.now(),
-        });
-      }
-      managed.messageQueue.unshift(...retry);
-      try {
-        persistQueueStateThrow(agentId, managed);
-      } catch (err) {
-        managed.messageQueue.splice(0, retry.length);
-        retry = [];
-        console.error(
-          `Failed to persist the message sent again for ${agentId}:`,
-          errMessage(err),
-        );
-      }
-    }
+    const retry = requeueRefusedTurn(agentId, managed, resend);
     try {
       await editAgent(agentId, { modelFamily: next, officeFreeModel: next });
     } catch (err) {
@@ -4616,36 +4768,75 @@ export function createAgentManager(deps: ManagerDeps) {
               );
             };
             // An agent the office seeded on a free model moves to another
-            // free model when the provider refuses its model. A model a
-            // member chose never moves.
+            // free model when the provider refuses its model, or rejects the
+            // request's shape with a 400: free lanes are interchangeable, and
+            // a model that answers a probe can serve what the other refused.
+            // A model a member chose never moves. freeModelRetryTurn (set
+            // from the resend item's modelRetry) makes this happen once.
+            //
+            // A paid model the office did not seed moves once, to a sibling of
+            // the same provider that is the same family or cheaper (policy
+            // 2026-12-08). A payload-size 400 is compacted instead: switching
+            // lanes only relocates it unless the target window is larger, and
+            // the model wire does not report windows. paidModelRetryTurn makes
+            // the paid move and the compaction once per turn.
             const replacer = refusedFreeModelReplacer;
             if (
               managed &&
-              replacer &&
               ev.status === "failed" &&
-              ev.modelUnavailable === true &&
               !isHotAbortDirty &&
               !isAuthError &&
               !limitStopped &&
               !fallbackContinues &&
-              !managed.freeModelRetryTurn &&
-              managed.info.agentType === "opencode" &&
-              managed.info.officeFreeModel !== undefined &&
-              managed.info.officeFreeModel === managed.info.modelFamily
-            )
-              void switchRefusedFreeModel(
-                agentId,
-                managed,
-                replacer,
-                managed.freeModelResend,
-                showFailure,
-              );
-            else showFailure();
+              managed.info.agentType === "opencode"
+            ) {
+              const officeSeeded =
+                managed.info.officeFreeModel !== undefined &&
+                managed.info.officeFreeModel === managed.info.modelFamily;
+              if (
+                ev.invalidRequestPayload === true &&
+                !managed.freeModelRetryTurn &&
+                !managed.paidModelRetryTurn
+              )
+                void compactRefusedPayload(
+                  agentId,
+                  managed,
+                  managed.freeModelResend,
+                  showFailure,
+                );
+              else if (
+                officeSeeded &&
+                replacer &&
+                (ev.modelUnavailable === true || ev.invalidRequest === true) &&
+                !managed.freeModelRetryTurn
+              )
+                void switchRefusedFreeModel(
+                  agentId,
+                  managed,
+                  replacer,
+                  managed.freeModelResend,
+                  showFailure,
+                );
+              else if (
+                !officeSeeded &&
+                managed.info.modelFamily !== undefined &&
+                ev.invalidRequest === true &&
+                !managed.paidModelRetryTurn
+              )
+                void switchRefusedPaidModel(
+                  agentId,
+                  managed,
+                  managed.freeModelResend,
+                  showFailure,
+                );
+              else showFailure();
+            } else showFailure();
           }
         }
         if (managed) {
           managed.freeModelResend = null;
           managed.freeModelRetryTurn = false;
+          managed.paidModelRetryTurn = false;
           managed.turnFlags.freeLimitNotice = false;
         }
         // Resolve the per-turn deferred. Pre-refactor this lived in the consumer
@@ -6825,6 +7016,8 @@ export function createAgentManager(deps: ManagerDeps) {
       flush: newFlushState(),
       freeModelResend: null,
       freeModelRetryTurn: false,
+      paidModelRetryTurn: false,
+      paidRefusedModels: new Set<string>(),
       lastForcedRecoveryAt: 0,
       recentSteers: [],
       queueDedupe: new Map(),

@@ -4748,6 +4748,12 @@ Cosas que puedes hacer por él:
     "`{from}` no está disponible, así que este agente ahora usa `{to}`.",
   "systemEntries.freeModelSwitchedResend":
     "`{from}` no está disponible, así que este agente ahora usa `{to}` y vuelve a enviar el mensaje.",
+  "systemEntries.paidModelSwitched":
+    "el proveedor rechazó la forma de la solicitud en `{from}`; se continúa en `{to}` (orden declarado).",
+  "systemEntries.payloadCompacted":
+    "`{model}` rechazó la solicitud por ser demasiado grande, así que se compactó la conversación.",
+  "systemEntries.payloadCompactedResend":
+    "`{model}` rechazó la solicitud por ser demasiado grande, así que se compactó la conversación y se vuelve a enviar el mensaje.",
   "systemEntries.openCodeFreeLimit":
     "El límite de uso gratuito de OpenCode se ha agotado en la red de este servidor. Se restablece más tarde. Para seguir ahora, inicia sesión en Claude o Codex y escribe a uno de sus agentes, o añade `OPENCODE_API_KEY` en la página Integraciones (pestaña Variables) y elige un modelo de pago de OpenCode.",
   "systemEntries.openCodeFreeLimitCard":

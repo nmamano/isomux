@@ -171,6 +171,7 @@ type Route =
   | "instructions"
   | "model.select"
   | "interrupt"
+  | "compact"
   | "fork"
   | "session.move"
   | "delete"
@@ -751,6 +752,10 @@ export function fakeOpenCode(options: FakeOptions = {}) {
           },
         });
       });
+    if (method === "POST" && rest[2] === "compact" && rest.length === 3)
+      return r("compact", () =>
+        json({ type: "compaction", delivery: "steer" }),
+      );
     if (method === "POST" && rest[2] === "prompt")
       return r("prompt", async () => {
         promptCount++;

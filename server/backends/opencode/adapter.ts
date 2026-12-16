@@ -384,6 +384,10 @@ class OpenCodeServerSession implements BackendSession {
     return this.transport.canAbortInPlace();
   }
 
+  async compact(): Promise<void> {
+    await this.transport.compact();
+  }
+
   close(): void {
     if (this.ended) return;
     this.ended = true;

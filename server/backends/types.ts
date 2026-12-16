@@ -342,6 +342,16 @@ export type NormalizedEvent =
       // list, refused, or "Model is unavailable". Not set for a provider
       // that is not connected or a free usage limit.
       modelUnavailable?: true;
+      // The provider rejected the request's shape with a 400 (its own schema
+      // validator: a null where a number belongs, an oversized payload). The
+      // same conversation on another model may pass, so the orchestrator may
+      // try one different model before the member sees the refusal.
+      invalidRequest?: true;
+      // That refusal was about the payload's size (the "Invalid request
+      // parameters" 400 measured on a ~500k-token turn): another model only
+      // helps with a larger window, so the orchestrator compacts instead of
+      // switching lanes. Always with invalidRequest.
+      invalidRequestPayload?: true;
       // A failed turn whose engine has no stored conversation for the id the
       // session resumed: that id.
       sessionNotFound?: string;
@@ -624,6 +634,12 @@ export interface BackendSession {
   // Claude returns false (the SDK has no fine-grained interrupt); Codex
   // returns true when both threadId and the active turnId are set.
   canAbortInPlace(): boolean;
+
+  // Summarize the conversation in place, keeping the session, so a request
+  // the provider refused as too large fits the next time. Present only on
+  // backends with a compaction of their own (OpenCode). Rejects when the
+  // engine could not compact; the caller then shows the refusal.
+  compact?(): Promise<void>;
 
   // Push sessions of backends that declare `toolBoundaryDelivery` (Codex):
   // put `text` into the running turn at the engine's next step. Resolves true

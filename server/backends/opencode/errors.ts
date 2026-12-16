@@ -62,6 +62,48 @@ export function openCodeModelUnavailableRefusal(
   return /\bmodel is unavailable\b/i.test(error.message ?? "");
 }
 
+// The provider refused this exact request as malformed (a 400 from its own
+// validator): "Error validating JSON Schema: None is not of type 'number'",
+// "Invalid request parameters", or a payload too large for the model. Another
+// model of the provider can serve the same conversation where this one cannot
+// (2026-12-08: a lane rejected a request shape its sibling accepted), so the
+// orchestrator tries one different model before the member is shown a refusal.
+export function openCodeInvalidRequestRefusal(
+  error: Readonly<SafeOpenCodeError>,
+): boolean {
+  if (error.name !== "provider.invalid-request") return false;
+  return error.statusCode !== 401;
+}
+
+// One line for the log: what the provider's validator named, so a repeat is
+// diagnosable without the member's transcript. Never the whole body.
+export function openCodeInvalidRequestDetail(
+  error: Readonly<SafeOpenCodeError>,
+): string {
+  const message = (error.message ?? "").replace(/\s+/g, " ").trim();
+  const nullField = /is not of type '([a-z]+)'/i.exec(message);
+  if (nullField !== null)
+    return `a field was null where ${nullField[1]} is required`;
+  if (/\binvalid request parameters\b/i.test(message))
+    return "invalid request parameters (request shape or payload size)";
+  return message.slice(0, 160);
+}
+
+// The 400 class where the request outgrew the model: measured as "Invalid
+// request parameters" on a ~500k-token turn (2026-12-08), and providers also
+// name the payload, the context length or a 413. Another model only helps when
+// its window is larger, which the model wire does not report, so the
+// orchestrator compacts this class instead of switching lanes.
+export function openCodeInvalidRequestPayload(
+  error: Readonly<SafeOpenCodeError>,
+): boolean {
+  if (error.name !== "provider.invalid-request") return false;
+  if (error.statusCode === 413) return true;
+  return /\binvalid request parameters\b|\bpayload\b|\btoo large\b|\bmaximum context\b|\bcontext (?:length|window)\b|\btoo many tokens\b/i.test(
+    error.message ?? "",
+  );
+}
+
 // A one-shot prompt that OpenCode refused with provider.free-limit: the
 // free usage limit, which every free model shares. A check of the free
 // models stops at it (server/welcome-opencode-model.ts).

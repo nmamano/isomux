@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   openCodeDefaultModel,
+  openCodePaidFallback,
   preferredFreeOpenCodeModel,
 } from "./opencode-model.ts";
 import { OPENCODE_DEFAULT_MODEL } from "./types.ts";
@@ -87,5 +88,114 @@ describe("preferredFreeOpenCodeModel", () => {
         preferred,
       ),
     ).toBeUndefined();
+  });
+});
+
+// Paid-lane fallback (2026-12-08). No model wire carries a price, so the order
+// is the fixed OPENCODE_MODEL_FAMILY_ORDER: same family first, then cheaper.
+describe("openCodePaidFallback", () => {
+  const refused = "opencode-go/deepseek-v4.1-flash";
+
+  it("stays in the refused model's provider and never returns the refused model", () => {
+    const models = [
+      { id: refused },
+      { id: "other-go/mimo-v2.6" },
+      { id: "opencode-go/deepseek-v4.1" },
+    ];
+    expect(openCodePaidFallback(models, refused)?.id).toBe(
+      "opencode-go/deepseek-v4.1",
+    );
+  });
+
+  it("prefers the same family over a cheaper one", () => {
+    const models = [
+      { id: refused },
+      { id: "opencode-go/nemotron-3.5" },
+      { id: "opencode-go/deepseek-v4.1" },
+    ];
+    expect(openCodePaidFallback(models, refused)?.id).toBe(
+      "opencode-go/deepseek-v4.1",
+    );
+  });
+
+  it("never moves to a dearer family than the refused one", () => {
+    const models = [
+      { id: refused },
+      { id: "opencode-go/gpt-5.1" },
+      { id: "opencode-go/claude-sonnet-4-5" },
+    ];
+    expect(openCodePaidFallback(models, refused)).toBeUndefined();
+    // A cheaper family is fine.
+    expect(
+      openCodePaidFallback(
+        [{ id: "opencode-go/mimo-v2.6" }, ...models],
+        refused,
+      )?.id,
+    ).toBe("opencode-go/mimo-v2.6");
+  });
+
+  it("never crosses the free boundary: a paid lane skips free candidates and a free lane skips paid ones", () => {
+    // Paid refused: the free sibling is not a move, the hidden one is out.
+    expect(
+      openCodePaidFallback(
+        [
+          { id: "opencode-go/deepseek-v4.1-hidden", hidden: true },
+          { id: "opencode-go/mimo-v2.6" },
+          { id: "opencode-go/nemotron-3.5-free", isFree: true },
+          { id: refused },
+        ],
+        refused,
+      )?.id,
+    ).toBe("opencode-go/mimo-v2.6");
+    // Free refused: only another free model of the provider.
+    const free = "opencode-go/deepseek-v4.1-flash-free";
+    expect(
+      openCodePaidFallback(
+        [
+          { id: free, isFree: true },
+          { id: "opencode-go/mimo-v2.6" },
+          { id: "opencode-go/nemotron-3.5-free", isFree: true },
+        ],
+        free,
+      )?.id,
+    ).toBe("opencode-go/nemotron-3.5-free");
+    expect(
+      openCodePaidFallback([{ id: free, isFree: true }], free),
+    ).toBeUndefined();
+  });
+
+  it("never picks a model that already refused on this run", () => {
+    const models = [
+      { id: refused },
+      { id: "opencode-go/mimo-v2.6" },
+      { id: "opencode-go/nemotron-3.5" },
+    ];
+    expect(
+      openCodePaidFallback(models, refused, ["opencode-go/mimo-v2.6"])?.id,
+    ).toBe("opencode-go/nemotron-3.5");
+    expect(
+      openCodePaidFallback(models, refused, [
+        "opencode-go/mimo-v2.6",
+        "opencode-go/nemotron-3.5",
+      ]),
+    ).toBeUndefined();
+  });
+
+  it("makes no move it cannot rank: an unknown refused family, an unlisted refused model, or an id with no provider", () => {
+    expect(
+      openCodePaidFallback(
+        [{ id: "opencode-go/mystery-1" }],
+        "opencode-go/mystery-2",
+      ),
+    ).toBeUndefined();
+    expect(
+      openCodePaidFallback(
+        [{ id: "opencode-go/deepseek-v4.1" }],
+        "opencode-go/deepseek-v4.2",
+      ),
+    ).toBeUndefined();
+    expect(openCodePaidFallback([{ id: "deepseek-v4.1" }], refused)).toBe(
+      undefined,
+    );
   });
 });

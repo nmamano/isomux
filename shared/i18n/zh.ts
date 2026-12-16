@@ -4233,6 +4233,12 @@ export const zh: Catalog = {
     "`{from}` 不可用，此智能体现在改用 `{to}`。",
   "systemEntries.freeModelSwitchedResend":
     "`{from}` 不可用，此智能体现在改用 `{to}`，并重新发送该消息。",
+  "systemEntries.paidModelSwitched":
+    "提供方拒绝了 `{from}` 上的请求形式；继续在 `{to}` 上运行（按声明顺序）。",
+  "systemEntries.payloadCompacted":
+    "`{model}` 因请求过大而拒绝了请求，因此已压缩对话。",
+  "systemEntries.payloadCompactedResend":
+    "`{model}` 因请求过大而拒绝了请求，因此已压缩对话并重新发送该消息。",
   "systemEntries.openCodeFreeLimit":
     "此服务器所在网络的 OpenCode 免费用量已用完，稍后会重置。要现在继续，请登录 Claude 或 Codex 并给它们的智能体发消息，或在「集成」页面（「变量」标签页）添加 `OPENCODE_API_KEY` 并选择 OpenCode 付费模型。",
   "systemEntries.openCodeFreeLimitCard":

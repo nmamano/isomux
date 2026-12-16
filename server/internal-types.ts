@@ -533,6 +533,14 @@ export interface ManagedAgent {
   freeModelResend: QueuedMessage[] | null;
   // The running turn is such a resend: a second refusal is not retried.
   freeModelRetryTurn: boolean;
+  // The running turn is a paid-lane resend after a refused model: the same
+  // once-per-turn rule as freeModelRetryTurn, for an agent on a model the
+  // office did not seed.
+  paidModelRetryTurn: boolean;
+  // The paid models this agent already left because the provider refused
+  // them. A paid fallback never returns to one: the switch walks forward only.
+  // In memory; a restart forgets the walk, which only allows a retry.
+  paidRefusedModels: Set<string>;
   // Messages a backend process accepted (runAgentTurn) in a turn it has not
   // ended (server/unsaved-delivery.ts). Mirrored to the agent's message-queue
   // record. When the session they went to is dropped because the engine

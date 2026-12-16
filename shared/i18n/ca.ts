@@ -4750,6 +4750,12 @@ Coses que pots fer per ell:
     "`{from}` no està disponible, així que aquest agent ara fa servir `{to}`.",
   "systemEntries.freeModelSwitchedResend":
     "`{from}` no està disponible, així que aquest agent ara fa servir `{to}` i torna a enviar el missatge.",
+  "systemEntries.paidModelSwitched":
+    "el proveïdor ha rebutjat la forma de la sol·licitud a `{from}`; es continua a `{to}` (ordre declarat).",
+  "systemEntries.payloadCompacted":
+    "`{model}` ha rebutjat la sol·licitud per massa gran, així que s'ha compactat la conversa.",
+  "systemEntries.payloadCompactedResend":
+    "`{model}` ha rebutjat la sol·licitud per massa gran, així que s'ha compactat la conversa i es torna a enviar el missatge.",
   "systemEntries.openCodeFreeLimit":
     "El límit d'ús gratuït d'OpenCode s'ha esgotat a la xarxa d'aquest servidor. Es restableix més tard. Per continuar ara, inicia la sessió a Claude o Codex i escriu a un dels seus agents, o afegeix `OPENCODE_API_KEY` a la pàgina Integracions (pestanya Variables) i tria un model de pagament d'OpenCode.",
   "systemEntries.openCodeFreeLimitCard":

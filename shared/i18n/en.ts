@@ -4635,6 +4635,12 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "`{from}` is unavailable, so this agent now uses `{to}`.",
   "systemEntries.freeModelSwitchedResend":
     "`{from}` is unavailable, so this agent now uses `{to}` and sends the message again.",
+  "systemEntries.paidModelSwitched":
+    "provider refused shape on `{from}`; continuing on `{to}` (declared order).",
+  "systemEntries.payloadCompacted":
+    "`{model}` refused the request as too large, so the conversation was compacted.",
+  "systemEntries.payloadCompactedResend":
+    "`{model}` refused the request as too large, so the conversation was compacted and the message is sent again.",
   "systemEntries.openCodeFreeLimit":
     "OpenCode's free usage limit is used up on this server's network. It resets later. To keep going now, sign in to Claude or Codex and message one of their agents, or add `OPENCODE_API_KEY` on the Integrations page (Variables tab) and pick a paid OpenCode model.",
   "systemEntries.openCodeFreeLimitCard":
