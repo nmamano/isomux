@@ -388,15 +388,39 @@ export function longOptions(name: string): string[] {
 export function sedScriptParts(
   args: readonly { text: string; redirect?: string }[],
 ): SedScriptPart[] {
+  const { parts, operands, fromFile } = sedArguments(args);
+  if (parts.length || fromFile) return parts;
+  return operands.length ? [{ index: operands[0], offset: 0 }] : [];
+}
+
+/**
+ * The indices of sed's input file operands: each operand but the one that
+ * is the script (the first, with no -e and no -f). Option values (-e, -f,
+ * -l) are not operands.
+ */
+export function sedInputFiles(
+  args: readonly { text: string; redirect?: string }[],
+): number[] {
+  const { parts, operands, fromFile } = sedArguments(args);
+  return parts.length || fromFile ? operands : operands.slice(1);
+}
+
+/** sed's argv as getopt reads it: the -e values, the operands' indices,
+ *  and whether a -f file gives the script. */
+function sedArguments(args: readonly { text: string; redirect?: string }[]): {
+  parts: SedScriptPart[];
+  operands: number[];
+  fromFile: boolean;
+} {
   const parts: SedScriptPart[] = [];
-  let operand: SedScriptPart | null = null;
+  const operands: number[] = [];
   let fromFile = false;
   let endOfOptions = false;
   for (let k = 0; k < args.length; k++) {
     if (args[k].redirect) continue;
     const word = args[k].text;
     if (endOfOptions || word === "-" || !word.startsWith("-")) {
-      operand ??= { index: k, offset: 0 };
+      operands.push(k);
       continue;
     }
     if (word === "--") {
@@ -434,6 +458,5 @@ export function sedScriptParts(
       break;
     }
   }
-  if (parts.length || fromFile) return parts;
-  return operand ? [operand] : [];
+  return { parts, operands, fromFile };
 }

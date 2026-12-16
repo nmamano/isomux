@@ -56,19 +56,20 @@ import {
 } from "./safety-policy-expansion.ts";
 import {
   COPY_COMMANDS,
-  curlInertWords,
   denyUnreadValue,
   dynamicDirectoryTarget,
   FILE_WRITE_VARIABLES,
   fileWriteValues,
   passedAssignments,
   quotedThroughout,
+  readOnlyWords,
   rsyncDestinationWrites,
   sedHoledWords,
   sedScript,
   sedScriptWords,
   strayHoledWord,
   WRITE_COMMANDS,
+  writesFromWords,
   writeTargets,
 } from "./safety-policy-programs.ts";
 import {
@@ -797,12 +798,22 @@ function shellWriteFlow(
   };
 
   // Removes from unknown each word that bash keeps as one word (quoted
-  // throughout) and that curl takes as a value it sends or a URL
-  // (curlInertWords): whatever its text, it adds no write. curl must be the
-  // command, not a wrapper's, and each word before it must be literal or such
-  // a word too, known or not, or an expansion there can move the parse
-  // (x=-H; curl $x -d).
-  const dropSentValues = (
+  // throughout) and that every command holding it only reads (readOnlyWords:
+  // a curl URL, a sed input file): whatever its text, it adds no write. The
+  // command must not be a wrapper's, and each word before it must be literal
+  // or such a word too, known or not, or an expansion there can move the
+  // parse (x=-H; curl $x -d).
+  // A known value that starts with - is an option, whatever the parse of
+  // the word as written: x=-H; curl "$x" -d "$f".
+  const leadingDash = (pieces: { text: string; hole?: unknown }[]) => {
+    let text = "";
+    for (const piece of pieces) {
+      if (piece.hole) break;
+      text += piece.text;
+    }
+    return text.startsWith("-");
+  };
+  const dropReadWords = (
     words: ShellWord[],
     unknown: ShellWord[],
     firstWord: number,
@@ -815,8 +826,7 @@ function shellWriteFlow(
         const start = words.length - candidate.args.length;
         if (at < start) continue;
         held = true;
-        if (candidate.name !== "curl") return false;
-        const from = curlInertWords(candidate.args).get(word);
+        const from = readOnlyWords(candidate).get(word);
         if (from === undefined || !quotedThroughout(word, from)) return false;
         // "$@" and ${A[@]} make a word per value, even quoted.
         const value = expandWord(word, variables);
@@ -828,10 +838,11 @@ function shellWriteFlow(
                 (piece.hole && !piece.hole.quoted) ||
                 (piece.split && piece.text),
             ),
-          )
+          ) ||
+          (from === 0 && value.results.some(leadingDash))
         )
           return false;
-        // A wrapper's words before curl can change which word runs.
+        // A wrapper's words before the command can change which word runs.
         if (
           words
             .slice(firstWord, start - 1)
@@ -949,29 +960,44 @@ function shellWriteFlow(
     );
     if (combinations > VARIABLE_VALUE_CAP)
       unknown.push(...words.filter((_, i) => alternatives[i].length > 1));
-    else dropSentValues(words, unknown, firstWord);
-    if (unknown.length) {
-      const candidates = commandCandidates(words);
-      // A name word with an expansion may name any command.
-      const mayWrite = candidates.some((candidate) => {
-        const nameWord = words[words.length - candidate.args.length - 1];
-        return (
-          unknown.includes(nameWord) ||
-          Boolean(nameWord?.refs) ||
-          Boolean(nameWord?.outputAt) ||
-          EXPANSION_CHECKED_COMMANDS.includes(candidate.name) ||
-          writeTargets(candidate).length > 0
+    else dropReadWords(words, unknown, firstWord);
+    // Each word list bash may make, when there are at most the cap.
+    const expandedLists = (): ShellWord[][] | null => {
+      if (combinations > VARIABLE_VALUE_CAP) return null;
+      let lists: ShellWord[][] = [[]];
+      for (const options of alternatives)
+        lists = lists.flatMap((list) =>
+          options.map((option) => [...list, ...option]),
         );
-      });
-      if (mayWrite) decision = denyShellPath(unknown[0].text, true);
+      return lists;
+    };
+    if (unknown.length) {
+      // A name word with an expansion may name any command.
+      const mayWrite = (list: ShellWord[]) =>
+        commandCandidates(list).some((candidate) => {
+          const nameWord = list[list.length - candidate.args.length - 1];
+          return (
+            unknown.includes(nameWord) ||
+            Boolean(nameWord?.refs) ||
+            Boolean(nameWord?.outputAt) ||
+            EXPANSION_CHECKED_COMMANDS.includes(candidate.name) ||
+            writeTargets(candidate).length > 0
+          );
+        });
+      // An expansion can make the write: x=-o; curl $x "$f". Past the cap
+      // of word lists, a command that writes through its words may.
+      const lists = changed ? expandedLists() : [];
+      if (
+        mayWrite(words) ||
+        (lists === null
+          ? commandCandidates(words).some(writesFromWords)
+          : lists.some(mayWrite))
+      )
+        decision = denyShellPath(unknown[0].text, true);
       return;
     }
     if (!changed) return;
-    let lists: ShellWord[][] = [[]];
-    for (const options of alternatives)
-      lists = lists.flatMap((list) =>
-        options.map((option) => [...list, ...option]),
-      );
+    const lists = expandedLists() ?? [];
     for (const list of lists) {
       const stray = strayHoledWord(list);
       if (stray) {

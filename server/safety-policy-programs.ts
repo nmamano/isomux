@@ -13,6 +13,7 @@ import {
   longOptions,
   SED_LONG_OPTIONS,
   sedScriptEffects,
+  sedInputFiles,
   sedScriptParts,
   type SedHole,
 } from "./sed-script.ts";
@@ -1381,28 +1382,42 @@ const CURL_SENT_OPTIONS = [
 /**
  * The argument words curl takes, under every reading, as the value of an
  * option in CURL_SENT_OPTIONS (not through --expand-, whose value can name a
- * variable), or as a URL that cannot be an option: its first character is
- * literal (curlParse reads a word that starts with - as options). Each maps
- * to the offset where quotedThroughout starts to read it.
+ * variable), or as a URL. A URL whose first character is an expansion, and
+ * a --url value, count only with no -O, -T or -K. Each maps to the offset
+ * where quotedThroughout starts to read it.
  */
-export function curlInertWords(args: ShellWord[]): Map<ShellWord, number> {
+function curlInertWords(args: ShellWord[]): Map<ShellWord, number> {
   const words = new Map<ShellWord, number>();
-  const { values, operands } = curlParse(args);
+  const { values, flags, operands } = curlParse(args);
+  // -O and -T make a file name from each URL, and a config file can set
+  // them: there a URL is no plain read.
+  const urlsRead = !(
+    flags.some((flag) => CURL_REMOTE_NAME_OPTIONS.includes(flag)) ||
+    values.some(({ name }) =>
+      ["-T", "--upload-file", "-K", "--config"].includes(name),
+    )
+  );
   const unsure = new Set<ShellWord>();
   for (const { name, word, from, sure, expand } of values) {
-    if (sure && !expand && CURL_SENT_OPTIONS.includes(name))
+    if (
+      sure &&
+      !expand &&
+      (CURL_SENT_OPTIONS.includes(name) || (name === "--url" && urlsRead))
+    )
       words.set(word, from);
     else unsure.add(word);
   }
   for (const word of unsure) words.delete(word);
   for (const word of operands) {
     const raw = word.raw ?? word.text;
+    const expansionFirst =
+      word.refs?.some((ref) => ref.at === 0) ||
+      word.outputAt?.some((output) => output.at === 0);
     if (
       unsure.has(word) ||
       words.has(word) ||
       !word.text ||
-      word.refs?.some((ref) => ref.at === 0) ||
-      word.outputAt?.some((output) => output.at === 0)
+      (expansionFirst && !urlsRead)
     )
       continue;
     // The literal text before the first quote, $ or escape.
@@ -1769,6 +1784,29 @@ function rehashesCertDirectories(command: EffectiveCommand): boolean {
   return rehashWrites(plain).length === 0;
 }
 
+/** Whether writeTargets reads a write from this command's words, so an
+ *  expansion there can add one (`x=-o; curl $x u`). */
+export function writesFromWords(command: EffectiveCommand): boolean {
+  return (
+    Boolean(command.wrapper) ||
+    WRITE_COMMANDS.includes(command.name) ||
+    COPY_COMMANDS.includes(command.name) ||
+    AWK_COMMANDS.includes(command.name) ||
+    [
+      "mv",
+      "ln",
+      "sed",
+      "perl",
+      "dd",
+      "truncate",
+      "find",
+      "curl",
+      "openssl",
+      "c_rehash",
+    ].includes(command.name)
+  );
+}
+
 export function writeTargets(command: EffectiveCommand): ShellWord[] {
   const redirects = command.args.filter((word) => word.redirect === "output");
   const args = command.args.filter((word) => !word.redirect);
@@ -1827,13 +1865,7 @@ export function writeTargets(command: EffectiveCommand): ShellWord[] {
   // A program parses its options after the shell removed the quotes, so a
   // quoted flag (`sed '-i'`) is still a flag.
   if (command.name === "sed") {
-    const inPlace = args.some(
-      (word) =>
-        /^-[^-]*i/.test(word.text) ||
-        (word.text.startsWith("--") &&
-          longOptions(word.text.slice(2).split("=")[0]).includes("in-place")),
-    );
-    return inPlace
+    return sedInPlace(args)
       ? [
           ...redirects,
           ...readerPathOperands(args, SED_GRAMMAR).map(
@@ -1852,6 +1884,94 @@ export function writeTargets(command: EffectiveCommand): ShellWord[] {
   }
   if (!WRITE_COMMANDS.includes(command.name)) return redirects;
   return [...redirects, ...args.filter((word) => !word.text.startsWith("-"))];
+}
+
+/** Whether a sed call edits its files in place: an -i in any short-option
+ *  cluster, or a long option that reads as --in-place. */
+function sedInPlace(args: ShellWord[]): boolean {
+  return args.some(
+    (word) =>
+      !word.redirect &&
+      (/^-[^-]*i/.test(word.text) ||
+        (word.text.startsWith("--") &&
+          longOptions(word.text.slice(2).split("=")[0]).includes("in-place"))),
+  );
+}
+
+// dd's operands that name no file it writes (GNU coreutils dd).
+const DD_READ_KEYS = [
+  "if",
+  "ibs",
+  "obs",
+  "bs",
+  "cbs",
+  "skip",
+  "iseek",
+  "seek",
+  "oseek",
+  "count",
+  "status",
+  "conv",
+  "iflag",
+  "oflag",
+];
+// openssl options whose value is a file openssl only reads.
+const OPENSSL_READ_OPTIONS = ["in", "inkey", "CAfile", "untrusted"];
+
+/**
+ * The argument words a command only reads under every reading of its
+ * options: a value it sends, an input file, a URL. Each maps to the offset
+ * where quotedThroughout starts to read it. A word with an unknown value
+ * there adds no write. The parsers read a word as written, so a word that
+ * starts with an expansion is an operand or an option's value, not an
+ * option. A write target of the command is never one.
+ */
+export function readOnlyWords(
+  command: EffectiveCommand,
+): Map<ShellWord, number> {
+  const args = command.args.filter((word) => !word.redirect);
+  const name = command.name;
+  if (command.wrapper) return new Map();
+  const words =
+    name === "curl" ? curlInertWords(args) : new Map<ShellWord, number>();
+  const add = (word: ShellWord | undefined, from: number) => {
+    if (word) words.set(word, from);
+  };
+  if (name === "sed") {
+    if (!sedInPlace(args)) for (const i of sedInputFiles(args)) add(args[i], 0);
+  } else if (AWK_COMMANDS.includes(name)) {
+    const { files, inplace } = awkCall(args);
+    if (!inplace) for (const file of files) add(file, 0);
+  } else if (name === "find") {
+    // An -exec family {} names a file below the start.
+    const { starts, lists } = findExpression(args);
+    if (!lists.length) for (const start of starts) add(start, 0);
+  } else if (name === "dd") {
+    for (const word of args) {
+      const eq = word.text.indexOf("=");
+      if (eq > 0 && DD_READ_KEYS.includes(word.text.slice(0, eq)))
+        add(word, eq + 1);
+    }
+  } else if (name === "truncate") {
+    for (let i = 0; i < args.length; i++) {
+      const text = args[i].text;
+      if (["-r", "-s", "--reference", "--size"].includes(text))
+        add(args[++i], 0);
+      else if (/^--(?:reference|size)=/.test(text))
+        add(args[i], text.indexOf("=") + 1);
+      else if (/^-[rs]./.test(text)) add(args[i], 2);
+      else if (text === "--") break;
+    }
+  } else if (name === "openssl") {
+    for (let i = 0; i < args.length; i++) {
+      const match = /^--?([A-Za-z0-9_-]+)(=?)/.exec(args[i].text);
+      if (!match || !OPENSSL_READ_OPTIONS.includes(match[1])) continue;
+      if (match[2]) add(args[i], match[0].length);
+      else add(args[++i], 0);
+    }
+  }
+  for (const target of writeTargets(command)) words.delete(target);
+  return words;
 }
 
 // rsync's options that name a file or directory it writes (rsync takes
