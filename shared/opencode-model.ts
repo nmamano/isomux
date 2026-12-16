@@ -91,7 +91,8 @@ export function openCodePaidFallback<T extends OpenCodeFreeModelCandidate>(
   );
   // Every free lane is equally cheap: the declared order does not apply, so
   // the id order keeps the pick stable.
-  if (refusedFree) return [...candidates].sort((a, b) => a.id.localeCompare(b.id))[0];
+  if (refusedFree)
+    return [...candidates].sort((a, b) => a.id.localeCompare(b.id))[0];
   const refusedFamily = openCodeModelFamily(refusedId);
   // No ordering for the refused family means no move the office can prove is
   // not dearer.

@@ -1931,7 +1931,6 @@ export function createAgentManager(deps: ManagerDeps) {
     return retry;
   }
 
-
   // The provider refused the request's shape on a paid model: its sibling on
   // the same provider may accept it (the 400 the paid lanes hit on
   // 2026-12-08). One move per turn, same or cheaper family only, never back to
@@ -1960,11 +1959,8 @@ export function createAgentManager(deps: ManagerDeps) {
         next = null;
       else
         next =
-          openCodePaidFallback(
-            models,
-            refused,
-            [...managed.paidRefusedModels],
-          )?.id ?? null;
+          openCodePaidFallback(models, refused, [...managed.paidRefusedModels])
+            ?.id ?? null;
     } catch (err) {
       console.warn(
         `[opencode] no model to continue ${managed.info.name} on after ${refused} was refused:`,
@@ -2014,7 +2010,6 @@ export function createAgentManager(deps: ManagerDeps) {
       requestFlush(agentId, "paid model resend");
     else updateState(agentId, "waiting_for_response");
   }
-
 
   // The provider refused the request as too large. Compaction is the fix a
   // model switch cannot be: the same conversation shrinks and the refused
