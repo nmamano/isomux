@@ -77,7 +77,7 @@ The credential files are listed in the [security audit, section 8.1](security-au
 
 ### Backups
 
-By default, Isomux keeps seven daily backups in a directory next to the state directory (`~/isomux-backups` for `~/.isomux`). Backups start at 03:00 server time. A missed backup runs at start-up. An office owner can change how often, how many and the directory in Settings → Housekeeping → Storage. `ISOMUX_BACKUP_DIR`, if you set it, fixes the directory. When the directory changes, the earlier backups stay in the old one. `GET /api/backup/status` gives the directory. The backups hold the conversations and the other office data, but not the credential files ([security audit, section 8.2](security-audit.md#82-backups)). The first start of a restored backup ends every sign-in.
+By default, Isomux keeps seven daily backups in a directory next to the state directory (`~/isomux-backups` for `~/.isomux`). Backups start at 03:00 server time. A missed backup runs at start-up. An office owner can change how often, how many and the directory in Settings → Housekeeping → Storage. `ISOMUX_BACKUP_DIR`, if you set it, fixes the directory. When the directory changes, the earlier backups stay in the old one. A backup that would leave less than 5% of its disk free (256 MiB to 2 GiB) is skipped, and each owner gets a card in their Inbox. `GET /api/backup/status` gives the directory. The backups hold the conversations and the other office data, but not the credential files ([security audit, section 8.2](security-audit.md#82-backups)). The first start of a restored backup ends every sign-in.
 
 ### Other copies
 

@@ -38,6 +38,8 @@ Slice 2. The office's pages about a member's own feature (the WhatsApp and Disco
 
 A failing schedule with no live maker agent (task 323bc273) opens the same shape for its member, but P2 and with no recipients: an empty `delivery` and no page id (`ringsNobody`). It keeps the key, the re-raise and the close, and rings nobody: no Discord or Web Push, no page on the wire, no ack (409 `not_paged`), not in the pager list or history. A paged shape, not a page-less one, because every release loads it: an ask with no agent and no page fails an older release's load check, and that moves all of `asks.json` aside.
 
+A backup run refused for free space (task ba85a430) opens the same ring-nobody shape (feature `backups`, key `backup:space`) for each owner, and a successful run closes it for every member.
+
 - Load check: an ask with `agentId: ""` has one member, a page and exactly one of `office` and `app`, and none of room, member list, options, link, affordances, step, secret, sudo or reply draft; `office` is never on an agent's ask. An older server loads it (its check wants a string `agentId`) and shows it to nobody, since no room has agent "".
 - Audience: its member only (`askVisibleTo`, no room). Office owners see an app's ask with no agent as another member's; nobody else sees an office ask, also on `GET /api/asks/:askId` and the socket's removal push.
 - Answers: reply, simplify, rewrite, postpone and run are 409 `no_agent`; dismiss closes it with no message to anyone. The 500-ask cap is per agent and leaves these out; the 50 paged asks cap counts them per source.

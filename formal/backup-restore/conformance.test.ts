@@ -111,7 +111,11 @@ describe("a real backup", () => {
         retention: 7,
         minHeadroomBytes: 10,
       },
-      { now: () => (t += 1000), availableBytes: () => 1e12 },
+      {
+        now: () => (t += 1000),
+        availableBytes: () => 1e12,
+        diskBytes: () => 0,
+      },
     );
     const copy = join(backupDir, name, ".isomux");
     const copied = (rel: string) => existsSync(join(copy, rel));

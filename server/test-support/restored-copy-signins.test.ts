@@ -126,7 +126,7 @@ test("after a cp -a restore and its first boot, no sign-in from the copy works: 
       retention: 7,
       minHeadroomBytes: 10,
     },
-    { now: () => Date.now(), availableBytes: () => 1e12 },
+    { now: () => Date.now(), availableBytes: () => 1e12, diskBytes: () => 0 },
   );
 
   // Ended after the copy: the member signs out, the token is revoked.

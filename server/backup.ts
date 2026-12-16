@@ -98,8 +98,9 @@ const CHECK_INTERVAL_MS = HOUR_MS;
 const BACKUP_SLOT_HOUR = 3;
 // The newest backup is stale this long after the gap between two slots.
 const HEALTH_SLACK_MS = 2 * HOUR_MS;
-// The margin the free-space check keeps, and how often (in bytes copied)
-// the run checks again.
+// The least free space a run keeps (the reserve scales up from it with the
+// disk, backupReserveBytes), and the guard during a copy: how often (in
+// bytes copied) it checks again, and the free space it stops at.
 const MIN_HEADROOM_BYTES = 256 * 1024 * 1024; // 256 MiB
 const FILENAME_PATTERN = /^isomux-(\d{4}-\d{2}-\d{2})(?:-(\d+))?\.tar\.gz$/;
 const PARTIAL_PATTERN = /^\.isomux-backup-.*\.partial$/;
@@ -499,6 +500,9 @@ export interface BackupDeps {
   // Called before the run and again during the copy, so a test can make
   // space run out mid-run.
   availableBytes(dir: string): number;
+  // The size of the filesystem that holds `dir`: the free-space reserve
+  // scales with it (backupReserveBytes).
+  diskBytes(dir: string): number;
   // Only the check of an older tar.gz copy (`tar -tzf`) spawns.
   spawn?(argv: string[]): Subprocess;
   // Hard-links an unchanged file to the previous copy's file (fs.linkSync).
@@ -525,6 +529,12 @@ const DEFAULT_DEPS: Required<BackupDeps> = {
     if (Number(fs.bsize) > 0) return Number(fs.bavail) * Number(fs.bsize);
     return dfAvailableBytes(dir);
   },
+  diskBytes: (dir) => {
+    const fs = statfsSync(dir);
+    // The same Intel macOS fallback as availableBytes.
+    if (Number(fs.bsize) > 0) return Number(fs.blocks) * Number(fs.bsize);
+    return dfDiskBytes(dir);
+  },
   link: (existing, newPath) => linkSync(existing, newPath),
   // A reflink where the filesystem has them (btrfs, XFS), else a copy.
   copyFile: (src, dst) => fsp.copyFile(src, dst, fsConstants.COPYFILE_FICLONE),
@@ -532,15 +542,24 @@ const DEFAULT_DEPS: Required<BackupDeps> = {
 };
 
 export function dfAvailableBytes(dir: string): number {
+  return dfKiB(dir, 3, "free space") * 1024;
+}
+
+export function dfDiskBytes(dir: string): number {
+  return dfKiB(dir, 1, "the disk size") * 1024;
+}
+
+// One column of `df -Pk`: 1 is the size, 3 the space available.
+function dfKiB(dir: string, column: number, what: string): number {
   const df = Bun.spawnSync(["df", "-Pk", dir], { stderr: "pipe" });
   const kib = Number(
-    df.stdout.toString().trim().split("\n").at(-1)?.split(/\s+/)[3],
+    df.stdout.toString().trim().split("\n").at(-1)?.split(/\s+/)[column],
   );
   if (df.exitCode !== 0 || !Number.isFinite(kib))
     throw new Error(
-      `could not read free space: df exit ${df.exitCode}: ${df.stderr.toString().trim()}`,
+      `could not read ${what}: df exit ${df.exitCode}: ${df.stderr.toString().trim()}`,
     );
-  return kib * 1024;
+  return kib;
 }
 
 interface VerifiedBackup {
@@ -1461,19 +1480,20 @@ async function runBackup(
   );
 
   // From the plan, before any write: what it copies, its folders and its
-  // manifest, plus a margin.
+  // manifest, plus a margin: the reserve, or a quarter of a big copy.
+  const reserve = backupReserveBytes(
+    deps.diskBytes(config.backupDir),
+    config.minHeadroomBytes,
+  );
   const copyBytes = plan.copyBytes + (databaseSize ?? 0);
-  const required =
+  const required = Math.ceil(
     copyBytes +
-    plan.folders * FOLDER_BYTES +
-    plan.entries.length * MANIFEST_BYTES_PER_ENTRY +
-    Math.max(config.minHeadroomBytes, copyBytes / 4);
+      plan.folders * FOLDER_BYTES +
+      plan.entries.length * MANIFEST_BYTES_PER_ENTRY +
+      Math.max(reserve, copyBytes / 4),
+  );
   const available = deps.availableBytes(config.backupDir);
-  if (available < required) {
-    throw new Error(
-      `not enough free space: ${available} bytes available, ${Math.ceil(required)} required; existing verified backups were kept`,
-    );
-  }
+  if (available < required) throw new BackupSpaceRefusal(available, required);
   await (deps.afterPlan ?? DEFAULT_DEPS.afterPlan)();
 
   // 0700 whatever the umask and the source modes: every file is inside it.
@@ -1519,7 +1539,13 @@ async function runBackup(
       chmodSync(dst, entry.mode & 0o7777);
     }
     await verifyCopy(copyRoot, written.manifest);
-    const members = await copyMembers(config, deps, partial, startedAt);
+    const members = await copyMembers(
+      config,
+      deps,
+      partial,
+      startedAt,
+      reserve,
+    );
     written.files += members.files;
     written.bytes += members.bytes;
     written.newBytes += members.newBytes;
@@ -1558,12 +1584,14 @@ async function runBackup(
 // Each isolated member's space, after the office's copy is written and
 // verified: one at a time, each one checked for free space on its own (the
 // office's copy was checked alone, before any write), and nothing of hers
-// can fail the run (member-backup.ts).
+// can fail the run (member-backup.ts). Each check keeps the run's reserve
+// free; the guard during a copy keeps only minHeadroomBytes.
 async function copyMembers(
   config: BackupConfig,
   deps: BackupDeps,
   partial: string,
   startedAt: number,
+  reserve: number,
 ): Promise<{
   files: number;
   bytes: number;
@@ -1605,7 +1633,7 @@ async function copyMembers(
           bytes +
             folders * FOLDER_BYTES +
             entries * MANIFEST_BYTES_PER_ENTRY +
-            Math.max(config.minHeadroomBytes, bytes / 4),
+            Math.max(reserve, bytes / 4),
         checkSpace: () => {
           const available = deps.availableBytes(config.backupDir);
           if (available < config.minHeadroomBytes)
@@ -1640,7 +1668,53 @@ async function copyMembers(
 
 let preTick: (() => Promise<void>) | null = null;
 
-async function tick() {
+// The free space every go/no-go check of a run keeps: 5% of the backup
+// disk, from minHeadroomBytes up to 8 times it.
+function backupReserveBytes(
+  diskBytes: number,
+  minHeadroomBytes: number,
+): number {
+  return Math.min(
+    8 * minHeadroomBytes,
+    Math.max(minHeadroomBytes, Math.ceil(diskBytes * 0.05)),
+  );
+}
+
+// The pre-run refusal: the run would leave less than the reserve free.
+export class BackupSpaceRefusal extends Error {
+  constructor(
+    readonly available: number,
+    readonly required: number,
+  ) {
+    super(
+      `not enough free space: ${available} bytes available, ${required} required; existing verified backups were kept`,
+    );
+  }
+}
+
+// Who hears of a refusal: the office pages its owners (backup-space-page.ts).
+export interface BackupSpaceNotice {
+  refused(available: number, required: number): void;
+  cleared(): void;
+}
+
+let spaceNotice: BackupSpaceNotice | null = null;
+
+export function setBackupSpaceNotice(next: BackupSpaceNotice | null): void {
+  spaceNotice = next;
+}
+
+// A listener's throw must not fail the run's result or reject the tick.
+function tellSpaceNotice(call: (notice: BackupSpaceNotice) => void): void {
+  if (!spaceNotice) return;
+  try {
+    call(spaceNotice);
+  } catch (err) {
+    console.error("[backup] the free-space notice failed:", err);
+  }
+}
+
+async function tick(deps: BackupDeps = DEFAULT_DEPS) {
   noteLoopActivity("timer", "backup-check");
   if (running) return;
   running = true;
@@ -1667,7 +1741,7 @@ async function tick() {
     await certifyUnmarkedArchives(config, DEFAULT_DEPS);
     if (!backupDue(config, Date.now())) return;
     lastAttemptAt = Date.now();
-    const file = await runBackup(config);
+    const file = await runBackup(config, deps);
     lastAttemptError = null;
     // A copy without a member's agent space of this run is partial.
     const skipped =
@@ -1677,9 +1751,12 @@ async function tick() {
         `[backup] wrote and verified ${file}, partial: the agent space of ${skipped.length} member(s) was not copied in this run (${skipped.join(", ")})`,
       );
     else console.log(`[backup] wrote and verified ${file}`);
+    tellSpaceNotice((notice) => notice.cleared());
   } catch (err) {
     lastAttemptError = errMessage(err);
     console.error("[backup] failed; existing verified backups were kept:", err);
+    if (err instanceof BackupSpaceRefusal)
+      tellSpaceNotice((notice) => notice.refused(err.available, err.required));
   } finally {
     running = false;
     scheduleNextCheck();
@@ -1694,8 +1771,8 @@ export function setBackupPreTick(hook: (() => Promise<void>) | null): void {
 }
 
 /** Test-only: one scheduler check, as the timer runs it. */
-export async function tickOnceForTest(): Promise<void> {
-  await tick();
+export async function tickOnceForTest(deps?: BackupDeps): Promise<void> {
+  await tick(deps);
 }
 
 export function startBackupScheduler() {

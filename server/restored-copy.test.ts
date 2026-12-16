@@ -66,7 +66,11 @@ function config(o: Office) {
 // folder per run).
 function deps(): BackupDeps {
   let t = Date.UTC(2026, 7, 13, 12) - 1000;
-  return { now: () => (t += 1000), availableBytes: () => 1e12 };
+  return {
+    now: () => (t += 1000),
+    availableBytes: () => 1e12,
+    diskBytes: () => 0,
+  };
 }
 
 function copyMarkerOf(o: Office, name: string): string {

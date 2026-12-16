@@ -5,6 +5,7 @@
 // its one writer live here together.
 import { companionBuild, companionBuilder } from "./companion-build";
 import { reconcileUnknownEmailCards } from "./mail/unknown-email.ts";
+import { BACKUPS_OFFICE } from "./backup-space-page.ts";
 import { unknownEmailCardKeyOf } from "./unknown-email-key.ts";
 import { join } from "path";
 import {
@@ -289,8 +290,9 @@ export let discordSupervisor: DiscordSupervisor;
 // What the WhatsApp and Discord supervisors page their member with: a paged
 // ask from the office itself (task 74e8fc07). Also a failing schedule's
 // member (task 420faed7), with an ask that rings nobody (task 323bc273).
+// Also each owner when a backup is refused for free space (task ba85a430).
 export let officePagers: Record<
-  "whatsapp" | "discord" | "schedules",
+  "whatsapp" | "discord" | "schedules" | "backups",
   {
     raise(userId: string, key: string, title: string, body: string): void;
     close(userId: string, key: string): void;
@@ -889,6 +891,7 @@ export function createManagers(
       { feature: "schedules", name: "Schedules" },
       { ring: false },
     ),
+    backups: officePager(asks, BACKUPS_OFFICE, { ring: false }),
   };
   // What both delivery channels send: the paged asks. A page is one; the
   // old pager store's pages become paged asks at boot (startServer).

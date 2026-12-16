@@ -15,6 +15,7 @@ import * as path from "node:path";
 import type { AgentHost } from "./agent-host.ts";
 import {
   backupStatusForTest,
+  BackupSpaceRefusal,
   runBackupOnceForTest,
   setBackupMemberSources,
   type BackupDeps,
@@ -71,6 +72,7 @@ function clock(start = BASE) {
 const deps = (extra: Partial<BackupDeps> = {}): BackupDeps => ({
   now: clock(),
   availableBytes: () => 1e12,
+  diskBytes: () => 0,
   ...extra,
 });
 
@@ -194,6 +196,43 @@ describe("a backup with isolated members", () => {
       memberOf(f, name, "alice").state,
       markerOf(f, name).membersSkipped,
     ]).toEqual(["state", "skipped", ["alice"]]);
+  });
+
+  // Task ba85a430: her check keeps the reserve of the backup disk (5% of it,
+  // up to 8 x minHeadroomBytes), as the office's check does.
+  it("skips her when her copy fits the floor but not the reserve of a big disk", async () => {
+    const min = 100_000;
+    // Free space between her need with the floor and with the reserve.
+    const available = 850_000;
+    const run = async (disk: number) => {
+      const f = fixture();
+      // Her folders count 4096 bytes each: about 115 kB in all.
+      for (let i = 0; i < 24; i++) fs.mkdirSync(path.join(f.space, `d${i}`));
+      sources(() => [member("alice", treeHost(f.space))]);
+      const cfg = config(f, { minHeadroomBytes: min });
+      // Enabling: the office's own check passes on this disk.
+      const probe = await runBackupOnceForTest(
+        cfg,
+        deps({ availableBytes: () => 0, diskBytes: () => disk }),
+      ).then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect(probe).toBeInstanceOf(BackupSpaceRefusal);
+      expect((probe as BackupSpaceRefusal).required).toBeLessThan(available);
+      const name = await runBackupOnceForTest(
+        cfg,
+        deps({ availableBytes: () => available, diskBytes: () => disk }),
+      );
+      return [
+        read(path.join(f.backupDir, name, ".isomux", "state.txt")),
+        memberOf(f, name, "alice").state,
+      ];
+    };
+    // A small disk: the reserve is the floor, and she fits.
+    expect(await run(0)).toEqual(["state", "copied"]);
+    // A big disk: the reserve is 8 x the floor, and she does not.
+    expect(await run(1e12)).toEqual(["state", "skipped"]);
   });
 
   it("publishes the office's copy when her part throws", async () => {

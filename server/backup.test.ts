@@ -62,7 +62,12 @@ function clock(start = BASE) {
 }
 
 function deps(extra: Partial<BackupDeps> = {}): BackupDeps {
-  return { now: clock(), availableBytes: () => 1e12, ...extra };
+  return {
+    now: clock(),
+    availableBytes: () => 1e12,
+    diskBytes: () => 0,
+    ...extra,
+  };
 }
 
 function config(f: Fixture) {

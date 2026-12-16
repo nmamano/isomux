@@ -179,6 +179,7 @@ import {
   getBackupStatus,
   saveBackupSettings,
   setBackupMemberSources,
+  setBackupSpaceNotice,
   type BackupStatus,
 } from "./backup.ts";
 import { getVersionInfo, PROJECT_ROOT } from "./version.ts";
@@ -828,7 +829,9 @@ import {
   computerService,
   appHostingUnsupported,
   createManagers,
+  officePagers,
 } from "./office-managers.ts";
+import { backupSpaceNotice } from "./backup-space-page.ts";
 import {
   createOfficeOnboarding,
   WELCOME_AGENT_NAMES,
@@ -7856,6 +7859,8 @@ function runBackgroundBoot(
       }),
     name: (userId) => getUserById(userId)?.name ?? userId,
   });
+  // A run refused for free space: a card in each owner's Inbox.
+  setBackupSpaceNotice(backupSpaceNotice(officePagers.backups, listUsers));
   if (!startOpts.skipBackups) startBackupScheduler();
 
   if (!startOpts.quiet)

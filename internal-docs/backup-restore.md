@@ -129,10 +129,14 @@ copy").
 
 Before it writes anything, the run lists the state root and checks free
 space: what it will copy, its folders and manifest, plus the larger of 25%
-or 256 MiB. The first folder copy copies everything (about the raw size of
-the state root); a later one copies only what changed. The run checks again
-after each 256 MiB it copies and stops below 256 MiB free. A refusal deletes
-nothing, and the hourly retry costs one listing of the state root. A failed
+or the reserve. The reserve is 5% of the backup folder's disk, from 256 MiB
+to 2 GiB; each isolated member's part is checked against it too, and a
+member that does not fit is carried. The first folder copy copies everything
+(about the raw size of the state root); a later one copies only what
+changed. The run checks again after each 256 MiB it copies and stops below
+256 MiB free. A refusal deletes nothing, opens a card in each owner's Inbox
+(closed by the next successful run), and the hourly retry costs one listing
+of the state root. A failed
 run removes its partial folder. On server start, the job deletes the partial
 folders that a stopped server left.
 
