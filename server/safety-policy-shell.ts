@@ -4,6 +4,7 @@
  * and the per-line evaluation memo.
  */
 
+import { printfOutput } from "./shell-printf.ts";
 import { longReadings } from "./getopt.ts";
 import {
   COMMAND_KEYWORDS,
@@ -396,6 +397,10 @@ export type ShellWord = {
   /** `string`: a here-string or heredoc body (stdin data, or a shell's
    *  script), or the literal text piped into the command (parseCommands). */
   redirect?: "input" | "output" | "string";
+  /** The string word that is the command's stdin: its last fd-0 here-string
+   *  or heredoc, else the piped text when no fd-0 redirect replaces it
+   *  (xargs reads it, task 071e809f). */
+  stdin?: true;
   dynamic?: boolean;
   /** The word as written, with its quotes and substitution bodies. */
   raw?: string;
@@ -450,6 +455,8 @@ export type EffectiveCommand = {
   /** The words before the name that a wrapper takes for certain as the
    *  value of an option that takes the next word (WrapperParse.held). */
   held?: ShellWord[];
+  /** A wrapper before it reads stdin first (sudo -S). */
+  stdinRead?: true;
 };
 
 /** A wrapper's directory change: a directory word, a user's home, or unknown. */
@@ -830,6 +837,10 @@ function parseUncached(
   let keepAsRedirect: false | "input" | "output" | "string" | "dup" = false;
   // The text the previous command of a pipeline writes (pipedText).
   let pipeInto: ShellWord | null = null;
+  // The command's own fd-0 redirect, last one wins: the here-string word,
+  // "other" for a file, a descriptor or a heredoc not read, or null.
+  let stdinSource: ShellWord | "other" | null = null;
+  let stdinPending = false;
   let lastWords: ShellWord[] = [];
   let wordStart = -1;
   let i = 0;
@@ -861,15 +872,19 @@ function parseUncached(
       // `>&WORD` duplicates a descriptor when WORD is a number or `-`, and
       // otherwise writes the file WORD, as `&>` does.
       !(keepAsRedirect === "dup" && !curQuoted && /^(?:\d+-?|-)$/.test(cur))
-    )
-      words.push({
+    ) {
+      const word: ShellWord = {
         text: cur,
         quoted: curQuoted,
         dynamic: curDynamic,
         redirect: keepAsRedirect === "dup" ? "output" : keepAsRedirect,
         raw,
         ...expansion,
-      });
+      };
+      words.push(word);
+      if (stdinPending && keepAsRedirect === "string") stdinSource = word;
+    }
+    stdinPending = false;
     dropWord = false;
     keepAsRedirect = false;
     cur = "";
@@ -881,7 +896,20 @@ function parseUncached(
   };
   const endCommand = () => {
     endWord();
-    if (pipeInto !== null && words.length) words.push(pipeInto);
+    // The pipe is stdin unless an fd-0 redirect of the command replaces it.
+    if (pipeInto !== null && words.length) {
+      // cat passes on the word that was its own stdin.
+      const piped: ShellWord = { ...pipeInto };
+      delete piped.stdin;
+      if (stdinSource === null) piped.stdin = true;
+      words.push(piped);
+    }
+    if (stdinSource !== null && stdinSource !== "other") {
+      const at = words.indexOf(stdinSource);
+      if (at !== -1) words[at] = { ...stdinSource, stdin: true };
+    }
+    stdinSource = null;
+    stdinPending = false;
     pipeInto = null;
     lastWords = words;
     if (words.length) commands.push(words);
@@ -1089,6 +1117,16 @@ function parseUncached(
       // are DATA (`cat <<< '.env'` reads no file), and `<&3` names a descriptor.
       // An unquoted number written against the operator (`2>`, `3<`) is the
       // descriptor too, not an operand: `cp a b 2>/dev/null` copies to `b`.
+      // The descriptor the operator opens: 0 for < and 1 for > when none
+      // is written.
+      const descriptor =
+        !curQuoted &&
+        !dropWord &&
+        /^(?:\d+|\{[A-Za-z_][A-Za-z0-9_]*\})$/.test(cur)
+          ? cur
+          : ch === "<"
+            ? "0"
+            : "1";
       if (/^\d+$/.test(cur) && !curQuoted && !dropWord) cur = "";
       endWord();
       // Consume the whole run of the operator character first, so `<<<` is one
@@ -1105,6 +1143,13 @@ function parseUncached(
       while (i < cmd.length && (cmd[i] === ">" || cmd[i] === "&")) {
         toDescriptor = true;
         i++;
+      }
+      // The command's stdin (ShellWord.stdin): a here-string on fd 0 is the
+      // next word; any other redirect of fd 0 is not text the hook reads.
+      if (/^0+$/.test(descriptor)) {
+        if (ch === "<" && run === 3 && !readWrite && !toDescriptor)
+          stdinPending = true;
+        else stdinSource = "other";
       }
       dropWord = true;
       keepAsRedirect = readWrite
@@ -1133,6 +1178,9 @@ function parseUncached(
       endCommand();
       const paired = (ch === "&" || ch === "|") && cmd[i + 1] === ch;
       const pipeBoth = ch === "|" && cmd[i + 1] === "&";
+      // After a group, a loop or an `if`, lastWords is empty or the closing
+      // keyword alone, so the pipe gives no text: what the group writes is
+      // all of its commands' output.
       if (ch === "|" && !paired) pipeInto = pipedText(lastWords);
       syntax?.push({ operator: pipeBoth ? "|&" : paired ? ch + ch : ch });
       i += paired || pipeBoth ? 2 : 1;
@@ -1223,6 +1271,8 @@ type WrapperParse = {
   operands: ShellWord[];
   starts: number[];
   held: ShellWord[];
+  /** An option the grammar does not know left two readings open. */
+  unsure?: true;
 };
 
 /** How one option word reads: the options it names, and its value. */
@@ -1368,6 +1418,7 @@ function parseWrapper(
     operands: [...operands],
     starts: [...starts].sort((a, b) => a - b),
     held: unsure ? [] : [...held],
+    ...(unsure ? { unsure: true as const } : {}),
   };
   if (options.some((option) => spec.noCommand?.includes(option.name)))
     parse.starts = [];
@@ -1500,7 +1551,7 @@ function bareReference(
 /**
  * The text a pipeline's command writes, for the command after it (task
  * e2daebfa), as a string word: `cat` with a here-string or heredoc and no
- * file, or `echo`. A shell that reads stdin runs it as its script. The
+ * file, `echo`, or `printf` of literal words (printfOutput). A shell that reads stdin runs it as its script. The
  * references in the words stay, so the line's values expand them
  * (withNamesExpanded); echo joins its words with one space, so each one is
  * read as quoted. null: output, a glob or $(( )), or echo -e with a
@@ -1513,16 +1564,32 @@ export function pipedText(words: ShellWord[]): ShellWord | null {
   if (first === -1) return null;
   const rest = words.slice(first + 1);
   if (words[first].text === "cat") {
-    const strings = rest.filter((word) => word.redirect === "string");
+    // cat prints its stdin: the string word marked as stdin (endCommand
+    // marks it before the next command reads lastWords), not one a later
+    // fd-0 redirect replaced.
+    const input = rest.find((word) => word.stdin);
     if (
-      strings.length !== 1 ||
+      !input ||
       rest.some(
         (word) =>
           word.redirect === "input" || (!word.redirect && word.text !== "-"),
       )
     )
       return null;
-    return strings[0];
+    return input;
+  }
+  if (words[first].text === "printf") {
+    const args = rest.filter((word) => !word.redirect);
+    if (
+      args.some(
+        (word) => word.dynamic || word.refs?.length || word.outputAt?.length,
+      )
+    )
+      return null;
+    const text = printfOutput(args.map((word) => word.text));
+    return text === null
+      ? null
+      : { text, quoted: true, redirect: "string", raw: text };
   }
   if (words[first].text === "echo") {
     const args = rest.filter((word) => !word.redirect);
@@ -1640,6 +1707,7 @@ function uncachedCandidates(words: ShellWord[]): EffectiveCommand[] {
     coproc: boolean;
     child: boolean;
     held: ShellWord[];
+    stdinRead: boolean;
   };
   const listed = (command: EffectiveCommand, context: Context) => {
     wordsLeft -= words.length;
@@ -1654,6 +1722,7 @@ function uncachedCandidates(words: ShellWord[]): EffectiveCommand[] {
       ...(context.coproc ? { coproc: true as const } : {}),
       ...(context.child ? { child: true as const } : {}),
       ...(context.held.length ? { held: context.held } : {}),
+      ...(context.stdinRead ? { stdinRead: true as const } : {}),
     });
   };
   const visit = (from: number, context: Context) => {
@@ -1701,6 +1770,12 @@ function uncachedCandidates(words: ShellWord[]): EffectiveCommand[] {
         cwd: [...context.cwd, ...wrapperCwd(name, parse)],
         child: context.child || (name !== "builtin" && name !== "command"),
         held: [...context.held, ...parse.held],
+        stdinRead:
+          context.stdinRead ||
+          (name === "sudo" &&
+            parse.options.some(
+              (option) => option.name === "-S" || option.name === "--stdin",
+            )),
       };
       // Its payloads run where its command would (su -l -c).
       if (spec?.report)
@@ -1709,7 +1784,13 @@ function uncachedCandidates(words: ShellWord[]): EffectiveCommand[] {
       return;
     }
   };
-  visit(0, { cwd: [], coproc: false, child: false, held: [] });
+  visit(0, {
+    cwd: [],
+    coproc: false,
+    child: false,
+    held: [],
+    stdinRead: false,
+  });
   return found;
 }
 

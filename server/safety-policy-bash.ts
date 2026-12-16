@@ -92,6 +92,8 @@ import {
   shellInvocations,
   shellPayloads,
   takeFindRuns,
+  takeXargsRuns,
+  xargsRunLists,
   valuesSetOnLine,
   withNamesExpanded,
 } from "./safety-policy-payloads.ts";
@@ -321,8 +323,14 @@ function shellWriteFlow(
       checkExpansion(target, target.text, false, directories, writer);
       return;
     }
+    // A substitution is named as written: `$(ls)`, the input of xargs.
     if (target.outputAt?.length) {
-      decision = denyShellPath(target.text, true, undefined, writer);
+      decision = denyShellPath(
+        target.raw ?? target.text,
+        true,
+        undefined,
+        writer,
+      );
       return;
     }
     const texts = expandWordBraces(target.text);
@@ -863,6 +871,16 @@ function shellWriteFlow(
               );
         simple({ words: run.words, substitutions: [] }, runDirectories);
       }
+    }
+    // Each run xargs makes is a command of its own, run where xargs runs.
+    if (!decision) {
+      const xargsRuns = takeXargsRuns(candidate, runBudget, variables);
+      if (!xargsRuns) decision = denyShellPath("{}", true);
+      else
+        for (const words of xargsRuns) {
+          if (decision) break;
+          simple({ words, substitutions: [] }, directories);
+        }
     }
     const flows: DirectoryFlow[] = [];
     if (depth < 4) {
@@ -1532,7 +1550,11 @@ function checkBashCommand(
       stripped,
       parseCommands(stripped, true, true),
     )) {
-      const reason = destructiveReason(words, runsLn);
+      const reason =
+        destructiveReason(words, runsLn) ??
+        xargsRunLists(stripped, words)
+          .map((run) => destructiveReason(run, runsLn, true))
+          .find(Boolean);
       if (reason) return denyMessage(reason, command);
     }
   }

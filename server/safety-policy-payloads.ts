@@ -43,6 +43,7 @@ import {
   perlOpens,
   quotedThroughout,
 } from "./safety-policy-programs.ts";
+import { type XargsOption, xargsRuns } from "./xargs-input.ts";
 
 /** A short-option cluster carrying `c`, e.g. `-c`, `-lc`, `-ec`. */
 const SHELL_COMMAND_FLAG = /^-[A-Za-z]*c[A-Za-z]*$/;
@@ -916,19 +917,258 @@ export function takeFindRuns(
   );
 }
 
-/** The command, followed by every command its find lists run. */
+/** The command, followed by every command its find lists and xargs runs
+ *  run. */
 function withFindRuns(
   command: EffectiveCommand,
   budget: FindBudget,
+  variables?: Variables,
 ): EffectiveCommand[] {
   return [
     command,
-    ...(takeFindRuns(command, budget) ?? []).flatMap((run) =>
-      commandCandidates(run.words).flatMap((nested) =>
-        withFindRuns(nested, budget),
+    ...[
+      ...(takeFindRuns(command, budget) ?? []).map((run) => run.words),
+      ...(takeXargsRuns(command, budget, variables) ?? []),
+    ].flatMap((words) =>
+      commandCandidates(words).flatMap((nested) =>
+        withFindRuns(nested, budget, variables),
       ),
     ),
   ];
+}
+
+/** Each run xargs makes in a word list of `line`, and in those runs, read
+ *  with the line's values (the destructive check reads word lists). */
+export function xargsRunLists(line: string, words: ShellWord[]): ShellWord[][] {
+  const variables = valuesSetOnLine(lineVariables(line));
+  const budget = findBudget();
+  const out: ShellWord[][] = [];
+  const visit = (list: ShellWord[]) => {
+    for (const candidate of commandCandidates(list))
+      for (const run of takeXargsRuns(candidate, budget, variables) ?? []) {
+        out.push(run);
+        visit(run);
+      }
+  };
+  visit(words);
+  return out;
+}
+
+// The name a refusal gives the words xargs reads when the hook cannot read
+// them.
+const XARGS_INPUT = "the input of xargs";
+
+/**
+ * The commands xargs runs (task 071e809f), as word lists: for each place
+ * its command may start, the command's words with the items of each run
+ * appended, or put in place of the -I string (xargsRuns). The items come
+ * from its stdin word (ShellWord.stdin), read with the line's values.
+ * Words the hook cannot read are an unknown word, as `$(…)` is: unquoted
+ * when appended (any words, options too), one word in place of each word
+ * that holds the -I string. The runs come out of the line's find budget;
+ * past it, null.
+ */
+export function takeXargsRuns(
+  command: EffectiveCommand,
+  budget: FindBudget,
+  variables?: Variables,
+): ShellWord[][] | null {
+  if (budget.left < 0) return null;
+  if (command.name !== "xargs" || !command.wrapper) return [];
+  const parse = wrapperParse("xargs", command.args);
+  if (!parse.starts.length) return [];
+  const unread = (word: ShellWord) =>
+    Boolean(word.refs?.length || word.outputAt?.length);
+  // A word the hook cannot read where an option may stand can be any
+  // option, -I among them: the input and the -I string are unknown. A
+  // quoted value the grammar takes for certain as an option's value stays
+  // in place (parse.held).
+  const lastStart = Math.max(...parse.starts);
+  const unknownOptions = command.args
+    .slice(0, lastStart + 1)
+    .some((word) => !word.redirect && mayMove(word, parse.held));
+  const unknown = Boolean(parse.unsure || command.stdinRead || unknownOptions);
+  // A value bash may expand is unread: the reader knows what its option
+  // changes. `-I{}` stays one word.
+  const options: XargsOption[] = parse.options.map(({ name, value }) =>
+    value === undefined
+      ? { name }
+      : unread(value) || (value.dynamic && value.text !== "{}")
+        ? { name, value: value.text, unread: true }
+        : { name, value: value.text },
+  );
+  const inputs = unknown
+    ? [null]
+    : stdinTexts(
+        command.args.find((word) => word.stdin),
+        variables,
+      );
+  const runs = new Map<string, ReturnType<typeof xargsRuns>[number]>();
+  for (const input of inputs)
+    for (const run of xargsRuns(options, input))
+      runs.set(JSON.stringify(run), run);
+  const lists: ShellWord[][] = [];
+  const take = (list: ShellWord[]): boolean => {
+    budget.left--;
+    budget.text -= list.reduce((length, word) => length + word.text.length, 0);
+    if (budget.left < 0 || budget.text < 0) {
+      budget.left = -1;
+      return false;
+    }
+    lists.push(list);
+    return true;
+  };
+  for (const start of parse.starts) {
+    const words = command.args.slice(start).filter((word) => !word.redirect);
+    for (const run of runs.values()) {
+      const replace = run.replace;
+      const list =
+        replace === undefined
+          ? [...words, ...run.items.map(xargsItem)]
+          : // An -I string the hook cannot read may stand in any word.
+            replace === null
+            ? words.map(unknownWord)
+            : words.map((word) =>
+                replacedWord(word, replace, run.items[0], variables),
+              );
+      if (!take(list)) return null;
+    }
+    if (unknownOptions && !take(words.map(unknownWord))) return null;
+  }
+  return lists;
+}
+
+/** The texts a stdin word may hold: one per value of its references. null
+ *  where the hook does not read it: no stdin word, command output, or a
+ *  value it does not know. */
+function stdinTexts(
+  word: ShellWord | undefined,
+  variables: Variables | undefined,
+): (string | null)[] {
+  if (!word || word.outputAt?.length) return [null];
+  if (!word.refs?.length) {
+    // $(( )) and $[ ] leave a dynamic word with no reference.
+    if (word.dynamic && /[$`]/.test(word.raw ?? word.text)) return [null];
+    // A heredoc arrives as a quoted here-string (stripHeredocBodies), and an
+    // unquoted one expands its body: both readings.
+    if (word.quoted && /[$`]/.test(word.text))
+      return [word.text, ...bodyTexts(word.text, variables)];
+    return [word.text];
+  }
+  return expandedTexts(word, variables);
+}
+
+/** The texts an unquoted heredoc body may expand to: each value of its
+ *  $NAME and ${NAME} references; null for any other expansion. */
+function bodyTexts(
+  text: string,
+  variables: Variables | undefined,
+): (string | null)[] {
+  const refs: { at: number; quoted: boolean }[] = [];
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === "\\") {
+      i++;
+      continue;
+    }
+    if (text[i] === "`") return [null];
+    if (text[i] !== "$") continue;
+    if (!/^\$(?:\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_])/.test(text.slice(i))) {
+      if (/^\$[^\s]/.test(text.slice(i))) return [null];
+      continue;
+    }
+    refs.push({ at: i, quoted: true });
+  }
+  return refs.length
+    ? expandedTexts({ text, quoted: true, refs }, variables)
+    : [];
+}
+
+/** The texts a word with references holds, one per value; null where a
+ *  value is one the hook does not know. */
+function expandedTexts(
+  word: ShellWord,
+  variables: Variables | undefined,
+): (string | null)[] {
+  if (!variables) return [null];
+  const expansion = expandVariables(word, variables);
+  if (
+    expansion.unknown ||
+    expansion.unresolvable ||
+    expansion.state ||
+    // A name the hook has no value for stays as written.
+    expansion.results.some((result) => result.text.includes("$"))
+  )
+    return [null];
+  return expansion.results.map((result) => result.text);
+}
+
+/** An item as a word of the run: literal, or the unknown word. */
+function xargsItem(item: string | null): ShellWord {
+  return item === null
+    ? {
+        text: "$()",
+        quoted: false,
+        dynamic: true,
+        raw: XARGS_INPUT,
+        outputAt: [{ at: 0, quoted: false }],
+      }
+    : { text: item, quoted: true, raw: item };
+}
+
+/**
+ * A word with a value the hook cannot read that bash may split, or that a
+ * wrapper may read as an option: an unquoted expansion, or a quoted one at
+ * its start that is not certainly an option's value (task b81c835e).
+ */
+function mayMove(word: ShellWord, held: ShellWord[]): boolean {
+  const expansions = [...(word.outputAt ?? []), ...(word.refs ?? [])];
+  return (
+    expansions.some((expansion) => !expansion.quoted) ||
+    (expansions.some((expansion) => expansion.at === 0) && !held.includes(word))
+  );
+}
+
+/** A word the hook cannot read, in place of a command word: one word,
+ *  named as written. */
+function unknownWord(word: ShellWord): ShellWord {
+  return {
+    text: "$()",
+    quoted: true,
+    dynamic: true,
+    raw: word.raw ?? word.text,
+    outputAt: [{ at: 0, quoted: true }],
+  };
+}
+
+/** A command word with each `pattern` replaced by the item. A word with a
+ *  reference or a substitution may hold the pattern in its value: unknown,
+ *  unless each value the line gives it is known and holds no pattern. */
+function replacedWord(
+  word: ShellWord,
+  pattern: string,
+  item: string | null,
+  variables: Variables | undefined,
+): ShellWord {
+  const unknown = unknownWord(word);
+  if (word.outputAt?.length) return unknown;
+  if (word.refs?.length) {
+    if (word.text.includes(pattern)) return unknown;
+    const expansion = variables ? expandVariables(word, variables) : null;
+    return !expansion ||
+      expansion.unknown ||
+      expansion.unresolvable ||
+      expansion.results.some((result) => result.text.includes(pattern))
+      ? unknown
+      : word;
+  }
+  if (!word.text.includes(pattern)) return word;
+  if (item === null) return unknown;
+  const text = word.text.split(pattern).join(item);
+  // The braces of {} mark the word as an expansion; the item is literal.
+  const dynamic = Boolean(
+    word.dynamic && /[$`*?[\]{}]/.test(word.text.split(pattern).join("")),
+  );
+  return { text, quoted: word.quoted, dynamic, raw: text };
 }
 
 /** True when the line's find runs pass FIND_RUN_CAP or FIND_TEXT_CAP. */
@@ -989,7 +1229,7 @@ export function commandLines(
   const child = valuePrefix(childVariables(variables));
   const payloads = withNamesExpanded(stripped, parseCommands(stripped))
     .flatMap(commandCandidates)
-    .flatMap((candidate) => withFindRuns(candidate, budget))
+    .flatMap((candidate) => withFindRuns(candidate, budget, variables))
     .flatMap((candidate) => {
       const prefix = SAME_SHELL_PAYLOADS.includes(candidate.name)
         ? sameShell
@@ -1045,9 +1285,12 @@ export function collectCommands(
   budget ??= findBudget();
   return commandLines(command).flatMap((line) => {
     const stripped = stripHeredocBodies(line);
+    const variables = valuesSetOnLine(lineVariables(stripped));
     return (
       withNamesExpanded(stripped, parseCommands(stripped, keepInputTargets))
         .flatMap(keepInputTargets ? candidatesWithRedirects : commandCandidates)
+        // xargs reads its runs from the stdin word.
+        .flatMap((candidate) => withFindRuns(candidate, budget, variables))
         // Stdin text is data to these checks; a shell's stdin script is
         // read as a line of its own (commandLines).
         .map((candidate) =>
@@ -1058,7 +1301,6 @@ export function collectCommands(
               }
             : candidate,
         )
-        .flatMap((candidate) => withFindRuns(candidate, budget))
     );
   });
 }
@@ -1103,6 +1345,7 @@ export function withNamesExpanded(
             quoted: word.quoted,
             raw: text,
             ...(word.redirect ? { redirect: word.redirect } : {}),
+            ...(word.stdin ? { stdin: true as const } : {}),
           }),
         ),
       );

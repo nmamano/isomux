@@ -1500,6 +1500,7 @@ function rmDestructiveReason(
   rm: EffectiveCommand,
   words: ShellWord[],
   runsLn: boolean,
+  byXargs: boolean,
 ): string | null {
   const operands: ShellWord[] = [];
   let recursive = false;
@@ -1537,6 +1538,7 @@ function rmDestructiveReason(
   }
   if (!recursive || !force) return null;
   if (
+    !byXargs &&
     !runByXargs(words, rm) &&
     operands.length > 0 &&
     operands.every((word) => isTempOperand(word, runsLn))
@@ -1572,6 +1574,9 @@ function withTempHint(reason: string): string {
 export function destructiveReason(
   words: ShellWord[],
   runsLn: boolean,
+  // The words are a run xargs makes (takeXargsRuns): xargs stands before
+  // its command, out of the words.
+  byXargs = false,
 ): string | null {
   const plain = words.filter((word) => !word.redirect);
   const commands = commandCandidates(plain).filter((cmd) => !cmd.wrapper);
@@ -1582,7 +1587,7 @@ export function destructiveReason(
     if (reason) return reason;
   }
   for (const rm of rms) {
-    const reason = rmDestructiveReason(rm, plain, runsLn);
+    const reason = rmDestructiveReason(rm, plain, runsLn, byXargs);
     if (reason) return reason;
   }
   const text = normalizeAbsolutePaths(

@@ -89,7 +89,8 @@ const writes: Row[] = [
     name: "a command substitution in the target",
     command: 'tee "$(cat f)" < /dev/null',
     reason: "nonLiteral",
-    target: "$()",
+    // The substitution is named as written (task 071e809f).
+    target: '"$(cat f)"',
     writer: "tee",
   },
   {

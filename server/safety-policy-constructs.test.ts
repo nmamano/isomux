@@ -93,6 +93,35 @@ describe("a script fed to a shell on stdin", () => {
   ])("allows %p", (command) => allows(command));
 });
 
+describe("printf writes a shell's script (task 071e809f)", () => {
+  const FORMS = [
+    (body: string) => `printf '${body}' | bash`,
+    (body: string) => `printf '%s\\n' '${body}' | sh`,
+    (body: string) => `printf -- '%b' '${body}' | bash -s`,
+  ];
+  const rows = FORMS.flatMap((form) => BODIES.map((body) => form(body)));
+  it.each(rows.map((command, i) => [command, BODIES[i % BODIES.length]]))(
+    "%p",
+    (command, body) => {
+      expect(reason(command)).toBe(reason(body));
+    },
+  );
+
+  it.each(FORMS.map((form) => form("ls ~/.isomux")))("allows %p", allows);
+
+  it.each([
+    ["printf 'cat .e\\x6ev' | sh", "cat .env"],
+    ["printf 'cat .e\\156v' | sh", "cat .env"],
+    ["printf '%b' 'cat .e\\0156v' | sh", "cat .env"],
+    // %b also reads \NNN without the leading 0; echo -e needs the 0.
+    ["printf '%b' 'cat .e\\156v' | sh", "cat .env"],
+    ["printf 'pkill\\tnode' | bash", "pkill node"],
+    ["printf '%s %s\\n' cat .env | sh", "cat .env"],
+  ])("%p decodes as %p", (command, bare) => {
+    expect(reason(command)).toBe(reason(bare));
+  });
+});
+
 describe("echo -e decodes its escapes before the shell reads them", () => {
   it.each([
     ["echo -e 'cat .e\\x6ev' | sh", "cat .env"],

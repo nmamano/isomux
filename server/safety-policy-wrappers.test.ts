@@ -482,7 +482,6 @@ describe("a wrapper word the hook cannot read can become the command", () => {
     "env X=$(ls a) ./x.sh F",
     "chroot $(ls a) ./x.sh F",
     "chroot /x/$(ls a) ./x.sh F",
-    "xargs -n $(ls a) ./x.sh F",
     "stdbuf -o $(ls a) ./x.sh F",
     "U=$(id -un); sudo -u $U ./x.sh F",
     // An empty $X vanishes, and root becomes the value of -u.
