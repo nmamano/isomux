@@ -106,6 +106,12 @@ const px = (value: string) => {
   const match = /^(\d+(?:\.\d+)?)px$/.exec(value);
   return match ? Number(match[1]) : null;
 };
+// The first px length in a style value: "760px" or a calc() that takes the
+// banner off "760px" (no banner in this test).
+const firstPx = (value: string) => {
+  const match = /(\d+(?:\.\d+)?)px/.exec(value);
+  return match ? Number(match[1]) : null;
+};
 
 it("caps the open asks stack on a phone by the visible height, and follows it when the keyboard opens", async () => {
   const viewport = installVisualViewport(760);
@@ -117,7 +123,7 @@ it("caps the open asks stack on a phone by the visible height, and follows it wh
   );
   const shell = view.container.querySelector<HTMLElement>(".log-view-shell")!;
   // The shell took the stubbed visible height: the phone path is on.
-  await waitFor(() => expect(shell.style.height).toBe("760px"));
+  await waitFor(() => expect(firstPx(shell.style.height)).toBe(760));
   const bar = await waitFor(() => {
     const el = view.container.querySelector<HTMLElement>(
       "[data-asks-stack=collapsed] button",
@@ -136,7 +142,7 @@ it("caps the open asks stack on a phone by the visible height, and follows it wh
 
   // The keyboard opens: the visible height shrinks and the cap with it.
   await act(async () => viewport.resize(452));
-  expect(shell.style.height).toBe("452px");
+  expect(firstPx(shell.style.height)).toBe(452);
   const typing = px(body.style.maxHeight)!;
   expect(typing).toBeLessThan(open!);
   expect(Math.abs(typing - (open! * 452) / 760)).toBeLessThanOrEqual(1);

@@ -22,6 +22,7 @@ import {
   useState,
   useRef,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useCallback,
   type RefCallback,
@@ -149,6 +150,7 @@ import {
 import { useCan, useHasPack } from "../hooks/useCan.ts";
 import { isTouchPrimary } from "../touch-primary.ts";
 import { PHONE_TOP } from "../safe-area.ts";
+import { useVisibleArea } from "../visible-area.ts";
 
 // The terminal and editor libraries load when a panel first opens, not with
 // the office.
@@ -1183,34 +1185,26 @@ export function LogView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agent.state]);
 
-  // Mobile keyboard fix: use visualViewport.height as the container height.
-  // On mobile browsers, 100dvh/100vh do NOT shrink when the virtual keyboard
-  // opens, so the input bar gets pushed behind it. By tracking the actual
-  // visible viewport height and using position:fixed, the container always
-  // matches exactly what's visible - keyboard or not. No scrollIntoView hacks.
-  const [vpHeight, setVpHeight] = useState<number | null>(null);
-  useEffect(() => {
-    if (!isMobile) return;
-    const vv = window.visualViewport;
-    if (!vv) return;
-    const update = () => {
-      const bannerH =
-        parseFloat(
-          getComputedStyle(document.documentElement).getPropertyValue(
-            "--banner-h",
-          ),
-        ) || 0;
-      setVpHeight(vv.height - bannerH);
-      window.scrollTo(0, 0);
-      // When keyboard opens (viewport shrinks), scroll chat to bottom
-      if (scrollRef.current) {
-        scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-      }
-    };
-    update();
-    vv.addEventListener("resize", update);
-    return () => vv.removeEventListener("resize", update);
-  }, [isMobile]);
+  // On a phone the shell fills the visible area and follows a pan of it, or
+  // the area under it shows empty (task c968aa63). --banner-h: the demo's.
+  const area = useVisibleArea(!!isMobile);
+  // The visible height for the open asks stack's cap.
+  const visibleHeight = useMemo(() => {
+    if (!area) return null;
+    const root = getComputedStyle(document.documentElement);
+    const banner = parseFloat(root.getPropertyValue("--banner-h")) || 0;
+    return area.height - banner;
+  }, [area]);
+  // The log goes to its bottom when the visible area gets shorter (the
+  // keyboard opens), never on a pan alone.
+  const prevAreaHeight = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const h = area?.height ?? null;
+    const prev = prevAreaHeight.current;
+    prevAreaHeight.current = h;
+    if (h !== null && prev !== null && h < prev && scrollRef.current)
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+  }, [area?.height]);
 
   // Build the full popover's command list with localized descriptions.
   const agentCmds = slashCommands.get(agent.id);
@@ -2041,13 +2035,12 @@ export function LogView({
         ...(isMobile
           ? {
               position: "fixed" as const,
-              top: 0,
+              top: area ? area.top : 0,
               left: 0,
               right: 0,
-              height:
-                vpHeight != null
-                  ? vpHeight
-                  : "calc(100dvh - var(--banner-h, 0px))",
+              height: area
+                ? `calc(${area.height}px - var(--banner-h, 0px))`
+                : "calc(100dvh - var(--banner-h, 0px))",
               overflow: "hidden",
             }
           : {
@@ -2963,8 +2956,8 @@ export function LogView({
               agentId={agent.id}
               isMobile={isMobile}
               maxHeight={
-                isMobile && vpHeight != null
-                  ? Math.round(vpHeight * MOBILE_VISIBLE_SHARE)
+                isMobile && visibleHeight != null
+                  ? Math.round(visibleHeight * MOBILE_VISIBLE_SHARE)
                   : undefined
               }
             />
@@ -3621,10 +3614,10 @@ export function LogView({
         )}
       </div>
       {/* Mobile side panel: full-screen overlay above the chat column. The
-        outer LogView is position:fixed and sized to vpHeight on mobile, so
-        this absolute child inherits the visible viewport via height: 100%
-        - when the soft keyboard opens vpHeight shrinks and we shrink
-        with it. paddingTop honors the safe-area inset so the panel header
+        outer LogView is position:fixed and fills the visible area on
+        mobile, so this absolute child inherits it via height: 100% - when
+        the soft keyboard opens the shell shrinks and we shrink with it.
+        paddingTop honors the safe-area inset so the panel header
         clears the camera notch / Dynamic Island on iOS. */}
       {isMobile && features.terminal && terminalOpen && (
         <div
