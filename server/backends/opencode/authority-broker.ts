@@ -2,9 +2,11 @@ import { API_ROUTES } from "../../routes/table.ts";
 import { matchRoute } from "../../routes/match.ts";
 import { passesRouteStageOne } from "../../identity/dispatch.ts";
 import { type Identity } from "../../identity/index.ts";
-import { randomBytes } from "node:crypto";
+import { createHmac } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, rmSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
+import { loadOrCreateAppProxyKey } from "../../app-proxy-secret.ts";
+import { STATE_ROOT } from "../../config.ts";
 import { SPLIT_CONFIG } from "../../split/roots.ts";
 import { chmodShare } from "../../split/share-mode.ts";
 import { ensureMemberShareFolder } from "../../member-share-files.ts";
@@ -37,10 +39,16 @@ import {
   capabilityFailureCode,
 } from "../../policy/capabilities.ts";
 
+// One transport's binding of the agent's handle. Two transports of one agent
+// can be bound at once (a session swap while the old one closes): each has
+// its own entry under the handle, and only an active one serves calls.
 interface TurnBinding {
-  owner: symbol;
   agentId: string;
   token: string;
+  active: boolean;
+  // When activate() last ran, in activation order: on one server the latest
+  // active binding serves.
+  activation: number;
   serverPid: number;
   serverStartTicks: string;
   calls: number;
@@ -88,6 +96,25 @@ const MAX_CALLS_PER_TURN = 32;
 const MAX_ANCESTRY_DEPTH = 32;
 const PROXY_TIMEOUT_MS = 30_000;
 const PORT = process.env.PORT || "4000";
+const HANDLE_LENGTH = 32;
+
+// The turn handle is the agent's, not the transport's (GitHub #113): an HMAC
+// of the agent id under one office key, so text that carries it (a schedule
+// prompt the agent wrote, its conversation) stays valid after an idle
+// release, a session swap or an office restart, and the instructions stay
+// the same text. The key loads at the first bind, never at import; only a
+// successful load is cached.
+let turnHandleKey: Buffer | null = null;
+
+function agentTurnHandle(agentId: string): string {
+  turnHandleKey ??= loadOrCreateAppProxyKey(
+    join(STATE_ROOT, "secrets", "opencode-turn.key"),
+  );
+  return createHmac("sha256", turnHandleKey)
+    .update(agentId)
+    .digest("base64url")
+    .slice(0, HANDLE_LENGTH);
+}
 
 // This ceiling admits every route available to an agent. The executor resolves
 // the actual token and applies its capabilities and all live resource guards.
@@ -103,7 +130,9 @@ function agentCeiling(): Identity {
 }
 
 export class OpenCodeAuthorityBroker {
-  private readonly turns = new Map<string, TurnBinding>();
+  // Each handle's bindings, by the transport (owner) that bound it.
+  private readonly turns = new Map<string, Map<symbol, TurnBinding>>();
+  private activations = 0;
   private server: ReturnType<typeof Bun.listen<ConnectionData>> | null = null;
 
   constructor(
@@ -123,38 +152,55 @@ export class OpenCodeAuthorityBroker {
   ) {}
 
   bind(agentId: string, token: string): OpenCodeAuthorityBinding {
+    const handle = agentTurnHandle(agentId);
     this.ensureListening();
     const owner = Symbol(agentId);
-    const handle = randomBytes(24).toString("base64url");
-    let active = false;
+    const binding: TurnBinding = {
+      agentId,
+      token,
+      active: false,
+      activation: 0,
+      serverPid: 0,
+      serverStartTicks: "",
+      calls: 0,
+    };
+    const bindings = this.turns.get(handle) ?? new Map<symbol, TurnBinding>();
+    bindings.set(owner, binding);
+    this.turns.set(handle, bindings);
+    const remove = () => {
+      const current = this.turns.get(handle);
+      if (current?.get(owner) !== binding) return;
+      current.delete(owner);
+      if (current.size === 0) this.turns.delete(handle);
+    };
     return {
       handle,
       socketPath: this.socketPath,
       activate: (serverPid) => {
-        if (active) this.turns.delete(handle);
+        binding.active = false;
         const identity = this.readers.readProcessHop(serverPid);
         if (!identity)
           throw new Error("OpenCode server process identity is unreadable.");
-        this.turns.set(handle, {
-          owner,
-          agentId,
-          token,
-          serverPid,
-          serverStartTicks: identity.startTicks,
-          calls: 0,
-        });
-        active = true;
+        // A close() since the bind cleared the map: bound again.
+        if (this.turns.get(handle)?.get(owner) !== binding) {
+          const current =
+            this.turns.get(handle) ?? new Map<symbol, TurnBinding>();
+          current.set(owner, binding);
+          this.turns.set(handle, current);
+        }
+        binding.serverPid = serverPid;
+        binding.serverStartTicks = identity.startTicks;
+        binding.calls = 0;
+        binding.activation = ++this.activations;
+        binding.active = true;
         return handle;
       },
       deactivate: () => {
-        if (!active) return;
-        if (this.turns.get(handle)?.owner === owner) this.turns.delete(handle);
-        active = false;
+        binding.active = false;
       },
       unbind: () => {
-        if (active && this.turns.get(handle)?.owner === owner)
-          this.turns.delete(handle);
-        active = false;
+        binding.active = false;
+        remove();
       },
     };
   }
@@ -340,7 +386,7 @@ export class OpenCodeAuthorityBroker {
     admit: () => void,
   ): Promise<Buffer> {
     const handle = request.headers.get("x-isomux-turn") ?? "";
-    const turn = this.turns.get(handle);
+    const bindings = this.turns.get(handle);
     const ancestry = peer
       ? readVerifiedAncestry(peer, (pid) => this.readers.readProcessHop(pid))
       : null;
@@ -348,13 +394,21 @@ export class OpenCodeAuthorityBroker {
       ancestry?.map((hop) => `${hop.pid}:${hop.startTicks}`).join(",") ??
       "refused";
     console.info(
-      `[opencode-office-proxy] agent=${turn?.agentId ?? "unknown"} peer=${peer?.pid ?? "unknown"} ancestry=${ancestryText} method=${request.method} path=${request.url.pathname}`,
+      `[opencode-office-proxy] agent=${bindings?.values().next().value?.agentId ?? "unknown"} peer=${peer?.pid ?? "unknown"} ancestry=${ancestryText} method=${request.method} path=${request.url.pathname}`,
     );
-    if (peer?.uid !== this.expectedUid || !turn || !ancestry)
+    if (peer?.uid !== this.expectedUid || !ancestry)
       return httpResponse(403, ancestryFailureMessage(ancestry));
-    const serverHop = ancestry.find((hop) => hop.pid === turn.serverPid);
-    if (!serverHop || serverHop.startTicks !== turn.serverStartTicks)
-      return httpResponse(403, ancestryFailureMessage(ancestry));
+    if (!bindings) return httpResponse(403, UNKNOWN_HANDLE_MESSAGE);
+    // The active binding whose server the call runs under; on one server,
+    // the latest activated.
+    let turn: TurnBinding | null = null;
+    for (const binding of bindings.values()) {
+      if (!binding.active) continue;
+      const serverHop = ancestry.find((hop) => hop.pid === binding.serverPid);
+      if (serverHop?.startTicks !== binding.serverStartTicks) continue;
+      if (!turn || binding.activation > turn.activation) turn = binding;
+    }
+    if (!turn) return httpResponse(403, ancestryFailureMessage(ancestry));
     if (turn.calls >= MAX_CALLS_PER_TURN)
       return httpResponse(
         429,
@@ -467,6 +521,9 @@ async function readCappedResponse(response: Response): Promise<Buffer | null> {
     reader.releaseLock();
   }
 }
+
+const UNKNOWN_HANDLE_MESSAGE =
+  "OpenCode office call refused because its turn header is unknown. Use the socket and turn header in your instructions.";
 
 function ancestryFailureMessage(ancestry: ProcessHop[] | null): string {
   return ancestry

@@ -281,19 +281,22 @@ putting an agent token in the shared server. Their prompt sends office API calls
 through an Isomux-owned Unix socket. The proxy accepts only an explicit set of
 Isomux routes, rebuilds requests against the local office origin, supplies the
 agent token in memory, caps request and response sizes, and never returns the
-token. Each session gets one handle. The proxy registers that handle only while
-a turn is active and unregisters it when the turn ends. The proxy also requires
+token. Each agent has one handle: an HMAC of its agent id under an office key,
+the same across sessions and office restarts. The proxy accepts that handle
+only while a turn of that agent is active. The proxy also requires
 an active lease and verifies the connecting process's full PID, parent-PID, and
 start-time chain back to the exact OpenCode server. It logs the resolved agent
 and verified chain for each call and limits calls per turn.
 
 This is authority control, not same-user isolation. OpenCode stores the current
-system prompt in its shared profile, so another same-uid agent can read a
-session handle and use the shared server to act as that agent during any active
-turn in that session. The proxy never accepts the handle outside an active turn
-and never exposes the long-lived token. On 2026-09-16, Nil accepted the longer
+system prompt in its shared profile, so another same-uid agent can read an
+agent's handle and use the shared server to act as that agent during any active
+turn of that agent. The proxy never accepts the handle outside an active turn
+and never exposes the long-lived token. On 2026-09-16, Nil accepted a
 session-wide reuse window because changing the system prompt on every turn
-defeated prompt caching in the office trust environment. A real isolation
+defeated prompt caching in the office trust environment. Task 69657339 (GitHub
+#113) made the window as long as the agent exists: a handle the agent wrote into
+a schedule prompt or its conversation broke after every idle release or restart. A real isolation
 boundary requires a uid per agent or user and is a separate architectural
 project.
 

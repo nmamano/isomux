@@ -131,7 +131,7 @@ async function request(
 }
 
 describe("OpenCode office proxy", () => {
-  it("keeps one session handle across active turns and proxies with the bound token", async () => {
+  it("keeps the agent's handle across active turns and proxies with the bound token", async () => {
     const { broker, socketPath, seen } = fixture();
     const binding = broker.bind("agent-b", "token-b");
     expect((await request(socketPath)).status).toBe(403);

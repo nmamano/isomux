@@ -122,7 +122,7 @@ Claude and Codex agents fetch a topic with the local HTTP route and their inject
 curl -s localhost:<port>/api/agent-reference/<topic> -H "Authorization: Bearer $ISOMUX_AGENT_TOKEN"
 ```
 
-An OpenCode agent has no bearer token. It fetches the same route through the authority proxy. The prompt builder emits a placeholder. `OpenCodeTransport` replaces it once with the authority binding's stable per-transport handle; the rendered system prompt stays byte-identical across turns while the binding is activated and deactivated for each turn:
+An OpenCode agent has no bearer token. It fetches the same route through the authority proxy. The prompt builder emits a placeholder. `OpenCodeTransport` replaces it once with the agent's turn handle, an HMAC of the agent id under an office key (`secrets/opencode-turn.key` in the state directory). The handle stays the same across transports and office restarts, so the rendered system prompt stays byte-identical, and a handle the agent wrote into a schedule prompt keeps working, while each transport's binding is activated and deactivated for each turn:
 
 ```sh
 curl -s http://isomux/api/agent-reference/<topic> --unix-socket <authority-socket> -H "X-Isomux-Turn: __ISOMUX_OPENCODE_TURN__"

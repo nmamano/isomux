@@ -290,7 +290,7 @@ describe("OpenCode 2 turn requests", () => {
       new Set(prompts.map((body) => (body as { id?: unknown }).id)).size,
       "each turn names its input anew",
     ).toBe(2);
-    // One authority handle per transport, byte-identical across turns, so
+    // One authority handle per agent, byte-identical across turns, so
     // OpenCode sees no instruction change.
     const instructions = h.fake
       .calls("PUT", /instructions\/entries\/isomux$/)
