@@ -11,15 +11,23 @@
 // - through the office: an isolated member's app whose port is held by
 //   another uid gets no request, and the same app on her uid is relayed.
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  readlinkSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   createAppPortCheck,
+  describePortHolders,
   parseListeners,
   portOwnerVerdict,
   readListeners,
   type PortListener,
+  type ProcReader,
 } from "../app-port-owner.ts";
 import {
   NAVIGATION_HEADERS,
@@ -43,10 +51,16 @@ import type { AgentInfo } from "../../shared/types.ts";
 const OWNER = 4711;
 const OTHER = 4712;
 const PORT = 21005;
-const row = (address: string, uid: number, port = PORT): PortListener => ({
+const row = (
+  address: string,
+  uid: number,
+  port = PORT,
+  inode = 0,
+): PortListener => ({
   address,
   port,
   uid,
+  inode,
 });
 
 describe("the rule", () => {
@@ -88,23 +102,23 @@ describe("the rule", () => {
     ]).toEqual([false, false, false, true]);
   });
 
-  it("reads LISTEN rows of /proc/net/tcp and tcp6, with their addresses and uids", () => {
+  it("reads LISTEN rows of /proc/net/tcp and tcp6, with their addresses, uids and inodes", () => {
     const header =
       "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode";
     // 127.0.0.1:21005 LISTEN uid 4711; 0.0.0.0:21005 ESTABLISHED (not a
     // listener); [::ffff:127.0.0.1]:21005 LISTEN uid 4712.
     const tcp = [
       header,
-      "   0: 0100007F:520D 00000000:0000 0A 00000000:00000000 00:00000000 00000000  4711        0 1 1 0 100 0 0 10 0",
+      "   0: 0100007F:520D 00000000:0000 0A 00000000:00000000 00:00000000 00000000  4711        0 90001 1 0 100 0 0 10 0",
       "   1: 00000000:520D 0100007F:9C40 01 00000000:00000000 00:00000000 00000000  4712        0 2 1 0 100 0 0 10 0",
     ].join("\n");
     const tcp6 = [
       header,
-      "   0: 0000000000000000FFFF00000100007F:520D 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  4712        0 3 1 0 100 0 0 10 0",
+      "   0: 0000000000000000FFFF00000100007F:520D 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  4712        0 90003 1 0 100 0 0 10 0",
     ].join("\n");
     expect([...parseListeners(tcp), ...parseListeners(tcp6)]).toEqual([
-      row("127.0.0.1", OWNER),
-      row("::ffff:127.0.0.1", OTHER),
+      row("127.0.0.1", OWNER, PORT, 90001),
+      row("::ffff:127.0.0.1", OTHER, PORT, 90003),
     ]);
   });
 });
@@ -154,9 +168,25 @@ describe("the check at each request", () => {
         (rows ?? []).filter((r) => r.port === port);
       const diag = mine(readListeners());
       const proc = mine(readListeners((path) => readFileSync(path, "utf8")));
+      // The inode is the one this process's fd links to: the kernel's own
+      // name for the socket, in both sources.
+      const inodes = new Set(
+        readdirSync("/proc/self/fd").flatMap((fd) => {
+          try {
+            const m = /^socket:\[(\d+)\]$/.exec(
+              readlinkSync(`/proc/self/fd/${fd}`),
+            );
+            return m ? [Number(m[1])] : [];
+          } catch {
+            return [];
+          }
+        }),
+      );
+      const inode = diag[0]?.inode ?? -1;
+      expect(inodes.has(inode)).toBe(true);
       expect([diag, proc]).toEqual([
-        [row("127.0.0.1", process.getuid!(), port)],
-        [row("127.0.0.1", process.getuid!(), port)],
+        [row("127.0.0.1", process.getuid!(), port, inode)],
+        [row("127.0.0.1", process.getuid!(), port, inode)],
       ]);
     } finally {
       void server.stop(true);
@@ -294,5 +324,259 @@ describe("the relay to an isolated member's app", () => {
       200,
       ["/page", "/ws"],
     ]);
+  });
+});
+
+// describePortHolders (task 542e81ed): for a failed app whose port still
+// has a listener, a sentence that names the process outside the app that
+// holds it. The properties:
+// - the holder is the process whose fd IS the port's socket (by inode), not
+//   the first process that has some socket; pids are tried in ascending
+//   order and the first match is named;
+// - only processes of the listener's uid are scanned, and none at all when
+//   the listener's uid is another user's and the office is not root: the
+//   sentence then gives the uid;
+// - a holder whose fds cannot be read gives the uid sentence;
+// - the process name is the holder's choice (prctl): control characters
+//   never reach the sentence;
+// - no listener on the port, or tables that cannot be read: no sentence;
+// - on the real kernel: a real listener in a child process is named by pid
+//   and name.
+describe("describePortHolders", () => {
+  const OWN = 4711;
+  const FOREIGN = 4712;
+  // One /proc/net/tcp row on 127.0.0.1:<port>.
+  const line = (port: number, uid: number, inode: number, state = "0A") =>
+    `   0: 0100007F:${port.toString(16).toUpperCase().padStart(4, "0")} 00000000:0000 ${state} 00000000:00000000 00:00000000 00000000 ${uid} 0 ${inode} 1 0 100 0 0 10 0`;
+  const tables =
+    (v4: string[], v6: string[] = []) =>
+    (path: string) =>
+      path.endsWith("tcp6")
+        ? ["header", ...v6].join("\n")
+        : ["header", ...v4].join("\n");
+
+  interface FakeProc {
+    uid: number;
+    links: string[] | "unreadable";
+    comm: string | null;
+  }
+  function proc(procs: Record<number, FakeProc>) {
+    const scanned: number[] = [];
+    const reader: ProcReader = {
+      // Not in order: the scan order is the code's to choose.
+      pids: () =>
+        Object.keys(procs)
+          .map(Number)
+          .sort((a, b) => b - a),
+      uidOf: (pid) => procs[pid]?.uid ?? null,
+      fdLinks: (pid) => {
+        scanned.push(pid);
+        const links = procs[pid]?.links;
+        if (links === undefined || links === "unreadable")
+          throw Object.assign(new Error("denied"), { code: "EACCES" });
+        return links;
+      },
+      comm: (pid) => procs[pid]?.comm ?? null,
+    };
+    return { reader, scanned };
+  }
+  const named = (sentence: string | undefined, pid: number) =>
+    new RegExp(`\\b${pid}\\b`).test(sentence ?? "");
+
+  // MUTANT: match any "socket:[" link (dies: names 100, which holds the
+  // other port's socket). MUTANT: scan in /proc's order, not ascending
+  // (dies: names 300, a fork that shares the socket). MUTANT: read the fds
+  // of every uid (dies on `scanned`: 150 is another user's process).
+  it("names the lowest pid of the listener's uid whose fd is the port's socket", () => {
+    const { reader, scanned } = proc({
+      100: { uid: OWN, links: ["socket:[111]", "pipe:[9]"], comm: "otherport" },
+      150: { uid: FOREIGN, links: ["socket:[222]"], comm: "foreigner" },
+      200: { uid: OWN, links: ["/dev/null", "socket:[222]"], comm: "holder" },
+      300: { uid: OWN, links: ["socket:[222]"], comm: "forked" },
+    });
+    const got = describePortHolders([{ name: "late", port: 4123 }], {
+      read: tables([line(4123, OWN, 222), line(4124, OWN, 111)]),
+      proc: reader,
+      ownUid: OWN,
+    });
+    const sentence = got.get("late");
+    expect([
+      named(sentence, 200),
+      named(sentence, 100),
+      named(sentence, 150),
+      named(sentence, 300),
+    ]).toEqual([true, false, false, false]);
+    expect(sentence).toContain("holder");
+    expect(scanned.includes(150)).toBe(false);
+  });
+
+  it("finds a holder on an IPv6 socket, and answers each app for its own port", () => {
+    const { reader } = proc({
+      200: { uid: OWN, links: ["socket:[333]"], comm: "v6holder" },
+    });
+    const v6 =
+      "   0: 00000000000000000000000000000000:1F41 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000 4711 0 333 1 0 100 0 0 10 0";
+    const got = describePortHolders(
+      [
+        { name: "six", port: 0x1f41 },
+        { name: "free", port: 4125 },
+      ],
+      { read: tables([], [v6]), proc: reader, ownUid: OWN },
+    );
+    expect([...got.keys()]).toEqual(["six"]);
+    expect(got.get("six")).toContain("v6holder");
+  });
+
+  // MUTANT: count a socket that is not in LISTEN (dies: "free" gets a
+  // sentence).
+  it("gives no sentence for a port with no listener, an ESTABLISHED socket included", () => {
+    const { reader, scanned } = proc({
+      200: { uid: OWN, links: ["socket:[444]"], comm: "client" },
+    });
+    const got = describePortHolders([{ name: "free", port: 4125 }], {
+      read: tables([line(4125, OWN, 444, "01")]),
+      proc: reader,
+      ownUid: OWN,
+    });
+    expect([got.size, scanned]).toEqual([0, []]);
+  });
+
+  // MUTANT: scan for a foreign listener too (dies on `scanned` and on the
+  // pid in the sentence).
+  it("names only the OS user of a listener that is another user's, without a scan", () => {
+    const { reader, scanned } = proc({
+      500: { uid: FOREIGN, links: ["socket:[555]"], comm: "squatter" },
+    });
+    const sentence = describePortHolders([{ name: "late", port: 4123 }], {
+      read: tables([line(4123, FOREIGN, 555)]),
+      proc: reader,
+      ownUid: OWN,
+    }).get("late");
+    expect(scanned).toEqual([]);
+    expect([named(sentence, FOREIGN), named(sentence, 500)]).toEqual([
+      true,
+      false,
+    ]);
+  });
+
+  // MUTANT: skip the scan for every foreign uid, root included (dies: no
+  // pid named).
+  it("as root, names the pid of another user's listener", () => {
+    const { reader } = proc({
+      500: { uid: FOREIGN, links: ["socket:[555]"], comm: "squatter" },
+    });
+    const sentence = describePortHolders([{ name: "late", port: 4123 }], {
+      read: tables([line(4123, FOREIGN, 555)]),
+      proc: reader,
+      ownUid: 0,
+    }).get("late");
+    expect(named(sentence, 500)).toBe(true);
+    expect(sentence).toContain("squatter");
+  });
+
+  // MUTANT: let a throw from fdLinks escape (dies: the call throws).
+  // MUTANT: no uid sentence when no pid is found (dies: undefined).
+  it("gives the uid when the holder's fds cannot be read", () => {
+    const { reader } = proc({
+      600: { uid: OWN, links: "unreadable", comm: "hidden" },
+    });
+    const sentence = describePortHolders([{ name: "late", port: 4123 }], {
+      read: tables([line(4123, OWN, 666)]),
+      proc: reader,
+      ownUid: OWN,
+    }).get("late");
+    expect([named(sentence, OWN), named(sentence, 600)]).toEqual([true, false]);
+  });
+
+  // MUTANT: put comm in the sentence as it is (dies on the control
+  // characters).
+  it("keeps control characters of the process name out of the sentence", () => {
+    const { reader } = proc({
+      200: {
+        uid: OWN,
+        links: ["socket:[222]"],
+        comm: "ev\nil\u001b[31m\u007f\u0085x\n",
+      },
+    });
+    const sentence = describePortHolders([{ name: "late", port: 4123 }], {
+      read: tables([line(4123, OWN, 222)]),
+      proc: reader,
+      ownUid: OWN,
+    }).get("late");
+    expect(named(sentence, 200)).toBe(true);
+    // eslint-disable-next-line no-control-regex
+    expect(/[\u0000-\u001f\u007f-\u009f]/.test(sentence ?? "x\n")).toBe(false);
+  });
+
+  it("names the pid when its name cannot be read", () => {
+    const { reader } = proc({
+      200: { uid: OWN, links: ["socket:[222]"], comm: null },
+    });
+    const sentence = describePortHolders([{ name: "late", port: 4123 }], {
+      read: tables([line(4123, OWN, 222)]),
+      proc: reader,
+      ownUid: OWN,
+    }).get("late");
+    expect(named(sentence, 200)).toBe(true);
+  });
+
+  it("gives no sentence when the socket tables cannot be read", () => {
+    const { reader, scanned } = proc({
+      200: { uid: OWN, links: ["socket:[222]"], comm: "holder" },
+    });
+    const got = describePortHolders([{ name: "late", port: 4123 }], {
+      read: () => {
+        throw Object.assign(new Error("denied"), { code: "EACCES" });
+      },
+      proc: reader,
+      ownUid: OWN,
+    });
+    expect([got.size, scanned]).toEqual([0, []]);
+  });
+
+  // The real kernel, the real /proc: the case of the 12-07 restore, a
+  // process outside the app that listens on its port. This process holds a
+  // listener of its own on another port, and its pid is lower than the
+  // child's, so a holder found by "has a socket" names the wrong process.
+  it("names a real listener in another process by its pid and name", async () => {
+    const decoy = Bun.listen({
+      hostname: "127.0.0.1",
+      port: 0,
+      socket: { data() {} },
+    });
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "-e",
+        "const s = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } }); console.log(s.port); setInterval(() => {}, 1000);",
+      ],
+      { stdout: "pipe", stderr: "ignore" },
+    );
+    try {
+      const reader = child.stdout.getReader();
+      let out = "";
+      while (!out.includes("\n")) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        out += new TextDecoder().decode(value);
+      }
+      reader.releaseLock();
+      const port = Number(out.trim());
+      expect(port).toBeGreaterThan(0);
+      expect(process.pid < child.pid).toBe(true);
+      const comm = readFileSync(`/proc/${child.pid}/comm`, "utf8").trim();
+      const sentence = describePortHolders([{ name: "late", port }]).get(
+        "late",
+      );
+      expect([
+        named(sentence, child.pid),
+        named(sentence, process.pid),
+      ]).toEqual([true, false]);
+      expect(sentence).toContain(comm);
+    } finally {
+      child.kill();
+      await child.exited;
+      decoy.stop(true);
+    }
   });
 });

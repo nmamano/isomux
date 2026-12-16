@@ -2206,8 +2206,10 @@ export interface AppWire extends AppRecord {
   // is a new activation, and counting across one would report a fixed app as
   // still broken.
   restartCount: number;
-  // Why the last install or start attempt failed, when one did. Absent means
-  // no attempt has failed since isomux started.
+  // Why the last install or start attempt failed, when one did, and for a
+  // failed app, the process outside the app that holds its port (read at each
+  // request). Absent means no attempt has failed since isomux started and no
+  // such process was found.
   //
   // It exists because registering an app answers 201 even when the app does not
   // come up - the registration really did happen, and a 500 would invite a

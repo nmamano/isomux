@@ -404,6 +404,7 @@ import {
 } from "./app-auth.ts";
 import { retireAppRegistration } from "./app-lifecycle.ts";
 import { previewAppGrant } from "./app-preview-grant.ts";
+import { describePortHolders } from "./app-port-owner.ts";
 import { recheckOpenAppSockets, type AppRelayWsData } from "./app-ws-relay.ts";
 import { type AppSupervisor } from "./app-supervisor.ts";
 import { appTokens, setAppOwnerAgentResolver } from "./app-tokens.ts";
@@ -5074,6 +5075,7 @@ function buildExecutorDeps(
         appProcessStarted(name);
       },
       states: (names) => appSupervisor.states(names),
+      portHolders: (apps) => describePortHolders(apps),
       provablyNotRunning: (name) => appSupervisor.provablyNotRunning(name),
       logs: (name, lines) => appSupervisor.logs(name, lines),
       // An app that logs its request headers logs its proxy secret too.

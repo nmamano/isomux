@@ -550,7 +550,9 @@ export interface AppRuntime {
   // has a single line to show - so without this the reason for a dead app is
   // invisible from the outside. After a restart the field is gone and `state`
   // still reads failed or unknown, which is truthful; the next start attempt
-  // regenerates it.
+  // regenerates it. The apps routes add to it, for a failed app, the process
+  // outside the app that holds its port (routes/handlers/apps.ts runtimesOf);
+  // the supervisor never writes that part.
   startError?: string;
 }
 

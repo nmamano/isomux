@@ -18,7 +18,7 @@
 // shared port (SO_REUSEPORT) only to sockets of one effective uid.
 
 import { dlopen, ptr } from "bun:ffi";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync, readlinkSync, statSync } from "node:fs";
 
 const LISTEN = "0A";
 
@@ -27,6 +27,8 @@ export interface PortListener {
   address: string;
   port: number;
   uid: number;
+  // The socket's inode: /proc/<pid>/fd links to socket:[<inode>].
+  inode: number;
 }
 
 // The bytes of one 32-bit word of /proc/net/tcp*, which the kernel prints in
@@ -68,7 +70,7 @@ export function parseListeners(text: string): PortListener[] {
   const rows: PortListener[] = [];
   for (const line of text.split("\n").slice(1)) {
     const fields = line.trim().split(/\s+/);
-    if (fields.length < 8 || fields[3] !== LISTEN) continue;
+    if (fields.length < 10 || fields[3] !== LISTEN) continue;
     const [addressHex, portHex] = fields[1].split(":");
     if (
       !/^[0-9A-Fa-f]+$/.test(addressHex ?? "") ||
@@ -77,8 +79,10 @@ export function parseListeners(text: string): PortListener[] {
       continue;
     const address = addressOf(addressHex);
     const uid = Number(fields[7]);
-    if (address === null || !Number.isInteger(uid)) continue;
-    rows.push({ address, port: Number.parseInt(portHex, 16), uid });
+    const inode = Number(fields[9]);
+    if (address === null || !Number.isInteger(uid) || !Number.isInteger(inode))
+      continue;
+    rows.push({ address, port: Number.parseInt(portHex, 16), uid, inode });
   }
   return rows;
 }
@@ -208,7 +212,7 @@ function diagListeners(family: number): PortListener[] | null {
           return null;
         // struct inet_diag_msg: family, state, timer, retrans, then the
         // socket id (sport, dport, src[16], ...), then expires, rqueue,
-        // wqueue, uid.
+        // wqueue, uid, inode.
         const message = at + NLMSG_HEADER;
         if (length >= NLMSG_HEADER + 72 && buffer[message + 1] === TCP_LISTEN)
           rows.push({
@@ -217,6 +221,7 @@ function diagListeners(family: number): PortListener[] | null {
             ]),
             port: buffer.readUInt16BE(message + 4),
             uid: buffer.readUInt32LE(message + 64),
+            inode: buffer.readUInt32LE(message + 68),
           });
         at += (length + 3) & ~3;
       }
@@ -289,4 +294,145 @@ export function createAppPortCheck(
       );
     return verdict;
   };
+}
+
+// What describePortHolders reads of /proc (tests replace it).
+export interface ProcReader {
+  // The pids under /proc.
+  pids: () => number[];
+  // The owner uid of /proc/<pid>, or null when it is gone.
+  uidOf: (pid: number) => number | null;
+  // The targets of /proc/<pid>/fd/* links; throws when they cannot be read.
+  fdLinks: (pid: number) => string[];
+  // /proc/<pid>/comm, or null.
+  comm: (pid: number) => string | null;
+}
+
+const realProc: ProcReader = {
+  pids: () =>
+    readdirSync("/proc").flatMap((entry) =>
+      /^\d+$/.test(entry) ? [Number(entry)] : [],
+    ),
+  uidOf: (pid) => {
+    try {
+      return statSync(`/proc/${pid}`).uid;
+    } catch {
+      return null;
+    }
+  },
+  fdLinks: (pid) =>
+    readdirSync(`/proc/${pid}/fd`).flatMap((fd) => {
+      try {
+        return [readlinkSync(`/proc/${pid}/fd/${fd}`)];
+      } catch {
+        // The fd closed between the list and the read.
+        return [];
+      }
+    }),
+  comm: (pid) => {
+    try {
+      return readFileSync(`/proc/${pid}/comm`, "utf8");
+    } catch {
+      return null;
+    }
+  },
+};
+
+export interface PortHolderDeps {
+  // The /proc/net tables (as readListeners); omitted: the kernel.
+  read?: (path: string) => string;
+  proc?: ProcReader;
+  // The uid of the server; omitted: process.getuid().
+  ownUid?: number | null;
+}
+
+// The process sets its own name (prctl), and the sentence goes into an API
+// field: no control characters (C0, DEL, C1).
+function cleanName(comm: string): string {
+  // eslint-disable-next-line no-control-regex
+  return comm.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim();
+}
+
+// For each app whose port has a LISTEN socket, one sentence that names the
+// process that holds it. The caller asks only for failed apps: a failed unit
+// has no process left, so any listener is outside it. Reads only; never
+// signals the process.
+//
+// The holder is the lowest pid whose fd is one of the port's sockets. Only
+// the processes of a listener's uid are scanned, and only when the office
+// can read their fds (its own uid, or root); else the sentence names the
+// uid. The scan reads each process's fd links, about 20-50 ms for a few
+// hundred processes, and runs only when a failed app's port has a listener.
+export function describePortHolders(
+  apps: readonly { name: string; port: number }[],
+  deps: PortHolderDeps = {},
+): Map<string, string> {
+  const result = new Map<string, string>();
+  if (apps.length === 0) return result;
+  const listeners = readListeners(deps.read);
+  if (listeners === null) return result;
+  const ownUid =
+    deps.ownUid === undefined ? (process.getuid?.() ?? null) : deps.ownUid;
+  const canScan = (uid: number) =>
+    ownUid !== null && (ownUid === 0 || uid === ownUid);
+
+  const rowsOf = new Map<string, PortListener[]>();
+  // inode -> the uid of its listener, for the sockets the scan looks for.
+  const wanted = new Map<number, number>();
+  for (const app of apps) {
+    const rows = listeners.filter((row) => row.port === app.port);
+    if (rows.length === 0) continue;
+    rowsOf.set(app.name, rows);
+    for (const row of rows)
+      if (canScan(row.uid)) wanted.set(row.inode, row.uid);
+  }
+  if (rowsOf.size === 0) return result;
+
+  const proc = deps.proc ?? realProc;
+  // inode -> the lowest pid that holds it.
+  const holderOf = new Map<number, number>();
+  if (wanted.size > 0) {
+    const uids = new Set(wanted.values());
+    const pids = proc.pids().sort((a, b) => a - b);
+    for (const pid of pids) {
+      if (holderOf.size === wanted.size) break;
+      const uid = proc.uidOf(pid);
+      if (uid === null || !uids.has(uid)) continue;
+      let links: string[];
+      try {
+        links = proc.fdLinks(pid);
+      } catch {
+        continue;
+      }
+      for (const link of links) {
+        const match = /^socket:\[(\d+)\]$/.exec(link);
+        if (!match) continue;
+        const inode = Number(match[1]);
+        if (wanted.get(inode) === uid && !holderOf.has(inode))
+          holderOf.set(inode, pid);
+      }
+    }
+  }
+
+  for (const [name, rows] of rowsOf) {
+    const port = rows[0].port;
+    const pid = rows
+      .map((row) => holderOf.get(row.inode))
+      .filter((found): found is number => found !== undefined)
+      .sort((a, b) => a - b)[0];
+    if (pid !== undefined) {
+      const comm = proc.comm(pid);
+      const label = comm === null ? "" : cleanName(comm);
+      result.set(
+        name,
+        `port ${port} is in use by another process: pid ${pid}${label ? ` (${label})` : ""}`,
+      );
+    } else {
+      result.set(
+        name,
+        `port ${port} is in use by a process with user id ${rows[0].uid}`,
+      );
+    }
+  }
+  return result;
 }

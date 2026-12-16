@@ -297,6 +297,12 @@ export interface AppsDeps {
   // Runtime state for a SET of apps: one lookup for a whole list, never one per
   // app. A name the supervisor cannot speak for is simply absent.
   states(names: readonly string[]): Map<string, AppRuntime>;
+  // For failed apps only: per app name, a sentence that names the process
+  // outside the app that holds its port (app-port-owner.ts
+  // describePortHolders). Absent: no such sentence.
+  portHolders?(
+    apps: readonly { name: string; port: number }[],
+  ): Map<string, string>;
   // Proof, asked now, that nothing runs for the app; false when the
   // supervisor cannot tell. Archive hides an app only on this proof.
   provablyNotRunning(name: string): boolean;
@@ -329,6 +335,49 @@ function withReloadRequest(name: string): { reloadRequestedAt?: number } {
   const at = appReloadRequestedAt(name);
   return at === null ? {} : { reloadRequestedAt: at };
 }
+
+// The runtime of each app as the wire shows it: the supervisor's, and for a
+// failed app whose port a process outside it holds, a sentence that names
+// that process, added to startError (app-port-owner.ts). A failed unit has no
+// process left, so only failed apps are asked about, all in one lookup. Every
+// reply that carries an app's state reads it here. The audience push
+// (office-access-policy.ts appWireForDependency) does not: the next poll of
+// the Apps tab shows the sentence again.
+function runtimesOf(
+  deps: AppsDeps,
+  records: readonly AppRecord[],
+): Map<string, AppRuntime> {
+  // A copy: the supervisor's map is its own.
+  const runtimes = new Map(deps.states(records.map((r) => r.name)));
+  const failed = records.filter(
+    (r) => runtimes.get(r.name)?.state === "failed",
+  );
+  if (failed.length === 0 || !deps.portHolders) return runtimes;
+  let holders: Map<string, string>;
+  try {
+    holders = deps.portHolders(
+      failed.map((r) => ({ name: r.name, port: r.port })),
+    );
+  } catch (err) {
+    // A side note to the state: its failure never fails the request.
+    console.error("[apps] the holder of a failed app's port is unknown:", err);
+    return runtimes;
+  }
+  for (const [name, holder] of holders) {
+    const runtime = runtimes.get(name);
+    if (!runtime || runtime.state !== "failed") continue;
+    runtimes.set(name, {
+      ...runtime,
+      startError: runtime.startError
+        ? `${runtime.startError}; ${holder}`
+        : holder,
+    });
+  }
+  return runtimes;
+}
+
+const runtimeOf = (deps: AppsDeps, record: AppRecord): AppRuntime | undefined =>
+  runtimesOf(deps, [record]).get(record.name);
 
 // The ONE place a record becomes wire. `state` and `restartCount` are derived
 // from the supervisor at read time and never stored - a persisted "running"
@@ -563,7 +612,7 @@ export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
         const visible = all;
         // ONE state lookup for the whole list. A per-app lookup would be a
         // subprocess per app per render, and the Apps tab polls.
-        const runtimes = deps.states(visible.map((a) => a.name));
+        const runtimes = runtimesOf(deps, visible);
         const memo: VisibilityMemo = new Map();
         return ok(
           visible.flatMap((a) => {
@@ -588,7 +637,7 @@ export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
       try {
         const record = deps.get(ctx.params.name);
         if (!record) return fail(404, "not_found");
-        return ok(wireOf(record, deps.states([record.name]).get(record.name)));
+        return ok(wireOf(record, runtimeOf(deps, record)));
       } catch (err) {
         return renderRegistryError(err);
       }
@@ -682,7 +731,7 @@ export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
         if (previous !== undefined) {
           deps.thumbnails.remove(current.name, gen, previous);
         }
-        const wire = wireOf(after, deps.states([after.name]).get(after.name));
+        const wire = wireOf(after, runtimeOf(deps, after));
         announced(after.name, () => deps.announce(wire));
         return ok(wire);
       } catch (err) {
@@ -770,10 +819,7 @@ export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
         // ONE wire object: announced and returned, so the office and the caller
         // are told the same thing by construction. Built after install, so its
         // state reflects whether the app actually came up.
-        const wire = wireOf(
-          record,
-          deps.states([record.name]).get(record.name),
-        );
+        const wire = wireOf(record, runtimeOf(deps, record));
         announced(record.name, () => deps.announce(wire));
         // The certificate before the answer: the caller shares the link as
         // soon as it has it. After the announce, never before: a delete or
@@ -1027,7 +1073,7 @@ export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
             );
           }
         }
-        const wire = wireOf(after, deps.states([after.name]).get(after.name));
+        const wire = wireOf(after, runtimeOf(deps, after));
         announced(after.name, () => deps.announce(wire, prior));
         return ok(wire);
       } catch (err) {
@@ -1349,7 +1395,7 @@ function actionHandler(
       }
       const wire = toWire(
         record,
-        deps.states([record.name]).get(record.name),
+        runtimeOf(deps, record),
         deps.publicUrl(record),
         deps.shortUrl(record),
       );
@@ -1368,7 +1414,7 @@ function archiveHandler(deps: AppsDeps, archived: boolean): RouteHandler {
     try {
       let record = deps.get(ctx.params.name);
       if (!record) return fail(404, "not_found");
-      const runtime = deps.states([record.name]).get(record.name);
+      const runtime = runtimeOf(deps, record);
       const state = (runtime ?? UNKNOWN_RUNTIME).state;
       if (archived && (state === "running" || state === "starting")) {
         return fail(409, "app_running", "stop the app before you archive it");

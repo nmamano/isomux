@@ -1289,9 +1289,10 @@ export function AppsView({
               <Meta label={t("apps.meta.owner")} value={app.username} />
             )}
           </div>
-          {/* Presence only. startError is in-memory on the server, so its
-              absence proves nothing and this never renders an all-clear -
-              `state` is the durable signal. */}
+          {/* Presence only. startError is in-memory on the server (the last
+              failed attempt, and for a failed app the process that holds its
+              port), so its absence proves nothing and this never renders an
+              all-clear - `state` is the durable signal. */}
           {app.canManage === true && app.startError && (
             <div
               title={app.startError}
