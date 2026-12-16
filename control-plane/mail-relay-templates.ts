@@ -50,7 +50,7 @@ export const RELAY_TEMPLATES: Record<
     },
     "invite-code": {
       subject: "Sign in to {office}",
-      body: "You were added to {office} as {member}. To sign in, open {link} and type this email address. Then type the code that we send to it.\n\nIf you did not expect this mail, ignore it.",
+      body: "You were added to {office} as {member}. To sign in, open {link} and type {address}. Then type the code that we send to it.\n\nIf you did not expect this mail, ignore it.",
     },
   },
   ca: {
@@ -80,7 +80,7 @@ export const RELAY_TEMPLATES: Record<
     },
     "invite-code": {
       subject: "Inicia la sessió a {office}",
-      body: "T'han afegit a {office} com a {member}. Per iniciar la sessió, obre {link} i escriu aquesta adreça de correu. Després escriu el codi que t'hi enviarem.\n\nSi no esperaves aquest correu, ignora'l.",
+      body: "T'han afegit a {office} com a {member}. Per iniciar la sessió, obre {link} i escriu {address}. Després escriu el codi que t'hi enviarem.\n\nSi no esperaves aquest correu, ignora'l.",
     },
   },
   es: {
@@ -110,7 +110,7 @@ export const RELAY_TEMPLATES: Record<
     },
     "invite-code": {
       subject: "Inicia sesión en {office}",
-      body: "Te añadieron a {office} como {member}. Para iniciar sesión, abre {link} y escribe esta dirección de correo. Después escribe el código que te enviaremos a ella.\n\nSi no esperabas este correo, ignóralo.",
+      body: "Te añadieron a {office} como {member}. Para iniciar sesión, abre {link} y escribe {address}. Después escribe el código que te enviaremos a esa dirección.\n\nSi no esperabas este correo, ignóralo.",
     },
   },
   zh: {
@@ -140,7 +140,7 @@ export const RELAY_TEMPLATES: Record<
     },
     "invite-code": {
       subject: "登录 {office}",
-      body: "你已被添加到 {office}，身份为 {member}。要登录，请打开 {link} 并输入此邮箱地址，然后输入我们发送到该邮箱的验证码。\n\n如果你没有预料到这封邮件，请忽略它。",
+      body: "你已被添加到 {office}，身份为 {member}。要登录，请打开 {link} 并输入 {address}，然后输入我们发送到该邮箱的验证码。\n\n如果你没有预料到这封邮件，请忽略它。",
     },
   },
 };

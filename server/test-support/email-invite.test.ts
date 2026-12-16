@@ -98,6 +98,11 @@ describe("the owner's email invite", () => {
         links: [`${ORIGIN}/`],
       });
       expect(text).not.toContain("/i/");
+      // It names the address to type on the sign-in page: the member's.
+      expect({ language, names: text.includes(NEO) }).toEqual({
+        language,
+        names: true,
+      });
     }
     expect(listInvites()).toEqual(before);
     expect(listInvites().some((i) => i.username === "Neo")).toBe(false);

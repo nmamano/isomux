@@ -1296,7 +1296,7 @@ Cosas que puedes hacer por él:
     "{code}\n\nEscribe este código donde lo pediste para iniciar sesión en {office} como {member}. No se lo des a nadie.\n\nEl código funciona una vez, durante 15 minutos. Si no lo pediste, ignora este correo.",
   "mail.invite.subject": "Inicia sesión en {office}",
   "mail.invite.body":
-    "Te añadieron a {office} como {member}. Para iniciar sesión, abre {link} y escribe esta dirección de correo. Después escribe el código que te enviaremos a ella.\n\nSi no esperabas este correo, ignóralo.",
+    "Te añadieron a {office} como {member}. Para iniciar sesión, abre {link} y escribe {address}. Después escribe el código que te enviaremos a esa dirección.\n\nSi no esperabas este correo, ignóralo.",
   "settings.sessions.currentSession": "Sesión actual",
   "settings.sessions.currentSessionHint":
     "Usa Cerrar sesión al final de la barra lateral para terminar tu sesión actual.",

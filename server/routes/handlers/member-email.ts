@@ -271,6 +271,7 @@ export function memberEmailHandlers(
       if (!emailSignInLive())
         return fail(409, "email_sign_in_off", "Turn on email sign-in first.");
       const sent = await sendMail("invite", mine.email, {
+        address: mine.email,
         memberName: member.name,
         officeName: officeName(),
         language: member.language,

@@ -1291,7 +1291,7 @@ Coses que pots fer per ell:
     "{code}\n\nEscriu aquest codi on l'has demanat per iniciar la sessió a {office} com a {member}. No el donis a ningú.\n\nEl codi funciona una vegada, durant 15 minuts. Si no ho has demanat, ignora aquest correu.",
   "mail.invite.subject": "Inicia la sessió a {office}",
   "mail.invite.body":
-    "T'han afegit a {office} com a {member}. Per iniciar la sessió, obre {link} i escriu aquesta adreça de correu. Després escriu el codi que t'hi enviarem.\n\nSi no esperaves aquest correu, ignora'l.",
+    "T'han afegit a {office} com a {member}. Per iniciar la sessió, obre {link} i escriu {address}. Després escriu el codi que t'hi enviarem.\n\nSi no esperaves aquest correu, ignora'l.",
   "settings.sessions.currentSession": "Sessió actual",
   "settings.sessions.currentSessionHint":
     "Fes servir Tanca la sessió al final de la barra lateral per acabar la teva sessió actual.",

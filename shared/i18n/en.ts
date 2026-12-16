@@ -1267,7 +1267,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "{code}\n\nType this code where you asked to sign in to {office} as {member}. Do not give it to anyone.\n\nThe code works once, for 15 minutes. If you did not ask for this, ignore this mail.",
   "mail.invite.subject": "Sign in to {office}",
   "mail.invite.body":
-    "You were added to {office} as {member}. To sign in, open {link} and type this email address. Then type the code that we send to it.\n\nIf you did not expect this mail, ignore it.",
+    "You were added to {office} as {member}. To sign in, open {link} and type {address}. Then type the code that we send to it.\n\nIf you did not expect this mail, ignore it.",
   "settings.sessions.currentSession": "Current session",
   "settings.sessions.currentSessionHint":
     "Use Sign out at the bottom of the sidebar to end your current session.",

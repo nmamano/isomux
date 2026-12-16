@@ -1150,7 +1150,7 @@ export const zh: Catalog = {
     "{code}\n\n请在你发起请求的地方输入此验证码，以 {member} 的身份登录 {office}。不要把它告诉任何人。\n\n验证码只能使用一次，15 分钟内有效。如果这不是你本人的请求，请忽略此邮件。",
   "mail.invite.subject": "登录 {office}",
   "mail.invite.body":
-    "你已被添加到 {office}，身份为 {member}。要登录，请打开 {link} 并输入此邮箱地址，然后输入我们发送到该邮箱的验证码。\n\n如果你没有预料到这封邮件，请忽略它。",
+    "你已被添加到 {office}，身份为 {member}。要登录，请打开 {link} 并输入 {address}，然后输入我们发送到该邮箱的验证码。\n\n如果你没有预料到这封邮件，请忽略它。",
   "settings.sessions.currentSession": "当前会话",
   "settings.sessions.currentSessionHint":
     "使用侧栏底部的「退出登录」结束当前会话。",

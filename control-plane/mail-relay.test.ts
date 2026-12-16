@@ -397,6 +397,11 @@ describe("the invite mail (task c87cb819)", () => {
         language,
         links: [ADDRESS_OF(o.host)],
       });
+      // It names the address to type on the sign-in page: the recipient's.
+      expect({ language, names: mail.text.includes(mail.to) }).toEqual({
+        language,
+        names: true,
+      });
     }
   });
 
