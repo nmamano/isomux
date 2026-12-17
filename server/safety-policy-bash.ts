@@ -26,6 +26,7 @@ import {
   inShellFolder,
   lineCalls,
 } from "./safety-policy-unlisted.ts";
+import { mountOpenTargets, mountTargets } from "./safety-policy-mounts.ts";
 import {
   gitApplyUnsafe,
   patchRefusal,
@@ -865,18 +866,18 @@ function shellWriteFlow(
     // A leading ~ is each value HOME may have. A number the line may give
     // any name (numberEverything) holds no / and reads as a relative name.
     const home = variables.get("HOME");
-    const add = (text: string) => {
-      if (!/^~(?:\/|$)/.test(text) || !home || home.unknown) texts.add(text);
+    const add = (text: string, into = texts) => {
+      if (!/^~(?:\/|$)/.test(text) || !home || home.unknown) into.add(text);
       else if (!home.state && !home.unresolvable)
         for (const one of home.values)
-          texts.add(
+          into.add(
             (one.text === "~"
               ? shell.home
               : one.text === "$()"
                 ? "0"
                 : one.text) + text.slice(1),
           );
-      else texts.add(text);
+      else into.add(text);
     };
     // The value of an option the program writes to may be any path.
     const anyPath = () => {
@@ -887,6 +888,9 @@ function shellWriteFlow(
       return;
     }
     if (value.unresolvable && target.ended) texts.add("*");
+    // The values that are a whole word, and the host paths a mount value
+    // names, keep the folder rule (task a28a1539).
+    const words = new Set<string>();
     for (const pieces of value.unresolvable ? [] : value.results) {
       let text = "";
       let hole = false;
@@ -903,7 +907,27 @@ function shellWriteFlow(
         text = text.slice(0, special);
         hole = true;
       }
-      if (!hole) add(text);
+      if (target.mount) {
+        for (const kind of target.mount) {
+          if (!hole) {
+            for (const one of mountTargets(kind, text)) add(one, words);
+            continue;
+          }
+          const open = mountOpenTargets(kind, text);
+          if (open === null) {
+            anyPath();
+            return;
+          }
+          for (const one of open.targets) add(one, words);
+          if (open.open !== undefined) {
+            add(`${open.open}*`);
+            add(`${open.open}*/**`);
+          }
+        }
+        continue;
+      }
+      // A whole known value of a word keeps the folder rule.
+      if (!hole) add(text, target.possible === "word" ? words : texts);
       // An unknown start where options have not ended is refused as a
       // word that may be an option, with its fix (dropReadWords).
       else if (!text) {
@@ -926,6 +950,20 @@ function shellWriteFlow(
           dynamic: /[*?[\]{}]/.test(text),
           possible: "part",
           shown,
+        },
+        directories,
+        writer,
+      );
+      if (decision) return;
+    }
+    for (const text of words) {
+      checkTarget(
+        {
+          text,
+          quoted: true,
+          possible: "word",
+          ...(target.ended || target.mount ? { ended: true as const } : {}),
+          ...(target.written ? { written: true as const } : {}),
         },
         directories,
         writer,

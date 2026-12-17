@@ -16,6 +16,7 @@ import {
 } from "./shell-wrappers.ts";
 import { type SedHole } from "./sed-script.ts";
 import { READ_ONLY_PROGRAMS } from "./safety-policy-read-only.ts";
+import type { MountKind } from "./safety-policy-mounts.ts";
 
 // A heredoc body is data on a command's stdin, not command text, so nothing in
 // it should ever be matched as a command. Getting that wrong is not theoretical:
@@ -435,6 +436,10 @@ export type ShellWord = {
    *  84e05fad), so an unknown start is any path, not a name in the
    *  folder. */
   written?: true;
+  /** With possible: the word is a mount option's value (task a28a1539),
+   *  read as these kinds: each host path it names after expansion is a
+   *  write target with the folder rule (mountTargets). */
+  mount?: MountKind[];
   /**
    * Each `$` bash expands (in bare text or in "..."), as its offset in text,
    * and whether it was inside quotes. A `$` from '...', $'...' or \$ is none.

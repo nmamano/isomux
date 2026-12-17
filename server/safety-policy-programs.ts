@@ -49,6 +49,7 @@ import {
   embeddedPaths,
 } from "./safety-policy-unlisted.ts";
 import { runnerLineWords } from "./safety-policy-runners.ts";
+import { mountWrites } from "./safety-policy-mounts.ts";
 import { gitApplyWrites } from "./safety-policy-scripted.ts";
 import {
   belowDirectory,
@@ -1949,7 +1950,11 @@ function unlistedTargets(command: EffectiveCommand): ShellWord[] {
       if (part.text) out.push(value);
     }
   });
-  return [...out, ...gitApplyWrites(command)];
+  return [
+    ...out,
+    ...mountWrites(command.name, args),
+    ...gitApplyWrites(command),
+  ];
 }
 
 /** Whether the word at k of an ffprobe or ffplay call with `-f lavfi` is
