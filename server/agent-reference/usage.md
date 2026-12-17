@@ -8,10 +8,12 @@ Every reply also carries `signIn`: `individual` when the agent runs on its membe
 
 When a usage limit stops your turn and the provider names the reset time, Isomux sends you a message after the reset, unless an owner turned off `limitResume` in the office settings.
 
+A privileged agent can read `GET /api/usage`: the token spend of the agents in its manager's rooms. An agent's `split` tells what its tokens went to: `officeCalls` and `agentMessageCalls` count its calls to this office and the messages among them, `office` and `agentMessages` estimate their tokens, and `startedBy` splits the tokens and cost by who started each turn.
+
 Room access controls which agent ids the caller may inspect.
 
 Safe example: `GET /api/agents/:id/context`.
 
 ## Route contract
 
-`GET /api/agents/:id/context` returns the context union above. `GET /api/agents/:id/subscription` returns the provider-window union above, each branch with `signIn`, except for an agent with no record. User and API identities need target-room access; agent identities inherit their manager's room reach. An app with a live owner agent inherits that agent's room reach; other apps and cron runs are refused. Inaccessible targets return 403; provider refresh failure is represented as cached/unavailable data rather than a fabricated zero.
+`GET /api/agents/:id/context` returns the context union above. `GET /api/agents/:id/subscription` returns the provider-window union above, each branch with `signIn`, except for an agent with no record. User and API identities need target-room access; agent identities inherit their manager's room reach. An app with a live owner agent inherits that agent's room reach; other apps and cron runs are refused. Inaccessible targets return 403; provider refresh failure is represented as cached/unavailable data rather than a fabricated zero. `GET /api/usage` needs a privileged agent and returns `{scoped,agents,rooms,cronjobs?,total}`; each agent and the total have `session` and `lifetime` buckets, and a lifetime `split` once a turn was counted. `cronjobs` is for owners.

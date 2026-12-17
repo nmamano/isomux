@@ -1,5 +1,10 @@
 import { redactLogEntry, redactSecretText } from "./log-redaction.ts";
 import {
+  applySplitWrite,
+  type PersistedSplit,
+  type SplitWrite,
+} from "./usage-split-ledger.ts";
+import {
   msg,
   renderLogText,
   type LogPart,
@@ -363,6 +368,8 @@ type SessionsMap = Record<
     forkMessageId?: string;
     usage?: PersistedUsage;
     priorRunsUsage?: PersistedUsage;
+    // The usage split (server/usage-split.ts): never rolled.
+    split?: PersistedSplit;
     resumeCostBaseUSD?: number;
     lastAccountedUsageId?: string;
     // The manager this session was born under, written only at a manager
@@ -807,8 +814,9 @@ export function accumulateSessionUsage(
   turnTokens: Omit<PersistedUsage, "costUSD">,
   runCostUSD: number,
   accounting?: { costMode?: "turn"; usageId?: string },
-): void {
-  updateSessionsMap(agentId, (map) => {
+  split?: SplitWrite,
+): boolean {
+  return updateSessionsMap(agentId, (map) => {
     const existing = map[sessionId] ?? { topic: null, lastModified: 0 };
     const prev = existing.usage;
     const isTurnCost = accounting?.costMode === "turn";
@@ -844,10 +852,15 @@ export function accumulateSessionUsage(
         resumeCostBaseUSD = runCostUSD - counted;
       next.costUSD = runCostUSD - (resumeCostBaseUSD ?? 0);
     }
+    // What the entry gained: its starter's share (server/usage-split.ts).
+    const delta = next.costUSD - (prev?.costUSD ?? 0);
     map[sessionId] = {
       ...existing,
       ...(resumeCostBaseUSD !== undefined ? { resumeCostBaseUSD } : {}),
       usage: next,
+      ...(split && {
+        split: applySplitWrite(existing.split, split, turnTokens, delta),
+      }),
       lastModified: Date.now(),
       ...(isTurnCost && accounting.usageId
         ? { lastAccountedUsageId: accounting.usageId }

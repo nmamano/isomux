@@ -1742,6 +1742,7 @@ export function createCommandHandling(deps: HandlerDeps) {
         sdkText,
         attachments: files,
         memberIds: typerId ? [typerId] : [],
+        starter: sender.kind === "agent" ? "agent" : "member",
         usageCapped: sender.kind === "user" && directInputCapped(username),
         usageCapUsername: username,
         ...(native ? { nativeCommand: true } : {}),

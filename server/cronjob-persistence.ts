@@ -9,6 +9,11 @@
 //       <runId>/
 //         sessions.json                fork lineage + per-session usage (same shape as agent)
 //         <sessionId>.jsonl            append-only log
+import {
+  applySplitWrite,
+  type PersistedSplit,
+  type SplitWrite,
+} from "./usage-split-ledger.ts";
 import { join } from "path";
 import { STATE_ROOT } from "./config.ts";
 import {
@@ -281,6 +286,8 @@ type RunSessionsMap = Record<
     forkMessageId?: string;
     usage?: PersistedUsage;
     priorRunsUsage?: PersistedUsage;
+    // The usage split (server/usage-split.ts): never rolled.
+    split?: PersistedSplit;
     resumeCostBaseUSD?: number;
     lastAccountedUsageId?: string;
   }
@@ -471,8 +478,9 @@ export function accumulateRunSessionUsage(
   turnTokens: Omit<PersistedUsage, "costUSD">,
   runCostUSD: number,
   accounting?: { costMode?: "turn"; usageId?: string },
-): void {
-  updateRunSessionsMap(jobId, runId, (map) => {
+  split?: SplitWrite,
+): boolean {
+  return updateRunSessionsMap(jobId, runId, (map) => {
     const existing = map[sessionId] ?? { topic: null, lastModified: 0 };
     const prev = existing.usage;
     const isTurnCost = accounting?.costMode === "turn";
@@ -506,10 +514,15 @@ export function accumulateRunSessionUsage(
         resumeCostBaseUSD = runCostUSD - counted;
       next.costUSD = runCostUSD - (resumeCostBaseUSD ?? 0);
     }
+    // What the entry gained: its starter's share (server/usage-split.ts).
+    const delta = next.costUSD - (prev?.costUSD ?? 0);
     map[sessionId] = {
       ...existing,
       ...(resumeCostBaseUSD !== undefined ? { resumeCostBaseUSD } : {}),
       usage: next,
+      ...(split && {
+        split: applySplitWrite(existing.split, split, turnTokens, delta),
+      }),
       lastModified: Date.now(),
       ...(isTurnCost && accounting.usageId
         ? { lastAccountedUsageId: accounting.usageId }

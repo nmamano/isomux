@@ -14,7 +14,7 @@
         "createAgentManager.claimUnsavedRecovery": "ad8ad36657a2867f052bb399bc736b4e83d604b3d209929654e3cd4988cd43f3",
         "createAgentManager.demoteToLazy": "ec3e1c55a7fefeefa33d139bc7680662fbb7c92cf2c8a58eb7472bd2153fbc24",
         "createAgentManager.dropUnresumableSession": "166cbe2237c728e89dd3c09ef319303a80599190cc39809db28da82d0c8c88c4",
-        "createAgentManager.flushQueue": "35631e02e8cd44f7535e5447a2f48151c548ce630182edfd054ef3898ed76ad7",
+        "createAgentManager.flushQueue": "5633908476e104cb90cd0b379723d601ab59029f7da20c344b46bf0cdb67c60f",
         "createAgentManager.flushStillWanted": "8660742f176f92f77911d4dbc8d67425b6c33accc51dec00607c4f3af18b3ba4",
         "createAgentManager.newConversation": "0ed0385f2e18d3ff79423fcdd5c8a7f41abb72494ae1b20da3045ffedf45cd0f",
         "createAgentManager.ownedTurnFailure": "f8f4931e2f0ad1d39cbddcb8db01bcc0dd01d8aeb3f7c1fe47e525a499c0098f",
@@ -74,7 +74,7 @@
     {
       "path": "server/agent-turn.ts",
       "symbols": {
-        "runAgentTurn": "b3f335e2d6f21781ed33431cceca665c4d466318dc25faf56a17bfd8c8b280c7"
+        "runAgentTurn": "1bd6a5a991dc55918551e5a0104fc3d517015697264fd952810043f273291381"
       }
     }
   ]

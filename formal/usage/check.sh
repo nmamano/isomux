@@ -132,13 +132,15 @@ declare -A expects=(
   [MutRollGoesOn]=CountedOnce
   [MutRollGoesOnDrops]=LifetimeNeverDrops
   [MutRefineGoesOn]=CountedOnce
+  [MutSplitNoDedupe]=SplitMatchesTotal
+  [MutSplitRolled]=SplitMatchesTotal
 )
 models=(Trace MCClaude MCCodex MCOpenCode MCCodexWriteFail MCOpenCodeWriteFail
   MCClaudeFaults MCCodexFaults MCOpenCodeFaults
   MCClaudeUnreadable MCClaudeIOFail MCClaudeOfficeNull
   MutNoBase MutNoMin MutNoRefine MutLastReportedNoBase MutRollKeepsCur MutNoDedupe
   MutCodexNoBaseline MutForkBase MutReadWipes MutRollGoesOn MutRollGoesOnDrops
-  MutRefineGoesOn)
+  MutRefineGoesOn MutSplitNoDedupe MutSplitRolled)
 # <witness cfg>:<witness>
 witnesses=(
   MCWitness:W_RefineRestored MCWitness:W_RefineMinReported

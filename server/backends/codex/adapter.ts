@@ -159,7 +159,11 @@ import type { ModelListResponse } from "./_generated/v2/ModelListResponse.ts";
 import type { ThreadForkParams } from "./_generated/v2/ThreadForkParams.ts";
 import type { ThreadBackgroundTerminalsListResponse } from "./_generated/v2/ThreadBackgroundTerminalsListResponse.ts";
 import type { ThreadTokenUsageUpdatedNotification } from "./_generated/v2/ThreadTokenUsageUpdatedNotification.ts";
-import type { TokenUsageBreakdown } from "./_generated/v2/TokenUsageBreakdown.ts";
+import {
+  codexModelCall,
+  codexTokenUsage,
+  subtractTokenUsage,
+} from "./token-usage.ts";
 import type { AccountRateLimitsUpdatedNotification } from "./_generated/v2/AccountRateLimitsUpdatedNotification.ts";
 import type { ErrorNotification } from "./_generated/v2/ErrorNotification.ts";
 import type { ToolRequestUserInputResponse } from "./_generated/v2/ToolRequestUserInputResponse.ts";
@@ -675,30 +679,6 @@ export async function forkThreadBeforeItem(
     params,
   );
   return resp.thread.id;
-}
-
-// Codex TokenUsageBreakdown -> our Claude-style TokenUsage (mapping at the
-// thread/tokenUsage/updated handler). null gives all zeros.
-function codexTokenUsage(b: TokenUsageBreakdown | null): TokenUsage {
-  return {
-    inputTokens: b ? Math.max(0, b.inputTokens - b.cachedInputTokens) : 0,
-    outputTokens: b ? b.outputTokens : 0,
-    cacheReadInputTokens: b ? b.cachedInputTokens : 0,
-    cacheCreationInputTokens: 0,
-  };
-}
-
-// Per-field a - b, floored at zero.
-function subtractTokenUsage(a: TokenUsage, b: TokenUsage): TokenUsage {
-  return {
-    inputTokens: Math.max(0, a.inputTokens - b.inputTokens),
-    outputTokens: Math.max(0, a.outputTokens - b.outputTokens),
-    cacheReadInputTokens: Math.max(
-      0,
-      a.cacheReadInputTokens - b.cacheReadInputTokens,
-    ),
-    cacheCreationInputTokens: 0,
-  };
 }
 
 const MINUTES_PER_HOUR = 60;
@@ -3253,7 +3233,8 @@ export class CodexSession implements BackendSession {
         const resumed = Boolean(this.opts.resumeThreadId);
         // On a resumed thread, a report for a turn this session did not start
         // (the resume replay) emits a zero delta: it still refreshes /context.
-        if (!resumed || this.ownTurnIds.has(notif.turnId)) {
+        const own = !resumed || this.ownTurnIds.has(notif.turnId);
+        if (own) {
           if (resumed && !this.resumeBaselineSet) {
             // The first report of a turn has total = pre-turn total + last.
             this.lastCumulativeUsage = subtractTokenUsage(
@@ -3280,6 +3261,8 @@ export class CodexSession implements BackendSession {
           outputTokens: Math.max(0, lastOutput - lastReasoning),
           reasoningOutputTokens: lastReasoning,
         };
+        // The call first, so the usage_update's ledger write carries it.
+        if (own) this.enqueue(codexModelCall(last));
         this.enqueue({ kind: "usage_update", tokenUsage: delta });
         break;
       }

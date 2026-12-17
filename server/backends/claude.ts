@@ -1879,6 +1879,19 @@ export function* translateSDKMessage(
           yield { kind: "thinking", text: block.thinking };
         }
       }
+      // This model call, for the usage split. The CLI sends one message per
+      // block, each with the call's id and the usage of the call's start: its
+      // input is whole, its output is not (Claude Code 2.1, probed 2026-12-16).
+      const usage = message?.usage;
+      if (usage && !subagent && !isSynthetic)
+        yield {
+          kind: "model_call",
+          ...(message.id ? { callId: message.id } : {}),
+          inputTokens:
+            (usage.input_tokens ?? 0) +
+            (usage.cache_read_input_tokens ?? 0) +
+            (usage.cache_creation_input_tokens ?? 0),
+        };
       break;
     }
 

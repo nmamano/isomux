@@ -1,27 +1,14 @@
 import { createContext } from "react";
 import type { LogEntry, SubagentOrigin } from "../../shared/types.ts";
-import { parseIsomuxCurl, type IsomuxCurlRequest } from "./isomux-curl.ts";
+import { shellIsomuxRequest, type IsomuxCurlRequest } from "./isomux-curl.ts";
 import { isomuxUiPorts } from "./IsomuxCurlSummary.tsx";
 import { isNoUpdateReply } from "../../shared/no-update.ts";
-
-// The shell tool of each engine: Claude and Codex "Bash", OpenCode "shell"
-// (and "bash" in its older builds). Each carries input.command.
-const SHELL_TOOL_NAMES: ReadonlySet<string> = new Set([
-  "Bash",
-  "bash",
-  "shell",
-]);
 
 export function isomuxRequestForToolCall(
   name: string,
   input: unknown,
 ): IsomuxCurlRequest | null {
-  if (!SHELL_TOOL_NAMES.has(name) || !input || typeof input !== "object")
-    return null;
-  const command = (input as { command?: unknown }).command;
-  return typeof command === "string"
-    ? parseIsomuxCurl(command, isomuxUiPorts)
-    : null;
+  return shellIsomuxRequest(name, input, isomuxUiPorts);
 }
 
 type ToolEntryIndex = {

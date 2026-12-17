@@ -83,6 +83,7 @@ import {
   type OpenCodeDeadlineScheduler,
 } from "./catalog.ts";
 import { asRecord, listData, numberField, stringField } from "./records.ts";
+import { allowTokens, stepModelCall } from "./step-tokens.ts";
 import {
   armFromMessages,
   finishedAfterInput,
@@ -3420,8 +3421,10 @@ export class OpenCodeTransport {
                   ...(tokens ? { usage: tokens.usage } : {}),
                   ...(cost !== null ? { cost } : {}),
                 });
-              if (type === "session.step.ended" && tokens)
+              if (type === "session.step.ended" && tokens) {
                 this.completedStepSink?.(tokens.context);
+                sink(stepModelCall(message, tokens.usage));
+              }
               continue;
             }
             if (
@@ -4425,40 +4428,6 @@ function toolText(content: unknown): string {
     .filter((item) => item.type === "text")
     .map((item) => stringField(item, "text") ?? "")
     .join("\n");
-}
-
-// A step's tokens: the usage it bills and the context it fills. In 2.1.4
-// input leaves out the cache and output leaves out reasoning (the mock's
-// 11 prompt tokens with 2 cached arrive as input 9 and cache read 2,
-// 2026-10-25). The bill keeps 1.18.35's fields; the summed total stands in
-// for 1.18.35's tokens.total, the context of one answer step.
-function allowTokens(
-  raw: unknown,
-): { usage: TokenUsage; context: OpenCodeContextBreakdown } | null {
-  const tokens = asRecord(raw);
-  const cache = asRecord(tokens.cache);
-  const input = numberField(tokens, "input");
-  const output = numberField(tokens, "output");
-  if (input === null || output === null) return null;
-  const reasoning = numberField(tokens, "reasoning") ?? 0;
-  const cacheRead = numberField(cache, "read") ?? 0;
-  const cacheWrite = numberField(cache, "write") ?? 0;
-  return {
-    usage: {
-      inputTokens: input,
-      outputTokens: output,
-      cacheReadInputTokens: cacheRead,
-      cacheCreationInputTokens: cacheWrite,
-    },
-    context: {
-      totalTokens: input + output + reasoning + cacheRead + cacheWrite,
-      inputTokens: input,
-      outputTokens: output,
-      reasoningTokens: reasoning,
-      cacheReadInputTokens: cacheRead,
-      cacheCreationInputTokens: cacheWrite,
-    },
-  };
 }
 
 export function splitModel(model: string): [string, string] {

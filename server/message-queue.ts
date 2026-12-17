@@ -2,6 +2,7 @@
 // mirror in message-queues.json, the sender labels the receiver reads, and the
 // delivery of steers at tool boundaries. Moved out of createAgentManager
 // (server/agent-manager.ts), which wires it and keeps the flush.
+import { agentSplitTracker } from "./agent-usage-split.ts";
 import { formatZonedTime } from "../shared/time-zone.ts";
 import type {
   AgentState,
@@ -428,6 +429,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     extraMeta?: Record<string, unknown>,
   ): void {
     for (const m of items) {
+      agentSplitTracker(managed).noteIncoming(m);
       if (m.sender.kind === "agent" && m.sender.agentId !== agentId)
         recordHeardFrom(agentId, m.sender.agentId);
       // Carry sdkText into the log metadata so editMessage can match

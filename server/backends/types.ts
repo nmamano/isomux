@@ -358,6 +358,18 @@ export type NormalizedEvent =
   // reports cumulative totals (e.g. Codex `thread/tokenUsage/updated`) must
   // compute the delta against their last-known cumulative before emitting.
   | { kind: "usage_update"; tokenUsage: TokenUsage }
+  // One model call of the agent's own thread, after its blocks: it feeds only
+  // the usage split (server/usage-split.ts), never the totals. `inputTokens`
+  // counts input, cache read and cache write. Reports with the same `callId`
+  // are one call (Claude sends one message per block); the last one counts.
+  // No `outputTokens`: the engine does not report the call's own output, and
+  // the call takes a part of its turn's output.
+  | {
+      kind: "model_call";
+      callId?: string;
+      inputTokens: number;
+      outputTokens?: number;
+    }
   // The engine compacted the context mid-conversation.
   | { kind: "compacted"; summary?: string }
   // Backend-level error (stream / RPC failure, etc.).

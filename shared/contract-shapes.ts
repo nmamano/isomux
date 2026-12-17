@@ -2548,6 +2548,25 @@ export interface AgentUsageWire {
   roomName: string;
   session: UsageBucketWire;
   lifetime: UsageBucketWire;
+  // Lifetime. Absent when no turn was counted since the split exists.
+  split?: UsageSplitWire;
+}
+
+// Who started a turn: a member, another agent, a schedule (a scheduled
+// message or a schedule run), an app, webhook or messaging app (outside), or
+// the office itself (a resume after a limit or a restart, a handoff, a
+// notice).
+export type TurnStarter =
+  "member" | "agent" | "schedule" | "outside" | "office";
+
+// What the tokens went to (server/usage-split.ts). `office` and
+// `agentMessages` are estimates; messages are a part of office.
+export interface UsageSplitWire {
+  officeCalls: number;
+  agentMessageCalls: number;
+  office: { in: number; out: number };
+  agentMessages: { in: number; out: number };
+  startedBy: Record<TurnStarter, { in: number; out: number; costUSD: number }>;
 }
 
 export interface RoomUsageWire {
@@ -2574,6 +2593,7 @@ export interface UsageReportWire {
   total: {
     session: UsageBucketWire;
     lifetime: UsageBucketWire;
+    split?: UsageSplitWire;
   };
 }
 

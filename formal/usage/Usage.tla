@@ -136,7 +136,10 @@ RollLedger(l) ==
     LET curCost == IF l.cur = NoUsage THEN 0 ELSE l.cur.cost
         rolled == LRoll(l, IF Mutant = "LastReportedNoBase" /\ Restore = LastReported
                            THEN curCost ELSE Restore)
-    IN IF Mutant = "RollKeepsCur" THEN [rolled EXCEPT !.cur = l.cur] ELSE rolled
+    IN IF Mutant = "RollKeepsCur" THEN [rolled EXCEPT !.cur = l.cur]
+       \* The split rolled as usage is: emptied at the resume.
+       ELSE IF Mutant = "SplitRolled" THEN [rolled EXCEPT !.split = NoUsage]
+       ELSE rolled
 
 \* LRefine with the cost the CLI restores, or the mutant at the call site.
 RefineLedger(l, s) ==
@@ -310,7 +313,13 @@ Accumulate(r, outcome) ==
     LET s == alive
         l == Loaded(outcome, s)
         uid == IF Mutant = "NoDedupe" THEN NoId ELSE r.uid
-    IN /\ led' = Write(outcome, s, LAccumulate(l, r.tok, r.cost, r.mode, uid))
+        \* Mutant "SplitNoDedupe": the split is added before the dedupe.
+        dupe == r.mode = "turn" /\ uid # NoId /\ l.lastId = uid
+        acc == IF Mutant = "SplitNoDedupe" /\ dupe
+               THEN [l EXCEPT !.split = Usage(SplitSum(l).tok + r.tok,
+                                              SplitSum(l).cost + r.cost)]
+               ELSE LAccumulate(l, r.tok, r.cost, r.mode, uid)
+    IN /\ led' = Write(outcome, s, acc)
        /\ seen' = seen \cup AccTags(l, r)
                        \cup (IF outcome # "ok" THEN {"accWrite-" \o outcome} ELSE {})
 
@@ -482,6 +491,10 @@ NoDoubleCount ==
     /\ \A s \in DOMAIN Present :
           /\ Total(Present[s]).tok <= spentTok[s]
           /\ Total(Present[s]).cost <= spentCost[s]
+
+\* The usage split's starters sum to the entry's total (server/usage-split.ts).
+SplitMatchesTotal ==
+    \A s \in DOMAIN Present : SplitSum(Present[s]) = Total(Present[s])
 
 \* The lifetime a member sees never goes down.
 LifetimeNeverDrops ==

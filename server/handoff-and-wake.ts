@@ -845,6 +845,7 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
               managed,
               sdkText: manualBriefText(phase.manual, running),
               memberIds: memberIdsOf(phase.manual.username),
+              starter: "member",
               usageCapped: directInputCapped(phase.manual.username),
               usageCapUsername: phase.manual.username,
             }
@@ -855,6 +856,7 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
                   ? settingHandoffBriefPrompt(phase.setting, agentId)
                   : autoHandoffBriefPrompt(phase, running),
               memberIds: [],
+              starter: "office",
               // No member sent it: capped as the agent's other input no
               // human sends, by its manager (usage-caps-design.md 3b).
               usageCapped: managerCapped(managed.info.userId),

@@ -8,6 +8,10 @@
 (*                                                                         *)
 (* One token field stands for the four (input, output, cache read, cache   *)
 (* creation): the code treats them alike. Costs are integers.              *)
+(*                                                                         *)
+(* `split` is the usage split's starter sum (server/usage-split.ts): one   *)
+(* starter stands for the five, as the code adds to one of them alike. The *)
+(* split's counters and estimates ride the same write and are not here.   *)
 (***************************************************************************)
 EXTENDS Integers, Sequences, TLC
 
@@ -24,11 +28,17 @@ CONSTANTS
 \* A usage struct, and the ledger record.
 Usage(tok, cost) == [tok |-> tok, cost |-> cost]
 EmptyLedger ==
-    [cur |-> NoUsage, prior |-> NoUsage, base |-> NoBase, lastId |-> NoId]
+    [cur |-> NoUsage, prior |-> NoUsage, base |-> NoBase, lastId |-> NoId,
+     split |-> NoUsage]
+
+\* The split's sum; an absent split is zero.
+SplitSum(l) == IF l.split = NoUsage THEN Usage(0, 0) ELSE l.split
 
 \* accumulateSessionUsage / accumulateRunSessionUsage: the ledger after a
 \* report. mode \in {"cumulative", "turn"}; uid \in UIDs \cup {NoId}. The
-\* cumulative the caller gets back is the new ledger's cur.
+\* cumulative the caller gets back is the new ledger's cur. The split takes
+\* the tokens and the cost the write added, after the dedupe; a cumulative
+\* cost that goes down gives a negative delta, unclamped.
 LAccumulate(l, tok, cost, mode, uid) ==
     LET isTurn == mode = "turn"
         prevTok == IF l.cur = NoUsage THEN 0 ELSE l.cur.tok
@@ -44,10 +54,13 @@ LAccumulate(l, tok, cost, mode, uid) ==
        THEN l  \* the same turn again: nothing is written
        ELSE [l EXCEPT !.cur = Usage(prevTok + tok, newCost),
                       !.base = base,
-                      !.lastId = IF isTurn /\ uid # NoId THEN uid ELSE @]
+                      !.lastId = IF isTurn /\ uid # NoId THEN uid ELSE @,
+                      !.split = Usage(SplitSum(l).tok + tok,
+                                      SplitSum(l).cost + newCost - counted)]
 
 \* rollSessionUsageOnResume / rollRunSessionUsageOnResume with
-\* setResumeCostBase. restored \in Nat \cup {LastReported, NoCost}.
+\* setResumeCostBase. restored \in Nat \cup {LastReported, NoCost}. The
+\* split is never rolled.
 \* setResumeCostBase: the base a resumed backend counts on from. Read
 \* before the roll: the raw total the previous run last reported.
 NextBase(l, restored) ==

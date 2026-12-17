@@ -14,12 +14,25 @@ import {
   listAllCronjobIdsOnDisk,
   loadCronjobHistory,
 } from "./cronjob-persistence.ts";
+import {
+  addSplit,
+  emptySplit,
+  splitWire,
+  sumSplits,
+  type PersistedSplit,
+} from "./usage-split-ledger.ts";
+import {
+  TURN_STARTER_ORDER,
+  usageSplitShares,
+} from "../shared/usage-split-shares.ts";
 import type { ManagedAgent } from "./internal-types.ts";
 import type { RoomWire, UserRecord } from "../shared/types.ts";
 import { LOBBY_ROOM, LOBBY_ROOM_ID } from "../shared/types.ts";
 import type {
   UsageReportWire,
   CronjobUsageWire,
+  TurnStarter,
+  UsageSplitWire,
 } from "../shared/contract-shapes.ts";
 
 export function formatTokenCount(n: number): string {
@@ -53,13 +66,15 @@ function formatUsd(n: number): string {
 // Read an agent's per-session usage off disk and aggregate into:
 //   - session: the total of `currentSessionId` (the active conversation)
 //   - lifetime: the sum of every session's total (the rule: session-usage.ts)
+//   - split: the lifetime usage split (server/usage-split.ts), when any
+//     session has one
 // Exported for usage characterization (fork-usage.test.ts), so the totals are
 // asserted directly rather than through the formatting-coupled
 // renderUsageReport string. Production callers stay internal.
 export function readAgentUsage(
   agentId: string,
   currentSessionId: string | null,
-): { session: UsageBucket; lifetime: UsageBucket } {
+): { session: UsageBucket; lifetime: UsageBucket; split?: PersistedSplit } {
   const map = loadSessionsMap(agentId);
   const lifetime = emptyBucket();
   for (const entry of Object.values(map)) {
@@ -67,7 +82,8 @@ export function readAgentUsage(
   }
   const sessEntry = currentSessionId ? map[currentSessionId] : undefined;
   const session = sessEntry ? sessionUsageTotal(sessEntry) : emptyBucket();
-  return { session, lifetime };
+  const split = sumSplits(Object.values(map));
+  return { session, lifetime, ...(split ? { split } : {}) };
 }
 
 // Who the report is rendered for. Spend is room-scoped data, so the report
@@ -137,6 +153,7 @@ export function buildUsageReportData(
           (a.info.roomId === LOBBY_ROOM_ID ? LOBBY_ROOM.name : "?"),
         session: usage.session,
         lifetime: usage.lifetime,
+        ...(usage.split ? { split: splitWire(usage.split) } : {}),
       };
     });
   agentRows.sort((a, b) => b.lifetime.costUSD - a.lifetime.costUSD);
@@ -172,6 +189,14 @@ export function buildUsageReportData(
   // Seed with all current rooms so they show even when empty.
   for (const r of visibleRooms) getBucket(r.id, r.name, false);
 
+  // The total's split: the same agents, killed ones and schedules as the
+  // lifetime total.
+  let totalSplit: PersistedSplit | undefined;
+  const addToTotalSplit = (split: PersistedSplit | undefined) => {
+    if (!split) return;
+    totalSplit ??= emptySplit();
+    addSplit(totalSplit, split);
+  };
   for (const a of agents.values()) {
     const room = roomByIdMap.get(a.info.roomId);
     if (!room) continue;
@@ -179,6 +204,7 @@ export function buildUsageReportData(
     const b = getBucket(room.id, room.name, false);
     addBucket(b.sess, usage.session);
     addBucket(b.life, usage.lifetime);
+    addToTotalSplit(usage.split);
   }
   for (const id of listAllAgentIdsOnDisk()) {
     if (liveAgentIds.has(id)) continue;
@@ -196,6 +222,7 @@ export function buildUsageReportData(
     const usage = readAgentUsage(id, null);
     const b = getBucket(roomId, name, deleted);
     addBucket(b.life, usage.lifetime);
+    addToTotalSplit(usage.split);
   }
 
   const total = { sess: emptyBucket(), life: emptyBucket() };
@@ -207,7 +234,9 @@ export function buildUsageReportData(
   const sortedBuckets = [...roomBuckets.values()].sort(
     (a, b) => b.life.costUSD - a.life.costUSD,
   );
-  const cronjobs = isOwner ? buildCronjobRows(total.life) : undefined;
+  const cronjobs = isOwner
+    ? buildCronjobRows(total.life, addToTotalSplit)
+    : undefined;
   return {
     scoped: !isOwner,
     agents: agentRows,
@@ -219,18 +248,27 @@ export function buildUsageReportData(
       lifetime: r.life,
     })),
     ...(cronjobs ? { cronjobs } : {}),
-    total: { session: total.sess, lifetime: total.life },
+    total: {
+      session: total.sess,
+      lifetime: total.life,
+      ...(totalSplit ? { split: splitWire(totalSplit) } : {}),
+    },
   };
 }
 
-// Owner-only rows plus their roll-up into the report's lifetime total.
-function buildCronjobRows(totalLife: UsageBucket): CronjobUsageWire[] {
+// Owner-only rows plus their roll-up into the report's lifetime total, and
+// their usage splits into the total's (`addToSplit`).
+function buildCronjobRows(
+  totalLife: UsageBucket,
+  addToSplit: (split: PersistedSplit | undefined) => void,
+): CronjobUsageWire[] {
   const liveCronjobs = listCronjobs();
   const liveCronjobIds = new Set(liveCronjobs.map((c) => c.id));
   const cronjobHistory = loadCronjobHistory();
   const cronjobBuckets: CronjobUsageWire[] = [];
   for (const job of liveCronjobs) {
     const u = readCronjobLifetimeUsage(job.id);
+    addToSplit(u.split);
     cronjobBuckets.push({
       id: job.id,
       name: job.name,
@@ -247,6 +285,7 @@ function buildCronjobRows(totalLife: UsageBucket): CronjobUsageWire[] {
   for (const id of listAllCronjobIdsOnDisk()) {
     if (liveCronjobIds.has(id)) continue;
     const u = readCronjobLifetimeUsage(id);
+    addToSplit(u.split);
     if (u.costUSD === 0 && u.totalIn === 0 && u.totalOut === 0) continue;
     cronjobBuckets.push({
       id,
@@ -297,6 +336,7 @@ export function renderUsageReport(
       `| ${r.name} | ${r.roomName} | ${formatInCell(r.session)} | ${formatTokenCount(r.session.totalOut)} | ${formatUsd(r.session.costUSD)} | ${formatInCell(r.lifetime)} | ${formatTokenCount(r.lifetime.totalOut)} | ${formatUsd(r.lifetime.costUSD)} |`,
     );
   }
+  lines.push(...renderSplitTables(data));
   lines.push(
     "",
     `## Per-room usage`,
@@ -337,4 +377,59 @@ export function renderUsageReport(
     `| **Total** | ${formatInCell(total.session)} | ${formatTokenCount(total.session.totalOut)} | ${formatUsd(total.session.costUSD)} | ${formatInCell(total.lifetime)} | ${formatTokenCount(total.lifetime.totalOut)} | ${formatUsd(total.lifetime.costUSD)} |`,
   );
   return lines.join("\n");
+}
+
+const STARTER_HEADERS: Record<TurnStarter, string> = {
+  member: "Member",
+  agent: "Agent",
+  schedule: "Schedule",
+  outside: "Outside",
+  office: "Office",
+};
+
+function percent(n: number | null): string {
+  return n === null ? "-" : `${n}%`;
+}
+
+// The lifetime usage split (server/usage-split.ts): a row per agent with one,
+// and the total.
+function renderSplitTables(data: UsageReportWire): string[] {
+  const rows: { label: string; split: UsageSplitWire }[] = [];
+  for (const r of data.agents)
+    if (r.split)
+      rows.push({ label: `${r.name} | ${r.roomName}`, split: r.split });
+  if (data.total.split)
+    rows.push({ label: "**Total** |", split: data.total.split });
+  if (rows.length === 0) return [];
+  const lines = [
+    "",
+    `## Office calls (lifetime)`,
+    "",
+    `_Calls each agent made to this office, and an estimate of the share of its tokens they took. Messages are the calls that message other agents._`,
+    "",
+    `| Agent | Room | Calls | Messages | Office in | Office out | Messages in | Messages out |`,
+    `| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |`,
+  ];
+  for (const { label, split } of rows) {
+    const p = usageSplitShares(split);
+    lines.push(
+      `| ${label} | ${split.officeCalls} | ${split.agentMessageCalls} | ${percent(p.officeIn)} | ${percent(p.officeOut)} | ${percent(p.messagesIn)} | ${percent(p.messagesOut)} |`,
+    );
+  }
+  lines.push(
+    "",
+    `## Who started the turns (lifetime)`,
+    "",
+    `_The share of each agent's tokens, by who started the turn. Outside: an app, a webhook or a messaging app. Office: a resume after a usage limit or a restart, a handoff, a notice._`,
+    "",
+    `| Agent | Room | ${TURN_STARTER_ORDER.map((s) => STARTER_HEADERS[s]).join(" | ")} |`,
+    `| --- | --- | ${TURN_STARTER_ORDER.map(() => "---:").join(" | ")} |`,
+  );
+  for (const { label, split } of rows) {
+    const p = usageSplitShares(split);
+    lines.push(
+      `| ${label} | ${TURN_STARTER_ORDER.map((s) => percent(p.startedBy[s])).join(" | ")} |`,
+    );
+  }
+  return lines;
 }

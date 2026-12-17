@@ -125,7 +125,6 @@ import {
   getSessionEngineConfig,
   stampSessionEngineConfig,
   type SessionEngineConfig,
-  accumulateSessionUsage,
   rollSessionUsageOnResume,
   setRestoredResumeCost,
   loadOfficeConfig,
@@ -138,6 +137,11 @@ import {
   type Room,
   loadRecordTerminals,
 } from "./persistence.ts";
+import { starterOfItems } from "./usage-split.ts";
+import {
+  accumulateAgentUsage,
+  agentSplitTracker,
+} from "./agent-usage-split.ts";
 import { storedTopic } from "./stored-session-text.ts";
 import { autocompleteCommands } from "./commands.ts";
 import {
@@ -4010,6 +4014,7 @@ export function createAgentManager(deps: ManagerDeps) {
   // Process one normalized event from a BackendSession stream.
   function processNormalizedEvent(agentId: string, ev: NormalizedEvent) {
     const eventManaged = agents.get(agentId);
+    if (eventManaged) agentSplitTracker(eventManaged).observe(ev);
     if (ev.kind === "input_renamed") {
       if (eventManaged && renameUnsavedInput(eventManaged, ev.from, ev.to))
         persistQueueState(agentId, eventManaged);
@@ -4484,15 +4489,11 @@ export function createAgentManager(deps: ManagerDeps) {
         // Backends report token totals per turn. We accumulate them into
         // the session's `usage` in sessions.json (rule: session-usage.ts).
         const managed = agents.get(agentId);
-        if (managed?.sessionManager.sessionId && ev.usage) {
-          accumulateSessionUsage(
-            agentId,
-            managed.sessionManager.sessionId,
-            ev.usage,
-            ev.cost ?? 0,
-            { costMode: ev.costMode, usageId: ev.usageId },
-          );
-        }
+        if (managed && ev.usage)
+          accumulateAgentUsage(managed, ev.usage, ev.cost ?? 0, {
+            costMode: ev.costMode,
+            usageId: ev.usageId,
+          });
         // Context-fullness sample at the turn boundary (all backends, any turn
         // status - the backend reading reflects whatever actually landed in
         // the transcript). Fire-and-forget: pendingTurn below still resolves
@@ -4705,14 +4706,7 @@ export function createAgentManager(deps: ManagerDeps) {
         // while it's still running instead of only after it ends. Cheap for
         // Codex (pushed data) and internally throttled for Claude.
         if (managed) refreshSubscriptionUsage(managed, "usage_update");
-        if (managed?.sessionManager.sessionId) {
-          accumulateSessionUsage(
-            agentId,
-            managed.sessionManager.sessionId,
-            ev.tokenUsage,
-            0,
-          );
-        }
+        if (managed) accumulateAgentUsage(managed, ev.tokenUsage, 0);
         break;
       }
       case "usage_limit_stop": {
@@ -7375,6 +7369,7 @@ export function createAgentManager(deps: ManagerDeps) {
           // The batch belongs to every member in it. Agents, apps, cron jobs
           // and webhooks are machine traffic and add nobody.
           memberIds: queueMemberIds(items),
+          starter: starterOfItems(items),
           nativeCommand: native,
           resend: items.map((m) => ({ ...m })),
           modelRetry: items.some((m) => m.modelRetry),
@@ -8799,6 +8794,7 @@ export function createAgentManager(deps: ManagerDeps) {
         sdkText: prefixedText,
         attachments,
         memberIds: memberIdsOf(username),
+        starter: "member",
         usageCapped: directInputCapped(username),
         usageCapUsername: username,
         nativeCommand,
@@ -11167,6 +11163,7 @@ export function createAgentManager(deps: ManagerDeps) {
           sdkText: prefixedNew,
           attachments: targetEntry.attachments,
           memberIds: memberIdsOf(username),
+          starter: "member",
           usageCapped: directInputCapped(username),
           usageCapUsername: username,
         });

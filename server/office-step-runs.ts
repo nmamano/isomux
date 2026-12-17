@@ -2,6 +2,7 @@
 // checks and builds an action step with, and the in-process run of an office
 // route as a caller, shared by a member's Apply and the /mcp tool calls.
 
+import { noteOfficeCall, officeCallKey } from "./usage-split.ts";
 import { accessGrantOf } from "../shared/agent-access.ts";
 import type { AgentAccess } from "../shared/agent-access.ts";
 import {
@@ -67,6 +68,10 @@ export function createInProcessDispatch(executorDeps: () => ExecutorDeps) {
     const match = matchRoute(API_ROUTES, method, url.pathname);
     if (!match || !deps.handlers.has(match.route.opId))
       return { status: 404, body: { error: { code: "not_found" } } };
+    // An agent's office call through /mcp: the usage split counts it. A
+    // call through the front door was counted there.
+    const callKey = opts?.via === "mcp" ? officeCallKey(identity) : null;
+    if (callKey) noteOfficeCall(callKey, match.route.opId);
     const res = await executeRoute(
       match,
       new Request(url, {

@@ -7,6 +7,8 @@
 //
 // One token value stands for the four token fields: every step sends it to
 // all four, and the readers throw when the four differ. Costs are integers.
+// Every report carries a usage split (server/usage-split.ts) for one starter:
+// its starter sum is Ledger.tla's `split`.
 
 import {
   accumulateSessionUsage,
@@ -17,6 +19,10 @@ import {
   type PersistedUsage,
   type RestoredCostUSD,
 } from "../../server/persistence.ts";
+import type {
+  PersistedSplit,
+  SplitWrite,
+} from "../../server/usage-split-ledger.ts";
 import { readAgentUsage } from "../../server/usage-report.ts";
 
 export type Op =
@@ -45,6 +51,8 @@ export interface Ledger {
   prior: U | null;
   base: number | null;
   lastId: string | null;
+  // The split's starter sum; null when the entry has no split.
+  split: U | null;
 }
 
 export interface Lifetime {
@@ -60,6 +68,7 @@ export interface RawEntry {
   priorRunsUsage?: PersistedUsage;
   resumeCostBaseUSD?: number;
   lastAccountedUsageId?: string;
+  split?: PersistedSplit;
   forkBaseUsage?: PersistedUsage;
   usageSnapshots?: unknown[];
 }
@@ -71,7 +80,8 @@ export interface LedgerSide {
     tokens: Omit<PersistedUsage, "costUSD">,
     cost: number,
     accounting: { costMode?: "turn"; usageId?: string },
-  ): void;
+    split: SplitWrite,
+  ): unknown;
   roll(s: string, restored: RestoredCostUSD): void;
   refine(s: string, restored: number): void;
   fork(child: string, parent: string): void;
@@ -82,8 +92,8 @@ export interface LedgerSide {
 // The agent side: sessions.json of `agentId` under the state root.
 export function agentSide(agentId: string): LedgerSide {
   return {
-    accumulate: (s, t, cost, accounting) =>
-      accumulateSessionUsage(agentId, s, t, cost, accounting),
+    accumulate: (s, t, cost, accounting, split) =>
+      accumulateSessionUsage(agentId, s, t, cost, accounting, split),
     roll: (s, restored) => rollSessionUsageOnResume(agentId, s, restored),
     refine: (s, restored) => setRestoredResumeCost(agentId, s, restored),
     // As agent-manager.ts editMessage calls it for a fork.
@@ -100,6 +110,37 @@ const tokens = (tok: number): Omit<PersistedUsage, "costUSD"> => ({
   cacheReadInputTokens: tok,
   cacheCreationInputTokens: tok,
 });
+
+// The split every report carries: the starter is one of the five, and the
+// counters and estimates are not in the model.
+export const SPLIT_WRITE: SplitWrite = {
+  starter: "agent",
+  delta: {
+    officeCalls: 0,
+    agentMessageCalls: 0,
+    office: { in: 0, out: 0 },
+    agentMessages: { in: 0, out: 0 },
+    context: { officeChars: 0, messageChars: 0 },
+  },
+};
+
+// The split's starter sum, with the in fields (input, cache read, cache
+// creation) three times the out field.
+export function splitU(split: PersistedSplit, where: string): U {
+  let tokIn = 0;
+  let tokOut = 0;
+  let cost = 0;
+  for (const s of Object.values(split.startedBy)) {
+    tokIn += s.in;
+    tokOut += s.out;
+    cost += s.costUSD;
+  }
+  if (tokIn !== 3 * tokOut)
+    throw new Error(
+      `${where}: split token fields differ: ${JSON.stringify(split)}`,
+    );
+  return { tok: tokOut, cost };
+}
 
 export function toU(u: PersistedUsage, where: string): U {
   const t = u.inputTokens;
@@ -124,6 +165,7 @@ export function toLedger(e: RawEntry, where: string): Ledger {
     prior: e.priorRunsUsage ? toU(e.priorRunsUsage, `${where}.prior`) : null,
     base: e.resumeCostBaseUSD ?? null,
     lastId: e.lastAccountedUsageId ?? null,
+    split: e.split ? splitU(e.split, `${where}.split`) : null,
   };
 }
 
@@ -150,10 +192,16 @@ export function lifetimeU(l: Lifetime, where: string): U {
 export function runOp(side: LedgerSide, op: Op): void {
   switch (op.op) {
     case "acc":
-      side.accumulate(op.s, tokens(op.tok), op.cost, {
-        ...(op.mode === "turn" ? { costMode: "turn" as const } : {}),
-        ...(op.uid !== null ? { usageId: op.uid } : {}),
-      });
+      side.accumulate(
+        op.s,
+        tokens(op.tok),
+        op.cost,
+        {
+          ...(op.mode === "turn" ? { costMode: "turn" as const } : {}),
+          ...(op.uid !== null ? { usageId: op.uid } : {}),
+        },
+        SPLIT_WRITE,
+      );
       return;
     case "roll":
       side.roll(op.s, op.restored);
@@ -240,7 +288,13 @@ export function branchesOf(
   before: Ledger | undefined,
   after: Ledger,
 ): string[] {
-  const b = before ?? { cur: null, prior: null, base: null, lastId: null };
+  const b = before ?? {
+    cur: null,
+    prior: null,
+    base: null,
+    lastId: null,
+    split: null,
+  };
   const out: string[] = [];
   if (op.op === "fork") return ["fork"];
   if (op.op === "acc") {

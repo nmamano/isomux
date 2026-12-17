@@ -53,7 +53,7 @@ const cron = createCronjobManager({
 function runSide(jobId: string): LedgerSide {
   const runId = runOf(jobId);
   return {
-    accumulate: (s, t, cost, accounting) =>
+    accumulate: (s, t, cost, accounting, split) =>
       cronPersistence.accumulateRunSessionUsage(
         jobId,
         runId,
@@ -61,6 +61,7 @@ function runSide(jobId: string): LedgerSide {
         t,
         cost,
         accounting,
+        split,
       ),
     roll: (s, restored) =>
       cronPersistence.rollRunSessionUsageOnResume(jobId, runId, s, restored),

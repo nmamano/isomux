@@ -11,7 +11,12 @@ import type { SupportedLanguageCode } from "../../shared/languages.ts";
 import type {
   UsageBucketWire,
   UsageReportWire,
+  UsageSplitWire,
 } from "../../shared/contract-shapes.ts";
+import {
+  TURN_STARTER_ORDER,
+  usageSplitShares,
+} from "../../shared/usage-split-shares.ts";
 import { noTranslate } from "../no-translate.ts";
 import { useAppState } from "../store.tsx";
 import { getUsageLayout, setUsageLayout } from "../device-settings.ts";
@@ -107,6 +112,12 @@ export function UsagePane() {
       lifetime: null,
     }));
 
+  const blankSplitRows = (n: number): SplitRow[] =>
+    blankRows(n, "split").map(({ session: _s, lifetime: _l, ...row }) => ({
+      ...row,
+      split: null,
+    }));
+
   return (
     <div style={{ marginTop: 24 }} aria-busy={(!usage && !error) || undefined}>
       <h3 style={{ fontSize: 17, fontWeight: 700, margin: 0 }}>
@@ -145,6 +156,24 @@ export function UsagePane() {
                     identityData: true,
                   }))
             }
+          />
+          <SplitTables
+            rows={
+              !usage
+                ? blankSplitRows(held.agents)
+                : usage.agents.map((row) => ({
+                    key: row.id,
+                    label: row.name,
+                    detail: row.roomName,
+                    split: row.split ?? "none",
+                    identityData: true,
+                  }))
+            }
+            total={{
+              key: "total",
+              label: t("settings.usage.total"),
+              split: usage ? (usage.total.split ?? "none") : null,
+            }}
           />
           <UsageTable
             title={t("settings.usage.rooms")}
@@ -295,6 +324,128 @@ function LifetimeTable({
                   <RowLabel row={row} />
                 </td>
                 <BucketCells bucket={row.lifetime} />
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+type SplitRow = Omit<UsageRow, "session" | "lifetime"> & {
+  // null while the report loads: the cells are blank. "none": no turn of
+  // the agent was split (it ran before the split existed, or not at all).
+  split: UsageSplitWire | "none" | null;
+};
+
+// The lifetime usage split (server/usage-split.ts): what went to the office,
+// and who started the turns. A row per agent of the agents table, so the
+// tables hold their rows while the report loads as that table does, and the
+// total.
+function SplitTables({ rows, total }: { rows: SplitRow[]; total: SplitRow }) {
+  const { t, language } = useI18n();
+  const all = [...rows, total];
+  const percent = (n: number | null) =>
+    n === null
+      ? "-"
+      : t("settings.usage.percent", { value: formatNumber(language, n) });
+  const callHeads = [
+    t("settings.usage.calls"),
+    t("settings.usage.messages"),
+    t("settings.usage.officeIn"),
+    t("settings.usage.officeOut"),
+    t("settings.usage.messagesIn"),
+    t("settings.usage.messagesOut"),
+  ];
+  const starterHeads = TURN_STARTER_ORDER.map((s) =>
+    t(`settings.usage.starter.${s}`),
+  );
+  const callCells = (split: UsageSplitWire) => {
+    const p = usageSplitShares(split);
+    return [
+      formatNumber(language, split.officeCalls),
+      formatNumber(language, split.agentMessageCalls),
+      percent(p.officeIn),
+      percent(p.officeOut),
+      percent(p.messagesIn),
+      percent(p.messagesOut),
+    ];
+  };
+  const starterCells = (split: UsageSplitWire) => {
+    const p = usageSplitShares(split);
+    return TURN_STARTER_ORDER.map((s) => percent(p.startedBy[s]));
+  };
+  return (
+    <>
+      <SplitTable
+        title={t("settings.usage.officeCalls")}
+        note={t("settings.usage.officeCallsNote")}
+        heads={callHeads}
+        rows={all}
+        cells={callCells}
+      />
+      <SplitTable
+        title={t("settings.usage.startedBy")}
+        note={t("settings.usage.startedByNote")}
+        heads={starterHeads}
+        rows={all}
+        cells={starterCells}
+      />
+    </>
+  );
+}
+
+function SplitTable({
+  title,
+  note,
+  heads,
+  rows,
+  cells,
+}: {
+  title: string;
+  note: string;
+  heads: string[];
+  rows: SplitRow[];
+  cells: (split: UsageSplitWire) => string[];
+}) {
+  const { t } = useI18n();
+  return (
+    <section style={{ marginTop: 22 }}>
+      <h4 style={heading}>{title}</h4>
+      <p style={noteStyle}>{note}</p>
+      <div style={{ overflowX: "auto" }}>
+        <table style={tableStyle}>
+          <NumberColumns count={heads.length} />
+          <thead>
+            <tr>
+              <th style={leftHead}>{t("common.agent")}</th>
+              {heads.map((h) => (
+                <th key={h} style={head}>
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.key}>
+                <td
+                  {...(row.identityData ? noTranslate() : {})}
+                  style={leftCell}
+                >
+                  <RowLabel row={row} />
+                </td>
+                {(row.split === null
+                  ? heads.map(() => BLANK)
+                  : row.split === "none"
+                    ? heads.map(() => "-")
+                    : cells(row.split)
+                ).map((value, i) => (
+                  <td key={i} style={cell}>
+                    {value}
+                  </td>
+                ))}
               </tr>
             ))}
           </tbody>

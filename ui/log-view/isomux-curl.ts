@@ -688,7 +688,8 @@ type ArgKind =
   | "ignore"
   | "output"
   | "dumpHeader"
-  | "writeOut";
+  | "writeOut"
+  | "socket";
 
 // Single-letter flags that take a value (attached or as the next token).
 //
@@ -742,6 +743,7 @@ const ARG_LONG: Record<string, ArgKind> = {
   "--output": "output",
   "--dump-header": "dumpHeader",
   "--write-out": "writeOut",
+  "--unix-socket": "socket",
 };
 
 // Header names the card may silently omit. Anything else (Cookie carries
@@ -749,8 +751,19 @@ const ARG_LONG: Record<string, ArgKind> = {
 // card doesn't show) rejects the parse - otherwise generic -H would bypass
 // the rejection of the dedicated credential/header flags above. Authorization
 // is admitted but only surfaced as a boolean (hasAuth); its value is never
-// displayed.
-const ALLOWED_HEADERS = new Set(["content-type", "authorization"]);
+// displayed. X-Isomux-Turn is an OpenCode agent's credential (the turn
+// handle its office calls carry instead of a bearer token): the same.
+const ALLOWED_HEADERS = new Set([
+  "content-type",
+  "authorization",
+  "x-isomux-turn",
+]);
+
+// An OpenCode agent reaches the office through the authority socket, at
+// http://isomux (server/system-prompt.ts rewriteOpenCodeOfficeCommands).
+// Only a socket by that name reads as the office.
+const AUTHORITY_SOCKET_RE = /^\/[A-Za-z0-9_./-]*\/authority\/authority\.sock$/;
+const AUTHORITY_URL_RE = /^http:\/\/isomux([/?#].*)?$/;
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "0.0.0.0", "[::1]"]);
 
@@ -2005,6 +2018,30 @@ function inlineShellFunction(command: string): string | null {
   return rest === "" ? body : `${body} ${rest}`;
 }
 
+// The shell tool of each engine: Claude and Codex "Bash", OpenCode "shell"
+// (and "bash" in its older builds). Each carries input.command.
+const SHELL_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "Bash",
+  "bash",
+  "shell",
+]);
+
+/**
+ * The office request a tool call makes: a shell tool whose command
+ * parseIsomuxCurl reads. The chat's action cards and the server's usage split
+ * (server/usage-split.ts) both read tool calls through it.
+ */
+export function shellIsomuxRequest(
+  name: string,
+  input: unknown,
+  ports: readonly string[],
+): IsomuxCurlRequest | null {
+  if (!SHELL_TOOL_NAMES.has(name) || !input || typeof input !== "object")
+    return null;
+  const command = (input as { command?: unknown }).command;
+  return typeof command === "string" ? parseIsomuxCurl(command, ports) : null;
+}
+
 /**
  * Parse a Bash command string; return a structured request if it is a single
  * curl invocation against the isomux server (optionally piped into a filter),
@@ -2249,6 +2286,7 @@ function parseCurlStage(
   let getStyle = false; // -G/--get sends -d data as query params
   let stdinData = 0; // count of `@-` values seen via @-interpreting data flags
   let outputFromFlag: string | null = null; // -o/--output with a real path
+  let viaAuthoritySocket = false; // --unix-socket to the office's
 
   const applyArg = (kind: ArgKind, value: string, flag = ""): boolean => {
     switch (kind) {
@@ -2259,7 +2297,8 @@ function parseCurlStage(
       case "header": {
         const name = value.split(":", 1)[0].trim().toLowerCase();
         if (!ALLOWED_HEADERS.has(name)) return false;
-        if (name === "authorization") hasAuth = true;
+        if (name === "authorization" || name === "x-isomux-turn")
+          hasAuth = true;
         if (name === "content-type") {
           // Two Content-Type headers: which one curl sends is not worth
           // modelling.
@@ -2299,6 +2338,11 @@ function parseCurlStage(
       case "dumpHeader":
         // Headers to stdout only; a file path rejects.
         return value === "-";
+      case "socket":
+        if (viaAuthoritySocket || !AUTHORITY_SOCKET_RE.test(value))
+          return false;
+        viaAuthoritySocket = true;
+        return true;
       case "writeOut":
         // @file reads a format file; %output{file} (curl >= 8.3.0) writes
         // one. Plain formats like '%{http_code}' are output-text-only.
@@ -2350,7 +2394,12 @@ function parseCurlStage(
   }
 
   if (url === null) return null;
-  const path = matchIsomuxUrl(url, new Set(ports));
+  let path: string | null;
+  if (viaAuthoritySocket) {
+    const m = AUTHORITY_URL_RE.exec(url);
+    path = m ? (m[1] ?? "/") : null;
+    if (path !== null && !path.startsWith("/")) path = `/${path}`;
+  } else path = matchIsomuxUrl(url, new Set(ports));
   if (path === null) return null;
 
   if (stdinBody !== null) {

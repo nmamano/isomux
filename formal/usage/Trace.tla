@@ -15,7 +15,8 @@ Opt(x, none) == IF x = << >> THEN none ELSE x[1]
 
 AsLedger(e) ==
     [cur |-> Opt(e.cur, NoUsage), prior |-> Opt(e.prior, NoUsage),
-     base |-> Opt(e.base, NoBase), lastId |-> Opt(e.lastId, NoId)]
+     base |-> Opt(e.base, NoBase), lastId |-> Opt(e.lastId, NoId),
+     split |-> Opt(e.split, NoUsage)]
 
 Restored(r) ==
     CASE r.kind = "null" -> NoCost

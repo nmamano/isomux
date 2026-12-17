@@ -2,6 +2,7 @@
 // every app host (HTTP and WebSocket), and the built UI it serves. Moved out of
 // server/isomux-office.ts, which creates it once and calls buildServer from
 // startServer.
+import { noteOfficeCall, officeCallKey } from "./usage-split.ts";
 import {
   applyWidgetMetadata,
   type WidgetMetadata,
@@ -846,6 +847,10 @@ export function createFrontDoor(deps: FrontDoorDeps) {
                   apiAuth.identity.scope === "agent" && apiAuth.identity.agentId
                     ? agentManager.getCurrentSessionId(apiAuth.identity.agentId)
                     : null;
+                // An office call of an agent or a schedule run, whatever its
+                // status: the usage split (server/usage-split.ts).
+                const callKey = officeCallKey(apiAuth.identity);
+                if (callKey) noteOfficeCall(callKey, apiMatch.route.opId);
                 try {
                   const apiRes = await executeRoute(
                     apiMatch,

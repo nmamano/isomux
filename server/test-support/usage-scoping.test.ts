@@ -234,6 +234,100 @@ describe("buildUsageReportData parity", () => {
 // the /isomux-usage handler resolves the AUTHENTICATED CALLER to an audience.
 // A regression that dropped the caller (e.g. always passing the owner audience)
 // would leave every assertion above green.
+// GitHub #109 (task fd6aaeff): /isomux-usage shows the split as the usage
+// view does, a row per agent with a split in each of the two tables.
+describe("renderUsageReport usage split", () => {
+  it("adds the agent to both split tables only when it has a split", () => {
+    const agents = seedOffice();
+    const rowsOf = (report: string, name: string) =>
+      report.split("\n").filter((l) => l.startsWith(`| ${name} |`));
+    const plain = renderUsageReport(agents, ROOMS, OWNER);
+    expect(rowsOf(plain, "Alpha").length).toBe(1);
+
+    const starter = (inT: number, out: number) => ({
+      in: inT,
+      out,
+      costUSD: 0,
+    });
+    const dir = join(STATE_ROOT, "logs", "agent-live-a");
+    writeFileSync(
+      join(dir, "sessions.json"),
+      JSON.stringify({
+        s1: {
+          topic: null,
+          lastModified: 0,
+          usage: {
+            inputTokens: 10,
+            outputTokens: 20,
+            cacheReadInputTokens: 900,
+            cacheCreationInputTokens: 100,
+            costUSD: 1,
+          },
+          split: {
+            startedBy: {
+              member: starter(1_010, 20),
+              agent: starter(0, 0),
+              schedule: starter(0, 0),
+              outside: starter(0, 0),
+              office: starter(0, 0),
+            },
+            officeCalls: 37,
+            agentMessageCalls: 11,
+            office: { in: 505, out: 10 },
+            agentMessages: { in: 101, out: 2 },
+            context: { officeChars: 4_000, messageChars: 400 },
+          },
+        },
+      }),
+    );
+    const split = renderUsageReport(agents, ROOMS, OWNER);
+    const alpha = rowsOf(split, "Alpha");
+    expect(alpha.length).toBe(3);
+    expect(alpha.some((l) => l.includes("37") && l.includes("11"))).toBe(true);
+    // Beta has no split: its agents row only.
+    expect(rowsOf(split, "Beta").length).toBe(1);
+  });
+});
+
+// Task fd6aaeff: a schedule's usage split rolls into an owner's office total,
+// as its lifetime does; a member's total has no schedules.
+describe("buildUsageReportData usage split of schedules", () => {
+  it("adds each schedule's split to an owner's total, and not to a member's", () => {
+    const agents = seedOffice();
+    const startedBy = (schedule: number) => ({
+      member: { in: 0, out: 0, costUSD: 0 },
+      agent: { in: 0, out: 0, costUSD: 0 },
+      schedule: { in: schedule, out: 0, costUSD: 0 },
+      outside: { in: 0, out: 0, costUSD: 0 },
+      office: { in: 0, out: 0, costUSD: 0 },
+    });
+    registerProductionCronjobManagerForModuleReads({
+      listCronjobs: () => [{ id: "cron-1", name: "Nightly" }],
+      readCronjobLifetimeUsage: () => ({
+        totalIn: 1000,
+        cacheRead: 900,
+        cacheCreation: 100,
+        totalOut: 0,
+        costUSD: CRONJOB_COST,
+        split: {
+          startedBy: startedBy(1000),
+          officeCalls: 7,
+          agentMessageCalls: 2,
+          office: { in: 300, out: 0 },
+          agentMessages: { in: 100, out: 0 },
+        },
+      }),
+    } as unknown as CronjobManager);
+    const owner = buildUsageReportData(agents, ROOMS, OWNER).total.split;
+    expect(owner?.officeCalls).toBe(7);
+    expect(owner?.agentMessageCalls).toBe(2);
+    expect(owner?.startedBy.schedule.in).toBe(1000);
+    expect(
+      buildUsageReportData(agents, ROOMS, MEMBER_OF_A).total.split,
+    ).toBeUndefined();
+  });
+});
+
 describe("/isomux-usage end to end (caller -> audience)", () => {
   let server: TestServer | null = null;
 

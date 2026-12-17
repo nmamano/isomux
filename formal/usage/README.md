@@ -14,7 +14,7 @@ It needs Java 11 or newer, and bun for the trace check. It fetches `tla2tools.ja
 
 ## What the model holds
 
-- **The ledgers** (`Ledger.tla`): the `sessions.json` entry of each session (`server/persistence.ts`), or of each schedule run session (`server/cronjob-persistence.ts`). It has the current run's usage, the usage of earlier runs, the resume cost base and the last usage id. One token field stands for the four token fields, because the code treats them the same. Costs are integers. The operators are the server's functions: `accumulateSessionUsage`, `rollSessionUsageOnResume` with `setResumeCostBase`, `setRestoredResumeCost`, `persistSessionFork`, and the lifetime of `readAgentUsage` and `readCronjobLifetimeUsage`.
+- **The ledgers** (`Ledger.tla`): the `sessions.json` entry of each session (`server/persistence.ts`), or of each schedule run session (`server/cronjob-persistence.ts`). It has the current run's usage, the usage of earlier runs, the resume cost base, the last usage id and the usage split's starter sum (`server/usage-split-ledger.ts`). One token field stands for the four token fields, because the code treats them the same, and one starter stands for the five. The split's counters and estimates ride the same write and are not modelled. Costs are integers. The operators are the server's functions: `accumulateSessionUsage`, `rollSessionUsageOnResume` with `setResumeCostBase`, `setRestoredResumeCost`, `persistSessionFork`, and the lifetime of `readAgentUsage` and `readCronjobLifetimeUsage`.
 - **Two sessions**: the first one, and a second one that is a fork of it or a fresh session (a clear or a handoff). A fork is a new entry that counts from zero (task 84d3ef54).
 - **One process at a time.** A process starts for a session, runs turns and ends cleanly or is killed. A start for a session that ran before is a resume, and the ledger rolls first. A start can stop after its roll. Each turn uses 0 or 1 tokens and 0 or 1 cost, and sends one report. The report reaches the ledger or is lost. A report that is still in flight when its process ends is lost: `SessionManager.consume` (an agent) drops the events of a session that is no longer bound, and `consumeUntilTurnCompleted` (a schedule run, `if (!owns(active)) return;`) stops reading a run that was replaced. So a late report of an old process never reaches the ledger of a new one.
 - **The engines** (`Engine`):
@@ -30,17 +30,18 @@ It needs Java 11 or newer, and bun for the trace check. It fetches `tla2tools.ja
 | `NoDoubleCount`      | No session counts more tokens or cost than its turns used, and the lifetime counts no more than all turns used.                                                                                                                                                         |
 | `CountedOnce`        | The lifetime is what the turns used, less what a fault lost for good and what a later report still brings. A lost report or a failed write loses its turn's tokens and turn cost. A Claude cost is lost only past both the last counted report and the last cost-state. |
 | `LifetimeNeverDrops` | The lifetime a member sees never goes down.                                                                                                                                                                                                                             |
+| `SplitMatchesTotal`  | The usage split's starters of each session sum to its total, tokens and cost: the split is written in the report's write, after its dedupe, and a resume does not roll it.                                                                                              |
 
 ## The models
 
-| Model                                                 | Engine and faults                                           | Expected                                                                     |
-| ----------------------------------------------------- | ----------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `MCClaude`, `MCCodex`, `MCOpenCode`                   | Lost reports and kills (OpenCode: also a second completion) | Every property holds.                                                        |
-| `MCCodexWriteFail`, `MCOpenCodeWriteFail`             | As above, and failed writes                                 | Every property holds.                                                        |
-| `MCClaudeIOFail`                                      | Claude, as above, and failed reads and saves                | Every property holds.                                                        |
-| `MCClaudeFaults`, `MCCodexFaults`, `MCOpenCodeFaults` | Every fault together, but `OfficeNull`                      | Every property holds.                                                        |
-| `MCClaudeUnreadable`                                  | Claude, a resume that cannot read the transcript            | Every property holds.                                                        |
-| `MCClaudeOfficeNull`                                  | Claude, a null answer while the CLI reads the row (A5)      | `NoDoubleCount` and `LifetimeNeverDrops` hold; `CountedOnce` is not claimed. |
+| Model                                                 | Engine and faults                                           | Expected                                                                                          |
+| ----------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `MCClaude`, `MCCodex`, `MCOpenCode`                   | Lost reports and kills (OpenCode: also a second completion) | Every property holds.                                                                             |
+| `MCCodexWriteFail`, `MCOpenCodeWriteFail`             | As above, and failed writes                                 | Every property holds.                                                                             |
+| `MCClaudeIOFail`                                      | Claude, as above, and failed reads and saves                | Every property holds.                                                                             |
+| `MCClaudeFaults`, `MCCodexFaults`, `MCOpenCodeFaults` | Every fault together, but `OfficeNull`                      | Every property holds.                                                                             |
+| `MCClaudeUnreadable`                                  | Claude, a resume that cannot read the transcript            | Every property holds.                                                                             |
+| `MCClaudeOfficeNull`                                  | Claude, a null answer while the CLI reads the row (A5)      | `NoDoubleCount`, `SplitMatchesTotal` and `LifetimeNeverDrops` hold; `CountedOnce` is not claimed. |
 
 Each mutant model is a wrong version of the code, and must break its property:
 
@@ -57,6 +58,8 @@ Each mutant model is a wrong version of the code, and must break its property:
 | `MutReadWipes`                        | A failed read gives `{}`, and the write saves only its own session.                                                                                      | `LifetimeNeverDrops`                |
 | `MutRollGoesOn`, `MutRollGoesOnDrops` | The start goes on after the roll's save fails.                                                                                                           | `CountedOnce`, `LifetimeNeverDrops` |
 | `MutRefineGoesOn`                     | The start goes on after the refine's save fails, as before task 99f1d1ec.                                                                                | `CountedOnce`                       |
+| `MutSplitNoDedupe`                    | The split is added before the usage id check.                                                                                                            | `SplitMatchesTotal`                 |
+| `MutSplitRolled`                      | A resume rolls the split as it rolls usage, and empties it.                                                                                              | `SplitMatchesTotal`                 |
 
 The witnesses (`W_*` in `Usage.tla`) show that each branch of the ledger code runs in a model that holds: each kind of roll and refine, a resume that cannot read the transcript, the re-anchor, the dedupe, the Codex replay and baseline, a lost report, a kill past the last cost-state, a fork that counts, a fresh session, the failed reads and saves of a report, a roll or a refine whose read or save fails, and a null answer.
 

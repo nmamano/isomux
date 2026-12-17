@@ -33,6 +33,7 @@ import { memberUsageCap, UsageCapError } from "./member-usage-cap.ts";
 import { autoHandoffPossible } from "./auto-handoff.ts";
 import { SIGN_IN_NOTICE_TEXT } from "./provider-fallback.ts";
 import type { SettingsNoticeArm } from "./settings-notice.ts";
+import { setTurnStarter, type TurnStarter } from "./usage-split.ts";
 
 export interface RunAgentTurnOpts {
   managed: ManagedAgent;
@@ -42,6 +43,8 @@ export interface RunAgentTurnOpts {
   /** The user ids of the members whose messages start this turn
    *  (AgentInfo.turnMemberIds); empty for machine traffic. */
   memberIds: string[];
+  /** Who started this turn, for the usage split (server/usage-split.ts). */
+  starter: TurnStarter;
   /** Called synchronously after session.send resolves. Use this for "log only
    *  on send-accepted" patterns - flushQueue uses it to write user_message
    *  entries and drain its queue once the backend accepts the prompt. */
@@ -134,6 +137,7 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
   // remains harmless when runAgentTurn re-enters from the bottom of the
   // same call.
   deps.beginTurn(agentId, { memberIds });
+  setTurnStarter(managed, opts.starter);
   noteLoopActivity("turn", `${agentId} ${managed.info.agentType}`);
 
   // A signed-out engine can only fail at its provider: Codex retries five

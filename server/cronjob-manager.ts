@@ -153,6 +153,11 @@ import type {
   SessionAccessOptions,
 } from "./backends/types.ts";
 import {
+  runSplitWriter,
+  sumSplits,
+  type PersistedSplit,
+} from "./usage-split.ts";
+import {
   validateCronjobPermissionMode,
   validateModelFamily,
   validateEffort,
@@ -931,7 +936,14 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
   // Per-turn lifecycle (finalize on turn_completed, error termination, etc.)
   // lives in consumeUntilTurnCompleted - this function only logs / accumulates
   // and never closes the session.
+  // A run's usage split: its turns are the schedule's (server/usage-split.ts).
+  const runSplit = runSplitWriter(
+    loadRunSessionsMap,
+    accumulateRunSessionUsage,
+  );
+
   function processNormalizedEvent(active: SessionRun, ev: NormalizedEvent) {
+    runSplit.observe(active, ev);
     switch (ev.kind) {
       case "system_init": {
         const sessionId = ev.sessionId;
@@ -1072,21 +1084,11 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       case "turn_completed": {
         // Accumulate usage *before* the caller closes the session: close()
         // ends the stream.
-        if (active.sessionId && ev.usage) {
-          accumulateRunSessionUsage(
-            active.jobId,
-            active.runId,
-            active.sessionId,
-            {
-              inputTokens: ev.usage.inputTokens,
-              outputTokens: ev.usage.outputTokens,
-              cacheReadInputTokens: ev.usage.cacheReadInputTokens,
-              cacheCreationInputTokens: ev.usage.cacheCreationInputTokens,
-            },
-            ev.cost ?? 0,
-            { costMode: ev.costMode, usageId: ev.usageId },
-          );
-        }
+        if (ev.usage)
+          runSplit.accumulate(active, ev.usage, ev.cost ?? 0, {
+            costMode: ev.costMode,
+            usageId: ev.usageId,
+          });
         if (
           ev.status !== "completed" &&
           !active.usageLimitReason &&
@@ -1109,15 +1111,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       case "usage_update": {
         // Backend emitted running totals outside a turn boundary (Codex). Treat
         // it like a turn_completed for accumulation; no log/state side effects.
-        if (active.sessionId) {
-          accumulateRunSessionUsage(
-            active.jobId,
-            active.runId,
-            active.sessionId,
-            ev.tokenUsage,
-            0,
-          );
-        }
+        runSplit.accumulate(active, ev.tokenUsage, 0);
         break;
       }
       case "compacted": {
@@ -3345,16 +3339,16 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     scheduler.setInterval(() => tick(), TICK_INTERVAL_MS);
   }
 
-  // The rule: session-usage.ts. Every session of every run adds its total.
-  function readCronjobLifetimeUsage(jobId: string): UsageBucket {
+  // The rule: session-usage.ts. Every session of every run adds its total,
+  // and its usage split (server/usage-split.ts).
+  function readCronjobLifetimeUsage(jobId: string): CronjobLifetimeUsage {
     const totals = emptyBucket();
-    for (const run of loadRuns(jobId)) {
-      const map = loadRunSessionsMap(jobId, run.id);
-      for (const entry of Object.values(map)) {
-        addBucket(totals, sessionUsageTotal(entry));
-      }
-    }
-    return totals;
+    const entries = loadRuns(jobId).flatMap((run) =>
+      Object.values(loadRunSessionsMap(jobId, run.id)),
+    );
+    for (const entry of entries) addBucket(totals, sessionUsageTotal(entry));
+    const split = sumSplits(entries);
+    return split ? { ...totals, split } : totals;
   }
 
   // Explicitly assembled public surface. listCronjobs and readCronjobLifetimeUsage
@@ -3506,12 +3500,8 @@ export function listCronjobs(): Cronjob[] {
   return requireProductionForModuleReads().listCronjobs();
 }
 
-export function readCronjobLifetimeUsage(jobId: string): {
-  totalIn: number;
-  cacheRead: number;
-  cacheCreation: number;
-  totalOut: number;
-  costUSD: number;
-} {
+export type CronjobLifetimeUsage = UsageBucket & { split?: PersistedSplit };
+
+export function readCronjobLifetimeUsage(jobId: string): CronjobLifetimeUsage {
   return requireProductionForModuleReads().readCronjobLifetimeUsage(jobId);
 }

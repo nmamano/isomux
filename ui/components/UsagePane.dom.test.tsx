@@ -22,6 +22,7 @@ import { blockShape, deferred } from "../test-support/held-shape.ts";
 import type {
   UsageBucketWire,
   UsageReportWire,
+  UsageSplitWire,
 } from "../../shared/contract-shapes.ts";
 import type { AgentInfo, RoomWire } from "../../shared/types.ts";
 
@@ -205,8 +206,9 @@ describe("Usage while the report loads", () => {
         return cols;
       });
     const held = widths();
-    // The agent, room, schedule and office total tables.
-    expect(held.length).toBe(4);
+    // The agent, the two usage split, room, schedule and office total
+    // tables (the split tables are drawn with or without a split).
+    expect(held.length).toBe(6);
     for (const cols of held) {
       expect(cols[0]).toBe("");
       for (const width of cols.slice(1))
@@ -223,6 +225,98 @@ describe("Usage while the report loads", () => {
       serve(report(2, 3, 0, true)),
       "member",
     );
+    expect(held).toBe(shown);
+  });
+});
+
+// GitHub #109 (task fd6aaeff): two lifetime tables after the agents table,
+// what went to the office and who started the turns, a row per agent with a
+// split and the office total. Shares are of the agent's own split totals.
+describe("Usage split tables", () => {
+  const starter = (inT: number, out: number) => ({ in: inT, out, costUSD: 0 });
+  // In: 1,000 (member 750, agent 250); out: 250 (all the member's).
+  const SPLIT: UsageSplitWire = {
+    officeCalls: 37,
+    agentMessageCalls: 11,
+    // 150% of the input in the ledger: shown as all of it.
+    office: { in: 1_500, out: 125 },
+    agentMessages: { in: 100, out: 25 },
+    startedBy: {
+      member: starter(750, 250),
+      agent: starter(250, 0),
+      schedule: starter(0, 0),
+      outside: starter(0, 0),
+      office: starter(0, 0),
+    },
+  };
+
+  // Agent 1 has a split; agent 2's turns all ran before the split existed.
+  function splitReport(agents = 2, rooms = 3): UsageReportWire {
+    const base = report(agents, rooms, 0, false);
+    base.agents[0] = { ...base.agents[0], split: SPLIT };
+    base.total = { ...base.total, split: SPLIT };
+    return base;
+  }
+
+  // The name cell also holds the agent's room.
+  const rowsNaming = (root: HTMLElement, name: string) =>
+    [...root.querySelectorAll("tbody tr")].filter(
+      (tr) => tr.querySelector("td,th")?.textContent?.startsWith(name) === true,
+    );
+  const cells = (tr: Element) =>
+    [...tr.querySelectorAll("td,th")].map((c) => c.textContent ?? "");
+  // The number cells of a row, as one string.
+  const numbers = (tr: Element) => cells(tr).slice(1).join(" ");
+
+  // The split tables have a row per agent of the agents table, so they keep
+  // their rows while the report loads as that table does.
+  it("gives each agent a row in both tables, with numbers only where it has a split, and the office total", async () => {
+    serve(splitReport(), true);
+    const view = await mount("owner");
+    const tables = [...view.container.querySelectorAll("table")];
+    const tableOf = (tr: Element) => tables.indexOf(tr.closest("table")!);
+    const agent1 = rowsNaming(view.container, "Agent 1");
+    const agent2 = rowsNaming(view.container, "Agent 2");
+    // The agents table and the two split tables.
+    expect(agent1.length).toBe(3);
+    expect(agent2.length).toBe(3);
+
+    const calls = agent1.find((tr) => numbers(tr).includes("37"));
+    const started = agent1.find((tr) => numbers(tr).includes("80"));
+    expect(calls).toBeDefined();
+    expect(started).toBeDefined();
+    expect(tableOf(calls!)).not.toBe(tableOf(started!));
+    // Calls, and the messages among them.
+    expect(numbers(calls!)).toContain("11");
+    // Office in caps at all of the input; office out is half; messages a tenth.
+    expect(numbers(calls!)).not.toContain("150");
+    expect(numbers(calls!)).toContain("100");
+    expect(numbers(calls!)).toContain("50");
+    // Member 80% and agent 20% of the 1,250 tokens.
+    expect(numbers(started!)).toContain("20");
+
+    for (const tr of [calls!, started!]) {
+      // Each split table: a row per agent, and the total.
+      expect(tr.closest("tbody")!.querySelectorAll("tr").length).toBe(3);
+      // Agent 2 has no split: its row shows no number.
+      const row2 = agent2.find((r) => tableOf(r) === tableOf(tr));
+      expect(row2).toBeDefined();
+      expect(numbers(row2!)).not.toMatch(/\d/);
+    }
+  });
+
+  // The loading check found the two tables appearing under the agents table
+  // after the report answered, moving the room and total tables down.
+  it("draws the split tables on a device that never loaded the report", async () => {
+    const { held, shown } = await shapes(serve(splitReport()), "owner");
+    expect(held).toBe(shown);
+  });
+
+  it("holds the split rows of the last report while the report loads", async () => {
+    // A first visit shows a report longer than the office in view.
+    serve(splitReport(5, 4), true);
+    (await mount("owner")).unmount();
+    const { held, shown } = await shapes(serve(splitReport(5, 4)), "owner");
     expect(held).toBe(shown);
   });
 });

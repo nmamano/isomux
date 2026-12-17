@@ -2988,6 +2988,7 @@ describe("CodexSession token usage", () => {
         modelContextWindow: 200000,
       },
     });
+    expectKind(await nextEvent(it, "model call 1"), "model_call");
     const u1 = expectKind(await nextEvent(it, "usage_update"), "usage_update");
     expect(u1.tokenUsage).toEqual({
       inputTokens: 80, // 100 - 20 cached
@@ -3029,6 +3030,7 @@ describe("CodexSession token usage", () => {
         modelContextWindow: 200000,
       },
     });
+    expectKind(await nextEvent(it, "model call 2"), "model_call");
     const u2 = expectKind(await nextEvent(it, "usage_update"), "usage_update");
     expect(u2.tokenUsage).toEqual({
       inputTokens: 170, // (300-50) - 80
@@ -3044,12 +3046,14 @@ describe("CodexSession token usage", () => {
   // start counts, and its first report counts only its own increment.
   describe("on a resumed thread", () => {
     type Counts = { input: number; cached: number; output: number };
+    let lastFired: Counts | null = null;
     function fireUsage(
       fake: FakeCodexTransport,
       turnId: string,
       total: Counts,
       last: Counts,
     ): void {
+      lastFired = last;
       const wire = (c: Counts) => ({
         totalTokens: c.input + c.output,
         inputTokens: c.input,
@@ -3079,10 +3083,19 @@ describe("CodexSession token usage", () => {
       cacheReadInputTokens: cacheRead,
       cacheCreationInputTokens: 0,
     });
+    // An own turn's report is first one model call (task fd6aaeff), its
+    // input with the cached part; a replay's is not.
     async function nextUsage(
       it: AsyncIterator<NormalizedEvent>,
       label: string,
+      own = true,
     ) {
+      if (own)
+        expect(await nextEvent(it, `${label} call`)).toEqual({
+          kind: "model_call",
+          inputTokens: lastFired!.input,
+          outputTokens: lastFired!.output,
+        });
       return expectKind(await nextEvent(it, label), "usage_update").tokenUsage;
     }
     // The thread's usage before the resume, and its last turn.
@@ -3093,7 +3106,7 @@ describe("CodexSession token usage", () => {
     it("the replay adds nothing and does not move the baseline; the next turn adds only itself", async () => {
       const { session, fake, it } = await resumed();
       fireUsage(fake, "turn-old", LIFETIME, OLD_LAST);
-      expect(await nextUsage(it, "replay")).toEqual(delta(0, 0, 0));
+      expect(await nextUsage(it, "replay", false)).toEqual(delta(0, 0, 0));
       // The replay still refreshes context fullness.
       expect((await session.getContextUsage())!.totalTokens).toBe(410);
 
@@ -3113,7 +3126,7 @@ describe("CodexSession token usage", () => {
         { input: 9000, cached: 5000, output: 900 },
         OLD_LAST,
       );
-      expect(await nextUsage(it, "late replay")).toEqual(delta(0, 0, 0));
+      expect(await nextUsage(it, "late", false)).toEqual(delta(0, 0, 0));
       fireUsage(
         fake,
         "turn-1",

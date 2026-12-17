@@ -42,6 +42,14 @@ import {
   setRunRestoredResumeCost,
 } from "../cronjob-persistence.ts";
 import { readAgentUsage } from "../usage-report.ts";
+import { sessionUsageTotal } from "../session-usage.ts";
+import {
+  noteOfficeCall,
+  runOfficeCallKey,
+  type SplitDelta,
+  type SplitWrite,
+  type TurnStarter,
+} from "../usage-split.ts";
 import { createCronjobManager } from "../cronjob-manager.ts";
 import { makeFakeCronPersistence } from "./fake-cron-persistence.ts";
 import { createAgentManager } from "../agent-manager.ts";
@@ -406,6 +414,172 @@ for (const L of LEDGERS) {
       L.roll("g", "last-reported");
       L.acc("g", 13); // run 3 reports 10 + 3
       expect(lifetimeCost("g")).toBe(18);
+    });
+  });
+}
+
+// The usage split (task fd6aaeff) rides the same ledger write: the turn's
+// starter takes exactly what the write adds to the entry's total (tokens, and
+// the cost the entry gained), a deduped write adds nothing, and a resume
+// moves nothing. So for an entry whose every write carried a split, the
+// starters sum to priorRunsUsage + usage. The counters add; the context is
+// replaced by the last write's.
+const SPLIT_LEDGERS = [
+  {
+    name: "agent",
+    acc: (
+      sid: string,
+      tokens: Omit<PersistedUsage, "costUSD">,
+      cost: number,
+      split: SplitWrite,
+      accounting?: { costMode?: "turn"; usageId?: string },
+    ) =>
+      accumulateSessionUsage(
+        "agent-split",
+        sid,
+        tokens,
+        cost,
+        accounting,
+        split,
+      ),
+    roll: (sid: string, restored: RestoredCostUSD) =>
+      rollSessionUsageOnResume("agent-split", sid, restored),
+    entry: (sid: string) => loadSessionsMap("agent-split")[sid],
+  },
+  {
+    name: "cron run",
+    acc: (
+      sid: string,
+      tokens: Omit<PersistedUsage, "costUSD">,
+      cost: number,
+      split: SplitWrite,
+      accounting?: { costMode?: "turn"; usageId?: string },
+    ) =>
+      accumulateRunSessionUsage(
+        "job-split",
+        "run-split",
+        sid,
+        tokens,
+        cost,
+        accounting,
+        split,
+      ),
+    roll: (sid: string, restored: RestoredCostUSD) =>
+      rollRunSessionUsageOnResume("job-split", "run-split", sid, restored),
+    entry: (sid: string) => loadRunSessionsMap("job-split", "run-split")[sid],
+  },
+];
+
+function splitDelta(n: number): SplitDelta {
+  return {
+    officeCalls: n,
+    agentMessageCalls: 1,
+    office: { in: 10 * n, out: 2 * n },
+    agentMessages: { in: 4 * n, out: n },
+    context: { officeChars: 100 * n, messageChars: 10 * n },
+  };
+}
+const write = (starter: TurnStarter, n: number): SplitWrite => ({
+  starter,
+  delta: splitDelta(n),
+});
+function tokens(input: number, out: number, read: number, created: number) {
+  return {
+    inputTokens: input,
+    outputTokens: out,
+    cacheReadInputTokens: read,
+    cacheCreationInputTokens: created,
+  };
+}
+
+for (const L of SPLIT_LEDGERS) {
+  describe(`B1 usage split (${L.name} ledger)`, () => {
+    // Σ startedBy equals the entry's total, tokens and cost.
+    function expectStartersMatchTotal(sid: string) {
+      const entry = L.entry(sid);
+      const split = entry.split;
+      expect(split).toBeDefined();
+      const sum = { in: 0, out: 0, costUSD: 0 };
+      for (const s of Object.values(split!.startedBy)) {
+        sum.in += s.in;
+        sum.out += s.out;
+        sum.costUSD += s.costUSD;
+      }
+      const total = sessionUsageTotal(entry);
+      expect(sum.in).toBe(total.totalIn);
+      expect(sum.out).toBe(total.totalOut);
+      expect(sum.costUSD).toBeCloseTo(total.costUSD, 10);
+    }
+
+    it("gives each write's tokens and cost to its starter, across a resume and a re-anchor", () => {
+      expect(L.acc("s", tokens(100, 20, 300, 50), 1, write("member", 2))).toBe(
+        true,
+      );
+      expect(L.entry("s").split!.startedBy.member).toEqual({
+        in: 450,
+        out: 20,
+        costUSD: 1,
+      });
+      L.acc("s", tokens(10, 5, 60, 0), 1.5, write("agent", 3));
+      const agent = L.entry("s").split!.startedBy.agent;
+      expect(agent.in).toBe(70);
+      expect(agent.out).toBe(5);
+      expect(agent.costUSD).toBeCloseTo(0.5, 10);
+      expectStartersMatchTotal("s");
+
+      // A resume moves usage to priorRunsUsage; the split stays as it is.
+      const before = L.entry("s").split;
+      L.roll("s", 1.5);
+      expect(L.entry("s").split).toEqual(before!);
+
+      // Run 2 counts on from the restored 1.5: this turn cost 0.5.
+      L.acc("s", tokens(1, 1, 0, 0), 2, write("schedule", 1));
+      expect(L.entry("s").split!.startedBy.schedule.costUSD).toBeCloseTo(
+        0.5,
+        10,
+      );
+      // A report below the base re-anchors: the entry gains no cost, nor
+      // does the starter.
+      L.acc("s", tokens(2, 2, 0, 0), 1.9, write("office", 1));
+      expect(L.entry("s").split!.startedBy.office).toEqual({
+        in: 2,
+        out: 2,
+        costUSD: 0,
+      });
+      expectStartersMatchTotal("s");
+
+      const split = L.entry("s").split!;
+      expect(split.officeCalls).toBe(2 + 3 + 1 + 1);
+      expect(split.agentMessageCalls).toBe(4);
+      expect(split.office).toEqual({ in: 70, out: 14 });
+      expect(split.agentMessages).toEqual({ in: 28, out: 7 });
+      expect(split.context).toEqual(splitDelta(1).context);
+    });
+
+    it("adds nothing for a deduped turn report and says it wrote nothing", () => {
+      const turn = { costMode: "turn" as const, usageId: "U1" };
+      expect(
+        L.acc("d", tokens(10, 1, 0, 0), 0.25, write("outside", 2), turn),
+      ).toBe(true);
+      const before = L.entry("d").split;
+      expect(
+        L.acc("d", tokens(10, 1, 0, 0), 0.25, write("member", 5), turn),
+      ).toBe(false);
+      expect(L.entry("d").split).toEqual(before!);
+      expect(L.entry("d").split!.startedBy.outside).toEqual({
+        in: 10,
+        out: 1,
+        costUSD: 0.25,
+      });
+      expectStartersMatchTotal("d");
+    });
+
+    it("lets a cumulative cost that went down take cost back from the starter", () => {
+      // No resume base: a cumulative cost overwrites, so the entry lost 2.
+      L.acc("n", tokens(1, 1, 0, 0), 5, write("member", 1));
+      L.acc("n", tokens(1, 1, 0, 0), 3, write("agent", 1));
+      expect(L.entry("n").split!.startedBy.agent.costUSD).toBeCloseTo(-2, 10);
+      expectStartersMatchTotal("n");
     });
   });
 }
@@ -964,4 +1138,88 @@ describe("B2 editMessage -> fork session and its usage (Phase 1.4a)", () => {
       });
     });
   }
+});
+
+// Task fd6aaeff: a schedule run's turns are the schedule's, and the run's
+// ledger write takes the office calls its run token made.
+describe("B2 usage split of a schedule run", () => {
+  it("gives the run's turn to the schedule, with the run's office calls", async () => {
+    const turnTokens = {
+      inputTokens: 10,
+      outputTokens: 4,
+      cacheReadInputTokens: 200,
+      cacheCreationInputTokens: 30,
+    };
+    let runKey: string | null = null;
+    const fake = new FakeBackend({
+      session: {
+        onSend: (_t, _a, session) => {
+          // After runCronjobNow returned the run's id.
+          setTimeout(() => {
+            noteOfficeCall(runKey!, "agents.discovery");
+            noteOfficeCall(runKey!, "agents.sendMessage");
+            session.push({
+              kind: "turn_completed",
+              status: "completed",
+              usage: turnTokens,
+              cost: 0.3,
+            });
+          }, 0);
+        },
+      },
+    });
+    activeFakes.push(fake);
+    const mgr = createCronjobManager({
+      resolveBackend: () => fake,
+      resolveEnv: () => ({}),
+      resolveEnvironmentKey: () => "test-environment",
+      resolveEnvironmentRevision: () => "test-revision",
+      resolveUser: () => undefined,
+      persistence: {
+        ...makeFakeCronPersistence(),
+        loadRunSessionsMap,
+        accumulateRunSessionUsage,
+      },
+      clock: { now: () => 1_000_000 },
+      scheduler: {
+        setTimeout: (() => 0) as unknown as typeof setTimeout,
+        clearTimeout: () => {},
+        setInterval: (() => 0) as unknown as typeof setInterval,
+        clearInterval: () => {},
+      },
+      renderMemoryForPrompt: () => null,
+    });
+    const job = mgr.addCronjob({
+      name: "SplitJob",
+      schedule: { type: "interval", minutes: 60 },
+      prompt: "do the thing",
+      cwd: STATE_ROOT,
+      agentType: "claude",
+      modelFamily: "opus",
+      effort: "medium",
+      permissionMode: "bypassPermissions",
+      username: "Nil",
+    });
+    const run = mgr.runCronjobNow(job.id, "Nil")!;
+    runKey = runOfficeCallKey(job.id, run.id);
+    let done: CronjobRun | undefined;
+    for (let i = 0; i < 400 && done === undefined; i++) {
+      const found = mgr.findRun(job.id, run.id);
+      if (found?.status === "completed") done = found;
+      else await Bun.sleep(5);
+    }
+    expect(done?.status).toBe("completed");
+    const sid = done!.currentSessionId ?? done!.rootSessionId;
+    const split = loadRunSessionsMap(job.id, run.id)[sid]?.split;
+    const zero = { in: 0, out: 0, costUSD: 0 };
+    expect(split?.startedBy).toEqual({
+      member: zero,
+      agent: zero,
+      schedule: { in: 240, out: 4, costUSD: 0.3 },
+      outside: zero,
+      office: zero,
+    });
+    expect(split?.officeCalls).toBe(2);
+    expect(split?.agentMessageCalls).toBe(1);
+  });
 });

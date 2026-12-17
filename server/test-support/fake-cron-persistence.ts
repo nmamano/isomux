@@ -60,7 +60,7 @@ export function makeFakeCronPersistence(): CronPersistence {
     persistRunSessionFork: () => {},
     rollRunSessionUsageOnResume: () => {},
     setRunRestoredResumeCost: () => {},
-    accumulateRunSessionUsage: () => {},
+    accumulateRunSessionUsage: () => true,
     appendRunLog: () => true,
     loadRunLog: () => [],
     loadRunLogWithAncestors: () => [],

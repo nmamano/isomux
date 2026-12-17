@@ -21,6 +21,7 @@ import { startTestServer, type TestServer } from "./harness.ts";
 import { FakeBackend } from "./fake-backend.ts";
 import { getUserByName } from "../users.ts";
 import { getAgentTokenRaw } from "../identity/tokens.ts";
+import { takeOfficeCalls } from "../usage-split.ts";
 import { writeRoutes } from "../whatsapp/routes-store.ts";
 import { openChatLog } from "../whatsapp/chat-log.ts";
 import { API_ROUTES } from "../routes/table.ts";
@@ -1007,6 +1008,7 @@ describe("/mcp for an agent below Standard", () => {
       200,
     );
     const client = await connect(o, tokenOf(agent.id));
+    takeOfficeCalls(agent.id);
 
     const created = toolJson<TaskItem>(
       await call(client, "create_task", { title: "Reply to the vendor" }),
@@ -1075,6 +1077,13 @@ describe("/mcp for an agent below Standard", () => {
       .flatMap((s) => s.sent.map((m) => m.text))
       .find((text) => text.includes("ping"))!;
     expect(received).toContain(`(agent id: ${agent.id}`);
+
+    // Task fd6aaeff: each tool call above is an office call of the agent for
+    // the usage split, and send_message a message, though no request of the
+    // agent reached the front door.
+    const calls = takeOfficeCalls(agent.id);
+    expect(calls.agentMessageCalls).toBe(1);
+    expect(calls.officeCalls).toBeGreaterThanOrEqual(8);
   });
 });
 

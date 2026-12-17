@@ -61,6 +61,7 @@ async function main() {
         prior: opt(l.prior, u),
         base: opt(l.base, num),
         lastId: opt(l.lastId, str),
+        split: opt(l.split, u),
       });
     const ledgers = (m: Record<string, Ledger>): TlaValue =>
       rec(

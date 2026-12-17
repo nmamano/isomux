@@ -1,4 +1,5 @@
 import type { AuditEntry } from "../shared/audit.ts";
+import { addUsage, EMPTY_USAGE, withDemoSplits } from "./demo-usage-split.ts";
 import { normalizeEmail } from "../shared/member-email.ts";
 import { skillFileProblem } from "../shared/skill-validation.ts";
 import { nextScheduledFire } from "../shared/schedule-next-fire.ts";
@@ -4655,24 +4656,6 @@ const DEMO_AGENT_USAGE: Record<
   },
 };
 
-const EMPTY_USAGE: UsageBucketWire = {
-  totalIn: 0,
-  cacheRead: 0,
-  cacheCreation: 0,
-  totalOut: 0,
-  costUSD: 0,
-};
-
-function addUsage(a: UsageBucketWire, b: UsageBucketWire): UsageBucketWire {
-  return {
-    totalIn: a.totalIn + b.totalIn,
-    cacheRead: a.cacheRead + b.cacheRead,
-    cacheCreation: a.cacheCreation + b.cacheCreation,
-    totalOut: a.totalOut + b.totalOut,
-    costUSD: Number((a.costUSD + b.costUSD).toFixed(2)),
-  };
-}
-
 function demoUsageReport(): UsageReportWire {
   const snapshot = state.getState();
   const agents = snapshot.agents
@@ -4732,7 +4715,7 @@ function demoUsageReport(): UsageReportWire {
     (sum, job) => addUsage(sum, job.lifetime),
     EMPTY_USAGE,
   );
-  return {
+  return withDemoSplits({
     scoped: false,
     agents,
     rooms,
@@ -4741,7 +4724,7 @@ function demoUsageReport(): UsageReportWire {
       session: agentSession,
       lifetime: addUsage(agentLifetime, cronLifetime),
     },
-  };
+  });
 }
 
 const DEMO_STORAGE_CATEGORIES: StorageUsageWire["categories"] = [
