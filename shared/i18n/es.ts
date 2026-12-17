@@ -3358,6 +3358,7 @@ Cosas que puedes hacer por él:
   "logView.attachUploading": "subiendo…",
   "logView.attachFiles": "Adjuntar archivos",
   "logView.scrollToBottom": "Ir al final",
+  "logView.lastConversation": "Última conversación: {title} ›",
   "logView.previousConversation": "De la conversación anterior: {title} ›",
   "logView.sessionReadBanner": "{title} · {when} · El agente ya no la ve.",
   "logView.sessionReadBack": "Volver a la conversación del agente",

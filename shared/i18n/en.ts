@@ -3256,6 +3256,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "logView.attachUploading": "uploading…",
   "logView.attachFiles": "Attach files",
   "logView.scrollToBottom": "Scroll to bottom",
+  "logView.lastConversation": "Last conversation: {title} ›",
   "logView.previousConversation": "From the previous conversation: {title} ›",
   "logView.sessionReadBanner":
     "{title} · {when} · The agent no longer sees it.",

@@ -3359,6 +3359,7 @@ Coses que pots fer per ell:
   "logView.attachUploading": "pujant…",
   "logView.attachFiles": "Adjunta fitxers",
   "logView.scrollToBottom": "Ves al final",
+  "logView.lastConversation": "Última conversa: {title} ›",
   "logView.previousConversation": "De la conversa anterior: {title} ›",
   "logView.sessionReadBanner": "{title} · {when} · L'agent ja no la veu.",
   "logView.sessionReadBack": "Torna a la conversa de l'agent",

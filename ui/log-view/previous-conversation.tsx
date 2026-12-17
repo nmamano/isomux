@@ -5,7 +5,7 @@
 
 import { useEffect, useMemo, useRef } from "react";
 import { sessionResumeLabel } from "../../shared/session-label.ts";
-import { sessionTime } from "../../shared/i18n/time.ts";
+import { formatDateTime } from "../../shared/i18n/time.ts";
 import type { SessionInfo } from "../../shared/types.ts";
 import { useHideAgentMessages } from "../hooks/useHideAgentMessages.ts";
 import { useHideToolCalls } from "../hooks/useHideToolCalls.ts";
@@ -191,7 +191,9 @@ export function SessionReadView({
         <span style={{ flex: 1, minWidth: 160 }}>
           {t("logView.sessionReadBanner", {
             title,
-            when: session ? sessionTime(language, session.lastModified) : "",
+            when: session
+              ? formatDateTime(language, session.lastModified, "dateTime")
+              : "",
           })}
         </span>
         <button

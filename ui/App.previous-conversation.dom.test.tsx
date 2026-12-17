@@ -3,11 +3,17 @@
 // after a handoff; a click opens that session in the same pane, read only,
 // through open_log with its sessionId, and the read view links on to the
 // session before it. The ways back: ui/App.previous-conversation-back.dom.test.tsx.
+// The link alone reads as the last conversation; only the carried reply's
+// label reads as a reply from the previous conversation (task 4a82563b).
 
 import { expect, it } from "bun:test";
 import { setUpDomTestFile } from "./test-support/dom.ts";
 
 setUpDomTestFile();
+
+const { translatorFor } = await import("../shared/i18n/translate.ts");
+const { formatDateTime } = await import("../shared/i18n/time.ts");
+const { t } = translatorFor("en");
 
 const {
   A,
@@ -40,7 +46,9 @@ it("a whole chat links to the previous conversation at the top; the link opens i
 
   const links = liveLinks(view);
   expect(links).toHaveLength(1);
-  expect(links[0].textContent).toContain(PAST.topic!);
+  expect(links[0].textContent).toBe(
+    t("logView.lastConversation", { title: PAST.topic! }),
+  );
   // At the top: before the chat's first entry.
   const first = view.container.querySelector('[data-log-entry-id="u-live"]');
   expect(first).not.toBeNull();
@@ -63,7 +71,13 @@ it("a whole chat links to the previous conversation at the top; the link opens i
   const read = readView(view)!;
   expect(read.textContent).toContain("content-u-past");
   expect(read.textContent).toContain("content-p1");
-  expect(read.textContent).toContain(PAST.topic!);
+  // The banner dates the session as the cards date their entries.
+  expect(read.textContent).toContain(
+    t("logView.sessionReadBanner", {
+      title: PAST.topic!,
+      when: formatDateTime("en", PAST.lastModified, "dateTime"),
+    }),
+  );
   // Read only: no edit button on its user message.
   expect(read.querySelectorAll("[data-edit-message]").length).toBe(0);
 
@@ -72,7 +86,9 @@ it("a whole chat links to the previous conversation at the top; the link opens i
     "[data-previous-conversation]",
   );
   expect(next.length).toBe(1);
-  expect(next[0].textContent).toContain(OLDER.topic!);
+  expect(next[0].textContent).toBe(
+    t("logView.lastConversation", { title: OLDER.topic! }),
+  );
   await click(next[0]);
   expect(readOpens(socket).map((c) => c.sessionId)).toEqual([
     PAST.sessionId,
@@ -96,7 +112,9 @@ it("after a handoff the carried reply's label is the link, with no second link",
   const links = liveLinks(view);
   expect(links).toHaveLength(1);
   expect(links[0].closest("[data-carried-reply]")).not.toBeNull();
-  expect(links[0].textContent).toContain(PAST.topic!);
+  expect(links[0].textContent).toBe(
+    t("logView.previousConversation", { title: PAST.topic! }),
+  );
   await click(links[0]);
   expect(readOpens(socket).map((c) => c.sessionId)).toEqual([PAST.sessionId]);
 });

@@ -14,8 +14,9 @@ export const PreviousConversationContext = createContext<{
   open: () => void;
 } | null>(null);
 
-/** The link line: alone at the top of a conversation, or as the carried
- *  reply's label (inline). */
+/** The link line. Alone at the top of a conversation it reads "Last
+ *  conversation"; as the carried reply's label (inline) it reads "From the
+ *  previous conversation". */
 export function PreviousConversationLink({
   title,
   onOpen,
@@ -51,7 +52,9 @@ export function PreviousConversationLink({
         whiteSpace: "nowrap",
       }}
     >
-      {t("logView.previousConversation", { title })}
+      {t(inline ? "logView.previousConversation" : "logView.lastConversation", {
+        title,
+      })}
     </button>
   );
 }

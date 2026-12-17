@@ -239,8 +239,7 @@ export function absoluteTime(
 }
 
 /**
- * When a session was last active, as the session menu and the read view of a
- * past session show it: today's sessions show the clock alone; older ones
+ * When a session was last active, as the session menu shows it: today's sessions show the clock alone; older ones
  * carry the day in front of it.
  */
 export function sessionTime(

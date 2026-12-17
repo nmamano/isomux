@@ -2992,6 +2992,7 @@ export const zh: Catalog = {
   "logView.attachUploading": "正在上传…",
   "logView.attachFiles": "添加附件",
   "logView.scrollToBottom": "滚动到底部",
+  "logView.lastConversation": "上一个对话：{title} ›",
   "logView.previousConversation": "来自上一个对话：{title} ›",
   "logView.sessionReadBanner": "{title} · {when} · 智能体已看不到它。",
   "logView.sessionReadBack": "返回智能体的对话",
