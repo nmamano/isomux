@@ -48,6 +48,13 @@ import {
 } from "./safety-policy-programs.ts";
 import { type XargsOption, xargsRuns } from "./xargs-input.ts";
 import { readerRuns } from "./safety-policy-unlisted.ts";
+import {
+  gitCallRefusal,
+  gitPayloads,
+  envVariables,
+  gitVariablePayloads,
+  gitVariableRefusal,
+} from "./safety-policy-git.ts";
 
 /** A short-option cluster carrying `c`, e.g. `-c`, `-lc`, `-ec`. */
 const SHELL_COMMAND_FLAG = /^-[A-Za-z]*c[A-Za-z]*$/;
@@ -207,7 +214,8 @@ export function shellDataStart(name: string, args: ShellWord[]): number | null {
  * - a wrapper's payload option (su -c, script -c, flock -c, env -S), sg's
  *   command and watch's words, joined;
  * - an awk program's literal command lines (system, print |, | getline);
- * - a perl -n loop operand that opens a command (`cmd|`, `|cmd`).
+ * - a perl -n loop operand that opens a command (`cmd|`, `|cmd`);
+ * - a git config value, alias or argument that runs a command (gitPayloads).
  */
 export function commandPayloads(
   cmd: EffectiveCommand,
@@ -244,12 +252,17 @@ export function commandPayloads(
   if (AWK_COMMANDS.includes(cmd.name)) return awkPayloads(args);
   if (cmd.name === "perl") return perlOpens(args).commands;
   if (cmd.name === "rsync") return rsyncPayloads(args);
+  if (cmd.name === "git") return gitPayloads(args, variables);
   const runs = readerRuns(cmd.name, args);
   if (runs.length) return readerRunPayloads(cmd.name, args, runs);
   const spec = WRAPPERS[cmd.name];
   if (!spec || !cmd.wrapper) return [];
   const parse = wrapperParse(cmd.name, args);
   const payloads: Payload[] = [];
+  // A value env gives a variable git runs, also in a find or xargs run.
+  if (cmd.name === "env")
+    for (const text of gitVariablePayloads(envVariables(args)))
+      payloads.push({ text, at: [] });
   for (const option of parse.options) {
     if (!spec.payload?.includes(option.name) || !option.value) continue;
     let text = option.value.text;
@@ -468,6 +481,7 @@ function uncachedLinePayloads(line: string): LinePayloads {
           for (const value of variable.values) add(promptLines(value.text));
         }
   for (const payload of variables.arithmeticPayloads ?? []) add(payload);
+  gitVariablePayloads(variables).forEach(add);
   const aliases = new Map<string, string[]>();
   if (collectAliases(stripped, variables, aliases, 0)) unknown = true;
   if (aliases.size)
@@ -477,6 +491,31 @@ function uncachedLinePayloads(line: string): LinePayloads {
       else variants.forEach(add);
     }
   return { texts, unknown };
+}
+
+/**
+ * The reason a line gives git a command the check cannot read
+ * (gitCallRefusal, gitVariableRefusal), or null. Each git the line runs is
+ * read, also in its find and xargs runs.
+ */
+export function gitUnreadSetting(line: string): string | null {
+  const stripped = stripHeredocBodies(line);
+  const variables = valuesSetOnLine(lineVariables(stripped));
+  const own = gitVariableRefusal(variables);
+  if (own) return own;
+  const budget = findBudget();
+  for (const words of withNamesExpanded(stripped, parseCommands(stripped)))
+    for (const candidate of commandCandidates(words))
+      for (const run of withFindRuns(candidate, budget, variables)) {
+        const reason =
+          run.name === "git"
+            ? gitCallRefusal(run.args, variables)
+            : run.name === "env"
+              ? gitVariableRefusal(envVariables(run.args, variables))
+              : null;
+        if (reason) return reason;
+      }
+  return null;
 }
 
 /** The ${NAME@P} references in text, also those nested in another

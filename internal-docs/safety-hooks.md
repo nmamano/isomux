@@ -18,6 +18,7 @@ The policy's one entry point is `server/safety-policy.ts` (`evaluateProposedActi
 - `safety-policy-scripted.ts`: the grammars of sqlite3, patch and git apply, which write what their text names.
 - `safety-policy-writers.ts`: the one registry of those grammars, by program name, that every check reads.
 - `safety-policy-programs.ts`: what each program reads and writes, by its options.
+- `safety-policy-git.ts`: the command lines git runs from a config value, a variable or an argument (`core.pager`, `GIT_PAGER`, `rebase -x`).
 - `safety-policy-payloads.ts`: code a line runs from text (`eval`, `trap`, `source`, `-c`, aliases, `find -exec`).
 - `safety-policy-rules.ts`: secrets, process environments, tunnels, the admin socket, process kills, systemd units, destructive git and rm.
 - `safety-policy-bash.ts`: the Bash check, which applies the rules to each command of a line.

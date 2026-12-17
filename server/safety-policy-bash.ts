@@ -109,6 +109,7 @@ import {
   commandPayloads,
   findBudget,
   findRunsPastCap,
+  gitUnreadSetting,
   linePayloads,
   literal,
   POSIX_SHELLS,
@@ -2626,6 +2627,8 @@ function checkBashCommand(
   // the flag again so that no check order can let a cut walk through.
   if (memo?.pastWalkCap) return denyShellPath("{}", true);
   // Last, so that a check that reads the line gives its own reason first.
+  const gitReason = commandLines(command).map(gitUnreadSetting).find(Boolean);
+  if (gitReason) return denyMessage(gitReason, command);
   if (commandLines(command).some((line) => linePayloads(line).unknown))
     return denyUnreadValue(command);
   return allow();

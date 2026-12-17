@@ -140,7 +140,9 @@ describe("text that the shell history builds fails closed", () => {
     "fc",
     "fc -1",
     "FCEDIT='rm -rf' fc -1",
-    "EDITOR='rm -rf' fc -1",
+    // EDITOR is a line the check reads (task 4261846f); fc still fails
+    // closed with an editor that passes as a line.
+    "EDITOR='sed -i s/a/b/' fc -1",
     // -s and -e - run text also with -l.
     "fc -l -s",
     "fc -s -l",
