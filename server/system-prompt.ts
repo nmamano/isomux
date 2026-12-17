@@ -86,7 +86,7 @@ export function processIsolationPromptLine(form: IsolationForm | null): string {
 // engines' own date notices and `date` already read TZ; this line covers the
 // times the agent says and the UTC times the office API returns.
 function timeZoneLine(timeZone: string): string {
-  return ` Your time zone is ${timeZone}; convert UTC times from the office API to it.`;
+  return ` Your time zone is ${timeZone}: say dates and times in it, and convert UTC times from the office API to it.`;
 }
 
 export function buildSystemPrompt(

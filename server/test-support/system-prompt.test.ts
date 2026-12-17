@@ -1106,3 +1106,40 @@ describe("an agent whose manager has their own OS user", () => {
     expect(hits).toEqual([]);
   });
 });
+
+// Task 81b83496 (Nil, 2026-12-17, at the sign-off of f0a2e8c3): a prompt trim
+// cut "say dates and times in it" from the time zone line, and Nil asked for
+// it back. The agent gives the times it says in the manager's zone, not only
+// the UTC times it reads from the office API.
+describe("system prompt time zone line", () => {
+  it("tells every engine to say dates and times in the session's zone", () => {
+    const zone = "Pacific/Auckland";
+    for (const engine of ["claude", "codex", "opencode"] as const) {
+      const prompt = buildSystemPrompt(
+        "A1",
+        "agent-1",
+        "Test Room",
+        "room-1",
+        null,
+        null,
+        null,
+        "Nil",
+        null,
+        false,
+        null,
+        engine,
+        null,
+        true,
+        null,
+        false,
+        zone,
+      );
+      const line = prompt.split(/(?<=\.)\s+/).filter((s) => s.includes(zone));
+      expect([engine, line.length]).toEqual([engine, 1]);
+      expect([engine, /\bdates and times\b/.test(line[0])]).toEqual([
+        engine,
+        true,
+      ]);
+    }
+  });
+});
