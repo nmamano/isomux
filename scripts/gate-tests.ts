@@ -155,6 +155,8 @@ export const NOT_WHOLE_TREE: Record<string, string> = {
   "server/folder-files.test.ts": "folder-files.ts globs in a temp folder",
   "server/safety-policy-xargs.test.ts":
     "names `git ls-files` only as a command the safety hook classifies",
+  "server/safety-policy-unlisted.test.ts":
+    "names `git ls-files` only as a command the safety hook classifies",
   "server/test-support/agent-manager.di.test.ts":
     "globs the logs of a temp state root",
   "server/test-support/agent-manager.opencode.live.test.ts":

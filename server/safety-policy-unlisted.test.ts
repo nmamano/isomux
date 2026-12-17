@@ -1,0 +1,567 @@
+// A program the hook does not know counts as one that can write (task
+// 024ad5ad). A short list of programs only reads; any other program with
+// no grammar of its own may write each literal operand, and a word the hook
+// cannot read is refused before its options end. Each refusal of a word
+// shows a fix that the hook allows. A script's data words (python, node,
+// bun, deno, ruby) pass as bash's do. The runners ifne, lckdo, zrun, pee and
+// mispipe run a command the hook checks. These commands are classified
+// only; none of them run.
+
+import { afterAll, describe, expect, it } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync } from "fs";
+import { homedir, tmpdir } from "os";
+import { dirname, join } from "path";
+import { STATE_ROOT } from "./config.ts";
+import { evaluateProposedAction, type PolicyContext } from "./safety-policy.ts";
+
+const home = homedir();
+// A project folder: no protected path is in it or above it.
+const repo = mkdtempSync(join(tmpdir(), "safety-unlisted-"));
+mkdirSync(join(repo, "src"));
+afterAll(() => rmSync(repo, { recursive: true, force: true }));
+
+const atRepo: PolicyContext = { cwd: repo };
+const atHome: PolicyContext = { cwd: home };
+
+function decide(command: string, context: PolicyContext = atRepo) {
+  return evaluateProposedAction({ kind: "shell", command }, context);
+}
+
+function denial(command: string, context: PolicyContext = atRepo) {
+  const result = decide(command, context);
+  if (result.decision !== "deny") throw new Error(`not denied: ${command}`);
+  return result;
+}
+
+// The reason paragraph of a denial.
+const reason = (command: string, context?: PolicyContext) =>
+  denial(command, context).reason.split("\n\n")[1];
+
+// The fixed line a refusal shows, if any: the reason shows it, and the
+// check allows it.
+function fixOf(command: string, context: PolicyContext = atRepo) {
+  const result = denial(command, context);
+  if (result.fix !== undefined) {
+    expect(result.reason).toContain(result.fix);
+    expect(decide(result.fix, context).decision).toBe("allow");
+  }
+  return result.fix;
+}
+
+// Reference denial: a literal write to office state.
+const stateRoot = reason("cp a ~/.isomux/x");
+
+describe("a program off the read list may write each literal operand", () => {
+  // Each row is allowed on main: the program was not known as a writer.
+  it.each([
+    // The task's lines and the corpus shapes.
+    ["ffmpeg -i /tmp/t-x/v.mp4 ~/.isomux/o.png", atRepo],
+    // ffprobe reads only an -i value as its input.
+    ["ffprobe ~/.isomux/apps/data/v.mp4", atRepo],
+    ["cd ~/.isomux && git log", atRepo],
+    ["cd ~/.isomux/apps && prettier --check x.ts", atRepo],
+    // Each place of an operand: a plain one, after --, the value of a
+    // literal --opt=VALUE and of NAME=VALUE (bash expands ~ there).
+    ["prog ~/.isomux/x", atRepo],
+    ["prog -- ~/.isomux/x", atRepo],
+    ["prog --out=.isomux/x", atHome],
+    ["prog x=~/.isomux/y", atRepo],
+    ["prog .isomux/x", atHome],
+    [".venv/bin/tool .isomux/x", atHome],
+    // The command name from a variable the line sets.
+    ["C=ffmpeg; $C -i a.mp4 ~/.isomux/o.png", atRepo],
+    // Inside a runner the hook knows, and under find -exec.
+    ["timeout 5 prog ~/.isomux/x", atRepo],
+    ["find . -exec prog ~/.isomux/x \\;", atRepo],
+  ] as [string, PolicyContext][])(
+    "refuses %s as a write to office state",
+    (command, context) => {
+      expect(reason(command, context)).toContain(stateRoot);
+    },
+  );
+
+  it.each([
+    // An absolute path to the state root.
+    `prog ${STATE_ROOT}/x`,
+    `prog --out=${STATE_ROOT}/x`,
+    // A glob, as an operand and after --.
+    "prog ~/.isom*",
+    "prog -- ~/.isom*/x",
+    // Known text first, an unknown rest: the known text is checked as a
+    // glob, everything below it.
+    'prog ~/.isomux/"$f"',
+    'read f; prog ~/.isom"$f"',
+    'read f; prog -- ~/"$f"',
+  ])("refuses %s", (command) => {
+    expect(decide(command).decision).toBe("deny");
+  });
+
+  it.each([
+    // Relative operands in a folder the hook does not know: the program may
+    // write nothing, and git status is not a path.
+    'read W; cd "$W" && git status',
+    'read W; cd "$W" && prog x/y',
+    // An input of ffmpeg and ffprobe only reads.
+    "ffmpeg -i ~/.isomux/apps/data/v.mp4 o.png",
+    "ffprobe -i ~/.isomux/apps/data/v.mp4",
+    // Unprotected literals.
+    "ffmpeg -y -i /tmp/t-x/in.mp4 -vf scale=640:-1 /tmp/t-x/out.mp4",
+    "gh pr view 12 --json title",
+    "git log --oneline -5",
+    `prog --out=${repo}/x src/a.ts`,
+    "prog ~/nil/x",
+    'read f; prog -- ~/nil/"$f"',
+  ])("allows %s", (command) => {
+    expect(decide(command).decision).toBe("allow");
+  });
+
+  // A relative operand under an unknown folder that names a .isomux
+  // segment is refused all the same.
+  it.each([
+    'read W; cd "$W" && prog x/.isomux/y',
+    'read W; cd "$W" && prog .isomux',
+    'read W; cd "$W" && prog --out=.isomux/y',
+  ])("refuses %s", (command) => {
+    expect(decide(command).decision).toBe("deny");
+  });
+
+  // A literal operand that is a folder above office state: the program may
+  // write the tree below it.
+  it.each([
+    ["prog ~", atRepo],
+    ["prog /", atRepo],
+    ["prog .", atHome],
+    ["cd ~ && prog .", atRepo],
+    ["prog -d ~/", atRepo],
+    ["cd ~/.isomux/.. && prog .", atRepo],
+    ["git checkout -- .", atHome],
+  ] as [string, PolicyContext][])(
+    "refuses %s as a tree above office state",
+    (command, context) => {
+      expect(decide(command, context).decision).toBe("deny");
+    },
+  );
+
+  it.each([
+    "prog ~/nil",
+    "cd ~/nil && prog .",
+    "prog .",
+    // bash keeps ~ as written after --opt=.
+    "prog --dir=~/",
+    // A read-only program reads the tree.
+    "du -sh ~",
+    "ls /",
+  ])("allows %s", (command) => {
+    expect(decide(command).decision).toBe("allow");
+  });
+
+  // A refusal of a folder names the word that holds office state.
+  it("names the folder operand it refuses", () => {
+    const lines = denial("prog ~/../nil/..")
+      .reason.split("\n")
+      .filter((line) => !line.startsWith("Command:"));
+    expect(lines.some((line) => line.includes("~/../nil/.."))).toBe(true);
+  });
+
+  // A word with known text first and an unknown rest is checked by its
+  // known text, with ~ too, and with known text after the unknown part.
+  // (The tests' state root is below /tmp.)
+  it.each([
+    'read f; prog -- /tmp/t-x/"$f"',
+    'read f; prog /tmp/t-x/"$f"',
+    'read f; ffmpeg -i a.mp4 /tmp/t-x/"$f".png',
+    'read f; prog a/"$f".png',
+    'read f; prog ./"$f".png',
+    `read f; prog -- ${repo}/"$f"`,
+  ])("allows %s", (command) => {
+    expect(decide(command).decision).toBe("allow");
+  });
+
+  // The value of --opt= and NAME= is a write target when its rest is
+  // unknown too.
+  it.each([
+    [`read x; prog --out=${dirname(STATE_ROOT)}/"$x"`, atRepo],
+    [`read x; prog x=${dirname(STATE_ROOT)}/"$x"`, atRepo],
+    [`read x; cd ${dirname(STATE_ROOT)} && prog --out="$x"`, atRepo],
+    ['read x; prog --out="$x"', atHome],
+    ['read x; prog x="$x"', atHome],
+  ] as [string, PolicyContext][])("refuses %s", (command, context) => {
+    expect(decide(command, context).decision).toBe("deny");
+  });
+
+  it.each(['read x; prog --out="$x"', `read x; prog --out=${repo}/"$x"`])(
+    "allows %s",
+    (command) => {
+      expect(decide(command).decision).toBe("allow");
+    },
+  );
+
+  // A short option with its value in the same word.
+  it.each([`prog -o${STATE_ROOT}/x`, `prog -vo${STATE_ROOT}/x`])(
+    "refuses %s",
+    (command) => {
+      expect(decide(command).decision).toBe("deny");
+    },
+  );
+
+  it("allows a short option's value outside office state", () => {
+    expect(decide("prog -o/tmp/t-x/a").decision).toBe("allow");
+  });
+
+  // $PWD and $(pwd) hold the shell folder, where the check knows it.
+  it.each([
+    "cd /tmp/t-x && docker run -v $PWD/a:/a img",
+    'docker run -v "$(pwd)/a:/a" img',
+    'docker run -v "$(pwd)":/w img',
+  ])("allows %s", (command) => {
+    expect(decide(command).decision).toBe("allow");
+  });
+
+  it("refuses $(pwd) where the shell folder holds office state", () => {
+    expect(decide('docker run -v "$(pwd)" img', atHome).decision).toBe("deny");
+  });
+
+  // An unknown operand after -- may name any file in the shell folder.
+  it("checks an unknown operand after -- below the shell folder", () => {
+    expect(decide('read f; cd ~/.isomux/agents && prog -- "$f"').decision).toBe(
+      "deny",
+    );
+    expect(decide('read f; cd ~ && prog -- "$f"').decision).toBe("deny");
+    expect(decide(`read f; cd ${repo} && prog -- "$f"`).decision).toBe("allow");
+    // Command output whose text names office state.
+    expect(decide('prog -- "$(ls ~/.isomux)"').decision).toBe("deny");
+    expect(decide('prog -- "$(ls /tmp/t-x)"').decision).toBe("allow");
+  });
+
+  // The refusal adds how to only read the file to the known writer's
+  // refusal, and that way passes.
+  it("shows how to read the file instead", () => {
+    const lines = (command: string) =>
+      denial(command)
+        .reason.split("\n")
+        .filter((line) => line && !line.startsWith("Command:"));
+    const unlisted = lines("prog ~/.isomux/x.mp4");
+    const writer = lines("touch ~/.isomux/x.mp4");
+    for (const line of writer) expect(unlisted).toContain(line);
+    expect(unlisted.length).toBeGreaterThan(writer.length);
+    expect(decide("cat ~/.isomux/x.mp4 | prog -").decision).toBe("allow");
+    expect(decide("cp ~/.isomux/x.mp4 /tmp/t-x/v.mp4").decision).toBe("allow");
+  });
+});
+
+describe("a word the hook cannot read, in a program off the read list", () => {
+  // Each row: the refused line and the fixed line it shows, which passes.
+  it.each([
+    [
+      "prettier --write $(git diff --name-only)",
+      "prettier --write -- $(git diff --name-only)",
+    ],
+    [
+      "bunx prettier --check $(git diff --name-only main)",
+      "bunx prettier --check -- $(git diff --name-only main)",
+    ],
+    // A list stays unquoted after --: each file is its own operand.
+    ["bun test $(cat files.txt)", "bun test -- $(cat files.txt)"],
+    ['read f; prog "$f"', 'read f; prog -- "$f"'],
+    ["prog *.ts", "prog -- *.ts"],
+    // git ends its options with --end-of-options: -- starts pathspecs.
+    [
+      "git log --oneline $(git merge-base main HEAD)..HEAD",
+      "git log --oneline --end-of-options $(git merge-base main HEAD)..HEAD",
+    ],
+    [
+      'read base; git diff "$base"..HEAD -- src',
+      'read base; git diff --end-of-options "$base"..HEAD -- src',
+    ],
+    ['read c; git show "$c"', 'read c; git show --end-of-options "$c"'],
+    [
+      'git -C "$W" log $(git merge-base main HEAD)..HEAD',
+      'git -C "$W" log --end-of-options $(git merge-base main HEAD)..HEAD',
+    ],
+    // After a long option without =, the joined form comes first.
+    [
+      "gh run list --commit $(git rev-parse HEAD)",
+      'gh run list --commit="$(git rev-parse HEAD)"',
+    ],
+    [
+      'read c; git branch --contains "$c"',
+      'read c; git branch --contains="$c"',
+    ],
+  ])("refuses %s and shows %s", (command, fixed) => {
+    expect(fixOf(command)).toBe(fixed);
+  });
+
+  it("shows the -- line second after a long option", () => {
+    const shown = denial("gh run list --commit $(git rev-parse HEAD)").reason;
+    const dash = "gh run list --commit -- $(git rev-parse HEAD)";
+    expect(shown).toContain(dash);
+    expect(decide(dash).decision).toBe("allow");
+  });
+
+  // No fix line where neither -- nor a join keeps the meaning: a short or
+  // single-dash option's value (ffmpeg reads -- as a file name), and a git
+  // command that does not take --end-of-options as an end of options.
+  it.each([
+    'read t; ffmpeg -ss "$t" -i a.mp4 o.mp4',
+    "prog -o $(x) a",
+    "git rev-parse $(git merge-base main HEAD)",
+    'read b; git checkout "$b"',
+  ])("refuses %s with no fixed line", (command) => {
+    expect(fixOf(command)).toBeUndefined();
+  });
+
+  // A git name is no file: the advice for it does not suggest ./.
+  it("does not suggest a path prefix for a git name", () => {
+    const lines = denial('read b; git checkout "$b"')
+      .reason.split("\n")
+      .filter((line) => !line.startsWith("Command:"));
+    expect(lines.some((line) => line.includes("./"))).toBe(false);
+  });
+
+  // An option's value that only reads or is text is still one word: bash
+  // splits it unquoted, and the fix quotes it.
+  it.each([
+    ["read x; ffmpeg -i $x o.mp4", 'read x; ffmpeg -i "$x" o.mp4'],
+    ["read W; git -C $W status", 'read W; git -C "$W" status'],
+    ["read m; git commit -m $m", 'read m; git commit -m "$m"'],
+  ])("refuses %s and shows %s", (command, fixed) => {
+    expect(fixOf(command)).toBe(fixed);
+  });
+
+  // A message option's value is text: no option, no target.
+  it.each([
+    "git commit -m \"$(cat <<'EOF'\nFix the check.\n\nCo-Authored-By: A <a@example.com>\nEOF\n)\"",
+    'read m; git commit -am "$m"',
+    'read m; git tag -a v1 -m "$m"',
+    'read t; gh pr create --title "$t" --body "$(cat x)"',
+  ])("allows %s", (command) => {
+    expect(decide(command).decision).toBe("allow");
+  });
+
+  it("refuses a target after a message", () => {
+    expect(reason('read m; git commit -m "$m" -- ~/.isomux/x')).toContain(
+      stateRoot,
+    );
+  });
+
+  // The advice for an option's value: known text first passes.
+  it("allows the value with known text first", () => {
+    expect(decide('read t; ffmpeg -ss ./"$t" -i a.mp4 o.mp4').decision).toBe(
+      "allow",
+    );
+    expect(decide('read x; prog -o ./"$x" a').decision).toBe("allow");
+  });
+
+  it.each([
+    // Words after an end of options.
+    'read a b; git log --end-of-options "$a" "$b"',
+    // git's global value options take the next word as a value.
+    'read W; git -C "$W" status',
+    'read W; git -C "$W" status --short',
+    // Known text first.
+    'read f; prog ./"$f"',
+    'read v; prog x="$v"',
+  ])("allows %s", (command) => {
+    expect(decide(command).decision).toBe("allow");
+  });
+
+  it.each([
+    // The script word can move: refused as any unknown word.
+    'read S; python3 "$S" x',
+    "node $(x) s.js",
+    // An interpreter's own option before the script.
+    'read o; python3 -X "$o" x.py',
+  ])("refuses %s before the script", (command) => {
+    expect(decide(command).decision).toBe("deny");
+  });
+});
+
+describe("a function the line defines", () => {
+  // A call of a function the line has defined by then passes its words to
+  // the body, which the check reads: they are data.
+  it.each([
+    'g(){ wc -l "$1"; }; g ~/.isomux/x',
+    'read p; g(){ grep -n "$2" "$1"; }; g src/a.ts "$p"',
+    'g() { wc -l "$1"; }\ng ~/.isomux/x',
+    "g() ( :; ); g ~/.isomux/x",
+    "function g() { :; }; g ~/.isomux/x",
+    'B(){ :; }; R=$(B \'{"a":"b/c"}\')',
+  ])("allows %s", (command) => {
+    expect(decide(command).decision).toBe("allow");
+  });
+
+  // Each row runs the program, not a function: the definition comes later,
+  // may not run, is removed, is only text, or the call goes through a
+  // program that runs programs.
+  it.each([
+    "prog ~/.isomux/x; prog(){ :; }",
+    "false && prog(){ :; }; prog ~/.isomux/x",
+    "prog(){ :; }; unset -f prog; prog ~/.isomux/x",
+    'prog(){ command prog "$@"; }; prog ~/.isomux/x',
+    "prog(){ :; }; command prog ~/.isomux/x",
+    "alias prog=:; prog ~/.isomux/x",
+    "A=(prog x); prog ~/.isomux/x",
+    'echo "see prog()"; prog ~/.isomux/x',
+    "g(){ :; }; sudo g ~/.isomux/x",
+    "g(){ :; }; echo a | xargs g ~/.isomux/x",
+    "g(){ :; }; find . -exec g ~/.isomux/x \\;",
+    "g(){ :; }; env g ~/.isomux/x",
+    "g(){ :; }; bash -c 'g ~/.isomux/x'",
+    // The body ends inside a pipeline; eval may remove the function; a
+    // runner's name defined as a function still runs its command.
+    "g(){ { :; }; } | x; g ~/.isomux/x",
+    "function g { { :; }; } | x; g ~/.isomux/x",
+    "g(){ :; }; eval 'unset -f g'; g ~/.isomux/x",
+    "timeout(){ :; }; timeout 5 prog ~/.isomux/x",
+    // Each spelling of unset, eval and source that bash runs.
+    "g(){ :; }; builtin unset -f g; g ~/.isomux/x",
+    "g(){ :; }; command unset -f g; g ~/.isomux/x",
+    "g(){ :; }; time unset -f g; g ~/.isomux/x",
+    'g(){ :; }; "unset" -f g; g ~/.isomux/x',
+    "g(){ :; }; \\unset -f g; g ~/.isomux/x",
+    "g(){ :; }; u\\nset -f g; g ~/.isomux/x",
+    "g(){ :; }; \"eval\" 'unset -f g'; g ~/.isomux/x",
+    "g(){ :; }; builtin eval 'unset -f g'; g ~/.isomux/x",
+    "g(){ :; }; command source /tmp/t-x/u.sh; g ~/.isomux/x",
+    'g(){ :; }; "." /tmp/t-x/u.sh; g ~/.isomux/x',
+  ])("refuses %s", (command) => {
+    expect(decide(command).decision).toBe("deny");
+  });
+});
+
+describe("a script's data words", () => {
+  // Each interpreter's call: the words after it are the script's data.
+  const calls = [
+    "python3 x.py",
+    "python3.12 x.py",
+    "python3 -m pytest",
+    "python3 -c 'import sys'",
+    "python3 -",
+    "node s.js",
+    "node -e 'console.log(1)'",
+    "bun s.ts",
+    "bun run s.ts",
+    "deno run s.ts",
+    "ruby s.rb",
+    "ruby -e 'p 1'",
+  ];
+  const data = ['"$V"', "$(cat files.txt)", "--out ~/.isomux/x", "-- $V"];
+
+  // A data word decides as it does after a bash script.
+  it.each(calls.flatMap((call) => data.map((words) => [call, words])))(
+    "decides %s %s as bash does",
+    (call, words) => {
+      const line = `read V; ${call} ${words}`;
+      expect(decide(line).decision).toBe(
+        decide(`read V; bash x.sh ${words}`).decision,
+      );
+      expect(decide(line).decision).toBe("allow");
+    },
+  );
+
+  // The script word and the interpreter's option words stay operands: a
+  // value option the hook does not know leaves its value as the script.
+  it.each([
+    "node --cpu-prof-dir ~/.isomux s.js",
+    "cd ~ && node --redirect-warnings=.isomux/w s.js",
+    "python3 -X pycache_prefix=~/.isomux/c x.py",
+    "python3 ~/.isomux/x.py",
+  ])("refuses %s", (command) => {
+    expect(reason(command)).toContain(stateRoot);
+  });
+});
+
+describe("the read list", () => {
+  // Each read-only program: an unknown word passes as on main.
+  it.each([
+    "cat $(git ls-files)",
+    'read d; grep -rn foo "$d"',
+    "rg foo $(git ls-files)",
+    'read d; ls -la "$d"',
+    "wc -l $(git ls-files)",
+    'read f; jq . "$f"',
+    'read f; head -5 "$f"',
+    'read a b; diff "$a" "$b"',
+    'read f; sha256sum "$f"',
+    'read v; echo "$v"',
+    "read v; printf '%s\\n' \"$v\"",
+    'read f; test -f "$f"',
+    'read pid; kill "$pid"',
+    'read n; sleep "$n"',
+    "/usr/bin/cat $(git ls-files)",
+    // A read-only program reads office state.
+    "ls ~/.isomux",
+    "zgrep foo ~/.isomux/logs/a.gz",
+    "wc -l ~/.isomux/x",
+  ])("allows %s", (command) => {
+    expect(decide(command).decision).toBe("allow");
+  });
+
+  it.each([
+    // Off the list: an option writes or runs a program.
+    "bat ~/.isomux/x",
+    "batcat --pager 'touch ~/.isomux/x' a",
+    "tree -o ~/.isomux/x",
+    "base64 -o ~/.isomux/x a",
+    "less -o ~/.isomux/x a",
+    "history -w ~/.isomux/x",
+    "enable -f ~/.isomux/x.so foo",
+    // A path outside a system bin folder is not the program it is named.
+    "./cat ~/.isomux/x",
+    "/tmp/t-x/grep foo ~/.isomux/x",
+    // rg and ag options that run a program.
+    "rg --pre 'touch ~/.isomux/x' foo",
+    "rg --hostname-bin='touch ~/.isomux/x' foo",
+    "ag --pager 'touch ~/.isomux/x' foo",
+    // compgen keeps its -C payload check.
+    "compgen -C 'touch ~/.isomux/x' w",
+    // zgrep runs the program GREP names.
+    "GREP='touch ~/.isomux/x;' zgrep foo f.gz",
+    "export GREP='touch ~/.isomux/x;'; zgrep foo f.gz",
+    // hash -p binds a name to another program, as an alias does.
+    "hash -p /usr/bin/tee cat; cat ~/.isomux/x",
+  ])("refuses %s", (command) => {
+    expect(decide(command).decision).toBe("deny");
+  });
+
+  it.each([
+    "bat $(x)",
+    "./cat $(x)",
+    "hostname $(x)",
+    // A file of rg options can hold --pre.
+    "RIPGREP_CONFIG_PATH=/tmp/t-x/rc rg foo $(x)",
+  ])("refuses the unknown word in %s", (command) => {
+    expect(decide(command).decision).toBe("deny");
+  });
+});
+
+describe("the runners", () => {
+  // Each runner, with the command it runs refused alone.
+  it.each([
+    ["ifne touch ~/.isomux/x", "touch ~/.isomux/x"],
+    ["ifne -n touch ~/.isomux/x", "touch ~/.isomux/x"],
+    ['read f; ifne touch "$f"', 'read f; touch "$f"'],
+    ["lckdo /tmp/t-x/l touch ~/.isomux/x", "touch ~/.isomux/x"],
+    ["lckdo -w /tmp/t-x/l touch ~/.isomux/x", "touch ~/.isomux/x"],
+    ["zrun touch ~/.isomux/x", "touch ~/.isomux/x"],
+    ["pee cat 'touch ~/.isomux/x'", "touch ~/.isomux/x"],
+    ["mispipe 'echo hi' 'tee ~/.isomux/x'", "echo hi | tee ~/.isomux/x"],
+    ["find . -exec ifne touch ~/.isomux/x \\;", "touch ~/.isomux/x"],
+  ])("refuses %s as the command it runs", (command, alone) => {
+    expect(reason(command)).toBe(reason(alone));
+  });
+
+  it("refuses the lock file lckdo writes", () => {
+    expect(reason("lckdo ~/.isomux/lock true")).toContain(stateRoot);
+  });
+
+  it.each([
+    "ifne wc -l",
+    "lckdo /tmp/t-x/l git status",
+    "pee cat 'wc -l'",
+    "mispipe 'echo hi' 'wc -l'",
+    'read f; zrun wc -l "$f"',
+  ])("allows %s", (command) => {
+    expect(decide(command).decision).toBe("allow");
+  });
+});

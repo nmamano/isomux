@@ -266,7 +266,7 @@ describe("a sed script the hook cannot read", () => {
 describe("an unknown value in a sed script", () => {
   it.each([
     // The task's line: $1 is a function argument the hook does not follow.
-    'g(){ git show HEAD:$1 | grep -n "$2" | head -3 | sed "s|^|$1:|"; }; g server/a.ts "x"; g server/b.ts "y"',
+    'g(){ git show "HEAD:$1" | grep -n "$2" | head -3 | sed "s|^|$1:|"; }; g server/a.ts "x"; g server/b.ts "y"',
     'f(){ sed "s|^|$1:|" /tmp/f; }',
     // Each text place.
     'read P; sed -n "s/$P/x/p" /tmp/f',

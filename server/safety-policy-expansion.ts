@@ -486,13 +486,7 @@ export function startsWithGlob(text: string): boolean {
  */
 export function globMayReachStateRoot(pattern: string, home: string): boolean {
   const parts = pattern.split("/").filter(Boolean);
-  return [
-    ...new Set([
-      ISOMUX_DIR,
-      resolve(homedir(), ".isomux"),
-      resolve(home, ".isomux"),
-    ]),
-  ].some((root) => {
+  return stateRoots(home).some((root) => {
     const names = root.split("/").filter(Boolean);
     let reached = new Set([0]);
     for (const part of parts) {
@@ -508,6 +502,24 @@ export function globMayReachStateRoot(pattern: string, home: string): boolean {
     }
     return reached.has(names.length);
   });
+}
+
+/** The paths that hold office state (globMayReachStateRoot). */
+function stateRoots(home: string): string[] {
+  return [
+    ...new Set([
+      ISOMUX_DIR,
+      resolve(homedir(), ".isomux"),
+      resolve(home, ".isomux"),
+    ]),
+  ];
+}
+
+/** True when a literal absolute path is a folder above office state:
+ *  the state root is below it (task 024ad5ad). */
+export function holdsStateRoot(path: string, home: string): boolean {
+  const folder = path.replace(/\/+$/, "");
+  return stateRoots(home).some((root) => root.startsWith(`${folder}/`));
 }
 
 /**

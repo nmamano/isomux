@@ -51,6 +51,7 @@ import {
   readerPathOperands,
 } from "./safety-policy-programs.ts";
 import { collectCommands, commandLines } from "./safety-policy-payloads.ts";
+import { GIT_GLOBAL_VALUE_OPTIONS } from "./safety-policy-unlisted.ts";
 
 // The root-or-home rm pattern. destructiveReason skips it when no operand is
 // a root or home path, so a mixed temp line gets the generic rm reason.
@@ -1437,18 +1438,6 @@ function rmOperands(words: ShellWord[]): ShellWord[] | null {
     });
   });
 }
-
-/** git(1) options before the subcommand that take the next word as a value. */
-const GIT_GLOBAL_VALUE_OPTIONS = [
-  "-C",
-  "-c",
-  "--git-dir",
-  "--work-tree",
-  "--namespace",
-  "--config-env",
-  "--attr-source",
-  "--super-prefix",
-];
 
 /**
  * The words with the global options of the git that runs removed, so

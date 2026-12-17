@@ -196,9 +196,9 @@ const refused: Refusal[] = [
     plain: [UNKNOWN_WRITE],
   },
   // A word that may split into options may hold -I with any string, so
-  // every word of the command may change: a script's operand too.
-  { command: "xargs -n $(ls a) ./x.sh /tmp/x", plain: [UNKNOWN_WRITE] },
-  { command: "xargs -n $(ls a) ./x.sh ~/.isomux/x", plain: [UNKNOWN_WRITE] },
+  // every word of the command may change: a reader's operand too.
+  { command: "xargs -n $(ls a) cat /tmp/x", plain: [UNKNOWN_WRITE] },
+  { command: "xargs -n $(ls a) cat ~/.isomux/x", plain: [UNKNOWN_WRITE] },
   { command: "echo /tmp/a | xargs -P $(nproc) touch", plain: [UNKNOWN_WRITE] },
   // A quoted -P value is xargs's own option value, which it only reads:
   // each run is judged (task 19bcd751).

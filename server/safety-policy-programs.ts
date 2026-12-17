@@ -22,6 +22,7 @@ import { denyMessage, type PolicyDecision } from "./safety-policy-core.ts";
 import {
   ASSIGNMENT,
   commandCandidates,
+  callOnLine,
   type EffectiveCommand,
   type Payload,
   type ShellWord,
@@ -34,6 +35,15 @@ import {
   writerReads,
   writerWrites,
 } from "./safety-policy-writers.ts";
+import {
+  gitCall,
+  interpreterCall,
+  readOnlyCall,
+  readValues,
+  unlistedEnd,
+  unlistedParts,
+} from "./safety-policy-unlisted.ts";
+import { gitApplyWrites } from "./safety-policy-scripted.ts";
 import {
   belowDirectory,
   CODE_OPTIONS,
@@ -1492,9 +1502,15 @@ function quotedPartEnd(raw: string, k: number): number {
  * Whether the text of a word from offset `from` is all inside quotes as
  * written: "..." (with its $ and $() inside) or '...', after a literal
  * prefix bash does not change. bash then makes it one word, with no field
- * splitting and no glob.
+ * splitting and no glob. plain: unquoted text that bash does not change
+ * (no space, quote, expansion, glob, brace or ~) may come between the
+ * quoted parts, as in a/"$f".png.
  */
-export function quotedThroughout(word: ShellWord, from: number): boolean {
+export function quotedThroughout(
+  word: ShellWord,
+  from: number,
+  plain = false,
+): boolean {
   const raw = word.raw;
   const prefix = word.text.slice(0, from);
   if (raw === undefined || raw.slice(0, from) !== prefix) return false;
@@ -1502,7 +1518,8 @@ export function quotedThroughout(word: ShellWord, from: number): boolean {
   let k = from;
   if (k === raw.length) return false;
   while (k < raw.length) {
-    k = quotedPartEnd(raw, k);
+    if (plain && /[^\s"'$`\\*?[\]{}~]/.test(raw[k])) k++;
+    else k = quotedPartEnd(raw, k);
     if (k === -1) return false;
   }
   return true;
@@ -1873,13 +1890,150 @@ function rehashesCertDirectories(command: EffectiveCommand): boolean {
   return rehashWrites(plain).length === 0;
 }
 
+/** The programs whose writes writeTargets reads through a model of their
+ *  own (the writer registry aside). */
+const OWN_MODELS = [
+  "mv",
+  "ln",
+  "sed",
+  "perl",
+  "dd",
+  "truncate",
+  "find",
+  "curl",
+  "openssl",
+  "c_rehash",
+];
+
+/**
+ * A program the check has no model of, and does not know to only read
+ * (task 024ad5ad): it counts as one that can write through any of its
+ * words. Its literal operands are possible write targets (unlistedTargets),
+ * and a word the check cannot read is refused where it may be an option.
+ */
+export function unlistedWriter(command: EffectiveCommand): boolean {
+  const name = command.name;
+  // A name with an expansion is checked as any command (bash.ts).
+  // A name a shell's parse leaves from its own options (+x, -) is no
+  // program.
+  if (
+    command.wrapper ||
+    /[$`]/.test(name) ||
+    /^[-+]/.test(name) ||
+    readOnlyCall(command) ||
+    callOnLine(command)
+  )
+    return false;
+  return !(
+    WRITE_COMMANDS.includes(name) ||
+    COPY_COMMANDS.includes(name) ||
+    AWK_COMMANDS.includes(name) ||
+    OWN_MODELS.includes(name) ||
+    OPTION_WRITERS.includes(name) ||
+    writerGrammar(name) !== undefined ||
+    Object.hasOwn(WRAPPERS, name) ||
+    SHELL_NAMES.includes(name)
+  );
+}
+
+const SHELL_NAMES = [
+  "bash",
+  "sh",
+  "zsh",
+  "dash",
+  "ksh",
+  "ash",
+  "mksh",
+  "rbash",
+  "posh",
+  "yash",
+  "fish",
+  "csh",
+  "tcsh",
+];
+
+/** Where an unlisted call's words stand: each word's index in args
+ *  (without redirects), the end of its options, and the script data an
+ *  interpreter passes on. */
+function unlistedLayout(command: EffectiveCommand) {
+  const args = command.args.filter((word) => !word.redirect);
+  const end = unlistedEnd(command.name, args);
+  const script = interpreterCall(command.name, args);
+  const git = command.name === "git" ? gitCall(args) : null;
+  // The script's data, and the code of -c / -e: no option, no target.
+  const data = (k: number) =>
+    script !== null &&
+    (k >= script.data || (k === script.code && script.value));
+  const reads = readValues(command.name, args);
+  const ended = (k: number) => (end !== -1 && k > end) || data(k);
+  return { args, end, data, ended, git, reads };
+}
+
+const holds = (word: ShellWord) =>
+  Boolean(word.refs?.length || word.outputAt?.length);
+
+/**
+ * The words an unlisted call may write: each part of a word where it may
+ * name a file (unlistedParts), and a glob. A part with a value the check
+ * does not know is checked by its known text. Each is a new word marked
+ * possible, so readOnlyWords keeps the word as written.
+ */
+function unlistedTargets(command: EffectiveCommand): ShellWord[] {
+  const { args, end, data, ended, reads } = unlistedLayout(command);
+  const out: ShellWord[] = [];
+  args.forEach((word, k) => {
+    if (k === end || data(k) || reads.has(k)) return;
+    for (const part of unlistedParts(word, ended(k))) {
+      const value: ShellWord = { ...part, possible: "word" };
+      // A word of an expanded list holds a known value: a $ in it is text.
+      if (!holds(part) && part.dynamic && !/[*?[\]{}]/.test(part.text))
+        value.dynamic = false;
+      if (part.text) out.push(value);
+    }
+  });
+  return [...out, ...gitApplyWrites(command)];
+}
+
+/** The words an unlisted call only reads as an option: each word with a
+ *  value the check does not know, ended after the end of its options or as
+ *  script data. A git global option's value is a value, never an option. */
+function unlistedReads(command: EffectiveCommand): Map<ShellWord, ReadWord> {
+  const { args, ended, git, reads } = unlistedLayout(command);
+  const words = new Map<ShellWord, ReadWord>();
+  args.forEach((word, k) => {
+    if (!holds(word)) return;
+    // An option's value is no option: a git global option's, an input.
+    const value = Boolean(git?.values.has(word)) || reads.has(k);
+    words.set(word, {
+      from: value ? 0 : literalPrefix(word),
+      ended: ended(k) || value,
+    });
+  });
+  return words;
+}
+
+/** Whether a word of an unlisted call comes where its options have ended
+ *  for certain (optionPlace). */
+export function unlistedPlace(
+  command: EffectiveCommand,
+  word: ShellWord,
+): { value: boolean; ended: boolean } {
+  const { args, ended, git, reads } = unlistedLayout(command);
+  const k = args.indexOf(word);
+  return {
+    value: Boolean(git?.values.has(word)) || reads.has(k),
+    ended: k !== -1 && ended(k),
+  };
+}
+
 /** Whether writeTargets reads a write from this command's words, so an
  *  expansion there can add one (`x=-o; curl $x u`). */
 export function writesFromWords(command: EffectiveCommand): boolean {
   return (
     (Boolean(command.wrapper) &&
       (Boolean(WRAPPERS[command.name]?.writes?.length) ||
-        command.name === "flock")) ||
+        command.name === "flock" ||
+        command.name === "lckdo")) ||
     WRITE_COMMANDS.includes(command.name) ||
     COPY_COMMANDS.includes(command.name) ||
     AWK_COMMANDS.includes(command.name) ||
@@ -1896,7 +2050,8 @@ export function writesFromWords(command: EffectiveCommand): boolean {
       "c_rehash",
       ...OPTION_WRITERS,
     ].includes(command.name) ||
-    writerGrammar(command.name) !== undefined
+    writerGrammar(command.name) !== undefined ||
+    unlistedWriter(command)
   );
 }
 
@@ -1946,7 +2101,7 @@ export function writeTargets(command: EffectiveCommand): ShellWord[] {
     ];
   }
   if (writerGrammar(command.name))
-    return [...redirects, ...writerWrites({ ...command, args })];
+    return [...redirects, ...writerWrites(command)];
   if (OPTION_WRITERS.includes(command.name))
     return [...redirects, ...optionWrites({ ...command, args })];
   if (COPY_COMMANDS.includes(command.name))
@@ -1984,6 +2139,8 @@ export function writeTargets(command: EffectiveCommand): ShellWord[] {
     const { inPlace, files } = perlSwitches(args);
     return [...redirects, ...(inPlace ? files : perlOpens(args).writes)];
   }
+  if (unlistedWriter(command))
+    return [...redirects, ...unlistedTargets(command)];
   if (!WRITE_COMMANDS.includes(command.name)) return redirects;
   return [...redirects, ...args.filter((word) => !word.text.startsWith("-"))];
 }
@@ -2080,9 +2237,10 @@ export function readOnlyWords(
       for (const word of own)
         if (!word.redirect && ASSIGNMENT.test(word.text))
           add(word, word.text.indexOf("=") + 1);
+  } else if (unlistedWriter(command)) {
+    for (const [word, read] of unlistedReads(command)) words.set(word, read);
   } else if (writerGrammar(name)) {
-    for (const [word, read] of writerReads({ ...command, args }))
-      words.set(word, read);
+    for (const [word, read] of writerReads(command)) words.set(word, read);
   } else if (OPTION_WRITERS.includes(name)) {
     for (const [word, read] of optionReads({ ...command, args }))
       words.set(word, read);
@@ -2233,6 +2391,7 @@ function wrapperWrites(command: EffectiveCommand): ShellWord[] {
   const operand = parse.operands[0];
   if (command.name === "flock" && operand && !/^\d+$/.test(operand.text))
     out.push(operand);
+  if (command.name === "lckdo" && operand) out.push(operand);
   if (
     command.name === "script" &&
     !parse.options.some((o) =>
@@ -2803,6 +2962,7 @@ export function optionPlace(
       ended: parse.ended.has(word),
     };
   }
+  if (unlistedWriter(command)) return unlistedPlace(command, word);
   const layout = optionLayout(command.name, command.args);
   return layout
     ? { value: layout.values.has(word), ended: layout.ended.has(word) }

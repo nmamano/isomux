@@ -360,8 +360,6 @@ describe("a command name or operand from a variable set on the line", () => {
     ["P='touch ~/.isomux/x'; eval \"$P\"", "touch ~/.isomux/x"],
     // A $ that comes from the value is text eval parses (task 5b07f3d7).
     ["P='echo $(git reset --hard)'; eval \"$P\"", "echo $(git reset --hard)"],
-    ["P='git reset --hard $(:)'; eval \"$P\"", "git reset --hard $(:)"],
-    ["P='git reset --hard $X'; eval \"$P\"", "git reset --hard $X"],
     ["P='cat $HOME/.env'; eval \"$P\"", "cat $HOME/.env"],
     // A quote or an escape ends a name: "$C""t" is $C, then t.
     ['C=gi; "$C""t" reset --hard', "git reset --hard"],
@@ -375,6 +373,18 @@ describe("a command name or operand from a variable set on the line", () => {
     ["Ct=.env; cat $C\\\nt", "cat .env"],
   ])("%s", (command, bare) => {
     expect(reason(command)).toBe(reason(bare));
+  });
+
+  // An unknown word in eval's text: git may write through it (task
+  // 024ad5ad), and the payload check can refuse it before the destructive
+  // check does. Either refusal names what eval runs.
+  it.each([
+    ["P='git reset --hard $(:)'; eval \"$P\"", "git reset --hard $(:)"],
+    ["P='git reset --hard $X'; eval \"$P\"", "git reset --hard $X"],
+  ])("%s", (command, bare) => {
+    expect([reason(bare), reason('read X; git reset "$X"')]).toContain(
+      reason(command),
+    );
   });
 
   it.each([
@@ -462,35 +472,38 @@ describe("the cost of a long wrapper chain", () => {
 describe("a wrapper word the hook cannot read can become the command", () => {
   // bash splits an unquoted expansion before the wrapper reads its words,
   // so an option value or operand that holds command output or an unknown
-  // value can split into a command (`timeout $(…) ./x.sh F` runs
-  // `timeout 5 touch ./x.sh F` when the output is `5 touch`), or vanish
+  // value can split into a command (`timeout $(…) cat F` runs
+  // `timeout 5 touch cat F` when the output is `5 touch`), or vanish
   // and shift the next word into its place. A quoted value that may start
   // with - can be an option instead. Each later word is then a possible
   // write target, and the refusal names the word the hook could not read
-  // (task b81c835e).
+  // (task b81c835e). cat only reads, so a refusal comes from the word that
+  // moves, not from the command (task 024ad5ad).
   const unknownWord = reason("bash $(echo -c) 'touch /tmp/x'");
   const F = "~/.isomux/x";
   const shapes = [
-    "timeout $(ls a) ./x.sh F",
-    "sudo -u $(ls a) ./x.sh F",
-    "nice -n $(ls a) ./x.sh F",
-    "nice -n$(ls a) ./x.sh F",
-    "nice --adjustment=$(ls a) ./x.sh F",
-    "timeout $X ./x.sh F",
-    "timeout -s $X 5 ./x.sh F",
-    "env -u $X ./x.sh F",
-    "env X=$(ls a) ./x.sh F",
-    "chroot $(ls a) ./x.sh F",
-    "chroot /x/$(ls a) ./x.sh F",
-    "stdbuf -o $(ls a) ./x.sh F",
-    "U=$(id -un); sudo -u $U ./x.sh F",
-    // An empty $X vanishes, and root becomes the value of -u.
-    "sudo -u $X root touch F",
-    "nice -n $(ls a) timeout 5 ./x.sh F",
-    // GNU timeout reads `-s` as its option: timeout -s KILL 5 touch F.
-    'timeout "$(echo -s)" KILL 5 touch F',
+    "timeout $(ls a) cat F",
+    "sudo -u $(ls a) cat F",
+    "nice -n $(ls a) cat F",
+    "nice -n$(ls a) cat F",
+    "nice --adjustment=$(ls a) cat F",
+    "timeout $X cat F",
+    "timeout -s $X 5 cat F",
+    "env -u $X cat F",
+    "env X=$(ls a) cat F",
+    "chroot $(ls a) cat F",
+    "chroot /x/$(ls a) cat F",
+    "stdbuf -o $(ls a) cat F",
+    "U=$(id -un); sudo -u $U cat F",
+    // An empty $X vanishes, and cat becomes the value of -u.
+    "sudo -u $X cat touch F",
+    "nice -n $(ls a) timeout 5 cat F",
+    // GNU timeout reads `-s` as its option: timeout -s cat 5 touch F. The
+    // signal word is a program that only reads, so that only the word that
+    // moves can make touch run.
+    'timeout "$(echo -s)" cat 5 touch F',
     // An unknown option may take -k as its value.
-    'timeout -Z -k "$(echo -s)" KILL 5 touch F',
+    'timeout -Z -k "$(echo -s)" cat cat touch F',
   ];
   for (const shape of shapes) {
     it(shape.replace(/F$/, F), () =>
@@ -504,8 +517,8 @@ describe("a wrapper word the hook cannot read can become the command", () => {
   // The words between the moving word and the command the parse sees,
   // and that command's own name, are later words too.
   for (const command of [
-    "timeout $(ls a) ./x.sh",
-    "nice -n $(ls a) timeout 5 ./x.sh",
+    "timeout $(ls a) cat",
+    "nice -n $(ls a) timeout 5 cat",
   ])
     it(`cd ~/.isomux && ${command}`, () => {
       expect(reason(`cd ~/.isomux && ${command}`)).toBe(unknownWord);
@@ -517,17 +530,17 @@ describe("a wrapper word the hook cannot read can become the command", () => {
   // assignment that starts the line, a word after the command's name, and
   // a here-string.
   const allowed = [
-    `sudo -u "$U" ./x.sh ${F}`,
-    `nice -n "$(ls a)" ./x.sh ${F}`,
-    `nice -n"$(ls a)" ./x.sh ${F}`,
-    `chroot "/x/$(ls a)" ./x.sh ${F}`,
-    `env "X=$(ls a)" ./x.sh ${F}`,
-    `timeout -k "$(echo -s)" KILL 5 touch ${F}`,
-    `timeout "x$(echo -s)" KILL 5 touch ${F}`,
-    `X=$(ls a) ./x.sh ${F}`,
-    `X=$(ls a) timeout 5 ./x.sh ${F}`,
-    `timeout 5 ./x.sh $(ls a) ${F}`,
-    `timeout $(ls a) ./x.sh <<< ${F}`,
+    `sudo -u "$U" cat ${F}`,
+    `nice -n "$(ls a)" cat ${F}`,
+    `nice -n"$(ls a)" cat ${F}`,
+    `chroot "/x/$(ls a)" cat ${F}`,
+    `env "X=$(ls a)" cat ${F}`,
+    `timeout -k "$(echo -s)" 5 cat ${F}`,
+    `timeout "x$(echo -s)" cat 5 touch ${F}`,
+    `X=$(ls a) cat ${F}`,
+    `X=$(ls a) timeout 5 cat ${F}`,
+    `timeout 5 cat $(ls a) ${F}`,
+    `timeout $(ls a) cat <<< ${F}`,
   ];
   for (const command of allowed)
     it(command, () => expect(decide(command).decision).toBe("allow"));
@@ -539,10 +552,10 @@ describe("a wrapper word the hook cannot read can become the command", () => {
   // The word line names the word as written and the nearest wrapper before
   // it, not another wrapper or the command the parse sees.
   const named = [
-    [`timeout $(ls zq) ./x.sh ${F}`, "$(ls zq)", "timeout", "x.sh"],
-    [`sudo -u $ZQ root touch ${F}`, "$ZQ", "sudo", "root"],
-    [`nice -n $(ls zq) timeout 5 ./x.sh ${F}`, "$(ls zq)", "nice", "timeout"],
-    [`nice -n 5 timeout $(ls zq) ./x.sh ${F}`, "$(ls zq)", "timeout", "nice"],
+    [`timeout $(ls zq) cat ${F}`, "$(ls zq)", "timeout", "cat"],
+    [`sudo -u $ZQ cat touch ${F}`, "$ZQ", "sudo", "touch"],
+    [`nice -n $(ls zq) timeout 5 cat ${F}`, "$(ls zq)", "nice", "timeout"],
+    [`nice -n 5 timeout $(ls zq) cat ${F}`, "$(ls zq)", "timeout", "nice"],
   ];
   for (const [command, word, wrapper, other] of named)
     it(command, () => {

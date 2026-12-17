@@ -789,6 +789,30 @@ export const WRAPPERS: Record<string, WrapperSpec> = {
   firejail: { prefixes: false },
   sshpass: { shortValue: "pfdP", shortFlag: "vhV", shortOptional: "e" },
   chronic: { shortFlag: "ev" },
+  // moreutils (task 024ad5ad): ifne and zrun run the command words that
+  // follow; lckdo holds LOCKFILE (a write) while it runs them; pee and
+  // mispipe run each operand as a shell line.
+  ifne: { shortFlag: "n", prefixes: false },
+  zrun: { prefixes: false },
+  lckdo: {
+    shortFlag: "qw",
+    shortValue: "W",
+    operands: 1,
+    report: true,
+    prefixes: false,
+  },
+  pee: {
+    longFlag: [
+      "ignore-sigpipe",
+      "no-ignore-sigpipe",
+      "ignore-write-errors",
+      "no-ignore-write-errors",
+    ],
+    prefixes: false,
+    runs: false,
+    report: true,
+  },
+  mispipe: { prefixes: false, runs: false, report: true },
   unbuffer: { shortFlag: "p", prefixes: false },
   eatmydata: {},
   nocache: { shortValue: "nD", prefixes: false },

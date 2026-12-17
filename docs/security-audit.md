@@ -393,7 +393,7 @@ Isomux checks each recognized tool call before it runs. The check blocks, for ex
 
 The safety hooks are a guardrail against mistakes by honest agents, not a security boundary:
 
-- They recognize known command forms. A script, an interpreter or a renamed program gets past them.
+- They recognize known command forms. A program they do not know counts as one that can write the paths it names, but the code a script or an interpreter runs gets past them.
 - They see only the tools that they map. For example, an MCP server with file access goes around them.
 - For Codex and OpenCode, if the checker cannot run, the call runs, with a warning in the chat.
 - Claude Code reads a file named after an at-sign in the prompt without a tool call. Isomux escapes such at-signs only in text that no member typed.

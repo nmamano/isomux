@@ -125,11 +125,13 @@ export function denyMessage(
   reason: string,
   command: string,
   route: MemberRoute = "ask",
+  note?: string,
 ): PolicyDecision {
   return deny(
     `BLOCKED by Isomux safety hooks\n\n` +
       `Reason: ${reason}\n\n` +
       `Command: ${command}` +
+      (note ? `\n\n${note}` : "") +
       (route === "ask"
         ? `\n\nIf this command is truly needed, open an ask with it in ` +
           `\`commands\`: the member can run it with one tap.`

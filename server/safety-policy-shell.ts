@@ -422,6 +422,14 @@ export type ShellWord = {
    *  (task 62ca8f2b): the refusal names it and tells how to write below a
    *  known folder instead. */
   anyPath?: { option: string; fix: string };
+  /** A word an unlisted program may write (task 024ad5ad): a relative one
+   *  under a folder the check does not know passes unless it names a
+   *  .isomux segment, and an unknown part is read by the known text around
+   *  it (checkTarget). */
+  possible?: "word" | "part";
+  /** With possible: the word comes where its program's options have ended
+   *  for certain. */
+  ended?: true;
   /**
    * Each `$` bash expands (in bare text or in "..."), as its offset in text,
    * and whether it was inside quotes. A `$` from '...', $'...' or \$ is none.
@@ -475,6 +483,12 @@ export type EffectiveCommand = {
   held?: ShellWord[];
   /** A wrapper before it reads stdin first (sudo -S). */
   stdinRead?: true;
+  /** The folder of a name word with a `/` (`./cat`, `/usr/bin/cat`), as
+   *  written before its last `/`; the read list holds only a system folder
+   *  (task 024ad5ad). */
+  folder?: string;
+  /** The name word as the parse gave it (task 024ad5ad). */
+  written?: string;
 };
 
 /** A wrapper's directory change: a directory word, a user's home, or unknown. */
@@ -504,8 +518,22 @@ type EvaluationMemo = {
   pastWalkCap: boolean;
   /** The payloads and payload text the line has left (spendPayload). */
   payloads: FindBudget;
+  /** The words of the line's calls of its own functions and its array
+   *  elements, each to the name it is called by (lineCalls). */
+  calls?: WeakMap<ShellWord, string>;
 };
 export let memo: EvaluationMemo | null = null;
+
+/** Whether a command is a call of a function the line defines, or an
+ *  array's elements (lineCalls): it runs no program of its own. */
+export function callOnLine(command: EffectiveCommand): boolean {
+  const calls = memo?.calls;
+  return Boolean(
+    calls &&
+    command.args.length &&
+    command.args.every((word) => calls.get(word) === command.name),
+  );
+}
 
 /** checkBashSafety's memo for one call, restored when it returns. */
 export function setEvaluationMemo(next: EvaluationMemo | null): void {
@@ -1783,7 +1811,9 @@ function uncachedCandidates(words: ShellWord[]): EffectiveCommand[] {
       if (ASSIGNMENT.test(raw)) continue; // VAR=value, VAR+=value, VAR[i]=value
       // The text after the last / outside a ${...} reference: ${c%/} is a
       // name, not a path.
-      const base = raw.slice(maskBracedReferences(word).lastIndexOf("/") + 1);
+      const slash = maskBracedReferences(word).lastIndexOf("/");
+      const base = raw.slice(slash + 1);
+      const folder = slash === -1 ? {} : { folder: raw.slice(0, slash) || "/" };
       if (!base) continue; // a bare directory prefix, e.g. `/usr/bin/ pkill`
       if (COMMAND_KEYWORDS.includes(base)) continue;
       // `function NAME {` and `coproc NAME {` name the body that follows.
@@ -1800,7 +1830,10 @@ function uncachedCandidates(words: ShellWord[]): EffectiveCommand[] {
       const shell = SHELL_COMMANDS.includes(name);
       const spec = shell ? SHELL_SPEC : WRAPPERS[name];
       if (!spec && name !== "gdb") {
-        listed({ name, args: words.slice(i + 1) }, context);
+        listed(
+          { name, args: words.slice(i + 1), ...folder, written: raw },
+          context,
+        );
         return;
       }
       if (shell) listed({ name, args: words.slice(i + 1) }, context);

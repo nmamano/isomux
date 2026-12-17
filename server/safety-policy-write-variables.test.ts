@@ -44,7 +44,8 @@ const ANY_VALUE: [string, string][] = [
   ["PYTHON_HISTORY", "python3"],
   ["PSQL_HISTORY", "psql"],
   ["MYSQL_HISTFILE", "mysql"],
-  ["SQLITE_HISTORY", "sqlite3"],
+  // sqlite3 runs text from stdin, which -safe confines (task 024ad5ad).
+  ["SQLITE_HISTORY", "sqlite3 -safe"],
   ["REDISCLI_HISTFILE", "redis-cli"],
   ["GDBHISTFILE", "gdb"],
   ["CCACHE_LOGFILE", "ccache gcc -c a.c"],

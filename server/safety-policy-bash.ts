@@ -19,6 +19,19 @@ import {
   writerVariables,
 } from "./safety-policy-writers.ts";
 import {
+  knownFlag,
+  READER_OPTION_VARIABLES,
+  unlistedEndMarker,
+  inShellFolder,
+  lineCalls,
+} from "./safety-policy-unlisted.ts";
+import {
+  gitApplyUnsafe,
+  patchRefusal,
+  sqliteDatabaseWord,
+  sqliteRefusal,
+} from "./safety-policy-scripted.ts";
+import {
   type AgentShell,
   allow,
   deny,
@@ -52,6 +65,7 @@ import {
   expandWord,
   expandWordBraces,
   globMayReachStateRoot,
+  holdsStateRoot,
   hasGlob,
   ifsCandidates,
   leadingGlob,
@@ -86,6 +100,7 @@ import {
   strayHoledWord,
   wrapperOwnEnd,
   writesFromWords,
+  unlistedWriter,
   writeTargets,
 } from "./safety-policy-programs.ts";
 import {
@@ -272,12 +287,33 @@ function denyUnknownWord(word: ShellWord, command: string): PolicyDecision {
  *  rewritten. pattern: the word is a glob bash expands. */
 type Advice =
   | { kind: "quote" | "dash"; fixed: string; pattern: boolean }
-  | { kind: "lead"; pattern: boolean };
+  | {
+      kind: "lead" | "value";
+      pattern: boolean;
+      option?: string;
+      /** A git name (a branch, a commit): ./ or -- makes it a path. */
+      name?: true;
+    }
+  | {
+      kind: "join";
+      fixed: string;
+      option: ShellWord;
+      operand: string;
+      pattern: boolean;
+    };
 
 /** How the command may read a word as an option, and the fix: -- before
  *  it, the pattern quoted (an option's value), the value of curl's --url,
  *  ./ before it, or known text first (no rewrite). Worst last. */
-const OPTION_FIXES = ["dash", "pattern", "url", "dot", "lead"] as const;
+const OPTION_FIXES = [
+  "dash",
+  "pattern",
+  "url",
+  "dot",
+  "join",
+  "lead",
+  "value",
+] as const;
 type OptionFix = (typeof OPTION_FIXES)[number];
 type Reading = "read" | "quote" | OptionFix;
 
@@ -293,7 +329,11 @@ const SPLIT_REASON = `Reason: Bash can split a value in this word into more word
  *  it. */
 type LineFix = {
   line: string;
-  shown: (line: string) => string;
+  shown: (line: string, second?: string) => string;
+  /** A second way to write the line, shown after the first when the check
+   *  allows it too: the word as an operand after --, where the first joins
+   *  it to the option before it. */
+  second?: string;
 };
 const lineFixes = new WeakMap<PolicyDecision, LineFix>();
 
@@ -333,13 +373,114 @@ function denyFixableWord(
 }
 
 /** An unknown word whose value may start with -, where a later word of the
- *  command can be an option, which `--` would turn into an operand. */
-function denyLeadWord(word: ShellWord, command: string): PolicyDecision {
+ *  command can be an option, which `--` would turn into an operand. name:
+ *  a git name, which ./ and -- make a path. */
+function denyLeadWord(
+  word: ShellWord,
+  command: string,
+  name = false,
+): PolicyDecision {
   return deny(
     `BLOCKED by Isomux safety hooks\n\n` +
       `${DASH_REASON}\n\n` +
       `${wordLine(word, command)}\n\n` +
-      `Start the word with known text, such as ./ for a file or the full URL. Do not add -- before it: the command would then read a later option as an operand.`,
+      (name
+        ? `Write the word as a literal, such as the branch or commit name. With known text or -- before it, git reads it as a path.`
+        : `Start the word with known text, such as ./ for a file or the full URL. Do not add -- before it: the command would then read a later option as an operand.`),
+  );
+}
+
+/** An unknown word after a short option of a program Isomux has no
+ *  grammar of (task 024ad5ad): it may be that option's value, so neither
+ *  -- nor joining it is sure to keep its meaning. */
+function denyValueWord(
+  word: ShellWord,
+  command: string,
+  option: string,
+): PolicyDecision {
+  return deny(
+    `BLOCKED by Isomux safety hooks\n\n` +
+      `${DASH_REASON}\n\n` +
+      `${wordLine(word, command)}\n\n` +
+      `Isomux does not know whether the word is the value of ${option}. Write the value as a literal, or start it with known text.`,
+  );
+}
+
+/** An unknown word after a long option of a program Isomux has no grammar
+ *  of: the fix joins it to the option when it is its value, and puts --
+ *  before it when it is an operand (task 024ad5ad). */
+function denyJoinWord(
+  word: ShellWord,
+  command: string,
+  option: string,
+  joined: string,
+  operand: string,
+  line: string | null,
+  second: string | null,
+): PolicyDecision {
+  const head = `BLOCKED by Isomux safety hooks\n\n${DASH_REASON}\n\n${wordLine(word, command)}\n`;
+  const decision = deny(
+    operand
+      ? `${head}If the word is the value of ${option}, write: ${joined}\nIf it is an operand, write: ${operand}\n\nWrite the word in the form that matches.`
+      : `${head}If the word is the value of ${option}, write: ${joined}\n\nOtherwise start the word with known text, such as ./ for a file.`,
+  );
+  if (line !== null)
+    lineFixes.set(decision, {
+      line,
+      ...(second !== null ? { second } : {}),
+      shown: (fixed, other) =>
+        `${head}If the word is the value of ${option}, run: ${fixed}\n` +
+        (other !== undefined
+          ? `If it is an operand, run: ${other}\n\nRun the line that matches.`
+          : `\nOtherwise start the word with known text, such as ./ for a file.`),
+    });
+  return decision;
+}
+
+/** A sqlite3 call whose text may write a file or run a command, without
+ *  -safe (task 024ad5ad). line: the line with -safe added. */
+function denySqliteText(line: string | null): PolicyDecision {
+  const head =
+    `BLOCKED by Isomux safety hooks\n\n` +
+    `Reason: sqlite3 can write files and run commands from its SQL and dot commands, and Isomux cannot check that in this text. With -safe, sqlite3 refuses them itself.\n`;
+  const decision = deny(
+    `${head}\nAdd -safe after sqlite3. To only read a database, add -readonly too.`,
+  );
+  if (line !== null)
+    lineFixes.set(decision, {
+      line,
+      shown: (fixed) => `${head}\nFixed line: ${fixed}\n\nRun the fixed line.`,
+    });
+  return decision;
+}
+
+/** sqlite3 -safe with -nonce or -unsafe-testing, which turn it off. */
+function denySqliteNonce(): PolicyDecision {
+  return deny(
+    `BLOCKED by Isomux safety hooks\n\n` +
+      `Reason: sqlite3 can write files and run commands from its SQL and dot commands, and -nonce and -unsafe-testing let it do so with -safe.\n\n` +
+      `Remove -nonce and -unsafe-testing.`,
+  );
+}
+
+/** sqlite3 -A, which writes the files of an archive even with -safe. */
+function denySqliteArchive(): PolicyDecision {
+  return deny(
+    `BLOCKED by Isomux safety hooks\n\n` +
+      `Reason: sqlite3 -A writes the files of an archive, and Isomux cannot check which.\n\n` +
+      `Tell the member which command Isomux refused. sqlite3 -At only lists the archive.`,
+  );
+}
+
+/** A patch run whose diff Isomux cannot read (task 024ad5ad). */
+function denyPatchText(why: "file" | "ed"): PolicyDecision {
+  return deny(
+    `BLOCKED by Isomux safety hooks\n\n` +
+      (why === "ed"
+        ? `Reason: patch runs an ed script here, which can run commands, and Isomux cannot check it.\n\n` +
+          `Give a unified diff (diff -u, git diff) as a heredoc on the same line.`
+        : `Reason: patch writes the files its diff names, and Isomux cannot read a diff from a file.\n\n` +
+          `Apply the file with git apply, or give the diff as a heredoc on the same line (patch -p1 <<'EOF' … EOF).`),
   );
 }
 
@@ -462,24 +603,54 @@ function shellWriteFlow(
   const syntax: ShellSyntax[] = [];
   const stripped = stripHeredocBodies(command);
   parseCommands(stripped, false, true, syntax);
+  if (memo?.calls) lineCalls(syntax, memo.calls);
   // The words a refusal can rewrite in place: those of the line as the
   // member wrote it, not of a payload, a substitution or a line with a
   // heredoc body (task fbfeac7f).
+  // In a line with a heredoc, the words before the first body keep their
+  // place in the stripped text (task 024ad5ad: sqlite3 -safe <<'EOF').
   const editable = new Set<ShellWord>();
-  if (depth === 0 && stripped === command)
+  let same = 0;
+  while (same < stripped.length && stripped[same] === command[same]) same++;
+  if (depth === 0)
     for (const token of syntax)
-      if ("words" in token) for (const word of token.words) editable.add(word);
+      if ("words" in token)
+        for (const word of token.words)
+          if (stripped === command || (word.span && word.span[1] <= same))
+            editable.add(word);
   // The line with a word as written replaced by `fixed`, or null.
-  const rewrite = (word: ShellWord, fixed: string): string | null => {
+  // from: an earlier word the fix replaces too (an option it joins).
+  const rewrite = (
+    word: ShellWord,
+    fixed: string,
+    from?: ShellWord,
+  ): string | null => {
     const span = word.span;
     if (!editable.has(word) || !span || word.raw === undefined) return null;
     if (command.slice(span[0], span[1]) !== word.raw) return null;
-    return command.slice(0, span[0]) + fixed + command.slice(span[1]);
+    let start = span[0];
+    if (from) {
+      const first = from.span;
+      if (!editable.has(from) || !first || from.raw === undefined) return null;
+      if (command.slice(first[0], first[1]) !== from.raw) return null;
+      start = first[0];
+    }
+    return command.slice(0, start) + fixed + command.slice(span[1]);
   };
   const variables = collectVariables(
     syntax,
     inheritedVariables ?? seededVariables(shell, initialCwd),
   );
+  // Whether PWD holds the shell folder: the line does not set it. Then
+  // $PWD in a word of a command is its folder, where the check knows that
+  // (inShellFolder, task 024ad5ad).
+  const seededPwd = variables.get("PWD");
+  const pwdIsFolder =
+    seededPwd !== undefined &&
+    !seededPwd.unknown &&
+    !seededPwd.unresolvable &&
+    seededPwd.values.length === 1 &&
+    seededPwd.values[0].text === policyCwd(initialCwd);
   // bash sets PWD at each directory change: after one, it is unknown.
   if (lineMayMove(syntax))
     variables.set("PWD", {
@@ -494,12 +665,30 @@ function shellWriteFlow(
     success: directories,
     failure: directories,
   });
-  const denyStateRoot = () =>
+  // unlisted: a program Isomux treats as one that can write because it is
+  // not on the read list (task 024ad5ad).
+  const denyStateRoot = (unlisted?: string) =>
     denyMessage(
       "Writing to ~/.isomux/ is not allowed. This directory is managed by the Isomux server. " +
         "Read operations (cat, ls, grep, etc.) are permitted. " +
         "Do not write there another way, such as through a script or a variable.",
       command,
+      "ask",
+      unlisted
+        ? `Isomux treats \`${unlisted}\` as a program that can write: it is not on the list of programs that only read. To only read the file, pipe it in with cat, or copy it to /tmp first.`
+        : undefined,
+    );
+  // A folder above the state root that a program may write below
+  // (task 024ad5ad).
+  const denyFolder = (word: string, writer?: string) =>
+    denyMessage(
+      `Writing to \`${word}\` is not allowed: the folder holds ~/.isomux/, which is managed by the Isomux server. ` +
+        "Do not write there another way, such as through a script or a variable.",
+      command,
+      "ask",
+      writer
+        ? `Isomux treats \`${writer}\` as a program that can write anything below each folder it names.`
+        : undefined,
     );
   // A write target passes only when the hook knows every value bash can give
   // it. bash expands braces, then parameters and ~, then globs. A value the
@@ -531,6 +720,10 @@ function shellWriteFlow(
         decision = denyShellPath(target.shown, true, undefined, writer);
       return;
     }
+    if (target.possible && (target.refs?.length || target.outputAt?.length)) {
+      checkPossible(target, directories, writer);
+      return;
+    }
     if (!target.dynamic) {
       checkExpansion(target, target.text, false, directories, writer);
       return;
@@ -552,6 +745,84 @@ function shellWriteFlow(
     }
     for (const text of texts) {
       checkExpansion(target, text, texts.length > 1, directories, writer);
+      if (decision) return;
+    }
+  };
+  // A word with a value the hook does not know, that an unlisted program
+  // may write (task 024ad5ad). The check refuses it where it may be an
+  // option (dropReadWords); here its known text is checked as a target.
+  // An unknown start where the options have ended is any name in the
+  // folder; an unknown part after known text is a glob for every path
+  // below the text (`~/"$f"` is `~/*`). A raw text that names a .isomux
+  // segment is refused, as for a write target.
+  const checkPossible = (
+    target: ShellWord,
+    directories: DirectorySet,
+    writer?: string,
+  ) => {
+    const shown = target.raw ?? target.text;
+    if (namesIsomuxSegment(shown)) {
+      decision = denyShellPath(shown, true, undefined, writer);
+      return;
+    }
+    const value = expandWord(target, variables);
+    const texts = new Set<string>();
+    // A leading ~ is each value HOME may have. A number the line may give
+    // any name (numberEverything) holds no / and reads as a relative name.
+    const home = variables.get("HOME");
+    const add = (text: string) => {
+      if (!/^~(?:\/|$)/.test(text) || !home || home.unknown) texts.add(text);
+      else if (!home.state && !home.unresolvable)
+        for (const one of home.values)
+          texts.add(
+            (one.text === "~"
+              ? shell.home
+              : one.text === "$()"
+                ? "0"
+                : one.text) + text.slice(1),
+          );
+      else texts.add(text);
+    };
+    if (value.unresolvable && target.ended) texts.add("*");
+    for (const pieces of value.unresolvable ? [] : value.results) {
+      let text = "";
+      let hole = false;
+      for (const piece of pieces) {
+        if (piece.hole) {
+          hole = true;
+          break;
+        }
+        text += piece.text;
+      }
+      // A glob character in the known text stays literal: cut there.
+      const special = text.search(/[*?[\]{}]/);
+      if (special !== -1) {
+        text = text.slice(0, special);
+        hole = true;
+      }
+      if (!hole) add(text);
+      // An unknown start where options have not ended is refused as a
+      // word that may be an option, with its fix (dropReadWords).
+      else if (!text) {
+        if (target.ended) texts.add("*");
+      } else {
+        add(`${text}*`);
+        add(`${text}*/**`);
+      }
+    }
+    for (const text of texts) {
+      checkTarget(
+        {
+          text,
+          raw: text,
+          quoted: false,
+          dynamic: /[*?[\]{}]/.test(text),
+          possible: "part",
+          shown,
+        },
+        directories,
+        writer,
+      );
       if (decision) return;
     }
   };
@@ -640,6 +911,19 @@ function shellWriteFlow(
       // null is a missing envelope cwd; any other directory that does not
       // resolve is one the line made unknown, and fails closed. A directory
       // change on the line wins over a command named by an expansion.
+      // A relative word an unlisted program may write, in a folder the
+      // line made unknown: the program may write nothing, so only a
+      // .isomux segment counts (task 024ad5ad).
+      if (resolved === null && target.possible && directory !== null) {
+        if (!namesIsomuxSegment(text)) continue;
+        decision = denyShellPath(
+          target.shown ?? target.text,
+          true,
+          undefined,
+          writer,
+        );
+        return true;
+      }
       if (
         resolved === null &&
         (directory !== null || isProtectedRelativeCandidate(text))
@@ -658,12 +942,26 @@ function shellWriteFlow(
               );
         return true;
       }
+      // A folder an unlisted program may write holds what is below it: a
+      // folder above the state root counts (prog ~, patch -d ~).
       if (
         resolved !== null &&
         (isAtOrBelowStateRoot(resolved) ||
           (glob && globMayReachStateRoot(resolved, shell.home)))
       ) {
-        decision = denyStateRoot();
+        decision = denyStateRoot(target.possible ? writer : undefined);
+        return true;
+      }
+      if (
+        resolved !== null &&
+        target.possible === "word" &&
+        !glob &&
+        holdsStateRoot(resolved, shell.home)
+      ) {
+        decision = denyFolder(
+          target.shown ?? target.raw ?? target.text,
+          writer,
+        );
         return true;
       }
       const systemd =
@@ -894,9 +1192,23 @@ function shellWriteFlow(
   };
 
   const simple = (
-    node: Extract<ShellSyntax, { words: ShellWord[] }>,
+    written: Extract<ShellSyntax, { words: ShellWord[] }>,
     directories: DirectorySet,
   ): DirectoryFlow => {
+    const [folder] = directories;
+    const node =
+      directories.size === 1 && typeof folder === "string"
+        ? {
+            ...written,
+            words: written.words.map((word) => {
+              const same = inShellFolder(word, folder, pwdIsFolder);
+              // A call of the line's own function stays one (lineCalls).
+              const call = memo?.calls?.get(word);
+              if (call !== undefined) memo?.calls?.set(same, call);
+              return same;
+            }),
+          }
+        : written;
     for (const substitution of node.substitutions) {
       // Substitutions run in a child shell; their cd cannot move the parent.
       walk(substitution, directories);
@@ -931,6 +1243,9 @@ function shellWriteFlow(
         redirects,
         directories,
         commandWords,
+        // A shell's script file or data word: the shell runs it, so it
+        // is no unlisted program (task 024ad5ad).
+        !active.includes(nameAt(candidate)),
       );
       // A command named by a value the hook does not have can be any
       // command, so each of its other words can be a write target. A
@@ -1028,10 +1343,34 @@ function shellWriteFlow(
     redirects: ShellWord[],
     shellDirectories: DirectorySet,
     words?: ShellWord[],
+    inert = false,
   ): DirectoryFlow[] => {
     for (const target of redirects) checkTarget(target, shellDirectories);
     const directories = runDirectories(candidate, shellDirectories);
+    const database =
+      candidate.name === "sqlite3" ? sqliteDatabaseWord(candidate.args) : null;
     for (const target of writeTargets(candidate)) {
+      if (inert && target.possible) continue;
+      // sqlite3 writes its database: with -readonly it only reads it.
+      if (target === database && database && !decision) {
+        checkTarget(target, directories, candidate.name);
+        // checkTarget sets decision; TypeScript does not see it.
+        const refusal = decision as PolicyDecision | null;
+        const name = words?.[words.length - candidate.args.length - 1];
+        const line =
+          refusal && name
+            ? rewrite(name, `${name.raw ?? name.text} -readonly`)
+            : null;
+        if (refusal?.decision === "deny" && line !== null) {
+          const refused = refusal.reason;
+          lineFixes.set(refusal, {
+            line,
+            shown: (fixed) =>
+              `${refused}\n\nTo only read the database, run: ${fixed}`,
+          });
+        }
+        continue;
+      }
       checkTarget(
         target,
         directories,
@@ -1059,6 +1398,27 @@ function shellWriteFlow(
         );
     const code = decision ? null : codeOption(candidate);
     if (code) decision = denyCodeOption(code, candidate.name);
+    if (!decision && candidate.name === "sqlite3") {
+      const refusal = sqliteRefusal(candidate.args);
+      if (refusal?.why === "archive") decision = denySqliteArchive();
+      else if (refusal?.why === "nonce") decision = denySqliteNonce();
+      else if (refusal) {
+        const name = words?.[words.length - candidate.args.length - 1];
+        decision = denySqliteText(
+          name ? rewrite(name, `${name.raw ?? name.text} -safe`) : null,
+        );
+      }
+    }
+    if (!decision && gitApplyUnsafe(candidate))
+      decision = deny(
+        `BLOCKED by Isomux safety hooks\n\n` +
+          `Reason: git apply --unsafe-paths writes the files its diff names outside the work tree, and Isomux cannot check which.\n\n` +
+          `Remove --unsafe-paths.`,
+      );
+    if (!decision && candidate.name === "patch") {
+      const refusal = patchRefusal(candidate.args);
+      if (refusal) decision = denyPatchText(refusal);
+    }
     // A refusal of the write targets above stands: it names the target.
     if (candidate.name === "sed" && !decision) {
       const script = sedScript(candidate.args);
@@ -1222,6 +1582,14 @@ function shellWriteFlow(
   ): Map<ShellWord, Advice> => {
     const candidates = commandCandidates(words);
     const suggestions = new Map<ShellWord, string>();
+    // For a word of an unlisted program: the word that ends its options
+    // (-- or git's --end-of-options), and the option it may be the value
+    // of (task 024ad5ad).
+    const markers = new Map<ShellWord, string>();
+    const owners = new Map<ShellWord, ShellWord>();
+    // A word of a git subcommand with no end of options the check knows:
+    // a name, never a path (lead advice).
+    const gitNames = new Set<ShellWord>();
     // "read": the word adds no write. "quote": it would in double quotes.
     // "dash": it would after -- (and in quotes). "lead": with known text
     // first, where a later word can be an option and -- would make it an
@@ -1265,11 +1633,60 @@ function shellWriteFlow(
           (entry.from === 0 && value.results.some(leadingDash))
         )
           return false;
+        const unlisted = unlistedWriter(candidate);
         if (!entry.ended && (pattern || value.results.some(leadingUnknown))) {
           const index = at - start;
-          const later = candidate.args.slice(index + 1).some(mayBeOption);
+          // A later word that -- or git's --end-of-options would make an
+          // operand. A later -- stays one after --end-of-options.
+          const later = candidate.args.slice(index + 1).some(
+            (one) =>
+              mayBeOption(one) &&
+              !(
+                unlistedWriter(candidate) &&
+                one.text === "--" &&
+                !one.dynamic &&
+                unlistedEndMarker(
+                  candidate.name,
+                  candidate.args.filter((two) => !two.redirect),
+                ) === "--end-of-options"
+              ),
+          );
+          // An unlisted program: the word before may be an option that
+          // takes it as its value. A long one can take it joined with =; a
+          // short one can read a joined word as more flags.
+          const args = candidate.args.filter((one) => !one.redirect);
+          const marker = unlisted
+            ? unlistedEndMarker(candidate.name, args)
+            : "--";
+          const before = args[args.indexOf(word) - 1];
+          const flag =
+            unlisted &&
+            before !== undefined &&
+            knownFlag(candidate.name, args, before);
+          const owner = flag
+            ? null
+            : unlisted &&
+                before &&
+                !before.dynamic &&
+                /^-[^-]/.test(before.text)
+              ? "value"
+              : unlisted &&
+                  before &&
+                  !before.dynamic &&
+                  /^--[^=]+$/.test(before.text)
+                ? "join"
+                : null;
+          if (owner) owners.set(word, before);
+          if (unlisted && candidate.name === "git" && marker === null)
+            gitNames.add(word);
+          // The operand form of a joined word puts the marker before it,
+          // which a later option cannot take.
+          if (marker && !later) markers.set(word, marker);
           const dash =
-            DASH_COMMANDS.includes(candidate.name) && !place?.value && !later;
+            (DASH_COMMANDS.includes(candidate.name) ||
+              (unlisted && marker !== null && owner === null)) &&
+            !place?.value &&
+            !later;
           // A glob as an option's value gives its later matches as words of
           // their own; the program wants the pattern: quote it.
           const fix: OptionFix | null = dash
@@ -1280,9 +1697,13 @@ function shellWriteFlow(
                 ? "dot"
                 : candidate.name === "curl"
                   ? "url"
-                  : DASH_COMMANDS.includes(candidate.name)
-                    ? "lead"
-                    : null;
+                  : owner === "join"
+                    ? "join"
+                    : owner === "value"
+                      ? "value"
+                      : DASH_COMMANDS.includes(candidate.name) || unlisted
+                        ? "lead"
+                        : null;
           if (!fix) return false;
           if (
             !option ||
@@ -1314,8 +1735,16 @@ function shellWriteFlow(
         }
         // "$@" and ${A[@]} make a word per value, even quoted.
         if (glob) continue;
+        // After the end of an unlisted program's options every word is an
+        // operand, so bash may split the word there. An option's value is
+        // no option, but a word split from it may be one.
         if (
-          !quotedThroughout(word, entry.from) ||
+          unlisted &&
+          (optionPlace(candidate, word)?.ended || option === "dash")
+        )
+          continue;
+        if (
+          !quotedThroughout(word, entry.from, unlisted) ||
           value.results.some((pieces) =>
             pieces.some(
               (piece) =>
@@ -1358,7 +1787,11 @@ function shellWriteFlow(
       if (read === "quote" && quoted)
         advice.set(word, { kind: "quote", fixed: quoted, pattern });
       if (read === "dash")
-        advice.set(word, { kind: "dash", fixed: `-- ${written}`, pattern });
+        advice.set(word, {
+          kind: "dash",
+          fixed: `${markers.get(word) ?? "--"} ${written}`,
+          pattern,
+        });
       if (read === "dot")
         advice.set(word, { kind: "dash", fixed: `./${written}`, pattern });
       if (read === "pattern") {
@@ -1372,7 +1805,25 @@ function shellWriteFlow(
       }
       if (read === "url")
         advice.set(word, { kind: "dash", fixed: `--url ${written}`, pattern });
-      if (read === "lead") advice.set(word, { kind: "lead", pattern });
+      if (read === "lead")
+        advice.set(word, {
+          kind: "lead",
+          pattern,
+          ...(gitNames.has(word) ? { name: true as const } : {}),
+        });
+      const owner = owners.get(word);
+      if (read === "value" && owner)
+        advice.set(word, { kind: "value", pattern, option: owner.text });
+      if (read === "join" && owner)
+        advice.set(word, {
+          kind: "join",
+          fixed: `${owner.text}=${quotedWord(word, 0) ?? written}`,
+          option: owner,
+          operand: markers.has(word)
+            ? `${owner.text} ${markers.get(word)} ${word.raw ?? word.text}`
+            : "",
+          pattern,
+        });
       return read !== "read";
     });
     unknown.splice(0, unknown.length, ...kept);
@@ -1503,6 +1954,9 @@ function shellWriteFlow(
                 ...(word.outputAt ? { outputAt: word.outputAt } : {}),
               };
               origins.set(field, word);
+              // A word of a call of the line's own function (lineCalls).
+              const call = memo?.calls?.get(word);
+              if (call !== undefined) memo?.calls?.set(field, call);
               return field;
             }),
           );
@@ -1572,9 +2026,23 @@ function shellWriteFlow(
                 fix,
                 rewrite(unknown[0], fix.fixed),
               )
-            : fix?.kind === "lead"
-              ? denyLeadWord(unknown[0], writer.name)
-              : denyUnknownWord(unknown[0], writer.name);
+            : fix?.kind === "join"
+              ? denyJoinWord(
+                  unknown[0],
+                  writer.name,
+                  fix.option.text,
+                  fix.fixed,
+                  fix.operand,
+                  rewrite(unknown[0], fix.fixed, fix.option),
+                  fix.operand
+                    ? rewrite(unknown[0], fix.operand, fix.option)
+                    : null,
+                )
+              : fix?.kind === "value"
+                ? denyValueWord(unknown[0], writer.name, fix.option ?? "")
+                : fix?.kind === "lead"
+                  ? denyLeadWord(unknown[0], writer.name, Boolean(fix.name))
+                  : denyUnknownWord(unknown[0], writer.name);
       return;
     }
     if (!changed) return;
@@ -1890,16 +2358,31 @@ export function checkBashSafety(
   const first = checkBashOnce(commandValue, cwd, codexHome, shell);
   const pending = lineFixes.get(first);
   if (!pending) return first;
-  let line = pending.line;
-  let last: PolicyDecision = first;
-  for (let round = 0; round < FIX_ROUNDS; round++) {
-    const next = checkBashOnce(line, cwd, codexHome, shell);
-    if (next.decision === "allow")
-      return { decision: "deny", reason: pending.shown(line), fix: line };
-    last = next;
-    const more = lineFixes.get(next);
-    if (!more) break;
-    line = more.line;
+  // The line each round of fixes ends at, and the check's last word on it.
+  const settle = (start: string) => {
+    let line = start;
+    let last: PolicyDecision = first;
+    for (let round = 0; round < FIX_ROUNDS; round++) {
+      const next = checkBashOnce(line, cwd, codexHome, shell);
+      if (next.decision === "allow") return { line, last: null };
+      last = next;
+      const more = lineFixes.get(next);
+      if (!more) break;
+      line = more.line;
+    }
+    return { line, last };
+  };
+  const { line, last } = settle(pending.line);
+  if (last === null) {
+    const second = pending.second === undefined ? null : settle(pending.second);
+    return {
+      decision: "deny",
+      reason: pending.shown(
+        line,
+        second && second.last === null ? second.line : undefined,
+      ),
+      fix: line,
+    };
   }
   // The refusal no rewrite fixes holds for the line as written too: it
   // names the word or target that blocks it. Its echo shows that line.
@@ -1928,6 +2411,7 @@ function checkBashOnce(
     variables: new Map(),
     linePayloads: new Map(),
     pastWalkCap: false,
+    calls: new WeakMap(),
     payloads: {
       left: PAYLOAD_READ_CAP,
       text: PAYLOAD_TEXT_CAP + 4 * String(commandValue).length,
@@ -2027,7 +2511,10 @@ function environmentDecision(command: string): PolicyDecision | null {
     if (word) return denyUnknownWord(word, "env");
   }
   for (const program of programs)
-    for (const name of writerVariables(program))
+    for (const name of [
+      ...writerVariables(program),
+      ...(READER_OPTION_VARIABLES[program] ?? []),
+    ])
       for (const text of texts)
         if (
           text === name ||

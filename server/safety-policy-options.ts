@@ -465,6 +465,9 @@ export type WriterGrammar = {
   variables?: readonly string[];
   /** The program takes `--` to end its options. */
   dash: boolean;
+  /** Each function gets the call's stdin word too (a heredoc, a
+   *  here-string or piped text; ShellWord.stdin), whose text it reads. */
+  stdin?: true;
 };
 
 /** Why a write target is any path: the option or mode as written, and

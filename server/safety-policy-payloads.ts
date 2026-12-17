@@ -42,9 +42,12 @@ import {
   findExpression,
   perlOpens,
   quotedThroughout,
+  READER_GRAMMAR,
+  readerPathOperands,
   rsyncPayloads,
 } from "./safety-policy-programs.ts";
 import { type XargsOption, xargsRuns } from "./xargs-input.ts";
+import { readerRuns } from "./safety-policy-unlisted.ts";
 
 /** A short-option cluster carrying `c`, e.g. `-c`, `-lc`, `-ec`. */
 const SHELL_COMMAND_FLAG = /^-[A-Za-z]*c[A-Za-z]*$/;
@@ -241,6 +244,8 @@ export function commandPayloads(
   if (AWK_COMMANDS.includes(cmd.name)) return awkPayloads(args);
   if (cmd.name === "perl") return perlOpens(args).commands;
   if (cmd.name === "rsync") return rsyncPayloads(args);
+  const runs = readerRuns(cmd.name, args);
+  if (runs.length) return readerRunPayloads(cmd.name, args, runs);
   const spec = WRAPPERS[cmd.name];
   if (!spec || !cmd.wrapper) return [];
   const parse = wrapperParse(cmd.name, args);
@@ -258,12 +263,41 @@ export function commandPayloads(
   const operands = parse.operands.filter((w) => w.text !== "-");
   if (cmd.name === "sg" && operands.length >= 2)
     payloads.push({ text: operands[1].text, at: [args.indexOf(operands[1])] });
+  // pee and mispipe run each operand as a line of its own (task 024ad5ad).
+  if (cmd.name === "pee" || cmd.name === "mispipe")
+    for (const word of operands)
+      payloads.push({ text: word.text, at: [args.indexOf(word)] });
   if (cmd.name === "watch" && operands.length)
     payloads.push({
       text: operands.map((w) => w.text).join(" "),
       at: operands.map((w) => args.indexOf(w)),
     });
   return payloads;
+}
+
+/** rg --pre PROGRAM runs PROGRAM on each file it searches, rg
+ *  --hostname-bin and the pager of ag and bat run it alone (task 024ad5ad).
+ *  Each value is read as a command line, with the files rg names after it.
+ *  rg runs the value as one program name, so a line of words is a stricter
+ *  reading. */
+function readerRunPayloads(
+  name: string,
+  args: ShellWord[],
+  runs: ShellWord[],
+): Payload[] {
+  const files =
+    name === "rg"
+      ? readerPathOperands(args, READER_GRAMMAR.rg).map(singleQuoted)
+      : [];
+  return runs.map((value) => ({
+    text: [value.text, ...files].join(" "),
+    // An --opt=VALUE word holds its value.
+    at: [
+      args.findIndex(
+        (word) => word === value || word.text.endsWith(`=${value.text}`),
+      ),
+    ],
+  }));
 }
 
 // A word that stands for a value the hook does not know: a write target
@@ -618,6 +652,28 @@ function collectAliases(
         const payload = stripHeredocBodies(args.map((w) => w.text).join(" "));
         if (collectAliases(payload, lineVariables(payload), aliases, depth + 1))
           unknown = true;
+        continue;
+      }
+      // hash -p PATH NAME… makes each NAME run PATH, as an alias would
+      // (task 024ad5ad).
+      if (candidate.name === "hash") {
+        const at = args.findIndex((word) => /^-[^-]*p/.test(word.text));
+        if (at === -1) continue;
+        const flags = args[at].text;
+        const path = flags.endsWith("p")
+          ? args[at + 1]
+          : { ...args[at], text: flags.slice(flags.indexOf("p") + 1) };
+        const names = args.slice(flags.endsWith("p") ? at + 2 : at + 1);
+        if (!path || path.dynamic || names.some((word) => word.dynamic)) {
+          unknown = true;
+          continue;
+        }
+        for (const word of names) {
+          if (word.text === "--") continue;
+          const known = aliases.get(word.text) ?? [];
+          if (!known.includes(path.text)) known.push(path.text);
+          aliases.set(word.text, known);
+        }
         continue;
       }
       if (candidate.name !== "alias") continue;

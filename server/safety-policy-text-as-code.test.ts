@@ -338,20 +338,20 @@ describe("a payload bash runs is checked as the command it runs", () => {
       `alias gr='git status'\ngr --hard`,
     ],
     [
-      `alias x='true; rm -rf'\nx ~/.isomux`,
+      `alias cat='true; rm -rf'\ncat ~/.isomux`,
       PROTECTED,
-      `alias x='true; ls'\nx ~/.isomux`,
+      `alias cat='true; ls'\ncat ~/.isomux`,
     ],
     [
-      `alias a=b b='rm -rf'\na ~/.isomux`,
+      `alias cat=b b='rm -rf'\ncat ~/.isomux`,
       PROTECTED,
-      `alias a=b b='ls'\na ~/.isomux`,
+      `alias cat=b b='ls'\ncat ~/.isomux`,
     ],
     // A value that ends in a blank makes the next word an alias too.
     [
-      `alias s='env ' ls='rm -rf'\ns ls ~/.isomux`,
+      `alias cat='env ' ls='rm -rf'\ncat ls ~/.isomux`,
       PROTECTED,
-      `alias s='env ' ls='ls -l'\ns ls ~/.isomux`,
+      `alias cat='env ' ls='ls -l'\ncat ls ~/.isomux`,
     ],
     [
       `alias ls='rm -rf'\nif true; then ls ~/.isomux; fi`,
@@ -687,7 +687,7 @@ describe("common use stays allowed", () => {
     "source ~/.nvm/nvm.sh; set -x; true",
     "compgen -c",
     "compgen -W 'a b c' -- a",
-    "alias ll='ls -l'\nll ~/.isomux",
+    "alias ls='ls -l'\nls ~/.isomux",
     "alias",
     "x=hi; echo ${x@P}",
     "echo ${!BASH@}",

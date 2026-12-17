@@ -11,14 +11,19 @@ import {
   type WriterGrammar,
 } from "./safety-policy-options.ts";
 import { PACKERS } from "./safety-policy-packers.ts";
+import { SCRIPTED_GRAMMARS } from "./safety-policy-scripted.ts";
 import type { EffectiveCommand, ShellWord } from "./safety-policy-shell.ts";
 
-for (const name of Object.keys(PACKERS))
-  if (Object.hasOwn(ARCHIVER_GRAMMARS, name))
+for (const name of [...Object.keys(PACKERS), ...Object.keys(SCRIPTED_GRAMMARS)])
+  if (
+    Object.hasOwn(ARCHIVER_GRAMMARS, name) ||
+    (Object.hasOwn(PACKERS, name) && Object.hasOwn(SCRIPTED_GRAMMARS, name))
+  )
     throw new Error(`safety policy: two grammars for ${name}`);
 const WRITERS: Record<string, WriterGrammar> = {
   ...ARCHIVER_GRAMMARS,
   ...PACKERS,
+  ...SCRIPTED_GRAMMARS,
 };
 
 /** The grammar of a program that writes through its own words. */
@@ -29,8 +34,15 @@ export function writerGrammar(name: string): WriterGrammar | undefined {
 /** Every program name the registry holds. */
 export const WRITER_NAMES = Object.keys(WRITERS);
 
+// A grammar that reads stdin text gets the stdin word too.
 const argsOf = (command: EffectiveCommand) =>
-  command.args.filter((word) => !word.redirect);
+  command.args.filter(
+    (word) =>
+      !word.redirect ||
+      (writerGrammar(command.name)?.stdin &&
+        word.redirect === "string" &&
+        word.stdin),
+  );
 
 /** The files and trees a call writes, without its redirects. */
 export function writerWrites(command: EffectiveCommand): ShellWord[] {

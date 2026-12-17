@@ -26,7 +26,7 @@ function reason(command: string): string {
 // The destructive reasons the hook gives today. A new form may give any of
 // them, but nothing else (not a write or a read denial).
 const DESTRUCTIVE = [
-  "git checkout -- .",
+  "git checkout -- ./x",
   "git checkout HEAD -- a",
   "git restore a",
   "git reset --hard",
@@ -85,9 +85,9 @@ describe("a destructive git or rm command, in any spelling", () => {
     "git switch --force main",
     "git switch --discard-changes main",
     "git switch --disc main",
-    "git checkout .",
-    "git checkout HEAD .",
-    "git checkout HEAD~1 .",
+    "git checkout ./x",
+    "git checkout HEAD ./x",
+    "git checkout HEAD~1 ./x",
     "git checkout ./src",
     "git checkout ../x",
     "git checkout :/",
