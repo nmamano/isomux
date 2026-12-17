@@ -281,8 +281,9 @@ issue text.
 the body carries it. A `backRoom` key is ignored: every room except the lobby
 has a back room.
 
-`skin` is the room's preset: `"office"` (the default) or `"hospital"`. `null`
-restores the office preset. An unknown value returns 422 `invalid_skin`. The
+`skin` is the room's preset: `"office"` (the default), `"hospital"`, or one of
+the home presets `"den"`, `"kitchen"` and `"living"`, which put home furniture
+where the desks were. `null` restores the office preset. An unknown value returns 422 `invalid_skin`. The
 lobby draws its own scene and takes no skin: it returns 422
 `skin_not_supported` whatever the value is. `POST /api/rooms` takes the same
 `skin` at creation.

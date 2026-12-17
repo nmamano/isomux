@@ -4,6 +4,8 @@
 
 import { DESK_SLOTS } from "../../shared/desks.ts";
 import { deskPixelPos } from "./grid.ts";
+import { CHARACTER_AT } from "./skins/home/HomeSpot.tsx";
+import type { HomeLook } from "./skins/home/look.ts";
 
 export const FLIGHT_MS = 800;
 // The arc's highest lift above the straight line, in scene units: the film's
@@ -38,16 +40,21 @@ export function flightPoint(
 }
 
 // The front room's anchors: each desk agent's upper body, where DeskUnit
-// draws the figure behind the desk.
+// draws the figure behind the desk, or on its seat under a home look.
 export function frontAnchors(
   agents: readonly { id: string; desk: number }[],
+  look: HomeLook | null = null,
 ): Map<string, ScenePoint> {
+  // The figure's upper body, from its top-left corner in the desk frame.
+  const at = look
+    ? { x: CHARACTER_AT[look].left + 28, y: CHARACTER_AT[look].top + 26 }
+    : { x: 106, y: 6 };
   const out = new Map<string, ScenePoint>();
   for (const a of agents) {
     const slot = DESK_SLOTS[a.desk];
     if (!slot) continue;
     const { left, top } = deskPixelPos(slot.row, slot.col);
-    out.set(a.id, { x: left + 106, y: top + 6 });
+    out.set(a.id, { x: left + at.x, y: top + at.y });
   }
   return out;
 }

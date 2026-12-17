@@ -521,6 +521,8 @@ export function Character({
   sweating = false,
   headCrop,
   backgroundCount = 0,
+  seated = false,
+  phone = false,
 }: {
   state: AgentState;
   outfit: AgentOutfit;
@@ -535,6 +537,11 @@ export function Character({
   /** Background work the session runs: in the idle pose a ring replaces the
    *  zZ, in the waiting pose it sits beside the raised hand. */
   backgroundCount?: number;
+  /** On a home seat nothing hides the legs, so the idle pose draws them too. */
+  seated?: boolean;
+  /** Mid-turn, the agent works on a phone instead of typing at a screen: a
+   *  home seat has no monitor. */
+  phone?: boolean;
 }) {
   // An animal head replaces the skin, the hair and the beard, and its paw
   // colour paints the arms and hands. A hat would cover its ears, so only a
@@ -607,6 +614,12 @@ export function Character({
       hCy = 37;
     const figure = (
       <>
+        {seated && !portrait && (
+          <>
+            <rect x={18} y={55} width={6} height={10} fill="#444" rx={2} />
+            <rect x={28} y={55} width={6} height={10} fill="#444" rx={2} />
+          </>
+        )}
         <ellipse cx={hCx} cy={50} rx={11} ry={10} fill={bc} />
         <CostumeBody costume={costume} seated />
         {headAndHair(hCx, hCy, 9)}
@@ -849,6 +862,90 @@ export function Character({
         )}
       </>,
       { animation: "waitBounce 2s ease-in-out infinite" },
+    );
+  }
+
+  // Mid-turn on a home seat: head down over a phone held in both hands in
+  // front of the chest, thumbs tapping. No arm goes up, so it does not read
+  // as the waiting pose's raised hand.
+  if (phone) {
+    const hCx = 26,
+      hCy = 26;
+    return wrap(
+      <>
+        <rect x={16} y={36} width={20} height={16} fill={bc} rx={3} />
+        <CostumeBody costume={costume} seated={false} />
+        {animal ? (
+          <AnimalHead animal={animal} headCx={hCx} headCy={hCy} />
+        ) : (
+          <>
+            <ellipse cx={hCx} cy={hCy} rx={10} ry={10} fill={skin} />
+            <Hair style={hairStyle} color={hair} headCx={hCx} headCy={hCy} />
+          </>
+        )}
+        {headwear(hCx, hCy)}
+        <Accessory type={outfit.accessory} headCx={hCx} headCy={hCy} />
+        {/* Eyes down at the screen */}
+        <circle cx={hCx - 4} cy={hCy + 3} r={1.4} fill="#333" />
+        <circle cx={hCx + 4} cy={hCy + 3} r={1.4} fill="#333" />
+        {beardOrNone(hCx, hCy)}
+        {/* Forearms in to the middle, and the phone between the hands */}
+        <rect x={13} y={42} width={9} height={4} fill={skin} rx={2} />
+        <rect x={30} y={42} width={9} height={4} fill={skin} rx={2} />
+        <rect
+          data-phone=""
+          x={21.5}
+          y={37}
+          width={9}
+          height={11}
+          rx={1.5}
+          fill="#2b2f36"
+          stroke="#111"
+          strokeWidth={0.5}
+        />
+        <rect x={22.7} y={38.3} width={6.6} height={8} rx={0.8} fill="#9fd3ff">
+          <animate
+            attributeName="opacity"
+            values="0.75;1;0.85;0.75"
+            dur="2.4s"
+            repeatCount="indefinite"
+          />
+        </rect>
+        {/* Thumbs tapping */}
+        <circle cx={22.5} cy={44} r={2} fill={skin}>
+          <animate
+            attributeName="cy"
+            values="44;42.5;44"
+            dur="0.35s"
+            repeatCount="indefinite"
+          />
+        </circle>
+        <circle cx={29.5} cy={44} r={2} fill={skin}>
+          <animate
+            attributeName="cy"
+            values="43;44.5;43"
+            dur="0.35s"
+            repeatCount="indefinite"
+          />
+        </circle>
+        {sweating && <SweatDrops headCx={hCx} headCy={hCy} />}
+        <rect
+          x={18}
+          y={CHARACTER_GEOMETRY.feetY - 10}
+          width={6}
+          height={10}
+          fill="#444"
+          rx={2}
+        />
+        <rect
+          x={28}
+          y={CHARACTER_GEOMETRY.feetY - 10}
+          width={6}
+          height={10}
+          fill="#444"
+          rx={2}
+        />
+      </>,
     );
   }
 

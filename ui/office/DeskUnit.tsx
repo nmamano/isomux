@@ -1,6 +1,13 @@
 import { useState, useEffect, useRef, type RefObject } from "react";
 import type { AgentInfo } from "../../shared/types.ts";
 import { DeskSprite } from "./DeskSprite.tsx";
+import {
+  CHARACTER_AT,
+  characterAt,
+  HomeSpotBack,
+  HomeSpotFront,
+} from "./skins/home/HomeSpot.tsx";
+import type { HomeLook } from "./skins/home/look.ts";
 import type { SeasonalItem } from "./Seasonal.tsx";
 import { Character } from "./Character.tsx";
 import { StatusLight } from "./StatusLight.tsx";
@@ -26,6 +33,7 @@ export function DeskUnit({
   workingSince,
   askCount = 0,
   seasonal,
+  look = null,
 }: {
   agent: AgentInfo;
   onClick: () => void;
@@ -37,6 +45,9 @@ export function DeskUnit({
   stateChangedAt?: number;
   workingSince?: number;
   seasonal?: SeasonalItem[];
+  // The room's home look: furniture instead of the desk, and the agent
+  // seated on it.
+  look?: HomeLook | null;
 }) {
   const { t, tn } = useI18n();
   const [hov, setHov] = useState(false);
@@ -148,8 +159,43 @@ export function DeskUnit({
           zIndex: z,
           userSelect: "none",
           WebkitUserSelect: "none",
+          // Under a home look the agent sits off the desk's spot, so the
+          // whole box would cover its neighbours: the hit areas below
+          // (the agent and the place's floor) take the mouse instead.
+          ...(look ? { pointerEvents: "none" as const } : {}),
         }}
       >
+        {look && (
+          <>
+            <div
+              data-home-hit="place"
+              style={{
+                position: "absolute",
+                left: 0,
+                top: 0,
+                width: 180,
+                height: 150,
+                pointerEvents: "auto",
+                clipPath:
+                  "polygon(30px 116px, 90px 86px, 150px 116px, 90px 146px)",
+              }}
+            />
+            <div
+              data-home-hit="agent"
+              style={{
+                position: "absolute",
+                ...characterAt(
+                  look,
+                  agent.state === "idle" || agent.state === "stopped",
+                ),
+                width: 52,
+                height: 68,
+                pointerEvents: "auto",
+                zIndex: 5,
+              }}
+            />
+          </>
+        )}
         {/* The drawing lifts on hover; the hit box above stays in place, so
             a mouse at the desk's lower edge does not lose the hover when the
             drawing rises. */}
@@ -202,14 +248,39 @@ export function DeskUnit({
             </div>
           )}
 
+          {look && (
+            <div
+              style={{
+                position: "absolute",
+                left: 0,
+                top: 0,
+                zIndex: 0,
+                pointerEvents: "none",
+              }}
+            >
+              <HomeSpotBack look={look} deskIndex={agent.desk} />
+            </div>
+          )}
+
           {/* Character behind desk - idle agents sit back a bit */}
           <div
             style={{
               position: "absolute",
-              left:
-                agent.state === "idle" || agent.state === "stopped" ? 84 : 78,
-              top:
-                agent.state === "idle" || agent.state === "stopped" ? -16 : -20,
+              ...(look
+                ? characterAt(
+                    look,
+                    agent.state === "idle" || agent.state === "stopped",
+                  )
+                : {
+                    left:
+                      agent.state === "idle" || agent.state === "stopped"
+                        ? 84
+                        : 78,
+                    top:
+                      agent.state === "idle" || agent.state === "stopped"
+                        ? -16
+                        : -20,
+                  }),
               zIndex: 1,
               pointerEvents: "none",
             }}
@@ -219,6 +290,8 @@ export function DeskUnit({
               outfit={agent.outfit}
               sweating={sweating}
               backgroundCount={agent.backgroundTasks?.length ?? 0}
+              seated={look !== null}
+              phone={look !== null}
             />
           </div>
 
@@ -226,17 +299,25 @@ export function DeskUnit({
           <div
             style={{ position: "relative", zIndex: 2, pointerEvents: "none" }}
           >
-            <DeskSprite
-              state={agent.state}
-              deskIndex={agent.desk}
-              cwd={agent.cwd}
-              deskProp={modelStyle.deskProp}
-              agentId={agent.id}
-              agentType={agent.agentType}
-              modelFamily={agent.modelFamily}
-              claudeFamilyModels={agent.claudeFamilyModels}
-              seasonal={seasonal}
-            />
+            {look ? (
+              <HomeSpotFront
+                look={look}
+                deskIndex={agent.desk}
+                agentType={agent.agentType}
+              />
+            ) : (
+              <DeskSprite
+                state={agent.state}
+                deskIndex={agent.desk}
+                cwd={agent.cwd}
+                deskProp={modelStyle.deskProp}
+                agentId={agent.id}
+                agentType={agent.agentType}
+                modelFamily={agent.modelFamily}
+                claudeFamilyModels={agent.claudeFamilyModels}
+                seasonal={seasonal}
+              />
+            )}
           </div>
         </div>
       </div>
@@ -265,8 +346,13 @@ export function DeskUnit({
         onMouseLeave={() => setHov(false)}
         style={{
           position: "absolute",
-          top: pxTop + (agent.topic ? -58 : -48),
-          left: pxLeft + 90,
+          // Under a home look the character sits lower and elsewhere in the
+          // place, and the tag follows it.
+          top:
+            pxTop +
+            (agent.topic ? -58 : -48) +
+            (look ? CHARACTER_AT[look].top + 16 : 0),
+          left: pxLeft + 90 + (look ? CHARACTER_AT[look].left - 78 : 0),
           transform: "translateX(-50%)",
           zIndex: z + 10000,
           display: "flex",
@@ -386,6 +472,14 @@ export function DeskUnit({
               textOverflow: "ellipsis",
               whiteSpace: "nowrap",
               transition: "color 0.2s",
+              // Home furniture is darker than a desk-room floor: a halo in
+              // the page colour keeps the line readable over it.
+              ...(look
+                ? {
+                    textShadow:
+                      "0 0 2px var(--bg-base), 0 0 3px var(--bg-base), 0 0 4px var(--bg-base)",
+                  }
+                : {}),
             }}
           >
             {agent.topic}

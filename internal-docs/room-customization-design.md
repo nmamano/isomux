@@ -73,10 +73,19 @@ not there, as in hospital rooms today.
 ## Presets
 
 A preset is the base the choices sit on. A room stores its preset (the existing
-`skin` field: `office` or `hospital`) and only the slots a member changed.
+`skin` field: `office`, `hospital`, `den`, `kitchen` or `living`) and only the
+slots a member changed.
 What the room draws is the preset's value for every slot, replaced by each
 stored change. A room with skin `hospital` and no changes draws the hospital
 preset, so no stored room needs a migration.
+
+The three home presets (`den`, `kitchen`, `living`; task 885580b0) also draw
+home furniture at each place instead of a desk, seat the agent on it, and
+furnish the room to match (ui/office/skins/home/). The seated agent works on
+a phone, not a laptop, and a place takes the mouse only on the agent and its
+floor tile, so furniture between places does not catch clicks. Their decor is
+the office's; under them the Theme room colour is the look's own walls and
+floor, and a tint still wins over it.
 
 ## The menu: staging and Save
 

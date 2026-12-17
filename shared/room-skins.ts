@@ -8,13 +8,22 @@
 // the same split shared/pets.ts uses for the pet. Never the reverse: shared/
 // must not import UI.
 
-export const ROOM_SKIN_IDS = ["office", "hospital"] as const;
+export const ROOM_SKIN_IDS = [
+  "office",
+  "hospital",
+  "den",
+  "kitchen",
+  "living",
+] as const;
 
 /** The skins the pickers offer. The stored value is the id, never the
  *  displayed name, so a label can change without touching a room record. */
 export const SELECTABLE_ROOM_SKIN_IDS: readonly RoomSkin[] = [
   "office",
   "hospital",
+  "den",
+  "kitchen",
+  "living",
 ];
 
 export type RoomSkin = (typeof ROOM_SKIN_IDS)[number];
