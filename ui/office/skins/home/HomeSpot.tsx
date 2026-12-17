@@ -165,55 +165,109 @@ function DenFront({ deskIndex, agentType }: SpotProps) {
   );
 }
 
-/** A fried egg on a plate centred at p. */
-function FriedEgg({ p: [x, y] }: { p: Pt }) {
+/** A slice of avocado toast on a plate centred at p. */
+function AvocadoToast({ p: [x, y] }: { p: Pt }) {
+  const slice = (dy: number) =>
+    poly([
+      [x - 6.5, y + dy],
+      [x - 0.5, y - 3.4 + dy],
+      [x + 6, y - 0.2 + dy],
+      [x, y + 3.2 + dy],
+    ]);
   return (
     <g>
+      <path d={slice(0)} fill="#a8692a" strokeLinejoin="round" />
       <path
-        d={`M${x - 7} ${y} C${x - 8} ${y - 3} ${x - 3} ${y - 4.5} ${x + 1} ${y - 4} C${x + 5} ${y - 4.5} ${x + 8.5} ${y - 2} ${x + 7} ${y + 0.5} C${x + 6} ${y + 3} ${x + 1} ${y + 3.5} ${x - 2} ${y + 3} C${x - 5} ${y + 3} ${x - 6.5} ${y + 2} ${x - 7} ${y} Z`}
-        fill="#fffdf6"
-        stroke="rgba(0,0,0,0.15)"
-        strokeWidth={0.5}
+        d={slice(-1.2)}
+        fill="#e7b96a"
+        stroke="#b97a33"
+        strokeWidth={0.9}
+        strokeLinejoin="round"
       />
-      <ellipse cx={x + 0.5} cy={y - 0.6} rx={2.8} ry={2.1} fill="#f2a516" />
-      <ellipse cx={x - 0.4} cy={y - 1.4} rx={1} ry={0.55} fill="#fff1bf" />
+      <path
+        d={`M${x - 4} ${y - 1.3} C${x - 3.5} ${y - 3.2} ${x - 0.5} ${y - 4} ${x + 1.5} ${y - 3} C${x + 4} ${y - 2.6} ${x + 4.2} ${y - 0.6} ${x + 2} ${y + 0.4} C${x} ${y + 1.4} ${x - 3.5} ${y + 0.6} ${x - 4} ${y - 1.3} Z`}
+        fill="#8fb23a"
+      />
+      <path
+        d={`M${x - 2.6} ${y - 1.8} C${x - 2} ${y - 3} ${x} ${y - 3.2} ${x + 1.4} ${y - 2.4}`}
+        fill="none"
+        stroke="#bcd66a"
+        strokeWidth={0.9}
+        strokeLinecap="round"
+      />
+      {(
+        [
+          [-1.8, -0.4],
+          [0.8, -1.4],
+          [2.2, -0.4],
+          [-0.4, 0.1],
+        ] as const
+      ).map(([dx, dy]) => (
+        <circle
+          key={`${dx},${dy}`}
+          cx={x + dx}
+          cy={y + dy}
+          r={0.32}
+          fill="#b8402a"
+        />
+      ))}
     </g>
   );
 }
 
-/** A stack of three pancakes with syrup and butter, on a plate centred at p. */
-function Pancakes({ p: [x, y] }: { p: Pt }) {
-  const top = y - 4.2;
+/** A green salad with tomatoes and cucumber, on a plate centred at p. */
+function Salad({ p: [x, y] }: { p: Pt }) {
+  const leaves = [
+    [-4, -0.6, 3.2, 1.8, -20, "#5f9a3a"],
+    [3.6, -1, 3.2, 1.7, 25, "#4f8a30"],
+    [-0.4, -2.2, 3.4, 1.9, 5, "#7cb342"],
+    [0.6, 1, 3.4, 1.7, -10, "#6aa53a"],
+    [-2.6, 1.2, 2.4, 1.4, 30, "#8bc34a"],
+  ] as const;
   return (
     <g>
-      {[0, 1, 2].map((i) => (
-        <g key={i}>
-          <ellipse cx={x} cy={y - i * 1.4} rx={6.5} ry={3.2} fill="#b8762f" />
-          <ellipse
-            cx={x}
-            cy={y - i * 1.4 - 0.9}
-            rx={6.5}
-            ry={3.2}
-            fill="#e2a85a"
-          />
+      {leaves.map(([dx, dy, rx, ry, a, fill]) => (
+        <ellipse
+          key={`${dx},${dy}`}
+          cx={x + dx}
+          cy={y + dy - 1}
+          rx={rx}
+          ry={ry}
+          fill={fill}
+          stroke="#3f6f26"
+          strokeWidth={0.3}
+          transform={`rotate(${a} ${x + dx} ${y + dy - 1})`}
+        />
+      ))}
+      {(
+        [
+          [-1.6, -0.8],
+          [3, 0.2],
+        ] as const
+      ).map(([dx, dy]) => (
+        <ellipse
+          key={`c${dx}`}
+          cx={x + dx}
+          cy={y + dy - 1.4}
+          rx={1.5}
+          ry={0.9}
+          fill="#e6f2c4"
+          stroke="#3f7a2a"
+          strokeWidth={0.5}
+        />
+      ))}
+      {(
+        [
+          [1.2, -1.6],
+          [-3.6, 0.6],
+          [2, 1.6],
+        ] as const
+      ).map(([dx, dy]) => (
+        <g key={`t${dx}`}>
+          <circle cx={x + dx} cy={y + dy - 2} r={1.4} fill="#d8342c" />
+          <circle cx={x + dx - 0.5} cy={y + dy - 2.5} r={0.45} fill="#f6a39a" />
         </g>
       ))}
-      <path
-        d={`M${x - 4} ${top} C${x - 4} ${top - 2.4} ${x + 4} ${top - 2.4} ${x + 4.5} ${top} C${x + 4.6} ${top + 1} ${x + 3.6} ${top + 1.4} ${x + 3.4} ${top + 3.2} C${x + 2.6} ${top + 3.4} ${x + 2.6} ${top + 1.8} ${x + 1.5} ${top + 1.8} C${x - 1} ${top + 2.2} ${x - 4} ${top + 1.6} ${x - 4} ${top} Z`}
-        fill="#8c4a14"
-        opacity={0.9}
-      />
-      <path
-        d={poly([
-          [x - 0.2, top - 2],
-          [x + 2.2, top - 0.8],
-          [x - 0.2, top + 0.4],
-          [x - 2.6, top - 0.8],
-        ])}
-        fill="#ffe27a"
-        stroke="#e0b93a"
-        strokeWidth={0.4}
-      />
     </g>
   );
 }
@@ -241,15 +295,29 @@ function Fruit({ p: [x, y] }: { p: Pt }) {
         fill="#5f9a3a"
         transform={`rotate(-25 ${x + 4.6} ${y - 6.8})`}
       />
+      {/* The banana curves across the front, its stem up at the right */}
       <path
-        d={`M${x - 6.5} ${y - 0.5} Q${x} ${y + 3.5} ${x + 6.5} ${y - 1.5} Q${x} ${y + 1} ${x - 6.5} ${y - 0.5} Z`}
-        fill="#f4d03f"
-        stroke="#b8901c"
+        d={`M${x - 6.8} ${y - 1.6} C${x - 4} ${y + 3.4} ${x + 3} ${y + 3.2} ${x + 6.4} ${y - 2.6} C${x + 3} ${y + 0.8} ${x - 3.4} ${y + 1} ${x - 6.8} ${y - 1.6} Z`}
+        fill="#f7d443"
+        stroke="#c49a1c"
         strokeWidth={0.5}
         strokeLinejoin="round"
       />
-      <circle cx={x - 6.5} cy={y - 0.5} r={0.5} fill="#5a3a1e" />
-      <circle cx={x + 6.5} cy={y - 1.5} r={0.5} fill="#5a3a1e" />
+      <path
+        d={`M${x - 4.6} ${y + 0.2} C${x - 2} ${y + 1.8} ${x + 2} ${y + 1.6} ${x + 4.6} ${y - 1}`}
+        fill="none"
+        stroke="#fff2a0"
+        strokeWidth={0.5}
+        opacity={0.7}
+        strokeLinecap="round"
+      />
+      <path
+        d={`M${x + 6.2} ${y - 2.4} l1.2 -1.4`}
+        stroke="#7a5a1e"
+        strokeWidth={1.1}
+        strokeLinecap="round"
+      />
+      <circle cx={x - 6.8} cy={y - 1.6} r={0.55} fill="#4a3418" />
     </g>
   );
 }
@@ -316,9 +384,9 @@ function KitchenFront({ deskIndex, agentType }: SpotProps) {
         stroke="rgba(0,0,0,0.12)"
         strokeWidth={0.6}
       />
-      {/* Something on most plates: a fried egg, or pancakes */}
-      {deskIndex % 3 === 0 && <FriedEgg p={iso(F, 2, 0, H)} />}
-      {deskIndex % 3 === 1 && <Pancakes p={iso(F, 2, 0, H)} />}
+      {/* Something on most plates: avocado toast, or a salad */}
+      {deskIndex % 3 === 0 && <AvocadoToast p={iso(F, 2, 0, H)} />}
+      {deskIndex % 3 === 1 && <Salad p={iso(F, 2, 0, H)} />}
       <Vessel
         p={iso(F, -6, 15)}
         z={H}
