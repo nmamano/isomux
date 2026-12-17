@@ -212,6 +212,10 @@ export function SessionReadView({
         >
           {t("logView.sessionReadBack")}
         </button>
+        {/* What the read does not do, on its own row under the title. */}
+        <div data-session-read-note="" style={{ flexBasis: "100%" }}>
+          {t("logView.sessionReadNote")}
+        </div>
       </div>
       {link && !hasCarried && done && (
         <PreviousConversationLink

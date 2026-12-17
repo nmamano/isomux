@@ -3360,7 +3360,9 @@ Cosas que puedes hacer por él:
   "logView.scrollToBottom": "Ir al final",
   "logView.lastConversation": "Última conversación: {title} ›",
   "logView.previousConversation": "De la conversación anterior: {title} ›",
-  "logView.sessionReadBanner": "{title} · {when} · El agente ya no la ve.",
+  "logView.sessionReadBanner": "{title} · {when}",
+  "logView.sessionReadNote":
+    "Solo lectura. El agente no se interrumpe y lo que envíes va a su conversación actual.",
   "logView.sessionReadBack": "Volver a la conversación del agente",
   "logView.sessionReadFailed": "No se pudo cargar esta conversación.",
   "logView.composer.type": "Escribe un mensaje o / para los comandos...",

@@ -3258,8 +3258,9 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "logView.scrollToBottom": "Scroll to bottom",
   "logView.lastConversation": "Last conversation: {title} ›",
   "logView.previousConversation": "From the previous conversation: {title} ›",
-  "logView.sessionReadBanner":
-    "{title} · {when} · The agent no longer sees it.",
+  "logView.sessionReadBanner": "{title} · {when}",
+  "logView.sessionReadNote":
+    "Read only. The agent is not interrupted, and what you send goes to its current conversation.",
   "logView.sessionReadBack": "Back to the agent's conversation",
   "logView.sessionReadFailed": "Could not load this conversation.",
   "logView.composer.type": "Type a message or / for commands...",

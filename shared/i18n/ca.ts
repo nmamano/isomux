@@ -3361,7 +3361,9 @@ Coses que pots fer per ell:
   "logView.scrollToBottom": "Ves al final",
   "logView.lastConversation": "Última conversa: {title} ›",
   "logView.previousConversation": "De la conversa anterior: {title} ›",
-  "logView.sessionReadBanner": "{title} · {when} · L'agent ja no la veu.",
+  "logView.sessionReadBanner": "{title} · {when}",
+  "logView.sessionReadNote":
+    "Només lectura. L'agent no s'interromp i el que enviïs va a la seva conversa actual.",
   "logView.sessionReadBack": "Torna a la conversa de l'agent",
   "logView.sessionReadFailed": "No s'ha pogut carregar aquesta conversa.",
   "logView.composer.type": "Escriu un missatge o / per a les ordres...",
