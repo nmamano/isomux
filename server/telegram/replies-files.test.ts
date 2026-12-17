@@ -74,6 +74,8 @@ interface Sent {
 function harness() {
   const root = mkdtempSync(join(tmpdir(), "t-7ba3ea5d-tg-files-"));
   roots.push(root);
+  // The agent's files dir, where the copies are.
+  mkdirSync(join(root, "files"));
   const cwd = join(root, "work");
   mkdirSync(join(cwd, "folder"), { recursive: true });
   writeFileSync(join(cwd, "shot.png"), PNG);
@@ -168,6 +170,7 @@ function harness() {
       const originalName = basename(absPath);
       const filename = `copy-${h.store.size + 1}-${originalName}`;
       h.store.set(filename, data);
+      writeFileSync(join(root, "files", filename), data);
       return {
         ok: true,
         attachment: {
@@ -178,8 +181,10 @@ function harness() {
         },
       };
     },
-    fileBytes: async (agentId, filename) =>
-      agents.has(agentId) ? (h.store.get(filename) ?? null) : null,
+    filePath: (agentId, filename) =>
+      agents.has(agentId) && h.store.has(filename)
+        ? join(root, "files", filename)
+        : null,
     now: () => 1,
   });
   const add = (over: Partial<TelegramRouteCreateReq> = {}): TelegramRoute => {
@@ -209,11 +214,13 @@ const errorOf = (r: { ok: boolean; error?: string }) =>
 
 // What a send carried: each file's name, type and bytes.
 const filesOf = (s: Sent) =>
-  (s.files ?? []).map((f) => ({
-    name: f.name,
-    mediaType: f.mediaType,
-    bytes: Array.from(f.data),
-  }));
+  Promise.all(
+    (s.files ?? []).map(async (f) => ({
+      name: f.name,
+      mediaType: f.mediaType,
+      bytes: Array.from(new Uint8Array(await f.data.arrayBuffer())),
+    })),
+  );
 
 const EXPECTED_FILES = [
   { name: "shot.png", mediaType: "image/png", bytes: Array.from(PNG) },
@@ -262,14 +269,14 @@ describe("telegram reply files: a reply that goes out at once", () => {
     expect(t.h.sends).toHaveLength(1);
     expect(t.h.sends[0].text).toBe("the office, as it looks now");
     expect(t.h.sends[0].replyTo).toBe("77");
-    expect(filesOf(t.h.sends[0])).toEqual(EXPECTED_FILES);
+    expect(await filesOf(t.h.sends[0])).toEqual(EXPECTED_FILES);
     // An empty list is a reply with no files.
     expect(
       outcome(
         await t.replies.reply("agent-a", route.id, { text: "hi", files: [] }),
       ),
     ).toBe("ok");
-    expect(filesOf(t.h.sends[1])).toEqual([]);
+    expect(await filesOf(t.h.sends[1])).toEqual([]);
   });
 
   it(`a files field that is not a list of 0 to ${TELEGRAM_FILES_MAX} paths is 400 invalid_files: nothing is read or sent, and no try is used`, async () => {
@@ -308,7 +315,7 @@ describe("telegram reply files: a reply that goes out at once", () => {
         await t.replies.reply("agent-a", route.id, { text: "hi", files: most }),
       ),
     ).toBe("ok");
-    expect(filesOf(t.h.sends[0])).toHaveLength(TELEGRAM_FILES_MAX);
+    expect(await filesOf(t.h.sends[0])).toHaveLength(TELEGRAM_FILES_MAX);
   });
 
   it("a path the agent may not send is refused as an ask's read file is: a credential store is 403 forbidden_path, a missing path or a folder 422 invalid_files; nothing is copied or sent, and no try is used", async () => {
@@ -390,9 +397,9 @@ describe("telegram reply files: a reply that goes out at once", () => {
         }),
       ),
     ).toBe("ok");
-    expect(filesOf(t.h.sends[0]).reduce((s, f) => s + f.bytes.length, 0)).toBe(
-      TELEGRAM_FILES_MAX_BYTES,
-    );
+    expect(
+      (await filesOf(t.h.sends[0])).reduce((s, f) => s + f.bytes.length, 0),
+    ).toBe(TELEGRAM_FILES_MAX_BYTES);
   });
 
   it("a file that grows past the limit between its check and its copy is 400 invalid_files, and nothing is sent", async () => {
@@ -574,7 +581,7 @@ describe("telegram reply files: a draft the member sends", () => {
     expect(t.h.before).toBe(1);
     expect(t.h.sends).toHaveLength(1);
     expect(t.h.sends[0].text).toBe("the office, as it looks now");
-    expect(filesOf(t.h.sends[0])).toEqual(EXPECTED_FILES);
+    expect(await filesOf(t.h.sends[0])).toEqual(EXPECTED_FILES);
     // A second Send sends nothing more.
     await t.answer(entry);
     expect(t.h.sends).toHaveLength(1);

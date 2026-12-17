@@ -581,8 +581,8 @@ describe("discord rest: a post with files", () => {
   ]);
   const NOTES = new TextEncoder().encode("line one\nline two\n");
   const files = [
-    { name: "shot.png", mediaType: "image/png", data: PNG },
-    { name: "notes.txt", mediaType: "text/plain", data: NOTES },
+    { name: "shot.png", mediaType: "image/png", data: new Blob([PNG]) },
+    { name: "notes.txt", mediaType: "text/plain", data: new Blob([NOTES]) },
   ];
 
   it("is multipart: payload_json is the JSON post plus one attachment per file, and files[id] carries each file's bytes", async () => {

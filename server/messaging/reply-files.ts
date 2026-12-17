@@ -21,6 +21,7 @@ import {
   type ReadFileCheck,
 } from "../affordance-checks.ts";
 import type { AskReadFileCopy } from "../agent-affordances.ts";
+import type { MultipartFile } from "./multipart.ts";
 import type { MessagingReplyFailure } from "./replies.ts";
 
 export interface ReplyFilesDeps {
@@ -36,26 +37,15 @@ export interface ReplyFilesDeps {
   ): Promise<AskReadFileCopy | null>;
 }
 
-// The bytes of a copy in the agent's files dir, or null when it is gone
-// (Discord and Telegram post the bytes).
-export type ReplyFileBytes = (
-  agentId: string,
-  filename: string,
-) => Promise<Uint8Array | null>;
-
-// The path of a copy in the agent's files dir, or null when it is gone
-// (the WhatsApp bridge streams the file from disk).
+// The path of a copy in the agent's files dir, or null when it is gone.
+// The apps stream the file from disk (task 9074113e).
 export type ReplyFilePath = (
   agentId: string,
   filename: string,
 ) => string | null;
 
-// One file as an app posts it.
-export interface ReplyPostFile {
-  name: string;
-  mediaType: string;
-  data: Uint8Array;
-}
+// One file as an app posts it: `data` is read only while the post is sent.
+export type ReplyPostFile = MultipartFile;
 
 // What one app takes: at most `maxFiles` files of at most `maxBytes`
 // together. `app` and `limit` name the app and the cap in an error.
@@ -166,17 +156,22 @@ export async function takeReplyFiles(
   return { ok: true, files };
 }
 
-// The bytes of the copies, as a post carries them; null when one is gone.
-export async function readReplyCopies(
-  fileBytes: ReplyFileBytes,
+// The copies as a post carries them, read from disk only while it is sent;
+// null when one is gone.
+export function readReplyCopies(
+  filePath: ReplyFilePath,
   agentId: string,
   files: Attachment[],
-): Promise<ReplyPostFile[] | null> {
+): ReplyPostFile[] | null {
   const out: ReplyPostFile[] = [];
   for (const f of files) {
-    const data = await fileBytes(agentId, f.filename);
-    if (!data) return null;
-    out.push({ name: f.originalName, mediaType: f.mediaType, data });
+    const path = filePath(agentId, f.filename);
+    if (!path) return null;
+    out.push({
+      name: f.originalName,
+      mediaType: f.mediaType,
+      data: Bun.file(path),
+    });
   }
   return out;
 }

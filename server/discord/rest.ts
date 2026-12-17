@@ -4,6 +4,11 @@
 // never throws; an error text passes through `redact` before it is returned,
 // so no token reaches a log.
 
+import {
+  multipartBody,
+  type MultipartBody,
+  type MultipartFile,
+} from "../messaging/multipart.ts";
 import { normaliseApiMessage, type DiscordMessage } from "./protocol.ts";
 
 export const DISCORD_API_BASE = "https://discord.com/api/v10";
@@ -92,11 +97,8 @@ export interface DiscordPostReq {
   files?: DiscordPostFile[];
 }
 
-export interface DiscordPostFile {
-  name: string;
-  mediaType: string;
-  data: Uint8Array;
-}
+// A file to attach, read from disk while the post is sent.
+export type DiscordPostFile = MultipartFile;
 
 export interface DiscordRest {
   me(token: string): Promise<DiscordMe>;
@@ -129,23 +131,21 @@ export interface DiscordRest {
 }
 
 // A post with files as Discord takes it: payload_json is the post with one
-// attachment per file, and files[i] carries file i.
-function postForm(post: object, files: DiscordPostFile[]): FormData {
-  const form = new FormData();
-  form.append(
-    "payload_json",
-    JSON.stringify({
-      ...post,
-      attachments: files.map((f, id) => ({ id, filename: f.name })),
-    }),
+// attachment per file, and files[i] carries file i. The files stream from
+// disk (task 9074113e).
+function postForm(post: object, files: DiscordPostFile[]): MultipartBody {
+  return multipartBody(
+    [
+      [
+        "payload_json",
+        JSON.stringify({
+          ...post,
+          attachments: files.map((f, id) => ({ id, filename: f.name })),
+        }),
+      ],
+    ],
+    files.map((f, id): [string, DiscordPostFile] => [`files[${id}]`, f]),
   );
-  files.forEach((f, id) =>
-    form.append(
-      `files[${id}]`,
-      new File([new Uint8Array(f.data)], f.name, { type: f.mediaType }),
-    ),
-  );
-  return form;
 }
 
 // Discord's thread channel types: announcement, public and private threads.
@@ -237,22 +237,28 @@ export function createDiscordRest(deps: DiscordRestDeps): DiscordRest {
     token: string,
     method: "POST" | "PUT",
     path: string,
-    json?: unknown,
+    payload?: { json: unknown } | { form: MultipartBody },
   ): Promise<{ ok: true; body: unknown } | DiscordWriteFailure> {
-    const body =
-      json === undefined || json instanceof FormData
-        ? json
-        : JSON.stringify(json);
+    const json =
+      payload && "json" in payload ? JSON.stringify(payload.json) : undefined;
+    const form = payload && "form" in payload ? payload.form : undefined;
     for (let attempt = 0; ; attempt++) {
+      // A stream reads once: each try sends a new one.
+      const body = form ? form.stream() : json;
       let res: Response;
       try {
         res = await deps.fetch(`${deps.baseUrl}${path}`, {
           method,
           headers: {
             authorization: `Bot ${token}`,
-            ...(typeof body === "string"
-              ? { "content-type": "application/json" }
-              : {}),
+            ...(form
+              ? {
+                  "content-type": form.contentType,
+                  "content-length": String(form.length),
+                }
+              : json !== undefined
+                ? { "content-type": "application/json" }
+                : {}),
           },
           ...(body !== undefined ? { body } : {}),
           signal: AbortSignal.timeout(15_000),
@@ -365,7 +371,7 @@ export function createDiscordRest(deps: DiscordRestDeps): DiscordRest {
         token,
         "POST",
         `/channels/${encodeURIComponent(channelId)}/messages`,
-        files.length > 0 ? postForm(post, files) : post,
+        files.length > 0 ? { form: postForm(post, files) } : { json: post },
       );
       if (!res.ok) return res;
       // A 2xx means Discord posted it: without the id, whether it went out

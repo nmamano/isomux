@@ -398,7 +398,7 @@ describe("telegram supervisor: connect", () => {
       {
         name: "shot.png",
         mediaType: "image/png",
-        data: new Uint8Array([1, 2, 3]),
+        data: new Blob([new Uint8Array([1, 2, 3])]),
       },
     ];
     expect(

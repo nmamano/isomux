@@ -4,7 +4,11 @@
 // (server/agent-manager.ts), which wires it.
 import { agentShare, copyToMemberShare } from "./member-share-files.ts";
 import { hostFor } from "./member-hosts.ts";
-import { readFileSync } from "fs";
+import { constants } from "fs";
+import { open } from "fs/promises";
+import { HostFileReadError, openHostFileRange } from "./agent-file-read.ts";
+import type { AgentHost } from "./agent-host.ts";
+import { FS_TIMEOUT_MS } from "./agent-runner/client.ts";
 import { basename } from "path";
 import {
   stopHasFolder,
@@ -46,7 +50,12 @@ import {
 } from "./mcp-servers.ts";
 import type { createMessageQueue } from "./message-queue.ts";
 import { mimeTypeForFilename } from "./mime-types.ts";
-import { getFilePath, saveFile as savePersistedFile } from "./persistence.ts";
+import {
+  getFilePath,
+  saveFile as savePersistedFile,
+  saveFileStream,
+  type SaveFileStreamResult,
+} from "./persistence.ts";
 import {
   capturePreview,
   capturePreviewOnHost,
@@ -82,6 +91,70 @@ export type AskReadFileCopy =
   // An isolated member's file that grew past the cap after its probe.
   | { ok: false; kind: "too_large"; path: string; size: number }
   | { ok: false; kind: "save_failed"; path: string };
+
+// A file opened to be read in chunks; too_large when its size is over the
+// cap at the open. close() ends the read on every path.
+type FileChunks =
+  | {
+      ok: true;
+      chunks: AsyncIterable<Uint8Array>;
+      close(): Promise<void>;
+    }
+  | { ok: false; kind: "too_large"; size: number };
+
+const COPY_CHUNK_BYTES = 1024 * 1024;
+
+// An office host's file. The open does not block on a FIFO, and only a
+// regular file is read.
+async function localFileChunks(
+  path: string,
+  maxBytes: number,
+): Promise<FileChunks> {
+  const handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  const close = () => handle.close().catch(() => {});
+  try {
+    const st = await handle.stat();
+    if (!st.isFile()) throw new Error(`${path} is not a regular file`);
+    if (st.size > maxBytes) {
+      await close();
+      return { ok: false, kind: "too_large", size: st.size };
+    }
+  } catch (err) {
+    await close();
+    throw err;
+  }
+  async function* chunks(): AsyncGenerator<Uint8Array> {
+    for (;;) {
+      const buffer = Buffer.allocUnsafe(COPY_CHUNK_BYTES);
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
+      if (bytesRead === 0) return;
+      yield buffer.subarray(0, bytesRead);
+    }
+  }
+  return { ok: true, chunks: chunks(), close };
+}
+
+// An isolated member's file, through their runner's file-read entry, with
+// the timeout of the runner's other file reads.
+async function hostFileChunks(
+  host: AgentHost,
+  path: string,
+  maxBytes: number,
+): Promise<FileChunks> {
+  try {
+    const range = await openHostFileRange(host, path, {
+      offset: 0,
+      length: maxBytes,
+      sizeMax: maxBytes,
+      timeoutMs: FS_TIMEOUT_MS,
+    });
+    return { ok: true, chunks: range.bytes, close: () => range.close() };
+  } catch (err) {
+    if (err instanceof HostFileReadError && err.code === "too_large")
+      return { ok: false, kind: "too_large", size: maxBytes + 1 };
+    throw err;
+  }
+}
 
 export interface AgentAffordancesDeps {
   agents: Map<string, ManagedAgent>;
@@ -416,12 +489,13 @@ export function createAgentAffordances(deps: AgentAffordancesDeps) {
   }
 
   // Copy a path that passed probeReadFile into the agent's files dir
-  // (hash-deduped via saveFile). The read-file chip and an ask's read file
+  // (hash-deduped as saveFile). The read-file chip and an ask's read file
   // both show this copy, so the member sees the bytes of the moment the agent
   // sent it. Null when the agent is gone.
-  // An office agent's file is read with this process's fs, as before; an
-  // isolated member's through their host, at most maxBytes (a messaging
-  // reply's files pass their app's cap).
+  // The file streams to disk in chunks, never whole in memory (task
+  // 9074113e): an office agent's with this process's fs, an isolated
+  // member's through their host's file-read entry. At most maxBytes (a
+  // messaging reply's files pass their app's cap).
   async function copyAskReadFile(
     agentId: string,
     absPath: string,
@@ -430,20 +504,14 @@ export function createAgentAffordances(deps: AgentAffordancesDeps) {
     const managed = agents.get(agentId);
     if (!managed) return null;
     const host = hostFor(managed.info.userId);
-    let data: Buffer;
+    const originalName = basename(absPath);
+    let opened: FileChunks;
     try {
-      data =
+      opened =
         host.kind === "local"
-          ? readFileSync(absPath)
-          : await host.fs.readBytes(absPath, maxBytes);
+          ? await localFileChunks(absPath, maxBytes)
+          : await hostFileChunks(host, absPath, maxBytes);
     } catch (err) {
-      if ((err as NodeJS.ErrnoException)?.code === "EFBIG")
-        return {
-          ok: false,
-          kind: "too_large",
-          path: absPath,
-          size: maxBytes + 1,
-        };
       return {
         ok: false,
         kind: "io_error",
@@ -451,17 +519,31 @@ export function createAgentAffordances(deps: AgentAffordancesDeps) {
         message: errMessage(err),
       };
     }
+    if (!opened.ok) return { ...opened, path: absPath };
+    let saved: SaveFileStreamResult;
+    try {
+      if (!agents.has(agentId)) return null;
+      saved = await saveFileStream(
+        agentId,
+        opened.chunks,
+        mimeTypeForFilename(originalName),
+        originalName,
+        maxBytes,
+      );
+    } finally {
+      await opened.close();
+    }
     if (!agents.has(agentId)) return null;
-    const originalName = basename(absPath);
-    const mediaType = mimeTypeForFilename(originalName);
-    const attachment = savePersistedFile(
-      agentId,
-      data,
-      mediaType,
-      originalName,
-    );
-    return attachment
-      ? { ok: true, attachment }
+    if (saved.ok) return saved;
+    if (saved.kind === "read_failed")
+      return {
+        ok: false,
+        kind: "io_error",
+        path: absPath,
+        message: saved.message,
+      };
+    return saved.kind === "too_large"
+      ? { ok: false, kind: "too_large", path: absPath, size: saved.size }
       : { ok: false, kind: "save_failed", path: absPath };
   }
 

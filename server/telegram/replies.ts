@@ -45,7 +45,7 @@ import {
   readReplyCopies,
   replyFilesField,
   takeReplyFiles,
-  type ReplyFileBytes,
+  type ReplyFilePath,
   type ReplyFilesDeps,
   type ReplyFilesLimits,
 } from "../messaging/reply-files.ts";
@@ -95,7 +95,7 @@ export interface TelegramRepliesDeps {
   // A reply's files (server/messaging/reply-files.ts).
   probeFile: ReplyFilesDeps["probeFile"];
   copyFile: ReplyFilesDeps["copyFile"];
-  fileBytes: ReplyFileBytes;
+  filePath: ReplyFilePath;
   now(): number;
 }
 
@@ -371,7 +371,7 @@ export function createTelegramReplies(
 
       // A try counts: one that failed may still have gone out.
       recentSends(userId).push(deps.now());
-      const files = await readReplyCopies(deps.fileBytes, agentId, attachments);
+      const files = readReplyCopies(deps.filePath, agentId, attachments);
       if (!files)
         return fail(
           502,
@@ -488,11 +488,7 @@ export function createTelegramReplies(
             ),
           },
         };
-      const files = await readReplyCopies(
-        deps.fileBytes,
-        entry.agentId,
-        attached,
-      );
+      const files = readReplyCopies(deps.filePath, entry.agentId, attached);
       if (!files)
         return refusedSendAnswer(
           "Telegram",

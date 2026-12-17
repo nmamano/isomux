@@ -111,7 +111,9 @@ function harness() {
       sent: (userId) => openSeenRing(root, userId, SENT_FILE),
       probeFile: () => Promise.reject(new Error("no files in this rig")),
       copyFile: () => Promise.reject(new Error("no files in this rig")),
-      fileBytes: () => Promise.reject(new Error("no files in this rig")),
+      filePath: () => {
+        throw new Error("no files in this rig");
+      },
       now: () => 1,
     });
   const replies = make();

@@ -114,6 +114,8 @@ afterEach(() => {
 function harness() {
   const root = mkdtempSync(join(tmpdir(), "t-cf48e9d0-files-"));
   roots.push(root);
+  // The agent's files dir, where the copies are.
+  mkdirSync(join(root, "files"));
   // The agent's folder, with the files it sends.
   const cwd = join(root, "work");
   mkdirSync(join(cwd, "folder"), { recursive: true });
@@ -200,6 +202,7 @@ function harness() {
       const originalName = basename(absPath);
       const filename = `copy-${h.store.size + 1}-${originalName}`;
       h.store.set(filename, data);
+      writeFileSync(join(root, "files", filename), data);
       return {
         ok: true,
         attachment: {
@@ -210,8 +213,10 @@ function harness() {
         },
       };
     },
-    fileBytes: async (agentId, filename) =>
-      agents.has(agentId) ? (h.store.get(filename) ?? null) : null,
+    filePath: (agentId, filename) =>
+      agents.has(agentId) && h.store.has(filename)
+        ? join(root, "files", filename)
+        : null,
     now: () => T0,
     newNonce: () => `nonce-${++h.nonces}`,
   });
@@ -241,11 +246,13 @@ const errorOf = (r: { ok: boolean; error?: string }) =>
 
 // What a post carried: each file's name, type and bytes.
 const filesOf = (req: DiscordPostReq) =>
-  (req.files ?? []).map((f) => ({
-    name: f.name,
-    mediaType: f.mediaType,
-    bytes: Array.from(f.data),
-  }));
+  Promise.all(
+    (req.files ?? []).map(async (f) => ({
+      name: f.name,
+      mediaType: f.mediaType,
+      bytes: Array.from(new Uint8Array(await f.data.arrayBuffer())),
+    })),
+  );
 
 const sendAnswer = { dismissed: false, text: "Send" };
 
@@ -275,7 +282,7 @@ describe("discord reply files: a reply that goes out at once", () => {
     expect(r).toEqual({ ok: true, sent: true, messageId: expect.any(String) });
     expect(t.h.posts).toHaveLength(1);
     expect(t.h.posts[0].req.content).toBe("the office, as it looks now");
-    expect(filesOf(t.h.posts[0].req)).toEqual([
+    expect(await filesOf(t.h.posts[0].req)).toEqual([
       { name: "shot.png", mediaType: "image/png", bytes: Array.from(PNG) },
       {
         name: "notes.txt",
@@ -289,7 +296,7 @@ describe("discord reply files: a reply that goes out at once", () => {
         await t.replies.reply("agent-a", route.id, { text: "hi", files: [] }),
       ),
     ).toBe("ok");
-    expect(filesOf(t.h.posts[1].req)).toEqual([]);
+    expect(await filesOf(t.h.posts[1].req)).toEqual([]);
   });
 
   it(`a files field that is not a list of 0 to ${DISCORD_FILES_MAX} paths is 400 invalid_files: nothing is read or posted, and no try is used`, async () => {
@@ -323,7 +330,7 @@ describe("discord reply files: a reply that goes out at once", () => {
         await t.replies.reply("agent-a", route.id, { text: "hi", files: most }),
       ),
     ).toBe("ok");
-    expect(filesOf(t.h.posts[1].req)).toHaveLength(DISCORD_FILES_MAX);
+    expect(await filesOf(t.h.posts[1].req)).toHaveLength(DISCORD_FILES_MAX);
   });
 
   it("a path the agent may not send is refused as an ask's read file is, with code invalid_files: a credential store is 403 forbidden_path; nothing is copied or posted, and no try is used", async () => {
@@ -405,7 +412,7 @@ describe("discord reply files: a reply that goes out at once", () => {
       ),
     ).toBe("ok");
     expect(
-      filesOf(t.h.posts[0].req).reduce((s, f) => s + f.bytes.length, 0),
+      (await filesOf(t.h.posts[0].req)).reduce((s, f) => s + f.bytes.length, 0),
     ).toBe(DISCORD_FILES_MAX_BYTES);
   });
 
@@ -539,7 +546,7 @@ describe("discord reply files: a draft the member sends", () => {
     expect(sendsBefore).toBe(1);
     expect(t.h.posts).toHaveLength(1);
     expect(t.h.posts[0].req.nonce).toBe(nonceForAsk(entry.id));
-    expect(filesOf(t.h.posts[0].req)).toEqual([
+    expect(await filesOf(t.h.posts[0].req)).toEqual([
       { name: "shot.png", mediaType: "image/png", bytes: Array.from(PNG) },
       {
         name: "notes.txt",

@@ -7,9 +7,16 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test";
 import { resetStateRoot } from "./temp-state.ts";
 import { STATE_ROOT } from "../config.ts";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "fs";
 import { tmpdir } from "os";
-import { join } from "path";
+import { dirname, join } from "path";
+import { getFilePath } from "../persistence.ts";
 import type { AgentFs } from "../agent-host.ts";
 import { sendFileRange, type FileReadInput } from "../file-read-range.ts";
 import { createMember, getUserByName, updateUserById } from "../users.ts";
@@ -136,11 +143,40 @@ describe("an isolated member's agent names a file", () => {
     expect(
       await o.srv.agentManager.emitAgentReadFile(o.agent.id, path),
     ).toEqual({ ok: true });
-    expect(reads(o.calls, path)).toEqual(["stat", "readBytes"]);
+    // The copy streams through the host's file-read entry (task 9074113e).
+    expect(reads(o.calls, path)).toEqual(["stat", "file-read"]);
     const shown = o.srv.agentManager
       .getAgentLogs(o.agent.id)
       .flatMap((e) => e.attachments ?? []);
     expect(shown.map((a) => a.originalName)).toEqual(["notes.txt"]);
+  });
+
+  it("a copy streams through the member's host: a file of several chunks arrives byte for byte, and one over the caller's cap is too_large with nothing saved (task 9074113e)", async () => {
+    const o = await office();
+    const bytes = new Uint8Array(2_500_000);
+    for (let i = 0; i < bytes.length; i++)
+      bytes[i] = (i * 13 + (i >> 11)) & 0xff;
+    const path = join(o.cwd, "large.bin");
+    writeFileSync(path, bytes);
+    const got = await o.srv.agentManager.copyAskReadFile(o.agent.id, path);
+    if (!got?.ok) throw new Error(`not copied: ${JSON.stringify(got)}`);
+    expect(got.attachment.size).toBe(bytes.length);
+    const copy = getFilePath(o.agent.id, got.attachment.filename);
+    expect(Buffer.from(readFileSync(copy!)).equals(Buffer.from(bytes))).toBe(
+      true,
+    );
+    expect(reads(o.calls, path)).toEqual(["file-read"]);
+    const over = join(o.cwd, "over.bin");
+    writeFileSync(over, new Uint8Array(2000));
+    const saved = readdirSync(dirname(copy!)).sort();
+    const refused = await o.srv.agentManager.copyAskReadFile(
+      o.agent.id,
+      over,
+      1000,
+    );
+    expect(refused).toMatchObject({ ok: false, kind: "too_large", path: over });
+    expect(reads(o.calls, over)).toEqual(["file-read"]);
+    expect(readdirSync(dirname(copy!)).sort()).toEqual(saved);
   });
 
   it("the editor's open, save and /isomux-edit go through the member's host, and ~ is the member's home", async () => {
@@ -217,7 +253,7 @@ describe("an isolated member's agent names a file", () => {
     };
     expect(reads(o.calls, join(o.cwd, "plot.txt"))).toEqual([
       "stat",
-      "readBytes",
+      "file-read",
     ]);
     expect(reads(o.calls, join(o.cwd, "edit.txt"))).toEqual([
       "stat",

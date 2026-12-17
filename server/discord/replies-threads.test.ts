@@ -237,7 +237,9 @@ function harness() {
     // No case here sends files (replies-files.test.ts does).
     probeFile: () => Promise.reject(new Error("no files in this rig")),
     copyFile: () => Promise.reject(new Error("no files in this rig")),
-    fileBytes: () => Promise.reject(new Error("no files in this rig")),
+    filePath: () => {
+      throw new Error("no files in this rig");
+    },
     now: () => T0,
     newNonce: () => `nonce-${++h.nonces}`,
   });

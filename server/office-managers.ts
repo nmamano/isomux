@@ -1063,15 +1063,8 @@ export function createManagers(
     },
     copyFile: (agentId: string, absPath: string, maxBytes: number) =>
       agentManager.copyAskReadFile(agentId, absPath, maxBytes),
-    fileBytes: async (agentId: string, filename: string) => {
-      const path = getFilePath(agentId, filename);
-      if (!path) return null;
-      try {
-        return new Uint8Array(await Bun.file(path).arrayBuffer());
-      } catch {
-        return null;
-      }
-    },
+    filePath: (agentId: string, filename: string) =>
+      getFilePath(agentId, filename),
   };
   whatsappReplies = createWhatsAppReplies({
     routes,
@@ -1084,9 +1077,7 @@ export function createManagers(
     sent: (userId) => openIdRing(STATE_ROOT, userId, "sent"),
     chatLog: (userId, chat) => openChatLog(STATE_ROOT, userId, chat),
     memberName: (userId) => getUserById(userId)?.name ?? "the member",
-    probeFile: replyFiles.probeFile,
-    copyFile: replyFiles.copyFile,
-    filePath: (agentId, filename) => getFilePath(agentId, filename),
+    ...replyFiles,
     now: () => Date.now(),
   });
   const discordClock = {

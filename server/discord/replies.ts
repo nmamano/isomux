@@ -62,7 +62,7 @@ import {
   readReplyCopies,
   replyFilesField,
   takeReplyFiles,
-  type ReplyFileBytes,
+  type ReplyFilePath,
   type ReplyFilesDeps,
   type ReplyFilesLimits,
 } from "../messaging/reply-files.ts";
@@ -107,7 +107,7 @@ export interface DiscordRepliesDeps {
   // A reply's files (server/messaging/reply-files.ts).
   probeFile: ReplyFilesDeps["probeFile"];
   copyFile: ReplyFilesDeps["copyFile"];
-  fileBytes: ReplyFileBytes;
+  filePath: ReplyFilePath;
   now(): number;
   // A random nonce of at most DISCORD_NONCE_MAX characters.
   newNonce(): string;
@@ -581,7 +581,7 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
 
       // A try counts: one that failed may still have gone out.
       recentTries().push(deps.now());
-      const files = await readReplyCopies(deps.fileBytes, agentId, attachments);
+      const files = readReplyCopies(deps.filePath, agentId, attachments);
       if (!files)
         return fail(
           502,
@@ -728,8 +728,8 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
         };
 
       // The files the card showed: the copies made with the draft.
-      const files = await readReplyCopies(
-        deps.fileBytes,
+      const files = readReplyCopies(
+        deps.filePath,
         entry.agentId,
         entry.readFiles ?? [],
       );

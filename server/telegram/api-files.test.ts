@@ -48,14 +48,17 @@ const message = (id: number) => ({
 });
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0, 255, 7]);
+const NOTES = new TextEncoder().encode("notes\n");
+// Each file's bytes, and the files as a send carries them.
+const raw = [PNG, NOTES, PNG];
 const files: TelegramSendFile[] = [
-  { name: "shot.png", mediaType: "image/png", data: PNG },
+  { name: "shot.png", mediaType: "image/png", data: new Blob([PNG]) },
+  { name: "notes.txt", mediaType: "text/plain", data: new Blob([NOTES]) },
   {
-    name: "notes.txt",
-    mediaType: "text/plain",
-    data: new TextEncoder().encode("notes\n"),
+    name: "data.bin",
+    mediaType: "application/octet-stream",
+    data: new Blob([PNG]),
   },
-  { name: "data.bin", mediaType: "application/octet-stream", data: PNG },
 ];
 
 // A form field as a file: its name, type and bytes.
@@ -69,10 +72,10 @@ async function fileOf(form: FormData, key: string) {
   };
 }
 
-const expected = (f: TelegramSendFile) => ({
-  name: f.name,
-  type: f.mediaType,
-  bytes: Array.from(f.data),
+const expected = (i: number) => ({
+  name: files[i].name,
+  type: files[i].mediaType,
+  bytes: Array.from(raw[i]),
 });
 
 // A JSON field of the form (Telegram reads them as JSON text).
@@ -98,7 +101,7 @@ describe("telegram api: sendFiles", () => {
     const form = calls[0].form;
     expect(form.get("chat_id")).toBe("-100");
     expect(form.get("caption")).toBe("Office\nthe office");
-    expect(await fileOf(form, "document")).toEqual(expected(files[0]));
+    expect(await fileOf(form, "document")).toEqual(expected(0));
     expect(jsonField(form, "reply_parameters")).toMatchObject({
       message_id: 77,
     });
@@ -143,7 +146,7 @@ describe("telegram api: sendFiles", () => {
     expect(new Set(parts).size).toBe(files.length);
     const got = [];
     for (const p of parts) got.push(await fileOf(form, p));
-    expect(got).toEqual(files.map(expected));
+    expect(got).toEqual(files.map((_, i) => expected(i)));
   });
 
   test("no reply target sends no reply_parameters", async () => {

@@ -10,7 +10,11 @@
 // answer at all, and is a different kind: the caller retries it, and never
 // treats it as the bot being refused.
 
-import { randomBytes } from "crypto";
+import {
+  multipartBody,
+  type MultipartBody,
+  type MultipartFile,
+} from "../messaging/multipart.ts";
 
 export type TelegramErrorKind =
   | "unauthorized"
@@ -120,12 +124,8 @@ export interface TelegramApi {
   downloadFile(path: string): Promise<Uint8Array>;
 }
 
-// One file of a sendFiles call.
-export interface TelegramSendFile {
-  name: string;
-  mediaType: string;
-  data: Uint8Array;
-}
+// One file of a sendFiles call, read from disk while it is sent.
+export type TelegramSendFile = MultipartFile;
 
 // How long a sendFiles call may take: an upload of up to 50 MB.
 export const TELEGRAM_UPLOAD_TIMEOUT_MS = 5 * 60_000;
@@ -167,43 +167,6 @@ function failure(
   return new TelegramApiError("bad_request", description);
 }
 
-// A multipart/form-data body, built by hand: FormData turns each line break
-// of a text field into CRLF, and a caption must reach Telegram as written.
-// A name or file name has its quotes and line breaks percent-encoded, as
-// FormData does.
-class MultipartBody {
-  readonly contentType: string;
-  readonly body: Uint8Array<ArrayBuffer>;
-  constructor(fields: [string, string][], files: [string, TelegramSendFile][]) {
-    const boundary = `isomux-${randomBytes(16).toString("hex")}`;
-    const quoted = (v: string) =>
-      v.replace(/"/g, "%22").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
-    const enc = new TextEncoder();
-    const parts: Uint8Array[] = [];
-    const head = (name: string) =>
-      `--${boundary}\r\nContent-Disposition: form-data; name="${quoted(name)}"`;
-    for (const [name, value] of fields)
-      parts.push(enc.encode(`${head(name)}\r\n\r\n${value}\r\n`));
-    for (const [name, file] of files)
-      parts.push(
-        enc.encode(
-          `${head(name)}; filename="${quoted(file.name)}"\r\nContent-Type: ${file.mediaType.replace(/[\r\n]/g, "")}\r\n\r\n`,
-        ),
-        file.data,
-        enc.encode("\r\n"),
-      );
-    parts.push(enc.encode(`--${boundary}--\r\n`));
-    const body = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-    let at = 0;
-    for (const p of parts) {
-      body.set(p, at);
-      at += p.length;
-    }
-    this.body = body;
-    this.contentType = `multipart/form-data; boundary=${boundary}`;
-  }
-}
-
 // The message a send answers; the send still goes out when it was deleted.
 const replyParameters = (replyTo: string) => ({
   message_id: Number(replyTo),
@@ -238,26 +201,33 @@ export function createTelegramApi(
     params?: Record<string, unknown>,
     signal?: AbortSignal,
   ): Promise<T> {
-    return post<T>(method, params ?? {}, requestTimeoutMs, signal);
+    return post<T>(method, { json: params ?? {} }, requestTimeoutMs, signal);
   }
 
-  // A JSON call, or a multipart one (MultipartBody).
+  // A JSON call, or a multipart one whose files stream from disk.
   async function post<T>(
     method: string,
-    params: Record<string, unknown> | MultipartBody,
+    params: { json: Record<string, unknown> } | { form: MultipartBody },
     timeoutMs: number,
     signal?: AbortSignal,
   ): Promise<T> {
     let response: Response;
     try {
       const timeout = AbortSignal.timeout(timeoutMs);
-      const form = params instanceof MultipartBody;
       response = await doFetch(`${TELEGRAM_API_BASE}/bot${token}/${method}`, {
         method: "POST",
-        headers: {
-          "content-type": form ? params.contentType : "application/json",
-        },
-        body: form ? params.body : JSON.stringify(params),
+        ...("form" in params
+          ? {
+              headers: {
+                "content-type": params.form.contentType,
+                "content-length": String(params.form.length),
+              },
+              body: params.form.stream(),
+            }
+          : {
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(params.json),
+            }),
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
     } catch (error) {
@@ -322,7 +292,7 @@ export function createTelegramApi(
         fields.push(["caption", req.caption]);
         const sent = await post<TelegramMessage>(
           "sendDocument",
-          new MultipartBody(fields, [["document", req.files[0]]]),
+          { form: multipartBody(fields, [["document", req.files[0]]]) },
           TELEGRAM_UPLOAD_TIMEOUT_MS,
         );
         if (!sent || typeof sent.message_id !== "number")
@@ -346,10 +316,15 @@ export function createTelegramApi(
       ]);
       const sent = await post<TelegramMessage[]>(
         "sendMediaGroup",
-        new MultipartBody(
-          fields,
-          req.files.map((f, i): [string, TelegramSendFile] => [`file${i}`, f]),
-        ),
+        {
+          form: multipartBody(
+            fields,
+            req.files.map((f, i): [string, TelegramSendFile] => [
+              `file${i}`,
+              f,
+            ]),
+          ),
+        },
         TELEGRAM_UPLOAD_TIMEOUT_MS,
       );
       const first = Array.isArray(sent) ? sent[0] : undefined;
