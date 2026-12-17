@@ -748,9 +748,18 @@ export const DEMO_ROOM_NAMES = [
   "Family",
   "Side Projects",
 ] as const;
-// The landing demo keeps every room in the default office look.
-export const DEMO_ROOM_SKINS: ReadonlyArray<RoomSkin | undefined> =
-  DEMO_ROOM_NAMES.map(() => undefined);
+// The company's rooms and the Research Swarm keep the default office look;
+// the rooms for life outside work each have a home look.
+export const DEMO_ROOM_SKINS: ReadonlyArray<RoomSkin | undefined> = [
+  undefined,
+  undefined,
+  undefined,
+  undefined,
+  undefined,
+  "living",
+  "kitchen",
+  "den",
+];
 // Each room's own decorations and pet, by room, so no two rooms look alike.
 // The AntiFeed rooms keep the neon logo, whose colour differs by room; the
 // Research Swarm has a painting, and the rooms outside work show their name.
