@@ -407,6 +407,14 @@ export type ShellWord = {
   /** Where raw sits in the text the parse read: [start, end) offsets
    *  (task fbfeac7f). */
   span?: [number, number];
+  /** A `<dest>/**` target of a tree copy, move or link (the command named)
+   *  that makes the destination the copy only when it is not an existing
+   *  directory: checked unless it is one, and the line cannot remove or
+   *  rename it first (task ef364f13). */
+  newTreeBy?: string;
+  /** With newTreeBy: the command replaces a link to a directory (ln -n), so
+   *  only a real directory counts as existing. */
+  replacesLink?: true;
   /** A write target the hook made from a word whose name it does not know,
    *  as a refusal names it: `~/<"$f">` for a copy of "$f" into ~. */
   shown?: string;

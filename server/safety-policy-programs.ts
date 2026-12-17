@@ -2248,11 +2248,41 @@ function wrapperWrites(command: EffectiveCommand): ShellWord[] {
 // each source's name below it. A name can be what makes a write protected
 // (a systemd unit, protectedSystemdWrite). A source whose name the hook
 // does not know names any file there, .isomux too, and a recursive copy
-// everything below that name: a glob target (task fbfeac7f).
+// everything below that name: a glob target (task fbfeac7f). A tree copy, a
+// move and a link write every path below the name (a moved or linked
+// directory brings its tree), and below the destination itself when it
+// becomes the copy: always with -T, and with one source when it is not an
+// existing directory (newTreeBy; task ef364f13).
 function namesInDirectory(command: EffectiveCommand): ShellWord[] {
   const { sources, destinations } = copyOperands(command);
   const out: ShellWord[] = [];
-  const below = copiesTrees(command) ? "/**" : "";
+  const trees = copiesTrees(command);
+  const below = trees ? "/**" : "";
+  if (trees && command.name !== "rsync") {
+    const layout = optionLayout(command.name, command.args);
+    const has = (names: string[]) =>
+      Boolean(
+        layout?.options.some((option) =>
+          option.names.some((one) => names.includes(one)),
+        ),
+      );
+    // scp has no target options: its -T and -t mean other things.
+    const gnu = command.name !== "scp";
+    const noTarget = gnu && has(["-T", "--no-target-directory"]);
+    const intoTarget = gnu && has(["-t", "--target-directory"]);
+    const reads = sources.filter((source) => !source.redirect);
+    for (const destination of destinations)
+      if (isRemoteOperand(command.name, destination)) continue;
+      else if (noTarget) out.push(belowDirectory(destination, "**"));
+      else if (!intoTarget && reads.length === 1)
+        out.push({
+          ...belowDirectory(destination, "**"),
+          newTreeBy: command.name,
+          // ln -n replaces a link to a directory instead of entering it.
+          ...(command.name === "ln" &&
+            has(["-n", "--no-dereference"]) && { replacesLink: true as const }),
+        });
+  }
   for (const destination of destinations)
     for (const source of sources) {
       if (source.redirect) continue;
@@ -2291,18 +2321,24 @@ function namesInDirectory(command: EffectiveCommand): ShellWord[] {
         continue;
       }
       if (!name || name === "." || name === "..") continue;
-      out.push({
+      const named = {
         ...destination,
         text: `${destination.text.replace(/\/+$/, "")}/${name}`,
-      });
+      };
+      // The tree first: the check reports the last refusal, which is then
+      // the one of the name itself.
+      if (below && !isRemoteOperand(command.name, destination))
+        out.push(belowDirectory(named, "**"));
+      out.push(named);
     }
   return out;
 }
 
 /** Whether a copy copies a directory tree: cp -r, -R or -a, scp -r, and
- *  rsync, which recurses with -a or -r and can with an options file. */
+ *  rsync, which recurses with -a or -r and can with an options file. A move
+ *  and a link carry a directory's tree. */
 function copiesTrees(command: EffectiveCommand): boolean {
-  if (command.name === "rsync") return true;
+  if (["rsync", "mv", "ln"].includes(command.name)) return true;
   if (!["cp", "scp"].includes(command.name)) return false;
   const layout = optionLayout(command.name, command.args);
   return Boolean(

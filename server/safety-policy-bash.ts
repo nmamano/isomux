@@ -3,6 +3,7 @@
  * and which rule denies it.
  */
 
+import { lstatSync, statSync } from "fs";
 import { basename, dirname, isAbsolute, normalize } from "path";
 import {
   AWK_COMMANDS,
@@ -382,18 +383,53 @@ function cdMaySearch(target: string): boolean {
   );
 }
 
+// What on a line can remove or rename a directory before a copy writes it
+// (newTreeBy): rm, rmdir, unlink, rename, find -delete or a command whose
+// name the hook does not know (other), and how many mv commands run.
+type LineRemovals = { other: boolean; moves: number };
+
+function lineRemovals(command: string): LineRemovals {
+  let other = false;
+  let moves = 0;
+  for (const cmd of collectCommands(command)) {
+    if (cmd.name === "mv") moves++;
+    else if (
+      ["rm", "rmdir", "unlink", "rename"].includes(cmd.name) ||
+      (cmd.name === "find" &&
+        cmd.args.some((word) => word.text === "-delete")) ||
+      /[$`]/.test(cmd.name)
+    )
+      other = true;
+  }
+  return { other, moves };
+}
+
+type WriteShell = AgentShell & { removals: LineRemovals };
+
 function shellWriteDecision(
   command: string,
   initialCwd: unknown,
   shell: AgentShell,
 ): PolicyDecision | null {
-  return shellWriteFlow(command, initialCwd, shell, 0).decision;
+  const removals = lineRemovals(command);
+  return shellWriteFlow(command, initialCwd, { ...shell, removals }, 0)
+    .decision;
+}
+
+/** True when a directory exists at path now: after symlinks, or with
+ *  noLink only a real directory. */
+function isDirectory(path: string, noLink = false): boolean {
+  try {
+    return (noLink ? lstatSync : statSync)(path).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 function shellWriteFlow(
   command: string,
   initialCwd: unknown,
-  shell: AgentShell,
+  shell: WriteShell,
   depth: number,
   inheritedDirectories?: DirectorySet,
   inheritedCdSearch = false,
@@ -434,6 +470,7 @@ function shellWriteFlow(
       unknown: true,
     });
   let decision: PolicyDecision | null = null;
+  let systemdDenial: PolicyDecision | null = null;
   const unchanged = (directories: DirectorySet): DirectoryFlow => ({
     success: directories,
     failure: directories,
@@ -457,11 +494,12 @@ function shellWriteFlow(
     writer?: string,
   ): void => {
     // A target made from a name the hook does not know is refused as that
-    // name, which the member wrote (task fbfeac7f).
+    // name, which the member wrote (task fbfeac7f). A systemd refusal keeps
+    // its reason, which names what it guards (task ef364f13).
     if (target.shown !== undefined) {
       const before = decision;
       checkTarget({ ...target, shown: undefined }, directories, writer);
-      if (decision && decision !== before)
+      if (decision && decision !== before && decision !== systemdDenial)
         decision = denyShellPath(target.shown, true, undefined, writer);
       return;
     }
@@ -556,6 +594,21 @@ function shellWriteFlow(
     for (const directory of directories) {
       const resolved = resolvePath(text, directory, shell.home);
       if (resolved === null && knownOnly) continue;
+      // A copy into a directory that is there, and that no command on the
+      // line can remove or rename first, writes only below the names
+      // namesInDirectory checks. The copy's own mv does not count.
+      if (target.newTreeBy !== undefined && resolved?.endsWith("/**")) {
+        const destination = resolved.slice(0, -"/**".length) || "/";
+        const { other, moves } = shell.removals;
+        const own = target.newTreeBy === "mv" ? 1 : 0;
+        if (
+          !hasGlob(destination) &&
+          !other &&
+          moves <= own &&
+          isDirectory(destination, target.replacesLink)
+        )
+          continue;
+      }
       // null is a missing envelope cwd; any other directory that does not
       // resolve is one the line made unknown, and fails closed. A directory
       // change on the line wins over a command named by an expansion.
@@ -589,9 +642,12 @@ function shellWriteFlow(
         resolved === null
           ? null
           : (protectedSystemdWrite(resolved, shell.units) ??
-            (glob ? globSystemdWrite(resolved, shell.units) : null));
+            (glob
+              ? globSystemdWrite(resolved, shell.units, shell.home)
+              : null));
       if (systemd !== null) {
         decision = denyMessage(protectedSystemdReason(systemd), command);
+        systemdDenial = decision;
         return true;
       }
     }

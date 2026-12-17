@@ -5,6 +5,7 @@
  */
 
 import { lstatSync, realpathSync } from "fs";
+import { homedir } from "os";
 import { basename, join, normalize } from "path";
 import {
   codexLoginFile,
@@ -1170,31 +1171,67 @@ function pinsName(segment: string): boolean {
 }
 
 /**
+ * The directories whose systemd/ the user manager reads units and its own
+ * environment from (systemd.unit(5) user search path), and those it reads
+ * environment.d from (environment.d(5)). The user manager runs in the OS
+ * user's home; the shell's home counts too. The XDG variables are read at
+ * each call.
+ */
+function systemdBases(home: string): { unit: string[]; environment: string[] } {
+  const env = process.env;
+  const absolute = (...values: (string | undefined)[]): string[] =>
+    values
+      .flatMap((value) => (value ?? "").split(":"))
+      .filter((value) => value.startsWith("/"))
+      .map((value) => normalize(value).replace(/\/+$/, "") || "/");
+  const homes = [...new Set([home, homedir()])];
+  const configHomes = [
+    ...homes.map((one) => join(one, ".config")),
+    ...absolute(env.XDG_CONFIG_HOME),
+  ];
+  const runtime = [
+    ...(process.getuid ? [`/run/user/${process.getuid()}`] : []),
+    ...absolute(env.XDG_RUNTIME_DIR),
+  ];
+  const system = ["/etc", "/run", "/usr/local/lib", "/usr/lib", "/lib"];
+  return {
+    unit: [
+      ...configHomes,
+      ...homes.map((one) => join(one, ".local/share")),
+      ...absolute(env.XDG_DATA_HOME),
+      ...runtime,
+      ...absolute(env.XDG_CONFIG_DIRS || "/etc/xdg"),
+      ...absolute(env.XDG_DATA_DIRS || "/usr/local/share:/usr/share"),
+      ...system,
+    ],
+    environment: [...configHomes, ...system],
+  };
+}
+
+/**
  * protectedSystemdWrite for a glob path: the kind of some path it can match.
- * protectedSystemdWrite matches these names at any depth, so a glob counts
- * only where its own text names one of them; else every glob would match
- * environment.d. A glob in the unit entry slot can be an office unit.
+ * protectedSystemdWrite matches these names at any depth, so there a glob
+ * counts only where its own text names one of them; else every glob would
+ * match environment.d. Below a directory the user manager reads
+ * (systemdBases), every glob counts, ** too (task ef364f13). A glob in the
+ * unit entry slot can be an office unit.
  */
 export function globSystemdWrite(
   pattern: string,
   units: OfficeUnits,
+  home: string,
 ): ProtectedSystemdWrite | null {
   type Slot = (segment: string) => boolean;
   const name =
     (...names: string[]): Slot =>
     (segment) =>
       names.some((one) => segmentMayBe(segment, one));
+  const entry: Slot = (segment) =>
+    hasGlob(segment) || isProtectedUnitEntry(segment, units);
   const shapes: [ProtectedSystemdWrite, Slot[]][] = [
     ["environment", [name("environment.d")]],
     ["environment", [name("systemd"), name("user.conf", "user.conf.d")]],
-    [
-      "unit",
-      [
-        name("systemd"),
-        name(...UNIT_DIR_NAMES),
-        (segment) => hasGlob(segment) || isProtectedUnitEntry(segment, units),
-      ],
-    ],
+    ["unit", [name("systemd"), name(...UNIT_DIR_NAMES), entry]],
   ];
   const matches = (parts: string[], slots: Slot[]): boolean => {
     // A state: how many slots are matched, and whether the text names one.
@@ -1215,9 +1252,49 @@ export function globSystemdWrite(
     }
     return states.has(`${slots.length}:p`);
   };
+  // From the root: each slot must match, a pin is not needed.
+  const matchesFromRoot = (parts: string[], slots: Slot[]): boolean => {
+    let states = new Set<number>([0]);
+    for (const part of parts) {
+      const next = new Set<number>();
+      for (const at of states) {
+        if (at === slots.length) next.add(at);
+        else if (part.includes("**"))
+          for (let k = at; k <= slots.length; k++) next.add(k);
+        else if (slots[at](part)) next.add(at + 1);
+      }
+      states = next;
+    }
+    return states.has(slots.length);
+  };
+  const bases = systemdBases(home);
+  const below = (base: string, rest: Slot[]): Slot[] => [
+    ...base
+      .split("/")
+      .filter(Boolean)
+      .map((segment) => name(segment)),
+    ...rest,
+  ];
+  const anchored: [ProtectedSystemdWrite, Slot[]][] = [
+    // A file in environment.d: the directory alone is not one.
+    ...bases.environment.map((base): [ProtectedSystemdWrite, Slot[]] => [
+      "environment",
+      below(base, [name("environment.d"), () => true]),
+    ]),
+    ...bases.unit.flatMap((base) =>
+      shapes
+        .slice(1)
+        .map(([kind, slots]): [ProtectedSystemdWrite, Slot[]] => [
+          kind,
+          below(base, slots),
+        ]),
+    ),
+  ];
   for (const candidate of new Set([pattern, realOrNearest(pattern)])) {
     const parts = candidate.split("/").filter(Boolean);
     for (const [kind, slots] of shapes) if (matches(parts, slots)) return kind;
+    for (const [kind, slots] of anchored)
+      if (matchesFromRoot(parts, slots)) return kind;
   }
   return null;
 }
