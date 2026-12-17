@@ -222,6 +222,80 @@ describe("agent runner spawn", () => {
     }
   });
 
+  // Task 2abdc171 (GitHub #120): a Claude CLI started through a runner host
+  // gets the key step on the runner's side, as the runner's user: with a
+  // Claude sign-in in the config folder, a variable key leaves the CLI's env
+  // and a session's commands get it back from the env file.
+  // MUTANTS: the spawn handler ignores claudeKeys (the child sees the key);
+  // RunnerChild drops claudeKeys from the spawn frame.
+  it("runs the Claude key step before the child starts", async () => {
+    start();
+    const config = join(dir, "claude");
+    mkdirSync(config);
+    writeFileSync(
+      join(config, ".credentials.json"),
+      JSON.stringify({
+        claudeAiOauth: { refreshToken: "r", accessToken: "a" },
+      }),
+    );
+    const envFile = join(dir, "agent-root", "claude-env", "agent-r.sh");
+    const host = await RunnerAgentHost.connect(socketPath);
+    const child = host.spawnChild(
+      [
+        "sh",
+        "-c",
+        'printf "%s|%s" "${ANTHROPIC_API_KEY-unset}" "${CLAUDE_ENV_FILE-none}"',
+      ],
+      {
+        env: {
+          PATH: process.env.PATH,
+          CLAUDE_CONFIG_DIR: config,
+          ANTHROPIC_API_KEY: "sk-ant-api03-runner",
+        },
+        claudeKeys: { keepKey: false, envFile },
+      },
+    );
+    let out = "";
+    child.stdout.on("data", (chunk: Buffer) => (out += chunk.toString()));
+    const code = await new Promise<number | null>((resolve) =>
+      child.once("close", (c: number | null) => resolve(c)),
+    );
+    expect([code, out]).toEqual([0, `unset|${envFile}`]);
+    expect(statSync(envFile).mode & 0o777).toBe(0o600);
+    const sourced = spawnSync(
+      "sh",
+      ["-c", '. "$1"; printf %s "$ANTHROPIC_API_KEY"', "_", envFile],
+      { env: { PATH: process.env.PATH }, encoding: "utf8" },
+    );
+    expect(sourced.stdout).toBe("sk-ant-api03-runner");
+  });
+
+  // MUTANT: the runner's spawn check lets any claudeKeys through.
+  it("refuses a spawn with a malformed claudeKeys", async () => {
+    start();
+    const host = await RunnerAgentHost.connect(socketPath);
+    for (const claudeKeys of [
+      { keepKey: "no" },
+      { keepKey: false, envFile: "relative/a.sh" },
+      { keepKey: false, envFile: 7 },
+    ]) {
+      const child = host.spawnChild(["echo", "out"], {
+        claudeKeys: claudeKeys as unknown as SpawnChildOptions["claudeKeys"],
+      });
+      let out = "";
+      child.stdout.on("data", (chunk: Buffer) => (out += chunk.toString()));
+      const end = await new Promise<string | undefined>((resolve) => {
+        child.once("error", (e: NodeJS.ErrnoException) => resolve(e.code));
+        child.once("close", () => resolve("ran"));
+      });
+      expect([JSON.stringify(claudeKeys), end, out]).toEqual([
+        JSON.stringify(claudeKeys),
+        "bad_request",
+        "",
+      ]);
+    }
+  });
+
   // The runner runs as the member, who can send any value: the client keeps
   // only a finite number >= 0 (a forged one can only lower the base, which
   // raises the member's own count).

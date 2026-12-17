@@ -3045,3 +3045,178 @@ describe("the topic and summary one-shots", () => {
     });
   }
 });
+
+// Task 2abdc171 (GitHub #120): a Claude key a member or the office saved as a
+// variable reaches the engine only while the agent's config folder holds no
+// Claude sign-in (server/backends/claude/engine-env.ts). The reading says who
+// pays (signIn) and how the engine signs in (auth). A sign-in or sign-out at
+// the folder releases the agents that run with such a key, so their next turn
+// starts on the right one. The fake backend gets the env before the spawn
+// step, so a key in a session's env here is the variable, not proof of the
+// engine's sign-in.
+describe("a Claude key variable and the agent's sign-in", () => {
+  const NO_CREDENTIAL = {
+    ANTHROPIC_API_KEY: "",
+    ANTHROPIC_AUTH_TOKEN: "",
+    CLAUDE_CODE_OAUTH_TOKEN: "",
+    CODEX_API_KEY: "",
+    OPENAI_API_KEY: "",
+  };
+  // An office folder with no sign-in, so the box's own ~/.claude never
+  // stands in.
+  beforeEach(() => {
+    mkdirSync(officeDir("claude"), { recursive: true });
+    setTestManagedOfficeEnv({
+      ...NO_CREDENTIAL,
+      CLAUDE_CONFIG_DIR: officeDir("claude"),
+    });
+  });
+
+  const credentialsIn = (dir: string) => join(dir, ".credentials.json");
+  function signInAt(dir: string): void {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      credentialsIn(dir),
+      JSON.stringify({
+        claudeAiOauth: { accessToken: "a", refreshToken: "r" },
+      }),
+    );
+  }
+  const reading = async (h: Harness, id: string) => {
+    const { signIn, auth } = await h.mgr.getAgentSubscriptionUsage(id);
+    return { signIn, auth };
+  };
+  async function turn(h: Harness, id: string, text: string) {
+    void h.mgr.sendMessage(id, text, "Alice");
+    await waitUntil(
+      () => !!sessionWith(h, id, (t) => t.endsWith(text)),
+      `"${text}" sent`,
+    );
+    return sessionWith(h, id, (t) => t.endsWith(text))!;
+  }
+
+  it("her key beside her own sign-in: her subscription", async () => {
+    signInAt(memberDir("claude"));
+    writeManagedUserEnv(aliceId(), { ANTHROPIC_API_KEY: "alice-key" });
+    const h = makeHarness();
+    const info = await spawn(h);
+    expect(await reading(h, info.id)).toEqual({
+      signIn: "individual",
+      auth: "subscription",
+    });
+    const s = await memberTurn(h, info.id, "hello", "claude", false);
+    // The enabling conditions: her folder, and her key in the env.
+    expect([accountOf(s), s.opts.env?.ANTHROPIC_API_KEY]).toEqual([
+      memberDir("claude"),
+      "alice-key",
+    ]);
+    expect(await reading(h, info.id)).toEqual({
+      signIn: "individual",
+      auth: "subscription",
+    });
+  });
+
+  it("the office key beside her own sign-in: her subscription, not the office's key", async () => {
+    signInAt(memberDir("claude"));
+    setTestManagedOfficeEnv({
+      ...NO_CREDENTIAL,
+      CLAUDE_CONFIG_DIR: officeDir("claude"),
+      ANTHROPIC_API_KEY: "office-key",
+    });
+    const h = makeHarness();
+    const info = await spawn(h);
+    const s = await memberTurn(h, info.id, "hello", "claude", false);
+    expect([accountOf(s), s.opts.env?.ANTHROPIC_API_KEY]).toEqual([
+      memberDir("claude"),
+      "office-key",
+    ]);
+    expect(await reading(h, info.id)).toEqual({
+      signIn: "individual",
+      auth: "subscription",
+    });
+  });
+
+  it("her key with no Claude sign-in signs in with it: API billing, hers", async () => {
+    personal.claude = false;
+    writeManagedUserEnv(aliceId(), { ANTHROPIC_API_KEY: "alice-key" });
+    const h = makeHarness();
+    const info = await spawn(h);
+    const s = await memberTurn(h, info.id, "hello", "claude", false);
+    expect(accountOf(s)).toBe(officeDir("claude"));
+    expect(existsSync(credentialsIn(officeDir("claude")))).toBe(false);
+    expect(await reading(h, info.id)).toEqual({
+      signIn: "individual",
+      auth: "api_key",
+    });
+  });
+
+  it("a sign-out of her folder releases an agent that kept her key out: the next turn resumes on the key", async () => {
+    signInAt(memberDir("claude"));
+    writeManagedUserEnv(aliceId(), { ANTHROPIC_API_KEY: "alice-key" });
+    const h = makeHarness();
+    const info = await spawn(h);
+    const first = await memberTurn(h, info.id, "before");
+    await endTurn(h, info.id, first);
+    rmSync(credentialsIn(memberDir("claude")));
+    h.mgr.providerAccountChanged("claude", memberDir("claude"));
+    const next = await turn(h, info.id, "after");
+    expect({
+      closed: first.closed,
+      newProcess: next !== first,
+      resumed: next.isResume,
+      sameConversation: next.sessionId === first.sessionId,
+    }).toEqual({
+      closed: true,
+      newProcess: true,
+      resumed: true,
+      sameConversation: true,
+    });
+    expect(await reading(h, info.id)).toEqual({
+      signIn: "individual",
+      auth: "api_key",
+    });
+  });
+
+  it("a sign-in at her folder releases an agent running on her key: the next turn resumes on the subscription", async () => {
+    mkdirSync(memberDir("claude"), { recursive: true });
+    writeManagedUserEnv(aliceId(), { ANTHROPIC_API_KEY: "alice-key" });
+    const h = makeHarness();
+    const info = await spawn(h);
+    const first = await memberTurn(h, info.id, "before");
+    await endTurn(h, info.id, first);
+    expect(await reading(h, info.id)).toEqual({
+      signIn: "individual",
+      auth: "api_key",
+    });
+    signInAt(memberDir("claude"));
+    h.mgr.providerAccountChanged("claude", memberDir("claude"));
+    const next = await turn(h, info.id, "after");
+    expect({
+      closed: first.closed,
+      newProcess: next !== first,
+      resumed: next.isResume,
+      sameConversation: next.sessionId === first.sessionId,
+    }).toEqual({
+      closed: true,
+      newProcess: true,
+      resumed: true,
+      sameConversation: true,
+    });
+    expect(await reading(h, info.id)).toEqual({
+      signIn: "individual",
+      auth: "subscription",
+    });
+  });
+
+  it("a sign-out does not release an agent with no key variable", async () => {
+    signInAt(memberDir("claude"));
+    const h = makeHarness();
+    const info = await spawn(h);
+    const first = await memberTurn(h, info.id, "before");
+    await endTurn(h, info.id, first);
+    rmSync(credentialsIn(memberDir("claude")));
+    h.mgr.providerAccountChanged("claude", memberDir("claude"));
+    const next = await turn(h, info.id, "after");
+    expect([next === first, first.closed]).toEqual([true, false]);
+  });
+});

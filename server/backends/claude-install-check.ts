@@ -16,6 +16,7 @@ import { delimiter, join } from "path";
 import { CLAUDE_NATIVE_BIN } from "../engine-binaries.ts";
 import { officeAgentHost } from "../agent-host.ts";
 import { hostForEnv, isMemberEnv, refuseMemberEnv } from "../member-hosts.ts";
+import { setClaudeAuthStatusRunner } from "./claude/engine-env.ts";
 import {
   FAMILY_TO_MODEL,
   CLAUDE_CLOUD_MODEL_DEFAULTS,
@@ -332,6 +333,9 @@ export async function runClaudeAuthStatus(
     clearTimeout(timer);
   }
 }
+
+// The macOS Keychain verdict of the Claude key move asks the CLI through it.
+setClaudeAuthStatusRunner((env) => runClaudeAuthStatus(env));
 
 // Never rejects: a probe that fails, times out or prints something unexpected
 // is "unknown", which callers must not treat as signed out.

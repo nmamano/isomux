@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { SubscriptionUsageWire } from "../../shared/types.ts";
-import type { SignIn } from "../../shared/contract-shapes.ts";
+import type { AgentAuth, SignIn } from "../../shared/contract-shapes.ts";
 import { bandColor } from "./ContextBattery.tsx";
 import { getUsagePin, setUsagePin, type UsagePin } from "../device-settings.ts";
 import { formatDateTime } from "../../shared/i18n/time.ts";
@@ -156,6 +156,7 @@ export function resolveTrackedWindow(
 export function SubscriptionPill({
   usage,
   signIn,
+  auth,
   agentId,
   provider,
   isMobile,
@@ -167,6 +168,8 @@ export function SubscriptionPill({
   // The sign-in the agent runs on; undefined when the server has not said,
   // and then the pill says nothing about it.
   signIn?: SignIn;
+  // How its engine signs in; "api_key" changes the sign-in line.
+  auth?: AgentAuth;
   // Both are the pin's storage key - see getUsagePin. `provider` is the
   // agent's engine, so a pin never crosses from one provider's windows to
   // another's.
@@ -263,12 +266,20 @@ export function SubscriptionPill({
     ? t("subscription.plan", { plan: reading.plan })
     : null;
   const caveat = t("subscription.caveat");
+  // An agent whose engine signs in with a key (auth "api_key") says so:
+  // its account is billed by the API, and has no plan reading.
   const signInLine =
-    signIn === "office"
-      ? t("subscription.signIn.office")
-      : signIn === "individual"
-        ? t("subscription.signIn.individual")
-        : null;
+    auth === "api_key"
+      ? signIn === "office"
+        ? t("subscription.apiKey.office")
+        : signIn === "individual"
+          ? t("subscription.apiKey.individual")
+          : null
+      : signIn === "office"
+        ? t("subscription.signIn.office")
+        : signIn === "individual"
+          ? t("subscription.signIn.individual")
+          : null;
   // Both lists stay in display order. What identifies the window behind the
   // number is the popover's bullet + bold on that row and the button's
   // accessible name ("5-hour plan allowance 95% used"), NOT position.

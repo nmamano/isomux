@@ -1896,7 +1896,7 @@ Coses que pots fer per ell:
     "Vols suport per a una altra app de missatgeria?",
   "integrations.requestSupport.button": "Sol·licita-ho",
   "integrations.providers.apiKeys":
-    "Prefereixes una clau d'API? Afegeix <code>ANTHROPIC_API_KEY</code> o <code>OPENAI_API_KEY</code> a <link>Variables</link>.",
+    "Una clau de model a <link>Variables</link>, com ara <code>ANTHROPIC_API_KEY</code> o <code>OPENAI_API_KEY</code>, arriba a les ordres dels teus agents. Els agents de Claude i Codex hi inicien sessió només si no hi ha cap sessió connectada.",
   "integrations.status.connected": "Connectat",
   "integrations.status.pending": "Pendent",
   "integrations.status.needsAuth": "Cal iniciar la sessió",
@@ -2098,16 +2098,16 @@ Coses que pots fer per ell:
   "settings.signIn.unavailable": "Connexió no disponible",
   "settings.signIn.notConnected": "Sense connectar",
   "settings.signIn.apiKey": "S'utilitza una clau d'API",
-  "settings.signIn.codexKey.server":
-    "Els teus agents fan servir <code>OPENAI_API_KEY</code> de l'entorn del servidor en lloc d'un inici de sessió.",
-  "settings.signIn.codexKey.officeVariable":
-    "Els teus agents fan servir la variable <code>OPENAI_API_KEY</code> de tota l'oficina en lloc d'un inici de sessió.",
-  "settings.signIn.codexKey.officeSecret":
-    "Els teus agents fan servir el secret <code>OPENAI_API_KEY</code> de tota l'oficina en lloc d'un inici de sessió.",
-  "settings.signIn.codexKey.memberVariable":
-    "Els teus agents fan servir la teva variable personal <code>OPENAI_API_KEY</code> en lloc d'un inici de sessió.",
-  "settings.signIn.codexKey.memberSecret":
-    "Els teus agents fan servir el teu secret personal <code>OPENAI_API_KEY</code> en lloc d'un inici de sessió.",
+  "settings.signIn.envKey.server":
+    "Els teus agents fan servir <code>{name}</code> de l'entorn del servidor en lloc d'un inici de sessió.",
+  "settings.signIn.envKey.officeVariable":
+    "Els teus agents fan servir la variable <code>{name}</code> de tota l'oficina en lloc d'un inici de sessió.",
+  "settings.signIn.envKey.officeSecret":
+    "Els teus agents fan servir el secret <code>{name}</code> de tota l'oficina en lloc d'un inici de sessió.",
+  "settings.signIn.envKey.memberVariable":
+    "Els teus agents fan servir la teva variable personal <code>{name}</code> en lloc d'un inici de sessió.",
+  "settings.signIn.envKey.memberSecret":
+    "Els teus agents fan servir el teu secret personal <code>{name}</code> en lloc d'un inici de sessió.",
   "settings.signIn.startFailed":
     "No s'ha pogut iniciar la sessió a {provider}.",
   "settings.signIn.submitFailed": "No s'ha pogut enviar el codi de Claude.",
@@ -3471,6 +3471,8 @@ Coses que pots fer per ell:
   "subscription.signIn.individual":
     "Fa servir la sessió individual del seu membre.",
   "subscription.signIn.office": "Fa servir la sessió de tota l'oficina.",
+  "subscription.apiKey.individual": "Fa servir la clau d'API del seu membre.",
+  "subscription.apiKey.office": "Fa servir la clau d'API de tota l'oficina.",
   "subscription.chooserHint": "Quin límit segueix el número:",
   "subscription.autoChoice": "Automàtic (el més ajustat)",
   "subscription.unknown":

@@ -1893,7 +1893,7 @@ Cosas que puedes hacer por él:
     "¿Quieres soporte para otra app de mensajería?",
   "integrations.requestSupport.button": "Solicitarlo",
   "integrations.providers.apiKeys":
-    "¿Prefieres una clave de API? Añade <code>ANTHROPIC_API_KEY</code> u <code>OPENAI_API_KEY</code> en <link>Variables</link>.",
+    "Una clave de modelo en <link>Variables</link>, como <code>ANTHROPIC_API_KEY</code> u <code>OPENAI_API_KEY</code>, llega a los comandos de tus agentes. Los agentes de Claude y Codex inician sesión con ella solo si no hay ninguna sesión conectada.",
   "integrations.status.connected": "Conectado",
   "integrations.status.pending": "Pendiente",
   "integrations.status.needsAuth": "Requiere inicio de sesión",
@@ -2091,16 +2091,16 @@ Cosas que puedes hacer por él:
   "settings.signIn.unavailable": "Conexión no disponible",
   "settings.signIn.notConnected": "Sin conectar",
   "settings.signIn.apiKey": "Se usa una clave de API",
-  "settings.signIn.codexKey.server":
-    "Tus agentes usan <code>OPENAI_API_KEY</code> del entorno del servidor en lugar de un inicio de sesión.",
-  "settings.signIn.codexKey.officeVariable":
-    "Tus agentes usan la variable <code>OPENAI_API_KEY</code> de toda la oficina en lugar de un inicio de sesión.",
-  "settings.signIn.codexKey.officeSecret":
-    "Tus agentes usan el secreto <code>OPENAI_API_KEY</code> de toda la oficina en lugar de un inicio de sesión.",
-  "settings.signIn.codexKey.memberVariable":
-    "Tus agentes usan tu variable personal <code>OPENAI_API_KEY</code> en lugar de un inicio de sesión.",
-  "settings.signIn.codexKey.memberSecret":
-    "Tus agentes usan tu secreto personal <code>OPENAI_API_KEY</code> en lugar de un inicio de sesión.",
+  "settings.signIn.envKey.server":
+    "Tus agentes usan <code>{name}</code> del entorno del servidor en lugar de un inicio de sesión.",
+  "settings.signIn.envKey.officeVariable":
+    "Tus agentes usan la variable <code>{name}</code> de toda la oficina en lugar de un inicio de sesión.",
+  "settings.signIn.envKey.officeSecret":
+    "Tus agentes usan el secreto <code>{name}</code> de toda la oficina en lugar de un inicio de sesión.",
+  "settings.signIn.envKey.memberVariable":
+    "Tus agentes usan tu variable personal <code>{name}</code> en lugar de un inicio de sesión.",
+  "settings.signIn.envKey.memberSecret":
+    "Tus agentes usan tu secreto personal <code>{name}</code> en lugar de un inicio de sesión.",
   "settings.signIn.startFailed":
     "No se ha podido iniciar sesión en {provider}.",
   "settings.signIn.submitFailed": "No se ha podido enviar el código de Claude.",
@@ -3469,6 +3469,8 @@ Cosas que puedes hacer por él:
   "subscription.caveat": "Esto es de toda la cuenta, no de cada agente.",
   "subscription.signIn.individual": "Usa la sesión individual de su miembro.",
   "subscription.signIn.office": "Usa la sesión de toda la oficina.",
+  "subscription.apiKey.individual": "Usa la clave de API de su miembro.",
+  "subscription.apiKey.office": "Usa la clave de API de toda la oficina.",
   "subscription.chooserHint": "Qué límite sigue el número:",
   "subscription.autoChoice": "Automático (el más ajustado)",
   "subscription.unknown":

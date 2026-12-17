@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import type { AgentBackendType } from "../shared/types.ts";
 import { buildOfficeEnv } from "./env-loader.ts";
+import { claudeEngineEnvForReaders } from "./backends/claude/engine-env.ts";
 import {
   memberOfficeFolderOwner,
   effectiveProviderDirectory,
@@ -45,9 +46,11 @@ export function usageAccountKey(
   env: Record<string, string | undefined>,
 ): string | null {
   if (agentType !== "claude" && agentType !== "codex") return null;
+  // A Claude key the CLI does not get (beside a sign-in) is not the account.
+  const engine = agentType === "claude" ? claudeEngineEnvForReaders(env) : env;
   const auth = AUTH_VARIABLES[agentType].map((name) => [
     name,
-    env[name] ?? null,
+    engine[name] ?? null,
   ]);
   const hash = createHash("sha256").update(JSON.stringify(auth)).digest("hex");
   // The office sign-in in the own space of a member with their own OS user

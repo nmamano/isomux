@@ -14,7 +14,7 @@ import type { RoomDecor } from "./room-decor.ts";
 
 import type { GhostVariant } from "./avatar.ts";
 import type { SupportedLanguageCode } from "./languages.ts";
-import type { SignIn } from "./contract-shapes.ts";
+import type { AgentAuth, SignIn } from "./contract-shapes.ts";
 import type { RecordingWord } from "./recording-redact.ts";
 import type { VoiceInput, VoiceName, VoiceOutput } from "./voice.ts";
 import type { WhatsAppStatus } from "./whatsapp.ts";
@@ -1044,6 +1044,9 @@ export interface AgentInfo {
   // (server/usage-readings.ts refreshSignIn). Absent until the server first
   // works it out, and from an older server. In-memory, NOT in PersistedAgent.
   signIn?: SignIn;
+  // How its engine signs in (AgentAuth), beside who pays. Same lifetime as
+  // signIn.
+  auth?: AgentAuth;
 }
 
 export interface Attachment {
@@ -3045,10 +3048,13 @@ export interface ProviderAccountWire {
   loginStatus: ProviderLoginStatus;
   login?: ProviderLoginWire;
   accountLabel?: string;
-  // Codex only: the viewer's agents get OPENAI_API_KEY from here and use it,
-  // as their CODEX_HOME holds no stored sign-in. Absent: no key, or a stored
-  // sign-in wins.
+  // The viewer's agents sign in with a model key from here: Codex with
+  // OPENAI_API_KEY when their CODEX_HOME holds no stored sign-in, Claude with
+  // ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN when it reaches the CLI (no
+  // Claude sign-in in their folder). Absent: no key, or a sign-in wins.
   apiKeySource?: EnvVariableSource;
+  // The variable name of that key.
+  apiKeyName?: string;
   shared?: boolean;
   // The one account per provider the viewer's agents use now
   // (ProviderAccountManager.effectiveTarget). Absent when it cannot be told.

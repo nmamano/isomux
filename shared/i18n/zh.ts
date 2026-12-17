@@ -1685,7 +1685,7 @@ export const zh: Catalog = {
   "integrations.requestSupport.messaging": "想要支持其他消息应用？",
   "integrations.requestSupport.button": "提出请求",
   "integrations.providers.apiKeys":
-    "想改用 API 密钥？请在<link>变量</link>中添加 <code>ANTHROPIC_API_KEY</code> 或 <code>OPENAI_API_KEY</code>。",
+    "<link>变量</link>中的模型密钥（如 <code>ANTHROPIC_API_KEY</code> 或 <code>OPENAI_API_KEY</code>）会传给你的智能体运行的命令。只有在没有连接任何登录时，Claude 和 Codex 智能体才会用它登录。",
   "integrations.status.connected": "已连接",
   "integrations.status.pending": "等待中",
   "integrations.status.needsAuth": "需要登录",
@@ -1858,16 +1858,16 @@ export const zh: Catalog = {
   "settings.signIn.unavailable": "连接不可用",
   "settings.signIn.notConnected": "未连接",
   "settings.signIn.apiKey": "正在使用 API 密钥",
-  "settings.signIn.codexKey.server":
-    "你的智能体使用服务器环境中的 <code>OPENAI_API_KEY</code>，而不是登录账户。",
-  "settings.signIn.codexKey.officeVariable":
-    "你的智能体使用办公室通用的变量 <code>OPENAI_API_KEY</code>，而不是登录账户。",
-  "settings.signIn.codexKey.officeSecret":
-    "你的智能体使用办公室通用的密钥 <code>OPENAI_API_KEY</code>，而不是登录账户。",
-  "settings.signIn.codexKey.memberVariable":
-    "你的智能体使用你的个人变量 <code>OPENAI_API_KEY</code>，而不是登录账户。",
-  "settings.signIn.codexKey.memberSecret":
-    "你的智能体使用你的个人密钥 <code>OPENAI_API_KEY</code>，而不是登录账户。",
+  "settings.signIn.envKey.server":
+    "你的智能体使用服务器环境中的 <code>{name}</code>，而不是登录账户。",
+  "settings.signIn.envKey.officeVariable":
+    "你的智能体使用办公室通用的变量 <code>{name}</code>，而不是登录账户。",
+  "settings.signIn.envKey.officeSecret":
+    "你的智能体使用办公室通用的密钥 <code>{name}</code>，而不是登录账户。",
+  "settings.signIn.envKey.memberVariable":
+    "你的智能体使用你的个人变量 <code>{name}</code>，而不是登录账户。",
+  "settings.signIn.envKey.memberSecret":
+    "你的智能体使用你的个人密钥 <code>{name}</code>，而不是登录账户。",
   "settings.signIn.startFailed": "无法开始 {provider} 登录。",
   "settings.signIn.submitFailed": "无法提交 Claude 验证码。",
   "settings.signIn.cancelFailed": "无法取消登录。",
@@ -3096,6 +3096,8 @@ export const zh: Catalog = {
   "subscription.caveat": "此用量适用于整个账户，而非单个智能体。",
   "subscription.signIn.individual": "使用其成员的个人登录。",
   "subscription.signIn.office": "使用办公室通用登录。",
+  "subscription.apiKey.individual": "使用其成员的 API 密钥。",
+  "subscription.apiKey.office": "使用办公室通用的 API 密钥。",
   "subscription.chooserHint": "数字所跟踪的限额：",
   "subscription.autoChoice": "自动（最受限制的限额）",
   "subscription.unknown":

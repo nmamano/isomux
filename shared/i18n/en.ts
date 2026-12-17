@@ -1850,7 +1850,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Want support for a different messaging app?",
   "integrations.requestSupport.button": "Request it",
   "integrations.providers.apiKeys":
-    "Using an API key instead? Add <code>ANTHROPIC_API_KEY</code> or <code>OPENAI_API_KEY</code> in <link>Variables</link>.",
+    "A model key in <link>Variables</link>, such as <code>ANTHROPIC_API_KEY</code> or <code>OPENAI_API_KEY</code>, reaches your agents' commands. Claude and Codex agents sign in with it only when no sign-in is connected.",
   "integrations.status.connected": "Connected",
   "integrations.status.pending": "Pending",
   "integrations.status.needsAuth": "Needs sign-in",
@@ -2035,16 +2035,16 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.signIn.unavailable": "Connection unavailable",
   "settings.signIn.notConnected": "Not connected",
   "settings.signIn.apiKey": "Using an API key",
-  "settings.signIn.codexKey.server":
-    "Your agents use <code>OPENAI_API_KEY</code> from the server's environment instead of a sign-in.",
-  "settings.signIn.codexKey.officeVariable":
-    "Your agents use the office-wide variable <code>OPENAI_API_KEY</code> instead of a sign-in.",
-  "settings.signIn.codexKey.officeSecret":
-    "Your agents use the office-wide secret <code>OPENAI_API_KEY</code> instead of a sign-in.",
-  "settings.signIn.codexKey.memberVariable":
-    "Your agents use your personal variable <code>OPENAI_API_KEY</code> instead of a sign-in.",
-  "settings.signIn.codexKey.memberSecret":
-    "Your agents use your personal secret <code>OPENAI_API_KEY</code> instead of a sign-in.",
+  "settings.signIn.envKey.server":
+    "Your agents use <code>{name}</code> from the server's environment instead of a sign-in.",
+  "settings.signIn.envKey.officeVariable":
+    "Your agents use the office-wide variable <code>{name}</code> instead of a sign-in.",
+  "settings.signIn.envKey.officeSecret":
+    "Your agents use the office-wide secret <code>{name}</code> instead of a sign-in.",
+  "settings.signIn.envKey.memberVariable":
+    "Your agents use your personal variable <code>{name}</code> instead of a sign-in.",
+  "settings.signIn.envKey.memberSecret":
+    "Your agents use your personal secret <code>{name}</code> instead of a sign-in.",
   "settings.signIn.startFailed": "Could not start {provider} sign-in.",
   "settings.signIn.submitFailed": "Could not submit the Claude code.",
   "settings.signIn.cancelFailed": "Could not cancel sign-in.",
@@ -3364,6 +3364,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "subscription.caveat": "This is account-wide, not per agent.",
   "subscription.signIn.individual": "Runs on its member's individual sign-in.",
   "subscription.signIn.office": "Runs on the office sign-in.",
+  "subscription.apiKey.individual": "Runs on its member's API key.",
+  "subscription.apiKey.office": "Runs on the office API key.",
   "subscription.chooserHint": "Which limit the number tracks:",
   "subscription.autoChoice": "Auto (most constrained)",
   "subscription.unknown":

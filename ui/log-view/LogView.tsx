@@ -2496,6 +2496,7 @@ export function LogView({
                 key={`${agent.id}:${agent.agentType}`}
                 usage={agent.subscriptionUsage}
                 signIn={agent.signIn}
+                auth={agent.auth}
                 agentId={agent.id}
                 provider={agent.agentType}
               />
@@ -2640,6 +2641,7 @@ export function LogView({
                       key={`${agent.id}:${agent.agentType}`}
                       usage={agent.subscriptionUsage}
                       signIn={agent.signIn}
+                      auth={agent.auth}
                       agentId={agent.id}
                       provider={agent.agentType}
                       isMobile

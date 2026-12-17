@@ -10,6 +10,7 @@ import type {
 } from "../shared/types.ts";
 import type {
   AgentContextUsageResp,
+  AgentAuth,
   AgentSubscriptionUsageResp,
   SignIn,
 } from "../shared/contract-shapes.ts";
@@ -84,6 +85,8 @@ export interface UsageReadingsDeps {
   armMemoryNotice: (managed: ManagedAgent) => void;
   // The sign-in the agent runs on (server/session-accounts.ts signInOf).
   signInOf: (managed: ManagedAgent) => SignIn;
+  // How its engine signs in (server/session-accounts.ts authOf).
+  authOf: (managed: ManagedAgent) => AgentAuth | undefined;
   // The account folder the next turn of an agent with no session runs on,
   // and what that depends on besides its session and env
   // (server/session-accounts.ts nextAccountDir, nextAccountStamp).
@@ -760,8 +763,12 @@ export function createUsageReadings(deps: UsageReadingsDeps) {
     const reading = await subscriptionReading(managed);
     // Read after the refresh: the agent's sign-in as the reply leaves. The
     // pill gets the same value; a throw reaches the caller as before.
+    const signIn = refreshSignIn(managed) ?? deps.signInOf(managed);
+    const auth =
+      managed.info.agentType === "claude" ? managed.info.auth : undefined;
     return {
-      signIn: refreshSignIn(managed) ?? deps.signInOf(managed),
+      signIn,
+      ...(auth ? { auth } : {}),
       ...reading,
     };
   }
@@ -896,16 +903,20 @@ export function createUsageReadings(deps: UsageReadingsDeps) {
   // launch, read or release corrects it, or a reading's fan-out that moves
   // the agent's usage key (syncUsageKey), so the label and the reading name
   // one account.
+  // The engine's auth (deps.authOf) moves with it, on the same calls.
   function refreshSignIn(managed: ManagedAgent): SignIn | null {
     let signIn: SignIn;
+    let auth: AgentAuth | undefined;
     try {
       signIn = deps.signInOf(managed);
+      auth = deps.authOf(managed);
     } catch {
       return null;
     }
-    if (managed.info.signIn !== signIn)
+    if (managed.info.signIn !== signIn || managed.info.auth !== auth)
       for (const event of officeState.updateAgent(managed.info.id, {
         signIn,
+        auth,
       }))
         emit(event);
     return signIn;

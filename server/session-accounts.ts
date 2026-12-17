@@ -21,7 +21,7 @@ import type {
   LogEntry,
   QueuedMessage,
 } from "../shared/types.ts";
-import type { SignIn } from "../shared/contract-shapes.ts";
+import type { AgentAuth, SignIn } from "../shared/contract-shapes.ts";
 import type { OfficeState } from "../shared/office-state.ts";
 import { errMessage } from "../shared/errors.ts";
 import { msg, type LogText } from "../shared/i18n/log-message.ts";
@@ -29,6 +29,10 @@ import type { LimitResumeClock, ManagerDeps } from "./agent-manager.ts";
 import { providerDisplayName } from "./agent-auth.ts";
 import { officeAgentHost } from "./agent-host.ts";
 import { isClaudeCodeAuthenticated } from "./backends/claude-install-check.ts";
+import {
+  CLAUDE_MOVED_KEYS,
+  claudeKeyInEngine,
+} from "./backends/claude/engine-env.ts";
 import { isCodexAuthenticated } from "./backends/codex/native-bin.ts";
 import type { Backend, BackendSession } from "./backends/types.ts";
 import {
@@ -916,10 +920,16 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
   // token in the env decides first: the CLI uses it over the account folder,
   // and whoever set it pays. Else the live session's account, and with no
   // live account the one the next turn runs on (nextAccount).
+  const CLAUDE_MOVED_NAMES: ReadonlySet<string> = new Set(CLAUDE_MOVED_KEYS);
+
   function signInOf(managed: ManagedAgent): SignIn {
     const { userId, agentType: provider } = managed.info;
     if (provider !== "opencode") {
+      // A Claude key the engine leaves out (beside a sign-in) reaches only
+      // the agent's commands: it is not what the agent runs on.
+      const keyOut = provider === "claude" && !claudeKeyInTurnEnv(managed);
       for (const name of CREDENTIAL_VARIABLES[provider]) {
+        if (keyOut && CLAUDE_MOVED_NAMES.has(name)) continue;
         let source: ReturnType<typeof envSourceForUserId> = null;
         try {
           source = envSourceForUserId(userId, name);
@@ -938,6 +948,27 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
     if (live) return sameAccount(live, own.account) ? "individual" : "office";
     const next = nextAccount(managed);
     return next && !sameAccount(next, own.account) ? "office" : "individual";
+  }
+
+  // How the agent's engine signs in: "api_key" when a Claude key reaches
+  // its CLI (engine-env.ts), else "subscription". Undefined for the other
+  // engines.
+  function authOf(managed: ManagedAgent): AgentAuth | undefined {
+    if (managed.info.agentType !== "claude") return undefined;
+    return claudeKeyInTurnEnv(managed) ? "api_key" : "subscription";
+  }
+
+  // Whether the CLI of the agent's next or live turn gets a Claude key: its
+  // env, on the folder that turn runs in. Throws when an env file cannot
+  // load.
+  function claudeKeyInTurnEnv(managed: ManagedAgent): boolean {
+    const env = {
+      ...(buildEnvForUserId(managed.info.userId) ??
+        officeAgentHost().baseEnv()),
+    };
+    const folder = turnFolder(managed);
+    if (folder) env.CLAUDE_CONFIG_DIR = folder;
+    return claudeKeyInEngine(env);
   }
 
   // A usage limit stopped the running turn. On the member's own sign-in,
@@ -1039,6 +1070,7 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
     officeWanted,
     alignAccount,
     signInOf,
+    authOf,
     nextAccountDir,
     nextAccountStamp,
     fallbackStop,

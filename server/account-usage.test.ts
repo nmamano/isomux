@@ -2,7 +2,10 @@
 // row says, and that the usage key never reaches the wire. Task faf036ad:
 // what a member sees of it.
 
-import { describe, expect, it } from "bun:test";
+import { afterAll, describe, expect, it } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
 import {
   collectAccountUsageSources,
   createAccountUsageService,
@@ -27,12 +30,40 @@ const NOW = Date.parse("2026-11-19T12:00:00Z");
 const settled = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 describe("noLimitFromEnv", () => {
+  // Claude config folders: one with no sign-in, one with a Claude sign-in
+  // (task 2abdc171: beside a sign-in, a variable key stays out of the CLI).
+  const folders = mkdtempSync(join(tmpdir(), "no-limit-env-"));
+  const out = join(folders, "out");
+  const inside = join(folders, "in");
+  mkdirSync(out);
+  mkdirSync(inside);
+  writeFileSync(
+    join(inside, ".credentials.json"),
+    JSON.stringify({ claudeAiOauth: { refreshToken: "r", accessToken: "a" } }),
+  );
+  afterAll(() => rmSync(folders, { recursive: true, force: true }));
+  const signedOut = { CLAUDE_CONFIG_DIR: out };
+  const signedIn = { CLAUDE_CONFIG_DIR: inside };
+
   it("names the accounts with no plan limit by their variables alone; a Claude OAuth token has plan limits", () => {
     const cases: ["claude" | "codex", Record<string, string>, boolean][] = [
-      ["claude", {}, false],
-      ["claude", { CLAUDE_CODE_OAUTH_TOKEN: "t" }, false],
-      ["claude", { ANTHROPIC_API_KEY: "k" }, true],
-      ["claude", { ANTHROPIC_AUTH_TOKEN: "k" }, true],
+      ["claude", signedOut, false],
+      ["claude", { ...signedOut, CLAUDE_CODE_OAUTH_TOKEN: "t" }, false],
+      ["claude", { ...signedOut, ANTHROPIC_API_KEY: "k" }, true],
+      ["claude", { ...signedOut, ANTHROPIC_AUTH_TOKEN: "k" }, true],
+      // Beside a Claude sign-in the key reaches only commands.
+      ["claude", { ...signedIn, ANTHROPIC_API_KEY: "k" }, false],
+      ["claude", { ...signedIn, ANTHROPIC_AUTH_TOKEN: "k" }, false],
+      [
+        "claude",
+        {
+          ...signedIn,
+          ANTHROPIC_API_KEY: "k",
+          ANTHROPIC_BASE_URL: "https://proxy.example.test",
+        },
+        true,
+      ],
+      ["claude", { ...signedIn, CLAUDE_CODE_USE_BEDROCK: "1" }, true],
       ["claude", { CLAUDE_CODE_USE_BEDROCK: "1" }, true],
       // Off by the CLI's rule.
       ["claude", { CLAUDE_CODE_USE_BEDROCK: "0" }, false],
@@ -344,6 +375,9 @@ describe("createAccountUsageService", () => {
     src(K.office, "claude", [{ kind: "office" }]),
     src(K.ana, "claude", [{ kind: "member", userId: "u1" }]),
     src(K.ben, "claude", [{ kind: "member", userId: "u2" }], {
+      // A folder with no Claude sign-in: the key is the engine's
+      // (task 2abdc171), whatever this box's own ~/.claude holds.
+      CLAUDE_CONFIG_DIR: "/nonexistent/ben-claude",
       ANTHROPIC_API_KEY: "sk-ben-secret",
     }),
     src(K.cy, "codex", [{ kind: "member", userId: "u3" }]),

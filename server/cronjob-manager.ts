@@ -13,6 +13,7 @@ import {
   type OfficeLoginSync,
 } from "./office-login-sync.ts";
 import { hostFor, memberHostConnected } from "./member-hosts.ts";
+import { claudeEnvFilePath } from "./backends/claude/engine-env.ts";
 import {
   agentCwdProblem,
   memberFolderHost,
@@ -1494,6 +1495,22 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     try {
       active.session.close();
     } catch {}
+    removeRunClaudeEnvFile(active);
+  }
+
+  // A Claude run's session env file holds the variable keys its commands got
+  // (engine-env.ts). It goes when the run ends: a resumed or edit-forked
+  // turn writes it again at its spawn.
+  function removeRunClaudeEnvFile(active: SessionRun): void {
+    if (active.claudeEnvOwner === undefined) return;
+    try {
+      const host = hostFor(active.claudeEnvOwner);
+      void host.fs
+        .rm(claudeEnvFilePath(host.agentRoot(), active.streamId))
+        .catch(() => {});
+    } catch {
+      // No host for the member now: nothing to reach.
+    }
   }
 
   // What a fire that messages an agent (cron-agent-fire.ts) uses of this
@@ -1864,6 +1881,9 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       sessionId: null,
       launchedClaudeConfigDir:
         job.agentType === "claude" ? claudeConfigRoot(opts.env) : undefined,
+      ...(job.agentType === "claude"
+        ? { claudeEnvOwner: job.userId ?? null }
+        : {}),
       rootSessionId: placeholderSessionId,
       consumerPromise: Promise.resolve(),
       hardTimeoutTimer: null,
@@ -2393,12 +2413,14 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     sessionId: string,
   ): SessionRun {
     const streamId = cronjobRunStreamId(run.id);
+    const owner = cronjobs.find((c) => c.id === run.cronjobId)?.userId ?? null;
     const active: SessionRun = {
       kind: "session",
       jobId: run.cronjobId,
       runId: run.id,
       streamId,
       agentType: run.agentTypeSnapshot,
+      ...(run.agentTypeSnapshot === "claude" ? { claudeEnvOwner: owner } : {}),
       session,
       sessionId,
       rootSessionId: run.rootSessionId,

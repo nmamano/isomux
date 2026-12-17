@@ -7,10 +7,11 @@
 import { type AgentAccess } from "../shared/agent-access.ts";
 import { readFileSync } from "fs";
 import { homedir } from "os";
-import { isAbsolute, posix, resolve } from "path";
+import { isAbsolute, join, posix, resolve } from "path";
 import { STATE_ROOT } from "./config.ts";
 import { officeUnitFromCgroup, unitPrefixFor } from "./office-units.ts";
 import { AGENT_ROOT, AGENT_ROOT_IS_DEFAULT } from "./split/roots.ts";
+import { CLAUDE_ENV_DIR } from "./backends/claude/engine-env.ts";
 
 // The write-protection root follows the active state root, so a test that
 // redirects ISOMUX_HOME protects its temp dir rather than the real one.
@@ -23,6 +24,7 @@ export const ISOMUX_DIR = STATE_ROOT;
 // target that names one is a write to office state, whatever its value.
 export const STATE_PATH_VARIABLES: readonly string[] = [
   "CLAUDE_CONFIG_DIR",
+  "CLAUDE_ENV_FILE",
   "CODEX_HOME",
   "ISOMUX_HOME",
   "SSL_CERT_FILE",
@@ -184,8 +186,24 @@ export function isAtOrBelow(filePath: string, root: string): boolean {
   return filePath === root || filePath.startsWith(root + "/");
 }
 
+// The Claude env files of the agents' sessions (task 2abdc171): the CLI
+// runs one before each Bash command, so a write to it is code ahead of every
+// later command. They count as office state: in the office's agent space,
+// and in a member's (<their home>/.isomux-agent, whose home the hook does
+// not know).
+const OFFICE_CLAUDE_ENV_DIR = join(AGENT_ROOT, CLAUDE_ENV_DIR);
+// agent-host.ts MEMBER_AGENT_DIR; not imported, as the engine hook bundles
+// this module.
+const MEMBER_CLAUDE_ENV_DIR = new RegExp(
+  `/\\.isomux-agent/${CLAUDE_ENV_DIR}(?:/|$)`,
+);
+
 export function isAtOrBelowStateRoot(filePath: string): boolean {
-  return isAtOrBelow(filePath, ISOMUX_DIR);
+  return (
+    isAtOrBelow(filePath, ISOMUX_DIR) ||
+    isAtOrBelow(filePath, OFFICE_CLAUDE_ENV_DIR) ||
+    MEMBER_CLAUDE_ENV_DIR.test(filePath)
+  );
 }
 
 // The systemd user units the office owns (office-units.ts): an app reads its

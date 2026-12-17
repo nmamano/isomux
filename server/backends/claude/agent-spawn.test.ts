@@ -5,12 +5,22 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import type { SpawnOptions } from "@anthropic-ai/claude-agent-sdk";
 import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
+import {
   localAgentHost,
   setOfficeAgentHost,
   type SpawnChildOptions,
 } from "../../agent-host.ts";
 import { realV1SdkClient } from "../claude.ts";
 import { withAgentSpawn } from "./agent-spawn.ts";
+import { claudeEnvFilePath } from "./engine-env.ts";
 
 afterEach(() => setOfficeAgentHost(localAgentHost));
 
@@ -60,5 +70,111 @@ describe("withAgentSpawn on the local host", () => {
       .catch(() => {});
     expect(spawns.length).toBeGreaterThan(0);
     expect(spawns.every((options) => options.isolate === true)).toBe(true);
+  });
+});
+
+// Task 2abdc171 (GitHub #120): every Claude CLI start goes through
+// withAgentSpawn, and there the key a member saved as a variable leaves the
+// engine env while the agent's config folder holds a Claude sign-in. On the
+// local host the step runs in process; a runner host runs it on its own side,
+// so the server passes the env through with the step.
+describe("withAgentSpawn and a variable Claude key", () => {
+  const KEY = "sk-ant-api03-variable";
+  let dir: string | null = null;
+  afterEach(() => {
+    if (dir) rmSync(dir, { recursive: true, force: true });
+    dir = null;
+  });
+  function signedInEnv(): Record<string, string> {
+    dir = mkdtempSync(join(tmpdir(), "agent-spawn-keys-"));
+    const config = join(dir, "claude");
+    mkdirSync(config);
+    writeFileSync(
+      join(config, ".credentials.json"),
+      JSON.stringify({
+        claudeAiOauth: { refreshToken: "r", accessToken: "a" },
+      }),
+    );
+    return {
+      PATH: process.env.PATH ?? "/usr/bin",
+      CLAUDE_CONFIG_DIR: config,
+      ANTHROPIC_API_KEY: KEY,
+    };
+  }
+
+  it("a one-shot on the local host starts with the key left out and no env file", () => {
+    const env = signedInEnv();
+    const options = withAgentSpawn({ env });
+    expect(options.env?.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(options.env?.CLAUDE_ENV_FILE).toBeUndefined();
+    expect(options.env?.CLAUDE_CONFIG_DIR).toBe(env.CLAUDE_CONFIG_DIR);
+    // The caller's env is not changed.
+    expect(env.ANTHROPIC_API_KEY).toBe(KEY);
+  });
+
+  it("a session on the local host gets the key back through its env file", () => {
+    const env = signedInEnv();
+    const envFile = claudeEnvFilePath(join(dir!, "agent-root"), "agent-a1");
+    for (const isolate of [false, true]) {
+      const options = withAgentSpawn(
+        { env },
+        { isolate, claudeKeys: { keepKey: false, envFile } },
+      );
+      expect({ isolate, key: options.env?.ANTHROPIC_API_KEY }).toEqual({
+        isolate,
+        key: undefined,
+      });
+      expect(options.env?.CLAUDE_ENV_FILE).toBe(envFile);
+      expect(readFileSync(envFile, "utf8").includes(KEY)).toBe(true);
+    }
+  });
+
+  it("with no env given, the host's env is the one the step reads", () => {
+    const env = signedInEnv();
+    setOfficeAgentHost({ ...localAgentHost, baseEnv: () => env });
+    const options = withAgentSpawn({});
+    // The SDK would copy the server's own process env when env is unset.
+    expect(options.env).toBeDefined();
+    expect(options.env?.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(options.env?.CLAUDE_CONFIG_DIR).toBe(env.CLAUDE_CONFIG_DIR);
+  });
+
+  it("a runner host gets the env whole and the step with the spawn", () => {
+    const env = signedInEnv();
+    const spawns: SpawnChildOptions[] = [];
+    setOfficeAgentHost({
+      ...localAgentHost,
+      kind: "runner",
+      spawnChild: (_argv, options = {}) => {
+        spawns.push(options);
+        return localAgentHost.spawnChild(["true"], { env: process.env });
+      },
+    });
+    const step = {
+      keepKey: false,
+      envFile: "/srv/agent-root/claude-env/a1.sh",
+    };
+    const options = withAgentSpawn({ env }, { claudeKeys: step });
+    // The runner decides on its own files, and writes the env file from
+    // the key, so the key must reach it.
+    expect(options.env?.ANTHROPIC_API_KEY).toBe(KEY);
+    options.spawnClaudeCodeProcess!({
+      command: "claude",
+      args: [],
+      env: options.env!,
+      signal: new AbortController().signal,
+    });
+    expect(spawns).toHaveLength(1);
+    expect(spawns[0].claudeKeys).toEqual(step);
+    expect(spawns[0].env?.ANTHROPIC_API_KEY).toBe(KEY);
+    // A one-shot or a reader: the runner still runs the move, with no file.
+    const oneShot = withAgentSpawn({ env });
+    oneShot.spawnClaudeCodeProcess!({
+      command: "claude",
+      args: [],
+      env: oneShot.env!,
+      signal: new AbortController().signal,
+    });
+    expect(spawns[1].claudeKeys).toEqual({ keepKey: false });
   });
 });

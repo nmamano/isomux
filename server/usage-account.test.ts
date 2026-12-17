@@ -5,7 +5,10 @@
 // directory. Nothing else in the env may split or merge them, and the key is
 // held in memory next to readings, so it must not carry a secret in clear.
 
-import { describe, expect, it } from "bun:test";
+import { afterAll, describe, expect, it } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
 import { usageAccountKey } from "./usage-account.ts";
 import { effectiveProviderDirectory } from "./provider-folders.ts";
 
@@ -100,6 +103,44 @@ describe("usageAccountKey", () => {
     expect(claude).not.toBeNull();
     expect(codex).not.toBeNull();
     expect(claude).not.toBe(codex);
+  });
+
+  // Task 2abdc171: beside a Claude sign-in, a variable key does not reach
+  // the CLI (server/backends/claude/engine-env.ts), so the reading is the
+  // sign-in's account. A base URL or a cloud keeps the key in the engine.
+  describe("claude: a key beside a sign-in", () => {
+    const signedIn = mkdtempSync(join(tmpdir(), "usage-account-claude-"));
+    writeFileSync(
+      join(signedIn, ".credentials.json"),
+      JSON.stringify({
+        claudeAiOauth: { refreshToken: "r", accessToken: "a" },
+      }),
+    );
+    afterAll(() => rmSync(signedIn, { recursive: true, force: true }));
+    const base = { CLAUDE_CONFIG_DIR: signedIn, PATH: "/usr/bin" };
+
+    it.each(["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"])(
+      "%s is the sign-in's account",
+      (name) => {
+        expect(usageAccountKey("claude", { ...base, [name]: "k" })).toBe(
+          usageAccountKey("claude", base),
+        );
+      },
+    );
+
+    it("CLAUDE_CODE_OAUTH_TOKEN and a key behind a base URL still select their account", () => {
+      const plain = usageAccountKey("claude", base);
+      expect(
+        usageAccountKey("claude", { ...base, CLAUDE_CODE_OAUTH_TOKEN: "t" }),
+      ).not.toBe(plain);
+      const proxy = {
+        ...base,
+        ANTHROPIC_BASE_URL: "https://proxy.example.test",
+      };
+      expect(
+        usageAccountKey("claude", { ...proxy, ANTHROPIC_API_KEY: "k" }),
+      ).not.toBe(usageAccountKey("claude", proxy));
+    });
   });
 
   it("an engine without shared readings has no key", () => {

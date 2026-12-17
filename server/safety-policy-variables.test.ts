@@ -13,6 +13,9 @@ import {
   setPersonalProviderActiveProvider,
 } from "./env-loader.ts";
 import { openCodeToolEnvironment } from "./backends/opencode/config-layers.ts";
+import { claudeEnvFilePath } from "./backends/claude/engine-env.ts";
+import { MEMBER_AGENT_DIR } from "./agent-host.ts";
+import { AGENT_ROOT } from "./split/roots.ts";
 import {
   evaluateProposedAction,
   STATE_PATH_EXCLUSIONS,
@@ -303,6 +306,39 @@ describe("Isomux's own state-path variables", () => {
       .filter(([name, value]) => atOrBelowStateRoot(value) && !listed.has(name))
       .map(([name]) => name);
     expect(unlisted).toEqual([]);
+  });
+});
+
+// Task 2abdc171: the CLI runs the env file of a session before each Bash
+// command, so a write to it is code that runs ahead of every later command
+// unchecked. Isomux writes it at each spawn; the agent never does.
+describe("the Claude env file of a session", () => {
+  it.each([
+    'echo "export X=1" >> "$CLAUDE_ENV_FILE"',
+    "cp a $CLAUDE_ENV_FILE",
+    "tee -a ${CLAUDE_ENV_FILE} < a",
+    'sed -i "s/a/b/" "$CLAUDE_ENV_FILE"',
+  ])("denies %p as a state write", (command) => {
+    expect(reason(command)).toBe(stateRoot);
+  });
+
+  it("allows a read of it", () => {
+    expect(decide('cat "$CLAUDE_ENV_FILE"').decision).toBe("allow");
+    expect(decide('. "$CLAUDE_ENV_FILE"').decision).toBe("allow");
+  });
+
+  it("denies a write to the file by its path, in the office's and in a member's agent space", () => {
+    const office = claudeEnvFilePath(AGENT_ROOT, "agent-a1");
+    expect(decide(`echo x >> '${office}'`).decision).toBe("deny");
+    // A member's agent space is in their home (MEMBER_AGENT_DIR).
+    const member = claudeEnvFilePath(
+      join(homedir(), MEMBER_AGENT_DIR),
+      "agent-a1",
+    );
+    const result = decide(`echo x >> '${member}'`);
+    expect(result.decision).toBe("deny");
+    if (result.decision === "deny")
+      expect(result.reason.split("\n\n")[1]).not.toBe(nonLiteral);
   });
 });
 

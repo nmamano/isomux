@@ -43,6 +43,10 @@ import {
 import { claudeTranscriptRestoredCostUSD } from "../claude-cost-state.ts";
 import { writeFileAtomic } from "./atomic-write.ts";
 import {
+  applyClaudeKeyMove,
+  type ClaudeKeyStep,
+} from "../backends/claude/engine-env.ts";
+import {
   createFrameDecoder,
   encodeData,
   encodeJson,
@@ -69,6 +73,19 @@ function isCostStateRead(value: unknown): value is CostStateRead {
     isAbsolute(c.path) &&
     typeof c.sessionId === "string" &&
     c.sessionId !== ""
+  );
+}
+
+// The Claude key step of a spawn (server/backends/claude/engine-env.ts): the
+// runner writes a file at envFile as its user, so the path must be absolute.
+function isClaudeKeyStep(value: unknown): value is ClaudeKeyStep {
+  const c = value as Partial<ClaudeKeyStep> | null;
+  return (
+    typeof c === "object" &&
+    c !== null &&
+    typeof c.keepKey === "boolean" &&
+    (c.envFile === undefined ||
+      (typeof c.envFile === "string" && isAbsolute(c.envFile)))
   );
 }
 
@@ -561,8 +578,17 @@ function handleRequest(
     return;
   }
   if (request.op === "spawn") {
-    const { argv, cwd, env, fullEnv, stderr, isolate, prepare, costState } =
-      request;
+    const {
+      argv,
+      cwd,
+      env,
+      fullEnv,
+      stderr,
+      isolate,
+      prepare,
+      costState,
+      claudeKeys,
+    } = request;
     if (
       !Array.isArray(argv) ||
       argv.length === 0 ||
@@ -573,7 +599,8 @@ function handleRequest(
       (fullEnv !== undefined && !isStringRecord(fullEnv)) ||
       (isolate !== undefined && typeof isolate !== "boolean") ||
       (prepare !== undefined && !isSessionFilesPrepare(prepare)) ||
-      (costState !== undefined && !isCostStateRead(costState))
+      (costState !== undefined && !isCostStateRead(costState)) ||
+      (claudeKeys !== undefined && !isClaudeKeyStep(claudeKeys))
     ) {
       fail(socket, "bad_request", "spawn needs argv, and string cwd and env");
       return;
@@ -592,9 +619,22 @@ function handleRequest(
           ),
         }
       : undefined;
+    // A Claude CLI: the key step on this runner's files, as its user.
+    let childEnv: Record<string, string | undefined> = fullEnv ?? {
+      ...process.env,
+      ...env,
+    };
+    if (claudeKeys) {
+      try {
+        childEnv = applyClaudeKeyMove(childEnv, claudeKeys);
+      } catch (err) {
+        fail(socket, "claude_keys_failed", (err as Error).message);
+        return;
+      }
+    }
     startChild(socket, argv, {
       cwd,
-      env: fullEnv ?? { ...process.env, ...env },
+      env: childEnv,
       stderr: stderr === "pipe" ? "pipe" : "ignore",
       isolate,
       spawned: restored,

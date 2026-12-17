@@ -21,6 +21,10 @@ export interface SessionRun {
   sessionId: string | null;
   rootSessionId: string;
   launchedClaudeConfigDir?: string;
+  // A Claude run: the member whose host holds its session's env file
+  // (engine-env.ts claudeEnvFilePath, keyed by streamId); null for the
+  // office. The run's end removes the file.
+  claudeEnvOwner?: string | null;
   consumerPromise: Promise<void>;
   hardTimeoutTimer: ReturnType<typeof setTimeout> | null;
   lastAssistantText: string;

@@ -6,6 +6,7 @@
 
 import type { SessionFilesPrepare } from "./engine-session-store.ts";
 import type { CostStateRead } from "./agent-runner/frames.ts";
+import type { ClaudeKeyStep } from "./backends/claude/engine-env.ts";
 import { spawn } from "child_process";
 import { EventEmitter } from "events";
 import { constants, existsSync } from "fs";
@@ -163,6 +164,11 @@ export interface SpawnChildOptions {
   // goes on (RunnerChild).
   costState?: CostStateRead;
   onRestoredCost?: (restoredCostUSD: number | null) => void;
+  // A Claude CLI start: a runner host runs the key step
+  // (server/backends/claude/engine-env.ts applyClaudeKeyMove) as its user
+  // before it spawns argv. The local host never gets one: its caller runs
+  // the step in process.
+  claudeKeys?: ClaudeKeyStep;
 }
 
 export interface RunOptions {

@@ -22,8 +22,10 @@ import {
 import { failedEditText } from "../../shared/failed-edit.ts";
 import * as cronPersistence from "../cronjob-persistence.ts";
 import { makeFakeCronPersistence } from "./fake-cron-persistence.ts";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
-import { join } from "path";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { dirname, join } from "path";
+import { hostFor } from "../member-hosts.ts";
+import { claudeEnvFilePath } from "../backends/claude/engine-env.ts";
 import type { NormalizedEvent } from "../backends/types.ts";
 import { claudeProjectDir } from "../cwd-utils.ts";
 import { codexBackend } from "../backends/codex/adapter.ts";
@@ -1342,6 +1344,47 @@ describe("CronjobManager RUN token lifecycle on RESUMED turns (Follow-up #11)", 
       "resumed token revoked at finalize",
     );
     expect(resolveToken(raw as string)).toBeNull();
+    fake.sessions.forEach((s) => s.close());
+  });
+
+  // Task 2abdc171: a Claude run's session env file (engine-env.ts) holds the
+  // variable keys its commands got, under the run's stream id, so it must
+  // not outlive the run: a removed key would stay on disk in every old run's
+  // file. The fake backend skips the spawn step, so the test writes the file
+  // where the step writes it: the agent root of the run's host, keyed by the
+  // agentId the session got.
+  // MUTANTS: releaseSession does not remove it; claudeEnvOwner not set at
+  // the fire site, or in installResumedActive.
+  it("a Claude run's env file goes when the run ends, and again after a resumed turn", async () => {
+    const written: string[] = [];
+    const writeAtSpawn = (agentId: string | undefined) => {
+      const host = hostFor(null);
+      const file = claudeEnvFilePath(host.agentRoot(), agentId!);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, "export ANTHROPIC_API_KEY='k'\n", { mode: 0o600 });
+      written.push(file);
+    };
+    let sends = 0;
+    const fake = new FakeBackend({
+      session: {
+        onSend: (_t, _a, s) => {
+          writeAtSpawn(s.opts.agentId);
+          if (++sends === 1) s.completeTurn({ text: "done" });
+        },
+      },
+    });
+    const { mgr, job, run } = await primaryRunThenLeaf(fake);
+    // The run's session got the run's stream id, and the file is gone.
+    expect(written).toHaveLength(1);
+    expect(fake.sessions[0].opts.agentId).toBe(cronjobRunStreamId(run.id));
+    await waitFor(() => !existsSync(written[0]), "primary run's file removed");
+
+    await mgr.sendRunMessage(job.id, run.id, "follow up", "Nil");
+    await waitFor(() => written.length === 2, "resumed turn spawned");
+    expect(written[1]).toBe(written[0]);
+    expect(existsSync(written[1])).toBe(true);
+    fake.lastSession!.completeTurn({ text: "done2" });
+    await waitFor(() => !existsSync(written[1]), "resumed run's file removed");
     fake.sessions.forEach((s) => s.close());
   });
 

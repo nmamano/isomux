@@ -5,6 +5,7 @@
 // frame is a JSON request.
 
 import type { SessionFilesPrepare } from "../engine-session-store.ts";
+import type { ClaudeKeyStep } from "../backends/claude/engine-env.ts";
 
 export const FRAME_JSON = 1;
 export const FRAME_STDIN = 2;
@@ -102,6 +103,9 @@ export type RunnerRequest =
       // A Claude resume: after the prepare, the runner reads the cost the CLI
       // restores from this transcript and answers it in "spawned".
       costState?: CostStateRead;
+      // A Claude CLI start: the key step before argv starts
+      // (server/backends/claude/engine-env.ts applyClaudeKeyMove).
+      claudeKeys?: ClaudeKeyStep;
     }
   // stream: the input is the first line of the entry's stdin, and the
   // client's stdin frames follow it (a fixed entry that takes a body).

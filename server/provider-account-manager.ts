@@ -23,6 +23,10 @@ import {
 import { CodexAccountClient } from "./backends/codex/account.ts";
 import { ClaudeAccountClient } from "./backends/claude/account.ts";
 import { isClaudeCloudSelected } from "./backends/claude-install-check.ts";
+import {
+  CLAUDE_MOVED_KEYS,
+  claudeKeyInEngine,
+} from "./backends/claude/engine-env.ts";
 import type { HandlerErrorStatus } from "./routes/executor.ts";
 import type {
   EnvVariableSource,
@@ -206,12 +210,18 @@ export class ProviderAccountManager {
       const timer = setTimeout(onTimeout, ACCOUNT_STATUS_TIMEOUT_MS);
       return () => clearTimeout(timer);
     },
-    // Where the member's agents get OPENAI_API_KEY. Read on every read,
-    // never cached.
+    // Where the member's agents get a model key (OPENAI_API_KEY for Codex;
+    // ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN for Claude). Read on every
+    // read, never cached.
     private readonly apiKeySource: (
       userId: string,
-    ) => EnvVariableSource | null = (userId) =>
-      envSourceForUserId(userId, "OPENAI_API_KEY"),
+      name: string,
+    ) => EnvVariableSource | null = (userId, name) =>
+      envSourceForUserId(userId, name),
+    // Whether a Claude key in `env` reaches the CLI (engine-env.ts).
+    private readonly claudeKeyWins: (
+      env: Record<string, string | undefined>,
+    ) => boolean = claudeKeyInEngine,
   ) {}
 
   effectiveTarget(
@@ -546,32 +556,46 @@ export class ProviderAccountManager {
     });
   }
 
-  // The viewer's OPENAI_API_KEY source on each Codex wire. Only when the key
-  // is what the viewer's agents use, i.e. their CODEX_HOME holds no stored
-  // sign-in.
+  // The viewer's model key source on each Codex and Claude wire, only when
+  // the key is what the viewer's agents use: for Codex, their CODEX_HOME
+  // holds no stored sign-in; for Claude, the key reaches the CLI
+  // (engine-env.ts: no Claude sign-in in their folder, or a base URL).
   private async withApiKeySource(
     userId: string,
     wires: ProviderAccountWire[],
   ): Promise<ProviderAccountWire[]> {
-    let source: EnvVariableSource | null;
+    const keys: Partial<
+      Record<
+        ProviderAccountProvider,
+        { source: EnvVariableSource; name: string }
+      >
+    > = {};
     try {
-      source = this.apiKeySource(userId);
-      if (
-        source &&
-        !(await codexEnvApiKeyWins(
-          this.envForUser(userId) ?? officeAgentHost().baseEnv(),
-        ))
-      )
-        source = null;
+      const env = this.envForUser(userId) ?? officeAgentHost().baseEnv();
+      const codex = this.apiKeySource(userId, "OPENAI_API_KEY");
+      if (codex && (await codexEnvApiKeyWins(env)))
+        keys.codex = { source: codex, name: "OPENAI_API_KEY" };
+      if (this.claudeKeyWins(env))
+        for (const name of CLAUDE_MOVED_KEYS) {
+          const source = this.apiKeySource(userId, name);
+          if (source) {
+            keys.claude = { source, name };
+            break;
+          }
+        }
     } catch {
       // An env file waiting for import: the wires say so on their own.
-      source = null;
     }
     return wires.map((wire) => {
-      if (wire.provider !== "codex") return wire;
+      if (wire.provider !== "codex" && wire.provider !== "claude") return wire;
       const next = { ...wire };
       delete next.apiKeySource;
-      if (source) next.apiKeySource = source;
+      delete next.apiKeyName;
+      const key = keys[wire.provider];
+      if (key) {
+        next.apiKeySource = key.source;
+        next.apiKeyName = key.name;
+      }
       return next;
     });
   }

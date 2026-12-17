@@ -9,7 +9,13 @@ import {
   type FlushRun,
 } from "./queue-flush.ts";
 import { noteLoopActivity } from "./event-loop-stall.ts";
-import { hostFor, hostForEnv, onMemberConnected } from "./member-hosts.ts";
+import {
+  hostFor,
+  hostForEnv,
+  isMemberEnv,
+  onMemberConnected,
+} from "./member-hosts.ts";
+import { refreshMemberClaudeSignIn } from "./claude-member-sign-in.ts";
 import { agentStoreDir, sessionStoreDir } from "./engine-session-store.ts";
 import { keepOnHost, prepareOnHost } from "./engine-session-host.ts";
 import {
@@ -321,6 +327,11 @@ import {
 } from "./internal-types.ts";
 import { getBackend as defaultResolveBackend } from "./backends/index.ts";
 import { isClaudeCloudSelected } from "./backends/claude-install-check.ts";
+import {
+  CLAUDE_MOVED_KEYS,
+  claudeEnvFilePath,
+  refreshClaudeKeychainVerdict,
+} from "./backends/claude/engine-env.ts";
 import { engineRunsAccessHere } from "./backends/access-here.ts";
 import type {
   ApprovalDecision,
@@ -1088,7 +1099,7 @@ export function createAgentManager(deps: ManagerDeps) {
     repickSubscriptionWindow,
     syncUsageKey,
     forgetIdleAccount,
-    providerAccountChanged,
+    providerAccountChanged: readingsAccountChanged,
     refreshSubscriptionUsage,
     getAgentSubscriptionUsage,
     getAgentContextUsage,
@@ -1101,6 +1112,7 @@ export function createAgentManager(deps: ManagerDeps) {
     armMemoryNotice,
     // Arrow: createSessionAccounts, built below, returns it.
     signInOf: (managed) => signInOf(managed),
+    authOf: (managed) => authOf(managed),
     nextAccountDir: (managed) => nextAccountDir(managed),
     nextAccountStamp: (managed) => nextAccountStamp(managed),
     // Arrows, not shorthand: createHandoffAndWake, built below, returns
@@ -1200,6 +1212,7 @@ export function createAgentManager(deps: ManagerDeps) {
     officeWanted,
     alignAccount,
     signInOf,
+    authOf,
     nextAccountDir,
     nextAccountStamp,
     fallbackStop,
@@ -5625,6 +5638,58 @@ export function createAgentManager(deps: ManagerDeps) {
     }
   }
 
+  // A sign-in or sign-out at `dir` (ProviderAccountManager.onAccountChanged):
+  // no reading taken before is its account (usage-readings.ts), and for
+  // Claude it decides again whether a variable key reaches the engine
+  // (engine-env.ts). So each live Claude process on `dir` that started with
+  // such a key is released like an environment change: a sign-out sends its
+  // next turn to the key, a sign-in to the subscription. On macOS the
+  // Keychain verdict is asked again first.
+  function providerAccountChanged(
+    provider: ProviderAccountProvider,
+    dir: string,
+  ): void {
+    readingsAccountChanged(provider, dir);
+    if (provider !== "claude") return;
+    const release = () => releaseClaudeKeyRoot(dir);
+    if (process.platform === "darwin")
+      void refreshClaudeKeychainVerdict({
+        ...officeAgentHost().baseEnv(),
+        CLAUDE_CONFIG_DIR: dir,
+      }).then(release, release);
+    else release();
+  }
+
+  function releaseClaudeKeyRoot(dir: string): void {
+    const root = resolve(dir);
+    // An isolated member's agents on the folder: one read of its sign-in
+    // through their host, then each agent's label.
+    let memberEnv: { [key: string]: string | undefined } | null = null;
+    const memberAgents: ManagedAgent[] = [];
+    for (const [agentId, managed] of agents) {
+      if (
+        managed.info.agentType !== "claude" ||
+        !managed.sessionManager.session ||
+        !managed.launchedClaudeConfigDir ||
+        resolve(managed.launchedClaudeConfigDir) !== root
+      )
+        continue;
+      const env = managed.launchedSkillEnv ?? officeAgentHost().baseEnv();
+      if (isMemberEnv(env)) {
+        memberEnv ??= env;
+        memberAgents.push(managed);
+      }
+      if (!CLAUDE_MOVED_KEYS.some((name) => env[name])) continue;
+      managed.sessionManager.markEnvStale();
+      // Idle now: release now. Busy: the end of the turn releases it.
+      if (isQueueIdleState(managed.info.state)) releaseForEnv(agentId);
+    }
+    if (memberEnv)
+      void refreshMemberClaudeSignIn(memberEnv).then(() => {
+        for (const managed of memberAgents) refreshSignIn(managed);
+      });
+  }
+
   function envChanged(change: SecretSetChange): void {
     for (const [agentId, managed] of agents) {
       if (!envChangeReaches(change, managed.info.userId)) continue;
@@ -6580,6 +6645,10 @@ export function createAgentManager(deps: ManagerDeps) {
     if (backend.planMode) opts.planMode = managed.planMode;
     managed.launchedClaudeConfigDir =
       managed.info.agentType === "claude" ? claudeConfigRoot(env) : undefined;
+    // An isolated member's runner decides the Claude key move from their
+    // files; the readers learn the same verdict through their host.
+    if (managed.info.agentType === "claude" && env && isMemberEnv(env))
+      void refreshMemberClaudeSignIn(env).then(() => refreshSignIn(managed));
     managed.launchedClaudeCloud =
       managed.info.agentType === "claude" &&
       isClaudeCloudSelected(env ?? officeAgentHost().baseEnv());
@@ -9518,6 +9587,16 @@ export function createAgentManager(deps: ManagerDeps) {
       await managed.sessionManager.drainConsumerBounded(oldConsumer);
     }
     killSidecar(managed);
+    // Its Claude env file holds the variable keys its sessions' commands got
+    // (engine-env.ts); a revive writes it again.
+    try {
+      const host = hostFor(managed.info.userId);
+      void host.fs
+        .rm(claudeEnvFilePath(host.agentRoot(), agentId))
+        .catch(() => {});
+    } catch {
+      // No host for the member now: nothing to reach.
+    }
     // Carry the pre-removal roomId: the agent is already gone
     // from the live map, so the room-ACL audience must be computable from the
     // event itself, not a live lookup. Matches killedSummary.lastRoomId.

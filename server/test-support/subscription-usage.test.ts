@@ -841,11 +841,13 @@ describe("subscription usage", () => {
     const blankMgr = makeManager(new FakeBackend());
     const blank = await spawn(blankMgr);
     // An agent with no member runs on the office sign-in, and every reply
-    // says so (task 0ae91893).
+    // says so (task 0ae91893); a Claude agent's also says how its engine
+    // signs in (task 2abdc171).
     expect(await blankMgr.getAgentSubscriptionUsage(blank.id)).toEqual({
       available: false,
       reason: "no_session",
       signIn: "office",
+      auth: "subscription",
     });
     // An agent with no record has no sign-in.
     expect(await blankMgr.getAgentSubscriptionUsage("agent-gone")).toEqual({
@@ -876,6 +878,7 @@ describe("subscription usage", () => {
       available: false,
       reason: "not_yet_measured",
       signIn: "office",
+      auth: "subscription",
     });
 
     const unavailableMgr = makeManager(
@@ -903,6 +906,7 @@ describe("subscription usage", () => {
       available: false,
       reason: "provider_unavailable",
       signIn: "office",
+      auth: "subscription",
     });
   });
 });

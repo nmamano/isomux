@@ -516,10 +516,18 @@ export type AgentContextUsageResp =
  *  or the office's ("office"). */
 export type SignIn = "individual" | "office";
 
+/** How the agent's engine signs in: a plan sign-in ("subscription") or a key
+ *  in its engine environment ("api_key", billed by the API). A model key
+ *  that only reaches the agent's commands is "subscription". */
+export type AgentAuth = "subscription" | "api_key";
+
 /** GET /api/agents/:id/subscription - the agent's account allowance, and the
  *  sign-in it runs on. `signIn` is absent only for an agent with no record
  *  (a killed agent). */
-export type AgentSubscriptionUsageResp = { signIn?: SignIn } & (
+export type AgentSubscriptionUsageResp = {
+  signIn?: SignIn;
+  auth?: AgentAuth;
+} & (
   | {
       available: true;
       plan: string | null;

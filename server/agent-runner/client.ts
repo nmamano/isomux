@@ -387,6 +387,7 @@ export class RunnerChild extends EventEmitter implements AgentChild {
         ...(options.isolate ? { isolate: true } : {}),
         ...(options.prepare ? { prepare: options.prepare } : {}),
         ...(options.costState ? { costState: options.costState } : {}),
+        ...(options.claudeKeys ? { claudeKeys: options.claudeKeys } : {}),
       },
       {
         control: (message) => {

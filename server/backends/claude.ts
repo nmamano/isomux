@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { claudeSessionStore } from "./claude/session-store.ts";
 import { withAgentSpawn } from "./claude/agent-spawn.ts";
+import { claudeEnvFilePath, type ClaudeKeyStep } from "./claude/engine-env.ts";
 import { hostForEnv, isMemberEnv } from "../member-hosts.ts";
 // `msg` names the SDK message throughout this file.
 import {
@@ -79,6 +80,9 @@ export interface SdkSessionOptions {
   // restored cost from after the prepare, and where its answer goes.
   costState?: CostStateRead;
   onRestoredCost?: (restoredCostUSD: number | null) => void;
+  // A session: the key step's env file (withAgentSpawn,
+  // server/backends/claude/engine-env.ts).
+  claudeKeys?: ClaudeKeyStep;
   model: string;
   pathToClaudeCodeExecutable: string;
   systemPrompt?: Options["systemPrompt"];
@@ -439,6 +443,7 @@ export function sessionOptsToV1(
     prepare: _prepare,
     costState: _costState,
     onRestoredCost: _onRestoredCost,
+    claudeKeys: _claudeKeys,
     ...opts
   }: SdkSessionOptions,
   resumeSessionId?: string,
@@ -1102,7 +1107,7 @@ export const realV1SdkClient: SdkClient = {
       prompt: input.iterable,
       options: withAgentSpawn(
         { ...sessionOptsToV1(opts), abortController },
-        { isolate: opts.isolate },
+        { isolate: opts.isolate, claudeKeys: opts.claudeKeys },
       ),
     });
     return wrapV1Query(q, input, abortController, registerMcpServers(q, mcp));
@@ -1119,6 +1124,7 @@ export const realV1SdkClient: SdkClient = {
           prepare: opts.prepare,
           costState: opts.costState,
           onRestoredCost: opts.onRestoredCost,
+          claudeKeys: opts.claudeKeys,
         },
       ),
     });
@@ -2550,6 +2556,12 @@ function buildSdkOpts(
     sdkOpts.additionalDirectories = [opts.skillFolder];
   }
   sdkOpts.env = claudeLaunchEnv(env, isomuxLabel);
+  // The agent's commands get a variable key the engine leaves out back
+  // through this file (engine-env.ts). Part 2's provider key sets keepKey.
+  sdkOpts.claudeKeys = {
+    keepKey: false,
+    envFile: claudeEnvFilePath(hostForEnv(env).agentRoot(), opts.agentId),
+  };
   return sdkOpts;
 }
 

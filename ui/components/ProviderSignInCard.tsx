@@ -180,11 +180,11 @@ export function ProviderSignInCard({
 // One sentence per source: a source word inside one sentence does not
 // translate.
 const API_KEY_SOURCE_LINE = {
-  server: "settings.signIn.codexKey.server",
-  office_variable: "settings.signIn.codexKey.officeVariable",
-  office_secret: "settings.signIn.codexKey.officeSecret",
-  member_variable: "settings.signIn.codexKey.memberVariable",
-  member_secret: "settings.signIn.codexKey.memberSecret",
+  server: "settings.signIn.envKey.server",
+  office_variable: "settings.signIn.envKey.officeVariable",
+  office_secret: "settings.signIn.envKey.officeSecret",
+  member_variable: "settings.signIn.envKey.memberVariable",
+  member_secret: "settings.signIn.envKey.memberSecret",
 } as const satisfies Record<EnvVariableSource, string>;
 
 const scopeLineStyle: CSSProperties = {
@@ -445,11 +445,14 @@ function ProviderScopeConnection({
     }
   }
 
-  // apiKeySource is set only when the agents use their OPENAI_API_KEY (no
-  // stored sign-in in their CODEX_HOME). Only the personal scope trades "not
-  // connected" for it: the office scope still says whether the office has a
-  // sign-in.
-  const apiKeySource = provider === "codex" ? account?.apiKeySource : undefined;
+  // apiKeySource is set only when the agents sign in with a model key
+  // (Codex: no stored sign-in in their CODEX_HOME; Claude: no Claude sign-in
+  // in their folder). Only the personal scope trades "not connected" for it:
+  // the office scope still says whether the office has a sign-in.
+  const apiKeySource = account?.apiKeySource;
+  const apiKeyName =
+    account?.apiKeyName ??
+    (provider === "codex" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY");
   const statusState = !account
     ? loaded
       ? "unavailable"
@@ -671,10 +674,11 @@ function ProviderScopeConnection({
           card says only that the key is used. */}
       {!member && apiKeySource && API_KEY_SOURCE_LINE[apiKeySource] && (
         <p
-          data-codex-api-key-source={apiKeySource}
+          {...{ [`data-${provider}-api-key-source`]: apiKeySource }}
           style={{ ...hint, margin: "8px 0 0" }}
         >
           {rich(API_KEY_SOURCE_LINE[apiKeySource], {
+            name: apiKeyName,
             code: (chunk) => <Data>{chunk}</Data>,
           })}
         </p>

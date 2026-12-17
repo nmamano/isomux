@@ -9,6 +9,7 @@ In the office, open **Integrations → Model providers**.
   no paid account.
 - For a provider API key, add its environment variable on the **Variables** tab:
   `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or `OPENCODE_API_KEY`, as applicable.
+  Claude and Codex sign in with it only when no sign-in is connected.
 
 Open an agent that uses the connected provider and send a short message. A reply
 confirms that the office can use your provider account. Provider charges and
