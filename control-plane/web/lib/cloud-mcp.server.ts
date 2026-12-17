@@ -140,6 +140,18 @@ function buildServer(caller: AppCaller, site: string): McpServer {
         "To talk to the agents inside an office, use that office's own MCP at https://<office address>/mcp.",
     },
   );
+  // Every tool also carries its title as annotations.title, the field the
+  // Claude directory reads. Set here once, so no registration can miss it.
+  const register = server.registerTool.bind(server);
+  server.registerTool = ((name, config, cb) =>
+    register(
+      name,
+      {
+        ...config,
+        annotations: { title: config.title, ...config.annotations },
+      },
+      cb,
+    )) as McpServer["registerTool"];
   // The SDK answers tools/list only once a tool was registered: a grant
   // without a tool then gets an empty list rather than "method not found".
   server.registerTool("placeholder", {}, () => json(null)).remove();

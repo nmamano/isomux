@@ -288,12 +288,24 @@ describe("tools/list per scope", () => {
       );
   });
 
-  test("all three scopes list every tool", async () => {
+  test("all three scopes list every tool, each with annotations.title equal to its title", async () => {
     const client = await connect();
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toStrictEqual(
       [...READ_TOOLS, ...OFFICES_TOOLS, ...LICENSE_TOOLS].sort(),
     );
+    // Directories (Claude's among them) read the older annotations.title,
+    // not the top-level title.
+    for (const tool of tools) {
+      expect([tool.name, (tool.title ?? "").length > 0]).toStrictEqual([
+        tool.name,
+        true,
+      ]);
+      expect([tool.name, tool.annotations?.title]).toStrictEqual([
+        tool.name,
+        tool.title,
+      ]);
+    }
   });
 });
 
