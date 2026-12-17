@@ -18,6 +18,12 @@ export type OptionTable = {
   /** A value letter in a cluster takes `=rest`, or else the next word and
    *  the cluster goes on (zstd `-o=out`, `-qo out`). */
   nextWordValues?: true;
+  /** Every option that takes no value. With it, an option in neither set
+   *  is unknown: the layout records where (OptionLayout.unknownAt). */
+  flags?: ReadonlySet<string>;
+  /** Short options that take only the rest of their word (lzop `-pDIR`),
+   *  and long options that take a value only after `=`. */
+  optional?: ReadonlySet<string>;
 };
 
 // GNU coreutils sort 9.
@@ -245,6 +251,9 @@ export type OptionLayout = {
   /** The operands after the options ended for certain. */
   ended: Set<ShellWord>;
   operands: ShellWord[];
+  /** The index in the args of the first option the table does not know
+   *  (only with OptionTable.flags). It may take the next word. */
+  unknownAt?: number;
 };
 
 /**
@@ -263,6 +272,9 @@ export function layoutWith(
     operands: [],
   };
   let ended = false;
+  const unknown = (i: number) => {
+    if (layout.unknownAt === undefined) layout.unknownAt = i;
+  };
   for (let i = 0; i < args.length; i++) {
     const word = args[i];
     if (word.redirect) continue;
@@ -282,6 +294,11 @@ export function layoutWith(
       const bare = (eq === -1 ? text : text.slice(0, eq)).slice(2);
       const found = table.long ? longReadings(bare, table.long) : [];
       const names = found.length ? found.map((n) => `--${n}`) : [`--${bare}`];
+      if (
+        table.flags &&
+        !names.some((n) => table.value.has(n) || table.flags!.has(n))
+      )
+        unknown(i);
       if (eq !== -1) {
         layout.options.push({
           names,
@@ -290,7 +307,10 @@ export function layoutWith(
         });
         continue;
       }
-      if (names.some((n) => table.value.has(n)) && args[i + 1]) {
+      if (
+        names.some((n) => table.value.has(n) && !table.optional?.has(n)) &&
+        args[i + 1]
+      ) {
         layout.values.add(args[i + 1]);
         layout.options.push({ names, value: args[i + 1], at: i + 1 });
         i++;
@@ -301,7 +321,17 @@ export function layoutWith(
     let next = i + 1;
     for (let j = 1; j < text.length; j++) {
       const flag = `-${text[j]}`;
+      if (table.optional?.has(flag)) {
+        const attached = text.slice(j + 1);
+        layout.options.push({
+          names: [flag],
+          ...(attached ? { value: { ...word, text: attached } } : {}),
+          at: i,
+        });
+        break;
+      }
       if (!table.value.has(flag)) {
+        if (table.flags && !table.flags.has(flag)) unknown(i);
         layout.options.push({ names: [flag], at: i });
         continue;
       }
@@ -408,4 +438,194 @@ export function belowDirectory(
     quoted: false,
     dynamic: true,
   };
+}
+
+/** A word a command only reads (safety-policy-programs.ts ReadWord). */
+export type ReadWord = { from: number; ended: boolean };
+
+/** How a program that writes through its own grammar reads a call (tasks
+ *  dcfc28eb, 62ca8f2b). Each function takes the call's words without its
+ *  redirects. */
+export type WriterGrammar = {
+  /** The words as the program reads them. */
+  layout: (args: ShellWord[]) => OptionLayout;
+  /** The files and trees the call writes. A tree or any name below a
+   *  folder is a glob target. */
+  writes: (args: ShellWord[]) => ShellWord[];
+  /** The words the call only reads. Default: every operand, and every
+   *  option value but those of writeValues. The caller drops its write
+   *  targets. */
+  reads?: (args: ShellWord[]) => Map<ShellWord, ReadWord>;
+  /** Options whose value names a write, a folder or a program. */
+  writeValues?: readonly string[];
+  /** The option, as written, that runs a program or writes where the hook
+   *  cannot follow. */
+  code?: (args: ShellWord[]) => string | null;
+  /** Environment variables that add options or name a program it runs. */
+  variables?: readonly string[];
+  /** The program takes `--` to end its options. */
+  dash: boolean;
+};
+
+/** Why a write target is any path: the option or mode as written, and
+ *  the sentence that tells how to write below a known folder instead. */
+export type AnyPath = { option: string; fix: string };
+
+/** Every path: a write the hook cannot pin to a folder. */
+export function everyPath(why?: AnyPath): ShellWord {
+  return {
+    text: "/**",
+    quoted: false,
+    dynamic: true,
+    ...(why ? { anyPath: why } : {}),
+  };
+}
+
+/** The word with a new text: the expansions past its end are dropped. */
+export function withText(
+  word: ShellWord,
+  text: string,
+  glob = false,
+): ShellWord {
+  const out: ShellWord = { ...word, text, raw: text };
+  delete out.span;
+  delete out.quotedAt;
+  if (word.refs) out.refs = word.refs.filter((ref) => ref.at < text.length);
+  if (word.outputAt)
+    out.outputAt = word.outputAt.filter((output) => output.at < text.length);
+  if (glob) Object.assign(out, { quoted: false, dynamic: true });
+  return out;
+}
+
+/** Whether a word holds a value the hook does not know. */
+export const unknownWord = (word: ShellWord) =>
+  Boolean(word.refs?.length || word.outputAt?.length);
+
+/** The options a layout holds under any of these names. */
+export const has = (layout: OptionLayout, names: readonly string[]) =>
+  layout.options.filter((o) => o.names.some((n) => names.includes(n)));
+
+/** The offset of the first part of a word the hook does not know. */
+function unknownOffset(word: ShellWord): number {
+  return Math.min(
+    ...(word.refs ?? []).map((ref) => ref.at),
+    ...(word.outputAt ?? []).map((output) => output.at),
+  );
+}
+
+/** Whether a file name names a remote host (a `:` before the first `/`)
+ *  or may: an unknown part before the first `/`. */
+export function remoteName(word: ShellWord): boolean {
+  const unknownAt = unknownOffset(word);
+  const known = Number.isFinite(unknownAt)
+    ? word.text.slice(0, unknownAt)
+    : word.text;
+  const slash = known.indexOf("/");
+  const colon = known.indexOf(":");
+  if (colon !== -1 && (slash === -1 || colon < slash)) return true;
+  return Number.isFinite(unknownAt) && slash === -1;
+}
+
+/** Every name in a file's folder that starts with the stem of its base
+ *  name (the text before its first `.`, `_` or `-` after the first
+ *  character): the name a program writes when it drops a suffix. */
+export function stemWord(file: ShellWord): ShellWord {
+  const slash = file.text.lastIndexOf("/");
+  const folder = file.text.slice(0, slash + 1);
+  const base = file.text.slice(slash + 1);
+  const unknownBase = [
+    ...(file.refs ?? []).map((ref) => ref.at),
+    ...(file.outputAt ?? []).map((output) => output.at),
+  ].some((at) => at > slash);
+  const cut = base.slice(1).search(/[._-]/);
+  const stem = unknownBase ? "" : cut === -1 ? base : base.slice(0, cut + 1);
+  return withText(file, `${folder}${stem}*`, true);
+}
+
+/** The words a layout only reads: its operands, and the values of the
+ *  options not named in skip. */
+export function layoutReads(
+  layout: OptionLayout,
+  skip: readonly string[] = [],
+): Map<ShellWord, ReadWord> {
+  const words = new Map<ShellWord, ReadWord>();
+  for (const operand of layout.operands)
+    words.set(operand, {
+      from: literalPrefix(operand),
+      ended: layout.ended.has(operand),
+    });
+  for (const option of layout.options)
+    if (
+      option.value &&
+      layout.values.has(option.value) &&
+      !option.names.some((n) => skip.includes(n))
+    )
+      words.set(option.value, {
+        from: literalPrefix(option.value),
+        ended: true,
+      });
+  return words;
+}
+
+/** An option as a refusal shows it: its name, and its value as written. */
+export function shownOption(
+  layout: OptionLayout,
+  { names, value }: ParsedOption,
+): string {
+  if (!value) return names[0];
+  return `${names[0]} ${layout.values.has(value) ? (value.raw ?? value.text) : value.text}`;
+}
+
+/** Several readings of one call (the name tar on Linux and on macOS) as
+ *  one layout: a word is a value, or after the end of the options, only
+ *  when every reading says so. */
+export function mergeLayouts(layouts: OptionLayout[]): OptionLayout {
+  const [first, ...rest] = layouts;
+  const unknowns = layouts.flatMap((layout) =>
+    layout.unknownAt === undefined ? [] : [layout.unknownAt],
+  );
+  return {
+    options: layouts.flatMap((layout) => layout.options),
+    values: new Set(
+      [...first.values].filter((word) =>
+        rest.every((layout) => layout.values.has(word)),
+      ),
+    ),
+    ended: new Set(
+      [...first.ended].filter((word) =>
+        rest.every((layout) => layout.ended.has(word)),
+      ),
+    ),
+    operands: [...new Set(layouts.flatMap((layout) => layout.operands))],
+    ...(unknowns.length ? { unknownAt: Math.min(...unknowns) } : {}),
+  };
+}
+
+/** The words every reading of a call only reads, as the first reads them. */
+export function intersectReads(
+  readings: Map<ShellWord, ReadWord>[],
+): Map<ShellWord, ReadWord> {
+  const [first, ...rest] = readings;
+  return new Map(
+    [...first].filter(([word]) => rest.every((reads) => reads.has(word))),
+  );
+}
+
+/** The operands from a layout's first unknown option on, in a grammar
+ *  where a word's place sets its role: that option may take the next
+ *  word, so each later operand may be an output, its siblings or a tree. */
+export function afterUnknown(
+  layout: OptionLayout,
+  args: ShellWord[],
+): ShellWord[] {
+  const unknownAt = layout.unknownAt;
+  if (unknownAt === undefined) return [];
+  return layout.operands
+    .filter((word) => args.indexOf(word) > unknownAt)
+    .flatMap((word) => [
+      word,
+      withText(word, `${word.text}*`, true),
+      stemWord(word),
+      belowDirectory(word, "**"),
+    ]);
 }

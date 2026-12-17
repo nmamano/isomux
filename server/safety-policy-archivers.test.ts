@@ -49,6 +49,16 @@ function deniesWrite(command: string, context: PolicyContext = at) {
   expect([stateRoot, nonLiteral]).toContain(reason(command, context));
 }
 
+// A write to any path that one option causes (task 62ca8f2b): the reason
+// names that option, unlike the plain state-root denial, and the line the
+// reason points to passes.
+function deniesAnyPath(command: string, option: string, fixed: string) {
+  const text = reason(command);
+  expect([stateRoot, nonLiteral]).not.toContain(text);
+  expect(text).toContain(option);
+  allows(fixed);
+}
+
 describe("tar", () => {
   // Each row: the line, and its twin with the write outside office state.
   it.each([
@@ -145,13 +155,30 @@ describe("tar", () => {
     ["tar -x", home],
     ["tar -xf a.tar -C ~", "/tmp/t-x"],
     ["tar -cf /tmp/t-x/a.tar --remove-files -C ~ .", "/tmp/t-x"],
-    // -P keeps absolute names; a -T list can hold -C lines.
-    ["tar -xPf a.tar -C /tmp/t-x/o", "/tmp/t-x"],
-    ["tar -x --absolute-names -f a.tar -C /tmp/t-x/o", "/tmp/t-x"],
-    ["tar -xf a.tar -T /tmp/t-x/list -C /tmp/t-x/o", "/tmp/t-x"],
-    ["tar -cf /tmp/t-x/a.tar --remove-files -T /tmp/t-x/list", "/tmp/t-x"],
   ])("denies %p at %p", (line, cwd) => {
     deniesWrite(line, { cwd });
+  });
+
+  it.each([
+    // -P keeps absolute names; a -T list can hold -C lines.
+    ["tar -xPf a.tar -C /tmp/t-x/o", "-P", "tar -xf a.tar -C /tmp/t-x/o"],
+    [
+      "tar -x --absolute-names -f a.tar -C /tmp/t-x/o",
+      "--absolute-names",
+      "tar -x -f a.tar -C /tmp/t-x/o",
+    ],
+    [
+      "tar -xf a.tar -T /tmp/t-x/list -C /tmp/t-x/o",
+      "-T",
+      "tar -xf a.tar m1 -C /tmp/t-x/o",
+    ],
+    [
+      "tar -cf /tmp/t-x/a.tar --remove-files -T /tmp/t-x/list",
+      "-T",
+      "tar -cf /tmp/t-x/a.tar --remove-files m1",
+    ],
+  ])("denies %p as any path, naming %p; allows %p", (line, option, fixed) => {
+    deniesAnyPath(line, option, fixed);
   });
 
   it.each([
@@ -298,13 +325,12 @@ describe("unzip", () => {
   });
 
   // -: keeps ../ and absolute names: any path.
-  it.each(["unzip -: a.zip -d /tmp/t-x/o", "unzip -o: a.zip -d /tmp/t-x/o"])(
-    "denies %p",
-    (command) => {
-      allows("unzip -o a.zip -d /tmp/t-x/o");
-      deniesWrite(command);
-    },
-  );
+  it.each([
+    ["unzip -: a.zip -d /tmp/t-x/o", "unzip a.zip -d /tmp/t-x/o"],
+    ["unzip -o: a.zip -d /tmp/t-x/o", "unzip -o a.zip -d /tmp/t-x/o"],
+  ])("denies %p as any path; allows %p", (command, fixed) => {
+    deniesAnyPath(command, "-:", fixed);
+  });
 
   it.each([
     "unzip -l a.zip",
@@ -402,10 +428,6 @@ describe("the gzip family", () => {
       `cd ${root} && zstd --train /tmp/t-x/a /tmp/t-x/b`,
       "zstd --train /tmp/t-x/a /tmp/t-x/b",
     ],
-    // A file list can name any file.
-    ["zstd --filelist=/tmp/t-x/l", "zstd /tmp/t-x/l"],
-    ["xz --files=/tmp/t-x/l", "xz /tmp/t-x/l"],
-    ["xz --files0=/tmp/t-x/l", "xz /tmp/t-x/l"],
     // pigz: a value letter takes the rest of its word, or the next word.
     [`pigz -p2 ${root}/x`, "pigz -p2 /tmp/t-x/x"],
     [`pigz -b128 ${root}/x`, "pigz -b128 /tmp/t-x/x"],
@@ -428,6 +450,15 @@ describe("the gzip family", () => {
   ])("denies %p, allows %p", (line, twin) => {
     allows(twin);
     deniesWrite(line);
+  });
+
+  // A file list can name any file.
+  it.each([
+    ["zstd --filelist=/tmp/t-x/l", "--filelist", "zstd /tmp/t-x/l"],
+    ["xz --files=/tmp/t-x/l", "--files", "xz /tmp/t-x/l"],
+    ["xz --files0=/tmp/t-x/l", "--files0", "xz /tmp/t-x/l"],
+  ])("denies %p as any path, naming %p; allows %p", (line, option, fixed) => {
+    deniesAnyPath(line, option, fixed);
   });
 
   // stdout, a test or a list writes no file.
@@ -462,6 +493,109 @@ describe("the gzip family", () => {
   });
 });
 
+// lz4 1.9.4, lzop 1.04, lzip 1.24, plzip 1.11, lunzip 1.14, brotli 1.1.0,
+// ncompress 5.0, pbzip2 1.1.13 and lbzip2 2.5 (task 62ca8f2b): the gzip
+// model, a write next to each input and the input removed unless kept.
+describe("lz4, lzop, lzip, brotli, compress, pbzip2 and lbzip2", () => {
+  it.each([
+    // The task's line: lz4's second operand is its output.
+    ["lz4 a ~/.isomux/x", "lz4 a /tmp/t-x/x"],
+    [`lz4 a ${root}/x`, "lz4 a /tmp/t-x/x"],
+    [`lz4 -9 a ${root}/x`, "lz4 -9 a /tmp/t-x/x"],
+    [`lz4 a -f ${root}/x`, "lz4 a -f /tmp/t-x/x"],
+    [`lz4 -D /tmp/t-x/d a ${root}/x`, "lz4 -D /tmp/t-x/d a /tmp/t-x/x"],
+    [`lz4 -- a ${root}/x`, "lz4 -- a /tmp/t-x/x"],
+    [`lz4c a ${root}/x`, "lz4c a /tmp/t-x/x"],
+    [`unlz4 a.lz4 ${root}/x`, "unlz4 a.lz4 /tmp/t-x/x"],
+    // One operand: lz4 writes F.lz4, unlz4 the name without .lz4.
+    [`lz4 ${root}/x`, "lz4 /tmp/t-x/x"],
+    [`unlz4 ${up}/${name}.lz4`, `unlz4 /tmp/t-x/${name}.lz4`],
+    [`lz4 -d ${up}/${name}.lz4`, `lz4 -d /tmp/t-x/${name}.lz4`],
+    // --rm removes the input; -m and -r take every operand as an input.
+    [`lz4 --rm ${root}/x /tmp/t-x/o`, `lz4 ${root}/x /tmp/t-x/o`],
+    [`lz4 -m ${root}/x /tmp/t-x/y`, "lz4 -m /tmp/t-x/x /tmp/t-x/y"],
+    [`lz4 -r ${up}`, "lz4 -r /tmp/t-x/d"],
+    // An option the table does not know may take the next word: then the
+    // output moves (task 62ca8f2b, design point 2).
+    [`lz4 --no-such ${root}/x a`, `lz4 ${root}/x a`],
+    // lzop keeps its input and writes F.lzo; -U removes the input.
+    [`lzop ${root}/x`, "lzop /tmp/t-x/x"],
+    [`lzop -d ${up}/${name}.lzo`, `lzop -d /tmp/t-x/${name}.lzo`],
+    [`lzop -o ${root}/x a`, "lzop -o /tmp/t-x/x a"],
+    [`lzop --output=${root}/x a`, "lzop --output=/tmp/t-x/x a"],
+    [`lzop -U -o /tmp/t-x/o ${root}/x`, `lzop -o /tmp/t-x/o ${root}/x`],
+    [`lzop --delete -o /tmp/t-x/o ${root}/x`, `lzop -o /tmp/t-x/o ${root}/x`],
+    [`lzop --path=${root} /tmp/t-x/a`, "lzop --path=/tmp/t-x/o /tmp/t-x/a"],
+    // lzip removes its input unless -k.
+    [`lzip ${root}/x`, "lzip /tmp/t-x/x"],
+    [`lzip -k ${root}/x`, "lzip -k /tmp/t-x/x"],
+    [`lzip -o ${root}/x a`, "lzip -o /tmp/t-x/x a"],
+    [`lzip -d ${up}/${name}.lz`, `lzip -d /tmp/t-x/${name}.lz`],
+    [`lunzip ${up}/${name}.lz`, `lunzip /tmp/t-x/${name}.lz`],
+    [`plzip ${root}/x`, "plzip /tmp/t-x/x"],
+    [`plzip -n 4 ${root}/x`, "plzip -n 4 /tmp/t-x/x"],
+    // brotli keeps its input unless --rm or -j.
+    [`brotli ${root}/x`, "brotli /tmp/t-x/x"],
+    [`brotli -o ${root}/x a`, "brotli -o /tmp/t-x/x a"],
+    // A long option by prefix; brotli takes its value only after =.
+    [`brotli --outp=${root}/x a`, "brotli --outp=/tmp/t-x/x a"],
+    [`brotli -d ${up}/${name}.br`, `brotli -d /tmp/t-x/${name}.br`],
+    [`brotli --rm -o /tmp/t-x/o ${root}/x`, `brotli -o /tmp/t-x/o ${root}/x`],
+    [`brotli -j -o /tmp/t-x/o ${root}/x`, `brotli -o /tmp/t-x/o ${root}/x`],
+    // compress replaces F with F.Z.
+    [`compress ${root}/x`, "compress /tmp/t-x/x"],
+    [`compress -b 12 ${root}/x`, "compress -b 12 /tmp/t-x/x"],
+    [`uncompress ${up}/${name}.Z`, `uncompress /tmp/t-x/${name}.Z`],
+    [`compress -r ${up}`, "compress -r /tmp/t-x/d"],
+    // pbzip2 and lbzip2 as bzip2.
+    [`pbzip2 ${root}/x`, "pbzip2 /tmp/t-x/x"],
+    [`pbzip2 -d ${up}/${name}.bz2`, `pbzip2 -d /tmp/t-x/${name}.bz2`],
+    [`lbzip2 ${root}/x`, "lbzip2 /tmp/t-x/x"],
+    [`lbzip2 -n 4 ${root}/x`, "lbzip2 -n 4 /tmp/t-x/x"],
+    [`lbunzip2 ${up}/${name}.bz2`, `lbunzip2 /tmp/t-x/${name}.bz2`],
+    // Through a wrapper, and as a program find runs.
+    [`nice lzip ${root}/x`, "nice lzip /tmp/t-x/x"],
+    [
+      `find ${root} -name x -exec lzip {} +`,
+      "find /tmp/t-x -name x -exec lzip {} +",
+    ],
+  ])("denies %p, allows %p", (line, twin) => {
+    allows(twin);
+    deniesWrite(line);
+  });
+
+  // stdout, a test or a list writes no file; a kept input is only read.
+  it.each([
+    `lz4 -c ${root}/x`,
+    `lz4 ${root}/x stdout`,
+    `lz4 ${root}/x - > /tmp/t-x/o`,
+    `lz4cat ${root}/x.lz4`,
+    `lz4 -t ${root}/x.lz4`,
+    `lz4 --list ${root}/x.lz4`,
+    `lz4 -D ${root}/d a /tmp/t-x/o`,
+    `lzop -c ${root}/x`,
+    `lzop -t ${root}/x.lzo`,
+    `lzip -c ${root}/x`,
+    `lzip -t ${root}/x.lz`,
+    `brotli -c ${root}/x`,
+    `compress -c ${root}/x`,
+    `pbzip2 -c ${root}/x`,
+    `lbzip2 -c ${root}/x`,
+  ])("allows %p", (command) => {
+    allows(command);
+  });
+
+  // An option's value is no operand.
+  it.each([
+    "lbzip2 -k -n 4 /tmp/t-x/x",
+    "plzip -k -n 4 /tmp/t-x/x",
+    "compress -c -b 12 /tmp/t-x/x",
+  ])("allows %p in office state", (command) => {
+    expect(decide("lbzip2 -k 4", inRoot).decision).toBe("deny");
+    allows(command, inRoot);
+  });
+});
+
 describe("split, csplit, uniq, iconv and xxd", () => {
   it.each([
     // The task's lines.
@@ -474,11 +608,6 @@ describe("split, csplit, uniq, iconv and xxd", () => {
     [`csplit -f ${root}/p a 1`, "csplit -f /tmp/t-x/p a 1"],
     [`csplit --prefix=${root}/p a 1`, "csplit --prefix=/tmp/t-x/p a 1"],
     [`cd ${root} && csplit a 1`, "csplit a 1"],
-    // A / in the suffix format leaves the prefix's folder.
-    [
-      `csplit -f /tmp/t-x/sub -b '/../../..${root}/x%02d' a 1`,
-      "csplit -f /tmp/t-x/sub -b 'x%02d' a 1",
-    ],
     [`uniq -c a ${root}/x`, "uniq -c a /tmp/t-x/x"],
     [`uniq -f 1 a ${root}/x`, "uniq -f 1 a /tmp/t-x/x"],
     [`uniq -- a ${root}/x`, "uniq -- a /tmp/t-x/x"],
@@ -526,6 +655,15 @@ describe("split, csplit, uniq, iconv and xxd", () => {
     allows(command, inRoot);
   });
 
+  // A / in the suffix format leaves the prefix's folder.
+  it("denies a csplit suffix format with a / as any path", () => {
+    deniesAnyPath(
+      `csplit -f /tmp/t-x/sub -b '/../../..${root}/x%02d' a 1`,
+      "-b",
+      "csplit -f /tmp/t-x/sub -b 'x%02d' a 1",
+    );
+  });
+
   it("denies split --filter, a command line split runs", () => {
     allows("split a /tmp/t-x/p");
     expect(reason("split --filter=sh a /tmp/t-x/p")).toBe(codeOption);
@@ -562,6 +700,14 @@ describe("an environment variable that adds options", () => {
     ["BZIP=-d bzip2 /tmp/t-x/a", "bzip2 /tmp/t-x/a"],
     ["XZ_OPT=-d xz /tmp/t-x/a", "xz /tmp/t-x/a"],
     ["XZ_DEFAULTS=-d xz /tmp/t-x/a", "xz /tmp/t-x/a"],
+    ["LZOP=-U lzop -o /tmp/t-x/o /tmp/t-x/a", "lzop -o /tmp/t-x/o /tmp/t-x/a"],
+    ["LBZIP2=-d lbzip2 /tmp/t-x/a", "lbzip2 /tmp/t-x/a"],
+    ["BZIP2=-d lbzip2 /tmp/t-x/a", "lbzip2 /tmp/t-x/a"],
+    ["BZIP=-d lbzip2 /tmp/t-x/a", "lbzip2 /tmp/t-x/a"],
+    [
+      "export LZOP=-U; lzop -o /tmp/t-x/o /tmp/t-x/a",
+      "lzop -o /tmp/t-x/o /tmp/t-x/a",
+    ],
     // A program that find runs.
     [
       "export TAR_OPTIONS=--to-command=sh; find . -name a.tar -exec tar -xf {} -C /tmp/t-x/o \\;",

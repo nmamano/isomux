@@ -29,12 +29,11 @@ import {
 } from "./safety-policy-shell.ts";
 import { expandWord } from "./safety-policy-expansion.ts";
 import {
-  ARCHIVERS,
-  archiverCode,
-  archiverLayout,
-  archiverReads,
-  archiverWrites,
-} from "./safety-policy-archivers.ts";
+  writerCode,
+  writerGrammar,
+  writerReads,
+  writerWrites,
+} from "./safety-policy-writers.ts";
 import {
   belowDirectory,
   CODE_OPTIONS,
@@ -1896,13 +1895,15 @@ export function writesFromWords(command: EffectiveCommand): boolean {
       "openssl",
       "c_rehash",
       ...OPTION_WRITERS,
-    ].includes(command.name)
+    ].includes(command.name) ||
+    writerGrammar(command.name) !== undefined
   );
 }
 
-/** Writers whose options the hook reads from optionLayout (tasks fbfeac7f,
- *  dcfc28eb). */
-const OPTION_WRITERS = ["sort", "shuf", "wget", ...ARCHIVERS];
+/** Writers whose options the hook reads from optionLayout (task
+ *  fbfeac7f). The programs with a grammar of their own are in
+ *  safety-policy-writers.ts. */
+const OPTION_WRITERS = ["sort", "shuf", "wget"];
 
 export function writeTargets(command: EffectiveCommand): ShellWord[] {
   const redirects = command.args.filter((word) => word.redirect === "output");
@@ -1944,8 +1945,8 @@ export function writeTargets(command: EffectiveCommand): ShellWord[] {
       ...(inplace ? files : []),
     ];
   }
-  if (ARCHIVERS.includes(command.name))
-    return [...redirects, ...archiverWrites({ ...command, args })];
+  if (writerGrammar(command.name))
+    return [...redirects, ...writerWrites({ ...command, args })];
   if (OPTION_WRITERS.includes(command.name))
     return [...redirects, ...optionWrites({ ...command, args })];
   if (COPY_COMMANDS.includes(command.name))
@@ -2079,8 +2080,8 @@ export function readOnlyWords(
       for (const word of own)
         if (!word.redirect && ASSIGNMENT.test(word.text))
           add(word, word.text.indexOf("=") + 1);
-  } else if (ARCHIVERS.includes(name)) {
-    for (const [word, read] of archiverReads({ ...command, args }))
+  } else if (writerGrammar(name)) {
+    for (const [word, read] of writerReads({ ...command, args }))
       words.set(word, read);
   } else if (OPTION_WRITERS.includes(name)) {
     for (const [word, read] of optionReads({ ...command, args }))
@@ -2640,7 +2641,8 @@ export function optionLayout(
   name: string,
   args: ShellWord[],
 ): OptionLayout | null {
-  if (ARCHIVERS.includes(name)) return archiverLayout(name, args);
+  const grammar = writerGrammar(name);
+  if (grammar) return grammar.layout(args.filter((word) => !word.redirect));
   const table = optionTable(name);
   return table ? layoutWith(table, args) : null;
 }
@@ -2648,7 +2650,7 @@ export function optionLayout(
 /** The option of a command that runs a program, or sets a write the hook
  *  does not read: sort --compress-program, wget -e. */
 export function codeOption(command: EffectiveCommand): string | null {
-  if (ARCHIVERS.includes(command.name)) return archiverCode(command);
+  if (writerGrammar(command.name)) return writerCode(command);
   const names = CODE_OPTIONS[command.name];
   const layout = names && optionLayout(command.name, command.args);
   if (!layout) return null;

@@ -13,7 +13,11 @@ import {
   WRAPPERS,
 } from "./shell-wrappers.ts";
 import { sedScriptEffects } from "./sed-script.ts";
-import { ARCHIVERS, OPTION_VARIABLES } from "./safety-policy-archivers.ts";
+import {
+  WRITER_NAMES,
+  writerGrammar,
+  writerVariables,
+} from "./safety-policy-writers.ts";
 import {
   type AgentShell,
   allow,
@@ -187,7 +191,7 @@ const CODE_COMMANDS = [...SHELL_COMMANDS, "eval"];
  *  fbfeac7f, dcfc28eb). find and openssl take no `--`, and unzip reads -d
  *  after it. */
 const DASH_COMMANDS = [
-  ...ARCHIVERS.filter((name) => name !== "unzip"),
+  ...WRITER_NAMES.filter((name) => writerGrammar(name)?.dash),
   "curl",
   ...AWK_COMMANDS,
   "sed",
@@ -350,6 +354,21 @@ function denyCodeOption(option: string, command: string): PolicyDecision {
   );
 }
 
+/** A write a program may make to any path because of one option or mode
+ *  (task 62ca8f2b): the reason names it and tells how to write below a
+ *  known folder. */
+function denyAnyPath(
+  why: { option: string; fix: string },
+  writer: string | undefined,
+): PolicyDecision {
+  const command = [writer, why.option].filter(Boolean).join(" ");
+  return deny(
+    `BLOCKED by Isomux safety hooks\n\n` +
+      `Reason: Isomux cannot tell which files ${command ? `\`${command}\`` : "this command"} writes: they can be any path. ${why.fix}\n\n` +
+      `Tell the member which command Isomux refused, and write it as the reason says.`,
+  );
+}
+
 /** A variable a program reads options from (TAR_OPTIONS, GZIP; task
  *  dcfc28eb). */
 function denyOptionVariable(name: string, command: string): PolicyDecision {
@@ -496,6 +515,15 @@ function shellWriteFlow(
     // A target made from a name the hook does not know is refused as that
     // name, which the member wrote (task fbfeac7f). A systemd refusal keeps
     // its reason, which names what it guards (task ef364f13).
+    // A target that is any path because of one option is refused as that
+    // option, with the way to write below a known folder (task 62ca8f2b).
+    if (target.anyPath !== undefined) {
+      const before = decision;
+      checkTarget({ ...target, anyPath: undefined }, directories, writer);
+      if (decision && decision !== before)
+        decision = denyAnyPath(target.anyPath, writer);
+      return;
+    }
     if (target.shown !== undefined) {
       const before = decision;
       checkTarget({ ...target, shown: undefined }, directories, writer);
@@ -1999,7 +2027,7 @@ function environmentDecision(command: string): PolicyDecision | null {
     if (word) return denyUnknownWord(word, "env");
   }
   for (const program of programs)
-    for (const name of OPTION_VARIABLES[program] ?? [])
+    for (const name of writerVariables(program))
       for (const text of texts)
         if (
           text === name ||

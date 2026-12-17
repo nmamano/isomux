@@ -1,22 +1,32 @@
-// Programs that write files through their own grammar (task dcfc28eb): tar,
-// unzip, the gzip family, split, csplit, uniq, iconv and xxd. Each grammar
-// follows GNU tar 1.35, Info-ZIP unzip 6.0, gzip 1.12, pigz 2.8, bzip2
-// 1.0.8, xz 5.4.5, zstd 1.5.5, coreutils 9.4, glibc iconv and xxd
-// 2023-10-25. An archive's contents are unknown, so an extract writes any
-// name below its folder.
+// Programs that write files through their own grammar (tasks dcfc28eb,
+// 62ca8f2b): tar (GNU and bsdtar), unzip, the gzip family and the other
+// compressors, split, csplit, uniq, iconv and xxd. Each grammar follows GNU
+// tar 1.35, bsdtar 3.7.2, Info-ZIP unzip 6.0, gzip 1.12, pigz 2.8, bzip2
+// 1.0.8, xz 5.4.5, zstd 1.5.5, lz4 1.9.4, lzop 1.04, lzip 1.24, plzip
+// 1.11, lunzip 1.14, brotli 1.1.0, ncompress 5.0, pbzip2 1.1.13, lbzip2
+// 2.5, coreutils 9.4, glibc iconv and xxd 2023-10-25. An archive's
+// contents are unknown, so an extract writes any name below its folder.
 
 import {
+  afterUnknown,
   belowDirectory,
+  everyPath,
+  has,
+  layoutReads,
   layoutWith,
-  literalPrefix,
+  mergeLayouts,
+  intersectReads,
+  remoteName,
+  shownOption,
+  stemWord,
+  unknownWord,
+  withText,
   type OptionLayout,
   type OptionTable,
   type ParsedOption,
+  type WriterGrammar,
 } from "./safety-policy-options.ts";
-import type { EffectiveCommand, ShellWord } from "./safety-policy-shell.ts";
-
-/** A word a command only reads (safety-policy-programs.ts ReadWord). */
-type ReadWord = { from: number; ended: boolean };
+import type { ShellWord } from "./safety-policy-shell.ts";
 
 export const GZIP_FAMILY = [
   "gzip",
@@ -35,20 +45,9 @@ export const GZIP_FAMILY = [
   "zstdcat",
 ];
 
-export const ARCHIVERS = [
-  "tar",
-  "unzip",
-  ...GZIP_FAMILY,
-  "split",
-  "csplit",
-  "uniq",
-  "iconv",
-  "xxd",
-];
-
 /** Environment variables a program reads options (or tar its default
  *  archive) from. */
-export const OPTION_VARIABLES: Record<string, string[]> = {
+const OPTION_VARIABLES: Record<string, string[]> = {
   tar: ["TAR_OPTIONS", "TAPE"],
   unzip: ["UNZIP", "UNZIPOPT"],
   gzip: ["GZIP"],
@@ -62,24 +61,6 @@ export const OPTION_VARIABLES: Record<string, string[]> = {
   lzma: ["XZ_OPT", "XZ_DEFAULTS"],
   unlzma: ["XZ_OPT", "XZ_DEFAULTS"],
 };
-
-const everyPath = (): ShellWord => ({
-  text: "/**",
-  quoted: false,
-  dynamic: true,
-});
-
-/** The word with a new text: the expansions past its end are dropped. */
-function withText(word: ShellWord, text: string, glob = false): ShellWord {
-  const out: ShellWord = { ...word, text, raw: text };
-  delete out.span;
-  delete out.quotedAt;
-  if (word.refs) out.refs = word.refs.filter((ref) => ref.at < text.length);
-  if (word.outputAt)
-    out.outputAt = word.outputAt.filter((output) => output.at < text.length);
-  if (glob) Object.assign(out, { quoted: false, dynamic: true });
-  return out;
-}
 
 /** b below a: b itself when absolute. */
 function joinWords(a: ShellWord, b: ShellWord): ShellWord {
@@ -101,12 +82,6 @@ function joinWords(a: ShellWord, b: ShellWord): ShellWord {
     ],
   };
 }
-
-const unknownWord = (word: ShellWord) =>
-  Boolean(word.refs?.length || word.outputAt?.length);
-
-const has = (layout: OptionLayout, names: readonly string[]) =>
-  layout.options.filter((o) => o.names.some((n) => names.includes(n)));
 
 // GNU tar 1.35 (`tar --usage`).
 const TAR_VALUE_LONG = [
@@ -291,6 +266,118 @@ const TAR_TABLE: OptionTable = {
   ]),
   long: [...TAR_VALUE_LONG, ...TAR_OTHER_LONG],
 };
+// bsdtar 3.7.2 (libarchive), the tar of macOS: its own value letters (-s
+// takes a pattern, -I is -T, -L is a flag) and long options.
+const BSDTAR_VALUE_LONG = [
+  "block-size",
+  "cd",
+  "directory",
+  "exclude",
+  "exclude-from",
+  "file",
+  "files-from",
+  "format",
+  "gid",
+  "gname",
+  "include",
+  "newer",
+  "newer-mtime",
+  "newer-than",
+  "newer-mtime-than",
+  "older",
+  "older-mtime",
+  "older-than",
+  "older-mtime-than",
+  "options",
+  "passphrase",
+  "strip-components",
+  "uid",
+  "uname",
+  "use-compress-program",
+];
+const BSDTAR_OTHER_LONG = [
+  "absolute-paths",
+  "acls",
+  "append",
+  "auto-compress",
+  "b64encode",
+  "bunzip2",
+  "bzip",
+  "bzip2",
+  "check-links",
+  "chroot",
+  "clear-nochange-fflags",
+  "compress",
+  "confirmation",
+  "create",
+  "dereference",
+  "exclude-vcs",
+  "extract",
+  "fast-read",
+  "fflags",
+  "grzip",
+  "gunzip",
+  "gzip",
+  "help",
+  "hfsCompression",
+  "ignore-zeros",
+  "insecure",
+  "interactive",
+  "keep-newer-files",
+  "keep-old-files",
+  "list",
+  "lrzip",
+  "lz4",
+  "lzip",
+  "lzma",
+  "lzop",
+  "mac-metadata",
+  "modification-time",
+  "no-acls",
+  "no-fflags",
+  "no-mac-metadata",
+  "no-read-sparse",
+  "no-recursion",
+  "no-safe-writes",
+  "no-same-owner",
+  "no-same-permissions",
+  "no-xattrs",
+  "nodump",
+  "nopreserveHFSCompression",
+  "norecurse",
+  "null",
+  "numeric-owner",
+  "one-file-system",
+  "posix",
+  "preserve-permissions",
+  "read-full-blocks",
+  "read-sparse",
+  "safe-writes",
+  "same-owner",
+  "to-stdout",
+  "totals",
+  "uncompress",
+  "unlink",
+  "unlink-first",
+  "update",
+  "uuencode",
+  "verbose",
+  "version",
+  "xattrs",
+  "xz",
+  "zstd",
+];
+const BSDTAR_TABLE: OptionTable = {
+  value: new Set([
+    ..."bCfIsTXW".split("").map((letter) => `-${letter}`),
+    ...BSDTAR_VALUE_LONG.map((name) => `--${name}`),
+  ]),
+  long: [...BSDTAR_VALUE_LONG, ...BSDTAR_OTHER_LONG],
+};
+type TarReading = { table: OptionTable; gnu: boolean };
+const GNU_TAR: TarReading = { table: TAR_TABLE, gnu: true };
+const BSD_TAR: TarReading = { table: BSDTAR_TABLE, gnu: false };
+
 const TAR_WRITING = [
   "-c",
   "--create",
@@ -304,9 +391,15 @@ const TAR_WRITING = [
   "--delete",
 ];
 const TAR_EXTRACT = ["-x", "--extract", "--get"];
-const TAR_DIRECTORY = ["-C", "--directory"];
+const TAR_DIRECTORY = ["-C", "--directory", "--cd"];
 const TAR_ARCHIVE = ["-f", "--file"];
 const TAR_LIST = ["-T", "--files-from"];
+const TAR_ABSOLUTE = [
+  "-P",
+  "--absolute-names",
+  "--absolute-paths",
+  "--insecure",
+];
 // Files tar writes in every mode.
 const TAR_FILE_WRITES = [
   "--index-file",
@@ -324,24 +417,29 @@ const TAR_CODE = [
   "--info-script",
   "--new-volume-script",
 ];
+// bsdtar: -W names any long option.
+const BSDTAR_CODE = ["--use-compress-program", "-W"];
 // --checkpoint-action values that only print or wait.
 const TAR_PRINT_ACTION =
   /^(?:bell|dot|\.|totals|echo(?:=.*)?|ttyout=.*|sleep=\d+|wait=\w+)$/s;
 
 /** tar's words: the old-style first word (`tar xzfC a.tgz dir`) gives its
  *  value letters the next words in order; getopt reads the rest. */
-function tarLayout(args: ShellWord[]): OptionLayout {
+function tarLayout(
+  args: ShellWord[],
+  table: OptionTable = TAR_TABLE,
+): OptionLayout {
   const first = args.findIndex((word) => !word.redirect);
   const cluster = args[first];
   if (!cluster || cluster.text.startsWith("-") || !cluster.text)
-    return layoutWith(TAR_TABLE, args);
+    return layoutWith(table, args);
   const taken = new Set<number>([first]);
   const old: ParsedOption[] = [];
   const values = new Set<ShellWord>();
   let next = first + 1;
   for (const letter of cluster.text) {
     const flag = `-${letter}`;
-    if (!TAR_TABLE.value.has(flag)) {
+    if (!table.value.has(flag)) {
       old.push({ names: [flag], at: first });
       continue;
     }
@@ -358,7 +456,7 @@ function tarLayout(args: ShellWord[]): OptionLayout {
       ? { text: "", quoted: false, redirect: "input" as const }
       : word,
   );
-  const layout = layoutWith(TAR_TABLE, rest);
+  const layout = layoutWith(table, rest);
   return {
     ...layout,
     options: [...old, ...layout.options],
@@ -366,29 +464,20 @@ function tarLayout(args: ShellWord[]): OptionLayout {
   };
 }
 
-/** Whether an archive name names a remote host (a `:` before the first
- *  `/`) or may: an unknown part before the first `/`. */
-function remoteArchive(word: ShellWord): boolean {
-  const unknownAt = Math.min(
-    ...(word.refs ?? []).map((ref) => ref.at),
-    ...(word.outputAt ?? []).map((output) => output.at),
-  );
-  const known = Number.isFinite(unknownAt)
-    ? word.text.slice(0, unknownAt)
-    : word.text;
-  const slash = known.indexOf("/");
-  const colon = known.indexOf(":");
-  if (colon !== -1 && (slash === -1 || colon < slash)) return true;
-  return Number.isFinite(unknownAt) && slash === -1;
-}
-
-function tarWrites(args: ShellWord[]): ShellWord[] {
-  const layout = tarLayout(args);
+function tarWrites(args: ShellWord[], { table, gnu }: TarReading): ShellWord[] {
+  const layout = tarLayout(args, table);
   const out: ShellWord[] = [];
   for (const { value } of has(layout, TAR_FILE_WRITES))
     if (value) out.push(value);
   const writing = has(layout, TAR_WRITING).length > 0;
-  const lists = has(layout, TAR_LIST).length > 0;
+  // GNU tar reads a -T list's `-C` lines as options; bsdtar reads -I as -T.
+  const list = gnu ? has(layout, TAR_LIST)[0] : undefined;
+  const lists = Boolean(list);
+  const fromList = () =>
+    everyPath({
+      option: list!.names[0],
+      fix: "Name the members as operands instead of a list file.",
+    });
   // The -C in effect at each place: each one is below the one before it.
   const directories: { at: number; word: ShellWord }[] = [];
   for (const option of has(layout, TAR_DIRECTORY)) {
@@ -406,7 +495,7 @@ function tarWrites(args: ShellWord[]): ShellWord[] {
     for (const { value } of has(layout, TAR_ARCHIVE))
       if (value && value.text !== "-") out.push(value);
     if (has(layout, ["--remove-files"]).length) {
-      if (lists) out.push(everyPath());
+      if (lists) out.push(fromList());
       for (const member of layout.operands) {
         const directory = directoryAt(place(member));
         const path = directory ? joinWords(directory, member) : member;
@@ -418,8 +507,15 @@ function tarWrites(args: ShellWord[]): ShellWord[] {
     has(layout, TAR_EXTRACT).length &&
     !has(layout, ["-O", "--to-stdout"]).length
   ) {
-    if (has(layout, ["-P", "--absolute-names"]).length || lists)
-      out.push(everyPath());
+    const absolute = has(layout, TAR_ABSOLUTE)[0];
+    if (absolute)
+      out.push(
+        everyPath({
+          option: absolute.names[0],
+          fix: `Drop ${absolute.names[0]}: tar then writes below the folder it extracts to.`,
+        }),
+      );
+    if (lists) out.push(fromList());
     const firstDirectory = directories[0]?.at ?? Infinity;
     if (
       !directories.length ||
@@ -438,14 +534,12 @@ function tarWrites(args: ShellWord[]): ShellWord[] {
   return out;
 }
 
-function tarCode(args: ShellWord[]): string | null {
-  const layout = tarLayout(args);
-  const shown = ({ names, value }: ParsedOption) =>
-    !value
-      ? names[0]
-      : `${names[0]} ${layout.values.has(value) ? (value.raw ?? value.text) : value.text}`;
-  const code = has(layout, TAR_CODE)[0];
+function tarCode(args: ShellWord[], { table, gnu }: TarReading): string | null {
+  const layout = tarLayout(args, table);
+  const shown = (option: ParsedOption) => shownOption(layout, option);
+  const code = has(layout, gnu ? TAR_CODE : BSDTAR_CODE)[0];
   if (code) return shown(code);
+  if (!gnu) return null;
   const action = has(layout, ["--checkpoint-action"]).find(
     ({ value }) =>
       !value || unknownWord(value) || !TAR_PRINT_ACTION.test(value.text),
@@ -453,7 +547,7 @@ function tarCode(args: ShellWord[]): string | null {
   if (action) return shown(action);
   if (has(layout, ["--force-local"]).length) return null;
   const remote = has(layout, TAR_ARCHIVE).find(
-    ({ value }) => value && remoteArchive(value),
+    ({ value }) => value && remoteName(value),
   );
   return remote ? shown(remote) : null;
 }
@@ -557,7 +651,13 @@ function unzipWrites(args: ShellWord[]): ShellWord[] {
   const out: ShellWord[] = [];
   if (call.touch && call.archive) out.push(call.archive);
   if (call.listing) return out;
-  if (call.anywhere) out.push(everyPath());
+  if (call.anywhere)
+    out.push(
+      everyPath({
+        option: "-:",
+        fix: "Drop the -: option: unzip then writes below the folder it extracts to.",
+      }),
+    );
   if (!call.certain)
     out.push(belowDirectory({ text: ".", quoted: false, raw: "." }, "**"));
   for (const exdir of call.exdirs) out.push(belowDirectory(exdir, "**"));
@@ -810,8 +910,14 @@ function gzipWrites(name: string, args: ShellWord[]): ShellWord[] {
       return out;
     }
   }
-  if (has(layout, ["--filelist", "--files", "--files0"]).length)
-    out.push(everyPath());
+  const list = has(layout, ["--filelist", "--files", "--files0"])[0];
+  if (list)
+    out.push(
+      everyPath({
+        option: list.names[0],
+        fix: "Name the files as operands instead of a list file.",
+      }),
+    );
   if (name === "zstdcat" || has(layout, GZIP_STDOUT).length) return out;
   const decompress =
     name.includes("un") ||
@@ -1011,112 +1117,562 @@ function xxdLayout(args: ShellWord[]): OptionLayout {
   return layout;
 }
 
-/** A command's words as its program reads them, or null for none of
- *  these programs. */
-export function archiverLayout(
-  name: string,
-  args: ShellWord[],
-): OptionLayout | null {
-  if (name === "tar") return tarLayout(args);
-  if (name === "unzip") return unzipCall(args).layout;
-  if (GZIP_FAMILY.includes(name)) return layoutWith(gzipTable(name), args);
-  if (name === "split") return layoutWith(SPLIT_TABLE, args);
-  if (name === "csplit") return layoutWith(CSPLIT_TABLE, args);
-  if (name === "uniq") return layoutWith(UNIQ_TABLE, args);
-  if (name === "iconv") return layoutWith(ICONV_TABLE, args);
-  if (name === "xxd") return xxdLayout(args);
-  return null;
-}
-
 /** The output operand of uniq and xxd (`-` is stdout). */
 function secondOperand(layout: OptionLayout): ShellWord[] {
   const output = layout.operands[1];
   return output && output.text !== "-" ? [output] : [];
 }
 
-/** The files and trees a call of one of these programs writes. A tree or
- *  any name below a folder is a glob target. */
-export function archiverWrites(command: EffectiveCommand): ShellWord[] {
-  const name = command.name;
-  const args = command.args.filter((word) => !word.redirect);
-  if (name === "tar") return tarWrites(args);
-  if (name === "unzip") return unzipWrites(args);
-  if (GZIP_FAMILY.includes(name)) return gzipWrites(name, args);
-  const layout = archiverLayout(name, args);
-  if (!layout) return [];
-  if (name === "split") {
-    const prefix = layout.operands[1] ?? { text: "x", quoted: false, raw: "x" };
-    return [withText(prefix, `${prefix.text}*`, true)];
-  }
-  if (name === "csplit") {
-    const prefix = has(layout, ["-f", "--prefix"]).at(-1)?.value ?? {
-      text: "xx",
-      quoted: false,
-      raw: "xx",
-    };
-    // A / in the suffix format names a path from the prefix's folder.
-    const suffix = has(layout, ["-b", "--suffix-format"]).at(-1)?.value;
-    return [
-      withText(prefix, `${prefix.text}*`, true),
-      ...(suffix && (suffix.text.includes("/") || unknownWord(suffix))
-        ? [everyPath()]
-        : []),
-    ];
-  }
-  if (name === "iconv")
-    return has(layout, ["-o", "--output"]).flatMap(({ value }) =>
-      value ? [value] : [],
-    );
-  return secondOperand(layout);
+function splitWrites(args: ShellWord[]): ShellWord[] {
+  const layout = layoutWith(SPLIT_TABLE, args);
+  const prefix = layout.operands[1] ?? { text: "x", quoted: false, raw: "x" };
+  return [withText(prefix, `${prefix.text}*`, true)];
 }
 
-// Option values that name a write, a folder or a program: never a read.
-const WRITE_VALUES: Record<string, string[]> = {
-  tar: [...TAR_DIRECTORY, ...TAR_FILE_WRITES, ...TAR_CODE, "--one-top-level"],
-  unzip: ["-d"],
-  zstd: ["-o", "--trace", "--output-dir-flat", "--output-dir-mirror"],
-  split: ["--filter"],
-  csplit: ["-f", "--prefix", "-b", "--suffix-format"],
-  iconv: ["-o", "--output"],
-};
-
-/** The words a call only reads: inputs, member names, URLs and option
- *  values that name no write. The caller drops its write targets. */
-export function archiverReads(
-  command: EffectiveCommand,
-): Map<ShellWord, ReadWord> {
-  const words = new Map<ShellWord, ReadWord>();
-  const args = command.args.filter((word) => !word.redirect);
-  const layout = archiverLayout(command.name, args);
-  if (!layout) return words;
-  for (const operand of layout.operands)
-    words.set(operand, {
-      from: literalPrefix(operand),
-      ended: layout.ended.has(operand),
-    });
-  const skip =
-    WRITE_VALUES[command.name.includes("zstd") ? "zstd" : command.name] ?? [];
-  for (const option of layout.options)
-    if (
-      option.value &&
-      layout.values.has(option.value) &&
-      !option.names.some((n) => skip.includes(n))
-    )
-      words.set(option.value, {
-        from: literalPrefix(option.value),
-        ended: true,
-      });
-  return words;
+function csplitWrites(args: ShellWord[]): ShellWord[] {
+  const layout = layoutWith(CSPLIT_TABLE, args);
+  const prefix = has(layout, ["-f", "--prefix"]).at(-1)?.value ?? {
+    text: "xx",
+    quoted: false,
+    raw: "xx",
+  };
+  // A / in the suffix format names a path from the prefix's folder.
+  const format = has(layout, ["-b", "--suffix-format"]).at(-1);
+  const suffix = format?.value;
+  return [
+    withText(prefix, `${prefix.text}*`, true),
+    ...(format && suffix && (suffix.text.includes("/") || unknownWord(suffix))
+      ? [
+          everyPath({
+            option: format.names[0],
+            fix: "Use a suffix format without a slash.",
+          }),
+        ]
+      : []),
+  ];
 }
 
-/** The option that makes a call run a program or write where the hook
- *  cannot follow: tar --to-command, a remote tar archive, split --filter. */
-export function archiverCode(command: EffectiveCommand): string | null {
-  const args = command.args.filter((word) => !word.redirect);
-  if (command.name === "tar") return tarCode(args);
-  if (command.name !== "split") return null;
+/** The option of split that runs a command line. */
+function splitCode(args: ShellWord[]): string | null {
   const filter = has(layoutWith(SPLIT_TABLE, args), ["--filter"])[0];
   return filter
     ? `--filter ${filter.value?.raw ?? filter.value?.text ?? ""}`.trim()
     : null;
 }
+
+// lz4 1.9.4 (lz4, unlz4, lz4cat, lz4c): options anywhere until `--`;
+// without -m or -r the second operand is the output (lz4 refuses a third).
+const LZ4_LONG = [
+  "best",
+  "compress",
+  "content-size",
+  "decompress",
+  "fast",
+  "favor-decSpeed",
+  "force",
+  "frame-crc",
+  "help",
+  "keep",
+  "list",
+  "multiple",
+  "no-content-size",
+  "no-crc",
+  "no-force",
+  "no-frame-crc",
+  "no-sparse",
+  "quiet",
+  "rm",
+  "sparse",
+  "stdout",
+  "test",
+  "to-stdout",
+  "uncompress",
+  "verbose",
+  "version",
+];
+const LZ4_TABLE: OptionTable = {
+  value: new Set(["-D"]),
+  long: LZ4_LONG,
+  // -B#, -b#, -e#, -i#: a number in the same word.
+  optional: new Set(["-B", "-b", "-e", "-i"]),
+  flags: new Set([
+    ..."0123456789zdfkctmrlvqhHVys".split("").map((l) => `-${l}`),
+    ...LZ4_LONG.map((n) => `--${n}`),
+  ]),
+};
+
+function lz4Writes(name: string, args: ShellWord[]): ShellWord[] {
+  const layout = layoutWith(LZ4_TABLE, args);
+  const out: ShellWord[] = afterUnknown(layout, args);
+  // lz4c reads -c with a digit as a level.
+  const stdout = [
+    ...(name === "lz4c" ? [] : ["-c"]),
+    "--stdout",
+    "--to-stdout",
+    "-t",
+    "--test",
+    "--list",
+  ];
+  if (name === "lz4cat" || has(layout, stdout).length) return out;
+  const remove = has(layout, ["--rm"]).length > 0;
+  const many = has(layout, ["-m", "--multiple", "-r"]).length > 0;
+  const recursive = has(layout, ["-r"]).length > 0;
+  const files = layout.operands.filter((word) => word.text !== "-");
+  const special = (word: ShellWord) => ["stdout", "null"].includes(word.text);
+  const [input, ...outputs] = many ? [] : layout.operands;
+  for (const output of outputs)
+    if (output.text !== "-" && !special(output)) out.push(output);
+  for (const file of many ? files : input && !outputs.length ? [input] : [])
+    out.push(...nextToInput(file, { keep: !remove, recursive }));
+  if (!many && remove && input && input.text !== "-") out.push(input);
+  return out;
+}
+
+/** What a compressor writes next to an input: the input itself unless it
+ *  keeps it, its tree with -r, the name with any suffix, and the names
+ *  that start with its stem (the name without its suffix, or with the
+ *  name the file holds). */
+function nextToInput(
+  file: ShellWord,
+  {
+    keep,
+    recursive = false,
+    suffixWord,
+  }: { keep: boolean; recursive?: boolean; suffixWord?: ShellWord },
+): ShellWord[] {
+  const out: ShellWord[] = [];
+  if (file.text === "-") return out;
+  if (!keep) out.push(file);
+  if (recursive) out.push(belowDirectory(file, "**"));
+  const slash = file.text.lastIndexOf("/");
+  const folder = file.text.slice(0, slash + 1);
+  // A folder: the program skips it without -r.
+  if (["", ".", ".."].includes(file.text.slice(slash + 1))) return out;
+  const suffix =
+    suffixWord && !unknownWord(suffixWord) ? suffixWord.text : undefined;
+  // A suffix the hook cannot read can name any file in the folder.
+  if (suffixWord && !suffix) out.push(withText(file, `${folder}*`, true));
+  out.push(withText(file, `${file.text}*`, true), stemWord(file));
+  if (suffix) {
+    out.push(withText(file, file.text + suffix));
+    if (file.text.endsWith(suffix) && file.text !== suffix)
+      out.push(withText(file, file.text.slice(0, -suffix.length)));
+  }
+  return out;
+}
+
+/** A compressor in the gzip model (task 62ca8f2b). */
+type Compressor = {
+  table: OptionTable;
+  /** The input stays unless one of remove; else it goes unless keep. */
+  keeps: boolean;
+  keep?: string[];
+  remove?: string[];
+  /** Options that make it write no file (stdout, test, list). */
+  quiet: string[];
+  recursive?: string[];
+  suffix?: string[];
+  /** Options whose value is the output file, and folder. */
+  output?: string[];
+  folder?: string[];
+  /** Options that restore a name or path the file holds. */
+  named?: string[];
+  anywhere?: string[];
+};
+
+const LZOP_LONG_VALUES = ["output", "suffix"];
+const LZOP_LONG = [
+  ...LZOP_LONG_VALUES,
+  "best",
+  "checksum",
+  "color",
+  "crc32",
+  "decompress",
+  "delete",
+  "extract",
+  "fast",
+  "filter",
+  "force",
+  "help",
+  "ignore-warn",
+  "info",
+  "keep",
+  "license",
+  "list",
+  "ls",
+  "mono",
+  "name",
+  "no-checksum",
+  "no-color",
+  "no-mode",
+  "no-name",
+  "no-stdin",
+  "no-time",
+  "no-warn",
+  "path",
+  "quiet",
+  "silent",
+  "stdout",
+  "sysinfo",
+  "test",
+  "to-stdout",
+  "uncompress",
+  "unlink",
+  "verbose",
+  "version",
+];
+const LZIP_LONG_VALUES = [
+  "buffer-size",
+  "data-size",
+  "dictionary-size",
+  "in-slots",
+  "match-length",
+  "member-size",
+  "out-slots",
+  "output",
+  "threads",
+  "volume-size",
+];
+const BROTLI_LONG_VALUES = [
+  "dictionary",
+  "large_window",
+  "lgwin",
+  "output",
+  "quality",
+  "suffix",
+];
+const BZIP_QUIET = ["-c", "--stdout", "-t", "--test"];
+
+// lzop 1.04, lzip 1.24, plzip 1.11, lunzip 1.14, brotli 1.1.0, ncompress
+// 5.0, pbzip2 1.1.13 and lbzip2 2.5.
+const COMPRESSORS: Record<string, Compressor> = {
+  lzop: {
+    table: {
+      value: new Set(["-o", "-S", ...LZOP_LONG_VALUES.map((n) => `--${n}`)]),
+      long: LZOP_LONG,
+      optional: new Set(["-p", "--path", "--ls", "--filter"]),
+    },
+    keeps: true,
+    remove: ["-U", "--unlink", "--delete"],
+    quiet: [
+      "-c",
+      "--stdout",
+      "--to-stdout",
+      "-t",
+      "--test",
+      "-l",
+      "--list",
+      "--ls",
+      "--info",
+    ],
+    suffix: ["-S", "--suffix"],
+    output: ["-o", "--output"],
+    folder: ["-p", "--path"],
+    named: ["-N", "--name"],
+    anywhere: ["-P", "-x", "--extract"],
+  },
+  lzip: {
+    table: {
+      value: new Set([
+        ..."bmosSnBu".split("").map((l) => `-${l}`),
+        ...LZIP_LONG_VALUES.map((n) => `--${n}`),
+      ]),
+      long: [
+        ...LZIP_LONG_VALUES,
+        "best",
+        "check-lib",
+        "decompress",
+        "empty-error",
+        "fast",
+        "force",
+        "help",
+        "keep",
+        "list",
+        "loose-trailing",
+        "marking-error",
+        "quiet",
+        "recompress",
+        "stdout",
+        "test",
+        "trailing-error",
+        "verbose",
+        "version",
+      ],
+    },
+    keeps: false,
+    // lzip -o keeps its input.
+    keep: ["-k", "--keep", "-o", "--output"],
+    quiet: ["-c", "--stdout", "-t", "--test", "-l", "--list"],
+    output: ["-o", "--output"],
+  },
+  brotli: {
+    table: {
+      value: new Set([
+        ..."oqwDS".split("").map((l) => `-${l}`),
+        ...BROTLI_LONG_VALUES.map((n) => `--${n}`),
+      ]),
+      long: [
+        ...BROTLI_LONG_VALUES,
+        "best",
+        "decompress",
+        "force",
+        "help",
+        "keep",
+        "no-copy-stat",
+        "rm",
+        "squash",
+        "stdout",
+        "test",
+        "verbose",
+        "version",
+      ],
+      // A long option takes its value only after `=`.
+      optional: new Set(BROTLI_LONG_VALUES.map((n) => `--${n}`)),
+    },
+    keeps: true,
+    remove: ["-j", "--rm"],
+    quiet: ["-c", "--stdout", "-t", "--test"],
+    suffix: ["-S", "--suffix"],
+    output: ["-o", "--output"],
+  },
+  compress: {
+    table: { value: new Set(["-b"]) },
+    keeps: false,
+    quiet: ["-c"],
+    recursive: ["-r"],
+  },
+  pbzip2: {
+    table: {
+      value: new Set(),
+      long: [
+        "best",
+        "compress",
+        "decompress",
+        "fast",
+        "force",
+        "help",
+        "ignore-trailing-garbage",
+        "keep",
+        "loadavg",
+        "quiet",
+        "read",
+        "stdout",
+        "test",
+        "verbose",
+      ],
+      // -b#, -m#, -p#, -S#: a number in the same word.
+      optional: new Set(["-b", "-m", "-p", "-S"]),
+    },
+    keeps: false,
+    keep: ["-k", "--keep"],
+    quiet: BZIP_QUIET,
+  },
+  lbzip2: {
+    table: {
+      value: new Set(["-n"]),
+      long: [
+        "best",
+        "compress",
+        "decompress",
+        "exponential",
+        "fast",
+        "force",
+        "help",
+        "keep",
+        "license",
+        "quiet",
+        "repetitive-best",
+        "repetitive-fast",
+        "sequential",
+        "small",
+        "stdout",
+        "test",
+        "verbose",
+        "version",
+      ],
+    },
+    keeps: false,
+    keep: ["-k", "--keep"],
+    quiet: BZIP_QUIET,
+  },
+};
+
+// Each name: its compressor, and whether the name decompresses or writes
+// to stdout.
+const COMPRESSOR_NAMES: Record<
+  string,
+  { kind: string; decompress?: true; stdout?: true }
+> = {
+  lzop: { kind: "lzop" },
+  lzip: { kind: "lzip" },
+  plzip: { kind: "lzip" },
+  lunzip: { kind: "lzip", decompress: true },
+  brotli: { kind: "brotli" },
+  compress: { kind: "compress" },
+  uncompress: { kind: "compress", decompress: true },
+  pbzip2: { kind: "pbzip2" },
+  pbunzip2: { kind: "pbzip2", decompress: true },
+  pbzcat: { kind: "pbzip2", stdout: true },
+  lbzip2: { kind: "lbzip2" },
+  lbunzip2: { kind: "lbzip2", decompress: true },
+  lbzcat: { kind: "lbzip2", stdout: true },
+};
+
+const DECOMPRESS = ["-d", "--decompress", "--uncompress", "-x", "--extract"];
+
+function compressorWrites(name: string, args: ShellWord[]): ShellWord[] {
+  const { kind, stdout } = COMPRESSOR_NAMES[name];
+  const spec = COMPRESSORS[kind];
+  const layout = layoutWith(spec.table, args);
+  const out: ShellWord[] = [];
+  const values = (names: string[] = []) =>
+    has(layout, names).flatMap(({ value }) =>
+      value && value.text !== "-" ? [value] : [],
+    );
+  for (const output of values(spec.output))
+    out.push(output, withText(output, `${output.text}*`, true));
+  for (const option of has(layout, spec.folder ?? []))
+    out.push(belowDirectory(option.value ?? { text: ".", quoted: false }, "*"));
+  if (stdout || has(layout, spec.quiet).length) return out;
+  const decompress =
+    COMPRESSOR_NAMES[name].decompress || has(layout, DECOMPRESS).length > 0;
+  const keep = spec.keeps
+    ? !has(layout, spec.remove ?? []).length
+    : has(layout, spec.keep ?? []).length > 0;
+  const recursive = has(layout, spec.recursive ?? []).length > 0;
+  const suffixWord = has(layout, spec.suffix ?? []).at(-1)?.value;
+  // With an output file, an input only goes.
+  const placed = has(layout, [
+    ...(spec.output ?? []),
+    ...(spec.folder ?? []),
+  ]).length;
+  for (const file of layout.operands) {
+    if (placed) {
+      if (!keep && file.text !== "-") out.push(file);
+      continue;
+    }
+    out.push(...nextToInput(file, { keep, recursive, suffixWord }));
+    // A name the file holds: any name in its folder.
+    if (decompress && has(layout, spec.named ?? []).length)
+      out.push(withText(file, file.text.replace(/[^/]*$/, "*"), true));
+  }
+  const anywhere = decompress && has(layout, spec.anywhere ?? [])[0];
+  if (anywhere)
+    out.push(
+      everyPath({
+        option: anywhere.names[0],
+        fix: "Decompress with -d alone: lzop then writes next to the input.",
+      }),
+    );
+  return out;
+}
+
+const tarGrammar = (readings: TarReading[]): WriterGrammar => ({
+  layout: (args) =>
+    mergeLayouts(readings.map(({ table }) => tarLayout(args, table))),
+  writes: (args) => readings.flatMap((reading) => tarWrites(args, reading)),
+  reads: (args) =>
+    intersectReads(
+      readings.map(({ table }) =>
+        layoutReads(tarLayout(args, table), [
+          ...TAR_DIRECTORY,
+          ...TAR_FILE_WRITES,
+          ...TAR_CODE,
+          ...BSDTAR_CODE,
+          "--one-top-level",
+        ]),
+      ),
+    ),
+  code: (args) =>
+    readings.map((reading) => tarCode(args, reading)).find(Boolean) ?? null,
+  variables: OPTION_VARIABLES.tar,
+  dash: true,
+});
+
+const gzipGrammar = (name: string): WriterGrammar => ({
+  layout: (args) => layoutWith(gzipTable(name), args),
+  writes: (args) => gzipWrites(name, args),
+  writeValues: name.includes("zstd")
+    ? ["-o", "--trace", "--output-dir-flat", "--output-dir-mirror"]
+    : [],
+  variables: OPTION_VARIABLES[name],
+  dash: true,
+});
+
+const compressorGrammar = (name: string): WriterGrammar => {
+  const spec = COMPRESSORS[COMPRESSOR_NAMES[name].kind];
+  return {
+    layout: (args) => layoutWith(spec.table, args),
+    writes: (args) => compressorWrites(name, args),
+    writeValues: [...(spec.output ?? []), ...(spec.folder ?? [])],
+    variables:
+      COMPRESSOR_NAMES[name].kind === "lzop"
+        ? ["LZOP"]
+        : COMPRESSOR_NAMES[name].kind === "lbzip2"
+          ? ["LBZIP2", "BZIP2", "BZIP"]
+          : undefined,
+    dash: true,
+  };
+};
+
+const lz4Grammar = (name: string): WriterGrammar => ({
+  layout: (args) => layoutWith(LZ4_TABLE, args),
+  writes: (args) => lz4Writes(name, args),
+  dash: true,
+});
+
+/** The grammar of each program in this module, by name. */
+export const ARCHIVER_GRAMMARS: Record<string, WriterGrammar> = {
+  tar: tarGrammar([GNU_TAR, BSD_TAR]),
+  bsdtar: tarGrammar([BSD_TAR]),
+  unzip: {
+    layout: (args) => unzipCall(args).layout,
+    writes: unzipWrites,
+    writeValues: ["-d"],
+    variables: OPTION_VARIABLES.unzip,
+    // unzip reads -d after `--`.
+    dash: false,
+  },
+  ...Object.fromEntries(GZIP_FAMILY.map((name) => [name, gzipGrammar(name)])),
+  ...Object.fromEntries(
+    Object.keys(COMPRESSOR_NAMES).map((name) => [
+      name,
+      compressorGrammar(name),
+    ]),
+  ),
+  ...Object.fromEntries(
+    ["lz4", "unlz4", "lz4cat", "lz4c"].map((name) => [name, lz4Grammar(name)]),
+  ),
+  split: {
+    layout: (args) => layoutWith(SPLIT_TABLE, args),
+    writes: splitWrites,
+    writeValues: ["--filter"],
+    code: splitCode,
+    dash: true,
+  },
+  csplit: {
+    layout: (args) => layoutWith(CSPLIT_TABLE, args),
+    writes: csplitWrites,
+    writeValues: ["-f", "--prefix", "-b", "--suffix-format"],
+    dash: true,
+  },
+  uniq: {
+    layout: (args) => layoutWith(UNIQ_TABLE, args),
+    writes: (args) => secondOperand(layoutWith(UNIQ_TABLE, args)),
+    dash: true,
+  },
+  iconv: {
+    layout: (args) => layoutWith(ICONV_TABLE, args),
+    writes: (args) =>
+      has(layoutWith(ICONV_TABLE, args), ["-o", "--output"]).flatMap(
+        ({ value }) => (value ? [value] : []),
+      ),
+    writeValues: ["-o", "--output"],
+    dash: true,
+  },
+  xxd: {
+    layout: xxdLayout,
+    writes: (args) => secondOperand(xxdLayout(args)),
+    dash: true,
+  },
+};

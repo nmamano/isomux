@@ -418,6 +418,10 @@ export type ShellWord = {
   /** A write target the hook made from a word whose name it does not know,
    *  as a refusal names it: `~/<"$f">` for a copy of "$f" into ~. */
   shown?: string;
+  /** A write target that may be any path because of one option or mode
+   *  (task 62ca8f2b): the refusal names it and tells how to write below a
+   *  known folder instead. */
+  anyPath?: { option: string; fix: string };
   /**
    * Each `$` bash expands (in bare text or in "..."), as its offset in text,
    * and whether it was inside quotes. A `$` from '...', $'...' or \$ is none.
