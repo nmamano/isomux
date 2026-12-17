@@ -127,7 +127,9 @@ describe("text that the shell history builds fails closed", () => {
   const DENIED = [
     // The rows the task lists.
     H(`set -o history\necho ~/.isomux\nfc -e 'rm -rf' -1`),
-    H(`set -o history\nhistory -s '${DEL}'\nfc -s`),
+    // The history entry names no protected path: a path there is refused
+    // by its own word (task 00dfd2b1) before fc is read.
+    H(`set -o history\nhistory -s 'rm -rf /tmp/t-x'\nfc -s`),
     H(`set -H -o history\necho -rf ~/.isomux\n^echo^rm^`),
     H(`set -H -o history\necho -rf ~/.isomux\n!!:s/echo/rm/`),
     H(`echo -rf ~/.isomux\n^echo^rm^`, "bash -i"),

@@ -1,3 +1,4 @@
+import { hostname, networkInterfaces } from "node:os";
 import { join } from "node:path";
 import type { OpenCodeShellVariable } from "./safety-plugin-tool.ts";
 
@@ -41,6 +42,13 @@ export async function buildOpenCodeSafetyPlugin(
       ISOMUX_SAFETY_USER: JSON.stringify(roots.user ?? null),
       ISOMUX_SAFETY_ENV: JSON.stringify(roots.env),
       ISOMUX_SAFETY_SHELL: JSON.stringify(shell),
+      // The box's name and addresses: an ssh line to this host is read.
+      ISOMUX_SAFETY_HOST: JSON.stringify({
+        name: hostname(),
+        addresses: Object.values(networkInterfaces()).flatMap((list) =>
+          (list ?? []).map(({ family, address }) => ({ family, address })),
+        ),
+      }),
     },
     plugins: [
       {

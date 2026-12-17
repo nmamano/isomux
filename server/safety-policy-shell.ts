@@ -15,6 +15,7 @@ import {
   type WrapperSpec,
 } from "./shell-wrappers.ts";
 import { type SedHole } from "./sed-script.ts";
+import { READ_ONLY_PROGRAMS } from "./safety-policy-read-only.ts";
 
 // A heredoc body is data on a command's stdin, not command text, so nothing in
 // it should ever be matched as a command. Getting that wrong is not theoretical:
@@ -892,6 +893,21 @@ function parseUncached(
   let stdinSource: ShellWord | "other" | null = null;
   let stdinPending = false;
   let lastWords: ShellWord[] = [];
+  // The output of each open { } or ( ) group (groupOutput): what each
+  // command whose output is the group's own writes, where the check reads
+  // it. closedGroup: the group the last command closed, if a pipe follows.
+  const groups: GroupPiece[][] = [];
+  let closedGroup: GroupPiece[] | null = null;
+  // Whether the last command gave its group a piece: a pipe after it takes
+  // that output instead.
+  let recorded = false;
+  const closeGroup = () => {
+    const pieces = groups.pop();
+    closedGroup = null;
+    if (!pieces) return;
+    groups.at(-1)?.push(...pieces);
+    closedGroup = pieces;
+  };
   let wordStart = -1;
   let i = 0;
   const mark = () => {
@@ -964,6 +980,21 @@ function parseUncached(
     stdinPending = false;
     pipeInto = null;
     lastWords = words;
+    recorded = false;
+    if (words.length) {
+      const opens = !words[0].quoted && words[0].text === "{";
+      const body = opens ? words.slice(1) : words;
+      if (opens) groups.push([]);
+      if (body.length && !body[0].quoted && body[0].text === "}") closeGroup();
+      else if (body.length) {
+        closedGroup = null;
+        const piece = groupPiece(body);
+        if (piece && groups.length) {
+          groups.at(-1)!.push(piece);
+          recorded = true;
+        }
+      }
+    }
     if (words.length) commands.push(words);
     if (words.length || substitutions.length || arithmetic.length)
       syntax?.push({
@@ -1240,7 +1271,14 @@ function parseUncached(
       // After a group, a loop or an `if`, lastWords is empty or the closing
       // keyword alone, so the pipe gives no text: what the group writes is
       // all of its commands' output.
-      if (ch === "|" && !paired) pipeInto = pipedText(lastWords);
+      if (ch === "|" && !paired) {
+        // The command's output goes into the pipe, not to its group.
+        if (recorded) groups.at(-1)?.pop();
+        pipeInto = closedGroup
+          ? groupOutput(closedGroup)
+          : pipedText(lastWords);
+      }
+      if (ch !== "|" || paired) closedGroup = null;
       syntax?.push({ operator: pipeBoth ? "|&" : paired ? ch + ch : ch });
       i += paired || pipeBoth ? 2 : 1;
       continue;
@@ -1303,6 +1341,8 @@ function parseUncached(
     }
     if (ch === "(" || ch === ")") {
       endCommand();
+      if (ch === "(") groups.push([]);
+      else closeGroup();
       syntax?.push({ operator: ch });
       i++;
       continue;
@@ -1360,6 +1400,11 @@ function readWrapperOption(
 ): { names: string[]; value?: string; takesNext: boolean; unsure: boolean } {
   if (spec.numeric && /^-\d+$/.test(text))
     return { names: [text], takesNext: false, unsure: false };
+  // A single-dash option of more than one letter (screen -Logfile, -ls).
+  if (spec.whole?.flag?.includes(text))
+    return { names: [text], takesNext: false, unsure: false };
+  if (spec.whole?.value?.includes(text))
+    return { names: [text], takesNext: true, unsure: false };
   if (text.startsWith("--")) {
     const eq = text.indexOf("=");
     const bare = text.slice(2, eq === -1 ? undefined : eq);
@@ -1704,6 +1749,58 @@ export function pipedText(words: ShellWord[]): ShellWord | null {
   return null;
 }
 
+/** What one command of a group writes, where the check reads it: the
+ *  text, and whether it ends the line (echo with no -n, cat). */
+type GroupPiece = { word: ShellWord; newline: boolean };
+
+function groupPiece(words: ShellWord[]): GroupPiece | null {
+  const word = pipedText(words);
+  if (!word) return null;
+  const name = words.find((w) => !w.redirect && !ASSIGNMENT.test(w.text))?.text;
+  const args = words.filter((w) => !w.redirect).slice(1);
+  let noNewline = name === "printf";
+  if (name === "echo")
+    for (const arg of args) {
+      if (!/^-[neE]+$/.test(arg.text)) break;
+      if (arg.text.includes("n")) noNewline = true;
+    }
+  return { word, newline: !noNewline };
+}
+
+/**
+ * The text a { } or ( ) group writes into a pipe: the output of each of
+ * its commands the check reads, in order (echo, printf, cat of stdin). The
+ * output of any other command (crontab -l, cat FILE) is not read, as a
+ * file is not. null: no such command.
+ */
+function groupOutput(pieces: GroupPiece[]): ShellWord | null {
+  if (!pieces.length) return null;
+  let text = "";
+  const refs: { at: number; quoted: boolean; end?: number }[] = [];
+  const outputAt: { at: number; quoted: boolean }[] = [];
+  for (const { word, newline } of pieces) {
+    for (const output of word.outputAt ?? [])
+      outputAt.push({ ...output, at: output.at + text.length });
+    for (const ref of word.refs ?? [])
+      refs.push({
+        at: ref.at + text.length,
+        quoted: ref.quoted,
+        ...(ref.end === undefined ? {} : { end: ref.end + text.length }),
+      });
+    text += word.text;
+    if (newline && !text.endsWith("\n")) text += "\n";
+  }
+  return {
+    text,
+    quoted: true,
+    redirect: "string",
+    raw: text,
+    ...(refs.length || outputAt.length ? { dynamic: true } : {}),
+    ...(refs.length ? { refs } : {}),
+    ...(outputAt.length ? { outputAt } : {}),
+  };
+}
+
 /**
  * The text bash's `echo -e` prints for `text`: \a \b \e \E \f \n \r \t
  * \v \\, \0nnn (octal), \xHH, \uHHHH and \UHHHHHHHH; \c ends the output.
@@ -1838,6 +1935,20 @@ function uncachedCandidates(words: ShellWord[]): EffectiveCommand[] {
           { name, args: words.slice(i + 1), ...folder, written: raw },
           context,
         );
+        // A program the check has no model of may run a later shell name
+        // with the words after it (`docker exec c sh -c …`, `xvfb-run env
+        // sh -c …`): that call is read too (task 00dfd2b1). A program that
+        // only reads prints the words.
+        if (!READ_ONLY_PROGRAMS.has(name))
+          for (let j = i + 1; j < words.length && !cut; j++) {
+            const later = words[j];
+            if (later.redirect || later.dynamic) continue;
+            const slash = later.text.lastIndexOf("/");
+            if (
+              SHELL_COMMANDS.includes(programName(later.text.slice(slash + 1)))
+            )
+              visit(j, { ...context, child: true });
+          }
         return;
       }
       if (shell) listed({ name, args: words.slice(i + 1) }, context);
@@ -1878,7 +1989,22 @@ function uncachedCandidates(words: ShellWord[]): EffectiveCommand[] {
 }
 
 /** A command line a command runs, and the indices of the args that hold it. */
-export type Payload = { text: string; at: number[] };
+export type Payload = {
+  text: string;
+  at: number[];
+  /** A line a runner runs from its words (task 00dfd2b1): tmux, ssh, at
+   *  and their kin. Its words are no code words, so an unknown one stays
+   *  refused as a word of the runner. */
+  runner?: true;
+  /** The folders the line runs in: the shell's, home, a folder word
+   *  (tmux -c DIR) or one the check does not know. Default: the shell's. */
+  folders?: readonly PayloadFolder[];
+  /** The line is the whole text of args[at[0]] as written: a fixed line
+   *  of the line goes back into that word (task 00dfd2b1). */
+  whole?: true;
+};
+
+export type PayloadFolder = "shell" | "home" | "unknown" | ShellWord;
 
 /** `trap LINE SIGNAL…` runs LINE; `trap - SIGNAL` and `trap SIGNAL` reset. */
 export function trapPayload(args: ShellWord[]): Payload[] {

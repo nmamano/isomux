@@ -1,9 +1,10 @@
-// The programs the safety check knows only read, and how it reads the words
-// of every other program (task 024ad5ad): a program off the read list and
-// with no grammar of its own counts as one that can write (unlistedWriter in
-// safety-policy-programs.ts). This module holds the list and the parts of
-// such a call the check can still read: where its options end, where an
-// interpreter's script data starts, and the git words it knows.
+// How the safety check reads the words of a program it does not know to
+// only read (task 024ad5ad): a program off the read list
+// (safety-policy-read-only.ts) and with no grammar of its own counts as one
+// that can write (unlistedWriter in safety-policy-programs.ts). This module
+// holds the parts of such a call the check can still read: where its
+// options end, where an interpreter's script data starts, the git words it
+// knows, and the paths inside a word's text.
 
 import {
   ASSIGNMENT,
@@ -14,149 +15,12 @@ import {
   type ShellWord,
 } from "./safety-policy-shell.ts";
 import { COMMAND_KEYWORDS } from "./shell-wrappers.ts";
+import { READ_ONLY_PROGRAMS } from "./safety-policy-read-only.ts";
+import { ISOMUX_DIR, STATE_PATH_VARIABLES } from "./safety-policy-core.ts";
+import { tmuxOptionValues } from "./safety-policy-runners.ts";
+import { basename } from "path";
 
-/**
- * Programs that write no file and run no other program through their words,
- * on GNU, BSD (macOS) and busybox, so a word the check cannot read adds no
- * write there. Left out on purpose: less (-o, --log-file), bat (--pager,
- * `bat cache --build --target`), base64 (macOS -o), file (-C), tree (-o),
- * hostname (sets the name), hash (-p binds a name to any program), history
- * (-w FILE), enable (-f LIB) and fc (runs an editor). rg is on it only
- * without the options that run a program (readerRuns).
- */
-export const READ_ONLY_PROGRAMS: ReadonlySet<string> = new Set([
-  // Builtins that write no file. eval, trap, source, command, builtin,
-  // exec, mapfile -C, compgen -C and complete -C keep their own checks of
-  // the lines they run.
-  "cd",
-  "pushd",
-  "popd",
-  "dirs",
-  "echo",
-  "printf",
-  "test",
-  "[",
-  "[[",
-  "true",
-  "false",
-  ":",
-  "export",
-  "declare",
-  "local",
-  "readonly",
-  "typeset",
-  "unset",
-  "set",
-  "shift",
-  "return",
-  "exit",
-  "break",
-  "continue",
-  "wait",
-  "jobs",
-  "read",
-  "mapfile",
-  "readarray",
-  "getopts",
-  "let",
-  "shopt",
-  "umask",
-  "ulimit",
-  "type",
-  "alias",
-  "unalias",
-  "disown",
-  "bg",
-  "fg",
-  "times",
-  "caller",
-  "help",
-  "compgen",
-  "complete",
-  "kill",
-  "eval",
-  "trap",
-  "source",
-  ".",
-  // Keywords the parser reads as a command name: their words are a loop's
-  // list, a case word or a name, none of them written.
-  "for",
-  "select",
-  "case",
-  "function",
-  "coproc",
-  // Readers.
-  "cat",
-  "head",
-  "tail",
-  "tac",
-  "nl",
-  "cut",
-  "od",
-  "hexdump",
-  "strings",
-  "grep",
-  "egrep",
-  "fgrep",
-  "rgrep",
-  "zgrep",
-  "zegrep",
-  "zfgrep",
-  "zcat",
-  "gzcat",
-  "bzcat",
-  "xzcat",
-  "lzcat",
-  "zstdcat",
-  "rg",
-  "ag",
-  "ls",
-  "wc",
-  "jq",
-  "stat",
-  "du",
-  "df",
-  "diff",
-  "cmp",
-  "comm",
-  "basename",
-  "dirname",
-  "realpath",
-  "readlink",
-  "pwd",
-  "tr",
-  "column",
-  "paste",
-  "fold",
-  "expand",
-  "unexpand",
-  "rev",
-  "seq",
-  "sleep",
-  "date",
-  "id",
-  "whoami",
-  "uname",
-  "nproc",
-  "printenv",
-  "tty",
-  "yes",
-  "ps",
-  "pgrep",
-  "pidof",
-  "lsof",
-  "free",
-  "uptime",
-  "which",
-  "md5sum",
-  "sha1sum",
-  "sha224sum",
-  "sha256sum",
-  "sha384sum",
-  "sha512sum",
-  "b2sum",
-  "cksum",
-]);
+export { READ_ONLY_PROGRAMS };
 
 /** The folders a program named by a path may be in and still be the
  *  program the read list means: `./cat` or `/tmp/x/cat` can be anything. */
@@ -558,6 +422,11 @@ export function optionValues(
   args: ShellWord[],
 ): Map<number, ValueKind> {
   const out = new Map<number, ValueKind>();
+  // tmux: a target, a name, a folder, a format (task 00dfd2b1).
+  if (name === "tmux" || name === "byobu" || name === "byobu-tmux") {
+    for (const k of tmuxOptionValues(args)) out.set(k, "read");
+    return out;
+  }
   let k = name === "git" ? gitCall(args).subcommand + 1 : 0;
   for (; k + 1 < args.length; k++) {
     if (args[k].text === "--" && !args[k].dynamic) break;
@@ -1254,4 +1123,36 @@ export function lineCalls(
     for (const call of every(nodes.slice(found.end + 1)))
       if (literalText(nameWord(call)) === found.name) mark(call, found.name);
   }
+}
+
+/**
+ * The paths inside the text of a word of an unlisted program (task
+ * 00dfd2b1): the program may hand the text to a shell, which removes its
+ * quotes and backslashes and splits it at its delimiters. Each piece that
+ * starts with ~ (any user's: home), $HOME or / is a path; a piece that
+ * starts with a name Isomux sets to a state path is one; a relative piece
+ * with a segment named as the state root is read from the shell folder and
+ * from home, where an inner shell often starts. Other pieces are not
+ * paths the check reads.
+ */
+export function embeddedPaths(text: string): string[] {
+  const names = new Set([".isomux", basename(ISOMUX_DIR)]);
+  const plain = text
+    .replace(/['"`\\]/g, "")
+    .replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, "$$$1")
+    .replace(/\$HOME(?![A-Za-z0-9_])/g, "~");
+  const out: string[] = [];
+  for (const piece of plain.split(/[\s;|&()<>=:,{}]+/)) {
+    if (!piece) continue;
+    const variable = /^\$([A-Za-z_][A-Za-z0-9_]*)/.exec(piece);
+    if (variable) {
+      if (STATE_PATH_VARIABLES.includes(variable[1])) out.push(piece);
+      continue;
+    }
+    if (piece.startsWith("~")) out.push(piece.replace(/^~[^/]*/, "~"));
+    else if (piece.startsWith("/")) out.push(piece);
+    else if (piece.split("/").some((segment) => names.has(segment)))
+      out.push(piece, `~/${piece}`);
+  }
+  return out;
 }

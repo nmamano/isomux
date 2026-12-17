@@ -398,12 +398,15 @@ describe("a positional or special parameter in a write target", () => {
     expect(reason(command)).toBe(unknownWord);
   });
 
-  // The same word in a payload: the refusal offers `--` before the word,
-  // and shows no line (task fbfeac7f).
+  // The same word in a payload: the refusal offers `--` before the word
+  // (task fbfeac7f), and the fixed line goes back into the payload word
+  // (task 00dfd2b1).
   it("denies a parameter in a payload that can be an option", () => {
     const command = "bash -c 'cp \"$1\" ~/.isomux x' _ -t";
     expect(reason(command)).toBe(reason('read u; curl -s "$u"'));
-    expect(fixOf(command, { cwd: home })).toBeUndefined();
+    expect(fixOf(command, { cwd: home })).toBe(
+      "bash -c 'cp -- \"$1\" ~/.isomux x' _ -t",
+    );
   });
 
   it.each([
@@ -1699,11 +1702,17 @@ describe("a refusal's fixed line", () => {
     ['read f; perl -pe 1 -- "$f"', "perl -pe 1 -- /tmp/t-x/in"],
     // mv removes its source.
     ['read f; mv -- "$f" /tmp/x', "mv -- /tmp/t-x/in /tmp/x"],
-    // A word in a payload.
-    ["bash -c 'read f; cp \"$f\" /tmp/x'", "bash -c 'cp /tmp/t-x/in /tmp/x'"],
   ])("refuses %p with no fixed line", (command, literal) => {
     expect(decide(literal, at).decision).toBe("allow");
     expect(fixOf(command)).toBeUndefined();
+  });
+
+  // A word in a payload: the fixed line of the payload goes back into its
+  // word (task 00dfd2b1), and the check allows it (fixOf).
+  it("refuses a payload word that can be an option with the outer fixed line", () => {
+    expect(fixOf("bash -c 'read f; cp \"$f\" /tmp/x'")).toBe(
+      "bash -c 'read f; cp -- \"$f\" /tmp/x'",
+    );
   });
 
   // abc8ea04: sort, shuf and wget write through options, as their literal

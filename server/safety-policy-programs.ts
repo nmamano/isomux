@@ -46,7 +46,9 @@ import {
   readOperand,
   unlistedEnd,
   unlistedParts,
+  embeddedPaths,
 } from "./safety-policy-unlisted.ts";
+import { runnerLineWords } from "./safety-policy-runners.ts";
 import { gitApplyWrites } from "./safety-policy-scripted.ts";
 import {
   belowDirectory,
@@ -1889,11 +1891,27 @@ const holds = (word: ShellWord) =>
 function unlistedTargets(command: EffectiveCommand): ShellWord[] {
   const { args, end, data, ended, reads, values } = unlistedLayout(command);
   const out: ShellWord[] = [];
+  // The words a runner runs as a whole line: the check reads the line.
+  const lines = runnerLineWords(command);
   args.forEach((word, k) => {
     if (k === end || data(k) || reads.has(k)) return;
     // A revision or a path a git command that only reads takes, ffprobe's
     // input.
     if (readOperand(command.name, args, k)) return;
+    // A path inside the word's text, which the program may give a shell
+    // (task 00dfd2b1).
+    if (!lines.has(command.args.indexOf(word)))
+      for (const piece of embeddedPaths(word.text))
+        out.push({
+          text: piece,
+          quoted: true,
+          possible: "part",
+          ended: true,
+          // A glob piece may match any name it fits.
+          ...(piece.startsWith("$") || /[*?[\]]/.test(piece)
+            ? { dynamic: true }
+            : {}),
+        });
     // Each piece of a filter graph may name a file. A graph with a value
     // the check does not know is refused as a word it cannot read
     // (unlistedGraph); a known value is read in each word list.

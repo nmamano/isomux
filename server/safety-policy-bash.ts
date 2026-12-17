@@ -106,6 +106,12 @@ import {
 } from "./safety-policy-programs.ts";
 import { quotedThroughout, quotedWord } from "./safety-policy-quoting.ts";
 import {
+  runnerCode,
+  runnerOperands,
+  screenCode,
+  singleQuoted,
+} from "./safety-policy-runners.ts";
+import {
   collectCommands,
   commandLines,
   commandPayloads,
@@ -119,7 +125,6 @@ import {
   shellFirstOperandFixed,
   shellInvocation,
   shellInvocations,
-  shellPayloads,
   takeFindRuns,
   takeXargsRuns,
   xargsRunLists,
@@ -517,6 +522,18 @@ function denyCodeOption(option: string, command: string): PolicyDecision {
   );
 }
 
+/** Text a runner reads as commands in a grammar Isomux does not read: a
+ *  makefile, a screenrc or an ssh config on the line, perl in a parallel
+ *  replacement string, a tmux format as a command (task 00dfd2b1). */
+function denyRunnerText(word: string, command: string): PolicyDecision {
+  return deny(
+    `BLOCKED by Isomux safety hooks\n\n` +
+      `Reason: Isomux cannot read the commands this text makes \`${command}\` run.\n\n` +
+      `Bash word: ${word} (in \`${command}\`)\n\n` +
+      `Tell the member which word Isomux refused. Write the text to a file and pass that file instead, or do that step without it.`,
+  );
+}
+
 /** A write a program may make to any path because of one option or mode
  *  (task 62ca8f2b): the reason names it and tells how to write below a
  *  known folder. */
@@ -617,6 +634,10 @@ function shellWriteFlow(
   inheritedCdSearch = false,
   inheritedVariables?: Variables,
   runBudget: FindBudget = findBudget(),
+  // The line is the whole text of one word of the line above: a refusal
+  // may rewrite its words, and the caller puts the fixed line back into
+  // that word (task 00dfd2b1).
+  fixable = false,
 ): { decision: PolicyDecision | null; flow: DirectoryFlow } {
   // CDPATH and cdable_vars can send a relative cd anywhere, so with either
   // named on the line such a cd leaves the directory unresolved.
@@ -634,7 +655,7 @@ function shellWriteFlow(
   const editable = new Set<ShellWord>();
   let same = 0;
   while (same < stripped.length && stripped[same] === command[same]) same++;
-  if (depth === 0)
+  if (depth === 0 || fixable)
     for (const token of syntax)
       if ("words" in token)
         for (const word of token.words)
@@ -658,6 +679,31 @@ function shellWriteFlow(
       start = first[0];
     }
     return command.slice(0, start) + fixed + command.slice(span[1]);
+  };
+  // A refusal from a line this line runs: its fixed line, if any, goes
+  // back into the word that holds the whole line, single-quoted, and the
+  // refusal shows the outer line. Any other inner fixed line is dropped:
+  // it is not a line of this command (task 00dfd2b1).
+  const outerFix = (
+    inner: PolicyDecision,
+    word: ShellWord | undefined,
+  ): PolicyDecision => {
+    const fix = lineFixes.get(inner);
+    if (!fix) return inner;
+    const outer = { ...inner };
+    const line = word ? rewrite(word, singleQuoted(fix.line)) : null;
+    if (line !== null) {
+      const second =
+        fix.second === undefined
+          ? null
+          : rewrite(word!, singleQuoted(fix.second));
+      lineFixes.set(outer, {
+        line,
+        shown: fix.shown,
+        ...(second !== null ? { second } : {}),
+      });
+    }
+    return outer;
   };
   // The line with the words `moved` taken from their places and put, with
   // the end of options `marker` after them, right before `word`, or null
@@ -1459,6 +1505,16 @@ function shellWriteFlow(
         );
     const code = decision ? null : codeOption(candidate);
     if (code) decision = denyCodeOption(code, candidate.name);
+    const text = decision
+      ? null
+      : (runnerCode(
+          candidate,
+          words?.slice(0, words.length - candidate.args.length - 1),
+        ) ??
+        (candidate.wrapper && candidate.name === "screen"
+          ? screenCode(candidate.args)
+          : null));
+    if (text) decision = denyRunnerText(text, candidate.name);
     if (!decision && candidate.name === "sqlite3") {
       const refusal = sqliteRefusal(candidate.args);
       if (refusal?.why === "archive") decision = denySqliteArchive();
@@ -1543,20 +1599,39 @@ function shellWriteFlow(
       const sameShell = ["eval", "trap", "mapfile", "readarray"].includes(
         candidate.name,
       );
-      for (const payload of shellPayloads(candidate, variables)) {
-        const nested = shellWriteFlow(
-          payload,
-          initialCwd,
-          shell,
-          depth + 1,
-          directories,
-          cdSearch,
-          sameShell ? variables : childVariables(variables),
-          runBudget,
-        );
-        if (nested.decision) decision = nested.decision;
-        flows.push(nested.flow);
-      }
+      for (const payload of commandPayloads(candidate, variables))
+        for (const folder of payload.folders ?? ["shell"]) {
+          // A runner's line may run in home or in a folder it names.
+          const runIn: DirectorySet =
+            folder === "shell"
+              ? directories
+              : folder === "unknown" ||
+                  (folder !== "home" && dynamicDirectoryTarget(folder))
+                ? new Set([UNKNOWN_DIRECTORY])
+                : new Set(
+                    resolveDirectory(
+                      folder === "home" ? "~" : folder.text,
+                      directories,
+                    ),
+                  );
+          const nested = shellWriteFlow(
+            payload.text,
+            initialCwd,
+            shell,
+            depth + 1,
+            runIn,
+            cdSearch,
+            sameShell ? variables : childVariables(variables),
+            runBudget,
+            Boolean(payload.whole),
+          );
+          if (nested.decision)
+            decision = outerFix(
+              nested.decision,
+              payload.whole ? candidate.args[payload.at[0]] : undefined,
+            );
+          flows.push(nested.flow);
+        }
     }
     return flows;
   };
@@ -1983,11 +2058,21 @@ function shellWriteFlow(
     // payload. Unknown code is not covered, as a script is not.
     const codeWords = new Set<number>();
     const notCode: number[] = [];
+    // The words that hold text of a line a runner runs, and the runner: a
+    // value the check does not know there is code no reading can check,
+    // and no rewrite makes it known (task 00dfd2b1).
+    const runnerWords = new Map<number, string>();
     for (const candidate of commandCandidates(words)) {
       const start = words.length - candidate.args.length;
       codeWords.add(start - 1);
-      for (const payload of commandPayloads(candidate))
-        for (const k of payload.at) codeWords.add(start + k);
+      // A runner's line is no code word: an unknown word there stays
+      // refused as a word of the runner (task 00dfd2b1).
+      for (const payload of commandPayloads(candidate, variables))
+        for (const k of payload.at)
+          if (!payload.runner) codeWords.add(start + k);
+          else runnerWords.set(start + k, candidate.name);
+      for (const k of runnerOperands(candidate))
+        runnerWords.set(start + k, candidate.name);
       // An unknown first operand of a shell may be an option: then a later
       // word is the code, and it is no code word itself.
       if (POSIX_SHELLS.includes(candidate.name)) {
@@ -2007,7 +2092,17 @@ function shellWriteFlow(
       for (const word of candidate.args)
         if (unlistedGraph(candidate, word)) graphs.add(word);
     }
+    const unknownText = (word: ShellWord): boolean => {
+      if (word.outputAt?.length) return true;
+      if (!word.refs?.length) return false;
+      const { unresolvable, unknownValue } = expandWord(word, variables);
+      return unresolvable || unknownValue;
+    };
+    const runnerUnknown: { word: ShellWord; name: string }[] = [];
     const alternatives = words.map((word, index): ShellWord[][] => {
+      const runner = runnerWords.get(index);
+      if (runner !== undefined && unknownText(word))
+        runnerUnknown.push({ word, name: runner });
       // Stdin text is no argument; a shell's stdin script is code.
       if (index < firstWord || word.redirect === "string") return [[word]];
       const code = codeWords.has(index);
@@ -2109,6 +2204,13 @@ function shellWriteFlow(
       // which the check then reads again: -ss "$t" counts once.
       advice = dropReadWords(words, [...unknown], firstWord);
     } else advice = dropReadWords(words, unknown, firstWord);
+    // In a runner's line, -- before a word is a word of the line, not the
+    // runner's end of options (`parallel gzip ::: -- "$f"` runs `gzip
+    // --`): such a word shows no fix that moves it after one.
+    for (const k of runnerWords.keys()) {
+      const kind = advice.get(words[k])?.kind;
+      if (kind === "dash" || kind === "move") advice.delete(words[k]);
+    }
     // Each word list bash may make, when there are at most the cap.
     const expandedLists = (): ShellWord[][] | null => {
       if (combinations > VARIABLE_VALUE_CAP) return null;
@@ -2126,6 +2228,10 @@ function shellWriteFlow(
           );
       return lists;
     };
+    if (runnerUnknown.length) {
+      decision = denyUnknownWord(runnerUnknown[0].word, runnerUnknown[0].name);
+      return;
+    }
     if (unknown.length) {
       // A name word with an expansion may name any command. A command
       // whose writes the hook reads from its words may write through an

@@ -7,7 +7,7 @@
 import { type AgentAccess } from "../shared/agent-access.ts";
 import { readFileSync } from "fs";
 import { homedir } from "os";
-import { isAbsolute, resolve } from "path";
+import { isAbsolute, posix, resolve } from "path";
 import { STATE_ROOT } from "./config.ts";
 import { officeUnitFromCgroup, unitPrefixFor } from "./office-units.ts";
 import { AGENT_ROOT, AGENT_ROOT_IS_DEFAULT } from "./split/roots.ts";
@@ -153,12 +153,16 @@ export function resolvePath(
   cwd: unknown,
   home: string = homedir(),
 ): string | null {
-  if (filePath === "~/.isomux") return ISOMUX_DIR;
-  if (filePath.startsWith("~/.isomux/")) {
-    return resolve(ISOMUX_DIR, filePath.slice("~/.isomux/".length));
+  if (filePath === "~" || filePath.startsWith("~/")) {
+    // bash keeps each / of ~//x: the rest is below home all the same.
+    // The rest is normalized first: ~/./.isomux is ~/.isomux.
+    const rest = posix
+      .normalize(filePath.slice(1).replace(/^\/+/, "") || ".")
+      .replace(/^\.(?:\/|$)/, "");
+    if (rest === ".isomux" || rest.startsWith(".isomux/"))
+      return resolve(ISOMUX_DIR, `./${rest.slice(".isomux".length)}`);
+    return resolve(home, `./${rest}`);
   }
-  if (filePath.startsWith("~/")) return resolve(home, filePath.slice(2));
-  if (filePath === "~") return resolve(home);
   const base = isAbsolute(filePath) ? "/" : policyCwd(cwd);
   if (!base) return null;
   const resolvedPath = resolve(base, filePath);

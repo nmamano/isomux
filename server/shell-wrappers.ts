@@ -236,6 +236,9 @@ export type WrapperSpec = {
   longFlag?: readonly string[];
   /** False for a program that reads only full long names. */
   prefixes?: false;
+  /** Single-dash options of more than one letter, read as whole words
+   *  before any cluster (screen -Logfile FILE, screen -ls). */
+  whole?: { flag?: readonly string[]; value?: readonly string[] };
   /** `-5`: a number is an option (nice's old adjustment form). */
   numeric?: true;
   /** An option word the grammar does not know is an operand (faketime). */
@@ -875,6 +878,92 @@ export const WRAPPERS: Record<string, WrapperSpec> = {
     ],
     chdir: ["--working-directory"],
   },
+  // dbus-run-session [--config-file=F] [--dbus-daemon=BINARY] [--] CMD
+  // (task 00dfd2b1, with the runners below).
+  "dbus-run-session": {
+    longValue: ["config-file", "dbus-daemon"],
+    longFlag: ["help", "version"],
+    prefixes: false,
+  },
+  "dbus-launch": {
+    longValue: ["autolaunch", "config-file"],
+    longFlag: [
+      "version",
+      "help",
+      "sh-syntax",
+      "csh-syntax",
+      "auto-syntax",
+      "binary-syntax",
+      "close-stderr",
+      "exit-with-session",
+    ],
+    prefixes: false,
+  },
+  // screen [options] [CMD]: -X sends the rest as a screen command, which
+  // commandPayloads reads (screen's exec and screen commands run a
+  // command, so the walk reads the rest as one too). -ls, -list and -wipe
+  // only list sessions.
+  screen: {
+    shortValue: "cehpsStT",
+    shortFlag: "46aAdDfiLlmOqrRUvwxX",
+    whole: {
+      flag: ["-ls", "-list", "-wipe", "-fn", "-fa", "-ln", "-version"],
+      value: ["-Logfile"],
+    },
+    prefixes: false,
+    report: true,
+    noCommand: ["-ls", "-list", "-wipe", "-version", "-v"],
+    writes: ["-Logfile"],
+  },
+  // entr [-acdnprsz] CMD: with -s, CMD is a line a shell runs
+  // (commandPayloads), and /_ is each file of its stdin list.
+  entr: { shortFlag: "acdnprsz", prefixes: false, report: true },
+  "systemd-inhibit": {
+    longValue: ["what", "who", "why", "mode"],
+    longFlag: [
+      "list",
+      "no-pager",
+      "no-legend",
+      "no-ask-password",
+      "help",
+      "version",
+    ],
+    noCommand: ["--list"],
+  },
+  "xvfb-run": {
+    shortValue: "efnpsw",
+    shortFlag: "adhl",
+    longValue: [
+      "error-file",
+      "auth-file",
+      "server-num",
+      "xauth-protocol",
+      "server-args",
+      "wait",
+    ],
+    longFlag: ["auto-servernum", "auto-display", "help", "listen-tcp"],
+    writes: ["-e", "-f", "--error-file", "--auth-file"],
+  },
+  "ssh-agent": {
+    shortValue: "aEOPt",
+    shortFlag: "csDdk",
+    prefixes: false,
+    noCommand: ["-k"],
+  },
+  // dtach -c|-A|-n|-N SOCKET [-Ez] [-e CHAR] [-r METHOD] CMD; -a and -p
+  // attach to a session.
+  dtach: {
+    shortValue: "cAnNaper",
+    shortFlag: "Ez",
+    prefixes: false,
+    noCommand: ["-a", "-p"],
+  },
+  abduco: {
+    shortValue: "cnAae",
+    shortFlag: "flpqrv",
+    prefixes: false,
+    noCommand: ["-a"],
+  },
   // busybox APPLET: the next word is the command. toybox and uutils
   // coreutils are multicall programs too.
   busybox: { prefixes: false },
@@ -924,10 +1013,13 @@ export function wrapperSpecErrors(
         ? [...(spec.longValue ?? []), ...(spec.longFlag ?? [])].includes(
             name.slice(2),
           )
-        : name.length === 2 &&
-          [spec.shortValue, spec.shortFlag, spec.shortOptional].some((set) =>
-            set?.includes(name[1]),
-          );
+        : [...(spec.whole?.flag ?? []), ...(spec.whole?.value ?? [])].includes(
+            name,
+          ) ||
+          (name.length === 2 &&
+            [spec.shortValue, spec.shortFlag, spec.shortOptional].some((set) =>
+              set?.includes(name[1]),
+            ));
     for (const role of [
       "writes",
       "payload",

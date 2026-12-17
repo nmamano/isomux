@@ -49,6 +49,12 @@ import { quotedThroughout } from "./safety-policy-quoting.ts";
 import { type XargsOption, xargsRuns } from "./xargs-input.ts";
 import { readerRuns } from "./safety-policy-unlisted.ts";
 import {
+  descriptorPath,
+  folderPrefix,
+  runnerPayloads,
+  wrapperRunnerPayloads,
+} from "./safety-policy-runners.ts";
+import {
   gitCallRefusal,
   gitPayloads,
   envVariables,
@@ -215,7 +221,9 @@ export function shellDataStart(name: string, args: ShellWord[]): number | null {
  *   command and watch's words, joined;
  * - an awk program's literal command lines (system, print |, | getline);
  * - a perl -n loop operand that opens a command (`cmd|`, `|cmd`);
- * - a git config value, alias or argument that runs a command (gitPayloads).
+ * - a git config value, alias or argument that runs a command (gitPayloads);
+ * - the lines a runner runs from its words: tmux, ssh, at, crontab,
+ *   parallel and their kin, screen -X and entr (runnerPayloads).
  */
 export function commandPayloads(
   cmd: EffectiveCommand,
@@ -253,6 +261,10 @@ export function commandPayloads(
   if (cmd.name === "perl") return perlOpens(args).commands;
   if (cmd.name === "rsync") return rsyncPayloads(args);
   if (cmd.name === "git") return gitPayloads(args, variables);
+  if (!cmd.wrapper) {
+    const lines = runnerPayloads(cmd, variables);
+    if (lines.length) return lines;
+  }
   const runs = readerRuns(cmd.name, args);
   if (runs.length) return readerRunPayloads(cmd.name, args, runs);
   const spec = WRAPPERS[cmd.name];
@@ -280,6 +292,7 @@ export function commandPayloads(
   if (cmd.name === "pee" || cmd.name === "mispipe")
     for (const word of operands)
       payloads.push({ text: word.text, at: [args.indexOf(word)] });
+  payloads.push(...wrapperRunnerPayloads(cmd));
   if (cmd.name === "watch" && operands.length)
     payloads.push({
       text: operands.map((w) => w.text).join(" "),
@@ -831,7 +844,7 @@ function shellCommandPayloads(
   for (const call of shellInvocations(args)) {
     if (call.command) {
       if (call.first !== -1)
-        add([{ text: args[call.first].text, at: [call.first] }]);
+        add([{ text: args[call.first].text, at: [call.first], whole: true }]);
     } else if (!call.stdin && call.first !== -1)
       add(scriptPayloads(args, call.first, variables));
     else
@@ -888,11 +901,6 @@ function legacyShellPayloads(
   return payloads;
 }
 
-// A path that reads a descriptor of the shell. Any descriptor: the parser
-// drops the number of `3<<<`, so each here-string may be the one read.
-const DESCRIPTOR_PATH =
-  /^\/dev\/(?:stdin|fd\/\d+)$|^\/proc\/(?:self|thread-self|\d+|\$\$)\/fd\/\d+$/;
-
 /**
  * The script a script file operand (args[file]) of source, `.` or a shell
  * holds, when the line gives its text: a descriptor path reads each
@@ -920,7 +928,9 @@ function scriptPayloads(
     }
     return texts.map((text) => ({ text, at: [file] }));
   }
-  if (!DESCRIPTOR_PATH.test(word.text)) return [];
+  // Any descriptor: the parser drops the number of `3<<<`, so each
+  // here-string may be the one read.
+  if (!descriptorPath(word.text)) return [];
   const payloads: Payload[] = [];
   args.forEach((arg, i) => {
     if (arg.redirect === "string") payloads.push({ text: arg.text, at: [i] });
@@ -928,12 +938,17 @@ function scriptPayloads(
   return payloads;
 }
 
-/** The command lines a command runs (commandPayloads), as text. */
+/** The command lines a command runs (commandPayloads), as text: a line
+ *  that runs in another folder starts with a cd there. */
 export function shellPayloads(
   cmd: EffectiveCommand,
   variables?: Variables,
 ): string[] {
-  return commandPayloads(cmd, variables).map((payload) => payload.text);
+  return commandPayloads(cmd, variables).flatMap((payload) =>
+    (payload.folders ?? ["shell"]).map(
+      (folder) => folderPrefix(folder) + payload.text,
+    ),
+  );
 }
 // The find runs one shell line may expand to, across nested finds and bash -c
 // payloads, and the text of their words: every check parses each run again.
