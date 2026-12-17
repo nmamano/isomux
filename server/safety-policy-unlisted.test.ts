@@ -56,8 +56,6 @@ describe("a program off the read list may write each literal operand", () => {
   it.each([
     // The task's lines and the corpus shapes.
     ["ffmpeg -i /tmp/t-x/v.mp4 ~/.isomux/o.png", atRepo],
-    // ffprobe reads only an -i value as its input.
-    ["ffprobe ~/.isomux/apps/data/v.mp4", atRepo],
     ["cd ~/.isomux && git log", atRepo],
     ["cd ~/.isomux/apps && prettier --check x.ts", atRepo],
     // Each place of an operand: a plain one, after --, the value of a
@@ -101,7 +99,8 @@ describe("a program off the read list may write each literal operand", () => {
     // write nothing, and git status is not a path.
     'read W; cd "$W" && git status',
     'read W; cd "$W" && prog x/y',
-    // An input of ffmpeg and ffprobe only reads.
+    // An input of ffmpeg and ffprobe only reads (an ffprobe operand too:
+    // safety-policy-unlisted-fixes.test.ts).
     "ffmpeg -i ~/.isomux/apps/data/v.mp4 o.png",
     "ffprobe -i ~/.isomux/apps/data/v.mp4",
     // Unprotected literals.
@@ -298,17 +297,16 @@ describe("a word the hook cannot read, in a program off the read list", () => {
     expect(decide(dash).decision).toBe("allow");
   });
 
-  // No fix line where neither -- nor a join keeps the meaning: a short or
-  // single-dash option's value (ffmpeg reads -- as a file name), and a git
+  // No fix line where neither -- nor a join keeps the meaning: a short
+  // option's value of a program with no table of its options, and a git
   // command that does not take --end-of-options as an end of options.
-  it.each([
-    'read t; ffmpeg -ss "$t" -i a.mp4 o.mp4',
-    "prog -o $(x) a",
-    "git rev-parse $(git merge-base main HEAD)",
-    'read b; git checkout "$b"',
-  ])("refuses %s with no fixed line", (command) => {
-    expect(fixOf(command)).toBeUndefined();
-  });
+  // (ffmpeg -ss and git rev-parse: safety-policy-unlisted-fixes.test.ts.)
+  it.each(["prog -o $(x) a", 'read b; git checkout "$b"'])(
+    "refuses %s with no fixed line",
+    (command) => {
+      expect(fixOf(command)).toBeUndefined();
+    },
+  );
 
   // A git name is no file: the advice for it does not suggest ./.
   it("does not suggest a path prefix for a git name", () => {

@@ -256,6 +256,10 @@ const ANY_NAME_SETTERS = ["eval", "source", "."];
 
 // Past this many values a name, or combinations a target, are unresolvable.
 export const VARIABLE_VALUE_CAP = 32;
+
+/** How many values a word may expand to when the check only looks for the
+ *  array elements it may name (assignWordArithmetic). */
+const NAME_WORD_CAP = 1024;
 // The payloads every check of one line reads, at every depth (eval, trap,
 // bash -c, callbacks), and their text; checkBashSafety adds 4 times the
 // line's length to the text. Each value of a payload that runs a payload is
@@ -603,6 +607,7 @@ function wordReferences(word: {
 export function expandVariables(
   word: { text: string; raw?: string; refs?: { at: number; end?: number }[] },
   variables: Variables,
+  cap = VARIABLE_VALUE_CAP,
 ): {
   state: boolean;
   unresolvable: boolean;
@@ -667,7 +672,7 @@ export function expandVariables(
             { text: operand, raws: [] },
             ...(operator![1] === "+" ? [{ text: "", raws: [] }] : values),
           ];
-    if (results.length * alternatives.length > VARIABLE_VALUE_CAP) {
+    if (results.length * alternatives.length > cap) {
       unresolvable = true;
       append(match[0]);
       continue;
@@ -684,7 +689,7 @@ export function expandVariables(
         }));
       }),
     );
-    if (results.length > VARIABLE_VALUE_CAP) unresolvable = true;
+    if (results.length > cap) unresolvable = true;
   }
   append(word.text.slice(last));
   return { state, unresolvable, unknown, expanded, results };
@@ -837,6 +842,7 @@ type ExpansionPiece = {
 export function expandWord(
   word: ShellWord,
   variables: Variables,
+  cap = VARIABLE_VALUE_CAP,
 ): {
   unresolvable: boolean;
   unknownValue: boolean;
@@ -957,7 +963,7 @@ export function expandWord(
             ? values
             : [...values, { text: operand, split }];
     }
-    if (results.length * alternatives.length > VARIABLE_VALUE_CAP) {
+    if (results.length * alternatives.length > cap) {
       unresolvable = true;
       literal(match[0]);
       continue;
@@ -1444,7 +1450,9 @@ export function collectVariables(
             assignArithmetic(part, false);
     }
     const names = lookup();
-    const expansion = expandVariables(word, names);
+    // A word with more known values than a word list holds names no
+    // element by that alone (`$l,$l` over a loop of 6; task 84e05fad).
+    const expansion = expandVariables(word, names, NAME_WORD_CAP);
     if (
       expansion.unresolvable ||
       (expansion.unknown && unknownMayNameElement(word.text, names))
@@ -1938,22 +1946,37 @@ export const BLOCK_PARTS = ["then", "else", "elif", "do", "!"];
  * assignments (not +=), or declare, typeset, export or readonly with NAME=w
  * words, at the top level (not in ( ), $( ), { }, a compound command or a
  * function), not after && or ||, and not a pipeline part or a background job.
- * A reference in a statement comes before the names it sets. Any other name
- * the line sets may still hold its value from before the line at a use.
+ * A reference in a statement comes before the names it sets. The variable of
+ * a for loop over literal words counts too where each mention of it is in
+ * the loop's body. Any other name the line sets may still hold its value
+ * from before the line at a use.
  */
 function alwaysSetFirst(syntax: ShellSyntax[]): Set<string> {
   const mentioned = new Set<string>();
   const safe = new Set<string>();
+  // The variables of for loops over literal words (the first mention of
+  // each): open, how many of its loops the walk is in; outside, a mention
+  // outside them, where it may hold its value from before the line.
+  const loops = new Map<string, { open: number; outside: boolean }>();
+  const mention = (name: string) => {
+    mentioned.add(name);
+    const body = loops.get(name);
+    if (body && body.open === 0) body.outside = true;
+  };
   // Every $NAME in a word's text counts, quoted or not: an eval or trap
   // line, or a shell's -c payload, reads it when it runs.
   const readWord = (word: ShellWord) => {
     for (const match of word.text.matchAll(VARIABLE_REFERENCE)) {
       const name = match[2] ?? match[3];
-      if (name) mentioned.add(name);
+      if (name) mention(name);
     }
   };
+  const operator = (other: ShellSyntax | undefined) =>
+    other && "operator" in other ? other.operator : undefined;
   const walk = (nodes: ShellSyntax[], nested: boolean) => {
     const blocks: string[] = [];
+    // The loop variable each open block sets (loops), or null.
+    const loopNames: (string | null)[] = [];
     let parens = 0;
     for (let n = 0; n < nodes.length; n++) {
       const node = nodes[n];
@@ -1968,20 +1991,49 @@ function alwaysSetFirst(syntax: ShellSyntax[]): Set<string> {
       for (const word of node.words) readWord(word);
       for (const body of node.arithmetic ?? [])
         for (const match of body.matchAll(/[A-Za-z_][A-Za-z0-9_]*/g))
-          mentioned.add(match[0]);
+          mention(match[0]);
       const words = node.words.filter((word) => !word.redirect);
+      const before = operator(nodes[n - 1]);
+      // `for NAME in WORD...` with literal words, NAME's first mention:
+      // NAME holds one of them in the body (task 84e05fad).
+      // The loop may follow `do`, `then` or the like: `do for f in a b`.
+      const at = words.findIndex(
+        (word) => word.quoted || !BLOCK_PARTS.includes(word.text),
+      );
+      const loop =
+        at !== -1 &&
+        words[at].text === "for" &&
+        !words[at].quoted &&
+        LITERAL_NAME.test(words[at + 1]?.text ?? "") &&
+        words[at + 2]?.text === "in" &&
+        words.length > at + 3 &&
+        words
+          .slice(at + 3)
+          .every(
+            (word) =>
+              (word.raw ?? word.text) === word.text &&
+              !/[$`*?[\]{}~]/.test(word.text),
+          )
+          ? words[at + 1].text
+          : null;
+      if (loop !== null && !mentioned.has(loop) && !loops.has(loop))
+        loops.set(loop, { open: 0, outside: false });
       let k = 0;
       for (; k < words.length && !words[k].quoted; k++) {
         const text = words[k].text;
-        if (BLOCK_OPENERS.includes(text) || text === "function")
+        if (BLOCK_OPENERS.includes(text) || text === "function") {
           blocks.push(text);
-        else if (BLOCK_CLOSERS.includes(text)) blocks.pop();
-        else if (!BLOCK_PARTS.includes(text)) break;
+          const body = k === at && loop !== null ? loops.get(loop) : undefined;
+          if (body) body.open++;
+          loopNames.push(body ? loop : null);
+        } else if (BLOCK_CLOSERS.includes(text)) {
+          blocks.pop();
+          const name = loopNames.pop();
+          const body = name ? loops.get(name) : undefined;
+          if (body) body.open--;
+        } else if (!BLOCK_PARTS.includes(text)) break;
       }
       const rest = words.slice(k);
-      const operator = (other: ShellSyntax | undefined) =>
-        other && "operator" in other ? other.operator : undefined;
-      const before = operator(nodes[n - 1]);
       const after = operator(nodes[n + 1]);
       // NAME=( ... ): the elements are read before NAME is set.
       const elements = nodes[n + 2];
@@ -2015,6 +2067,7 @@ function alwaysSetFirst(syntax: ShellSyntax[]): Set<string> {
     }
   };
   walk(syntax, false);
+  for (const [name, body] of loops) if (!body.outside) safe.add(name);
   return safe;
 }
 

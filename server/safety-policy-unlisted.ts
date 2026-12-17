@@ -231,38 +231,350 @@ export const READER_OPTION_VARIABLES: Record<string, readonly string[]> = {
 
 const GIT_MESSAGE = ["-m", "--message"];
 
-/** Options whose value a program only reads, whatever its text: ffmpeg and
- *  ffprobe take every -i value as an input, and a message (git commit -m,
- *  gh --body) is text. A git subcommand is keyed as `git <subcommand>`. */
-const READ_VALUE_OPTIONS: Record<string, readonly string[]> = {
-  ffmpeg: ["-i"],
-  ffprobe: ["-i"],
-  "git commit": [...GIT_MESSAGE, "-am", "-F", "--file"],
-  "git tag": [...GIT_MESSAGE, "-F", "--file"],
-  "git merge": GIT_MESSAGE,
-  "git stash": GIT_MESSAGE,
-  "git notes": GIT_MESSAGE,
-  gh: ["--body", "--title"],
+/** What an option takes as the next word: `read`, a value the program only
+ *  reads (text, a number, a time, an input), `write`, a value that may name
+ *  a file it writes, and `graph`, an ffmpeg filter graph, whose filters may
+ *  name files to write (metadata=mode=print:file=F). */
+type ValueKind = "read" | "write" | "graph";
+type ValueOptions = {
+  read?: readonly string[];
+  write?: readonly string[];
+  graph?: readonly string[];
 };
 
-/** The words an unlisted program reads as an option's input
- *  (READ_VALUE_OPTIONS), by their index in args. */
-export function readValues(name: string, args: ShellWord[]): Set<number> {
-  const from = name === "git" ? gitCall(args).subcommand : 0;
-  const key = name === "git" ? `git ${args[from]?.text}` : name;
-  const options = Object.hasOwn(READ_VALUE_OPTIONS, key)
-    ? READ_VALUE_OPTIONS[key]
-    : [];
-  const out = new Set<number>();
-  for (let k = from; k + 1 < args.length; k++)
-    if (options.includes(args[k].text) && !args[k].dynamic) out.add(++k);
+// The git commands that read revisions (git help on git 2.43).
+const GIT_LOG_VALUES: ValueOptions = {
+  read: [
+    "-n",
+    "--max-count",
+    "--skip",
+    "--author",
+    "--committer",
+    "--grep",
+    "--since",
+    "--until",
+    "--after",
+    "--before",
+    "-S",
+    "-G",
+    "-O",
+  ],
+  write: ["--output"],
+};
+const GIT_DIFF_VALUES: ValueOptions = {
+  read: ["-S", "-G", "-O"],
+  write: ["--output"],
+};
+
+/** The options of an unlisted program that take the next word as their
+ *  value (task 84e05fad), by program, or by `git <subcommand>` and
+ *  `gh <command> [<subcommand>]` where the same letter means another
+ *  option elsewhere (gh -w is --web in `gh pr view` and --workflow in
+ *  `gh run list`). ffmpeg, ffprobe and ffplay match a name before its
+ *  stream specifier (-frames:v). A message (git commit -m, gh --body) is
+ *  text, and ffmpeg, ffprobe and ffplay read every -i value as an input. */
+const VALUE_OPTIONS: Record<string, ValueOptions> = {
+  ffmpeg: {
+    read: [
+      "-i",
+      "-ss",
+      "-sseof",
+      "-t",
+      "-to",
+      "-itsoffset",
+      "-v",
+      "-loglevel",
+      "-r",
+      "-framerate",
+      "-s",
+      "-aspect",
+      "-c",
+      "-codec",
+      "-vcodec",
+      "-acodec",
+      "-b",
+      "-crf",
+      "-preset",
+      "-tune",
+      "-profile",
+      "-pix_fmt",
+      "-ar",
+      "-ac",
+      "-q",
+      "-qscale",
+      "-frames",
+      "-vframes",
+      "-aframes",
+      "-g",
+      "-map",
+      "-threads",
+      "-fps_mode",
+      "-vsync",
+      "-movflags",
+      "-start_number",
+      "-stream_loop",
+      "-loop",
+    ],
+    graph: ["-vf", "-af", "-filter", "-filter_complex", "-lavfi"],
+    write: ["-f", "-progress", "-passlogfile", "-vstats_file", "-sdp_file"],
+  },
+  ffprobe: {
+    read: [
+      "-i",
+      "-v",
+      "-loglevel",
+      "-show_entries",
+      "-of",
+      "-print_format",
+      "-select_streams",
+      "-read_intervals",
+    ],
+    write: ["-o", "-f"],
+  },
+  ffplay: {
+    read: ["-i", "-f", "-ss", "-t", "-v", "-loglevel", "-x", "-y"],
+    graph: ["-vf", "-af"],
+  },
+  "git commit": { read: [...GIT_MESSAGE, "-am", "-F", "--file"] },
+  "git tag": { read: [...GIT_MESSAGE, "-F", "--file"] },
+  "git merge": { read: GIT_MESSAGE },
+  "git stash": { read: GIT_MESSAGE },
+  "git notes": { read: GIT_MESSAGE },
+  "git log": GIT_LOG_VALUES,
+  "git show": GIT_LOG_VALUES,
+  "git whatchanged": GIT_LOG_VALUES,
+  "git rev-list": GIT_LOG_VALUES,
+  "git diff": GIT_DIFF_VALUES,
+  "git diff-tree": GIT_DIFF_VALUES,
+  "git grep": { read: ["-e", "-f", "-m", "--max-count"] },
+  "git cherry-pick": { read: ["-m", "--mainline"] },
+  "git blame": { read: ["-L"] },
+  "git archive": {
+    read: ["--format", "--prefix"],
+    write: ["-o", "--output"],
+  },
+  "git format-patch": {
+    read: ["-v", "--reroll-count", "--subject-prefix"],
+    write: ["-o", "--output-directory", "--output"],
+  },
+  gh: {
+    read: [
+      "--body",
+      "--title",
+      "-R",
+      "--repo",
+      "-q",
+      "--jq",
+      "-L",
+      "--limit",
+      "--json",
+      "-t",
+      "--template",
+    ],
+  },
+  "gh api": {
+    read: [
+      "-H",
+      "--header",
+      "-X",
+      "--method",
+      "-f",
+      "--raw-field",
+      "-F",
+      "--field",
+    ],
+  },
+  "gh run list": {
+    read: [
+      "-w",
+      "--workflow",
+      "-b",
+      "--branch",
+      "-s",
+      "--status",
+      "-u",
+      "--user",
+      "-e",
+      "--event",
+    ],
+  },
+  "gh run view": { read: ["-a", "--attempt", "-j", "--job"] },
+  "gh pr list": {
+    read: [
+      "-s",
+      "--state",
+      "-A",
+      "--author",
+      "-a",
+      "--assignee",
+      "-l",
+      "--label",
+      "-S",
+      "--search",
+      "-B",
+      "--base",
+      "-H",
+      "--head",
+    ],
+  },
+  "gh issue list": {
+    read: [
+      "-s",
+      "--state",
+      "-A",
+      "--author",
+      "-a",
+      "--assignee",
+      "-l",
+      "--label",
+      "-S",
+      "--search",
+      "-m",
+      "--milestone",
+    ],
+  },
+};
+
+/** The keys of a call in VALUE_OPTIONS and KNOWN_FLAGS, and the index of
+ *  its first word that may be an option: after git's subcommand, after
+ *  gh's command words. */
+function callKeys(
+  name: string,
+  args: ShellWord[],
+): { keys: string[]; from: number } {
+  if (name === "git") {
+    const { subcommand } = gitCall(args);
+    const sub = args[subcommand];
+    return {
+      keys: sub && !sub.dynamic ? ["git", `git ${sub.text}`] : ["git"],
+      from: subcommand + 1,
+    };
+  }
+  if (name === "gh") {
+    const keys = ["gh"];
+    let k = 0;
+    for (; k < 2 && k < args.length; k++) {
+      const word = args[k];
+      if (word.dynamic || word.text.startsWith("-")) break;
+      keys.push(`${keys.at(-1)} ${word.text}`);
+    }
+    return { keys, from: k };
+  }
+  return { keys: [optionProgram(name, args)], from: 0 };
+}
+
+/** The programs of the ffmpeg family: they read filter graphs. */
+const FF_PROGRAMS = ["ffmpeg", "ffprobe", "ffplay"];
+
+/** An option word as VALUE_OPTIONS names it: an ffmpeg-family program
+ *  without the stream specifier. */
+function optionName(name: string, text: string): string {
+  return FF_PROGRAMS.includes(name) ? text.split(":")[0] : text;
+}
+
+/** What the option word at k takes as the next word, by VALUE_OPTIONS:
+ *  "read", "write" or null (no value the check knows). */
+export function valueOption(
+  name: string,
+  args: ShellWord[],
+  k: number,
+): ValueKind | null {
+  const word = args[k];
+  if (!word || word.dynamic) return null;
+  return optionKind(name, args, word.text);
+}
+
+/** What an option, by its name, takes as its value (VALUE_OPTIONS). With
+ *  `-f lavfi`, an ffmpeg-family input is a filter graph. */
+export function optionKind(
+  name: string,
+  args: ShellWord[],
+  text: string,
+): ValueKind | null {
+  if (!text.startsWith("-")) return null;
+  const option = optionName(name, text);
+  if (option === "-i" && lavfi(name, args)) return "graph";
+  let kind: ValueKind | null = null;
+  for (const key of callKeys(name, args).keys) {
+    if (!Object.hasOwn(VALUE_OPTIONS, key)) continue;
+    const table = VALUE_OPTIONS[key];
+    if (table.write?.includes(option)) return "write";
+    if (table.graph?.includes(option)) return "graph";
+    if (table.read?.includes(option)) kind = "read";
+  }
+  return kind;
+}
+
+/** Whether an ffmpeg-family call reads a filter graph as an input
+ *  (`-f lavfi`; task 84e05fad). */
+export function lavfi(name: string, args: ShellWord[]): boolean {
+  return (
+    FF_PROGRAMS.includes(name) &&
+    args.some(
+      (word, k) =>
+        word.text === "-f" &&
+        !word.dynamic &&
+        (args[k + 1]?.dynamic || args[k + 1]?.text === "lavfi"),
+    )
+  );
+}
+
+/**
+ * The parts of an ffmpeg filter graph that may name a file (task
+ * 84e05fad): each piece between an unescaped = : , ; [ or ], with ffmpeg's
+ * '...' quotes and \ escapes removed. A filter takes a file as a named
+ * option (metadata file=F) or by its place (metadata's sixth), so each
+ * piece counts. ffmpeg skips the blanks at both ends of a name and a value
+ * (av_get_token), and a quote or an escape at one level of its parse does
+ * not keep them at the next, so each piece loses them.
+ */
+export function graphPieces(text: string): string[] {
+  const pieces: string[] = [];
+  let piece = "";
+  for (let k = 0; k < text.length; k++) {
+    const ch = text[k];
+    if (ch === "\\") piece += text[++k] ?? "";
+    else if (ch === "'") {
+      const end = text.indexOf("'", k + 1);
+      piece += end === -1 ? text.slice(k + 1) : text.slice(k + 1, end);
+      k = end === -1 ? text.length : end;
+    } else if ("=:,;[]".includes(ch)) {
+      pieces.push(piece);
+      piece = "";
+    } else piece += ch;
+  }
+  pieces.push(piece);
+  return pieces
+    .map((one) => one.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, ""))
+    .filter((one) => one !== "");
+}
+
+/** The words an unlisted program takes as an option's value
+ *  (VALUE_OPTIONS), by their index in args: the value of a read option
+ *  (read) or of a write option (write). No word after a literal -- is an
+ *  option. */
+export function optionValues(
+  name: string,
+  args: ShellWord[],
+): Map<number, ValueKind> {
+  const out = new Map<number, ValueKind>();
+  let k = name === "git" ? gitCall(args).subcommand + 1 : 0;
+  for (; k + 1 < args.length; k++) {
+    if (args[k].text === "--" && !args[k].dynamic) break;
+    const kind = valueOption(name, args, k);
+    if (kind) out.set(++k, kind);
+  }
   return out;
 }
+
+// Flags of the git commands that read revisions and diffs.
+const GIT_DIFF_FLAGS = ["-p", "-s", "-u", "-w", "-b", "-r", "-z", "-R"];
 
 /** Options of common programs that take no value (probed on each
  *  program), so an unknown word after one is an operand: its fix is the
  *  end of options, not a join (task 024ad5ad). Picked from the agent lines
- *  the check refuses most. */
+ *  the check refuses most. Keyed as VALUE_OPTIONS: -n is a count in git log
+ *  and a flag in git format-patch. */
 const KNOWN_FLAGS: Record<string, readonly string[]> = {
   prettier: ["--write", "--check", "--list-different", "--ignore-unknown"],
   git: [
@@ -275,7 +587,44 @@ const KNOWN_FLAGS: Record<string, readonly string[]> = {
     "--graph",
     "--cached",
     "--staged",
+    "-q",
   ],
+  "git log": GIT_DIFF_FLAGS,
+  "git show": GIT_DIFF_FLAGS,
+  "git whatchanged": GIT_DIFF_FLAGS,
+  "git diff": GIT_DIFF_FLAGS,
+  "git diff-tree": GIT_DIFF_FLAGS,
+  "git format-patch": ["-n", "-p", "-s", "-k", "-N"],
+  "git shortlog": ["-n", "-s", "-e", "-c"],
+  "git ls-tree": ["-r", "-d", "-t", "-z", "-l"],
+  "git cherry-pick": ["-n", "-x", "-s", "-e"],
+  "git describe": ["--tags", "--all", "--always", "--long", "--contains"],
+  "git cat-file": ["-e", "-p", "-s", "-t"],
+  ffprobe: [
+    "-hide_banner",
+    "-show_streams",
+    "-show_format",
+    "-show_frames",
+    "-show_packets",
+    "-show_chapters",
+    "-show_programs",
+    "-show_error",
+    "-show_data",
+    "-show_private_data",
+    "-count_frames",
+    "-count_packets",
+    "-pretty",
+    "-unit",
+    "-prefix",
+    "-sexagesimal",
+    "-byte_binary_prefix",
+    "-bitexact",
+  ],
+  "git grep": ["-n", "-E", "-F", "-P", "-i", "-l", "-L", "-w", "-I", "-h"],
+  "gh pr view": ["-w", "--web", "-c", "--comments"],
+  "gh issue view": ["-w", "--web", "-c", "--comments"],
+  "gh run view": ["-w", "--web", "-v", "--verbose", "--log", "--log-failed"],
+  "gh repo view": ["-w", "--web"],
 };
 
 /** The program whose options a call's words are: the package bunx and npx
@@ -288,17 +637,19 @@ function optionProgram(name: string, args: ShellWord[]): string {
   return first ? first.text.replace(/@[^/]*$/, "") : name;
 }
 
-/** Whether an option word is a flag that takes no value (KNOWN_FLAGS). */
+/** Whether an option word is a flag that takes no value: KNOWN_FLAGS, a
+ *  long option with its value joined, and git's -<n> and -U<n>. */
 export function knownFlag(
   name: string,
   args: ShellWord[],
   option: ShellWord,
 ): boolean {
-  const program = optionProgram(name, args);
-  return (
-    Object.hasOwn(KNOWN_FLAGS, program) &&
-    !option.dynamic &&
-    KNOWN_FLAGS[program].includes(option.text)
+  if (option.dynamic) return false;
+  const text = option.text;
+  if (/^--[^=]+=/.test(text)) return true;
+  if (name === "git" && /^-(?:U?\d+)$/.test(text)) return true;
+  return callKeys(name, args).keys.some(
+    (key) => Object.hasOwn(KNOWN_FLAGS, key) && KNOWN_FLAGS[key].includes(text),
   );
 }
 
@@ -315,18 +666,64 @@ export const GIT_GLOBAL_VALUE_OPTIONS = [
   "--super-prefix",
 ];
 
-/** The git subcommands that read `--end-of-options` as the end of their
- *  options and keep reading revisions after it (probed on git 2.43): -- would
- *  start pathspecs there. rev-parse prints it, checkout and branch refuse
- *  it. */
-const GIT_END_OF_OPTIONS = [
+/** The git subcommands that only read the words that are not options:
+ *  revisions, and paths they read (task 84e05fad). They write only through
+ *  an option (--output). */
+const GIT_READ_OPERANDS = [
   "log",
   "diff",
   "show",
   "rev-list",
   "merge-base",
   "cat-file",
+  "ls-tree",
+  "archive",
+  "shortlog",
+  "describe",
+  "name-rev",
+  "show-branch",
+  "diff-tree",
+  "whatchanged",
+  "format-patch",
 ];
+
+/** The git subcommands that read `--end-of-options` as the end of their
+ *  options and keep reading revisions after it (probed on git 2.43): -- would
+ *  start pathspecs there. rev-parse prints it, checkout and branch refuse
+ *  it, and range-diff and grep read it as an operand. */
+const GIT_END_OF_OPTIONS = [...GIT_READ_OPERANDS, "cherry-pick"];
+
+/** Whether the word at k of a call (its args) is an operand the program
+ *  only reads, so no write target: of a git subcommand that only reads its
+ *  operands (GIT_READ_OPERANDS), or ffprobe's input (with no `-f lavfi`).
+ *  Such a word comes after the end of the options, or is no option after
+ *  a literal word that takes no value (the subcommand, an operand, a known
+ *  flag, the value of a known value option). The word after an option of
+ *  unknown arity may be its value: a file it writes. git rev-parse only
+ *  prints: no word after it is a target. */
+export function readOperand(
+  name: string,
+  args: ShellWord[],
+  k: number,
+): boolean {
+  let first = 0;
+  if (name === "git") {
+    const { subcommand } = gitCall(args);
+    const sub = args[subcommand]?.text ?? "";
+    if (k <= subcommand || args[subcommand]?.dynamic) return false;
+    if (sub === "rev-parse") return true;
+    if (!GIT_READ_OPERANDS.includes(sub)) return false;
+    first = subcommand + 1;
+  } else if (name !== "ffprobe" || lavfi(name, args)) return false;
+  const end = unlistedEnd(name, args);
+  if (end !== -1 && k > end) return true;
+  if (args[k].text.startsWith("-")) return false;
+  if (k === first) return true;
+  const before = args[k - 1];
+  if (before.dynamic) return false;
+  if (!before.text.startsWith("-")) return true;
+  return knownFlag(name, args, before);
+}
 
 /** The words of a git call the check knows: the values of its global
  *  options (a value is never an option) and its subcommand. */
@@ -381,6 +778,45 @@ export function unlistedEndMarker(
   return GIT_END_OF_OPTIONS.includes(args[subcommand]?.text ?? "")
     ? "--end-of-options"
     : null;
+}
+
+/**
+ * The later words a fix moves before an unknown word of git or gh (task
+ * 84e05fad), which read options anywhere before the end of their options:
+ * each later literal option, with its value where VALUE_OPTIONS says it
+ * takes one. Other words stay in place after the end of options, where
+ * they are operands; so do a literal -- and the words after it. Null when
+ * the program reads its options in place, or when an option of unknown
+ * arity comes before a word that may be its value.
+ * args: the call's words without redirects; at: the unknown word.
+ */
+export function laterOptions(
+  name: string,
+  args: ShellWord[],
+  at: number,
+): ShellWord[] | null {
+  const marker = unlistedEndMarker(name, args);
+  if (!(name === "gh" || (name === "git" && marker === "--end-of-options")))
+    return null;
+  const option = (word: ShellWord | undefined) =>
+    word !== undefined &&
+    !word.dynamic &&
+    word.text.length > 1 &&
+    word.text.startsWith("-");
+  const moved: ShellWord[] = [];
+  for (let k = at + 1; k < args.length; k++) {
+    const word = args[k];
+    if (!option(word)) continue;
+    if (word.text === "--") break;
+    moved.push(word);
+    if (knownFlag(name, args, word)) continue;
+    if (valueOption(name, args, k)) {
+      if (k + 1 < args.length) moved.push(args[++k]);
+      continue;
+    }
+    if (k + 1 < args.length && !option(args[k + 1])) return null;
+  }
+  return moved;
 }
 
 /** Interpreters whose script's words are its data. */

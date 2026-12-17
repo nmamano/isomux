@@ -430,6 +430,10 @@ export type ShellWord = {
   /** With possible: the word comes where its program's options have ended
    *  for certain. */
   ended?: true;
+  /** With possible: the value of an option its program writes to (task
+   *  84e05fad), so an unknown start is any path, not a name in the
+   *  folder. */
+  written?: true;
   /**
    * Each `$` bash expands (in bare text or in "..."), as its offset in text,
    * and whether it was inside quotes. A `$` from '...', $'...' or \$ is none.

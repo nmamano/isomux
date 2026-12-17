@@ -37,9 +37,13 @@ import {
 } from "./safety-policy-writers.ts";
 import {
   gitCall,
+  graphPieces,
   interpreterCall,
+  lavfi,
+  optionKind,
+  optionValues,
   readOnlyCall,
-  readValues,
+  readOperand,
   unlistedEnd,
   unlistedParts,
 } from "./safety-policy-unlisted.ts";
@@ -1469,114 +1473,6 @@ function curlInertWords(args: ShellWord[]): Map<ShellWord, ReadWord> {
   return words;
 }
 
-// The offset after the quoted part that opens at k in raw ('...' or "...",
-// with its $(), backticks and escapes), or -1.
-function quotedPartEnd(raw: string, k: number): number {
-  if (raw[k] === "'") {
-    const end = raw.indexOf("'", k + 1);
-    return end === -1 ? -1 : end + 1;
-  }
-  if (raw[k] !== '"') return -1;
-  k++;
-  for (;;) {
-    if (k >= raw.length) return -1;
-    const ch = raw[k];
-    if (ch === '"') return k + 1;
-    if (ch === "\\") k += 2;
-    else if (ch === "`") {
-      const end = raw.indexOf("`", k + 1);
-      if (end === -1) return -1;
-      k = end + 1;
-    } else if (raw.startsWith("$(", k)) {
-      let depth = 0;
-      for (; k < raw.length; k++) {
-        if (raw[k] === "(") depth++;
-        else if (raw[k] === ")" && --depth === 0) break;
-      }
-      k++;
-    } else k++;
-  }
-}
-
-/**
- * Whether the text of a word from offset `from` is all inside quotes as
- * written: "..." (with its $ and $() inside) or '...', after a literal
- * prefix bash does not change. bash then makes it one word, with no field
- * splitting and no glob. plain: unquoted text that bash does not change
- * (no space, quote, expansion, glob, brace or ~) may come between the
- * quoted parts, as in a/"$f".png.
- */
-export function quotedThroughout(
-  word: ShellWord,
-  from: number,
-  plain = false,
-): boolean {
-  const raw = word.raw;
-  const prefix = word.text.slice(0, from);
-  if (raw === undefined || raw.slice(0, from) !== prefix) return false;
-  if (/[$`*?[\]{}]/.test(prefix)) return false;
-  let k = from;
-  if (k === raw.length) return false;
-  while (k < raw.length) {
-    if (plain && /[^\s"'$`\\*?[\]{}~]/.test(raw[k])) k++;
-    else k = quotedPartEnd(raw, k);
-    if (k === -1) return false;
-  }
-  return true;
-}
-
-/**
- * The word as written with its unquoted rest in double quotes, where that
- * makes it quoted throughout from `from` with the same text: the rest is
- * plain text and expansions that give one word in quotes (no "$@"), with
- * no quote, escape, glob, brace or tilde. Else null.
- */
-export function quotedWord(word: ShellWord, from: number): string | null {
-  const raw = word.raw;
-  if (raw === undefined) return null;
-  let k = from;
-  while (raw[k] === "'" || raw[k] === '"') {
-    k = quotedPartEnd(raw, k);
-    if (k === -1) return null;
-  }
-  const rest = raw.slice(k);
-  if (!rest.startsWith("$") && !rest.startsWith("`")) return null;
-  // The end of the $(...) or ${...} that opens at j, or -1.
-  const closing = (j: number, open: string, close: string) => {
-    let depth = 0;
-    for (let i = j + 1; i < rest.length; i++) {
-      if (rest[i] === open) depth++;
-      else if (rest[i] === close && --depth === 0) return i;
-    }
-    return -1;
-  };
-  for (let j = 0; j < rest.length;) {
-    const ch = rest[j];
-    if (ch === "$") {
-      const next = rest[j + 1] ?? "";
-      if (next === "(" || next === "{") {
-        const end = closing(j, next, next === "(" ? ")" : "}");
-        // ${a[@]} makes a word per value, even quoted.
-        if (end === -1 || (next === "{" && rest.slice(j, end).includes("@")))
-          return null;
-        j = end + 1;
-      } else if (/[A-Za-z_]/.test(next)) {
-        j += 2;
-        while (j < rest.length && /\w/.test(rest[j])) j++;
-      } else if (/[0-9#?$!-]/.test(next)) j += 2;
-      // "$@" makes a word per value; $'...' and $"..." are quotes.
-      else return null;
-    } else if (ch === "`") {
-      const end = rest.indexOf("`", j + 1);
-      if (end === -1) return null;
-      j = end + 1;
-    } else if (/["'\\*?[\]{}~\s]/.test(ch)) return null;
-    else j++;
-  }
-  const quoted = `${raw.slice(0, k)}"${rest}"`;
-  return quotedThroughout({ ...word, raw: quoted }, from) ? quoted : null;
-}
-
 // The offset of the first quote, $, backtick or escape in a word as
 // written: the literal text before it is the same in the word's text.
 /**
@@ -1964,9 +1860,21 @@ function unlistedLayout(command: EffectiveCommand) {
   const data = (k: number) =>
     script !== null &&
     (k >= script.data || (k === script.code && script.value));
-  const reads = readValues(command.name, args);
-  const ended = (k: number) => (end !== -1 && k > end) || data(k);
-  return { args, end, data, ended, git, reads };
+  // The values of the options that take one: no option. A read value is
+  // no target either.
+  const values = optionValues(command.name, args);
+  const reads = new Set(
+    [...values].filter(([, kind]) => kind === "read").map(([k]) => k),
+  );
+  // git rev-parse only prints the words after it.
+  const sub = git ? args[git.subcommand] : undefined;
+  const printed = (k: number) =>
+    git !== null &&
+    sub?.text === "rev-parse" &&
+    !sub.dynamic &&
+    k > git.subcommand;
+  const ended = (k: number) => (end !== -1 && k > end) || data(k) || printed(k);
+  return { args, end, data, ended, git, reads, values };
 }
 
 const holds = (word: ShellWord) =>
@@ -1979,12 +1887,44 @@ const holds = (word: ShellWord) =>
  * possible, so readOnlyWords keeps the word as written.
  */
 function unlistedTargets(command: EffectiveCommand): ShellWord[] {
-  const { args, end, data, ended, reads } = unlistedLayout(command);
+  const { args, end, data, ended, reads, values } = unlistedLayout(command);
   const out: ShellWord[] = [];
   args.forEach((word, k) => {
     if (k === end || data(k) || reads.has(k)) return;
-    for (const part of unlistedParts(word, ended(k))) {
-      const value: ShellWord = { ...part, possible: "word" };
+    // A revision or a path a git command that only reads takes, ffprobe's
+    // input.
+    if (readOperand(command.name, args, k)) return;
+    // Each piece of a filter graph may name a file. A graph with a value
+    // the check does not know is refused as a word it cannot read
+    // (unlistedGraph); a known value is read in each word list.
+    if (values.get(k) === "graph" || lavfiOperand(command, args, k)) {
+      if (holds(word)) return;
+      for (const piece of graphPieces(word.text))
+        out.push({
+          // A leading ~ may come from a value bash expanded: home.
+          text: piece,
+          quoted: true,
+          possible: "word",
+          ended: true,
+          ...(/[*?[\]{}]/.test(piece) ? { dynamic: true } : {}),
+        });
+      return;
+    }
+    // The value of an option the program writes to: on its own, or joined
+    // as --opt=VALUE.
+    const eq = word.text.indexOf("=");
+    const written =
+      values.get(k) === "write" ||
+      (word.text.startsWith("--") &&
+        eq !== -1 &&
+        !/[$`]/.test(word.text.slice(0, eq)) &&
+        optionKind(command.name, args, word.text.slice(0, eq)) === "write");
+    for (const part of unlistedParts(word, ended(k) || values.has(k))) {
+      const value: ShellWord = {
+        ...part,
+        possible: "word",
+        ...(written ? { written: true as const } : {}),
+      };
       // A word of an expanded list holds a known value: a $ in it is text.
       if (!holds(part) && part.dynamic && !/[*?[\]{}]/.test(part.text))
         value.dynamic = false;
@@ -1994,16 +1934,61 @@ function unlistedTargets(command: EffectiveCommand): ShellWord[] {
   return [...out, ...gitApplyWrites(command)];
 }
 
+/** Whether the word at k of an ffprobe or ffplay call with `-f lavfi` is
+ *  its input, a filter graph: no option and no option's value. */
+function lavfiOperand(
+  command: EffectiveCommand,
+  args: ShellWord[],
+  k: number,
+): boolean {
+  if (
+    !["ffprobe", "ffplay"].includes(command.name) ||
+    !lavfi(command.name, args)
+  )
+    return false;
+  const word = args[k];
+  if (word.text.startsWith("-") && !word.dynamic) return false;
+  return !optionValues(command.name, args).has(k);
+}
+
+/** Whether a word of an unlisted call is an ffmpeg filter graph (task
+ *  84e05fad): a word with a value the check does not know there may add a
+ *  filter that writes, so no rewrite makes it pass. */
+export function unlistedGraph(
+  command: EffectiveCommand,
+  word: ShellWord,
+): boolean {
+  if (!unlistedWriter(command)) return false;
+  const { args, values } = unlistedLayout(command);
+  const k = args.indexOf(word);
+  return (
+    k !== -1 && (values.get(k) === "graph" || lavfiOperand(command, args, k))
+  );
+}
+
+/** The words of an unlisted call it only reads whatever their value: the
+ *  value of a read option and an operand it only reads (readOperand). */
+export function unlistedReadOnce(command: EffectiveCommand): Set<ShellWord> {
+  const out = new Set<ShellWord>();
+  if (!unlistedWriter(command)) return out;
+  const { args, reads } = unlistedLayout(command);
+  args.forEach((word, k) => {
+    if (reads.has(k) || readOperand(command.name, args, k)) out.add(word);
+  });
+  return out;
+}
+
 /** The words an unlisted call only reads as an option: each word with a
  *  value the check does not know, ended after the end of its options or as
  *  script data. A git global option's value is a value, never an option. */
 function unlistedReads(command: EffectiveCommand): Map<ShellWord, ReadWord> {
-  const { args, ended, git, reads } = unlistedLayout(command);
+  const { args, ended, git, values } = unlistedLayout(command);
   const words = new Map<ShellWord, ReadWord>();
   args.forEach((word, k) => {
     if (!holds(word)) return;
-    // An option's value is no option: a git global option's, an input.
-    const value = Boolean(git?.values.has(word)) || reads.has(k);
+    // An option's value is no option: a git global option's, an input,
+    // the value of an option that takes one (optionValues).
+    const value = Boolean(git?.values.has(word)) || values.has(k);
     words.set(word, {
       from: value ? 0 : literalPrefix(word),
       ended: ended(k) || value,
@@ -2018,10 +2003,10 @@ export function unlistedPlace(
   command: EffectiveCommand,
   word: ShellWord,
 ): { value: boolean; ended: boolean } {
-  const { args, ended, git, reads } = unlistedLayout(command);
+  const { args, ended, git, values } = unlistedLayout(command);
   const k = args.indexOf(word);
   return {
-    value: Boolean(git?.values.has(word)) || reads.has(k),
+    value: Boolean(git?.values.has(word)) || values.has(k),
     ended: k !== -1 && ended(k),
   };
 }

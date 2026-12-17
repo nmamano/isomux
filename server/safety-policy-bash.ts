@@ -20,6 +20,7 @@ import {
 } from "./safety-policy-writers.ts";
 import {
   knownFlag,
+  laterOptions,
   READER_OPTION_VARIABLES,
   unlistedEndMarker,
   inShellFolder,
@@ -90,19 +91,20 @@ import {
   fileWriteValues,
   optionPlace,
   passedAssignments,
-  quotedThroughout,
-  quotedWord,
   readOnlyWords,
   rsyncDestinationWrites,
   sedHoledWords,
   sedScript,
   sedScriptWords,
   strayHoledWord,
+  unlistedGraph,
+  unlistedReadOnce,
   wrapperOwnEnd,
   writesFromWords,
   unlistedWriter,
   writeTargets,
 } from "./safety-policy-programs.ts";
+import { quotedThroughout, quotedWord } from "./safety-policy-quoting.ts";
 import {
   collectCommands,
   commandLines,
@@ -289,6 +291,15 @@ function denyUnknownWord(word: ShellWord, command: string): PolicyDecision {
 type Advice =
   | { kind: "quote" | "dash"; fixed: string; pattern: boolean }
   | {
+      /** The later options move before the word, and the end of options
+       *  goes right before it (laterOptions). */
+      kind: "move";
+      moved: ShellWord[];
+      marker: string;
+      pattern: boolean;
+      name?: true;
+    }
+  | {
       kind: "lead" | "value";
       pattern: boolean;
       option?: string;
@@ -304,10 +315,12 @@ type Advice =
     };
 
 /** How the command may read a word as an option, and the fix: -- before
- *  it, the pattern quoted (an option's value), the value of curl's --url,
+ *  it, the later options moved before it and the end of options after
+ *  them, the pattern quoted (an option's value), the value of curl's --url,
  *  ./ before it, or known text first (no rewrite). Worst last. */
 const OPTION_FIXES = [
   "dash",
+  "move",
   "pattern",
   "url",
   "dot",
@@ -375,20 +388,28 @@ function denyFixableWord(
 
 /** An unknown word whose value may start with -, where a later word of the
  *  command can be an option, which `--` would turn into an operand. name:
- *  a git name, which ./ and -- make a path. */
+ *  a git name, which ./ and -- make a path. line: the line with the later
+ *  options moved before the word and the end of options after them (task
+ *  84e05fad), which checkBashSafety shows once the check allows it. */
 function denyLeadWord(
   word: ShellWord,
   command: string,
   name = false,
+  line: string | null = null,
 ): PolicyDecision {
-  return deny(
-    `BLOCKED by Isomux safety hooks\n\n` +
-      `${DASH_REASON}\n\n` +
-      `${wordLine(word, command)}\n\n` +
+  const head = `BLOCKED by Isomux safety hooks\n\n${DASH_REASON}\n\n${wordLine(word, command)}\n`;
+  const decision = deny(
+    `${head}\n` +
       (name
         ? `Write the word as a literal, such as the branch or commit name. With known text or -- before it, git reads it as a path.`
         : `Start the word with known text, such as ./ for a file or the full URL. Do not add -- before it: the command would then read a later option as an operand.`),
   );
+  if (line !== null)
+    lineFixes.set(decision, {
+      line,
+      shown: (fixed) => `${head}Fixed line: ${fixed}\n\nRun the fixed line.`,
+    });
+  return decision;
 }
 
 /** An unknown word after a short option of a program Isomux has no
@@ -638,6 +659,33 @@ function shellWriteFlow(
     }
     return command.slice(0, start) + fixed + command.slice(span[1]);
   };
+  // The line with the words `moved` taken from their places and put, with
+  // the end of options `marker` after them, right before `word`, or null
+  // (task 84e05fad). Each word must be as written on the line.
+  const moveRewrite = (
+    word: ShellWord,
+    moved: ShellWord[],
+    marker: string,
+  ): string | null => {
+    const spans: [number, number][] = [];
+    for (const one of [word, ...moved]) {
+      const span = one.span;
+      if (!editable.has(one) || !span || one.raw === undefined) return null;
+      if (command.slice(span[0], span[1]) !== one.raw) return null;
+      spans.push(span);
+    }
+    const at = spans[0][0];
+    let line = command;
+    // The moved words come after the word: take them from the last, each
+    // with the blanks before it.
+    for (const [start, end] of spans.slice(1).sort((a, b) => b[0] - a[0])) {
+      let from = start;
+      while (from > at && /[ \t]/.test(line[from - 1])) from--;
+      line = line.slice(0, from) + line.slice(end);
+    }
+    const head = [...moved.map((one) => one.raw), marker].join(" ");
+    return `${line.slice(0, at)}${head} ${line.slice(at)}`;
+  };
   const variables = collectVariables(
     syntax,
     inheritedVariables ?? seededVariables(shell, initialCwd),
@@ -784,6 +832,14 @@ function shellWriteFlow(
           );
       else texts.add(text);
     };
+    // The value of an option the program writes to may be any path.
+    const anyPath = () => {
+      decision = denyShellPath(shown, true, undefined, writer);
+    };
+    if (value.unresolvable && target.written) {
+      anyPath();
+      return;
+    }
     if (value.unresolvable && target.ended) texts.add("*");
     for (const pieces of value.unresolvable ? [] : value.results) {
       let text = "";
@@ -805,6 +861,10 @@ function shellWriteFlow(
       // An unknown start where options have not ended is refused as a
       // word that may be an option, with its fix (dropReadWords).
       else if (!text) {
+        if (target.written) {
+          anyPath();
+          return;
+        }
         if (target.ended) texts.add("*");
       } else {
         add(`${text}*`);
@@ -1583,11 +1643,21 @@ function shellWriteFlow(
   ): Map<ShellWord, Advice> => {
     const candidates = commandCandidates(words);
     const suggestions = new Map<ShellWord, string>();
+    // Whether bash may split or glob a known value: it holds a character
+    // of an IFS the line may have, or a glob character.
+    const ifs = ifsCandidates(variables);
+    const mayField = (text: string) =>
+      ifs === null ||
+      /[*?[]/.test(text) ||
+      ifs.some((one) => [...one].some((ch) => text.includes(ch)));
     // For a word of an unlisted program: the word that ends its options
     // (-- or git's --end-of-options), and the option it may be the value
     // of (task 024ad5ad).
     const markers = new Map<ShellWord, string>();
     const owners = new Map<ShellWord, ShellWord>();
+    // For a word of git or gh before a later option: the later options a
+    // fix moves before it (task 84e05fad).
+    const moves = new Map<ShellWord, ShellWord[]>();
     // A word of a git subcommand with no end of options the check knows:
     // a name, never a path (lead advice).
     const gitNames = new Set<ShellWord>();
@@ -1612,6 +1682,8 @@ function shellWriteFlow(
         if (candidate.wrapper && at - start >= wrapperOwnEnd(candidate))
           continue;
         held = true;
+        // An unknown part of a filter graph may add a filter that writes.
+        if (unlistedGraph(candidate, word)) return false;
         let entry = readOnlyWords(candidate).get(word);
         const place = pattern ? optionPlace(candidate, word) : null;
         if (entry === undefined) {
@@ -1678,8 +1750,8 @@ function shellWriteFlow(
                 ? "join"
                 : null;
           if (owner) owners.set(word, before);
-          if (unlisted && candidate.name === "git" && marker === null)
-            gitNames.add(word);
+          // A git word is a name or a path: ./ and -- make it a path.
+          if (unlisted && candidate.name === "git") gitNames.add(word);
           // The operand form of a joined word puts the marker before it,
           // which a later option cannot take.
           if (marker && !later) markers.set(word, marker);
@@ -1688,23 +1760,34 @@ function shellWriteFlow(
               (unlisted && marker !== null && owner === null)) &&
             !place?.value &&
             !later;
+          // git and gh read a later option before the end of options too.
+          const moved =
+            unlisted && marker !== null && owner === null && later
+              ? laterOptions(candidate.name, args, args.indexOf(word))
+              : null;
+          if (moved) {
+            moves.set(word, moved);
+            markers.set(word, marker!);
+          }
           // A glob as an option's value gives its later matches as words of
           // their own; the program wants the pattern: quote it.
           const fix: OptionFix | null = dash
             ? "dash"
-            : pattern && place?.value
-              ? "pattern"
-              : pattern
-                ? "dot"
-                : candidate.name === "curl"
-                  ? "url"
-                  : owner === "join"
-                    ? "join"
-                    : owner === "value"
-                      ? "value"
-                      : DASH_COMMANDS.includes(candidate.name) || unlisted
-                        ? "lead"
-                        : null;
+            : moved
+              ? "move"
+              : pattern && place?.value
+                ? "pattern"
+                : pattern
+                  ? "dot"
+                  : candidate.name === "curl"
+                    ? "url"
+                    : owner === "join"
+                      ? "join"
+                      : owner === "value"
+                        ? "value"
+                        : DASH_COMMANDS.includes(candidate.name) || unlisted
+                          ? "lead"
+                          : null;
           if (!fix) return false;
           if (
             !option ||
@@ -1741,20 +1824,27 @@ function shellWriteFlow(
         // no option, but a word split from it may be one.
         if (
           unlisted &&
-          (optionPlace(candidate, word)?.ended || option === "dash")
+          (optionPlace(candidate, word)?.ended ||
+            option === "dash" ||
+            option === "move")
         )
           continue;
+        // An unlisted program's word whose bare expansions are its only
+        // unquoted parts (quotedWord gives each its own quotes) is one
+        // word where each known value it splits has no IFS or glob
+        // character (task 84e05fad).
+        const bare = unlisted && quotedWord(word, entry.from, true) !== null;
         if (
-          !quotedThroughout(word, entry.from, unlisted) ||
+          (!quotedThroughout(word, entry.from, unlisted) && !bare) ||
           value.results.some((pieces) =>
             pieces.some(
               (piece) =>
                 (piece.hole && !piece.hole.quoted) ||
-                (piece.split && piece.text),
+                (piece.split && piece.text && (!bare || mayField(piece.text))),
             ),
           )
         ) {
-          quoted = quotedWord(word, entry.from);
+          quoted = quotedWord(word, entry.from, unlisted);
           if (!quoted) return false;
           result = "quote";
         }
@@ -1795,6 +1885,15 @@ function shellWriteFlow(
         });
       if (read === "dot")
         advice.set(word, { kind: "dash", fixed: `./${written}`, pattern });
+      const moved = moves.get(word);
+      if (read === "move" && moved)
+        advice.set(word, {
+          kind: "move",
+          moved,
+          marker: markers.get(word) ?? "--",
+          pattern,
+          ...(gitNames.has(word) ? { name: true as const } : {}),
+        });
       if (read === "pattern") {
         const raw = word.raw ?? word.text;
         const fixed = leadingGlob(word)
@@ -1899,6 +1998,15 @@ function shellWriteFlow(
     }
     for (const k of notCode) codeWords.delete(k);
     const sedWords = sedScriptWords(words);
+    // The words a command only reads whatever their value, and the filter
+    // graphs, whose pieces are targets of their own (see below).
+    const readOnce = new Set<ShellWord>();
+    const graphs = new Set<ShellWord>();
+    for (const candidate of commandCandidates(words)) {
+      for (const word of unlistedReadOnce(candidate)) readOnce.add(word);
+      for (const word of candidate.args)
+        if (unlistedGraph(candidate, word)) graphs.add(word);
+    }
     const alternatives = words.map((word, index): ShellWord[][] => {
       // Stdin text is no argument; a shell's stdin script is code.
       if (index < firstWord || word.redirect === "string") return [[word]];
@@ -1927,9 +2035,12 @@ function shellWriteFlow(
       if (!word.refs) return [[word]];
       // Code is checked with the values the line sets even where eval or
       // source may change them: `P='touch …'; eval "$P"`.
+      // A word read once may hold more values than the cap of a word list
+      // (`$l,$l` over a loop of 7).
       const expansion = expandWord(
         word,
         code ? valuesSetOnLine(variables) : variables,
+        !code && readOnce.has(word) ? READ_ONCE_CAP : VARIABLE_VALUE_CAP,
       );
       if (
         expansion.unresolvable ||
@@ -1965,14 +2076,39 @@ function shellWriteFlow(
       }
       return [...lists.values()];
     });
+    // A word a command only reads whatever its value (an option's read
+    // value, an operand it only reads) gives one word list where each
+    // known value is one field that cannot start with - (task 84e05fad).
+    // Such a filter graph is checked with each value in one more list,
+    // the other words at their first value: its pieces are targets of
+    // their own, and it changes no other word.
+    const varying = new Map<number, ShellWord[][]>();
+    alternatives.forEach((lists, i) => {
+      if (
+        lists.length > 1 &&
+        (readOnce.has(words[i]) || graphs.has(words[i])) &&
+        lists.every(
+          (list) =>
+            list.length === 1 &&
+            !list[0].dynamic &&
+            !list[0].text.startsWith("-"),
+        )
+      ) {
+        if (graphs.has(words[i])) varying.set(i, lists.slice(1));
+        alternatives[i] = [lists[0]];
+      }
+    });
     const combinations = alternatives.reduce(
       (count, lists) => count * lists.length,
       1,
     );
     let advice = new Map<ShellWord, Advice>();
-    if (combinations > VARIABLE_VALUE_CAP)
+    if (combinations > VARIABLE_VALUE_CAP) {
       unknown.push(...words.filter((_, i) => alternatives[i].length > 1));
-    else advice = dropReadWords(words, unknown, firstWord);
+      // Past the cap, a word one rewrite makes read still shows that line,
+      // which the check then reads again: -ss "$t" counts once.
+      advice = dropReadWords(words, [...unknown], firstWord);
+    } else advice = dropReadWords(words, unknown, firstWord);
     // Each word list bash may make, when there are at most the cap.
     const expandedLists = (): ShellWord[][] | null => {
       if (combinations > VARIABLE_VALUE_CAP) return null;
@@ -1981,6 +2117,13 @@ function shellWriteFlow(
         lists = lists.flatMap((list) =>
           options.map((option) => [...list, ...option]),
         );
+      for (const [i, others] of varying)
+        for (const other of others)
+          lists.push(
+            alternatives.flatMap((options, j) =>
+              j === i ? other : options[0],
+            ),
+          );
       return lists;
     };
     if (unknown.length) {
@@ -2043,7 +2186,14 @@ function shellWriteFlow(
                 ? denyValueWord(unknown[0], writer.name, fix.option ?? "")
                 : fix?.kind === "lead"
                   ? denyLeadWord(unknown[0], writer.name, Boolean(fix.name))
-                  : denyUnknownWord(unknown[0], writer.name);
+                  : fix?.kind === "move"
+                    ? denyLeadWord(
+                        unknown[0],
+                        writer.name,
+                        Boolean(fix.name),
+                        moveRewrite(unknown[0], fix.moved, fix.marker),
+                      )
+                    : denyUnknownWord(unknown[0], writer.name);
       return;
     }
     if (!changed) return;
@@ -2339,6 +2489,10 @@ function shellWriteFlow(
   }
   return { decision, flow };
 }
+
+/** How many values one word a command only reads may expand to (task
+ *  84e05fad): the word gives one word list, whatever their number. */
+const READ_ONCE_CAP = 1024;
 
 /** How many words of one line a refusal fixes in turn. */
 const FIX_ROUNDS = 8;

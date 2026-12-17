@@ -41,11 +41,11 @@ import {
   awkPayloads,
   findExpression,
   perlOpens,
-  quotedThroughout,
   READER_GRAMMAR,
   readerPathOperands,
   rsyncPayloads,
 } from "./safety-policy-programs.ts";
+import { quotedThroughout } from "./safety-policy-quoting.ts";
 import { type XargsOption, xargsRuns } from "./xargs-input.ts";
 import { readerRuns } from "./safety-policy-unlisted.ts";
 import {
