@@ -31,6 +31,8 @@ export const COMPUTER_ACTIONS = [
   "key",
   "scroll",
   "drag",
+  "select",
+  "raise",
 ] as const;
 export type ComputerAction = (typeof COMPUTER_ACTIONS)[number];
 
@@ -51,6 +53,9 @@ export const COMPUTER_ACTION_FIELDS: Record<ComputerAction, readonly string[]> =
     scroll: ["window", "element", "x", "y", "direction", "amount"],
     // The start is element or x,y; the end is toElement or toX,toY.
     drag: ["window", "element", "x", "y", "toElement", "toX", "toY"],
+    // A dropdown element and the text of the option to choose.
+    select: ["window", "element", "option"],
+    raise: ["window"],
   };
 
 export interface ComputerAgent {

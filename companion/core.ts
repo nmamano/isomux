@@ -100,6 +100,10 @@ export interface CoreDeps {
   // An agent acts in an app the member allowed (after the grant check):
   // the tray shows who uses which app now.
   used?(agent: ComputerCall["agent"], app: string): void;
+  // Windows: brings the window to the front of the normal windows without
+  // activating it (no keys, no clicks, the keyboard focus stays). False when
+  // Windows refused. Not given on other platforms.
+  raiseWindow?(windowId: number): Promise<boolean>;
   // Tests only: PROMPT_WAIT_MS.
   promptWaitMs?: number;
   // Tests only: SCROLL_SETTLE, the waits before the reads after a scroll or
@@ -192,7 +196,23 @@ type Snapshot = {
   window: number;
   rows: Map<number, PixelRect | undefined>;
   screenshot: boolean;
+  // Each row's role and place in screen points, from the structured
+  // elements: a select finds its dropdown again by them.
+  kinds?: Map<number, { role: string; at?: { x: number; y: number } }>;
 };
+
+// The roles Cua Driver gives a dropdown: a Mac popup button (a web <select>
+// too) and a Windows combo box.
+const DROPDOWN_ROLES = new Set(["AXPopUpButton", "ComboBox"]);
+// Points. The dropdown read back is within this of where it was.
+const SELECT_TOLERANCE = 2;
+// The option of a select: at most this many characters.
+const OPTION_MAX = 1000;
+// eslint-disable-next-line no-control-regex -- control characters are what it finds
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
+
+const SELECT_UNCHECKED =
+  "The option was sent, but the dropdown could not be read back. Read the window to check it.";
 
 // A read of the window for the drag check: its rows and its screenshot.
 type View = { rows: ScrollRow[]; png?: string };
@@ -216,6 +236,27 @@ function viewChanged(before: View, after: View): boolean | undefined {
 // structured elements (tree_format "both"). That frame is in pixels of the
 // delivered screenshot, so the Retina scale and any downsizing are already
 // in it; `frame` is in screen points and is not used.
+// Each row's role and place in screen points (`frame`), from the structured
+// elements of a read.
+function parseKinds(result: ToolResult): NonNullable<Snapshot["kinds"]> {
+  const kinds: NonNullable<Snapshot["kinds"]> = new Map();
+  const elements = result.structured?.elements;
+  for (const e of Array.isArray(elements)
+    ? (elements as Record<string, unknown>[])
+    : []) {
+    const index = e?.element_index;
+    if (typeof index !== "number" || typeof e.role !== "string") continue;
+    const f = e.frame as Record<string, unknown> | undefined;
+    const n = (v: unknown): v is number =>
+      typeof v === "number" && Number.isFinite(v);
+    kinds.set(index, {
+      role: e.role,
+      ...(f && n(f.x) && n(f.y) ? { at: { x: f.x, y: f.y } } : {}),
+    });
+  }
+  return kinds;
+}
+
 function parseRows(result: ToolResult): Snapshot["rows"] {
   const rows: Snapshot["rows"] = new Map();
   for (const line of result.text.split("\n")) {
@@ -596,6 +637,21 @@ export function createCore(given: CoreDeps): Core {
 
   function driverAnswer(result: ToolResult): ComputerResult {
     const detail = result.text.slice(0, DRIVER_TEXT_MAX);
+    // The Mac driver refuses a background click that would open a web
+    // dropdown's menu (the menu brings the browser in front), and its text
+    // names tools agents do not have.
+    if (
+      result.isError &&
+      result.structured?.code === "select_menu_would_raise_window"
+    )
+      return {
+        kind: "result",
+        id: "",
+        ok: false,
+        code: "use_select",
+        error:
+          "That is a web dropdown: choose its option with select (window, element, option).",
+      };
     if (result.isError)
       return {
         kind: "result",
@@ -690,6 +746,25 @@ export function createCore(given: CoreDeps): Core {
   ): Promise<ReturnType<typeof scrollEffect>> {
     const last = await settledRead(() => checkRead(base), sameRows);
     return last ? scrollEffect(before, last, direction) : undefined;
+  }
+
+  // What the dropdown shows after a select: the settled read in the check
+  // session, and the one row with the dropdown's role at its place.
+  // Undefined when that cannot be told.
+  async function selectCheck(
+    base: { pid: number; window_id: number },
+    kind: { role: string; at?: { x: number; y: number } },
+  ): Promise<string | undefined> {
+    const at = kind.at;
+    if (!at) return undefined;
+    const rows = await settledRead(() => checkRead(base), sameRows);
+    const found = (rows ?? []).filter(
+      (r) =>
+        r.role === kind.role &&
+        Math.abs(r.frame.x - at.x) <= SELECT_TOLERANCE &&
+        Math.abs(r.frame.y - at.y) <= SELECT_TOLERANCE,
+    );
+    return found.length === 1 && found[0].value ? found[0].value : undefined;
   }
 
   async function apps(): Promise<ComputerApp[]> {
@@ -885,6 +960,7 @@ export function createCore(given: CoreDeps): Core {
             window: t.window,
             rows,
             screenshot: captured !== undefined,
+            kinds: parseKinds(result),
           });
           keepRead(t.window, snapshot, captured);
         }
@@ -1067,6 +1143,98 @@ export function createCore(given: CoreDeps): Core {
           ...result,
           changed,
           detail: changed ? DRAG_DETAIL.changed : DRAG_DETAIL.unchanged,
+        };
+      }
+      case "select": {
+        if (
+          typeof args.option !== "string" ||
+          !args.option ||
+          args.option.length > OPTION_MAX ||
+          CONTROL_CHARS.test(args.option)
+        )
+          refuse(
+            "bad_field",
+            `option must be the option's text: 1 to ${OPTION_MAX} characters, with no control characters.`,
+          );
+        const option = args.option as string;
+        const token = element(t.window, args.element);
+        const [snapshot, row] = token.split(":");
+        if (lastRead.get(t.window) !== snapshot)
+          refuse(
+            "element_unknown",
+            "That element is not from the last state of this window. Read the window again.",
+          );
+        const kind = snapshots.get(snapshot)!.kinds?.get(Number(row));
+        if (!kind || !DROPDOWN_ROLES.has(kind.role))
+          refuse("not_a_dropdown", "That element is not a dropdown.");
+        // Cua Driver sets a Safari <select> through JavaScript in the front
+        // document: the first one there with a matching option, which may be
+        // another element, in another window.
+        if (deps.platform === "darwin" && t.identity.exeName === "safari.app")
+          refuse(
+            "select_unsupported",
+            "select does not work in Safari: click the dropdown, then the option.",
+          );
+        deps.log(`${agent.name} chooses an option in ${name}`);
+        const result = await deps.driver.call("set_value", {
+          ...base,
+          element_token: token,
+          value: option,
+          // The Mac driver's set_value is always in the background and
+          // refuses a field it does not know.
+          ...(deps.platform === "darwin"
+            ? {}
+            : { delivery_mode: "background" }),
+        });
+        if (result.isError) return driverAnswer(result);
+        const shows = await selectCheck(base, kind!);
+        if (shows === undefined)
+          return {
+            kind: "result",
+            id: call.id,
+            ok: true,
+            detail: SELECT_UNCHECKED,
+          };
+        if (shows.trim().toLowerCase() !== option.trim().toLowerCase())
+          refuse(
+            "option_not_selected",
+            `The dropdown shows "${shows.slice(0, 200)}", not that option. ` +
+              (deps.platform === "darwin"
+                ? "Read the window and check the option's exact text."
+                : "Click the dropdown, then click the option or press keys (down, return)."),
+          );
+        return {
+          kind: "result",
+          id: call.id,
+          ok: true,
+          detail: `The dropdown shows "${shows.slice(0, 200)}".`,
+        };
+      }
+      case "raise": {
+        deps.log(`${agent.name} brings ${name} to the front`);
+        if (deps.platform === "darwin") {
+          // Activates the app: no keys, no clicks, but the keyboard focus
+          // moves to the window.
+          const result = await deps.driver.call("bring_to_front", { ...base });
+          if (result.isError) return driverAnswer(result);
+          return {
+            kind: "result",
+            id: call.id,
+            ok: true,
+            detail:
+              "The window is in front and has the keyboard focus: what the member types now goes to it.",
+          };
+        }
+        if (!deps.raiseWindow || !(await deps.raiseWindow(t.window)))
+          refuse(
+            "raise_failed",
+            "The window could not be brought to the front.",
+          );
+        return {
+          kind: "result",
+          id: call.id,
+          ok: true,
+          detail: "The window is in front. The keyboard focus did not move.",
         };
       }
     }

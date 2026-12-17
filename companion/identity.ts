@@ -12,6 +12,8 @@ export interface WindowResolver {
   resolveWindow(
     windowId: number,
   ): Promise<{ pid: number; identity: AppIdentity } | null>;
+  // Windows only: brings the window to the front with no activation.
+  raiseWindow?(windowId: number): Promise<boolean>;
 }
 
 type WindowRecord = { window_id: number; pid: number; app_name?: string };
@@ -154,6 +156,7 @@ function windowsResolver(
     return name === undefined && reused ? find(await list(true)) : name;
   };
   return {
+    raiseWindow: (windowId) => Promise.resolve(win.raise(windowId)),
     async resolveWindow(windowId) {
       const resolved = win.resolve(windowId);
       if (!resolved) return null;
@@ -195,12 +198,50 @@ function guid(text: string): Uint8Array {
   return b;
 }
 
+// The Windows user32 calls that raise one window (task 0ecdd8dc).
+export interface RaiseCalls {
+  isIconic(): boolean;
+  // ShowWindow(SW_SHOWNOACTIVATE): restores a minimized window, not active.
+  showNoActivate(): void;
+  // GetWindowLongPtrW(GWL_EXSTYLE).
+  exStyle(): number;
+  // SetWindowPos(HWND_TOPMOST or HWND_NOTOPMOST) with SWP_NOACTIVATE,
+  // SWP_NOMOVE and SWP_NOSIZE. False when it failed.
+  setPos(insertAfter: "topmost" | "notopmost"): boolean;
+}
+
+// Brings a window to the front of the normal windows without activating it:
+// no keys, no clicks, the keyboard focus stays. False when Windows refused.
+export function raiseWith(calls: RaiseCalls): boolean {
+  if (calls.isIconic()) calls.showNoActivate();
+  // Already above every normal window. Taking it out of the topmost band
+  // would remove the app's own always-on-top flag.
+  if (calls.exStyle() & WS_EX_TOPMOST) return true;
+  // Into the topmost band and straight out again: to the top of the normal
+  // windows, below the topmost ones (the grant prompt is one). Out again
+  // also when going in failed, so no window stays topmost.
+  const raised = calls.setPos("topmost");
+  const back = calls.setPos("notopmost");
+  return raised && back;
+}
+
+const WS_EX_TOPMOST = 0x8;
+const GWL_EXSTYLE = -20;
+const SW_SHOWNOACTIVATE = 4;
+const SWP_NOSIZE = 0x1;
+const SWP_NOMOVE = 0x2;
+const SWP_NOACTIVATE = 0x10;
+const HWND_TOPMOST = -1n;
+const HWND_NOTOPMOST = -2n;
+
 export function loadWin32(): {
   resolve(
     windowId: number,
   ): { pid: number; exePath: string; aumid?: string; packaged: boolean } | null;
   // The Windows system folder, from Windows (not from the environment).
   system32: string;
+  // raiseWith on the window; false when it is not a window.
+  raise(windowId: number): boolean;
 } {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const ffi = require("bun:ffi") as typeof import("bun:ffi");
@@ -210,6 +251,24 @@ export function loadWin32(): {
     GetWindowThreadProcessId: {
       args: [FFIType.u64, FFIType.ptr],
       returns: FFIType.u32,
+    },
+    IsIconic: { args: [FFIType.u64], returns: FFIType.i32 },
+    ShowWindow: { args: [FFIType.u64, FFIType.i32], returns: FFIType.i32 },
+    GetWindowLongPtrW: {
+      args: [FFIType.u64, FFIType.i32],
+      returns: FFIType.i64,
+    },
+    SetWindowPos: {
+      args: [
+        FFIType.u64,
+        FFIType.i64,
+        FFIType.i32,
+        FFIType.i32,
+        FFIType.i32,
+        FFIType.i32,
+        FFIType.u32,
+      ],
+      returns: FFIType.i32,
     },
   }).symbols;
   const kernel32 = dlopen("kernel32.dll", {
@@ -312,6 +371,26 @@ export function loadWin32(): {
 
   return {
     system32,
+    raise(windowId) {
+      if (!Number.isSafeInteger(windowId) || windowId <= 0) return false;
+      const hwnd = BigInt(windowId);
+      if (!user32.IsWindow(hwnd)) return false;
+      return raiseWith({
+        isIconic: () => user32.IsIconic(hwnd) !== 0,
+        showNoActivate: () => void user32.ShowWindow(hwnd, SW_SHOWNOACTIVATE),
+        exStyle: () => Number(user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)),
+        setPos: (insertAfter) =>
+          user32.SetWindowPos(
+            hwnd,
+            insertAfter === "topmost" ? HWND_TOPMOST : HWND_NOTOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+          ) !== 0,
+      });
+    },
     resolve(windowId) {
       if (!Number.isSafeInteger(windowId) || windowId <= 0) return null;
       const hwnd = BigInt(windowId);

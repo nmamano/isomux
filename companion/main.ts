@@ -488,6 +488,9 @@ async function main(): Promise<void> {
     platform: process.platform,
     driver: ready,
     resolveWindow: (id) => resolver.resolveWindow(id),
+    ...(resolver.raiseWindow
+      ? { raiseWindow: (id: number) => resolver.raiseWindow!(id) }
+      : {}),
     resolveApp,
     prompt: (() => {
       const ask = createPrompt({ platform: process.platform, runner });

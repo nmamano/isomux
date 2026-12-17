@@ -3,7 +3,7 @@
 // around it. The key it gives a window must be the key `open` asked about
 // for the same app, or a grant from open would not reach its windows.
 import { test, expect } from "bun:test";
-import { createResolver } from "./identity";
+import { createResolver, raiseWith, type RaiseCalls } from "./identity";
 import { installedIdentity } from "./core";
 import { appKey } from "./grants";
 import { MAC_MESSAGES_RECORD } from "./test-fixtures/apps";
@@ -105,4 +105,59 @@ test("on the Mac, a window and the installed record of the same app have one gra
   expect(appKey(window!.identity)).toBe(appKey(installed!));
   // The never and whole-computer lists match on exeName: both paths agree.
   expect(window!.identity.exeName).toBe(installed!.exeName);
+});
+
+// raise on Windows (task 0ecdd8dc): the window comes above the normal
+// windows with no activation, and the topmost band, where the grant prompt
+// lives, is left as it was.
+function raiseCalls(
+  options: {
+    iconic?: boolean;
+    exStyle?: number;
+    topmost?: boolean;
+    notopmost?: boolean;
+  } = {},
+) {
+  const done: string[] = [];
+  const calls: RaiseCalls = {
+    isIconic: () => options.iconic === true,
+    showNoActivate: () => void done.push("restore"),
+    exStyle: () => options.exStyle ?? 0x100,
+    setPos: (insertAfter) => {
+      done.push(insertAfter);
+      return insertAfter === "topmost"
+        ? options.topmost !== false
+        : options.notopmost !== false;
+    },
+  };
+  return { calls, done };
+}
+
+test("raiseWith: above the normal windows and back out of the topmost band", () => {
+  const plain = raiseCalls();
+  expect(raiseWith(plain.calls)).toBe(true);
+  expect(plain.done).toEqual(["topmost", "notopmost"]);
+  // A minimized window is restored first, without activation.
+  const iconic = raiseCalls({ iconic: true });
+  expect(raiseWith(iconic.calls)).toBe(true);
+  expect(iconic.done).toEqual(["restore", "topmost", "notopmost"]);
+});
+
+test("raiseWith: a window that is always on top keeps that flag", () => {
+  // WS_EX_TOPMOST (0x8) with other extended styles.
+  const top = raiseCalls({ exStyle: 0x8 | 0x100 | 0x40000 });
+  expect(raiseWith(top.calls)).toBe(true);
+  expect(top.done).toEqual([]);
+  const minimized = raiseCalls({ exStyle: 0x8, iconic: true });
+  expect(raiseWith(minimized.calls)).toBe(true);
+  expect(minimized.done).toEqual(["restore"]);
+});
+
+test("raiseWith: a failed step is false, and a window made topmost is always taken out again", () => {
+  const first = raiseCalls({ topmost: false });
+  expect(raiseWith(first.calls)).toBe(false);
+  expect(first.done[0]).toBe("topmost");
+  const second = raiseCalls({ notopmost: false });
+  expect(raiseWith(second.calls)).toBe(false);
+  expect(second.done).toEqual(["topmost", "notopmost"]);
 });
