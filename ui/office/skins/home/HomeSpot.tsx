@@ -165,6 +165,95 @@ function DenFront({ deskIndex, agentType }: SpotProps) {
   );
 }
 
+/** A fried egg on a plate centred at p. */
+function FriedEgg({ p: [x, y] }: { p: Pt }) {
+  return (
+    <g>
+      <path
+        d={`M${x - 7} ${y} C${x - 8} ${y - 3} ${x - 3} ${y - 4.5} ${x + 1} ${y - 4} C${x + 5} ${y - 4.5} ${x + 8.5} ${y - 2} ${x + 7} ${y + 0.5} C${x + 6} ${y + 3} ${x + 1} ${y + 3.5} ${x - 2} ${y + 3} C${x - 5} ${y + 3} ${x - 6.5} ${y + 2} ${x - 7} ${y} Z`}
+        fill="#fffdf6"
+        stroke="rgba(0,0,0,0.15)"
+        strokeWidth={0.5}
+      />
+      <ellipse cx={x + 0.5} cy={y - 0.6} rx={2.8} ry={2.1} fill="#f2a516" />
+      <ellipse cx={x - 0.4} cy={y - 1.4} rx={1} ry={0.55} fill="#fff1bf" />
+    </g>
+  );
+}
+
+/** A stack of three pancakes with syrup and butter, on a plate centred at p. */
+function Pancakes({ p: [x, y] }: { p: Pt }) {
+  const top = y - 4.2;
+  return (
+    <g>
+      {[0, 1, 2].map((i) => (
+        <g key={i}>
+          <ellipse cx={x} cy={y - i * 1.4} rx={6.5} ry={3.2} fill="#b8762f" />
+          <ellipse
+            cx={x}
+            cy={y - i * 1.4 - 0.9}
+            rx={6.5}
+            ry={3.2}
+            fill="#e2a85a"
+          />
+        </g>
+      ))}
+      <path
+        d={`M${x - 4} ${top} C${x - 4} ${top - 2.4} ${x + 4} ${top - 2.4} ${x + 4.5} ${top} C${x + 4.6} ${top + 1} ${x + 3.6} ${top + 1.4} ${x + 3.4} ${top + 3.2} C${x + 2.6} ${top + 3.4} ${x + 2.6} ${top + 1.8} ${x + 1.5} ${top + 1.8} C${x - 1} ${top + 2.2} ${x - 4} ${top + 1.6} ${x - 4} ${top} Z`}
+        fill="#8c4a14"
+        opacity={0.9}
+      />
+      <path
+        d={poly([
+          [x - 0.2, top - 2],
+          [x + 2.2, top - 0.8],
+          [x - 0.2, top + 0.4],
+          [x - 2.6, top - 0.8],
+        ])}
+        fill="#ffe27a"
+        stroke="#e0b93a"
+        strokeWidth={0.4}
+      />
+    </g>
+  );
+}
+
+/** An orange, an apple and a banana in a fruit bowl whose rim is at p. */
+function Fruit({ p: [x, y] }: { p: Pt }) {
+  return (
+    <g>
+      <circle cx={x - 3} cy={y - 2.5} r={3.3} fill="#ef8a22" />
+      <circle cx={x - 4} cy={y - 3.6} r={0.9} fill="#ffc27a" />
+      <circle cx={x - 2.6} cy={y - 5.5} r={0.5} fill="#5a7a2a" />
+      <circle cx={x + 3} cy={y - 3} r={3.1} fill="#c8302c" />
+      <circle cx={x + 2} cy={y - 4} r={0.8} fill="#f08a80" />
+      <path
+        d={`M${x + 3} ${y - 5.6} l0.4 -1.8`}
+        stroke="#5a3a1e"
+        strokeWidth={0.6}
+        strokeLinecap="round"
+      />
+      <ellipse
+        cx={x + 4.6}
+        cy={y - 6.8}
+        rx={1.5}
+        ry={0.7}
+        fill="#5f9a3a"
+        transform={`rotate(-25 ${x + 4.6} ${y - 6.8})`}
+      />
+      <path
+        d={`M${x - 6.5} ${y - 0.5} Q${x} ${y + 3.5} ${x + 6.5} ${y - 1.5} Q${x} ${y + 1} ${x - 6.5} ${y - 0.5} Z`}
+        fill="#f4d03f"
+        stroke="#b8901c"
+        strokeWidth={0.5}
+        strokeLinejoin="round"
+      />
+      <circle cx={x - 6.5} cy={y - 0.5} r={0.5} fill="#5a3a1e" />
+      <circle cx={x + 6.5} cy={y - 1.5} r={0.5} fill="#5a3a1e" />
+    </g>
+  );
+}
+
 // --- Kitchen and dining: each column is one long table ---------------------
 
 const KITCHEN_H = 32;
@@ -227,23 +316,9 @@ function KitchenFront({ deskIndex, agentType }: SpotProps) {
         stroke="rgba(0,0,0,0.12)"
         strokeWidth={0.6}
       />
-      {/* Something on most plates: toast, or an apple */}
-      {deskIndex % 3 === 0 && (
-        <path
-          d={`M${iso(F, 2, 0, H)[0] - 5} ${iso(F, 2, 0, H)[1] - 1} q0 -4 5 -4 q5 0 5 4 l0 2 l-10 0 Z`}
-          fill="#d9a35a"
-          stroke="#a8743a"
-          strokeWidth={0.6}
-        />
-      )}
-      {deskIndex % 3 === 1 && (
-        <circle
-          cx={iso(F, 2, 0, H)[0]}
-          cy={iso(F, 2, 0, H)[1] - 2.5}
-          r={3}
-          fill="#d63a3a"
-        />
-      )}
+      {/* Something on most plates: a fried egg, or pancakes */}
+      {deskIndex % 3 === 0 && <FriedEgg p={iso(F, 2, 0, H)} />}
+      {deskIndex % 3 === 1 && <Pancakes p={iso(F, 2, 0, H)} />}
       <Vessel
         p={iso(F, -6, 15)}
         z={H}
@@ -260,16 +335,7 @@ function KitchenFront({ deskIndex, agentType }: SpotProps) {
             side="#d9d2c4"
             top="#efe8da"
           />
-          {(
-            [
-              [20, 38, "#e0702a"],
-              [25, 42, "#d63a3a"],
-              [21, 44, "#9cc03a"],
-            ] as const
-          ).map(([u, v, fill]) => {
-            const q = iso(F, u, v, H + 6);
-            return <circle key={fill} cx={q[0]} cy={q[1]} r={3} fill={fill} />;
-          })}
+          <Fruit p={iso(F, 22, 40, H + 5)} />
         </g>
       )}
     </g>

@@ -603,13 +603,7 @@ function KitchenCounter({ dark }: { dark: boolean }) {
       />
       {/* A cutting board with bread, and a plant on the worktop */}
       <Flat o={iso(o, 6, 160)} a={14} b={24} z={35} fill="#c49a64" />
-      <ellipse
-        cx={iso(o, 13, 172, 38)[0]}
-        cy={iso(o, 13, 172, 38)[1]}
-        rx="8"
-        ry="3.5"
-        fill="#c98a3a"
-      />
+      <Loaf p={iso(o, 13, 172, 38)} />
       <Cyl
         c={iso(o, 12, 205)}
         r={4}
@@ -624,6 +618,26 @@ function KitchenCounter({ dark }: { dark: boolean }) {
         r="6"
         fill="#4f9a4f"
       />
+    </g>
+  );
+}
+
+/** A loaf of bread lying along the counter, centred at p. */
+function Loaf({ p: [x, y] }: { p: Pt }) {
+  return (
+    <g>
+      <ellipse cx={x} cy={y + 0.8} rx={8} ry={3.8} fill="#9a5f22" />
+      <ellipse cx={x} cy={y - 0.6} rx={7.4} ry={3.3} fill="#cf8f3f" />
+      {[-3.5, 0, 3.5].map((d) => (
+        <path
+          key={d}
+          d={`M${x + d - 1.6} ${y - 1.8} q1.6 0.6 2.6 2`}
+          fill="none"
+          stroke="#f0c27a"
+          strokeWidth={0.8}
+          strokeLinecap="round"
+        />
+      ))}
     </g>
   );
 }
