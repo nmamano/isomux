@@ -3256,6 +3256,11 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "logView.attachUploading": "uploading…",
   "logView.attachFiles": "Attach files",
   "logView.scrollToBottom": "Scroll to bottom",
+  "logView.previousConversation": "From the previous conversation: {title} ›",
+  "logView.sessionReadBanner":
+    "{title} · {when} · The agent no longer sees it.",
+  "logView.sessionReadBack": "Back to the agent's conversation",
+  "logView.sessionReadFailed": "Could not load this conversation.",
   "logView.composer.type": "Type a message or / for commands...",
   "logView.composer.typeShort": "Type a message...",
   "logView.composer.queueShort": "Type to queue...",

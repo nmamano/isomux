@@ -55,7 +55,7 @@ import {
   uiBuildTracker,
 } from "./office-managers.ts";
 import type { OfficeOutbox } from "./office-ws-outbox.ts";
-import { loadRecentCwds } from "./persistence.ts";
+import { loadLogWithAncestors, loadRecentCwds } from "./persistence.ts";
 import { officeMemberNameOf } from "./member-dms.ts";
 import { markRoomChatsRead, newlyReachedRooms } from "./room-chats.ts";
 import { LOBBY_ROOM_ID, type MembersChatSummary } from "../shared/types.ts";
@@ -430,11 +430,19 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
     >
   >();
 
+  // The session reads in flight, per socket and agent (task cf2a3311): a
+  // read is not a subscription, and the agent's own open is not touched.
+  const pendingSessionReads = new WeakMap<
+    ServerWebSocket<OfficeWsData>,
+    Map<string, { requestId: string; sessionId: string }>
+  >();
+  const sessionReadKey = (agentId: string) => `session:${agentId}`;
+
   function sendLogOpenDone(
     ws: ServerWebSocket<OfficeWsData>,
     agentId: string,
     requestId: string,
-    extra: { tail?: number; refused?: true } = {},
+    extra: { tail?: number; refused?: true; sessionId?: string } = {},
   ) {
     officeSend(
       ws,
@@ -523,6 +531,8 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
     // A background prefetch goes behind the lane's other loads; any other
     // open (the chat on screen) goes to its front (task 9ebe887d slice 3).
     prefetch = false,
+    // A read of this past session instead (task cf2a3311).
+    sessionId?: string,
   ) {
     const session = ws.data.session;
     const known = agentManager.getAgent(agentId) !== undefined;
@@ -533,11 +543,76 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
       !wsPushAllowed(session, "log_entry")
     ) {
       // A live frame, in order behind every frame queued before it.
-      sendLogOpenDone(ws, agentId, requestId, { refused: true });
+      sendLogOpenDone(ws, agentId, requestId, {
+        refused: true,
+        ...(sessionId === undefined ? {} : { sessionId }),
+      });
+      return;
+    }
+    if (sessionId !== undefined) {
+      startSessionRead(ws, agentId, requestId, sessionId);
       return;
     }
     (ws.data.logSubscriptions ??= new Set()).add(agentId);
     startLogReplay(ws, agentId, requestId, tail, !prefetch);
+  }
+
+  // A read of a past session: its timeline as a resume shows it (fork
+  // ancestors first), at the lane's front, then log_open_done with the
+  // sessionId. Only one of the agent's listed sessions is read: the id goes
+  // into a file path.
+  function startSessionRead(
+    ws: ServerWebSocket<OfficeWsData>,
+    agentId: string,
+    requestId: string,
+    sessionId: string,
+  ) {
+    const listed = agentManager
+      .listSessions(agentId)
+      .some((s) => s.sessionId === sessionId);
+    if (!listed) {
+      sendLogOpenDone(ws, agentId, requestId, { refused: true, sessionId });
+      return;
+    }
+    const logs = loadLogWithAncestors(agentId, sessionId);
+    let pending = pendingSessionReads.get(ws);
+    if (!pending) {
+      pending = new Map();
+      pendingSessionReads.set(ws, pending);
+    }
+    const read = { requestId, sessionId };
+    pending.set(agentId, read);
+    const mine = pending;
+    const frames = (function* (): Generator<WsFrame> {
+      try {
+        for (const entry of logs)
+          yield {
+            kind: "log_entry",
+            data: JSON.stringify({
+              type: "log_entry",
+              entry,
+              requestId,
+            } satisfies ServerMessage),
+          };
+        yield {
+          kind: "log_open_done",
+          data: JSON.stringify({
+            type: "log_open_done",
+            agentId,
+            requestId,
+            sessionId,
+          } satisfies ServerMessage),
+        };
+      } finally {
+        if (mine.get(agentId) === read) mine.delete(agentId);
+      }
+    })();
+    officeSendBackground(ws, sessionReadKey(agentId), frames, { front: true });
+  }
+
+  function dropSessionRead(ws: ServerWebSocket<OfficeWsData>, agentId: string) {
+    pendingSessionReads.get(ws)?.delete(agentId);
+    outboxFor(ws).cancelBackground(sessionReadKey(agentId));
   }
 
   function dropLogSubscription(
@@ -555,7 +630,14 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
     ws: ServerWebSocket<OfficeWsData>,
     agentId: string,
     requestId: string,
+    // Cancel that session read only; the live subscription stays.
+    sessionId?: string,
   ) {
+    if (sessionId !== undefined) {
+      const read = pendingSessionReads.get(ws)?.get(agentId);
+      if (read?.requestId === requestId) dropSessionRead(ws, agentId);
+      return;
+    }
     const pending = pendingLogOpens.get(ws)?.get(agentId);
     if (pending && pending.requestId !== requestId) return;
     dropLogSubscription(ws, agentId);
@@ -588,12 +670,15 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
 
   // An agent killed or deleted (R4) leaves every subscription.
   function forgetAgentLogs(agentId: string) {
-    for (const ws of browsers)
+    for (const ws of browsers) {
       if (
         ws.data.logSubscriptions?.has(agentId) ||
         pendingLogOpens.get(ws)?.has(agentId)
       )
         dropLogSubscription(ws, agentId);
+      if (pendingSessionReads.get(ws)?.has(agentId))
+        dropSessionRead(ws, agentId);
+    }
   }
 
   // The connect replay as a lazy run of frames: each agent's cached log entries,

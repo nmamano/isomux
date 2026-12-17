@@ -35,6 +35,7 @@ import type {
   LogEntry,
   QueuedMessage,
   ProviderAccountProvider,
+  SessionInfo,
 } from "../../shared/types.ts";
 import { familyDisplayLabel, showEngineCue } from "../../shared/types.ts";
 import { styleForModel } from "../model-styles.ts";
@@ -51,7 +52,10 @@ import { sendFailureText } from "../send-failure.ts";
 import { sendFailureNode } from "../send-failure-node.tsx";
 import type { TopicReq } from "../../shared/contract-shapes.ts";
 import type { AgentSettingsSection } from "../components/EditAgentDialog.tsx";
-import { isTopicSource } from "../../shared/session-label.ts";
+import {
+  isTopicSource,
+  sessionResumeLabel,
+} from "../../shared/session-label.ts";
 import { useAppState, useDispatch, useFeatures } from "../store.tsx";
 import {
   SenderDevice,
@@ -151,6 +155,17 @@ import { useCan, useHasPack } from "../hooks/useCan.ts";
 import { isTouchPrimary } from "../touch-primary.ts";
 import { PHONE_TOP } from "../safe-area.ts";
 import { useVisibleArea } from "../visible-area.ts";
+import {
+  closeSessionRead,
+  openSessionRead,
+  previousSession,
+  SessionReadView,
+  useSessionReadResend,
+} from "./previous-conversation.tsx";
+import {
+  PreviousConversationContext,
+  PreviousConversationLink,
+} from "./previous-conversation-link.tsx";
 
 // The terminal and editor libraries load when a panel first opens, not with
 // the office.
@@ -866,6 +881,9 @@ export function LogView({
     tasks,
     agents: allAgents,
     rooms: allRooms,
+    sessionsList,
+    sessionReads,
+    logsOnOpen,
   } = useAppState();
   const taskMap: TaskMap = useMemo(
     () => new Map(tasks.map((task) => [task.id, task])),
@@ -1386,6 +1404,82 @@ export function LogView({
   // message in the loaded entries.
   const rest = useLoadRest(scrollRef, agent.id, logs);
   const chatWhole = rest.level === null || rest.level === "complete";
+
+  // The previous conversation (task cf2a3311): a link at the top of a whole
+  // chat opens the session before it over the chat, read only. The sessions
+  // come again at each new first entry: a new conversation, a resume or a
+  // handoff changes the agent's session.
+  const linkWhole = logsOnOpen ? rest.level === "complete" : chatWhole;
+  const firstEntryId = linkWhole ? (logs[0]?.id ?? "") : null;
+  // Not behind features.sessions (the picker and resume): a read changes
+  // nothing, and the demo has past sessions to read.
+  useEffect(() => {
+    if (firstEntryId === null) return;
+    let live = true;
+    apiFetch<{ sessions: SessionInfo[]; currentSessionId: string | null }>(
+      "GET",
+      `/api/agents/${agent.id}/sessions`,
+    )
+      .then((data) => {
+        // An older server or a test shim can answer without a list.
+        if (!live || !Array.isArray(data?.sessions)) return;
+        dispatch({
+          type: "sessions_list",
+          agentId: agent.id,
+          sessions: data.sessions,
+          currentSessionId: data.currentSessionId,
+        });
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [agent.id, firstEntryId, dispatch]);
+  const sessionsData = sessionsList.get(agent.id);
+  const sessionRead = sessionReads.get(agent.id);
+  const sessionReadRef = useRef(sessionRead);
+  useEffect(() => {
+    sessionReadRef.current = sessionRead;
+  });
+  useSessionReadResend(agent.id);
+  // Leaving the agent's chat (another agent, the office) leaves its read.
+  useEffect(
+    () => () => closeSessionRead(dispatch, agent.id, sessionReadRef.current),
+    [agent.id, dispatch],
+  );
+  const closeRead = useCallback(
+    () => closeSessionRead(dispatch, agent.id, sessionReadRef.current),
+    [agent.id, dispatch],
+  );
+  const openRead = useCallback(
+    (sessionId: string) => openSessionRead(dispatch, agent.id, sessionId),
+    [agent.id, dispatch],
+  );
+  const untitled = i18n.t("common.untitledConversation");
+  const previousLink = useMemo(() => {
+    const previous =
+      sessionsData && linkWhole
+        ? previousSession(
+            sessionsData.sessions,
+            sessionsData.currentSessionId,
+            null,
+          )
+        : null;
+    if (!previous) return null;
+    return {
+      title: sessionResumeLabel(previous, untitled),
+      open: () => openRead(previous.sessionId),
+    };
+  }, [sessionsData, linkWhole, untitled, openRead]);
+  // The phone header's Back (an arrow) leaves a read of a past session
+  // first, as Escape and the browser's Back do. The desktop button is named
+  // for where it goes and keeps going there.
+  const backTitle = sessionRead
+    ? i18n.t("logView.sessionReadBack")
+    : i18n.t("logView.backToTitle", { target: backName.text });
+  const liveHasCarried = logs.some(
+    (e) => e.kind === "system" && e.metadata?.carriedReply === true,
+  );
   const lastExchangeReady =
     chatWhole || logs.some((entry) => entry.kind === "user_message");
 
@@ -2023,6 +2117,8 @@ export function LogView({
       textareaRef.current.style.height = "auto";
     }
     setAutoScroll(true);
+    // A send goes to the agent's conversation, and the pane goes back to it.
+    closeRead();
     return true;
   }
   handleSendRef.current = handleSend;
@@ -2448,13 +2544,9 @@ export function LogView({
               }}
             >
               <button
-                onClick={onBack}
-                title={i18n.t("logView.backToTitle", {
-                  target: backName.text,
-                })}
-                aria-label={i18n.t("logView.backToTitle", {
-                  target: backName.text,
-                })}
+                onClick={sessionRead ? closeRead : onBack}
+                title={backTitle}
+                aria-label={backTitle}
                 style={{
                   padding: "12px 14px",
                   border: "none",
@@ -2732,6 +2824,9 @@ export function LogView({
               ref={messagesRef}
               onScroll={handleScroll}
               className="chat-messages"
+              // Covered by a read of a past session: out of reach of a
+              // screen reader too.
+              inert={sessionRead !== undefined}
               style={{
                 flex: 1,
                 overflowY: "auto",
@@ -2743,6 +2838,13 @@ export function LogView({
                 position: "relative",
               }}
             >
+              {previousLink && !liveHasCarried && (
+                <PreviousConversationLink
+                  title={previousLink.title}
+                  onOpen={previousLink.open}
+                  isMobile={isMobile}
+                />
+              )}
               {logs.length === 0 && (
                 <div
                   style={{
@@ -2776,110 +2878,134 @@ export function LogView({
                   )}
                 </div>
               )}
-              <ChatTranscript
-                logs={logs}
-                view={transcript}
-                rest={rest}
-                isMobile={isMobile}
-                getUserMessageRef={getUserMsgRefCb}
-                entryProps={(entry) => ({
-                  canEdit:
-                    entry.kind === "user_message" &&
-                    agent.state === "waiting_for_response" &&
-                    !editingLogEntryId &&
-                    agent.capabilities.edit,
-                  isEditing: editingLogEntryId === entry.id,
-                  onStartEdit: setEditingLogEntryId,
-                  onCancelEdit: handleCancelEdit,
-                  onSubmitEdit: handleSubmitEdit,
-                  onRestoreFailedEdit: agent.capabilities.edit
-                    ? restoreFailedEdit
-                    : undefined,
-                  onOpenInEditor: features.editor ? openInEditor : undefined,
-                  onCopyToTerminal: features.terminal
-                    ? copyToTerminal
-                    : undefined,
-                  onRunDeniedCommand: features.terminal
-                    ? runDeniedCommand
-                    : undefined,
-                  tasks: taskMap,
-                  onOpenTask,
-                })}
-                onCopyToTerminal={
-                  features.terminal ? copyToTerminal : undefined
-                }
-                onRunDeniedCommand={
-                  features.terminal ? runDeniedCommand : undefined
-                }
-                interaction={
-                  interaction && (
-                    <ChoiceInteractionCard interaction={interaction} />
-                  )
-                }
-                activity={{
-                  state: agent.state,
-                  stateChangedAt: stateChangedAt.get(agent.id),
-                  onAbort: () => sendAbortDebounced(agent.id),
-                }}
-                afterEntry={(entry) => {
-                  const isOwner =
-                    agent.userId !== null &&
-                    sessionContext?.userId === agent.userId;
-                  const providerLogin = entry.metadata?.providerLogin;
-                  const ownEngine =
-                    providerLogin === "codex" || providerLogin === "claude";
-                  // The OpenCode free usage limit notice, or a failed turn, on
-                  // an office free model: a row per engine to switch the agent
-                  // to, with no new conversation, which would stay on the same
-                  // free model.
-                  const providers: readonly ProviderAccountProvider[] =
-                    ownEngine
-                      ? [providerLogin]
-                      : (entry.metadata?.providerLogins ?? []);
-                  const canChangeOffice = sessionContext?.role === "owner";
-                  return (
-                    <>
-                      {entry.metadata?.pickModel === true && (
-                        <PickModelButton
-                          onClick={() => onEditAgent("engine")}
-                        />
-                      )}
-                      {providers.length > 0 &&
-                        (isOwner ? (
-                          // Sign-in controls: not in the chat's HTML file.
-                          <div data-chat-export="omit">
-                            {ownEngine ? (
-                              <ChatSignInCard
-                                kind="ownEngine"
-                                agentId={agent.id}
-                                provider={providerLogin}
-                                accounts={providerAccounts}
-                                canChangeOffice={canChangeOffice}
-                                onStartNewConversation={async () => {
-                                  await apiFetch(
-                                    "POST",
-                                    `/api/agents/${agent.id}/new-conversation`,
-                                  );
-                                }}
-                              />
-                            ) : (
-                              <ChatSignInCard
-                                kind="freeLimit"
-                                agentId={agent.id}
-                                providers={providers}
-                                accounts={providerAccounts}
-                                canChangeOffice={canChangeOffice}
-                              />
-                            )}
-                          </div>
-                        ) : (
-                          !ownEngine && <AskOfficeOwnerLine />
-                        ))}
-                    </>
-                  );
-                }}
-              />
+              <PreviousConversationContext.Provider value={previousLink}>
+                <ChatTranscript
+                  logs={logs}
+                  view={transcript}
+                  rest={rest}
+                  isMobile={isMobile}
+                  getUserMessageRef={getUserMsgRefCb}
+                  entryProps={(entry) => ({
+                    canEdit:
+                      entry.kind === "user_message" &&
+                      agent.state === "waiting_for_response" &&
+                      !editingLogEntryId &&
+                      agent.capabilities.edit,
+                    isEditing: editingLogEntryId === entry.id,
+                    onStartEdit: setEditingLogEntryId,
+                    onCancelEdit: handleCancelEdit,
+                    onSubmitEdit: handleSubmitEdit,
+                    onRestoreFailedEdit: agent.capabilities.edit
+                      ? restoreFailedEdit
+                      : undefined,
+                    onOpenInEditor: features.editor ? openInEditor : undefined,
+                    onCopyToTerminal: features.terminal
+                      ? copyToTerminal
+                      : undefined,
+                    onRunDeniedCommand: features.terminal
+                      ? runDeniedCommand
+                      : undefined,
+                    tasks: taskMap,
+                    onOpenTask,
+                  })}
+                  onCopyToTerminal={
+                    features.terminal ? copyToTerminal : undefined
+                  }
+                  onRunDeniedCommand={
+                    features.terminal ? runDeniedCommand : undefined
+                  }
+                  interaction={
+                    interaction && (
+                      <ChoiceInteractionCard interaction={interaction} />
+                    )
+                  }
+                  activity={{
+                    state: agent.state,
+                    stateChangedAt: stateChangedAt.get(agent.id),
+                    onAbort: () => sendAbortDebounced(agent.id),
+                  }}
+                  afterEntry={(entry) => {
+                    const isOwner =
+                      agent.userId !== null &&
+                      sessionContext?.userId === agent.userId;
+                    const providerLogin = entry.metadata?.providerLogin;
+                    const ownEngine =
+                      providerLogin === "codex" || providerLogin === "claude";
+                    // The OpenCode free usage limit notice, or a failed turn, on
+                    // an office free model: a row per engine to switch the agent
+                    // to, with no new conversation, which would stay on the same
+                    // free model.
+                    const providers: readonly ProviderAccountProvider[] =
+                      ownEngine
+                        ? [providerLogin]
+                        : (entry.metadata?.providerLogins ?? []);
+                    const canChangeOffice = sessionContext?.role === "owner";
+                    return (
+                      <>
+                        {entry.metadata?.pickModel === true && (
+                          <PickModelButton
+                            onClick={() => onEditAgent("engine")}
+                          />
+                        )}
+                        {providers.length > 0 &&
+                          (isOwner ? (
+                            // Sign-in controls: not in the chat's HTML file.
+                            <div data-chat-export="omit">
+                              {ownEngine ? (
+                                <ChatSignInCard
+                                  kind="ownEngine"
+                                  agentId={agent.id}
+                                  provider={providerLogin}
+                                  accounts={providerAccounts}
+                                  canChangeOffice={canChangeOffice}
+                                  onStartNewConversation={async () => {
+                                    await apiFetch(
+                                      "POST",
+                                      `/api/agents/${agent.id}/new-conversation`,
+                                    );
+                                  }}
+                                />
+                              ) : (
+                                <ChatSignInCard
+                                  kind="freeLimit"
+                                  agentId={agent.id}
+                                  providers={providers}
+                                  accounts={providerAccounts}
+                                  canChangeOffice={canChangeOffice}
+                                />
+                              )}
+                            </div>
+                          ) : (
+                            !ownEngine && <AskOfficeOwnerLine />
+                          ))}
+                      </>
+                    );
+                  }}
+                />
+              </PreviousConversationContext.Provider>
             </div>
+            {sessionRead && (
+              <SessionReadView
+                read={sessionRead}
+                session={
+                  sessionsData?.sessions.find(
+                    (s) => s.sessionId === sessionRead.sessionId,
+                  ) ?? null
+                }
+                before={
+                  sessionsData
+                    ? previousSession(
+                        sessionsData.sessions,
+                        sessionsData.currentSessionId,
+                        sessionRead.sessionId,
+                      )
+                    : null
+                }
+                onOpen={openRead}
+                onBack={closeRead}
+                isMobile={isMobile}
+              />
+            )}
           </div>
 
           {/* Input. It shrinks only by the open asks stack, so the textarea
@@ -2910,7 +3036,7 @@ export function LogView({
             {/* Scroll to bottom - anchored above the composer's top edge so it
             can never overlap the input controls, no matter how tall the
             composer grows (multiline draft, queue chips, attachments). */}
-            {!autoScroll && (
+            {!autoScroll && !sessionRead && (
               <button
                 data-jump-to-bottom=""
                 onClick={() => {

@@ -1,0 +1,236 @@
+// The previous conversation (task cf2a3311, GitHub #112): a link at the top
+// of the agent's conversation opens the session before it in the same pane,
+// read only. The agent does not see it. The read lives in the store
+// (sessionReads), so App's Escape and Back can close it too.
+
+import { useEffect, useMemo, useRef } from "react";
+import { sessionResumeLabel } from "../../shared/session-label.ts";
+import { sessionTime } from "../../shared/i18n/time.ts";
+import type { SessionInfo } from "../../shared/types.ts";
+import { useHideAgentMessages } from "../hooks/useHideAgentMessages.ts";
+import { useHideToolCalls } from "../hooks/useHideToolCalls.ts";
+import { useI18n } from "../i18n.tsx";
+import { send } from "../ws.ts";
+import { newLogRequestId } from "../agent-log.ts";
+import {
+  useAppState,
+  useDispatch,
+  type Action,
+  type SessionRead,
+} from "../store.tsx";
+import { ChatTranscript, useChatTranscript } from "./ChatTranscript.tsx";
+import {
+  PreviousConversationContext,
+  PreviousConversationLink,
+} from "./previous-conversation-link.tsx";
+
+export { PreviousConversationContext };
+
+/** The session the link opens: sessions in lastModified order, newest first
+ *  (the session menu's), without the agent's current one. shownSessionId
+ *  null (the agent's conversation) gives the first; a past session gives the
+ *  one after it; a session not in the list gives null. */
+export function previousSession(
+  sessions: readonly SessionInfo[],
+  currentSessionId: string | null,
+  shownSessionId: string | null,
+): SessionInfo | null {
+  const past = sessions
+    .filter((s) => s.sessionId !== currentSessionId)
+    .sort((a, b) => b.lastModified - a.lastModified);
+  if (shownSessionId === null) return past[0] ?? null;
+  const at = past.findIndex((s) => s.sessionId === shownSessionId);
+  if (at === -1) return null;
+  return past[at + 1] ?? null;
+}
+
+// The socket each read was sent on, by request id: a read still loading is
+// sent again on a new socket.
+const sentOn = new Map<string, number>();
+let lastSocketGen = 0;
+
+/** Open a read of the agent's past session: open_log with sessionId. */
+export function openSessionRead(
+  dispatch: (action: Action) => void,
+  agentId: string,
+  sessionId: string,
+): string {
+  const requestId = newLogRequestId();
+  sentOn.set(requestId, lastSocketGen);
+  dispatch({ type: "session_read_sent", agentId, sessionId, requestId });
+  send({ type: "open_log", agentId, requestId, sessionId });
+  return requestId;
+}
+
+/** Close the agent's read; a read still loading is cancelled (close_log with
+ *  sessionId). */
+export function closeSessionRead(
+  dispatch: (action: Action) => void,
+  agentId: string,
+  read: SessionRead | undefined,
+): void {
+  if (!read) return;
+  sentOn.delete(read.requestId);
+  if (read.state === "loading")
+    send({
+      type: "close_log",
+      agentId,
+      requestId: read.requestId,
+      sessionId: read.sessionId,
+    });
+  dispatch({ type: "session_read_closed", agentId });
+}
+
+/** Send the agent's read again after a reconnect, while it still loads. */
+export function useSessionReadResend(agentId: string): void {
+  const { sessionReads, logSocketGen, logsOnOpen } = useAppState();
+  const dispatch = useDispatch();
+  const read = sessionReads.get(agentId);
+  useEffect(() => {
+    lastSocketGen = logSocketGen;
+  });
+  useEffect(() => {
+    lastSocketGen = logSocketGen;
+    // A read that ended needs no resend.
+    if (read && read.state !== "loading") sentOn.delete(read.requestId);
+    if (!logsOnOpen || read?.state !== "loading") return;
+    const gen = sentOn.get(read.requestId);
+    if (gen === undefined || gen === logSocketGen) return;
+    sentOn.delete(read.requestId);
+    openSessionRead(dispatch, agentId, read.sessionId);
+  }, [agentId, read, logSocketGen, logsOnOpen, dispatch]);
+}
+
+/** The read view of a past session: over the live chat in the same pane,
+ *  which stays laid out under it. A banner with the way back, the link to
+ *  the session before it, then the session's entries with no control that
+ *  acts on the agent's conversation (no edit, retry or abort). */
+export function SessionReadView({
+  read,
+  session,
+  before,
+  onOpen,
+  onBack,
+  isMobile,
+}: {
+  read: SessionRead;
+  // The session read, from the sessions list; null while the list is not in.
+  session: SessionInfo | null;
+  // The session before it; null for the oldest.
+  before: SessionInfo | null;
+  onOpen: (sessionId: string) => void;
+  onBack: () => void;
+  isMobile: boolean;
+}) {
+  const { t, language } = useI18n();
+  const untitled = t("common.untitledConversation");
+  const entries = read.entries;
+  // The member's view settings apply here as in the live chat.
+  const view = useChatTranscript(
+    entries,
+    false,
+    useHideToolCalls(),
+    useHideAgentMessages(),
+  );
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const hasCarried = entries.some(
+    (e) => e.kind === "system" && e.metadata?.carriedReply === true,
+  );
+  const link = useMemo(
+    () =>
+      before
+        ? {
+            title: sessionResumeLabel(before, untitled),
+            open: () => onOpen(before.sessionId),
+          }
+        : null,
+    [before, untitled, onOpen],
+  );
+  // Opens at the end of the conversation, as a chat does.
+  const done = read.state === "complete";
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (done && el) el.scrollTop = el.scrollHeight;
+  }, [done, read.requestId]);
+  const title = session ? sessionResumeLabel(session, untitled) : untitled;
+  return (
+    <div
+      data-session-read={read.sessionId}
+      ref={scrollRef}
+      style={{
+        position: "absolute",
+        inset: 0,
+        // Over the pinned line and the floating portrait too.
+        zIndex: 11,
+        overflowY: "auto",
+        overflowX: "hidden",
+        padding: isMobile ? "0 12px 12px" : "0 24px 16px",
+        background: "var(--bg-base)",
+        color: "var(--text-secondary)",
+      }}
+    >
+      <div
+        style={{
+          position: "sticky",
+          top: 0,
+          // Over the cards that scroll under it, as the live pinned bar.
+          zIndex: 5,
+          margin: isMobile ? "0 -12px 12px" : "0 -24px 14px",
+          padding: isMobile ? "8px 12px" : "8px 24px",
+          borderBottom: "1px solid var(--border-strong)",
+          // Opaque, since the entries scroll under it.
+          background:
+            "linear-gradient(var(--bg-surface), var(--bg-surface)), var(--bg-base)",
+          fontSize: isMobile ? 13 : 12,
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          gap: 8,
+        }}
+      >
+        <span style={{ flex: 1, minWidth: 160 }}>
+          {t("logView.sessionReadBanner", {
+            title,
+            when: session ? sessionTime(language, session.lastModified) : "",
+          })}
+        </span>
+        <button
+          type="button"
+          data-session-read-back=""
+          onClick={onBack}
+          style={{
+            padding: "4px 10px",
+            borderRadius: 6,
+            border: "1px solid var(--accent-text)",
+            background: "none",
+            color: "var(--accent-text)",
+            cursor: "pointer",
+            font: "inherit",
+          }}
+        >
+          {t("logView.sessionReadBack")}
+        </button>
+      </div>
+      {link && !hasCarried && done && (
+        <PreviousConversationLink
+          title={link.title}
+          onOpen={link.open}
+          isMobile={isMobile}
+        />
+      )}
+      {read.state === "loading" && (
+        <div style={{ color: "var(--text-ghost)", textAlign: "center" }}>
+          {t("common.loading")}
+        </div>
+      )}
+      {read.state === "refused" && (
+        <div style={{ color: "var(--text-ghost)", textAlign: "center" }}>
+          {t("logView.sessionReadFailed")}
+        </div>
+      )}
+      <PreviousConversationContext.Provider value={link}>
+        <ChatTranscript logs={entries} view={view} isMobile={isMobile} />
+      </PreviousConversationContext.Provider>
+    </div>
+  );
+}

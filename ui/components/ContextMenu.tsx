@@ -10,8 +10,7 @@ import { useAppState, useDispatch, useFeatures } from "../store.tsx";
 import { apiFetch } from "../api.ts";
 import { alternateEngineOptions } from "../engine-options.ts";
 import { useI18n } from "../i18n.tsx";
-import { formatDateTime } from "../../shared/i18n/time.ts";
-import type { SupportedLanguageCode } from "../../shared/languages.ts";
+import { sessionTime } from "../../shared/i18n/time.ts";
 import { noTranslate } from "../no-translate.ts";
 import {
   useConfirmStep,
@@ -314,10 +313,10 @@ export function ContextMenu({
             const displayLabel = isCurrent ? (
               <>
                 <StatusShape kind="dot" /> {label}{" "}
-                {formatTime(language, s.lastModified)} {t("common.current")}
+                {sessionTime(language, s.lastModified)} {t("common.current")}
               </>
             ) : (
-              `${label}  ${formatTime(language, s.lastModified)}${branchedSuffix}`
+              `${label}  ${sessionTime(language, s.lastModified)}${branchedSuffix}`
             );
             return (
               <MenuItem
@@ -426,19 +425,4 @@ export function MenuItem({
       {label}
     </button>
   );
-}
-
-// Not a component, so the language arrives as an argument (ruling 18). Today's
-// sessions show the clock alone; older ones carry the day in front of it.
-function formatTime(
-  language: SupportedLanguageCode,
-  timestamp: number,
-): string {
-  const d = new Date(timestamp);
-  const now = new Date();
-  const time = formatDateTime(language, timestamp, "clock");
-  if (d.toDateString() === now.toDateString()) {
-    return time;
-  }
-  return `${formatDateTime(language, timestamp, "monthDay")} ${time}`;
 }

@@ -3293,6 +3293,8 @@ export type ServerMessage =
       // holds the whole log (task 9ebe887d slice 3).
       whole?: true;
       refused?: true;
+      // The end of a read of this past session (open_log with sessionId).
+      sessionId?: string;
     }
   // End of the transcript replay that follows full_state on every (re)connect.
   // Without it the replay is an unterminated burst of log_entry frames, and a
@@ -3509,15 +3511,26 @@ export type ClientCommand =
   // log_open_done. A new open_log for the agent replaces a pending replay.
   // prefetch: a background prefetch, behind every other load in the lane
   // (task 9ebe887d slice 3); any other open goes to the lane's front.
+  // sessionId: a read of that past session of the agent instead (task
+  // cf2a3311): its timeline as a resume would show it, then log_open_done
+  // with the sessionId. It subscribes to nothing, ignores tail, and leaves
+  // the agent's own open_log alone; a second read of the agent replaces it.
   | {
       type: "open_log";
       agentId: string;
       requestId: string;
       tail?: number;
       prefetch?: true;
+      sessionId?: string;
     }
-  // Cancel a pending open_log replay and drop the subscription.
-  | { type: "close_log"; agentId: string; requestId: string }
+  // Cancel a pending open_log replay and drop the subscription. sessionId:
+  // cancel that session read only.
+  | {
+      type: "close_log";
+      agentId: string;
+      requestId: string;
+      sessionId?: string;
+    }
   // Flow control of the open_log replays: the length of the replay frames
   // this socket received since its last log_ack (every frame with a
   // requestId, and each log_open_done that is not a refusal).

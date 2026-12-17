@@ -109,6 +109,9 @@ function micButton(container: HTMLElement): HTMLButtonElement {
   return button;
 }
 
+// LogView asks for the agent's sessions on mount (the link to the previous
+// conversation, task cf2a3311); the cases that send set their own shim.
+setApiShim(async () => ({}));
 afterAll(() => setApiShim(null));
 
 it("can start on the second click after the first recognition start throws", () => {

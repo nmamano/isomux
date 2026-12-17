@@ -44,6 +44,10 @@ import { IsomuxCurlHeader, IsomuxCurlFields } from "./IsomuxCurlSummary.tsx";
 import { AgentAvatar, AgentLink, MemberAvatar } from "./chat-avatars.tsx";
 import { ChatJump } from "./load-rest.ts";
 import { jumpToLogEntry } from "./jump-to-entry.ts";
+import {
+  PreviousConversationContext,
+  PreviousConversationLink,
+} from "./previous-conversation-link.tsx";
 import { commandForPermissionDenial } from "../../shared/permission-denial.ts";
 import { isRunnableCommand } from "../../shared/runnable-command.ts";
 import { AskRunResult } from "./AskRunResult.tsx";
@@ -803,6 +807,7 @@ export const LogEntryCard = memo(function LogEntryCard({
   const display = logEntryText(i18n, entry);
   const detached = useContext(DetachedSubagentSteps).get(entry.id);
   const hideToolCalls = useContext(HideToolCalls);
+  const previousConversation = useContext(PreviousConversationContext);
   switch (entry.kind) {
     case "user_message": {
       const {
@@ -970,19 +975,30 @@ export const LogEntryCard = memo(function LogEntryCard({
       // The previous session's last reply, carried into the fresh chat at a
       // handoff (task d45313eb): drawn as the agent's reply, with Speak and
       // a Copy of this entry only.
+      // With a previous conversation, the label is the link that opens it
+      // (task cf2a3311).
       if (entry.metadata?.carriedReply === true)
         return (
           <div data-carried-reply="">
-            <div
-              style={{
-                fontSize: isMobile ? 13 : 11,
-                fontWeight: 600,
-                color: "var(--text-faint)",
-                margin: "4px 0 -4px",
-              }}
-            >
-              {t("cards.carriedReply.label")}
-            </div>
+            {previousConversation ? (
+              <PreviousConversationLink
+                title={previousConversation.title}
+                onOpen={previousConversation.open}
+                isMobile={isMobile}
+                inline
+              />
+            ) : (
+              <div
+                style={{
+                  fontSize: isMobile ? 13 : 11,
+                  fontWeight: 600,
+                  color: "var(--text-faint)",
+                  margin: "4px 0 -4px",
+                }}
+              >
+                {t("cards.carriedReply.label")}
+              </div>
+            )}
             <AssistantText
               content={entry.content}
               copyEntryOnly

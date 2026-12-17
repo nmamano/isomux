@@ -55,7 +55,6 @@ import type {
   LogEntry,
   MembersChatSummary,
   MemberDmSummary,
-  SessionInfo,
   ServerMessage,
   SkillInfo,
   TaskItem,
@@ -114,6 +113,8 @@ import { syncPanel } from "./elevator-panel-store.ts";
 import { loadLastSavedView } from "./view-persistence.ts";
 import { AsksClosedHere } from "./ask-closed.ts";
 import { appendBlockToDraft } from "./log-view/draft-append.ts";
+import * as reads from "./session-reads.ts";
+export type { SessionRead } from "./session-reads.ts";
 import type {
   DraftAttachment,
   DraftAttachmentAction,
@@ -252,10 +253,9 @@ export interface AppState {
   hydrationEpoch: number;
   isMobile: boolean;
   needsAttention: Set<string>; // agentIds with unread state changes
-  sessionsList: Map<
-    string,
-    { sessions: SessionInfo[]; currentSessionId: string | null }
-  >; // agentId → available sessions
+  sessionsList: reads.SessionsList; // agentId → available sessions
+  // agentId → the past session its chat pane shows to read (task cf2a3311).
+  sessionReads: reads.SessionReads;
   // seq increments when any agent finishes work (for sound regardless of focus);
   // roomId is the id of the room the triggering agent was in, used to filter
   // per-room notification preferences. null if the room couldn't be resolved.
@@ -576,6 +576,7 @@ export type Action =
   // agent (ui/agent-log.ts, ui/log-prefetch.ts).
   | { type: "log_open_sent"; agentId: string; requestId: string; tail?: number }
   | { type: "log_close_sent"; agentId: string; requestId: string }
+  | reads.SessionReadAction
   // CLIENT-LOCAL (not a ServerMessage): CronjobRunView dispatches this after the
   // REST cron.getRun fetch to merge the historical run transcript into the same
   // logs stream that live `log_entry` events feed during an active run. Reuses
@@ -593,15 +594,6 @@ export type Action =
   | { type: "ui_build"; uiBuild: string | null }
   // CLIENT-LOCAL: the member closed the new-build notice.
   | { type: "ui_build_dismiss" }
-  // CLIENT-LOCAL (no longer a ServerMessage): ContextMenu dispatches this after
-  // the REST agents.listSessions fetch (GET /api/agents/:id/sessions) to seed the
-  // per-agent sessions map. The WS sessions_list push it replaced was retired.
-  | {
-      type: "sessions_list";
-      agentId: string;
-      sessions: SessionInfo[];
-      currentSessionId: string | null;
-    }
   // focusCaret also asks LogView to focus the composer there
   // (pendingComposerFocus), as append_ask_to_draft does.
   | { type: "set_draft"; agentId: string; text: string; focusCaret?: number }
@@ -1340,6 +1332,9 @@ function reduceAction(state: AppState, action: Action): AppState {
       // Inside a reconnect replay window the entry goes to the buffer instead
       // of the rendered logs, and stays invisible until the fence commits it.
       const streamId = action.entry.agentId;
+      // A frame of a read of a past session (task cf2a3311).
+      const read = reads.frame(state.sessionReads, action);
+      if (read) return { ...state, sessionReads: read };
       // A frame of an open_log replay (task 9ebe887d): into its load's
       // buffer, when it is the agent's current request; else stale.
       const stream = state.logStreams.get(streamId);
@@ -1494,14 +1489,10 @@ function reduceAction(state: AppState, action: Action): AppState {
       // The onclose backoff reports again when its connect() replaces the
       // closed socket.
       return state.connected ? { ...state, connected: false } : state;
-    case "sessions_list": {
-      const sessionsList = new Map(state.sessionsList);
-      sessionsList.set(action.agentId, {
-        sessions: action.sessions,
-        currentSessionId: action.currentSessionId,
-      });
-      return { ...state, sessionsList };
-    }
+    case "session_read_sent":
+    case "session_read_closed":
+    case "sessions_list":
+      return { ...state, ...reads.reduce(state, action) };
     case "set_draft": {
       const drafts = new Map(state.drafts);
       if (action.text) {
@@ -1804,6 +1795,8 @@ function reduceAction(state: AppState, action: Action): AppState {
     // REPLACE what the chat showed: a clear missed across a disconnect must
     // not join two conversations.
     case "log_open_done": {
+      const read = reads.done(state.sessionReads, action);
+      if (read) return { ...state, sessionReads: read };
       const stream = state.logStreams.get(action.agentId);
       if (stream?.state !== "loading" || stream.requestId !== action.requestId)
         return state;
@@ -2476,6 +2469,7 @@ export const initialState: AppState = {
   isMobile: typeof window !== "undefined" ? window.innerWidth < 768 : false,
   needsAttention: new Set(),
   sessionsList: new Map(),
+  sessionReads: new Map(),
   soundTrigger: { seq: 0, roomId: null },
   drafts: new Map(),
   draftAttachments: new Map(),

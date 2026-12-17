@@ -99,6 +99,7 @@ import type {
   ClientCommand,
   InviteWire,
   LogEntry,
+  SessionInfo,
   ModelFamily,
   Cronjob,
   CronjobListWire,
@@ -3030,6 +3031,142 @@ function demoChatReply(id: string): void {
       });
     }, 800),
   );
+}
+
+// Past sessions of some agents (task cf2a3311), newest first: the chat links
+// to the previous one, which opens to read. Dev Worker 2's ends with the reply
+// its chat carries after the handoff.
+const DEMO_PAST_SESSIONS: {
+  agentName: string;
+  sessions: {
+    sessionId: string;
+    topic: string;
+    ago: number;
+    entries: DemoLogEntry[];
+  }[];
+}[] = [
+  {
+    agentName: "Finances",
+    sessions: [
+      {
+        sessionId: "demo-finances-october",
+        topic: "Categorizing October expenses",
+        ago: DAY_MS,
+        entries: [
+          {
+            kind: "user_message",
+            content:
+              "Categorize the October bank export and tell me where we are over budget.",
+          },
+          {
+            kind: "text",
+            content:
+              "October, 98 transactions (sample figures):\n\n```\nGroceries      388.70   budget 450   ok\nEating out     171.40   budget 150   over by 21.40\nTransport      104.00   budget 120   ok\nSubscriptions   39.99   budget  40   ok\n```\n\nOnly eating out is over, by 21.40.",
+          },
+        ],
+      },
+      {
+        sessionId: "demo-finances-budget",
+        topic: "Setting up the monthly budget",
+        ago: 9 * DAY_MS,
+        entries: [
+          {
+            kind: "user_message",
+            content:
+              "Set up a monthly budget: groceries 450, eating out 150, transport 120, subscriptions 40.",
+          },
+          {
+            kind: "text",
+            content:
+              "Done: budget.csv has the four categories. I compare each month's export with it.",
+          },
+        ],
+      },
+    ],
+  },
+  {
+    agentName: "Dev Worker 2",
+    sessions: [
+      {
+        sessionId: "demo-dev-worker-2-checkout",
+        topic: "Annual billing checkout",
+        ago: 2 * 60 * 60 * 1000,
+        entries: [
+          {
+            kind: "user_message",
+            content:
+              "Add annual billing to the checkout, with a yearly price at two months free.",
+          },
+          {
+            kind: "text",
+            content:
+              "Annual billing checkout is done and tested. Before I start the renewal emails, one choice:\n\n- **Send 7 days before renewal**: the usual, gives time to cancel.\n- **Send 30 days before**: required in some US states for yearly plans.\n\nI recommend 30 days: it is safe everywhere and costs nothing. Which one?",
+          },
+        ],
+      },
+    ],
+  },
+];
+
+function demoPastSessions(agentId: string) {
+  return (
+    DEMO_PAST_SESSIONS.find((a) => demoAgentIdOf(a.agentName) === agentId)
+      ?.sessions ?? []
+  );
+}
+
+// agents.listSessions: the agent's conversation, then its past sessions.
+function demoSessionsList(agentId: string): {
+  sessions: SessionInfo[];
+  currentSessionId: string | null;
+} {
+  const past = demoPastSessions(agentId);
+  if (past.length === 0) return { sessions: [], currentSessionId: null };
+  const now = Date.now();
+  const current = `demo-current-${agentId}`;
+  return {
+    sessions: [
+      { sessionId: current, lastModified: now, topic: null },
+      ...past.map((p) => ({
+        sessionId: p.sessionId,
+        lastModified: now - p.ago,
+        topic: p.topic,
+      })),
+    ],
+    currentSessionId: current,
+  };
+}
+
+// open_log with a sessionId: the past session's entries with the request id,
+// then log_open_done, as the server sends them.
+function demoSessionRead(
+  agentId: string,
+  requestId: string,
+  sessionId: string,
+) {
+  const session = demoPastSessions(agentId).find(
+    (p) => p.sessionId === sessionId,
+  );
+  if (!session) {
+    shimEmit({
+      type: "log_open_done",
+      agentId,
+      requestId,
+      sessionId,
+      refused: true,
+    });
+    return;
+  }
+  let t = Date.now() - session.ago - session.entries.length * 6000;
+  for (const { kind, content, metadata } of session.entries) {
+    t += 6000;
+    const meta =
+      kind === "user_message" ? { ...metadata, username: "Maya" } : metadata;
+    const entry = makeLogEntry(agentId, kind, content, meta);
+    entry.timestamp = t;
+    shimEmit({ type: "log_entry", entry, requestId });
+  }
+  shimEmit({ type: "log_open_done", agentId, requestId, sessionId });
 }
 
 function seedLogs() {
@@ -6938,9 +7075,11 @@ export async function demoApi(
   // send_message handleCommand); the rest are no-ops the demo never exercises but
   // must map (demoApi throws on an unmapped route). The turn "streams" via the
   // same shimEmit log_entry events; the { messageId } ack is ignored by the UI.
-  // agents.listSessions (GET .../sessions) - the demo has no sessions.
-  if (method === "GET" && /^\/api\/agents\/[^/]+\/sessions$/.test(pathname)) {
-    return { sessions: [], currentSessionId: null };
+  // agents.listSessions (GET .../sessions): the past sessions some agents
+  // have (DEMO_PAST_SESSIONS).
+  const sessionsMatch = pathname.match(/^\/api\/agents\/([^/]+)\/sessions$/);
+  if (method === "GET" && sessionsMatch) {
+    return demoSessionsList(sessionsMatch[1]);
   }
   // asks.simplify / asks.rewrite - mark the ask as waiting for its rewrite
   // and send the member's words, or the fixed ones, to its agent, as the
@@ -7391,6 +7530,12 @@ export async function demoApi(
 
 export function handleCommand(cmd: ClientCommand) {
   switch (cmd.type) {
+    case "open_log":
+      // The demo replays every chat at connect; only a read of a past
+      // session is answered here.
+      if (cmd.sessionId !== undefined)
+        demoSessionRead(cmd.agentId, cmd.requestId, cmd.sessionId);
+      break;
     case "terminal_open":
     case "terminal_status_request":
     case "terminal_input":

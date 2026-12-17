@@ -237,3 +237,17 @@ export function absoluteTime(
 ): string {
   return formatDateTime(language, ts, "dateTime");
 }
+
+/**
+ * When a session was last active, as the session menu and the read view of a
+ * past session show it: today's sessions show the clock alone; older ones
+ * carry the day in front of it.
+ */
+export function sessionTime(
+  language: SupportedLanguageCode,
+  ts: number,
+): string {
+  const time = formatDateTime(language, ts, "clock");
+  if (new Date(ts).toDateString() === new Date().toDateString()) return time;
+  return `${formatDateTime(language, ts, "monthDay")} ${time}`;
+}
