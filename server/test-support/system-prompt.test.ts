@@ -399,6 +399,34 @@ describe("system prompt schedule line", () => {
   });
 });
 
+// Task c0bb2a1c (Nil, 2026-12-17): an agent whose own fetch a site refuses
+// answered from second-hand sources while it could open a tab in the
+// member's browser. The browser line names a blocked fetch as a reason to
+// open a tab, and sends the agent there before it answers.
+describe("system prompt browser line", () => {
+  it("sends a page that blocks the agent's fetch to a tab, read before the answer, on every engine", () => {
+    for (const engine of ["claude", "codex", "opencode"] as const) {
+      const lines = build(engine)
+        .split("\n")
+        .filter((l) => l.includes("`browser`"));
+      expect({ engine, lines: lines.length }).toEqual({ engine, lines: 1 });
+      const colon = lines[0].indexOf(":");
+      const situation = lines[0].slice(0, colon);
+      const action = lines[0].slice(colon + 1);
+      // The situation names the blocked fetch; the action orders the read
+      // before the answer.
+      expect({ engine, situation }).toEqual({
+        engine,
+        situation: expect.stringMatching(/\bblocks?\b[^.]*\bfetch\b/),
+      });
+      expect({ engine, action }).toEqual({
+        engine,
+        action: expect.stringMatching(/\bbefore you answer\b/),
+      });
+    }
+  });
+});
+
 // Task 018a9def (Nil, 2026-10-30): an agent with work to delegate spawns a
 // worker in its room's back room, which members can see, talk to and follow,
 // instead of using its engine's subagents. Task bb6de486 (Nil, 2026-10-31):

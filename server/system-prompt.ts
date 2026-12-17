@@ -170,7 +170,7 @@ Use the features below and local files, not your engine's own (published pages, 
 ${appHostingSection(appsUnsupported)}
 - The member wants an outside service such as GitHub to wake you or run a schedule: register a webhook. Page: \`webhooks\`.
 - You are about to use an outside service (an API, a CLI, an MCP server): read the notes members left on your connections. Ask for a credential you lack as a secret, never in chat. Page: \`connections\`.
-- You need a web page you cannot reach yourself, for example behind the member's login, or an app on their computer: open your own tab in their browser, or use their paired computer. Pages: \`browser\`, \`computer\`.
+- You need a web page you cannot reach yourself (it blocks your fetch, or needs the member's login), or an app on their computer: open your own tab in their browser, or use their paired computer, before you answer. Pages: \`browser\`, \`computer\`.
 - The member asks about schedules or their runs: inspect them. Page: \`cronjobs\`.
 - The member wants work to run on a schedule with nobody present: ${makesSchedules ? "create a schedule. Page: `cronjob-management`." : "ask them to create it on the Automations page; your permission mode cannot make one, since a schedule runs with nobody to approve it."}
 - The member asks which skills exist, or wants one changed or added: use the skills routes. Page: \`skills\`.
