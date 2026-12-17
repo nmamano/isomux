@@ -706,6 +706,11 @@ describe("a value git would run that the check cannot read is refused", () => {
     ],
     // A variable git runs as a command, with a value the check cannot read.
     [`GIT_PAGER="$(cat f)" git log`, "GIT_PAGER", `GIT_PAGER="cat" git log`],
+    [
+      `x=$(cat f); GIT_PAGER=$x git log -1`,
+      "GIT_PAGER",
+      `x=cat; GIT_PAGER=$x git log -1`,
+    ],
     [`export EDITOR=$(cat f)`, "EDITOR", `export EDITOR=vim`],
     [`read -r GIT_SSH_COMMAND < f; git fetch`, "GIT_SSH_COMMAND", null],
     // Inside a line the line runs, and in a find or xargs run.
@@ -770,5 +775,13 @@ describe("common git lines keep passing", () => {
     "git submodule foreach git pull",
     "git bisect run bun test",
     "EDITOR=vim git commit",
+    // Command output elsewhere on the line leaves a literal value literal
+    // (task 2427f95b).
+    "echo $(date); GIT_PAGER=cat git log -1",
+    "echo `date`; GIT_PAGER=cat git log -1",
+    "out=$(GIT_EDITOR=true git rebase --continue)",
+    "GIT_EDITOR=true git commit; echo $(date)",
+    "export F=$(date); GIT_PAGER=cat git log -1",
+    "f() { local v=$(date); GIT_EDITOR=true git commit; }; f",
   ])("allows %p", (command) => expect(decide(command).decision).toBe("allow"));
 });

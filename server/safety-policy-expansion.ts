@@ -134,6 +134,22 @@ function substringParts(text: string): string[] {
   return parts;
 }
 
+/**
+ * The subscript of each element of an array literal, `(...)` text that a
+ * declaration reparses: a [ ] at the start of an element, also those
+ * subscripts() finds after a name. A [ with no ] runs to the end.
+ */
+function elementSubscripts(text: string): string[] {
+  const { closeOf } = bracketPairs(text, "[", "]");
+  const parts = subscripts(text);
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] !== "[" || (i > 0 && !/[\s(]/.test(text[i - 1]))) continue;
+    parts.push(text.slice(i + 1, closeOf[i]));
+    i = closeOf[i];
+  }
+  return parts;
+}
+
 /** Arithmetic text as bash evaluates it: without quotes and line
  *  continuations. Removing more only finds more names. */
 function arithmeticText(text: string): string {
@@ -147,6 +163,9 @@ const ARITHMETIC_NAME = /(?<![\w$#])[A-Za-z_]\w*/g;
 // reads the value of NAME as a name. Not ${!NAME*} or ${!NAME@}, which
 // list names.
 const INDIRECT_REFERENCE = /\$\{!([A-Za-z_]\w*)(?!\w|[*@]\})/g;
+// Command output in a part of a word, as written (`$(cmd)`, a backtick) or
+// as the parser leaves it (`$()`); not an arithmetic $(( )).
+const OUTPUT = /\$\((?!\()|`/;
 // An integer operator of [[ ]]: both operands are arithmetic.
 const TEST_INTEGER_OPERATORS = ["-eq", "-ne", "-lt", "-le", "-gt", "-ge"];
 
@@ -1046,6 +1065,71 @@ export function ifsCandidates(variables: Variables): string[] | null {
   ];
 }
 
+// The names whose every value bash evaluates as arithmetic, also without
+// the integer attribute (bash 5.2, task 2427f95b).
+const ARITHMETIC_NAMES = ["RANDOM", "SRANDOM", "OPTIND", "HISTCMD"];
+
+/** The value part of an assignment word, as a word: its text, raw text,
+ *  command output and references after the `=` at `offset`. */
+function valueWord(word: ShellWord, offset: number): ValueWord {
+  const raw = word.raw ?? word.text;
+  return {
+    text: word.text.slice(offset),
+    raw: raw.slice(raw.indexOf("=") + 1),
+    outputAt: word.outputAt,
+    refs: (word.refs ?? [])
+      .filter((ref) => ref.at >= offset)
+      .map((ref) => ({
+        at: ref.at - offset,
+        ...(ref.end === undefined ? {} : { end: ref.end - offset }),
+      })),
+  };
+}
+
+/**
+ * The names the line may make an array, by their text, or true when it
+ * may make any name one (task 2427f95b): NAME=( and every empty
+ * NAME=, NAME[...], the operands of a declaration with an a or A option,
+ * and every name read, mapfile and readarray get. eval, source, an alias
+ * and a command name the hook cannot read may make any.
+ */
+function arrayNames(syntax: ShellSyntax[]): Set<string> | true {
+  const names = new Set<string>();
+  const scan = (nodes: ShellSyntax[]): boolean => {
+    for (const node of nodes) {
+      if (!("words" in node)) continue;
+      if (node.substitutions.some(scan)) return true;
+      const words = node.words.filter((word) => !word.redirect);
+      for (const word of words) {
+        const match = /^([A-Za-z_][A-Za-z0-9_]*)(?:\+?=$|\[)/.exec(word.text);
+        if (match) names.add(match[1]);
+      }
+      for (const candidate of commandCandidates(words)) {
+        if (
+          dynamicCommandName(words, candidate) ||
+          ["eval", "source", ".", "alias"].includes(candidate.name)
+        )
+          return true;
+        const args = candidate.args.filter((word) => !word.redirect);
+        const named = ["read", "mapfile", "readarray"].includes(candidate.name)
+          ? args
+          : DECLARATION_BUILTINS.includes(candidate.name) &&
+              declarationOptions(args).some((option) =>
+                /^-\w*[aA]/.test(option),
+              )
+            ? args
+            : [];
+        for (const word of named) {
+          const operand = DECLARATION_OPERAND.exec(word.text);
+          if (operand) names.add(operand[1]);
+        }
+      }
+    }
+    return false;
+  };
+  return scan(syntax) || names;
+}
+
 /** How bash reads a word as a variable name: all of it, or the name part
  *  of an assignment. */
 type NameUse = "name" | "assignment" | undefined;
@@ -1303,19 +1387,7 @@ export function collectVariables(
   const assignWord = (word: ShellWord) => {
     const match = ASSIGNMENT.exec(word.text);
     if (!match) return false;
-    const raw = word.raw ?? word.text;
-    const offset = match[0].length;
-    const value = {
-      text: word.text.slice(offset),
-      raw: raw.slice(raw.indexOf("=") + 1),
-      outputAt: word.outputAt,
-      refs: (word.refs ?? [])
-        .filter((ref) => ref.at >= offset)
-        .map((ref) => ({
-          at: ref.at - offset,
-          ...(ref.end === undefined ? {} : { end: ref.end - offset }),
-        })),
-    };
+    const value = valueWord(word, match[0].length);
     if (match[0].endsWith("+=")) append(match[1], value);
     else assign(match[1], value);
     return true;
@@ -1403,8 +1475,14 @@ export function collectVariables(
   // each value a name gets arithmetic (mayDeclareInteger).
   const arithmeticPayloads = new Set<string>();
   const integerDeclared = outerInteger || mayDeclareInteger(syntax);
-  const assignArithmetic = (text: string, output: boolean, payloads = true) => {
-    const targets = arithmeticTargets(text, output, lookup());
+  const arrays = arrayNames(syntax);
+  const assignArithmetic = (
+    text: string,
+    output: boolean,
+    payloads = true,
+    subscript = true,
+  ) => {
+    const targets = arithmeticTargets(text, output, lookup(), subscript);
     for (const evaluated of [text, ...targets.texts])
       assignDefaults(nestedReferences(evaluated));
     for (const name of targets.names) assign(name, { text: "$()" });
@@ -1417,12 +1495,17 @@ export function collectVariables(
   // word as a name in many places (test -v, unset, read, ${!y}), so a word
   // whose value the hook does not know (command output, an unknown name,
   // ${!y}) may name an element that assigns any name. That cost is taken:
-  // then every name the line tracks may hold a number.
+  // then every name the line tracks may hold a number. Command output is
+  // arithmetic only where bash reads it so: in the part of a word read as
+  // a name, a subscript or a substring part (here), an arithmetic body, an
+  // integer name's value, a value of RANDOM, SRANDOM, OPTIND or HISTCMD
+  // (readArithmeticNames) and an array literal a declaration reparses
+  // (readReparsed). Elsewhere (echo $(date), x=$(cmd)) it sets no name
+  // (task 2427f95b).
   // `name`: how bash reads the word as a name (nameOperands); only then do
   // the command lines in its own subscripts count. Those in the references
   // bash expands in it always do.
   const assignWordArithmetic = (word: ShellWord, name: NameUse) => {
-    if (word.outputAt?.length) numberEverything();
     // The text bash reads as a name (an integer name's value: visit).
     const named =
       name === "assignment"
@@ -1430,11 +1513,12 @@ export function collectVariables(
         : name
           ? word.text
           : "";
+    if (word.outputAt?.some(({ at }) => at < named.length)) numberEverything();
     const live = new Set(subscripts(named));
     for (const part of substringParts(word.text))
-      assignArithmetic(part, false, false);
+      assignArithmetic(part, OUTPUT.test(part), false);
     for (const part of subscripts(word.text))
-      assignArithmetic(part, false, live.has(part));
+      assignArithmetic(part, OUTPUT.test(part), live.has(part));
     if (!word.refs?.length) return;
     for (const { at } of word.refs) {
       const reference = referenceAt(word.text, at);
@@ -1463,6 +1547,47 @@ export function collectVariables(
     for (const result of expansion.results)
       for (const part of subscripts(result.text))
         assignArithmetic(part, false, Boolean(name));
+  };
+  // Bash evaluates each value of RANDOM, SRANDOM, OPTIND and HISTCMD as
+  // arithmetic, whichever setter gives it (task 2427f95b): a value the
+  // hook does not know may assign any name.
+  const readArithmeticNames = () => {
+    for (const name of ARITHMETIC_NAMES) {
+      const variable = variables.get(name);
+      if (!variable) continue;
+      if (
+        variable.unknown ||
+        variable.opaque ||
+        variable.unresolvable ||
+        variable.values.some((value) => value.glob)
+      )
+        numberEverything();
+      for (const value of [...variable.values])
+        assignArithmetic(value.text, false, true, false);
+    }
+  };
+  // A declaration reparses a value that starts with ( as an array literal
+  // when the name is an array (an a or A option, or an array the line may
+  // make): command output there is arithmetic, each element's [ ] is a
+  // subscript, and the bodies of its $( ) and backticks run, in the value
+  // as written and in each value the hook knows it expands to.
+  const readReparsed = (word: ShellWord) => {
+    const match = ASSIGNMENT.exec(word.text);
+    if (!match) return;
+    const offset = match[0].length;
+    if (word.outputAt?.some(({ at }) => at >= offset)) numberEverything();
+    const value = valueWord(word, offset);
+    const texts = [
+      value.text,
+      ...expandVariables(value, lookup()).results.map((result) => result.text),
+    ];
+    for (const text of new Set(texts)) {
+      if (!text.startsWith("(")) continue;
+      for (const body of spanSubstitutions(text, true).commands)
+        if (body.trim()) arithmeticPayloads.add(body);
+      for (const part of elementSubscripts(text))
+        assignArithmetic(part, OUTPUT.test(part));
+    }
   };
   // A line bash runs later in this shell (an eval payload, a trap, a mapfile
   // callback): the names it sets may hold anything, and its setters count.
@@ -1604,6 +1729,9 @@ export function collectVariables(
             candidate.name !== "export" &&
             options.some((word) => /^[-+][A-Za-z]*n/.test(word.text));
           if (nameref) anyName = true;
+          const arrayOption = options.some(
+            (word) => expands(word) || /^-[A-Za-z]*[aA]/.test(word.text),
+          );
           // A case attribute (-l, -u, -c) changes each later value.
           const folds = options.some((word) =>
             /^[-+][A-Za-z]*[luc]/.test(word.text),
@@ -1625,6 +1753,13 @@ export function collectVariables(
             else if (!assignWord(word) && empties)
               assign(operand[1], { text: "" });
             if (folds) markUnknown(entry(operand[1]));
+            if (
+              arrayOption ||
+              depth > 0 ||
+              arrays === true ||
+              arrays.has(operand[1])
+            )
+              readReparsed(word);
           }
         } else if (
           (candidate.name === "for" || candidate.name === "select") &&
@@ -1713,7 +1848,11 @@ export function collectVariables(
       }
     }
   };
-  visit(syntax);
+  const pass = () => {
+    visit(syntax);
+    readArithmeticNames();
+  };
+  pass();
   // The names the line sets whose first mention may come before a value.
   const safe = alwaysSetFirst(syntax);
   const empty = [...variables.keys()].filter(
@@ -1722,7 +1861,7 @@ export function collectVariables(
   const loops = runsOutOfOrder(syntax);
   if (empty.length || loops) {
     reset(empty);
-    visit(syntax);
+    pass();
   }
   if (loops) {
     // Values and flags only grow, so equal totals mean nothing changed.
@@ -1742,7 +1881,7 @@ export function collectVariables(
     let before: string;
     do {
       before = totals();
-      visit(syntax);
+      pass();
       passes++;
     } while (totals() !== before && passes < VARIABLE_VALUE_CAP);
     if (totals() !== before)

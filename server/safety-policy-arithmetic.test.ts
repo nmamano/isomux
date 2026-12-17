@@ -384,3 +384,109 @@ describe("a name that arithmetic sets indirectly (task ebeef692)", () => {
     allows(command);
   });
 });
+
+describe("command output is arithmetic only where bash reads it so (task 2427f95b)", () => {
+  // Command output elsewhere on the line (echo $(date), y=$(cmd)) sets no
+  // name, so the names the line sets keep their values. Bash does read it
+  // as arithmetic in a subscript, as a name, as the value of an integer
+  // name, as a value of RANDOM, SRANDOM, OPTIND or HISTCMD (each value
+  // those four get is arithmetic), and as a declaration value that bash
+  // reads again as an array literal (declare -a a=$(cmd), or any declare
+  // of a name that is an array). Each deny step was run in bash 5.2.21 in
+  // a scratch folder, with "x=5" (or "([x=6]=1)") as the output, and gave
+  // x a number there; each allow step left x as it was.
+  const setup = "cd ~/.isomux; x=/tmp/a;";
+  const numeric = reason("cd ~/.isomux; x=$((5)); echo hi > $x");
+  const after = (step: string) => `${setup} ${step}\necho hi > $x`;
+  // The same step where a number in x writes outside protected state.
+  const outside = (step: string) => `cd /tmp; x=/tmp/a; ${step}\necho hi > $x`;
+
+  it.each([
+    // The four names that read each value as arithmetic, by every setter.
+    "OPTIND=$(cat /tmp/sub)",
+    "export RANDOM=$(cat /tmp/sub)",
+    "SRANDOM=`cat /tmp/sub`",
+    "HISTCMD=$(cat /tmp/sub)",
+    'read OPTIND <<< "$(cat /tmp/sub)"',
+    'read "OPT""IND" <<< "$(cat /tmp/sub)"',
+    'printf -v HISTCMD %s "$(cat /tmp/sub)"',
+    "for SRANDOM in $(cat /tmp/sub); do :; done",
+    // No command output: a file, a literal, a glob (a file named x=5).
+    "read OPTIND < /tmp/sub",
+    "mapfile -t RANDOM < /tmp/sub",
+    "OPTIND='x=5'",
+    "for RANDOM in *; do :; done",
+    // A declaration value bash reads again as an array literal.
+    "declare -a a=$(cat /tmp/sub)",
+    "f() { local -a a=$(cat /tmp/sub); }; f",
+    "typeset -a a=$(cat /tmp/sub)",
+    'declare -a "a=($(cat /tmp/sub))"',
+    "b=(); declare b=$(cat /tmp/sub)",
+    "declare -a b='([x=6]=1)'",
+    "y='([x=6]=1)'; declare -a b=$y",
+    "b=(); declare b='([x=6]=1)'",
+    // Each way the line may make the name an array.
+    "read -a b < /tmp/f; declare b=$(cat /tmp/sub)",
+    "mapfile b < /tmp/f; declare b=$(cat /tmp/sub)",
+    "b[0]=1; declare b=$(cat /tmp/sub)",
+    "eval 'b=()'; declare b=$(cat /tmp/sub)",
+    // Command output in a subscript.
+    ": ${a[$(cat /tmp/sub)]}",
+    ": ${a[`cat /tmp/sub`]}",
+    'test -v "a[$(cat /tmp/sub)]"',
+    "a[$(cat /tmp/sub)]=1",
+  ])("denies after %p", (step) => {
+    expect(reason(after(step))).toBe(numeric);
+    expect(decide(outside(step)).decision).toBe("allow");
+  });
+
+  it.each([
+    "echo $(cat /tmp/sub)",
+    "echo `cat /tmp/sub`",
+    "y=$(cat /tmp/sub)",
+    "export F=$(cat /tmp/sub)",
+    "f() { local v=$(cat /tmp/sub); }; f",
+    "for i in $(cat /tmp/sub); do :; done",
+    "case $(cat /tmp/sub) in *) ;; esac",
+    // A read of RANDOM is no setter.
+    "echo $RANDOM $(cat /tmp/sub)",
+  ])("allows after %p, which sets no name", (step) => {
+    allows(after(step));
+  });
+
+  it("denies after a declaration in an eval payload, which cannot see the line's arrays", () => {
+    // eval may set every name its payload numbers: eval's reason.
+    expect(reason(after("b=(); eval 'declare b=$(cat /tmp/sub)'"))).toBe(
+      reason(after("eval '((x=5))'")),
+    );
+  });
+
+  // Bash reads such a value again as an array literal, so a $( ) in it
+  // runs (bash 5.2.21 ran each one, then reported a bad subscript).
+  it.each([
+    "declare -a a='([$(touch ~/.isomux/x)]=1)'",
+    "declare -ia a='([$(touch ~/.isomux/x)]=1)'",
+    "declare -A a='([$(touch ~/.isomux/x)]=1)'",
+    "declare -a a='(v $(touch ~/.isomux/x))'",
+    "d='([$(touch ~/.isomux/x)]=1)'; declare -a e=$d",
+    "b=(); declare b='([$(touch ~/.isomux/x)]=1)'",
+  ])("denies the command line in the array literal %p", (command) => {
+    expect(reason(command)).toBe(reason("touch ~/.isomux/x"));
+    expect(decide(command.replace("~/.isomux/x", "/tmp/t-x/y")).decision).toBe(
+      "allow",
+    );
+  });
+
+  it("allows a payload write through a known name next to command output", () => {
+    allows('m=M1; bash -c "echo hi > /tmp/t-x/final-$m.log"; echo $(true)');
+    allows(
+      'f() { local v=$(date); m=M1; bash -c "echo hi > /tmp/t-x/final-$m.log"; }; f',
+    );
+  });
+
+  it("denies a payload write through a name set from command output", () => {
+    expect(
+      reason('m=$(cat f); bash -c "echo hi > /tmp/t-x/final-$m.log"'),
+    ).toBe(reason("echo hi > /tmp/t-x/final-$(cat f).log"));
+  });
+});
