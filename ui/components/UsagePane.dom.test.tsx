@@ -34,6 +34,7 @@ const { UsagePane } = await import("./UsagePane.tsx");
 const { onLanguage, stateWithSelfUser } =
   await import("../test-support/language-fixture.tsx");
 const { setApiShim } = await import("../api.ts");
+const { translatorFor } = await import("../../shared/i18n/translate.ts");
 
 const BUCKET: UsageBucketWire = {
   totalIn: 120_000,
@@ -206,8 +207,8 @@ describe("Usage while the report loads", () => {
         return cols;
       });
     const held = widths();
-    // The agent, the two usage split, room, schedule and office total
-    // tables (the split tables are drawn with or without a split).
+    // The office total, room, schedule, agent and two usage split tables
+    // (the split tables are drawn with or without a split).
     expect(held.length).toBe(6);
     for (const cols of held) {
       expect(cols[0]).toBe("");
@@ -251,8 +252,8 @@ describe("Usage split tables", () => {
   };
 
   // Agent 1 has a split; agent 2's turns all ran before the split existed.
-  function splitReport(agents = 2, rooms = 3): UsageReportWire {
-    const base = report(agents, rooms, 0, false);
+  function splitReport(agents = 2, rooms = 3, schedules = 0): UsageReportWire {
+    const base = report(agents, rooms, schedules, false);
     base.agents[0] = { ...base.agents[0], split: SPLIT };
     base.total = { ...base.total, split: SPLIT };
     return base;
@@ -310,6 +311,24 @@ describe("Usage split tables", () => {
   it("draws the split tables on a device that never loaded the report", async () => {
     const { held, shown } = await shapes(serve(splitReport()), "owner");
     expect(held).toBe(shown);
+  });
+
+  // Nil at sign-off (task 3aa6a9bb): the most aggregate table first, and more
+  // detail the further down the page.
+  it("orders the tables from the office total down to who started the turns", async () => {
+    serve(splitReport(2, 3, 1), true);
+    const view = await mount("owner", 1);
+    const { t } = translatorFor("en");
+    expect(
+      [...view.container.querySelectorAll("h4")].map((h) => h.textContent),
+    ).toEqual([
+      t("settings.usage.officeTotal"),
+      t("settings.usage.rooms"),
+      t("settings.usage.schedules"),
+      t("settings.usage.agents"),
+      t("settings.usage.officeCalls"),
+      t("settings.usage.startedBy"),
+    ]);
   });
 
   it("holds the split rows of the last report while the report loads", async () => {

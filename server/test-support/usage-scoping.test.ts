@@ -237,18 +237,13 @@ describe("buildUsageReportData parity", () => {
 // GitHub #109 (task fd6aaeff): /isomux-usage shows the split as the usage
 // view does, a row per agent with a split in each of the two tables.
 describe("renderUsageReport usage split", () => {
-  it("adds the agent to both split tables only when it has a split", () => {
-    const agents = seedOffice();
-    const rowsOf = (report: string, name: string) =>
-      report.split("\n").filter((l) => l.startsWith(`| ${name} |`));
-    const plain = renderUsageReport(agents, ROOMS, OWNER);
-    expect(rowsOf(plain, "Alpha").length).toBe(1);
-
-    const starter = (inT: number, out: number) => ({
-      in: inT,
-      out,
-      costUSD: 0,
-    });
+  const starter = (inT: number, out: number) => ({
+    in: inT,
+    out,
+    costUSD: 0,
+  });
+  // Alpha gets a usage split: 37 office calls, 11 of them messages.
+  function seedAlphaSplit(): void {
     const dir = join(STATE_ROOT, "logs", "agent-live-a");
     writeFileSync(
       join(dir, "sessions.json"),
@@ -280,12 +275,47 @@ describe("renderUsageReport usage split", () => {
         },
       }),
     );
+  }
+  const rowsOf = (report: string, name: string) =>
+    report.split("\n").filter((l) => l.startsWith(`| ${name} |`));
+
+  it("adds the agent to both split tables only when it has a split", () => {
+    const agents = seedOffice();
+    const plain = renderUsageReport(agents, ROOMS, OWNER);
+    expect(rowsOf(plain, "Alpha").length).toBe(1);
+
+    seedAlphaSplit();
     const split = renderUsageReport(agents, ROOMS, OWNER);
     const alpha = rowsOf(split, "Alpha");
     expect(alpha.length).toBe(3);
     expect(alpha.some((l) => l.includes("37") && l.includes("11"))).toBe(true);
     // Beta has no split: its agents row only.
     expect(rowsOf(split, "Beta").length).toBe(1);
+  });
+
+  // Nil at sign-off (task 3aa6a9bb): the most aggregate table first, and more
+  // detail further down, in the same order as Settings > Usage. Each table is
+  // found by a row only it has.
+  it("orders the tables from the office total down to who started the turns", () => {
+    const agents = seedOffice();
+    seedAlphaSplit();
+    const lines = renderUsageReport(agents, ROOMS, OWNER).split("\n");
+    const alpha = "| Alpha | Room A |";
+    const at = (match: (l: string) => boolean) => lines.findIndex(match);
+    const order = [
+      // The office total has dollars; the split total row has none.
+      at((l) => l.startsWith("| **Total** |") && l.includes("$")),
+      at((l) => l.startsWith("| Room A |")),
+      at((l) => l.startsWith("| Nightly |")),
+      at((l) => l.startsWith(alpha) && l.includes("$")),
+      at((l) => l.startsWith(`${alpha} 37 | 11 |`)),
+      at(
+        (l) => l.startsWith(alpha) && !l.includes("$") && !l.includes("| 37 |"),
+      ),
+    ];
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(new Set(order).size).toBe(order.length);
   });
 });
 

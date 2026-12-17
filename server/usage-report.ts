@@ -324,19 +324,15 @@ export function renderUsageReport(
       `_Scoped to the rooms you can access; schedule spend isn't included._`,
     );
   }
+  const total = data.total;
   lines.push(
     "",
-    `## Agent usage`,
+    data.scoped ? `## Total` : `## Office total`,
     "",
-    `| Agent | Room | In (sess) | Out (sess) | $ (sess) | In (life) | Out (life) | $ (life) |`,
-    `| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |`,
+    `| | In (sess) | Out (sess) | $ (sess) | In (life) | Out (life) | $ (life) |`,
+    `| --- | ---: | ---: | ---: | ---: | ---: | ---: |`,
+    `| **Total** | ${formatInCell(total.session)} | ${formatTokenCount(total.session.totalOut)} | ${formatUsd(total.session.costUSD)} | ${formatInCell(total.lifetime)} | ${formatTokenCount(total.lifetime.totalOut)} | ${formatUsd(total.lifetime.costUSD)} |`,
   );
-  for (const r of data.agents) {
-    lines.push(
-      `| ${r.name} | ${r.roomName} | ${formatInCell(r.session)} | ${formatTokenCount(r.session.totalOut)} | ${formatUsd(r.session.costUSD)} | ${formatInCell(r.lifetime)} | ${formatTokenCount(r.lifetime.totalOut)} | ${formatUsd(r.lifetime.costUSD)} |`,
-    );
-  }
-  lines.push(...renderSplitTables(data));
   lines.push(
     "",
     `## Per-room usage`,
@@ -367,15 +363,19 @@ export function renderUsageReport(
       );
     }
   }
-  const total = data.total;
   lines.push(
     "",
-    data.scoped ? `## Total` : `## Office total`,
+    `## Agent usage`,
     "",
-    `| | In (sess) | Out (sess) | $ (sess) | In (life) | Out (life) | $ (life) |`,
-    `| --- | ---: | ---: | ---: | ---: | ---: | ---: |`,
-    `| **Total** | ${formatInCell(total.session)} | ${formatTokenCount(total.session.totalOut)} | ${formatUsd(total.session.costUSD)} | ${formatInCell(total.lifetime)} | ${formatTokenCount(total.lifetime.totalOut)} | ${formatUsd(total.lifetime.costUSD)} |`,
+    `| Agent | Room | In (sess) | Out (sess) | $ (sess) | In (life) | Out (life) | $ (life) |`,
+    `| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |`,
   );
+  for (const r of data.agents) {
+    lines.push(
+      `| ${r.name} | ${r.roomName} | ${formatInCell(r.session)} | ${formatTokenCount(r.session.totalOut)} | ${formatUsd(r.session.costUSD)} | ${formatInCell(r.lifetime)} | ${formatTokenCount(r.lifetime.totalOut)} | ${formatUsd(r.lifetime.costUSD)} |`,
+    );
+  }
+  lines.push(...renderSplitTables(data));
   return lines.join("\n");
 }
 

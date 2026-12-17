@@ -142,38 +142,20 @@ export function UsagePane() {
       ) : (
         <>
           <UsageTable
-            title={t("settings.usage.agents")}
-            firstHeader={t("common.agent")}
-            rows={
-              !usage
-                ? blankRows(held.agents, "agent")
-                : usage.agents.map((row) => ({
-                    key: row.id,
-                    label: row.name,
-                    detail: row.roomName,
-                    session: row.session,
-                    lifetime: row.lifetime,
-                    identityData: true,
-                  }))
+            title={
+              scoped
+                ? t("settings.usage.total")
+                : t("settings.usage.officeTotal")
             }
-          />
-          <SplitTables
-            rows={
-              !usage
-                ? blankSplitRows(held.agents)
-                : usage.agents.map((row) => ({
-                    key: row.id,
-                    label: row.name,
-                    detail: row.roomName,
-                    split: row.split ?? "none",
-                    identityData: true,
-                  }))
-            }
-            total={{
-              key: "total",
-              label: t("settings.usage.total"),
-              split: usage ? (usage.total.split ?? "none") : null,
-            }}
+            firstHeader=""
+            rows={[
+              {
+                key: "total",
+                label: t("settings.usage.total"),
+                session: usage ? usage.total.session : null,
+                lifetime: usage ? usage.total.lifetime : null,
+              },
+            ]}
           />
           <UsageTable
             title={t("settings.usage.rooms")}
@@ -212,20 +194,38 @@ export function UsagePane() {
             />
           )}
           <UsageTable
-            title={
-              scoped
-                ? t("settings.usage.total")
-                : t("settings.usage.officeTotal")
+            title={t("settings.usage.agents")}
+            firstHeader={t("common.agent")}
+            rows={
+              !usage
+                ? blankRows(held.agents, "agent")
+                : usage.agents.map((row) => ({
+                    key: row.id,
+                    label: row.name,
+                    detail: row.roomName,
+                    session: row.session,
+                    lifetime: row.lifetime,
+                    identityData: true,
+                  }))
             }
-            firstHeader=""
-            rows={[
-              {
-                key: "total",
-                label: t("settings.usage.total"),
-                session: usage ? usage.total.session : null,
-                lifetime: usage ? usage.total.lifetime : null,
-              },
-            ]}
+          />
+          <SplitTables
+            rows={
+              !usage
+                ? blankSplitRows(held.agents)
+                : usage.agents.map((row) => ({
+                    key: row.id,
+                    label: row.name,
+                    detail: row.roomName,
+                    split: row.split ?? "none",
+                    identityData: true,
+                  }))
+            }
+            total={{
+              key: "total",
+              label: t("settings.usage.total"),
+              split: usage ? (usage.total.split ?? "none") : null,
+            }}
           />
         </>
       )}

@@ -136,7 +136,7 @@ _The UI makes agent state spatial and glanceable, so you remember who is doing w
 - **Browser preview cards** - agents can screenshot a web page (their dev server, a dashboard) straight into the chat, so you see UI changes without alt-tabbing to a browser.
 - **Agents use your browser** - they open pages, click, and fill forms in a Chrome tab you share with them. See [Browser use](browser-use.md).
 - **Agents use apps on your computer** - on a Windows computer or Mac you pair, agents use the apps you allow, in the background. See [Computer use](computer-use.md).
-- `/isomux-usage` - token spend per agent and per room, for the rooms you can see. Owners also see each schedule. For each agent, it shows how much went to calls to the office and messages to other agents, and who started its turns. Also in Settings → Housekeeping → Usage.
+- `/isomux-usage` - token spend per agent and per room, for the rooms you can see. Owners also see each schedule. Also in Settings → Housekeeping → Usage.
 - `/isomux-storage` - disk usage by category; owners also see the biggest agents.
 
 ## Automations
