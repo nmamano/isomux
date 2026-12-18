@@ -227,29 +227,6 @@ async function harness(
   const tabUpdates: Array<{ tabId: number; options: Record<string, unknown> }> =
     [];
   const removedTabs: number[] = [];
-  // Task 40f77fe5: the active tab of each window, by window id (a made tab
-  // is active in its window, as Chrome makes it), and the window of a tab
-  // the member moved or a site opened. chrome.tabs.get reports both for a
-  // tab in a window listed here. order: each activation and each debugger
-  // command, in the order the extension sent them. tabFault: the next
-  // lookup or activation of a tab is held or fails.
-  const activeIn = new Map<number, number>();
-  const movedTabs = new Map<number, number>();
-  const order: string[] = [];
-  const tabFaults = new Map<
-    string,
-    { mode: "hold" | "fail"; reached: boolean; gate: Promise<void> }
-  >();
-  const tabFault = async (call: "get" | "update", tabId: number) => {
-    const fault = tabFaults.get(`${call}:${tabId}`);
-    if (!fault) return;
-    tabFaults.delete(`${call}:${tabId}`);
-    fault.reached = true;
-    if (fault.mode === "fail") throw new Error(`No tab with id: ${tabId}.`);
-    await fault.gate;
-  };
-  const windowOf = (tabId: number) =>
-    movedTabs.get(tabId) ?? madeTabs.get(tabId)?.windowId;
   // Tabs a site opened that chrome.tabs.get answers with their own id, by
   // id; the lookup may run a step first (task 2d5e9bc6).
   const siteTabs = new Map<number, () => void>();
@@ -324,7 +301,6 @@ async function harness(
         });
         const tab = { id: ++nextTab, windowId: id, url: "about:blank" };
         madeTabs.set(tab.id, tab);
-        activeIn.set(id, tab.id);
         return { id, tabs: [{ ...tab }] };
       },
       get: async (id: number) => {
@@ -445,13 +421,6 @@ async function harness(
         },
       },
       update: async (tabId: number, options: Record<string, unknown>) => {
-        if ("active" in options) {
-          order.push(`activate:${tabId}`);
-          await tabFault("update", tabId);
-          const window = windowOf(tabId);
-          if (options.active === true && window !== undefined)
-            activeIn.set(window, tabId);
-        }
         tabUpdates.push({ tabId, options });
         if (typeof options.muted === "boolean")
           mutes.set(tabId, {
@@ -467,49 +436,31 @@ async function harness(
       },
       query: async () => [{ ...selected, mutedInfo: mutedInfo(selected.id) }],
       get: (id: number) => {
-        const lookup = () => {
-          const made = madeTabs.get(id);
-          const site = siteTabs.get(id);
-          if (site && !removedTabs.includes(id))
-            return Promise.resolve().then(() => {
-              site();
-              return { id, windowId: 1, mutedInfo: mutedInfo(id) };
-            });
-          return made
-            ? // Without the tabs permission, Chrome gives no url for a tab
-              // the extension made.
-              Promise.resolve({
-                id: made.id,
-                windowId: made.windowId,
-                active: false,
-                mutedInfo: mutedInfo(made.id),
-              })
-            : made === undefined && removedTabs.includes(id)
-              ? Promise.reject(new Error(`No tab with id: ${id}.`))
-              : id !== selected.id && mutes.has(id)
-                ? // A page a site opened.
-                  Promise.resolve({ id, windowId: 1, mutedInfo: mutedInfo(id) })
-                : getTab().then((tab) => ({
-                    ...tab,
-                    mutedInfo: mutedInfo(tab.id),
-                  }));
-        };
-        const tab = tabFaults.has(`get:${id}`)
-          ? tabFault("get", id).then(lookup)
-          : lookup();
-        if (activeIn.size === 0) return tab;
-        return tab.then(
-          (found: { id: number; windowId?: number; active?: boolean }) => {
-            const window = movedTabs.get(id) ?? found.windowId;
-            return window !== undefined && activeIn.has(window)
-              ? {
-                  ...found,
-                  windowId: window,
-                  active: activeIn.get(window) === id,
-                }
-              : found;
-          },
-        );
+        const made = madeTabs.get(id);
+        const site = siteTabs.get(id);
+        if (site && !removedTabs.includes(id))
+          return Promise.resolve().then(() => {
+            site();
+            return { id, windowId: 1, mutedInfo: mutedInfo(id) };
+          });
+        return made
+          ? // Without the tabs permission, Chrome gives no url for a tab
+            // the extension made.
+            Promise.resolve({
+              id: made.id,
+              windowId: made.windowId,
+              active: false,
+              mutedInfo: mutedInfo(made.id),
+            })
+          : made === undefined && removedTabs.includes(id)
+            ? Promise.reject(new Error(`No tab with id: ${id}.`))
+            : id !== selected.id && mutes.has(id)
+              ? // A page a site opened.
+                Promise.resolve({ id, windowId: 1, mutedInfo: mutedInfo(id) })
+              : getTab().then((tab) => ({
+                  ...tab,
+                  mutedInfo: mutedInfo(tab.id),
+                }));
       },
       create: async (options: { windowId?: number; url?: string }) => {
         if (options.windowId !== undefined && !windows.has(options.windowId))
@@ -520,7 +471,6 @@ async function harness(
           url: options.url ?? "about:blank",
         };
         madeTabs.set(tab.id, tab);
-        activeIn.set(tab.windowId, tab.id);
         return { ...tab };
       },
       remove: async (ids: number | number[]) => {
@@ -569,7 +519,6 @@ async function harness(
         params?: unknown,
       ) => {
         calls.push(method);
-        order.push(`cdp:${target.tabId}:${method}`);
         commands.push({
           tabId: target.tabId,
           sessionId: target.sessionId,
@@ -966,41 +915,6 @@ async function harness(
       mutes.set(tabId, { muted, reason: "user" });
     },
     removedTabs,
-    // Task 40f77fe5. activeOf: the active tab of a window. showTab: the
-    // member (or Chrome) makes a tab the active one of its window. moveTab:
-    // the tab is in that window (the member dragged it, or a site opened it
-    // there). holdTab / failTab: the next lookup (get) or activation
-    // (update) of the tab waits until finish, or fails.
-    activeOf: (windowId: number) => activeIn.get(windowId),
-    showTab: (windowId: number, tabId: number) => {
-      activeIn.set(windowId, tabId);
-    },
-    moveTab: (tabId: number, windowId: number) => {
-      movedTabs.set(tabId, windowId);
-      if (!activeIn.has(windowId)) activeIn.set(windowId, tabId);
-    },
-    order,
-    holdTab: (call: "get" | "update", tabId: number) => {
-      let finish!: () => void;
-      const fault = {
-        mode: "hold" as const,
-        reached: false,
-        gate: new Promise<void>((resolve) => {
-          finish = resolve;
-        }),
-      };
-      tabFaults.set(`${call}:${tabId}`, fault);
-      return { reached: () => fault.reached, finish };
-    },
-    failTab: (call: "get" | "update", tabId: number) => {
-      const fault = {
-        mode: "fail" as const,
-        reached: false,
-        gate: Promise.resolve(),
-      };
-      tabFaults.set(`${call}:${tabId}`, fault);
-      return { reached: () => fault.reached };
-    },
     createdWindows,
     windowCalls,
     lastFocused: (window: Record<string, unknown> | null) => {
@@ -5637,238 +5551,3 @@ for (const end of ["the member's Cancel", "a closed popup"] as const) {
     expect((await h.ui({ action: "state" })).assignments).toHaveLength(1);
   });
 }
-
-// Task 40f77fe5: on Windows, Chrome draws an agent tab that is not the active
-// tab of the Agents window at about 1 frame per second. An office command on
-// a tab in the Agents window makes it the active tab there first, and never
-// focuses or raises a window. A tab outside the Agents window (the member's
-// offered tab, or one the member moved) never changes.
-function cdpOn(
-  h: Harness,
-  assignment: string,
-  id: number,
-  method: string,
-  sessionId?: string,
-) {
-  h.socket.receive({
-    kind: "command",
-    assignment,
-    id,
-    generation: "generation-1",
-    method: "cdp",
-    params: { method, params: {}, ...(sessionId ? { sessionId } : {}) },
-  });
-}
-const activations = (h: Harness, tabId?: number) =>
-  h.tabUpdates.filter(
-    (u) => "active" in u.options && (tabId === undefined || u.tabId === tabId),
-  );
-// Two opened tabs in the Agents window; the second, made last, is active.
-async function twoOpened(h: Harness) {
-  const first = await opened(h, 5);
-  const second = await opened(h, 6);
-  const window = h.madeTabs.get(first.tabId)!.windowId;
-  expect(h.madeTabs.get(second.tabId)?.windowId).toBe(window);
-  expect(h.activeOf(window)).toBe(second.tabId);
-  return { first, second, window };
-}
-const many = async (n = 5) => {
-  for (let i = 0; i < n; i++) await settle();
-};
-
-test("a command on an opened tab makes it the active tab of the Agents window before it reaches the page, without a window focus; an active tab is left as it is", async () => {
-  const h = await agentTabs();
-  const { first, second, window } = await twoOpened(h);
-  const windowCallsBefore = h.windowCalls.length;
-  cdpOn(h, first.assignment, 20, "Runtime.evaluate");
-  await many();
-  expect(result(h.socket, 20)?.error).toBeUndefined();
-  expect(h.activeOf(window)).toBe(first.tabId);
-  const activate = h.order.indexOf(`activate:${first.tabId}`);
-  expect(activate).toBeGreaterThanOrEqual(0);
-  expect(activate).toBeLessThan(
-    h.order.indexOf(`cdp:${first.tabId}:Runtime.evaluate`),
-  );
-  expect(activations(h).map((u) => u.options)).toEqual([{ active: true }]);
-  // Already active: the next command changes nothing.
-  cdpOn(h, first.assignment, 21, "Runtime.evaluate");
-  await many();
-  expect(result(h.socket, 21)?.error).toBeUndefined();
-  expect(activations(h, first.tabId)).toHaveLength(1);
-  // Two agents in turn: the tab of the latest command is the active one.
-  cdpOn(h, second.assignment, 22, "Runtime.evaluate");
-  await many();
-  expect(result(h.socket, 22)?.error).toBeUndefined();
-  expect(h.activeOf(window)).toBe(second.tabId);
-  // No window was focused, raised or changed by any of them.
-  expect(h.windowCalls.slice(windowCallsBefore)).toEqual([]);
-});
-
-test("a tab outside the Agents window is never made active: the member's offered tab, and an opened tab the member moved to their own window", async () => {
-  const h = await agentTabs();
-  const offered = await onOffer(h);
-  const moved = await opened(h, 5);
-  const agents = h.madeTabs.get(moved.tabId)!.windowId;
-  // The member's window shows another tab; the moved tab is not active there,
-  // nor is the offered tab (7, in window 1).
-  h.moveTab(moved.tabId, 1);
-  h.showTab(1, 999);
-  // The Agents window has a newer tab, so neither tab would be active there.
-  const other = await opened(h, 6);
-  expect(h.activeOf(agents)).toBe(other.tabId);
-  cdpOn(h, offered, 20, "Runtime.evaluate");
-  cdpOn(h, moved.assignment, 21, "Runtime.evaluate");
-  await many();
-  // The enabling condition: both commands reached their pages.
-  expect(result(h.socket, 20)?.error).toBeUndefined();
-  expect(result(h.socket, 21)?.error).toBeUndefined();
-  expect(h.order).toContain("cdp:7:Runtime.evaluate");
-  expect(h.order).toContain(`cdp:${moved.tabId}:Runtime.evaluate`);
-  expect(activations(h)).toEqual([]);
-  expect([h.activeOf(1), h.activeOf(agents)]).toEqual([999, other.tabId]);
-  // The control: a command on a tab of the Agents window that is not
-  // active there makes it active.
-  h.showTab(agents, -1);
-  cdpOn(h, other.assignment, 22, "Runtime.evaluate");
-  await many();
-  expect(h.activeOf(agents)).toBe(other.tabId);
-});
-
-test("a command on a page a site opened in the Agents window makes that page active, and a frame's command makes its own page active", async () => {
-  const h = await agentTabs();
-  const { first, window } = await twoOpened(h);
-  h.navigation(first.tabId, 300);
-  await many(3);
-  expect(popupSent(h, first.assignment, 300)).toBe(true);
-  const popup = fields(
-    h.socket.sent.findLast((m) => m.method === "popup")!.params,
-  ).sessionId as string;
-  // The page opened in the Agents window, then the agent's other tab was
-  // shown there.
-  h.moveTab(300, window);
-  h.showTab(window, first.tabId + 1);
-  cdpOn(h, first.assignment, 20, "Runtime.evaluate", popup);
-  await many();
-  expect(result(h.socket, 20)?.error).toBeUndefined();
-  expect(h.activeOf(window)).toBe(300);
-  expect(activations(h).map((u) => u.tabId)).toEqual([300]);
-  expect(h.order.indexOf("activate:300")).toBeLessThan(
-    h.order.indexOf("cdp:300:Runtime.evaluate"),
-  );
-  // A frame of the opened tab: its command makes the opened tab active.
-  h.cdpEvent(first.tabId, "Target.attachedToTarget", {
-    sessionId: "frame-1",
-    targetInfo: { type: "iframe", targetId: "frame-target" },
-    waitingForDebugger: false,
-  });
-  await many(3);
-  cdpOn(h, first.assignment, 21, "Runtime.evaluate", "frame-1");
-  await many();
-  expect(result(h.socket, 21)?.error).toBeUndefined();
-  expect(h.activeOf(window)).toBe(first.tabId);
-});
-
-// The office resumes a frame on its own when no agent client watches the
-// tab (server/browser-extension-bridge.ts resumeChild). That must not take
-// the active tab from an agent that acts.
-test("the office's frame resume (Runtime.runIfWaitingForDebugger) makes no tab active", async () => {
-  const h = await agentTabs();
-  const { first, second, window } = await twoOpened(h);
-  h.cdpEvent(first.tabId, "Target.attachedToTarget", {
-    sessionId: "frame-1",
-    targetInfo: { type: "iframe", targetId: "frame-target" },
-    waitingForDebugger: true,
-  });
-  await many(3);
-  cdpOn(h, first.assignment, 20, "Runtime.runIfWaitingForDebugger", "frame-1");
-  cdpOn(h, first.assignment, 21, "Runtime.runIfWaitingForDebugger");
-  await many();
-  expect(result(h.socket, 20)?.error).toBeUndefined();
-  expect(result(h.socket, 21)?.error).toBeUndefined();
-  expect(
-    h.commands.filter(
-      (c) =>
-        c.tabId === first.tabId &&
-        c.method === "Runtime.runIfWaitingForDebugger",
-    ).length,
-  ).toBeGreaterThanOrEqual(2);
-  expect(activations(h)).toEqual([]);
-  expect(h.activeOf(window)).toBe(second.tabId);
-  // The control: the agent's own command on the same tab does.
-  cdpOn(h, first.assignment, 22, "Runtime.evaluate");
-  await many();
-  expect(h.activeOf(window)).toBe(first.tabId);
-});
-
-test("a tab lookup or activation that fails never fails the command", async () => {
-  for (const call of ["get", "update"] as const) {
-    const h = await agentTabs();
-    const { first } = await twoOpened(h);
-    const fault = h.failTab(call, first.tabId);
-    cdpOn(h, first.assignment, 20, "Runtime.evaluate");
-    await many();
-    // The enabling condition: the extension tried, and Chrome refused.
-    expect({ call, reached: fault.reached() }).toEqual({ call, reached: true });
-    expect({ call, error: result(h.socket, 20)?.error }).toEqual({
-      call,
-      error: undefined,
-    });
-    expect({
-      call,
-      sent: h.order.includes(`cdp:${first.tabId}:Runtime.evaluate`),
-    }).toEqual({
-      call,
-      sent: true,
-    });
-  }
-});
-
-test("an Agents window that only session storage knows (a new worker) still gets its tab made active", async () => {
-  const session = new Map<string, unknown>([["agentsWindow", 50]]);
-  const h = await agentTabs(undefined, { session });
-  h.windows.set(50, { id: 50 });
-  const { first } = await twoOpened(h);
-  // The enabling condition: no window was made; both tabs went into 50.
-  expect(h.createdWindows).toEqual([]);
-  expect(h.madeTabs.get(first.tabId)?.windowId).toBe(50);
-  cdpOn(h, first.assignment, 20, "Runtime.evaluate");
-  await many();
-  expect(result(h.socket, 20)?.error).toBeUndefined();
-  expect(h.activeOf(50)).toBe(first.tabId);
-});
-
-test("a grant that ends, or a connection that closes, while the tab is made active sends no command to the page", async () => {
-  for (const end of ["off", "socket"] as const) {
-    const h = await agentTabs();
-    const { first } = await twoOpened(h);
-    const get = h.holdTab("get", first.tabId);
-    const update = h.holdTab("update", first.tabId);
-    cdpOn(h, first.assignment, 20, "Runtime.evaluate");
-    await many();
-    // The enabling condition: the command waits on its tab.
-    expect({ end, held: get.reached() || update.reached() }).toEqual({
-      end,
-      held: true,
-    });
-    const socket = h.socket;
-    let stopped: Promise<Record<string, unknown>> | undefined;
-    if (end === "off")
-      stopped = h.ui({
-        action: "stop",
-        generation: "generation-1",
-        assignment: first.assignment,
-      });
-    else socket.close();
-    await many();
-    get.finish();
-    await many();
-    update.finish();
-    await many(10);
-    if (stopped) expect((await stopped).error).toBeUndefined();
-    expect({
-      end,
-      sent: h.order.includes(`cdp:${first.tabId}:Runtime.evaluate`),
-    }).toEqual({ end, sent: false });
-    if (end === "off") expect(result(socket, 20)?.error).toBeTruthy();
-  }
-});

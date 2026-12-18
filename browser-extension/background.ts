@@ -564,31 +564,6 @@ async function restoreSound(
 // other here, so two at once make one window.
 const WINDOW_KEY = "agentsWindow";
 let windowWork: Promise<unknown> = Promise.resolve();
-// The Agents window's id, read from session storage once per worker.
-let agentsWindow: number | undefined;
-async function agentsWindowId(): Promise<number | undefined> {
-  if (agentsWindow === undefined) {
-    const stored = (await chrome.storage.session.get(WINDOW_KEY))[WINDOW_KEY];
-    if (Number.isSafeInteger(stored)) agentsWindow = stored as number;
-  }
-  return agentsWindow;
-}
-// Chrome on Windows draws a tab that is not its window's active tab at about
-// one frame per second (task 40f77fe5), so an office command on a tab in the
-// Agents window makes it the active tab there first. The window keeps its
-// place and focus; a tab in any other window (the member's) never changes.
-// Best effort: a failure here never fails the command.
-async function showInAgentsWindow(tabId: number): Promise<void> {
-  try {
-    const windowId = await agentsWindowId();
-    if (windowId === undefined) return;
-    const tab = await chrome.tabs.get(tabId);
-    if (tab.active || tab.windowId !== windowId) return;
-    await chrome.tabs.update(tabId, { active: true });
-  } catch {
-    // The tab or the window closed.
-  }
-}
 // The new window takes the bounds of the member's last focused window, since
 // Chrome can pick a strip. Chrome refuses a maximized window without focus,
 // so a maximized one gives its bounds too; other states get a default size.
@@ -636,7 +611,6 @@ function makeAgentTab(): Promise<number> {
       if (!Number.isSafeInteger(window.id) || !Number.isSafeInteger(tabId))
         throw new AttachError("tab_unavailable");
       await chrome.storage.session.set({ [WINDOW_KEY]: window.id });
-      agentsWindow = window.id;
       return tabId!;
     });
   windowWork = work;
@@ -1479,19 +1453,6 @@ async function command(c: Connection, msg: Fields): Promise<Fields> {
         : args.method === "Page.stopScreencast"
           ? {}
           : params;
-  // The office resumes a frame on its own when no client watches the tab;
-  // that must not take the active tab from an agent that acts.
-  if (args.method !== "Runtime.runIfWaitingForDebugger") {
-    await showInAgentsWindow(selected.tabId);
-    check(c);
-    if (c.tabs.get(id) !== tab || tab.phase !== "on")
-      throw new Error("Browser control ended or debugger detached");
-    if (
-      tab.recovery ||
-      [...tab.popups.values()].some((popup) => popup.recovery)
-    )
-      throw new Error("Debugger recovery in progress");
-  }
   const epoch = selected.epoch;
   const result = await chrome.debugger.sendCommand(
     { tabId: selected.tabId, sessionId: child },
