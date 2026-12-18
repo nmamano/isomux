@@ -246,8 +246,9 @@ conversation found". Two parts close that:
   site that installs a session calls `resumeIdOrDrop`: on a drop, the
   dropped session's items go back to the head of the queue, with one chat
   line, in one store write (`requeueUnsavedDelivery`); with no session id, a
-  record with no id goes back the same way. Boot restore does the same from
-  the stored record. An errored agent whose session is dropped starts a fresh
+  record with no id goes back the same way but with no chat line (the agent
+  answers it as usual; only the server log names it). Boot restore does the
+  same from the stored record. An errored agent whose session is dropped starts a fresh
   session on the next message, `/handoff` or failed turn's recovery (task
   394d8430) instead of refusing it; a
   continue (limit resume, restart wake, office sign-in continue) sent to it

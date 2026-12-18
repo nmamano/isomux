@@ -106,12 +106,13 @@ function send(
   });
 }
 
-// The two lines for messages sent again (task 4ada973c): FRESH_RESENT says a
-// fresh session started in place of the stored one, so it belongs only where
-// the session was dropped. SENT_AGAIN says the agent's last turn ended before
-// it saved them, for a resumed session or a process that never reported one.
+// FRESH_RESENT says a fresh session started in place of the stored one, so
+// it belongs only where the session was dropped. A resend with no dropped
+// session (a resumed session, or a process that never reported one) writes
+// no line about the messages sent again (task 15cdecf4): the agent answers
+// them as usual. ANY_RESEND is the base of every key for such a line.
 const FRESH_RESENT = "systemEntries.unsavedResent";
-const SENT_AGAIN = "systemEntries.unsavedSentAgain";
+const ANY_RESEND = "systemEntries.unsaved";
 
 // The entries in the agent's chat written from one catalog key.
 function entriesWithKey(mgr: Manager, id: string, key: string): number {
@@ -185,7 +186,6 @@ describe("a session the engine never saved", () => {
     expect(text.indexOf("first")).toBeGreaterThanOrEqual(0);
     expect(text.indexOf("first")).toBeLessThan(text.indexOf("second"));
     expect(entriesWithKey(mgr, id, FRESH_RESENT)).toBe(1);
-    expect(entriesWithKey(mgr, id, SENT_AGAIN)).toBe(0);
     expect(entriesWithKey(mgr, id, "systemEntries.sessionNotResumable")).toBe(
       0,
     );
@@ -361,13 +361,12 @@ describe("a session the engine never saved", () => {
 
 // Task 4ada973c: a process that dies before it reports a session id leaves
 // no conversation to drop. The next session (resumeIdOrDrop with no session
-// id) sends its messages again under the sent-again line, not the line that
-// says a fresh session took the place of a stored one. The fake clock holds
-// the failed-turn recovery back, so the member's send installs the session.
-// MUTANT: noteUnsavedResent writing the fresh-session key (dies on the
-// SENT_AGAIN count).
+// id) sends its messages again with no chat line about it (task 15cdecf4).
+// The fake clock holds the failed-turn recovery back, so the member's send
+// installs the session. MUTANT: resumeIdOrDrop writing any resend line (dies
+// on the ANY_RESEND count).
 describe("a process that never reported a session", () => {
-  it("has its messages sent again, first, with the sent-again line", async () => {
+  it("has its messages sent again, first, with no line about it", async () => {
     const room = "room-unsaved-no-id";
     const first = new FakeBackend({
       session: { autoSystemInit: false, onSend: () => {} },
@@ -405,8 +404,7 @@ describe("a process that never reported a session", () => {
     const text = sentText(next.lastSession);
     expect(text.indexOf("first")).toBeGreaterThanOrEqual(0);
     expect(text.indexOf("first")).toBeLessThan(text.indexOf("second"));
-    expect(entriesWithKey(mgr, id, SENT_AGAIN)).toBe(1);
-    expect(entriesWithKey(mgr, id, FRESH_RESENT)).toBe(0);
+    expect(entriesWithKey(mgr, id, ANY_RESEND)).toBe(0);
     first.sessions.forEach((s) => s.close());
     next.sessions.forEach((s) => s.close());
   });
@@ -502,7 +500,6 @@ describe("after a restart", () => {
     expect(after.resumeSessionCount).toBe(0);
     expect(after.createSessionCount).toBe(1);
     expect(entriesWithKey(mgr, id, FRESH_RESENT)).toBe(1);
-    expect(entriesWithKey(mgr, id, SENT_AGAIN)).toBe(0);
     await waitUntil(() => stored(id).unsaved === undefined, "record cleared");
     fake.sessions.forEach((s) => s.close());
     after.sessions.forEach((s) => s.close());
@@ -601,8 +598,8 @@ function deferred<T>() {
 
 describe("a resumed session and the record of a dead process", () => {
   // MUTANT: claimUnsavedRecovery without the reconcile (dies on the resumed
-  // session's send); the reconcile writing the fresh-session key (task
-  // 4ada973c: nothing was dropped, dies on the SENT_AGAIN count). The
+  // session's send); the reconcile writing any resend line (task 15cdecf4:
+  // nothing was dropped, dies on the ANY_RESEND count). The
   // reconcile appending at the tail dies in the ordering case below; a reused input id is the Claude backend's
   // (claude.session.test.ts).
   it("gets what the engine never saved, first and once, with no new message", async () => {
@@ -628,8 +625,7 @@ describe("a resumed session and the record of a dead process", () => {
     expect(resumed.settleCalls).toEqual([[first().receipts[0]]]);
     // A resend is a new input: Claude drops one with an id it already has.
     expect(resumed.receipts[0]).not.toBe(first().receipts[0]);
-    expect(entriesWithKey(mgr, id, SENT_AGAIN)).toBe(1);
-    expect(entriesWithKey(mgr, id, FRESH_RESENT)).toBe(0);
+    expect(entriesWithKey(mgr, id, ANY_RESEND)).toBe(0);
     // The chat already shows it.
     expect(chatCount(mgr, id, "first")).toBe(1);
     await waitUntil(() => stored(id).unsaved === undefined, "record cleared");
@@ -662,7 +658,6 @@ describe("a resumed session and the record of a dead process", () => {
     await sleep(50);
     expect(sentCount(fake, "first")).toBe(1);
     expect(entriesWithKey(mgr, id, FRESH_RESENT)).toBe(0);
-    expect(entriesWithKey(mgr, id, SENT_AGAIN)).toBe(0);
     expect(mgr.getAgent(id)?.state).toBe("error");
 
     expect(send(mgr, id, "second").ok).toBe(true);
@@ -1086,8 +1081,8 @@ describe("a boot and the record", () => {
   // before the save; the session is durable. The boot asks and sends it
   // again with no new message. MUTANTS: the groups not persisted (dies on
   // the settle ids); no boot kick for a record alone (dies on the delivery);
-  // the fresh-session line on this resume (task 4ada973c, where the line
-  // read as data loss: dies on the SENT_AGAIN count).
+  // any resend line on this resume (task 15cdecf4: dies on the ANY_RESEND
+  // count).
   it("a stored record with input ids is settled and sent again with no new message", async () => {
     const room = "room-reconcile-boot";
     const { fake, first } = namingBackend();
@@ -1123,8 +1118,7 @@ describe("a boot and the record", () => {
     );
     expect(after.lastSession!.isResume).toBe(true);
     expect(after.lastSession!.settleCalls).toEqual([[inputId]]);
-    expect(entriesWithKey(mgr, id, SENT_AGAIN)).toBe(1);
-    expect(entriesWithKey(mgr, id, FRESH_RESENT)).toBe(0);
+    expect(entriesWithKey(mgr, id, ANY_RESEND)).toBe(0);
     await waitUntil(() => stored(id).unsaved === undefined, "record cleared");
     fake.sessions.forEach((s) => s.close());
     after.sessions.forEach((s) => s.close());

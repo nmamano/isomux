@@ -137,8 +137,6 @@ export interface AgentRestoreDeps {
     state: StoredSessionState | "unknown",
     resent?: number,
   ) => void;
-  // The line for messages sent again with no session dropped.
-  noteUnsavedResent: (agentId: string, count: number) => void;
   summarizeEndedSession: (agentId: string, sessionId: string | null) => void;
   readPersistedQueueRecord: MessageQueue["readPersistedQueueRecord"];
   requeueUnsavedDelivery: MessageQueue["requeueUnsavedDelivery"];
@@ -189,7 +187,6 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
     userSkillRootsForInfo,
     tokenUserIdFor,
     noteUnresumableSession,
-    noteUnsavedResent,
     summarizeEndedSession,
     readPersistedQueueRecord,
     requeueUnsavedDelivery,
@@ -580,7 +577,10 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
     );
     if (dropped && droppedState)
       noteUnresumableSession(p.id, agentType, dropped, droppedState, resent);
-    else if (resent > 0) noteUnsavedResent(p.id, resent);
+    else if (resent > 0)
+      console.log(
+        `[resume] agent ${p.id}: its process ended before it reported a session; sending its ${resent} message(s) again`,
+      );
 
     // A Claude or Codex agent stored with no model came back on its engine's
     // default (resolveAgentEngineSettings): say so once, after the chat

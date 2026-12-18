@@ -13,7 +13,7 @@ import type {
 } from "../shared/types.ts";
 import { accessGrantOf } from "../shared/agent-access.ts";
 import { errMessage } from "../shared/errors.ts";
-import { msg, msgN, type LogText } from "../shared/i18n/log-message.ts";
+import { msg, type LogText } from "../shared/i18n/log-message.ts";
 import {
   defuseFileMentions,
   defuseSenderLabels,
@@ -1093,11 +1093,6 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     if (back.length > 0) {
       console.log(
         `[resume] agent ${agentId}: the engine never saved ${back.length} message(s) its last process took; sending them again`,
-      );
-      addLogEntry(
-        agentId,
-        "system",
-        msgN("systemEntries.unsavedSentAgain", back.length),
       );
     }
     return back.length;

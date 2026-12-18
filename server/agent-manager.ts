@@ -1386,7 +1386,6 @@ export function createAgentManager(deps: ManagerDeps) {
     userSkillRootsForInfo,
     tokenUserIdFor,
     noteUnresumableSession,
-    noteUnsavedResent,
     summarizeEndedSession,
     readPersistedQueueRecord,
     requeueUnsavedDelivery,
@@ -6210,16 +6209,6 @@ export function createAgentManager(deps: ManagerDeps) {
       addLogEntry(agentId, "system", msg("systemEntries.sessionNotResumable"));
   }
 
-  // Messages a process took in a turn the engine never saved go back to the
-  // queue with no new conversation: the chat says they are sent again.
-  function noteUnsavedResent(agentId: string, count: number): void {
-    addLogEntry(
-      agentId,
-      "system",
-      msgN("systemEntries.unsavedSentAgain", count),
-    );
-  }
-
   // The session id a new session resumes, or null for a fresh one. Every
   // site that installs a session asks here, never pickAutoResumeSessionId
   // alone: a stored session the auto-resume policy refuses is dropped
@@ -6243,7 +6232,6 @@ export function createAgentManager(deps: ManagerDeps) {
         console.log(
           `[resume] agent ${agentId}: its process ended before it reported a session; sending its ${resent} message(s) again`,
         );
-        noteUnsavedResent(agentId, resent);
       }
     }
     return sessionId;

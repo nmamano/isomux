@@ -4821,10 +4821,6 @@ Coses que pots fer per ell:
     "S'ha iniciat una sessió nova (l'anterior va acabar abans de desar-se). Isomux torna a enviar {count} missatge.",
   "systemEntries.unsavedResent.other":
     "S'ha iniciat una sessió nova (l'anterior va acabar abans de desar-se). Isomux torna a enviar {count} missatges.",
-  "systemEntries.unsavedSentAgain.one":
-    "L'últim torn va acabar abans que l'agent desés {count} missatge a la seva conversa. Isomux el torna a enviar.",
-  "systemEntries.unsavedSentAgain.other":
-    "L'últim torn va acabar abans que l'agent desés {count} missatges a la seva conversa. Isomux els torna a enviar.",
   "systemEntries.freshSessionBeforeFlush":
     "S'ha iniciat una sessió nova abans de buidar la cua de missatges.",
   "systemEntries.unsetModelFilled":

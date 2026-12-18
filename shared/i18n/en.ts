@@ -4703,10 +4703,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Started a fresh session (the previous one ended before it was saved). Isomux sends {count} message again.",
   "systemEntries.unsavedResent.other":
     "Started a fresh session (the previous one ended before it was saved). Isomux sends {count} messages again.",
-  "systemEntries.unsavedSentAgain.one":
-    "The last turn ended before the agent saved {count} message to its conversation. Isomux sends it again.",
-  "systemEntries.unsavedSentAgain.other":
-    "The last turn ended before the agent saved {count} messages to its conversation. Isomux sends them again.",
   "systemEntries.freshSessionBeforeFlush":
     "Started a fresh session before flushing queued messages.",
   "systemEntries.unsetModelFilled":
