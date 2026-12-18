@@ -26,6 +26,7 @@ import { isClaudeCloudSelected } from "./backends/claude-install-check.ts";
 import {
   CLAUDE_MOVED_KEYS,
   claudeKeyInEngine,
+  claudeProviderKeyApplied,
 } from "./backends/claude/engine-env.ts";
 import type { HandlerErrorStatus } from "./routes/executor.ts";
 import type {
@@ -40,8 +41,16 @@ import {
   deactivatePersonalProvider,
   ensurePersonalProviderHomeOnHost,
   isPersonalProviderActive,
+  personalProviderActivation,
   personalProviderHome,
 } from "./provider-homes.ts";
+import {
+  providerApiKeyProblem,
+  readProviderApiKey,
+  removeProviderApiKey,
+  saveProviderApiKey,
+} from "./provider-api-keys.ts";
+import type { SecretSetChange } from "./secret-proxy/runtime.ts";
 import { providerFallback } from "./provider-fallback.ts";
 import { memberUsageCap } from "./member-usage-cap.ts";
 import { clearClaudeConnectors } from "./claude-connectors.ts";
@@ -160,6 +169,9 @@ export class ProviderAccountManager {
   // points it at the agent manager.
   onAccountChanged: (provider: ProviderAccountProvider, dir: string) => void =
     () => {};
+  // Told when a Claude API key of the Model providers page is saved or
+  // removed (task 2abdc171): the office points it at envChanged.
+  onApiKeyChanged: (change: SecretSetChange) => void = () => {};
 
   constructor(
     private readonly emit: (
@@ -222,6 +234,12 @@ export class ProviderAccountManager {
     private readonly claudeKeyWins: (
       env: Record<string, string | undefined>,
     ) => boolean = claudeKeyInEngine,
+    // The env a Claude engine of the member starts on, with the provider key
+    // of the Model providers page (env-loader.ts, the claude option).
+    private readonly claudeEnvForUser: (
+      userId: string,
+    ) => Record<string, string | undefined> | undefined = (userId) =>
+      buildEnvForUserId(userId, undefined, { claude: true }),
   ) {}
 
   effectiveTarget(
@@ -575,7 +593,11 @@ export class ProviderAccountManager {
       const codex = this.apiKeySource(userId, "OPENAI_API_KEY");
       if (codex && (await codexEnvApiKeyWins(env)))
         keys.codex = { source: codex, name: "OPENAI_API_KEY" };
-      if (this.claudeKeyWins(env))
+      // A provider key the engine signs in with is no variable key: the
+      // wire says so with apiKey.
+      const claudeEnv =
+        this.claudeEnvForUser(userId) ?? officeAgentHost().baseEnv();
+      if (!claudeProviderKeyApplied(claudeEnv) && this.claudeKeyWins(claudeEnv))
         for (const name of CLAUDE_MOVED_KEYS) {
           const source = this.apiKeySource(userId, name);
           if (source) {
@@ -591,6 +613,14 @@ export class ProviderAccountManager {
       const next = { ...wire };
       delete next.apiKeySource;
       delete next.apiKeyName;
+      delete next.apiKey;
+      if (
+        wire.provider === "claude" &&
+        readProviderApiKey(
+          wire.scope === "office" ? { office: true } : { userId },
+        ) !== null
+      )
+        next.apiKey = true;
       const key = keys[wire.provider];
       if (key) {
         next.apiKeySource = key.source;
@@ -1219,6 +1249,91 @@ export class ProviderAccountManager {
     return true;
   }
 
+  // The Claude API key of a scope (task 2abdc171, provider-api-keys.ts). A
+  // personal save activates the member's personal Claude scope when it is
+  // not active (activation value "api_key"); the office scope needs the
+  // office rule the route checks. Both release the agents through
+  // onApiKeyChanged.
+  async setApiKey(
+    userId: string,
+    provider: "claude",
+    scope: ProviderAccountScope,
+    key: string,
+  ): Promise<
+    | { ok: true; value: { accounts: ProviderAccountWire[] } }
+    | { ok: false; status: HandlerErrorStatus; code: string; message: string }
+  > {
+    if (providerApiKeyProblem(key) !== null)
+      return this.failure(
+        422,
+        "invalid_api_key",
+        "An API key is 1 to 512 characters, with no spaces or control characters.",
+      );
+    let target: Target;
+    try {
+      target = this.target(userId, provider, scope);
+      if (scope === "personal" && target.autoPersonal)
+        await this.ensurePersonalHome(userId, provider);
+      saveProviderApiKey(
+        scope === "office" ? { office: true } : { userId },
+        key,
+      );
+    } catch (err) {
+      return this.failure(422, "api_key_unavailable", err);
+    }
+    if (scope === "personal" && target.autoPersonal)
+      this.activatePersonal(userId, provider, "api_key");
+    return this.apiKeyChanged(userId, scope);
+  }
+
+  // Removes the scope's key. A personal remove deactivates the personal
+  // Claude scope only when its activation value is "api_key".
+  async removeApiKey(
+    userId: string,
+    provider: "claude",
+    scope: ProviderAccountScope,
+  ): Promise<
+    | { ok: true; value: { accounts: ProviderAccountWire[] } }
+    | { ok: false; status: HandlerErrorStatus; code: string; message: string }
+  > {
+    try {
+      removeProviderApiKey(scope === "office" ? { office: true } : { userId });
+    } catch (err) {
+      return this.failure(422, "api_key_unavailable", err);
+    }
+    if (
+      scope === "personal" &&
+      personalProviderActivation(userId, provider) === "api_key"
+    )
+      this.deactivatePersonal(userId, provider);
+    return this.apiKeyChanged(userId, scope);
+  }
+
+  // After a key save or remove: the agents it reaches are released, the
+  // readings of the scope are dropped, and the affected members get their
+  // wires.
+  private async apiKeyChanged(
+    userId: string,
+    scope: ProviderAccountScope,
+  ): Promise<{ ok: true; value: { accounts: ProviderAccountWire[] } }> {
+    if (scope === "office") memberUsageCap().invalidate("claude");
+    else providerFallback().accountChanged(userId, "claude");
+    this.onApiKeyChanged(
+      scope === "office" ? [{ kind: "office" }] : [{ kind: "user", userId }],
+    );
+    const affectedUsers = scope === "office" ? this.users() : [{ id: userId }];
+    let actorAccounts: ProviderAccountWire[] = [];
+    for (const affected of affectedUsers) {
+      const accounts = await this.list(affected.id);
+      this.emit(affected.id, accounts);
+      if (affected.id === userId) actorAccounts = accounts;
+    }
+    return { ok: true, value: { accounts: actorAccounts } };
+  }
+
+  // A personal Claude sign-out leaves the personal scope active while a
+  // personal API key exists, and writes the activation value back to
+  // "api_key" (task 2abdc171).
   async disconnect(
     userId: string,
     provider: ProviderAccountProvider,
@@ -1273,8 +1388,13 @@ export class ProviderAccountManager {
       await client?.close();
     }
 
-    if (scope === "personal" && target.autoPersonal)
+    // A personal Claude API key keeps the scope on (task 2abdc171): the
+    // activation goes back to the key's.
+    if (scope === "personal" && target.autoPersonal) {
       this.deactivatePersonal(userId, provider);
+      if (provider === "claude" && readProviderApiKey({ userId }))
+        this.activatePersonal(userId, provider, "api_key");
+    }
     if (scope === "office") memberUsageCap().invalidate(provider);
     else providerFallback().accountChanged(userId, provider);
     if (provider === "claude") clearClaudeConnectors(target.dir);

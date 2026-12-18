@@ -511,6 +511,8 @@ export function createManagers(
   // agentManager is created just below.
   providerAccountManager.onAccountChanged = (provider, dir) =>
     agentManager?.providerAccountChanged(provider, dir);
+  providerAccountManager.onApiKeyChanged = (change) =>
+    agentManager?.envChanged(change);
   // The office sign-in in isolated members' own space, for agents and
   // schedule runs (server/office-login-sync.ts); startServer starts it.
   setOfficeLoginSync(

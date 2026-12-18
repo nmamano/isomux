@@ -34,6 +34,10 @@ import {
   saveLimitResume,
 } from "../persistence.ts";
 import { personalProviderHome } from "../provider-homes.ts";
+import {
+  removeProviderApiKey,
+  saveProviderApiKey,
+} from "../provider-api-keys.ts";
 import { createMember, getUserByName } from "../users.ts";
 import { removeManagedUserEnv, writeManagedUserEnv } from "../user-env.ts";
 import {
@@ -1534,6 +1538,39 @@ describe("the office's own sign-in", () => {
       }
     });
   }
+
+  // Task 2abdc171 part 2: an office Claude API key (Model providers) has no
+  // plan windows, so the member usage cap has nothing to meter. A member's
+  // stop never moves to it: it waits for her reset, as with no office
+  // sign-in. The case above (signed in, no key) is the enabling control.
+  // MUTANT: officeOwnFallbackAccount ignores the office key.
+  it("claude, signed in with an office API key: the stop does not move to the office, it waits for the reset", async () => {
+    setTestManagedOfficeEnv({
+      ...noClaudeCredential,
+      CLAUDE_CONFIG_DIR: officeDir("claude"),
+    });
+    mkdirSync(officeDir("claude"), { recursive: true });
+    writeFileSync(join(officeDir("claude"), ".credentials.json"), "{}");
+    saveProviderApiKey({ office: true }, "sk-ant-api03-office-provider");
+    try {
+      const h = makeHarness(makeOffice(), [], { realOffice: true });
+      const info = await spawn(h);
+      const reset = h.office.clock.now() + HOUR;
+      const s = await memberTurn(h, info.id, "work");
+      expect(accountOf(s)).toBe(memberDir("claude"));
+      stopTurn(s, "claude", { resetsAtMs: reset });
+      await waitUntil(
+        () =>
+          persisted(info.id)?.limitResumeAt === reset + LIMIT_RESUME_DELAY_MS,
+        "resume armed",
+      );
+      await settle();
+      expect(continuesTo(h, info.id)).toBe(0);
+      expect(lines(h, info.id, TO_OFFICE)).toEqual([]);
+    } finally {
+      removeProviderApiKey({ office: true });
+    }
+  });
 
   it("opencode: an office variable is the office key", async () => {
     setTestManagedOfficeEnv({ OPENCODE_API_KEY: OFFICE_KEY });

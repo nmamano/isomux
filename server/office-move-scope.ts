@@ -123,6 +123,7 @@ export const MOVE_CARRIED_UNITS = [
   "browser-profile",
   "claude-login",
   "codex-login",
+  "claude-provider-key",
   "opencode-login",
   "opencode-mcp-login",
   "opencode-database",

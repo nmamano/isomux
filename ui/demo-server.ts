@@ -5140,6 +5140,21 @@ const demoProviderLogins = new Map<string, ProviderLoginWire>();
 // A member's own sign-ins, by "<user id>:<provider>", as an owner changed
 // them (task f183fac3): a sign-in in progress, or "signedOut".
 const demoMemberSignIns = new Map<string, ProviderLoginWire | "signedOut">();
+// The Claude API keys set on the card (task 2abdc171): only which scopes
+// have one ("office", "personal", or a member's user id), never the key.
+const demoClaudeApiKeys = new Set<string>();
+
+// The server's rule for a key (provider-api-keys.ts): 1 to 512 characters,
+// no whitespace or control character.
+function demoApiKeyRefused(key: unknown): boolean {
+  return (
+    typeof key !== "string" ||
+    key.length === 0 ||
+    key.length > 512 ||
+    // eslint-disable-next-line no-control-regex
+    /[\s\u0000-\u001f\u007f-\u009f]/.test(key)
+  );
+}
 
 // The owners' account usage card (task 3e70b6d4): the office sign-ins and
 // Marco's own Claude account, read a moment ago.
@@ -5259,6 +5274,9 @@ function demoProviderAccounts(): ProviderAccountWire[] {
       ...(provider === "claude" && scope === "personal"
         ? {}
         : { shared: scope === "office" }),
+      ...(provider === "claude" && demoClaudeApiKeys.has(scope)
+        ? { apiKey: true }
+        : {}),
       canBrowserLogin: true,
     };
   });
@@ -6085,6 +6103,21 @@ export async function demoApi(
     }
     case "POST /api/me/provider-accounts/refresh":
       return pushDemoProviderAccounts();
+    case "POST /api/me/provider-accounts/claude/api-key":
+    case "POST /api/me/provider-accounts/claude/api-key/remove": {
+      const b = (body ?? {}) as { scope?: unknown; key?: unknown };
+      if (b.scope !== "office" && b.scope !== "personal")
+        throw new ApiError(422, "invalid_scope", "Invalid scope");
+      if (b.scope === "office" && sessionContext?.role !== "owner")
+        throw new ApiError(403, "forbidden", "Forbidden");
+      if (route.endsWith("/remove")) demoClaudeApiKeys.delete(b.scope);
+      else {
+        if (demoApiKeyRefused(b.key))
+          throw new ApiError(422, "invalid_api_key", "Invalid API key");
+        demoClaudeApiKeys.add(b.scope);
+      }
+      return pushDemoProviderAccounts();
+    }
     case "POST /api/me/api-tokens": {
       const b = (body ?? {}) as ApiTokenCreateReq;
       const now = Date.now();
@@ -6628,7 +6661,7 @@ export async function demoApi(
   // in with the account memberConnections.list names; a sign-out or a
   // sign-in here changes only the demo's memory.
   const memberSignInMatch = pathname.match(
-    /^\/api\/users\/([^/]+)\/provider-accounts(?:\/refresh|\/(claude|codex)\/(login|callback|cancel|disconnect))?$/,
+    /^\/api\/users\/([^/]+)\/provider-accounts(?:\/refresh|\/(claude|codex)\/(login|callback|cancel|disconnect|api-key\/remove|api-key))?$/,
   );
   if (memberSignInMatch) {
     if (sessionContext?.role !== "owner")
@@ -6656,6 +6689,16 @@ export async function demoApi(
     // A code finishes the sign-in: the member's Claude reads as signed in.
     else if (selected && action === "callback")
       demoMemberSignIns.delete(key(selected));
+    else if (action === "api-key" || action === "api-key/remove") {
+      if (selected !== "claude")
+        throw new ApiError(404, "provider_not_found", "Not found");
+      if (action === "api-key/remove") demoClaudeApiKeys.delete(existing.id);
+      else {
+        if (demoApiKeyRefused((body as { key?: unknown } | undefined)?.key))
+          throw new ApiError(422, "invalid_api_key", "Invalid API key");
+        demoClaudeApiKeys.add(existing.id);
+      }
+    }
     const accounts: ProviderAccountWire[] = (["claude", "codex"] as const).map(
       (provider) => {
         const state = demoMemberSignIns.get(key(provider));
@@ -6663,6 +6706,9 @@ export async function demoApi(
           provider,
           scope: "personal" as const,
           canBrowserLogin: true,
+          ...(provider === "claude" && demoClaudeApiKeys.has(existing.id)
+            ? { apiKey: true }
+            : {}),
         };
         if (state && state !== "signedOut")
           return {

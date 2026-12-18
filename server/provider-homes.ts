@@ -10,6 +10,10 @@ import type { ProviderAccountProvider } from "../shared/types.ts";
 import { STATE_ROOT } from "./config.ts";
 import { hostFor } from "./member-hosts.ts";
 import { atomicWriteFileSync } from "./persistence.ts";
+import {
+  providerApiKeyUserIds,
+  removeProviderApiKey,
+} from "./provider-api-keys.ts";
 
 const PROVIDER_HOMES_DIR = join(STATE_ROOT, "provider-homes");
 const PROVIDER_ACCOUNT_STATE_FILE = join(
@@ -19,9 +23,13 @@ const PROVIDER_ACCOUNT_STATE_FILE = join(
 
 const SAFE_USER_ID = /^[a-zA-Z0-9_-]+$/;
 
+// true: activated by a sign-in. "api_key": activated by saving a personal
+// Claude API key (task 2abdc171); removing that key deactivates it.
+export type ProviderActivation = true | "api_key";
+
 type ProviderActivationState = Record<
   string,
-  Partial<Record<ProviderAccountProvider, true>>
+  Partial<Record<ProviderAccountProvider, ProviderActivation>>
 >;
 
 function readState(): ProviderActivationState {
@@ -111,15 +119,28 @@ export function isPersonalProviderActive(
   userId: string,
   provider: ProviderAccountProvider,
 ): boolean {
-  return readState()[userId]?.[provider] === true;
+  return personalProviderActivation(userId, provider) !== null;
 }
 
+// How the member's personal scope was activated, or null when it is not.
+export function personalProviderActivation(
+  userId: string,
+  provider: ProviderAccountProvider,
+): ProviderActivation | null {
+  const value = readState()[userId]?.[provider];
+  return value === true || value === "api_key" ? value : null;
+}
+
+// A sign-in writes true (it takes over an "api_key" activation). A key save
+// writes "api_key", and only when the scope is not active.
 export function activatePersonalProvider(
   userId: string,
   provider: ProviderAccountProvider,
+  by: ProviderActivation = true,
 ): void {
   const state = readState();
-  state[userId] = { ...state[userId], [provider]: true };
+  if (by === "api_key" && state[userId]?.[provider]) return;
+  state[userId] = { ...state[userId], [provider]: by };
   atomicWriteFileSync(
     PROVIDER_ACCOUNT_STATE_FILE,
     JSON.stringify(state, null, 2),
@@ -149,6 +170,7 @@ export function removePersonalProviderHomes(userId: string): void {
     recursive: true,
     force: true,
   });
+  removeProviderApiKey({ userId });
   dropStateEntries((id) => id === userId);
 }
 
@@ -165,6 +187,8 @@ export function sweepPersonalProviderHomes(keepIds: Iterable<string>): void {
   for (const name of names)
     if (SAFE_USER_ID.test(name) && !keep.has(name))
       removePersonalProviderHomes(name);
+  for (const userId of providerApiKeyUserIds())
+    if (!keep.has(userId)) removeProviderApiKey({ userId });
   dropStateEntries((id) => !keep.has(id));
 }
 

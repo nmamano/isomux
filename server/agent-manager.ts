@@ -358,6 +358,7 @@ import type { ApiTokenLimits } from "../shared/api-token-limits.ts";
 import { OfficeState } from "../shared/office-state.ts";
 import {
   buildEnvForUserId,
+  engineEnvOptions,
   limitedClaudeFamiliesForUserId,
   claudeFamilyModelsForUserId,
   environmentSourceKeyForUserId,
@@ -3818,7 +3819,13 @@ export function createAgentManager(deps: ManagerDeps) {
             environmentRevision: openCodeEnvironmentRevisionForUserId(userId),
             skillPaths: openCodeSkillPathsForUserId(userId),
           }
-        : { env: buildEnvForUserId(userId) }),
+        : {
+            env: buildEnvForUserId(
+              userId,
+              undefined,
+              engineEnvOptions(agentType),
+            ),
+          }),
     });
   }
 

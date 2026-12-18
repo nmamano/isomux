@@ -234,7 +234,8 @@ that the server allows inbound ports 80 and 443. DNS changes can take time to ap
   model in its model picker, or configure a paid provider connection.
 - If you use a provider API key, add its environment variable on the Variables
   tab: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or `OPENCODE_API_KEY`. Claude and
-  Codex sign in with it only when no sign-in is connected.
+  Codex sign in with it only when no sign-in is connected. To bill Claude to an
+  API key, select **Use an API key** on the Claude card instead.
   Provider charges and subscription limits are separate from AWS hosting.
 - For Claude through Amazon Bedrock, use the
   [Bedrock setup instructions](https://isomux.com/docs/llm-providers#claude-on-amazon-bedrock).

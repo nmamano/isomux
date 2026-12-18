@@ -24,6 +24,8 @@ The OpenCode section of the `Model providers` tab also sets `OPENCODE_API_KEY`.
 
 Claude and Codex agents sign in with `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` only when the sign-in they use, personal or office-wide, is not connected. Otherwise the key reaches only the agents' shell commands, and the subscription pays. The `Model providers` tab shows when agents use the key and where it comes from.
 
+To bill Claude agents to an API key next to a subscription, select `Use an API key` on the Claude card of the `Model providers` tab, Personal or Office-wide. A personal key applies to the agents you spawn; the office-wide key applies to agents of members who have no personal Claude sign-in or key.
+
 Isomux stores personal and office-wide variables in managed files under `~/.isomux/`. Personal variables override office-wide variables. Other per-user variables work the same way: for example, each member can set `GH_TOKEN` so their agents use their own GitHub credentials.
 
 Claude agents start without the claude.ai Artifact tool, which makes every request larger. Set `CLAUDE_CODE_ARTIFACT=1` on the `Variables` tab to turn it on.

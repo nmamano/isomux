@@ -1214,3 +1214,219 @@ for (const provider of ["claude", "codex"] as const) {
     expect(offered(view)).toBe(0);
   });
 }
+
+// Task 2abdc171 part 2: "Use an API key" on the Claude card, each scope.
+// The field is a password field whose value never outlives it; the save and
+// the remove go to the scope's routes (the member's routes on an owner's
+// member card); a refused save says why without the key. Codex has no
+// button, and the office scope needs canChangeOffice.
+// MUTANTS: the save posts no scope; Cancel keeps the typed value; the error
+// line shows the request; the office button shows without canChangeOffice.
+{
+  const KEY = "sk-ant-api03-typed-in-the-field";
+  const claude = (
+    scope: "office" | "personal",
+    apiKey = false,
+  ): ProviderAccountWire => ({
+    provider: "claude",
+    scope,
+    accountStatus: "not_connected",
+    loginStatus: "idle",
+    canBrowserLogin: true,
+    ...(apiKey ? { apiKey: true } : {}),
+  });
+  const half = (view: ReturnType<typeof render>, scope: string) =>
+    view.container.querySelector(`[data-sign-in-scope="${scope}"]`)!
+      .parentElement!;
+  const typeKey = (root: Element, value: string) => {
+    const input = root.querySelector(
+      "[data-provider-api-key-input]",
+    ) as HTMLInputElement;
+    fireEvent.change(input, { target: { value } });
+    return input;
+  };
+
+  it("saves a personal key from a password field, then shows the key state with a remove control", async () => {
+    const calls: { method: string; path: string; body: unknown }[] = [];
+    setApiShim(async (method, path, body) => {
+      calls.push({ method, path, body });
+      if (path.endsWith("/refresh")) return { accounts: [] };
+      return { accounts: [claude("personal", !path.endsWith("/remove"))] };
+    });
+    const card = (apiKey: boolean) =>
+      createElement(ProviderSignInCard, {
+        provider: "claude",
+        accounts: [claude("office"), claude("personal", apiKey)],
+        canChangeOffice: true,
+      });
+    const view = render(card(false));
+    const personal = half(view, "personal");
+    expect(personal.querySelector("[data-provider-api-key-input]")).toBeNull();
+    await act(async () => {
+      fireEvent.click(personal.querySelector("[data-provider-api-key-open]")!);
+    });
+    const input = typeKey(personal, KEY);
+    expect(input.type).toBe("password");
+    expect(["off", "new-password"]).toContain(
+      input.getAttribute("autocomplete") ?? "",
+    );
+    await act(async () => {
+      fireEvent.click(personal.querySelector("[data-provider-api-key-save]")!);
+    });
+    const saves = calls.filter((c) => c.path.endsWith("/api-key"));
+    expect(saves).toEqual([
+      {
+        method: "POST",
+        path: "/api/me/provider-accounts/claude/api-key",
+        body: { scope: "personal", key: KEY },
+      },
+    ]);
+    // The field is gone, and nothing on the card holds the key.
+    expect(personal.querySelector("[data-provider-api-key-input]")).toBeNull();
+    expect(view.container.innerHTML.includes(KEY)).toBe(false);
+
+    view.rerender(card(true));
+    const after = half(view, "personal");
+    expect(after.querySelector("[data-provider-api-key-state]")).not.toBeNull();
+    expect(after.querySelector("[data-provider-api-key-open]")).toBeNull();
+    await act(async () => {
+      fireEvent.click(after.querySelector("[data-provider-api-key-remove]")!);
+    });
+    expect(calls.filter((c) => c.path.endsWith("/api-key/remove"))).toEqual([
+      {
+        method: "POST",
+        path: "/api/me/provider-accounts/claude/api-key/remove",
+        body: { scope: "personal" },
+      },
+    ]);
+    setApiShim(null);
+  });
+
+  it("Cancel drops the typed key: the field opens empty again", async () => {
+    setApiShim(async (_m, path) => {
+      throw new Error(`unexpected ${path}`);
+    });
+    const view = render(
+      createElement(ProviderSignInCard, {
+        provider: "claude",
+        scopes: ["personal"],
+        accounts: [claude("personal")],
+      }),
+    );
+    const root = half(view, "personal");
+    await act(async () => {
+      fireEvent.click(root.querySelector("[data-provider-api-key-open]")!);
+    });
+    typeKey(root, KEY);
+    await act(async () => {
+      fireEvent.click(root.querySelector("[data-provider-api-key-cancel]")!);
+    });
+    expect(root.querySelector("[data-provider-api-key-input]")).toBeNull();
+    await act(async () => {
+      fireEvent.click(root.querySelector("[data-provider-api-key-open]")!);
+    });
+    expect(
+      (root.querySelector("[data-provider-api-key-input]") as HTMLInputElement)
+        .value,
+    ).toBe("");
+    setApiShim(null);
+  });
+
+  it("a refused save says so without the key, and keeps the field open", async () => {
+    setApiShim(async (_m, path) => {
+      if (path.endsWith("/api-key"))
+        throw new ApiError(422, "invalid_api_key", "Invalid API key");
+      return { accounts: [] };
+    });
+    const view = render(
+      createElement(ProviderSignInCard, {
+        provider: "claude",
+        scopes: ["personal"],
+        accounts: [claude("personal")],
+      }),
+    );
+    const root = half(view, "personal");
+    await act(async () => {
+      fireEvent.click(root.querySelector("[data-provider-api-key-open]")!);
+    });
+    typeKey(root, KEY);
+    await act(async () => {
+      fireEvent.click(root.querySelector("[data-provider-api-key-save]")!);
+    });
+    const error = root.querySelector("[data-provider-api-key-error]");
+    expect(error).not.toBeNull();
+    expect(error!.textContent!.length).toBeGreaterThan(0);
+    expect(view.container.textContent!.includes(KEY)).toBe(false);
+    expect(root.querySelector("[data-provider-api-key-input]")).not.toBeNull();
+    setApiShim(null);
+  });
+
+  it("the office scope offers the key only to whoever may change the office; Codex never", () => {
+    const card = (canChangeOffice: boolean) =>
+      createElement(ProviderSignInCard, {
+        provider: "claude",
+        accounts: [claude("office"), claude("personal")],
+        canChangeOffice,
+      });
+    const view = render(card(false));
+    const offers = () => ({
+      office: !!half(view, "office").querySelector(
+        "[data-provider-api-key-open]",
+      ),
+      personal: !!half(view, "personal").querySelector(
+        "[data-provider-api-key-open]",
+      ),
+    });
+    expect(offers()).toEqual({ office: false, personal: true });
+    view.rerender(card(true));
+    expect(offers()).toEqual({ office: true, personal: true });
+
+    const codex = render(
+      createElement(ProviderSignInCard, {
+        provider: "codex",
+        accounts: [
+          { ...claude("office"), provider: "codex" },
+          { ...claude("personal"), provider: "codex" },
+        ],
+        canChangeOffice: true,
+      }),
+    );
+    expect(
+      codex.container.querySelector("[data-provider-api-key-open]"),
+    ).toBeNull();
+  });
+
+  it("an owner's member card saves through the member's routes", async () => {
+    const calls: { path: string; body: unknown }[] = [];
+    setApiShim(async (_m, path, body) => {
+      calls.push({ path, body });
+      return { accounts: [claude("personal", true)] };
+    });
+    const base = "/api/users/Mia/provider-accounts";
+    const view = render(
+      createElement(ProviderSignInCard, {
+        provider: "claude",
+        scopes: ["personal"],
+        accounts: [claude("personal")],
+        member: {
+          username: "Mia",
+          base,
+          started: () => {},
+          reread: async () => {},
+        },
+      }),
+    );
+    const root = half(view, "personal");
+    await act(async () => {
+      fireEvent.click(root.querySelector("[data-provider-api-key-open]")!);
+    });
+    typeKey(root, KEY);
+    await act(async () => {
+      fireEvent.click(root.querySelector("[data-provider-api-key-save]")!);
+    });
+    const save = calls.find((c) => c.path.endsWith("/api-key"));
+    expect(save?.path).toBe(`${base}/claude/api-key`);
+    expect((save?.body as { key?: string } | undefined)?.key).toBe(KEY);
+    setApiShim(null);
+  });
+}

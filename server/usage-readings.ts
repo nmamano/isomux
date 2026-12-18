@@ -29,7 +29,7 @@ import type {
   SubscriptionUsage,
   SubscriptionUsageResult,
 } from "./backends/types.ts";
-import { buildEnvForUserId } from "./env-loader.ts";
+import { buildEnvForUserId, engineEnvOptions } from "./env-loader.ts";
 import { CONTEXT_NOTICE_BANDS } from "./agent-turn.ts";
 import { officeAgentHost } from "./agent-host.ts";
 import { usageAccountKey, usageKeyOnDirectory } from "./usage-account.ts";
@@ -505,7 +505,11 @@ export function createUsageReadings(deps: UsageReadingsDeps) {
     let key: string | null;
     try {
       const env =
-        buildEnvForUserId(managed.info.userId) ?? officeAgentHost().baseEnv();
+        buildEnvForUserId(
+          managed.info.userId,
+          undefined,
+          engineEnvOptions(agentType),
+        ) ?? officeAgentHost().baseEnv();
       if (agentType === "claude" || agentType === "codex") {
         // A legacy Claude session with no recorded root resumes on whichever
         // root holds it: no guess.

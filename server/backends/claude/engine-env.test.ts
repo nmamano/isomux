@@ -23,6 +23,9 @@ import { tmpdir } from "os";
 import { basename, dirname, join } from "path";
 import {
   applyClaudeKeyMove,
+  CLAUDE_PROVIDER_KEY_ENV,
+  claudeEngineEnvForReaders,
+  claudeKeyInEngine,
   claudeEnvFilePath,
   refreshClaudeKeychainVerdict,
   setClaudeAuthStatusRunner,
@@ -74,7 +77,7 @@ function sourced(file: string, names: string[]): Record<string, string> {
 }
 
 const KEY = "sk-ant-api03-variable";
-const step = { keepKey: false };
+const step = {};
 
 describe("the move on a Claude sign-in", () => {
   // Each case: the env (beside its config folder) and whether the key names
@@ -216,18 +219,119 @@ describe("the move on a Claude sign-in", () => {
     expect(engine.CLAUDE_CODE_USE_BEDROCK).toBe("0");
   });
 
-  it("a key set on the Model providers page stays the sign-in", () => {
-    const env = { CLAUDE_CONFIG_DIR: signedIn(), ANTHROPIC_API_KEY: KEY };
-    expect(
-      applyClaudeKeyMove(env, { keepKey: true }, { platform: "linux" }),
-    ).toEqual(env);
-  });
-
   it("does not change the env it was given", () => {
     const env = { CLAUDE_CONFIG_DIR: signedIn(), ANTHROPIC_API_KEY: KEY };
     const before = { ...env };
     applyClaudeKeyMove(env, step, { platform: "linux" });
     expect(env).toEqual(before);
+  });
+});
+
+// Part 2: a Claude API key set on the Model providers page reaches the env
+// under a private name (env-loader.ts, the claude option). The engine signs
+// in with it, with or without a Claude sign-in; the variable keys go to the
+// commands; the private name never reaches the CLI. A cloud or a base URL
+// owns the sign-in: the provider key is not applied there.
+describe("the provider key", () => {
+  const PROVIDER = "sk-ant-api03-provider";
+  const envFile = () => claudeEnvFilePath(join(dir, "agent-root"), "agent-p1");
+
+  it.each([
+    ["beside a Claude sign-in", () => configDir(SIGN_IN)],
+    ["with no Claude sign-in", () => configDir(null)],
+  ] as const)(
+    "%s: the engine signs in with it, and the variable keys go to the commands",
+    (_label, folder) => {
+      const file = envFile();
+      const env = {
+        PATH: "/usr/bin",
+        CLAUDE_CONFIG_DIR: folder(),
+        [CLAUDE_PROVIDER_KEY_ENV]: PROVIDER,
+        ANTHROPIC_API_KEY: KEY,
+        ANTHROPIC_AUTH_TOKEN: "variable-token",
+      };
+      const engine = applyClaudeKeyMove(
+        env,
+        { envFile: file },
+        { platform: "linux" },
+      );
+      expect(engine).toEqual({
+        PATH: "/usr/bin",
+        CLAUDE_CONFIG_DIR: env.CLAUDE_CONFIG_DIR,
+        ANTHROPIC_API_KEY: PROVIDER,
+        CLAUDE_ENV_FILE: file,
+      });
+      expect(
+        sourced(file, ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]),
+      ).toEqual({
+        ANTHROPIC_API_KEY: KEY,
+        ANTHROPIC_AUTH_TOKEN: "variable-token",
+      });
+    },
+  );
+
+  it("with no variable key, the commands get nothing from the file", () => {
+    const file = envFile();
+    const engine = applyClaudeKeyMove(
+      {
+        CLAUDE_CONFIG_DIR: configDir(SIGN_IN),
+        [CLAUDE_PROVIDER_KEY_ENV]: PROVIDER,
+      },
+      { envFile: file },
+      { platform: "linux" },
+    );
+    expect(engine.ANTHROPIC_API_KEY).toBe(PROVIDER);
+    expect(engine[CLAUDE_PROVIDER_KEY_ENV]).toBeUndefined();
+    expect(sourced(file, ["ANTHROPIC_API_KEY"]).ANTHROPIC_API_KEY).toBe(
+      "<unset>",
+    );
+  });
+
+  it.each([
+    ["Bedrock", { CLAUDE_CODE_USE_BEDROCK: "1" }],
+    ["Vertex", { CLAUDE_CODE_USE_VERTEX: "1" }],
+    ["Foundry", { CLAUDE_CODE_USE_FOUNDRY: "1" }],
+    ["a base URL", { ANTHROPIC_BASE_URL: "https://proxy.example.test" }],
+  ] as const)(
+    "%s: the provider key is not applied, and its private name never reaches the CLI",
+    (_label, extra) => {
+      const env: Env = {
+        CLAUDE_CONFIG_DIR: configDir(SIGN_IN),
+        [CLAUDE_PROVIDER_KEY_ENV]: PROVIDER,
+        ANTHROPIC_API_KEY: KEY,
+        ...extra,
+      };
+      const expected: Env = { ...env };
+      delete expected[CLAUDE_PROVIDER_KEY_ENV];
+      expect(applyClaudeKeyMove(env, {}, { platform: "linux" })).toEqual(
+        expected,
+      );
+    },
+  );
+
+  it("the readers see the engine's key: the provider key is API billing", () => {
+    const signedIn = configDir(SIGN_IN);
+    expect(
+      claudeKeyInEngine({
+        CLAUDE_CONFIG_DIR: signedIn,
+        [CLAUDE_PROVIDER_KEY_ENV]: PROVIDER,
+      }),
+    ).toBe(true);
+    // The control: a variable key beside the same sign-in is not.
+    expect(
+      claudeKeyInEngine({
+        CLAUDE_CONFIG_DIR: signedIn,
+        ANTHROPIC_API_KEY: KEY,
+      }),
+    ).toBe(false);
+    // Behind a base URL the provider key is not what the engine uses.
+    expect(
+      claudeEngineEnvForReaders({
+        CLAUDE_CONFIG_DIR: signedIn,
+        [CLAUDE_PROVIDER_KEY_ENV]: PROVIDER,
+        ANTHROPIC_BASE_URL: "https://proxy.example.test",
+      }).ANTHROPIC_API_KEY,
+    ).toBeUndefined();
   });
 });
 
@@ -254,7 +358,7 @@ describe("the env file of a session", () => {
     const file = envFile();
     const engine = applyClaudeKeyMove(
       signedInEnv({ ANTHROPIC_API_KEY: hostile, ANTHROPIC_AUTH_TOKEN: "t'2" }),
-      { keepKey: false, envFile: file },
+      { envFile: file },
       { platform: "linux" },
     );
     expect(engine.ANTHROPIC_API_KEY).toBeUndefined();
@@ -274,13 +378,13 @@ describe("the env file of a session", () => {
     const file = envFile();
     applyClaudeKeyMove(
       signedInEnv({ ANTHROPIC_API_KEY: KEY }),
-      { keepKey: false, envFile: file },
+      { envFile: file },
       { platform: "linux" },
     );
     expect(sourced(file, ["ANTHROPIC_API_KEY"]).ANTHROPIC_API_KEY).toBe(KEY);
     const engine = applyClaudeKeyMove(
       signedInEnv(),
-      { keepKey: false, envFile: file },
+      { envFile: file },
       { platform: "linux" },
     );
     expect(engine.CLAUDE_ENV_FILE).toBe(file);
@@ -293,14 +397,14 @@ describe("the env file of a session", () => {
     const file = envFile();
     applyClaudeKeyMove(
       signedInEnv({ ANTHROPIC_API_KEY: KEY }),
-      { keepKey: false, envFile: file },
+      { envFile: file },
       { platform: "linux" },
     );
     const fd = openSync(file, "r");
     try {
       applyClaudeKeyMove(
         signedInEnv({ ANTHROPIC_API_KEY: "sk-ant-api03-second" }),
-        { keepKey: false, envFile: file },
+        { envFile: file },
         { platform: "linux" },
       );
       const buf = Buffer.alloc(4096);
@@ -321,7 +425,7 @@ describe("the env file of a session", () => {
     // A stale file from an earlier spawn.
     applyClaudeKeyMove(
       signedInEnv({ ANTHROPIC_API_KEY: KEY }),
-      { keepKey: false, envFile: file },
+      { envFile: file },
       { platform: "linux" },
     );
     const keyOnly = {
@@ -331,7 +435,7 @@ describe("the env file of a session", () => {
     };
     const engine = applyClaudeKeyMove(
       keyOnly,
-      { keepKey: false, envFile: file },
+      { envFile: file },
       { platform: "linux" },
     );
     expect(engine).toEqual({ ...keyOnly, CLAUDE_ENV_FILE: file });

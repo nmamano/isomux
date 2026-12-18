@@ -83,7 +83,6 @@ function isClaudeKeyStep(value: unknown): value is ClaudeKeyStep {
   return (
     typeof c === "object" &&
     c !== null &&
-    typeof c.keepKey === "boolean" &&
     (c.envFile === undefined ||
       (typeof c.envFile === "string" && isAbsolute(c.envFile)))
   );

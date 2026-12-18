@@ -1850,7 +1850,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Want support for a different messaging app?",
   "integrations.requestSupport.button": "Request it",
   "integrations.providers.apiKeys":
-    "A model key in <link>Variables</link>, such as <code>ANTHROPIC_API_KEY</code> or <code>OPENAI_API_KEY</code>, reaches your agents' commands. Claude and Codex agents sign in with it only when no sign-in is connected.",
+    "A model key in <link>Variables</link>, such as <code>ANTHROPIC_API_KEY</code> or <code>OPENAI_API_KEY</code>, reaches your agents' commands. Claude and Codex agents sign in with it only when no sign-in is connected. To have Claude agents pay with an API key, select “Use an API key” on the Claude card.",
   "integrations.status.connected": "Connected",
   "integrations.status.pending": "Pending",
   "integrations.status.needsAuth": "Needs sign-in",
@@ -2035,6 +2035,17 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.signIn.unavailable": "Connection unavailable",
   "settings.signIn.notConnected": "Not connected",
   "settings.signIn.apiKey": "Using an API key",
+  "settings.signIn.apiKeyUse": "Use an API key",
+  "settings.signIn.apiKeyLabel": "API key",
+  "settings.signIn.apiKeyOffice": "Agents sign in with the office API key.",
+  "settings.signIn.apiKeyPersonal": "Your agents sign in with your API key.",
+  "settings.signIn.apiKeyMember":
+    "{member}'s agents sign in with their API key.",
+  "settings.signIn.apiKeyRemove": "Remove API key",
+  "settings.signIn.apiKeyInvalid":
+    "An API key is 1 to 512 characters, with no spaces.",
+  "settings.signIn.apiKeySaveFailed": "Could not save the API key.",
+  "settings.signIn.apiKeyRemoveFailed": "Could not remove the API key.",
   "settings.signIn.envKey.server":
     "Your agents use <code>{name}</code> from the server's environment instead of a sign-in.",
   "settings.signIn.envKey.officeVariable":
@@ -2828,6 +2839,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "apiCall.providerAccounts.signInCancel": "Cancel provider sign-in",
   "apiCall.providerAccounts.signOut": "Sign out provider account",
   "apiCall.providerAccounts.refresh": "Refresh provider accounts",
+  "apiCall.providerAccounts.setApiKey": "Set a Claude API key",
+  "apiCall.providerAccounts.removeApiKey": "Remove a Claude API key",
   "apiCall.providerAccounts.signInCode": "Submit provider sign-in code",
   "apiCall.users.readMemberPrompt": "Read member special instructions",
   "apiCall.users.updatePrompt": "Edit member special instructions",

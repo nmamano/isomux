@@ -23,6 +23,7 @@ import type { Backend, LoginInstructions } from "./backends/types.ts";
 import { claudeConfigRoot } from "./claude-session-root.ts";
 import {
   buildEnvForUserId,
+  engineEnvOptions,
   environmentSourceKeyForUserId,
 } from "./env-loader.ts";
 import {
@@ -113,7 +114,11 @@ export function createAgentAuth(deps: AgentAuthDeps) {
     if (oneShot) env = oneShot.env;
     else
       try {
-        env = buildEnvForUserId(managed.info.userId);
+        env = buildEnvForUserId(
+          managed.info.userId,
+          undefined,
+          engineEnvOptions(managed.info.agentType),
+        );
       } catch {
         env = undefined;
       }
@@ -133,7 +138,11 @@ export function createAgentAuth(deps: AgentAuthDeps) {
     if (!backend.isKnownSignedOut) return null;
     let env: { [key: string]: string | undefined } | undefined;
     try {
-      env = buildEnvForUserId(managed.info.userId);
+      env = buildEnvForUserId(
+        managed.info.userId,
+        undefined,
+        engineEnvOptions(managed.info.agentType),
+      );
     } catch {
       return null;
     }
@@ -154,7 +163,11 @@ export function createAgentAuth(deps: AgentAuthDeps) {
     if (oneShot) env = oneShot.env;
     else
       try {
-        env = buildEnvForUserId(managed.info.userId);
+        env = buildEnvForUserId(
+          managed.info.userId,
+          undefined,
+          engineEnvOptions(managed.info.agentType),
+        );
       } catch {
         return false;
       }
@@ -185,7 +198,11 @@ export function createAgentAuth(deps: AgentAuthDeps) {
     // (server/agent-skills.ts).
     let env: { [key: string]: string | undefined } | undefined;
     try {
-      env = buildEnvForUserId(managed.info.userId);
+      env = buildEnvForUserId(
+        managed.info.userId,
+        undefined,
+        engineEnvOptions(managed.info.agentType),
+      );
     } catch {
       env = undefined;
     }
@@ -298,7 +315,11 @@ export function createAgentAuth(deps: AgentAuthDeps) {
   function storedSignInKept(managed: ManagedAgent): boolean {
     let env: { [key: string]: string | undefined } | undefined;
     try {
-      env = buildEnvForUserId(managed.info.userId);
+      env = buildEnvForUserId(
+        managed.info.userId,
+        undefined,
+        engineEnvOptions(managed.info.agentType),
+      );
     } catch {
       return false;
     }
@@ -449,7 +470,14 @@ export function createAgentAuth(deps: AgentAuthDeps) {
               getSessionClaudeConfigDir(
                 agentId,
                 managed.sessionManager.sessionId,
-              ) !== claudeConfigRoot(buildEnvForUserId(managed.info.userId))
+              ) !==
+                claudeConfigRoot(
+                  buildEnvForUserId(
+                    managed.info.userId,
+                    undefined,
+                    engineEnvOptions(managed.info.agentType),
+                  ),
+                )
               ? "systemEntries.claudeAuth.pinned"
               : "systemEntries.claudeAuth.connected",
           ),
@@ -491,7 +519,11 @@ export function createAgentAuth(deps: AgentAuthDeps) {
     }
     let env: Record<string, string | undefined> | undefined;
     try {
-      env = buildEnvForUserId(managed.info.userId);
+      env = buildEnvForUserId(
+        managed.info.userId,
+        undefined,
+        engineEnvOptions(managed.info.agentType),
+      );
     } catch {
       return null;
     }
@@ -563,7 +595,11 @@ export function createAgentAuth(deps: AgentAuthDeps) {
     try {
       let env: { [key: string]: string | undefined } | undefined;
       try {
-        env = buildEnvForUserId(managed.info.userId);
+        env = buildEnvForUserId(
+          managed.info.userId,
+          undefined,
+          engineEnvOptions(managed.info.agentType),
+        );
       } catch {
         env = undefined;
       }

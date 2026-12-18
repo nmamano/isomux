@@ -7,8 +7,13 @@
 // subscription. The agent's shell commands get it back through
 // CLAUDE_ENV_FILE, which the CLI sources before each Bash command. With no
 // Claude sign-in, the key stays and signs in, as today. A cloud (Bedrock,
-// Vertex, Foundry) or a base URL is left as it is. A key set on the Model
-// providers page (keepKey) is the chosen sign-in and is never moved.
+// Vertex, Foundry) or a base URL is left as it is.
+//
+// A key set on the Model providers page (part 2, provider-api-keys.ts) is the
+// chosen sign-in. The env builder's claude option puts it in the env under
+// CLAUDE_PROVIDER_KEY_ENV; the engine signs in with it as ANTHROPIC_API_KEY,
+// and the variable keys go to the commands. The private name never reaches
+// the CLI. With a cloud or a base URL the provider key is not applied.
 //
 // The spawn decides from the truth: the credentials file on the agent's host
 // (runner side for a member or split host), or on macOS the Keychain verdict
@@ -39,13 +44,15 @@ export const CLAUDE_MOVED_KEYS = [
 
 export type ClaudeMovedKey = (typeof CLAUDE_MOVED_KEYS)[number];
 
+// The private name the Claude env builder gives the provider key under. Only
+// the store sets it (env-loader.ts drops it from every other layer).
+export const CLAUDE_PROVIDER_KEY_ENV = "ISOMUX_CLAUDE_PROVIDER_KEY";
+
 // "unknown": never move (today's behavior); a guess must not break a sign-in.
 export type ClaudeSignInVerdict = "signed_in" | "signed_out" | "unknown";
 
 export interface ClaudeEngineEnvOptions {
   signedIn: ClaudeSignInVerdict;
-  // Part 2: the key is the one set on the Model providers page.
-  keepKey: boolean;
 }
 
 export interface ClaudeEngineEnv {
@@ -57,7 +64,6 @@ export interface ClaudeEngineEnv {
 
 // What a spawn carries for the step (also the runner spawn field).
 export interface ClaudeKeyStep {
-  keepKey: boolean;
   // A session: the env file to write. Absent for a one-shot or a reader.
   envFile?: string;
 }
@@ -82,21 +88,33 @@ function ownRoute(env: Env): boolean {
   );
 }
 
-// The move itself. Pure.
+// Whether the engine started on `env` signs in with the provider key: one
+// is there, and no cloud or base URL owns the sign-in.
+export function claudeProviderKeyApplied(env: Env): boolean {
+  return !!env[CLAUDE_PROVIDER_KEY_ENV] && !ownRoute(env);
+}
+
+// The move itself. Pure. The private name never stays in the engine env. A
+// cloud or a base URL: nothing else changes. A provider key: the engine
+// signs in with it, and the variable keys go to the commands. Else the
+// variable keys go to the commands only beside a Claude sign-in.
 export function claudeEngineEnv(
   env: Env,
-  { signedIn, keepKey }: ClaudeEngineEnvOptions,
+  { signedIn }: ClaudeEngineEnvOptions,
 ): ClaudeEngineEnv {
   const engine: Env = { ...env };
   const commands: Partial<Record<ClaudeMovedKey, string>> = {};
-  if (keepKey || signedIn !== "signed_in" || ownRoute(env))
-    return { engine, commands };
+  const providerKey = engine[CLAUDE_PROVIDER_KEY_ENV];
+  delete engine[CLAUDE_PROVIDER_KEY_ENV];
+  if (ownRoute(env)) return { engine, commands };
+  if (!providerKey && signedIn !== "signed_in") return { engine, commands };
   for (const name of CLAUDE_MOVED_KEYS) {
     if (!(name in engine)) continue;
     const value = engine[name];
     delete engine[name];
     if (value) commands[name] = value;
   }
+  if (providerKey) engine.ANTHROPIC_API_KEY = providerKey;
   return { engine, commands };
 }
 
@@ -180,6 +198,7 @@ export interface ClaudeKeychainDeps {
 function withoutMovedKeys(env: Env): Env {
   const probe: Env = { ...env };
   for (const name of CLAUDE_MOVED_KEYS) delete probe[name];
+  delete probe[CLAUDE_PROVIDER_KEY_ENV];
   return probe;
 }
 
@@ -245,7 +264,7 @@ export function claudeKeyInEngine(env: Env): boolean {
 // no-limit check): the spawn's move, on the verdict the server can give.
 export function claudeEngineEnvForReaders(env: Env): Env {
   const signedIn = signInLookup(env) ?? claudeSignInVerdict(env);
-  return claudeEngineEnv(env, { signedIn, keepKey: false }).engine;
+  return claudeEngineEnv(env, { signedIn }).engine;
 }
 
 // The env file's text: one `export NAME='value'` line per moved name, with
@@ -312,7 +331,6 @@ export function applyClaudeKeyMove(
 ): Env {
   const { engine, commands } = claudeEngineEnv(env, {
     signedIn: claudeSignInVerdict(env, deps),
-    keepKey: step.keepKey,
   });
   if (step.envFile) {
     writeClaudeEnvFile(step.envFile, commands);

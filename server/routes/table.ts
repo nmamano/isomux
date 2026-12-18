@@ -74,6 +74,9 @@ import type {
   MemberProviderLoginCallbackReq,
   MemberProviderScopeReq,
   ProviderDisconnectReq,
+  ProviderApiKeySetReq,
+  ProviderApiKeyRemoveReq,
+  MemberProviderApiKeySetReq,
   LogEntry,
   UpdateStatusWire,
   MembersChatMessage,
@@ -3232,6 +3235,27 @@ export const API_ROUTES: readonly RouteDef[] = [
     auth: member(cap("user:self", "userScope")),
     emits: ["provider_accounts_updated"],
   }),
+  // The Claude API key of a scope (task 2abdc171): the engine signs in with
+  // it. The office scope needs the office account rule, as disconnect.
+  // Codex: 404. The key never comes back in a reply.
+  defineRoute<ProviderApiKeySetReq, ProviderAccountsWire>({
+    opId: "providerAccounts.setApiKey",
+    tokenArea: { area: "environment", level: "write" },
+    audit: { owner: "executor", targets: selectedTargets({ self: true }) },
+    method: "POST",
+    path: "/api/me/provider-accounts/:provider/api-key",
+    auth: member(cap("user:self", "userScope")),
+    emits: ["provider_accounts_updated"],
+  }),
+  defineRoute<ProviderApiKeyRemoveReq, ProviderAccountsWire>({
+    opId: "providerAccounts.removeApiKey",
+    tokenArea: { area: "environment", level: "write" },
+    audit: { owner: "executor", targets: selectedTargets({ self: true }) },
+    method: "POST",
+    path: "/api/me/provider-accounts/:provider/api-key/remove",
+    auth: member(cap("user:self", "userScope")),
+    emits: ["provider_accounts_updated"],
+  }),
   // A member's own Claude and Codex sign-ins, for an office owner who sets
   // them up (task f183fac3): the /api/me/provider-accounts routes above, on
   // the member's personal sign-in. Like memberConnections.list, an owner's
@@ -3309,6 +3333,24 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: resourceTargets },
     method: "POST",
     path: "/api/users/:username/provider-accounts/:provider/disconnect",
+    auth: cap("integration:manage", "officeOwner"),
+    emits: ["provider_accounts_updated"],
+  }),
+  defineRoute<MemberProviderApiKeySetReq, ProviderAccountsWire>({
+    opId: "memberProviderAccounts.setApiKey",
+    tokenArea: { area: "environment", level: "write" },
+    audit: { owner: "executor", targets: resourceTargets },
+    method: "POST",
+    path: "/api/users/:username/provider-accounts/:provider/api-key",
+    auth: cap("integration:manage", "officeOwner"),
+    emits: ["provider_accounts_updated"],
+  }),
+  defineRoute<MemberProviderScopeReq, ProviderAccountsWire>({
+    opId: "memberProviderAccounts.removeApiKey",
+    tokenArea: { area: "environment", level: "write" },
+    audit: { owner: "executor", targets: resourceTargets },
+    method: "POST",
+    path: "/api/users/:username/provider-accounts/:provider/api-key/remove",
     auth: cap("integration:manage", "officeOwner"),
     emits: ["provider_accounts_updated"],
   }),

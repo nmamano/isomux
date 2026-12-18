@@ -1685,7 +1685,7 @@ export const zh: Catalog = {
   "integrations.requestSupport.messaging": "想要支持其他消息应用？",
   "integrations.requestSupport.button": "提出请求",
   "integrations.providers.apiKeys":
-    "<link>变量</link>中的模型密钥（如 <code>ANTHROPIC_API_KEY</code> 或 <code>OPENAI_API_KEY</code>）会传给你的智能体运行的命令。只有在没有连接任何登录时，Claude 和 Codex 智能体才会用它登录。",
+    "<link>变量</link>中的模型密钥（如 <code>ANTHROPIC_API_KEY</code> 或 <code>OPENAI_API_KEY</code>）会传给你的智能体运行的命令。只有在没有连接任何登录时，Claude 和 Codex 智能体才会用它登录。如需让 Claude 智能体用 API 密钥付费，请在 Claude 卡片上选择“使用 API 密钥”。",
   "integrations.status.connected": "已连接",
   "integrations.status.pending": "等待中",
   "integrations.status.needsAuth": "需要登录",
@@ -1858,6 +1858,16 @@ export const zh: Catalog = {
   "settings.signIn.unavailable": "连接不可用",
   "settings.signIn.notConnected": "未连接",
   "settings.signIn.apiKey": "正在使用 API 密钥",
+  "settings.signIn.apiKeyUse": "使用 API 密钥",
+  "settings.signIn.apiKeyLabel": "API 密钥",
+  "settings.signIn.apiKeyOffice": "智能体使用办公室通用的 API 密钥登录。",
+  "settings.signIn.apiKeyPersonal": "你的智能体使用你的 API 密钥登录。",
+  "settings.signIn.apiKeyMember": "{member} 的智能体使用其 API 密钥登录。",
+  "settings.signIn.apiKeyRemove": "移除 API 密钥",
+  "settings.signIn.apiKeyInvalid":
+    "API 密钥长度为 1 到 512 个字符，不能含空格。",
+  "settings.signIn.apiKeySaveFailed": "无法保存 API 密钥。",
+  "settings.signIn.apiKeyRemoveFailed": "无法移除 API 密钥。",
   "settings.signIn.envKey.server":
     "你的智能体使用服务器环境中的 <code>{name}</code>，而不是登录账户。",
   "settings.signIn.envKey.officeVariable":
@@ -2586,6 +2596,8 @@ export const zh: Catalog = {
   "apiCall.providerAccounts.signInCancel": "取消提供方登录",
   "apiCall.providerAccounts.signOut": "退出提供方账户",
   "apiCall.providerAccounts.refresh": "刷新提供方账户",
+  "apiCall.providerAccounts.setApiKey": "设置 Claude API 密钥",
+  "apiCall.providerAccounts.removeApiKey": "移除 Claude API 密钥",
   "apiCall.providerAccounts.signInCode": "提交提供方登录验证码",
   "apiCall.users.readMemberPrompt": "读取成员特别指令",
   "apiCall.users.updatePrompt": "编辑成员特别指令",

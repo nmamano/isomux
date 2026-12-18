@@ -387,6 +387,9 @@ describe("a folder copy", () => {
       "codex-home/shell_snapshots/one.sh",
       "provider-homes/u-alice/claude/.credentials.json",
       "provider-homes/u-alice/codex/auth.json",
+      // The Claude API keys of the Model providers page (task 2abdc171).
+      "provider-keys/claude/office.key",
+      "provider-keys/claude/users/u-alice.key",
       "provider-homes/u-alice/codex/shell_snapshots/two.sh",
       // "*" in a credential glob matches "/" too: a sign-in at any depth.
       "agent-homes/a1/deep/er/.credentials.json",

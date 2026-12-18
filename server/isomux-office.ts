@@ -7051,6 +7051,10 @@ function buildExecutorDeps(
       providerAccountManager.cancel(userId, provider, scope, allowForeign),
     disconnect: (userId, provider, scope) =>
       providerAccountManager.disconnect(userId, provider, scope),
+    setApiKey: (userId, provider, scope, key) =>
+      providerAccountManager.setApiKey(userId, provider, scope, key),
+    removeApiKey: (userId, provider, scope) =>
+      providerAccountManager.removeApiKey(userId, provider, scope),
   };
   register(providerAccountsHandlers(providerAccountsDeps));
   register(

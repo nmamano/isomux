@@ -252,7 +252,7 @@ describe("agent runner spawn", () => {
           CLAUDE_CONFIG_DIR: config,
           ANTHROPIC_API_KEY: "sk-ant-api03-runner",
         },
-        claudeKeys: { keepKey: false, envFile },
+        claudeKeys: { envFile },
       },
     );
     let out = "";
@@ -270,14 +270,51 @@ describe("agent runner spawn", () => {
     expect(sourced.stdout).toBe("sk-ant-api03-runner");
   });
 
+  // Part 2: the provider key crosses to the runner under its private name;
+  // the child gets it as ANTHROPIC_API_KEY and never sees the private name.
+  // MUTANT: the runner spawns with the env as it came (no key step).
+  it("gives the CLI the provider key as its sign-in, and never the private name", async () => {
+    start();
+    const envFile = join(dir, "agent-root", "claude-env", "agent-p.sh");
+    const host = await RunnerAgentHost.connect(socketPath);
+    const child = host.spawnChild(
+      [
+        "sh",
+        "-c",
+        'printf "%s|%s" "${ANTHROPIC_API_KEY-unset}" "${ISOMUX_CLAUDE_PROVIDER_KEY-unset}"',
+      ],
+      {
+        env: {
+          PATH: process.env.PATH,
+          CLAUDE_CONFIG_DIR: join(dir, "no-sign-in"),
+          ISOMUX_CLAUDE_PROVIDER_KEY: "sk-ant-api03-provider",
+          ANTHROPIC_API_KEY: "sk-ant-api03-variable",
+        },
+        claudeKeys: { envFile },
+      },
+    );
+    let out = "";
+    child.stdout.on("data", (chunk: Buffer) => (out += chunk.toString()));
+    const code = await new Promise<number | null>((resolve) =>
+      child.once("close", (c: number | null) => resolve(c)),
+    );
+    expect([code, out]).toEqual([0, "sk-ant-api03-provider|unset"]);
+    const sourced = spawnSync(
+      "sh",
+      ["-c", '. "$1"; printf %s "$ANTHROPIC_API_KEY"', "_", envFile],
+      { env: { PATH: process.env.PATH }, encoding: "utf8" },
+    );
+    expect(sourced.stdout).toBe("sk-ant-api03-variable");
+  });
+
   // MUTANT: the runner's spawn check lets any claudeKeys through.
   it("refuses a spawn with a malformed claudeKeys", async () => {
     start();
     const host = await RunnerAgentHost.connect(socketPath);
     for (const claudeKeys of [
-      { keepKey: "no" },
-      { keepKey: false, envFile: "relative/a.sh" },
-      { keepKey: false, envFile: 7 },
+      "no",
+      { envFile: "relative/a.sh" },
+      { envFile: 7 },
     ]) {
       const child = host.spawnChild(["echo", "out"], {
         claudeKeys: claudeKeys as unknown as SpawnChildOptions["claudeKeys"],

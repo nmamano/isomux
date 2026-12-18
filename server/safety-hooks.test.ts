@@ -13,6 +13,7 @@ import type {
 import { homedir } from "os";
 import { join, sep } from "path";
 import { STATE_ROOT } from "./config.ts";
+import { providerApiKeyPath } from "./provider-api-keys.ts";
 import { createSafetyHooks } from "./safety-hooks.ts";
 import { isOfficeApiCall } from "./office-api-call.ts";
 import { CHECK_FAILED, type FolderConfinement } from "./safety-policy.ts";
@@ -669,6 +670,24 @@ describe("NotebookEdit coverage", () => {
     });
     expect(denied).toBe(true);
     expect(reason).toContain("may contain secrets");
+  });
+
+  // Task 2abdc171: the Claude API keys of the Model providers page are
+  // sign-ins too (backend-credential-paths.ts), at the paths the store
+  // writes and under another state root.
+  it("denies reading the Claude API keys of the Model providers page", async () => {
+    for (const file_path of [
+      providerApiKeyPath({ office: true }),
+      providerApiKeyPath({ userId: "u-alice" }),
+      "/home/someone/.isomux/provider-keys/claude/office.key",
+      "/home/someone/.isomux/provider-keys/claude/users/u-1.key",
+      // The temp file of the atomic write: no .key ending, so only the
+      // credential list's entry blocks it.
+      `${providerApiKeyPath({ office: true })}.tmp`,
+    ]) {
+      const { denied } = await decide("Read", { file_path });
+      expect({ file_path, denied }).toEqual({ file_path, denied: true });
+    }
   });
 
   it("denies reading the Codex login, in the default and per-user homes", async () => {

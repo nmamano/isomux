@@ -21,9 +21,15 @@ import {
   claudeFamilyModels,
   limitedClaudeFamilies,
 } from "./backends/claude-install-check.ts";
-import type { ClaudeFamilyModels, EnvVariableSource } from "../shared/types.ts";
+import type {
+  ClaudeEnvSource,
+  ClaudeFamilyModels,
+  EnvVariableSource,
+} from "../shared/types.ts";
 import { readEnvFile } from "./persistence.ts";
 import { logicalAgentPath } from "./split/roots.ts";
+import { CLAUDE_PROVIDER_KEY_ENV } from "./backends/claude/engine-env.ts";
+import { readProviderApiKey } from "./provider-api-keys.ts";
 import { getUserById, getUserByName, listUsers } from "./users.ts";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -128,9 +134,16 @@ function pendingImportError(path: string): Error {
 // An isolated member (own OS user, server/member-hosts.ts): the base is their
 // runner's env, and the result is tagged with the member (tagMemberEnv), so
 // only their host starts a process with it.
+//
+// opts.claude (task 2abdc171): the env starts a Claude engine (a launch, a
+// one-shot, a Claude cronjob run) or answers for one (the readers). Only then
+// does the merge add the Claude API key of the Model providers page, under
+// CLAUDE_PROVIDER_KEY_ENV (engine-env.ts). Without it, no consumer gets that
+// name, whatever layer holds it.
 export function buildEnvForUserId(
   userId: string | null | undefined,
   base?: { [key: string]: string | undefined },
+  opts: EnvBuildOptions = {},
 ): { [key: string]: string | undefined } | undefined {
   const host = hostFor(userId);
   // A caller's base would be tagged as the member's env and accepted by
@@ -140,7 +153,7 @@ export function buildEnvForUserId(
       "an isolated member's environment starts from their own host; no base can be given",
     );
   const from = base ?? host.baseEnv();
-  const merge = mergeEnvForUserId(userId, from);
+  const merge = mergeEnvForUserId(userId, from, opts);
   if (host.member !== undefined) {
     const env = merge ? merge.env : { ...from };
     // Their Codex home is in their agent space, never the office's
@@ -171,9 +184,19 @@ export function buildEnvForUserId(
 export function envSourceForUserId(
   userId: string | null | undefined,
   name: string,
-): EnvVariableSource | null {
+): EnvVariableSource | null;
+export function envSourceForUserId(
+  userId: string | null | undefined,
+  name: string,
+  opts: EnvBuildOptions,
+): ClaudeEnvSource | null;
+export function envSourceForUserId(
+  userId: string | null | undefined,
+  name: string,
+  opts: EnvBuildOptions = {},
+): ClaudeEnvSource | null {
   const base = hostFor(userId).baseEnv();
-  const merge = mergeEnvForUserId(userId, base);
+  const merge = mergeEnvForUserId(userId, base, opts);
   const value = merge ? merge.env[name] : base[name];
   if (!value) return null;
   return merge?.sources.get(name) ?? "server";
@@ -204,14 +227,26 @@ function oldestOwnerZone(): string | null {
   return owner?.timeZone ?? null;
 }
 
+export interface EnvBuildOptions {
+  // The env is a Claude engine's: it gets the provider key (see
+  // buildEnvForUserId).
+  claude?: true;
+}
+
+// The options for the env an engine of `agentType` starts on.
+export function engineEnvOptions(agentType: string): EnvBuildOptions {
+  return agentType === "claude" ? { claude: true } : {};
+}
+
 // The one merge behind buildEnvForUserId and envSourceForUserId, with the
 // layer each name came from. Null when nothing is in scope.
 function mergeEnvForUserId(
   userId: string | null | undefined,
   base: { [key: string]: string | undefined },
+  opts: EnvBuildOptions = {},
 ): {
   env: { [key: string]: string | undefined };
-  sources: Map<string, EnvVariableSource>;
+  sources: Map<string, ClaudeEnvSource>;
 } | null {
   const officeEnvFile = resolveOfficeEnvSource();
   const userEnvFile = resolveUserEnvSource(userId);
@@ -225,7 +260,15 @@ function mergeEnvForUserId(
   // The browser zones behind TZ (task 2f7ee072).
   const memberZone = userId ? (getUserById(userId)?.timeZone ?? null) : null;
   const officeZone = oldestOwnerZone();
+  // The Claude API keys of the Model providers page (task 2abdc171): a
+  // Claude engine env only.
+  const memberKey =
+    opts.claude && userId ? readProviderApiKey({ userId }) : null;
+  const officeKey = opts.claude ? readProviderApiKey({ office: true }) : null;
   if (
+    !memberKey &&
+    !officeKey &&
+    !(CLAUDE_PROVIDER_KEY_ENV in base) &&
     !officeEnvFile &&
     !userEnvFile &&
     !personalClaude &&
@@ -237,9 +280,9 @@ function mergeEnvForUserId(
     return null;
 
   const env: { [key: string]: string | undefined } = { ...base };
-  const sources = new Map<string, EnvVariableSource>();
+  const sources = new Map<string, ClaudeEnvSource>();
   const layer = (
-    source: EnvVariableSource,
+    source: ClaudeEnvSource,
     vars: { [key: string]: string | undefined },
   ) => {
     for (const [name, value] of Object.entries(vars)) {
@@ -278,6 +321,22 @@ function mergeEnvForUserId(
       ),
     );
   }
+  // Only the store sets the private name: from any other layer (the server's
+  // own env, a variable, a secret) it is dropped.
+  delete env[CLAUDE_PROVIDER_KEY_ENV];
+  sources.delete(CLAUDE_PROVIDER_KEY_ENV);
+  // The member's personal Claude scope (activated, or their own config
+  // folder) takes their own key or none; else the office's key applies.
+  const configSource = sources.get("CLAUDE_CONFIG_DIR");
+  const personalScope =
+    personalClaude ||
+    configSource === "member_variable" ||
+    configSource === "member_secret";
+  if (personalScope) {
+    if (memberKey)
+      layer("member_provider_key", { [CLAUDE_PROVIDER_KEY_ENV]: memberKey });
+  } else if (officeKey)
+    layer("office_provider_key", { [CLAUDE_PROVIDER_KEY_ENV]: officeKey });
   return { env, sources };
 }
 

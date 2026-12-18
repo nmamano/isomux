@@ -16,7 +16,10 @@ import { delimiter, join } from "path";
 import { CLAUDE_NATIVE_BIN } from "../engine-binaries.ts";
 import { officeAgentHost } from "../agent-host.ts";
 import { hostForEnv, isMemberEnv, refuseMemberEnv } from "../member-hosts.ts";
-import { setClaudeAuthStatusRunner } from "./claude/engine-env.ts";
+import {
+  CLAUDE_PROVIDER_KEY_ENV,
+  setClaudeAuthStatusRunner,
+} from "./claude/engine-env.ts";
 import {
   FAMILY_TO_MODEL,
   CLAUDE_CLOUD_MODEL_DEFAULTS,
@@ -80,6 +83,7 @@ export function isClaudeCodeAuthenticated(env?: {
 function claudeEnvSignedIn(env: { [key: string]: string | undefined }) {
   return Boolean(
     isClaudeCloudSelected(env) ||
+    env[CLAUDE_PROVIDER_KEY_ENV] ||
     env.ANTHROPIC_API_KEY ||
     env.CLAUDE_CODE_OAUTH_TOKEN ||
     env.ANTHROPIC_AUTH_TOKEN,

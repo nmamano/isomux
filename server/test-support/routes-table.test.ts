@@ -137,6 +137,8 @@ describe("provider account routes", () => {
         return true;
       },
       disconnect: async () => ({ ok: true, value: { accounts: [] } }),
+      setApiKey: async () => ({ ok: true, value: { accounts: [] } }),
+      removeApiKey: async () => ({ ok: true, value: { accounts: [] } }),
     });
     const context = (body: unknown) =>
       ({
@@ -176,6 +178,8 @@ describe("provider account routes", () => {
         return true;
       },
       disconnect: async () => ({ ok: true, value: { accounts: [] } }),
+      setApiKey: async () => ({ ok: true, value: { accounts: [] } }),
+      removeApiKey: async () => ({ ok: true, value: { accounts: [] } }),
     });
     const request = (role: "owner" | "member") =>
       handlers["providerAccounts.cancel"]({
@@ -213,6 +217,8 @@ describe("provider account routes", () => {
         calls.push(`disconnect:${scope}`);
         return { ok: true, value: { accounts: [] } };
       },
+      setApiKey: async () => ({ ok: true, value: { accounts: [] } }),
+      removeApiKey: async () => ({ ok: true, value: { accounts: [] } }),
     });
     const bodies = {
       "providerAccounts.start": { method: "browser" },
@@ -268,6 +274,8 @@ describe("provider account routes", () => {
       callback: async () => ({ ok: true, value: {} }),
       cancel: async () => true,
       disconnect: async () => ({ ok: true, value: { accounts: [] } }),
+      setApiKey: async () => ({ ok: true, value: { accounts: [] } }),
+      removeApiKey: async () => ({ ok: true, value: { accounts: [] } }),
     });
     const result = await handlers["providerAccounts.start"]({
       identity: {
@@ -302,6 +310,8 @@ describe("provider account routes", () => {
       callback: async () => ({ ok: true, value: {} }),
       cancel: async () => true,
       disconnect: async () => ({ ok: true, value: { accounts: [] } }),
+      setApiKey: async () => ({ ok: true, value: { accounts: [] } }),
+      removeApiKey: async () => ({ ok: true, value: { accounts: [] } }),
     });
     const result = await handlers["providerAccounts.start"]({
       identity: {
@@ -1790,6 +1800,14 @@ const SPEC_ROUTE_CONTRACT: Record<
     caps: ["integration:manage"],
     emits: ["provider_accounts_updated"],
   },
+  "memberProviderAccounts.setApiKey": {
+    caps: ["integration:manage"],
+    emits: ["provider_accounts_updated"],
+  },
+  "memberProviderAccounts.removeApiKey": {
+    caps: ["integration:manage"],
+    emits: ["provider_accounts_updated"],
+  },
   "providerAccounts.start": {
     caps: ["user:self"],
     emits: ["provider_accounts_updated"],
@@ -1807,6 +1825,14 @@ const SPEC_ROUTE_CONTRACT: Record<
     emits: ["provider_accounts_updated"],
   },
   "providerAccounts.disconnect": {
+    caps: ["user:self"],
+    emits: ["provider_accounts_updated"],
+  },
+  "providerAccounts.setApiKey": {
+    caps: ["user:self"],
+    emits: ["provider_accounts_updated"],
+  },
+  "providerAccounts.removeApiKey": {
     caps: ["user:self"],
     emits: ["provider_accounts_updated"],
   },

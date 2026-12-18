@@ -459,9 +459,8 @@ function ProviderScopeConnection({
       : "checking"
     : account.loginStatus === "waiting_external"
       ? "waiting"
-      : scope === "personal" &&
-          apiKeySource &&
-          account.accountStatus === "not_connected"
+      : account.accountStatus === "not_connected" &&
+          (account.apiKey || (scope === "personal" && apiKeySource))
         ? "apiKey"
         : account.accountStatus;
   const status =
@@ -840,6 +839,29 @@ function ProviderScopeConnection({
       {pageLook && (connected || test.state !== "works") && (
         <SignInTestResult test={test} provider={provider} />
       )}
+      {provider === "claude" &&
+        (account ? (
+          <ClaudeApiKey
+            scope={scope}
+            set={account.apiKey === true}
+            canAct={canAct}
+            pageLook={pageLook}
+            routes={routes}
+            member={member}
+          />
+        ) : (
+          // While the status loads, the page holds the button's space.
+          pageLook &&
+          statusState === "checking" && (
+            <Reserved dim>
+              <div style={{ margin: "12px 0" }}>
+                <button style={filledSecondaryBtn} disabled>
+                  {t("settings.signIn.apiKeyUse")}
+                </button>
+              </div>
+            </Reserved>
+          )
+        ))}
       {onStartNewConversation &&
         (account?.loginStatus === "succeeded" || connected) && (
           <div style={{ margin: "12px 0" }}>
@@ -852,6 +874,162 @@ function ProviderScopeConnection({
             </button>
           </div>
         )}
+    </div>
+  );
+}
+
+// The Claude API key of a scope (task 2abdc171): the engine signs in with
+// it. The typed key lives only in the field's own DOM node: it is never in
+// React state, and closing the field (Save, Cancel, the card going) drops it.
+// A viewer who may not change it gets the buttons disabled on the page, and
+// none elsewhere.
+function ClaudeApiKey({
+  scope,
+  set,
+  canAct,
+  pageLook,
+  routes,
+  member,
+}: {
+  scope: ProviderAccountScope;
+  set: boolean;
+  canAct: boolean;
+  pageLook: boolean;
+  routes: string;
+  member?: MemberSignIns;
+}) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const reread = () => member?.reread() ?? Promise.resolve();
+
+  // The field unmounts, and the typed key goes with it.
+  function close() {
+    setOpen(false);
+    setError(null);
+  }
+
+  async function save() {
+    const key = field.current?.value ?? "";
+    setBusy(true);
+    setError(null);
+    try {
+      await apiFetch("POST", `${routes}/claude/api-key`, { scope, key });
+      close();
+      await reread();
+    } catch (caught) {
+      setError(
+        caught instanceof ApiError && caught.code === "invalid_api_key"
+          ? t("settings.signIn.apiKeyInvalid")
+          : t("settings.signIn.apiKeySaveFailed"),
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove() {
+    setBusy(true);
+    setError(null);
+    try {
+      await apiFetch("POST", `${routes}/claude/api-key/remove`, { scope });
+      await reread();
+    } catch {
+      setError(t("settings.signIn.apiKeyRemoveFailed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const errorLine = error && (
+    <p
+      role="alert"
+      data-provider-api-key-error
+      style={{ color: "var(--red-text)", fontSize: 12, margin: "8px 0 0" }}
+    >
+      {error}
+    </p>
+  );
+
+  if (set)
+    return (
+      <div style={{ margin: "12px 0" }}>
+        <p data-provider-api-key-state style={{ ...hint, margin: 0 }}>
+          {scope === "office"
+            ? t("settings.signIn.apiKeyOffice")
+            : member
+              ? t("settings.signIn.apiKeyMember", { member: member.username })
+              : t("settings.signIn.apiKeyPersonal")}
+        </p>
+        {(canAct || pageLook) && (
+          <button
+            data-provider-api-key-remove={canAct ? "" : undefined}
+            style={{
+              ...filledSecondaryBtn,
+              color: "var(--red-text)",
+              marginTop: 8,
+            }}
+            onClick={canAct ? () => void remove() : undefined}
+            disabled={!canAct || busy}
+          >
+            {t("settings.signIn.apiKeyRemove")}
+          </button>
+        )}
+        {errorLine}
+      </div>
+    );
+  if (!canAct && !pageLook) return null;
+  if (!open || !canAct)
+    return (
+      <div style={{ margin: "12px 0" }}>
+        <button
+          data-provider-api-key-open={canAct ? "" : undefined}
+          style={filledSecondaryBtn}
+          onClick={canAct ? () => setOpen(true) : undefined}
+          disabled={!canAct}
+        >
+          {t("settings.signIn.apiKeyUse")}
+        </button>
+      </div>
+    );
+  return (
+    <div style={{ margin: "12px 0" }}>
+      <label style={{ display: "block", fontSize: 12, marginBottom: 8 }}>
+        {t("settings.signIn.apiKeyLabel")}
+        <input
+          ref={field}
+          data-provider-api-key-input
+          type="password"
+          autoComplete="new-password"
+          spellCheck={false}
+          autoFocus
+          style={{ display: "block", width: "100%", marginTop: 4 }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !busy) void save();
+          }}
+        />
+      </label>
+      <div style={{ display: "flex", gap: 8 }}>
+        <button
+          data-provider-api-key-save
+          style={dialogSaveBtn}
+          onClick={() => void save()}
+          disabled={busy}
+        >
+          {t("common.save")}
+        </button>
+        <button
+          data-provider-api-key-cancel
+          style={filledSecondaryBtn}
+          onClick={close}
+          disabled={busy}
+        >
+          {t("common.cancel")}
+        </button>
+      </div>
+      {errorLine}
     </div>
   );
 }

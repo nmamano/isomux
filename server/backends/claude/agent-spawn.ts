@@ -12,7 +12,11 @@ import type {
 import type { AgentHost } from "../../agent-host.ts";
 import type { SessionFilesPrepare } from "../../engine-session-store.ts";
 import type { CostStateRead } from "../../agent-runner/frames.ts";
-import { applyClaudeKeyMove, type ClaudeKeyStep } from "./engine-env.ts";
+import {
+  applyClaudeKeyMove,
+  CLAUDE_PROVIDER_KEY_ENV,
+  type ClaudeKeyStep,
+} from "./engine-env.ts";
 import { hostForEnv } from "../../member-hosts.ts";
 
 export function spawnClaudeThroughHost(
@@ -53,6 +57,14 @@ export function spawnClaudeThroughHost(
   return child;
 }
 
+function withoutProviderKey(env: { [key: string]: string | undefined }): {
+  [key: string]: string | undefined;
+} {
+  const copy = { ...env };
+  delete copy[CLAUDE_PROVIDER_KEY_ENV];
+  return copy;
+}
+
 // isolate: the CLI runs in its own PID namespace (server/process-isolation.ts).
 // Only the agent session call sites ask for it.
 export function withAgentSpawn(
@@ -62,14 +74,14 @@ export function withAgentSpawn(
     prepare,
     costState,
     onRestoredCost,
-    claudeKeys = { keepKey: false },
+    claudeKeys = {},
   }: {
     isolate?: boolean;
     prepare?: SessionFilesPrepare;
     costState?: CostStateRead;
     onRestoredCost?: (restoredCostUSD: number | null) => void;
     // The key step (engine-env.ts). Absent: a one-shot or a reader, no env
-    // file and no provider key; the move still runs.
+    // file; the move still runs.
     claudeKeys?: ClaudeKeyStep;
   } = {},
 ): Options {
@@ -81,9 +93,10 @@ export function withAgentSpawn(
   // here, and the env is always set: left unset, the SDK would copy the
   // server's own process env, key included.
   const runner = host.kind === "runner";
-  const env = runner
-    ? (options.env ?? host.baseEnv())
-    : applyClaudeKeyMove(options.env ?? host.baseEnv(), claudeKeys);
+  // The host's own env never carries a provider key: only the store sets
+  // the private name (env-loader.ts).
+  const given = options.env ?? withoutProviderKey(host.baseEnv());
+  const env = runner ? given : applyClaudeKeyMove(given, claudeKeys);
   if (!runner && !isolate) return { ...options, env };
   return {
     ...options,

@@ -1893,7 +1893,7 @@ Cosas que puedes hacer por él:
     "¿Quieres soporte para otra app de mensajería?",
   "integrations.requestSupport.button": "Solicitarlo",
   "integrations.providers.apiKeys":
-    "Una clave de modelo en <link>Variables</link>, como <code>ANTHROPIC_API_KEY</code> u <code>OPENAI_API_KEY</code>, llega a los comandos de tus agentes. Los agentes de Claude y Codex inician sesión con ella solo si no hay ninguna sesión conectada.",
+    "Una clave de modelo en <link>Variables</link>, como <code>ANTHROPIC_API_KEY</code> u <code>OPENAI_API_KEY</code>, llega a los comandos de tus agentes. Los agentes de Claude y Codex inician sesión con ella solo si no hay ninguna sesión conectada. Para que los agentes de Claude paguen con una clave de API, selecciona «Usar una clave de API» en la tarjeta de Claude.",
   "integrations.status.connected": "Conectado",
   "integrations.status.pending": "Pendiente",
   "integrations.status.needsAuth": "Requiere inicio de sesión",
@@ -2091,6 +2091,21 @@ Cosas que puedes hacer por él:
   "settings.signIn.unavailable": "Conexión no disponible",
   "settings.signIn.notConnected": "Sin conectar",
   "settings.signIn.apiKey": "Se usa una clave de API",
+  "settings.signIn.apiKeyUse": "Usar una clave de API",
+  "settings.signIn.apiKeyLabel": "Clave de API",
+  "settings.signIn.apiKeyOffice":
+    "Los agentes inician sesión con la clave de API de toda la oficina.",
+  "settings.signIn.apiKeyPersonal":
+    "Tus agentes inician sesión con tu clave de API.",
+  "settings.signIn.apiKeyMember":
+    "Los agentes de {member} inician sesión con su clave de API.",
+  "settings.signIn.apiKeyRemove": "Quitar la clave de API",
+  "settings.signIn.apiKeyInvalid":
+    "Una clave de API tiene de 1 a 512 caracteres, sin espacios.",
+  "settings.signIn.apiKeySaveFailed":
+    "No se ha podido guardar la clave de API.",
+  "settings.signIn.apiKeyRemoveFailed":
+    "No se ha podido quitar la clave de API.",
   "settings.signIn.envKey.server":
     "Tus agentes usan <code>{name}</code> del entorno del servidor en lugar de un inicio de sesión.",
   "settings.signIn.envKey.officeVariable":
@@ -2910,6 +2925,8 @@ Cosas que puedes hacer por él:
     "Cancelar el inicio de sesión con el proveedor",
   "apiCall.providerAccounts.signOut":
     "Cerrar la sesión de la cuenta de proveedor",
+  "apiCall.providerAccounts.setApiKey": "Guardar una clave de API de Claude",
+  "apiCall.providerAccounts.removeApiKey": "Quitar una clave de API de Claude",
   "apiCall.providerAccounts.refresh": "Actualizar las cuentas de proveedor",
   "apiCall.providerAccounts.signInCode":
     "Enviar el código de inicio de sesión del proveedor",

@@ -45,6 +45,12 @@ export const INTEGRATION_CHANGE_OPS: Record<
   // An owner's sign-out stops the member's agents. A sign-in start may never
   // finish, and a finished one shows on the member's card as the account.
   "memberProviderAccounts.disconnect": { kind: "provider", action: "removed" },
+  // An owner sets or removes the member's Claude API key (task 2abdc171).
+  "memberProviderAccounts.setApiKey": { kind: "provider", action: "set" },
+  "memberProviderAccounts.removeApiKey": {
+    kind: "provider",
+    action: "removed",
+  },
 };
 
 export interface IntegrationChangesDeps {

@@ -2557,9 +2557,8 @@ function buildSdkOpts(
   }
   sdkOpts.env = claudeLaunchEnv(env, isomuxLabel);
   // The agent's commands get a variable key the engine leaves out back
-  // through this file (engine-env.ts). Part 2's provider key sets keepKey.
+  // through this file (engine-env.ts).
   sdkOpts.claudeKeys = {
-    keepKey: false,
     envFile: claudeEnvFilePath(hostForEnv(env).agentRoot(), opts.agentId),
   };
   return sdkOpts;

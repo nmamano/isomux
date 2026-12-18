@@ -1896,7 +1896,7 @@ Coses que pots fer per ell:
     "Vols suport per a una altra app de missatgeria?",
   "integrations.requestSupport.button": "Sol·licita-ho",
   "integrations.providers.apiKeys":
-    "Una clau de model a <link>Variables</link>, com ara <code>ANTHROPIC_API_KEY</code> o <code>OPENAI_API_KEY</code>, arriba a les ordres dels teus agents. Els agents de Claude i Codex hi inicien sessió només si no hi ha cap sessió connectada.",
+    "Una clau de model a <link>Variables</link>, com ara <code>ANTHROPIC_API_KEY</code> o <code>OPENAI_API_KEY</code>, arriba a les ordres dels teus agents. Els agents de Claude i Codex hi inicien sessió només si no hi ha cap sessió connectada. Perquè els agents de Claude paguin amb una clau d'API, selecciona «Fer servir una clau d'API» a la targeta de Claude.",
   "integrations.status.connected": "Connectat",
   "integrations.status.pending": "Pendent",
   "integrations.status.needsAuth": "Cal iniciar la sessió",
@@ -2098,6 +2098,19 @@ Coses que pots fer per ell:
   "settings.signIn.unavailable": "Connexió no disponible",
   "settings.signIn.notConnected": "Sense connectar",
   "settings.signIn.apiKey": "S'utilitza una clau d'API",
+  "settings.signIn.apiKeyUse": "Fer servir una clau d'API",
+  "settings.signIn.apiKeyLabel": "Clau d'API",
+  "settings.signIn.apiKeyOffice":
+    "Els agents inicien sessió amb la clau d'API de tota l'oficina.",
+  "settings.signIn.apiKeyPersonal":
+    "Els teus agents inicien sessió amb la teva clau d'API.",
+  "settings.signIn.apiKeyMember":
+    "Els agents de {member} inicien sessió amb la seva clau d'API.",
+  "settings.signIn.apiKeyRemove": "Treure la clau d'API",
+  "settings.signIn.apiKeyInvalid":
+    "Una clau d'API té d'1 a 512 caràcters, sense espais.",
+  "settings.signIn.apiKeySaveFailed": "No s'ha pogut desar la clau d'API.",
+  "settings.signIn.apiKeyRemoveFailed": "No s'ha pogut treure la clau d'API.",
   "settings.signIn.envKey.server":
     "Els teus agents fan servir <code>{name}</code> de l'entorn del servidor en lloc d'un inici de sessió.",
   "settings.signIn.envKey.officeVariable":
@@ -2913,6 +2926,8 @@ Coses que pots fer per ell:
     "Cancel·lar l'inici de sessió amb el proveïdor",
   "apiCall.providerAccounts.signOut":
     "Tancar la sessió del compte de proveïdor",
+  "apiCall.providerAccounts.setApiKey": "Desar una clau d'API de Claude",
+  "apiCall.providerAccounts.removeApiKey": "Treure una clau d'API de Claude",
   "apiCall.providerAccounts.refresh": "Actualitzar els comptes de proveïdor",
   "apiCall.providerAccounts.signInCode":
     "Enviar el codi d'inici de sessió del proveïdor",

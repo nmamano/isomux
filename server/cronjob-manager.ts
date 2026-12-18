@@ -174,6 +174,7 @@ import {
 // cycle is what env-loader exists to break.
 import {
   buildEnvForUserId as defaultResolveEnv,
+  engineEnvOptions,
   environmentSourceKeyForUserId as defaultResolveEnvironmentKey,
   environmentSourceRevisionForUserId as defaultResolveEnvironmentRevision,
   timeZoneForUserId,
@@ -1158,7 +1159,11 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     | "skillFolder"
     | "officeAuth"
   > {
-    const env = buildEnvForUserId(userId);
+    const env = buildEnvForUserId(
+      userId,
+      undefined,
+      engineEnvOptions(agentType),
+    );
     const mcpServers = deps.resolveMcpServers?.(userId) ?? [];
     if (agentType !== "opencode") {
       const skillFolder = deps.resolveSkillFolder?.(agentType, userId);

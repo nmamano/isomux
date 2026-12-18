@@ -3041,6 +3041,12 @@ export type EnvVariableSource =
   | "member_variable"
   | "member_secret";
 
+// A Claude engine env (env-loader.ts, opts.claude) can also get a name from
+// the Claude API key set on the Model providers page (task 2abdc171): the
+// member's own or the office's.
+export type ClaudeEnvSource =
+  EnvVariableSource | "member_provider_key" | "office_provider_key";
+
 export interface ProviderAccountWire {
   provider: ProviderAccountProvider;
   scope: ProviderAccountScope;
@@ -3055,6 +3061,9 @@ export interface ProviderAccountWire {
   apiKeySource?: EnvVariableSource;
   // The variable name of that key.
   apiKeyName?: string;
+  // Claude: an API key is set on the Model providers page for this scope
+  // (task 2abdc171). Never the key itself.
+  apiKey?: boolean;
   shared?: boolean;
   // The one account per provider the viewer's agents use now
   // (ProviderAccountManager.effectiveTarget). Absent when it cannot be told.
@@ -3106,6 +3115,20 @@ export interface ProviderLoginCancelReq {
 
 export interface ProviderDisconnectReq {
   scope: ProviderAccountScope;
+}
+
+// The Claude API key of a scope (task 2abdc171).
+export interface ProviderApiKeySetReq {
+  scope: ProviderAccountScope;
+  key: string;
+}
+
+export interface ProviderApiKeyRemoveReq {
+  scope: ProviderAccountScope;
+}
+
+export interface MemberProviderApiKeySetReq extends MemberProviderScopeReq {
+  key: string;
 }
 
 // Update-available status feeding the header banner (server/update-checker.ts).

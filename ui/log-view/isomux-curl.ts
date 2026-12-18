@@ -970,6 +970,16 @@ const ROUTE_LABELS: Array<[string, string, RouteLabelKey]> = [
   ],
   [
     "POST",
+    "/api/me/provider-accounts/*/api-key",
+    "apiCall.providerAccounts.setApiKey",
+  ],
+  [
+    "POST",
+    "/api/me/provider-accounts/*/api-key/remove",
+    "apiCall.providerAccounts.removeApiKey",
+  ],
+  [
+    "POST",
     "/api/me/provider-accounts/refresh",
     "apiCall.providerAccounts.refresh",
   ],

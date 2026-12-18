@@ -118,7 +118,7 @@ describe("withAgentSpawn and a variable Claude key", () => {
     for (const isolate of [false, true]) {
       const options = withAgentSpawn(
         { env },
-        { isolate, claudeKeys: { keepKey: false, envFile } },
+        { isolate, claudeKeys: { envFile } },
       );
       expect({ isolate, key: options.env?.ANTHROPIC_API_KEY }).toEqual({
         isolate,
@@ -151,7 +151,6 @@ describe("withAgentSpawn and a variable Claude key", () => {
       },
     });
     const step = {
-      keepKey: false,
       envFile: "/srv/agent-root/claude-env/a1.sh",
     };
     const options = withAgentSpawn({ env }, { claudeKeys: step });
@@ -175,6 +174,6 @@ describe("withAgentSpawn and a variable Claude key", () => {
       env: oneShot.env!,
       signal: new AbortController().signal,
     });
-    expect(spawns[1].claudeKeys).toEqual({ keepKey: false });
+    expect(spawns[1].claudeKeys).toEqual({});
   });
 });

@@ -31,7 +31,9 @@ import { officeAgentHost } from "./agent-host.ts";
 import { isClaudeCodeAuthenticated } from "./backends/claude-install-check.ts";
 import {
   CLAUDE_MOVED_KEYS,
+  CLAUDE_PROVIDER_KEY_ENV,
   claudeKeyInEngine,
+  claudeProviderKeyApplied,
 } from "./backends/claude/engine-env.ts";
 import { isCodexAuthenticated } from "./backends/codex/native-bin.ts";
 import type { Backend, BackendSession } from "./backends/types.ts";
@@ -43,6 +45,7 @@ import {
 } from "./claude-session-root.ts";
 import {
   buildEnvForUserId,
+  engineEnvOptions,
   claudeFamilyModelsForUserId,
   environmentSourceKeyForUserId,
   envSourceForUserId,
@@ -278,7 +281,11 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
     const provider = managed.info.agentType;
     if (provider === "opencode")
       return buildOpenCodeLaunchEnvironmentForUserId(managed.info.userId);
-    const base = buildEnvForUserId(managed.info.userId);
+    const base = buildEnvForUserId(
+      managed.info.userId,
+      undefined,
+      engineEnvOptions(provider),
+    );
     const office = managed.officeFallback
       ? officeAccountDir(provider, managed.info.userId)
       : null;
@@ -318,7 +325,11 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
     modelFamily: string,
   ): { [key: string]: string | undefined } | undefined {
     const { userId, agentType: provider } = managed.info;
-    const base = buildEnvForUserId(userId);
+    const base = buildEnvForUserId(
+      userId,
+      undefined,
+      engineEnvOptions(provider),
+    );
     if (provider === "opencode") return base;
     const office =
       managed.officeFallback || officeWanted(userId, provider, modelFamily)
@@ -362,6 +373,14 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
           ? { apiKey: key }
           : null;
       }
+      // An office Claude API key has no plan windows for the member usage
+      // cap to meter: no member's agents move to it (task 2abdc171).
+      if (
+        provider === "claude" &&
+        envSourceForUserId(null, CLAUDE_PROVIDER_KEY_ENV, { claude: true }) ===
+          "office_provider_key"
+      )
+        return null;
       const target = officeUsageTarget(provider);
       const signedIn =
         provider === "claude"
@@ -924,6 +943,17 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
 
   function signInOf(managed: ManagedAgent): SignIn {
     const { userId, agentType: provider } = managed.info;
+    // A Claude API key of the Model providers page the engine signs in
+    // with: whoever's scope it is pays (task 2abdc171).
+    if (
+      provider === "claude" &&
+      claudeProviderKeyApplied(claudeTurnEnv(managed))
+    ) {
+      const source = envSourceForUserId(userId, CLAUDE_PROVIDER_KEY_ENV, {
+        claude: true,
+      });
+      return source === "member_provider_key" ? "individual" : "office";
+    }
     if (provider !== "opencode") {
       // A Claude key the engine leaves out (beside a sign-in) reaches only
       // the agent's commands: it is not what the agent runs on.
@@ -962,13 +992,22 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
   // env, on the folder that turn runs in. Throws when an env file cannot
   // load.
   function claudeKeyInTurnEnv(managed: ManagedAgent): boolean {
+    return claudeKeyInEngine(claudeTurnEnv(managed));
+  }
+
+  // The env the CLI of the agent's next or live turn starts on, with the
+  // provider key, on the folder that turn runs in.
+  function claudeTurnEnv(managed: ManagedAgent): {
+    [key: string]: string | undefined;
+  } {
     const env = {
-      ...(buildEnvForUserId(managed.info.userId) ??
-        officeAgentHost().baseEnv()),
+      ...(buildEnvForUserId(managed.info.userId, undefined, {
+        claude: true,
+      }) ?? officeAgentHost().baseEnv()),
     };
     const folder = turnFolder(managed);
     if (folder) env.CLAUDE_CONFIG_DIR = folder;
-    return claudeKeyInEngine(env);
+    return env;
   }
 
   // A usage limit stopped the running turn. On the member's own sign-in,
