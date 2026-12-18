@@ -5,8 +5,8 @@ import { SCREENCAST_KICK_PARAMS } from "../../shared/browser-extension-protocol"
 
 // An evidence screenshot of a background tab over the test's own CDP session.
 // Chrome can leave that capture unanswered, as it can the agent's (task
-// c04479de), so this sends the bridge's screencast kick while the capture
-// waits, never a second capture (task f6dc01e6).
+// c04479de), so this sends a screencast like the bridge's draw lease while
+// the capture waits, never a second capture (task f6dc01e6).
 export async function screenshotBackgroundTab(
   page: Page,
   path: string,

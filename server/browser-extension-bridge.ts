@@ -25,6 +25,7 @@ import {
   validBrowserAccess,
   validAgentTabsScope,
   validExtensionPackage,
+  extensionOutdated,
   shareableUrl,
   type ShareAgent,
 } from "../shared/browser-extension-protocol";
@@ -44,6 +45,11 @@ import {
   extensionCause,
   listen,
 } from "./browser-extension-bridge-helpers";
+import {
+  PageDraws,
+  type ScreencastMethod,
+} from "./browser-extension-draw-lease";
+export { LIFT_LINGER_MS } from "./browser-extension-draw-lease";
 
 const COMMAND_TIMED_OUT = "Browser command timed out";
 
@@ -138,9 +144,13 @@ const grantClock: GrantClock = {
 // draws (Chrome 151 under Xvfb, task c04479de). A screencast on the tab makes
 // Chrome draw it, and the capture then answers with its own image. A second
 // capture frees it too, but two captures of one tab in flight can leave the
-// tab frozen or empty in the member's window (task f6dc01e6), so a kick is
-// never a capture. A capture still unanswered after CAPTURE_KICK_MS gets one.
+// tab frozen or empty in the member's window (task f6dc01e6), so the bridge
+// never sends a capture of its own. Every capture is a client command, which
+// holds the screencast (LIFT_LINGER_MS); one still unanswered after
+// CAPTURE_KICK_MS is logged.
 export const CAPTURE_KICK_MS = 300;
+// Extensions before this version refuse the screencast commands.
+export const EXTENSION_KICK_PACKAGE = "0.7.2";
 // The client a dispatch came from: its work sends nothing once it left.
 type Client = { peer: BridgePeer; actor: string };
 type Assignment = {
@@ -155,9 +165,11 @@ type Assignment = {
   peer: BridgePeer;
   // The agent of the current client, from its assign.
   actor?: string;
-  // Debugger reattaches so far (recovery). A reattach ends a capture kick's
-  // screencast with the old debugger session.
+  // Debugger reattaches so far (recovery). A reattach ends every screencast
+  // of the old debugger session.
   reattaches: number;
+  // Its draw leases, by page session (keys as in pages).
+  draws: PageDraws;
   target?: Fields;
   // The tab's main frame id. After Chrome activates a prerendered page in the
   // tab, it is not the tab's target id, and Playwright, which finds the main
@@ -734,8 +746,8 @@ export class ExtensionConnection {
   private active = true;
   private sequence = 0;
   private pending = new Map<number, Pending>();
-  // Started capture kicks not yet answered, to the grant id: their answers
-  // reach no client, and a refused one is logged (kickCapture).
+  // Screencast commands of draw leases not yet answered, to the grant id:
+  // their answers reach no client, and a refused one is logged (lift).
   private kicks = new Map<number, string>();
   private assignments = new Map<string, Assignment>();
   private gateListeners = new Map<string, Set<() => void>>();
@@ -995,8 +1007,8 @@ export class ExtensionConnection {
   }
 
   // A frame that waits for a client no client will resume stays blank, on the
-  // member's screen as in every read. Like a capture kick, outside the action
-  // fence.
+  // member's screen as in every read. Outside the action fence, as a draw
+  // lease's screencast.
   private resumeChild(a: Assignment, key: string): void {
     const child = a.children.get(key);
     if (!child?.waiting) return;
@@ -1690,6 +1702,7 @@ export class ExtensionConnection {
       browserSession: crypto.randomUUID(),
       peer: noPeer(),
       reattaches: 0,
+      draws: new PageDraws(this.clock),
       children: new Map(),
       popups: new Map(),
       pages: new Map(),
@@ -2330,12 +2343,12 @@ export class ExtensionConnection {
         const kick = this.kicks.get(msg.id);
         if (kick !== undefined) {
           this.kicks.delete(msg.id);
-          // An extension before 0.7.2 refuses the kick.
+          // For example at a debugger reattach. The lease stays as it is.
           if (msg.error)
             console.info(
               "[browser-extension] " +
                 JSON.stringify({
-                  reason: "capture_kick_failed",
+                  reason: "draw_kick_failed",
                   generation: this.generation,
                   assignment: kick,
                 }),
@@ -2475,6 +2488,8 @@ export class ExtensionConnection {
         a.popups.delete(params.sessionId);
         a.pages.delete(params.sessionId);
         a.unset.delete(params.sessionId);
+        // Its screencast closed with it.
+        a.draws.drop(params.sessionId);
         this.endSession(a, params.sessionId);
         this.endLeaves(a, params.sessionId);
         if (a.leafTargetId === popup.targetId)
@@ -2487,7 +2502,7 @@ export class ExtensionConnection {
       }
       if (a.state.kind === "recovering") return;
 
-      // Every screencast is a capture kick's, which no client asked for.
+      // Every screencast is a draw lease's, which no client asked for.
       if (
         msg.method === "Page.screencastFrame" ||
         msg.method === "Page.screencastVisibilityChanged"
@@ -2701,7 +2716,10 @@ export class ExtensionConnection {
         a,
         "cdp",
         { method, params, sessionId: target },
-        sent,
+        (id) => {
+          this.lift(a, target, id);
+          sent?.(id);
+        },
       );
     };
     // A public newBrowserCDPSession remains a view of this assignment only.
@@ -2821,83 +2839,60 @@ export class ExtensionConnection {
     const result = cdp(method, params, target, (id) => {
       capture = id;
     });
-    // Playwright captures on the page's session; the extension refuses a
-    // kick on a frame session.
-    if (capture !== undefined && !a.children.has(sessionId))
-      this.kickCapture(
-        a,
-        capture,
-        target,
-        params.captureBeyondViewport === true,
-      );
+    // A page capture still unanswered after CAPTURE_KICK_MS is logged. A
+    // release or a reattach drops it, and its answer ends the wait.
+    const pending = capture !== undefined && this.pending.get(capture);
+    if (pending && !a.children.has(sessionId)) {
+      const line = JSON.stringify({
+        reason: "capture_slow",
+        generation: this.generation,
+        assignment: a.id,
+        session: target === undefined ? "main" : "popup",
+        fullPage: params.captureBeyondViewport === true,
+      });
+      const log = () => console.info("[browser-extension] " + line);
+      const cancel = this.clock.schedule(log, CAPTURE_KICK_MS);
+      void pending.done.then(cancel);
+    }
     return result;
   }
 
-  // The kick is one screencast start on the capture's session and, once the
-  // capture settles (its answer, a drop or the client's retirement, not the
-  // client's timeout: Chrome still runs it), one stop. Both are outside
-  // this.pending and the action fence, because a kick only makes Chrome draw
-  // the tab, and a kick that gets no answer must not hold the next action.
-  // A kick can outlive its client: without it, a capture left in Chrome holds
-  // the grant from the next client until the ceiling.
-  private kickCapture(
-    a: Assignment,
-    capture: number,
-    sessionId: string | undefined,
-    fullPage: boolean,
-  ): void {
-    const pending = this.pending.get(capture);
+  // A client command holds its page's draw lease (PageDraws) until
+  // LIFT_LINGER_MS after Chrome settles it (not at the client's timeout:
+  // Chrome still runs it). A frame's command holds its page's: the extension
+  // refuses a screencast on a frame. With its page drawn, a capture of a
+  // hidden tab answers too (task c04479de).
+  private lift(a: Assignment, target: string | undefined, id: number): void {
+    if (extensionOutdated(this.extensionPackage, EXTENSION_KICK_PACKAGE))
+      return;
+    const pending = this.pending.get(id);
     if (!pending) return;
-    let started: number | undefined;
-    const cancel = this.clock.schedule(() => {
-      if (this.pending.get(capture) !== pending) return;
-      try {
-        this.check(a);
-      } catch {
-        return;
-      }
-      if (a.state.kind === "recovering") return;
-      const id = this.sendKick(
-        a,
-        "Page.startScreencast",
-        { ...SCREENCAST_KICK_PARAMS },
-        sessionId,
-      );
-      if (id === undefined) return;
-      started = a.reattaches;
-      this.kicks.set(id, a.id);
-      console.info(
-        "[browser-extension] " +
-          JSON.stringify({
-            reason: "capture_kicked",
-            generation: this.generation,
-            assignment: a.id,
-            session: sessionId === undefined ? "main" : "popup",
-            fullPage,
-          }),
-      );
-    }, CAPTURE_KICK_MS);
-    void pending.done.then(() => {
-      cancel();
-      // A reattach, a release or a closed popup already ended the screencast.
-      if (
-        started !== a.reattaches ||
-        !this.active ||
-        !this.reachable(a) ||
-        (sessionId !== undefined && !a.popups.has(sessionId))
-      )
-        return;
-      this.sendKick(a, "Page.stopScreencast", {}, sessionId);
-    });
+    const key =
+      target === undefined
+        ? a.session
+        : a.popups.has(target)
+          ? target
+          : (a.childPages.get(target) ?? a.session);
+    a.draws.hold(
+      key,
+      pending.done,
+      () => a.reattaches,
+      (method) => this.drawKick(a, method, key === a.session ? undefined : key),
+    );
   }
 
-  private sendKick(
+  // A draw lease's screencast command, outside this.pending and the action
+  // fence: one that gets no answer must not hold the next action. Says
+  // whether it went out.
+  private drawKick(
     a: Assignment,
-    method: string,
-    params: Fields,
+    method: ScreencastMethod,
     sessionId: string | undefined,
-  ): number | undefined {
+  ): boolean {
+    if (!this.active || !this.reachable(a)) return false;
     const id = ++this.sequence;
+    const params =
+      method === "Page.startScreencast" ? { ...SCREENCAST_KICK_PARAMS } : {};
     try {
       this.peer.send({
         kind: "command",
@@ -2909,9 +2904,10 @@ export class ExtensionConnection {
       });
     } catch {
       this.sendFailed(a, method);
-      return undefined;
+      return false;
     }
-    return id;
+    this.kicks.set(id, a.id);
+    return true;
   }
 
   private release(
@@ -2940,6 +2936,7 @@ export class ExtensionConnection {
     this.assignments.delete(a.id);
     for (const [id, owner] of this.kicks)
       if (owner === a.id) this.kicks.delete(id);
+    a.draws.clear();
     this.dropPending(
       [...this.pending].filter(([, p]) => p.assignment === a.id),
       "Browser control ended; pending outcomes may be unknown",

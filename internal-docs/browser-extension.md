@@ -302,23 +302,29 @@ means the member's computer. Upload uses the byte-payload workflow below.
 uses the fixed per-offer expiry selected in the popup, defaulting to Never.
 Expiry detaches control and leaves the real page open; actions do not extend it.
 
-Chrome can leave a screenshot of a hidden tab unanswered while no other tab
-draws, for example with the office Integrations page in front (Chrome 151
-under Xvfb, task c04479de). The incident of task f6dc01e6, an Agents window
-behind the member's window in Windows Chrome, is probably the same case;
-Windows is unchecked. When a capture is unanswered after 300 ms, the bridge
-(`server/browser-extension-bridge.ts`) starts a 16 px screencast on its tab or
-popup, which makes Chrome draw the tab, and stops it when the capture settles
-(its answer, a drop or the client's retirement). The capture answers with its
-own image. The kick is never a second capture: Chrome saves and restores the
-tab's emulation around each capture with a clip, so two in flight leave the
-tab frozen at the capture's scroll position, then empty, in the member's
-window until the debugger detaches (task f6dc01e6). Only the office sends the
-two screencast commands: a client cannot, the extension (0.7.2 and later)
-forces the start's size and refuses them on a frame session, and the bridge
-relays no screencast event. The bridge logs `capture_kicked` for each kick, and
-`capture_kick_failed` when an older extension refuses it; that capture of a
-hidden tab then waits until its timeout.
+Chrome on Windows draws a background tab about once a second, so an agent's
+work on a tab that is not the active tab of the Agents window would crawl
+(task 9db104c5). Chrome can also leave a screenshot of a hidden tab
+unanswered while no other tab draws, for example with the office
+Integrations page in front (Chrome 151 under Xvfb, task c04479de). A
+screencast makes Chrome draw the tab, so the bridge
+(`server/browser-extension-bridge.ts`) keeps a 16 px screencast on a page
+(the tab or a popup) from just before each client command on it or its
+frames until 1 s after Chrome settles the last one (its answer, a drop or
+the client's retirement). A page session has one screencast, so the
+commands share a draw lease per page; a debugger reattach ends it, and the
+next command starts it again. No tab or window moves. Only extensions from
+0.7.2 accept the screencast commands, so the bridge sends none to an older
+one; a refused one is logged as `draw_kick_failed` and changes nothing. A
+page that animates on its own between agent commands still draws slowly
+until the next command. The bridge never sends a capture of its own:
+Chrome saves and restores the tab's emulation around each capture with a
+clip, so two in flight leave the tab frozen at the capture's scroll
+position, then empty, in the member's window until the debugger detaches
+(task f6dc01e6). Only the office sends the two screencast commands: a
+client cannot, the extension forces the start's size and refuses them on a
+frame session, and the bridge relays no screencast event. A capture still
+unanswered after 300 ms is logged as `capture_slow`.
 
 Stable extension errors are `browser_not_paired`, `browser_offline`,
 `browser_control_ended`, `action_timeout`, and `action_failed`. Control loss, an action timeout or revocation
@@ -548,7 +554,7 @@ The isolated 2026-09-21 probe showed two independent defects: main-body text/ARI
 
 Seen 2026-10-25 on the Contabo panel: the page and its iframe were blank for the member and every read. Chrome keeps auto-attach with `waitForDebuggerOnStart` on for the whole debugger attachment, after the agent's Playwright client has left (session end, timeout, actor change). A cross-site frame that starts then waits for a resume no client sends. Chrome also announces an auto-attached frame once per debugger session, and the root `Page.getFrameTree` omits remote frames, so a later client never learned an earlier cross-site frame.
 
-The bridge fixes both with no extension change. It resumes a waiting frame (`Runtime.runIfWaitingForDebugger`, outside the action fence, as a capture kick) that attaches with no client connected, and at a retained client's close each frame that client left waiting. It keeps Chrome's attach `targetInfo` per frame and, as Chrome does, gives a client a frame attach only after that client's `Target.setAutoAttach` on the parent session returned: an earlier or held frame is announced in the same step as that result, once per client. Playwright places the frame by `parentFrameId`. The opt-in live case "a cross-site frame stays readable and rendered across agent client sessions" in `server/browser-extension-interactions.live.test.ts` covers both.
+The bridge fixes both with no extension change. It resumes a waiting frame (`Runtime.runIfWaitingForDebugger`, outside the action fence, as the draw lease's screencast) that attaches with no client connected, and at a retained client's close each frame that client left waiting. It keeps Chrome's attach `targetInfo` per frame and, as Chrome does, gives a client a frame attach only after that client's `Target.setAutoAttach` on the parent session returned: an earlier or held frame is announced in the same step as that result, once per client. Playwright places the frame by `parentFrameId`. The opt-in live case "a cross-site frame stays readable and rendered across agent client sessions" in `server/browser-extension-interactions.live.test.ts` covers both.
 
 ### Dedicated workers (task 53425c48, 2026-12-09)
 

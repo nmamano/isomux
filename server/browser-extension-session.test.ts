@@ -2073,9 +2073,19 @@ async function timeoutSessionFixture(
   const { code } = store.pair("member");
   const { credential } = store.redeem(code, origin, () => true);
   const messages: Record<string, unknown>[] = [];
+  // The bridge's screencast commands (draw leases), kept out of messages and
+  // never answered: they are outside every action's fence.
+  const screencasts: Record<string, unknown>[] = [];
   const connection = service.bridge.connect(credential, {
     send: (m) => {
       const sent = m.params as { method?: string } | undefined;
+      if (
+        sent?.method === "Page.startScreencast" ||
+        sent?.method === "Page.stopScreencast"
+      ) {
+        screencasts.push(m);
+        return;
+      }
       // The tab's frame tree, which the bridge reads when a client connects,
       // is answered at once and kept out of messages: the tests count and
       // hold the commands of actions.
@@ -2289,6 +2299,7 @@ async function timeoutSessionFixture(
     sessions,
     connection,
     messages,
+    screencasts,
     grant,
     allowed,
     store,
@@ -2382,6 +2393,8 @@ test("unsettled command keeps ON and fences later work until the real late respo
     });
     const command = h.messages.find((m) => m.method === "cdp")!;
     expect(command).toBeDefined();
+    // The enabling condition: a screencast went out and gets no answer.
+    expect(h.screencasts.length).toBeGreaterThan(0);
     expect(h.connection.pendingCount(h.grant)).toBe(1);
     expect(h.connection.offered("agent")).toBe(h.grant);
     expect(await h.sessions.run("agent", { action: "text" })).toMatchObject({

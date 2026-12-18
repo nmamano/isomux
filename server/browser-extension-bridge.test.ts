@@ -3,6 +3,7 @@ import {
   BrowserExtensionBridge,
   browserCredentialHash,
   FENCE_CEILING_MS,
+  LIFT_LINGER_MS,
 } from "./browser-extension-bridge";
 import {
   BROWSER_REATTACH_MS,
@@ -172,11 +173,17 @@ async function autoAttachBrowser(
   await work;
 }
 // The CDP commands sent for a client's actions: all but the frame tree that
-// the bridge reads when a client connects.
+// the bridge reads when a client connects and the screencasts that keep the
+// page drawing.
 function actionCommands(extension: Fields[]) {
   return extension.filter(
     (m) =>
-      m.method === "cdp" && fields(m.params).method !== "Page.getFrameTree",
+      m.method === "cdp" &&
+      ![
+        "Page.getFrameTree",
+        "Page.startScreencast",
+        "Page.stopScreencast",
+      ].includes(fields(m.params).method as string),
   );
 }
 async function create(
@@ -1804,7 +1811,9 @@ function fakeTimeline() {
 // Chrome can leave a capture of a background tab unanswered while no other
 // tab draws (task c04479de). A second capture of the tab frees it, but two
 // captures in flight leave the member's view of the tab broken (task
-// f6dc01e6), so the bridge frees it with a screencast instead.
+// f6dc01e6), so the bridge frees it with a screencast instead: the one every
+// client command holds on its page (task 9db104c5,
+// browser-extension-draw-lease.test.ts).
 describe("screenshot kicks", () => {
   const sent = (h: Awaited<ReturnType<typeof harness>>, method: string) =>
     h.extension.messages.filter(
@@ -1827,7 +1836,11 @@ describe("screenshot kicks", () => {
   const kickLines = (log: { mock: { calls: unknown[][] } }) =>
     log.mock.calls
       .map((call) => String(call[0]))
-      .filter((line) => line.includes('"capture_kick'))
+      .filter(
+        (line) =>
+          line.includes('"capture_slow"') ||
+          line.includes('"draw_kick_failed"'),
+      )
       .map((line) => JSON.parse(line.slice(line.indexOf("{"))) as Fields);
   const popup = (h: Awaited<ReturnType<typeof harness>>, assignment: string) =>
     h.connection.receive({
@@ -1854,7 +1867,7 @@ describe("screenshot kicks", () => {
       popup: true,
     },
   ])
-    test(`a stuck ${shape.name} capture gets one screencast kick on its session and no second capture`, async () => {
+    test(`a stuck ${shape.name} capture is drawn by one screencast on its session until after its answer, and gets no second capture`, async () => {
       const time = fakeTimeline();
       const log = spyOn(console, "info");
       const h = await harness(false, time.clock);
@@ -1871,18 +1884,24 @@ describe("screenshot kicks", () => {
         const [capture] = sent(h, "Page.captureScreenshot");
         expect(fields(capture.params).params).toEqual(shape.params);
         const target = fields(capture.params).sessionId;
-        await time.advanceTo(200);
-        expect(sent(h, "Page.startScreencast")).toHaveLength(0);
-        await time.advanceTo(1_000);
+        // The screencast goes out with the capture, before it.
         const starts = sent(h, "Page.startScreencast");
         expect(starts).toHaveLength(1);
         expect(fields(starts[0].params).sessionId).toBe(target);
-        // The kick is outside the action fence.
+        expect(h.extension.messages.indexOf(starts[0])).toBeLessThan(
+          h.extension.messages.indexOf(capture),
+        );
+        await time.advanceTo(200);
+        expect(kickLines(log)).toHaveLength(0);
+        await time.advanceTo(1_000);
+        expect(sent(h, "Page.startScreencast")).toHaveLength(1);
+        // The screencast is outside the action fence.
         expect(h.connection.pendingCount(assignment)).toBe(1);
+        // A capture still unanswered gets a diagnostic line.
         const lines = kickLines(log);
         expect(lines).toHaveLength(1);
         expect(lines[0]).toMatchObject({
-          reason: "capture_kicked",
+          reason: "capture_slow",
           generation: h.connection.generation,
           assignment,
           session: shape.popup ? "popup" : "main",
@@ -1897,6 +1916,9 @@ describe("screenshot kicks", () => {
         await shot;
         expect(reply(h, 4)?.result).toEqual({ data: "capture" });
         expect(h.connection.pendingCount(assignment)).toBe(0);
+        await time.advanceTo(20_000 + LIFT_LINGER_MS - 1);
+        expect(sent(h, "Page.stopScreencast")).toHaveLength(0);
+        await time.advanceTo(20_000 + LIFT_LINGER_MS);
         const stops = sent(h, "Page.stopScreencast");
         expect(stops).toHaveLength(1);
         expect(fields(stops[0].params).sessionId).toBe(target);
@@ -1920,7 +1942,7 @@ describe("screenshot kicks", () => {
     });
 
   for (const end of ["error", "late answer", "retirement"] as const)
-    test(`a kick stops when its capture settles by ${end}, and not before`, async () => {
+    test(`a capture's screencast stops LIFT_LINGER_MS after it settles by ${end}, and not before`, async () => {
       const time = fakeTimeline();
       const log = spyOn(console, "info");
       const h = await harness(false, time.clock);
@@ -1937,17 +1959,21 @@ describe("screenshot kicks", () => {
         const [start] = sent(h, "Page.startScreencast");
         expect(start).toBeDefined();
         const stops = () => sent(h, "Page.stopScreencast").length;
+        let settled: number;
         if (end === "error") {
-          // An extension older than the kick refuses it: logged once.
-          answer(h, start, { error: { message: "Unsupported page command" } });
+          // A refused start is logged once and changes nothing.
+          answer(h, start, {
+            error: { message: "Browser control ended or debugger detached" },
+          });
           await time.flush();
           expect(
-            kickLines(log).filter((l) => l.reason === "capture_kick_failed"),
+            kickLines(log).filter((l) => l.reason === "draw_kick_failed"),
           ).toHaveLength(1);
           expect(stops()).toBe(0);
           answer(h, capture, { error: { message: "failed" } });
           await shot;
           expect(reply(h, 5)?.error).toBeDefined();
+          settled = 1_000;
         } else {
           await time.advanceTo(30_000);
           await shot;
@@ -1959,12 +1985,18 @@ describe("screenshot kicks", () => {
           if (end === "late answer") {
             answer(h, capture, { result: { data: "late" } });
             await time.flush();
+            settled = 40_000;
           } else {
-            await time.advanceTo(30_000 + FENCE_CEILING_MS + 1);
+            // The ceiling counts from the client's timeout.
+            settled = 30_000 + FENCE_CEILING_MS;
+            await time.advanceTo(settled);
             expect(h.client.closed).toBe(true);
           }
         }
         expect(h.connection.pendingCount(assignment)).toBe(0);
+        await time.advanceTo(settled + LIFT_LINGER_MS - 1);
+        expect(stops()).toBe(0);
+        await time.advanceTo(settled + LIFT_LINGER_MS);
         expect(stops()).toBe(1);
         expect(fields(sent(h, "Page.stopScreencast")[0].params).sessionId).toBe(
           fields(capture.params).sessionId,
@@ -1980,21 +2012,13 @@ describe("screenshot kicks", () => {
       }
     });
 
-  test("a capture answered in time and other slow commands get no kick", async () => {
+  test("a capture answered in time gets no diagnostic line and one screencast", async () => {
     const time = fakeTimeline();
+    const log = spyOn(console, "info");
     const h = await harness(false, time.clock);
     try {
       const { assignment, sessionId } = await create(h);
-      void h.agent.receive({
-        id: 6,
-        sessionId,
-        method: "Runtime.evaluate",
-        params: { expression: "1" },
-      });
-      const evaluate = h.extension.messages.at(-1)!;
       await time.advanceTo(5_000);
-      answer(h, evaluate, { result: {} });
-      await time.flush();
       const shot = h.agent.receive({
         id: 7,
         sessionId,
@@ -2012,9 +2036,11 @@ describe("screenshot kicks", () => {
       expect(sent(h, "Page.captureScreenshot")).toHaveLength(1);
       // A capture with no clip goes out as it came.
       expect(sent(h, "Page.getLayoutMetrics")).toHaveLength(0);
-      expect(sent(h, "Page.startScreencast")).toHaveLength(0);
-      expect(sent(h, "Page.stopScreencast")).toHaveLength(0);
+      expect(sent(h, "Page.startScreencast")).toHaveLength(1);
+      expect(sent(h, "Page.stopScreencast")).toHaveLength(1);
+      expect(kickLines(log)).toHaveLength(0);
     } finally {
+      log.mockRestore();
       time.restore();
       h.connection.close();
     }
@@ -2084,7 +2110,7 @@ describe("screenshot kicks", () => {
     { name: "zoom 1", zoom: 1, popup: false, clip: CLIP },
     { name: "no zoom", zoom: undefined, popup: false, clip: CLIP },
   ])
-    test(`a clipped capture at ${shape.name} goes out after its session's layout metrics, with the clip in DIPs, and gets the kick`, async () => {
+    test(`a clipped capture at ${shape.name} goes out after its session's layout metrics, with the clip in DIPs, and is drawn`, async () => {
       const time = fakeTimeline();
       const h = await harness(false, time.clock);
       try {
@@ -2132,16 +2158,21 @@ describe("screenshot kicks", () => {
           ...params,
           clip: shape.clip,
         });
-        // The kick follows the capture.
+        // One screencast from the layout metrics to after the capture.
         await time.advanceTo(1_000);
         const starts = sent(h, "Page.startScreencast");
         expect(starts).toHaveLength(1);
         expect(fields(starts[0].params).sessionId).toBe(
           fields(captures[0].params).sessionId,
         );
+        expect(h.extension.messages.indexOf(starts[0])).toBeLessThan(
+          h.extension.messages.indexOf(metrics[0]),
+        );
         answer(h, captures[0], { result: { data: "capture" } });
         await shot;
         expect(reply(h, 8)?.result).toEqual({ data: "capture" });
+        await time.advanceTo(1_000 + LIFT_LINGER_MS);
+        expect(sent(h, "Page.startScreencast")).toHaveLength(1);
         expect(sent(h, "Page.stopScreencast")).toHaveLength(1);
         expect(h.connection.pendingCount(assignment)).toBe(0);
       } finally {
@@ -2173,7 +2204,9 @@ describe("screenshot kicks", () => {
       expect(reply(h, 9)?.result).toBeUndefined();
       await time.advanceTo(120_000);
       expect(sent(h, "Page.captureScreenshot")).toHaveLength(0);
-      expect(sent(h, "Page.startScreencast")).toHaveLength(0);
+      // Drawn for the layout metrics only.
+      expect(sent(h, "Page.startScreencast")).toHaveLength(1);
+      expect(sent(h, "Page.stopScreencast")).toHaveLength(1);
       expect(h.connection.pendingCount(assignment)).toBe(0);
     } finally {
       time.restore();
@@ -5848,7 +5881,11 @@ describe("a fault in one tab stays in that tab", () => {
     try {
       let refuse = true;
       h.extension.send = function (message: Fields) {
-        if (refuse && message.kind === "command") {
+        if (
+          refuse &&
+          message.kind === "command" &&
+          fields(message.params).method === "Runtime.evaluate"
+        ) {
           refuse = false;
           throw new Error("socket gone");
         }
@@ -6332,7 +6369,7 @@ describe("a command's second part needs its client live", () => {
       },
     },
   ])
-    test(`a clipped capture whose client ${change.name} while its layout metrics run ${change.sends ? "goes out with its kick" : "sends no capture and no kick"}`, async () => {
+    test(`a clipped capture whose client ${change.name} while its layout metrics run ${change.sends ? "goes out" : "sends no capture"}`, async () => {
       const time = fakeTimeline();
       const h = await sharedTab(time.clock);
       try {
@@ -6362,11 +6399,8 @@ describe("a command's second part needs its client live", () => {
         await time.flush();
         await time.advanceTo(1_000);
         grantLive(h);
-        expect({
-          captures: sent(h, "Page.captureScreenshot").length,
-          kicks: sent(h, "Page.startScreencast").length,
-        }).toEqual(
-          change.sends ? { captures: 1, kicks: 1 } : { captures: 0, kicks: 0 },
+        expect(sent(h, "Page.captureScreenshot")).toHaveLength(
+          change.sends ? 1 : 0,
         );
         if (change.sends)
           answer(h, sent(h, "Page.captureScreenshot")[0], { data: "x" });

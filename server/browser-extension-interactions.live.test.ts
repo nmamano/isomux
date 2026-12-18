@@ -4,7 +4,10 @@ import {
 } from "./test-support/raw-extension-chrome";
 import { openExtensionActionPopup } from "./test-support/extension-action-popup";
 import { test, expect, spyOn } from "bun:test";
-import { ExtensionConnection } from "./browser-extension-bridge";
+import {
+  ExtensionConnection,
+  LIFT_LINGER_MS,
+} from "./browser-extension-bridge";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -1553,8 +1556,8 @@ test.skipIf(process.env.ISOMUX_TEST_BROWSER_EXTENSION !== "1")(
           };
         });
         const readLog = async () => {
-          // A kick's stop goes out after the answer.
-          await Bun.sleep(300);
+          // The screencast stops LIFT_LINGER_MS after the last answer.
+          await Bun.sleep(LIFT_LINGER_MS + 300);
           return worker.evaluate(() => {
             const g = globalThis as unknown as {
               captureLog: {
@@ -1637,7 +1640,7 @@ test.skipIf(process.env.ISOMUX_TEST_BROWSER_EXTENSION !== "1")(
           join(dir, "window-after-hidden.ppm"),
         );
 
-        // The tab in front: a long full-page capture outlasts the kick delay.
+        // The tab in front: a long full-page capture.
         await setupPage.evaluate(() => scrollTo(0, 400));
         const visibleFull = ok(
           await act({ action: "screenshot", fullPage: true }),
@@ -1664,10 +1667,10 @@ test.skipIf(process.env.ISOMUX_TEST_BROWSER_EXTENSION !== "1")(
         expect(height(full.png!)).toBe(ROWS * ROW_PX);
         expect(height(visibleFull.png!)).toBe(ROWS * ROW_PX);
         expect({
-          // The enabling conditions: each capture needed a kick.
-          hiddenKicked: hidden.starts > 0 || hidden.captures > 2,
-          visibleKicked: visible.starts > 0 || visible.captures > 1,
-          // Every kick ends.
+          // The enabling conditions: each capture was drawn.
+          hiddenKicked: hidden.starts > 0,
+          visibleKicked: visible.starts > 0,
+          // Every screencast ends.
           hiddenStops: hidden.stops,
           visibleStops: visible.stops,
           hiddenMost: hidden.most,
