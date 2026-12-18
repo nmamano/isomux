@@ -1097,7 +1097,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
       addLogEntry(
         agentId,
         "system",
-        msgN("systemEntries.unsavedResent", back.length),
+        msgN("systemEntries.unsavedSentAgain", back.length),
       );
     }
     return back.length;

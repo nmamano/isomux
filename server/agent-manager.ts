@@ -6193,13 +6193,24 @@ export function createAgentManager(deps: ManagerDeps) {
     console.log(
       `[resume] agent ${agentId}: stored ${agentType} session ${sessionId} is ${state}; starting a new conversation${resent > 0 ? ` and sending its ${resent} message(s) again` : ""}`,
     );
-    if (resent > 0) noteUnsavedResent(agentId, resent);
+    if (resent > 0)
+      addLogEntry(
+        agentId,
+        "system",
+        msgN("systemEntries.unsavedResent", resent),
+      );
     else if (state === "missing")
       addLogEntry(agentId, "system", msg("systemEntries.sessionNotResumable"));
   }
 
+  // Messages a process took in a turn the engine never saved go back to the
+  // queue with no new conversation: the chat says they are sent again.
   function noteUnsavedResent(agentId: string, count: number): void {
-    addLogEntry(agentId, "system", msgN("systemEntries.unsavedResent", count));
+    addLogEntry(
+      agentId,
+      "system",
+      msgN("systemEntries.unsavedSentAgain", count),
+    );
   }
 
   // The session id a new session resumes, or null for a fresh one. Every

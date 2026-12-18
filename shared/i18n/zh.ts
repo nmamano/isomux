@@ -4286,6 +4286,10 @@ export const zh: Catalog = {
     "已开始新会话（原会话在保存前已结束）。Isomux 将重新发送 {count} 条消息。",
   "systemEntries.unsavedResent.other":
     "已开始新会话（原会话在保存前已结束）。Isomux 将重新发送 {count} 条消息。",
+  "systemEntries.unsavedSentAgain.one":
+    "上一轮在智能体将 {count} 条消息保存到对话之前就结束了。Isomux 将重新发送。",
+  "systemEntries.unsavedSentAgain.other":
+    "上一轮在智能体将 {count} 条消息保存到对话之前就结束了。Isomux 将重新发送。",
   "systemEntries.freshSessionBeforeFlush": "已在发送队列消息之前开始新会话。",
   "systemEntries.unsetModelFilled":
     "未设置模型。此智能体现在使用 {engine} 的默认模型 {model}。",

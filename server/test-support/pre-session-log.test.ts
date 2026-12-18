@@ -321,8 +321,9 @@ describe("after a restart with no session", () => {
   // A message the dead process accepted before it reported a session id is
   // sent again at boot. Its chat line is in the pre-session file, so the
   // restored chat already shows it: the resend writes no second line. RED on
-  // today's code: the line is a new one (another id). MUTANT: restore passing
-  // echoed=false for a no-id record (dies on the count).
+  // today's code: the line is a new one (another id). MUTANTS: restore passing
+  // echoed=false for a no-id record (dies on the count); the boot writing the
+  // fresh-session key for it (dies on the unsavedSentAgain count).
   it("a message sent again is in the chat once, as the line from before", async () => {
     const room = "room-pre-resend";
     const { fake: first } = backend({
@@ -363,6 +364,10 @@ describe("after a restart with no session", () => {
     expect(entriesWithKey(after, id, "systemEntries.previousInterrupted")).toBe(
       0,
     );
+    // Nothing was dropped, so the line says the message is sent again, not
+    // that a fresh session took the place of an old one (task 4ada973c).
+    expect(entriesWithKey(after, id, "systemEntries.unsavedSentAgain")).toBe(1);
+    expect(entriesWithKey(after, id, "systemEntries.unsavedResent")).toBe(0);
   });
 });
 

@@ -4804,6 +4804,10 @@ Cosas que puedes hacer por él:
     "Se inició una sesión nueva (la anterior terminó antes de guardarse). Isomux vuelve a enviar {count} mensaje.",
   "systemEntries.unsavedResent.other":
     "Se inició una sesión nueva (la anterior terminó antes de guardarse). Isomux vuelve a enviar {count} mensajes.",
+  "systemEntries.unsavedSentAgain.one":
+    "El último turno terminó antes de que el agente guardara {count} mensaje en su conversación. Isomux lo vuelve a enviar.",
+  "systemEntries.unsavedSentAgain.other":
+    "El último turno terminó antes de que el agente guardara {count} mensajes en su conversación. Isomux los vuelve a enviar.",
   "systemEntries.freshSessionBeforeFlush":
     "Se inició una sesión nueva antes de vaciar la cola de mensajes.",
   "systemEntries.unsetModelFilled":
