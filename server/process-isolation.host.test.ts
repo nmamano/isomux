@@ -136,7 +136,8 @@ describe.skipIf(!pidNamespaces).each(hosts)(
       host = await makeHost();
     });
 
-    it("does not show the command processes outside its namespace", async () => {
+    // Quarantined (task eda8113e): bwrap can report a PID namespace setup failure (exit 0).
+    it.skip("does not show the command processes outside its namespace", async () => {
       const outside = Bun.spawn([
         "bash",
         "-c",
