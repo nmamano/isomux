@@ -7,6 +7,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -33,9 +34,20 @@ beforeEach(() => {
   // STUB_FAIL_OUT and exits with STUB_FAIL_RC: a step that fails with a
   // given log. A build logs each --secret's id and the file's content, read
   // while the build runs, as BuildKit does.
+  // A docker call whose arguments match STUB_HANG_MATCH prints the file
+  // STUB_HANG_OUT and then hangs through a child sleep, as a docker client
+  // waits on its daemon: killing only the stub leaves the sleep. The stub
+  // records "<its pid> <sleep pid>" in hang-pids.
   stub(
     "docker",
-    `if [[ -n \${STUB_FAIL_MATCH:-} && "$*" =~ $STUB_FAIL_MATCH ]]; then
+    `if [[ -n \${STUB_HANG_MATCH:-} && "$*" =~ $STUB_HANG_MATCH ]]; then
+  [[ -z \${STUB_HANG_OUT:-} ]] || cat "$STUB_HANG_OUT"
+  sleep 30 >/dev/null 2>&1 &
+  echo "$$ $!" >> "${base}/hang-pids"
+  wait
+  exit 0
+fi
+if [[ -n \${STUB_FAIL_MATCH:-} && "$*" =~ $STUB_FAIL_MATCH ]]; then
   [[ -z \${STUB_FAIL_OUT:-} ]] || cat "$STUB_FAIL_OUT"
   exit "\${STUB_FAIL_RC:-1}"
 fi
@@ -87,10 +99,12 @@ fi
 d="\${@: -1}/deploy/kubernetes-latest"; mkdir -p "$d"; printf '#!/bin/sh\\n' > "$d/deploy.sh"; chmod +x "$d/deploy.sh"`,
   );
   // The Ubuntu archive probe. STUB_ARCHIVE=stalls answers as curl does when
-  // --max-time stops a slow download.
+  // --max-time stops a slow download; STUB_ARCHIVE=hangs hangs as the docker
+  // stub does for STUB_HANG_MATCH.
   stub(
     "curl",
     `if [[ $STUB_ARCHIVE == stalls ]]; then echo "curl: (28) Operation timed out" >&2; exit 28; fi
+if [[ $STUB_ARCHIVE == hangs ]]; then sleep 30 >/dev/null 2>&1 & echo "$$ $!" >> "${base}/hang-pids"; wait; exit 0; fi
 echo "2000000 bytes in 0.5s from 192.0.2.1: \${@: -1}"`,
   );
   // deploy/container/build.sh exports the source with python3 first.
@@ -950,4 +964,250 @@ describe("run.sh failure cause", () => {
     expect(r.code, r.out).toBe(0);
     expect(r.causes).toEqual([]);
   }, 60_000);
+});
+
+// Task 95430591: CI's ceiling SIGKILLs run.sh, so a step stalled in a slow
+// apt download got no cause and no retry. With SMOKE_DEADLINE_SECONDS, run.sh
+// stops the running step itself, classifies it and cleans up. Each run starts
+// in a session of its own (detached), and nothing in it starts another: a
+// process still in that session after run.sh exits was left behind.
+describe("run.sh step deadline", () => {
+  // The session of a process, from /proc/<pid>/stat, or undefined for a
+  // zombie (a killed process init has not reaped yet) or a process gone.
+  const sessionOf = (pid: number | string) => {
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+      // Fields after the command name: state ppid pgrp session ...
+      const [state, , , session] = stat
+        .slice(stat.lastIndexOf(")") + 2)
+        .split(" ");
+      return state === "Z" ? undefined : Number(session);
+    } catch {
+      return undefined;
+    }
+  };
+
+  // The live processes of the session, other than its leader.
+  const inSession = (session: number) =>
+    readdirSync("/proc")
+      .filter((entry) => /^\d+$/.test(entry) && Number(entry) !== session)
+      .filter((entry) => sessionOf(entry) === session)
+      .map(Number);
+
+  // A killed process is reaped by init a moment later: poll briefly. Each
+  // left process as "<pid> <command line>".
+  const leftovers = async (session: number) => {
+    const until = Date.now() + 3_000;
+    let left = inSession(session);
+    while (left.length > 0 && Date.now() < until) {
+      await Bun.sleep(50);
+      left = inSession(session);
+    }
+    return left.map((pid) => {
+      try {
+        const argv = readFileSync(`/proc/${pid}/cmdline`, "utf8");
+        return `${pid} ${argv.split("\0").join(" ").trim()}`;
+      } catch {
+        return `${pid} (gone)`;
+      }
+    });
+  };
+
+  const hangPids = () => {
+    const file = join(base, "hang-pids");
+    return existsSync(file)
+      ? readFileSync(file, "utf8").split(/\s+/).filter(Boolean).map(Number)
+      : [];
+  };
+
+  const killAll = (session: number) => {
+    for (const pid of inSession(session)) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // Already gone.
+      }
+    }
+  };
+
+  const spawnRun = (path: string, env: Record<string, string>) => {
+    const child = Bun.spawn(["bash", RUN_SH, path], {
+      env: {
+        ...process.env,
+        ...env,
+        PATH: `${base}:${process.env.PATH}`,
+        STUB_MODE: "passes",
+        SMOKE_LOG_DIR: join(base, "logs"),
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+      detached: true,
+    });
+    // The enabling condition of the leftover check: run.sh leads its session.
+    expect(sessionOf(child.pid)).toBe(child.pid);
+    return { child, session: child.pid };
+  };
+
+  // run.sh to its end, or SIGKILLed with its group after boundMs (a run that
+  // does not stop its hung step: the stubs hang for 30 s).
+  async function runWithin(
+    path: string,
+    env: Record<string, string>,
+    boundMs = 15_000,
+  ) {
+    const { child, session } = spawnRun(path, env);
+    const started = performance.now();
+    const bound = setTimeout(() => {
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {
+        // Already gone.
+      }
+    }, boundMs);
+    try {
+      const [stdout, stderr] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+      ]);
+      const code = await child.exited;
+      const ms = performance.now() - started;
+      const out = stdout + stderr;
+      const left = await leftovers(session);
+      return {
+        code,
+        out,
+        ms,
+        left,
+        calls: readFileSync(join(base, "calls.log"), "utf8"),
+        causes: out
+          .split("\n")
+          .map((l) => /^\[smoke:[^\]]+\] cause: (\w+) \(/.exec(l)?.[1])
+          .filter((c) => c !== undefined),
+      };
+    } finally {
+      clearTimeout(bound);
+      killAll(session);
+    }
+  }
+
+  const hangOut = (lines: string[]) => {
+    const file = join(base, "hang-out.txt");
+    writeFileSync(file, `${lines.join("\n")}\n`);
+    return file;
+  };
+
+  // The enabling condition of a stopped step: the stub hung, with a child.
+  const hung = () => {
+    const pids = hangPids();
+    expect(pids.length).toBeGreaterThanOrEqual(2);
+    return pids;
+  };
+
+  it("stops a box image build stalled in an apt download at the deadline as network, and cleans up", async () => {
+    const r = await runWithin("installer-gate", {
+      SMOKE_DEADLINE_SECONDS: "3",
+      STUB_HANG_MATCH: "^build ",
+      // BuildKit's plain progress prefixes each line of the RUN; apt's last
+      // fetch line is followed by an empty line.
+      STUB_HANG_OUT: hangOut([
+        "#7 [2/3] RUN --mount=type=secret,id=apt-order apt-get install -y git",
+        "#7 11.92 Get:12 http://mirrors.edge.kernel.org/ubuntu noble-updates/main amd64 git-man all 1:2.43.0-1ubuntu7.3 [1100 kB]",
+        "",
+      ]),
+    });
+    hung();
+    expect(r.out).toMatch(/FAIL at step box-image /);
+    expect(r.code, r.out).toBe(75);
+    expect(r.causes).toEqual(["network"]);
+    // run.sh's own cleanup ran, and nothing of the step is left.
+    expect(r.calls).toMatch(/^docker rm -f isomux-smoke-installer-gate-/m);
+    expect(r.left).toEqual([]);
+  }, 30_000);
+
+  it("counts apt's other fetch lines in the install step as network", async () => {
+    const r = await runWithin("installer-gate", {
+      SMOKE_DEADLINE_SECONDS: "3",
+      STUB_HANG_MATCH: String.raw`bash /root/install\.sh$`,
+      STUB_HANG_OUT: hangOut([
+        "[isomux-install] --- step: packages",
+        "Hit:1 http://archive.ubuntu.com/ubuntu noble InRelease",
+      ]),
+    });
+    hung();
+    expect(r.out).toMatch(/FAIL at step install /);
+    expect(r.code, r.out).toBe(75);
+    expect(r.causes).toEqual(["network"]);
+    expect(r.left).toEqual([]);
+  }, 30_000);
+
+  it("stops a hung step run by a shell function as product when its log shows no download", async () => {
+    // The archive probe is a function of run.sh; its curl hangs.
+    const r = await runWithin("installer-gate", {
+      SMOKE_DEADLINE_SECONDS: "3",
+      STUB_ARCHIVE: "hangs",
+    });
+    hung();
+    expect(r.out).toMatch(/FAIL at step ubuntu-archive /);
+    expect(r.code, r.out).toBe(1);
+    expect(r.causes).toEqual(["product"]);
+    expect(r.calls).toMatch(/^docker rm -f isomux-smoke-installer-gate-/m);
+    expect(r.left).toEqual([]);
+  }, 30_000);
+
+  it("keeps a non-apt last line at the deadline as product", async () => {
+    const r = await runWithin("installer-gate", {
+      SMOKE_DEADLINE_SECONDS: "3",
+      STUB_HANG_MATCH: "^build ",
+      STUB_HANG_OUT: hangOut([
+        "#7 [2/3] RUN --mount=type=secret,id=apt-order apt-get install -y git",
+        "#7 11.92 Setting up git-man (1:2.43.0-1ubuntu7.3) ...",
+      ]),
+    });
+    hung();
+    expect(r.out).toMatch(/FAIL at step box-image /);
+    expect(r.code, r.out).toBe(1);
+    expect(r.causes).toEqual(["product"]);
+    expect(r.left).toEqual([]);
+  }, 30_000);
+
+  it("leaves a run that ends before its deadline alone, with nothing behind", async () => {
+    const r = await runWithin("installer-gate", {
+      SMOKE_DEADLINE_SECONDS: "60",
+    });
+    expect(r.code, r.out).toBe(0);
+    expect(r.causes).toEqual([]);
+    expect(r.ms).toBeLessThan(20_000);
+    expect(r.left).toEqual([]);
+  }, 30_000);
+
+  it("stops the running step and cleans up when run.sh gets SIGTERM", async () => {
+    const { child, session } = spawnRun("installer-gate", {
+      STUB_HANG_MATCH: "^build ",
+    });
+    try {
+      const until = Date.now() + 10_000;
+      while (hangPids().length < 2 && Date.now() < until) await Bun.sleep(50);
+      const pids = hung();
+      // The instrument sees the hung step's processes while they run.
+      expect(inSession(session)).toEqual(expect.arrayContaining(pids));
+      process.kill(child.pid, "SIGTERM");
+      const code = await Promise.race([
+        child.exited,
+        Bun.sleep(10_000).then(() => "still running"),
+      ]);
+      expect(code).toBe(143);
+      expect(readFileSync(join(base, "calls.log"), "utf8")).toMatch(
+        /^docker rm -f isomux-smoke-installer-gate-/m,
+      );
+      expect(await leftovers(session)).toEqual([]);
+    } finally {
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {
+        // Already gone.
+      }
+      killAll(session);
+      await child.exited;
+    }
+  }, 30_000);
 });

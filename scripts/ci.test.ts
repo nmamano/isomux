@@ -19,6 +19,7 @@ import {
   killStage,
   printSummary,
   runPipeline,
+  stages,
 } from "./ci";
 import { MAX_WORKERS, STALL_LINE, stallLine, workerCount } from "./test-shards";
 
@@ -169,6 +170,27 @@ it("returns 124 and reports an empty log even when the child exit notification n
     .join("\n");
   expect(printed).toContain(result.reason);
 }, 15_000);
+
+// Task 95430591: a ceiling kill is a SIGKILL that leaves no cause and is not
+// retried. run.sh stops its own step at a deadline below the ceiling, so a
+// stalled apt download gets its network cause and the stage's retry.
+it("gives the install smoke run a deadline of its own below the stage ceiling", () => {
+  const smoke = stages.find((stage) => stage.name === "install smoke");
+  const deadlines = (smoke?.command ?? [])
+    .map((arg) => /^SMOKE_DEADLINE_SECONDS=(\d+)$/.exec(arg)?.[1])
+    .filter((value) => value !== undefined)
+    .map(Number);
+  expect(deadlines).toHaveLength(1);
+  expect(deadlines[0]).toBeGreaterThan(0);
+  expect(deadlines[0]! * 1_000).toBeLessThan(ceilingFor("install smoke")!);
+  // The setting reaches run.sh as an environment word of env(1), before it.
+  const command = smoke?.command ?? [];
+  expect(command[0]).toBe("env");
+  expect(
+    command.findIndex((arg) => arg.startsWith("SMOKE_DEADLINE_SECONDS=")),
+  ).toBeLessThan(command.indexOf("scripts/install-smoke/run.sh"));
+  expect(command).toContain("scripts/install-smoke/run.sh");
+});
 
 it("selects real ceilings only for the test stages and applies them by default", async () => {
   expect(ceilingFor("bun test")).toBe(BUN_TEST_CEILING_MS);

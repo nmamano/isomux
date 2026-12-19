@@ -39,9 +39,16 @@
 # makes and the installer's box image, so that whoever started it can remove
 # them when this script is killed before its own cleanup (scripts/ci-remote.sh
 # does). SMOKE_HEARTBEAT_SECONDS sets how often a running step reports its
-# progress (default 20).
+# progress (default 20). SMOKE_DEADLINE_SECONDS (CI sets it below its own
+# wall-clock limit) stops the step that runs when that many seconds have passed
+# since the start, and gives it a cause like any failed step: network when its
+# log ends in an apt fetch line, else vm or product as below. The commands that
+# run outside a step (docker cp, git show) have no deadline.
 set -Eeuo pipefail
 cd "$(dirname "$0")/../.."
+
+# The time in whole seconds since the epoch.
+now() { printf '%(%s)T\n' -1; }
 
 usage() {
   echo "usage: scripts/install-smoke/run.sh manual|installer|installer-gate|hosted|container|kubernetes [REVISION]" >&2
@@ -51,6 +58,15 @@ usage() {
 path=$1
 case $path in manual | installer | installer-gate | hosted | container | kubernetes) ;; *) usage ;; esac
 sha=$(git rev-parse --verify "${2:-HEAD}^{commit}")
+
+deadline_at=""
+if [[ -n ${SMOKE_DEADLINE_SECONDS:-} ]]; then
+  [[ $SMOKE_DEADLINE_SECONDS =~ ^[1-9][0-9]*$ ]] || {
+    echo "SMOKE_DEADLINE_SECONDS must be a whole number of seconds, not: $SMOKE_DEADLINE_SECONDS" >&2
+    exit 2
+  }
+  deadline_at=$(($(now) + SMOKE_DEADLINE_SECONDS))
+fi
 
 suffix=$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
 name=isomux-smoke-$path-$suffix
@@ -63,6 +79,7 @@ images=()
 check_set=()
 labels=()
 beat=""
+step_pid=""
 [[ -z ${SMOKE_DOCKER_LABEL:-} ]] || labels=(--label "$SMOKE_DOCKER_LABEL")
 [[ ${SMOKE_FREE_AGENT:-} != 1 ]] || check_set=(--free-agent)
 # A tag other than latest: Kubernetes would try to pull a :latest image.
@@ -80,6 +97,8 @@ log() { printf '[smoke:%s] %s\n' "$path" "$*"; }
 
 cleanup() {
   stop_heartbeat
+  # A signal ends this script while a step runs in the background: stop it.
+  [[ -z $step_pid ]] || kill_tree "$step_pid"
   docker rm -f "$name" >/dev/null 2>&1 || true
   docker volume rm "$name-data" >/dev/null 2>&1 || true
   if [[ $path == kubernetes ]] && created_cluster; then "${k8s[@]}" down >/dev/null 2>&1 || true; fi
@@ -103,20 +122,66 @@ office_log() {
   esac
 }
 
-# Every SMOKE_HEARTBEAT_SECONDS (default 20) while a step runs: its time so
-# far and the last line of its log. CI's wall-clock limit kills this script
-# with SIGKILL, so no trap can report the step's log; the last of these lines
-# is then what CI shows.
+# kill_tree PID: SIGKILL PID and all its descendants. The walk stops each
+# process as it reaches it, so that none can fork, or lose its children to
+# init, before the walk has listed them.
+kill_tree() {
+  local todo=("$1") frozen=() pid child
+  while ((${#todo[@]} > 0)); do
+    pid=${todo[0]}
+    todo=("${todo[@]:1}")
+    kill -STOP "$pid" 2>/dev/null || continue
+    frozen+=("$pid")
+    for child in $(pgrep -P "$pid"); do todo+=("$child"); done
+  done
+  ((${#frozen[@]} == 0)) || kill -KILL "${frozen[@]}" 2>/dev/null || true
+}
+
+# heartbeat STEP STARTED PID END: while a step runs, every
+# SMOKE_HEARTBEAT_SECONDS (default 20) its time so far and the last line of
+# its log. At END (epoch seconds; empty for no deadline) it marks the step as
+# stopped at the deadline and kills PID, the step's command, with its
+# descendants. CI's wall-clock limit kills this script with SIGKILL, so no
+# trap can report the step's log; the last of these lines is then what CI
+# shows.
 # The sleep runs in the background and gets no stdout: an orphaned sleep would
 # hold the caller's pipe open after this script exits.
+# No nap may outlive the heartbeat. stop_heartbeat's TERM can come before
+# $nap holds the new nap's pid: the trap sets a flag, which the loop reads
+# after each start of a nap. A nap gets SIGKILL: a TERM can reach the forked
+# child before it runs sleep, while it still holds this shell's trap, and be
+# lost. The loop runs no command substitution: in bash 5.2, a trap that fires
+# while one is parsed fails with a syntax error, and the TERM is lost.
 heartbeat() {
-  local step=$1 started=$2 last nap=""
-  trap 'kill "$nap" 2>/dev/null || true; exit 0' TERM
+  local step=$1 started=$2 pid=$3 end=$4 last nap="" seconds stop="" t
+  trap 'stop=1; [[ -z $nap ]] || kill -KILL "$nap" 2>/dev/null || true' TERM
   while :; do
-    sleep "${SMOKE_HEARTBEAT_SECONDS:-20}" >/dev/null 2>&1 &
+    [[ -z $stop ]] || exit 0
+    seconds=${SMOKE_HEARTBEAT_SECONDS:-20}
+    if [[ -n $end ]]; then
+      printf -v t '%(%s)T' -1
+      if ((t >= end)); then
+        # stop_heartbeat waits for the kill to end, not cut it short.
+        trap '' TERM
+        : >"$work/deadline"
+        kill_tree "$pid"
+        exit 0
+      fi
+      ((end - t >= seconds)) || seconds=$((end - t))
+    fi
+    sleep "$seconds" >/dev/null 2>&1 &
     nap=$!
-    wait "$nap"
-    last=$(tail -n 1 "$logs/$step.log" 2>/dev/null | tr -d '\r' | cut -c1-200) || last=""
+    if [[ -n $stop ]]; then
+      kill -KILL "$nap" 2>/dev/null || true
+      exit 0
+    fi
+    wait "$nap" || true
+    nap=""
+    [[ -z $stop ]] || exit 0
+    printf -v t '%(%s)T' -1
+    [[ -z $end ]] || ((t < end)) || continue
+    { tail -n 1 "$logs/$step.log" | tr -d '\r' | cut -c1-200; } >"$work/beat-line" 2>/dev/null || true
+    IFS= read -r last <"$work/beat-line" || last=""
     log "step $step still running ($((SECONDS - started))s); last log line: ${last:-(none)}"
   done
 }
@@ -129,33 +194,47 @@ stop_heartbeat() {
 }
 
 # step NAME COMMAND...: run COMMAND with its output in $logs/NAME.log.
+# COMMAND runs in a background subshell, so that the heartbeat can stop it at
+# the deadline: a step function cannot set this script's variables (hand a
+# value back in a file under $work). In it, errexit is off as in any `||`
+# list, and stdin stays this script's (bash gives a background job
+# /dev/null).
 step() {
-  local step=$1 started=$SECONDS rc=0
+  local step=$1 started=$SECONDS rc=0 stopped=""
   shift
   log "step $step"
   : >"$logs/$step.log"
-  heartbeat "$step" "$started" &
+  rm -f "$work/deadline"
+  { "$@" || exit $?; } >"$logs/$step.log" 2>&1 0<&0 &
+  step_pid=$!
+  heartbeat "$step" "$started" "$step_pid" "$deadline_at" &
   beat=$!
-  "$@" >"$logs/$step.log" 2>&1 || rc=$?
+  wait "$step_pid" || rc=$?
+  step_pid=""
   stop_heartbeat
   if ((rc == 0)); then
     log "PASS $step ($((SECONDS - started))s)"
     return 0
   fi
-  log "FAIL at step $step (exit $rc). End of $logs/$step.log:"
+  [[ ! -e $work/deadline ]] || stopped=deadline
+  if [[ -n $stopped ]]; then
+    log "FAIL at step $step (stopped at the ${SMOKE_DEADLINE_SECONDS}s deadline). End of $logs/$step.log:"
+  else
+    log "FAIL at step $step (exit $rc). End of $logs/$step.log:"
+  fi
   tail -n 40 "$logs/$step.log" | sed 's/^/    /'
   if [[ $step == office-checks || $step == cluster ]]; then
     log "End of the office log:"
     office_log 2>&1 | tail -n 60 | sed 's/^/    /' || true
   fi
   local cause
-  cause=$(failure_cause "$step" "$logs/$step.log")
+  cause=$(failure_cause "$step" "$logs/$step.log" $stopped)
   log "cause: $cause"
   [[ $cause == product* ]] || exit 75
   exit 1
 }
 
-# failure_cause STEP LOG: the cause class of a failed step and its sign, as
+# failure_cause STEP LOG [deadline]: the cause class of a failed step and its sign, as
 # "<class> (<sign>)". CI runs the stage once more for network and vm (exit
 # 75), never for product (exit 1). The command's own exit code plays no part.
 #   vm       a step that runs before any isomux code (the box, the local
@@ -172,8 +251,11 @@ step() {
 # install.sh prints its advice also for a failure it survives. A survived
 # network failure and a product failure in the same installer step still
 # read as network.
+# A step stopped at the deadline (third argument) is vm by the two vm rules,
+# else network when its last line is an apt fetch line (apt still working on
+# a mirror), else product.
 failure_cause() {
-  local step=$1 file=$2 sign section
+  local step=$1 file=$2 at_deadline=${3:-} sign section last
   case $step in
     machine | boot | ssh | serve-revision)
       echo "vm (step $step runs before any isomux code)"
@@ -183,6 +265,15 @@ failure_cause() {
   sign=$(grep -m1 -E 'Cannot connect to the Docker daemon|[Nn]o space left on device' "$file") || sign=""
   if [[ -n $sign ]]; then
     echo "vm (${sign:0:200})"
+    return
+  fi
+  if [[ -n $at_deadline ]]; then
+    last=$(tr -d '\r' <"$file" | grep -v '^[[:space:]]*$' | tail -n 1) || last=""
+    if grep -qE '(Get|Hit|Ign|Err):[0-9]+ https?://' <<<"$last"; then
+      echo "network (an apt download still running at the deadline: ${last:0:200})"
+    else
+      echo "product (step $step still running at the deadline; last log line: ${last:0:200})"
+    fi
     return
   fi
   section=$(awk '/\[isomux-install\] --- step:/ { n = 0; next } { line[++n] = $0 }
@@ -355,21 +446,24 @@ installer_packages() {
 # network gives the box no IPv6. A stalled archive is a warning, not a
 # failure: the box then puts the fallback mirror first (apt_order).
 apt_order=archive
+# The order goes to $work/apt-order: a step cannot set apt_order itself.
 ubuntu_archive() {
-  local url
+  local url order=archive
   for url in http://archive.ubuntu.com/ubuntu/dists/noble-updates/main/binary-amd64/Packages.gz \
     http://security.ubuntu.com/ubuntu/dists/noble-security/main/binary-amd64/Packages.gz; do
     if ! curl -4 -fsS -o /dev/null --max-time 15 \
       -w "%{size_download} bytes in %{time_total}s from %{remote_ip}: $url\n" "$url"; then
       echo "warning: the Ubuntu archive did not send $url within 15 s, so the box's apt puts its fallback mirror first. This is outside isomux."
-      apt_order=fallback
+      order=fallback
     fi
   done
+  printf '%s\n' "$order" >"$work/apt-order"
 }
 
 # The probe's step. Its warnings go to run.sh's own output, which CI keeps.
 ubuntu_archive_step() {
   step ubuntu-archive ubuntu_archive
+  apt_order=$(cat "$work/apt-order")
   if [[ $apt_order != archive ]]; then
     grep -F 'warning:' "$logs/ubuntu-archive.log" | sed "s/^/[smoke:$path] /" || true
   fi
@@ -378,9 +472,8 @@ ubuntu_archive_step() {
 installer() {
   images+=("$name-box")
   ubuntu_archive_step
-  # The mirror order goes in as a build secret, which is not part of the
-  # layer cache key (box.Dockerfile says why).
-  printf '%s\n' "$apt_order" >"$work/apt-order"
+  # The mirror order (in $work/apt-order) goes in as a build secret, which is
+  # not part of the layer cache key (box.Dockerfile says why).
   local packages=(--secret "id=apt-order,src=$work/apt-order")
   if [[ $path == installer-gate ]]; then
     step packages-list installer_packages

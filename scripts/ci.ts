@@ -61,6 +61,19 @@ type Stage = {
   retryOnExit?: number;
 };
 
+// Twice a measured install smoke stage with a cold box image (the image
+// layer of apt packages rebuilt, as after a package list change): 174s on an
+// idle remote on 2026-11-07, /tmp/t-d5249443/gate1.log there. With the layer
+// cached, the stage took 96.70s in a full ci:remote run on 2026-11-07,
+// /tmp/t-d5249443/ci.log (load average 6.68 at the end).
+const INSTALL_SMOKE_CEILING_MS = 2 * 174_000;
+// run.sh stops its own running step this long before the ceiling, so that a
+// step stalled in a slow apt download gets its network cause and the retry:
+// a ceiling kill is a SIGKILL, which leaves no cause (task 95430591). The 30 s
+// are for run.sh's report and cleanup after the stop; if they overrun, the
+// ceiling kills the run as before and the stage reads "cause: timeout".
+const INSTALL_SMOKE_DEADLINE_S = INSTALL_SMOKE_CEILING_MS / 1_000 - 30;
+
 export const stages: Stage[] = [
   { name: "format:check", command: ["bun", "run", "format:check"] },
   // scripts/lint.ts sets ESLint's heap cap, and fails a lint whose last ESLint
@@ -100,10 +113,18 @@ export const stages: Stage[] = [
   // d5249443).
   {
     name: "install smoke",
-    command: ["bash", "scripts/install-smoke/run.sh", "installer-gate", "HEAD"],
+    command: [
+      "env",
+      `SMOKE_DEADLINE_SECONDS=${INSTALL_SMOKE_DEADLINE_S}`,
+      "bash",
+      "scripts/install-smoke/run.sh",
+      "installer-gate",
+      "HEAD",
+    ],
     // run.sh exits 75 when a step failed on the network or the box, not on
     // isomux (its "cause:" line says which); a product failure exits 1 and
     // a wall-clock kill has no cause, so neither runs again (task d381f3e2).
+    // A step at run.sh's own deadline gets a cause like any failed step.
     retryOnExit: 75,
   },
   // The properties of the policy core's Cedar rules (server/policy/proofs.ts),
@@ -122,12 +143,6 @@ export const BUN_TEST_CEILING_MS = 2 * 1_153_470;
 // Twice a measured `bun run test:opencode:ci`: 132.02s on 2026-10-19,
 // /tmp/t-feafdecb/ceil.log (load average 1.26 at the start).
 const OPENCODE_LIVE_CEILING_MS = 2 * 132_020;
-// Twice a measured install smoke stage with a cold box image (the image
-// layer of apt packages rebuilt, as after a package list change): 174s on an
-// idle remote on 2026-11-07, /tmp/t-d5249443/gate1.log there. With the layer
-// cached, the stage took 96.70s in a full ci:remote run on 2026-11-07,
-// /tmp/t-d5249443/ci.log (load average 6.68 at the end).
-const INSTALL_SMOKE_CEILING_MS = 2 * 174_000;
 // The audit stage asks the npm registry twice: under a second each on
 // 2026-11-08 (/tmp/t-c33cb42f/ar.log). The limit only stops a registry that
 // does not answer from holding CI open.
