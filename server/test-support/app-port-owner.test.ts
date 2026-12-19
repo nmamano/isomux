@@ -535,24 +535,27 @@ describe("describePortHolders", () => {
   });
 
   // The real kernel, the real /proc: the case of the 12-07 restore, a
-  // process outside the app that listens on its port. This process holds a
-  // listener of its own on another port, and its pid is lower than the
-  // child's, so a holder found by "has a socket" names the wrong process.
+  // process outside the app that listens on its port. Two children of this
+  // uid listen, each on its own port. The one with the lower pid is the
+  // decoy, so some lower pid of this uid always holds a socket, and a holder
+  // found by "has a socket" names the wrong process. Pids wrap, so the
+  // target is picked by pid, never by spawn order.
   it("names a real listener in another process by its pid and name", async () => {
-    const decoy = Bun.listen({
+    const own = Bun.listen({
       hostname: "127.0.0.1",
       port: 0,
       socket: { data() {} },
     });
-    const child = Bun.spawn(
-      [
-        process.execPath,
-        "-e",
-        "const s = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } }); console.log(s.port); setInterval(() => {}, 1000);",
-      ],
-      { stdout: "pipe", stderr: "ignore" },
-    );
-    try {
+    const spawnListener = () =>
+      Bun.spawn(
+        [
+          process.execPath,
+          "-e",
+          "const s = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } }); console.log(s.port); setInterval(() => {}, 1000);",
+        ],
+        { stdout: "pipe", stderr: "ignore" },
+      );
+    const portOf = async (child: ReturnType<typeof spawnListener>) => {
       const reader = child.stdout.getReader();
       let out = "";
       while (!out.includes("\n")) {
@@ -561,22 +564,46 @@ describe("describePortHolders", () => {
         out += new TextDecoder().decode(value);
       }
       reader.releaseLock();
-      const port = Number(out.trim());
-      expect(port).toBeGreaterThan(0);
-      expect(process.pid < child.pid).toBe(true);
-      const comm = readFileSync(`/proc/${child.pid}/comm`, "utf8").trim();
-      const sentence = describePortHolders([{ name: "late", port }]).get(
-        "late",
+      return Number(out.trim());
+    };
+    const children = [spawnListener(), spawnListener()];
+    try {
+      const ports = await Promise.all(children.map(portOf));
+      const [decoy, target] = children
+        .map((child, i) => ({ pid: child.pid, port: ports[i] }))
+        .sort((a, b) => a.pid - b.pid);
+      expect([decoy.port > 0, target.port > 0]).toEqual([true, true]);
+      // The decoy holds a listener of this uid: the condition that makes a
+      // "has a socket" holder wrong. Read from the kernel, not through the
+      // scan under test.
+      const decoyRow = (readListeners() ?? []).find(
+        (row) => row.port === decoy.port,
       );
+      const decoySockets = readdirSync(`/proc/${decoy.pid}/fd`).map((fd) => {
+        try {
+          return readlinkSync(`/proc/${decoy.pid}/fd/${fd}`);
+        } catch {
+          return "";
+        }
+      });
       expect([
-        named(sentence, child.pid),
+        decoyRow?.uid,
+        decoySockets.includes(`socket:[${decoyRow?.inode}]`),
+      ]).toEqual([process.getuid!(), true]);
+      const comm = readFileSync(`/proc/${target.pid}/comm`, "utf8").trim();
+      const sentence = describePortHolders([
+        { name: "late", port: target.port },
+      ]).get("late");
+      expect([
+        named(sentence, target.pid),
+        named(sentence, decoy.pid),
         named(sentence, process.pid),
-      ]).toEqual([true, false]);
+      ]).toEqual([true, false, false]);
       expect(sentence).toContain(comm);
     } finally {
-      child.kill();
-      await child.exited;
-      decoy.stop(true);
+      for (const child of children) child.kill();
+      await Promise.all(children.map((child) => child.exited));
+      own.stop(true);
     }
   });
 });
