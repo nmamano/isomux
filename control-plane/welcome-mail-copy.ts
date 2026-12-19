@@ -104,7 +104,7 @@ Nil`,
     subject: "One Inbox for every decision",
     body: `When agents need you (a decision, an answer, a step only you can take), they open an ask in your Inbox instead of waiting in a chat.
 
-I built the Inbox because I run all my projects from my Isomux office, and things were falling through the cracks. Now, I ask my agents to send everything they need from me there; I call it the "Decision Feed". For urgent asks, agents even send me notifications.
+I built the Inbox because I run all my projects from my Isomux office, and things were falling through the cracks. Now, I ask my agents to send everything they need from me there; I call it the "Decision Inbox". For urgent asks, agents even send me notifications.
 
 That's the last tip! You can find them all at https://isomux.com/hosted-welcome.
 
