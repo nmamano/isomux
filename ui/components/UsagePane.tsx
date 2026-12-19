@@ -263,7 +263,7 @@ function UsageTable({
       {note && <p style={noteStyle}>{note}</p>}
       <div style={{ overflowX: "auto" }}>
         <table style={tableStyle}>
-          <NumberColumns count={6} />
+          <NumberColumns widths={BUCKET_WIDTHS} />
           <thead>
             <tr>
               <th style={leftHead}>{firstHeader}</th>
@@ -281,6 +281,7 @@ function UsageTable({
                 <td
                   {...(row.identityData ? noTranslate() : {})}
                   style={leftCell}
+                  title={rowTitle(row)}
                 >
                   <RowLabel row={row} />
                 </td>
@@ -308,7 +309,7 @@ function LifetimeTable({
       <h4 style={heading}>{title}</h4>
       <div style={{ overflowX: "auto" }}>
         <table style={tableStyle}>
-          <NumberColumns count={3} />
+          <NumberColumns widths={BUCKET_WIDTHS.slice(3)} />
           <thead>
             <tr>
               <th style={leftHead}>{t("common.schedule")}</th>
@@ -320,7 +321,7 @@ function LifetimeTable({
           <tbody>
             {rows.map((row) => (
               <tr key={row.key}>
-                <td style={leftCell}>
+                <td style={leftCell} title={rowTitle(row)}>
                   <RowLabel row={row} />
                 </td>
                 <BucketCells bucket={row.lifetime} />
@@ -382,6 +383,14 @@ function SplitTables({ rows, total }: { rows: SplitRow[]; total: SplitRow }) {
         title={t("settings.usage.officeCalls")}
         note={t("settings.usage.officeCallsNote")}
         heads={callHeads}
+        widths={[
+          NUMBER_COLUMN_WIDTH,
+          NUMBER_COLUMN_WIDTH,
+          NUMBER_COLUMN_WIDTH,
+          NUMBER_COLUMN_WIDTH,
+          WIDE_COLUMN_WIDTH,
+          WIDE_COLUMN_WIDTH,
+        ]}
         rows={all}
         cells={callCells}
       />
@@ -389,6 +398,7 @@ function SplitTables({ rows, total }: { rows: SplitRow[]; total: SplitRow }) {
         title={t("settings.usage.startedBy")}
         note={t("settings.usage.startedByNote")}
         heads={starterHeads}
+        widths={starterHeads.map(() => NUMBER_COLUMN_WIDTH)}
         rows={all}
         cells={starterCells}
       />
@@ -400,12 +410,14 @@ function SplitTable({
   title,
   note,
   heads,
+  widths,
   rows,
   cells,
 }: {
   title: string;
   note: string;
   heads: string[];
+  widths: number[];
   rows: SplitRow[];
   cells: (split: UsageSplitWire) => string[];
 }) {
@@ -416,7 +428,7 @@ function SplitTable({
       <p style={noteStyle}>{note}</p>
       <div style={{ overflowX: "auto" }}>
         <table style={tableStyle}>
-          <NumberColumns count={heads.length} />
+          <NumberColumns widths={widths} />
           <thead>
             <tr>
               <th style={leftHead}>{t("common.agent")}</th>
@@ -433,6 +445,7 @@ function SplitTable({
                 <td
                   {...(row.identityData ? noTranslate() : {})}
                   style={leftCell}
+                  title={rowTitle(row)}
                 >
                   <RowLabel row={row} />
                 </td>
@@ -455,20 +468,39 @@ function SplitTable({
   );
 }
 
-// The number columns keep one width, so the name column does not take a new
-// share of the table when the names arrive (task 69c5f413).
-function NumberColumns({ count }: { count: number }) {
+// Fixed widths (tableStyle is a fixed layout), so no column moves when the
+// names and numbers arrive (tasks 69c5f413, daa9e1c2): the name column takes
+// the rest of the table, and a long name ends in an ellipsis.
+function NumberColumns({ widths }: { widths: number[] }) {
   return (
     <colgroup>
       <col />
-      {Array.from({ length: count }, (_, i) => (
-        <col key={i} style={{ width: NUMBER_COLUMN_WIDTH }} />
+      {widths.map((width, i) => (
+        <col key={i} style={{ width }} />
       ))}
     </colgroup>
   );
 }
 
-const NUMBER_COLUMN_WIDTH = 80;
+// A wide column holds a cache hit after an input count, or a long English
+// header; a header still too long in another language wraps.
+const NUMBER_COLUMN_WIDTH = 72;
+const WIDE_COLUMN_WIDTH = 96;
+// In, out and cost for the session, then for the lifetime.
+const BUCKET_WIDTHS = [
+  WIDE_COLUMN_WIDTH,
+  NUMBER_COLUMN_WIDTH,
+  NUMBER_COLUMN_WIDTH,
+  WIDE_COLUMN_WIDTH,
+  NUMBER_COLUMN_WIDTH,
+  NUMBER_COLUMN_WIDTH,
+];
+
+// The full name on hover, for a name the ellipsis cuts.
+function rowTitle(row: Pick<UsageRow, "label" | "detail" | "loading">) {
+  if (row.loading || row.label === BLANK) return undefined;
+  return row.detail ? `${row.label} ${row.detail}` : row.label;
+}
 
 function RowLabel({
   row,
@@ -516,6 +548,7 @@ const noteStyle = {
 const tableStyle = {
   width: "100%",
   minWidth: 650,
+  tableLayout: "fixed" as const,
   borderCollapse: "collapse" as const,
   fontSize: 10,
 };
@@ -525,16 +558,21 @@ const leftHead = {
   color: "var(--text-ghost)",
   borderBottom: "1px solid var(--border)",
 };
-const head = {
-  ...leftHead,
-  textAlign: "right" as const,
-  whiteSpace: "nowrap" as const,
-};
+// A header wider than its column wraps; it never runs into the next column.
+const head = { ...leftHead, textAlign: "right" as const };
 const leftCell = {
   padding: "7px 8px",
   color: "var(--text-secondary)",
   borderBottom: "1px solid var(--border-subtle)",
   whiteSpace: "nowrap" as const,
+  overflow: "hidden",
+  textOverflow: "ellipsis",
 };
-const cell = { ...leftCell, textAlign: "right" as const };
+// A value wider than its column (a cache hit in a longer language) wraps.
+const cell = {
+  ...leftCell,
+  textAlign: "right" as const,
+  whiteSpace: "normal" as const,
+  overflow: "visible",
+};
 const detailStyle = { color: "var(--text-ghost)", fontWeight: 400 };

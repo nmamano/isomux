@@ -199,6 +199,9 @@ describe("Usage while the report loads", () => {
     const view = await mount("owner", 2);
     const widths = () =>
       [...view.container.querySelectorAll("table")].map((table) => {
+        // In an auto layout a col width is only a minimum, and a long name
+        // still takes space from the number columns (task daa9e1c2).
+        expect(table.style.tableLayout).toBe("fixed");
         const heads = table.querySelectorAll("thead th").length;
         const cols = [...table.querySelectorAll("col")].map(
           (col) => (col as HTMLElement).style.width,
