@@ -1327,6 +1327,9 @@ export function UserSettingsView({
         <div
           style={{
             ...settingsSectionBox(isMobile),
+            // The usage tables take more width on a wide screen, so the
+            // agent names are not cut (task e54f4abf).
+            ...(selection.section === "usage" && { maxWidth: 960 }),
             paddingTop:
               isMobile && selection.section === "usage"
                 ? `max(16px, ${PHONE_TOP})`
