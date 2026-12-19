@@ -342,11 +342,11 @@ export function claudeOfficeProbe(
 }
 
 // A standalone Codex app-server on the account's CODEX_HOME. It reads the
-// plan of the stored sign-in, so an OPENAI_API_KEY does not sign it in.
+// plan of the stored sign-in, so a card key does not sign it in.
 export function codexAccountProbe(
   env: Record<string, string | undefined>,
 ): AccountUsageProbe {
-  const client = new JsonRpcLiteClient({ env, envApiKeyLogin: false });
+  const client = new JsonRpcLiteClient({ env, providerKeyLogin: false });
   let started: Promise<void> | null = null;
   return {
     async read() {

@@ -715,12 +715,13 @@ it("leaves a member only the status and Test of an office sign-in", () => {
     askOwner: false,
   });
   expect(half(member, "office").textContent).toContain("ana@example.com");
-  // Sign out keeps its place beside Test, disabled (task 3d517a07).
+  // Sign out keeps its place beside Test, disabled (task 3d517a07), and so
+  // does "Use an API key" (task b34bf45c).
   expect(
     [...half(member, "office").querySelectorAll("button")].filter(
       (b) => b.disabled,
     ).length,
-  ).toBe(1);
+  ).toBe(2);
   expect(controls(half(member, "personal"))).toEqual({
     signIn: false,
     signOut: true,
@@ -828,11 +829,13 @@ it("leaves a member at environment read the status of each sign-in and no usable
   });
 
   // The Integrations page, signed out: Sign in at write on their own only;
-  // the office's, and both at read, draw disabled.
+  // the office's, and both at read, draw disabled. "Use an API key" on the
+  // Codex card (task b34bf45c) draws disabled wherever Sign in does.
+  const KEY = 1;
   view.rerender(card("write", "not_connected", true));
   expect(controls(view, "office")).toEqual({
     ...none,
-    disabled: 1,
+    disabled: 1 + KEY,
     askOwner: false,
     status: true,
   });
@@ -846,7 +849,7 @@ it("leaves a member at environment read the status of each sign-in and no usable
   for (const scope of ["office", "personal"] as const)
     expect(controls(view, scope)).toEqual({
       ...none,
-      disabled: 1,
+      disabled: 1 + KEY,
       askOwner: false,
       status: true,
     });
@@ -857,7 +860,7 @@ it("leaves a member at environment read the status of each sign-in and no usable
   expect(controls(view, "office")).toEqual({
     ...none,
     test: true,
-    disabled: 1,
+    disabled: 1 + KEY,
     askOwner: false,
     status: true,
   });
@@ -872,132 +875,62 @@ it("leaves a member at environment read the status of each sign-in and no usable
   for (const scope of ["office", "personal"] as const)
     expect(controls(view, scope)).toEqual({
       ...none,
-      disabled: 2,
+      disabled: 2 + KEY,
       askOwner: false,
       status: true,
     });
 });
 
-// Codex uses an OPENAI_API_KEY in the agents' env over a stored sign-in
-// (task a704657a). The card names where the key comes from on both scopes;
-// only the personal scope trades "not connected" for the key state, since the
-// office scope still tells an owner whether the office has a sign-in.
-it("says where Codex agents get OPENAI_API_KEY, next to each scope's sign-in", () => {
-  type Source = NonNullable<
-    import("../../shared/types.ts").ProviderAccountWire["apiKeySource"]
-  >;
-  const account = (
+// Task b34bf45c: Codex bills an API key only from its card ("Use an API
+// key", as Claude's). A key set there reads as the scope's state, and no
+// line on the card names a variable key.
+it("a Codex card key reads as the API key state on its scope", () => {
+  const wire = (
     scope: "office" | "personal",
-    accountStatus: "connected" | "not_connected",
-    apiKeySource?: Source,
-  ) => ({
-    provider: "codex" as const,
+    apiKey: boolean,
+  ): ProviderAccountWire => ({
+    provider: "codex",
     scope,
-    accountStatus,
-    accountLabel: accountStatus === "connected" ? "ana@example.com" : undefined,
-    loginStatus: "idle" as const,
+    accountStatus: "not_connected",
+    loginStatus: "idle",
     canBrowserLogin: true,
-    ...(apiKeySource ? { apiKeySource } : {}),
+    ...(apiKey ? { apiKey: true } : {}),
   });
-  const card = (
-    accountStatus: "connected" | "not_connected",
-    apiKeySource: Source | undefined,
-    pageLook: boolean,
-  ) =>
-    createElement(ProviderSignInCard, {
-      provider: "codex",
-      accounts: [
-        account("office", accountStatus, apiKeySource),
-        account("personal", accountStatus, apiKeySource),
-      ],
-      canChangeOffice: true,
-      pageLook,
-    });
-  const half = (
-    view: ReturnType<typeof render>,
-    scope: "office" | "personal",
-  ) =>
+  const half = (view: ReturnType<typeof render>, scope: string) =>
     view.container.querySelector(`[data-sign-in-scope="${scope}"]`)!
       .parentElement!;
-  const seen = (
-    view: ReturnType<typeof render>,
-    scope: "office" | "personal",
-  ) => {
+  const seen = (view: ReturnType<typeof render>, scope: string) => {
     const root = half(view, scope);
-    const lines = root.querySelectorAll("[data-codex-api-key-source]");
     return {
       state: root
         .querySelector("[data-provider-account-state]")
         ?.getAttribute("data-provider-account-state"),
-      source:
-        lines.length === 1
-          ? lines[0].getAttribute("data-codex-api-key-source")
-          : lines.length === 0
-            ? null
-            : `${lines.length} lines`,
-      signIn: !!root.querySelector("[data-start-provider-login]"),
+      keySet: !!root.querySelector("[data-provider-api-key-state]"),
+      sourceLines: root.querySelectorAll("[data-codex-api-key-source]").length,
     };
   };
-
-  for (const pageLook of [false, true]) {
-    const view = render(card("not_connected", "office_variable", pageLook));
-    expect(seen(view, "office")).toEqual({
-      state: "not_connected",
-      source: "office_variable",
-      signIn: true,
-    });
-    // A sign-in still serves agents once the key is gone.
-    expect(seen(view, "personal")).toEqual({
-      state: "apiKey",
-      source: "office_variable",
-      signIn: true,
-    });
-
-    view.rerender(card("connected", "member_secret", pageLook));
-    expect(seen(view, "office")).toEqual({
-      state: "connected",
-      source: "member_secret",
-      signIn: false,
-    });
-    expect(seen(view, "personal")).toEqual({
-      state: "connected",
-      source: "member_secret",
-      signIn: false,
-    });
-    expect(half(view, "personal").textContent).toContain("ana@example.com");
-
-    view.rerender(card("not_connected", undefined, pageLook));
-    expect(seen(view, "office")).toEqual({
-      state: "not_connected",
-      source: null,
-      signIn: true,
-    });
-    expect(seen(view, "personal")).toEqual({
-      state: "not_connected",
-      source: null,
-      signIn: true,
-    });
-    view.unmount();
-  }
-
-  // Each source reads differently, and the line names the variable.
-  const sources: Source[] = [
-    "server",
-    "office_variable",
-    "office_secret",
-    "member_variable",
-    "member_secret",
-  ];
-  const texts = sources.map((source) => {
-    const view = render(card("connected", source, true));
-    const text = half(view, "personal").querySelector(
-      `[data-codex-api-key-source="${source}"]`,
-    )?.textContent;
-    view.unmount();
-    expect(text).toContain("OPENAI_API_KEY");
-    return text;
-  });
-  expect(new Set(texts).size).toBe(sources.length);
+  const view = render(
+    createElement(ProviderSignInCard, {
+      provider: "codex",
+      accounts: [wire("office", false), wire("personal", true)],
+      canChangeOffice: true,
+    }),
+  );
+  expect([seen(view, "office"), seen(view, "personal")]).toEqual([
+    { state: "not_connected", keySet: false, sourceLines: 0 },
+    { state: "apiKey", keySet: true, sourceLines: 0 },
+  ]);
+  view.rerender(
+    createElement(ProviderSignInCard, {
+      provider: "codex",
+      accounts: [wire("office", true), wire("personal", false)],
+      canChangeOffice: true,
+    }),
+  );
+  expect([seen(view, "office"), seen(view, "personal")]).toEqual([
+    { state: "apiKey", keySet: true, sourceLines: 0 },
+    { state: "not_connected", keySet: false, sourceLines: 0 },
+  ]);
 });
 
 // A refused code keeps the field for another paste. A code that reaches no
@@ -1218,8 +1151,8 @@ for (const provider of ["claude", "codex"] as const) {
 // Task 2abdc171 part 2: "Use an API key" on the Claude card, each scope.
 // The field is a password field whose value never outlives it; the save and
 // the remove go to the scope's routes (the member's routes on an owner's
-// member card); a refused save says why without the key. Codex has no
-// button, and the office scope needs canChangeOffice.
+// member card); a refused save says why without the key. Codex has the
+// same control (task b34bf45c). The office scope needs canChangeOffice.
 // MUTANTS: the save posts no scope; Cancel keeps the typed value; the error
 // line shows the request; the office button shows without canChangeOffice.
 {
@@ -1227,8 +1160,9 @@ for (const provider of ["claude", "codex"] as const) {
   const claude = (
     scope: "office" | "personal",
     apiKey = false,
+    provider: "claude" | "codex" = "claude",
   ): ProviderAccountWire => ({
-    provider: "claude",
+    provider,
     scope,
     accountStatus: "not_connected",
     loginStatus: "idle",
@@ -1246,61 +1180,82 @@ for (const provider of ["claude", "codex"] as const) {
     return input;
   };
 
-  it("saves a personal key from a password field, then shows the key state with a remove control", async () => {
-    const calls: { method: string; path: string; body: unknown }[] = [];
-    setApiShim(async (method, path, body) => {
-      calls.push({ method, path, body });
-      if (path.endsWith("/refresh")) return { accounts: [] };
-      return { accounts: [claude("personal", !path.endsWith("/remove"))] };
-    });
-    const card = (apiKey: boolean) =>
-      createElement(ProviderSignInCard, {
-        provider: "claude",
-        accounts: [claude("office"), claude("personal", apiKey)],
-        canChangeOffice: true,
+  for (const provider of ["claude", "codex"] as const)
+    it(`${provider}: saves a personal key from a password field, then shows the key state with a remove control`, async () => {
+      const calls: { method: string; path: string; body: unknown }[] = [];
+      setApiShim(async (method, path, body) => {
+        calls.push({ method, path, body });
+        if (path.endsWith("/refresh")) return { accounts: [] };
+        return {
+          accounts: [claude("personal", !path.endsWith("/remove"), provider)],
+        };
       });
-    const view = render(card(false));
-    const personal = half(view, "personal");
-    expect(personal.querySelector("[data-provider-api-key-input]")).toBeNull();
-    await act(async () => {
-      fireEvent.click(personal.querySelector("[data-provider-api-key-open]")!);
-    });
-    const input = typeKey(personal, KEY);
-    expect(input.type).toBe("password");
-    expect(["off", "new-password"]).toContain(
-      input.getAttribute("autocomplete") ?? "",
-    );
-    await act(async () => {
-      fireEvent.click(personal.querySelector("[data-provider-api-key-save]")!);
-    });
-    const saves = calls.filter((c) => c.path.endsWith("/api-key"));
-    expect(saves).toEqual([
-      {
-        method: "POST",
-        path: "/api/me/provider-accounts/claude/api-key",
-        body: { scope: "personal", key: KEY },
-      },
-    ]);
-    // The field is gone, and nothing on the card holds the key.
-    expect(personal.querySelector("[data-provider-api-key-input]")).toBeNull();
-    expect(view.container.innerHTML.includes(KEY)).toBe(false);
+      const card = (apiKey: boolean) =>
+        createElement(ProviderSignInCard, {
+          provider,
+          accounts: [
+            claude("office", false, provider),
+            claude("personal", apiKey, provider),
+          ],
+          canChangeOffice: true,
+        });
+      const view = render(card(false));
+      const personal = half(view, "personal");
+      expect(
+        personal.querySelector("[data-provider-api-key-input]"),
+      ).toBeNull();
+      await act(async () => {
+        fireEvent.click(
+          personal.querySelector("[data-provider-api-key-open]")!,
+        );
+      });
+      const input = typeKey(personal, KEY);
+      expect(input.type).toBe("password");
+      expect(["off", "new-password"]).toContain(
+        input.getAttribute("autocomplete") ?? "",
+      );
+      await act(async () => {
+        fireEvent.click(
+          personal.querySelector("[data-provider-api-key-save]")!,
+        );
+      });
+      const saves = calls.filter((c) => c.path.endsWith("/api-key"));
+      expect(saves).toEqual([
+        {
+          method: "POST",
+          path: `/api/me/provider-accounts/${provider}/api-key`,
+          body: { scope: "personal", key: KEY },
+        },
+      ]);
+      // The field is gone, and nothing on the card holds the key.
+      expect(
+        personal.querySelector("[data-provider-api-key-input]"),
+      ).toBeNull();
+      expect(view.container.innerHTML.includes(KEY)).toBe(false);
 
-    view.rerender(card(true));
-    const after = half(view, "personal");
-    expect(after.querySelector("[data-provider-api-key-state]")).not.toBeNull();
-    expect(after.querySelector("[data-provider-api-key-open]")).toBeNull();
-    await act(async () => {
-      fireEvent.click(after.querySelector("[data-provider-api-key-remove]")!);
+      view.rerender(card(true));
+      const after = half(view, "personal");
+      expect(
+        after.querySelector("[data-provider-api-key-state]"),
+      ).not.toBeNull();
+      expect(
+        after
+          .querySelector("[data-provider-account-state]")
+          ?.getAttribute("data-provider-account-state"),
+      ).toBe("apiKey");
+      expect(after.querySelector("[data-provider-api-key-open]")).toBeNull();
+      await act(async () => {
+        fireEvent.click(after.querySelector("[data-provider-api-key-remove]")!);
+      });
+      expect(calls.filter((c) => c.path.endsWith("/api-key/remove"))).toEqual([
+        {
+          method: "POST",
+          path: `/api/me/provider-accounts/${provider}/api-key/remove`,
+          body: { scope: "personal" },
+        },
+      ]);
+      setApiShim(null);
     });
-    expect(calls.filter((c) => c.path.endsWith("/api-key/remove"))).toEqual([
-      {
-        method: "POST",
-        path: "/api/me/provider-accounts/claude/api-key/remove",
-        body: { scope: "personal" },
-      },
-    ]);
-    setApiShim(null);
-  });
 
   it("Cancel drops the typed key: the field opens empty again", async () => {
     setApiShim(async (_m, path) => {
@@ -1361,40 +1316,30 @@ for (const provider of ["claude", "codex"] as const) {
     setApiShim(null);
   });
 
-  it("the office scope offers the key only to whoever may change the office; Codex never", () => {
-    const card = (canChangeOffice: boolean) =>
-      createElement(ProviderSignInCard, {
-        provider: "claude",
-        accounts: [claude("office"), claude("personal")],
-        canChangeOffice,
+  for (const provider of ["claude", "codex"] as const)
+    it(`${provider}: the office scope offers the key only to whoever may change the office`, () => {
+      const card = (canChangeOffice: boolean) =>
+        createElement(ProviderSignInCard, {
+          provider,
+          accounts: [
+            claude("office", false, provider),
+            claude("personal", false, provider),
+          ],
+          canChangeOffice,
+        });
+      const view = render(card(false));
+      const offers = () => ({
+        office: !!half(view, "office").querySelector(
+          "[data-provider-api-key-open]",
+        ),
+        personal: !!half(view, "personal").querySelector(
+          "[data-provider-api-key-open]",
+        ),
       });
-    const view = render(card(false));
-    const offers = () => ({
-      office: !!half(view, "office").querySelector(
-        "[data-provider-api-key-open]",
-      ),
-      personal: !!half(view, "personal").querySelector(
-        "[data-provider-api-key-open]",
-      ),
+      expect(offers()).toEqual({ office: false, personal: true });
+      view.rerender(card(true));
+      expect(offers()).toEqual({ office: true, personal: true });
     });
-    expect(offers()).toEqual({ office: false, personal: true });
-    view.rerender(card(true));
-    expect(offers()).toEqual({ office: true, personal: true });
-
-    const codex = render(
-      createElement(ProviderSignInCard, {
-        provider: "codex",
-        accounts: [
-          { ...claude("office"), provider: "codex" },
-          { ...claude("personal"), provider: "codex" },
-        ],
-        canChangeOffice: true,
-      }),
-    );
-    expect(
-      codex.container.querySelector("[data-provider-api-key-open]"),
-    ).toBeNull();
-  });
 
   it("an owner's member card saves through the member's routes", async () => {
     const calls: { path: string; body: unknown }[] = [];

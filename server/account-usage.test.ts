@@ -16,6 +16,7 @@ import {
 } from "./account-usage.ts";
 import type { AccountUsageAnswer, AccountUsageTarget } from "./office-usage.ts";
 import { normalizeClaudeSubscriptionUsage } from "./backends/claude.ts";
+import { CODEX_PROVIDER_KEY_ENV } from "./backends/codex/engine-env.ts";
 import { normalizeCodexSubscriptionUsage } from "./backends/codex/adapter.ts";
 import { accountUsageHandlers } from "./routes/handlers/account-usage.ts";
 import type { HandlerResult, RouteHandlerContext } from "./routes/executor.ts";
@@ -77,9 +78,12 @@ describe("noLimitFromEnv", () => {
       // Another provider's key says nothing about this one.
       ["claude", { OPENAI_API_KEY: "k" }, false],
       ["codex", {}, false],
-      ["codex", { CODEX_API_KEY: "k" }, true],
-      ["codex", { OPENAI_API_KEY: "k" }, true],
-      ["codex", { OPENAI_BASE_URL: "https://proxy.example.test" }, true],
+      // A Codex env key signs nothing in (task b34bf45c); the card key does.
+      ["codex", { CODEX_API_KEY: "k" }, false],
+      ["codex", { OPENAI_API_KEY: "k" }, false],
+      ["codex", { [CODEX_PROVIDER_KEY_ENV]: "k" }, true],
+      // Codex takes its base URL from config, not the env.
+      ["codex", { OPENAI_BASE_URL: "https://proxy.example.test" }, false],
       ["codex", { ANTHROPIC_API_KEY: "k" }, false],
     ];
     expect(

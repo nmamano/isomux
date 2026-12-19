@@ -1650,8 +1650,6 @@ export const zh: Catalog = {
   "integrations.changes.changedUnknown": "一位已离开的成员更改了这些设置",
   "integrations.secretsHonesty":
     "Isomux 会阻止智能体读取已保存的密钥，但本办公室在智能体与其文件或应用之间没有严格隔离。",
-  "integrations.secrets.modelKeys":
-    "<code>OPENAI_API_KEY</code> 等模型 API 密钥放在<link>变量</link>中，而不是这里：Isomux 从不把密钥发送给模型提供商。",
   "integrations.office": "办公室通用",
   "integrations.officeWho": "办公室中的所有智能体",
   "integrations.officeWhoMember":
@@ -1683,8 +1681,6 @@ export const zh: Catalog = {
   "integrations.requestSupport.pager": "想要支持其他接收呼叫的地方？",
   "integrations.requestSupport.messaging": "想要支持其他消息应用？",
   "integrations.requestSupport.button": "提出请求",
-  "integrations.providers.apiKeys":
-    "<link>变量</link>中的模型密钥（如 <code>ANTHROPIC_API_KEY</code> 或 <code>OPENAI_API_KEY</code>）会传给你的智能体运行的命令。没有 Codex 登录时，Codex 智能体会用 <code>OPENAI_API_KEY</code> 登录。如需让 Claude 智能体用 API 密钥付费，请在 Claude 卡片上选择“使用 API 密钥”。",
   "integrations.status.connected": "已连接",
   "integrations.status.pending": "等待中",
   "integrations.status.needsAuth": "需要登录",
@@ -1829,8 +1825,6 @@ export const zh: Catalog = {
   "integrations.secrets.reissueHeading.office":
     "为办公室通用的 {name} 生成新占位值",
   "integrations.variables.empty": "没有变量。",
-  "integrations.variables.modelKeys":
-    "<code>OPENAI_API_KEY</code> 等模型 API 密钥放在这里，而不是“密钥”中：Isomux 从不把密钥发送给模型提供商。如需让 Claude 智能体用 API 密钥付费，请在「模型提供商」的 Claude 卡片上选择“使用 API 密钥”。",
   "integrations.variables.looksLikeKey":
     "智能体可以读取变量的值。如果没有智能体需要原始值，请将其保存为密钥。",
   "integrations.variables.exists": "已有同名变量。",
@@ -1842,7 +1836,6 @@ export const zh: Catalog = {
     "替换 {member} 的 {name} 的值",
   "integrations.variables.replaceHeading.office":
     "替换办公室通用的 {name} 的值",
-  "settings.signIn.apiKeyNote": "想使用 API 令牌？请查看「集成 → 变量」。",
   "settings.signIn.scopeOffice": "办公室通用：为此办公室中的所有智能体登录",
   "settings.signIn.scopePersonal": "个人：为我创建的智能体登录",
   "settings.signIn.officeHint":
@@ -1970,7 +1963,7 @@ export const zh: Catalog = {
   "common.model.openCodeListFailed":
     "OpenCode 无法列出模型。请重新打开此对话框。",
   "common.model.codexNotSignedIn":
-    "Codex 尚未登录。请打开一个 Codex 智能体，点击其发出的登录卡片，再重新打开此对话框。（也可以在环境中设置 OPENAI_API_KEY。）",
+    "Codex 尚未登录。请打开一个 Codex 智能体，点击其发出的登录卡片，再重新打开此对话框。（也可以在「集成 → 模型提供商」中的 Codex 卡片上选择“使用 API 密钥”。）",
   "common.model.openCodeLoadFailed":
     "无法加载 OpenCode 模型 {detail}。请重新打开此对话框重试。",
   "common.model.listLoadFailed":
@@ -2595,8 +2588,8 @@ export const zh: Catalog = {
   "apiCall.providerAccounts.signInCancel": "取消提供方登录",
   "apiCall.providerAccounts.signOut": "退出提供方账户",
   "apiCall.providerAccounts.refresh": "刷新提供方账户",
-  "apiCall.providerAccounts.setApiKey": "设置 Claude API 密钥",
-  "apiCall.providerAccounts.removeApiKey": "移除 Claude API 密钥",
+  "apiCall.providerAccounts.setApiKey": "设置模型提供商 API 密钥",
+  "apiCall.providerAccounts.removeApiKey": "移除模型提供商 API 密钥",
   "apiCall.providerAccounts.signInCode": "提交提供方登录验证码",
   "apiCall.users.readMemberPrompt": "读取成员特别指令",
   "apiCall.users.updatePrompt": "编辑成员特别指令",
@@ -4412,11 +4405,11 @@ export const zh: Catalog = {
   "systemEntries.loginInstructions.claudeSignedIn":
     "Claude Code 已登录。输入 `/clear` 刷新此智能体的会话，以使用新的身份验证。",
   "systemEntries.loginInstructions.codex":
-    "请在「集成 → 模型提供商」中登录 Codex，然后输入 `/clear`。\n\n也可以在「集成」页面（「变量」标签页）添加 `OPENAI_API_KEY`，然后输入 `/clear`。",
+    "请在「集成 → 模型提供商」中登录 Codex，然后输入 `/clear`。\n\n也可以在那里的 Codex 卡片上选择“使用 API 密钥”，然后输入 `/clear`。",
   "systemEntries.loginInstructions.codexSignedIn":
     "Codex 已登录。输入 `/clear` 刷新此智能体的会话，以使用新的身份验证。",
   "systemEntries.loginInstructions.codexKeyRejected":
-    "Codex 拒绝了 `OPENAI_API_KEY`。请在「集成」页面修正或删除该密钥，然后输入 `/clear`。",
+    "Codex 拒绝了 Codex 卡片上的 API 密钥。请在「集成 → 模型提供商」中修正或删除它，然后输入 `/clear`。",
   "systemEntries.loginInstructions.openCode":
     "请在「集成」页面（「变量」标签页）添加 `OPENCODE_API_KEY`，然后输入 `/clear`，或改用 Claude 或 Codex 引擎的智能体。",
   "systemEntries.codexTokenRefresh":

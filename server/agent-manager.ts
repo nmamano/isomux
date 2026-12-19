@@ -1136,6 +1136,7 @@ export function createAgentManager(deps: ManagerDeps) {
     listProviderAccounts: deps.listProviderAccounts,
     effectiveProviderAccountTarget: deps.effectiveProviderAccountTarget,
     claudeAuthCheckTimeoutMs: deps.claudeAuthCheckTimeoutMs,
+    officeLoginSync: () => deps.officeLoginSync ?? sharedOfficeLoginSync(),
   });
   // The clock of the limit-resume timers, built before createSessionAccounts,
   // which reads it.

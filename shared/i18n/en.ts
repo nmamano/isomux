@@ -1811,8 +1811,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "A former member changed these settings",
   "integrations.secretsHonesty":
     "Isomux blocks agents from reading saved secrets, but this office has no hard wall between agents and its files or apps.",
-  "integrations.secrets.modelKeys":
-    "Model API keys such as <code>OPENAI_API_KEY</code> go in <link>Variables</link>, not here: Isomux never sends a secret to a model provider.",
   "integrations.office": "Office-wide",
   "integrations.officeWho": "Every agent in the office",
   "integrations.officeWhoMember":
@@ -1848,8 +1846,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.requestSupport.messaging":
     "Want support for a different messaging app?",
   "integrations.requestSupport.button": "Request it",
-  "integrations.providers.apiKeys":
-    "A model key in <link>Variables</link>, such as <code>ANTHROPIC_API_KEY</code> or <code>OPENAI_API_KEY</code>, reaches your agents' commands. With no Codex sign-in, Codex agents sign in with <code>OPENAI_API_KEY</code>. To have Claude agents pay with an API key, select “Use an API key” on the Claude card.",
   "integrations.status.connected": "Connected",
   "integrations.status.pending": "Pending",
   "integrations.status.needsAuth": "Needs sign-in",
@@ -2003,8 +1999,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.secrets.reissueHeading.office":
     "New stand-in for the office-wide {name}",
   "integrations.variables.empty": "No variables.",
-  "integrations.variables.modelKeys":
-    "Model API keys such as <code>OPENAI_API_KEY</code> go here, not in Secrets: Isomux never sends a secret to a model provider. To have Claude agents pay with an API key, select “Use an API key” on the Claude card in Model providers.",
   "integrations.variables.looksLikeKey":
     "Agents can read a variable's value. If no agent needs the raw value, save this as a secret instead.",
   "integrations.variables.exists": "A variable with this name exists.",
@@ -2017,8 +2011,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.variables.replaceHeading.office":
     "Replace the value of the office-wide {name}",
 
-  "settings.signIn.apiKeyNote":
-    "Do you want to use an API token? See Integrations → Variables.",
   "settings.signIn.scopeOffice":
     "Office-wide: sign in for every agent in this office",
   "settings.signIn.scopePersonal": "Personal: sign in for agents I spawn",
@@ -2175,7 +2167,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "common.model.openCodeListFailed":
     "OpenCode could not list its models. Reopen this dialog.",
   "common.model.codexNotSignedIn":
-    "Codex is not signed in. Open a Codex agent and click the sign-in card it emits, then reopen this dialog. (Or set OPENAI_API_KEY in your env.)",
+    "Codex is not signed in. Open a Codex agent and click the sign-in card it emits, then reopen this dialog. (Or select “Use an API key” on the Codex card in Integrations → Model providers.)",
   "common.model.openCodeLoadFailed":
     "Could not load OpenCode models{detail}. Reopen this dialog to try again.",
   "common.model.listLoadFailed":
@@ -2838,8 +2830,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "apiCall.providerAccounts.signInCancel": "Cancel provider sign-in",
   "apiCall.providerAccounts.signOut": "Sign out provider account",
   "apiCall.providerAccounts.refresh": "Refresh provider accounts",
-  "apiCall.providerAccounts.setApiKey": "Set a Claude API key",
-  "apiCall.providerAccounts.removeApiKey": "Remove a Claude API key",
+  "apiCall.providerAccounts.setApiKey": "Set a model provider API key",
+  "apiCall.providerAccounts.removeApiKey": "Remove a model provider API key",
   "apiCall.providerAccounts.signInCode": "Submit provider sign-in code",
   "apiCall.users.readMemberPrompt": "Read member special instructions",
   "apiCall.users.updatePrompt": "Edit member special instructions",
@@ -4840,11 +4832,11 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "systemEntries.loginInstructions.claudeSignedIn":
     "Claude Code is signed in. Type `/clear` to refresh this agent's session and pick up the new auth.",
   "systemEntries.loginInstructions.codex":
-    "Sign in to Codex in Integrations → Model providers, then `/clear`.\n\nAlternative: add `OPENAI_API_KEY` on the Integrations page (Variables tab), then `/clear`.",
+    "Sign in to Codex in Integrations → Model providers, then `/clear`.\n\nAlternative: select “Use an API key” on the Codex card there, then `/clear`.",
   "systemEntries.loginInstructions.codexSignedIn":
     "Codex is signed in. Type `/clear` to refresh this agent's session and pick up the new auth.",
   "systemEntries.loginInstructions.codexKeyRejected":
-    "Codex rejected `OPENAI_API_KEY`. Fix or remove it on the Integrations page, then `/clear`.",
+    "Codex rejected the API key on the Codex card. Fix or remove it in Integrations → Model providers, then `/clear`.",
   "systemEntries.loginInstructions.openCode":
     "Add `OPENCODE_API_KEY` on the Integrations page (Variables tab), then `/clear`, or use an agent with the Claude or Codex backend.",
   "systemEntries.codexTokenRefresh":

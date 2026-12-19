@@ -232,10 +232,8 @@ that the server allows inbound ports 80 and 443. DNS changes can take time to ap
   If Isomux asks to install the Claude CLI, complete that step first. Codex is
   bundled. For OpenCode, open or create an OpenCode agent and choose a Free
   model in its model picker, or configure a paid provider connection.
-- If you use an Anthropic API key, select **Use an API key** on the Claude card.
-  For another provider API key, add its environment variable on the Variables
-  tab: `OPENAI_API_KEY` or `OPENCODE_API_KEY`. Codex signs in with it only when
-  no sign-in is connected.
+- If you use an Anthropic or OpenAI API key, select **Use an API key** on the
+  Claude or Codex card.
   Provider charges and subscription limits are separate from AWS hosting.
 - For Claude through Amazon Bedrock, use the
   [Bedrock setup instructions](https://isomux.com/docs/llm-providers#claude-on-amazon-bedrock).

@@ -677,13 +677,13 @@ describe("NotebookEdit coverage", () => {
   // writes and under another state root.
   it("denies reading the Claude API keys of the Model providers page", async () => {
     for (const file_path of [
-      providerApiKeyPath({ office: true }),
-      providerApiKeyPath({ userId: "u-alice" }),
+      providerApiKeyPath("claude", { office: true }),
+      providerApiKeyPath("claude", { userId: "u-alice" }),
       "/home/someone/.isomux/provider-keys/claude/office.key",
       "/home/someone/.isomux/provider-keys/claude/users/u-1.key",
       // The temp file of the atomic write: no .key ending, so only the
       // credential list's entry blocks it.
-      `${providerApiKeyPath({ office: true })}.tmp`,
+      `${providerApiKeyPath("claude", { office: true })}.tmp`,
     ]) {
       const { denied } = await decide("Read", { file_path });
       expect({ file_path, denied }).toEqual({ file_path, denied: true });

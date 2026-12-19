@@ -83,7 +83,6 @@ export function ProviderSignInCard({
   canChangeOffice = false,
   onStartNewConversation,
   showTitle = true,
-  apiKeyNote = false,
   scopes = ["office", "personal"],
   onGoToOtherHalf,
   style,
@@ -100,7 +99,6 @@ export function ProviderSignInCard({
   canChangeOffice?: boolean;
   onStartNewConversation?: () => Promise<void>;
   showTitle?: boolean;
-  apiKeyNote?: boolean;
   scopes?: readonly ProviderAccountScope[];
   // Moves the Integrations page to the other scope's card. Absent wherever
   // the card is mounted outside that page (the log view), where the pointer
@@ -120,7 +118,6 @@ export function ProviderSignInCard({
   // The member whose personal sign-ins an owner's card shows.
   member?: MemberSignIns;
 }) {
-  const { t } = useI18n();
   const title = provider === "codex" ? "Codex" : "Claude";
   return (
     <section
@@ -160,18 +157,6 @@ export function ProviderSignInCard({
           member={member}
         />
       ))}
-      {apiKeyNote && (
-        <p
-          style={{
-            ...hint,
-            margin: "14px 0 0",
-            borderTop: "1px solid var(--border-subtle)",
-            paddingTop: 14,
-          }}
-        >
-          {t("settings.signIn.apiKeyNote")}
-        </p>
-      )}
       {footer}
     </section>
   );
@@ -445,14 +430,12 @@ function ProviderScopeConnection({
     }
   }
 
-  // apiKeySource is set only when the agents sign in with a model key
-  // (Codex: no stored sign-in in their CODEX_HOME; Claude: a variable key
-  // behind a base URL). Only the personal scope trades "not connected" for it:
-  // the office scope still says whether the office has a sign-in.
+  // apiKeySource is set only when the agents sign in with a model key from
+  // their env (Claude: a variable key behind a base URL). Only the personal
+  // scope trades "not connected" for it: the office scope still says whether
+  // the office has a sign-in.
   const apiKeySource = account?.apiKeySource;
-  const apiKeyName =
-    account?.apiKeyName ??
-    (provider === "codex" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY");
+  const apiKeyName = account?.apiKeyName ?? "ANTHROPIC_API_KEY";
   const statusState = !account
     ? loaded
       ? "unavailable"
@@ -839,29 +822,29 @@ function ProviderScopeConnection({
       {pageLook && (connected || test.state !== "works") && (
         <SignInTestResult test={test} provider={provider} />
       )}
-      {provider === "claude" &&
-        (account ? (
-          <ClaudeApiKey
-            scope={scope}
-            set={account.apiKey === true}
-            canAct={canAct}
-            pageLook={pageLook}
-            routes={routes}
-            member={member}
-          />
-        ) : (
-          // While the status loads, the page holds the button's space.
-          pageLook &&
-          statusState === "checking" && (
-            <Reserved dim>
-              <div style={{ margin: "12px 0" }}>
-                <button style={filledSecondaryBtn} disabled>
-                  {t("settings.signIn.apiKeyUse")}
-                </button>
-              </div>
-            </Reserved>
-          )
-        ))}
+      {account ? (
+        <ProviderApiKey
+          provider={provider}
+          scope={scope}
+          set={account.apiKey === true}
+          canAct={canAct}
+          pageLook={pageLook}
+          routes={routes}
+          member={member}
+        />
+      ) : (
+        // While the status loads, the page holds the button's space.
+        pageLook &&
+        statusState === "checking" && (
+          <Reserved dim>
+            <div style={{ margin: "12px 0" }}>
+              <button style={filledSecondaryBtn} disabled>
+                {t("settings.signIn.apiKeyUse")}
+              </button>
+            </div>
+          </Reserved>
+        )
+      )}
       {onStartNewConversation &&
         (account?.loginStatus === "succeeded" || connected) && (
           <div style={{ margin: "12px 0" }}>
@@ -878,12 +861,13 @@ function ProviderScopeConnection({
   );
 }
 
-// The Claude API key of a scope (task 2abdc171): the engine signs in with
-// it. The typed key lives only in the field's own DOM node: it is never in
+// The Claude or Codex API key of a scope (tasks 2abdc171, b34bf45c): the
+// engine signs in with it. The typed key lives only in the field's own DOM node: it is never in
 // React state, and closing the field (Save, Cancel, the card going) drops it.
 // A viewer who may not change it gets the buttons disabled on the page, and
 // none elsewhere.
-function ClaudeApiKey({
+function ProviderApiKey({
+  provider,
   scope,
   set,
   canAct,
@@ -891,6 +875,7 @@ function ClaudeApiKey({
   routes,
   member,
 }: {
+  provider: ProviderAccountProvider;
   scope: ProviderAccountScope;
   set: boolean;
   canAct: boolean;
@@ -916,7 +901,7 @@ function ClaudeApiKey({
     setBusy(true);
     setError(null);
     try {
-      await apiFetch("POST", `${routes}/claude/api-key`, { scope, key });
+      await apiFetch("POST", `${routes}/${provider}/api-key`, { scope, key });
       close();
       await reread();
     } catch (caught) {
@@ -934,7 +919,9 @@ function ClaudeApiKey({
     setBusy(true);
     setError(null);
     try {
-      await apiFetch("POST", `${routes}/claude/api-key/remove`, { scope });
+      await apiFetch("POST", `${routes}/${provider}/api-key/remove`, {
+        scope,
+      });
       await reread();
     } catch {
       setError(t("settings.signIn.apiKeyRemoveFailed"));

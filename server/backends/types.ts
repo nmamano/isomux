@@ -908,9 +908,10 @@ export interface Backend {
   // render as a stack of cards in the order returned.
   //
   // `opts.env` carries the agent's resolved spawn env (process.env + office
-  // variables + managed personal variables, in that override order). Backends that detect
-  // env-var auth (e.g. Codex's OPENAI_API_KEY) check it to avoid telling a
-  // user to "sign in" when their variables already authenticate them.
+  // variables + managed personal variables, in that override order), with
+  // the engine's card key. Backends that detect a key sign-in (e.g. the Codex
+  // card key) check it to avoid telling a user to "sign in" when a key
+  // already authenticates them.
   getLoginInstructions(opts?: {
     env?: { [key: string]: string | undefined };
     environmentKey?: string;

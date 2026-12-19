@@ -48,7 +48,7 @@ describe("the exclusions of her agent space", () => {
       "browser-profile": "browser-profiles/b1/storage-state.json",
       "claude-login": ".credentials.json",
       "codex-login": ".codex/auth.json",
-      "claude-provider-key": "provider-keys/claude/office.key",
+      "provider-api-key": "provider-keys/claude/office.key",
       "opencode-login": ".local/share/opencode/auth.json",
       "opencode-mcp-login": ".local/share/opencode/mcp-auth.json",
       "opencode-isomux-config": "opencode/profiles/p1/opencode.json",

@@ -95,8 +95,8 @@ export function useProviderAccounts(enabled: boolean) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled]);
 
-  // A saved variable or secret can change the OPENAI_API_KEY the Codex card
-  // names.
+  // A saved variable or secret can change the base-URL key the Claude card
+  // names, or the folder a card reads.
   useEffect(() => {
     if (!enabled) return;
     const reread = () => void read(false);

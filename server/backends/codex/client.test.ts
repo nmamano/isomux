@@ -413,8 +413,8 @@ describe("an agent with secrets in scope (secrets design, section 2.3)", () => {
 // A close() while start() awaits before its spawn must stop the spawn: the
 // child would start after the only kill its caller sends, and run until the
 // office stops (task 2b3af8e4: account probes that timed out in this window
-// left one app-server each). The host holds start() at its last await before
-// the spawn, the auth.json check of codexEnvApiKeyWins, and counts spawns.
+// left one app-server each). The vendor reach check holds start() at an
+// await before the spawn, and the host counts spawns.
 describe("JsonRpcLiteClient.start - close before the spawn", () => {
   async function startHeld(
     closeInWindow: boolean,
@@ -426,18 +426,17 @@ describe("JsonRpcLiteClient.start - close before the spawn", () => {
     let open!: () => void;
     const gate = new Promise<void>((r) => (open = r));
     const children: AgentChild[] = [];
+    const reachBefore = vendorReach();
+    setVendorReach({
+      reachNow: () => "answered",
+      reach: async () => {
+        reached();
+        await gate;
+        return "answered";
+      },
+    });
     const host: AgentHost = {
       ...localAgentHost,
-      fs: {
-        ...localAgentHost.fs,
-        exists: async (path) => {
-          if (path.endsWith("auth.json")) {
-            reached();
-            await gate;
-          }
-          return localAgentHost.fs.exists(path);
-        },
-      },
       spawnChild: (argv, options) => {
         const child = localAgentHost.spawnChild(argv, options);
         children.push(child);
@@ -453,7 +452,6 @@ describe("JsonRpcLiteClient.start - close before the spawn", () => {
       env: {
         ...process.env,
         CODEX_HOME: join(dir, "codex-home"),
-        OPENAI_API_KEY: "sk-test",
         GC_PIDFILE: join(dir, "grandchild.pid"),
       },
       skipSafetyPreflightForTestProbe: true,
@@ -479,6 +477,7 @@ describe("JsonRpcLiteClient.start - close before the spawn", () => {
       // A child that the client did not kill must not outlive the test.
       for (const child of children) child.signalGroup("SIGKILL");
       setOfficeAgentHost(previous);
+      setVendorReach(reachBefore);
     }
   }
 

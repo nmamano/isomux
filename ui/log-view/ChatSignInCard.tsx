@@ -98,7 +98,6 @@ function OwnEngineCard({
         showTitle={false}
         compact
         scopes={others ? [primary, other] : [primary]}
-        apiKeyNote={others}
         canChangeOffice={canChangeOffice}
         onStartNewConversation={onStartNewConversation}
         footer={

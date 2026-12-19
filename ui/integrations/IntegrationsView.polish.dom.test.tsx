@@ -1,5 +1,5 @@
 // Nil's feedback on the live page (2026-10-13): the last tab is remembered,
-// the Secrets tab says where model keys go, each sign-in has a Test. OpenCode
+// each sign-in has a Test. OpenCode
 // on Model providers is in IntegrationsView.opencode.dom.test.tsx.
 
 import { afterAll, beforeEach, describe, expect, it } from "bun:test";
@@ -63,14 +63,26 @@ describe("the last tab", () => {
   });
 });
 
-it("says on the Secrets tab that model keys go in Variables, with a way there", async () => {
+// Task b34bf45c (Nil, at sign-off: "the providers page handles providers.
+// the variables (and secrets for that matter) don't"): neither tab says
+// where model keys go, names a model key, or links to another tab for one.
+it("Secrets and Variables say nothing about model keys", async () => {
   const view = await open();
-  await tab(view, "secrets");
-  const note = view.container.querySelector("[data-secrets-model-keys]")!;
-  // One model key name as the example; which one is copy.
-  expect(dataChips(note)).toEqual([expect.stringMatching(/^[A-Z]+_API_KEY$/)]);
-  await click(note.querySelector("[data-go-variables]"));
-  expect(selected(view)).toBe("variables");
+  const seen: Record<string, { links: number; modelKeys: string[] }> = {};
+  for (const id of ["secrets", "variables"]) {
+    await tab(view, id);
+    expect(selected(view)).toBe(id);
+    seen[id] = {
+      links: view.container.querySelectorAll("[data-go-variables]").length,
+      modelKeys: dataChips(view.container).filter((chip) =>
+        /^(ANTHROPIC|OPENAI|CODEX)_/.test(chip),
+      ),
+    };
+  }
+  expect(seen).toEqual({
+    secrets: { links: 0, modelKeys: [] },
+    variables: { links: 0, modelKeys: [] },
+  });
 });
 
 describe("a Test on each sign-in", () => {

@@ -1855,8 +1855,6 @@ Cosas que puedes hacer por él:
     "Un antiguo miembro cambió estos ajustes",
   "integrations.secretsHonesty":
     "Isomux impide que los agentes lean los secretos guardados, pero esta oficina no tiene un muro firme entre los agentes y sus archivos o apps.",
-  "integrations.secrets.modelKeys":
-    "Las claves de API de modelos, como <code>OPENAI_API_KEY</code>, van en <link>Variables</link>, no aquí: Isomux nunca envía un secreto a un proveedor de modelos.",
   "integrations.office": "De toda la oficina",
   "integrations.officeWho": "Todos los agentes de la oficina",
   "integrations.officeWhoMember":
@@ -1892,8 +1890,6 @@ Cosas que puedes hacer por él:
   "integrations.requestSupport.messaging":
     "¿Quieres soporte para otra app de mensajería?",
   "integrations.requestSupport.button": "Solicitarlo",
-  "integrations.providers.apiKeys":
-    "Una clave de modelo en <link>Variables</link>, como <code>ANTHROPIC_API_KEY</code> u <code>OPENAI_API_KEY</code>, llega a los comandos de tus agentes. Sin una sesión de Codex, los agentes de Codex inician sesión con <code>OPENAI_API_KEY</code>. Para que los agentes de Claude paguen con una clave de API, selecciona «Usar una clave de API» en la tarjeta de Claude.",
   "integrations.status.connected": "Conectado",
   "integrations.status.pending": "Pendiente",
   "integrations.status.needsAuth": "Requiere inicio de sesión",
@@ -2056,8 +2052,6 @@ Cosas que puedes hacer por él:
   "integrations.secrets.reissueHeading.office":
     "Nuevo sustituto para {name} de toda la oficina",
   "integrations.variables.empty": "No hay variables.",
-  "integrations.variables.modelKeys":
-    "Las claves de API de modelos, como <code>OPENAI_API_KEY</code>, van aquí, no en Secretos: Isomux nunca envía un secreto a un proveedor de modelos. Para que los agentes de Claude paguen con una clave de API, selecciona «Usar una clave de API» en la tarjeta de Claude de Proveedores de modelos.",
   "integrations.variables.looksLikeKey":
     "Los agentes pueden leer el valor de una variable. Si ningún agente necesita el valor real, guárdalo como secreto.",
   "integrations.variables.exists": "Ya existe una variable con este nombre.",
@@ -2072,8 +2066,6 @@ Cosas que puedes hacer por él:
   "integrations.variables.replaceHeading.office":
     "Reemplazar el valor de {name} de toda la oficina",
 
-  "settings.signIn.apiKeyNote":
-    "¿Quieres usar un token de API? Mira Integraciones → Variables.",
   "settings.signIn.scopeOffice":
     "Toda la oficina: inicia sesión para cada agente de esta oficina",
   "settings.signIn.scopePersonal":
@@ -2232,7 +2224,7 @@ Cosas que puedes hacer por él:
   "common.model.openCodeListFailed":
     "OpenCode no ha podido listar sus modelos. Vuelve a abrir este diálogo.",
   "common.model.codexNotSignedIn":
-    "No has iniciado sesión en Codex. Abre un agente de Codex y pulsa la tarjeta de inicio de sesión que emite, y luego vuelve a abrir este diálogo. (O define OPENAI_API_KEY en tu entorno.)",
+    "No has iniciado sesión en Codex. Abre un agente de Codex y pulsa la tarjeta de inicio de sesión que emite, y luego vuelve a abrir este diálogo. (O selecciona «Usar una clave de API» en la tarjeta de Codex en Integraciones → Proveedores de modelos.)",
   "common.model.openCodeLoadFailed":
     "No se pudieron cargar los modelos de OpenCode{detail}. Vuelve a abrir este diálogo para intentarlo de nuevo.",
   "common.model.listLoadFailed":
@@ -2925,8 +2917,10 @@ Cosas que puedes hacer por él:
     "Cancelar el inicio de sesión con el proveedor",
   "apiCall.providerAccounts.signOut":
     "Cerrar la sesión de la cuenta de proveedor",
-  "apiCall.providerAccounts.setApiKey": "Guardar una clave de API de Claude",
-  "apiCall.providerAccounts.removeApiKey": "Quitar una clave de API de Claude",
+  "apiCall.providerAccounts.setApiKey":
+    "Guardar una clave de API de un proveedor de modelos",
+  "apiCall.providerAccounts.removeApiKey":
+    "Quitar una clave de API de un proveedor de modelos",
   "apiCall.providerAccounts.refresh": "Actualizar las cuentas de proveedor",
   "apiCall.providerAccounts.signInCode":
     "Enviar el código de inicio de sesión del proveedor",
@@ -4963,11 +4957,11 @@ Cosas que puedes hacer por él:
   "systemEntries.loginInstructions.claudeSignedIn":
     "Claude Code tiene la sesión iniciada. Escribe `/clear` para renovar la sesión de este agente y aplicar la nueva autenticación.",
   "systemEntries.loginInstructions.codex":
-    "Inicia sesión en Codex en Integraciones → Proveedores de modelos y luego usa `/clear`.\n\nAlternativa: añade `OPENAI_API_KEY` en la página Integraciones (pestaña Variables) y luego usa `/clear`.",
+    "Inicia sesión en Codex en Integraciones → Proveedores de modelos y luego usa `/clear`.\n\nAlternativa: selecciona «Usar una clave de API» en la tarjeta de Codex y luego usa `/clear`.",
   "systemEntries.loginInstructions.codexSignedIn":
     "Codex tiene la sesión iniciada. Escribe `/clear` para renovar la sesión de este agente y aplicar la nueva autenticación.",
   "systemEntries.loginInstructions.codexKeyRejected":
-    "Codex rechazó `OPENAI_API_KEY`. Corrige o elimina esa clave en la página Integraciones y luego usa `/clear`.",
+    "Codex rechazó la clave de API de la tarjeta de Codex. Corrígela o elimínala en Integraciones → Proveedores de modelos y luego usa `/clear`.",
   "systemEntries.loginInstructions.openCode":
     "Añade `OPENCODE_API_KEY` en la página Integraciones (pestaña Variables) y luego usa `/clear`, o usa un agente con el motor Claude o Codex.",
   "systemEntries.codexTokenRefresh":

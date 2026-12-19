@@ -3235,9 +3235,9 @@ export const API_ROUTES: readonly RouteDef[] = [
     auth: member(cap("user:self", "userScope")),
     emits: ["provider_accounts_updated"],
   }),
-  // The Claude API key of a scope (task 2abdc171): the engine signs in with
-  // it. The office scope needs the office account rule, as disconnect.
-  // Codex: 404. The key never comes back in a reply.
+  // The Claude or Codex API key of a scope (tasks 2abdc171, b34bf45c): the
+  // engine signs in with it. The office scope needs the office account rule,
+  // as disconnect. The key never comes back in a reply.
   defineRoute<ProviderApiKeySetReq, ProviderAccountsWire>({
     opId: "providerAccounts.setApiKey",
     tokenArea: { area: "environment", level: "write" },

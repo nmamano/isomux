@@ -152,14 +152,8 @@ describe("the agent's own engine needs a sign-in", () => {
     ]);
     expect(card.all('[data-chat-sign-in="ownEngine"]').length).toBe(1);
     expect(card.scopes()).toEqual(["office"]);
-    expect(
-      card.view.queryAllByText(t("settings.signIn.apiKeyNote")).length,
-    ).toBe(0);
     await card.click(card.one("[data-other-sign-in-options]"));
     expect(card.scopes().sort()).toEqual(["office", "personal"]);
-    expect(
-      card.view.queryAllByText(t("settings.signIn.apiKeyNote")).length,
-    ).toBe(1);
   });
 
   it("leads with an expired personal sign-in the agent still uses, not the connected office one", async () => {
@@ -233,9 +227,6 @@ describe("OpenCode's free limit", () => {
       card.all("[data-row-sign-in]").map((b) => b.dataset.rowSignIn),
     ).toEqual(["claude"]);
     expect(card.scopes().length).toBe(0);
-    expect(
-      card.view.queryAllByText(t("settings.signIn.apiKeyNote")).length,
-    ).toBe(0);
     expect(
       card.view.queryAllByRole("button", {
         name: t("settings.signIn.startConversation"),

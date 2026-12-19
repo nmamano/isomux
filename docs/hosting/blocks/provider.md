@@ -7,10 +7,8 @@ In the office, open **Integrations → Model providers**.
 - For OpenCode, open or create an OpenCode agent and choose a model. Its model
   picker offers Free, Pay-as-you-go, and Subscription options. Free models need
   no paid account.
-- For an Anthropic API key, select **Use an API key** on the Claude card.
-- For another provider API key, add its environment variable on the
-  **Variables** tab: `OPENAI_API_KEY` or `OPENCODE_API_KEY`, as applicable.
-  Codex signs in with it only when no sign-in is connected.
+- For an Anthropic or OpenAI API key, select **Use an API key** on the Claude
+  or Codex card.
 
 Open an agent that uses the connected provider and send a short message. A reply
 confirms that the office can use your provider account. Provider charges and

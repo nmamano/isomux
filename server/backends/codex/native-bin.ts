@@ -30,6 +30,7 @@ import { AGENT_ROOT, AGENT_ROOT_IS_DEFAULT } from "../../split/roots.ts";
 import { officeAgentHost } from "../../agent-host.ts";
 import { stableBunPath } from "../../stable-bun-path.ts";
 import { resolveCodexLauncherPath } from "../../engine-binaries.ts";
+import { codexProviderKeyApplied } from "./engine-env.ts";
 
 // Agent space: in split mode these stay at the old state root (design
 // section 3.1.2), so the paths the wrapper and sessions hold do not change.
@@ -80,26 +81,19 @@ export function withIsomuxCodexHome(
 // walkthrough at a user who's already done their part.
 //
 // Two positive signals, either is enough:
-//   1. OPENAI_API_KEY in the agent's effective env - without a stored
-//      sign-in, the app-server client signs in with it over JSON-RPC
-//      (codexEnvApiKeyWins). Caller passes the agent's resolved env
-//      (process.env + office variables + managed personal variables, in override order);
-//      defaults to process.env if no env supplied.
+//   1. The API key of the Codex card in the agent's env
+//      (CODEX_PROVIDER_KEY_ENV, engine-env.ts): the app-server client signs
+//      in with it. A model key in the env (OPENAI_API_KEY) signs nothing in.
 //   2. auth.json exists in the agent's effective CODEX_HOME (a managed
 //      override is honored, otherwise the default ISOMUX_CODEX_HOME).
-//
-// This used to only consult process.env, which created a footgun: a user
-// who put OPENAI_API_KEY in their managed environment (the supported way to set
-// per-agent secrets - see the Integrations page) would still get
-// the full sign-in walkthrough on any auth-error, because the helper
-// couldn't see their managed key. Threading the merged env in closes
-// that gap.
+// Caller passes the agent's resolved Codex engine env (buildEnvForUserId
+// with engineEnvOptions("codex")); defaults to process.env.
 export function isCodexAuthenticated(env?: {
   [key: string]: string | undefined;
 }): boolean {
   refuseMemberEnv(env, "isCodexAuthenticated");
   const effective = env ?? officeAgentHost().baseEnv();
-  if (effective.OPENAI_API_KEY) return true;
+  if (codexProviderKeyApplied(effective)) return true;
   const codexHome = effective.CODEX_HOME || ISOMUX_CODEX_HOME;
   return existsSync(join(codexHome, "auth.json"));
 }
@@ -109,23 +103,9 @@ export async function isCodexAuthenticatedOnHost(env?: {
   [key: string]: string | undefined;
 }): Promise<boolean> {
   if (!isMemberEnv(env)) return isCodexAuthenticated(env);
-  if (env!.OPENAI_API_KEY) return true;
+  if (codexProviderKeyApplied(env!)) return true;
   const codexHome = env!.CODEX_HOME || ISOMUX_CODEX_HOME;
   return hostForEnv(env).fs.exists(join(codexHome, "auth.json"));
-}
-
-// Whether a Codex app-server on `env` signs in with OPENAI_API_KEY: only
-// when its CODEX_HOME holds no stored sign-in, so a subscription is never
-// billed as API use (task 23c1992a). Any auth.json counts. The agent host
-// checks, as in split mode the server cannot read agent space.
-// After a rejection, it tells a wrong key from a dead stored sign-in.
-export async function codexEnvApiKeyWins(env?: {
-  [key: string]: string | undefined;
-}): Promise<boolean> {
-  const effective = env ?? officeAgentHost().baseEnv();
-  if (!effective.OPENAI_API_KEY) return false;
-  const codexHome = effective.CODEX_HOME || ISOMUX_CODEX_HOME;
-  return !(await hostForEnv(env).fs.exists(join(codexHome, "auth.json")));
 }
 
 // Idempotently materialize the `~/.isomux/bin/codex` wrapper script that

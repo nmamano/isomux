@@ -154,7 +154,7 @@ function IntegrationsPage({
   onRequestHandled,
 }: IntegrationsProps) {
   const { isMobile, sessionContext, users } = useAppState();
-  const { t, rich } = useI18n();
+  const { t } = useI18n();
   const role: Role = sessionContext?.role === "owner" ? "owner" : "member";
   const self = sessionContext?.username ?? "";
 
@@ -460,29 +460,6 @@ function IntegrationsPage({
                 <>
                   <br />
                   {t("integrations.secretsHonesty")}
-                  <br />
-                  <span data-secrets-model-keys="">
-                    {rich("integrations.secrets.modelKeys", {
-                      code: (chunk) => <Data>{chunk}</Data>,
-                      link: (chunk) => (
-                        <Btn
-                          kind="link"
-                          onClick={() => setTab("variables")}
-                          data-go-variables
-                        >
-                          {chunk}
-                        </Btn>
-                      ),
-                    })}
-                  </span>
-                </>
-              )}
-              {tab === "variables" && (
-                <>
-                  <br />
-                  {rich("integrations.variables.modelKeys", {
-                    code: (chunk) => <Data>{chunk}</Data>,
-                  })}
                 </>
               )}
             </p>
@@ -586,9 +563,7 @@ function IntegrationsPage({
 
             {personalCard}
 
-            {tab === "providers" && (
-              <ProvidersFooter onVariables={() => setTab("variables")} />
-            )}
+            {tab === "providers" && <ProvidersFooter />}
             <p style={{ ...hintText, marginTop: 8 }}>
               {t("integrations.applies")}
             </p>
@@ -795,34 +770,22 @@ function PersonalCard({
   );
 }
 
-function ProvidersFooter({ onVariables }: { onVariables: () => void }) {
+function ProvidersFooter() {
   const { rich } = useI18n();
   return (
-    <>
-      <p data-api-keys-hint style={{ ...hintText, marginTop: 14 }}>
-        {rich("integrations.providers.apiKeys", {
-          code: (chunk) => <Data>{chunk}</Data>,
-          link: (chunk) => (
-            <Btn kind="link" onClick={onVariables} data-go-variables>
-              {chunk}
-            </Btn>
-          ),
-        })}
-      </p>
-      <p style={{ ...hintText, marginTop: 8 }}>
-        {rich("settings.connections.bedrockHint", {
-          link: (chunk) => (
-            <a
-              href={BEDROCK_GUIDE}
-              target="_blank"
-              rel="noreferrer"
-              style={{ color: "var(--accent-text)" }}
-            >
-              {chunk}
-            </a>
-          ),
-        })}
-      </p>
-    </>
+    <p style={{ ...hintText, marginTop: 14 }}>
+      {rich("settings.connections.bedrockHint", {
+        link: (chunk) => (
+          <a
+            href={BEDROCK_GUIDE}
+            target="_blank"
+            rel="noreferrer"
+            style={{ color: "var(--accent-text)" }}
+          >
+            {chunk}
+          </a>
+        ),
+      })}
+    </p>
   );
 }

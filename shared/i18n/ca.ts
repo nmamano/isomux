@@ -1858,8 +1858,6 @@ Coses que pots fer per ell:
     "Un antic membre ha canviat aquesta configuració",
   "integrations.secretsHonesty":
     "Isomux impedeix que els agents llegeixin els secrets desats, però aquesta oficina no té cap mur ferm entre els agents i els seus fitxers o apps.",
-  "integrations.secrets.modelKeys":
-    "Les claus d'API de models, com <code>OPENAI_API_KEY</code>, van a <link>Variables</link>, no aquí: Isomux mai no envia un secret a un proveïdor de models.",
   "integrations.office": "De tota l'oficina",
   "integrations.officeWho": "Tots els agents de l'oficina",
   "integrations.officeWhoMember":
@@ -1895,8 +1893,6 @@ Coses que pots fer per ell:
   "integrations.requestSupport.messaging":
     "Vols suport per a una altra app de missatgeria?",
   "integrations.requestSupport.button": "Sol·licita-ho",
-  "integrations.providers.apiKeys":
-    "Una clau de model a <link>Variables</link>, com ara <code>ANTHROPIC_API_KEY</code> o <code>OPENAI_API_KEY</code>, arriba a les ordres dels teus agents. Sense una sessió de Codex, els agents de Codex inicien sessió amb <code>OPENAI_API_KEY</code>. Perquè els agents de Claude paguin amb una clau d'API, selecciona «Fer servir una clau d'API» a la targeta de Claude.",
   "integrations.status.connected": "Connectat",
   "integrations.status.pending": "Pendent",
   "integrations.status.needsAuth": "Cal iniciar la sessió",
@@ -2061,8 +2057,6 @@ Coses que pots fer per ell:
   "integrations.secrets.reissueHeading.office":
     "Nou substitut per a {name} de tota l'oficina",
   "integrations.variables.empty": "No hi ha variables.",
-  "integrations.variables.modelKeys":
-    "Les claus d'API de models, com <code>OPENAI_API_KEY</code>, van aquí, no a Secrets: Isomux mai no envia un secret a un proveïdor de models. Perquè els agents de Claude paguin amb una clau d'API, selecciona «Fer servir una clau d'API» a la targeta de Claude de Proveïdors de models.",
   "integrations.variables.looksLikeKey":
     "Els agents poden llegir el valor d'una variable. Si cap agent no necessita el valor real, desa'l com a secret.",
   "integrations.variables.exists": "Ja hi ha una variable amb aquest nom.",
@@ -2078,8 +2072,6 @@ Coses que pots fer per ell:
   "integrations.variables.replaceHeading.office":
     "Substitueix el valor de {name} de tota l'oficina",
 
-  "settings.signIn.apiKeyNote":
-    "Vols fer servir un token d'API? Mira Integracions → Variables.",
   "settings.signIn.scopeOffice":
     "Tota l'oficina: inicia la sessió per a cada agent d'aquesta oficina",
   "settings.signIn.scopePersonal":
@@ -2236,7 +2228,7 @@ Coses que pots fer per ell:
   "common.model.openCodeListFailed":
     "OpenCode no ha pogut llistar els seus models. Torna a obrir aquest diàleg.",
   "common.model.codexNotSignedIn":
-    "No has iniciat la sessió a Codex. Obre un agent de Codex i fes clic a la targeta d'inici de sessió que emet, i després torna a obrir aquest diàleg. (O defineix OPENAI_API_KEY al teu entorn.)",
+    "No has iniciat la sessió a Codex. Obre un agent de Codex i fes clic a la targeta d'inici de sessió que emet, i després torna a obrir aquest diàleg. (O selecciona «Fer servir una clau d'API» a la targeta de Codex a Integracions → Proveïdors de models.)",
   "common.model.openCodeLoadFailed":
     "No s'han pogut carregar els models d'OpenCode{detail}. Torna a obrir aquest diàleg per provar-ho de nou.",
   "common.model.listLoadFailed":
@@ -2926,8 +2918,10 @@ Coses que pots fer per ell:
     "Cancel·lar l'inici de sessió amb el proveïdor",
   "apiCall.providerAccounts.signOut":
     "Tancar la sessió del compte de proveïdor",
-  "apiCall.providerAccounts.setApiKey": "Desar una clau d'API de Claude",
-  "apiCall.providerAccounts.removeApiKey": "Treure una clau d'API de Claude",
+  "apiCall.providerAccounts.setApiKey":
+    "Desar una clau d'API d'un proveïdor de models",
+  "apiCall.providerAccounts.removeApiKey":
+    "Treure una clau d'API d'un proveïdor de models",
   "apiCall.providerAccounts.refresh": "Actualitzar els comptes de proveïdor",
   "apiCall.providerAccounts.signInCode":
     "Enviar el codi d'inici de sessió del proveïdor",
@@ -4964,11 +4958,11 @@ Coses que pots fer per ell:
   "systemEntries.loginInstructions.claudeSignedIn":
     "Claude Code té la sessió iniciada. Escriu `/clear` per renovar la sessió d'aquest agent i aplicar la nova autenticació.",
   "systemEntries.loginInstructions.codex":
-    "Inicia sessió a Codex a Integracions → Proveïdors de models i després fes servir `/clear`.\n\nAlternativa: afegeix `OPENAI_API_KEY` a la pàgina Integracions (pestanya Variables) i després fes servir `/clear`.",
+    "Inicia sessió a Codex a Integracions → Proveïdors de models i després fes servir `/clear`.\n\nAlternativa: selecciona «Fer servir una clau d'API» a la targeta de Codex i després fes servir `/clear`.",
   "systemEntries.loginInstructions.codexSignedIn":
     "Codex té la sessió iniciada. Escriu `/clear` per renovar la sessió d'aquest agent i aplicar la nova autenticació.",
   "systemEntries.loginInstructions.codexKeyRejected":
-    "Codex ha rebutjat `OPENAI_API_KEY`. Corregeix o elimina aquesta clau a la pàgina Integracions i després fes servir `/clear`.",
+    "Codex ha rebutjat la clau d'API de la targeta de Codex. Corregeix-la o elimina-la a Integracions → Proveïdors de models i després fes servir `/clear`.",
   "systemEntries.loginInstructions.openCode":
     "Afegeix `OPENCODE_API_KEY` a la pàgina Integracions (pestanya Variables) i després fes servir `/clear`, o fes servir un agent amb el motor Claude o Codex.",
   "systemEntries.codexTokenRefresh":

@@ -27,6 +27,7 @@ import {
   JsonRpcLiteClient,
   setCodexLaunchGateWaitMsForTests,
 } from "./client.ts";
+import { CODEX_PROVIDER_KEY_ENV } from "./engine-env.ts";
 import type { InitializeParams } from "./_generated/InitializeParams.ts";
 
 const INIT = {
@@ -108,11 +109,11 @@ function client(
     FAKE_MODE: opts.mode ?? "race",
     FAKE_OPEN_DELAY: opts.openDelay ?? "0.3",
   };
-  delete env.OPENAI_API_KEY;
-  if (opts.apiKeyLogin) env.OPENAI_API_KEY = "sk-launch-gate-test";
+  delete env[CODEX_PROVIDER_KEY_ENV];
+  if (opts.apiKeyLogin) env[CODEX_PROVIDER_KEY_ENV] = "sk-launch-gate-test";
   const c = new JsonRpcLiteClient({
     codexBin: fx.bin,
-    // "app-server" turns on the env-API-key login step in initialize().
+    // "app-server" turns on the card-key login step in initialize().
     args: [opts.apiKeyLogin ? "app-server" : "fake"],
     cwd: fx.root,
     env,

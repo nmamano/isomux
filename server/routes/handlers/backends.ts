@@ -10,7 +10,7 @@
 // config: the Origin check refuses a request from another site (task 77ec7e9d).
 // The shared core (listBackendModels in the index seam) resolves the per-user
 // env stack (buildEnvForUserId) and checks the cwd (validateCwd) EXACTLY like a
-// real spawn, so OPENAI_API_KEY / CHATGPT_LOGIN overrides from office/user env
+// real spawn, so the card key and CODEX_HOME overrides from office/user env
 // files are reflected, and on failure flags backend-specific auth errors
 // (detectAuthError) so the UI can render login instructions instead of a generic
 // "failed to load".

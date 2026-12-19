@@ -146,10 +146,10 @@ import type { CodexSafetyHookIdentity } from "./safety-hook-install.ts";
 import {
   codexWrapperCommandForShell,
   ensureCodexWrapperScript,
-  codexEnvApiKeyWins,
   isCodexAuthenticated,
   isCodexAuthenticatedOnHost,
 } from "./native-bin.ts";
+import { codexProviderKeyApplied } from "./engine-env.ts";
 
 import type { InitializeParams } from "./_generated/InitializeParams.ts";
 import type { InitializeResponse } from "./_generated/InitializeResponse.ts";
@@ -5072,18 +5072,21 @@ export const codexBackend: Backend = {
     env?: { [key: string]: string | undefined };
     credentialsRejected?: boolean;
   }): Promise<LoginInstructions> {
-    // After a rejection, an OPENAI_API_KEY in env with no stored sign-in is
-    // what Codex used, so the key is wrong: neither a /clear nor a sign-in
-    // helps until the member fixes or removes it. With a stored sign-in, the
+    // After a rejection, a card key is what Codex used (it wins over a
+    // stored sign-in), so the key is wrong: neither a /clear nor a sign-in
+    // helps until the member fixes or removes it on the Codex card. Else the
     // sign-in was rejected: the walkthrough below.
-    if (opts?.credentialsRejected && (await codexEnvApiKeyWins(opts.env))) {
+    if (
+      opts?.credentialsRejected &&
+      codexProviderKeyApplied(opts.env ?? officeAgentHost().baseEnv())
+    ) {
       return {
         kind: "login",
         cardEligible: false,
         text: msg("systemEntries.loginInstructions.codexKeyRejected"),
       };
     }
-    // Signed in already (auth.json present, or OPENAI_API_KEY in env): the
+    // Signed in already (auth.json present, or a card key): the
     // session predates the login, so a /clear is all the member needs.
     // After a rejection auth.json proves nothing: Codex re-reads it before it
     // gives up on a 401, so a failing session already holds what is on disk,

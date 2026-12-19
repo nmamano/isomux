@@ -16,6 +16,7 @@ import type {
 import { randomUUID } from "node:crypto";
 import { cloudFlag } from "./backends/claude-install-check.ts";
 import { claudeEngineEnvForReaders } from "./backends/claude/engine-env.ts";
+import { codexEngineEnvForReaders } from "./backends/codex/engine-env.ts";
 import {
   foldAccountUsageRow,
   sameAccountUsage,
@@ -44,8 +45,12 @@ export function noLimitFromEnv(
   provider: ProviderAccountProvider,
   env: Env,
 ): boolean {
-  // A Claude key the CLI does not get (no base URL) bills nothing.
-  const engine = provider === "claude" ? claudeEngineEnvForReaders(env) : env;
+  // A Claude key the CLI does not get (no base URL) bills nothing; Codex
+  // bills only its card key.
+  const engine =
+    provider === "claude"
+      ? claudeEngineEnvForReaders(env)
+      : codexEngineEnvForReaders(env);
   return NO_LIMIT_VARIABLES[provider].some((name) =>
     CLOUD_FLAGS.has(name) ? cloudFlag(engine[name]) : !!engine[name]?.trim(),
   );

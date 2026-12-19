@@ -5,6 +5,7 @@
 
 import { afterAll, beforeEach, expect, it } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
+import { dataChips } from "../test-support/data-values.ts";
 
 setUpDomTestFile();
 
@@ -70,18 +71,17 @@ it("runs the account check again from Refresh", async () => {
   expect(sent).toContain("POST /api/me/provider-accounts/refresh");
 });
 
-it("points API keys at the Variables tab", async () => {
+// Task b34bf45c: the page sends no one to Variables for a model key; each
+// card holds its own "Use an API key".
+it("names no Claude or Codex model key and links to no other tab", async () => {
   const view = await open();
-  const hint = view.container.querySelector("[data-api-keys-hint]")!;
-  expect(hint.textContent).toContain("ANTHROPIC_API_KEY");
-  await act(async () => {
-    fireEvent.click(hint.querySelector("[data-go-variables]")!);
-  });
-  expect(
-    view.container
-      .querySelector('[data-integrations-tab="variables"]')!
-      .getAttribute("aria-current"),
-  ).toBe("true");
+  expect(view.container.querySelector("[data-provider-card]")).not.toBeNull();
+  expect({
+    links: view.container.querySelectorAll("[data-go-variables]").length,
+    modelKeys: dataChips(view.container).filter((chip) =>
+      /^(ANTHROPIC|OPENAI|CODEX)_/.test(chip),
+    ),
+  }).toEqual({ links: 0, modelKeys: [] });
 });
 
 it("renders every tab when the connections answer has another shape", async () => {

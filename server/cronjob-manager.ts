@@ -167,8 +167,8 @@ import {
 // buildEnvFor merges process.env with the office env file and the cronjob
 // owner's managed personal variables (matches agent-manager's spawn-time env). Cron uses
 // the same builder so a user that successfully fetches Codex models with
-// their per-user OPENAI_API_KEY / CODEX_HOME via `backends.listModels` gets
-// the same env when the cronjob actually fires. Imported from env-loader
+// their per-user card key / CODEX_HOME via `backends.listModels` gets the
+// same env when the cronjob actually fires. Imported from env-loader
 // (not agent-manager) to keep cron decoupled from the orchestrator - the
 // `cronjob-manager → agent-manager → command-handlers → cronjob-manager`
 // cycle is what env-loader exists to break.

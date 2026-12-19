@@ -217,10 +217,10 @@ function isReservedSecretName(name: string): boolean {
   );
 }
 
-// The names a model engine reads as its sign-in key, for the vendors whose
-// hosts are on the never-list. An agent that gets a secret's placeholder under
-// one of them signs in with it, and the proxy never swaps it, so a secret with
-// a host cannot use them; they go in Variables.
+// The model key names of the vendors whose hosts are on the never-list. A
+// tool or engine that reads one (OpenCode, Claude behind a base URL) gets a
+// secret's placeholder, which the proxy never swaps on those hosts, so a
+// secret with a host cannot use them; they go in Variables.
 export const MODEL_KEY_SECRET_NAMES: readonly string[] = [
   // Claude.
   "ANTHROPIC_API_KEY",
@@ -266,7 +266,7 @@ export function secretFieldErrorMessage(error: SecretFieldError): string {
   if (error.reason === "too_short")
     return `the value must have at least ${SECRET_MIN_VALUE_LENGTH} characters`;
   if (error.reason === "model_key")
-    return "this name is a model sign-in key: agents cannot sign in with a secret, so set it as a variable";
+    return "this name is a model key: a secret never reaches a model provider, so set it as a variable";
   return `the ${error.field} field is not valid`;
 }
 

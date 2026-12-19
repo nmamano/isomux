@@ -36,11 +36,8 @@ import type { AgentChild } from "../../agent-host.ts";
 import { runAtServerStop, serverStopping } from "../../server-stop.ts";
 import { hostForEnv } from "../../member-hosts.ts";
 import { vendorReach } from "../vendor-reach.ts";
-import {
-  codexEnvApiKeyWins,
-  ISOMUX_CODEX_HOME,
-  withIsomuxCodexHome,
-} from "./native-bin.ts";
+import { ISOMUX_CODEX_HOME, withIsomuxCodexHome } from "./native-bin.ts";
+import { CODEX_PROVIDER_KEY_ENV, codexProviderKey } from "./engine-env.ts";
 import {
   ensureCodexSafetyHook,
   type CodexSafetyHookIdentity,
@@ -170,19 +167,21 @@ export interface JsonRpcLiteClientOptions {
   // malformed, missing, or untrusted hooks. Production callers must never set
   // this; the default keeps every new spawn site protected by construction.
   skipSafetyPreflightForTestProbe?: boolean;
-  // Codex 0.160 reads no API key from its env (task 5e0917f3). With
-  // OPENAI_API_KEY in the env and no stored sign-in in CODEX_HOME
-  // (codexEnvApiKeyWins), the app-server keeps its logins in memory only and
-  // initialize() signs it in with the key, which never lands in a shared
-  // CODEX_HOME. A stored sign-in wins (task 23c1992a). Clients that must
-  // read or write the stored sign-in (the sign-in card, the office plan
-  // probe) pass false.
-  envApiKeyLogin?: boolean;
+  // The API key of the Codex card (task b34bf45c, engine-env.ts) comes in
+  // the env under CODEX_PROVIDER_KEY_ENV. start() always takes the name out
+  // of the spawn env. With a key, the app-server keeps its logins in memory
+  // only and initialize() signs it in with the key, over a stored sign-in
+  // and over officeAuth; the key never lands in CODEX_HOME. A model key in
+  // the env (OPENAI_API_KEY) signs nothing in: Codex reads no API key from
+  // its env (task 5e0917f3). Clients that must read or write the stored
+  // sign-in (the sign-in card, the office plan probe, the office login sync)
+  // pass false.
+  providerKeyLogin?: boolean;
   // The home is a member office folder (server/office-login-sync.ts): the
   // app-server keeps its sign-in in memory, initialize() logs it in with
   // the office's access token, and a 401's refresh request is answered from
-  // here. When the office has no ChatGPT sign-in, the env OPENAI_API_KEY
-  // logs in instead, if there is one; else Codex runs signed out.
+  // here. When the office has no ChatGPT sign-in, Codex runs signed out. A
+  // card key logs in instead of the office.
   officeAuth?: OfficeAuth;
 }
 
@@ -239,8 +238,8 @@ export class JsonRpcLiteClient {
   private releaseLaunchGate: (() => void) | null = null;
   // Set while start() waits for another launch to open the home.
   private wakeLaunchWaiter: (() => void) | null = null;
-  // The key initialize() signs in with; set by start().
-  private envApiKey: string | null = null;
+  // The card key initialize() signs in with; set by start().
+  private providerKey: string | null = null;
   // The office access token this app-server holds (officeAuth).
   private officeAccess: string | null = null;
 
@@ -270,6 +269,9 @@ export class JsonRpcLiteClient {
     // that member's host.
     const host = hostForEnv(this.opts.env);
     const effectiveEnv = withIsomuxCodexHome(this.opts.env);
+    // The card key never reaches Codex, its commands or its hooks.
+    const cardKey = codexProviderKey(effectiveEnv);
+    delete effectiveEnv[CODEX_PROVIDER_KEY_ENV];
     // In split mode the office codex-home is in agent space; the agent user
     // creates it (withIsomuxCodexHome does it in process otherwise).
     if (host.kind === "runner" && effectiveEnv.CODEX_HOME === ISOMUX_CODEX_HOME)
@@ -298,13 +300,9 @@ export class JsonRpcLiteClient {
     const baseArgs = this.opts.args ?? ["app-server", "--listen", "stdio://"];
     const officeAuth =
       this.opts.officeAuth !== undefined && baseArgs[0] === "app-server";
-    this.envApiKey =
-      this.opts.envApiKeyLogin !== false &&
-      baseArgs[0] === "app-server" &&
-      (officeAuth
-        ? !!effectiveEnv.OPENAI_API_KEY
-        : await codexEnvApiKeyWins(effectiveEnv))
-        ? effectiveEnv.OPENAI_API_KEY!
+    this.providerKey =
+      this.opts.providerKeyLogin !== false && baseArgs[0] === "app-server"
+        ? cardKey
         : null;
     // Codex fetches its model list from chatgpt.com at each thread start (with
     // an API key too): about 6 s more when a firewall refuses the host, 10 s
@@ -321,7 +319,7 @@ export class JsonRpcLiteClient {
       "-c",
       "check_for_update_on_startup=false",
       ...(listOffline ? ["-c", "features.api_key_model_discovery=false"] : []),
-      ...(this.envApiKey || officeAuth
+      ...(this.providerKey || officeAuth
         ? ["-c", 'cli_auth_credentials_store="ephemeral"']
         : []),
     ];
@@ -467,8 +465,8 @@ export class JsonRpcLiteClient {
     this.releaseLaunchGate?.();
     this.initialized = true;
     this.notify("initialized", {});
-    if (this.opts.officeAuth && (await this.officeLogin())) return response;
-    const apiKey = this.envApiKey;
+    // The card key first, else the office's ChatGPT sign-in.
+    const apiKey = this.providerKey;
     if (apiKey) {
       // Codex refuses an API-key login only by its own config (a bad key
       // fails at the first turn instead). Its reason must not echo the key,
@@ -478,14 +476,15 @@ export class JsonRpcLiteClient {
         apiKey,
       }).then(
         () => null,
-        (err: unknown) =>
-          errMessage(err).replaceAll(apiKey, "[OPENAI_API_KEY]"),
+        (err: unknown) => errMessage(err).replaceAll(apiKey, "[API key]"),
       );
       if (refusal !== null)
         throw new Error(
-          `Codex refused to sign in with OPENAI_API_KEY: ${refusal}`,
+          `Codex refused to sign in with the API key of the Codex card: ${refusal}`,
         );
+      return response;
     }
+    if (this.opts.officeAuth) await this.officeLogin();
     return response;
   }
 

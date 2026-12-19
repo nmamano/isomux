@@ -207,22 +207,22 @@ const released = (srv: TestServer, id: string) =>
 describe("the Claude API key store", () => {
   it("keeps the key alone in a private file, replaces it, and removes it", async () => {
     const owner = { userId: "u-store" };
-    saveProviderApiKey(owner, PERSONAL_KEY);
-    const path = providerApiKeyPath(owner);
+    saveProviderApiKey("claude", owner, PERSONAL_KEY);
+    const path = providerApiKeyPath("claude", owner);
     expect(readFileSync(path, "utf8").trim()).toBe(PERSONAL_KEY);
-    expect(readProviderApiKey(owner)).toBe(PERSONAL_KEY);
+    expect(readProviderApiKey("claude", owner)).toBe(PERSONAL_KEY);
     expect(statSync(path).mode & 0o777).toBe(0o600);
     expect(statSync(dirname(path)).mode & 0o777).toBe(0o700);
     // The office's key is another file.
-    expect(providerApiKeyPath({ office: true })).not.toBe(path);
-    expect(readProviderApiKey({ office: true })).toBeNull();
+    expect(providerApiKeyPath("claude", { office: true })).not.toBe(path);
+    expect(readProviderApiKey("claude", { office: true })).toBeNull();
 
-    saveProviderApiKey(owner, OFFICE_KEY);
-    expect(readProviderApiKey(owner)).toBe(OFFICE_KEY);
-    expect(removeProviderApiKey(owner)).toBe(true);
+    saveProviderApiKey("claude", owner, OFFICE_KEY);
+    expect(readProviderApiKey("claude", owner)).toBe(OFFICE_KEY);
+    expect(removeProviderApiKey("claude", owner)).toBe(true);
     expect(existsSync(path)).toBe(false);
-    expect(readProviderApiKey(owner)).toBeNull();
-    expect(removeProviderApiKey(owner)).toBe(false);
+    expect(readProviderApiKey("claude", owner)).toBeNull();
+    expect(removeProviderApiKey("claude", owner)).toBe(false);
   });
 
   it.each([
@@ -236,30 +236,32 @@ describe("the Claude API key store", () => {
     "refuses a key with %s, and the error never holds it",
     async (_label, key) => {
       const owner = { userId: "u-refused" };
-      saveProviderApiKey(owner, PERSONAL_KEY);
+      saveProviderApiKey("claude", owner, PERSONAL_KEY);
       let error: unknown = null;
       try {
-        saveProviderApiKey(owner, key as string);
+        saveProviderApiKey("claude", owner, key as string);
       } catch (err) {
         error = err;
       }
       expect(error).toBeInstanceOf(Error);
       if (typeof key === "string" && key.length > 0)
         expect((error as Error).message.includes(key)).toBe(false);
-      expect(readProviderApiKey(owner)).toBe(PERSONAL_KEY);
+      expect(readProviderApiKey("claude", owner)).toBe(PERSONAL_KEY);
     },
   );
 
   it("takes a key of 512 characters with no whitespace", async () => {
     const owner = { userId: "u-long" };
-    saveProviderApiKey(owner, "k".repeat(512));
-    expect(readProviderApiKey(owner)).toBe("k".repeat(512));
+    saveProviderApiKey("claude", owner, "k".repeat(512));
+    expect(readProviderApiKey("claude", owner)).toBe("k".repeat(512));
   });
 
   it("a removed member's purge deletes their key", async () => {
-    saveProviderApiKey({ userId: "u-purge" }, PERSONAL_KEY);
+    saveProviderApiKey("claude", { userId: "u-purge" }, PERSONAL_KEY);
     removePersonalProviderHomes("u-purge");
-    expect(existsSync(providerApiKeyPath({ userId: "u-purge" }))).toBe(false);
+    expect(
+      existsSync(providerApiKeyPath("claude", { userId: "u-purge" })),
+    ).toBe(false);
   });
 });
 
@@ -274,7 +276,9 @@ describe("the routes", () => {
     expect(set.status).toBe(200);
     expect(claudeWire(set, "personal")?.apiKey).toBe(true);
     expect(set.text.includes(PERSONAL_KEY)).toBe(false);
-    expect(readProviderApiKey({ userId: o.aliceId })).toBe(PERSONAL_KEY);
+    expect(readProviderApiKey("claude", { userId: o.aliceId })).toBe(
+      PERSONAL_KEY,
+    );
 
     const list = await call(o.srv, "GET", ME, alice);
     expect(claudeWire(list, "personal")?.apiKey).toBe(true);
@@ -289,14 +293,14 @@ describe("the routes", () => {
     );
     expect(removed.status).toBe(200);
     expect(claudeWire(removed, "personal")?.apiKey).toBeFalsy();
-    expect(readProviderApiKey({ userId: o.aliceId })).toBeNull();
+    expect(readProviderApiKey("claude", { userId: o.aliceId })).toBeNull();
 
     // No audit row holds the key.
     const rows = JSON.stringify(officeAuditStore().list({}).items);
     expect(rows.includes(PERSONAL_KEY)).toBe(false);
   });
 
-  it("refuses: a member at the office scope, Codex, and a bad key (never echoed); nothing is saved", async () => {
+  it("refuses: a member at the office scope, a provider with no key, and a bad key (never echoed); nothing is saved", async () => {
     const o = await office();
     const alice = o.alice.rawSessionId;
     const statuses = {
@@ -306,8 +310,8 @@ describe("the routes", () => {
           key: OFFICE_KEY,
         })
       ).status,
-      codex: (
-        await call(o.srv, "POST", `${ME}/codex/api-key`, alice, {
+      opencode: (
+        await call(o.srv, "POST", `${ME}/opencode/api-key`, alice, {
           scope: "personal",
           key: PERSONAL_KEY,
         })
@@ -320,15 +324,15 @@ describe("the routes", () => {
     });
     expect({ ...statuses, bad: badRes.status }).toEqual({
       office: 403,
-      codex: 404,
+      opencode: 404,
       bad: 422,
     });
     expect((badRes.body?.error as { code?: string } | undefined)?.code).toBe(
       "invalid_api_key",
     );
     expect(badRes.text.includes(bad)).toBe(false);
-    expect(readProviderApiKey({ office: true })).toBeNull();
-    expect(readProviderApiKey({ userId: o.aliceId })).toBeNull();
+    expect(readProviderApiKey("claude", { office: true })).toBeNull();
+    expect(readProviderApiKey("claude", { userId: o.aliceId })).toBeNull();
   });
 
   it("the owner sets the office key; every member's office wire says one is set", async () => {
@@ -341,7 +345,7 @@ describe("the routes", () => {
       { scope: "office", key: OFFICE_KEY },
     );
     expect(set.status).toBe(200);
-    expect(readProviderApiKey({ office: true })).toBe(OFFICE_KEY);
+    expect(readProviderApiKey("claude", { office: true })).toBe(OFFICE_KEY);
     const aliceList = await call(o.srv, "GET", ME, o.alice.rawSessionId);
     expect(claudeWire(aliceList, "office")?.apiKey).toBe(true);
     expect(aliceList.text.includes(OFFICE_KEY)).toBe(false);
@@ -355,7 +359,9 @@ describe("the routes", () => {
       key: OWNER_SET_KEY,
     });
     expect(set.status).toBe(200);
-    expect(readProviderApiKey({ userId: o.aliceId })).toBe(OWNER_SET_KEY);
+    expect(readProviderApiKey("claude", { userId: o.aliceId })).toBe(
+      OWNER_SET_KEY,
+    );
     expect(set.text.includes(OWNER_SET_KEY)).toBe(false);
 
     const officeScope = await call(
@@ -366,7 +372,7 @@ describe("the routes", () => {
       { scope: "office", key: OFFICE_KEY },
     );
     expect(officeScope.status).toBe(422);
-    expect(readProviderApiKey({ office: true })).toBeNull();
+    expect(readProviderApiKey("claude", { office: true })).toBeNull();
 
     const byMember = await call(
       o.srv,
@@ -376,7 +382,7 @@ describe("the routes", () => {
       { key: PERSONAL_KEY },
     );
     expect(byMember.status).toBe(403);
-    expect(readProviderApiKey({ userId: o.bobId })).toBeNull();
+    expect(readProviderApiKey("claude", { userId: o.bobId })).toBeNull();
 
     const removed = await call(
       o.srv,
@@ -386,7 +392,7 @@ describe("the routes", () => {
       {},
     );
     expect(removed.status).toBe(200);
-    expect(readProviderApiKey({ userId: o.aliceId })).toBeNull();
+    expect(readProviderApiKey("claude", { userId: o.aliceId })).toBeNull();
   });
 
   it("Variables refuse the private name, office-wide and personal", async () => {
@@ -415,7 +421,9 @@ describe("the routes", () => {
       code(personal),
     ]).toEqual([400, "invalid_env", 400, "invalid_env"]);
     expect(
-      buildEnvForUserId(o.aliceId, undefined, { claude: true })?.[PRIVATE],
+      buildEnvForUserId(o.aliceId, undefined, { provider: "claude" })?.[
+        PRIVATE
+      ],
     ).toBeUndefined();
   });
 });
@@ -423,7 +431,7 @@ describe("the routes", () => {
 describe("which key a Claude engine env gets", () => {
   it("the office key reaches a member with no personal scope; her own key wins once she saves it; only Claude envs get it", async () => {
     const o = await office();
-    saveProviderApiKey({ office: true }, OFFICE_KEY);
+    saveProviderApiKey("claude", { office: true }, OFFICE_KEY);
     // Her variable key stays a variable: the spawn step sends it to her
     // commands (engine-env.test.ts).
     const varRes = await call(
@@ -441,7 +449,7 @@ describe("which key a Claude engine env gets", () => {
       first.opts.env?.[PRIVATE],
       first.opts.env?.ANTHROPIC_API_KEY,
     ]).toEqual([OFFICE_KEY, "sk-ant-api03-variable"]);
-    expect(envSourceForUserId(o.aliceId, PRIVATE, { claude: true })).toBe(
+    expect(envSourceForUserId(o.aliceId, PRIVATE, { provider: "claude" })).toBe(
       "office_provider_key",
     );
     // Without the option, not even the office key reaches her plain env.
@@ -474,7 +482,7 @@ describe("which key a Claude engine env gets", () => {
       fresh.opts.env?.[PRIVATE],
       fresh.opts.env?.CLAUDE_CONFIG_DIR,
     ]).toEqual([PERSONAL_KEY, personalProviderHome(o.aliceId, "claude")]);
-    expect(envSourceForUserId(o.aliceId, PRIVATE, { claude: true })).toBe(
+    expect(envSourceForUserId(o.aliceId, PRIVATE, { provider: "claude" })).toBe(
       "member_provider_key",
     );
 
@@ -489,15 +497,17 @@ describe("which key a Claude engine env gets", () => {
 
   it("an active personal scope with no personal key does not take the office key", async () => {
     const o = await office();
-    saveProviderApiKey({ office: true }, OFFICE_KEY);
+    saveProviderApiKey("claude", { office: true }, OFFICE_KEY);
     activatePersonalProvider(o.bobId, "claude");
     signIn(personalProviderHome(o.bobId, "claude"));
     expect(
-      buildEnvForUserId(o.bobId, undefined, { claude: true })?.[PRIVATE],
+      buildEnvForUserId(o.bobId, undefined, { provider: "claude" })?.[PRIVATE],
     ).toBeUndefined();
     // The control: a member with no personal scope gets it.
     expect(
-      buildEnvForUserId(o.aliceId, undefined, { claude: true })?.[PRIVATE],
+      buildEnvForUserId(o.aliceId, undefined, { provider: "claude" })?.[
+        PRIVATE
+      ],
     ).toBe(OFFICE_KEY);
   });
 
@@ -506,21 +516,21 @@ describe("which key a Claude engine env gets", () => {
     const base = { PATH: "/usr/bin", [PRIVATE]: "sk-ant-api03-from-base" };
     expect(buildEnvForUserId(o.bobId, base)?.[PRIVATE]).toBeUndefined();
     expect(
-      buildEnvForUserId(o.bobId, base, { claude: true })?.[PRIVATE],
+      buildEnvForUserId(o.bobId, base, { provider: "claude" })?.[PRIVATE],
     ).toBeUndefined();
     // With a key in the store, the store's value wins over the base's.
-    saveProviderApiKey({ office: true }, OFFICE_KEY);
-    expect(buildEnvForUserId(o.bobId, base, { claude: true })?.[PRIVATE]).toBe(
-      OFFICE_KEY,
-    );
-    removeProviderApiKey({ office: true });
+    saveProviderApiKey("claude", { office: true }, OFFICE_KEY);
+    expect(
+      buildEnvForUserId(o.bobId, base, { provider: "claude" })?.[PRIVATE],
+    ).toBe(OFFICE_KEY);
+    removeProviderApiKey("claude", { office: true });
   });
 });
 
 describe("the reading and the label", () => {
   it("her key: API billing, hers; the office key: API billing, the office's", async () => {
     const o = await office();
-    saveProviderApiKey({ office: true }, OFFICE_KEY);
+    saveProviderApiKey("claude", { office: true }, OFFICE_KEY);
     const bobAgent = await spawnAgent(o.srv, "BobAgent", o.bobId);
     await wake(o.srv, bobAgent);
     const bob = await o.srv.agentManager.getAgentSubscriptionUsage(bobAgent);
@@ -611,7 +621,9 @@ describe("turning the personal scope off", () => {
     ).toBe(false);
     expect(personalProviderActivation(o.aliceId, "claude")).toBe("api_key");
     expect(
-      buildEnvForUserId(o.aliceId, undefined, { claude: true })?.[PRIVATE],
+      buildEnvForUserId(o.aliceId, undefined, { provider: "claude" })?.[
+        PRIVATE
+      ],
     ).toBe(PERSONAL_KEY);
 
     await call(o.srv, "POST", `${ME}/claude/api-key/remove`, alice, {

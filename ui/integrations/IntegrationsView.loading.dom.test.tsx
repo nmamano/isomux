@@ -41,11 +41,11 @@ it("holds the sign-in buttons until the reads answer", async () => {
     view.container.querySelectorAll('[data-provider-account-state="checking"]'),
   ).toHaveLength(4);
   const yours = card(view, "personal");
-  // Codex and Claude sign-ins, and Claude's API key button.
+  // Codex and Claude sign-ins, and each card's API key button.
   const signIns = [...held(yours)].filter(
     (node) => !node.closest('[data-provider-block="opencode"]'),
   );
-  expect(signIns).toHaveLength(3);
+  expect(signIns.length).toBe(4);
   for (const node of held(yours)) {
     expect(node.getAttribute("aria-hidden")).toBe("true");
     expect(node.hasAttribute("inert")).toBe(true);

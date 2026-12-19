@@ -24,6 +24,7 @@ import { join } from "path";
 import { claudeBackend } from "./claude.ts";
 import { CLAUDE_PROVIDER_KEY_ENV } from "./claude/engine-env.ts";
 import { codexBackend } from "./codex/adapter.ts";
+import { CODEX_PROVIDER_KEY_ENV } from "./codex/engine-env.ts";
 import { translatorFor } from "../../shared/i18n/translate.ts";
 import {
   localizeLogParts,
@@ -108,9 +109,8 @@ describe("detectAuthError", () => {
 // A dead Codex refresh token leaves auth.json on disk (task 1403b454). Once
 // Codex has rejected it, auth.json is no proof of a sign-in: the member gets
 // the same walkthrough as a signed-out one. A typed /login keeps the /clear
-// hint. A stored sign-in wins over OPENAI_API_KEY (task 23c1992a), so a
-// rejection with auth.json is the sign-in's; with no auth.json the key was
-// used, and the member must fix or remove it (task 5e0917f3): no /clear hint,
+// hint. A card key wins over a stored sign-in, so a rejection with a card
+// key is the key's: the member must fix or remove it, with no /clear hint and
 // no sign-in commands.
 describe("codexBackend after the engine rejected its credentials", () => {
   const signedOut = () =>
@@ -139,16 +139,38 @@ describe("codexBackend after the engine rejected its credentials", () => {
     expect(r.commands).toBeUndefined();
   });
 
-  it("a rejected OPENAI_API_KEY with no auth.json: fix the key, with no /clear loop and no sign-in", async () => {
+  // Task b34bf45c: only the Codex card's key signs Codex in (under its
+  // private name), and it wins over a stored sign-in, so after a rejection
+  // with a card key the key was used. A model key in the env signs nothing
+  // in, so it never counts as the credential Codex used.
+  for (const stored of [false, true])
+    it(`a rejected card key${stored ? " next to auth.json" : ""}: fix the key, with no /clear loop and no sign-in`, async () => {
+      const r = await codexBackend.getLoginInstructions({
+        env: {
+          [CODEX_PROVIDER_KEY_ENV]: "sk-test-card",
+          CODEX_HOME: tempCodexHome(stored),
+        },
+        credentialsRejected: true,
+      });
+      expect(r).toEqual({
+        kind: "login",
+        cardEligible: false,
+        text: msg("systemEntries.loginInstructions.codexKeyRejected"),
+      });
+    });
+
+  it("a rejection with OPENAI_API_KEY and CODEX_API_KEY in the env and no auth.json: the signed-out walkthrough", async () => {
     const r = await codexBackend.getLoginInstructions({
-      env: { OPENAI_API_KEY: "sk-test", CODEX_HOME: tempCodexHome(false) },
+      env: {
+        OPENAI_API_KEY: "sk-test",
+        CODEX_API_KEY: "sk-test-2",
+        CODEX_HOME: tempCodexHome(false),
+      },
       credentialsRejected: true,
     });
-    expect(r).toEqual({
-      kind: "login",
-      cardEligible: false,
-      text: msg("systemEntries.loginInstructions.codexKeyRejected"),
-    });
+    const expected = await signedOut();
+    expect(expected.cardEligible).toBe(true);
+    expect(r).toEqual(expected);
   });
 
   it("auth.json and an OPENAI_API_KEY: the sign-in was used, so the signed-out walkthrough", async () => {
@@ -159,6 +181,23 @@ describe("codexBackend after the engine rejected its credentials", () => {
     const expected = await signedOut();
     expect(expected.cardEligible).toBe(true);
     expect(r).toEqual(expected);
+  });
+
+  it("isCodexAuthenticated: a card key or auth.json; an env model key alone is no sign-in", () => {
+    const empty = tempCodexHome(false);
+    expect([
+      isCodexAuthenticated({ CODEX_HOME: empty }),
+      isCodexAuthenticated({
+        CODEX_HOME: empty,
+        OPENAI_API_KEY: "sk-test",
+        CODEX_API_KEY: "sk-test-2",
+      }),
+      isCodexAuthenticated({
+        CODEX_HOME: empty,
+        [CODEX_PROVIDER_KEY_ENV]: "sk-test-card",
+      }),
+      isCodexAuthenticated({ CODEX_HOME: tempCodexHome(true) }),
+    ]).toEqual([false, false, true, true]);
   });
 
   // An empty CODEX_HOME is unset: the agent runs on the office Codex home
@@ -309,12 +348,22 @@ describe("getLoginInstructions as a message", () => {
     ).toEqual([]);
   });
 
-  it("codexBackend, signed in: the /clear hint, with no command cards", async () => {
-    const env = { OPENAI_API_KEY: "sk-test" };
+  it("codexBackend, signed in with a card key: the /clear hint, with no command cards", async () => {
+    const env = {
+      [CODEX_PROVIDER_KEY_ENV]: "sk-test-card",
+      CODEX_HOME: tempCodexHome(false),
+    };
     const r = await codexBackend.getLoginInstructions({ env });
     expect(r.kind).toBe("already_authed");
     expect(r.commands).toBeUndefined();
     messageOf(r);
+  });
+
+  it("codexBackend, OPENAI_API_KEY in the env and no sign-in: the card's walkthrough", async () => {
+    const env = { OPENAI_API_KEY: "sk-test", CODEX_HOME: tempCodexHome(false) };
+    const r = await codexBackend.getLoginInstructions({ env });
+    expect(r.kind).toBe("login");
+    expect(r.cardEligible).toBe(true);
   });
 
   it("opencodeBackend: the API key guidance", async () => {

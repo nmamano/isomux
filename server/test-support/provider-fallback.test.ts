@@ -867,15 +867,22 @@ describe("an isolated member: the office sign-in in her own space", () => {
     });
 
     it(`${engine}: her topic runs on her member office folder while her agents do, and on her own sign-in otherwise`, async () => {
-      // A token the office set signs every topic in, so the topic's sign-in
-      // check passes on both folders; the folder and the login are the
-      // route's. (A Claude key in Variables signs nothing in: task
-      // 36683fb5.)
+      // Claude: a token the office set signs every topic in, so the topic's
+      // sign-in check passes on both folders; the folder and the login are
+      // the route's. (A Claude key in Variables signs nothing in: task
+      // 36683fb5.) Codex: her own sign-in is an auth.json in her personal
+      // home; the member office folder holds none, as in the office (the
+      // office tokens log in, officeAuth), and a model key in Variables signs
+      // nothing in (task b34bf45c), so the topic's sign-in check must count
+      // the office login.
       setTestManagedOfficeEnv({
         CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-office",
-        OPENAI_API_KEY: "sk-openai-office",
       });
       const iso = await isolateMember(aliceId());
+      if (engine === "codex") {
+        mkdirSync(memberDir("codex"), { recursive: true });
+        writeFileSync(join(memberDir("codex"), "auth.json"), "{}");
+      }
       try {
         const topics: {
           dir: string;
@@ -1552,7 +1559,11 @@ describe("the office's own sign-in", () => {
     });
     mkdirSync(officeDir("claude"), { recursive: true });
     writeFileSync(join(officeDir("claude"), ".credentials.json"), "{}");
-    saveProviderApiKey({ office: true }, "sk-ant-api03-office-provider");
+    saveProviderApiKey(
+      "claude",
+      { office: true },
+      "sk-ant-api03-office-provider",
+    );
     try {
       const h = makeHarness(makeOffice(), [], { realOffice: true });
       const info = await spawn(h);
@@ -1569,7 +1580,7 @@ describe("the office's own sign-in", () => {
       expect(continuesTo(h, info.id)).toBe(0);
       expect(lines(h, info.id, TO_OFFICE)).toEqual([]);
     } finally {
-      removeProviderApiKey({ office: true });
+      removeProviderApiKey("claude", { office: true });
     }
   });
 
@@ -2217,48 +2228,66 @@ describe("the sign-in an agent runs on", () => {
       }
     });
 
-    // A token or key in the env that the engine signs in with picks the
-    // account whatever the folder: the one who set it pays. (A Claude key in
+    // A token in the env that the engine signs in with picks the account
+    // whatever the folder: the one who set it pays. (A Claude key in
     // Variables reaches only commands: task 36683fb5.)
-    const credentials = {
-      claude: {
-        member: "CLAUDE_CODE_OAUTH_TOKEN",
-        office: "CLAUDE_CODE_OAUTH_TOKEN",
-      },
-      codex: { member: "OPENAI_API_KEY", office: "CODEX_API_KEY" },
-    } as const;
-    for (const engine of ["claude", "codex"] as const) {
-      it(`${engine}: a key she set reads individual without her own sign-in`, async () => {
-        personal[engine] = false;
-        writeManagedUserEnv(aliceId(), {
-          [credentials[engine].member]: "alice-key",
-        });
-        const h = makeHarness();
-        const info = await spawn(h, engine);
-        expect(await signIn(h, info.id)).toBe("individual");
-        await turn(h, info.id, "hello");
-        expect(await signIn(h, info.id)).toBe("individual");
-      });
+    const CLAUDE_TOKEN = "CLAUDE_CODE_OAUTH_TOKEN";
+    it("claude: a token she set reads individual without her own sign-in", async () => {
+      personal.claude = false;
+      writeManagedUserEnv(aliceId(), { [CLAUDE_TOKEN]: "alice-key" });
+      const h = makeHarness();
+      const info = await spawn(h, "claude");
+      expect(await signIn(h, info.id)).toBe("individual");
+      await turn(h, info.id, "hello");
+      expect(await signIn(h, info.id)).toBe("individual");
+    });
 
-      it(`${engine}: a key the office set reads office beside her own sign-in`, async () => {
-        setTestManagedOfficeEnv({
-          ...NO_CREDENTIAL,
-          [credentials[engine].office]: "office-key",
-        });
-        const h = makeHarness();
-        const info = await spawn(h, engine);
-        expect(await signIn(h, info.id)).toBe("office");
-        await turn(h, info.id, "hello");
-        // The session runs in her own folder, but on the office's key.
-        expect(
-          accountOf(
-            sessionWith(h, info.id, (t) => t.endsWith("hello")),
-            engine,
-          ),
-        ).toBe(memberDir(engine));
-        expect(await signIn(h, info.id)).toBe("office");
+    it("claude: a token the office set reads office beside her own sign-in", async () => {
+      setTestManagedOfficeEnv({
+        ...NO_CREDENTIAL,
+        [CLAUDE_TOKEN]: "office-key",
       });
-    }
+      const h = makeHarness();
+      const info = await spawn(h, "claude");
+      expect(await signIn(h, info.id)).toBe("office");
+      await turn(h, info.id, "hello");
+      // The session runs in her own folder, but on the office's token.
+      expect(
+        accountOf(
+          sessionWith(h, info.id, (t) => t.endsWith("hello")),
+          "claude",
+        ),
+      ).toBe(memberDir("claude"));
+      expect(await signIn(h, info.id)).toBe("office");
+    });
+
+    // Codex signs in with no key from the env (task b34bf45c): a model key
+    // in Variables picks no account, and the folder decides.
+    it("codex: a model key in Variables picks no account: hers reads office without her own sign-in, the office's reads individual beside it", async () => {
+      personal.codex = false;
+      writeManagedUserEnv(aliceId(), {
+        OPENAI_API_KEY: "alice-key",
+        CODEX_API_KEY: "alice-key-2",
+      });
+      const h = makeHarness();
+      const mine = await spawn(h, "codex");
+      expect(await signIn(h, mine.id)).toBe("office");
+      await turn(h, mine.id, "hello");
+      expect(await signIn(h, mine.id)).toBe("office");
+
+      removeManagedUserEnv(aliceId());
+      personal.codex = true;
+      setTestManagedOfficeEnv({
+        ...NO_CREDENTIAL,
+        OPENAI_API_KEY: "office-key",
+        CODEX_API_KEY: "office-key-2",
+      });
+      const h2 = makeHarness();
+      const theirs = await spawn(h2, "codex", { name: "Second agent" });
+      expect(await signIn(h2, theirs.id)).toBe("individual");
+      await turn(h2, theirs.id, "hello again");
+      expect(await signIn(h2, theirs.id)).toBe("individual");
+    });
 
     it("opencode: her key reads individual, and the office key office", async () => {
       writeManagedUserEnv(aliceId(), { OPENCODE_API_KEY: MEMBER_KEY });

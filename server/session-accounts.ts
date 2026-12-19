@@ -31,10 +31,10 @@ import { officeAgentHost } from "./agent-host.ts";
 import { isClaudeCodeAuthenticated } from "./backends/claude-install-check.ts";
 import {
   CLAUDE_MOVED_KEYS,
-  CLAUDE_PROVIDER_KEY_ENV,
   claudeKeyInEngine,
   claudeProviderKeyApplied,
 } from "./backends/claude/engine-env.ts";
+import { codexProviderKeyApplied } from "./backends/codex/engine-env.ts";
 import { isCodexAuthenticated } from "./backends/codex/native-bin.ts";
 import type { Backend, BackendSession } from "./backends/types.ts";
 import {
@@ -50,6 +50,7 @@ import {
   environmentSourceKeyForUserId,
   envSourceForUserId,
   limitedClaudeFamiliesForUserId,
+  PROVIDER_KEY_ENV,
 } from "./env-loader.ts";
 import { getAgentTokenRaw } from "./identity/tokens.ts";
 import { prepareRelease } from "./idle-release.ts";
@@ -373,12 +374,11 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
           ? { apiKey: key }
           : null;
       }
-      // An office Claude API key has no plan windows for the member usage
-      // cap to meter: no member's agents move to it (task 2abdc171).
+      // An office API key has no plan windows for the member usage cap to
+      // meter: no member's agents move to it (tasks 2abdc171, b34bf45c).
       if (
-        provider === "claude" &&
-        envSourceForUserId(null, CLAUDE_PROVIDER_KEY_ENV, { claude: true }) ===
-          "office_provider_key"
+        envSourceForUserId(null, PROVIDER_KEY_ENV[provider], { provider }) ===
+        "office_provider_key"
       )
         return null;
       const target = officeUsageTarget(provider);
@@ -943,22 +943,21 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
 
   function signInOf(managed: ManagedAgent): SignIn {
     const { userId, agentType: provider } = managed.info;
-    // A Claude API key of the Model providers page the engine signs in
-    // with: whoever's scope it is pays (task 2abdc171).
-    if (
-      provider === "claude" &&
-      claudeProviderKeyApplied(claudeTurnEnv(managed))
-    ) {
-      const source = envSourceForUserId(userId, CLAUDE_PROVIDER_KEY_ENV, {
-        claude: true,
+    if (provider === "opencode") return ownOrOffice(managed);
+    // An API key of the Model providers page the engine signs in with:
+    // whoever's scope it is pays (tasks 2abdc171, b34bf45c).
+    if (providerKeyInTurnEnv(managed)) {
+      const source = envSourceForUserId(userId, PROVIDER_KEY_ENV[provider], {
+        provider,
       });
       return source === "member_provider_key" ? "individual" : "office";
     }
-    if (provider !== "opencode") {
-      // A Claude key the engine leaves out (no base URL) reaches only the
-      // agent's commands: it is not what the agent runs on.
-      const keyOut = provider === "claude" && !claudeKeyInTurnEnv(managed);
-      for (const name of CREDENTIAL_VARIABLES[provider]) {
+    // Codex signs in with no env key. A Claude key the engine leaves out
+    // (no base URL) reaches only the agent's commands: it is not what the
+    // agent runs on.
+    if (provider === "claude") {
+      const keyOut = !claudeKeyInTurnEnv(managed);
+      for (const name of CREDENTIAL_VARIABLES.claude) {
         if (keyOut && CLAUDE_MOVED_NAMES.has(name)) continue;
         let source: ReturnType<typeof envSourceForUserId> = null;
         try {
@@ -972,6 +971,13 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
           : "office";
       }
     }
+    return ownOrOffice(managed);
+  }
+
+  // The member's own sign-in or the office's, by the live session's account
+  // and, with no live account, the one the next turn runs on.
+  function ownOrOffice(managed: ManagedAgent): SignIn {
+    const { userId, agentType: provider } = managed.info;
     const own = ownAccount(userId, provider);
     if (!own?.own) return "office";
     const live = liveAccount(managed);
@@ -980,33 +986,51 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
     return next && !sameAccount(next, own.account) ? "office" : "individual";
   }
 
-  // How the agent's engine signs in: "api_key" when a Claude key reaches
-  // its CLI (engine-env.ts), else "subscription". Undefined for the other
-  // engines.
+  // How the agent's engine signs in: "api_key" when a key reaches the Claude
+  // CLI (engine-env.ts) or a Codex card key signs Codex in
+  // (codex/engine-env.ts), else "subscription". Undefined for OpenCode.
   function authOf(managed: ManagedAgent): AgentAuth | undefined {
-    if (managed.info.agentType !== "claude") return undefined;
-    return claudeKeyInTurnEnv(managed) ? "api_key" : "subscription";
+    const provider = managed.info.agentType;
+    if (provider === "opencode") return undefined;
+    const keyed =
+      provider === "claude"
+        ? claudeKeyInTurnEnv(managed)
+        : providerKeyInTurnEnv(managed);
+    return keyed ? "api_key" : "subscription";
   }
 
   // Whether the CLI of the agent's next or live turn gets a Claude key: its
   // env, on the folder that turn runs in. Throws when an env file cannot
   // load.
   function claudeKeyInTurnEnv(managed: ManagedAgent): boolean {
-    return claudeKeyInEngine(claudeTurnEnv(managed));
+    return claudeKeyInEngine(turnEnv(managed));
   }
 
-  // The env the CLI of the agent's next or live turn starts on, with the
+  // Whether the engine of the agent's next or live turn signs in with an API
+  // key of the Model providers page.
+  function providerKeyInTurnEnv(managed: ManagedAgent): boolean {
+    const env = turnEnv(managed);
+    return managed.info.agentType === "claude"
+      ? claudeProviderKeyApplied(env)
+      : codexProviderKeyApplied(env);
+  }
+
+  // The env the engine of the agent's next or live turn starts on, with the
   // provider key, on the folder that turn runs in.
-  function claudeTurnEnv(managed: ManagedAgent): {
+  function turnEnv(managed: ManagedAgent): {
     [key: string]: string | undefined;
   } {
+    const provider = managed.info.agentType;
     const env = {
-      ...(buildEnvForUserId(managed.info.userId, undefined, {
-        claude: true,
-      }) ?? officeAgentHost().baseEnv()),
+      ...(buildEnvForUserId(
+        managed.info.userId,
+        undefined,
+        engineEnvOptions(provider),
+      ) ?? officeAgentHost().baseEnv()),
     };
     const folder = turnFolder(managed);
-    if (folder) env.CLAUDE_CONFIG_DIR = folder;
+    if (folder)
+      env[provider === "codex" ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR"] = folder;
     return env;
   }
 

@@ -5,7 +5,7 @@
 //   ISOMUX_TEST_CODEX_AUTH_HOME, else the CODEX_HOME the test process
 //   inherited (the preload keeps it in ISOMUX_TEST_INHERITED_CODEX_HOME),
 //   else the office Codex home under the product's default state root.
-import { chmodSync, copyFileSync, readFileSync } from "fs";
+import { chmodSync, copyFileSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
 
 import { ISOMUX_CODEX_HOME_NAME } from "../backends/codex/native-bin.ts";
@@ -53,8 +53,9 @@ function apiKeyIn(home: string): boolean {
 
 // Sign-in for a Codex that runs in `tempHome`: a ChatGPT sign-in in the auth
 // home gives `officeAuth` (pass it to the session or client); an API-key
-// auth.json is copied into `tempHome`; else OPENAI_API_KEY from the env
-// signs in. Throws when there is none of the three.
+// auth.json is copied into `tempHome`; else OPENAI_API_KEY from the test's
+// env is written as an API-key auth.json in `tempHome` (an env key signs
+// Codex in no more, task b34bf45c). Throws when there is none of the three.
 export async function prepareLiveCodexSignIn(
   tempHome: string,
 ): Promise<{ officeAuth?: OfficeAuth }> {
@@ -67,7 +68,15 @@ export async function prepareLiveCodexSignIn(
     chmodSync(copy, 0o600);
     return {};
   }
-  if (process.env.OPENAI_API_KEY) return {};
+  const envKey = process.env.OPENAI_API_KEY;
+  if (envKey) {
+    writeFileSync(
+      join(tempHome, "auth.json"),
+      JSON.stringify({ OPENAI_API_KEY: envKey }),
+      { mode: 0o600 },
+    );
+    return {};
+  }
   throw new Error(
     `No Codex sign-in for the live tests: ${join(home, "auth.json")} holds ` +
       "no ChatGPT sign-in or API key, and OPENAI_API_KEY is empty. Set " +

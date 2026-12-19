@@ -29,6 +29,7 @@ import { FakeBackend } from "./fake-backend.ts";
 import { loadAgents } from "../persistence.ts";
 import { claudeBackend } from "../backends/claude.ts";
 import { codexBackend } from "../backends/codex/adapter.ts";
+import { CODEX_PROVIDER_KEY_ENV } from "../backends/codex/engine-env.ts";
 import { isClaudeCodeAuthenticated } from "../backends/claude-install-check.ts";
 import { isCodexAuthenticated } from "../backends/codex/native-bin.ts";
 import {
@@ -719,9 +720,15 @@ describe("provider auth affordances", () => {
       mkdirSync(codexHome, { recursive: true });
       const env = { CODEX_HOME: codexHome, OPENAI_API_KEY: "" };
       expect(codexBackend.isKnownSignedOut?.(env)).toBe(true);
-      expect(
+      // A model key in the env signs nothing in (task b34bf45c); the Codex
+      // card key does.
+      expect([
         codexBackend.isKnownSignedOut?.({ ...env, OPENAI_API_KEY: "sk-test" }),
-      ).toBe(false);
+        codexBackend.isKnownSignedOut?.({
+          ...env,
+          [CODEX_PROVIDER_KEY_ENV]: "sk-test",
+        }),
+      ]).toEqual([true, false]);
       writeFileSync(join(codexHome, "auth.json"), "{}");
       expect(codexBackend.isKnownSignedOut?.(env)).toBe(false);
     });

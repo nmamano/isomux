@@ -19,6 +19,7 @@ import {
   isClaudeCloudSelected,
 } from "./backends/claude-install-check.ts";
 import { isCodexAuthenticatedOnHost } from "./backends/codex/native-bin.ts";
+import { officeAuthFor, type OfficeLoginSync } from "./office-login-sync.ts";
 import type { Backend, LoginInstructions } from "./backends/types.ts";
 import { claudeConfigRoot } from "./claude-session-root.ts";
 import {
@@ -88,6 +89,9 @@ export interface AgentAuthDeps {
   listProviderAccounts?: ManagerDeps["listProviderAccounts"];
   effectiveProviderAccountTarget?: ManagerDeps["effectiveProviderAccountTarget"];
   claudeAuthCheckTimeoutMs?: ManagerDeps["claudeAuthCheckTimeoutMs"];
+  // The office sign-in in isolated members' own space
+  // (server/office-login-sync.ts).
+  officeLoginSync?: () => OfficeLoginSync | null;
 }
 
 export function createAgentAuth(deps: AgentAuthDeps) {
@@ -174,8 +178,20 @@ export function createAgentAuth(deps: AgentAuthDeps) {
     // An "unknown" Claude answer is not known-unauthenticated.
     if (managed.info.agentType === "claude")
       return (await claudeSignInState(env)) === "signed_out";
-    if (managed.info.agentType === "codex")
+    if (managed.info.agentType === "codex") {
+      // A member office folder holds no auth.json: the office signs its
+      // Codex in, in memory (officeAuth).
+      if (
+        officeAuthFor(
+          deps.officeLoginSync?.() ?? null,
+          managed.info.userId,
+          "codex",
+          env,
+        )
+      )
+        return false;
       return !(await isCodexAuthenticatedOnHost(env));
+    }
     return false;
   }
   async function agentLoginInstructions(
@@ -189,9 +205,9 @@ export function createAgentAuth(deps: AgentAuthDeps) {
     };
     if (!managed) return generic;
     // Resolve the merged env (process.env + office variables + managed personal variables, in
-    // override order) so the backend can recognize env-var auth (e.g. Codex
-    // OPENAI_API_KEY in the user's managed variables) and skip the full sign-in
-    // walkthrough at a user who's already authed. Best-effort: if loading
+    // override order) so the backend can recognize a key sign-in (e.g. the
+    // Codex card key) and skip the full sign-in walkthrough at a user who's
+    // already authed. Best-effort: if loading
     // the environment fails, buildEnvForUserId throws - we want the original auth-error guidance to
     // still surface, not have the hint generator itself fail. Fall back to
     // undefined so the backend uses process.env. Mirrors envForHints

@@ -184,8 +184,7 @@ export interface OfficeLoginSync {
   // codex-home is their own sign-in and moves to their personal home.
   prepareCodex(userId: string): Promise<void>;
   // The Codex office login. Its tokens() rejects when the office Codex
-  // sign-in is not a ChatGPT sign-in; the client then logs in as it would
-  // without it (an env OPENAI_API_KEY, when there is one).
+  // sign-in is not a ChatGPT sign-in; the client then runs signed out.
   codexOfficeAuth(): OfficeAuth | null;
   // Watch the office Claude credential while isolated members use it:
   // rewrite their files at each change, and make the office renew shortly
@@ -373,7 +372,7 @@ export async function renewCodexHome(
   const client = new JsonRpcLiteClient({
     ...clientOpts,
     env: officeEnv("codex", home),
-    envApiKeyLogin: false,
+    providerKeyLogin: false,
   });
   const timer = setTimeout(
     () => void client.close().catch(() => {}),

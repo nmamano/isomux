@@ -11,6 +11,7 @@ import { STATE_ROOT } from "./config.ts";
 import { hostFor } from "./member-hosts.ts";
 import { atomicWriteFileSync } from "./persistence.ts";
 import {
+  PROVIDER_API_KEY_PROVIDERS,
   providerApiKeyUserIds,
   removeProviderApiKey,
 } from "./provider-api-keys.ts";
@@ -170,7 +171,8 @@ export function removePersonalProviderHomes(userId: string): void {
     recursive: true,
     force: true,
   });
-  removeProviderApiKey({ userId });
+  for (const provider of PROVIDER_API_KEY_PROVIDERS)
+    removeProviderApiKey(provider, { userId });
   dropStateEntries((id) => id === userId);
 }
 
@@ -187,8 +189,8 @@ export function sweepPersonalProviderHomes(keepIds: Iterable<string>): void {
   for (const name of names)
     if (SAFE_USER_ID.test(name) && !keep.has(name))
       removePersonalProviderHomes(name);
-  for (const userId of providerApiKeyUserIds())
-    if (!keep.has(userId)) removeProviderApiKey({ userId });
+  for (const { provider, userId } of providerApiKeyUserIds())
+    if (!keep.has(userId)) removeProviderApiKey(provider, { userId });
   dropStateEntries((id) => !keep.has(id));
 }
 

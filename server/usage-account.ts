@@ -7,13 +7,16 @@ import { resolve } from "node:path";
 import type { AgentBackendType } from "../shared/types.ts";
 import { buildOfficeEnv } from "./env-loader.ts";
 import { claudeEngineEnvForReaders } from "./backends/claude/engine-env.ts";
+import { codexEngineEnvForReaders } from "./backends/codex/engine-env.ts";
 import {
   memberOfficeFolderOwner,
   effectiveProviderDirectory,
 } from "./provider-folders.ts";
 
-// The keys and tokens that bypass the config directory's sign-in. Whoever set
-// one pays for the agent's work (session-accounts.ts signInOf).
+// The keys and tokens that bypass the config directory's sign-in, in the
+// readers' engine env (claudeEngineEnvForReaders, codexEngineEnvForReaders:
+// the Codex card key reads as OPENAI_API_KEY). Whoever set one pays for the
+// agent's work (session-accounts.ts signInOf).
 export const CREDENTIAL_VARIABLES = {
   claude: [
     "ANTHROPIC_API_KEY",
@@ -46,8 +49,12 @@ export function usageAccountKey(
   env: Record<string, string | undefined>,
 ): string | null {
   if (agentType !== "claude" && agentType !== "codex") return null;
-  // A Claude key the CLI does not get (no base URL) is not the account.
-  const engine = agentType === "claude" ? claudeEngineEnvForReaders(env) : env;
+  // A Claude key the CLI does not get (no base URL) is not the account; a
+  // Codex env key never is, its card key is.
+  const engine =
+    agentType === "claude"
+      ? claudeEngineEnvForReaders(env)
+      : codexEngineEnvForReaders(env);
   const auth = AUTH_VARIABLES[agentType].map((name) => [
     name,
     engine[name] ?? null,

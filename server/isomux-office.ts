@@ -529,6 +529,7 @@ import { primeClaudeStartProbe } from "./backends/claude.ts";
 import {
   buildEnvForUserId,
   buildOfficeEnv,
+  engineEnvOptions,
   claudeFamilyModelsForUserId,
   envSourceForUserId,
   timeZoneForUserId,
@@ -3108,7 +3109,11 @@ async function listBackendModels(input: {
     const env =
       input.agentType === "opencode"
         ? agentManager.buildOpenCodeLaunchEnvironmentForUserId(input.userId)
-        : agentManager.buildEnvForUserId(input.userId);
+        : agentManager.buildEnvForUserId(
+            input.userId,
+            undefined,
+            engineEnvOptions(input.agentType),
+          );
     const models = await backend.listModels({
       cwd,
       env,
@@ -7068,7 +7073,9 @@ function buildExecutorDeps(
     provider: "claude" | "codex",
     dir: string | null,
   ): Record<string, string | undefined> => {
-    const env = buildEnvForUserId(userId) ?? officeAgentHost().baseEnv();
+    const env =
+      buildEnvForUserId(userId, undefined, { provider }) ??
+      officeAgentHost().baseEnv();
     if (!dir) return env;
     return provider === "claude"
       ? { ...env, CLAUDE_CONFIG_DIR: dir }

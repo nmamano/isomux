@@ -12,20 +12,11 @@ Sign in to a provider on the `Integrations` page, `Model providers` tab: on the 
 
 For CLI sign-in, the personal provider directory takes precedence. Provider selection variables still apply; a personal login does not disable office-wide Bedrock or Vertex settings.
 
-To run Claude agents on an Anthropic API key, select `Use an API key` on the Claude card of the `Model providers` tab, Personal or Office-wide. A personal key applies to the agents you spawn; the office-wide key applies to agents of members who have no personal Claude sign-in or key.
+To run Claude or Codex agents on an API key, select `Use an API key` on its card of the `Model providers` tab, Personal or Office-wide. A personal key applies to the agents you spawn; the office-wide key applies to agents of members who have no personal sign-in or key for that provider.
 
-Add other provider API keys on the `Integrations` page, `Variables` tab, Personal card:
+The OpenCode section of the `Model providers` tab sets `OPENCODE_API_KEY`.
 
-```text
-OPENAI_API_KEY=sk-...
-OPENCODE_API_KEY=sk-...
-```
-
-The OpenCode section of the `Model providers` tab also sets `OPENCODE_API_KEY`.
-
-Codex agents sign in with `OPENAI_API_KEY` only when the Codex sign-in they use, personal or office-wide, is not connected. The `Model providers` tab shows when they do. A key in Variables reaches the agents' shell commands.
-
-Isomux stores personal and office-wide variables in managed files under `~/.isomux/`. Personal variables override office-wide variables. Other per-user variables work the same way: for example, each member can set `GH_TOKEN` so their agents use their own GitHub credentials.
+Variables on the `Integrations` page reach the agents' shell commands. Isomux stores personal and office-wide variables in managed files under `~/.isomux/`. Personal variables override office-wide variables. Other per-user variables work the same way: for example, each member can set `GH_TOKEN` so their agents use their own GitHub credentials.
 
 Claude agents start without the claude.ai Artifact tool, which makes every request larger. Set `CLAUDE_CODE_ARTIFACT=1` on the `Variables` tab to turn it on.
 

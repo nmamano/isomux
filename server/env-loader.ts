@@ -29,7 +29,11 @@ import type {
 import { readEnvFile } from "./persistence.ts";
 import { logicalAgentPath } from "./split/roots.ts";
 import { CLAUDE_PROVIDER_KEY_ENV } from "./backends/claude/engine-env.ts";
-import { readProviderApiKey } from "./provider-api-keys.ts";
+import { CODEX_PROVIDER_KEY_ENV } from "./backends/codex/engine-env.ts";
+import {
+  readProviderApiKey,
+  type ProviderApiKeyProvider,
+} from "./provider-api-keys.ts";
 import { getUserById, getUserByName, listUsers } from "./users.ts";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -135,11 +139,12 @@ function pendingImportError(path: string): Error {
 // runner's env, and the result is tagged with the member (tagMemberEnv), so
 // only their host starts a process with it.
 //
-// opts.claude (task 2abdc171): the env starts a Claude engine (a launch, a
-// one-shot, a Claude cronjob run) or answers for one (the readers). Only then
-// does the merge add the Claude API key of the Model providers page, under
-// CLAUDE_PROVIDER_KEY_ENV (engine-env.ts). Without it, no consumer gets that
-// name, whatever layer holds it.
+// opts.provider (tasks 2abdc171 and b34bf45c): the env starts a Claude or
+// Codex engine (a launch, a one-shot, a cronjob run, a model list) or
+// answers for one (the readers). Only then does the merge add that engine's
+// API key of the Model providers page, under its private name
+// (CLAUDE_PROVIDER_KEY_ENV, CODEX_PROVIDER_KEY_ENV). Without it, no consumer
+// gets either name, whatever layer holds it.
 export function buildEnvForUserId(
   userId: string | null | undefined,
   base?: { [key: string]: string | undefined },
@@ -227,15 +232,24 @@ function oldestOwnerZone(): string | null {
   return owner?.timeZone ?? null;
 }
 
+// The private name of each engine's provider key.
+export const PROVIDER_KEY_ENV: Record<ProviderApiKeyProvider, string> = {
+  claude: CLAUDE_PROVIDER_KEY_ENV,
+  codex: CODEX_PROVIDER_KEY_ENV,
+};
+const PROVIDER_KEY_NAMES = Object.values(PROVIDER_KEY_ENV);
+
 export interface EnvBuildOptions {
-  // The env is a Claude engine's: it gets the provider key (see
+  // The env is this engine's: it gets the engine's provider key (see
   // buildEnvForUserId).
-  claude?: true;
+  provider?: ProviderApiKeyProvider;
 }
 
 // The options for the env an engine of `agentType` starts on.
 export function engineEnvOptions(agentType: string): EnvBuildOptions {
-  return agentType === "claude" ? { claude: true } : {};
+  return agentType === "claude" || agentType === "codex"
+    ? { provider: agentType }
+    : {};
 }
 
 // The one merge behind buildEnvForUserId and envSourceForUserId, with the
@@ -260,15 +274,18 @@ function mergeEnvForUserId(
   // The browser zones behind TZ (task 2f7ee072).
   const memberZone = userId ? (getUserById(userId)?.timeZone ?? null) : null;
   const officeZone = oldestOwnerZone();
-  // The Claude API keys of the Model providers page (task 2abdc171): a
-  // Claude engine env only.
+  // The API keys of the Model providers page (tasks 2abdc171, b34bf45c):
+  // the env of that engine only.
+  const provider = opts.provider;
   const memberKey =
-    opts.claude && userId ? readProviderApiKey({ userId }) : null;
-  const officeKey = opts.claude ? readProviderApiKey({ office: true }) : null;
+    provider && userId ? readProviderApiKey(provider, { userId }) : null;
+  const officeKey = provider
+    ? readProviderApiKey(provider, { office: true })
+    : null;
   if (
     !memberKey &&
     !officeKey &&
-    !(CLAUDE_PROVIDER_KEY_ENV in base) &&
+    !PROVIDER_KEY_NAMES.some((name) => name in base) &&
     !officeEnvFile &&
     !userEnvFile &&
     !personalClaude &&
@@ -321,22 +338,27 @@ function mergeEnvForUserId(
       ),
     );
   }
-  // Only the store sets the private name: from any other layer (the server's
-  // own env, a variable, a secret) it is dropped.
-  delete env[CLAUDE_PROVIDER_KEY_ENV];
-  sources.delete(CLAUDE_PROVIDER_KEY_ENV);
-  // The member's personal Claude scope (activated, or their own config
-  // folder) takes their own key or none; else the office's key applies.
-  const configSource = sources.get("CLAUDE_CONFIG_DIR");
+  // Only the store sets the private names: from any other layer (the
+  // server's own env, a variable, a secret) they are dropped.
+  for (const name of PROVIDER_KEY_NAMES) {
+    delete env[name];
+    sources.delete(name);
+  }
+  if (!provider) return { env, sources };
+  // The member's personal scope of the engine (activated, or their own
+  // config folder) takes their own key or none; else the office's key
+  // applies.
+  const keyName = PROVIDER_KEY_ENV[provider];
+  const folderSource = sources.get(
+    provider === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME",
+  );
   const personalScope =
-    personalClaude ||
-    configSource === "member_variable" ||
-    configSource === "member_secret";
+    (provider === "claude" ? personalClaude : personalCodex) ||
+    folderSource === "member_variable" ||
+    folderSource === "member_secret";
   if (personalScope) {
-    if (memberKey)
-      layer("member_provider_key", { [CLAUDE_PROVIDER_KEY_ENV]: memberKey });
-  } else if (officeKey)
-    layer("office_provider_key", { [CLAUDE_PROVIDER_KEY_ENV]: officeKey });
+    if (memberKey) layer("member_provider_key", { [keyName]: memberKey });
+  } else if (officeKey) layer("office_provider_key", { [keyName]: officeKey });
   return { env, sources };
 }
 

@@ -55,6 +55,10 @@
 // preflight out of the way; storedSessionState "durable" makes a replacement
 // resume the same thread, as production Codex does.
 
+import {
+  removeProviderApiKey,
+  saveProviderApiKey,
+} from "../provider-api-keys.ts";
 import { describe, it, expect, afterEach } from "bun:test";
 import { recordGoneSender } from "./gone-sender.ts";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -831,16 +835,15 @@ function openSessions(fake: FakeBackend, id: string) {
     .map((s) => ({ resume: s.isResume, id: s.sessionId }));
 }
 
-// Topic generation skips a signed-out engine: a placeholder key makes the
-// Codex agents count as signed in for one test. No request leaves the fake.
+// Topic generation skips a signed-out engine: a placeholder office key on
+// the Codex card makes the Codex agents count as signed in for one test. No
+// request leaves the fake.
 async function withCodexSignedIn(body: () => Promise<void>): Promise<void> {
-  const prev = process.env.OPENAI_API_KEY;
-  process.env.OPENAI_API_KEY = "test-placeholder";
+  saveProviderApiKey("codex", { office: true }, "test-placeholder");
   try {
     await body();
   } finally {
-    if (prev === undefined) delete process.env.OPENAI_API_KEY;
-    else process.env.OPENAI_API_KEY = prev;
+    removeProviderApiKey("codex", { office: true });
   }
 }
 

@@ -14,7 +14,10 @@ import type {
   ProviderAccountWire,
 } from "../../../shared/types.ts";
 import { accountScopeAllowed } from "../../policy/calls.ts";
-import { providerApiKeyProblem } from "../../provider-api-keys.ts";
+import {
+  providerApiKeyProblem,
+  type ProviderApiKeyProvider,
+} from "../../provider-api-keys.ts";
 
 // Never the key itself.
 const INVALID_API_KEY =
@@ -56,17 +59,17 @@ export interface ProviderAccountsDeps {
     provider: ProviderAccountProvider,
     scope: ProviderAccountScope,
   ): Promise<Result>;
-  // The Claude API key of a scope (task 2abdc171). The handler checks the
-  // provider (Claude only), the scope rule and the key's shape first.
+  // The Claude or Codex API key of a scope (tasks 2abdc171, b34bf45c). The
+  // handler checks the provider, the scope rule and the key's shape first.
   setApiKey(
     userId: string,
-    provider: "claude",
+    provider: ProviderApiKeyProvider,
     scope: ProviderAccountScope,
     key: string,
   ): Promise<Result>;
   removeApiKey(
     userId: string,
-    provider: "claude",
+    provider: ProviderApiKeyProvider,
     scope: ProviderAccountScope,
   ): Promise<Result>;
 }
@@ -200,8 +203,8 @@ export function providerAccountsHandlers(
     },
     "providerAccounts.setApiKey": async (ctx) => {
       const id = memberIdOf(ctx);
-      if (ctx.params.provider !== "claude")
-        return fail(404, "provider_not_found");
+      const keyProvider = provider(ctx.params.provider);
+      if (!keyProvider) return fail(404, "provider_not_found");
       const body = (ctx.body ?? {}) as { scope?: unknown; key?: unknown };
       const selectedScope = scope(body.scope);
       if (!selectedScope) return fail(422, "invalid_scope");
@@ -213,13 +216,18 @@ export function providerAccountsHandlers(
       if (providerApiKeyProblem(body.key) !== null)
         return fail(422, "invalid_api_key", INVALID_API_KEY);
       return answer(
-        await deps.setApiKey(id, "claude", selectedScope, body.key as string),
+        await deps.setApiKey(
+          id,
+          keyProvider,
+          selectedScope,
+          body.key as string,
+        ),
       );
     },
     "providerAccounts.removeApiKey": async (ctx) => {
       const id = memberIdOf(ctx);
-      if (ctx.params.provider !== "claude")
-        return fail(404, "provider_not_found");
+      const keyProvider = provider(ctx.params.provider);
+      if (!keyProvider) return fail(404, "provider_not_found");
       const selectedScope = scope(
         (ctx.body as { scope?: unknown } | undefined)?.scope,
       );
@@ -229,7 +237,7 @@ export function providerAccountsHandlers(
         "forbidden",
       );
       if (refused) return refused;
-      return answer(await deps.removeApiKey(id, "claude", selectedScope));
+      return answer(await deps.removeApiKey(id, keyProvider, selectedScope));
     },
   };
 }
@@ -321,8 +329,8 @@ export function memberProviderAccountsHandlers(
     "memberProviderAccounts.setApiKey": async (ctx) => {
       const member = subject(ctx);
       if (!member) return fail(404, "not_found");
-      if (ctx.params.provider !== "claude")
-        return fail(404, "provider_not_found");
+      const keyProvider = provider(ctx.params.provider);
+      if (!keyProvider) return fail(404, "provider_not_found");
       if (!personalOnly(ctx.body)) return fail(422, "invalid_scope");
       const key = (ctx.body as { key?: unknown } | undefined)?.key;
       if (providerApiKeyProblem(key) !== null)
@@ -330,7 +338,7 @@ export function memberProviderAccountsHandlers(
       return answer(
         await deps.setApiKey(
           member.userId,
-          "claude",
+          keyProvider,
           "personal",
           key as string,
         ),
@@ -339,11 +347,11 @@ export function memberProviderAccountsHandlers(
     "memberProviderAccounts.removeApiKey": async (ctx) => {
       const member = subject(ctx);
       if (!member) return fail(404, "not_found");
-      if (ctx.params.provider !== "claude")
-        return fail(404, "provider_not_found");
+      const keyProvider = provider(ctx.params.provider);
+      if (!keyProvider) return fail(404, "provider_not_found");
       if (!personalOnly(ctx.body)) return fail(422, "invalid_scope");
       return answer(
-        await deps.removeApiKey(member.userId, "claude", "personal"),
+        await deps.removeApiKey(member.userId, keyProvider, "personal"),
       );
     },
   };

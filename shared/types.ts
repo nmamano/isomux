@@ -3054,15 +3054,14 @@ export interface ProviderAccountWire {
   loginStatus: ProviderLoginStatus;
   login?: ProviderLoginWire;
   accountLabel?: string;
-  // The viewer's agents sign in with a model key from here: Codex with
-  // OPENAI_API_KEY when their CODEX_HOME holds no stored sign-in, Claude with
-  // ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN when it reaches the CLI (behind
-  // a base URL). Absent: no key, or a sign-in wins.
+  // The viewer's Claude agents sign in with a model key from here:
+  // ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN when it reaches the CLI
+  // (behind a base URL). Absent: no key, or a sign-in wins.
   apiKeySource?: EnvVariableSource;
   // The variable name of that key.
   apiKeyName?: string;
-  // Claude: an API key is set on the Model providers page for this scope
-  // (task 2abdc171). Never the key itself.
+  // An API key is set on the Model providers page for this scope (tasks
+  // 2abdc171, b34bf45c). Never the key itself.
   apiKey?: boolean;
   shared?: boolean;
   // The one account per provider the viewer's agents use now
@@ -3117,7 +3116,7 @@ export interface ProviderDisconnectReq {
   scope: ProviderAccountScope;
 }
 
-// The Claude API key of a scope (task 2abdc171).
+// The Claude or Codex API key of a scope (tasks 2abdc171, b34bf45c).
 export interface ProviderApiKeySetReq {
   scope: ProviderAccountScope;
   key: string;

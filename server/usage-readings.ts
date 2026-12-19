@@ -769,7 +769,7 @@ export function createUsageReadings(deps: UsageReadingsDeps) {
     // pill gets the same value; a throw reaches the caller as before.
     const signIn = refreshSignIn(managed) ?? deps.signInOf(managed);
     const auth =
-      managed.info.agentType === "claude" ? managed.info.auth : undefined;
+      managed.info.agentType === "opencode" ? undefined : managed.info.auth;
     return {
       signIn,
       ...(auth ? { auth } : {}),

@@ -5140,9 +5140,10 @@ const demoProviderLogins = new Map<string, ProviderLoginWire>();
 // A member's own sign-ins, by "<user id>:<provider>", as an owner changed
 // them (task f183fac3): a sign-in in progress, or "signedOut".
 const demoMemberSignIns = new Map<string, ProviderLoginWire | "signedOut">();
-// The Claude API keys set on the card (task 2abdc171): only which scopes
-// have one ("office", "personal", or a member's user id), never the key.
-const demoClaudeApiKeys = new Set<string>();
+// The Claude and Codex API keys set on the cards (tasks 2abdc171, b34bf45c):
+// only which "<provider>:<scope>" has one (scope "office", "personal", or a
+// member's user id), never the key.
+const demoApiKeys = new Set<string>();
 
 // The server's rule for a key (provider-api-keys.ts): 1 to 512 characters,
 // no whitespace or control character.
@@ -5274,9 +5275,7 @@ function demoProviderAccounts(): ProviderAccountWire[] {
       ...(provider === "claude" && scope === "personal"
         ? {}
         : { shared: scope === "office" }),
-      ...(provider === "claude" && demoClaudeApiKeys.has(scope)
-        ? { apiKey: true }
-        : {}),
+      ...(demoApiKeys.has(`${provider}:${scope}`) ? { apiKey: true } : {}),
       canBrowserLogin: true,
     };
   });
@@ -6104,17 +6103,21 @@ export async function demoApi(
     case "POST /api/me/provider-accounts/refresh":
       return pushDemoProviderAccounts();
     case "POST /api/me/provider-accounts/claude/api-key":
-    case "POST /api/me/provider-accounts/claude/api-key/remove": {
+    case "POST /api/me/provider-accounts/claude/api-key/remove":
+    case "POST /api/me/provider-accounts/codex/api-key":
+    case "POST /api/me/provider-accounts/codex/api-key/remove": {
       const b = (body ?? {}) as { scope?: unknown; key?: unknown };
       if (b.scope !== "office" && b.scope !== "personal")
         throw new ApiError(422, "invalid_scope", "Invalid scope");
       if (b.scope === "office" && sessionContext?.role !== "owner")
         throw new ApiError(403, "forbidden", "Forbidden");
-      if (route.endsWith("/remove")) demoClaudeApiKeys.delete(b.scope);
+      const provider = route.includes("/codex/") ? "codex" : "claude";
+      if (route.endsWith("/remove"))
+        demoApiKeys.delete(`${provider}:${b.scope}`);
       else {
         if (demoApiKeyRefused(b.key))
           throw new ApiError(422, "invalid_api_key", "Invalid API key");
-        demoClaudeApiKeys.add(b.scope);
+        demoApiKeys.add(`${provider}:${b.scope}`);
       }
       return pushDemoProviderAccounts();
     }
@@ -6690,13 +6693,13 @@ export async function demoApi(
     else if (selected && action === "callback")
       demoMemberSignIns.delete(key(selected));
     else if (action === "api-key" || action === "api-key/remove") {
-      if (selected !== "claude")
-        throw new ApiError(404, "provider_not_found", "Not found");
-      if (action === "api-key/remove") demoClaudeApiKeys.delete(existing.id);
+      if (!selected) throw new ApiError(404, "provider_not_found", "Not found");
+      if (action === "api-key/remove")
+        demoApiKeys.delete(`${selected}:${existing.id}`);
       else {
         if (demoApiKeyRefused((body as { key?: unknown } | undefined)?.key))
           throw new ApiError(422, "invalid_api_key", "Invalid API key");
-        demoClaudeApiKeys.add(existing.id);
+        demoApiKeys.add(`${selected}:${existing.id}`);
       }
     }
     const accounts: ProviderAccountWire[] = (["claude", "codex"] as const).map(
@@ -6706,7 +6709,7 @@ export async function demoApi(
           provider,
           scope: "personal" as const,
           canBrowserLogin: true,
-          ...(provider === "claude" && demoClaudeApiKeys.has(existing.id)
+          ...(demoApiKeys.has(`${provider}:${existing.id}`)
             ? { apiKey: true }
             : {}),
         };

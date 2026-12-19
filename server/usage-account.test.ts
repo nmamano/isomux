@@ -10,6 +10,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { usageAccountKey } from "./usage-account.ts";
+import { CODEX_PROVIDER_KEY_ENV } from "./backends/codex/engine-env.ts";
 import { effectiveProviderDirectory } from "./provider-folders.ts";
 
 const CLAUDE_AUTH_VARS = [
@@ -21,10 +22,18 @@ const CLAUDE_AUTH_VARS = [
   "CLAUDE_CODE_USE_FOUNDRY",
   "ANTHROPIC_BASE_URL",
 ];
-const CODEX_AUTH_VARS = ["CODEX_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL"];
+const CODEX_AUTH_VARS = [
+  "CODEX_API_KEY",
+  "OPENAI_API_KEY",
+  "OPENAI_BASE_URL",
+  CODEX_PROVIDER_KEY_ENV,
+];
 // A Claude key in a variable never reaches the CLI without a base URL or a
 // cloud (server/backends/claude/engine-env.ts): alone it selects nothing.
 const CLAUDE_MOVED = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
+// Codex signs in with no env key, only with its card key, and takes its base
+// URL from config, not the env (task b34bf45c).
+const CODEX_UNUSED = ["CODEX_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL"];
 
 const PROVIDERS = [
   {
@@ -79,7 +88,9 @@ describe("usageAccountKey", () => {
       );
     });
 
-    for (const name of own.filter((name) => !CLAUDE_MOVED.includes(name))) {
+    for (const name of own.filter(
+      (name) => !CLAUDE_MOVED.includes(name) && !CODEX_UNUSED.includes(name),
+    )) {
       it(`${provider}: ${name} selects the account`, () => {
         const unset = usageAccountKey(provider, base);
         const one = usageAccountKey(provider, { ...base, [name]: "value-1" });
@@ -98,6 +109,16 @@ describe("usageAccountKey", () => {
       }
     });
   }
+
+  it.each(CODEX_UNUSED)(
+    "codex: %s in the env is the folder's account",
+    (name) => {
+      const base = { CODEX_HOME: "/srv/accounts/one", PATH: "/usr/bin" };
+      expect(usageAccountKey("codex", { ...base, [name]: "k" })).toBe(
+        usageAccountKey("codex", base),
+      );
+    },
+  );
 
   it("the same directory under two engines is two accounts", () => {
     const env = { CLAUDE_CONFIG_DIR: "/srv/same", CODEX_HOME: "/srv/same" };

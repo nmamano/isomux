@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import { homedir, tmpdir } from "node:os";
 import {
   existsSync,
@@ -1480,52 +1480,43 @@ describe("ProviderAccountManager", () => {
     });
   }
 
-  // The Codex card names where the viewer's agents get OPENAI_API_KEY when
-  // they use it (task a704657a): only when their CODEX_HOME holds no stored
-  // sign-in, which wins over the key (task 23c1992a). The source is the
-  // viewer's, read on every read, on Codex wires only.
-  describe("Codex API key source", () => {
+  // The Claude card names where the viewer's agents get a model key when the
+  // CLI gets it (behind a base URL, engine-env.ts). Codex signs in with no
+  // env key (task b34bf45c), so a Codex wire never carries a source. The
+  // source is the viewer's, read on every read.
+  describe("Claude API key source", () => {
     type Source = ReturnType<
       NonNullable<ConstructorParameters<typeof ProviderAccountManager>[16]>
     >;
-    const homes: string[] = [];
-    afterAll(() => {
-      for (const dir of homes.splice(0))
-        rmSync(dir, { recursive: true, force: true });
-    });
-    // The CODEX_HOME the viewer's agents use, with or without a stored sign-in.
-    const agentCodexHome = (signedIn: boolean) => {
-      const dir = mkdtempSync(join(tmpdir(), "api-key-source-agents-"));
-      homes.push(dir);
-      if (signedIn) writeFileSync(join(dir, "auth.json"), "{}");
-      return dir;
+    const BEHIND_BASE_URL = {
+      ANTHROPIC_API_KEY: "sk-ant-test",
+      ANTHROPIC_BASE_URL: "https://llm.example.com",
     };
     const keyManager = (options: {
       source: (userId: string) => Source;
-      codex?: () => unknown;
-      agentEnv?: Record<string, string>;
+      claude?: () => unknown;
+      claudeEnv?: Record<string, string>;
     }) => {
-      const agentEnv = options.agentEnv ?? {
-        OPENAI_API_KEY: "sk-test",
-        CODEX_HOME: agentCodexHome(false),
-      };
+      const claudeEnv = options.claudeEnv ?? BEHIND_BASE_URL;
       let probes = 0;
-      const codex =
-        options.codex ??
+      const claude =
+        options.claude ??
         (() => ({
           start: async () => {
             probes++;
           },
-          read: async () => ({ connected: true, email: "office@example.com" }),
+          read: async () => ({ connected: true, label: "office@example.com" }),
           close: async () => {},
         }));
       const manager = new ProviderAccountManager(
         () => {},
-        codex as never,
+        disconnectedAccountClient as never,
         undefined,
         (id) => id,
-        () => agentEnv,
-        disconnectedAccountClient as never,
+        // The env a Codex engine starts on holds a model key too: it never
+        // names a source.
+        () => ({ OPENAI_API_KEY: "sk-test" }),
+        claude as never,
         () => ({}),
         () => ({}),
         () => ({}),
@@ -1540,6 +1531,8 @@ describe("ProviderAccountManager", () => {
         () => {},
         undefined,
         options.source,
+        undefined,
+        () => claudeEnv,
       );
       return { manager, probes: () => probes };
     };
@@ -1557,21 +1550,21 @@ describe("ProviderAccountManager", () => {
         ]),
       );
 
-    it("follows the viewer's source on every read, warm cache included", async () => {
+    it("follows the viewer's source on every read, warm cache included; never on a Codex wire", async () => {
       let current: Source = "member_variable";
       const { manager, probes } = keyManager({
         source: () => current,
       });
       const first = await manager.list("user-a");
       expect(sources(first)).toEqual({
-        "codex:office": "member_variable",
-        "codex:personal": "member_variable",
-        "claude:office": null,
-        "claude:personal": null,
+        "codex:office": null,
+        "codex:personal": null,
+        "claude:office": "member_variable",
+        "claude:personal": "member_variable",
       });
       // The probe still reports the stored sign-in.
       expect(
-        first.find((a) => a.provider === "codex" && a.scope === "office"),
+        first.find((a) => a.provider === "claude" && a.scope === "office"),
       ).toMatchObject({ accountStatus: "connected" });
       const probed = probes();
       expect(probed).toBeGreaterThan(0);
@@ -1579,13 +1572,13 @@ describe("ProviderAccountManager", () => {
       current = "office_secret";
       const second = await manager.list("user-a");
       expect(probes()).toBe(probed);
-      expect(sources(second)["codex:office"]).toBe("office_secret");
-      expect(sources(second)["codex:personal"]).toBe("office_secret");
+      expect(sources(second)["claude:office"]).toBe("office_secret");
+      expect(sources(second)["claude:personal"]).toBe("office_secret");
       expect(sources((await manager.cachedList("user-a"))!)).toEqual({
-        "codex:office": "office_secret",
-        "codex:personal": "office_secret",
-        "claude:office": null,
-        "claude:personal": null,
+        "codex:office": null,
+        "codex:personal": null,
+        "claude:office": "office_secret",
+        "claude:personal": "office_secret",
       });
 
       current = null;
@@ -1607,7 +1600,7 @@ describe("ProviderAccountManager", () => {
       const accounts = await manager.list("user-a");
       expect(accounts).toHaveLength(4);
       expect(
-        accounts.find((a) => a.provider === "codex" && a.scope === "office"),
+        accounts.find((a) => a.provider === "claude" && a.scope === "office"),
       ).toMatchObject({ accountStatus: "connected" });
       const cached = await manager.cachedList("user-a");
       expect(cached).toHaveLength(4);
@@ -1619,98 +1612,58 @@ describe("ProviderAccountManager", () => {
       const { manager } = keyManager({
         source: (userId) =>
           userId === "user-a" ? "member_secret" : "office_variable",
-        codex: () => ({
+        claude: () => ({
           start: async () => {},
-          login: async () => ({
-            loginId: "login-1",
-            authUrl: "https://auth.openai.com/",
-          }),
+          login: async () => ({ authUrl: "https://claude.test/oauth" }),
+          submitCode: async () => {},
           waitForCompletion: () => new Promise(() => {}),
           read: async () => ({ connected: false }),
-          cancel: async () => {},
           close: async () => {},
         }),
       });
       const started = await manager.startLogin(
         "user-a",
-        "codex",
+        "claude",
         "office",
         "browser",
       );
       expect(started.ok).toBe(true);
       if (!started.ok) return;
       expect(started.value.account).toMatchObject({
-        loginStatus: "waiting_external",
         apiKeySource: "member_secret",
       });
+      expect(started.value.account.loginStatus).not.toBe("idle");
       const holder = (await manager.list("user-a")).find(
-        (a) => a.provider === "codex" && a.scope === "office",
+        (a) => a.provider === "claude" && a.scope === "office",
       );
-      expect(holder).toMatchObject({
-        loginStatus: "waiting_external",
-        apiKeySource: "member_secret",
-      });
+      expect(holder).toMatchObject({ apiKeySource: "member_secret" });
+      expect(holder?.loginStatus).not.toBe("idle");
       // Ben waits in Ana's queue and sees his own source, not hers.
       const queued = (await manager.list("user-b")).find(
-        (a) => a.provider === "codex" && a.scope === "office",
+        (a) => a.provider === "claude" && a.scope === "office",
       );
       expect(queued?.loginQueue?.holderName).toBe("Ana");
       expect(queued?.apiKeySource).toBe("office_variable");
       const cachedQueued = (await manager.cachedList("user-b"))?.find(
-        (a) => a.provider === "codex" && a.scope === "office",
+        (a) => a.provider === "claude" && a.scope === "office",
       );
       expect(cachedQueued?.loginQueue?.holderName).toBe("Ana");
       expect(cachedQueued?.apiKeySource).toBe("office_variable");
-      expect(await manager.cancel("user-a", "codex", "office")).toBe(true);
+      expect(await manager.cancel("user-a", "claude", "office")).toBe(true);
     });
 
-    it("leaves the field off while the agents' CODEX_HOME holds a stored sign-in", async () => {
-      const home = agentCodexHome(true);
+    it("leaves the field off when the CLI does not get the key (no base URL)", async () => {
       const { manager } = keyManager({
         source: () => "member_variable",
-        agentEnv: { OPENAI_API_KEY: "sk-test", CODEX_HOME: home },
-        codex: () => ({
-          start: async () => {},
-          login: async () => ({
-            loginId: "login-1",
-            authUrl: "https://auth.openai.com/",
-          }),
-          waitForCompletion: () => new Promise(() => {}),
-          read: async () => ({ connected: true, email: "member@example.com" }),
-          cancel: async () => {},
-          close: async () => {},
-        }),
+        claudeEnv: { ANTHROPIC_API_KEY: "sk-ant-test" },
       });
       const listed = await manager.list("user-a");
-      expect(listed.filter((a) => a.provider === "codex")).toHaveLength(2);
+      expect(listed.filter((a) => a.provider === "claude")).toHaveLength(2);
       for (const account of [
         ...listed,
         ...(await manager.cachedList("user-a"))!,
       ])
         expect("apiKeySource" in account).toBe(false);
-      // A sign-in started (and joined) on the card: the stored one still wins.
-      for (let i = 0; i < 2; i++) {
-        const started = await manager.startLogin(
-          "user-a",
-          "codex",
-          "office",
-          "browser",
-        );
-        expect(started.ok).toBe(true);
-        if (started.ok)
-          expect("apiKeySource" in started.value.account).toBe(false);
-      }
-      expect(await manager.cancel("user-a", "codex", "office")).toBe(true);
-      // Signed out: the key is what the agents use, read now, not cached.
-      rmSync(join(home, "auth.json"));
-      expect(sources(await manager.list("user-a"))).toMatchObject({
-        "codex:office": "member_variable",
-        "codex:personal": "member_variable",
-      });
-      expect(sources((await manager.cachedList("user-a"))!)).toMatchObject({
-        "codex:office": "member_variable",
-        "codex:personal": "member_variable",
-      });
     });
   });
 });

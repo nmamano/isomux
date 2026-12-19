@@ -71,7 +71,7 @@ export const AGENT_REFERENCE_TOPICS = {
   "browser-files":
     "You upload a server file into a page, or save a file from a tab on the server",
   "variable-requests":
-    "You ask a member to set a variable, a model sign-in key included, or to add an MCP server",
+    "You ask a member to set a variable, a model key included, or to add an MCP server",
   "ask-edits":
     "You edit an open ask: its prompt, options, link, step, files or priority",
   "browser-dialogs":
