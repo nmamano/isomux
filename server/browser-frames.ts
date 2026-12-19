@@ -1,4 +1,13 @@
 import type { Frame, Locator } from "playwright-core";
+import {
+  maskPasswordValues,
+  newPasswordMemory,
+  readFramePasswords,
+  rememberPasswords,
+  type PasswordMemory,
+} from "./browser-passwords";
+
+export { PASSWORD_MASK } from "./browser-passwords";
 
 /** A Playwright wait that had no timeout of its own and outlived its bound. */
 export class StalledWaitError extends Error {
@@ -23,8 +32,6 @@ export function withinDeadline<T>(p: Promise<T>, ms: number): Promise<T> {
 
 export const MAX_FRAME_DEPTH = 8;
 const MAX_READ_FRAMES = 64;
-/** Replaces the value of a password field in a snapshot. */
-export const PASSWORD_MASK = "[password masked]";
 const CHILD_READ_MS = 1500;
 /** How long a scoped read waits for its selector to match an element. */
 export const SCOPED_READ_ATTACH_MS = 3000;
@@ -65,6 +72,9 @@ export async function readBrowserFrames(
   limit: number,
   timeout: number,
   scope?: { selector?: string; framePath?: number[] },
+  // The browser's password memory: the read masks its values and records
+  // what it finds.
+  passwords: PasswordMemory = newPasswordMemory(),
 ): Promise<string> {
   const entries: { frame: Frame; path: number[] }[] = [];
   let omitted = false;
@@ -132,12 +142,13 @@ export async function readBrowserFrames(
       };
       append(
         action === "text"
-          ? await body.innerText(options)
+          ? maskPasswordValues(await body.innerText(options), passwords.values)
           : await snapshotWithSupplements(
               frame,
               body,
               options.timeout,
               limit - output.length,
+              passwords,
             ),
       );
     } catch (error) {
@@ -156,13 +167,19 @@ async function snapshotWithSupplements(
   scope: Locator,
   timeout: number,
   limit: number,
+  memory: PasswordMemory,
 ): Promise<string> {
   const deadline = Date.now() + timeout;
-  const before = await readPasswordValues(frame, deadline);
+  const before = await readPasswordValues(frame, deadline, memory);
   const snapshot = await scope.ariaSnapshot({
     timeout: Math.max(1, deadline - Date.now()),
   });
-  const passwords = [...before, ...(await readPasswordValues(frame, deadline))];
+  const after = await readPasswordValues(frame, deadline, memory);
+  rememberPasswords(memory, {
+    values: [...before.values, ...after.values],
+    fields: [...before.fields, ...after.fields],
+  });
+  const passwords = memory.values;
   if (snapshot.length >= limit || Date.now() >= deadline)
     return maskPasswordValues(snapshot, passwords);
   // A blank tree has no accessible textbox or select to supplement.
@@ -292,106 +309,19 @@ async function hidesTree(scope: Locator, deadline: number): Promise<boolean> {
 // autofill sets or a script clears while it runs is still masked. A value that
 // exists only between the two reads (a person who types during the snapshot)
 // is not. A read that fails or times out throws, so the caller withholds the
-// frame instead of returning it unmasked.
+// frame instead of returning it unmasked. The fields are those of the
+// browser's password-field list; the read records the identity of each field
+// that is type=password, so it stays one after a page shows it as text.
 const PASSWORD_READ_FLOOR_MS = 1000;
 
-async function readPasswordValues(
+function readPasswordValues(
   frame: Frame,
   deadline: number,
-): Promise<string[]> {
-  const passDeadline =
-    Date.now() + Math.max(deadline - Date.now(), PASSWORD_READ_FLOOR_MS);
-  const fields = frame.locator("input[type=password]");
-  const count = await withinDeadline(fields.count(), passDeadline - Date.now());
-  const values: string[] = [];
-  for (let index = 0; index < count; index++)
-    values.push(
-      await fields
-        .nth(index)
-        .inputValue({ timeout: Math.max(1, passDeadline - Date.now()) }),
-    );
-  return values;
-}
-
-// The ARIA snapshot prints a password field's value as a textbox line value,
-// and accessible-name rules can copy it into another node's name (a button
-// labelled by the field). Mask a line that ends in the value, at any length,
-// and every other occurrence of a value of 4 or more characters. A shorter
-// value in another node's name stays: masking each "3" in the page text would
-// destroy the read.
-function maskPasswordValues(text: string, values: string[]): string {
-  const normalized = [
-    ...new Set(values.map(normalizeWhiteSpace).filter(Boolean)),
-  ];
-  if (!normalized.length) return text;
-  const tails = normalized.flatMap((value) => [
-    ": " + value,
-    ": " + yamlQuote(value),
-  ]);
-  const masked = text
-    .split("\n")
-    .map((line) => {
-      const tail = tails.find((candidate) => line.endsWith(candidate));
-      return tail
-        ? line.slice(0, line.length - tail.length) + ": " + PASSWORD_MASK
-        : line;
-    })
-    .join("\n");
-  const forms = [
-    ...new Set(
-      normalized
-        .filter((value) => value.length >= 4)
-        .flatMap((value) => {
-          const name = JSON.stringify(value).slice(1, -1);
-          return [value, name, name.replaceAll("'", "''")];
-        }),
-    ),
-  ].sort((a, b) => b.length - a.length);
-  if (!forms.length) return masked;
-  const pattern = new RegExp(
-    forms.map((form) => form.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"),
-    "g",
-  );
-  // Split on the mask so a value cannot match inside a mask already written.
-  return masked
-    .split(PASSWORD_MASK)
-    .map((part) => part.replace(pattern, PASSWORD_MASK))
-    .join(PASSWORD_MASK);
-}
-
-// Copies of Playwright's normalizeWhiteSpace and yamlEscapeValueIfNeeded
-// quoting (1.65): the snapshot prints a textbox value in this form.
-function normalizeWhiteSpace(text: string): string {
-  return text
-    .replace(/[\u200b\u00ad]/g, "")
-    .trim()
-    .replace(/\s+/g, " ");
-}
-
-function yamlQuote(text: string): string {
-  return (
-    '"' +
-    // eslint-disable-next-line no-control-regex -- Playwright escapes them
-    text.replace(/[\\"\x00-\x1f\x7f-\x9f]/g, (c) => {
-      switch (c) {
-        case "\\":
-          return "\\\\";
-        case '"':
-          return '\\"';
-        case "\b":
-          return "\\b";
-        case "\f":
-          return "\\f";
-        case "\n":
-          return "\\n";
-        case "\r":
-          return "\\r";
-        case "\t":
-          return "\\t";
-        default:
-          return "\\x" + c.charCodeAt(0).toString(16).padStart(2, "0");
-      }
-    }) +
-    '"'
+  memory: PasswordMemory,
+) {
+  return readFramePasswords(
+    frame,
+    memory,
+    Date.now() + Math.max(deadline - Date.now(), PASSWORD_READ_FLOOR_MS),
   );
 }

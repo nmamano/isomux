@@ -43,6 +43,15 @@ import {
 } from "./browser-frames";
 import { findOpenChallenge } from "./browser-challenge";
 import {
+  maskBrowserResult,
+  newPasswordMemory,
+  passwordFieldSelector,
+  refusesWhileShown,
+  scanPasswordFields,
+  type PasswordMemory,
+  type PasswordScan,
+} from "./browser-passwords";
+import {
   CHECK_REASON,
   CLICK_REASON,
   EMULATED_VIEWPORT,
@@ -293,6 +302,20 @@ const SETTLEMENT_GRACE_MS = 1000;
 const INPUT_RESERVE_MS = 1500;
 const TITLE_RESERVE_MS = 500;
 const MAX_DIALOG_MESSAGE = 2000;
+// The time a password scan around an input, or before a screenshot, may take.
+const PASSWORD_SCAN_MS = 1000;
+// How long a browser's password memory outlives its last connection.
+const PASSWORD_MEMORY_MS = 10 * 60_000;
+// The actions that send input to the page: a password scan comes before and
+// after each.
+const INPUT_ACTIONS = new Set([
+  "click",
+  "fill",
+  "select",
+  "check",
+  "press",
+  "upload",
+]);
 // How long a check waits for a control to take the state after its click.
 const CHECK_SETTLE_MS = 3000;
 const CHECK_POLL_MS = 100;
@@ -604,6 +627,12 @@ const NOT_PERFORMED = {
 } as const;
 const notPerformed = (action: keyof typeof NOT_PERFORMED, reason: string) =>
   failure("action_failed", `${NOT_PERFORMED[action]}: ${reason}.`);
+// A key that can copy, cut or paste, while a page shows a password.
+const PASSWORD_SHOWN_REASON = "a password shows on the page. Hide it first";
+const PASSWORD_UNCHECKED_REASON =
+  "the page's password fields could not be checked. Try again";
+const SCREENSHOT_UNCHECKED_ERROR =
+  "The screenshot was not taken: the page's password fields could not be checked. Try again.";
 const fillTooLong = (maxLength: number) =>
   notPerformed("fill", `the field takes at most ${maxLength} characters`);
 // A field that does not hold the text after the fill. The value is not
@@ -734,6 +763,9 @@ export class ExtensionBrowserSessions {
   }
   stop(): void {
     for (const key of this.sessions.keys()) this.end(key);
+    clearInterval(this.passwordPrune);
+    this.passwordPrune = undefined;
+    this.passwordMemories.clear();
   }
   // A client that is stuck goes, and the next action attaches a fresh one.
   // The bridge drops the client first: its close rejects every hung
@@ -747,7 +779,74 @@ export class ExtensionBrowserSessions {
     connection.retireClient(grant, cause);
     this.end(key);
   }
+  // Per paired browser (member and credential): what the office saw in its
+  // password fields. It outlives a reconnect, and goes PASSWORD_MEMORY_MS
+  // after the browser's last connection closed. In memory only; no log line
+  // carries a value.
+  private passwordMemories = new Map<
+    string,
+    { member: string; hash: string; memory: PasswordMemory; liveAt: number }
+  >();
+  private passwordPrune: ReturnType<typeof setInterval> | undefined;
+  private passwordMemory(connection: ExtensionConnection): PasswordMemory {
+    const hash = connection.credentialHash || connection.generation;
+    const key = connection.memberId + "\n" + hash;
+    let entry = this.passwordMemories.get(key);
+    if (!entry) {
+      entry = {
+        member: connection.memberId,
+        hash,
+        memory: newPasswordMemory(),
+        liveAt: Date.now(),
+      };
+      this.passwordMemories.set(key, entry);
+      if (!this.passwordPrune) {
+        this.passwordPrune = setInterval(
+          () => this.prunePasswordMemories(),
+          60_000,
+        );
+        this.passwordPrune.unref?.();
+      }
+    }
+    entry.liveAt = Date.now();
+    return entry.memory;
+  }
+  private prunePasswordMemories(): void {
+    const now = Date.now();
+    for (const [key, entry] of this.passwordMemories) {
+      const live = this.service.bridge.forCredentialHash(entry.hash);
+      if (live?.memberId === entry.member) entry.liveAt = now;
+      else if (now - entry.liveAt > PASSWORD_MEMORY_MS)
+        this.passwordMemories.delete(key);
+    }
+    if (!this.passwordMemories.size && this.passwordPrune) {
+      clearInterval(this.passwordPrune);
+      this.passwordPrune = undefined;
+    }
+  }
+  // The values of every browser whose page data can reach the agent: its
+  // manager's browsers, and each browser that offers it a tab.
+  private passwordsFor(agent: string): PasswordMemory {
+    this.prunePasswordMemories();
+    const member = this.owner(agent);
+    const values: string[] = [];
+    for (const entry of this.passwordMemories.values()) {
+      const live = this.service.bridge.forCredentialHash(entry.hash);
+      if (
+        entry.member === member ||
+        (live?.memberId === entry.member && live.targets(agent).length)
+      )
+        values.push(...entry.memory.values);
+    }
+    return { values, fields: [] };
+  }
+  // Every answer is masked with the password values the office saw.
   run(agent: string, body: unknown): Promise<BrowserResult> {
+    return this.runUnmasked(agent, body).then((result) =>
+      maskBrowserResult(result, this.passwordsFor(agent)),
+    );
+  }
+  private runUnmasked(agent: string, body: unknown): Promise<BrowserResult> {
     const params = parseBrowserParams(body);
     if (!params.ok) return Promise.resolve(params);
     // The manager: its browsers come first, and its state answers when no
@@ -987,6 +1086,7 @@ export class ExtensionBrowserSessions {
       );
     }
     const { connection, grant, target } = bound;
+    const passwords = this.passwordMemory(connection);
     let session = this.sessions.get(key);
     if (
       session &&
@@ -1463,6 +1563,34 @@ export class ExtensionBrowserSessions {
           );
         }
         if (timedOut) return timedOutResult();
+        phase = "start";
+      }
+      // Before an input: the identity of each password field, so it stays
+      // one after the input shows it (a first click can give Chrome's saved
+      // password to the page and show it at once). Best effort, but a key
+      // that can copy or paste needs it, and is refused while a field shows
+      // a password.
+      const sendsInput = INPUT_ACTIONS.has(params.action);
+      const copies =
+        params.action === "press" && refusesWhileShown(params.key!);
+      if (sendsInput) {
+        phase = "password_scan";
+        const budget = Math.min(PASSWORD_SCAN_MS, preInputBudget());
+        let scan: PasswordScan | undefined;
+        try {
+          scan = await scanPasswordFields(
+            page.mainFrame(),
+            passwords,
+            Date.now() + budget,
+          );
+        } catch {
+          if (copies) return notPerformed("press", PASSWORD_UNCHECKED_REASON);
+          diagnostic("password_scan_failed");
+        }
+        if (!valid()) return ended();
+        if (timedOut) return timedOutResult();
+        if (copies && scan?.shown)
+          return notPerformed("press", PASSWORD_SHOWN_REASON);
         phase = "start";
       }
       switch (params.action) {
@@ -2021,6 +2149,25 @@ export class ExtensionBrowserSessions {
         }
         break;
       }
+      // After an input: the values it gave to the password fields, so that
+      // later reads in any tab of the browser mask them. Best effort, within
+      // the deadline. Not while a navigation still loads: a read of the
+      // document in between stays in flight, and fences the next action.
+      if (sendsInput && !loading) {
+        const budget = Math.min(PASSWORD_SCAN_MS, deadline - performance.now());
+        if (budget > 0)
+          try {
+            await scanPasswordFields(
+              current.mainFrame(),
+              passwords,
+              Date.now() + budget,
+            );
+          } catch {
+            diagnostic("password_scan_failed");
+          }
+        if (!valid()) return ended();
+        if (timedOut) return timedOutResult();
+      }
       const url = current.url();
       const result: BrowserResult = {
         ok: true,
@@ -2041,6 +2188,7 @@ export class ExtensionBrowserSessions {
           MAX_TEXT_CHARS,
           timeout,
           params,
+          passwords,
         );
       if (params.action === "snapshot")
         result.snapshot = await readBrowserFrames(
@@ -2049,11 +2197,35 @@ export class ExtensionBrowserSessions {
           MAX_SNAPSHOT_CHARS,
           timeout,
           params,
+          passwords,
         );
       if (params.action === "screenshot") {
+        // A password field is boxed over in every frame, whatever it holds.
+        // The scan adds the fields a page shows now; a scan that fails
+        // refuses the shot.
+        try {
+          await scanPasswordFields(
+            current.mainFrame(),
+            passwords,
+            Date.now() +
+              Math.max(
+                1,
+                Math.min(PASSWORD_SCAN_MS, deadline - performance.now()),
+              ),
+          );
+        } catch {
+          if (!valid()) return ended();
+          if (timedOut) return timedOutResult();
+          return failure("action_failed", SCREENSHOT_UNCHECKED_ERROR);
+        }
+        const fields = passwordFieldSelector(passwords);
         result.png = await current.screenshot({
           fullPage: params.fullPage === true,
           timeout,
+          mask: current
+            .frames()
+            .filter((frame) => !frame.isDetached())
+            .map((frame) => frame.locator(fields)),
         });
         Object.assign(result, describeShot(url));
       }

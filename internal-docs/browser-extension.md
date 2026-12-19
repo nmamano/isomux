@@ -595,6 +595,34 @@ contenteditable textbox with nested spans, hidden controls, a long feed,
 nested frame scopes and selector syntax errors. All page content is fake.
 The pre-fix HTTP snapshot omitted the nested draft while `text` returned it.
 
+### Password fields a page shows (task 5a6b5acb)
+
+A page's "Show password" button turns a field to type=text, and Chrome gives a
+saved password to the page only at the first click, so a value read before
+that click can be empty. `server/browser-passwords.ts` keeps one memory per
+paired browser (member and credential hash, across reconnects, dropped 10
+minutes after the browser's last connection closed, in RAM only): up to 64
+values and up to 16 field identities, oldest out. The password-field list is
+`input[type=password]`, the autocomplete tokens `current-password` and
+`new-password`, and `input[id=...]` / `input[name=...]` for each field seen as
+type=password. A scan reads the list in every frame, in parallel: before and
+after each `click`, `fill`, `select`, `check`, `press` and `upload` (best
+effort, at most 1 s each, within the deadline), and before a screenshot.
+Snapshot reads use the list too. Every result of `run()` is masked with the
+values of the browsers that can reach the agent, also in url-encoded and form
+forms: url, title, text, snapshot, dialogs, tabs, screenshot name and error. A
+screenshot boxes over the list in every frame. A `press` with Control or Meta,
+or Shift+Insert or Shift+Delete, is refused while a field of the list that is
+not type=password holds a value, and when its scan fails; a screenshot whose
+scan fails is refused. A text field with a password autocomplete token counts
+as shown while it holds a value, so a page with a visible new-password field
+refuses Control chords (Control+Enter too) until that field is empty. Still
+open: a field the office never saw as type=password and with no token (a
+member clicked Show before any action, or the page replaces a field that has
+no id and no name), a first click that submits a GET form with a saved
+password Chrome held back (the scan after it reads the new document), and a
+page that copies the value itself.
+
 ## Several paired browsers (task e9f8d0b8, 2026-10-02)
 
 A member pairs Chrome on several computers (or several Chrome profiles). Each

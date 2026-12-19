@@ -450,6 +450,15 @@ async function gateSession(
         this.navigation = Promise.withResolvers<void>();
         return this.navigation.promise;
       },
+      // The password scans (task 5a6b5acb): a page with no password field.
+      isDetached: () => false,
+      childFrames: () => [],
+      locator: () => ({
+        count: async () => {
+          await this.ready();
+          return 0;
+        },
+      }),
     };
     mainFrame() {
       return this.frame;
@@ -1461,6 +1470,8 @@ const checkFrame = (
 ) => ({
   url: () => url,
   isDetached: () => false,
+  // A screenshot's password-field mask (task 5a6b5acb).
+  locator: () => ({}),
   frameElement: async () => ({
     evaluate: async () => probe(),
     dispose: async () => {},

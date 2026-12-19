@@ -1,6 +1,7 @@
 import { test, expect } from "bun:test";
 import { chromium, type Frame } from "playwright-core";
 import { PASSWORD_MASK, readBrowserFrames } from "./browser-frames";
+import { newPasswordMemory, scanPasswordFields } from "./browser-passwords";
 import {
   PASSWORD_FILLS,
   PASSWORD_LEAKS,
@@ -292,6 +293,104 @@ test.skipIf(process.env.ISOMUX_TEST_BROWSER_EXTENSION !== "1")(
           framePath: [0],
         }),
       ).toContain('- option "frame-one"');
+    } finally {
+      await browser.close();
+    }
+  },
+  30_000,
+);
+
+// Task 5a6b5acb: a field that a read saw as type=password stays a password
+// field after the page sets type=text: by its id or its name, which need CSS
+// escapes, in the root and in a child frame. A field with an autocomplete
+// password token is one at any type. A text field that never was one stays
+// readable.
+test.skipIf(process.env.ISOMUX_TEST_BROWSER_EXTENSION !== "1")(
+  "a field once read as a password field stays masked after the page shows it",
+  async () => {
+    const browser = await chromium.launch({
+      executablePath: "/usr/bin/google-chrome",
+      args: ["--no-sandbox"],
+    });
+    try {
+      const page = await browser.newPage();
+      await page.setContent(String.raw`<input type=password id="o&quot;d\d" aria-label="Odd">
+<input type=password name="pw &quot;name\" aria-label="Named">
+<input autocomplete="username Current-Password" aria-label="Token">
+<input autocomplete="NEW-PASSWORD" aria-label="New">
+<input aria-label="Plain">
+<iframe srcdoc="<input type=password id=inner aria-label=Inner>"></iframe>`);
+      const root = page.mainFrame();
+      const inner = page.frames()[1];
+      await inner.waitForSelector("#inner");
+      // The page shows a field: type=text, and the value given.
+      const show = (frame: Frame, values: Record<string, string>) =>
+        frame.evaluate((values) => {
+          for (const [label, value] of Object.entries(values)) {
+            const field = document.querySelector(
+              `[aria-label="${label}"]`,
+            ) as HTMLInputElement;
+            field.type = "text";
+            field.value = value;
+          }
+        }, values);
+      const memory = newPasswordMemory();
+      const read = () =>
+        readBrowserFrames(root, "snapshot", 20_000, 5000, undefined, memory);
+
+      // The first read sees the fields empty and type=password. The page
+      // then shows Odd and Inner: only that snapshot saw them as password
+      // fields, no scan did.
+      expect(await read()).toContain('textbox "Odd"');
+      await show(root, { Odd: "odd-secret-1" });
+      await show(inner, { Inner: "inner-secret-5" });
+
+      // shown, with a memory of its own that never saw Odd or Inner as
+      // type=password: false while Named is type=password, false when it
+      // shows empty, true when it shows a value.
+      const scanned = newPasswordMemory();
+      const shown = async () =>
+        (await scanPasswordFields(root, scanned, Date.now() + 5000)).shown;
+      expect(await shown()).toBe(false);
+      await show(root, { Named: "" });
+      expect(await shown()).toBe(false);
+      await show(root, { Named: "named-secret-2" });
+      expect(await shown()).toBe(true);
+
+      await show(root, {
+        Token: "token-secret-3",
+        New: "new-secret-4",
+        Plain: "plain-visible",
+      });
+      const secrets = [
+        "odd-secret-1",
+        "named-secret-2",
+        "token-secret-3",
+        "new-secret-4",
+        "inner-secret-5",
+      ];
+      const masked = await read();
+      expect(masked).toContain(`textbox "Odd": ${PASSWORD_MASK}`);
+      expect(masked).toContain(`textbox "Inner": ${PASSWORD_MASK}`);
+      expect(masked).toContain('textbox "Plain": plain-visible');
+      expect(secrets.filter((secret) => masked.includes(secret))).toEqual([]);
+
+      // A memory that never saw the fields as type=password: the shown
+      // fields read in clear, but for the autocomplete tokens.
+      const fresh = newPasswordMemory();
+      const unseen = await readBrowserFrames(
+        root,
+        "snapshot",
+        20_000,
+        5000,
+        undefined,
+        fresh,
+      );
+      expect(secrets.filter((secret) => unseen.includes(secret))).toEqual([
+        "odd-secret-1",
+        "named-secret-2",
+        "inner-secret-5",
+      ]);
     } finally {
       await browser.close();
     }

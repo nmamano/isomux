@@ -16,6 +16,10 @@ import {
 } from "./test-support/password-snapshot-fixture";
 
 const PASSWORD_FIELDS = "input[type=password]";
+// The password-field list's fields that are not type=password now (task
+// 5a6b5acb): the fakes have none.
+const shownFields = (selector: string) =>
+  selector.includes(":not([type=password])");
 const noPasswordFields = {
   count: async () => 0,
   nth: () => {
@@ -40,17 +44,19 @@ function frame(text: string, children: Frame[] = [], detached = false): Frame {
     childFrames: () => children,
     isDetached: () => detached,
     locator: (selector: string) =>
-      selector === PASSWORD_FIELDS
+      shownFields(selector)
         ? noPasswordFields
-        : {
-            first() {
-              return this;
+        : selector === PASSWORD_FIELDS
+          ? noPasswordFields
+          : {
+              first() {
+                return this;
+              },
+              waitFor: async () => {},
+              innerText: async () => text,
+              ariaSnapshot: async () => `- text: ${text}`,
+              locator: () => candidates({ count: async () => 0 }),
             },
-            waitFor: async () => {},
-            innerText: async () => text,
-            ariaSnapshot: async () => `- text: ${text}`,
-            locator: () => candidates({ count: async () => 0 }),
-          },
   } as unknown as Frame;
 }
 
@@ -116,9 +122,11 @@ test("an unavailable frame names its reason class without exception content", as
     const child = frame("unused");
     child.isDetached = () => detachedBefore || (detachedAfter && failed);
     child.locator = (selector: string) =>
-      (selector === PASSWORD_FIELDS
+      (shownFields(selector)
         ? noPasswordFields
-        : { innerText: fail, ariaSnapshot: fail }) as unknown as ReturnType<
+        : selector === PASSWORD_FIELDS
+          ? noPasswordFields
+          : { innerText: fail, ariaSnapshot: fail }) as unknown as ReturnType<
         Frame["locator"]
       >;
     return child;
@@ -286,13 +294,15 @@ function editableFrame(
     isDetached: () => false,
     getByRole: (role: string) => ({ role }),
     locator: (selector: string) =>
-      selector === PASSWORD_FIELDS
+      shownFields(selector)
         ? noPasswordFields
-        : {
-            ariaSnapshot: async ({ timeout }: { timeout: number }) =>
-              snapshot(timeout),
-            locator: () => candidates(boxes),
-          },
+        : selector === PASSWORD_FIELDS
+          ? noPasswordFields
+          : {
+              ariaSnapshot: async ({ timeout }: { timeout: number }) =>
+                snapshot(timeout),
+              locator: () => candidates(boxes),
+            },
   } as unknown as Frame;
 }
 
@@ -427,32 +437,35 @@ function passwordFrame(options: {
     isDetached: () => false,
     getByRole: (role: string) => ({ role }),
     locator: (selector: string) =>
-      selector === PASSWORD_FIELDS
-        ? {
-            count: async () => options.values().length,
-            nth: (index: number) => ({
-              inputValue: async ({ timeout }: { timeout: number }) => {
-                options.read?.({ phase, index, timeout });
-                return options.values()[index];
+      shownFields(selector)
+        ? noPasswordFields
+        : selector === PASSWORD_FIELDS
+          ? {
+              count: async () => options.values().length,
+              nth: (index: number) => ({
+                inputValue: async ({ timeout }: { timeout: number }) => {
+                  options.read?.({ phase, index, timeout });
+                  return options.values()[index];
+                },
+                getAttribute: async () => null,
+              }),
+            }
+          : {
+              first() {
+                return this;
               },
-            }),
-          }
-        : {
-            first() {
-              return this;
+              waitFor: async () => {},
+              innerText: async () => "",
+              ariaSnapshot: async () => {
+                const snapshot =
+                  typeof options.snapshot === "string"
+                    ? options.snapshot
+                    : options.snapshot();
+                phase = "after";
+                return snapshot;
+              },
+              locator: () => candidates(boxes),
             },
-            waitFor: async () => {},
-            innerText: async () => "",
-            ariaSnapshot: async () => {
-              const snapshot =
-                typeof options.snapshot === "string"
-                  ? options.snapshot
-                  : options.snapshot();
-              phase = "after";
-              return snapshot;
-            },
-            locator: () => candidates(boxes),
-          },
   } as unknown as Frame;
 }
 
@@ -642,15 +655,17 @@ function stalledFrame(where: "password" | "editable"): Frame {
     childFrames: () => [],
     isDetached: () => false,
     locator: (selector: string) =>
-      selector === PASSWORD_FIELDS
-        ? where === "password"
-          ? { count: never }
-          : noPasswordFields
-        : {
-            innerText: async () => "",
-            ariaSnapshot: async () => "- textbox",
-            locator: () => candidates({ count: never }),
-          },
+      shownFields(selector)
+        ? noPasswordFields
+        : selector === PASSWORD_FIELDS
+          ? where === "password"
+            ? { count: never }
+            : noPasswordFields
+          : {
+              innerText: async () => "",
+              ariaSnapshot: async () => "- textbox",
+              locator: () => candidates({ count: never }),
+            },
   } as unknown as Frame;
 }
 
@@ -767,7 +782,11 @@ function blankFrame(mode: "throws" | "rejects" | "stalls"): Frame {
       childFrames: () => [],
       isDetached: () => false,
       locator: (selector: string) =>
-        selector === PASSWORD_FIELDS ? noPasswordFields : scope,
+        shownFields(selector)
+          ? noPasswordFields
+          : selector === PASSWORD_FIELDS
+            ? noPasswordFields
+            : scope,
     },
     {
       get: (target, property) =>
@@ -852,7 +871,11 @@ function groupedFrame(failure: GroupedFailure): Frame {
     isDetached: () => false,
     getByRole: (role: string) => chain([`role=${role}`]),
     locator: (selector: string) =>
-      selector === PASSWORD_FIELDS ? noPasswordFields : chain([selector]),
+      shownFields(selector)
+        ? noPasswordFields
+        : selector === PASSWORD_FIELDS
+          ? noPasswordFields
+          : chain([selector]),
   } as unknown as Frame;
 }
 

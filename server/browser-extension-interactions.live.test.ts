@@ -23,7 +23,8 @@ import {
   BROWSER_ACTION_DEADLINE_MS,
   type BrowserResult,
 } from "./browser-actions";
-import { SCOPED_READ_ATTACH_MS } from "./browser-frames";
+import { PASSWORD_MASK, SCOPED_READ_ATTACH_MS } from "./browser-frames";
+import * as passwords from "./browser-passwords";
 import { CHECK_REASON, CLICK_REASON, SELECT_REASON } from "./browser-input";
 import type { Dialog, Page } from "playwright-core";
 import {
@@ -2613,4 +2614,169 @@ test.skipIf(process.env.ISOMUX_TEST_BROWSER_EXTENSION !== "1")(
     );
   },
   60_000,
+);
+
+// Task 5a6b5acb: a password that a page shows after a "Show password" click
+// stays out of every read, screenshot and clipboard route. The Show click is
+// the agent's first input: it puts the value in, as Chrome gives a saved
+// password to the page at the first click, and turns the field to
+// type=text. The field's id needs CSS escapes. The Token field, a text
+// field with a password autocomplete token, holds a value while the password
+// shows: a screenshot covers it too.
+const SHOWN_SECRET = "Hunter 2@x!";
+const SHOW_PASSWORD_PAGE = String.raw`<!doctype html><title>Sign in</title>
+<style>input{display:block;width:700px;font:bold 40px monospace}#search{color:rgb(0,160,0)}</style>
+<input type=password id="p&quot;w\x" aria-label="Password" style="color:rgb(255,0,0)">
+<button type=button id=eye>Show</button>
+<input autocomplete="current-password" aria-label="Token" id=token style="color:rgb(255,0,0)">
+<input id=search aria-label="Search" value="green-text">
+<button type=button id=say>Say</button>
+<button type=button id=go>Sign in</button>
+<script>
+const pw = document.getElementById('p"w\\x');
+eye.onclick = () => {
+  if (!pw.value) pw.value = ${JSON.stringify(SHOWN_SECRET)};
+  pw.type = pw.type === "password" ? "text" : "password";
+  token.value = pw.type === "text" ? "token-secret" : "";
+};
+say.onclick = () => alert("Your password is " + pw.value);
+go.onclick = () => {
+  location.href = "/next?a=" + encodeURIComponent(pw.value) + "&" + new URLSearchParams({ b: pw.value });
+};
+</script>`;
+
+test.skipIf(process.env.ISOMUX_TEST_BROWSER_EXTENSION !== "1")(
+  "a password the page shows after a Show click stays out of reads, screenshots, dialogs, urls and the clipboard",
+  async () => {
+    await withOfferedTab(
+      (url) => {
+        if (url.pathname !== "/next") return html(SHOW_PASSWORD_PAGE);
+        const b = (url.searchParams.get("b") ?? "").replace(/[<&]/g, "");
+        return html(
+          `<!doctype html><title>Welcome ${b}</title><h1>Welcome ${b}</h1><input id=search aria-label="Search">`,
+        );
+      },
+      async ({ act, setupPage }) => {
+        const { ok, failed } = expectations(act);
+        const field = () =>
+          setupPage.evaluate(() => {
+            const pw = document.getElementById('p"w\\x') as HTMLInputElement;
+            return { type: pw.type, value: pw.value };
+          });
+        const search = () =>
+          setupPage.evaluate(
+            () => (document.getElementById("search") as HTMLInputElement).value,
+          );
+        const PW = "input[aria-label=Password]";
+        const press = (selector: string, key: string) =>
+          act({ action: "press", selector, key });
+        const leaks = (text: string, value: string) =>
+          [
+            value,
+            encodeURIComponent(value),
+            new URLSearchParams({ b: value }).toString().slice(2),
+          ].filter((form) => text.includes(form));
+
+        // The first click is the agent's first action: no read or scan
+        // before it saw the field with a value.
+        ok(await act({ action: "click", selector: "#eye" }));
+        expect(await field()).toEqual({ type: "text", value: SHOWN_SECRET });
+
+        const shown = ok(await act({ action: "snapshot" })).snapshot!;
+        expect(shown).toContain(`textbox "Password": ${PASSWORD_MASK}`);
+        expect(leaks(shown, SHOWN_SECRET)).toEqual([]);
+
+        // The password fields' text is red and the search text green: the
+        // green shows that the shot draws input text, and no red may show.
+        const shot = decodePng(ok(await act({ action: "screenshot" })).png!);
+        let red = 0;
+        let green = 0;
+        for (let y = 0; y < shot.height; y++)
+          for (let x = 0; x < shot.width; x++) {
+            const [r, g, b] = shot.pixel(x, y);
+            if (r > 180 && g < 80 && b < 80) red++;
+            if (g > 120 && r < 80 && b < 80) green++;
+          }
+        expect(green).toBeGreaterThan(0);
+        expect(red).toBe(0);
+
+        // No copy or cut while the password shows.
+        failed(await press(PW, "ControlOrMeta+a"));
+        failed(await press(PW, "ControlOrMeta+c"));
+        failed(await press(PW, "Shift+Delete"));
+        expect(await field()).toEqual({ type: "text", value: SHOWN_SECRET });
+
+        const said = ok(await act({ action: "click", selector: "#say" }));
+        expect(said.dialogs).toHaveLength(1);
+        expect(leaks(said.dialogs![0].message, SHOWN_SECRET)).toEqual([]);
+
+        // A part of the value left in the shown field is masked too.
+        ok(await press(PW, "Home"));
+        ok(await press(PW, "Delete"));
+        ok(await press(PW, "Delete"));
+        const rest = SHOWN_SECRET.slice(2);
+        expect(await field()).toEqual({ type: "text", value: rest });
+        const cut = ok(await act({ action: "snapshot" })).snapshot!;
+        expect(cut).toContain(`textbox "Password": ${PASSWORD_MASK}`);
+        expect(leaks(cut, rest)).toEqual([]);
+
+        // Hidden again, a paste gives no part of the password. Then the
+        // clipboard is shown to work through the agent's presses while no
+        // password shows: copy, clear, paste.
+        ok(await act({ action: "click", selector: "#eye" }));
+        expect((await field()).type).toBe("password");
+        ok(await act({ action: "fill", selector: "#search", text: "" }));
+        ok(await press("#search", "ControlOrMeta+v"));
+        const pasted = await search();
+        const parts = Array.from({ length: SHOWN_SECRET.length - 3 }, (_, i) =>
+          SHOWN_SECRET.slice(i, i + 4),
+        );
+        expect(parts.filter((part) => pasted.includes(part))).toEqual([]);
+        ok(
+          await act({
+            action: "fill",
+            selector: "#search",
+            text: "probe-text",
+          }),
+        );
+        ok(await press("#search", "ControlOrMeta+a"));
+        ok(await press("#search", "ControlOrMeta+c"));
+        ok(await act({ action: "fill", selector: "#search", text: "" }));
+        ok(await press("#search", "ControlOrMeta+v"));
+        expect(await search()).toBe("probe-text");
+
+        // The value in a GET url, in its title and in the next document.
+        const next = ok(await act({ action: "click", selector: "#go" }));
+        expect(next.url).toContain("/next?a=");
+        expect(leaks(next.url, rest)).toEqual([]);
+        expect(next.title).toStartWith("Welcome");
+        expect(leaks(next.title, rest)).toEqual([]);
+        const text = ok(await act({ action: "text" })).text!;
+        expect(text).toContain("Welcome");
+        expect(leaks(text, rest)).toEqual([]);
+        const tabs = ok(await act({ action: "tabs" }));
+        expect(tabs.tabs!.some((tab) => tab.url.includes("/next?a="))).toBe(
+          true,
+        );
+        expect(leaks(JSON.stringify(tabs), rest)).toEqual([]);
+
+        // A scan that fails refuses a Control press and a screenshot; the
+        // same actions run once it answers again.
+        const scan = spyOn(passwords, "scanPasswordFields").mockRejectedValue(
+          new Error("scan failed"),
+        );
+        try {
+          failed(await press("#search", "ControlOrMeta+a"));
+          failed(await act({ action: "screenshot" }));
+          expect(scan).toHaveBeenCalled();
+        } finally {
+          scan.mockRestore();
+        }
+        ok(await press("#search", "ControlOrMeta+a"));
+        ok(await act({ action: "screenshot" }));
+      },
+      DEADLINE_MS,
+    );
+  },
+  90_000,
 );
