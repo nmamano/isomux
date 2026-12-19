@@ -5,12 +5,13 @@
 // Seam: the real harness (auth, the PATCH route, the /model pick) with a
 // FakeBackend. A send containing "hold" keeps its turn running.
 
-import { describe, it, expect, afterEach } from "bun:test";
+import { describe, it, expect, afterEach, setSystemTime } from "bun:test";
 import { mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
 import { startTestServer, type TestServer } from "./harness.ts";
 import { claudeFileMentions } from "./claude-file-mentions.ts";
 import { FakeBackend, type FakeSession } from "./fake-backend.ts";
+import type { NormalizedEvent } from "../backends/types.ts";
 import { english } from "../i18n.ts";
 import { getAgentTokenRaw } from "../identity/tokens.ts";
 import { getUserByName } from "../users.ts";
@@ -625,5 +626,499 @@ describe("settings notice", () => {
         ),
       ].join("\n"),
     );
+  });
+});
+
+// A restart that cuts one of the agent's own open tool calls: on Claude the
+// close writes a "user rejected" result for it, and the notice says the
+// shutdown wrote it, not a human (task ebc57f36). The proof is the office's
+// own record of the open call at the close, not the transcript.
+describe("settings notice: a cut tool call", () => {
+  const stopped = () =>
+    `${t("systemEntries.settingsNotice.interrupted")} ${t("systemEntries.wake.inFlightWarning")}`;
+  const stoppedAndRejected = () =>
+    `${stopped()} ${t("systemEntries.wake.shutdownRejection")}`;
+  // The notice's last line: the interruption, when there is one.
+  const lastLine = (notice: string | null) =>
+    notice?.split("\n").at(-1) ?? null;
+
+  const call = (
+    toolUseId: string,
+    extra: Record<string, unknown> = {},
+  ): NormalizedEvent =>
+    ({
+      kind: "tool_call",
+      toolUseId,
+      name: "Bash",
+      input: { command: "sleep 600" },
+      ...extra,
+    }) as NormalizedEvent;
+  const result = (toolUseId: string): NormalizedEvent => ({
+    kind: "tool_result",
+    toolUseId,
+    content: "done",
+  });
+
+  // The agent's events, processed: the chat holds the marker pushed after them.
+  let markers = 0;
+  async function events(srv: TestServer, id: string, evs: NormalizedEvent[]) {
+    const marker = `cut-marker-${++markers}`;
+    session(srv, id).pushAll([...evs, { kind: "system_text", text: marker }]);
+    await waitUntil(
+      () =>
+        srv.agentManager
+          .getAgentLogs(id)
+          .some((e) => String(e.content ?? "").includes(marker)),
+      "events processed",
+    );
+  }
+
+  // An owned turn that keeps running.
+  async function holdTurn(srv: TestServer, id: string) {
+    void srv.agentManager.sendMessage(id, "hold", "tester");
+    await waitUntil(
+      () => agentOf(srv, id).state === "thinking",
+      "turn running",
+    );
+  }
+
+  // Claude with engine turns, as the real backend declares them.
+  function engineTurnBackend(): FakeBackend {
+    return new FakeBackend({
+      engineTurns: true,
+      session: {
+        onSend: (text, _a, s) => {
+          if (!text.includes("hold")) s.completeTurn({ text: "ok" });
+        },
+      },
+    });
+  }
+
+  it("an edit that cuts an own open call says the rejection is the shutdown's, to the agent and the chat", async () => {
+    const srv = await startTestServer({ fakeBackend: holdingBackend() });
+    server = srv;
+    const owner = await srv.seedOwner("Morgan");
+    const id = await liveAgent(srv);
+    await holdTurn(srv, id);
+    await events(srv, id, [call("own-1")]);
+
+    await patch(srv, id, { modelFamily: "sonnet" }, owner);
+    const logsBefore = srv.agentManager.getAgentLogs(id).length;
+    await turn(srv, id, "after-cut");
+
+    const notice = noticeSentWith(srv, id, "after-cut");
+    expect(lastLine(notice)).toBe(stoppedAndRejected());
+    // The member reads the same notice.
+    const shown = srv.agentManager
+      .getAgentLogs(id)
+      .slice(logsBefore)
+      .filter((e) => e.kind === "system" && e.content === notice);
+    expect(shown).toHaveLength(1);
+  });
+
+  it("a call whose result came before the edit is not cut", async () => {
+    const srv = await startTestServer({ fakeBackend: holdingBackend() });
+    server = srv;
+    const owner = await srv.seedOwner("Morgan");
+    const id = await liveAgent(srv);
+    await holdTurn(srv, id);
+    await events(srv, id, [call("own-1"), result("own-1")]);
+
+    await patch(srv, id, { modelFamily: "sonnet" }, owner);
+    await turn(srv, id, "after-result");
+
+    expect(lastLine(noticeSentWith(srv, id, "after-result"))).toBe(stopped());
+  });
+
+  it("only a background subagent's call open: the turn was stopped, but no call of the agent was cut", async () => {
+    const srv = await startTestServer({ fakeBackend: holdingBackend() });
+    server = srv;
+    const owner = await srv.seedOwner("Morgan");
+    const id = await liveAgent(srv);
+    await holdTurn(srv, id);
+    // The Agent call returned at once (a background subagent); the
+    // subagent's own call still runs.
+    await events(srv, id, [
+      { ...call("agent-1"), name: "Agent" } as NormalizedEvent,
+      result("agent-1"),
+      call("sub-1", { subagent: { parentToolUseId: "agent-1" } }),
+    ]);
+
+    await patch(srv, id, { modelFamily: "sonnet" }, owner);
+    await turn(srv, id, "after-subagent");
+
+    expect(lastLine(noticeSentWith(srv, id, "after-subagent"))).toBe(stopped());
+  });
+
+  it("a turn the engine runs on its own, cut with an open call, says it was stopped and the rejection is the shutdown's", async () => {
+    const srv = await startTestServer({ fakeBackend: engineTurnBackend() });
+    server = srv;
+    const owner = await srv.seedOwner("Morgan");
+    const id = await liveAgent(srv);
+    await events(srv, id, [
+      { kind: "assistant_text", text: "Checking the render." },
+      call("eng-1"),
+    ]);
+    // The precondition: busy with no owned turn.
+    expect(agentOf(srv, id).state).not.toBe("waiting_for_response");
+    expect(srv.agentManager.getAgent(id)!.queue.length).toBe(0);
+
+    await patch(srv, id, { modelFamily: "sonnet" }, owner);
+    await turn(srv, id, "after-engine-cut");
+
+    expect(lastLine(noticeSentWith(srv, id, "after-engine-cut"))).toBe(
+      stoppedAndRejected(),
+    );
+  });
+
+  it("a turn the engine runs on its own, cut with no call open, says it was stopped", async () => {
+    const srv = await startTestServer({ fakeBackend: engineTurnBackend() });
+    server = srv;
+    const owner = await srv.seedOwner("Morgan");
+    const id = await liveAgent(srv);
+    await events(srv, id, [
+      { kind: "assistant_text", text: "Checking the render." },
+    ]);
+    expect(agentOf(srv, id).state).not.toBe("waiting_for_response");
+
+    await patch(srv, id, { modelFamily: "sonnet" }, owner);
+    await turn(srv, id, "after-engine-stop");
+
+    expect(lastLine(noticeSentWith(srv, id, "after-engine-stop"))).toBe(
+      stopped(),
+    );
+  });
+
+  it("a Codex edit that cuts an open call says it was stopped, with no rejection sentence", async () => {
+    const srv = await startTestServer({ fakeBackend: holdingBackend() });
+    server = srv;
+    const owner = await srv.seedOwner("Morgan");
+    const id = await liveCodex(srv);
+    await holdTurn(srv, id);
+    await events(srv, id, [call("cx-1")]);
+
+    await patch(srv, id, { codexSandbox: "read-only" }, owner);
+    await turn(srv, id, "after-codex-cut");
+
+    const notice = noticeSentWith(srv, id, "after-codex-cut");
+    expect(notice).not.toBeNull();
+    expect(lastLine(notice)).toBe(stopped());
+  });
+
+  it("a second edit before the next turn keeps the first one's cut", async () => {
+    const srv = await startTestServer({ fakeBackend: holdingBackend() });
+    server = srv;
+    const owner = await srv.seedOwner("Morgan");
+    const id = await liveAgent(srv);
+    await holdTurn(srv, id);
+    await events(srv, id, [call("own-1")]);
+
+    await patch(srv, id, { modelFamily: "sonnet" }, owner);
+    // The second restart finds the agent quiet: it cuts nothing.
+    expect(agentOf(srv, id).state).toBe("waiting_for_response");
+    await patch(srv, id, { effort: "low" }, owner);
+    await turn(srv, id, "after-two");
+
+    const notice = noticeSentWith(srv, id, "after-two");
+    expect(notice).toContain(t("common.field.effort"));
+    expect(lastLine(notice)).toBe(stoppedAndRejected());
+  });
+
+  it("a /model pick that cuts an own open call says the rejection is the shutdown's", async () => {
+    const srv = await startTestServer({ fakeBackend: holdingBackend() });
+    server = srv;
+    await srv.seedOwner("Morgan");
+    const id = await liveAgent(srv);
+    await holdTurn(srv, id);
+    await events(srv, id, [call("own-1")]);
+
+    await srv.agentManager.sendMessage(id, "/model", "tester");
+    const interaction = srv.agentManager
+      .getPendingInteractions()
+      .find((i) => i.agentId === id)!;
+    const index = interaction.choices.findIndex((c) => c.value === "sonnet");
+    await srv.agentManager.sendMessage(id, String(index + 1), "tester");
+    await waitUntil(
+      () => agentOf(srv, id).modelFamily === "sonnet",
+      "model picked",
+    );
+    await turn(srv, id, "after-pick-cut");
+
+    expect(lastLine(noticeSentWith(srv, id, "after-pick-cut"))).toBe(
+      stoppedAndRejected(),
+    );
+  });
+
+  // A restart with no settings change (an access change, the queue
+  // watchdog's recovery) that stops a turn arms the same notice, with a line
+  // that names the cause (task ebc57f36, which took in e63be643).
+  describe("access and stalled restarts", () => {
+    const accessLine = () => t("systemEntries.settingsNotice.accessRestart");
+    const stalledLine = () => t("systemEntries.settingsNotice.stalledRestart");
+
+    async function put(
+      srv: TestServer,
+      path: string,
+      body: Record<string, unknown>,
+      auth: { rawSessionId?: string },
+    ) {
+      const res = await srv.http(path, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        rawSessionId: auth.rawSessionId,
+      });
+      if (res.status !== 200)
+        throw new Error(`PUT ${path} ${res.status}: ${await res.text()}`);
+    }
+    const setAccess = (
+      srv: TestServer,
+      id: string,
+      access: string,
+      auth: { rawSessionId?: string },
+    ) => put(srv, `/api/agents/${id}/access`, { access }, auth);
+    const setPrivilegedRoute = (
+      srv: TestServer,
+      id: string,
+      privileged: boolean,
+      auth: { rawSessionId?: string },
+    ) => put(srv, `/api/agents/${id}/privileged`, { privileged }, auth);
+
+    // The chat entry the delivery wrote, with the same text as the block.
+    function chatShows(srv: TestServer, id: string, notice: string | null) {
+      return srv.agentManager
+        .getAgentLogs(id)
+        .filter((e) => e.kind === "system" && e.content === notice).length;
+    }
+
+    it("a move down that cuts an own open call names the access change and the shutdown's rejection, to the agent and the chat", async () => {
+      const srv = await startTestServer({ fakeBackend: holdingBackend() });
+      server = srv;
+      const owner = await srv.seedOwner("Morgan");
+      const id = await liveAgent(srv);
+      await srv.agentManager.setPrivileged(id, true);
+      await holdTurn(srv, id);
+      await events(srv, id, [call("own-1")]);
+
+      await setAccess(srv, id, "standard", owner);
+      expect(agentOf(srv, id).access).toBe("standard");
+      await turn(srv, id, "after-access");
+
+      const notice = noticeSentWith(srv, id, "after-access");
+      expect(notice).toBe([accessLine(), stoppedAndRejected()].join("\n"));
+      expect(chatShows(srv, id, notice)).toBe(1);
+    });
+
+    it("a privileged toggle that stops a turn with no call open says it was stopped, with no rejection sentence", async () => {
+      const srv = await startTestServer({ fakeBackend: holdingBackend() });
+      server = srv;
+      const owner = await srv.seedOwner("Morgan");
+      const id = await liveAgent(srv);
+      await holdTurn(srv, id);
+
+      await setPrivilegedRoute(srv, id, true, owner);
+      expect(agentOf(srv, id).privileged).toBe(true);
+      await turn(srv, id, "after-toggle");
+
+      expect(noticeSentWith(srv, id, "after-toggle")).toBe(
+        [accessLine(), stopped()].join("\n"),
+      );
+    });
+
+    it("an access change with no turn running arms no notice", async () => {
+      const srv = await startTestServer({ fakeBackend: holdingBackend() });
+      server = srv;
+      const owner = await srv.seedOwner("Morgan");
+      const id = await liveAgent(srv);
+      const before = session(srv, id);
+
+      await setPrivilegedRoute(srv, id, true, owner);
+      // The restart happened.
+      expect(session(srv, id)).not.toBe(before);
+      await turn(srv, id, "after-quiet-access");
+
+      expect(noticeSentWith(srv, id, "after-quiet-access")).toBeNull();
+    });
+
+    it("an access change with no turn running adds nothing to a pending settings notice", async () => {
+      const srv = await startTestServer({ fakeBackend: holdingBackend() });
+      server = srv;
+      const owner = await srv.seedOwner("Morgan");
+      const id = await liveAgent(srv);
+      const models = agentOf(srv, id).claudeFamilyModels;
+
+      await patch(srv, id, { modelFamily: "sonnet" }, owner);
+      const before = session(srv, id);
+      await setPrivilegedRoute(srv, id, true, owner);
+      expect(session(srv, id)).not.toBe(before);
+      await turn(srv, id, "after-quiet-pair");
+
+      expect(noticeSentWith(srv, id, "after-quiet-pair")).toBe(
+        [
+          header("Morgan"),
+          line(
+            t("common.field.model"),
+            familyDisplayLabel("opus", models),
+            familyDisplayLabel("sonnet", models),
+          ),
+        ].join("\n"),
+      );
+    });
+
+    it("a Codex move down that stops the turn in place still says the turn was stopped, with no rejection sentence", async () => {
+      const srv = await startTestServer({
+        fakeBackend: new FakeBackend({
+          session: {
+            abortInPlace: true,
+            onSend: (text, _a, s) => {
+              if (!text.includes("hold")) s.completeTurn({ text: "ok" });
+            },
+          },
+        }),
+      });
+      server = srv;
+      const owner = await srv.seedOwner("Morgan");
+      const id = await liveCodex(srv);
+      await srv.agentManager.setPrivileged(id, true);
+      await holdTurn(srv, id);
+      await events(srv, id, [call("cx-1")]);
+      // As the engine does: the abort ends the turn, so after it no turn and
+      // no call is open. Only a read taken before the abort sees them.
+      const s = session(srv, id);
+      s.abort = async () => {
+        s.abortCount++;
+        s.completeTurn({ status: "interrupted" });
+        await waitUntil(
+          () => agentOf(srv, id).state === "waiting_for_response",
+          "aborted turn ended",
+        );
+      };
+
+      await setAccess(srv, id, "standard", owner);
+      expect(s.abortCount).toBe(1);
+      await turn(srv, id, "after-codex-access");
+
+      expect(noticeSentWith(srv, id, "after-codex-access")).toBe(
+        [accessLine(), stopped()].join("\n"),
+      );
+    });
+
+    it("a turn the engine runs on its own, cut with an open call by an access change, gets the rejection sentence", async () => {
+      const srv = await startTestServer({ fakeBackend: engineTurnBackend() });
+      server = srv;
+      const owner = await srv.seedOwner("Morgan");
+      const id = await liveAgent(srv);
+      await events(srv, id, [
+        { kind: "assistant_text", text: "Checking the render." },
+        call("eng-1"),
+      ]);
+      expect(agentOf(srv, id).state).not.toBe("waiting_for_response");
+
+      await setPrivilegedRoute(srv, id, true, owner);
+      await turn(srv, id, "after-engine-access");
+
+      expect(noticeSentWith(srv, id, "after-engine-access")).toBe(
+        [accessLine(), stoppedAndRejected()].join("\n"),
+      );
+    });
+
+    it("the watchdog's recovery of a stalled turn tells the first queued message it delivers", async () => {
+      const srv = await startTestServer({ fakeBackend: holdingBackend() });
+      server = srv;
+      await srv.seedOwner("Morgan");
+      const id = await liveAgent(srv);
+      await holdTurn(srv, id);
+      // The stuck shape the watchdog acts on: busy in a tool step, with the
+      // call's result in and nothing more.
+      await events(srv, id, [call("done-1"), result("done-1")]);
+      await waitUntil(
+        () => agentOf(srv, id).state === "tool_executing",
+        "tool step",
+      );
+      void srv.agentManager.sendMessage(id, "queued-stall", "tester");
+      await waitUntil(() => queued(srv, id) === 1, "message queued");
+      stubClaudeSession(
+        srv,
+        srv.workDir,
+        srv.agentManager.getCurrentSessionId(id)!,
+      );
+
+      setSystemTime(new Date(Date.now() + 24 * 60 * 60_000));
+      let acted: number;
+      try {
+        acted = await srv.agentManager.sweepStuckFlushes();
+      } finally {
+        setSystemTime();
+      }
+      expect(acted).toBe(1);
+      await waitUntil(
+        () =>
+          session(srv, id).sent.some((m) => m.text.includes("queued-stall")),
+        "queued message delivered",
+      );
+
+      // The first send after the recovery carries the notice.
+      expect(session(srv, id).sent[0].text).toContain("queued-stall");
+      expect(noticeSentWith(srv, id, "queued-stall")).toBe(
+        [stalledLine(), stopped()].join("\n"),
+      );
+    });
+
+    it("the notice survives an idle release and the wake before the next turn", async () => {
+      const srv = await startTestServer({ fakeBackend: holdingBackend() });
+      server = srv;
+      const owner = await srv.seedOwner("Morgan");
+      const id = await liveAgent(srv);
+      await holdTurn(srv, id);
+      await events(srv, id, [call("own-1")]);
+      await setPrivilegedRoute(srv, id, true, owner);
+      stubClaudeSession(
+        srv,
+        srv.workDir,
+        srv.agentManager.getCurrentSessionId(id)!,
+      );
+
+      setSystemTime(new Date(Date.now() + 2 * 60 * 60_000));
+      let released: number;
+      try {
+        released = await srv.agentManager.sweepIdleAgents();
+      } finally {
+        setSystemTime();
+      }
+      expect(released).toBe(1);
+      expect(agentOf(srv, id).dormant).toBe(true);
+      await turn(srv, id, "after-wake");
+
+      expect(noticeSentWith(srv, id, "after-wake")).toBe(
+        [accessLine(), stoppedAndRejected()].join("\n"),
+      );
+    });
+
+    it("an access change that cuts a call, then a settings edit: one notice, one stop line", async () => {
+      const srv = await startTestServer({ fakeBackend: holdingBackend() });
+      server = srv;
+      const owner = await srv.seedOwner("Morgan");
+      const id = await liveAgent(srv);
+      const models = agentOf(srv, id).claudeFamilyModels;
+      await holdTurn(srv, id);
+      await events(srv, id, [call("own-1")]);
+
+      await setPrivilegedRoute(srv, id, true, owner);
+      await patch(srv, id, { modelFamily: "sonnet" }, owner);
+      await turn(srv, id, "after-both");
+
+      expect(noticeSentWith(srv, id, "after-both")).toBe(
+        [
+          header("Morgan"),
+          line(
+            t("common.field.model"),
+            familyDisplayLabel("opus", models),
+            familyDisplayLabel("sonnet", models),
+          ),
+          accessLine(),
+          stoppedAndRejected(),
+        ].join("\n"),
+      );
+    });
   });
 });

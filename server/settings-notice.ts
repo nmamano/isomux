@@ -1,8 +1,10 @@
 // The settings notice: a settings change that the same conversation continues
 // with (a process restart, or a working folder change on a dormant Claude
 // agent) tells the agent, on its next turn, what changed and who changed it.
-// The chat shows the same text to members. Armed in agent-manager (editAgent
-// and the /model and /effort swaps), delivered once by runAgentTurn as its own
+// An access change or the queue watchdog's recovery that stopped a turn arms
+// it too, with a cause line instead. The chat shows the same text to members.
+// Armed in agent-manager (editAgent, the /model and /effort swaps, the access
+// changes, the watchdog), delivered once by runAgentTurn as its own
 // settings-notice block.
 //
 // The arm keeps raw values and renders as message parts, like
@@ -47,7 +49,15 @@ export interface SettingsNoticeArm {
   by: string[];
   // A restart stopped a running turn.
   interrupted: boolean;
+  // The restart cut one of the agent's own tool calls (ownToolCallOpen).
+  cutTool: boolean;
+  // Restarts with no settings change that stopped a turn: an access change,
+  // the queue watchdog's recovery after a stalled delivery. Armed with an
+  // empty `by`: such a restart may have no member behind it.
+  causes: SettingsNoticeCause[];
 }
+
+export type SettingsNoticeCause = "access" | "stalled";
 
 // A second edit before the next turn merges into the pending notice: the latest
 // value wins and the oldest old value stays. A setting that is back at its old
@@ -65,12 +75,36 @@ export function mergeSettingsNotice(
     else changes[field] = { ...change, from };
   }
   const interrupted = (prev?.interrupted ?? false) || next.interrupted;
+  const cutTool = (prev?.cutTool ?? false) || next.cutTool;
   if (Object.keys(changes).length === 0 && !interrupted) return null;
   return {
     changes,
     by: [...new Set([...(prev?.by ?? []), ...next.by])],
     interrupted,
+    cutTool,
+    causes: [...new Set([...(prev?.causes ?? []), ...next.causes])],
   };
+}
+
+const CAUSE_KEYS: Record<SettingsNoticeCause, PlainMessageKey> = {
+  access: "systemEntries.settingsNotice.accessRestart",
+  stalled: "systemEntries.settingsNotice.stalledRestart",
+};
+
+// The line every office restart that stopped a turn ends with: the turn
+// stopped, a command in flight may have run, and (`rejection`) the cut
+// call's "user rejected" result is the shutdown's. Null when no turn ran.
+function restartStopLines(
+  interrupted: boolean,
+  rejection: boolean,
+): LogText | null {
+  if (!interrupted) return null;
+  const parts: LogText[] = [
+    msg("systemEntries.settingsNotice.interrupted"),
+    msg("systemEntries.wake.inFlightWarning"),
+  ];
+  if (rejection) parts.push(msg("systemEntries.wake.shutdownRejection"));
+  return joinLogText(parts, " ");
 }
 
 const PERMISSION_KEYS: Record<
@@ -144,16 +178,24 @@ function valueLabel(
   }
 }
 
-// `rejectionProven`: the agent's transcript shows that the restart forged a
-// "user rejected" result (shutdownRejectionClause in agent-manager).
+// `rejectionProven`: the restart cut an own tool call on Claude, whose CLI
+// then records the cut as the user's rejection (settingsNoticeText in
+// agent-manager).
 export function renderSettingsNotice(
   arm: SettingsNoticeArm,
   agent: NoticeAgent,
   rejectionProven: boolean,
 ): LogPart[] {
-  const lines: LogText[] = [
-    msg("systemEntries.settingsNotice.changed", { names: arm.by.join(", ") }),
-  ];
+  // A cause-only notice (an access change, a stalled delivery) has no one
+  // to name, and no change lines.
+  const lines: LogText[] =
+    arm.by.length > 0
+      ? [
+          msg("systemEntries.settingsNotice.changed", {
+            names: arm.by.join(", "),
+          }),
+        ]
+      : [];
   for (const field of SETTINGS_NOTICE_FIELDS) {
     const change = arm.changes[field];
     if (!change) continue;
@@ -165,14 +207,8 @@ export function renderSettingsNotice(
       }),
     );
   }
-  if (arm.interrupted) {
-    const parts: LogText[] = [
-      msg("systemEntries.settingsNotice.interrupted"),
-      msg("systemEntries.wake.inFlightWarning"),
-    ];
-    if (rejectionProven)
-      parts.push(msg("systemEntries.wake.shutdownRejection"));
-    lines.push(joinLogText(parts, " "));
-  }
+  for (const cause of arm.causes) lines.push(msg(CAUSE_KEYS[cause]));
+  const stop = restartStopLines(arm.interrupted, rejectionProven);
+  if (stop) lines.push(stop);
   return joinLogText(lines, "\n");
 }

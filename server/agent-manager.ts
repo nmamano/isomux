@@ -36,6 +36,7 @@ import {
   engineBusy,
   engineTurnAwaited,
   engineTurnHoldsRelease,
+  ownToolCallOpen,
   prepareRelease,
 } from "./idle-release.ts";
 import {
@@ -168,6 +169,7 @@ import {
   mergeSettingsNotice,
   renderSettingsNotice,
   type SettingsNoticeArm,
+  type SettingsNoticeCause,
 } from "./settings-notice.ts";
 import { join, resolve } from "path";
 import { homedir } from "os";
@@ -2486,12 +2488,7 @@ export function createAgentManager(deps: ManagerDeps) {
         // first of them must carry the notice. Restored if the swap fails.
         const priorNotice = managed.settingsNotice;
         if (changedBy && sessionId)
-          armSettingsNotice(
-            managed,
-            noticeChanges,
-            changedBy,
-            managed.sessionManager.pendingTurn !== null,
-          );
+          armSettingsNotice(managed, noticeChanges, changedBy, true);
         try {
           await managed.sessionManager.replaceWith(
             managed,
@@ -4373,6 +4370,7 @@ export function createAgentManager(deps: ManagerDeps) {
           managed.toolCallTimestamps.set(ev.toolUseId, {
             name: ev.name,
             startedAt: Date.now(),
+            subagent: !!ev.subagent,
           });
         }
         // The brief is the text after the brief turn's last own tool call.
@@ -4990,7 +4988,12 @@ export function createAgentManager(deps: ManagerDeps) {
     mintAgentToken(agentId, tokenUserIdFor(managed.info), { access });
     if (managed.sessionManager.session !== null) {
       const sessionId = resumeIdOrDrop(agentId, managed);
-      await managed.sessionManager.replaceWith(managed, sessionId);
+      await restartWithNotice(
+        managed,
+        sessionId,
+        "access",
+        restartCut(managed),
+      );
     }
     return managed.info;
   }
@@ -5054,6 +5057,8 @@ export function createAgentManager(deps: ManagerDeps) {
     // others (Claude) the swap below closes the session, which ends the turn.
     // abort() is not used: its slow path builds a session of its own, on the
     // old stop.
+    // Before the abort below, which ends the turn it reads.
+    const cut = restartCut(managed);
     const session = managed.sessionManager.session;
     if (
       down &&
@@ -5082,7 +5087,7 @@ export function createAgentManager(deps: ManagerDeps) {
     );
     if (managed.sessionManager.session !== null) {
       const sessionId = resumeIdOrDrop(agentId, managed);
-      await managed.sessionManager.replaceWith(managed, sessionId);
+      await restartWithNotice(managed, sessionId, "access", cut);
     }
     return managed.info;
   }
@@ -5438,33 +5443,79 @@ export function createAgentManager(deps: ManagerDeps) {
   }
 
   // A settings restart's notice, as message parts. The rejection sentence has
-  // the same proof rule as the dormant wake's.
+  // the release's proof rule (takeReleaseCutLines): the restart cut an own
+  // tool call, on Claude.
   function settingsNoticeText(
     managed: ManagedAgent,
     arm: SettingsNoticeArm,
   ): LogPart[] {
-    const sessionId = managed.sessionManager.sessionId;
-    const rejectionProven =
-      arm.interrupted &&
-      !!sessionId &&
-      shutdownRejectionClause(managed, sessionId) !== "";
+    const rejectionProven = arm.cutTool && managed.info.agentType === "claude";
     return renderSettingsNotice(arm, managed.info, rejectionProven);
   }
 
   // Arms (or merges into) the settings notice for a settings change the
-  // same conversation continues with. `interrupted`: the change restarts the
-  // process while a turn is in flight.
+  // same conversation continues with. `restarts`: the change restarts the
+  // process. The flags read the turn and the tool calls the next close tears
+  // down, so a restart arms right before its replaceWith, with no await
+  // between.
   function armSettingsNotice(
     managed: ManagedAgent,
     changes: SettingsNoticeArm["changes"],
     by: string,
-    interrupted: boolean,
+    restarts: boolean,
   ): void {
+    const cut = restarts
+      ? restartCut(managed)
+      : { interrupted: false, cutTool: false };
     managed.settingsNotice = mergeSettingsNotice(managed.settingsNotice, {
       changes,
       by: [by],
-      interrupted,
+      ...cut,
+      causes: [],
     });
+  }
+
+  // What a close of the live session now would stop: a running turn (owned,
+  // or one the engine runs on its own), and one of the agent's own tool
+  // calls. Read synchronously before the close, or before an abort that
+  // ends the turn first.
+  function restartCut(managed: ManagedAgent): {
+    interrupted: boolean;
+    cutTool: boolean;
+  } {
+    const cutTool = ownToolCallOpen(managed);
+    const interrupted =
+      managed.sessionManager.pendingTurn !== null ||
+      engineBusy(managed) ||
+      cutTool;
+    return { interrupted, cutTool };
+  }
+
+  // A restart with no settings change (an access change, the watchdog's
+  // recovery) that resumes `sessionId`: when `cut` says it stopped a turn,
+  // the next turn's settings notice says why. Armed before the swap, as in
+  // editAgent (the swap flushes queued messages before it returns, and the
+  // first must carry it); restored if the swap fails.
+  async function restartWithNotice(
+    managed: ManagedAgent,
+    sessionId: string | null,
+    cause: SettingsNoticeCause,
+    cut: { interrupted: boolean; cutTool: boolean },
+  ): Promise<void> {
+    const priorNotice = managed.settingsNotice;
+    if (sessionId && cut.interrupted)
+      managed.settingsNotice = mergeSettingsNotice(managed.settingsNotice, {
+        changes: {},
+        by: [],
+        ...cut,
+        causes: [cause],
+      });
+    try {
+      await managed.sessionManager.replaceWith(managed, sessionId);
+    } catch (err) {
+      managed.settingsNotice = priorNotice;
+      throw err;
+    }
   }
 
   // The rejection half of the wake-up message above. Present only when the
@@ -5818,6 +5869,20 @@ export function createAgentManager(deps: ManagerDeps) {
   const BUSY_TURN_WATCHDOG_STUCK_MS = 10 * 60_000;
   const FORCED_RECOVERY_COOLDOWN_MS = 5 * 60_000;
 
+  // The watchdog's forced recovery: a new session on the same conversation.
+  function recoverStalled(
+    agentId: string,
+    managed: ManagedAgent,
+  ): Promise<void> {
+    const sessionId = resumeIdOrDrop(agentId, managed);
+    return restartWithNotice(
+      managed,
+      sessionId,
+      "stalled",
+      restartCut(managed),
+    );
+  }
+
   async function sweepStuckFlushes(
     stuckMs: number = QUEUE_WATCHDOG_STUCK_MS,
   ): Promise<number> {
@@ -5874,8 +5939,7 @@ export function createAgentManager(deps: ManagerDeps) {
         );
         addLogEntry(agentId, "system", msg("systemEntries.deliveryStalled"));
         try {
-          const sessionId = resumeIdOrDrop(agentId, managed);
-          await managed.sessionManager.replaceWith(managed, sessionId);
+          await recoverStalled(agentId, managed);
           acted++;
         } catch (err) {
           console.error(
@@ -5911,8 +5975,7 @@ export function createAgentManager(deps: ManagerDeps) {
       addLogEntry(agentId, "system", msg("systemEntries.deliveryStalled"));
       try {
         // Same resume-or-fresh dance as abort's slow path.
-        const sessionId = resumeIdOrDrop(agentId, managed);
-        await managed.sessionManager.replaceWith(managed, sessionId);
+        await recoverStalled(agentId, managed);
         acted++;
       } catch (err) {
         console.error(
@@ -8513,7 +8576,7 @@ export function createAgentManager(deps: ManagerDeps) {
               managed,
               { modelFamily: { from: managed.info.modelFamily, to: picked } },
               username,
-              managed.sessionManager.pendingTurn !== null,
+              true,
             );
           try {
             await withAgentRollback(
@@ -8603,7 +8666,7 @@ export function createAgentManager(deps: ManagerDeps) {
               managed,
               { effort: { from: managed.info.effort, to: picked.level } },
               username,
-              managed.sessionManager.pendingTurn !== null,
+              true,
             );
           try {
             await withAgentRollback(

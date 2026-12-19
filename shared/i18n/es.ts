@@ -4827,6 +4827,10 @@ Cosas que puedes hacer por él:
   "systemEntries.settingsNotice.change": "{setting}: {from} → {to}",
   "systemEntries.settingsNotice.interrupted":
     "El reinicio detuvo tu turno anterior.",
+  "systemEntries.settingsNotice.accessRestart":
+    "Tu acceso cambió y tu sesión se reinició.",
+  "systemEntries.settingsNotice.stalledRestart":
+    "La entrega del mensaje se atascó y tu sesión se reinició.",
   "systemEntries.flushError": "Error al vaciar la cola: {error}",
   "systemEntries.genericError": "Error: {error}",
   "systemEntries.turnFailed": "El turno falló.",

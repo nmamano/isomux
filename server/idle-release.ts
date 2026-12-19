@@ -74,6 +74,26 @@ export function engineTurnHoldsRelease(
   return now - turn.lastEventAt < holdMs;
 }
 
+// Whether one of the agent's own tool calls has no result yet: in an owned
+// turn (a background subagent's call does not count), or in a turn the
+// engine runs on its own. The map half is read only while an owned turn
+// runs: a tool call that came outside any turn stays in the map until the
+// next turn clears it. A close the office makes now cuts that call, and on
+// Claude the CLI records the cut as the user's rejection: the notice after
+// the close says it was the shutdown (prepareRelease, the settings notice).
+export function ownToolCallOpen(
+  managed: Pick<
+    ManagedAgent,
+    "sessionManager" | "toolCallTimestamps" | "engineTurn"
+  >,
+): boolean {
+  if ((managed.engineTurn?.openTools.size ?? 0) > 0) return true;
+  if (managed.sessionManager.pendingTurn === null) return false;
+  for (const tool of managed.toolCallTimestamps.values())
+    if (!tool.subagent) return true;
+  return false;
+}
+
 // Call right before a release closes a live session (the idle sweep, an
 // environment change, an account switch). Returns the release reason to hand
 // the close: an environment change the process still waited on wins over
@@ -86,12 +106,12 @@ export function prepareRelease(
     | "releasedBackgroundTasks"
     | "info"
     | "engineTurn"
+    | "toolCallTimestamps"
     | "releaseCutTool"
   >,
   reason: "idle" | "env",
 ): ReleaseReason {
-  if ((managed.engineTurn?.openTools.size ?? 0) > 0)
-    managed.releaseCutTool = true;
+  if (ownToolCallOpen(managed)) managed.releaseCutTool = true;
   managed.releasedBackgroundTasks = managed.info.backgroundTasks?.length
     ? managed.info.backgroundTasks
     : null;

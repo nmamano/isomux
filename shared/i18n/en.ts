@@ -4706,6 +4706,10 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "systemEntries.settingsNotice.change": "{setting}: {from} → {to}",
   "systemEntries.settingsNotice.interrupted":
     "The restart stopped your previous turn.",
+  "systemEntries.settingsNotice.accessRestart":
+    "Your access changed and your session restarted.",
+  "systemEntries.settingsNotice.stalledRestart":
+    "Message delivery stalled and your session restarted.",
   "systemEntries.flushError": "Error flushing queue: {error}",
   "systemEntries.genericError": "Error: {error}",
   "systemEntries.turnFailed": "The turn failed.",

@@ -217,7 +217,11 @@ export interface ManagedAgent {
   busyTurnWatchdogObserved: boolean;
   // Per-turn active tools. The value includes the display name so the logs API
   // can describe the oldest active call without re-reading the transcript.
-  toolCallTimestamps: Map<string, { name: string; startedAt: number }>;
+  // `subagent`: a call the agent's subagent made, not the agent itself.
+  toolCallTimestamps: Map<
+    string,
+    { name: string; startedAt: number; subagent: boolean }
+  >;
   // Bumped by any path that resets the conversation (/clear, /resume, fork,
   // newConversation) and by a typed topic. generateTopic captures this at start and discards the
   // result if it changed during the await - otherwise an in-flight LLM call

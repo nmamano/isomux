@@ -299,7 +299,9 @@ export function createOfficePersistence(deps: OfficePersistenceDeps) {
     const activeTool = oldestActiveTool(managed);
     return {
       startedAt,
-      activeTool: activeTool ? { ...activeTool } : null,
+      activeTool: activeTool
+        ? { name: activeTool.name, startedAt: activeTool.startedAt }
+        : null,
     };
   }
 

@@ -4300,6 +4300,8 @@ export const zh: Catalog = {
     "{names} 更改了你的设置，会话已重启。",
   "systemEntries.settingsNotice.change": "{setting}：{from} → {to}",
   "systemEntries.settingsNotice.interrupted": "重启中断了你的上一个轮次。",
+  "systemEntries.settingsNotice.accessRestart": "你的权限已更改，会话已重启。",
+  "systemEntries.settingsNotice.stalledRestart": "消息传送停滞，会话已重启。",
   "systemEntries.flushError": "发送队列消息时出错：{error}",
   "systemEntries.genericError": "错误：{error}",
   "systemEntries.turnFailed": "本轮次失败。",

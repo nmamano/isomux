@@ -4827,6 +4827,10 @@ Coses que pots fer per ell:
   "systemEntries.settingsNotice.change": "{setting}: {from} → {to}",
   "systemEntries.settingsNotice.interrupted":
     "El reinici ha aturat el teu torn anterior.",
+  "systemEntries.settingsNotice.accessRestart":
+    "El teu accés ha canviat i la sessió s'ha reiniciat.",
+  "systemEntries.settingsNotice.stalledRestart":
+    "L'entrega del missatge s'ha encallat i la sessió s'ha reiniciat.",
   "systemEntries.flushError": "Error en buidar la cua: {error}",
   "systemEntries.genericError": "Error: {error}",
   "systemEntries.turnFailed": "El torn ha fallat.",

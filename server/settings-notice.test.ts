@@ -17,7 +17,9 @@ const arm = (
   changes: SettingsNoticeArm["changes"],
   by = "Morgan",
   interrupted = false,
-): SettingsNoticeArm => ({ changes, by: [by], interrupted });
+  cutTool = false,
+  causes: SettingsNoticeArm["causes"] = [],
+): SettingsNoticeArm => ({ changes, by: [by], interrupted, cutTool, causes });
 
 describe("mergeSettingsNotice", () => {
   it("a setting back at its old value drops out; nothing left is no notice", () => {
@@ -30,19 +32,26 @@ describe("mergeSettingsNotice", () => {
     ).toBeNull();
   });
 
-  it("an interruption stays when the changes cancel out", () => {
+  it("an interruption, a cut call and the causes stay when the changes cancel out", () => {
     const first = mergeSettingsNotice(
       null,
-      arm({ effort: { from: "high", to: "low" } }, "Morgan", true),
+      arm({ effort: { from: "high", to: "low" } }, "Morgan", true, true, [
+        "access",
+      ]),
     );
     const merged = mergeSettingsNotice(
       first,
-      arm({ effort: { from: "low", to: "high" } }, "Lead"),
+      arm({ effort: { from: "low", to: "high" } }, "Lead", false, false, [
+        "stalled",
+        "access",
+      ]),
     );
     expect(merged).toEqual({
       changes: {},
       by: ["Morgan", "Lead"],
       interrupted: true,
+      cutTool: true,
+      causes: ["access", "stalled"],
     });
   });
 
@@ -58,7 +67,7 @@ describe("mergeSettingsNotice", () => {
 describe("renderSettingsNotice", () => {
   const interrupted = arm({}, "Morgan", true);
 
-  it("adds the rejection sentence only when the transcript proves it", () => {
+  it("adds the rejection sentence only when the rejection is proven", () => {
     const without = render(renderSettingsNotice(interrupted, claude, false));
     const withIt = render(renderSettingsNotice(interrupted, claude, true));
     expect(without).toContain(t("systemEntries.wake.inFlightWarning"));
