@@ -453,6 +453,42 @@ test("a click the driver refuses because it would open a web dropdown's menu poi
   expect(other.error).toBe("The element is disabled.");
 });
 
+// The Windows driver refuses a background input at a point another window
+// covers (the grant prompt, or any window over the field) rather than click
+// the window on top, and its text says to retry with foreground delivery,
+// which agents cannot ask for. raise brings the window up with no focus move.
+test("an input at a point another window covers points to raise, for click and type alike", async () => {
+  const t = setup({ platform: "win32" });
+  const covered = refused(
+    "Background delivery is not available for target window class 'Chrome_WidgetWin_1' on this event kind (mouse): background coordinate injection cannot reach this target at (210,470) — it is occluded by another window. Retry this action with delivery_mode:\"foreground\"; Cua Driver will activate the target for the action and restore the previous foreground afterward.",
+    "background_occluded",
+  );
+  t.answers.click = covered;
+  t.answers.type_text = covered;
+  for (const [action, args] of [
+    ["click", { window: PAGE, x: 210, y: 470 }],
+    ["type", { window: PAGE, x: 210, y: 470, text: "hello" }],
+  ] as const) {
+    const result = failed(await t.call(action, args));
+    expect(result.code).toBe("window_covered");
+    // The action that helps, never the driver's advice.
+    expect(result.error).toContain("raise");
+    expect(result.error).not.toContain("foreground");
+    expect(result.error).not.toContain("delivery_mode");
+  }
+  // Another background refusal stays the driver's.
+  const other = refused(
+    "Background delivery is not available for target window class 'HwndWrapper' on this event kind (text).",
+    "background_unavailable",
+  );
+  t.answers.type_text = other;
+  const kept = failed(
+    await t.call("type", { window: PAGE, x: 210, y: 470, text: "hello" }),
+  );
+  expect(kept.code).toBe("driver_refused");
+  expect(kept.error).toBe(other.text);
+});
+
 test("raise on the Mac: bring_to_front with the companion's pid and window, and nothing else", async () => {
   const raised: number[] = [];
   const t = setup({

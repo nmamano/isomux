@@ -48,7 +48,8 @@ export const COMPUTER_ACTION_FIELDS: Record<ComputerAction, readonly string[]> =
     open: ["app"],
     state: ["window", "screenshot", "element", "x", "y", "width", "height"],
     click: ["window", "element", "x", "y", "button", "double"],
-    type: ["window", "element", "text"],
+    // A field the tree leaves out is typed into by its point, as for click.
+    type: ["window", "element", "x", "y", "text"],
     key: ["window", "element", "keys"],
     scroll: ["window", "element", "x", "y", "direction", "amount"],
     // The start is element or x,y; the end is toElement or toX,toY.

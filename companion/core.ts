@@ -652,6 +652,18 @@ export function createCore(given: CoreDeps): Core {
         error:
           "That is a web dropdown: choose its option with select (window, element, option).",
       };
+    // Windows refuses a background input at a point another window covers
+    // (the grant prompt included), and its text says to retry in the
+    // foreground, which agents cannot ask for. Raise uncovers the point.
+    if (result.isError && result.structured?.code === "background_occluded")
+      return {
+        kind: "result",
+        id: "",
+        ok: false,
+        code: "window_covered",
+        error:
+          "Another window covers that point: raise this window, then try again.",
+      };
     if (result.isError)
       return {
         kind: "result",
@@ -1044,16 +1056,20 @@ export function createCore(given: CoreDeps): Core {
             "bad_field",
             `text must be a string of at most ${TEXT_MAX} characters.`,
           );
-        if (args.element === undefined)
-          refuse(
-            "element_required",
-            "Typing needs an element from the window's state: the text goes into that element.",
-          );
-        const token = element(t.window, args.element);
+        // A point: the driver clicks there as `click` does, then types into
+        // the field that click focused, in the background to the window's
+        // own process. For a field the app leaves out of its tree.
+        const p = point(args);
+        if ((args.element === undefined) === (p === undefined))
+          refuse("bad_target", "Give either element or x and y.");
+        const target =
+          args.element !== undefined
+            ? { element_token: element(t.window, args.element) }
+            : p!;
         deps.log(`${agent.name} types in ${name}`);
         return input("type_text", {
           ...base,
-          element_token: token,
+          ...target,
           text: args.text,
         });
       }

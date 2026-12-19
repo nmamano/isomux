@@ -259,6 +259,7 @@ test("every input action names background delivery", async () => {
     await t.call("click", { window: CHARMAP, element, double: true }),
     await t.call("click", { window: CHARMAP, element, button: "right" }),
     await t.call("type", { window: CHARMAP, element, text: "hello" }),
+    await t.call("type", { window: CHARMAP, x: 10, y: 20, text: "hello" }),
     await t.call("key", { window: CHARMAP, keys: "return" }),
     await t.call("key", { window: CHARMAP, keys: "ctrl+a" }),
     await t.call("scroll", { window: CHARMAP, direction: "down", amount: 3 }),
@@ -496,12 +497,67 @@ test("a password field takes text and keys like any other field", async () => {
   expect(pressed.args).toMatchObject({ element_token: secret });
 });
 
-test("type needs an element from the window's state: pixel typing is refused", async () => {
+test("type at a point: the driver clicks there and types, in the background, with no element", async () => {
+  // A field the app leaves out of its tree has no element: the point says
+  // where the text goes. No read of the window is needed first, as for a
+  // click at a point.
   const t = setup({ always: [charmap] });
-  await t.read(CHARMAP, 0);
-  failed(await t.call("type", { window: CHARMAP, text: "hi" }));
-  failed(await t.call("type", { window: CHARMAP, x: 10, y: 10, text: "hi" }));
-  expect(t.driver.inputCalls()).toHaveLength(0);
+  const result = await t.call("type", {
+    window: CHARMAP,
+    x: 120,
+    y: 45.5,
+    text: "hello",
+  });
+  expect(result.ok).toBe(true);
+  const inputs = t.driver.inputCalls();
+  expect(inputs).toHaveLength(1);
+  expect(inputs[0].name).toBe("type_text");
+  // Exactly these fields: no element token, no scope, no zoom rescale.
+  expect(inputs[0].args).toEqual({
+    pid: 34688,
+    window_id: CHARMAP,
+    x: 120,
+    y: 45.5,
+    text: "hello",
+    delivery_mode: "background",
+  });
+});
+
+test.each([
+  ["no target", {}, "bad_target"],
+  ["an element and a point", { x: 10, y: 10 }, "bad_target"],
+  ["only x", { x: 10 }, "bad_point"],
+  ["only y", { y: 10 }, "bad_point"],
+  ["a coordinate that is not a number", { x: "10", y: 10 }, "bad_point"],
+  ["a negative coordinate", { x: 10, y: -1 }, "bad_point"],
+] as const)(
+  "type with %s is refused before any driver call",
+  async (label, target, code) => {
+    const t = setup({ always: [charmap] });
+    const element = await t.read(CHARMAP, 0);
+    const withElement = label === "an element and a point" ? { element } : {};
+    expect(
+      failed(
+        await t.call("type", {
+          window: CHARMAP,
+          ...withElement,
+          ...target,
+          text: "hi",
+        }),
+      ).code,
+    ).toBe(code);
+    expect(t.driver.inputCalls()).toHaveLength(0);
+  },
+);
+
+test("type at a point in an app the member did not allow: refused before any driver call", async () => {
+  const t = setup({ answer: () => Promise.resolve("deny") });
+  expect(
+    failed(await t.call("type", { window: CALC, x: 10, y: 10, text: "hi" }))
+      .code,
+  ).toBe("app_denied");
+  expect(t.prompts).toHaveLength(1);
+  expect(t.driver.calls).toHaveLength(0);
 });
 
 test.each([
