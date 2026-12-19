@@ -4,6 +4,7 @@ import {
   pathForPage,
   pageShortcut,
   backRoomShortcut,
+  officeShortcut,
   createLoneShiftTracker,
   pagerIdForSearch,
   pageForLocation,
@@ -426,6 +427,48 @@ describe("backRoomShortcut", () => {
       for (const mod of ["metaKey", "ctrlKey", "altKey"] as const)
         expect(backRoomShortcut({ ...input, [mod]: true }, state)).toBeNull();
       expect(backRoomShortcut(input, { ...state, covered: true })).toBeNull();
+    }
+  });
+});
+
+// "o" is the keyboard for the sidebar's Office row (Nil, 2026-12-17): it
+// goes to the room view when a chat or a page covers it. App's wiring is in
+// ui/App.office-shortcut.dom.test.tsx.
+describe("officeShortcut", () => {
+  const o: PageShortcutInput = { key: "o" };
+  const tasks: PageStack = ["tasks"];
+
+  it("goes to the room view from a chat, a page, or a page over a chat", () => {
+    expect(officeShortcut(o, { chatShown: true, stack: [] })).toBe(true);
+    expect(officeShortcut(o, { chatShown: false, stack: tasks })).toBe(true);
+    expect(officeShortcut(o, { chatShown: true, stack: tasks })).toBe(true);
+    // Any page under the top one counts only by the top one.
+    expect(
+      officeShortcut(o, { chatShown: false, stack: ["settings", "tasks"] }),
+    ).toBe(true);
+  });
+
+  it("does nothing when nothing covers the room view", () => {
+    expect(officeShortcut(o, { chatShown: false, stack: [] })).toBe(false);
+  });
+
+  // Leaving Settings must pass its own unsaved-edit guard, as for pageShortcut.
+  it("does nothing with Settings on top, over a chat or not", () => {
+    for (const chatShown of [true, false])
+      expect(
+        officeShortcut(o, { chatShown, stack: ["tasks", "settings"] }),
+      ).toBe(false);
+  });
+
+  it("does nothing while typing, with a modifier, for Shift+O or another key", () => {
+    for (const stack of [[], tasks] as PageStack[]) {
+      const state = { chatShown: true, stack };
+      expect(officeShortcut({ ...o, isInput: true }, state)).toBe(false);
+      for (const mod of ["metaKey", "ctrlKey", "altKey"] as const)
+        expect(officeShortcut({ ...o, [mod]: true }, state)).toBe(false);
+      expect(officeShortcut({ key: "O", shiftKey: true }, state)).toBe(false);
+      for (const key of ["t", "b", "0", "Escape"])
+        expect(officeShortcut({ key }, state)).toBe(false);
     }
   });
 });

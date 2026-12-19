@@ -102,6 +102,7 @@ import {
   pathForPage,
   presencePageFor,
   pageShortcut,
+  officeShortcut,
   backRoomShortcut,
   createLoneShiftTracker,
   type Page,
@@ -1473,6 +1474,25 @@ export function App({ routing = true }: { routing?: boolean }) {
           );
         else changePages(pageAction);
       }
+      // "o" is the sidebar's Office row from the keyboard.
+      if (
+        officeShortcut(
+          {
+            key: e.key,
+            isInput,
+            metaKey: e.metaKey,
+            ctrlKey: e.ctrlKey,
+            altKey: e.altKey,
+          },
+          {
+            chatShown: !!focusedAgentId || openHumanChat !== null,
+            stack: pageStack,
+          },
+        )
+      ) {
+        e.preventDefault();
+        goOffice();
+      }
       const backRoomKey = backRoomShortcut(
         {
           key: e.key,
@@ -1625,6 +1645,7 @@ export function App({ routing = true }: { routing?: boolean }) {
     spawnBackOpen,
     phoneDrawer,
     openBackRoom,
+    goOffice,
     features.embed,
   ]);
 

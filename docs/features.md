@@ -121,6 +121,7 @@ _The UI makes agent state spatial and glanceable, so you remember who is doing w
 - **Tab / Shift+Tab** cycle between agents in chat view.
 - **Escape** and **Back** close the page or chat on top and return to where you came from.
 - **b** goes between a room's front and its back room.
+- **o** goes from an agent's chat to the room the agent sits in.
 - **t**, **a**, **i** and **s** open Tasks, Apps, the Inbox and Settings when no text field has focus. Press t, a or i again to close the page.
 - **Spawn dialog**: pick model, permission mode, thinking effort, and working directory (with recent-CWD suggestions) when creating an agent.
 - Start with a blank-canvas agent or choose from 13 templates like Side Project Builder, Money Planner, and Health Navigator, in your language.

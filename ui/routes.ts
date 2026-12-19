@@ -189,6 +189,32 @@ export function pageShortcut(
   return null;
 }
 
+export interface OfficeShortcutState {
+  /** An agent's or a member's chat shows. */
+  chatShown: boolean;
+  stack: PageStack;
+}
+
+/** "o" goes to the room view, as the sidebar's Office row does (Nil,
+ *  2026-12-17): true when a chat or a page covers the office, except
+ *  Settings, which must pass its own unsaved-edit guard. */
+export function officeShortcut(
+  input: PageShortcutInput,
+  state: OfficeShortcutState,
+): boolean {
+  if (
+    input.key !== "o" ||
+    input.isInput ||
+    input.metaKey ||
+    input.ctrlKey ||
+    input.altKey
+  )
+    return false;
+  const top = topPage(state.stack);
+  if (top === "settings") return false;
+  return state.chatShown || top !== null;
+}
+
 export interface BackRoomShortcutState {
   /** The current room has a back room: it is not the lobby. */
   hasBackRoom: boolean;
