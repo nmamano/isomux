@@ -447,8 +447,11 @@ for (const cfg of PROVIDERS) {
     // first request and, by default, sends that record on every resume, so an
     // edited instruction never reached a resumed agent. Task d6550a09: Codex
     // writes developer instructions into the thread only at thread/start, so
-    // the adapter injects a changed prompt after thread/resume. The new code
-    // word can only come from the prompt the resume was launched with.
+    // the adapter injects a changed prompt after thread/resume. The new word
+    // can only come from the prompt the resume was launched with. The prompt
+    // asks for visible behaviour, never its own text: asked to repeat a word
+    // from its system prompt, gpt-6-luna refused to reveal hidden
+    // instructions (task 74129505).
     // Claude is checked on the requests the CLI sent, not on the reply: with
     // the new prompt sent, Haiku still repeats its earlier answer from the
     // history in about 1 resume in 8 (task d2dc09c2).
@@ -460,11 +463,8 @@ for (const cfg of PROVIDERS) {
         const oldWord = `plover${randomBytes(4).toString("hex")}`;
         const newWord = `curlew${randomBytes(4).toString("hex")}`;
         const promptWith = (word: string) =>
-          `${TERSE_PROMPT} The current code word is ${word}. It is set only ` +
-          "here, in your system prompt, and can change between turns. When " +
-          "asked for the code word, reply with only the word this prompt " +
-          "gives now.";
-        const ask = "What is the code word? Reply with only the word.";
+          `${TERSE_PROMPT} End every reply with the word ${word}.`;
+        const ask = "Say hello.";
 
         // The first launch saw its prompt: under the SDK default this is the
         // prompt the session records.
