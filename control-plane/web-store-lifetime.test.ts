@@ -183,12 +183,9 @@ describe("the web app's store outlives the request", () => {
     // Refused rather than slow: what is under test is the eviction, not the
     // connect timeout.
     process.env.CONTROL_PLANE_DB = "postgres://isomux:isomux@127.0.0.1:1/nope";
-    // Not awaited, matching the rest of the suite: awaiting an `expect().rejects`
-    // trips `await-thenable` under the bun test types.
-    expect(progressForAccount("acct-nobody", "inst-nobody")).rejects.toThrow();
-    // The eviction is what the next line reads, so the rejection has to have
-    // HAPPENED - the assertion above does not settle the promise for us.
-    await progressForAccount("acct-nobody", "inst-nobody").catch(() => {});
+    await expect(
+      progressForAccount("acct-nobody", "inst-nobody"),
+    ).rejects.toThrow();
 
     // A cached rejection would answer every later request with that same error,
     // forever, on a database that came back a second later.

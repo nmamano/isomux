@@ -112,7 +112,7 @@ suite("the schema check reads the catalog, not the privilege view", () => {
       await owner.query(
         "alter table name_reservations add constraint legacy_one_office unique (account_id)",
       );
-      expect(Store.openRuntime(roleDsn)).rejects.toThrow(
+      await expect(Store.openRuntime(roleDsn)).rejects.toThrow(
         /multi-office owner migration/,
       );
     } finally {
@@ -151,7 +151,7 @@ suite("the schema check reads the catalog, not the privilege view", () => {
         "(name, id, account_id, instance_id, plan, version, created_at, updated_at) " +
         "values ('test-nil-two', 'res-second', 'acct-existing', 'inst-second', 'office', 1, 2, 2)",
     );
-    expect(
+    await expect(
       migrated.sqlRun(
         "insert into name_reservations " +
           "(name, id, account_id, instance_id, plan, version, created_at, updated_at) " +
@@ -186,12 +186,12 @@ suite("the schema check reads the catalog, not the privilege view", () => {
     await admin.query(
       `alter table ${quoteIdentifier(schema)}.stripe_events drop column type`,
     );
-    expect(Store.openRuntime(roleDsn)).rejects.toThrow(
+    await expect(Store.openRuntime(roleDsn)).rejects.toThrow(
       /stripe_events has no type column/,
     );
     // And the owner, whose privilege view showed the column all along, refuses
     // for the same reason - the check no longer depends on who is asking.
-    expect(Store.openRuntime(ownerDsn)).rejects.toThrow(
+    await expect(Store.openRuntime(ownerDsn)).rejects.toThrow(
       /stripe_events has no type column/,
     );
   });
@@ -277,7 +277,7 @@ suite("the schema check reads the catalog, not the privilege view", () => {
     await admin.query(
       `drop index ${quoteIdentifier(schema)}.provider_assets_provider_id_unique`,
     );
-    expect(Store.openRuntime(roleDsn)).rejects.toThrow(
+    await expect(Store.openRuntime(roleDsn)).rejects.toThrow(
       /no valid unique provider-ID index/,
     );
   });
@@ -324,7 +324,7 @@ suite("the schema check reads the catalog, not the privilege view", () => {
     await admin.query(
       `create view ${q}.stripe_events as select 'x'::text as id, 'y'::text as type`,
     );
-    expect(Store.openRuntime(roleDsn)).rejects.toThrow(
+    await expect(Store.openRuntime(roleDsn)).rejects.toThrow(
       /has no stripe_events table/,
     );
   });

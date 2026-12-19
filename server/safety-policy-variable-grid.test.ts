@@ -8,6 +8,8 @@
 
 import { describe, expect, it } from "bun:test";
 import { homedir, userInfo } from "os";
+import { relative } from "path";
+import { STATE_ROOT } from "./config.ts";
 import { evaluateProposedAction } from "./safety-policy.ts";
 
 const home = homedir();
@@ -438,11 +440,20 @@ describe("a value with ~ expanded inside a word is the home folder", () => {
   it("allows a path beside the state folder", () =>
     allows("echo hi > /tmp/..$HOME/x/f", "/tmp"));
   // Every tilde prefix, not only ~: bash expanded it at the assignment.
-  const user = userInfo().username;
+  // ~<own user> is the passwd home, which need not be HOME (a CI run sets
+  // HOME elsewhere), so these rows reach the state root from it.
+  const own = userInfo();
+  const toRoot = relative(own.homedir, STATE_ROOT);
   it.each([
-    `x=~${user}/.isomux; echo hi > /tmp/..$x/f`,
-    `x=/tmp/..; x+=~${user}/.isomux; echo hi > $x/f`,
-  ])("denies %p", (command) => denies(command, "/tmp"));
+    [
+      "x=~<own user>/<state root>; echo hi > /tmp/..$x/f",
+      `x=~${own.username}/${toRoot}; echo hi > /tmp/..$x/f`,
+    ],
+    [
+      "x=/tmp/..; x+=~<own user>/<state root>; echo hi > $x/f",
+      `x=/tmp/..; x+=~${own.username}/${toRoot}; echo hi > $x/f`,
+    ],
+  ])("denies %p", (_shape, command) => denies(command, "/tmp"));
   it.each([
     "x=~+/.isomux; echo hi > /tmp/..$x/f",
     "x=/tmp/..; x+=~+/.isomux; echo hi > $x/f",

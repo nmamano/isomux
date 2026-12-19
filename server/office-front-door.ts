@@ -398,7 +398,7 @@ export function createFrontDoor(deps: FrontDoorDeps) {
       withStallTracking({
         port: startOpts.port ?? PORT,
         // Without this, Bun answers an uncaught error with its development page
-        // (stack, paths, source) unless NODE_ENV=production.
+        // (stack, paths, source) under --hot or --watch.
         development: false,
         // An uncaught error: a capability set the policy core could not build
         // (server/policy/capabilities.ts) answers 500 with its code. For

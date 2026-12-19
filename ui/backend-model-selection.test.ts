@@ -103,7 +103,7 @@ describe("fetchBackendModels", () => {
 
   it("retries 5xx responses and gives up after the bounded attempts", async () => {
     let attempts = 0;
-    expect(
+    await expect(
       fetchBackendModels("/api/backends/opencode/models", PROJECT, {
         fetchFn: async () => {
           attempts++;
@@ -135,7 +135,7 @@ describe("fetchBackendModels", () => {
 
   it("does not retry a non-server HTTP failure", async () => {
     let attempts = 0;
-    expect(
+    await expect(
       fetchBackendModels("/api/backends/opencode/models", PROJECT, {
         fetchFn: async () => {
           attempts++;

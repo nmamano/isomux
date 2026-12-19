@@ -67,7 +67,7 @@ function installGolden(): void {
   chmodSync(CODEX_SAFETY_HOOK_PATH, 0o700);
 }
 
-// The artifact is a compiled binary of about 100 MB. On a slow CI runner,
+// The artifact is a compiled binary of over 100 MB. On a slow CI runner,
 // whole-file reads and writes in a fixture use most of a test's time limit
 // (task e1db6b41), so fixtures change and check one byte in place.
 function readByteAt(path: string, offset: number): number {
@@ -967,7 +967,7 @@ describe("Codex safety hook in a process other than the office server", () => {
   });
 });
 
-// Every Codex start hashes the installed hook, a binary of about 100 MB. One
+// Every Codex start hashes the installed hook, a binary of over 100 MB. One
 // hash used to run as a single block, and every request waited behind it
 // (task d3131a4c).
 describe("hashing a file", () => {

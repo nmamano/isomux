@@ -4,7 +4,7 @@
 # the site.
 # Run: docker run --rm --read-only --cap-drop ALL -p 127.0.0.1:3000:3000 \
 #        --env-file <root-only file with ANTHROPIC_API_KEY, DISCORD_WEBHOOK_URL> isomux-site
-FROM oven/bun:1.4.4-slim@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4
+FROM oven/bun:1.5.0-slim@sha256:87bb0c95059d336a4f0eeb75385e4035a6027e7323ac0d91587c2fa83e44123d
 WORKDIR /app
 COPY node_modules/path-to-regexp-6 ./node_modules/path-to-regexp-6
 COPY vercel.json middleware.ts ./

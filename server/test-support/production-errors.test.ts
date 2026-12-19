@@ -7,9 +7,10 @@
 //
 // A handler that throws answers without Bun's development error page, which
 // shows the cwd, frame paths and source lines to an unauthenticated caller
-// (task 8f6b0ce4). Bun turns the page on unless NODE_ENV is production, and no
-// shipped unit, image or compose file sets it, so each listener opts out.
-// These run each listener in a child with THROWING_HANDLER_PRELOAD.
+// (task 8f6b0ce4). Bun turns the page on under --hot or --watch, so each
+// listener opts out. These run each listener in a child with
+// THROWING_HANDLER_PRELOAD, which turns development mode on for a listener
+// that does not opt out; the first case shows it does.
 //
 // The container entry's setup listener is in deploy/container/office-entry.test.ts.
 import { afterEach, expect, test } from "bun:test";
@@ -103,6 +104,20 @@ test("the Stripe webhook server answers a malformed Host with 400", async () => 
   } finally {
     await stripe.stop();
   }
+});
+
+// The control for the cases below: a listener that does not opt out shows
+// the page, so the page is missing there by the listener's own option.
+test("a listener with no development option shows the error page", async () => {
+  const port = exclusiveTestPort();
+  await startChild(`
+    Bun.serve({ port: ${port}, fetch: () => new Response("ok") });
+    console.log("listening");
+  `);
+  const answer = await sendThrowing(port);
+  expect(answer.status).toBe(500);
+  expect(answer.contentType).toContain("text/html");
+  expect(answer.raw).toContain("__bunfallback");
 });
 
 test("the office answers a throwing request without the error page", async () => {

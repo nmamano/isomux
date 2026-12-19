@@ -1078,7 +1078,7 @@ describe("enqueue", () => {
     const store = await tempStore(c.now);
     const inst = await seed(store);
     const ticker = new Ticker({ store, handlers: [], holder: "a" });
-    expect(
+    await expect(
       ticker.enqueue(inst, "unknown_kind" as unknown as Handler["kind"]),
     ).rejects.toThrow(/does not drive it/);
   });

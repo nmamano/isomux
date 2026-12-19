@@ -3,7 +3,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  readdirSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -23,7 +22,6 @@ import {
   parseCounts,
   plan,
   ranDuringStall,
-  shared,
   sharedProcessOf,
   stallLine,
   stallLines,
@@ -112,12 +110,15 @@ it("finds the same files as bun test", async () => {
     new Response(bun.stderr).text(),
   ]);
   expect(code, `bun test exited ${code}:\n${out}${err}`).toBe(0);
-  // Bun names a linked file by its target, so compare real paths.
+  // Compare real paths. Bun 1.5 runs a file once per path that reaches it
+  // (a.test.ts three times here); the walk lists each file once, by design.
   const fromBun = [
-    ...readFileSync(report, "utf8").matchAll(/<testsuite name="([^"]+)"/g),
-  ]
-    .map((match) => realpathSync(resolve(root, match[1])))
-    .sort();
+    ...new Set(
+      [
+        ...readFileSync(report, "utf8").matchAll(/<testsuite name="([^"]+)"/g),
+      ].map((match) => realpathSync(resolve(root, match[1]))),
+    ),
+  ].sort();
   const found = testFiles(root);
 
   expect(fromBun).toHaveLength(13);
@@ -568,29 +569,6 @@ it("runs an excluded shared file alone, and names a reason for each", () => {
   } finally {
     delete SHARED_EXCLUDED[excluded];
   }
-});
-
-// A mock.module stays for every later file of the process; the preload's
-// put-back at each file's start (server/test-support/file-boundary.ts) does
-// not undo it.
-it("keeps each server/test-support file that calls mock.module out of the shared processes", () => {
-  const dir = join(import.meta.dir, "../server/test-support");
-  const files = readdirSync(dir)
-    .map((name) => `server/test-support/${name}`)
-    .filter((file) => shared(file));
-  expect(files.length).toBeGreaterThan(SHARED_PROCESSES);
-  const mocking = files.filter((file) =>
-    /\bmock\.module\s*\(/.test(
-      readFileSync(
-        join(dir, file.slice("server/test-support/".length)),
-        "utf8",
-      ),
-    ),
-  );
-  expect(
-    mocking,
-    "a mock.module reaches the other files of its shared process: add each file to SHARED_EXCLUDED in scripts/test-shards.ts, with that reason",
-  ).toEqual([]);
 });
 
 it("starts no DOM process when there are no DOM files", () => {

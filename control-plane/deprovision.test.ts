@@ -188,7 +188,7 @@ describe("cancel_asset", () => {
       get: async () => ({ assetState: "active" as AssetState }),
       allowedAssetStates: ["active"],
     });
-    expect(handler.run(b.ctx)).rejects.toThrow("connection reset");
+    await expect(handler.run(b.ctx)).rejects.toThrow("connection reset");
     expect(b.audits.some((a) => a.startsWith("cancel_asset:ambiguous"))).toBe(
       true,
     );

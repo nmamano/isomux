@@ -208,7 +208,7 @@ test("a throw is rethrown for the ticker, and audited as ambiguous", async () =>
   // that timed out may well have been applied, and repeating it would restart
   // somebody's office a second time.
   expect(handler.timeoutIsRetryable).toBe(false);
-  expect(handler.run(b.ctx)).rejects.toThrow("killed");
+  await expect(handler.run(b.ctx)).rejects.toThrow("killed");
   // The call was ISSUED. "failed" would be a claim that nothing happened.
   expect(b.audits).toEqual([
     "reboot:started:provider 203474835",

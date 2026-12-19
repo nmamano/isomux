@@ -68,7 +68,7 @@ if (!hasOwner()) {
   const setup = Bun.serve({
     hostname: "0.0.0.0",
     // Without this, Bun answers an uncaught error with its development page
-    // (stack, paths, source) unless NODE_ENV=production.
+    // (stack, paths, source) under --hot or --watch.
     development: false,
     port: Number(process.env.PORT || 10000),
     maxRequestBodySize: 4096,

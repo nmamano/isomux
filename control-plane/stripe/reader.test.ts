@@ -93,7 +93,7 @@ describe("the fetched-object mode gate", () => {
         if (livemode === (mode === "live")) {
           expect((await read).kind).toBe("ok");
         } else {
-          expect(read).rejects.toThrow(StripeModeObjectRefused);
+          await expect(read).rejects.toThrow(StripeModeObjectRefused);
         }
       }
     }

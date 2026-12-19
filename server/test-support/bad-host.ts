@@ -100,8 +100,9 @@ export async function expectMalformedHostsRefused(
 }
 
 // Load this in a child listener with `bun --preload`: it wraps Bun.serve so a
-// request carrying THROW_HEADER throws inside the handler. Every other option,
-// development included, stays as the listener sets it.
+// request carrying THROW_HEADER throws inside the handler, and a listener that
+// sets no development option runs in development mode (as under --hot). Every
+// other option stays as the listener sets it.
 export const THROWING_HANDLER_PRELOAD = join(
   import.meta.dir,
   "throwing-handler-preload.ts",
@@ -119,10 +120,8 @@ export async function sendThrowing(port: number): Promise<RawAnswer> {
 
 // Bun's development error page carries the exception, the cwd, absolute frame
 // paths and source lines. A bare 500 carries none of them.
+// Under THROWING_HANDLER_PRELOAD, a missing page is the listener's doing.
 export function expectNoErrorPage(answer: RawAnswer): void {
-  // Bun shows the page whenever NODE_ENV is not production; bun test sets it
-  // to "test", so a missing page here is the server's doing.
-  expect(process.env.NODE_ENV).not.toBe("production");
   // The handler threw: Bun's answer to a throw is a 500 in both modes.
   expect(answer.status).toBe(500);
   expect(answer.contentType).not.toContain("text/html");

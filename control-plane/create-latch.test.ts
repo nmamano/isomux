@@ -140,14 +140,14 @@ describe("the latch", () => {
       version: first.armed.version,
       holder: "holder-a",
     };
-    expect(latch.armOnce(REQ, next)).rejects.toThrow(LatchRefused);
+    await expect(latch.armOnce(REQ, next)).rejects.toThrow(LatchRefused);
     expect(await b.store.listIntents()).toHaveLength(1);
   });
 
   test("a stale fence rolls the intent back, so nothing is latched and nothing was sent", async () => {
     const b = await bed();
     const stale: Fence = { ...b.fence, version: b.fence.version - 1 };
-    expect(new CreateLatch(b.store).armOnce(REQ, stale)).rejects.toThrow(
+    await expect(new CreateLatch(b.store).armOnce(REQ, stale)).rejects.toThrow(
       FenceLostError,
     );
     // The rollback is the point: an intent latched against an operation we do
@@ -303,7 +303,7 @@ describe("the legacy journal can only veto", () => {
     const journalDir = path.join(b.dir, "intents");
     legacyRecord(journalDir, "intent-1");
     const latch = new CreateLatch(b.store, new IntentJournal(journalDir));
-    expect(latch.armOnce(REQ, b.fence)).rejects.toThrow(LatchRefused);
+    await expect(latch.armOnce(REQ, b.fence)).rejects.toThrow(LatchRefused);
     expect(await b.store.getIntent("intent-1")).toBeNull();
   });
 
@@ -382,7 +382,7 @@ describe("legacy migration", () => {
     fs.mkdirSync(dir, { recursive: true });
     fs.chmodSync(dir, 0o000);
     try {
-      expect(migrateLegacyIntents(b.store, dir)).rejects.toThrow(
+      await expect(migrateLegacyIntents(b.store, dir)).rejects.toThrow(
         /cannot be read/,
       );
     } finally {
@@ -457,7 +457,7 @@ describe("the outcome transaction", () => {
     const b = await bed();
     await new CreateLatch(b.store).armOnce(REQ, b.fence);
     const row = (await b.store.getIntent("intent-1"))!;
-    expect(
+    await expect(
       b.store.casIntent("intent-1", row.version, { state: "intended" }),
     ).rejects.toThrow(/never be returned/);
   });

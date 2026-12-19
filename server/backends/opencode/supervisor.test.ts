@@ -3324,6 +3324,8 @@ if (!existsSync(marker)) {
     await new Promise(() => {});
   \`], { detached: true, stdio: ["ignore", "inherit", "ignore"] });
   child.unref();
+  // Alive until the grandchild's SIGKILL: a pending await alone is not (bun 1.5).
+  setInterval(() => {}, 1 << 30);
   await new Promise(() => {});
 }
 appendFileSync(marker, \`second:\${process.pid}\\n\`);

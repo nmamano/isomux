@@ -529,7 +529,7 @@ describe("google subject binding", () => {
       email: "b@example.com",
       emailVerified: true,
     });
-    expect(
+    await expect(
       bindGoogleSubject(store, {
         subjectKey: SUBJECT_KEY,
         subject: "sub-1",
@@ -547,7 +547,7 @@ describe("google subject binding", () => {
       email: "a@example.com",
       emailVerified: true,
     });
-    expect(
+    await expect(
       bindGoogleSubject(store, {
         subjectKey: SUBJECT_KEY,
         subject: "sub-9",

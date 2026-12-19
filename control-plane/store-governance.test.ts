@@ -210,7 +210,7 @@ suite("an unmanaged session keeps the mechanism it always had", () => {
 suite("a runtime open reads the database and does not build it", () => {
   test("refuses a database that was never bootstrapped, and creates no table", async () => {
     const dsn = await freshDsn();
-    expect(Store.openRuntime(dsn)).rejects.toThrow(/has no \w+ table/);
+    await expect(Store.openRuntime(dsn)).rejects.toThrow(/has no \w+ table/);
     const schema = schemaOf(dsn);
     const tables = await admin.query<{ n: string }>(
       "select count(*)::text as n from pg_tables where schemaname = $1",
@@ -224,7 +224,7 @@ suite("a runtime open reads the database and does not build it", () => {
     const built = await Store.open(dsn);
     await built.sqlRun("delete from sequences where name = 'audit'");
     await built.close();
-    expect(Store.openRuntime(dsn)).rejects.toThrow(/audit sequence/);
+    await expect(Store.openRuntime(dsn)).rejects.toThrow(/audit sequence/);
     const store = await Store.open(dsn);
     await store.close();
   });

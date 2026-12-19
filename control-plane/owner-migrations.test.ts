@@ -55,7 +55,7 @@ afterAll(async () => {
 function migrateAll(
   dsn: string,
   timeoutMs?: number,
-): { code: number; out: string } {
+): { code: number | null; out: string } {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "migrate-all-"));
   try {
     const run = Bun.spawnSync(

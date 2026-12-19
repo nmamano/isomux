@@ -75,17 +75,17 @@ describe("the transaction requirement", () => {
     // an attention row or an operation - so there is no arm that persists one
     // without the other.
     const store = await tempStore();
-    expect(
+    await expect(
       ensureAccount(store, { id: "acct-1", email: "a@example.com" }),
     ).rejects.toThrow(/transaction/);
     await seedSubscription(store);
-    expect(
+    await expect(
       casStripeOwnedSubscription(store, "sub_1", 1, { status: "past_due" }),
     ).rejects.toThrow(/transaction/);
-    expect(
+    await expect(
       casEpisodeBookkeeping(store, "sub_1", 1, { payment_failures: 1 }),
     ).rejects.toThrow(/transaction/);
-    expect(
+    await expect(
       claimEvent(store, {
         id: "evt_1",
         type: "x",
@@ -191,7 +191,7 @@ describe("the two setters", () => {
   test("an unknown episode state is refused by the schema, not by a caller", async () => {
     const store = await tempStore();
     const sub = await seedSubscription(store);
-    expect(
+    await expect(
       store.tx(
         async () =>
           await casEpisodeBookkeeping(store, sub.id, sub.version, {
@@ -219,7 +219,7 @@ describe("the event ledger", () => {
       outcome: "applied",
     });
     // The PRIMARY KEY is the dedupe. Not a check in front of it.
-    expect(
+    await expect(
       store.tx(async () => await claimEvent(store, row)),
     ).rejects.toThrow();
     expect(await listEvents(store)).toHaveLength(1);
@@ -229,7 +229,7 @@ describe("the event ledger", () => {
     // This is what makes a crash mid-apply replayable: the id is only claimed if
     // the effect committed.
     const store = await tempStore();
-    expect(
+    await expect(
       store.tx(async () => {
         await claimEvent(store, {
           id: "evt_2",
@@ -294,7 +294,7 @@ describe("opening an older database", () => {
     test(`${table} without ${missing} is refused by name`, async () => {
       const dsn = await freshDsn();
       await seedRawSchema(dsn, `create table ${table} (${columns})`);
-      expect(Store.open(dsn)).rejects.toThrow(
+      await expect(Store.open(dsn)).rejects.toThrow(
         new RegExp(`${table} has no ${missing}`),
       );
     });

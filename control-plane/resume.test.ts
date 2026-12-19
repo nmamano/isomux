@@ -364,7 +364,7 @@ describe("requestResume predicates", () => {
   test("it refuses to run outside a transaction", async () => {
     const store = await tempStore();
     const sub = await seed(store);
-    expect(requestResume(store, sub, NOW)).rejects.toThrow(
+    await expect(requestResume(store, sub, NOW)).rejects.toThrow(
       /inside a transaction/,
     );
     await store.close();
@@ -449,7 +449,7 @@ describe("the power_on handler", () => {
       },
     });
     expect(handler.timeoutIsRetryable).toBe(false);
-    expect(handler.run(b.ctx)).rejects.toThrow("timed out");
+    await expect(handler.run(b.ctx)).rejects.toThrow("timed out");
     expect(b.audits).toEqual(["power_on:started", "power_on:ambiguous"]);
     await b.store.close();
   });

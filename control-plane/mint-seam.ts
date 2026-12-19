@@ -301,7 +301,7 @@ export function startMintSeam(opts: MintSeamOptions): RunningMintSeam {
     port,
     hostname,
     // Without this, Bun answers an uncaught error with its development page
-    // (stack, paths, source) unless NODE_ENV=production.
+    // (stack, paths, source) under --hot or --watch.
     development: false,
     async fetch(req) {
       // A malformed Host leaves a URL that does not parse.

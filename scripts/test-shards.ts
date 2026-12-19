@@ -22,7 +22,8 @@ import { join, relative } from "node:path";
 
 // Bun's rule (1.3.11): a name with one of these suffixes and a JS or TS
 // extension, outside node_modules and dot directories. Bun follows symbolic
-// links and runs a file that two paths reach once. It fails on a broken link,
+// links; since 1.5 it runs a file once per path that reaches it, and the walk
+// runs it once. It fails on a broken link,
 // so a broken link stays in the list and its process fails too. The walk stops
 // at a link back to a directory it is in; bun's own scan of such a loop is not
 // stable (task ec7fb691).
@@ -89,8 +90,8 @@ const DOM_FILE = /\.dom\.test\.[a-z]+$/;
 // and 10.2 s in one (2026-12-16). A file's process comes from a hash of its
 // own path, so adding or removing a file changes no other file's process
 // mates, and a file that leaks into another shows on the merge that put them
-// together. The preload puts back the environment and the clock a file leaves
-// for the next one and fails the process (server/test-support/file-boundary.ts).
+// together. The preload puts back the environment a file leaves for the next
+// one and fails the process (server/test-support/file-boundary.ts).
 // Every other file gets a process of its own, so a slow file never waits
 // behind others.
 const SHARED_FILE = /^server\/test-support\/[^/]+\.test\.ts$/;

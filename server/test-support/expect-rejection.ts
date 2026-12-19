@@ -1,9 +1,6 @@
-// Shared rejection assertion for the test tiers. Bun's
-// `expect(promise).rejects.toThrow(...)` is typed as returning `void`
-// (bun-types gap), so `await`-ing it trips @typescript-eslint/await-thenable
-// even though the runtime returns a thenable. This helper awaits the promise,
-// fails if it resolved, and matches the rejection's message against a pattern -
-// portable and lint-clean. Only imported by test files (runs under `bun test`).
+// Shared rejection assertion for the test tiers: awaits the promise, fails if
+// it resolved, and matches the rejection's message against a pattern. Only
+// imported by test files (runs under `bun test`).
 import { expect } from "bun:test";
 
 export async function expectRejection(

@@ -85,7 +85,8 @@ function pemFromDer(der: Buffer): string {
 function realCommand(argv: string[], env: Record<string, string>) {
   const child = Bun.spawnSync(argv, { env: { ...process.env, ...env } });
   return {
-    code: child.exitCode,
+    // null when a signal ended it; CommandRunner gives a number.
+    code: child.exitCode ?? -1,
     stdout: child.stdout.toString(),
     stderr: child.stderr.toString(),
   };

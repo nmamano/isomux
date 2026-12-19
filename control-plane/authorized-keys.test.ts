@@ -59,7 +59,7 @@ afterEach(async () => {
 function runComposed(
   scripts: RuntimeRepoFile[],
   args: string[],
-): { code: number; stdout: string; stderr: string } {
+): { code: number | null; stdout: string; stderr: string } {
   const script = path.join(dir, "composed.sh");
   fs.writeFileSync(script, composeRemoteScript(scripts), { mode: 0o755 });
   const proc = Bun.spawnSync(["bash", script, ...args]);

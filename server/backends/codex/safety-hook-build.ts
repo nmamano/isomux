@@ -67,7 +67,7 @@ export async function buildCodexSafetyHook(
   // live office in one checkout otherwise share Bun's compile scratch cwd:
   // golden isolated, scratch shared. A child cwd removes that precondition.
   // tmpdir and the installed artifact should be on one filesystem so Bun can
-  // move its ~99 MB compiled output without a cross-device copy.
+  // move its compiled output (over 100 MB) without a cross-device copy.
   const scratch = mkdtempSync(join(tmpdir(), "isomux-codex-hook-build-"));
   try {
     const build = Bun.spawn(

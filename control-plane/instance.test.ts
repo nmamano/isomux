@@ -82,7 +82,7 @@ describe("the ceiling", () => {
     const now = Date.parse("2026-08-01T00:00:00Z");
     const store = await tempStore(() => now);
     const rec = record();
-    expect(
+    await expect(
       ensureInstance({
         store,
         rec,
@@ -111,7 +111,7 @@ describe("the ceiling", () => {
       goal: "live",
       access_window_expires_at: legacy.getTime(),
     });
-    expect(
+    await expect(
       ensureInstance({
         store,
         rec,
@@ -142,7 +142,7 @@ describe("the ceiling", () => {
     const rec = record();
     await ensureInstance({ store, rec, goal: "live", expiresAt: T1 });
     if (status) await firstContact(store, status);
-    expect(
+    await expect(
       ensureInstance({ store, rec, goal: "live", expiresAt: T2 }),
     ).rejects.toThrow(CeilingIsImmutable);
     expect(
@@ -213,7 +213,7 @@ describe("the instance and its provider axis are created together", () => {
     store.createAsset = () => {
       throw new Error("died between the two inserts");
     };
-    expect(
+    await expect(
       ensureInstance({ store, rec, goal: "live", expiresAt: T1 }),
     ).rejects.toThrow(/died between the two inserts/);
     expect(await store.getInstance("inst-run-1")).toBeNull();

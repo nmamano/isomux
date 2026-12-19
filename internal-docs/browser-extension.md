@@ -367,7 +367,10 @@ it. After a change, raise the version and run `bun run build:extension --record`
 which refuses a version lower than the branch's record, and a new build under
 a version that is not higher than the record on `main`. So a second review
 round can re-record the branch's new version. A reviewer refuses a diff that
-changes the recorded hash but not the version.
+changes the recorded hash but not the version, with one exception: a Bun or
+prettier upgrade that changes only how the bundles are printed (number
+literals, parentheses), not what they do, keeps the version, so users are not
+asked to update for nothing. Then write the new sha256 into the record by hand.
 
 `connection.html` is both the options page and actual toolbar action popup.
 Only that exact extension URL and runtime id can call the background UI API.

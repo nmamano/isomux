@@ -982,9 +982,12 @@ export function fakeOpenCode(options: FakeOptions = {}) {
           json({ version: OPENCODE_CLI_VERSION }),
         );
       if (health === "refused")
-        throw Object.assign(new TypeError("Unable to connect."), {
-          code: "ConnectionRefused",
-        });
+        throw Object.assign(
+          new TypeError(
+            "ECONNREFUSED: Unable to connect. Is the computer able to access the url?",
+          ),
+          { code: "ECONNREFUSED" },
+        );
       if (health === "unhealthy") return json({ message: "failed" }, 500);
     }
     const custom = options.override?.(matched.route, { url, init, emit });

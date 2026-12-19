@@ -139,7 +139,7 @@ describe("the handler", () => {
       },
     });
     const { ctx, audits } = await context(store, "op-power_off-dun-1");
-    expect(handler.run(ctx)).rejects.toThrow(/timed out/);
+    await expect(handler.run(ctx)).rejects.toThrow(/timed out/);
     expect(audits.at(-1)).toContain("power_off:ambiguous");
     expect(handler.timeoutIsRetryable).toBeFalsy();
   });

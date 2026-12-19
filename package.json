@@ -2,7 +2,7 @@
   "name": "isomux",
   "license": "BUSL-1.1",
   "type": "module",
-  "packageManager": "bun@1.4.4",
+  "packageManager": "bun@1.5.0",
   "scripts": {
     "postinstall": "git config core.hooksPath .githooks 2>/dev/null || true",
     "dev": "bun run build:ui && bun run server/isomux-office.ts",
@@ -75,7 +75,7 @@
     "@eslint/js": "10.0.1",
     "@happy-dom/global-registrator": "21.0.4",
     "@testing-library/react": "16.3.3",
-    "@types/bun": "1.4.5",
+    "@types/bun": "1.5.0",
     "@types/nodemailer": "8.0.2",
     "@types/pg": "8.23.1",
     "@types/react": "19.3.3",

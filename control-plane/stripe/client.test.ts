@@ -146,7 +146,7 @@ describe("headers", () => {
     const client = new StripeClient({ key: TEST_KEY, mode: "test", fetchImpl });
     await client.post("/v1/coupons", { percent_off: 100 }, "key-1");
     expect(calls[0].headers["Idempotency-Key"]).toBe("key-1");
-    expect(
+    await expect(
       client.post("/v1/coupons", { percent_off: 100 }, ""),
     ).rejects.toThrow(/idempotency key/);
   });

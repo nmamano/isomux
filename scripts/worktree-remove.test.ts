@@ -217,7 +217,7 @@ describe("worktree-remove.sh refuses and changes nothing", () => {
     f: Fixture,
     cwd: string,
     args: string[],
-    codes: number[],
+    codes: (number | null)[],
   ): void {
     const before = snapshot(f);
     const beforeListed = listed(f);

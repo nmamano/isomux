@@ -235,6 +235,9 @@ export async function runSignalCleanupFixture(
     if (opts.restart) void restartFixtureClients(client, root, opts.codexBin);
   }
   writeFileSync(join(root, "ready"), "ready\n");
+  // The timer keeps the process alive until the signal: a signal listener
+  // does not (bun 1.5), and an await with nothing left to run exits.
+  setInterval(() => {}, 1 << 30);
   return await new Promise<never>(() => {});
 }
 

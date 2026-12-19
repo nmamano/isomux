@@ -1016,7 +1016,7 @@ it("shows demo task history and restores a deleted task once", async () => {
     undefined,
   )) as import("../shared/audit.ts").TaskHistory;
   expect(history.items[0].operation).toBe("tasks.restore");
-  expect(
+  await expect(
     demoApi("POST", `/api/tasks/${task.id}/restore`, undefined),
   ).rejects.toMatchObject({ status: 409 });
 });

@@ -1,6 +1,8 @@
-// The preload's watch over files that share a process (file-boundary.ts):
-// a file that leaves the environment, fake timers or the clock changed fails
-// the process by name, and the file after it gets them put back.
+// The preload's watch over files that share a process (file-boundary.ts): a
+// file that leaves the environment changed fails the process by name, and the
+// file after it gets it put back. Fake timers, the clock and spies the preload
+// leaves to bun, which puts them back between files since 1.5: the canaries
+// below fail if a bun upgrade stops doing that.
 import { afterAll, expect, it } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -64,66 +66,87 @@ async function run(paths: string[], shared = true) {
   };
 }
 
-it("names the file that left each kind of state, and puts it back for the next file", async () => {
-  const leaks = [
-    [
-      "env",
-      `test("env", () => { process.env.ISOMUX_BOUNDARY_PROBE = "1"; });`,
-      "process.env ISOMUX_BOUNDARY_PROBE",
+it("names the file that left the environment, and puts it back for the next file", async () => {
+  const leaker = file(
+    "env",
+    `test("env", () => { process.env.ISOMUX_BOUNDARY_PROBE = "1"; });`,
+  );
+  const r = await run([leaker, clean]);
+  expect({ code: r.code, leaks: r.leaks, failed: r.failed }, r.text).toEqual({
+    code: 1,
+    leaks: [
+      expect.stringContaining(
+        "env.test.ts left process.env ISOMUX_BOUNDARY_PROBE for the next file",
+      ),
     ],
-    [
-      "timers",
-      `test("timers", () => { jest.useFakeTimers(); });`,
-      "fake timers on",
-    ],
-    [
-      "clock",
-      `test("clock", () => { setSystemTime(new Date("2020-01-01")); });`,
-      "the clock set",
-    ],
-  ] as const;
-  for (const [name, body, what] of leaks) {
-    const leaker = file(name, body);
+    // Only the run's end: the next file passed.
+    failed: [expect.stringMatching(/^\(fail\) \(unnamed\)/)],
+  });
+}, 60_000);
+
+// Canary: bun, not the preload, puts back fake timers and the clock.
+it("the file after one that left fake timers on and the clock set gets real ones", async () => {
+  const timers = file(
+    "timers",
+    `test("timers", () => {
+  jest.useFakeTimers();
+  expect(jest.isFakeTimers()).toBe(true);
+});`,
+  );
+  const clock = file(
+    "clock",
+    `test("clock", () => {
+  setSystemTime(new Date("2020-01-01"));
+  expect(new Date().getUTCFullYear()).toBe(2020);
+});`,
+  );
+  for (const leaker of [timers, clock]) {
     const r = await run([leaker, clean]);
-    expect({ code: r.code, leaks: r.leaks, failed: r.failed }, r.text).toEqual({
-      code: 1,
-      leaks: [
-        expect.stringContaining(
-          `${name}.test.ts left ${what} for the next file`,
-        ),
-      ],
-      // Only the run's end: the next file passed.
-      failed: [expect.stringMatching(/^\(fail\) \(unnamed\)/)],
-    });
+    expect(
+      { code: r.code, passed: r.passed, leaks: r.leaks, failed: r.failed },
+      r.text,
+    ).toEqual({ code: 0, passed: 2, leaks: [], failed: [] });
   }
 }, 60_000);
 
-it("puts back the spies a file left, on a global and on a module namespace", async () => {
+// Canary: bun, not the preload, puts back spies and module mocks.
+it("the file after one that left spies and a module mock gets the real ones", async () => {
+  writeFileSync(
+    join(dir, "probe-module.ts"),
+    `export const who = () => "real";\n`,
+  );
   const spies = file(
     "spies",
-    `import * as os from "node:os";
-test("spies", () => {
+    `import { mock } from "bun:test";
+import * as os from "node:os";
+mock.module("./probe-module.ts", () => ({ who: () => "mocked" }));
+test("spies", async () => {
   spyOn(console, "info").mockImplementation(() => {
     throw new Error("the spy of the file before");
   });
   spyOn(os, "hostname").mockReturnValue("spied");
   expect(os.hostname()).toBe("spied");
+  expect((await import("./probe-module.ts")).who()).toBe("mocked");
 });`,
   );
   const real = file(
     "real",
     `import * as os from "node:os";
+import { who } from "./probe-module.ts";
 test("real console", () => {
   expect(() => console.info("")).not.toThrow();
 });
-test("real module", () => {
+test("real module namespace", () => {
   expect(os.hostname()).not.toBe("spied");
+});
+test("real module", () => {
+  expect(who()).toBe("real");
 });`,
   );
   const r = await run([spies, real]);
   expect({ code: r.code, passed: r.passed, failed: r.failed }, r.text).toEqual({
     code: 0,
-    passed: 3,
+    passed: 4,
     failed: [],
   });
 }, 60_000);

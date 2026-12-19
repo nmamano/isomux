@@ -107,7 +107,7 @@ let trustMeasurement: Promise<string> | null = null;
 
 const HASH_CHUNK_BYTES = 1024 * 1024;
 
-// The hook is about 100 MB and every Codex start hashes it. One chunk per
+// The hook is over 100 MB and every Codex start hashes it. One chunk per
 // event-loop turn: hashing the whole file in one turn froze the server for
 // seconds (task d3131a4c).
 async function sha256File(path: string): Promise<string> {

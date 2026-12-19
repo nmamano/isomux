@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { homedir, userInfo } from "os";
-import { basename, dirname, join } from "path";
+import { basename, dirname, join, relative } from "path";
 import { STATE_ROOT } from "./config.ts";
 import {
   buildEnvForUserId,
@@ -149,14 +149,44 @@ describe("a tilde prefix other than ~", () => {
   const decideAt = (command: string, at: string) =>
     evaluateProposedAction({ kind: "shell", command }, { cwd: at });
 
-  it("resolves ~<own user> to that user's passwd home", () => {
-    // The cd rows reach the state root only when the passwd home is the
-    // home the hook maps <home>/.isomux from.
-    expect(own.homedir).toBe(homedir());
-    expect(reason(`cd ~${own.username} && echo x > .isomux/y`)).toBe(stateRoot);
-    expect(reason(`cd ~${own.username}/.isomux && echo x > y`)).toBe(stateRoot);
-    // A path below it outside the state root stays allowed.
-    expect(decide(`echo x > ~${own.username}/x`).decision).toBe("allow");
+  it("resolves ~<own user> to that user's passwd home, not to HOME", () => {
+    // As bash does. The hook runs in a child whose HOME is elsewhere, as a CI
+    // run sets it, so a hook that reads ~<own user> from HOME misses the state
+    // root there. Bun reads HOME once, so it cannot change in this process.
+    const toRoot = relative(own.homedir, STATE_ROOT);
+    // Deeper than the passwd home, so toRoot from it cannot reach the root.
+    const elsewhere = join("/tmp/safety-variables-home", own.homedir);
+    const commands = [
+      `echo x > ~${own.username}/${toRoot}/y`,
+      `cd ~${own.username}/${toRoot} && echo x > y`,
+      // A path below it outside the state root stays allowed.
+      `echo x > ~${own.username}/x`,
+    ];
+    const child = Bun.spawnSync(
+      [
+        process.execPath,
+        "-e",
+        `const { homedir } = await import("node:os");
+const { STATE_ROOT } = await import(${JSON.stringify(join(import.meta.dir, "config.ts"))});
+const { evaluateProposedAction } = await import(${JSON.stringify(join(import.meta.dir, "safety-policy.ts"))});
+const commands = ${JSON.stringify(commands)};
+console.log(JSON.stringify({
+  home: homedir(),
+  stateRoot: STATE_ROOT,
+  results: commands.map((command) => {
+    const r = evaluateProposedAction({ kind: "shell", command }, { cwd: ${JSON.stringify(cwd)} });
+    return r.decision === "deny" ? r.reason.split("\\n\\n")[1] : r.decision;
+  }),
+}));`,
+      ],
+      { env: { ...process.env, HOME: elsewhere } },
+    );
+    expect(child.exitCode, child.stderr.toString()).toBe(0);
+    const out = JSON.parse(child.stdout.toString());
+    // The child's HOME is not the passwd home, and its state root is ours.
+    expect(out.home).toBe(elsewhere);
+    expect(out.stateRoot).toBe(STATE_ROOT);
+    expect(out.results).toEqual([stateRoot, stateRoot, "allow"]);
   });
 
   it("resolves ~+ to the cwd", () => {

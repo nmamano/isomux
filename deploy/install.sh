@@ -5335,7 +5335,7 @@ EOF
 # its own copy because deps-only runs before the checkout, when the target's
 # package.json is not on disk yet. To move the pin, change both and add the
 # three hashes from the release's SHASUMS256.txt to bun_sha256.
-BUN_VERSION=1.4.4
+BUN_VERSION=1.5.0
 BUN_DOWNLOAD_BASE=https://github.com/oven-sh/bun/releases/download
 # The Bun the service runs (the unit hardcodes it), and the versions beside it.
 BUN_LINK=/usr/local/bin/bun
@@ -5364,6 +5364,9 @@ bun_sha256() {
 1.4.4 x64 bf8ccbfb2b0b80159e0f9a6d15c55317add8077534dbc6130a3edb52fccb395c
 1.4.4 x64-baseline e0446eb55995772eb9894bebae9a6be368d985a8b9271ee124486f9946eedd76
 1.4.4 aarch64 baa6bb36f51d6e58561e02bbea825038a9df454f673d6d776e8bbf86f8c7850e
+1.5.0 x64 a88270d43012c3dd0bf41f1977af753851c383b179c889ae1dba822c43533b8e
+1.5.0 x64-baseline 95e57eecbe15d4570b0353bad0e9eee33656c8a4e533aee867781adbe2da701d
+1.5.0 aarch64 24f0230bcb70747cf48920197a22ba4e057d67636381a3a764b6a77f7062f159
 BUN_SHA256
 }
 

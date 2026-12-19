@@ -521,7 +521,7 @@ describe("the order a checkout is opened in", () => {
         },
       },
     ]);
-    expect(
+    await expect(
       openCheckout(client, { ...opening, customerId: "cus_clock" }),
     ).rejects.toThrow(/does not match configured test mode/);
   });
@@ -534,7 +534,7 @@ describe("the order a checkout is opened in", () => {
       const { client } = scriptedClient([
         { status, body: { error: { message: "injected" } } },
       ]);
-      expect(
+      await expect(
         openCheckout(client, { ...opening, customerId: "cus_clock" }),
       ).rejects.toMatchObject({
         ambiguous,

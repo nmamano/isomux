@@ -306,7 +306,7 @@ describe("a failure inside a transaction, and who is allowed to recover from it"
       return "looks fine";
     });
 
-    expect(attempt).rejects.toThrow(
+    await expect(attempt).rejects.toThrow(
       /could not commit|Nothing in it was written/,
     );
     expect(caught).toBe("swallowed");
@@ -388,7 +388,7 @@ describe("a failure inside a transaction, and who is allowed to recover from it"
     // does not forward a driver message (it can carry the role - see
     // redactConnectionDetails), and 23514 is the portable fact anyway, where
     // "check constraint" is wording a Postgres release may reword.
-    expect(attempt).rejects.toThrow(/SQLSTATE 23514/);
+    await expect(attempt).rejects.toThrow(/SQLSTATE 23514/);
     expect((await store.getInstance(inst))?.service_state).toBe("provisioning");
   });
 
@@ -922,7 +922,7 @@ describe("attention", () => {
     const stale = (await store.getInstance(inst))!.version;
     // Somebody else moves the instance between our read and our write.
     await store.casInstance(inst, stale, { goal: "installed" });
-    expect(
+    await expect(
       store.tx(async () => await store.refreshAttentionSummary(inst, stale)),
     ).rejects.toThrow(/moved while its attention summary/);
     // And the winner's write is intact.
@@ -931,7 +931,7 @@ describe("attention", () => {
 
   test("an audit row outside a transaction is refused", async () => {
     const store = await tempStore();
-    expect(
+    await expect(
       store.appendAudit({
         actor: "t",
         instance_id: null,
@@ -1148,7 +1148,7 @@ describe("finite state sets are enforced by the database", () => {
   test("an unknown asset state is rejected", async () => {
     const store = await tempStore();
     const inst = await seedInstance(store);
-    expect(
+    await expect(
       store.createAsset({
         id: "asset-bad",
         instance_id: inst,
@@ -1175,7 +1175,7 @@ describe("a database from before this slice", () => {
         "source_op_id text, reason text, severity text, raised_at integer, " +
         "cleared_at integer, acknowledged_at integer, acknowledged_by text)",
     );
-    expect(Store.open(dsn)).rejects.toThrow(/predates this version/);
+    await expect(Store.open(dsn)).rejects.toThrow(/predates this version/);
   });
 });
 
@@ -1194,7 +1194,7 @@ describe("the access-window ceiling is a store invariant, not a convention", () 
     });
     const row = (await store.getInstance("inst-ceiling"))!;
     expect(row.access_window_expires_at).toBe(999);
-    expect(
+    await expect(
       store.casInstance("inst-ceiling", row.version, {
         access_window_expires_at: 123,
       } as never),

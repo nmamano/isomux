@@ -714,14 +714,16 @@ describe("find must not report absence it cannot establish", () => {
         },
       },
     ]);
-    expect(adapter.find(INTENT)).rejects.toThrow(IndeterminateFindError);
+    await expect(adapter.find(INTENT)).rejects.toThrow(IndeterminateFindError);
   });
 
   test("no match, and the page is a slice -> indeterminate, never null", async () => {
     const { adapter } = adapterOver([
       { status: 200, body: { data: [], _pagination: { totalElements: 40 } } },
     ]);
-    expect(adapter.find(INTENT)).rejects.toThrow(/cannot establish absence/);
+    await expect(adapter.find(INTENT)).rejects.toThrow(
+      /cannot establish absence/,
+    );
   });
 
   test("no match, filter honoured, response complete -> a real, usable null", async () => {
@@ -744,6 +746,6 @@ describe("exactness requires positive evidence of a complete response", () => {
 
   test("absence with NO pagination metadata is indeterminate, not null", async () => {
     const { adapter } = adapterOver([{ status: 200, body: { data: [] } }]);
-    expect(adapter.find(INTENT)).rejects.toThrow(IndeterminateFindError);
+    await expect(adapter.find(INTENT)).rejects.toThrow(IndeterminateFindError);
   });
 });
