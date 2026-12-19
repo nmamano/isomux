@@ -15,6 +15,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import {
   localAgentHost,
+  setIsolationSetupFailureListener,
   type AgentChild,
   type AgentHost,
 } from "./agent-host.ts";
@@ -136,8 +137,7 @@ describe.skipIf(!pidNamespaces).each(hosts)(
       host = await makeHost();
     });
 
-    // Quarantined (task eda8113e): bwrap can report a PID namespace setup failure (exit 0).
-    it.skip("does not show the command processes outside its namespace", async () => {
+    it("does not show the command processes outside its namespace", async () => {
       const outside = Bun.spawn([
         "bash",
         "-c",
@@ -263,6 +263,94 @@ while [ ! -e ${dir}/own.ready ]; do sleep 0.01; done`,
     });
   },
 );
+
+// bwrap's status pipe (fd 3) can end after the child's "close" (task
+// eda8113e: Bun emitted "close" before the status of a fast command came).
+// A fake bwrap first on the child's PATH exits at once while a background
+// process holds fd 3, so the order is certain, and no real bwrap is needed.
+describe.each(hosts)("bwrap status on the %s", (_name, makeHost) => {
+  let host: AgentHost;
+  let setupFailures: number;
+  beforeEach(async () => {
+    host = await makeHost();
+    setupFailures = 0;
+    setIsolationSetupFailureListener(() => setupFailures++);
+  });
+  afterEach(() => setIsolationSetupFailureListener(null));
+
+  // The fake bwrap: holder runs in the background with fd 3 and no other
+  // output (so only fd 3 stays open); once it runs, the script runs end. The holder
+  // leads its own session, so the runner's stop of the child's process group
+  // at the end of the operation does not end it.
+  function fakeBwrapEnv(holder: string, end: string): NodeJS.ProcessEnv {
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    writeFileSync(
+      join(bin, "bwrap"),
+      `#!/bin/bash
+setsid bash -c 'touch ${dir}/held; ${holder}' ${marker}-holder </dev/null >/dev/null 2>&1 &
+while [ ! -e ${dir}/held ]; do sleep 0.01; done
+${end}
+`,
+    );
+    chmodSync(join(bin, "bwrap"), 0o755);
+    return { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+  }
+
+  it("reads an exit-code that comes after the close as the command's exit", async () => {
+    // What a real bwrap writes for a command that ran and exited 0.
+    const status = join(dir, "status");
+    writeFileSync(status, '{"child-pid": 2}\n{"exit-code": 0}\n');
+    const env = fakeBwrapEnv(`sleep 0.2; cat ${status} >&3`, "exit 0");
+    const child = host.spawnChild(["true"], { isolate: true, env });
+    const { events, done } = record(child);
+    await done;
+    expect(events.filter((event) => event !== "spawn")).toEqual([
+      "exit:0:null",
+    ]);
+    expect(setupFailures).toBe(0);
+  });
+
+  // The flip: the same late end of fd 3 with no exit-code line is still a
+  // failed setup.
+  it("reports a setup failure when fd 3 ends late with no exit-code", async () => {
+    const env = fakeBwrapEnv("sleep 0.2", "exit 0");
+    const child = host.spawnChild(["true"], { isolate: true, env });
+    const { events, done } = record(child);
+    await done;
+    expect(events.filter((event) => event !== "spawn")).toEqual([
+      `error:${ISOLATION_SETUP_FAILED}`,
+    ]);
+    expect(setupFailures).toBe(1);
+  });
+
+  // A signal exit needs no status: the close does not wait for fd 3, which
+  // stays open until the test releases it.
+  it("closes at once on a signal exit while fd 3 is still open", async () => {
+    const release = join(dir, "release");
+    const env = fakeBwrapEnv(
+      `while [ ! -e ${release} ]; do sleep 0.01; done`,
+      "kill -TERM $$",
+    );
+    const child = host.spawnChild(["true"], { isolate: true, env });
+    const { events, done } = record(child);
+    try {
+      const closed = await Promise.race([
+        done.then(() => true),
+        Bun.sleep(2000).then(() => false),
+      ]);
+      // The enabling condition: fd 3 was still held when the close came.
+      expect(pidsWith(`${marker}-holder`).length).toBe(1);
+      expect(closed).toBe(true);
+      expect(events.filter((event) => event !== "spawn")).toEqual([
+        "exit:null:SIGTERM",
+      ]);
+      expect(setupFailures).toBe(0);
+    } finally {
+      writeFileSync(release, "");
+    }
+  });
+});
 
 // Headless Chrome inside the namespace (task ffb7007c): wherever the probe
 // turns isolation on, agents must still reach a local page with a browser.

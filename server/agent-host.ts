@@ -30,6 +30,7 @@ import {
   isolatedArgv,
   ISOLATION_SETUP_FAILED,
   signalIsolated,
+  readIsolationStatus,
   statusHasExitCode,
 } from "./process-isolation.ts";
 import {
@@ -355,13 +356,15 @@ function spawnIsolatedLocalChild(
     stdio: ["pipe", "pipe", options.stderr ?? "pipe", "pipe"],
     detached: true,
   });
-  let status = "";
-  const statusStream = child.stdio[3] as Readable | null;
-  statusStream?.setEncoding("utf8");
-  statusStream?.on("data", (chunk: string) => (status += chunk));
-  // "exit" waits for "close", when the status is complete.
+  const status = readIsolationStatus(child.stdio[3] as Readable | null);
+  // "exit" waits for "close", and an exit with no signal also for the end of
+  // the status.
   let exit: [number | null, NodeJS.Signals | null] | null = null;
   const emit = child.emit.bind(child);
+  const finish = (code: number | null, signal: NodeJS.Signals | null) => {
+    emit("exit", code, signal);
+    return emit("close", code, signal);
+  };
   child.emit = ((event: string | symbol, ...args: unknown[]) => {
     if (event === "exit") {
       exit = args as [number | null, NodeJS.Signals | null];
@@ -369,7 +372,11 @@ function spawnIsolatedLocalChild(
     }
     if (event === "close" && exit !== null) {
       const [code, signal] = exit;
-      if (signal === null && !statusHasExitCode(status)) {
+      if (signal !== null) return finish(code, signal);
+      // Only the bwrap processes hold the status fd, and they end with the
+      // outer bwrap, so the stream ends.
+      void status.then((text) => {
+        if (statusHasExitCode(text)) return finish(code, signal);
         notifyIsolationSetupFailure();
         emit(
           "error",
@@ -380,9 +387,9 @@ function spawnIsolatedLocalChild(
             { code: ISOLATION_SETUP_FAILED },
           ),
         );
-        return emit("close", null, null);
-      }
-      emit("exit", code, signal);
+        emit("close", null, null);
+      });
+      return true;
     }
     return emit(event, ...args);
   }) as typeof child.emit;

@@ -30,6 +30,7 @@ import {
   isolatedArgv,
   ISOLATION_SETUP_FAILED,
   signalIsolated,
+  readIsolationStatus,
   statusHasExitCode,
 } from "../process-isolation.ts";
 import {
@@ -310,10 +311,9 @@ function startChild(
   socket.data.isolated = isolate;
   // bwrap's JSON status: without an exit-code line, an outer bwrap that
   // exited on its own failed its setup and never ran the command.
-  let status = "";
-  const statusStream = isolate ? (child.stdio[3] as Readable | null) : null;
-  statusStream?.setEncoding("utf8");
-  statusStream?.on("data", (chunk: string) => (status += chunk));
+  const status = readIsolationStatus(
+    isolate ? (child.stdio[3] as Readable | null) : null,
+  );
   child.once("error", (error: NodeJS.ErrnoException) => {
     if (child.pid === undefined)
       fail(socket, error.code ?? "spawn_failed", error.message);
@@ -339,13 +339,22 @@ function startChild(
   forward(child.stderr, FRAME_STDERR);
   child.once("close", (code, signal) => {
     socket.data.child = null;
-    if (isolate && signal === null && !statusHasExitCode(status))
-      fail(
-        socket,
-        ISOLATION_SETUP_FAILED,
-        `bwrap could not set up the PID namespace (exit ${code})`,
-      );
-    else finish(socket, { type: "exit", code, signal });
+    if (!isolate || signal !== null) {
+      finish(socket, { type: "exit", code, signal });
+      return;
+    }
+    // Only the bwrap processes hold the status fd, and they end with the
+    // outer bwrap, so the stream ends.
+    void status.then((text) => {
+      if (statusHasExitCode(text))
+        finish(socket, { type: "exit", code, signal });
+      else
+        fail(
+          socket,
+          ISOLATION_SETUP_FAILED,
+          `bwrap could not set up the PID namespace (exit ${code})`,
+        );
+    });
   });
 }
 

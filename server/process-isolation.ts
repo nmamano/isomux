@@ -8,6 +8,7 @@
 // mode), so it tests the same user and the same bwrap as the agents.
 
 import { readdirSync, readFileSync } from "fs";
+import type { Readable } from "stream";
 import type { RunOptions, RunResult } from "./agent-host.ts";
 import type { ProcessIsolationReason } from "../shared/types.ts";
 
@@ -209,6 +210,22 @@ export function isolatedArgv(
     "--",
     ...argv,
   ];
+}
+
+// bwrap's JSON status from the stream on its status fd, complete: resolves
+// when the stream ends. A child's "close" can come before the last chunk of
+// an extra pipe, so the status is read here, not at "close".
+export function readIsolationStatus(stream: Readable | null): Promise<string> {
+  if (!stream) return Promise.resolve("");
+  let status = "";
+  stream.setEncoding("utf8");
+  stream.on("data", (chunk: string) => (status += chunk));
+  return new Promise((resolve) => {
+    const done = () => resolve(status);
+    stream.once("end", done);
+    stream.once("close", done);
+    stream.once("error", done);
+  });
 }
 
 // Whether bwrap's JSON status says the command ran and exited. Without that
