@@ -68,6 +68,6 @@ Fixed in task 864e01b1: the transport picks the input id itself (`id` on the pro
 
 ## What it leaves out
 
-Other agents' turns on the shared server (only whether one runs), subagent sessions, the next turn after a failed one and its cancel of the failed input, deadlines and their values, and OpenCode internals beyond A1-A9.
+Other agents' turns on the shared server (only whether one runs), a dropped event stream that the transport opens again on the same server (a drop never marks the server and never sends the prompt again), subagent sessions, the next turn after a failed one and its cancel of the failed input, deadlines and their values, and OpenCode internals beyond A1-A9.
 
 The OpenCode 2.4.4 sources of A5-A8 are in its bundled server (`node_modules/@opencode/cli-linux-x64/bin/opencode`, read with `strings`).

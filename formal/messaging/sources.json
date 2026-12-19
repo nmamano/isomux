@@ -17,7 +17,7 @@
     {
       "path": "server/discord/replies.ts",
       "symbols": {
-        "createDiscordReplies": "f0694c3c582adbf0afe3fa30a6674d8ebd2cf37c6c3a5f310e58154f162d7154",
+        "createDiscordReplies": "3260d155d0c0b9222bf4a99dbe51a2adc857d8424899f123f4d00a42056dc655",
         "placeOf": "b8bbe4a9c60a05e1f462aead0594703941fdc2c52c5d90f6ebb2185015887a1e"
       }
     },
@@ -48,7 +48,7 @@
     {
       "path": "server/telegram/replies.ts",
       "symbols": {
-        "createTelegramReplies": "9207a2670231de5072938417e6113c7ef82a8622d3b65a38fe0867b9d1563433"
+        "createTelegramReplies": "3851384e6f5216414fcd0f271c35ffd2f3f5a809bf3bd6edb46298477ad594d2"
       }
     },
     {

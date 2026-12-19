@@ -76,14 +76,14 @@
     {
       "path": "server/routes/handlers/conversation.ts",
       "symbols": {
-        "conversationHandlers": "247f5c70dddb3d95d5d6d949b66c16825c4c98223f37e9435c6e1d96ac45e3b8"
+        "conversationHandlers": "22b63b92e088c7ebac9d74cc6f25663e50112dfe8af5990b60cd45c5a4c157b5"
       }
     },
     {
       "path": "server/agent-manager.ts",
       "symbols": {
         "createAgentManager.sendMessage": "5f23867e190df5646c643ee5d6aa7be4d7eb88d28f9b7f6f6975c59cd4b8543a",
-        "createAgentManager.sendMessageInner": "6766434c30f88ca1a0bf597f6a5aa9537987cc0cc8f940054899c0408155141b"
+        "createAgentManager.sendMessageInner": "744b5078bc855be5dc71d1592be8744eb7a9313b8ca1ef431b7088230407f33a"
       }
     },
     {

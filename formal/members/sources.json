@@ -4,7 +4,7 @@
       "path": "server/auth.ts",
       "symbols": {
         "mintInvite": "b55c3d84e8571b2a9fbcbc8abe262c45ee4d202e75eeb36d1d4b9f8ce8198d00",
-        "acceptInvite": "a3d046dc6f43c525db631301a4f728320a7569f0a61f064bce86ead9445cf7fd",
+        "acceptInvite": "49ec767c613a76107b1eadeaced391fa3c699629a3b0246cf5796e6ff63bb42c",
         "acceptRow": "6e88d2587b377578ea07c8f5abb3b8ccc089e5a896fd16ba67a549bb358b626f",
         "inviteCreatesMember": "9589ef11042dfaaa6a92159d4d78737a55ca53e1e3cfd53a48b31fb3a022c843",
         "inviteTarget": "8adebaf97db70dcb4c9df4cd8b487fe7da0968108dd718873ebc744f5b9bc18f",
@@ -33,7 +33,7 @@
     {
       "path": "server/office-users-routes.ts",
       "symbols": {
-        "createUsersRoutes": "f77e2fd06af3a5b3a070fb632057f7c5b2171ccf198bfcf3c4c54f547158bc66"
+        "createUsersRoutes": "67729809fca77cda50c6ba9beddd1f6e652f594d49b6c35d9005d638e6abd3d0"
       }
     },
     {

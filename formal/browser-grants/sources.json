@@ -49,7 +49,7 @@
     {
       "path": "server/browser-extension-session.ts",
       "symbols": {
-        "ExtensionBrowserSessions.extensionAction": "c3d7cd77ef33a5d3a96d7a52bae38bea2f36f807899a96509cf9906a11669405"
+        "ExtensionBrowserSessions.extensionAction": "8ec2b518998d99bb928f13e1e15cba47ec1305f3f000b20062aa7785a33056e3"
       }
     }
   ]

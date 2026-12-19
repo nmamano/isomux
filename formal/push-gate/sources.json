@@ -1,6 +1,6 @@
 {
   "repo": "isomux-loop",
-  "recordedAt": "de7bbd0b95f01fd0aba5fc507bb13a13d44df811",
+  "recordedAt": "ab95c4ce643cb3a5833837edac1060b06f22ba81",
   "sources": [
     {
       "path": "src/signoff.ts",
@@ -20,7 +20,7 @@
         "SignoffStore.undo": "f26d6f9275572abc5a6894a4758d6d15f4590b50138f2d487e129f6999c41e67",
         "SignoffStore.revertText": "bb564b9ee6d9b662e3c198e2928c5d0e3bb1f02d482bc9ed2b914acadceb8bb7",
         "SignoffStore.reverted": "eba43f3b1c7bd5417e489ff6a72bac66f1095c361bb2288687a8ce8ce9dd9078",
-        "SignoffStore.pushCheck": "dc32baf489d0b058afad246503a7d977501c3f65ff702fbd3558672bb4f17247",
+        "SignoffStore.pushCheck": "af7876c03a09d589ea5f88f12a18f6786afb2d3302c3d0ad56dde6b87f2f74cc",
         "SignoffStore.pushStart": "18429553e1a5456233a5f439d436a952a3686b7cdcdcb9b2ed8c2567d9333971",
         "SignoffStore.pushed": "40bfbaa4243255906a87581795d77c6ddfbac3b107381579b433dfb2b22eb0ba",
         "SignoffStore.pushEnd": "e70e4f09f300f02a1c72f96a513a42c4cfe2bb4fdf6d2da19656d03809f96c32",

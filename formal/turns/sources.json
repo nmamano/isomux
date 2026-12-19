@@ -24,7 +24,7 @@
         "createAgentManager.recoverRequeueInError": "b3502235a510149d2705d5c67487d10166f3e631e1d0ae455a1a016b8d0f7c01",
         "createAgentManager.releaseForEnvNow": "1fd87c1d0b52b91d7cb35166384d96675281489537328bb5903309dd96b1192e",
         "createAgentManager.requestFlush": "a5ef68e495c6b1ef5a53a3180b044d08bcabf2f15c9d233723453d1b5da16190",
-        "createAgentManager.resumeIdOrDrop": "da4fb16802ea04cbec9ba41c401f684a4adbdf0d94a41aef251243f561b4544f",
+        "createAgentManager.resumeIdOrDrop": "1ab3eb33d71330683354a974ba77251a0a4f941b0f450bb62681c92df942353a",
         "createAgentManager.sweepStuckFlushes": "65b990903c4727fc11aea0d3e11cbfde7de55d358082af303c2463e9114fcb12",
         "createAgentManager.tryHotAbort": "a229e9d918b29f8b877657d38f0035230a2da96bf1a35c884b2611d8439c2561",
         "createAgentManager.updateState": "2f2d9f163aff0515f0d0cdd07c49e552a2fa020d080c8e79bbc3b8f63651c203"
@@ -68,7 +68,7 @@
     {
       "path": "server/agent-restore.ts",
       "symbols": {
-        "createAgentRestore.restoreOrReviveAgent": "39ddae1aecff5e300d79d266ab53f1673d1b8a9d19b78ed42f276bbe5e8d695c"
+        "createAgentRestore.restoreOrReviveAgent": "3ce6f5eff75e51e374caac62cc6176dca380fe5f45214f8d8f13658f05778a97"
       }
     },
     {

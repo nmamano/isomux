@@ -381,6 +381,7 @@ Expire(id) ==
 
 \* acceptInvite on a sign-in link, in one auth mutex link: live, not
 \* expired, its member's record exists, the role at mint is the live role.
+\* An email row is refused here: it signs in only through its code.
 Accept(id) ==
   /\ On("links") /\ Ext
   /\ \E w \in links :

@@ -9,7 +9,7 @@
     {
       "path": "server/backup.ts",
       "symbols": {
-        "runBackup": "ef6278ebf3cf4aac5e84552b613b9b99c495d07cbd9ccf761d4a1af37f98a6c3"
+        "runBackup": "1c4d73d9bbe869c43a8960eefae9aac7b5a86786cac48c04e97adf59fb65d047"
       }
     },
     {
@@ -33,13 +33,13 @@
     },
     {
       "path": "internal-docs/backup-restore.md",
-      "file": "6352f5a6d296ad0d46db2cc466ec7cbd9ae6f0feeedc22bbc8978d5ba3cd330c"
+      "file": "36e764246c6ad8c1844993111768be065bfeaf3ece46ad5174003fcec322ecfb"
     },
     {
       "path": "server/office-users-routes.ts",
       "symbols": {
         "archivedConnectionsOf": "6f6676039bfd97ca6489877cd808868603cb825a5a2c210c8db31da20ea99d96",
-        "createUsersRoutes": "f77e2fd06af3a5b3a070fb632057f7c5b2171ccf198bfcf3c4c54f547158bc66"
+        "createUsersRoutes": "67729809fca77cda50c6ba9beddd1f6e652f594d49b6c35d9005d638e6abd3d0"
       }
     },
     {

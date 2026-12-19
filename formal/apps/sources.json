@@ -13,7 +13,7 @@
     {
       "path": "server/routes/handlers/apps.ts",
       "symbols": {
-        "appsHandlers": "e0a15299a4979988894c3093be0079d0e6fc9fa5521091caf1d368ca970b9fb5",
+        "appsHandlers": "730b6b9f8568f5b57d37795b0049adb9f664843aa6f19e94682864f9f9f6d187",
         "appTargetRefusal": "64f865ad4a56cd61f3fa4e4de156cb65091511588ec49bb5810fd9f807b5ae4b"
       }
     },
@@ -56,7 +56,7 @@
       "symbols": {
         "heirOwnerFor": "5148944b339d563d496290ede0af4da82549bc143e20f57472f92b74cde7b372",
         "passMemberRecordsToHeir": "3c678985586754e672384444d78ae620620b1cc0f2d09f25e0a7c7863716601d",
-        "createUsersRoutes.passMemberAppsToHeir": "53d429cedb0ee3eeca239125d5c40d78f1337299a04b509bd6c1597817ebecb4"
+        "createUsersRoutes.passMemberAppsToHeir": "9676cd4b91b905128c5f72c4497830eb89087e6e9c50b698254b479fc351669f"
       }
     },
     {

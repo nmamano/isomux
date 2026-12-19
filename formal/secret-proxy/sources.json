@@ -24,7 +24,7 @@
     },
     {
       "path": "shared/secret-hosts.ts",
-      "file": "5939c53d657229164d9dfabe5e9da54403b1e8f3e9e48dad1d1695891d5bb6f1"
+      "file": "76d71f20c1ac84098da924381cfe440ab6a9271795b6321d070c2cfe367a2348"
     },
     {
       "path": "server/routes/handlers/secrets.ts",
@@ -47,7 +47,7 @@
     {
       "path": "server/secret-store.ts",
       "symbols": {
-        "createSecretStore": "38841e5681af606efde282fed904667f41d8150f02c849904f10e51ed13ac421",
+        "createSecretStore": "7042efb0f39de1504872c64f660a759dc03ecf2138e114b57340c76bd112b0fe",
         "checkAppGrants": "a160dbe12ace47d3a3210b1bdfd4e450c10f42ae62091c51c591c251f25eea14",
         "hasValue": "cc80a5bed1a1970b5aef1cf75953a202c6c02af1ed4d7efb375404651c3fe71a"
       }

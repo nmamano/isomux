@@ -720,7 +720,10 @@ Delete ==
                    owner, creator, cmdBy, cache, olive, osid, booted, old,
                    downPending, recheck, restarts, rollbacks>>
 
-\* start (refuseAppThatMayNotRun) and stop.
+\* start (refuseAppThatMayNotRun) and stop. StartApp also stands for the
+\* boot start of an app whose record says it should run and that has no
+\* unit (startWantedAppsAtBoot, isomux-office.ts): its guard is the same
+\* appsMayRunFor, plus an owner with a member record.
 StartApp ==
     /\ Step /\ ex /\ ~running /\ MayRunFor(owner)
     /\ running' = TRUE /\ last' = NoEvent /\ Bump
@@ -914,7 +917,8 @@ SetRooms(u, rs) ==
 \* users delete (office-users-routes.ts): live agents pass to the heir O
 \* with the apps they made (transferAgentManager), killed agents pass too
 \* (reassignKilledAgents); an app no live agent of the member made passes
-\* stopped (passMemberAppsToHeir: stop, then the owner; a throw leaves it
+\* stopped (passMemberAppsToHeir: stop, clear the run intent, then the
+\* owner; a throw leaves it
 \* with the member); the record goes, and an app still the member's stops
 \* (stopAppsThatMayNotRun); the member's office sessions end
 \* (evictSessionsForUserId, bug noEvict).
