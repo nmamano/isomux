@@ -222,22 +222,18 @@ describe("agent runner spawn", () => {
     }
   });
 
-  // Task 2abdc171 (GitHub #120): a Claude CLI started through a runner host
-  // gets the key step on the runner's side, as the runner's user: with a
-  // Claude sign-in in the config folder, a variable key leaves the CLI's env
-  // and a session's commands get it back from the env file.
+  // Task 2abdc171 (GitHub #120), task 36683fb5: a Claude CLI started through
+  // a runner host gets the key step on the runner's side, as the runner's
+  // user: a variable key leaves the CLI's env, with or without a Claude
+  // sign-in (this folder has none), and a session's commands get it back
+  // from the env file.
   // MUTANTS: the spawn handler ignores claudeKeys (the child sees the key);
-  // RunnerChild drops claudeKeys from the spawn frame.
+  // RunnerChild drops claudeKeys from the spawn frame; the step keeps the key
+  // in the engine when no sign-in exists.
   it("runs the Claude key step before the child starts", async () => {
     start();
     const config = join(dir, "claude");
     mkdirSync(config);
-    writeFileSync(
-      join(config, ".credentials.json"),
-      JSON.stringify({
-        claudeAiOauth: { refreshToken: "r", accessToken: "a" },
-      }),
-    );
     const envFile = join(dir, "agent-root", "claude-env", "agent-r.sh");
     const host = await RunnerAgentHost.connect(socketPath);
     const child = host.spawnChild(

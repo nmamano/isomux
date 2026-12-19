@@ -12,19 +12,18 @@ Sign in to a provider on the `Integrations` page, `Model providers` tab: on the 
 
 For CLI sign-in, the personal provider directory takes precedence. Provider selection variables still apply; a personal login does not disable office-wide Bedrock or Vertex settings.
 
-Add provider API keys on the `Integrations` page, `Variables` tab, Personal card:
+To run Claude agents on an Anthropic API key, select `Use an API key` on the Claude card of the `Model providers` tab, Personal or Office-wide. A personal key applies to the agents you spawn; the office-wide key applies to agents of members who have no personal Claude sign-in or key.
+
+Add other provider API keys on the `Integrations` page, `Variables` tab, Personal card:
 
 ```text
-ANTHROPIC_API_KEY=sk-ant-...
 OPENAI_API_KEY=sk-...
 OPENCODE_API_KEY=sk-...
 ```
 
 The OpenCode section of the `Model providers` tab also sets `OPENCODE_API_KEY`.
 
-Claude and Codex agents sign in with `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` only when the sign-in they use, personal or office-wide, is not connected. Otherwise the key reaches only the agents' shell commands, and the subscription pays. The `Model providers` tab shows when agents use the key and where it comes from.
-
-To bill Claude agents to an API key next to a subscription, select `Use an API key` on the Claude card of the `Model providers` tab, Personal or Office-wide. A personal key applies to the agents you spawn; the office-wide key applies to agents of members who have no personal Claude sign-in or key.
+Codex agents sign in with `OPENAI_API_KEY` only when the Codex sign-in they use, personal or office-wide, is not connected. The `Model providers` tab shows when they do. A key in Variables reaches the agents' shell commands.
 
 Isomux stores personal and office-wide variables in managed files under `~/.isomux/`. Personal variables override office-wide variables. Other per-user variables work the same way: for example, each member can set `GH_TOKEN` so their agents use their own GitHub credentials.
 

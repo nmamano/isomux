@@ -1007,7 +1007,9 @@ describe("subscription usage shared by the agents of one account", () => {
     });
   });
 
-  it("another config directory or another API key is another account", async () => {
+  // A variable API key is no account of its own: it reaches only the
+  // commands (task 36683fb5). An OAuth token in the env is one.
+  it("another config directory or another sign-in token is another account", async () => {
     const b = scriptedBackend();
     const mgr = makeManager(b.fake);
     const shared = accountDir();
@@ -1016,9 +1018,9 @@ describe("subscription usage shared by the agents of one account", () => {
     useAccount(accountDir());
     const otherDir = await spawn(mgr);
     await runTurn(mgr, otherDir.id, "other directory");
-    useAccount(shared, { ANTHROPIC_API_KEY: "sk-other-account" });
+    useAccount(shared, { CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-other" });
     const otherKey = await spawn(mgr);
-    await runTurn(mgr, otherKey.id, "same directory, API key");
+    await runTurn(mgr, otherKey.id, "same directory, OAuth token");
 
     useAccount(shared);
     const taker = await spawn(mgr);

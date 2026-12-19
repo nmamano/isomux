@@ -67,7 +67,8 @@ it("says on the Secrets tab that model keys go in Variables, with a way there", 
   const view = await open();
   await tab(view, "secrets");
   const note = view.container.querySelector("[data-secrets-model-keys]")!;
-  expect(dataChips(note)).toEqual(["ANTHROPIC_API_KEY"]);
+  // One model key name as the example; which one is copy.
+  expect(dataChips(note)).toEqual([expect.stringMatching(/^[A-Z]+_API_KEY$/)]);
   await click(note.querySelector("[data-go-variables]"));
   expect(selected(view)).toBe("variables");
 });

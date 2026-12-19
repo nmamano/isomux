@@ -18,8 +18,9 @@
 //
 // Auth prerequisites (the suite runs under a temp ISOMUX_HOME via the test
 // preload, so provider auth must come from the ambient env, not ~/.isomux):
-//   - Claude: a logged-in `claude` (~/.claude/.credentials.json) or
-//     ANTHROPIC_API_KEY in the shell env.
+//   - Claude: a logged-in `claude` (~/.claude/.credentials.json). An
+//     ANTHROPIC_API_KEY in the shell env reaches only the agent's commands,
+//     never the engine (server/backends/claude/engine-env.ts).
 //   - Codex: a signed-in Codex home (server/test-support/live-codex-signin.ts:
 //     ISOMUX_TEST_CODEX_AUTH_HOME, else the inherited CODEX_HOME, else the
 //     office's codex-home), or OPENAI_API_KEY in the shell env. Codex runs in

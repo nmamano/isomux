@@ -16,10 +16,7 @@ import { delimiter, join } from "path";
 import { CLAUDE_NATIVE_BIN } from "../engine-binaries.ts";
 import { officeAgentHost } from "../agent-host.ts";
 import { hostForEnv, isMemberEnv, refuseMemberEnv } from "../member-hosts.ts";
-import {
-  CLAUDE_PROVIDER_KEY_ENV,
-  setClaudeAuthStatusRunner,
-} from "./claude/engine-env.ts";
+import { claudeEngineEnv } from "./claude/engine-env.ts";
 import {
   FAMILY_TO_MODEL,
   CLAUDE_CLOUD_MODEL_DEFAULTS,
@@ -55,10 +52,13 @@ export function isClaudeCodeInstalled(env?: {
 // even when its external credentials have expired, just like an API key.
 // Any of these is enough:
 //   1. ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_AUTH_TOKEN in
-//      the agent's effective env - the SDK documents all three as auth that
-//      bypasses the credentials file entirely. Caller passes the agent's
-//      resolved env (process.env + office variables + managed personal variables, in
-//      override order); defaults to process.env if no env supplied.
+//      the env the engine starts on - the SDK documents all three as auth
+//      that bypasses the credentials file entirely. Caller passes the agent's
+//      resolved env (process.env + office variables + managed personal
+//      variables, in override order); defaults to process.env if no env
+//      supplied. The engine gets a model key only from the Model providers
+//      page or behind a base URL (engine-env.ts): a variable key alone is no
+//      login.
 //   2. `<CLAUDE_CONFIG_DIR>/.credentials.json` exists, falling back to
 //      `~/.claude/.credentials.json` when CLAUDE_CONFIG_DIR is blank.
 //   3. Bedrock or Vertex selected in the effective environment.
@@ -81,12 +81,12 @@ export function isClaudeCodeAuthenticated(env?: {
 }
 
 function claudeEnvSignedIn(env: { [key: string]: string | undefined }) {
+  const engine = claudeEngineEnv(env).engine;
   return Boolean(
-    isClaudeCloudSelected(env) ||
-    env[CLAUDE_PROVIDER_KEY_ENV] ||
-    env.ANTHROPIC_API_KEY ||
-    env.CLAUDE_CODE_OAUTH_TOKEN ||
-    env.ANTHROPIC_AUTH_TOKEN,
+    isClaudeCloudSelected(engine) ||
+    engine.ANTHROPIC_API_KEY ||
+    engine.CLAUDE_CODE_OAUTH_TOKEN ||
+    engine.ANTHROPIC_AUTH_TOKEN,
   );
 }
 
@@ -338,9 +338,6 @@ export async function runClaudeAuthStatus(
   }
 }
 
-// The macOS Keychain verdict of the Claude key move asks the CLI through it.
-setClaudeAuthStatusRunner((env) => runClaudeAuthStatus(env));
-
 // Never rejects: a probe that fails, times out or prints something unexpected
 // is "unknown", which callers must not treat as signed out.
 export function claudeSignInState(
@@ -352,8 +349,11 @@ export function claudeSignInState(
       (signedIn) => (signedIn ? "signed_in" : "signed_out"),
       () => "unknown" as const,
     );
-  const effective = env ?? officeAgentHost().baseEnv();
-  if (isClaudeCodeAuthenticated(effective)) return Promise.resolve("signed_in");
+  const given = env ?? officeAgentHost().baseEnv();
+  if (isClaudeCodeAuthenticated(given)) return Promise.resolve("signed_in");
+  // The CLI is asked on the env the engine starts on: with a variable key in
+  // its env, it would report the key as a sign-in.
+  const effective = claudeEngineEnv(given).engine;
   if ((deps.platform ?? process.platform) !== "darwin")
     return Promise.resolve("signed_out");
   const now = deps.now ?? Date.now;

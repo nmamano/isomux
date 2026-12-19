@@ -44,7 +44,7 @@ export function noLimitFromEnv(
   provider: ProviderAccountProvider,
   env: Env,
 ): boolean {
-  // A Claude key the CLI does not get (beside a sign-in) bills nothing.
+  // A Claude key the CLI does not get (no base URL) bills nothing.
   const engine = provider === "claude" ? claudeEngineEnvForReaders(env) : env;
   return NO_LIMIT_VARIABLES[provider].some((name) =>
     CLOUD_FLAGS.has(name) ? cloudFlag(engine[name]) : !!engine[name]?.trim(),

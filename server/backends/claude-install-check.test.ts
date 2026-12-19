@@ -20,6 +20,7 @@ import {
   type ClaudeSignInState,
 } from "./claude-install-check.ts";
 import { FAMILY_TO_MODEL } from "../../shared/types.ts";
+import { CLAUDE_PROVIDER_KEY_ENV } from "./claude/engine-env.ts";
 
 const roots: string[] = [];
 
@@ -51,13 +52,29 @@ describe("Claude Code effective-environment probes", () => {
     });
   }
 
-  for (const token of ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"]) {
+  for (const token of ["CLAUDE_CODE_OAUTH_TOKEN", CLAUDE_PROVIDER_KEY_ENV]) {
     it(`counts ${token} as a login without a credentials file`, () => {
       const env = { CLAUDE_CONFIG_DIR: tempDir(), ANTHROPIC_API_KEY: "" };
       expect(isClaudeCodeAuthenticated({ ...env, [token]: "token" })).toBe(
         true,
       );
       expect(isClaudeCodeAuthenticated({ ...env, [token]: "" })).toBe(false);
+    });
+  }
+
+  // Task 36683fb5: a model key in a variable (or the server's env) reaches
+  // only the agent's commands, so it signs nothing in. Behind a base URL the
+  // engine keeps it, and it is a login.
+  for (const name of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]) {
+    it(`does not count a ${name} variable as a login, unless a base URL keeps it in the engine`, () => {
+      const env = { CLAUDE_CONFIG_DIR: tempDir(), [name]: "sk-ant-variable" };
+      expect(isClaudeCodeAuthenticated(env)).toBe(false);
+      expect(
+        isClaudeCodeAuthenticated({
+          ...env,
+          ANTHROPIC_BASE_URL: "https://proxy.example.test",
+        }),
+      ).toBe(true);
     });
   }
 });
@@ -219,6 +236,22 @@ describe("Claude sign-in state", () => {
     p.advance(1_000);
     expect(await claudeSignInState(env, p.deps)).toBe("signed_in");
     expect(p.calls).toHaveLength(2);
+  });
+
+  // With the key in its env the CLI reports the key as a sign-in; the
+  // engine never gets it, so the CLI is asked without it.
+  it("on macOS, a variable key alone is no sign-in: the CLI is asked without it", async () => {
+    const p = probe(["signed_out"]);
+    const env = {
+      CLAUDE_CONFIG_DIR: tempDir(),
+      ANTHROPIC_API_KEY: "sk-ant-variable",
+      ANTHROPIC_AUTH_TOKEN: "variable-token",
+    };
+    expect(await claudeSignInState(env, p.deps)).toBe("signed_out");
+    expect(p.calls).toHaveLength(1);
+    expect(p.calls[0].CLAUDE_CONFIG_DIR).toBe(env.CLAUDE_CONFIG_DIR);
+    expect(p.calls[0].ANTHROPIC_API_KEY).toBeUndefined();
+    expect(p.calls[0].ANTHROPIC_AUTH_TOKEN).toBeUndefined();
   });
 
   it("does not share an answer between environments that share a config dir", async () => {

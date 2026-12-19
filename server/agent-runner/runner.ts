@@ -618,7 +618,8 @@ function handleRequest(
           ),
         }
       : undefined;
-    // A Claude CLI: the key step on this runner's files, as its user.
+    // A Claude CLI: the key step, as this runner's user (it writes the env
+    // file).
     let childEnv: Record<string, string | undefined> = fullEnv ?? {
       ...process.env,
       ...env,

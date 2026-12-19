@@ -1463,8 +1463,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Use letters, digits and underscores for the name, and do not start with a digit.",
   "settings.secrets.error.reservedName":
     "The office sets this name itself. Choose another name.",
-  "settings.secrets.error.modelKey":
-    "Model API keys go in Variables: agents cannot sign in with a secret.",
+  "settings.secrets.error.modelKey": "Model API keys go in Variables.",
   "settings.secrets.error.value":
     "The value must be 8 characters to 16 KiB of printable ASCII, with no space at either end.",
   "settings.secrets.error.hosts":
@@ -1813,7 +1812,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.secretsHonesty":
     "Isomux blocks agents from reading saved secrets, but this office has no hard wall between agents and its files or apps.",
   "integrations.secrets.modelKeys":
-    "Model API keys such as <code>ANTHROPIC_API_KEY</code> go in <link>Variables</link>, not here: Isomux never sends a secret to a model provider.",
+    "Model API keys such as <code>OPENAI_API_KEY</code> go in <link>Variables</link>, not here: Isomux never sends a secret to a model provider.",
   "integrations.office": "Office-wide",
   "integrations.officeWho": "Every agent in the office",
   "integrations.officeWhoMember":
@@ -1850,7 +1849,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Want support for a different messaging app?",
   "integrations.requestSupport.button": "Request it",
   "integrations.providers.apiKeys":
-    "A model key in <link>Variables</link>, such as <code>ANTHROPIC_API_KEY</code> or <code>OPENAI_API_KEY</code>, reaches your agents' commands. Claude and Codex agents sign in with it only when no sign-in is connected. To have Claude agents pay with an API key, select “Use an API key” on the Claude card.",
+    "A model key in <link>Variables</link>, such as <code>ANTHROPIC_API_KEY</code> or <code>OPENAI_API_KEY</code>, reaches your agents' commands. With no Codex sign-in, Codex agents sign in with <code>OPENAI_API_KEY</code>. To have Claude agents pay with an API key, select “Use an API key” on the Claude card.",
   "integrations.status.connected": "Connected",
   "integrations.status.pending": "Pending",
   "integrations.status.needsAuth": "Needs sign-in",
@@ -2005,7 +2004,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "New stand-in for the office-wide {name}",
   "integrations.variables.empty": "No variables.",
   "integrations.variables.modelKeys":
-    "Model API keys such as <code>ANTHROPIC_API_KEY</code> go here, not in Secrets: Isomux never sends a secret to a model provider.",
+    "Model API keys such as <code>OPENAI_API_KEY</code> go here, not in Secrets: Isomux never sends a secret to a model provider. To have Claude agents pay with an API key, select “Use an API key” on the Claude card in Model providers.",
   "integrations.variables.looksLikeKey":
     "Agents can read a variable's value. If no agent needs the raw value, save this as a secret instead.",
   "integrations.variables.exists": "A variable with this name exists.",
@@ -4836,7 +4835,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "systemEntries.loginInstructions.generic":
     "Open Integrations → Model providers to sign in, then `/clear`.",
   "systemEntries.loginInstructions.claude":
-    "Sign in to Claude in Integrations → Model providers, then `/clear`.\n\nAlternative: add `ANTHROPIC_API_KEY` on the Integrations page (Variables tab), then `/clear`.",
+    "Sign in to Claude in Integrations → Model providers, then `/clear`.\n\nAlternative: select “Use an API key” on the Claude card there, then `/clear`.",
   "systemEntries.loginInstructions.claudeSignedIn":
     "Claude Code is signed in. Type `/clear` to refresh this agent's session and pick up the new auth.",
   "systemEntries.loginInstructions.codex":

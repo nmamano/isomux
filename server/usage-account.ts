@@ -46,7 +46,7 @@ export function usageAccountKey(
   env: Record<string, string | undefined>,
 ): string | null {
   if (agentType !== "claude" && agentType !== "codex") return null;
-  // A Claude key the CLI does not get (beside a sign-in) is not the account.
+  // A Claude key the CLI does not get (no base URL) is not the account.
   const engine = agentType === "claude" ? claudeEngineEnvForReaders(env) : env;
   const auth = AUTH_VARIABLES[agentType].map((name) => [
     name,

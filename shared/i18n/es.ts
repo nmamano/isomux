@@ -1498,7 +1498,7 @@ Cosas que puedes hacer por él:
   "settings.secrets.error.reservedName":
     "La oficina define este nombre por sí misma. Elige otro nombre.",
   "settings.secrets.error.modelKey":
-    "Las claves de API de modelos van en Variables: los agentes no pueden iniciar sesión con un secreto.",
+    "Las claves de API de modelos van en Variables.",
   "settings.secrets.error.value":
     "El valor debe tener entre 8 caracteres y 16 KiB de ASCII imprimible, sin espacios al principio ni al final.",
   "settings.secrets.error.hosts":
@@ -1856,7 +1856,7 @@ Cosas que puedes hacer por él:
   "integrations.secretsHonesty":
     "Isomux impide que los agentes lean los secretos guardados, pero esta oficina no tiene un muro firme entre los agentes y sus archivos o apps.",
   "integrations.secrets.modelKeys":
-    "Las claves de API de modelos, como <code>ANTHROPIC_API_KEY</code>, van en <link>Variables</link>, no aquí: Isomux nunca envía un secreto a un proveedor de modelos.",
+    "Las claves de API de modelos, como <code>OPENAI_API_KEY</code>, van en <link>Variables</link>, no aquí: Isomux nunca envía un secreto a un proveedor de modelos.",
   "integrations.office": "De toda la oficina",
   "integrations.officeWho": "Todos los agentes de la oficina",
   "integrations.officeWhoMember":
@@ -1893,7 +1893,7 @@ Cosas que puedes hacer por él:
     "¿Quieres soporte para otra app de mensajería?",
   "integrations.requestSupport.button": "Solicitarlo",
   "integrations.providers.apiKeys":
-    "Una clave de modelo en <link>Variables</link>, como <code>ANTHROPIC_API_KEY</code> u <code>OPENAI_API_KEY</code>, llega a los comandos de tus agentes. Los agentes de Claude y Codex inician sesión con ella solo si no hay ninguna sesión conectada. Para que los agentes de Claude paguen con una clave de API, selecciona «Usar una clave de API» en la tarjeta de Claude.",
+    "Una clave de modelo en <link>Variables</link>, como <code>ANTHROPIC_API_KEY</code> u <code>OPENAI_API_KEY</code>, llega a los comandos de tus agentes. Sin una sesión de Codex, los agentes de Codex inician sesión con <code>OPENAI_API_KEY</code>. Para que los agentes de Claude paguen con una clave de API, selecciona «Usar una clave de API» en la tarjeta de Claude.",
   "integrations.status.connected": "Conectado",
   "integrations.status.pending": "Pendiente",
   "integrations.status.needsAuth": "Requiere inicio de sesión",
@@ -2057,7 +2057,7 @@ Cosas que puedes hacer por él:
     "Nuevo sustituto para {name} de toda la oficina",
   "integrations.variables.empty": "No hay variables.",
   "integrations.variables.modelKeys":
-    "Las claves de API de modelos, como <code>ANTHROPIC_API_KEY</code>, van aquí, no en Secretos: Isomux nunca envía un secreto a un proveedor de modelos.",
+    "Las claves de API de modelos, como <code>OPENAI_API_KEY</code>, van aquí, no en Secretos: Isomux nunca envía un secreto a un proveedor de modelos. Para que los agentes de Claude paguen con una clave de API, selecciona «Usar una clave de API» en la tarjeta de Claude de Proveedores de modelos.",
   "integrations.variables.looksLikeKey":
     "Los agentes pueden leer el valor de una variable. Si ningún agente necesita el valor real, guárdalo como secreto.",
   "integrations.variables.exists": "Ya existe una variable con este nombre.",
@@ -4958,7 +4958,7 @@ Cosas que puedes hacer por él:
   "systemEntries.loginInstructions.generic":
     "Abre Integraciones → Proveedores de modelos para iniciar sesión y luego usa `/clear`.",
   "systemEntries.loginInstructions.claude":
-    "Inicia sesión en Claude en Integraciones → Proveedores de modelos y luego usa `/clear`.\n\nAlternativa: añade `ANTHROPIC_API_KEY` en la página Integraciones (pestaña Variables) y luego usa `/clear`.",
+    "Inicia sesión en Claude en Integraciones → Proveedores de modelos y luego usa `/clear`.\n\nAlternativa: selecciona «Usar una clave de API» en la tarjeta de Claude y luego usa `/clear`.",
   "systemEntries.loginInstructions.claudeSignedIn":
     "Claude Code tiene la sesión iniciada. Escribe `/clear` para renovar la sesión de este agente y aplicar la nueva autenticación.",
   "systemEntries.loginInstructions.codex":

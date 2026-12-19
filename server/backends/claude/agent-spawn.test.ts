@@ -73,11 +73,12 @@ describe("withAgentSpawn on the local host", () => {
   });
 });
 
-// Task 2abdc171 (GitHub #120): every Claude CLI start goes through
-// withAgentSpawn, and there the key a member saved as a variable leaves the
-// engine env while the agent's config folder holds a Claude sign-in. On the
-// local host the step runs in process; a runner host runs it on its own side,
-// so the server passes the env through with the step.
+// Task 2abdc171 (GitHub #120), task 36683fb5: every Claude CLI start goes
+// through withAgentSpawn, and there the key a member saved as a variable
+// leaves the engine env, with or without a Claude sign-in in the agent's
+// config folder. On the local host the step runs in process; a runner host
+// runs it on its own side, so the server passes the env through with the
+// step.
 describe("withAgentSpawn and a variable Claude key", () => {
   const KEY = "sk-ant-api03-variable";
   let dir: string | null = null;
@@ -114,6 +115,8 @@ describe("withAgentSpawn and a variable Claude key", () => {
 
   it("a session on the local host gets the key back through its env file", () => {
     const env = signedInEnv();
+    // No Claude sign-in in the folder: the key still leaves the engine.
+    rmSync(join(env.CLAUDE_CONFIG_DIR, ".credentials.json"));
     const envFile = claudeEnvFilePath(join(dir!, "agent-root"), "agent-a1");
     for (const isolate of [false, true]) {
       const options = withAgentSpawn(

@@ -1334,8 +1334,7 @@ export const zh: Catalog = {
     "名称只能使用字母、数字和下划线，且不能以数字开头。",
   "settings.secrets.error.reservedName":
     "办公室会自行设置此名称。请换一个名称。",
-  "settings.secrets.error.modelKey":
-    "模型 API 密钥放在「变量」中：智能体无法用密钥登录。",
+  "settings.secrets.error.modelKey": "模型 API 密钥放在「变量」中。",
   "settings.secrets.error.value":
     "值必须是 8 个字符到 16 KiB 的可打印 ASCII 字符，首尾不能有空格。",
   "settings.secrets.error.hosts":
@@ -1652,7 +1651,7 @@ export const zh: Catalog = {
   "integrations.secretsHonesty":
     "Isomux 会阻止智能体读取已保存的密钥，但本办公室在智能体与其文件或应用之间没有严格隔离。",
   "integrations.secrets.modelKeys":
-    "<code>ANTHROPIC_API_KEY</code> 等模型 API 密钥放在<link>变量</link>中，而不是这里：Isomux 从不把密钥发送给模型提供商。",
+    "<code>OPENAI_API_KEY</code> 等模型 API 密钥放在<link>变量</link>中，而不是这里：Isomux 从不把密钥发送给模型提供商。",
   "integrations.office": "办公室通用",
   "integrations.officeWho": "办公室中的所有智能体",
   "integrations.officeWhoMember":
@@ -1685,7 +1684,7 @@ export const zh: Catalog = {
   "integrations.requestSupport.messaging": "想要支持其他消息应用？",
   "integrations.requestSupport.button": "提出请求",
   "integrations.providers.apiKeys":
-    "<link>变量</link>中的模型密钥（如 <code>ANTHROPIC_API_KEY</code> 或 <code>OPENAI_API_KEY</code>）会传给你的智能体运行的命令。只有在没有连接任何登录时，Claude 和 Codex 智能体才会用它登录。如需让 Claude 智能体用 API 密钥付费，请在 Claude 卡片上选择“使用 API 密钥”。",
+    "<link>变量</link>中的模型密钥（如 <code>ANTHROPIC_API_KEY</code> 或 <code>OPENAI_API_KEY</code>）会传给你的智能体运行的命令。没有 Codex 登录时，Codex 智能体会用 <code>OPENAI_API_KEY</code> 登录。如需让 Claude 智能体用 API 密钥付费，请在 Claude 卡片上选择“使用 API 密钥”。",
   "integrations.status.connected": "已连接",
   "integrations.status.pending": "等待中",
   "integrations.status.needsAuth": "需要登录",
@@ -1831,7 +1830,7 @@ export const zh: Catalog = {
     "为办公室通用的 {name} 生成新占位值",
   "integrations.variables.empty": "没有变量。",
   "integrations.variables.modelKeys":
-    "<code>ANTHROPIC_API_KEY</code> 等模型 API 密钥放在这里，而不是“密钥”中：Isomux 从不把密钥发送给模型提供商。",
+    "<code>OPENAI_API_KEY</code> 等模型 API 密钥放在这里，而不是“密钥”中：Isomux 从不把密钥发送给模型提供商。如需让 Claude 智能体用 API 密钥付费，请在「模型提供商」的 Claude 卡片上选择“使用 API 密钥”。",
   "integrations.variables.looksLikeKey":
     "智能体可以读取变量的值。如果没有智能体需要原始值，请将其保存为密钥。",
   "integrations.variables.exists": "已有同名变量。",
@@ -4408,7 +4407,7 @@ export const zh: Catalog = {
   "systemEntries.loginInstructions.generic":
     "请在「集成 → 模型提供商」中登录，然后输入 `/clear`。",
   "systemEntries.loginInstructions.claude":
-    "请在「集成 → 模型提供商」中登录 Claude，然后输入 `/clear`。\n\n也可以在「集成」页面（「变量」标签页）添加 `ANTHROPIC_API_KEY`，然后输入 `/clear`。",
+    "请在「集成 → 模型提供商」中登录 Claude，然后输入 `/clear`。\n\n也可以在那里的 Claude 卡片上选择“使用 API 密钥”，然后输入 `/clear`。",
   "systemEntries.loginInstructions.claudeSignedIn":
     "Claude Code 已登录。输入 `/clear` 刷新此智能体的会话，以使用新的身份验证。",
   "systemEntries.loginInstructions.codex":

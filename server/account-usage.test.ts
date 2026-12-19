@@ -25,13 +25,15 @@ import type {
   AccountUsageRowWire,
 } from "../shared/contract-shapes.ts";
 import { userCapabilities } from "./policy/capabilities.ts";
+import { CLAUDE_PROVIDER_KEY_ENV } from "./backends/claude/engine-env.ts";
 
 const NOW = Date.parse("2026-11-19T12:00:00Z");
 const settled = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 describe("noLimitFromEnv", () => {
   // Claude config folders: one with no sign-in, one with a Claude sign-in
-  // (task 2abdc171: beside a sign-in, a variable key stays out of the CLI).
+  // (task 36683fb5: a variable key stays out of the CLI with or without a
+  // sign-in; only the Model providers key signs the engine in).
   const folders = mkdtempSync(join(tmpdir(), "no-limit-env-"));
   const out = join(folders, "out");
   const inside = join(folders, "in");
@@ -49,11 +51,13 @@ describe("noLimitFromEnv", () => {
     const cases: ["claude" | "codex", Record<string, string>, boolean][] = [
       ["claude", signedOut, false],
       ["claude", { ...signedOut, CLAUDE_CODE_OAUTH_TOKEN: "t" }, false],
-      ["claude", { ...signedOut, ANTHROPIC_API_KEY: "k" }, true],
-      ["claude", { ...signedOut, ANTHROPIC_AUTH_TOKEN: "k" }, true],
-      // Beside a Claude sign-in the key reaches only commands.
+      // A variable key reaches only commands, beside a sign-in or with none.
+      ["claude", { ...signedOut, ANTHROPIC_API_KEY: "k" }, false],
+      ["claude", { ...signedOut, ANTHROPIC_AUTH_TOKEN: "k" }, false],
       ["claude", { ...signedIn, ANTHROPIC_API_KEY: "k" }, false],
       ["claude", { ...signedIn, ANTHROPIC_AUTH_TOKEN: "k" }, false],
+      // The Model providers key is the engine's.
+      ["claude", { ...signedIn, [CLAUDE_PROVIDER_KEY_ENV]: "k" }, true],
       [
         "claude",
         {
@@ -375,10 +379,10 @@ describe("createAccountUsageService", () => {
     src(K.office, "claude", [{ kind: "office" }]),
     src(K.ana, "claude", [{ kind: "member", userId: "u1" }]),
     src(K.ben, "claude", [{ kind: "member", userId: "u2" }], {
-      // A folder with no Claude sign-in: the key is the engine's
-      // (task 2abdc171), whatever this box's own ~/.claude holds.
+      // The Model providers key: the engine signs in with it (task
+      // 2abdc171).
       CLAUDE_CONFIG_DIR: "/nonexistent/ben-claude",
-      ANTHROPIC_API_KEY: "sk-ben-secret",
+      [CLAUDE_PROVIDER_KEY_ENV]: "sk-ben-secret",
     }),
     src(K.cy, "codex", [{ kind: "member", userId: "u3" }]),
   ];

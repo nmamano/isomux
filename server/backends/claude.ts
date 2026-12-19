@@ -2843,8 +2843,9 @@ export function createClaudeBackend(
       // present, a macOS Keychain login, API key, or cloud provider selected),
       // the user can /clear a dead session - no walkthrough needed. Symmetric
       // with Codex's signed-in hint. The check honors the agent's merged
-      // env so managed ANTHROPIC_API_KEY counts as authed. An "unknown" answer
-      // gets the walkthrough below.
+      // env, as the engine gets it: a key from the Model providers page
+      // counts as authed, a variable key alone does not (engine-env.ts). An
+      // "unknown" answer gets the walkthrough below.
       if ((await claudeSignInState(opts?.env)) === "signed_in") {
         return {
           kind: "already_authed",

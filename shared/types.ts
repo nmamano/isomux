@@ -3056,8 +3056,8 @@ export interface ProviderAccountWire {
   accountLabel?: string;
   // The viewer's agents sign in with a model key from here: Codex with
   // OPENAI_API_KEY when their CODEX_HOME holds no stored sign-in, Claude with
-  // ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN when it reaches the CLI (no
-  // Claude sign-in in their folder). Absent: no key, or a sign-in wins.
+  // ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN when it reaches the CLI (behind
+  // a base URL). Absent: no key, or a sign-in wins.
   apiKeySource?: EnvVariableSource;
   // The variable name of that key.
   apiKeyName?: string;

@@ -955,8 +955,8 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
       return source === "member_provider_key" ? "individual" : "office";
     }
     if (provider !== "opencode") {
-      // A Claude key the engine leaves out (beside a sign-in) reaches only
-      // the agent's commands: it is not what the agent runs on.
+      // A Claude key the engine leaves out (no base URL) reaches only the
+      // agent's commands: it is not what the agent runs on.
       const keyOut = provider === "claude" && !claudeKeyInTurnEnv(managed);
       for (const name of CREDENTIAL_VARIABLES[provider]) {
         if (keyOut && CLAUDE_MOVED_NAMES.has(name)) continue;

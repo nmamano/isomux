@@ -673,11 +673,9 @@ import {
 import {
   isPersonalProviderActive,
   officePersonalProviderHome,
-  personalProviderHome,
   removePersonalProviderHomes,
   sweepPersonalProviderHomes,
 } from "./provider-homes.ts";
-import { refreshClaudeKeychainVerdict } from "./backends/claude/engine-env.ts";
 import {
   anyMemberOsUser,
   hasMemberOsUser,
@@ -7787,27 +7785,7 @@ function runBackgroundBoot(
   }
 
   agentsRestored = false;
-  const primeClaudeKeychainVerdicts = async (): Promise<void> => {
-    const envs: Array<Record<string, string | undefined>> = [];
-    try {
-      envs.push(buildOfficeEnv());
-    } catch {
-      // An env file waiting for import: the launch reports it.
-    }
-    for (const user of listUsers())
-      if (isPersonalProviderActive(user.id, "claude"))
-        envs.push({
-          ...officeAgentHost().baseEnv(),
-          CLAUDE_CONFIG_DIR: personalProviderHome(user.id, "claude"),
-        });
-    await Promise.all(envs.map((env) => refreshClaudeKeychainVerdict(env)));
-  };
   const restorePromise = (async () => {
-    // macOS: the Claude sign-in may be in the Keychain, which only the CLI
-    // reads. Its verdict decides whether a variable key reaches the engine
-    // (engine-env.ts), so it is asked before any session resumes, for the
-    // office folder and each personal one.
-    if (process.platform === "darwin") await primeClaudeKeychainVerdicts();
     const restored = await agentManager.restoreAgents({
       // An answer on its way when the server stopped (task 3d7c839e): its
       // ask closes when the agent's chat or queue has it, and is free again

@@ -1492,7 +1492,7 @@ Coses que pots fer per ell:
   "settings.secrets.error.reservedName":
     "L'oficina defineix aquest nom per si mateixa. Tria un altre nom.",
   "settings.secrets.error.modelKey":
-    "Les claus d'API de models van a Variables: els agents no poden iniciar la sessió amb un secret.",
+    "Les claus d'API de models van a Variables.",
   "settings.secrets.error.value":
     "El valor ha de tenir entre 8 caràcters i 16 KiB d'ASCII imprimible, sense espais al principi ni al final.",
   "settings.secrets.error.hosts":
@@ -1859,7 +1859,7 @@ Coses que pots fer per ell:
   "integrations.secretsHonesty":
     "Isomux impedeix que els agents llegeixin els secrets desats, però aquesta oficina no té cap mur ferm entre els agents i els seus fitxers o apps.",
   "integrations.secrets.modelKeys":
-    "Les claus d'API de models, com <code>ANTHROPIC_API_KEY</code>, van a <link>Variables</link>, no aquí: Isomux mai no envia un secret a un proveïdor de models.",
+    "Les claus d'API de models, com <code>OPENAI_API_KEY</code>, van a <link>Variables</link>, no aquí: Isomux mai no envia un secret a un proveïdor de models.",
   "integrations.office": "De tota l'oficina",
   "integrations.officeWho": "Tots els agents de l'oficina",
   "integrations.officeWhoMember":
@@ -1896,7 +1896,7 @@ Coses que pots fer per ell:
     "Vols suport per a una altra app de missatgeria?",
   "integrations.requestSupport.button": "Sol·licita-ho",
   "integrations.providers.apiKeys":
-    "Una clau de model a <link>Variables</link>, com ara <code>ANTHROPIC_API_KEY</code> o <code>OPENAI_API_KEY</code>, arriba a les ordres dels teus agents. Els agents de Claude i Codex hi inicien sessió només si no hi ha cap sessió connectada. Perquè els agents de Claude paguin amb una clau d'API, selecciona «Fer servir una clau d'API» a la targeta de Claude.",
+    "Una clau de model a <link>Variables</link>, com ara <code>ANTHROPIC_API_KEY</code> o <code>OPENAI_API_KEY</code>, arriba a les ordres dels teus agents. Sense una sessió de Codex, els agents de Codex inicien sessió amb <code>OPENAI_API_KEY</code>. Perquè els agents de Claude paguin amb una clau d'API, selecciona «Fer servir una clau d'API» a la targeta de Claude.",
   "integrations.status.connected": "Connectat",
   "integrations.status.pending": "Pendent",
   "integrations.status.needsAuth": "Cal iniciar la sessió",
@@ -2062,7 +2062,7 @@ Coses que pots fer per ell:
     "Nou substitut per a {name} de tota l'oficina",
   "integrations.variables.empty": "No hi ha variables.",
   "integrations.variables.modelKeys":
-    "Les claus d'API de models, com <code>ANTHROPIC_API_KEY</code>, van aquí, no a Secrets: Isomux mai no envia un secret a un proveïdor de models.",
+    "Les claus d'API de models, com <code>OPENAI_API_KEY</code>, van aquí, no a Secrets: Isomux mai no envia un secret a un proveïdor de models. Perquè els agents de Claude paguin amb una clau d'API, selecciona «Fer servir una clau d'API» a la targeta de Claude de Proveïdors de models.",
   "integrations.variables.looksLikeKey":
     "Els agents poden llegir el valor d'una variable. Si cap agent no necessita el valor real, desa'l com a secret.",
   "integrations.variables.exists": "Ja hi ha una variable amb aquest nom.",
@@ -4959,7 +4959,7 @@ Coses que pots fer per ell:
   "systemEntries.loginInstructions.generic":
     "Obre Integracions → Proveïdors de models per iniciar sessió i després fes servir `/clear`.",
   "systemEntries.loginInstructions.claude":
-    "Inicia sessió a Claude a Integracions → Proveïdors de models i després fes servir `/clear`.\n\nAlternativa: afegeix `ANTHROPIC_API_KEY` a la pàgina Integracions (pestanya Variables) i després fes servir `/clear`.",
+    "Inicia sessió a Claude a Integracions → Proveïdors de models i després fes servir `/clear`.\n\nAlternativa: selecciona «Fer servir una clau d'API» a la targeta de Claude i després fes servir `/clear`.",
   "systemEntries.loginInstructions.claudeSignedIn":
     "Claude Code té la sessió iniciada. Escriu `/clear` per renovar la sessió d'aquest agent i aplicar la nova autenticació.",
   "systemEntries.loginInstructions.codex":

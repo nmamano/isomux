@@ -446,8 +446,8 @@ function ProviderScopeConnection({
   }
 
   // apiKeySource is set only when the agents sign in with a model key
-  // (Codex: no stored sign-in in their CODEX_HOME; Claude: no Claude sign-in
-  // in their folder). Only the personal scope trades "not connected" for it:
+  // (Codex: no stored sign-in in their CODEX_HOME; Claude: a variable key
+  // behind a base URL). Only the personal scope trades "not connected" for it:
   // the office scope still says whether the office has a sign-in.
   const apiKeySource = account?.apiKeySource;
   const apiKeyName =

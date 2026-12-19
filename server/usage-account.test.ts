@@ -22,6 +22,9 @@ const CLAUDE_AUTH_VARS = [
   "ANTHROPIC_BASE_URL",
 ];
 const CODEX_AUTH_VARS = ["CODEX_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL"];
+// A Claude key in a variable never reaches the CLI without a base URL or a
+// cloud (server/backends/claude/engine-env.ts): alone it selects nothing.
+const CLAUDE_MOVED = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
 
 const PROVIDERS = [
   {
@@ -76,7 +79,7 @@ describe("usageAccountKey", () => {
       );
     });
 
-    for (const name of own) {
+    for (const name of own.filter((name) => !CLAUDE_MOVED.includes(name))) {
       it(`${provider}: ${name} selects the account`, () => {
         const unset = usageAccountKey(provider, base);
         const one = usageAccountKey(provider, { ...base, [name]: "value-1" });
@@ -105,10 +108,11 @@ describe("usageAccountKey", () => {
     expect(claude).not.toBe(codex);
   });
 
-  // Task 2abdc171: beside a Claude sign-in, a variable key does not reach
-  // the CLI (server/backends/claude/engine-env.ts), so the reading is the
-  // sign-in's account. A base URL or a cloud keeps the key in the engine.
-  describe("claude: a key beside a sign-in", () => {
+  // Task 2abdc171, task 36683fb5: a variable key never reaches the CLI
+  // (server/backends/claude/engine-env.ts), with or without a Claude
+  // sign-in, so the reading is the config folder's account. A base URL or a
+  // cloud keeps the key in the engine.
+  describe("claude: a variable key", () => {
     const signedIn = mkdtempSync(join(tmpdir(), "usage-account-claude-"));
     writeFileSync(
       join(signedIn, ".credentials.json"),
@@ -119,11 +123,19 @@ describe("usageAccountKey", () => {
     afterAll(() => rmSync(signedIn, { recursive: true, force: true }));
     const base = { CLAUDE_CONFIG_DIR: signedIn, PATH: "/usr/bin" };
 
-    it.each(["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"])(
-      "%s is the sign-in's account",
+    const signedOut = {
+      CLAUDE_CONFIG_DIR: "/srv/accounts/one",
+      PATH: "/usr/bin",
+    };
+
+    it.each(CLAUDE_MOVED)(
+      "%s is the folder's account, beside a sign-in or with none",
       (name) => {
         expect(usageAccountKey("claude", { ...base, [name]: "k" })).toBe(
           usageAccountKey("claude", base),
+        );
+        expect(usageAccountKey("claude", { ...signedOut, [name]: "k" })).toBe(
+          usageAccountKey("claude", signedOut),
         );
       },
     );

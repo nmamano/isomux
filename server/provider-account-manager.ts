@@ -577,7 +577,7 @@ export class ProviderAccountManager {
   // The viewer's model key source on each Codex and Claude wire, only when
   // the key is what the viewer's agents use: for Codex, their CODEX_HOME
   // holds no stored sign-in; for Claude, the key reaches the CLI
-  // (engine-env.ts: no Claude sign-in in their folder, or a base URL).
+  // (engine-env.ts: behind a base URL).
   private async withApiKeySource(
     userId: string,
     wires: ProviderAccountWire[],

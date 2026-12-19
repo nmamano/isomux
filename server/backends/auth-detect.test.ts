@@ -22,6 +22,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 
 import { claudeBackend } from "./claude.ts";
+import { CLAUDE_PROVIDER_KEY_ENV } from "./claude/engine-env.ts";
 import { codexBackend } from "./codex/adapter.ts";
 import { translatorFor } from "../../shared/i18n/translate.ts";
 import {
@@ -270,11 +271,26 @@ describe("getLoginInstructions as a message", () => {
     });
 
   it("claudeBackend, signed in: the /clear hint, with no command cards", async () => {
-    const env = { ANTHROPIC_API_KEY: "sk-ant-test" };
+    const env = {
+      CLAUDE_CONFIG_DIR: tempDir(),
+      [CLAUDE_PROVIDER_KEY_ENV]: "sk-ant-test",
+    };
     const r = await claudeBackend.getLoginInstructions({ env });
     expect(r.kind).toBe("already_authed");
     expect(r.commands).toBeUndefined();
     messageOf(r);
+  });
+
+  // Task 36683fb5: a key in Variables (or the server's env) reaches only
+  // the agent's commands. With no sign-in, the agent gets the walkthrough,
+  // not the /clear hint: that is where a key-only office learns to move its
+  // key to the Claude card.
+  it("claudeBackend, a variable key and no sign-in: the walkthrough", async () => {
+    for (const name of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]) {
+      const env = { CLAUDE_CONFIG_DIR: tempDir(), [name]: "sk-ant-test" };
+      const r = await claudeBackend.getLoginInstructions({ env });
+      expect({ name, kind: r.kind }).toEqual({ name, kind: "login" });
+    }
   });
 
   // Codex signs in on the card or in Integrations, as Claude does (task
