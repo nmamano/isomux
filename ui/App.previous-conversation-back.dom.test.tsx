@@ -1,7 +1,7 @@
 // The previous conversation (task cf2a3311, GitHub #112): the ways from the
-// read view back to the agent's conversation - the banner's button, Escape,
-// the browser or phone Back - with the chat still open (the composer's
-// button: ui/App.previous-conversation-composer.dom.test.tsx). A read left while it loads is cancelled
+// read view back to the agent's conversation - the composer's one button,
+// Escape, the browser or phone Back - with the chat still open (the button's
+// click: ui/App.previous-conversation-composer.dom.test.tsx). A read left while it loads is cancelled
 // (close_log with its sessionId); a read still loading is sent again on a new
 // socket. The link and the read view: ui/App.previous-conversation.dom.test.tsx.
 
@@ -29,12 +29,18 @@ const {
   setUpPreviousConversationTests,
 } = await import("./test-support/previous-conversation-fixture.tsx");
 const { reconnect } = await import("./test-support/lazy-chat-fixture.tsx");
+const { translatorFor } = await import("../shared/i18n/translate.ts");
+const { t } = translatorFor("en");
 type View = import("./test-support/previous-conversation-fixture.tsx").View;
 
 setUpPreviousConversationTests();
 
+const readComposer = (view: View) =>
+  view.container.querySelector<HTMLElement>("[data-session-read-composer]");
 const backButton = (view: View) =>
-  view.container.querySelector<HTMLElement>("[data-session-read-back]");
+  readComposer(view)?.querySelector<HTMLElement>(
+    "[data-session-read-composer-back]",
+  ) ?? null;
 
 // The live chat is on screen again, with its entry, and the chat is open.
 function expectLive(view: View) {
@@ -44,12 +50,22 @@ function expectLive(view: View) {
   expect(liveLinks(view)).toHaveLength(1);
 }
 
-it("the banner's button returns to the agent's conversation", async () => {
+it("a read has one button back, in the composer; the banner holds none (task 588200c8)", async () => {
   const { view, socket } = await bootChat();
   await finishOwn(socket, ["e1"]);
   await openRead(view, socket, ["p1"]);
-  await click(backButton(view));
-  expectLive(view);
+  const read = readView(view)!;
+  // Enabling condition: the read's sticky banner is on screen.
+  const banner = Array.from(read.children).find(
+    (c) => c instanceof HTMLElement && c.style.position === "sticky",
+  );
+  expect(banner).toBeDefined();
+  expect(banner!.querySelectorAll("button").length).toBe(0);
+  const backs = Array.from(view.container.querySelectorAll("button")).filter(
+    (b) => b.textContent?.trim() === t("logView.sessionReadBack"),
+  );
+  expect(backs.length).toBe(1);
+  expect(readComposer(view)!.contains(backs[0])).toBe(true);
 });
 
 it("Escape returns to the agent's conversation and keeps the chat open", async () => {

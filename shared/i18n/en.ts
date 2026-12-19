@@ -3272,7 +3272,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "logView.previousConversation": "From the previous conversation: {title} ›",
   "logView.sessionReadBanner": "{title} · {when}",
   "logView.sessionReadComposer": "This conversation is in read-only mode.",
-  "logView.sessionReadBack": "Back to the agent's conversation",
+  "logView.sessionReadBack": "Back to the current conversation",
   "logView.sessionReadFailed": "Could not load this conversation.",
   "logView.composer.type": "Type a message or / for commands...",
   "logView.composer.typeShort": "Type a message...",

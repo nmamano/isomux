@@ -102,8 +102,8 @@ export function useSessionReadResend(agentId: string): void {
 }
 
 /** In place of the composer while a past session is open for reading:
- *  nothing is typed or sent, and a button goes back to the agent's
- *  conversation. */
+ *  nothing is typed or sent, and its button is the way back to the
+ *  current conversation. */
 export function SessionReadComposer({
   onBack,
   isMobile,
@@ -136,7 +136,15 @@ export function SessionReadComposer({
         type="button"
         data-session-read-composer-back=""
         onClick={onBack}
-        style={backButtonStyle}
+        style={{
+          padding: "4px 10px",
+          borderRadius: 6,
+          border: "1px solid var(--accent-text)",
+          background: "none",
+          color: "var(--accent-text)",
+          cursor: "pointer",
+          font: "inherit",
+        }}
       >
         {t("logView.sessionReadBack")}
       </button>
@@ -144,26 +152,16 @@ export function SessionReadComposer({
   );
 }
 
-const backButtonStyle: React.CSSProperties = {
-  padding: "4px 10px",
-  borderRadius: 6,
-  border: "1px solid var(--accent-text)",
-  background: "none",
-  color: "var(--accent-text)",
-  cursor: "pointer",
-  font: "inherit",
-};
-
 /** The read view of a past session: over the live chat in the same pane,
- *  which stays laid out under it. A banner with the way back, the link to
- *  the session before it, then the session's entries with no control that
- *  acts on the agent's conversation (no edit, retry or abort). */
+ *  which stays laid out under it. A banner with its title and date, the
+ *  link to the session before it, then the session's entries with no
+ *  control that acts on the agent's conversation (no edit, retry or
+ *  abort). */
 export function SessionReadView({
   read,
   session,
   before,
   onOpen,
-  onBack,
   isMobile,
 }: {
   read: SessionRead;
@@ -172,7 +170,6 @@ export function SessionReadView({
   // The session before it; null for the oldest.
   before: SessionInfo | null;
   onOpen: (sessionId: string) => void;
-  onBack: () => void;
   isMobile: boolean;
 }) {
   const { t, language } = useI18n();
@@ -249,14 +246,6 @@ export function SessionReadView({
               : "",
           })}
         </span>
-        <button
-          type="button"
-          data-session-read-back=""
-          onClick={onBack}
-          style={backButtonStyle}
-        >
-          {t("logView.sessionReadBack")}
-        </button>
       </div>
       {link && !hasCarried && done && (
         <PreviousConversationLink

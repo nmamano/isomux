@@ -3031,7 +3031,6 @@ export function LogView({
                     : null
                 }
                 onOpen={openRead}
-                onBack={closeRead}
                 isMobile={isMobile}
               />
             )}

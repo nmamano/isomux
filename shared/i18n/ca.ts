@@ -3379,7 +3379,7 @@ Coses que pots fer per ell:
   "logView.sessionReadBanner": "{title} · {when}",
   "logView.sessionReadComposer":
     "Aquesta conversa està en mode de només lectura.",
-  "logView.sessionReadBack": "Torna a la conversa de l'agent",
+  "logView.sessionReadBack": "Torna a la conversa actual",
   "logView.sessionReadFailed": "No s'ha pogut carregar aquesta conversa.",
   "logView.composer.type": "Escriu un missatge o / per a les ordres...",
   "logView.composer.typeShort": "Escriu un missatge...",

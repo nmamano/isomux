@@ -78,10 +78,8 @@ it("a whole chat links to the previous conversation at the top; the link opens i
       when: formatDateTime("en", PAST.lastModified, "dateTime"),
     }),
   );
-  // The way back is in the sticky banner, so it stays in view on scroll. The
-  // composer says the read is read only: App.previous-conversation-composer.
-  const banner = read.querySelector("[data-session-read-back]")?.parentElement;
-  expect(banner?.style.position).toBe("sticky");
+  // The way back and the read-only note are in the composer:
+  // App.previous-conversation-composer and App.previous-conversation-back.
   // Read only: no edit button on its user message.
   expect(read.querySelectorAll("[data-edit-message]").length).toBe(0);
 

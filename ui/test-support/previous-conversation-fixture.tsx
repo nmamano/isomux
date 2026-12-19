@@ -9,7 +9,6 @@
 //   [data-previous-conversation]  the link (alone at the top, or the carried
 //                                 reply's label); its text holds the title
 //   [data-session-read="<id>"]    the read view of that past session
-//   [data-session-read-back]      its banner's way back to the live chat
 
 import { beforeEach, expect } from "bun:test";
 const { act, fireEvent } = await import("@testing-library/react");

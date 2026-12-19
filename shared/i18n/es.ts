@@ -3380,7 +3380,7 @@ Cosas que puedes hacer por él:
   "logView.sessionReadBanner": "{title} · {when}",
   "logView.sessionReadComposer":
     "Esta conversación está en modo de solo lectura.",
-  "logView.sessionReadBack": "Volver a la conversación del agente",
+  "logView.sessionReadBack": "Volver a la conversación actual",
   "logView.sessionReadFailed": "No se pudo cargar esta conversación.",
   "logView.composer.type": "Escribe un mensaje o / para los comandos...",
   "logView.composer.typeShort": "Escribe un mensaje...",
