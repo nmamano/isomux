@@ -425,6 +425,43 @@ describe("system prompt browser line", () => {
       });
     }
   });
+
+  // Task 69b9e89f (Nil, 2026-12-19): an agent whose browser use failed (Chrome
+  // refused the extension on a Chrome Web Store page) gave the steps to the
+  // member instead of using the paired computer. The browser line names the
+  // browser failing at a step and sends that step to the paired computer
+  // before the member.
+  it("sends a step the browser cannot do to the paired computer, before the member, on every engine", () => {
+    for (const engine of ["claude", "codex", "opencode"] as const) {
+      const line = build(engine)
+        .split("\n")
+        .find((l) => l.includes("`browser`"));
+      const action = (line ?? "").slice((line ?? "").indexOf(":") + 1);
+      const sentence = action
+        .split(/(?<=\.)\s+/)
+        .find((s) => /\bcomputer\b/.test(s) && /\bmember\b/.test(s));
+      expect({ engine, found: sentence !== undefined }).toEqual({
+        engine,
+        found: true,
+      });
+      const text = sentence ?? "";
+      // The trigger is the browser failing at a step, not a blocked fetch.
+      expect({ engine, text }).toEqual({
+        engine,
+        text: expect.stringMatching(
+          /\bbrowser\b[^.]*\b(cannot|can't|fails?|refuses?|blocks?)\b/,
+        ),
+      });
+      // The chain runs browser, then the paired computer, then the member.
+      const browser = text.search(/\bbrowser\b/);
+      const computer = text.search(/\bcomputer\b/);
+      const member = text.search(/\bmember\b/);
+      expect({
+        engine,
+        order: browser < computer && computer < member,
+      }).toEqual({ engine, order: true });
+    }
+  });
 });
 
 // Task 018a9def (Nil, 2026-10-30): an agent with work to delegate spawns a

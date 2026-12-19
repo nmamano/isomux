@@ -1423,6 +1423,12 @@ test("open errors point the agent to the next step", async () => {
       code: "agent_tabs_off",
     });
     expect(off.error).not.toContain("agentTabBrowsers");
+    // Task 69b9e89f: before the ask, the error sends the agent to the paired
+    // computer (the `computer` reference page).
+    const offError = off.error ?? "";
+    expect(offError).toContain("`computer`");
+    const ask = offError.search(/\bask\b/i);
+    expect(ask === -1 || offError.indexOf("`computer`") < ask).toBe(true);
     // ann allows All agents: the error points to agentTabBrowsers.
     ann.setting("office");
     const pointed = await h.run("bob-agent", {

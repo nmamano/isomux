@@ -866,6 +866,18 @@ test("a goto to a Chrome Web Store page fails before any navigation, with its ow
       expect((result as { error: string }).error).not.toBe(
         (bare as { error: string }).error,
       );
+      // Task 69b9e89f: the refusal sends the step to the paired computer
+      // (the `computer` reference page) before any hand-off to the member.
+      const error = (result as { error: string }).error;
+      expect({ url, computer: error.includes("`computer`") }).toEqual({
+        url,
+        computer: true,
+      });
+      const member = error.search(/\bmember\b/);
+      expect({
+        url,
+        computerFirst: member === -1 || error.indexOf("`computer`") < member,
+      }).toEqual({ url, computerFirst: true });
     }
     // Nothing more reached the page.
     expect(h.page.gotos).toEqual(["https://other.test/x"]);

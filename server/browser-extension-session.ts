@@ -143,7 +143,7 @@ const failure = (
 const OFFICE_REFUSED =
   'Browser control refuses an Isomux office page that the member who offered this tab did not offer. Go to another page, or ask that member to offer a tab that shows this page. If that tab already shows as offered, they must turn Use this tab off and on again for it. The new offer has a new target: use action "tabs" to find it.';
 const STORE_REFUSED =
-  "Chrome does not let extensions act on Chrome Web Store pages. Ask the member to do this step in Chrome.";
+  "Chrome does not let extensions act on Chrome Web Store pages. Do this step in Chrome on your manager's paired computer (page `computer`); when you cannot, ask the member.";
 // The page data of a refused office page never reaches the agent: no url,
 // title, text, snapshot, screenshot or dialog.
 const officeRefused = (): BrowserResult => ({
@@ -283,7 +283,7 @@ const NO_TAB_OPEN_OWN =
 const OFFER_A_TAB =
   "Open the Chrome extension popup on an HTTP(S) tab, choose Agents that include this agent, and turn on Use this tab.";
 const AGENT_TABS_OFF =
-  'Your manager\'s browser does not let agents open tabs. In your ask, give the member the choice: turn on "Open their own tabs" in the extension popup, offer you a tab, or do the steps themselves.';
+  'Your manager\'s browser does not let agents open tabs. Use Chrome on their paired computer (page `computer`). When you cannot, give the member the choice in your ask: turn on "Open their own tabs" in the extension popup, offer you a tab, or do the steps themselves.';
 const agentTabsOutdated = (browsers: OutdatedBrowser[]) =>
   `${outdatedNote(browsers)} An updated extension can let agents open tabs.`;
 const muteOutdated = (browsers: OutdatedBrowser[]) =>
