@@ -338,8 +338,10 @@ export function DeskTopPiece({ items }: { items: SeasonalItem[] }) {
 
 export function Seasonal({ items }: { items: SeasonalItem[] }) {
   if (!items.includes("lights")) return null;
+  // The lights hang on the walls, so the room turn moves them as wall art.
   return (
     <svg
+      data-turn="walls"
       style={SVG_LAYER}
       width={SCENE_W}
       height={SCENE_H}
