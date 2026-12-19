@@ -658,19 +658,29 @@ function shellWriteFlow(
   parseCommands(stripped, false, true, syntax);
   if (memo?.calls) lineCalls(syntax, memo.calls);
   // The words a refusal can rewrite in place: those of the line as the
-  // member wrote it, not of a payload, a substitution or a line with a
-  // heredoc body (task fbfeac7f).
+  // member wrote it, also in its $( ), <( ), >( ) and backtick bodies (task
+  // 974db8ae), not of a payload or a line with a heredoc body (task
+  // fbfeac7f).
   // In a line with a heredoc, the words before the first body keep their
   // place in the stripped text (task 024ad5ad: sqlite3 -safe <<'EOF').
   const editable = new Set<ShellWord>();
   let same = 0;
   while (same < stripped.length && stripped[same] === command[same]) same++;
-  if (depth === 0 || fixable)
-    for (const token of syntax)
-      if ("words" in token)
+  const addEditable = (nodes: ShellSyntax[]) => {
+    for (const token of nodes)
+      if ("words" in token) {
         for (const word of token.words)
-          if (stripped === command || (word.span && word.span[1] <= same))
+          if (word.span && (stripped === command || word.span[1] <= same))
             editable.add(word);
+        token.substitutions.forEach(addEditable);
+      }
+  };
+  if (depth === 0 || fixable) addEditable(syntax);
+  // In a backtick body, bash removes a backslash before a backslash, a
+  // backtick or $ before it parses the body: a fix with such a pair or a
+  // backtick is not placed there, so bash reads the fix as the check does.
+  const placeable = (word: ShellWord, fixed: string) =>
+    editable.has(word) && !(word.backquoted && /`|\\[\\$`]/.test(fixed));
   // The line with a word as written replaced by `fixed`, or null.
   // from: an earlier word the fix replaces too (an option it joins).
   const rewrite = (
@@ -679,7 +689,7 @@ function shellWriteFlow(
     from?: ShellWord,
   ): string | null => {
     const span = word.span;
-    if (!editable.has(word) || !span || word.raw === undefined) return null;
+    if (!placeable(word, fixed) || !span || word.raw === undefined) return null;
     if (command.slice(span[0], span[1]) !== word.raw) return null;
     let start = span[0];
     if (from) {

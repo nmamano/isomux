@@ -6,6 +6,7 @@
 
 import { AWK_COMMANDS, SHELL_COMMANDS, WRAPPERS } from "./shell-wrappers.ts";
 import {
+  ASSIGNMENT,
   builtinOptions,
   commandCandidates,
   declarationOptions,
@@ -514,21 +515,82 @@ function uncachedLinePayloads(line: string): LinePayloads {
 export function gitUnreadSetting(line: string): string | null {
   const stripped = stripHeredocBodies(line);
   const variables = valuesSetOnLine(lineVariables(stripped));
-  const own = gitVariableRefusal(variables);
+  // A prefix assignment on a git command gives that git its value only
+  // (task 974db8ae): the line's own names are read without it, and each
+  // such git with it in place of what the line gives the name.
+  const own = gitVariableRefusal(valuesSetOnLine(withoutGitPrefixes(stripped)));
   if (own) return own;
   const budget = findBudget();
-  for (const words of withNamesExpanded(stripped, parseCommands(stripped)))
+  for (const words of withNamesExpanded(stripped, parseCommands(stripped))) {
+    const prefix = gitPrefix(words);
+    const seen = prefix
+      ? withPrefix(variables, envVariables(prefix, variables))
+      : variables;
+    if (prefix) {
+      const reason = gitVariableRefusal(seen);
+      if (reason) return reason;
+    }
     for (const candidate of commandCandidates(words))
-      for (const run of withFindRuns(candidate, budget, variables)) {
+      for (const run of withFindRuns(candidate, budget, seen)) {
         const reason =
           run.name === "git"
-            ? gitCallRefusal(run.args, variables)
+            ? gitCallRefusal(run.args, seen)
             : run.name === "env"
-              ? gitVariableRefusal(envVariables(run.args, variables))
+              ? gitVariableRefusal(envVariables(run.args, seen))
               : null;
         if (reason) return reason;
       }
+  }
   return null;
+}
+
+/** The assignments before a command's name when the command runs git and
+ *  nothing else (wrappers aside), or null. */
+function gitPrefix(words: ShellWord[]): ShellWord[] | null {
+  const prefix: ShellWord[] = [];
+  for (const word of words) {
+    if (word.redirect) continue;
+    if (!ASSIGNMENT.test(word.text)) break;
+    prefix.push(word);
+  }
+  if (!prefix.length) return null;
+  const runs = commandCandidates(words);
+  return runs.some((run) => run.name === "git") &&
+    runs.every((run) => run.name === "git" || run.wrapper)
+    ? prefix
+    : null;
+}
+
+/** variables, with each name the prefix sets holding its value alone. */
+function withPrefix(variables: Variables, prefix: Variables): Variables {
+  const view: Variables = new Map([...variables, ...prefix]);
+  view.untrackedUnknown = variables.untrackedUnknown;
+  view.anyName = variables.anyName;
+  view.home = variables.home;
+  return view;
+}
+
+/** The variables a line sets, without the prefix assignments of its git
+ *  commands (gitPrefix). */
+function withoutGitPrefixes(line: string): Variables {
+  const syntax: ShellSyntax[] = [];
+  parseCommands(line, false, true, syntax);
+  let found = false;
+  const strip = (nodes: ShellSyntax[]): ShellSyntax[] =>
+    nodes.map((node) => {
+      if (!("words" in node)) return node;
+      const prefix = gitPrefix(node.words);
+      if (prefix) found = true;
+      return {
+        ...node,
+        words: prefix
+          ? node.words.filter((word) => !prefix.includes(word))
+          : node.words,
+        substitutions: node.substitutions.map(strip),
+      };
+    });
+  const stripped = strip(syntax);
+  return found ? collectVariables(stripped, new Map()) : lineVariables(line);
 }
 
 /** The ${NAME@P} references in text, also those nested in another
@@ -1337,8 +1399,10 @@ export function commandLines(
   // `C=bash; $C -c 'cat .env'` runs a payload too, so the payloads come from
   // the lists with the line's variables expanded.
   const variables = valuesSetOnLine(lineVariables(stripped));
-  const sameShell = valuePrefix(variables);
-  const child = valuePrefix(childVariables(variables));
+  // A git prefix assignment gives no payload its value (task 974db8ae).
+  const shellVariables = valuesSetOnLine(withoutGitPrefixes(stripped));
+  const sameShell = valuePrefix(shellVariables);
+  const child = valuePrefix(childVariables(shellVariables));
   const payloads = withNamesExpanded(stripped, parseCommands(stripped))
     .flatMap(commandCandidates)
     .flatMap((candidate) => withFindRuns(candidate, budget, variables))

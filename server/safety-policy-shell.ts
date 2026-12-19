@@ -459,6 +459,10 @@ export type ShellWord = {
    * in text, and whether it was inside double quotes.
    */
   outputAt?: { at: number; quoted: boolean }[];
+  /** The word is in a backtick body: bash removes a backslash before a
+   *  backslash, a backtick or $ there before it parses the body (task
+   *  974db8ae). */
+  backquoted?: true;
 };
 
 /** Optional control-flow view; other policy checks keep their flat command
@@ -834,6 +838,28 @@ function decodeAnsiC(
   return { text, end: i };
 }
 
+/** Moves the word spans of a nested parse (its substitutions too) by
+ *  offset, into the text that holds it; null removes them. backquoted
+ *  marks the words of a backtick body. A rewrite checks that the line at
+ *  a span holds the word as written, so a wrong span gives no fix. */
+function placeWords(
+  nodes: ShellSyntax[],
+  offset: number | null,
+  backquoted = false,
+): void {
+  for (const node of nodes) {
+    if (!("words" in node)) continue;
+    for (const word of node.words) {
+      if (backquoted) word.backquoted = true;
+      if (!word.span) continue;
+      if (offset === null) delete word.span;
+      else word.span = [word.span[0] + offset, word.span[1] + offset];
+    }
+    for (const nested of node.substitutions)
+      placeWords(nested, offset, backquoted);
+  }
+}
+
 /**
  * Parse a command line into the words of each command it runs, honoring quotes.
  *
@@ -1015,6 +1041,7 @@ function parseUncached(
   };
   // A span that is not a command line (spanSubstitutions): its command
   // substitutions run, and its arithmetic may assign names.
+  // Its words have no place in cmd: a refusal cannot rewrite them.
   const parseSpan = (text: string, isArithmetic: boolean) => {
     const span = spanSubstitutions(text, isArithmetic);
     for (const body of span.commands) {
@@ -1027,9 +1054,29 @@ function parseUncached(
           syntax ? nested : undefined,
         ),
       );
-      if (syntax) substitutions.push(nested);
+      if (syntax) {
+        placeWords(nested, null);
+        substitutions.push(nested);
+      }
     }
     arithmetic.push(...span.arithmetic);
+  };
+  // A command line in cmd from start to end ($( ), <( ), >( ) or a
+  // backtick body): its commands run. With syntax, its word spans are
+  // offsets in cmd, so a refusal can rewrite a word in it (task 974db8ae).
+  const parseBody = (start: number, end: number, backquoted = false) => {
+    const nested: ShellSyntax[] = [];
+    commands.push(
+      ...parseCommands(
+        cmd.slice(start, end),
+        keepInputTargets,
+        keepOutputTargets,
+        syntax ? nested : undefined,
+      ),
+    );
+    if (!syntax) return;
+    placeWords(nested, start, backquoted);
+    substitutions.push(nested);
   };
 
   while (i < cmd.length) {
@@ -1054,16 +1101,7 @@ function parseUncached(
     }
     if (ch === "$" && cmd[i + 1] === "(") {
       const end = matchClose(cmd, i + 1, "command");
-      const nested: ShellSyntax[] = [];
-      commands.push(
-        ...parseCommands(
-          cmd.slice(i + 2, end),
-          keepInputTargets,
-          keepOutputTargets,
-          syntax ? nested : undefined,
-        ),
-      );
-      if (syntax) substitutions.push(nested);
+      parseBody(i + 2, end);
       curDynamic = true;
       curOutputAt.push({ at: cur.length, quoted: false });
       cur += "$()";
@@ -1073,16 +1111,7 @@ function parseUncached(
     if (ch === "`") {
       const end = cmd.indexOf("`", i + 1);
       const stop = end === -1 ? cmd.length : end;
-      const nested: ShellSyntax[] = [];
-      commands.push(
-        ...parseCommands(
-          cmd.slice(i + 1, stop),
-          keepInputTargets,
-          keepOutputTargets,
-          syntax ? nested : undefined,
-        ),
-      );
-      if (syntax) substitutions.push(nested);
+      parseBody(i + 1, stop, true);
       curDynamic = true;
       curOutputAt.push({ at: cur.length, quoted: false });
       cur += "``";
@@ -1137,16 +1166,7 @@ function parseUncached(
         }
         if (cmd[i] === "$" && cmd[i + 1] === "(") {
           const end = matchClose(cmd, i + 1, "command");
-          const nested: ShellSyntax[] = [];
-          commands.push(
-            ...parseCommands(
-              cmd.slice(i + 2, end),
-              keepInputTargets,
-              keepOutputTargets,
-              syntax ? nested : undefined,
-            ),
-          );
-          if (syntax) substitutions.push(nested);
+          parseBody(i + 2, end);
           curDynamic = true;
           curOutputAt.push({ at: cur.length, quoted: true });
           cur += "$()";
@@ -1156,16 +1176,7 @@ function parseUncached(
         if (cmd[i] === "`") {
           const end = cmd.indexOf("`", i + 1);
           const stop = end === -1 ? cmd.length : end;
-          const nested: ShellSyntax[] = [];
-          commands.push(
-            ...parseCommands(
-              cmd.slice(i + 1, stop),
-              keepInputTargets,
-              keepOutputTargets,
-              syntax ? nested : undefined,
-            ),
-          );
-          if (syntax) substitutions.push(nested);
+          parseBody(i + 1, stop, true);
           curDynamic = true;
           curOutputAt.push({ at: cur.length, quoted: true });
           cur += "``";
@@ -1192,16 +1203,7 @@ function parseUncached(
       // Process substitution: the command runs, and the word is the
       // /dev/fd path bash gives it.
       const end = matchClose(cmd, i + 1, "command");
-      const nested: ShellSyntax[] = [];
-      commands.push(
-        ...parseCommands(
-          cmd.slice(i + 2, end),
-          keepInputTargets,
-          keepOutputTargets,
-          syntax ? nested : undefined,
-        ),
-      );
-      if (syntax) substitutions.push(nested);
+      parseBody(i + 2, end);
       if (wordStart < 0) wordStart = i;
       cur += "/dev/fd/63";
       i = end + 1;

@@ -1054,3 +1054,57 @@ describe("a command key that git config writes is checked as the line it runs", 
     "GIT_CONFIG_GLOBAL=/tmp/t-x/g git log",
   ])("allows %p", (command) => expect(decide(command).decision).toBe("allow"));
 });
+
+// A prefix assignment on a git command gives that git its value only
+// (task 974db8ae): an eval of text the check cannot read may set any name
+// earlier on the line, but git gets the prefix value. A value the line
+// gives the name elsewhere still counts where no prefix replaces it, and a
+// prefix value the check cannot read is still refused.
+describe("a git command's own prefix assignment", () => {
+  it.each([
+    // The task's lines.
+    "eval $(ssh-agent -s); GIT_PAGER=cat git log -1",
+    'eval "$(ssh-agent -s)" >/dev/null; GIT_PAGER=cat git log -1',
+    "eval $(a); GIT_PAGER=cat timeout 5 git log",
+    "eval $(a); GIT_PAGER=cat GIT_EDITOR=vim git commit",
+    "eval $(a); GIT_PAGER=cat git log; git log",
+    // A later child shell gets no value from the git prefix either.
+    "eval $(a); GIT_PAGER=cat git log; bash -c 'echo hi'",
+  ])("allows %p", (command) => expect(decide(command).decision).toBe("allow"));
+
+  // [command, the variable or key the refusal names]
+  it.each([
+    // The prefix value itself is unread.
+    ["read p; GIT_PAGER=$p git log", "GIT_PAGER"],
+    ["eval $(a); GIT_PAGER=$p git log", "GIT_PAGER"],
+    // Not a git command: the program may run git with the value.
+    ["read p; GIT_PAGER=$p ./x.sh", "GIT_PAGER"],
+    ["eval $(a); GIT_PAGER=cat ./x.sh", "GIT_PAGER"],
+    // The prefix replaces the variable, not a config value of the line.
+    ["eval $(a); GIT_PAGER=cat git -c core.pager=$x log", "core.pager"],
+    // An export holds for every later command of the line.
+    ["read p; export GIT_PAGER=$p; GIT_PAGER=cat git log -1", "GIT_PAGER"],
+  ])("refuses %p as unread %p", (command, name) => {
+    const text = reason(command);
+    expect(text).not.toBe(UNREAD());
+    expect(text).toContain(name);
+  });
+
+  // The prefix value reaches what git runs, and a git function runs in this
+  // shell with it; the line keeps its other values.
+  it.each([
+    `git(){ eval "$P"; }; P='${DEL}' git`,
+    `function git { eval "$P"; }; P='${DEL}' git log`,
+    `P='${DEL}' git log; eval "$P"`,
+    `P='${DEL}' GIT_PAGER='eval "$P"' git log`,
+    `eval $(a); P='${DEL}' GIT_PAGER='eval "$P"' git log`,
+    `P='${DEL}' git -c core.pager='eval "$P"' log`,
+    `P='${DEL}' git -c alias.x='!eval "$P"' x`,
+    `S='${DEL}' GIT_SSH_COMMAND='eval "$S"' git fetch`,
+    `P='${DEL}' git rebase --exec 'eval "$P"' HEAD~1`,
+    `P='${DEL}' git submodule foreach 'eval "$P"'`,
+    `P='${DEL}' git bisect run sh -c 'eval "$P"'`,
+  ])("refuses %p as the payload's own line", (command) =>
+    expect(reason(command)).toBe(PROTECTED()),
+  );
+});

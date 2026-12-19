@@ -583,3 +583,95 @@ describe("ffmpeg's tee outputs", () => {
     expect(decide(command).decision).toBe("allow");
   });
 });
+
+// A refused word inside a command substitution ($( ) or backticks) or a
+// process substitution (<( ), >( )) gets its fixed line too: the fix goes
+// into the substitution, in its place on the line (task 974db8ae).
+describe("a word inside a substitution", () => {
+  it.each([
+    // The task's line: gh in $( ) inside "..." inside [ ].
+    [
+      'read R; until [ "$(gh run view $R --json status -q .status)" = completed ]; do sleep 30; done',
+      'read R; until [ "$(gh run view --json status -q .status -- $R)" = completed ]; do sleep 30; done',
+    ],
+    [
+      "read X; echo $(git log $X --stat)",
+      "read X; echo $(git log --stat --end-of-options $X)",
+    ],
+    [
+      'read X; echo "$(git log $X --stat)"',
+      'read X; echo "$(git log --stat --end-of-options $X)"',
+    ],
+    [
+      "read X; echo `git log $X --stat`",
+      "read X; echo `git log --stat --end-of-options $X`",
+    ],
+    [
+      'read X; echo "`git log $X --stat`"',
+      'read X; echo "`git log --stat --end-of-options $X`"',
+    ],
+    [
+      "read X; diff <(git log $X --stat) b",
+      "read X; diff <(git log --stat --end-of-options $X) b",
+    ],
+    [
+      "read X; tee >(git log $X --stat) < f",
+      "read X; tee >(git log --stat --end-of-options $X) < f",
+    ],
+    // Nested: the fix lands in the inner body.
+    [
+      "read X; echo $(echo $(git log $X --stat))",
+      "read X; echo $(echo $(git log --stat --end-of-options $X))",
+    ],
+    // Two bodies with the same text: each is fixed in its own place.
+    [
+      'read X; echo "$(git log $X --stat)" "$(git log $X --stat)"',
+      'read X; echo "$(git log --stat --end-of-options $X)" "$(git log --stat --end-of-options $X)"',
+    ],
+    // A line with a heredoc: the body stays as it is.
+    [
+      "read X; echo \"$(git log $X --stat)\"; cat <<'E'\nhi\nE",
+      "read X; echo \"$(git log --stat --end-of-options $X)\"; cat <<'E'\nhi\nE",
+    ],
+  ])("refuses %s and shows %s", (command, fixed) => {
+    expect(words(fixOf(command))).toBe(words(fixed));
+  });
+
+  // The quote fix (a) inside a body. The fix keeps every blank, so the
+  // lines compare as they are.
+  it.each([
+    [
+      `read T; echo "$(./b.sh '{"t":"'$T'"}')"`,
+      `read T; echo "$(./b.sh '{"t":"'"$T"'"}')"`,
+    ],
+    [
+      "read T; echo `./b.sh '{\"t\":\"'$T'\"}'`",
+      'read T; echo `./b.sh \'{"t":"\'"$T"\'"}\'`',
+    ],
+  ])("refuses %s and shows %s", (command, fixed) => {
+    expect(fixOf(command)).toBe(fixed);
+  });
+
+  // In a backtick body bash drops a backslash before \, $ or ` before it
+  // reads the body. A fix with none of those, such as the '\'' of a
+  // single-quoted line, reads the same there.
+  it("puts a single-quoted payload line with '\\'' in a backtick body", () => {
+    expect(
+      words(fixOf("echo `bash -c \"git log \\$(cat f) --format='%H x'\"`")),
+    ).toBe(
+      words(
+        "echo `bash -c 'git log --format='\\''%H x'\\'' --end-of-options $(cat f)'`",
+      ),
+    );
+  });
+
+  it.each([
+    // An arithmetic body has no place on the line.
+    "read X; echo $(( $(git log $X --stat) + 1 ))",
+    // The fixed payload line would hold \\ in a backtick body.
+    "echo `bash -c \"read X; git log \\$X --stat --grep='a\\\\\\\\b'\"`",
+  ])("refuses %s with no fixed line", (command) => {
+    expect(fixOf(command)).toBeUndefined();
+    expect(advice(command)).toBe(gitName);
+  });
+});
