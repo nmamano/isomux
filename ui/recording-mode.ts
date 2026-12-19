@@ -14,6 +14,7 @@ import {
   type RecordingRules,
   type Redactor,
 } from "../shared/recording-redact.ts";
+import { setShownRedactor } from "./shorten.ts";
 import { resetBetweenTestFiles } from "./test-file-resets.ts";
 
 export const RECORDING_STORAGE_KEY = "isomux-recording-mode";
@@ -86,7 +87,14 @@ export function useRecordingOptions(): RecordingOptions {
 // Never rewritten: a stand-in in an editable field would be saved back as
 // the real value. CodeMirror draws its own stand-ins (recording-codemirror).
 const SKIP = "script, style, noscript, textarea, [contenteditable], .cm-editor";
-const DRAWN_ATTRS = ["title", "aria-label", "alt", "placeholder"];
+// data-task-label: the chip text CSS draws (content: attr(...)).
+const DRAWN_ATTRS = [
+  "title",
+  "aria-label",
+  "alt",
+  "placeholder",
+  "data-task-label",
+];
 // Text the terminal draws in fixed columns: a stand-in keeps the length.
 const TERMINAL_ROWS = ".xterm-rows";
 const FIELD_BLUR = "data-recording-blur";
@@ -512,6 +520,7 @@ function apply(on: boolean): void {
   const root = document.documentElement;
   if (on && !attached) {
     redactor = compileRedactor(rulesNow());
+    setShownRedactor(redactor);
     root.setAttribute("data-recording", "");
     const style = document.createElement("style");
     style.setAttribute(STYLE_MARK, "");
@@ -531,6 +540,7 @@ function apply(on: boolean): void {
     uninstallReveal?.();
     uninstallReveal = null;
     redactor = null;
+    setShownRedactor(null);
     root.removeAttribute("data-recording");
     for (const el of document.head.querySelectorAll(
       `[${STYLE_MARK}], [${ICON_MARK}]`,
@@ -556,6 +566,7 @@ export function setRecordingRules(next: RecordingRules): void {
   rules = next;
   if (!attached) return;
   redactor = compileRedactor(next);
+  setShownRedactor(redactor);
   attached.update(redactor);
   notify();
 }
@@ -597,6 +608,7 @@ resetBetweenTestFiles(() => {
   } catch {}
   attached = null;
   redactor = null;
+  setShownRedactor(null);
   uninstallReveal = null;
   rules = null;
   options = null;

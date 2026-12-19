@@ -104,7 +104,7 @@ describe("attachRedactor", () => {
     const host = mount(
       `<p id="p">Hello Acme</p>` +
         `<svg><text id="svg">Acme HQ</text></svg>` +
-        `<button id="b" title="Acme tip" aria-label="Acme label">x</button>` +
+        `<button id="b" title="Acme tip" aria-label="Acme label" data-task-label=" P1: Acme chip">x</button>` +
         `<img id="i" alt="Acme logo">` +
         `<input id="in" placeholder="Acme here">`,
     );
@@ -114,6 +114,8 @@ describe("attachRedactor", () => {
     expect($("svg").textContent).toBe("Client Co HQ");
     expect($("b").getAttribute("title")).toBe("Client Co tip");
     expect($("b").getAttribute("aria-label")).toBe("Client Co label");
+    // A chip's suffix, which CSS draws from the attribute (task 5c470482).
+    expect($("b").getAttribute("data-task-label")).toBe(" P1: Client Co chip");
     expect($("i").getAttribute("alt")).toBe("Client Co logo");
     expect($("in").getAttribute("placeholder")).toBe("Client Co here");
     expect(document.title).toContain("Client Co board");
@@ -207,10 +209,12 @@ describe("attachRedactor", () => {
     added.textContent = "Acme joined";
     host.append(added);
     p.setAttribute("title", "Acme");
+    p.setAttribute("data-task-label", " P1: Acme chip");
     await flush();
     expect(p.textContent).toBe("now Client Co");
     expect(added.textContent).toBe("Client Co joined");
     expect(p.getAttribute("title")).toBe("Client Co");
+    expect(p.getAttribute("data-task-label")).toBe(" P1: Client Co chip");
   });
 
   // The redactor below is not a fixed point ("Acme" -> "Acme!"): a layer
@@ -236,12 +240,18 @@ describe("attachRedactor", () => {
   it("detach gives back every original, and stops rewriting", async () => {
     document.title = "Acme board";
     const host = mount(
-      `<p id="p">Hello Acme</p><b id="b" title="Acme">x</b><input id="in" value="Acme">`,
+      `<p id="p">Hello Acme</p><b id="b" title="Acme" data-task-label=" Acme chip">x</b><input id="in" value="Acme">`,
     );
     const a = attach();
+    expect(host.querySelector("#b")!.getAttribute("data-task-label")).toBe(
+      " Client Co chip",
+    );
     a.detach();
     expect(host.querySelector("#p")!.textContent).toBe("Hello Acme");
     expect(host.querySelector("#b")!.getAttribute("title")).toBe("Acme");
+    expect(host.querySelector("#b")!.getAttribute("data-task-label")).toBe(
+      " Acme chip",
+    );
     expect(host.querySelector("#in")!.hasAttribute("data-recording-blur")).toBe(
       false,
     );

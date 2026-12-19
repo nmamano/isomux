@@ -20,6 +20,8 @@ import { apiFetch } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
 import { askSubject } from "../members-chat/one-line-text.ts";
 import { noTranslate } from "../no-translate.ts";
+import { useRecordingRedactor } from "../recording-mode.ts";
+import { shorten } from "../shorten.ts";
 import { useAppState } from "../store.tsx";
 import {
   lookUpTaskIds,
@@ -162,9 +164,8 @@ export function askChipTitle(ask: ResolvedAsk): string {
 
 /** The chip's suffix after the id, as the task chip's data-task-label. */
 export function askChipSuffix(t: Translator["t"], ask: ResolvedAsk): string {
-  const words = askChipTitle(ask).split(/\s+/).filter(Boolean);
-  const start = words.slice(0, 4).join(" ");
-  return ` ${t("asks.chip", { words: words.length > 4 ? `${start}…` : start })}`;
+  const words = shorten(askChipTitle(ask), 4, { words: true });
+  return ` ${t("asks.chip", { words })}`;
 }
 
 /** An id in plain chat text that no task resolves: an ask chip once it
@@ -172,6 +173,8 @@ export function askChipSuffix(t: Translator["t"], ask: ResolvedAsk): string {
 export function AskIdText({ id }: { id: string }) {
   const refs = useContext(AskRefs);
   const { t } = useI18n();
+  // Re-render on a recording switch: the label is cut on the shown text.
+  useRecordingRedactor();
   const ask = refs?.resolve(id);
   useEffect(() => {
     if (refs && refs.resolve(id) === undefined) refs.request([id]);

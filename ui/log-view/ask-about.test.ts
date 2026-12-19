@@ -1,7 +1,9 @@
 // The excerpt of an ask's question that the "about this ask" prefix quotes
 // (task 715ab3dd): one line, about 40 code points, cut at a word where the
 // language has spaces, and never inside a surrogate pair.
-import { expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
+import { compileRedactor } from "../../shared/recording-redact.ts";
+import { setShownRedactor } from "../shorten.ts";
 import { askExcerpt } from "./ask-about.ts";
 
 const ELLIPSIS = "…";
@@ -93,4 +95,86 @@ it("cuts the prompt's text, not its markup", () => {
       ":red[**Decide**] Since yesterday the *bar* shows `code` and [the doc](docs/x.md).",
     ),
   ).toBe(`Decide Since yesterday the bar shows${ELLIPSIS}`);
+});
+
+// Recording mode (task 5c470482). The excerpt goes into the member's draft
+// and is sent to the agent, so it keeps the real words: no stand-in. The
+// draft field is blurred when the redactor would change its value, which a
+// piece of a hidden word does not trigger. So the cut never splits a hidden
+// word: it moves to the word's end, and the field then holds the whole word.
+describe("recording mode: the excerpt never splits a hidden word", () => {
+  const PHRASE = "Anti Feed Corp";
+  const LONG = "AntiFeedCorporationInternationalHoldingsGroup";
+  const redactor = compileRedactor({
+    officeHosts: [],
+    otherOffices: [],
+    words: [
+      { word: PHRASE, standIn: "Zeta" },
+      { word: LONG, standIn: "Acme" },
+    ],
+    members: [],
+    paths: false,
+  });
+  afterEach(() => setShownRedactor(null));
+
+  // The field's blur rule (ui/recording-mode.ts): blurred when the
+  // redactor changes the value.
+  const blurred = (value: string) => redactor(value) !== value;
+
+  const cases = [
+    // Off, the cut backs off to the space after "Anti": "Anti" alone is no
+    // match, so the field shows it unblurred.
+    {
+      name: "a phrase that the word cut splits",
+      prompt: `Should we send the onboarding email to ${PHRASE} users tonight?`,
+      word: PHRASE,
+    },
+    // Off, the only space is too early for the word cut: a hard cut at 40
+    // code points, inside the word.
+    {
+      name: "a long word under a hard cut",
+      prompt: `Deploy ${LONG} now?`,
+      word: LONG,
+    },
+    // The hard cut falls just after the phrase, on a comma: off, the cut
+    // backs off to the space inside the phrase.
+    {
+      name: "a phrase that ends at the hard cut",
+      prompt: `Can we email the draft to ${PHRASE}, then rest tonight?`,
+      word: PHRASE,
+    },
+    // The word starts the prompt and is longer than the excerpt.
+    {
+      name: "a long word at the start",
+      prompt: `${LONG} ships the report tonight?`,
+      word: LONG,
+    },
+  ];
+
+  for (const c of cases) {
+    it(`keeps ${c.name} whole`, () => {
+      // Off: the cut splits the word, and the field would show the piece.
+      const off = askExcerpt(c.prompt);
+      expect(off).not.toContain(c.word);
+      expect(blurred(off)).toBe(false);
+
+      setShownRedactor(redactor);
+      const on = askExcerpt(c.prompt);
+      // The whole real word, the text before it, the mark, and nothing else.
+      const end = c.prompt.indexOf(c.word) + c.word.length;
+      expect(on).toBe(`${c.prompt.slice(0, end)}${ELLIPSIS}`);
+      expect(on).not.toContain("Zeta");
+      expect(on).not.toContain("Acme");
+      expect(blurred(on)).toBe(true);
+    });
+  }
+
+  it("cuts as before when no hidden word is at the cut", () => {
+    setShownRedactor(redactor);
+    expect(
+      askExcerpt(
+        "Should we move the nightly backups to the desktop box tonight?",
+      ),
+    ).toBe(`Should we move the nightly backups to${ELLIPSIS}`);
+  });
 });

@@ -1,5 +1,7 @@
 import { useContext } from "react";
 import { useI18n } from "../../i18n.tsx";
+import { useRecordingRedactor } from "../../recording-mode.ts";
+import { shorten } from "../../shorten.ts";
 import { LobbyLiveCtx } from "./live.ts";
 import type { AgentOutfit } from "../../../shared/types.ts";
 import { Character } from "../Character.tsx";
@@ -14,9 +16,7 @@ import { PLACEHOLDER_OUTFIT, Silhouette, TextBar } from "./placeholder.tsx";
 
 const PLAQUE_NAME_MAX = 13;
 function plaqueName(name: string): string {
-  return name.length > PLAQUE_NAME_MAX
-    ? `${name.slice(0, PLAQUE_NAME_MAX - 1)}…`
-    : name;
+  return shorten(name, PLAQUE_NAME_MAX);
 }
 
 // The plaque's wall slot: the winner, a placeholder while the office state
@@ -41,6 +41,8 @@ function EmployeePlaque({
   star: { name: string; outfit: AgentOutfit } | null;
 }) {
   const { t } = useI18n();
+  // Re-render on a recording switch: the name is cut on the shown text.
+  useRecordingRedactor();
   return (
     <g transform={`${wallTransform(wall, 0, 0)} translate(0 -34)`}>
       <defs>

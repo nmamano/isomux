@@ -39,6 +39,7 @@
 //   (`B() { curl ... -d "$1"; }; B '{...}' | ...`) is inlined and then parsed
 //   like the plain command; see inlineShellFunction.
 
+import { shorten } from "../shorten.ts";
 import type {
   MessageKey,
   PlainMessageKey,
@@ -593,9 +594,7 @@ const MAX_TAIL_DISPLAY = 64;
  * See MAX_TAIL_DISPLAY.
  */
 export function pipeTailForDisplay(tail: string): string {
-  return tail.length > MAX_TAIL_DISPLAY
-    ? tail.slice(0, MAX_TAIL_DISPLAY) + "…"
-    : tail;
+  return shorten(tail, MAX_TAIL_DISPLAY + 1);
 }
 
 /**
@@ -1118,8 +1117,9 @@ export function describeIsomuxRoute(
   return null;
 }
 
+// Cut on the text recording mode shows (ui/shorten.ts).
 function truncateLabel(s: string, max: number): string {
-  return s.length > max ? s.slice(0, max - 1) + "…" : s;
+  return shorten(s, max);
 }
 
 // One whole sentence per scope, never a scope word glued into a frame: word

@@ -121,6 +121,7 @@ export const WHOLE_TREE_TESTS: Record<string, string[]> = {
   "server/test-support/source-hygiene.test.ts": ["**"],
   "site-host/server.test.ts": ["site/**", "docs/**/*.md"],
   "ui/audit-operations.test.ts": ["server/**/*.ts"],
+  "ui/shorten-scan.test.ts": ["ui/**/*.{ts,tsx}"],
 };
 
 // What treeWalkers takes for a walk of the repository: git ls-files, git

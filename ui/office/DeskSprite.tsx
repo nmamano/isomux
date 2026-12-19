@@ -5,6 +5,8 @@ import type {
 } from "../../shared/types.ts";
 import { deskModelLabel, hashIndex, type DeskProp } from "../model-styles.ts";
 import { shortenCwd } from "../cwd-display.ts";
+import { useRecordingRedactor } from "../recording-mode.ts";
+import { shorten } from "../shorten.ts";
 import { Pot } from "./plants.tsx";
 import { DeskTopPiece, type SeasonalItem } from "./Seasonal.tsx";
 import { noTranslate } from "../no-translate.ts";
@@ -196,10 +198,7 @@ function fitModelLabel(
 ): { text: string; size: number; width: number } | null {
   const short = deskModelLabel(modelFamily, models);
   if (!short) return null;
-  const text =
-    short.length > MODEL_LABEL_MAX_CHARS
-      ? `${short.slice(0, MODEL_LABEL_MAX_CHARS - 1)}\u2026`
-      : short;
+  const text = shorten(short, MODEL_LABEL_MAX_CHARS);
   const size = Math.min(
     MODEL_LABEL_MAX_SIZE,
     (PLATE_MAX_WIDTH - PLATE_PADDING) / (text.length * MONO_ADVANCE),
@@ -249,6 +248,8 @@ export function DeskSprite({
   // Seasonal desk-top pieces. They take the place of the drink.
   seasonal?: SeasonalItem[];
 }) {
+  // Re-render on a recording switch: the label is cut on the shown text.
+  useRecordingRedactor();
   const vs = visualState(state);
   const glow = {
     working: "#50B86C",

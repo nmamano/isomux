@@ -3,6 +3,8 @@ import { humanizeIsomuxRequest, pipeTailForDisplay } from "./isomux-curl.ts";
 import { useAppState } from "../store.tsx";
 import { useI18n } from "../i18n.tsx";
 import { noTranslate } from "../no-translate.ts";
+import { useRecordingRedactor } from "../recording-mode.ts";
+import { shorten } from "../shorten.ts";
 import {
   AgentAvatar,
   AgentLink,
@@ -20,10 +22,6 @@ export const isomuxUiPorts: readonly string[] = Array.from(
     ),
   ),
 );
-
-function truncate(s: string, max: number): string {
-  return s.length > max ? s.slice(0, max - 1) + "…" : s;
-}
 
 /**
  * Inline header parts for a Bash tool-call row whose command is a curl against
@@ -43,6 +41,8 @@ export function IsomuxCurlHeader({
 }) {
   const { agents } = useAppState();
   const i18n = useI18n();
+  // Re-render on a recording switch: the label is cut on the shown text.
+  useRecordingRedactor();
   const label =
     humanizeIsomuxRequest(
       i18n,
@@ -182,6 +182,8 @@ export function IsomuxCurlFields({
   isMobile?: boolean;
 }) {
   const { t } = useI18n();
+  // Re-render on a recording switch: the labels are cut on the shown text.
+  useRecordingRedactor();
   const chips: Array<{ key: string | null; value: string; note?: boolean }> =
     [];
   // The header row already shows a message's text.
@@ -190,10 +192,10 @@ export function IsomuxCurlFields({
     : req.bodyFields;
   if (fields && fields.length > 0) {
     for (const f of fields.slice(0, MAX_FIELDS)) {
-      chips.push({ key: f.key, value: truncate(f.value, MAX_VALUE_CHARS) });
+      chips.push({ key: f.key, value: shorten(f.value, MAX_VALUE_CHARS) });
     }
   } else if (req.bodyRaw) {
-    chips.push({ key: null, value: truncate(req.bodyRaw, MAX_VALUE_CHARS) });
+    chips.push({ key: null, value: shorten(req.bodyRaw, MAX_VALUE_CHARS) });
   } else if (req.bodyNote) {
     // e.g. "body built with jq" for producer pipelines the parser accepted
     // but could not resolve into concrete fields. A jq note names the files
@@ -217,7 +219,7 @@ export function IsomuxCurlFields({
         req.outputAppend
           ? "apiCall.body.outputAppended"
           : "apiCall.body.output",
-        { file: truncate(req.outputFile, MAX_VALUE_CHARS) },
+        { file: shorten(req.outputFile, MAX_VALUE_CHARS) },
       ),
       note: true,
     });

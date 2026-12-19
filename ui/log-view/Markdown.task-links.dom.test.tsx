@@ -1,9 +1,11 @@
-import { expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, mock } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
 
 setUpDomTestFile();
 
-const { render, fireEvent } = await import("@testing-library/react");
+const { act, render, fireEvent } = await import("@testing-library/react");
+const { setRecording, setRecordingRules } =
+  await import("../recording-mode.ts");
 const { Markdown } = await import("./Markdown.tsx");
 const { PlainTaskText } = await import("./task-links.tsx");
 type TaskItem = import("../../shared/types.ts").TaskItem;
@@ -241,4 +243,107 @@ it("renders a long run of comma-joined ids in linear time in a user bubble", () 
   expect(view.container.querySelectorAll(".task-id-chip").length).toBe(1);
   expect(view.container.textContent).toBe(content);
   expect(elapsed).toBeLessThan(1000);
+});
+
+// Recording mode (task 5c470482). The chip's suffix keeps the title's first
+// 4 words, and CSS draws it from data-task-label. A hidden phrase that the
+// 4-word cut splits leaves words that no rule matches, so the cut must keep
+// 4 words of the shown title. A switch, either way, redraws the chip: a
+// suffix cut before the switch would keep the piece (on) or the stand-in
+// (off).
+describe("recording mode: the chip's suffix never shows part of a hidden phrase", () => {
+  const PHRASE = "Anti Feed Corp";
+  const phraseTask = {
+    ...task,
+    id: "ab12cd34",
+    priority: "P1",
+    title: `Ship the ${PHRASE} export before Friday`,
+  } as TaskItem;
+  const tasks = new Map([[phraseTask.id, phraseTask]]);
+  // The off suffix: the 4-word cut ends inside the phrase.
+  const OFF = " P1: Ship the Anti Feed…";
+
+  // MutationObserver callbacks; happy-dom may deliver them a turn later.
+  const flush = async () => {
+    for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0));
+  };
+  async function switchTo(on: boolean) {
+    await act(async () => {
+      setRecording(on);
+      if (on)
+        setRecordingRules({
+          officeHosts: [location.host],
+          otherOffices: [],
+          words: [{ word: PHRASE, standIn: "Zeta" }],
+          members: [],
+          paths: false,
+        });
+    });
+    await flush();
+  }
+  afterEach(() => setRecording(false));
+
+  function chipOf(container: HTMLElement) {
+    const chip = container.querySelector(`[data-chip-id="${phraseTask.id}"]`);
+    expect(chip).not.toBeNull();
+    return chip!;
+  }
+  // The suffix CSS draws and the name a screen reader reads.
+  function shown(container: HTMLElement) {
+    const chip = chipOf(container);
+    return {
+      suffix: chip.getAttribute("data-task-label") ?? "",
+      name: chip.getAttribute("aria-label") ?? "",
+    };
+  }
+  function expectHidden(container: HTMLElement) {
+    const { suffix, name } = shown(container);
+    for (const text of [suffix, name]) {
+      expect(text).not.toContain("Anti");
+      expect(text).not.toContain("Feed");
+      expect(text).toContain("Zeta");
+    }
+    // Still 4 words of the shown title, then the mark.
+    expect(suffix).toBe(" P1: Ship the Zeta export…");
+  }
+
+  const views = {
+    Markdown: () => (
+      <Markdown
+        content={`See ${phraseTask.id} now`}
+        tasks={tasks}
+        onOpenTask={() => {}}
+      />
+    ),
+    "a user bubble": () => (
+      <PlainTaskText
+        content={`See ${phraseTask.id} now`}
+        tasks={tasks}
+        onOpen={() => {}}
+      />
+    ),
+  };
+
+  for (const [where, view] of Object.entries(views)) {
+    it(`in ${where}: cut on the shown title, and redrawn at each switch`, async () => {
+      const first = render(view());
+      await flush();
+      expect(shown(first.container).suffix).toBe(OFF);
+
+      await switchTo(true);
+      expectHidden(first.container);
+      // A chip first drawn while the mode is on.
+      const second = render(view());
+      await flush();
+      expectHidden(second.container);
+
+      await switchTo(false);
+      for (const v of [first, second]) {
+        expect(shown(v.container).suffix).toBe(OFF);
+        expect(shown(v.container).name).toBe(`${phraseTask.id}${OFF}`);
+      }
+      first.unmount();
+      second.unmount();
+    });
+  }
 });

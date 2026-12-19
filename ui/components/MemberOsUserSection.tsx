@@ -17,6 +17,8 @@ import { MaskedInput } from "./MaskedInput.tsx";
 import { Data, nameValues } from "./Data.tsx";
 import { dialogInput, dialogSaveBtn } from "./dialog-styles.ts";
 import { useI18n } from "../i18n.tsx";
+import { useRecordingRedactor } from "../recording-mode.ts";
+import { shorten } from "../shorten.ts";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
 import { failureCheckId, type CheckId } from "../../shared/trusted-checks.ts";
 
@@ -743,6 +745,8 @@ export function FailureRow({
   attempt: NonNullable<MemberOsUserWire["attempt"]>;
 }) {
   const { t } = useI18n();
+  // Re-render on a recording switch: the reason is cut on the shown text.
+  useRecordingRedactor();
   if (attempt.status === "stopped")
     return <StatusRow kind="failed" text={t("settings.osUser.stopped")} />;
   const { short, folded, check } = splitFailure(attempt.message ?? "");
@@ -826,16 +830,14 @@ function splitFailure(message: string): {
     .map((reason) => reason.trim())
     .filter((reason) => reason !== "");
   const first = reasons[0] ?? "";
-  const chars = Array.from(first);
-  const short =
-    chars.length > FAILURE_CLIP
-      ? `${chars.slice(0, FAILURE_CLIP).join("")}…`
-      : first;
+  const short = shorten(first, FAILURE_CLIP + 1);
+  // The whole reason as shown: short === whole when nothing was clipped.
+  const whole = shorten(first, Infinity);
   const check = failureCheckId(first);
   return {
     short,
     folded:
-      check === null && reasons.length === 1 && short === first
+      check === null && reasons.length === 1 && short === whole
         ? null
         : reasons,
     check,

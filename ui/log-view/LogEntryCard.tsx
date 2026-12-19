@@ -60,6 +60,8 @@ import {
 } from "./tool-call-groups.ts";
 import { formatDateTime } from "../../shared/i18n/time.ts";
 import { noTranslate } from "../no-translate.ts";
+import { useRecordingRedactor } from "../recording-mode.ts";
+import { shorten } from "../shorten.ts";
 import { failedEditText } from "../../shared/failed-edit.ts";
 import {
   hasLiveTimeParam,
@@ -2159,6 +2161,8 @@ function ToolCall({
   isMobile?: boolean;
 }) {
   const { t } = useI18n();
+  // Re-render on a recording switch: the label is cut on the shown text.
+  useRecordingRedactor();
   const [open, setOpen] = useState(false);
   const inputStr =
     typeof input === "string" ? input : JSON.stringify(input, null, 2);
@@ -2385,11 +2389,13 @@ function ToolResult({
   isMobile?: boolean;
 }) {
   const { t, rich } = useI18n();
+  // Re-render on a recording switch: the preview is cut on the shown text.
+  useRecordingRedactor();
   const [open, setOpen] = useState(false);
   const [echoOpen, setEchoOpen] = useState(false);
   const content = entry.content;
   const isLong = content.length > 200;
-  const preview = isLong ? content.slice(0, 150) + "..." : content;
+  const preview = isLong ? shorten(content, 151) : content;
   const isError = entry.metadata?.isError === true;
   // We only reach this branch when isFoldedToolResult returned false - i.e.
   // the row has attachments, has no matching call, or is an error. In the
@@ -3121,7 +3127,7 @@ function extractToolSummary(
       // conceals more of a command than this row would - see MAX_TAIL_DISPLAY
       // in isomux-curl.ts before changing it.
       return typeof obj.command === "string"
-        ? obj.command.slice(0, BASH_RAW_SUMMARY_CHARS)
+        ? shorten(obj.command, BASH_RAW_SUMMARY_CHARS, { mark: "" })
         : "";
     case "Read":
       return typeof obj.file_path === "string" ? obj.file_path : "";
@@ -3138,7 +3144,7 @@ function extractToolSummary(
       return typeof obj.query === "string" ? obj.query : "";
     default:
       return typeof obj.description === "string"
-        ? obj.description.slice(0, 60)
+        ? shorten(obj.description, 60, { mark: "" })
         : "";
   }
 }

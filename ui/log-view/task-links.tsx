@@ -2,6 +2,8 @@ import { createContext, useMemo, type ReactNode } from "react";
 import { Lexer, defaults } from "marked";
 import type { TaskItem } from "../../shared/types.ts";
 import { noTranslate } from "../no-translate.ts";
+import { useRecordingRedactor } from "../recording-mode.ts";
+import { shorten } from "../shorten.ts";
 import { AskIdText } from "./ask-refs.tsx";
 
 export type TaskMap = ReadonlyMap<string, TaskItem>;
@@ -43,11 +45,11 @@ function taskIdMatches(text: string): RegExpExecArray[] {
 export const TaskOpener = createContext<((id: string) => void) | null>(null);
 
 export function taskChipLabel(task: TaskItem): string {
-  const words = task.title.trim().split(/\s+/).filter(Boolean);
-  const shortTitle = words.slice(0, 4).join(" ");
-  const suffix = words.length > 4 ? "…" : "";
+  // The title's first 4 words as recording mode shows them; the id is not
+  // swapped, so taskChipSuffix cuts it off by its length.
+  const shortTitle = shorten(task.title, 4, { words: true });
   const head = task.priority ? `${task.id} ${task.priority}` : task.id;
-  return `${head}: ${shortTitle}${suffix}`;
+  return `${head}: ${shortTitle}`;
 }
 
 export function taskChipSuffix(task: TaskItem): string {
@@ -61,6 +63,8 @@ export function TaskChip({
   task: TaskItem;
   onOpen: (id: string) => void;
 }) {
+  // Re-render on a recording switch: the label is cut on the shown text.
+  useRecordingRedactor();
   return (
     <button
       type="button"

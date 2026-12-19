@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import {
   parseIsomuxCurl,
   describeIsomuxRoute,
@@ -7,6 +7,8 @@ import {
   BASH_RAW_SUMMARY_CHARS,
 } from "./isomux-curl.ts";
 import { translatorFor } from "../../shared/i18n/translate.ts";
+import { compileRedactor } from "../../shared/recording-redact.ts";
+import { setShownRedactor } from "../shorten.ts";
 
 // The catalog's English, so every expectation below is the same sentence the
 // card showed before the strings moved into the catalog (ruling 6).
@@ -2305,5 +2307,81 @@ describe("parseIsomuxCurl ask routes", () => {
       { key: "text", value: "Who?" },
       { key: "options", value: "[]" },
     ]);
+  });
+});
+
+// Recording mode (task 5c470482): the card's label is cut in JS, before the
+// page's layer swaps hidden words for stand-ins. A cut on the real text can
+// end inside a hidden word, and the piece no longer matches the rule, so it
+// shows. The label must be cut on the shown text.
+describe("recording mode: a cut label never shows part of a hidden word", () => {
+  const WORD = "AntiFeed";
+  const LONG = "AntiFeedCorporationInternationalHoldingsGroup";
+  const rules = {
+    officeHosts: [],
+    otherOffices: [],
+    words: [
+      { word: WORD, standIn: "Acme" },
+      { word: LONG, standIn: "Zeta" },
+    ],
+    members: [],
+    paths: false,
+  };
+  // The prefixes of a word that a cut can leave: 3 code points or more.
+  const pieces = (w: string) =>
+    Array.from({ length: w.length - 3 }, (_, i) => w.slice(0, i + 3));
+  const showsPiece = (label: string, w: string) =>
+    pieces(w).some((p) => label.includes(p));
+
+  afterEach(() => setShownRedactor(null));
+
+  function createTaskLabel(title: string): string {
+    const req = parseIsomuxCurl(
+      `curl -s -X POST localhost:4000/api/tasks -H 'Content-Type: application/json' -d '{"title":"${title}","createdBy":"Me"}'`,
+    );
+    const label = humanizeIsomuxRequest(EN, req!);
+    expect(label).not.toBeNull();
+    return label!;
+  }
+
+  test("the cut falls inside the hidden word (the task's repro)", () => {
+    const title = "Fix the onboarding email sent by AntiFeed to new users";
+    // Off: the cut is on the real text and lands inside the word, which is
+    // what makes this case the one under test.
+    const off = createTaskLabel(title);
+    expect(off).toContain("sent by AntiFe");
+    expect(off).not.toContain(WORD);
+
+    setShownRedactor(compileRedactor(rules));
+    const on = createTaskLabel(title);
+    expect(showsPiece(on, WORD)).toBe(false);
+    // The stand-in shows, and the shown title is still cut (it is 50 code
+    // points with the stand-in, over the label's 40).
+    expect(on).toContain("sent by Acme");
+    expect(on.endsWith("…")).toBe(true);
+  });
+
+  test("the hidden word alone is longer than the cut", () => {
+    const title = `${LONG} quarterly report`;
+    expect(showsPiece(createTaskLabel(title), LONG)).toBe(true);
+
+    setShownRedactor(compileRedactor(rules));
+    const on = createTaskLabel(title);
+    expect(showsPiece(on, LONG)).toBe(false);
+    // With the stand-in the title fits: it shows whole, with no mark.
+    expect(on).toContain("Zeta quarterly report");
+    expect(on.endsWith("…")).toBe(false);
+  });
+
+  test("the card's pipe tail is cut on the shown text too", () => {
+    // The cut is at 64 code points; the word starts at 60.
+    const tail = `| grep -c '${"a".repeat(48)} ${WORD} now'`;
+    expect(tail.indexOf(WORD)).toBe(60);
+    expect(showsPiece(pipeTailForDisplay(tail), WORD)).toBe(true);
+
+    setShownRedactor(compileRedactor(rules));
+    const on = pipeTailForDisplay(tail);
+    expect(showsPiece(on, WORD)).toBe(false);
+    expect(on).toContain(" Acme");
   });
 });

@@ -46,6 +46,7 @@ import {
 } from "./task-links.tsx";
 import { AskRefs, askChipSuffix, askChipTitle } from "./ask-refs.tsx";
 import { writeClipboardText } from "../components/CopyButton.tsx";
+import { useRecordingRedactor } from "../recording-mode.ts";
 import { resetBetweenTestFiles } from "../test-file-resets.ts";
 
 hljs.registerLanguage("javascript", javascript);
@@ -551,6 +552,8 @@ export function Markdown({
 }) {
   const i18n = useI18n();
   const askRefs = useContext(AskRefs);
+  // The chip labels are cut on the shown text: a recording switch redraws them.
+  const redact = useRecordingRedactor();
   // i18n in the deps, not just content: the translator keeps one identity per
   // language, so this re-renders the html when the reader switches language
   // and never serves a copy button labelled in the old one.
@@ -685,7 +688,7 @@ export function Markdown({
       if (chip !== current) current.replaceWith(chip);
     }
     if (unknown.length > 0) askRefs?.request(unknown);
-  }, [html, tasks, onOpenTask, askRefs, i18n]);
+  }, [html, tasks, onOpenTask, askRefs, i18n, redact]);
 
   // After every html change, find any unprocessed mermaid blocks and hand
   // them to the lazy-loaded mermaid library one at a time. We use
