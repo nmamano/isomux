@@ -1463,7 +1463,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Use letters, digits and underscores for the name, and do not start with a digit.",
   "settings.secrets.error.reservedName":
     "The office sets this name itself. Choose another name.",
-  "settings.secrets.error.modelKey": "Model API keys go in Variables.",
   "settings.secrets.error.value":
     "The value must be 8 characters to 16 KiB of printable ASCII, with no space at either end.",
   "settings.secrets.error.hosts":
@@ -1976,8 +1975,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.secrets.reachesNothing":
     "Goes nowhere. Add an address or an app.",
   "integrations.secrets.saveNeedsTarget": "To save, add an address or an app.",
-  "integrations.secrets.modelKeyWarning":
-    "Agents cannot sign in with this secret. Move it to Variables.",
   "integrations.secrets.needsValue": "Needs a value",
   "integrations.secrets.setValue": "Set value",
   "integrations.secrets.needsValueHint":

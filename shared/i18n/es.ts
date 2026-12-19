@@ -1497,8 +1497,6 @@ Cosas que puedes hacer por él:
     "Usa letras, dígitos y guiones bajos en el nombre, y no empieces con un dígito.",
   "settings.secrets.error.reservedName":
     "La oficina define este nombre por sí misma. Elige otro nombre.",
-  "settings.secrets.error.modelKey":
-    "Las claves de API de modelos van en Variables.",
   "settings.secrets.error.value":
     "El valor debe tener entre 8 caracteres y 16 KiB de ASCII imprimible, sin espacios al principio ni al final.",
   "settings.secrets.error.hosts":
@@ -2028,8 +2026,6 @@ Cosas que puedes hacer por él:
     "No va a ningún sitio. Añade una dirección o una app.",
   "integrations.secrets.saveNeedsTarget":
     "Para guardar, añade una dirección o una app.",
-  "integrations.secrets.modelKeyWarning":
-    "Los agentes no pueden iniciar sesión con este secreto. Muévelo a Variables.",
   "integrations.secrets.needsValue": "Falta el valor",
   "integrations.secrets.setValue": "Poner valor",
   "integrations.secrets.needsValueHint":

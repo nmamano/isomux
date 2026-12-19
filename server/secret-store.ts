@@ -30,7 +30,6 @@ import { STATE_ROOT } from "./config.ts";
 import {
   SECRET_MAX_APPS,
   isAppReservedSecretName,
-  checkModelKeyHosts,
   checkSecretExchange,
   checkSecretForm,
   checkSecretHosts,
@@ -465,8 +464,6 @@ export function createSecretStore(
           error: { field: "note", reason: note.reason },
         };
       const name = input.name as string;
-      const modelKey = checkModelKeyHosts(name, hosts.hosts);
-      if (modelKey) return { ok: false, kind: "invalid", error: modelKey };
       if (apps.apps.length > 0 && isAppReservedSecretName(name))
         return {
           ok: false,
@@ -621,11 +618,6 @@ export function createSecretStore(
           kind: "invalid",
           error: { field: "name", reason: "reserved" },
         };
-      // Judged on the result, whatever the patch holds: a secret stored
-      // under a model key name before the rule cannot be edited until its
-      // hosts go, so the member meets the error that points to Variables.
-      const modelKey = checkModelKeyHosts(name, hosts ?? secret.hosts);
-      if (modelKey) return { ok: false, kind: "invalid", error: modelKey };
       // The exchange the secret keeps, judged against the hosts it keeps: the
       // token address's host stays listed while the exchange is set.
       let exchange = secret.exchange;

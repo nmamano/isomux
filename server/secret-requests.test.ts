@@ -98,6 +98,12 @@ describe("the agent's ask", () => {
     opened(requests.open("a1", ASK));
   });
 
+  // Task b0047638: a model key name is a name like any other.
+  it("opens a request for a secret under a model key name", () => {
+    const { requests } = setup();
+    opened(requests.open("a1", { ...ASK, name: "OPENAI_API_KEY" }));
+  });
+
   it("refuses what the store would refuse, before the member sees a form", () => {
     const { requests, asks, store } = setup({ a1: "u-alice", lone: null });
     const codeOf = (agentId: string, body: unknown) =>
@@ -108,16 +114,6 @@ describe("the agent's ask", () => {
     expect(codeOf("a1", { ...ASK, name: "not a name" })).toBe("invalid_secret");
     expect(codeOf("a1", { ...ASK, name: "AKIAIOSFODNN7EXAMPLE" })).toBe(
       "invalid_secret",
-    );
-    // A requested secret always has a host, so a model sign-in key name is
-    // refused (task f51e4ab9).
-    const modelKey = requests.open("a1", { ...ASK, name: "OPENAI_API_KEY" });
-    expect(modelKey).toEqual(
-      expect.objectContaining({
-        ok: false,
-        code: "invalid_secret",
-        detail: { field: "name", reason: "model_key" },
-      }),
     );
     expect(codeOf("a1", { ...ASK, reason: "" })).toBe("invalid_request");
     expect(codeOf("a1", { ...ASK, reason: `use ${VALUE}` })).toBe(

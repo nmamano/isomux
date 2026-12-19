@@ -1491,8 +1491,6 @@ Coses que pots fer per ell:
     "Fes servir lletres, dígits i guions baixos al nom, i no comencis amb un dígit.",
   "settings.secrets.error.reservedName":
     "L'oficina defineix aquest nom per si mateixa. Tria un altre nom.",
-  "settings.secrets.error.modelKey":
-    "Les claus d'API de models van a Variables.",
   "settings.secrets.error.value":
     "El valor ha de tenir entre 8 caràcters i 16 KiB d'ASCII imprimible, sense espais al principi ni al final.",
   "settings.secrets.error.hosts":
@@ -2033,8 +2031,6 @@ Coses que pots fer per ell:
     "No va enlloc. Afegeix una adreça o una app.",
   "integrations.secrets.saveNeedsTarget":
     "Per desar, afegeix una adreça o una app.",
-  "integrations.secrets.modelKeyWarning":
-    "Els agents no poden iniciar la sessió amb aquest secret. Mou-lo a Variables.",
   "integrations.secrets.needsValue": "Falta el valor",
   "integrations.secrets.setValue": "Posar el valor",
   "integrations.secrets.needsValueHint":

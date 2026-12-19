@@ -12,7 +12,6 @@ import type {
   SecretWire,
 } from "../../shared/contract-shapes.ts";
 import {
-  isModelKeySecretName,
   SECRET_EXCHANGE_CHANGE_REFUSED,
   SECRET_FORM_CHANGE_REFUSED,
   SECRET_PRESETS,
@@ -166,9 +165,7 @@ export function useSecretErrorText() {
       if (detail.field === "name")
         return detail.reason === "reserved"
           ? t("settings.secrets.error.reservedName")
-          : detail.reason === "model_key"
-            ? t("settings.secrets.error.modelKey")
-            : t("settings.secrets.error.name");
+          : t("settings.secrets.error.name");
       if (detail.field === "value") return t("settings.secrets.error.value");
       if (detail.field === "hosts") return t("settings.secrets.error.hosts");
       if (detail.field === "form") return t("settings.secrets.error.header");
@@ -472,14 +469,6 @@ function SecretItem({
         ) : null
       }
     >
-      {secret.hosts.length > 0 && isModelKeySecretName(secret.name) && (
-        <div
-          data-secret-model-key
-          style={{ ...hintText, color: "var(--orange-text)" }}
-        >
-          {t("integrations.secrets.modelKeyWarning")}
-        </div>
-      )}
       <NoteLine note={secret.note} />
       {needsValue && (
         <div data-secret-needs-value-hint="" style={hintText}>

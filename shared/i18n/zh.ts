@@ -1334,7 +1334,6 @@ export const zh: Catalog = {
     "名称只能使用字母、数字和下划线，且不能以数字开头。",
   "settings.secrets.error.reservedName":
     "办公室会自行设置此名称。请换一个名称。",
-  "settings.secrets.error.modelKey": "模型 API 密钥放在「变量」中。",
   "settings.secrets.error.value":
     "值必须是 8 个字符到 16 KiB 的可打印 ASCII 字符，首尾不能有空格。",
   "settings.secrets.error.hosts":
@@ -1806,8 +1805,6 @@ export const zh: Catalog = {
   "integrations.secrets.readBySet": "由 {apps} 读取 · {date} 设置",
   "integrations.secrets.reachesNothing": "未发往任何地方。请添加地址或应用。",
   "integrations.secrets.saveNeedsTarget": "要保存，请添加地址或应用。",
-  "integrations.secrets.modelKeyWarning":
-    "智能体无法用此密钥登录。请把它移到「变量」中。",
   "integrations.secrets.needsValue": "需要值",
   "integrations.secrets.setValue": "设置值",
   "integrations.secrets.needsValueHint": "移除此成员时，该值已被删除。",

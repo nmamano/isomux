@@ -217,10 +217,9 @@ function isReservedSecretName(name: string): boolean {
   );
 }
 
-// The model key names of the vendors whose hosts are on the never-list. A
-// tool or engine that reads one (OpenCode, Claude behind a base URL) gets a
-// secret's placeholder, which the proxy never swaps on those hosts, so a
-// secret with a host cannot use them; they go in Variables.
+// The model key names of the vendors whose hosts are on the never-list. The
+// UI masks their value, and the Variables tab does not suggest Secrets for
+// them: the proxy never swaps a placeholder on those hosts.
 export const MODEL_KEY_SECRET_NAMES: readonly string[] = [
   // Claude.
   "ANTHROPIC_API_KEY",
@@ -247,17 +246,6 @@ export function isModelKeySecretName(name: string): boolean {
   return MODEL_KEY_SECRET_NAMES.includes(name);
 }
 
-// A secret under a model key name may have no host: only a secret with a host
-// reaches agents. An app-only secret gives the app the real value.
-export function checkModelKeyHosts(
-  name: string,
-  hosts: readonly string[],
-): SecretFieldError | null {
-  return hosts.length > 0 && isModelKeySecretName(name)
-    ? { field: "name", reason: "model_key" }
-    : null;
-}
-
 // The message an agent reads for a refused field. The routes send `field` and
 // `reason` with it, never the input.
 export function secretFieldErrorMessage(error: SecretFieldError): string {
@@ -265,8 +253,6 @@ export function secretFieldErrorMessage(error: SecretFieldError): string {
     return `${error.host} never receives a secret: model and package registry hosts are on the never-list`;
   if (error.reason === "too_short")
     return `the value must have at least ${SECRET_MIN_VALUE_LENGTH} characters`;
-  if (error.reason === "model_key")
-    return "this name is a model key: a secret never reaches a model provider, so set it as a variable";
   return `the ${error.field} field is not valid`;
 }
 
@@ -298,8 +284,7 @@ export interface SecretFieldError {
     | "too_short"
     | "too_long"
     | "never_listed"
-    | "clash"
-    | "model_key";
+    | "clash";
   host?: string;
 }
 

@@ -50,7 +50,6 @@ import {
   checkSecretExchange,
   checkSecretForm,
   checkSecretHosts,
-  checkModelKeyHosts,
   checkSecretName,
   checkSecretValue,
   secretFieldErrorMessage,
@@ -1058,8 +1057,6 @@ export function createSecretRequests(deps: SecretRequestDeps) {
         ? { ok: true as const, hosts: [] }
         : checkSecretHosts(body.hosts);
       if (!hosts.ok) return fieldFailure(hosts.error);
-      const modelKey = checkModelKeyHosts(name, hosts.hosts);
-      if (modelKey) return fieldFailure(modelKey);
       // A proposed token exchange, checked as the store checks it.
       let exchange: ExchangeSpec | undefined;
       if (body.exchange !== undefined) {

@@ -3,7 +3,6 @@
 // browser can return one. Show answers with a fixed stand-in that says so.
 
 import {
-  checkModelKeyHosts,
   checkSecretExchange,
   checkSecretForm,
   checkSecretHosts,
@@ -117,8 +116,6 @@ export function demoSecretsRoute(
     const apps = appsOf(b.apps);
     const hosts = checkSecretHosts(b.hosts, { allowEmpty: apps.length > 0 });
     if (!hosts.ok) refuse(hosts.error);
-    const modelKey = checkModelKeyHosts(b.name as string, hosts.hosts);
-    if (modelKey) refuse(modelKey);
     if (apps.length > 0 && isAppReservedSecretName(b.name as string))
       refuse({ field: "name", reason: "reserved" });
     let exchange: ExchangeSpec | undefined;
@@ -192,8 +189,6 @@ export function demoSecretsRoute(
     refuse({ field: "hosts", reason: "invalid" });
   if (apps.length > 0 && isAppReservedSecretName(secret.name))
     refuse({ field: "name", reason: "reserved" });
-  const modelKey = checkModelKeyHosts(secret.name, hosts);
-  if (modelKey) refuse(modelKey);
   // The exchange as the server keeps it: null removes it, and its token
   // address's host stays among the hosts.
   let exchange = secret.exchange;
