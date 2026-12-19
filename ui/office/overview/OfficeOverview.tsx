@@ -29,6 +29,7 @@ import { crossRoomFlights } from "./flights.ts";
 import { overviewRoomOrder, placeBuilding, type Cell } from "./layout.ts";
 import { MINI_BOX, MINI_FRAME, MiniRoom } from "./MiniRoom.tsx";
 import { FLOOR_BACK_Y, WALL_TOP_Y } from "../grid.ts";
+import { useRecordingRedactor } from "../../recording-mode.ts";
 
 type Pt = { x: number; y: number };
 
@@ -195,6 +196,7 @@ export function OfficeOverview({
   const list = useRoomList();
   const { t } = useI18n();
   const [textWidth] = useState(plaqueMeasure);
+  const redact = useRecordingRedactor();
   const lobbyName = t("common.lobby");
   const rooms = useMemo(
     () => overviewRoomOrder({ tabs: list.tabs, rooms: list.rooms }),
@@ -555,7 +557,12 @@ export function OfficeOverview({
     // with its badge stays inside that width: a long name ends in "…".
     // The room's hit target keeps the full name.
     const nameMax = 2 * sx * scale - 6 - 2 * badge - workW - 18 * ls;
-    const name = fitName(p.name, fs, nameMax, textWidth);
+    // Fit the shown name: Recording mode swaps words only after the commit,
+    // and a cut inside a hidden word would leave a piece it no longer
+    // matches. The layer then finds nothing to swap here, since a stand-in
+    // never holds a word (recordingWordsProblem).
+    const shownName = redact ? redact(p.name) : p.name;
+    const name = fitName(shownName, fs, nameMax, textWidth);
     const textW = textWidth(name, fs);
     const lw = textW + workW + 18 * ls;
     // A phone crops the building's outer corners: the plaque stays on

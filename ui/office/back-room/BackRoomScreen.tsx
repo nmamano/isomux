@@ -30,6 +30,7 @@ import { MessageFlights } from "../MessageFlights.tsx";
 import type { ScenePoint } from "../message-flight.ts";
 import { MOBILE_CROP_X, sceneFrame } from "../grid.ts";
 import { useFeatures } from "../../store.tsx";
+import { useRecordingRedactor } from "../../recording-mode.ts";
 import type { ViewportControls } from "../OfficeView.tsx";
 import {
   FIGURE_SCALE,
@@ -395,6 +396,10 @@ function BoardLine({
 }) {
   const textW = width - BOARD_TEXT_X - 4;
   const label = agent.topic ? `${agent.name}: ${agent.topic}` : agent.name;
+  // Cut the shown text: a cut inside a hidden word leaves a piece the
+  // recording layer no longer matches.
+  const redact = useRecordingRedactor();
+  const shown = (text: string) => (redact ? redact(text) : text);
   return (
     <g
       data-back-board-line={agent.id}
@@ -425,7 +430,7 @@ function BoardLine({
         fill="rgba(255,255,255,0.92)"
         fontFamily="'JetBrains Mono',monospace"
       >
-        {fitText(agent.name, BOARD_FONT, textW)}
+        {fitText(shown(agent.name), BOARD_FONT, textW)}
       </text>
       <text
         x={BOARD_TEXT_X}
@@ -434,7 +439,7 @@ function BoardLine({
         fill="rgba(255,255,255,0.7)"
         fontFamily="'JetBrains Mono',monospace"
       >
-        {fitText(agent.topic || "", BOARD_FONT, textW)}
+        {fitText(shown(agent.topic || ""), BOARD_FONT, textW)}
       </text>
     </g>
   );

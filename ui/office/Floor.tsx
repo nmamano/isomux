@@ -27,6 +27,7 @@ import {
   PlantDefs,
 } from "./plants.tsx";
 import { useAppState, useFeatures } from "../store.tsx";
+import { useRecordingRedactor } from "../recording-mode.ts";
 import {
   DecorWalls,
   useCurrentHomeLook,
@@ -760,12 +761,14 @@ function WallDoor({ side, door }: { side: DoorSide; door: DoorProps }) {
   // neighbour, not the room drawn beside it. So nothing to measure there.
   const { miniature } = useFeatures();
   const [fit, setFit] = useState<DoorLabelFit | null>(null);
+  // Recording mode swaps words only after the commit: fit the shown text.
+  const redact = useRecordingRedactor();
+  const label = redact ? redact(door.label) : door.label;
   useLayoutEffect(() => {
     const el = measureRef.current;
     if (miniature || !el || typeof el.getComputedTextLength !== "function")
       return;
     let live = true;
-    const label = door.label;
     const measure = () => {
       if (!live) return;
       setFit(
@@ -781,8 +784,8 @@ function WallDoor({ side, door }: { side: DoorSide; door: DoorProps }) {
     return () => {
       live = false;
     };
-  }, [door.label, miniature]);
-  const labelFit = fit ?? { lines: [door.label], size: DOOR_LABEL_SIZE };
+  }, [label, miniature]);
+  const labelFit = fit ?? { lines: [label], size: DOOR_LABEL_SIZE };
   // The last line sits just above the door; earlier lines stack upward.
   const labelLineHeight = labelFit.size * 1.2;
   return (
@@ -1918,6 +1921,10 @@ export function RoomNamePlate({
   const [fit, setFit] = useState<{ fit: DoorLabelFit; widest: number } | null>(
     null,
   );
+  // As WallDoor: fit the shown text, since Recording mode swaps words only
+  // after the commit.
+  const redact = useRecordingRedactor();
+  const label = redact ? redact(name) : name;
   useLayoutEffect(() => {
     const el = measureRef.current;
     if (miniature || !el || typeof el.getComputedTextLength !== "function")
@@ -1937,7 +1944,7 @@ export function RoomNamePlate({
         }
         return w;
       };
-      const next = fitLabelWhole(name, width, PLATE_LABEL_BOX);
+      const next = fitLabelWhole(label, width, PLATE_LABEL_BOX);
       const scale = next.size / PLATE_LABEL_BOX.size;
       setFit({
         fit: next,
@@ -1949,9 +1956,9 @@ export function RoomNamePlate({
     return () => {
       live = false;
     };
-  }, [name, miniature]);
+  }, [label, miniature]);
   const shown = fit?.fit ?? {
-    lines: [name.trim()],
+    lines: [label.trim()],
     size: PLATE_LABEL_BOX.size,
   };
   const widest = fit?.widest ?? PLATE_LABEL_BOX.width;

@@ -617,3 +617,10 @@ export function onRecordingChange(listener: () => void): () => void {
 export function useRecording(): boolean {
   return useSyncExternalStore(onRecordingChange, isRecording, () => false);
 }
+
+// The redactor in force, or null while the mode is off; a change re-renders.
+// A component that fits text to a width must fit the shown text: the layer
+// rewrites the drawn text only after the commit.
+export function useRecordingRedactor(): Redactor | null {
+  return useSyncExternalStore(onRecordingChange, currentRedactor, () => null);
+}
