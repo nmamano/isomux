@@ -504,6 +504,18 @@ export function RoomTabBar({
         zIndex: 500,
       }}
     >
+      {/* The overview tab is pinned left of the scroll box, so it never
+          scrolls out of view (task aa44f532). */}
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          flexShrink: 0,
+          paddingLeft: 12,
+        }}
+      >
+        <OverviewTab />
+      </div>
       <div style={{ position: "relative", flex: 1, minWidth: 0 }}>
         <div
           ref={scrollerRef}
@@ -540,14 +552,14 @@ export function RoomTabBar({
               display: "flex",
               alignItems: "center",
               gap: 2,
-              padding: "0 12px",
+              // Left: the 2px tab gap to the pinned overview tab.
+              padding: "0 12px 0 2px",
               height: "100%",
               width: "max-content",
               minWidth: "100%",
               pointerEvents: "auto",
             }}
           >
-            <OverviewTab />
             {/* The Lobby tab: client state, not a room. First, never draggable,
             never reordered. The dot carries the lobby chat's unread posts;
             room tabs stand down while the lobby is open. */}

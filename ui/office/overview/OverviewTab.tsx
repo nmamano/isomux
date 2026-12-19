@@ -1,5 +1,5 @@
-// The building tab (task 6edb6b07), left of the Lobby tab: opens and closes
-// the office overview.
+// The building tab (task 6edb6b07), left of the Lobby tab and pinned outside
+// the scrolling room tabs (task aa44f532): opens and closes the office overview.
 import { useAppState, useDispatch } from "../../store.tsx";
 import { useI18n } from "../../i18n.tsx";
 
