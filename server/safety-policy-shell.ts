@@ -499,6 +499,8 @@ export type EffectiveCommand = {
   folder?: string;
   /** The name word as the parse gave it (task 024ad5ad). */
   written?: string;
+  /** rsync: each RSYNC_RSH value the line gives it (task 33781106). */
+  remoteShell?: string[];
 };
 
 /** A wrapper's directory change: a directory word, a user's home, or unknown. */
@@ -1896,8 +1898,20 @@ function uncachedCandidates(words: ShellWord[]): EffectiveCommand[] {
       if (memo) memo.pastWalkCap = true;
       return;
     }
+    // rsync's RSYNC_RSH from an assignment before its name: a prefix, or
+    // env's, also in a find or xargs run (task 33781106).
+    const before = words.slice(0, words.length - command.args.length - 1);
+    const remoteShell =
+      command.name === "rsync"
+        ? before.flatMap((word) =>
+            !word.redirect && word.text.startsWith("RSYNC_RSH=")
+              ? [word.text.slice("RSYNC_RSH=".length)]
+              : [],
+          )
+        : [];
     found.push({
       ...command,
+      ...(remoteShell.length ? { remoteShell } : {}),
       ...(context.cwd.length ? { cwd: context.cwd } : {}),
       ...(context.coproc ? { coproc: true as const } : {}),
       ...(context.child ? { child: true as const } : {}),

@@ -38,6 +38,7 @@ import {
 import {
   gitCall,
   graphPieces,
+  teeOutputs,
   interpreterCall,
   lavfi,
   optionKind,
@@ -49,6 +50,13 @@ import {
   embeddedPaths,
 } from "./safety-policy-unlisted.ts";
 import { runnerLineWords } from "./safety-policy-runners.ts";
+import {
+  isRemoteOperand,
+  localOperand,
+  remoteHost,
+  remotePath,
+  removesSources,
+} from "./safety-policy-remote.ts";
 import { mountWrites } from "./safety-policy-mounts.ts";
 import { gitApplyWrites } from "./safety-policy-scripted.ts";
 import {
@@ -367,6 +375,7 @@ export function copyOperands(command: EffectiveCommand): {
 } {
   const valueFlags = COPY_VALUE_FLAGS[command.name] ?? new Set<string>();
   const args = command.args;
+  const host = remoteHostName(command);
   const inputs: ShellWord[] = [];
   const operands: ShellWord[] = [];
   let target: ShellWord | undefined;
@@ -380,7 +389,7 @@ export function copyOperands(command: EffectiveCommand): {
     }
     const tok = word.text;
     if (endOfOptions || tok.length < 2 || !tok.startsWith("-")) {
-      operands.push(word);
+      operands.push(localOperand(command.name, word, host)?.word ?? word);
       continue;
     }
     if (tok === "--") {
@@ -427,30 +436,19 @@ export function copyOperands(command: EffectiveCommand): {
   };
 }
 
-// scp and rsync send an operand to a remote host when it names one: a colon
-// before the first slash, or a bracketed host (`[::1]:/x`, `u@[::1]:x`). The
-// rule is the one both programs share (OpenSSH colon(), rsync
-// parse_hostspec()): a leading colon, or a bracket in any other form, makes a
-// local path. An expanded word is never remote: an expansion can hold a slash
-// before the colon, or split the word into a local last operand.
-const REMOTE_COPY_COMMANDS = ["scp", "rsync"];
-const BRACKETED_HOST = /^(?:[^/[\]:]*@)?\[[^\]/]+\]:/;
-
-function isRemoteOperand(command: string, word: ShellWord): boolean {
-  if (!REMOTE_COPY_COMMANDS.includes(command)) return false;
-  if (word.redirect || word.dynamic) return false;
-  const text = word.text;
-  const colon = text.indexOf(":");
-  if (colon <= 0) return false;
-  if (BRACKETED_HOST.test(text)) return true;
-  const slash = text.indexOf("/");
-  return (slash === -1 || colon < slash) && !/[[\]]/.test(text.slice(0, colon));
-}
-
-/** The path part of a remote operand: what follows its host part. */
-function remotePath(text: string): string {
-  const bracketed = BRACKETED_HOST.exec(text);
-  return text.slice(bracketed ? bracketed[0].length : text.indexOf(":") + 1);
+/** The host scp's or rsync's ssh connects to whatever the operand names
+ *  (remoteHost): rsync's -e and --rsh lines, or RSYNC_RSH's. */
+export function remoteHostName(
+  command: EffectiveCommand,
+): ShellWord | undefined {
+  const lines = (optionLayout(command.name, command.args)?.options ?? [])
+    .filter((option) => option.names.some((n) => ["-e", "--rsh"].includes(n)))
+    .flatMap((option) => (option.value ? [option.value.text] : []));
+  return remoteHost(
+    command.name,
+    command.args,
+    lines.length ? lines : (command.remoteShell ?? []),
+  );
 }
 
 // Commands whose positional operands are write targets. Interpreters, text
@@ -1929,6 +1927,17 @@ function unlistedTargets(command: EffectiveCommand): ShellWord[] {
         });
       return;
     }
+    // Each output an ffmpeg tee word names (task 33781106). A part the
+    // check cannot read is refused (unreadTeeOutput).
+    if (!values.has(k) && !holds(word))
+      for (const part of teeOutputs(command.name, args, word) ?? [])
+        out.push({
+          text: part,
+          quoted: true,
+          possible: "word",
+          ended: true,
+          ...(/[*?[\]{}]/.test(part) ? { dynamic: true } : {}),
+        });
     // The value of an option the program writes to: on its own, or joined
     // as --opt=VALUE.
     const eq = word.text.indexOf("=");
@@ -2119,6 +2128,12 @@ export function writeTargets(command: EffectiveCommand): ShellWord[] {
         ...copyOperands({ ...command, args }).destinations,
         ...namesInDirectory({ ...command, args }),
         ...(command.name === "rsync" ? rsyncWrites(args) : []),
+        // rsync --remove-source-files removes each source it sent.
+        ...(removesSources({ ...command, args })
+          ? copyOperands({ ...command, args }).sources.filter(
+              (word) => !word.redirect,
+            )
+          : []),
       ].filter((word) => !isRemoteOperand(command.name, word)),
     ];
   if (command.name === "mv" || command.name === "ln")
@@ -2256,9 +2271,7 @@ export function readOnlyWords(
     // A copy reads its sources; rsync --remove-source-files removes them.
     // A source's name is a write below a directory (namesInDirectory).
     const layout = optionLayout(name, args);
-    const removes =
-      name === "rsync" &&
-      args.some((word) => /^--remove-(?:source|sent)-files$/.test(word.text));
+    const removes = removesSources({ ...command, args });
     if (layout && !removes)
       for (const source of copyOperands({ ...command, args }).sources)
         add(source, literalPrefix(source), layout.ended.has(source));
@@ -2367,9 +2380,10 @@ function rsyncWrites(args: ShellWord[]): ShellWord[] {
 /** A relative backup, partial or temp directory, with each destination it
  *  can be below. */
 export function rsyncDestinationWrites(
-  args: ShellWord[],
+  command: EffectiveCommand,
 ): { target: ShellWord; directory: ShellWord }[] {
-  const destinations = copyOperands({ name: "rsync", args }).destinations;
+  const { args } = command;
+  const destinations = copyOperands(command).destinations;
   return rsyncOptionWrites(args)
     .filter(
       ({ name, value }) =>

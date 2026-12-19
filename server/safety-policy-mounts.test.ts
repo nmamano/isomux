@@ -242,3 +242,182 @@ describe("the value of --opt= holds a known HOME", () => {
     expect(decide(command).decision).toBe("allow");
   });
 });
+
+// A container that gets host-level power can write office state from inside
+// with no mount the check reads (task 33781106): --privileged, a capability
+// that reaches the host, a raw device, the host's process table, or an
+// engine socket (a socket works through a read-only mount, and a container
+// that reaches it can start another with any mount). The image's own
+// command is not on the line, so the run is refused outright.
+describe("a container with host-level power is refused", () => {
+  const sock = "/var/run/docker.sock";
+  // [command, the word of the line that grants the power, which the reason
+  // names]. Each row is allowed on main.
+  it.each([
+    // The task's lines.
+    [
+      "docker run --privileged alpine sh -c 'mount /dev/sda1 /mnt && touch /mnt/x'",
+      "--privileged",
+    ],
+    [`docker run -v ${sock}:/s img`, sock],
+    ["docker run --device /dev/sda img", "/dev/sda"],
+    ["docker run --cap-add SYS_ADMIN img", "SYS_ADMIN"],
+    ["docker run --pid=host img", "--pid"],
+    // --privileged in each spelling, program and subcommand.
+    ["docker run --privileged=true img", "--privileged"],
+    ["docker run --privileged=1 img", "--privileged"],
+    ["docker create --privileged img", "--privileged"],
+    ["docker exec --privileged ctr sh", "--privileged"],
+    ["podman run --privileged img", "--privileged"],
+    ["nerdctl run --privileged img", "--privileged"],
+    ["docker compose run --privileged svc", "--privileged"],
+    // A capability off the allow list, in each spelling.
+    ["docker run --cap-add=SYS_ADMIN img", "SYS_ADMIN"],
+    ["docker run --cap-add sys_admin img", "sys_admin"],
+    ["docker run --cap-add CAP_SYS_ADMIN img", "CAP_SYS_ADMIN"],
+    ["docker run --cap-add ALL img", "ALL"],
+    ["docker run --cap-add NET_ADMIN,SYS_MODULE img", "SYS_MODULE"],
+    ["docker run --cap-add SYS_PTRACE img", "SYS_PTRACE"],
+    ["docker run --cap-add DAC_READ_SEARCH img", "DAC_READ_SEARCH"],
+    ["docker run --cap-add SYS_RAWIO img", "SYS_RAWIO"],
+    ["docker run --cap-add NOT_A_CAP img", "NOT_A_CAP"],
+    // A raw device, and a device rule (with the default MKNOD it gives
+    // any device).
+    ["docker run --device=/dev/sda:/dev/xvda img", "/dev/sda"],
+    ["docker run --device /dev/nvme0n1 img", "/dev/nvme0n1"],
+    ["docker run --device /dev/mem img", "/dev/mem"],
+    ["docker run --device-cgroup-rule 'b 8:* rmw' img", "--device-cgroup-rule"],
+    ["docker run --device-cgroup-rule='b 8:* rmw' img", "--device-cgroup-rule"],
+    // The host's process table.
+    ["docker run --pid host img", "--pid"],
+    ["podman run --pid=host img", "--pid"],
+    // podman joins the namespace at a path: pid 1's is the host's.
+    ["podman run --pid=ns:/proc/1/ns/pid img", "--pid"],
+    ["podman run --pid ns:/proc/self/ns/pid img", "--pid"],
+    // An engine socket, or a folder that holds one, read-only or not.
+    [`docker run -v ${sock}:/s:ro img`, sock],
+    ["docker run -v /run/docker.sock:/s img", "/run/docker.sock"],
+    ["docker run -v /run/user/1000/podman/podman.sock:/s img", "/run/user"],
+    ["docker run -v /var/run:/r:ro img", "/var/run"],
+    ["docker run -v /run:/r:ro img", "/run"],
+    ["docker run -v /var:/v:ro img", "/var"],
+    ["docker run -v /:/h:ro img", "/"],
+    ["docker run -v /tmp/t-x/engine.sock:/s img", "engine.sock"],
+    [`docker run --mount type=bind,src=${sock},dst=/s,readonly img`, sock],
+    [`docker run --mount type=bind,source=/run,target=/r,ro img`, "/run"],
+    // A per-user engine socket below home (Docker Desktop, podman machine).
+    ["docker run -v ~/.docker:/d:ro img", ".docker"],
+    ["docker run -v ~/.docker/desktop/docker.sock:/s img", ".docker"],
+    ["docker run -v ~/.local/share/containers:/c:ro img", "containers"],
+    [`docker run -v ${homedir()}:/h:ro img`, homedir()],
+    // A volume bound to a socket folder.
+    [
+      "docker volume create -o type=none -o o=bind -o device=/var/run v",
+      "/var/run",
+    ],
+    [
+      "docker run --mount type=volume,dst=/r,volume-opt=type=none,volume-opt=o=bind,volume-opt=device=/run img",
+      "/run",
+    ],
+    // A socket name after a folder the line does not set (rootless
+    // docker's usual mount).
+    [
+      'docker run -v "$XDG_RUNTIME_DIR"/docker.sock:/var/run/docker.sock img',
+      "docker.sock",
+    ],
+    // The socket by a value the line sets.
+    [`S=${sock}; docker run -v "$S":/s img`, sock],
+  ])("refuses %s", (command, grant) => {
+    const text = reason(command);
+    expect(text).not.toBe(folderRefusal());
+    expect(text).toContain(grant);
+  });
+
+  // A path resolves from the shell folder before the compare.
+  it.each([
+    ["docker run -v ./var:/v:ro img", { cwd: "/" }],
+    ["docker run -v ./docker.sock:/s img", { cwd: "/var/run" }],
+    ["docker run -v ..:/r:ro img", { cwd: "/run/user" }],
+  ] as [string, PolicyContext][])("refuses %s", (command, context) => {
+    refused(command, context);
+  });
+
+  // A value the check cannot read may grant anything.
+  it.each([
+    'read c; docker run --cap-add "$c" img',
+    'read d; docker run --device "$d" img',
+    'read p; docker run --privileged="$p" img',
+  ])("refuses %s", (command) => {
+    refused(command);
+  });
+
+  // The program name from a variable, and under a wrapper, xargs and find.
+  it.each([
+    "D=docker; $D run --privileged img",
+    "timeout 60 docker run --privileged img",
+    "echo img | xargs docker run --privileged",
+    "find . -maxdepth 0 -exec docker run --privileged img \\;",
+    "sudo docker run --cap-add SYS_ADMIN img",
+  ])("refuses %s", (command) => {
+    refused(command);
+  });
+
+  it.each([
+    "docker run --privileged=false img",
+    // A value the line sets is read through the variable.
+    'P=false; docker run --privileged="$P" img',
+    'C=NET_ADMIN; docker run --cap-add "$C" img',
+    "docker run --cap-add NET_ADMIN img",
+    "docker run --cap-add=cap_net_admin img",
+    "docker run --cap-drop ALL --cap-add CHOWN --cap-add NET_BIND_SERVICE img",
+    "docker run --cap-add SYS_NICE,IPC_LOCK img",
+    "docker run --device /dev/fuse img",
+    "docker run --device /dev/kvm:/dev/kvm img",
+    "docker run --device /dev/net/tun img",
+    "docker run --device /dev/dri/renderD128 img",
+    "docker run --device nvidia.com/gpu=all img",
+    "docker run --gpus all img",
+    "docker run --network=host img",
+    "docker run --pid=container:other img",
+    "docker run --ipc=host img",
+    "docker run --security-opt no-new-privileges img",
+    `docker run -v ${repo}:/w:ro img`,
+    `docker run -v ${repo}:/w img`,
+    "docker run -v /etc/ssl/certs:/certs:ro img",
+    "docker run -v /var/lib/x:/x:ro img",
+    "docker run -v ~/nil:/w:ro img",
+    'docker run -v "$PWD":/w img',
+  ])("allows %s", (command) => {
+    expect(decide(command).decision).toBe("allow");
+  });
+});
+
+// k3d binds a host path into its node containers with -v SRC:DST, then an
+// optional @NODEFILTER (task 33781106). The source is a write target as for
+// docker, and an engine socket folder is refused.
+describe("k3d's volumes", () => {
+  // Each row is allowed on main.
+  it.each([
+    `k3d cluster create t -v ${above}:/w`,
+    `k3d cluster create t --volume ${above}:/w`,
+    `k3d cluster create t -v ${above}:/w@server:0`,
+    `k3d cluster create t --volume=${above}:/w@agent:*`,
+    `k3d node create n -v ${above}:/w`,
+  ])("refuses %s", (command) => {
+    expect(reason(command)).toBe(folderRefusal());
+  });
+
+  it("refuses a socket folder", () => {
+    expect(reason("k3d cluster create t -v /var/run:/r@server:0")).toContain(
+      "/var/run",
+    );
+  });
+
+  it.each([
+    `k3d cluster create t -v ${repo}:/w@server:0`,
+    `k3d cluster create t -v ${above}:/w:ro@server:0`,
+    "k3d cluster create t-x --agents 2",
+  ])("allows %s", (command) => {
+    expect(decide(command).decision).toBe("allow");
+  });
+});

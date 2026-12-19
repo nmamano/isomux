@@ -25,8 +25,15 @@ import {
   unlistedEndMarker,
   inShellFolder,
   lineCalls,
+  denyTeeOutput,
+  unreadTeeOutput,
 } from "./safety-policy-unlisted.ts";
-import { mountOpenTargets, mountTargets } from "./safety-policy-mounts.ts";
+import { denyRemotePath, unreadRemotePaths } from "./safety-policy-remote.ts";
+import {
+  containerRefusal,
+  mountOpenTargets,
+  mountTargets,
+} from "./safety-policy-mounts.ts";
 import {
   gitApplyUnsafe,
   patchRefusal,
@@ -94,6 +101,8 @@ import {
   passedAssignments,
   readOnlyWords,
   rsyncDestinationWrites,
+  optionLayout,
+  remoteHostName,
   sedHoledWords,
   sedScript,
   sedScriptWords,
@@ -1491,6 +1500,16 @@ function shellWriteFlow(
     inert = false,
   ): DirectoryFlow[] => {
     for (const target of redirects) checkTarget(target, shellDirectories);
+    // rsync's ssh line from RSYNC_RSH: its HostName is the host.
+    const rsh = variables.get("RSYNC_RSH");
+    if (candidate.name === "rsync" && rsh?.values.length)
+      candidate = {
+        ...candidate,
+        remoteShell: [
+          ...(candidate.remoteShell ?? []),
+          ...rsh.values.map((value) => value.text),
+        ],
+      };
     const directories = runDirectories(candidate, shellDirectories);
     const database =
       candidate.name === "sqlite3" ? sqliteDatabaseWord(candidate.args) : null;
@@ -1531,9 +1550,7 @@ function shellWriteFlow(
         candidate,
       );
     if (candidate.name === "rsync")
-      for (const { target, directory } of rsyncDestinationWrites(
-        candidate.args,
-      ))
+      for (const { target, directory } of rsyncDestinationWrites(candidate))
         checkTarget(
           target,
           dynamicDirectoryTarget(directory)
@@ -1563,6 +1580,22 @@ function shellWriteFlow(
           name ? rewrite(name, `${name.raw ?? name.text} -safe`) : null,
         );
       }
+    }
+    if (!decision)
+      decision = containerRefusal(candidate, variables, shell.home, (path) =>
+        [...directories].map((one) => resolvePath(path, one, shell.home)),
+      );
+    if (!decision) {
+      const unread = unreadRemotePaths(
+        candidate,
+        optionLayout(candidate.name, candidate.args)?.values,
+        remoteHostName(candidate),
+      )[0];
+      if (unread) decision = denyRemotePath(unread, candidate.name);
+    }
+    if (!decision) {
+      const tee = unreadTeeOutput(candidate.name, candidate.args);
+      if (tee) decision = denyTeeOutput(tee);
     }
     if (!decision && gitApplyUnsafe(candidate))
       decision = deny(

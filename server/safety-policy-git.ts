@@ -70,6 +70,42 @@ export const GIT_COMMAND_VARIABLES = [
   "GIT_PROXY_COMMAND",
 ];
 
+/** Variables whose value a program other than git runs as a command
+ *  (task 33781106). less runs LESSOPEN after a leading |, || or |-, and
+ *  BROWSER is a :-separated list of commands. */
+export const VALUE_RUNNER_VARIABLES = [
+  "LESSOPEN",
+  "LESSCLOSE",
+  "MANPAGER",
+  "SYSTEMD_PAGER",
+  "SYSTEMD_EDITOR",
+  "BROWSER",
+  "SUDO_EDITOR",
+  "SUDO_ASKPASS",
+  "GH_PAGER",
+  "GH_EDITOR",
+  "GH_BROWSER",
+  "PSQL_PAGER",
+  "PSQL_EDITOR",
+  "AWS_PAGER",
+  "KUBE_EDITOR",
+  "BAT_PAGER",
+  "DELTA_PAGER",
+  "FZF_DEFAULT_COMMAND",
+  "RSYNC_RSH",
+  "RSYNC_CONNECT_PROG",
+];
+
+/** Every variable a program runs as a command: git's and the others. */
+const COMMAND_VARIABLES = [...GIT_COMMAND_VARIABLES, ...VALUE_RUNNER_VARIABLES];
+
+/** The command lines a variable's value runs. */
+function variableLines(name: string, value: string): string[] {
+  if (name === "LESSOPEN") return [value.replace(/^\|{1,2}-?/, "")];
+  if (name === "BROWSER") return value.split(":");
+  return [value];
+}
+
 type Key = { section: string; name: string; sub: string };
 
 function splitKey(key: string): Key {
@@ -376,6 +412,172 @@ function cloneConfigs(
   return out;
 }
 
+/** git config's long options (git 2.43 `git config -h`, and the set
+ *  verb's of git 2.46). parse-options takes a unique prefix of one. */
+const CONFIG_LONG_OPTIONS = [
+  "--add",
+  "--all",
+  "--append",
+  "--blob",
+  "--bool",
+  "--bool-or-int",
+  "--bool-or-str",
+  "--comment",
+  "--default",
+  "--edit",
+  "--expiry-date",
+  "--file",
+  "--fixed-value",
+  "--get",
+  "--get-all",
+  "--get-color",
+  "--get-colorbool",
+  "--get-regexp",
+  "--get-urlmatch",
+  "--global",
+  "--includes",
+  "--int",
+  "--list",
+  "--local",
+  "--name-only",
+  "--no-includes",
+  "--null",
+  "--path",
+  "--regexp",
+  "--remove-section",
+  "--rename-section",
+  "--replace-all",
+  "--show-names",
+  "--show-origin",
+  "--show-scope",
+  "--system",
+  "--type",
+  "--unset",
+  "--unset-all",
+  "--url",
+  "--value",
+  "--worktree",
+];
+
+/** A git config long option as parse-options reads it: the option itself,
+ *  or the one option it is a prefix of. null: unknown or ambiguous, which
+ *  git refuses before it runs. */
+function configLongOption(name: string): string | null {
+  if (CONFIG_LONG_OPTIONS.includes(name)) return name;
+  const matches = CONFIG_LONG_OPTIONS.filter((one) => one.startsWith(name));
+  return matches.length === 1 ? matches[0] : null;
+}
+
+/** git config's options that take the next word as their value. */
+const CONFIG_VALUE_OPTIONS = [
+  "--file",
+  "--blob",
+  "--type",
+  "--default",
+  "--comment",
+  "--value",
+];
+/** git config's options and verbs that do not set a value. */
+const CONFIG_READS = [
+  "--get",
+  "--get-all",
+  "--get-regexp",
+  "--get-urlmatch",
+  "--get-color",
+  "--get-colorbool",
+  "--list",
+  "--unset",
+  "--unset-all",
+  "--remove-section",
+  "--edit",
+];
+const CONFIG_VERBS = [
+  "set",
+  "get",
+  "list",
+  "unset",
+  "rename-section",
+  "remove-section",
+  "edit",
+];
+
+/** A word of a git config call, by its index in args. */
+type At = { word: ShellWord; at: number };
+
+/**
+ * What a git config call writes (task 33781106): the key and value it
+ * sets (the old form KEY VALUE [PATTERN], --add, --replace-all, and the
+ * set verb), or the new name of a section it renames. Reads, removals and
+ * edits give nothing.
+ */
+function configCall(
+  args: ShellWord[],
+  from: number,
+): { key?: At; value?: At; renamed?: At } {
+  const operands: At[] = [];
+  let reads = false;
+  let rename = false;
+  let verb: string | null = null;
+  for (let i = from; i < args.length; i++) {
+    const word = args[i];
+    if (word.redirect) continue;
+    const text = word.text;
+    if (!operands.length && verb === null && CONFIG_VERBS.includes(text)) {
+      verb = text;
+      continue;
+    }
+    if (text === "--") {
+      for (let j = i + 1; j < args.length; j++)
+        if (!args[j].redirect) operands.push({ word: args[j], at: j });
+      break;
+    }
+    if (text.startsWith("--") && !word.dynamic) {
+      const eq = text.indexOf("=");
+      const name = configLongOption(eq === -1 ? text : text.slice(0, eq));
+      if (name === "--rename-section") rename = true;
+      else if (name !== null && CONFIG_READS.includes(name)) reads = true;
+      else if (
+        name !== null &&
+        eq === -1 &&
+        CONFIG_VALUE_OPTIONS.includes(name)
+      )
+        i++;
+      continue;
+    }
+    // A short cluster: -l and -e read; -f and -t take the rest or the next
+    // word.
+    if (text.startsWith("-") && text.length > 1 && !word.dynamic) {
+      for (let j = 1; j < text.length; j++) {
+        if (text[j] === "l" || text[j] === "e") reads = true;
+        if (text[j] === "f" || text[j] === "t") {
+          if (j + 1 === text.length) i++;
+          break;
+        }
+      }
+      continue;
+    }
+    operands.push({ word, at: i });
+  }
+  if (rename || verb === "rename-section")
+    return operands[1] ? { renamed: operands[1] } : {};
+  if (reads || (verb !== null && verb !== "set")) return {};
+  if (operands.length < 2) return {};
+  return { key: operands[0], value: operands[1] };
+}
+
+/** The texts a word may have with the line's variables, or null when the
+ *  check cannot read it. */
+function wordTexts(word: ShellWord, variables?: Variables): string[] | null {
+  if (!hasExpansion(word)) return [word.text];
+  if (!variables || unread(word, variables)) return null;
+  return expandVariables(word, variables).results.map((result) => result.text);
+}
+
+/** Whether a section name is one whose keys git runs as commands. */
+function commandSection(name: string): boolean {
+  return Object.hasOwn(COMMAND_KEYS, name.split(".")[0].toLowerCase());
+}
+
 /** Every setting a git call gives on its words: global -c values and
  *  clone's -c and --config. */
 function callSettings(
@@ -418,6 +620,15 @@ export function gitPayloads(
     for (const text of configLines(key, value, subcommand, rest))
       payloads.push({ text, at: [setting.at] });
   }
+  // The value git config writes for a later git call to run.
+  if (subcommand?.text === "config") {
+    const { key, value } = configCall(args, layout.subcommand + 1);
+    const keys = key ? wordTexts(key.word, variables) : null;
+    if (key && value && keys && !(variables && unread(value.word, variables)))
+      for (const name of keys)
+        for (const text of configLines(name, value.word.text, undefined, []))
+          payloads.push({ text, at: [value.at] });
+  }
   if (subcommand)
     payloads.push(
       ...argumentPayloads(subcommand.text, args, layout.subcommand + 1),
@@ -425,13 +636,15 @@ export function gitPayloads(
   return payloads;
 }
 
-/** The command lines the line's variables give git (GIT_COMMAND_VARIABLES):
- *  each known value, as a line. */
-export function gitVariablePayloads(variables: Variables): string[] {
+/** The command lines the line's variables give git and other programs
+ *  (GIT_COMMAND_VARIABLES, VALUE_RUNNER_VARIABLES): each known value, as
+ *  the lines it runs. */
+export function commandVariablePayloads(variables: Variables): string[] {
   const texts: string[] = [];
-  for (const name of GIT_COMMAND_VARIABLES)
+  for (const name of COMMAND_VARIABLES)
     for (const value of variables.get(name)?.values ?? [])
-      if (value.text && !texts.includes(value.text)) texts.push(value.text);
+      for (const text of variableLines(name, value.text))
+        if (text && !texts.includes(text)) texts.push(text);
   return texts;
 }
 
@@ -463,9 +676,23 @@ const UNREAD_OPTION =
   "options before the subcommand as literal text.";
 
 function unreadValue(name: string): string {
+  const runner = VALUE_RUNNER_VARIABLES.includes(name) ? "a program" : "git";
   return (
-    `Isomux could not read the value of ${name}, and git can run a command ` +
-    `from it. Set ${name} to literal text on the same command.`
+    `Isomux could not read the value of ${name}, and ${runner} can run a ` +
+    `command from it. Set ${name} to literal text on the same command.`
+  );
+}
+
+const UNREAD_CONFIG_KEY =
+  "Isomux could not read which git setting git config sets, and a setting " +
+  "such as core.pager can run a command. Write the setting name as literal " +
+  "text, such as git config core.pager less.";
+
+function renamedInto(section: string): string {
+  return (
+    `git config would rename a section to ${section}, where a setting can ` +
+    `run a command, and Isomux cannot read the values the section holds. ` +
+    `Set each setting with git config ${section}.NAME VALUE instead.`
   );
 }
 
@@ -508,6 +735,25 @@ export function gitCallRefusal(
     if (!hasExpansion(word) && extKey(key, value))
       return extAllowed(value === null ? key : `${key}=${value}`);
   }
+  if (args[layout.subcommand]?.text === "config") {
+    const { key, value, renamed } = configCall(args, layout.subcommand + 1);
+    if (key && value) {
+      const keys = wordTexts(key.word, variables);
+      if (keys === null) return UNREAD_CONFIG_KEY;
+      const running = keys.find((name) => runningKey(name));
+      if (running && unread(value.word, variables)) return unreadValue(running);
+      // A setting a later git call reads, that turns ext:: on.
+      for (const name of keys)
+        for (const text of wordTexts(value.word, variables) ?? [])
+          if (extKey(name, text)) return extAllowed(`${name}=${text}`);
+    }
+    if (renamed) {
+      const names = wordTexts(renamed.word, variables);
+      if (names === null) return UNREAD_CONFIG_KEY;
+      const section = names.find(commandSection);
+      if (section) return renamedInto(section);
+    }
+  }
   for (const { at, start } of layout.configEnv) {
     const word = args[at];
     const eq = word.text.indexOf("=", start);
@@ -525,7 +771,7 @@ export function gitCallRefusal(
 const CONFIG_KEY = /^GIT_CONFIG_KEY_\d+$/;
 
 /** The reason the line's variables give git a command the check cannot
- *  read, or null: a GIT_COMMAND_VARIABLES value that is not known, a
+ *  read, or null: a COMMAND_VARIABLES value that is not known, a
  *  GIT_CONFIG_KEY_n that names a running key or is not known,
  *  GIT_CONFIG_PARAMETERS, or GIT_ALLOW_PROTOCOL with ext. */
 export function gitVariableRefusal(variables: Variables): string | null {
@@ -538,7 +784,7 @@ export function gitVariableRefusal(variables: Variables): string | null {
         variable.values.some((value) => valueUnread(value.text, variables))),
     );
   };
-  for (const name of GIT_COMMAND_VARIABLES)
+  for (const name of COMMAND_VARIABLES)
     if (unknown(name)) return unreadValue(name);
   for (const [name, variable] of variables) {
     if (!CONFIG_KEY.test(name)) continue;
@@ -576,7 +822,7 @@ const ASSIGNMENT_WORD = /^([A-Za-z_][A-Za-z0-9_]*)=/;
 /** The names env sets for the command it runs, as variables: a value
  *  with a reference or command output the line cannot resolve is
  *  unresolvable. A find or xargs run is no line of its own, so its env
- *  words are read here (gitVariablePayloads, gitVariableRefusal). */
+ *  words are read here (commandVariablePayloads, gitVariableRefusal). */
 export function envVariables(
   args: ShellWord[],
   variables?: Variables,

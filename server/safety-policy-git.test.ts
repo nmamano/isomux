@@ -785,3 +785,272 @@ describe("common git lines keep passing", () => {
     "f() { local v=$(date); GIT_EDITOR=true git commit; }; f",
   ])("allows %p", (command) => expect(decide(command).decision).toBe("allow"));
 });
+
+// Variables that a program other than git runs as a command line (task
+// 33781106). Each value is checked as the line it runs; less runs LESSOPEN
+// and LESSCLOSE after a leading |, || or |-, and BROWSER is a :-separated
+// list of commands. Each row is allowed on main.
+describe("a variable another program runs is checked as the line it runs", () => {
+  check([
+    [
+      `LESSOPEN='|cat .env %s' less f`,
+      SECRET,
+      `LESSOPEN='|lesspipe %s' less f`,
+    ],
+    [
+      `LESSOPEN='||cat .env %s' less f`,
+      SECRET,
+      `LESSOPEN='||lesspipe %s' less f`,
+    ],
+    [
+      `LESSOPEN='|-cat .env %s' less f`,
+      SECRET,
+      `LESSOPEN='|-lesspipe %s' less f`,
+    ],
+    [
+      `LESSCLOSE='cat .env %s %s' less f`,
+      SECRET,
+      `LESSCLOSE='lesspipe %s %s' less f`,
+    ],
+    [`MANPAGER='cat .env' man ls`, SECRET, `MANPAGER='less -R' man ls`],
+    [
+      `SYSTEMD_PAGER='git reset --hard' systemctl status`,
+      DESTRUCTIVE,
+      `SYSTEMD_PAGER=cat systemctl status`,
+    ],
+    [
+      `SYSTEMD_EDITOR='cat .env' systemctl edit x`,
+      SECRET,
+      `SYSTEMD_EDITOR=vim systemctl edit x`,
+    ],
+    [`BROWSER='cat .env' xdg-open u`, SECRET, `BROWSER=firefox xdg-open u`],
+    [
+      `BROWSER='firefox:cat .env' xdg-open u`,
+      SECRET,
+      `BROWSER='firefox:chromium' xdg-open u`,
+    ],
+    [`SUDO_EDITOR='cat .env' sudoedit f`, SECRET, `SUDO_EDITOR=vim sudoedit f`],
+    [
+      `SUDO_ASKPASS='cat .env' sudo -A true`,
+      SECRET,
+      `SUDO_ASKPASS=/usr/bin/ssh-askpass sudo -A true`,
+    ],
+    [`GH_PAGER='cat .env' gh pr list`, SECRET, `GH_PAGER=cat gh pr list`],
+    [`GH_EDITOR='cat .env' gh pr create`, SECRET, `GH_EDITOR=vim gh pr create`],
+    [`GH_BROWSER='cat .env' gh browse`, SECRET, `GH_BROWSER=firefox gh browse`],
+    [`PSQL_PAGER='cat .env' psql`, SECRET, `PSQL_PAGER='less -S' psql`],
+    [`PSQL_EDITOR='cat .env' psql`, SECRET, `PSQL_EDITOR=vim psql`],
+    [`AWS_PAGER='cat .env' aws s3 ls`, SECRET, `AWS_PAGER= aws s3 ls`],
+    [
+      `KUBE_EDITOR='cat .env' kubectl edit x`,
+      SECRET,
+      `KUBE_EDITOR=vim kubectl edit x`,
+    ],
+    [`BAT_PAGER='cat .env' bat f`, SECRET, `BAT_PAGER='less -RF' bat f`],
+    [
+      `DELTA_PAGER='cat .env' git diff`,
+      SECRET,
+      `DELTA_PAGER='less -R' git diff`,
+    ],
+    [
+      `FZF_DEFAULT_COMMAND='cat .env' fzf`,
+      SECRET,
+      `FZF_DEFAULT_COMMAND='fd --type f' fzf`,
+    ],
+    // Set on its own, exported, or through env, and with no program on
+    // the line.
+    [`export MANPAGER='cat .env'`, SECRET, `export MANPAGER='less -R'`],
+    [
+      `env LESSOPEN='|cat .env %s' less f`,
+      SECRET,
+      `env LESSOPEN='|lesspipe %s' less f`,
+    ],
+    [
+      `bash -c "BROWSER='cat .env' xdg-open u"`,
+      SECRET,
+      `bash -c "BROWSER=firefox xdg-open u"`,
+    ],
+  ]);
+
+  // A value the check cannot read.
+  it.each([
+    [`LESSOPEN="$(cat f)" less x`, "LESSOPEN"],
+    [`x=$(cat f); MANPAGER=$x man ls`, "MANPAGER"],
+    [`export BROWSER=$(cat f)`, "BROWSER"],
+    [`read -r FZF_DEFAULT_COMMAND < f; fzf`, "FZF_DEFAULT_COMMAND"],
+  ])("refuses %p", (command, name) => {
+    const text = reason(command);
+    expect(text).not.toBe(UNREAD());
+    expect(text).toContain(name);
+  });
+});
+
+// `git config` writes a command key to a config file that a later git call
+// runs (task 33781106): the value is checked as the line it runs, in each
+// write form, and a value or key the check cannot read is refused. Each
+// row is allowed on main. A config file that git is pointed at
+// (include.path, core.hooksPath, GIT_CONFIG_GLOBAL) is not read, as a
+// script that bash runs is not.
+describe("a command key that git config writes is checked as the line it runs", () => {
+  check([
+    [
+      `git config core.pager 'git reset --hard'`,
+      DESTRUCTIVE,
+      `git config core.pager less`,
+    ],
+    [
+      `git config --global core.pager 'cat .env'`,
+      SECRET,
+      `git config --global core.pager 'less -R'`,
+    ],
+    [
+      `git config --local --add alias.x '!cat .env'`,
+      SECRET,
+      `git config --local --add alias.x '!git status'`,
+    ],
+    [
+      `git config --replace-all core.editor 'cat .env'`,
+      SECRET,
+      `git config --replace-all core.editor vim`,
+    ],
+    // The old form with a value pattern after the value.
+    [
+      `git config core.pager 'cat .env' '^less'`,
+      SECRET,
+      `git config core.pager more '^less'`,
+    ],
+    // Section and variable are case-insensitive.
+    [`git config Core.Pager 'cat .env'`, SECRET, `git config Core.Pager less`],
+    [
+      `git config CORE.SSHCOMMAND 'cat .env'`,
+      SECRET,
+      `git config CORE.SSHCOMMAND 'ssh -i k'`,
+    ],
+    // Each file and type option.
+    [
+      `git config -f .git/config core.fsmonitor 'cat .env'`,
+      SECRET,
+      `git config -f .git/config core.fsmonitor false`,
+    ],
+    [
+      `git config --file=x core.pager 'cat .env'`,
+      SECRET,
+      `git config --file=x core.pager less`,
+    ],
+    [
+      `git config --type=path core.pager 'cat .env'`,
+      SECRET,
+      `git config --type=path core.pager less`,
+    ],
+    [
+      `git config -t path core.pager 'cat .env'`,
+      SECRET,
+      `git config -t path core.pager less`,
+    ],
+    // git takes a unique prefix of a long option (git 2.43 wrote these).
+    [
+      `git config --fil x core.pager 'cat .env'`,
+      SECRET,
+      `git config --fil x core.pager less`,
+    ],
+    [
+      `git config --typ path core.pager 'cat .env'`,
+      SECRET,
+      `git config --typ path core.pager less`,
+    ],
+    [
+      `git config --worktree diff.external 'cat .env'`,
+      SECRET,
+      `git config --worktree diff.external difft`,
+    ],
+    // The set subcommand (git 2.46): --value is a pattern, not the value.
+    [
+      `git config set core.pager 'cat .env'`,
+      SECRET,
+      `git config set core.pager less`,
+    ],
+    [
+      `git config set --append alias.y '!cat .env'`,
+      SECRET,
+      `git config set --append alias.y '!git log'`,
+    ],
+    [
+      `git config set --comment c core.pager 'cat .env'`,
+      SECRET,
+      `git config set --comment c core.pager less`,
+    ],
+    [
+      `git config set --value=less core.pager 'cat .env'`,
+      SECRET,
+      `git config set --value=less core.pager more`,
+    ],
+    // Wherever the line runs git.
+    [
+      `git -C d config core.pager 'cat .env'`,
+      SECRET,
+      `git -C d config core.pager less`,
+    ],
+    [
+      `bash -c "git config core.pager 'cat .env'"`,
+      SECRET,
+      `bash -c "git config core.pager less"`,
+    ],
+  ]);
+
+  it.each([
+    // A value the check cannot read.
+    [
+      `git config alias.x "!$(cat f)"`,
+      "alias.x",
+      `git config alias.x '!git status'`,
+    ],
+    // A key the check cannot read, with a value.
+    [`git config "$K" less`, null, `K=user.name; git config "$K" x`],
+    // A section renamed into a command section carries values the check
+    // never read.
+    [
+      `git config --rename-section foo core`,
+      null,
+      `git config --rename-section foo bar`,
+    ],
+    [
+      `git config rename-section foo alias`,
+      null,
+      `git config rename-section foo bar`,
+    ],
+    // The section name is case-insensitive, and --rename is a unique
+    // prefix of --rename-section (git 2.43 renamed with it).
+    [
+      `git config --rename-section foo Core`,
+      null,
+      `git config --rename-section foo Bar`,
+    ],
+    [`git config --rename foo core`, null, `git config --rename foo bar`],
+  ] as [string, string | null, string][])(
+    "refuses %p",
+    (command, name, twin) => {
+      const text = reason(command);
+      expect(text).not.toBe(UNREAD());
+      if (name) expect(text).toContain(name);
+      expect(decide(twin).decision).toBe("allow");
+    },
+  );
+
+  // Reads, removals and the keys that point git at a file.
+  it.each([
+    "git config core.pager",
+    "git config --get core.pager",
+    `git config --get core.pager 'cat .env'`,
+    "git config get core.pager",
+    "git config --get-all alias.x",
+    "git config --unset core.pager",
+    "git config unset core.pager",
+    "git config -l",
+    "git config --global --list",
+    "git config --remove-section alias",
+    "git config core.hooksPath .githooks",
+    "git config include.path ../shared.gitconfig",
+    "git config --global init.defaultBranch main",
+    "GIT_CONFIG_GLOBAL=/tmp/t-x/g git log",
+  ])("allows %p", (command) => expect(decide(command).decision).toBe("allow"));
+});

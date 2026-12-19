@@ -803,7 +803,7 @@ const SSH_VALUES = "BbcDEeFIiJLlmOoPpQRSWw";
 const LOCAL_COMMANDS = ["proxycommand", "localcommand", "knownhostscommand"];
 
 /** An -o value's key (lower case) and value: Key=Value or Key Value. */
-function sshOption(text: string): { key: string; value: string } | null {
+export function sshOption(text: string): { key: string; value: string } | null {
   const match = /^\s*([A-Za-z]+)\s*(?:=\s*|\s+)([\s\S]*)$/.exec(text);
   return match ? { key: match[1].toLowerCase(), value: match[2] } : null;
 }

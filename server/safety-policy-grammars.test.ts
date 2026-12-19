@@ -10,8 +10,8 @@
 // of them execute.
 
 import { describe, expect, it } from "bun:test";
-import { homedir } from "os";
-import { basename, dirname } from "path";
+import { homedir, hostname, userInfo } from "os";
+import { basename, dirname, relative } from "path";
 import { STATE_ROOT } from "./config.ts";
 import { evaluateProposedAction, type PolicyContext } from "./safety-policy.ts";
 
@@ -394,4 +394,171 @@ describe("rsync's own write options", () => {
     "rsync -a --log-file=/tmp/l /tmp/a /tmp/b",
     "rsync -a -T /tmp/t /tmp/a /tmp/b",
   ])("allows %p", (command) => allows(command, { cwd: "/tmp" }));
+});
+
+// scp and rsync to this host (task 33781106): a remote operand whose host
+// may be this one (localhost, a loopback or any-address, this host's own
+// name or address, an /etc/hosts name of one) is a local path. An absolute
+// or ~ path is as written; a relative or empty one starts in the remote
+// home. So it gets the same check as the local copy, a destination as a
+// write and a source as a read.
+describe("scp and rsync to this host", () => {
+  // A relative path from home to the state root.
+  const rel = relative(home, STATE_ROOT);
+  // A shell folder where rel names no protected path.
+  const away: PolicyContext = { cwd: "/opt/a/b" };
+  // [the remote line, the local line it means]. Each remote line is
+  // allowed on main.
+  it.each([
+    // The task's lines.
+    ["scp /tmp/f localhost:.isomux/x", "scp /tmp/f ~/.isomux/x"],
+    ["scp /tmp/f localhost:~/.isomux/x", "scp /tmp/f ~/.isomux/x"],
+    [`scp /tmp/f localhost:${home}/.isomux/x`, "scp /tmp/f ~/.isomux/x"],
+    ["rsync /tmp/f localhost:.isomux/x", "rsync /tmp/f ~/.isomux/x"],
+    // Each form of this host.
+    ["scp /tmp/f 127.0.0.1:.isomux/x", "scp /tmp/f ~/.isomux/x"],
+    ["scp /tmp/f '[::1]:.isomux/x'", "scp /tmp/f ~/.isomux/x"],
+    ["scp /tmp/f 0.0.0.0:.isomux/x", "scp /tmp/f ~/.isomux/x"],
+    [`scp /tmp/f ${hostname()}:.isomux/x`, "scp /tmp/f ~/.isomux/x"],
+    [
+      `scp /tmp/f ${userInfo().username}@localhost:.isomux/x`,
+      "scp /tmp/f ~/.isomux/x",
+    ],
+    // An scp URI: the path after the host's slash starts in home, and
+    // scp decodes %XX in it.
+    ["scp /tmp/f scp://localhost/.isomux/x", "scp /tmp/f ~/.isomux/x"],
+    ["scp /tmp/f scp://localhost:22/%2eisomux/x", "scp /tmp/f ~/.isomux/x"],
+    // A relative path that climbs out of home to the state root.
+    [`scp /tmp/f localhost:${rel}/x`, `scp /tmp/f ${STATE_ROOT}/x`],
+    [`scp -r /tmp/d localhost:${rel}`, `scp -r /tmp/d ${STATE_ROOT}`],
+    // The folder rule: a source named .isomux copied into home.
+    ["rsync -a /tmp/d/.isomux localhost:", "rsync -a /tmp/d/.isomux ~/"],
+    ["scp -r /tmp/d/.isomux localhost:", "scp -r /tmp/d/.isomux ~/"],
+    // A source on this host is a read.
+    ["scp localhost:.env /tmp/t-x/", "scp ~/.env /tmp/t-x/"],
+    ["rsync localhost:.ssh/id_rsa /tmp/t-x/", "rsync ~/.ssh/id_rsa /tmp/t-x/"],
+    // The host from a value the line sets.
+    [`h=localhost; scp /tmp/f "$h":${rel}/x`, `scp /tmp/f ${STATE_ROOT}/x`],
+    [`h=localhost; scp /tmp/f "$h:${rel}/x"`, `scp /tmp/f ${STATE_ROOT}/x`],
+    // The host from ssh's HostName.
+    [
+      `scp -o HostName=localhost /tmp/f vps:${rel}/x`,
+      `scp /tmp/f ${STATE_ROOT}/x`,
+    ],
+    [
+      `scp -oHostName=127.0.0.1 /tmp/f vps:${rel}/x`,
+      `scp /tmp/f ${STATE_ROOT}/x`,
+    ],
+    [
+      `rsync -e 'ssh -o HostName=localhost' /tmp/f vps:${rel}/x`,
+      `rsync /tmp/f ${STATE_ROOT}/x`,
+    ],
+    [
+      `RSYNC_RSH='ssh -o HostName=localhost' rsync /tmp/f vps:${rel}/x`,
+      `rsync /tmp/f ${STATE_ROOT}/x`,
+    ],
+    [
+      `export RSYNC_RSH='ssh -o HostName=localhost'; rsync /tmp/f vps:${rel}/x`,
+      `rsync /tmp/f ${STATE_ROOT}/x`,
+    ],
+    // RSYNC_RSH's host for a source too, and through env under find.
+    [
+      "RSYNC_RSH='ssh -o HostName=localhost' rsync vps:.env /tmp/t-x/",
+      "rsync ~/.env /tmp/t-x/",
+    ],
+    [
+      `find /tmp/t-x -exec env RSYNC_RSH='ssh -o HostName=localhost' rsync /tmp/f vps:${rel}/x \\;`,
+      `find /tmp/t-x -exec rsync /tmp/f ${STATE_ROOT}/x \\;`,
+    ],
+    // Under a wrapper and find -exec.
+    [
+      "timeout 60 scp /tmp/f localhost:.isomux/x",
+      "timeout 60 scp /tmp/f ~/.isomux/x",
+    ],
+    [
+      "find /tmp/t-x -exec scp {} localhost:.isomux/x \\;",
+      "find /tmp/t-x -exec scp {} ~/.isomux/x \\;",
+    ],
+  ])("refuses %s as %s", (remote, local) => {
+    expect(reason(remote, away)).toBe(reason(local, away));
+  });
+
+  it("reads rsync's relative backup folder below the remote home", () => {
+    // Allowed on main: the backup folder was joined only to a local
+    // destination.
+    expect(
+      reason(`rsync -ab --backup-dir=${rel}/b /tmp/a localhost:`, away),
+    ).toBe(stateRoot);
+  });
+
+  // The path goes to a shell on this host (legacy scp, scp between two
+  // remotes, rsync --old-args), or names an rsync daemon module the check
+  // cannot read. Each row is allowed on main.
+  it.each([
+    "scp -O /tmp/f 'localhost:x;touch y'",
+    "scp /tmp/f 'localhost:$(id)'",
+    "scp /tmp/f 'localhost:`id`'",
+    "scp 'localhost:x y' /tmp/t-x/",
+    "scp 'localhost:x>y' /tmp/t-x/",
+    "rsync 'localhost:a|b' /tmp/t-x/",
+    "rsync --old-args /tmp/f 'localhost:a&b'",
+    "rsync /tmp/f localhost::m/x",
+    "rsync /tmp/f rsync://localhost/m/x",
+  ])("refuses %s", (command) => {
+    expect(decide(command, away).decision).toBe("deny");
+  });
+
+  it.each([
+    // Another host, also with shell text in the path.
+    "scp /tmp/f example.com:.isomux/x",
+    "scp -O /tmp/f 'example.com:x;y'",
+    'h=example.com; scp /tmp/f "$h":.isomux/x',
+    "rsync -a /tmp/d/.isomux example.com:",
+    "rsync /tmp/f example.com::m/x",
+    "scp -o HostName=example.com /tmp/f localhost2:x",
+    // This host, a path outside office state.
+    "scp /tmp/f localhost:/tmp/t-x/y",
+    "scp /tmp/f localhost:notes/x.txt",
+    "scp localhost:a-b_c.txt /tmp/t-x/",
+    "rsync -a /tmp/t-x/d/ localhost:backup/d/",
+    "scp -P 2222 /tmp/f u@127.0.0.1:/tmp/t-x/",
+  ])("allows %s", (command) => allows(command, away));
+});
+
+// rsync --remove-source-files removes each source it sent: a source is a
+// write target (task 33781106).
+describe("rsync --remove-source-files", () => {
+  // Each row is allowed on main.
+  it.each([
+    "rsync --remove-source-files ~/.isomux/x /tmp/t-x/",
+    `rsync --remove-source-files ${STATE_ROOT}/x /tmp/t-x/`,
+    `rsync -a --remove-sent-files ${STATE_ROOT}/x /tmp/t-x/`,
+    "rsync --remove-source-files localhost:.isomux/x /tmp/t-x/",
+  ])("refuses %s", (command) => {
+    expect(reason(command, { cwd: "/opt/a/b" })).toBe(stateRoot);
+  });
+
+  it("allows a source outside office state", () =>
+    allows("rsync -a --remove-source-files /tmp/t-x/a /tmp/t-x/b"));
+});
+
+// rsync runs RSYNC_RSH as -e and RSYNC_CONNECT_PROG to reach a daemon
+// (task 33781106): each value is a line the check reads.
+describe("rsync's command variables", () => {
+  const del = "rm -rf ~/x/..";
+  const deleted = () => reason(del);
+  // Each row is allowed on main.
+  it.each([
+    `RSYNC_RSH='${del}' rsync /tmp/f example.com:x`,
+    `RSYNC_CONNECT_PROG='${del}' rsync /tmp/f rsync://example.com/m/`,
+    `export RSYNC_RSH='${del}'; rsync /tmp/f example.com:x`,
+    `env RSYNC_CONNECT_PROG='${del}' rsync /tmp/f example.com::m/`,
+  ])("refuses %s", (command) => {
+    expect(reason(command)).toBe(deleted());
+  });
+
+  it.each([
+    "RSYNC_RSH='ssh -p 2222' rsync /tmp/f example.com:x",
+    "RSYNC_CONNECT_PROG='ssh proxy nc %H 873' rsync /tmp/f rsync://example.com/m/",
+  ])("allows %s", (command) => allows(command));
 });

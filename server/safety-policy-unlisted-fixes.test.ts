@@ -14,7 +14,8 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "fs";
 import { homedir, tmpdir } from "os";
-import { join } from "path";
+import { dirname, join } from "path";
+import { STATE_ROOT } from "./config.ts";
 import { evaluateProposedAction, type PolicyContext } from "./safety-policy.ts";
 
 // A project folder: no protected path is in it or above it.
@@ -510,5 +511,75 @@ describe("read words with many known values", () => {
     const line = (word: string) =>
       `for t in 1 "2 x" 3 4 5 6; do ffmpeg -ss ${word} -i in.mp4 h_"$t".png; done`;
     expect(fixOf(line("$t"))).toBe(line('"$t"'));
+  });
+});
+
+// With -f tee (or an -f value the check cannot read), an ffmpeg output word
+// names several outputs, split at each | that no \ or '...' escapes, each
+// after an optional [opt=val:...] block; the tee: protocol does the same
+// with any -f (task 33781106). Each part is a write target.
+describe("ffmpeg's tee outputs", () => {
+  const state = `${home}/.isomux/b.mp4`;
+  // Each row is allowed on main.
+  it.each([
+    // The task's line.
+    [`ffmpeg -i a.mp4 -f tee "a.mp4|[f=mp4]${state}"`, atRepo],
+    [`ffmpeg -i a.mp4 -f tee "a.mp4|[f=mp4].isomux/b.mp4"`, atHome],
+    [`ffmpeg -i a.mp4 -map 0 -f tee "[f=mp4]${state}|a.mp4"`, atRepo],
+    [
+      `ffmpeg -i a.mp4 -f tee "a.mp4|[f=mp4:onfail=ignore]file:${state}"`,
+      atRepo,
+    ],
+    [`ffmpeg -i a.mp4 -f tee "a.mp4|[select=\\'v:0\\']${state}"`, atRepo],
+    [`ffmpeg -i a.mp4 "tee:a.mp4|[f=mp4]${state}"`, atRepo],
+    // An -f value the check cannot read may be tee.
+    [`read F; ffmpeg -i a.mp4 -f "$F" "a.mp4|[f=mp4]${state}"`, atRepo],
+  ] as [string, PolicyContext][])(
+    "refuses %s as a write to office state",
+    (command, context) => {
+      expect(denial(command, context).reason).toContain(stateRoot);
+    },
+  );
+
+  // [a tee word, the same output written plainly]: the same refusal. A
+  // folder that holds office state (the tests' state root is below /tmp).
+  const above = dirname(STATE_ROOT);
+  // The reason paragraph, without the echoed command.
+  const why = (command: string) => denial(command).reason.split("\n\n")[1];
+  it.each([
+    [`"a.mp4|[f=mp4]file:${above}"`, `"a.mp4|[f=mp4]${above}"`],
+    // av_get_token drops the blanks around each part (ffmpeg 7 wrote
+    // "| d.nut" to d.nut).
+    [`"a.mp4| ${above}"`, `"a.mp4|${above}"`],
+    [`"a.mp4|\t${above}"`, `"a.mp4|${above}"`],
+    [`" ${above} |a.mp4"`, `"a.mp4|${above}"`],
+    [`"a.mp4|${above} "`, `"a.mp4|${above}"`],
+  ])("refuses -f tee %s as %s", (tee, plain) => {
+    const line = (word: string) => `ffmpeg -i a.mp4 -f tee ${word}`;
+    expect(why(line(tee))).toBe(why(line(plain)));
+  });
+
+  it("refuses a blank before a tee: protocol part", () => {
+    expect(why(`ffmpeg -i a.mp4 "tee: ${above}|a.mp4"`)).toBe(
+      why(`ffmpeg -i a.mp4 "tee:${above}|a.mp4"`),
+    );
+  });
+
+  // A part the check cannot read. Each row is allowed on main.
+  it.each([
+    'ffmpeg -i a.mp4 -f tee "a.mp4|[f=mp4 b.mp4"',
+    'ffmpeg -i a.mp4 -f tee "a.mp4|[f=mp4]]b.mp4|[c.mp4"',
+  ])("refuses %s", (command) => {
+    expect(decide(command).decision).toBe("deny");
+  });
+
+  it.each([
+    'ffmpeg -i a.mp4 -f tee "a.mp4|[f=mp4]b.mp4"',
+    'ffmpeg -i a.mp4 -map 0 -f tee "[f=flv]rtmp://example.com/live|[f=mp4]out/a.mp4"',
+    'ffmpeg -i a.mp4 -f tee "[f=mp4]/tmp/t-x/a.mp4|[f=webm:onfail=ignore]/tmp/t-x/b.webm"',
+    'ffmpeg -i a.mp4 "tee:a.mp4|b.mp4"',
+    'ffmpeg -i a.mp4 -f mp4 "a|b.mp4"',
+  ])("allows %s", (command) => {
+    expect(decide(command).decision).toBe("allow");
   });
 });

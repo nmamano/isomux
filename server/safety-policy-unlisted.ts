@@ -16,7 +16,12 @@ import {
 } from "./safety-policy-shell.ts";
 import { COMMAND_KEYWORDS } from "./shell-wrappers.ts";
 import { READ_ONLY_PROGRAMS } from "./safety-policy-read-only.ts";
-import { ISOMUX_DIR, STATE_PATH_VARIABLES } from "./safety-policy-core.ts";
+import {
+  deny,
+  ISOMUX_DIR,
+  type PolicyDecision,
+  STATE_PATH_VARIABLES,
+} from "./safety-policy-core.ts";
 import { tmuxOptionValues } from "./safety-policy-runners.ts";
 import { basename } from "path";
 
@@ -411,6 +416,122 @@ export function graphPieces(text: string): string[] {
   return pieces
     .map((one) => one.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, ""))
     .filter((one) => one !== "");
+}
+
+/** Whether an ffmpeg call may write with the tee muxer: -f tee, or -f with
+ *  a value the check cannot read (task 33781106). */
+function teeMuxer(args: ShellWord[]): boolean {
+  return args.some(
+    (word, k) =>
+      word.text === "-f" &&
+      !word.dynamic &&
+      args[k + 1] !== undefined &&
+      (args[k + 1].text === "tee" ||
+        Boolean(args[k + 1].refs?.length || args[k + 1].outputAt?.length)),
+  );
+}
+
+/** text cut at each unescaped delimiter, as ffmpeg's av_get_token reads
+ *  it: a \ escapes the next character, '...' quotes, and the blanks at
+ *  both ends of a token that no escape or quote keeps are dropped. */
+function ffmpegTokens(text: string, delimiter: string): string[] {
+  const out: string[] = [];
+  let token = "";
+  // The length of token up to its last kept character.
+  let kept = 0;
+  const blank = (ch: string) => " \t\n\r".includes(ch);
+  for (let k = 0; k < text.length; k++) {
+    const ch = text[k];
+    if (ch === "\\") {
+      token += text[++k] ?? "";
+      kept = token.length;
+    } else if (ch === "'") {
+      const end = text.indexOf("'", k + 1);
+      token += end === -1 ? text.slice(k + 1) : text.slice(k + 1, end);
+      kept = token.length;
+      k = end === -1 ? text.length : end;
+    } else if (ch === delimiter) {
+      out.push(token.slice(0, kept));
+      token = "";
+      kept = 0;
+    } else if (blank(ch) && !token) continue;
+    else {
+      token += ch;
+      if (!blank(ch)) kept = token.length;
+    }
+  }
+  out.push(token.slice(0, kept));
+  return out;
+}
+
+/** The end of a tee output's [opt=val:...] block: the first ] that no \
+ *  or '...' escapes, or -1. */
+function optionsEnd(part: string): number {
+  for (let k = 1; k < part.length; k++) {
+    if (part[k] === "\\") k++;
+    else if (part[k] === "'") {
+      const end = part.indexOf("'", k + 1);
+      if (end === -1) return -1;
+      k = end;
+    } else if (part[k] === "]") return k;
+  }
+  return -1;
+}
+
+/**
+ * The files an ffmpeg output word names through the tee muxer or the tee:
+ * protocol (task 33781106): each part between unescaped |, after an
+ * optional [opt=val:...] block and a file: prefix. null: a part the check
+ * cannot read (a [ block with no end). [] when the word is no tee output.
+ */
+export function teeOutputs(
+  name: string,
+  args: ShellWord[],
+  word: ShellWord,
+): string[] | null {
+  if (name !== "ffmpeg") return [];
+  let text = word.text;
+  if (text.startsWith("tee:")) text = text.slice("tee:".length);
+  else if (!teeMuxer(args)) return [];
+  const out: string[] = [];
+  for (let part of ffmpegTokens(text, "|")) {
+    if (part.startsWith("[")) {
+      const end = optionsEnd(part);
+      if (end === -1) return null;
+      part = part.slice(end + 1);
+    }
+    if (part.startsWith("file:")) part = part.slice("file:".length);
+    if (part) out.push(part);
+  }
+  return out;
+}
+
+/** An ffmpeg output word whose tee outputs the check cannot read. */
+export function unreadTeeOutput(
+  name: string,
+  words: ShellWord[],
+): ShellWord | null {
+  if (name !== "ffmpeg") return null;
+  const args = words.filter((word) => !word.redirect);
+  const values = optionValues(name, args);
+  return (
+    args.find(
+      (word, k) =>
+        !values.has(k) &&
+        !word.refs?.length &&
+        !word.outputAt?.length &&
+        teeOutputs(name, args, word) === null,
+    ) ?? null
+  );
+}
+
+/** An ffmpeg tee output word with a part Isomux cannot read. */
+export function denyTeeOutput(word: ShellWord): PolicyDecision {
+  return deny(
+    `BLOCKED by Isomux safety hooks\n\n` +
+      `Reason: Isomux could not read which files the ffmpeg tee output \`${word.raw ?? word.text}\` writes: a [ options block has no closing ].\n\n` +
+      `Close each [ options block with ].`,
+  );
 }
 
 /** The words an unlisted program takes as an option's value

@@ -58,7 +58,7 @@ import {
   gitCallRefusal,
   gitPayloads,
   envVariables,
-  gitVariablePayloads,
+  commandVariablePayloads,
   gitVariableRefusal,
 } from "./safety-policy-git.ts";
 
@@ -273,7 +273,7 @@ export function commandPayloads(
   const payloads: Payload[] = [];
   // A value env gives a variable git runs, also in a find or xargs run.
   if (cmd.name === "env")
-    for (const text of gitVariablePayloads(envVariables(args)))
+    for (const text of commandVariablePayloads(envVariables(args)))
       payloads.push({ text, at: [] });
   for (const option of parse.options) {
     if (!spec.payload?.includes(option.name) || !option.value) continue;
@@ -494,7 +494,7 @@ function uncachedLinePayloads(line: string): LinePayloads {
           for (const value of variable.values) add(promptLines(value.text));
         }
   for (const payload of variables.arithmeticPayloads ?? []) add(payload);
-  gitVariablePayloads(variables).forEach(add);
+  commandVariablePayloads(variables).forEach(add);
   const aliases = new Map<string, string[]>();
   if (collectAliases(stripped, variables, aliases, 0)) unknown = true;
   if (aliases.size)
