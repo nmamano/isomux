@@ -15,6 +15,7 @@ import { useAppState, useFeatures, useRoomList, useTheme } from "../store.tsx";
 import { Floor, WallDoors, Walls, type WallInbox } from "./Floor.tsx";
 import { RoomProps } from "./RoomProps.tsx";
 import { useCurrentHomeLook, useRoomSkinVars } from "./skins/index.tsx";
+import { homeJoins } from "./skins/home/HomeSpot.tsx";
 import { GroundShadows } from "./GroundShadows.tsx";
 import {
   Seasonal,
@@ -288,6 +289,8 @@ export function RoomScene({
   // desks (task 5b503e32).
   const frontAgents = roomAgents.filter((a) => !isBackSeat(a.desk));
   const backAgents = roomAgents.filter((a) => isBackSeat(a.desk));
+  // The filled places, which a home look's shared furniture joins.
+  const frontDesks = new Set(frontAgents.map((a) => a.desk));
   const backCounts = getRoomCounts(backAgents);
   const seasonDesk = decorateScene
     ? seasonalDesk(
@@ -602,6 +605,7 @@ export function RoomScene({
                       : undefined
                   }
                   look={homeLook}
+                  joins={homeJoins(agent.desk, frontDesks)}
                 />
               );
             }

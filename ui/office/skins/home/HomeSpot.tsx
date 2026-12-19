@@ -57,6 +57,8 @@ interface SpotProps {
   look: HomeLook;
   deskIndex: number;
   agentType?: AgentBackendType;
+  /** The filled neighbours in the column; none when omitted. */
+  joins?: HomeJoins;
 }
 
 // The office desks' mug colours (DeskSprite MUG_VARIANTS), by place.
@@ -111,6 +113,12 @@ function Vessel({
       />
     </g>
   );
+}
+
+/** What a spot's back layer reads. */
+interface BackProps {
+  deskIndex: number;
+  joins?: HomeJoins;
 }
 
 const vesselOf = (t?: AgentBackendType) => (t ? VESSEL[t] : "mug");
@@ -327,10 +335,47 @@ function Fruit({ p: [x, y] }: { p: Pt }) {
 const KITCHEN_H = 32;
 const KITCHEN_S: Pt = iso(F, -34, 0); // the chair seat's centre
 
-/** The table's run along the column in this place: the middle places meet
- *  their neighbours, and the two ends stop short of the walls. */
-function tableRun(row: number): [number, number] {
-  return [row === 0 ? -24 : -60, row === 3 ? 42 : 60];
+/** Which neighbours in the same column are filled: `before` the place one
+ *  row back, `after` the one row forward. */
+export interface HomeJoins {
+  before: boolean;
+  after: boolean;
+}
+
+export const NO_JOINS: HomeJoins = { before: false, after: false };
+
+/** The filled neighbours of a place, among the room's occupied places. */
+export function homeJoins(
+  deskIndex: number,
+  occupied: ReadonlySet<number>,
+): HomeJoins {
+  const slot = DESK_SLOTS[deskIndex];
+  if (!slot) return NO_JOINS;
+  const filled = (row: number) =>
+    DESK_SLOTS.some(
+      (s, i) => s.col === slot.col && s.row === row && occupied.has(i),
+    );
+  return { before: filled(slot.row - 1), after: filled(slot.row + 1) };
+}
+
+/** A kitchen place's section of its column's table: its run along the
+ *  column, and the v offsets (from the run's start) of its leg pairs. A
+ *  section meets a filled neighbour's; at an empty neighbour it stops short
+ *  and stands on a pair of legs, so the filled places of a column always
+ *  make whole tables. */
+export function kitchenTable(
+  row: number,
+  joins: HomeJoins,
+): { run: [number, number]; legsAt: number[] } {
+  const run: [number, number] = [
+    joins.before ? -60 : -24,
+    // 42 by the front wall; 50 keeps the fruit bowl (v 31..49) on the table.
+    joins.after ? 60 : row === 3 ? 42 : 50,
+  ];
+  const legsAt: number[] = [];
+  if (!joins.before) legsAt.push(3);
+  if (!joins.after) legsAt.push(run[1] - run[0] - 7);
+  return { run, legsAt };
 }
 
 function KitchenBack({ deskIndex }: { deskIndex: number }) {
@@ -347,22 +392,24 @@ function KitchenBack({ deskIndex }: { deskIndex: number }) {
   );
 }
 
-function KitchenFront({ deskIndex, agentType }: SpotProps) {
+function KitchenFront({ deskIndex, agentType, joins }: SpotProps) {
   const row = rowOf(deskIndex);
-  const [v0, v1] = tableRun(row);
+  const {
+    run: [v0, v1],
+    legsAt,
+  } = kitchenTable(row, joins ?? NO_JOINS);
   const top = shades("#a87a4f");
   const leg = shades("#6e4b2e");
   const o = iso(F, -14, v0);
   const H = KITCHEN_H;
   return (
     <g>
-      {row === 0 && <Box o={iso(o, 3, 3)} a={4} b={4} h={H - 4} c={leg} />}
-      {row === 0 && <Box o={iso(o, 41, 3)} a={4} b={4} h={H - 4} c={leg} />}
-      {row === 3 && (
-        <Box o={iso(o, 3, v1 - v0 - 7)} a={4} b={4} h={H - 4} c={leg} />
-      )}
-      {row === 3 && (
-        <Box o={iso(o, 41, v1 - v0 - 7)} a={4} b={4} h={H - 4} c={leg} />
+      {legsAt.flatMap((v) =>
+        [3, 41].map((u) => (
+          <g key={`${u},${v}`} data-home-leg="">
+            <Box o={iso(o, u, v)} a={4} b={4} h={H - 4} c={leg} />
+          </g>
+        )),
       )}
       <Box o={o} a={48} b={v1 - v0} h={4} z={H - 4} c={top} stroke="none" />
       {/* A plate at each place */}
@@ -416,9 +463,19 @@ const SOFA = "#4f6d8a";
 const LIVING_S: Pt = iso(F, -30, 0); // the seat's centre
 
 /** Rows 0-1 share one sofa and rows 2-3 another: the seat's run along the
- *  column, and the low table's. */
+ *  column. */
 function sofaRun(row: number): [number, number] {
   return row % 2 === 0 ? [-22, 60] : [-60, 46];
+}
+/** The arms a place's sofa half draws at the back end and the front end. */
+export function sofaArms(
+  row: number,
+  joins: HomeJoins,
+): { back: boolean; front: boolean } {
+  // Each half draws its outer arm; the arm between the halves is there only
+  // when the partner place is empty.
+  const first = row % 2 === 0;
+  return { back: first || !joins.before, front: !first || !joins.after };
 }
 /** Each place has its own low table, so an empty neighbour leaves no
  *  table without legs. */
@@ -482,15 +539,16 @@ function Cushion({ deskIndex, v }: { deskIndex: number; v: number }) {
   );
 }
 
-function LivingBack({ deskIndex }: { deskIndex: number }) {
+function LivingBack({ deskIndex, joins }: BackProps) {
   const row = rowOf(deskIndex);
   const [v0, v1] = sofaRun(row);
+  const arms = sofaArms(row, joins ?? NO_JOINS);
   const back = shades(SOFA);
   const seat = shades(`color-mix(in srgb, ${SOFA} 88%, white)`);
   return (
     <g>
       <Box o={iso(LIVING_S, -28, v0)} a={11} b={v1 - v0} h={34} c={back} />
-      {row % 2 === 0 && (
+      {arms.back && (
         <Box o={iso(LIVING_S, -28, v0 - 8)} a={45} b={8} h={22} c={back} />
       )}
       <Box o={iso(LIVING_S, -17, v0)} a={34} b={v1 - v0} h={14} c={seat} />
@@ -499,16 +557,17 @@ function LivingBack({ deskIndex }: { deskIndex: number }) {
   );
 }
 
-function LivingFront({ deskIndex, agentType }: SpotProps) {
+function LivingFront({ deskIndex, agentType, joins }: SpotProps) {
   const row = rowOf(deskIndex);
   const [, v1] = sofaRun(row);
+  const arms = sofaArms(row, joins ?? NO_JOINS);
   const [t0, t1] = tableRunLiving(row);
   const wood = shades("#7a5232");
   const T = 16;
   return (
     <g>
       {row % 2 === 1 && <Cushion deskIndex={deskIndex} v={28} />}
-      {row % 2 === 1 && (
+      {arms.front && (
         <Box o={iso(LIVING_S, -28, v1)} a={45} b={8} h={22} c={shades(SOFA)} />
       )}
       {/* The legs first: the top covers their upper ends. */}
@@ -533,14 +592,14 @@ const FRONT = { living: LivingFront, kitchen: KitchenFront, den: DenFront };
 export function HomeSpotBack({
   look,
   deskIndex,
+  joins,
 }: {
   look: HomeLook;
-  deskIndex: number;
-}) {
+} & BackProps) {
   const Back = BACK[look];
   return (
     <svg width="180" height="140" viewBox="0 0 180 140" overflow="visible">
-      <Back deskIndex={deskIndex} />
+      <Back deskIndex={deskIndex} joins={joins} />
     </svg>
   );
 }

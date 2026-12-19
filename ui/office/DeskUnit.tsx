@@ -6,6 +6,8 @@ import {
   characterAt,
   HomeSpotBack,
   HomeSpotFront,
+  NO_JOINS,
+  type HomeJoins,
 } from "./skins/home/HomeSpot.tsx";
 import type { HomeLook } from "./skins/home/look.ts";
 import type { SeasonalItem } from "./Seasonal.tsx";
@@ -34,6 +36,7 @@ export function DeskUnit({
   askCount = 0,
   seasonal,
   look = null,
+  joins = NO_JOINS,
 }: {
   agent: AgentInfo;
   onClick: () => void;
@@ -48,6 +51,9 @@ export function DeskUnit({
   // The room's home look: furniture instead of the desk, and the agent
   // seated on it.
   look?: HomeLook | null;
+  // The filled neighbours in its column, which a home look's shared
+  // furniture (the kitchen table, the sofa) joins.
+  joins?: HomeJoins;
 }) {
   const { t, tn } = useI18n();
   const [hov, setHov] = useState(false);
@@ -260,7 +266,7 @@ export function DeskUnit({
                 pointerEvents: "none",
               }}
             >
-              <HomeSpotBack look={look} deskIndex={agent.desk} />
+              <HomeSpotBack look={look} deskIndex={agent.desk} joins={joins} />
             </div>
           )}
 
@@ -306,6 +312,7 @@ export function DeskUnit({
                 look={look}
                 deskIndex={agent.desk}
                 agentType={agent.agentType}
+                joins={joins}
               />
             ) : (
               <DeskSprite

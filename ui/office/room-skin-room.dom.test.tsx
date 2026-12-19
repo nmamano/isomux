@@ -174,3 +174,76 @@ it("a click on the plate opens the room's settings", async () => {
   expect(opened).toBe(1);
   view.unmount();
 });
+
+// The kitchen's long table is drawn one section per place (task ec4180a0):
+// RoomScene tells each place which neighbours in its column are filled, so a
+// place with an empty neighbour still stands on legs at that end. Only the
+// agents at the front desks of the room on screen count.
+it("gives each kitchen place the legs its filled neighbours leave it", async () => {
+  const { deskPixelPos } = await import("./grid.ts");
+  const { DESK_SLOTS } = await import("../../shared/desks.ts");
+  const agent = (id: string, desk: number, roomId: string) => ({
+    id,
+    name: id,
+    desk,
+    roomId,
+    cwd: "~",
+    state: "idle",
+    agentType: "claude",
+    modelFamily: "opus",
+    effort: "medium",
+    topic: null,
+    topicState: null,
+    customInstructions: null,
+    customInstructionsVersion: "0",
+    permissionMode: "default",
+    outfit: {
+      color: "#4A90D9",
+      hair: "#222",
+      hairStyle: "short",
+      skin: "#FFD5B8",
+      beard: "none",
+      accessory: "none",
+      hat: "none",
+    },
+  });
+  const rooms = [room("home", "Home", "kitchen"), room("other")];
+  const view = mount(rooms);
+  const show = (agents: ReturnType<typeof agent>[]) =>
+    act(async () =>
+      fixture.shimEmit({
+        type: "full_state",
+        agents,
+        rooms,
+        office: { name: "Kitchen test", prompt: null },
+        recentCwds: [],
+        killedAgents: [],
+        interactions: [],
+      } as never),
+    );
+  // The legs drawn by the place at a desk: its unit is the draggable box
+  // anchored at the desk's floor point.
+  const legs = (desk: number) => {
+    const { row, col } = DESK_SLOTS[desk];
+    const { left, top } = deskPixelPos(row, col);
+    const unit = view.container.querySelector(
+      `div[draggable][data-turn-anchor="${left + 90},${top + 116}"]`,
+    );
+    expect(unit).not.toBeNull();
+    return unit!.querySelectorAll("[data-home-leg]").length;
+  };
+  // Column 0: desks 0 and 2 (rows 0-1) together, desk 6 (row 3) alone; desk
+  // 4 (row 2) is filled only in the other room. Column 1: desk 3 (row 1)
+  // alone, beside desk 2.
+  const here = ["0", "2", "6", "3"].map((d) => agent(`A${d}`, +d, "home"));
+  await show([...here, agent("Away", 4, "other")]);
+  expect(legs(0)).toBe(2); // the back end only: desk 2 joins its front end
+  expect(legs(2)).toBe(2); // the front end only
+  expect(legs(6)).toBe(4);
+  expect(legs(3)).toBe(4);
+
+  // Desk 2 empties: desk 0 stands alone on four legs.
+  await show(here.filter((a) => a.desk !== 2));
+  expect(legs(0)).toBe(4);
+  view.unmount();
+});
