@@ -1,7 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import {
   DOOR_LABEL_MAX_LINES,
-  DOOR_LABEL_MIN_SIZE,
   DOOR_LABEL_SIZE,
   DOOR_LABEL_WIDTH,
   fitDoorLabel,
@@ -14,11 +13,13 @@ const CHAR = 6;
 const codePoints = (text: string) => [...text].length;
 const measure = (text: string) => codePoints(text) * CHAR;
 
-// Code points per line at full size and at the minimum size.
+// The smallest size a door label takes so that its widest word fits on a
+// line: half the full size (task e486b880).
+const FLOOR = DOOR_LABEL_SIZE / 2;
+
+// Code points per line at full size and at the floor.
 const FULL = Math.floor(DOOR_LABEL_WIDTH / CHAR);
-const MIN = Math.floor(
-  (DOOR_LABEL_WIDTH * DOOR_LABEL_SIZE) / (CHAR * DOOR_LABEL_MIN_SIZE),
-);
+const MIN = Math.floor((DOOR_LABEL_WIDTH * DOOR_LABEL_SIZE) / (CHAR * FLOOR));
 
 function drawnWidth(line: string, size: number): number {
   return (measure(line) * size) / DOOR_LABEL_SIZE;
@@ -33,7 +34,7 @@ function words(count: number, len: number): string[] {
 }
 
 function expectFits(fit: { lines: string[]; size: number }) {
-  expect(fit.size).toBeGreaterThanOrEqual(DOOR_LABEL_MIN_SIZE);
+  expect(fit.size).toBeGreaterThanOrEqual(FLOOR);
   expect(fit.size).toBeLessThanOrEqual(DOOR_LABEL_SIZE);
   expect(fit.lines.length).toBeLessThanOrEqual(DOOR_LABEL_MAX_LINES);
   for (const line of fit.lines) {
@@ -95,9 +96,7 @@ describe("fitDoorLabel", () => {
     // One word just wider than a line at full size, narrow enough at the
     // minimum: the size is the largest at which it fits.
     const long = "w".repeat(FULL + 1);
-    expect(drawnWidth(long, DOOR_LABEL_MIN_SIZE)).toBeLessThanOrEqual(
-      DOOR_LABEL_WIDTH,
-    );
+    expect(drawnWidth(long, FLOOR)).toBeLessThanOrEqual(DOOR_LABEL_WIDTH);
     const fit = fitDoorLabel(`${long} ab`, measure);
     expect(fit.size).toBeCloseTo(
       (DOOR_LABEL_SIZE * DOOR_LABEL_WIDTH) / measure(long),
@@ -117,16 +116,90 @@ describe("fitDoorLabel", () => {
     expect(oddFit.lines).toEqual(["@", "ab"]);
   });
 
-  it("breaks a word too wide at the minimum size into pieces that fill each line", () => {
-    const long = "x".repeat(MIN + 6);
-    expect(drawnWidth(long, DOOR_LABEL_MIN_SIZE)).toBeGreaterThan(
-      DOOR_LABEL_WIDTH,
-    );
+  it("shrinks to half size so that a word twice a line's width shows whole", () => {
+    // At full size this word fills two lines; at half size, one.
+    const long = "w".repeat(2 * FULL);
+    expect(measure(long)).toBe(2 * DOOR_LABEL_WIDTH);
     const fit = fitDoorLabel(`${long} end`, measure);
-    expect(fit.size).toBe(DOOR_LABEL_MIN_SIZE);
-    // The last piece is a word like any other: the next word joins its line.
-    expect(fit.lines).toEqual(["x".repeat(MIN), `${"x".repeat(6)} end`]);
+    expect(fit.size).toBeCloseTo(DOOR_LABEL_SIZE / 2, 9);
+    expect(fit.lines).toEqual([long, "end"]);
     expectFits(fit);
+  });
+
+  it("cuts a word too wide even at the floor alone on its line, and wraps on", () => {
+    const long = "x".repeat(MIN + 6);
+    expect(drawnWidth(long, FLOOR)).toBeGreaterThan(DOOR_LABEL_WIDTH);
+    const fit = fitDoorLabel(`ab ${long} cd ef`, measure);
+    expect(fit.size).toBe(FLOOR);
+    // No piece of the word moves to the next line, no other word shares its
+    // line, and the words after it wrap as usual.
+    expect(fit.lines).toEqual(["ab", `${"x".repeat(MIN - 1)}…`, "cd ef"]);
+    expectFits(fit);
+  });
+
+  it("breaks lines only between words", () => {
+    // Labels of up to 7 words of 1 to 40 code points, from a fixed seed: a
+    // mix of words that fit at full size, at a smaller size, and not even
+    // at the floor. Each label stays under the 120-code-point cost cap.
+    let seed = 12345;
+    const next = (n: number) => {
+      seed = (seed * 1103515245 + 12345) % 2 ** 31;
+      return seed % n;
+    };
+    let checked = 0;
+    let cutWords = 0;
+    for (let i = 0; i < 400; i++) {
+      const count = 1 + next(7);
+      const parts = Array.from({ length: count }, (_, j) => {
+        const len = next(4) === 0 ? 10 + next(31) : 1 + next(8);
+        return String.fromCharCode(97 + ((i + j) % 26)).repeat(len);
+      });
+      const label = parts.join(" ");
+      if (codePoints(label) > 120) continue;
+      checked++;
+      const fit = fitDoorLabel(label, measure);
+      expectFits(fit);
+      // The size is the largest at which the widest word fits, down to the
+      // floor.
+      const widest = Math.max(...parts.map(measure));
+      expect(fit.size).toBeCloseTo(
+        Math.min(
+          DOOR_LABEL_SIZE,
+          Math.max(FLOOR, (DOOR_LABEL_SIZE * DOOR_LABEL_WIDTH) / widest),
+        ),
+        9,
+      );
+      // Each line holds whole words in order. A line that ends in an
+      // ellipsis is the last line, cut from the rest of the label, or one
+      // word too wide even at the floor, cut alone on its line.
+      let at = 0;
+      fit.lines.forEach((line, n) => {
+        if (!line.endsWith("…")) {
+          const lineWords = line.split(" ");
+          expect(lineWords).toEqual(parts.slice(at, at + lineWords.length));
+          at += lineWords.length;
+          return;
+        }
+        const body = line.slice(0, -1);
+        const last = n === fit.lines.length - 1;
+        if (!last || fit.lines.length < DOOR_LABEL_MAX_LINES) {
+          expect(body.includes(" ")).toBe(false);
+          expect(parts[at].startsWith(body)).toBe(true);
+          expect(drawnWidth(parts[at], fit.size)).toBeGreaterThan(
+            DOOR_LABEL_WIDTH,
+          );
+          cutWords++;
+          at++;
+          return;
+        }
+        expect(parts.slice(at).join(" ").startsWith(body)).toBe(true);
+        at = parts.length;
+      });
+      expect(at).toBe(parts.length);
+    }
+    // The enabling conditions: many labels, some of them with a cut word.
+    expect(checked).toBeGreaterThan(200);
+    expect(cutWords).toBeGreaterThan(10);
   });
 
   it("past the line limit, ends the last line in an ellipsis that fills it", () => {
@@ -167,18 +240,15 @@ describe("fitDoorLabel", () => {
     expectFits(fit);
   });
 
-  it("breaks and cuts a long word by code points, never inside a surrogate pair", () => {
+  it("cuts a long word by code points, never inside a surrogate pair", () => {
     // Mixed with plain words, an emoji counts as one point in the wrap too.
     expect(fitDoorLabel("😀😀😀😀 ab cdefgh ijkl", measure)).toEqual({
       lines: ["😀😀😀😀 ab", "cdefgh ijkl"],
       size: DOOR_LABEL_SIZE,
     });
-    const fit = fitDoorLabel("😀".repeat(100), measure);
-    expect(fit.size).toBe(DOOR_LABEL_MIN_SIZE);
-    const full = Array.from({ length: DOOR_LABEL_MAX_LINES - 1 }, () =>
-      "😀".repeat(MIN),
-    );
-    expect(fit.lines).toEqual([...full, `${"😀".repeat(MIN - 1)}…`]);
+    const fit = fitDoorLabel(`${"😀".repeat(100)} ab`, measure);
+    expect(fit.size).toBe(FLOOR);
+    expect(fit.lines).toEqual([`${"😀".repeat(MIN - 1)}…`, "ab"]);
     const lone =
       /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
     for (const line of fit.lines) expect(lone.test(line)).toBe(false);
@@ -195,7 +265,7 @@ describe("fitDoorLabel", () => {
       longest = Math.max(longest, codePoints(text));
       return measure(text);
     });
-    expect(fit.lines).toHaveLength(DOOR_LABEL_MAX_LINES);
+    expect(fit.lines.length).toBeGreaterThan(0);
     expect(fit.lines.at(-1)!.endsWith("…")).toBe(true);
     return { calls, longest, fit };
   }
@@ -230,10 +300,18 @@ describe("fitDoorLabel", () => {
 // The room-name plate shows the whole name when any size down to its minimum
 // can: two lines, as large as they fit. Only a name too long for the minimum
 // size is cut, with an ellipsis. The door fit alone shrinks only for the
-// widest word, so it cuts a name a smaller size still shows whole.
+// widest word, so it cuts a name a smaller size still shows whole. Below the
+// minimum, the plate shrinks only so that its widest word fits, down to
+// wordMinSize.
 describe("fitLabelWhole", () => {
   // `measure` is at box.size, as for fitDoorLabel.
-  const box: LabelBox = { size: 20, minSize: 10, width: 120, maxLines: 2 };
+  const box: LabelBox = {
+    size: 20,
+    minSize: 10,
+    wordMinSize: 7,
+    width: 120,
+    maxLines: 2,
+  };
   const drawn = (line: string, size: number) =>
     (measure(line) * size) / box.size;
 
@@ -271,6 +349,55 @@ describe("fitLabelWhole", () => {
     expect(fit.size).toBe(box.minSize);
     expect(fit.lines).toHaveLength(box.maxLines);
     expect(fit.lines.at(-1)).toEndWith("…");
+    for (const line of fit.lines) {
+      expect(drawn(line, fit.size)).toBeLessThanOrEqual(box.width + 1e-9);
+    }
+  });
+
+  it("does not shrink below its minimum to show many short words whole", () => {
+    // Ten 8-point words: five to a line fit at a size between wordMinSize
+    // and minSize, so a sweep past minSize would show them whole.
+    const name = words(10, 8).join(" ");
+    const between = box.minSize - 1;
+    expect(between).toBeGreaterThan(box.wordMinSize);
+    expect(drawn(words(5, 8).join(" "), between)).toBeLessThanOrEqual(
+      box.width,
+    );
+    const fit = fitLabelWhole(name, measure, box);
+    expect(fit.size).toBe(box.minSize);
+    expect(fit.lines).toHaveLength(box.maxLines);
+    expect(fit.lines.at(-1)).toEndWith("…");
+  });
+
+  it("shrinks below its minimum for a word too wide there, and shows that word whole", () => {
+    // At the minimum size a line holds 40 code points.
+    const word = "w".repeat(50);
+    expect(drawn(word, box.minSize)).toBeGreaterThan(box.width);
+    const fit = fitLabelWhole(`${word} ab`, measure, box);
+    expect(fit.lines).toEqual([word, "ab"]);
+    expect(fit.size).toBeCloseTo((box.width * box.size) / measure(word), 9);
+    expect(fit.size).toBeLessThan(box.minSize);
+    // Many words after it: the size is still set by the word alone, and the
+    // rest is cut with an ellipsis.
+    const many = fitLabelWhole(
+      `${word} ${words(12, 8).join(" ")}`,
+      measure,
+      box,
+    );
+    expect(many.size).toBe(fit.size);
+    expect(many.lines).toHaveLength(box.maxLines);
+    expect(many.lines[0]).toBe(word);
+    expect(many.lines.at(-1)).toEndWith("…");
+  });
+
+  it("cuts a word too wide even at wordMinSize alone on its line, and wraps on", () => {
+    const perLine = Math.floor(
+      (box.width * box.size) / (CHAR * box.wordMinSize),
+    );
+    const word = "w".repeat(perLine + 10);
+    const fit = fitLabelWhole(`${word} ab`, measure, box);
+    expect(fit.size).toBe(box.wordMinSize);
+    expect(fit.lines).toEqual([`${"w".repeat(perLine - 1)}…`, "ab"]);
     for (const line of fit.lines) {
       expect(drawn(line, fit.size)).toBeLessThanOrEqual(box.width + 1e-9);
     }

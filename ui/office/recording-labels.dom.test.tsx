@@ -55,9 +55,10 @@ afterEach(() => {
 // spelled out, which every label must draw exactly as the redacted one.
 const WORD = "AntiFeed";
 const LONG_STAND_IN = "Supercalifragilistic Corp";
-// A word too wide for a door line even at the smallest size: a fitter that
-// cuts the real name cuts inside it.
-const WIDE = "Zyxwvutsrqponmlkjih";
+// A word too wide for a door line and the plate even at the smallest size
+// (door 24, plate 42 code points): a fitter that cuts the real name cuts
+// inside it.
+const WIDE = "Zyxwvutsrqponmlkjihgfedcba".repeat(2);
 
 function words(antiFeed: string): RecordingWord[] {
   return [
@@ -130,6 +131,10 @@ it("draws a door label in the lines of the name it shows, also after the word li
   const [spelled, short] = pair("spelled");
   // The enabling condition: the stand-in needs more lines than the word.
   expect(spelled.lines.length).toBeGreaterThan(1);
+  // Its long word wider than a line at full size shrinks the label and
+  // shows whole on one line: lines break only between words.
+  expect(spelled.lines[0]).toBe(LONG_STAND_IN.split(" ")[0]);
+  expect(Number(spelled.size)).toBeLessThan(12);
   expect(redacted).toEqual(spelled);
 
   // A shorter stand-in while the mode stays on: the label is fitted again.
@@ -209,7 +214,7 @@ it("cuts a back-room board line from the name and topic it shows", async () => {
 });
 
 // A real name cut inside a hidden word leaves a piece that no rule matches.
-// The wide word is cut by code points on a door line and the plate, and by
+// The wide word is cut with an ellipsis on a door line and the plate, and by
 // the column on the board; its stand-in "Q" fits whole.
 it("never draws a piece of a hidden word where a long name is cut", async () => {
   const label = `${WIDE} ${WIDE} ${WIDE}`;

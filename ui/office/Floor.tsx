@@ -2108,6 +2108,7 @@ const NAME_BOARD = {
 const PLATE_LABEL_BOX: LabelBox = {
   size: 18,
   minSize: 11,
+  wordMinSize: 9,
   width: 128,
   maxLines: 2,
 };

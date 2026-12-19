@@ -1,12 +1,13 @@
 // A door's room-name label, wrapped into lines centred over the door. Each
 // line is at most DOOR_LABEL_WIDTH wide, so it never runs off the wall end.
-// The label shrinks down to DOOR_LABEL_MIN_SIZE so that its widest word fits;
-// a word too wide even then breaks by code points. Past DOOR_LABEL_MAX_LINES
-// the last line ends in an ellipsis. The door's title and aria-label keep the
-// full name.
+// Lines break only between words. The label shrinks down to
+// DOOR_LABEL_MIN_SIZE so that its widest word fits on one line; a word too
+// wide even then is cut with an ellipsis, alone on its line, and the next
+// words wrap on. Past DOOR_LABEL_MAX_LINES the last line ends in an ellipsis.
+// The door's title and aria-label keep the full name.
 
 export const DOOR_LABEL_SIZE = 12;
-export const DOOR_LABEL_MIN_SIZE = 10;
+export const DOOR_LABEL_MIN_SIZE = DOOR_LABEL_SIZE / 2;
 /** The widest line: the door's width plus a small margin. */
 export const DOOR_LABEL_WIDTH = 72;
 export const DOOR_LABEL_MAX_LINES = 3;
@@ -28,7 +29,12 @@ export interface DoorLabelFit {
  *  plate on the right wall fits the same string into a wider box. */
 export interface LabelBox {
   size: number;
+  /** fitLabelWhole's floor: the smallest size at which it looks for a fit
+   *  that shows the whole label. fitDoorLabel does not read it. */
   minSize: number;
+  /** fitDoorLabel's floor: the label shrinks down to it so that its widest
+   *  word fits on one line. */
+  wordMinSize: number;
   width: number;
   maxLines: number;
 }
@@ -36,6 +42,7 @@ export interface LabelBox {
 export const DOOR_LABEL_BOX: LabelBox = {
   size: DOOR_LABEL_SIZE,
   minSize: DOOR_LABEL_MIN_SIZE,
+  wordMinSize: DOOR_LABEL_MIN_SIZE,
   width: DOOR_LABEL_WIDTH,
   maxLines: DOOR_LABEL_MAX_LINES,
 };
@@ -72,7 +79,7 @@ export function fitDoorLabel(
   };
   const widest = Math.max(...words.map(width));
   const size = Math.max(
-    box.minSize,
+    box.wordMinSize,
     Math.min(box.size, (box.size * box.width) / widest),
   );
   // The widest line, measured at box.size.
@@ -80,67 +87,68 @@ export function fitDoorLabel(
   const fits = (text: string) => width(text) <= limit + FIT_EPSILON;
 
   // Lines are spans [start, end) of code points of the words joined by
-  // single spaces. The wrap stops as soon as a line past the limit starts.
+  // single spaces; a cut line is a word too wide even at this size, drawn
+  // as its span and an ellipsis. The wrap stops at the first word that finds
+  // every line taken.
   const cps = [...words.join(" ")];
   const text = (start: number, end: number) => cps.slice(start, end).join("");
-  const lines: [number, number][] = [];
-  let line: [number, number] | null = null;
-  const full = () => lines.length === box.maxLines;
+  // The longest start of the text from `start` that fits with an ellipsis.
+  const cutEnd = (start: number) => {
+    let stop = start;
+    while (stop < cps.length && fits(`${text(start, stop + 1)}…`)) stop++;
+    return stop;
+  };
+  type Line = { start: number; end: number; cut?: true };
+  const lines: Line[] = [];
+  let line: Line | null = null;
+  // Set when a word is left over because every line is taken.
+  let overflow = false;
   let at = 0;
   for (const word of words) {
     const start = at;
     const end = start + [...word].length;
     at = end + 1;
-    if (fits(word)) {
-      if (line && fits(text(line[0], end))) {
-        line[1] = end;
-        continue;
-      }
-      if (line) lines.push(line);
-      if (full()) break;
-      line = [start, end];
+    const wide = !fits(word);
+    if (!wide && line && fits(text(line.start, end))) {
+      line.end = end;
       continue;
     }
-    // Too wide even at the minimum size: break it into pieces that each
-    // fill a line. The last piece is a word like any other.
     if (line) lines.push(line);
     line = null;
-    let piece = start;
-    while (!full() && !fits(text(piece, end))) {
-      let stop = piece + 1;
-      while (stop < end && fits(text(piece, stop + 1))) stop++;
-      lines.push([piece, stop]);
-      piece = stop;
+    if (lines.length === box.maxLines) {
+      overflow = true;
+      break;
     }
-    line = [piece, end];
-    if (full()) break;
+    if (!wide) {
+      line = { start, end };
+      continue;
+    }
+    // Too wide even at the floor: cut it alone on its line, never breaking
+    // a piece onto the next.
+    lines.push({ start, end: Math.min(cutEnd(start), end), cut: true });
   }
-  const overflow = full() && (line !== null || at < cps.length);
-  if (line && !full()) lines.push(line);
-  if (!overflow && !cutShort) {
-    return { lines: lines.map(([s, e]) => text(s, e)), size };
-  }
+  if (line) lines.push(line);
+  const draw = ({ start, end, cut }: Line) =>
+    cut ? `${text(start, end)}…` : text(start, end);
+  if (!overflow && !cutShort) return { lines: lines.map(draw), size };
 
   // The last line is the rest of the text, cut to the longest start that
   // fits with an ellipsis.
-  const rest = lines.pop()![0];
-  let stop = rest;
-  while (stop < cps.length && fits(`${text(rest, stop + 1)}…`)) stop++;
+  const rest = lines.pop()!.start;
   return {
-    lines: [
-      ...lines.map(([s, e]) => text(s, e)),
-      `${text(rest, stop).trimEnd()}…`,
-    ],
+    lines: [...lines.map(draw), `${text(rest, cutEnd(rest)).trimEnd()}…`],
     size,
   };
 }
 
 /**
  * The largest size from `box.size` down to `box.minSize` at which the whole
- * label shows on `box.maxLines` lines. Only when even `box.minSize` cannot
- * show it does the fit cut it with an ellipsis. `fitDoorLabel` alone shrinks
- * only until the widest word fits, so it can cut a name that a smaller size
- * still shows whole. `measure` is as for `fitDoorLabel`.
+ * label shows on `box.maxLines` lines. `fitDoorLabel` alone shrinks only
+ * until the widest word fits, so it can cut a name that a smaller size still
+ * shows whole. When even `box.minSize` cannot show it, the fit is
+ * `fitDoorLabel`'s at `box.minSize`: a word too wide there shrinks the label
+ * on down to `box.wordMinSize`, and what is still left over is cut with an
+ * ellipsis. `measure` is as for `fitDoorLabel`.
  */
 export function fitLabelWhole(
   label: string,
@@ -148,18 +156,17 @@ export function fitLabelWhole(
   box: LabelBox,
 ): DoorLabelFit {
   const whole = label.trim().split(/\s+/).join(" ");
-  const sizes: number[] = [];
-  for (let size = box.size; size > box.minSize; size--) sizes.push(size);
-  sizes.push(box.minSize);
-  let fit: DoorLabelFit = { lines: [], size: box.size };
-  for (const size of sizes) {
+  const at = (size: number, wordMinSize: number) => {
     const scale = size / box.size;
-    fit = fitDoorLabel(label, (text) => measure(text) * scale, {
+    return fitDoorLabel(label, (text) => measure(text) * scale, {
       ...box,
       size,
-      minSize: size,
+      wordMinSize,
     });
+  };
+  for (let size = box.size; size > box.minSize; size--) {
+    const fit = at(size, size);
     if (fit.lines.join(" ") === whole) return fit;
   }
-  return fit;
+  return at(box.minSize, box.wordMinSize);
 }
