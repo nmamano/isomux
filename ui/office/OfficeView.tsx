@@ -5,7 +5,6 @@ import {
   useState,
   useEffect,
   useCallback,
-  useContext,
   useLayoutEffect,
   useRef,
 } from "react";
@@ -21,53 +20,26 @@ import {
   finishFloorMove,
   type FloorDir,
 } from "./floor-move.ts";
-import { SceneDecorationContext } from "./scene-decoration.tsx";
-import {
-  useAppState,
-  useDispatch,
-  useTheme,
-  useFeatures,
-  useRoomList,
-} from "../store.tsx";
+import { useAppState, useDispatch, useTheme, useFeatures } from "../store.tsx";
 import { useInboxCounts, useInboxNavAction } from "../inbox.ts";
-import { Floor, WallDoors, Walls, type WallInbox } from "./Floor.tsx";
+import type { WallInbox } from "./Floor.tsx";
 import { NewRoomDialog } from "./NewRoomDialog.tsx";
 import { ElevatorDialog } from "../components/ElevatorDialog.tsx";
-import { RoomProps } from "./RoomProps.tsx";
-import { useCurrentHomeLook, useRoomSkinVars } from "./skins/index.tsx";
-import { GroundShadows } from "./GroundShadows.tsx";
-import {
-  Seasonal,
-  deskTopItems,
-  seasonalDesk,
-  useSeasonalItems,
-} from "./Seasonal.tsx";
 import { RoomTabBar } from "./RoomTabBar.tsx";
-import { DeskUnit } from "./DeskUnit.tsx";
-import { EmptySlot } from "./EmptySlot.tsx";
-import { DeskPlaceholder } from "./DeskPlaceholder.tsx";
+import { RoomScene } from "./RoomScene.tsx";
+import {
+  OfficeOverview,
+  type OverviewControls,
+  type ViewBox,
+} from "./overview/OfficeOverview.tsx";
 import { useOfficeShapeWriter } from "./office-shape-writer.ts";
 import { getOfficeShape } from "../device-settings.ts";
 import { OFFICE_SHAPE_DEFAULT } from "../office-shape.ts";
-import { GhostBody, GhostTag } from "./Ghost.tsx";
-import {
-  useGhostTransitions,
-  LEFT_DOOR_COORD,
-  RIGHT_DOOR_COORD,
-} from "./useGhostTransitions.ts";
-import { SCENE_W, SCENE_H, sceneFrame } from "./grid.ts";
-import { MessageFlights } from "./MessageFlights.tsx";
-import { frontAnchors } from "./message-flight.ts";
-import { LobbyScene } from "./lobby/index.ts";
-import { ReceptionistFigure } from "./ReceptionistFigure.tsx";
-import { crownHolder, employeeOfTheMinute } from "./lobby/employee.ts";
+import { sceneFrame } from "./grid.ts";
 import { MembersChatButton } from "../members-chat/MembersChatButton.tsx";
 import { SidebarUnreadDot } from "../members-chat/SidebarUnreadDot.tsx";
 import { apiFetch } from "../api.ts";
-import type {
-  MoveAgentReq,
-  SwapDesksReq,
-} from "../../shared/contract-shapes.ts";
+import type { MoveAgentReq } from "../../shared/contract-shapes.ts";
 import { SunIcon, MoonIcon } from "../components/ThemeIcons.tsx";
 import {
   BarCountsHold,
@@ -91,19 +63,10 @@ import { useI18n } from "../i18n.tsx";
 import { useViewport } from "./useViewport.ts";
 import { ZoomControls } from "./ZoomControls.tsx";
 import type { AgentInfo } from "../../shared/types.ts";
-import {
-  DESK_COUNT,
-  BACK_ROOM_SEATS,
-  isBackSeat,
-  isValidDesk,
-  hasBackRoom,
-  roomIsFull as deskRoomIsFull,
-} from "../../shared/desks.ts";
-import { TrapDoor, type BackRoomAttention } from "./TrapDoor.tsx";
+import { DESK_COUNT, isBackSeat, hasBackRoom } from "../../shared/desks.ts";
 import { Vignette } from "./Vignette.tsx";
 import { BackRoomScreen } from "./back-room/BackRoomScreen.tsx";
 import { buildCommitNotice } from "../../shared/update-notice.ts";
-import { inDefaultTaskList } from "../../shared/task-board.ts";
 import { askCounts, openAsks } from "../asks-sync.ts";
 import {
   OfficeInstallNotice,
@@ -116,92 +79,6 @@ import {
   readInstallEnv,
 } from "../app-install.ts";
 import { useCan, useCreatesRooms } from "../hooks/useCan.ts";
-
-// Pixel size of a single ghost (width). ~50% of the agent character
-// (52×68) so it reads as "small floating watcher" against the desks.
-// Height scales proportionally inside the SVG viewBox.
-const GHOST_SIZE = 40;
-
-// A wall door while the office state loads: a name bar, no control.
-const LOADING_DOOR = { label: "", loading: true };
-
-/** HTML drop zone positioned over an SVG door - SVG elements are unreliable drag-and-drop targets */
-// With no handlers (the office state is loading), it holds its place and
-// takes no pointer (task ea29a8e2).
-function DoorDropZone({
-  side,
-  onDrop,
-  onDragOverChange,
-  onClick,
-}: {
-  side: "left" | "right";
-} & (
-  | {
-      onDrop: (deskIndex: number) => boolean;
-      onDragOverChange: (over: boolean) => void;
-      onClick: () => void;
-    }
-  | { onDrop?: never; onDragOverChange?: never; onClick?: never }
-)) {
-  const [reject, setReject] = useState(false);
-  // Pixel positions within the 950×700 scene container, derived from the SVG door transforms
-  const style: React.CSSProperties =
-    side === "left"
-      ? {
-          position: "absolute",
-          left: 0,
-          top: 225,
-          width: 85,
-          height: 155,
-          zIndex: 200,
-        }
-      : {
-          position: "absolute",
-          right: 0,
-          top: 225,
-          width: 85,
-          height: 155,
-          zIndex: 200,
-        };
-  if (!onClick || !onDrop || !onDragOverChange)
-    return (
-      <div
-        data-no-pan
-        data-door-drop={side}
-        style={{ ...style, pointerEvents: "none" }}
-      />
-    );
-  return (
-    <div
-      data-no-pan
-      data-door-drop={side}
-      style={{
-        ...style,
-        cursor: "pointer",
-        background: reject ? "rgba(255,60,60,0.08)" : "transparent",
-      }}
-      onClick={onClick}
-      onDragOver={(e) => {
-        e.preventDefault();
-        e.dataTransfer.dropEffect = "move";
-      }}
-      onDragEnter={() => onDragOverChange(true)}
-      onDragLeave={() => onDragOverChange(false)}
-      onDrop={(e) => {
-        e.preventDefault();
-        onDragOverChange(false);
-        const src = parseInt(e.dataTransfer.getData("text/plain"), 10);
-        if (!isNaN(src)) {
-          const ok = onDrop(src);
-          if (!ok) {
-            setReject(true);
-            setTimeout(() => setReject(false), 400);
-          }
-        }
-      }}
-    />
-  );
-}
 
 export interface ViewportControls {
   resetView: () => void;
@@ -248,6 +125,11 @@ interface OfficeViewProps {
   onSwipeLeft?: () => void;
   onSwipeRight?: () => void;
   viewportControlsRef?: React.RefObject<ViewportControls | null>;
+  /** The office overview's controls, while it shows (its number keys). */
+  overviewControlsRef?: React.RefObject<OverviewControls | null>;
+  /** The overview opened at a load of /overview: it shows with no
+   *  pull-back from the room. */
+  overviewAtBoot?: boolean;
   // The desktop sidebar (ui/components/ChatSidebar.tsx) is open beside the
   // office: the bar leaves out the buttons the sidebar repeats.
   sidebarOpen?: boolean;
@@ -283,6 +165,8 @@ export function OfficeView({
   onSwipeLeft,
   onSwipeRight,
   viewportControlsRef,
+  overviewControlsRef,
+  overviewAtBoot = false,
   sidebarOpen = false,
   onShowSidebar,
   onOpenChat,
@@ -290,18 +174,13 @@ export function OfficeView({
   const {
     agents,
     needsAttention,
-    stateChangedAt,
-    workingSince,
-    office,
-    tasks,
     currentRoomId,
     rooms: allRooms,
     isMobile,
     updateAvailable,
     updateInfo,
-    presences,
-    sessionContext,
     lobbyOpen,
+    overviewOpen,
     asks,
     answeredAsks,
     hasReceivedInitialState,
@@ -321,46 +200,7 @@ export function OfficeView({
   const [elevatorOpen, setElevatorOpen] = useState(false);
   const closeElevator = useCallback(() => setElevatorOpen(false), []);
   const rooms = useMemo(() => ordinaryRooms(allRooms), [allRooms]);
-  // The doors, their drop zones and the ghosts walk the room tabs, the tab
-  // bar's own list (task 8070f62b); lookups by id use the full list.
-  const { tabs } = useRoomList();
-  // Employee of the Minute for the lobby plaque: the last agent to act,
-  // office-wide, with a hold so a streaming agent's restamps do not swap the
-  // face every second (ui/office/lobby/employee.ts).
-  // The receptionist stands in the lobby next to the plaque; the plaque is
-  // for the coworkers at the front desks; a busy back room would hold it.
-  const leader = employeeOfTheMinute(
-    agents.filter((a) => a.roomId !== "lobby" && !isBackSeat(a.desk)),
-    stateChangedAt,
-    rooms.map((r) => r.id),
-  );
-  const receptionist = agents.find((a) => a.roomId === "lobby");
-  const leaderAt = leader ? (stateChangedAt.get(leader.id) ?? 0) : 0;
-  // Render-phase derived state, the pattern GhostBody uses: the render that
-  // sees a new holder records it and React re-renders once with it.
-  const [held, setHeld] = useState<{ id: string; at: number } | null>(null);
-  const nextHolder = crownHolder(
-    held,
-    leader ? { id: leader.id, at: leaderAt } : null,
-  );
-  if (nextHolder !== (held?.id ?? null)) {
-    setHeld(
-      nextHolder
-        ? { id: nextHolder, at: stateChangedAt.get(nextHolder) ?? 0 }
-        : null,
-    );
-  }
-  const starAgent = held ? agents.find((a) => a.id === held.id) : undefined;
-  const lobbyStar = starAgent
-    ? { name: starAgent.name, outfit: starAgent.outfit }
-    : null;
-  // Index of the selected room among the tabs. Drives positional door nav
-  // (prev/next neighbour); -1 when nothing is selected.
-  const currentRoomIndex = tabs.findIndex((r) => r.id === currentRoomId);
   const dispatch = useDispatch();
-  const openReceptionist = () => {
-    if (receptionist) dispatch({ type: "focus", agentId: receptionist.id });
-  };
   // A wall door between two rooms turns the room; tabs and the lobby doors
   // switch with no animation.
   const contentEl = useRef<HTMLDivElement | null>(null);
@@ -372,7 +212,7 @@ export function OfficeView({
     finishRoomTurn(lobbyOpen ? null : currentRoomId);
   }, [currentRoomId, lobbyOpen]);
   useEffect(() => cancelRoomTurn, []);
-  const { mode, cycleTheme } = useTheme();
+  const { mode } = useTheme();
   const { embed } = useFeatures();
   // A room's Inbox tray holds a letter per open ask and opens the Inbox as
   // the bar entry does. In embed the bar is hidden, so the tray does not
@@ -384,31 +224,22 @@ export function OfficeView({
         onOpen: embed ? undefined : inboxAction.onClick,
       }
     : undefined;
-  const decorateScene = useContext(SceneDecorationContext);
-  const seasonalItems = useSeasonalItems();
   const i18n = useI18n();
   const { t } = i18n;
-  // The current room's skin, as theme-variable overrides for the scene
-  // container below. The scene already paints its floor and its walls from
-  // these, so a skin repaints them with no branch in the drawing; the tab bar,
-  // the HUD and the panels sit outside that container and never see them.
-  const skinVars = useRoomSkinVars();
-  const homeLook = useCurrentHomeLook();
   const createsRooms = useCreatesRooms();
-  const newRoomDoor =
-    embed || !createsRooms
-      ? null
-      : {
-          label: t("office.newRoom.door"),
-          onClick: () => setNewRoomOpen(true),
-        };
   // The scene box's place and static scale, shared with the back room.
   const frame = sceneFrame(embed, isMobile);
   // layoutKey changes whenever the centered-scene static transform changes, so
   // useViewport re-measures pan-clamp bounds (ResizeObserver alone won't catch
   // transform-only updates).
   const layoutKey = `${frame.top}|${frame.scale}`;
-  const viewport = useViewport(layoutKey, !embed, { fitWidth: !isMobile });
+  const viewport = useViewport(layoutKey, !embed, {
+    fitWidth: !isMobile,
+    // A zoom out past the room's smallest zoom opens the office overview.
+    onZoomPastFloor: embed
+      ? undefined
+      : () => dispatch({ type: "set_overview_open", open: true }),
+  });
   // Cede one-finger swipes to pan once the user zooms in (iOS-gallery pattern).
   const swipeRef = useSwipeLeftRight(
     onSwipeLeft ?? (() => {}),
@@ -431,7 +262,14 @@ export function OfficeView({
     rooms.find((r) => r.id === currentRoomId),
   );
   const showBackRoom =
-    !!backRoomOpen && !lobbyOpen && !!currentRoomId && currentHasBackRoom;
+    !!backRoomOpen &&
+    !lobbyOpen &&
+    !overviewOpen &&
+    !!currentRoomId &&
+    currentHasBackRoom;
+  // The office overview shows over the room view, which stays mounted and
+  // hidden under it: the camera measures where it drew the room.
+  const overviewShows = overviewOpen && !embed;
   // Until the office state arrives, the room scene draws what does not
   // depend on it, and placeholders of the desks this device last drew
   // (task ea29a8e2); nothing in it acts. Written back on a page hide.
@@ -446,8 +284,9 @@ export function OfficeView({
   useOfficeShapeWriter(rootEl, {
     ready: hasReceivedInitialState,
     asksLoaded,
-    // The front room's desks are in view: not the lobby, not the back room.
-    desksInView: !lobbyOpen && !showBackRoom,
+    // The front room's desks are in view: not the lobby, not the back room,
+    // not the office overview.
+    desksInView: !lobbyOpen && !showBackRoom && !overviewOpen,
   });
   // The trap door and the ladder move between the floors; other ways to the
   // back room and out of it switch with no animation.
@@ -463,9 +302,10 @@ export function OfficeView({
   useEffect(() => cancelFloorMove, []);
   // Expose viewport controls to parent for keyboard shortcuts (0, +, -). Skip
   // in embed mode - the zoom UI is hidden there, and the keyboard parity
-  // should match. The back room screen registers its own view.
+  // should match. The back room screen registers its own view; under the
+  // office overview the keys do nothing.
   useEffect(() => {
-    if (!viewportControlsRef || embed || showBackRoom) {
+    if (!viewportControlsRef || embed || showBackRoom || overviewShows) {
       return;
     }
     viewportControlsRef.current = {
@@ -480,10 +320,50 @@ export function OfficeView({
     viewportControlsRef,
     embed,
     showBackRoom,
+    overviewShows,
     viewport.resetView,
     viewport.zoomIn,
     viewport.zoomOut,
   ]);
+  // Whether the front room view showed last in this mount. The overview's
+  // open pulls back from the room only then: not after a page or chat over
+  // it closes (the office view mounts again), nor from the back room.
+  const frontRoomShown = useRef(false);
+  useLayoutEffect(() => {
+    if (!overviewShows) frontRoomShown.current = !showBackRoom;
+  });
+  // The office overview's camera: where the room view drew the room when the
+  // overview opened (its start; none skips the pull-back), and at rest (where
+  // a fly-in lands). The room view goes to rest under the overview, so it
+  // shows at rest when the overview closes.
+  const [overviewBoxes, setOverviewBoxes] = useState<{
+    start: ViewBox | null;
+    rest: ViewBox | null;
+  } | null>(null);
+  useLayoutEffect(() => {
+    if (!overviewShows) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- measured layout
+      setOverviewBoxes(null);
+      return;
+    }
+    const host = floorEl.current?.getBoundingClientRect();
+    const box = (): ViewBox | null => {
+      const r = contentEl.current?.getBoundingClientRect();
+      return host && r
+        ? {
+            left: r.left - host.left,
+            top: r.top - host.top,
+            width: r.width,
+            height: r.height,
+          }
+        : null;
+    };
+    const start = frontRoomShown.current && !overviewAtBoot ? box() : null;
+    viewport.resetView(false);
+    setOverviewBoxes({ start, rest: box() });
+    // viewport.resetView is a stable callback.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [overviewShows]);
 
   const roomAgents = agents.filter((a) => a.roomId === currentRoomId);
   // The back room is drawn on its own screen; the front view shows only the
@@ -491,51 +371,11 @@ export function OfficeView({
   const frontAgents = roomAgents.filter((a) => !isBackSeat(a.desk));
   const backAgents = roomAgents.filter((a) => isBackSeat(a.desk));
   const backCounts = getRoomCounts(backAgents);
-  const seasonDesk = decorateScene
-    ? seasonalDesk(
-        seasonalItems,
-        roomAgents.filter((a) => isValidDesk(a.desk)).map((a) => a.desk),
-      )
-    : null;
   // Where a back agent dropped on the ladder goes: the first free front desk.
   const firstFreeFrontDesk =
     Array.from({ length: DESK_COUNT }, (_, d) => d).find(
       (d) => !frontAgents.some((a) => a.desk === d),
     ) ?? null;
-  const backAttention: BackRoomAttention = {
-    agents: backAgents.length,
-    working: backCounts.working,
-    asking: backAgents.filter((a) => a.pendingPrompt != null).length,
-    error: backCounts.error,
-  };
-  // A room takes no more agents when its front, and its back room where it
-  // has one, are full: a door refuses such a room at once.
-  const roomIsFull = (roomId: string) =>
-    deskRoomIsFull(
-      rooms.find((r) => r.id === roomId),
-      agents.filter((x) => x.roomId === roomId).map((x) => x.desk),
-    );
-  // Final ghost placement list - natural desk / lobby positions, plus
-  // door-slide overrides for ghosts whose presence just crossed into / out
-  // of our current room. The hook owns all per-ghost coordinate state;
-  // OfficeView just renders the result.
-  const {
-    placements: ghostPlacements,
-    leftDoorUses,
-    rightDoorUses,
-  } = useGhostTransitions(
-    presences,
-    roomAgents,
-    lobbyOpen ? LOBBY_ROOM_ID : currentRoomId,
-    tabs,
-    sessionContext?.connectionId ?? null,
-    LEFT_DOOR_COORD,
-    RIGHT_DOOR_COORD,
-  );
-  const [leftDoorDragOver, setLeftDoorDragOver] = useState(false);
-  const [rightDoorDragOver, setRightDoorDragOver] = useState(false);
-  const [leftDoorReject, setLeftDoorReject] = useState(false);
-  const [rightDoorReject, setRightDoorReject] = useState(false);
   // The back room's screen counts its own agents. The front counts its own
   // agents too, except that working also takes the back room's (task 0cd2807f).
   const frontCounts = getRoomCounts(frontAgents);
@@ -858,6 +698,7 @@ export function OfficeView({
               position: "relative",
               overflow: "hidden",
               touchAction: "none",
+              visibility: overviewShows ? "hidden" : undefined,
             }}
           >
             {/* Ambient gradients */}
@@ -882,398 +723,55 @@ export function OfficeView({
                 transformOrigin: "0 0",
               }}
             >
-              {/* Centered scene container - static centering transform */}
-              <div
-                ref={(el) => {
+              {/* Centered scene container - static centering transform. The
+                  viewport's callbacks are stable. */}
+              {/* eslint-disable react-hooks/refs */}
+              <RoomScene
+                frame={frame}
+                marker="room"
+                boxRef={(el) => {
                   viewport.setContent(el);
                   contentEl.current = el;
                 }}
-                data-floor-scene
-                style={{
-                  // Custom properties are legal in an inline style but absent
-                  // from CSSProperties, the same cast Ghost.tsx makes.
-                  ...(skinVars as React.CSSProperties),
-                  position: "absolute",
-                  left: "50%",
-                  top: frame.top,
-                  transform: `translate(-50%, -50%) scale(${frame.scale})`,
-                  transformOrigin: "center center",
-                  width: SCENE_W,
-                  height: SCENE_H,
-                }}
-              >
-                {lobbyOpen ? (
-                  <LobbyScene
-                    ownConnectionId={sessionContext?.connectionId ?? null}
-                    presences={presences}
-                    onMoveGhost={
-                      sessionContext &&
-                      presences.some(
-                        (p) =>
-                          p.connectionId === sessionContext.connectionId &&
-                          p.currentRoomId === LOBBY_ROOM_ID,
-                      )
-                        ? (spotId) => send({ type: "lobby_move", spotId })
-                        : undefined
-                    }
-                    onOpenUser={onOpenUserSettingsForUser}
-                    rooms={rooms.map((r) => ({ id: r.id, name: r.name }))}
-                    officeName={office.name}
-                    star={lobbyStar}
-                    mode={mode}
-                    layout="nilo"
-                    jukebox
-                    starJar
-                    receptionist={
-                      /* eslint-disable react-hooks/refs -- viewport.wrapClick is a stable callback */
-                      receptionist
-                        ? {
-                            node: (
-                              <ReceptionistFigure
-                                agent={receptionist}
-                                needsAttention={needsAttention.has(
-                                  receptionist.id,
-                                )}
-                                onClick={viewport.wrapClick(openReceptionist)}
-                                onContextMenu={(e) => {
-                                  e.preventDefault();
-                                  onContextMenu(
-                                    e.clientX,
-                                    e.clientY,
-                                    receptionist,
-                                  );
-                                }}
-                              />
-                            ),
-                            button: {
-                              name: receptionist.name,
-                              onOpen: openReceptionist,
-                            },
-                          }
-                        : undefined
-                      /* eslint-enable react-hooks/refs */
-                    }
-                    loading={!hasReceivedInitialState}
-                    rightDoor={
-                      // While loading, the door to the first room is drawn
-                      // with no name yet.
-                      !hasReceivedInitialState
-                        ? { label: "" }
-                        : tabs[0]
-                          ? {
-                              label: tabs[0].name,
-                              onClick: () =>
-                                dispatch({
-                                  type: "set_current_room",
-                                  roomId: tabs[0].id,
-                                }),
-                            }
-                          : newRoomDoor
-                    }
-                    onToggleTheme={cycleTheme}
-                    onOpenApps={embed ? undefined : onOpenApps}
-                    onOpenCronjobs={onOpenCronjobs}
-                    onOpenElevator={
-                      embed ? undefined : () => setElevatorOpen(true)
-                    }
-                  />
-                ) : (
-                  <>
-                    <Walls
-                      onToggleTheme={cycleTheme}
-                      onOpenSettings={
-                        embed
-                          ? undefined
-                          : () =>
-                              onEditRoomSettings && currentRoomId
-                                ? onEditRoomSettings(currentRoomId)
-                                : onEditOfficePrompt()
-                      }
-                      onOpenApps={embed ? undefined : onOpenApps}
-                      onOpenTasks={onOpenTasks}
-                      onOpenCronjobs={onOpenCronjobs}
-                      inbox={wallInbox}
-                      taskCount={tasks.filter(inDefaultTaskList).length}
-                    />
-                    {decorateScene && (
-                      <Floor
-                        desk8Cable={roomAgents.some((a) => a.desk === 7)}
-                      />
-                    )}
-                    {decorateScene && <GroundShadows />}
-                    <WallDoors
-                      leftDoor={
-                        // While loading, both doors are drawn with no name
-                        // and no control: the rooms beside are not known.
-                        loading
-                          ? LOADING_DOOR
-                          : currentRoomIndex > 0
-                            ? {
-                                label:
-                                  tabs[currentRoomIndex - 1]?.name ??
-                                  t("common.roomFallback", {
-                                    number: currentRoomIndex,
-                                  }),
-                                onClick: () =>
-                                  doorGo("left", tabs[currentRoomIndex - 1].id),
-                                dragOver: leftDoorDragOver,
-                                reject: leftDoorReject,
-                                passCount: leftDoorUses,
-                              }
-                            : currentRoomIndex === 0
-                              ? {
-                                  label: t("common.lobby"),
-                                  passCount: leftDoorUses,
-                                  onClick: () =>
-                                    dispatch({
-                                      type: "set_lobby_open",
-                                      open: true,
-                                    }),
-                                }
-                              : null
-                      }
-                      rightDoor={
-                        loading
-                          ? LOADING_DOOR
-                          : currentRoomIndex >= 0 &&
-                              currentRoomIndex < tabs.length - 1
-                            ? {
-                                label:
-                                  tabs[currentRoomIndex + 1]?.name ??
-                                  t("common.roomFallback", {
-                                    number: currentRoomIndex + 2,
-                                  }),
-                                onClick: () =>
-                                  doorGo(
-                                    "right",
-                                    tabs[currentRoomIndex + 1].id,
-                                  ),
-                                dragOver: rightDoorDragOver,
-                                reject: rightDoorReject,
-                                passCount: rightDoorUses,
-                              }
-                            : currentRoomIndex === tabs.length - 1
-                              ? newRoomDoor
-                              : null
-                      }
-                    />
-                    <RoomProps />
-                    {decorateScene && <Seasonal items={seasonalItems} />}
-                    {loading && (
-                      <>
-                        <DoorDropZone side="left" />
-                        <DoorDropZone side="right" />
-                      </>
-                    )}
-                    {!loading && currentRoomIndex > 0 && (
-                      <DoorDropZone
-                        side="left"
-                        // viewport.wrapClick is a stable callback that wraps a click
-                        // handler to suppress clicks during pan-drag.
-                        // eslint-disable-next-line react-hooks/refs
-                        onClick={viewport.wrapClick(() =>
-                          doorGo("left", tabs[currentRoomIndex - 1].id),
-                        )}
-                        onDragOverChange={(over) => setLeftDoorDragOver(over)}
-                        onDrop={(deskIndex) => {
-                          const a = roomAgents.find(
-                            (a) => a.desk === deskIndex,
-                          );
-                          if (!a) {
-                            setLeftDoorReject(true);
-                            setTimeout(() => setLeftDoorReject(false), 400);
-                            return false;
-                          }
-                          const targetRoomId = tabs[currentRoomIndex - 1]?.id;
-                          if (!targetRoomId || roomIsFull(targetRoomId)) {
-                            setLeftDoorReject(true);
-                            setTimeout(() => setLeftDoorReject(false), 400);
-                            return false;
-                          }
-                          apiFetch("POST", `/api/agents/${a.id}/move`, {
-                            targetRoomId,
-                          } satisfies MoveAgentReq).catch(() => {});
-                          return true;
-                        }}
-                      />
-                    )}
-                    {!loading &&
-                      currentRoomIndex >= 0 &&
-                      currentRoomIndex < tabs.length - 1 && (
-                        <DoorDropZone
-                          side="right"
-                          // viewport.wrapClick: same stable-callback pattern as left door.
-                          // eslint-disable-next-line react-hooks/refs
-                          onClick={viewport.wrapClick(() =>
-                            doorGo("right", tabs[currentRoomIndex + 1].id),
-                          )}
-                          onDragOverChange={(over) =>
-                            setRightDoorDragOver(over)
-                          }
-                          onDrop={(deskIndex) => {
-                            const a = roomAgents.find(
-                              (a) => a.desk === deskIndex,
-                            );
-                            if (!a) {
-                              setRightDoorReject(true);
-                              setTimeout(() => setRightDoorReject(false), 400);
-                              return false;
-                            }
-                            const targetRoomId = tabs[currentRoomIndex + 1]?.id;
-                            if (!targetRoomId || roomIsFull(targetRoomId)) {
-                              setRightDoorReject(true);
-                              setTimeout(() => setRightDoorReject(false), 400);
-                              return false;
-                            }
-                            apiFetch("POST", `/api/agents/${a.id}/move`, {
-                              targetRoomId,
-                            } satisfies MoveAgentReq).catch(() => {});
-                            return true;
-                          }}
-                        />
-                      )}
-                    {/* Every room but the lobby; while loading, drawn with
-                        nothing to open. */}
-                    {(loading || currentHasBackRoom) && (
-                      <TrapDoor
-                        loading={loading}
-                        attention={backAttention}
-                        backFull={backAgents.length >= BACK_ROOM_SEATS}
-                        onOpen={() => floorGo("down", onOpenBackRoom)}
-                        onDropDesk={(desk) => {
-                          const a = frontAgents.find((x) => x.desk === desk);
-                          if (!a || !currentRoomId) return;
-                          apiFetch("POST", `/api/agents/${a.id}/move`, {
-                            targetRoomId: currentRoomId,
-                            desk: null,
-                          } satisfies MoveAgentReq).catch(() => {});
-                        }}
-                      />
-                    )}
-                    {/* eslint-disable react-hooks/refs -- viewport.wrapClick is a stable callback */}
-                    {Array.from({ length: DESK_COUNT }, (_, i) => {
-                      if (loading) {
-                        const desk = loadingDesks.find((d) => d.desk === i);
-                        return desk ? (
-                          <DeskPlaceholder key={`loading-${i}`} desk={desk} />
-                        ) : (
-                          <EmptySlot key={`empty-${i}`} deskIndex={i} />
-                        );
-                      }
-                      const agent = roomAgents.find((a) => a.desk === i);
-                      if (agent) {
-                        return (
-                          <DeskUnit
-                            key={agent.id}
-                            agent={agent}
-                            onClick={viewport.wrapClick(() =>
-                              dispatch({ type: "focus", agentId: agent.id }),
-                            )}
-                            // A long press held during a pinch opens no menu.
-                            onContextMenu={viewport.wrapClick(
-                              (e: React.MouseEvent) =>
-                                onContextMenu(e.clientX, e.clientY, agent),
-                            )}
-                            needsAttention={needsAttention.has(agent.id)}
-                            askCount={askCountByAgent.get(agent.id)}
-                            onSwap={(a, b) => {
-                              const rid = currentRoomId;
-                              if (rid)
-                                apiFetch(
-                                  "POST",
-                                  `/api/rooms/${rid}/swap-desks`,
-                                  {
-                                    deskA: a,
-                                    deskB: b,
-                                  } satisfies SwapDesksReq,
-                                ).catch(() => {});
-                            }}
-                            stateChangedAt={stateChangedAt.get(agent.id)}
-                            workingSince={workingSince.get(agent.id)}
-                            seasonal={
-                              agent.desk === seasonDesk
-                                ? deskTopItems(seasonalItems)
-                                : undefined
-                            }
-                            look={homeLook}
-                          />
-                        );
-                      }
-                      return (
-                        <EmptySlot
-                          key={`empty-${i}`}
-                          deskIndex={i}
-                          onClick={viewport.wrapClick(() => onSpawn(i))}
-                          onSwap={(a, b) => {
-                            const rid = currentRoomId;
-                            if (rid)
-                              apiFetch("POST", `/api/rooms/${rid}/swap-desks`, {
-                                deskA: a,
-                                deskB: b,
-                              } satisfies SwapDesksReq).catch(() => {});
-                          }}
-                        />
-                      );
-                    })}
-                    {/* eslint-enable react-hooks/refs */}
-                    {/* Agent-to-agent sends: above every desk (z <= 80) and
-                        member ghost (200), under the desk tags (z >= 10010). */}
-                    {!loading && (
-                      <MessageFlights
-                        anchors={frontAnchors(frontAgents, homeLook)}
-                        zIndex={8000}
-                      />
-                    )}
-                    {/* Live-avatars: floating ghost per active presence whose
-                currentRoomId matches the viewer's currentRoomId. Rendered
-                last (and with high z-index) so they sit above desks,
-                walls, and props per Q20 in the design memo. */}
-                    {/* Two layers, two stable per-connection keys per layer. The
-                body and tag layers are independent React siblings, each
-                iterating placements in connectionId order. Body/tag never
-                interleave in the DOM, so a new arrival's body insertion
-                can't shift an existing ghost's tag (or vice versa). Combined
-                with the connectionId-sorted output from useGhostTransitions,
-                no existing ghost's DOM node moves when an unrelated anchor
-                changes - which keeps CSS transitions intact and prevents
-                browsers from re-attach-restarting any inline animations. */}
-                    {ghostPlacements.map((p) => (
-                      <GhostBody
-                        key={p.presence.connectionId}
-                        left={p.left}
-                        top={p.top}
-                        size={GHOST_SIZE}
-                        variant={p.presence.avatarVariant}
-                        color={p.presence.avatarColor}
-                        username={p.presence.username}
-                        device={p.presence.device}
-                        userId={p.presence.userId}
-                        dimmed={p.dimmed}
-                        onClick={onOpenUserSettingsForUser}
-                      />
-                    ))}
-                    {ghostPlacements.map((p) => (
-                      <GhostTag
-                        key={p.presence.connectionId}
-                        left={p.left}
-                        top={p.top}
-                        size={GHOST_SIZE}
-                        variant={p.presence.avatarVariant}
-                        color={p.presence.avatarColor}
-                        username={p.presence.username}
-                        device={p.presence.device}
-                        userId={p.presence.userId}
-                        dimmed={p.dimmed}
-                        onClick={onOpenUserSettingsForUser}
-                      />
-                    ))}
-                  </>
-                )}
-              </div>
+                wrapClick={viewport.wrapClick}
+                loadingDesks={loadingDesks}
+                inbox={wallInbox}
+                onDoor={doorGo}
+                onOpenLobby={() =>
+                  dispatch({ type: "set_lobby_open", open: true })
+                }
+                onOpenRoom={(roomId) =>
+                  dispatch({ type: "set_current_room", roomId })
+                }
+                onOpenAgent={(agentId) => dispatch({ type: "focus", agentId })}
+                onOpenBackRoom={() => floorGo("down", onOpenBackRoom)}
+                onSpawn={onSpawn}
+                onContextMenu={onContextMenu}
+                onOpenUser={onOpenUserSettingsForUser}
+                onOpenRoomSettings={
+                  embed
+                    ? undefined
+                    : () =>
+                        onEditRoomSettings && currentRoomId
+                          ? onEditRoomSettings(currentRoomId)
+                          : onEditOfficePrompt()
+                }
+                onOpenApps={embed ? undefined : onOpenApps}
+                onOpenTasks={onOpenTasks}
+                onOpenCronjobs={onOpenCronjobs}
+                onOpenElevator={embed ? undefined : () => setElevatorOpen(true)}
+                onNewRoom={
+                  embed || !createsRooms
+                    ? undefined
+                    : () => setNewRoomOpen(true)
+                }
+                onMoveGhost={(spotId) => send({ type: "lobby_move", spotId })}
+              />
+              {/* eslint-enable react-hooks/refs */}
             </div>
 
             {/* Zoom controls */}
-            {!embed && (
+            {!embed && !overviewShows && (
               /* eslint-disable react-hooks/refs -- stable callbacks from useViewport */
               <ZoomControls
                 onZoomIn={viewport.zoomIn}
@@ -1285,6 +783,16 @@ export function OfficeView({
 
             {!embed && <Vignette />}
           </div>
+        )}
+        {/* Beside the room view's gesture container, not in it: no room-view
+            wheel, pinch, pan or swipe sees the overview's input. */}
+        {overviewShows && overviewBoxes && (
+          <OfficeOverview
+            startBox={overviewBoxes.start}
+            restBox={overviewBoxes.rest}
+            fromRoomId={lobbyOpen ? LOBBY_ROOM_ID : (currentRoomId ?? null)}
+            controlsRef={overviewControlsRef}
+          />
         )}
         {/* A phone has no sidebar: this button opens the human chats. */}
         {!embed && isMobile && onOpenChat && (

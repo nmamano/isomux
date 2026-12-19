@@ -2,6 +2,7 @@ import { useCreatesRooms } from "../hooks/useCan.ts";
 import { createRoom } from "./create-room.ts";
 import { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import { useAppState, useDispatch, useRoomList } from "../store.tsx";
+import { OverviewTab } from "./overview/OverviewTab.tsx";
 import { apiFetch } from "../api.ts";
 import type {
   TuckedRoomsReq,
@@ -214,8 +215,12 @@ export function RoomTabBar({
     sessionContext,
     isMobile,
     lobbyOpen,
+    overviewOpen,
     hasReceivedInitialState,
   } = useAppState();
+  // While the office overview shows, no room tab and not the Lobby tab is
+  // the active one: the building tab is.
+  const lobbyActive = lobbyOpen && !overviewOpen;
   const { t } = useI18n();
   const createsRooms = useCreatesRooms();
   // Unread per room chat, for the tab dots; a hidden room has no tab.
@@ -542,6 +547,7 @@ export function RoomTabBar({
               pointerEvents: "auto",
             }}
           >
+            <OverviewTab />
             {/* The Lobby tab: client state, not a room. First, never draggable,
             never reordered. The dot carries the lobby chat's unread posts;
             room tabs stand down while the lobby is open. */}
@@ -566,11 +572,11 @@ export function RoomTabBar({
                 style={{
                   padding: "4px 12px",
                   borderRadius: 6,
-                  border: lobbyOpen
+                  border: lobbyActive
                     ? "1px solid var(--accent)"
                     : "1px solid transparent",
-                  background: lobbyOpen ? "var(--accent-bg)" : "transparent",
-                  color: lobbyOpen ? "var(--accent-text)" : "var(--text-dim)",
+                  background: lobbyActive ? "var(--accent-bg)" : "transparent",
+                  color: lobbyActive ? "var(--accent-text)" : "var(--text-dim)",
                   fontSize: 11,
                   fontWeight: 600,
                   cursor: "pointer",
@@ -610,7 +616,8 @@ export function RoomTabBar({
               // The active tucked room's tab: shown while it is open, never
               // dragged (its place in the order is in the chip).
               const pinned = room === activeTucked;
-              const isActive = !lobbyOpen && room.id === currentRoomId;
+              const isActive =
+                !lobbyOpen && !overviewOpen && room.id === currentRoomId;
               const roomAgents = agents.filter((a) => a.roomId === room.id);
               const activityDotColor = roomActivityDotColor(
                 roomAgents,

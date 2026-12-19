@@ -392,7 +392,11 @@ export function GhostTag({
   device,
   userId,
   onClick,
-}: SharedGhostProps) {
+  hidden = false,
+}: SharedGhostProps & {
+  /** Drawn but not shown (an office overview's small room). */
+  hidden?: boolean;
+}) {
   // Never dimmed: an away member's figure fades, and the name stays readable.
   // Tag floats just above the SVG head-top with a small gap. Centered
   // horizontally on the body's midline via translateX(-50%) - the
@@ -412,9 +416,11 @@ export function GhostTag({
         transform: "translateX(-50%)",
         zIndex: GHOST_TAG_Z,
         ...motionStyle(false, onClick, "auto"),
+        ...(hidden ? { display: "none" } : {}),
       }}
       onClick={makeClickHandler(userId, onClick)}
       data-no-pan
+      data-ghost-tag
       title={text}
     >
       <span

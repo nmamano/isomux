@@ -11,6 +11,8 @@ import {
   integrationsTabForPath,
   askIdForPath,
   presencePageFor,
+  isOverviewPath,
+  overviewPathFor,
   type Page,
   type PageShortcutInput,
 } from "./routes.ts";
@@ -493,5 +495,55 @@ describe("presencePageFor", () => {
     );
     expect(got).toEqual(WALL);
     expect(presencePageFor(null)).toBeNull();
+  });
+});
+
+// The office overview's address (task 6edb6b07, agreed at the design): the
+// store is the truth and the address follows it. With nothing deep open, the
+// address is /overview exactly while the overview is open; a deep view (a
+// page, a chat, the back room) owns the address. /overview is read only at
+// boot, and it is not a page.
+describe("the office overview's address", () => {
+  it("names the overview at /overview, a trailing slash forgiven, and is no page", () => {
+    const named = [
+      "/overview",
+      "/overview/",
+      "/Overview",
+      "/overview/x",
+      "overview",
+      "/",
+      "/tasks",
+    ].map((path) => [path, isOverviewPath(path)]);
+    expect(named).toEqual([
+      ["/overview", true],
+      ["/overview/", true],
+      ["/Overview", false],
+      ["/overview/x", false],
+      ["overview", false],
+      ["/", false],
+      ["/tasks", false],
+    ]);
+    expect(pageForPath("/overview")).toBeNull();
+  });
+
+  it("replaces the address only when it does not follow the store", () => {
+    const cases: [boolean, boolean, string, string | null][] = [
+      // open, deep, address -> replace with
+      [true, false, "/", "/overview"],
+      [true, false, "/overview", null],
+      [false, false, "/overview", "/"],
+      [false, false, "/", null],
+      // A deep view owns the address, open or not.
+      [true, true, "/tasks", null],
+      [true, true, "/", null],
+      [false, true, "/overview", null],
+    ];
+    const seen = cases.map(([open, deep, path]) => [
+      open,
+      deep,
+      path,
+      overviewPathFor(open, deep, path),
+    ]);
+    expect(seen).toEqual(cases);
   });
 });

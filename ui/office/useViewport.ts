@@ -95,6 +95,11 @@ export interface ViewportOptions {
    *  authored sideways bleed, as its static scale crops 200px of width on
    *  purpose. Read at each fit, so it may change between renders. */
   fitWidth?: boolean;
+  /** A zoom out that keeps pushing at the smallest zoom (wheel or pinch held
+   *  there for 350 ms in one gesture, or the minus button and the "-" key at
+   *  once) calls this: the room view opens the office overview (task
+   *  6edb6b07). */
+  onZoomPastFloor?: () => void;
 }
 
 // Pan should start from any non-interactive surface in the scene. Every clickable
@@ -426,6 +431,13 @@ export function useViewport(
   const fitWidth = useRef(options.fitWidth ?? false);
   // eslint-disable-next-line react-hooks/refs
   fitWidth.current = options.fitWidth ?? false;
+  const onZoomPastFloor = useRef(options.onZoomPastFloor);
+  // eslint-disable-next-line react-hooks/refs
+  onZoomPastFloor.current = options.onZoomPastFloor;
+  // A wheel or pinch zoom out held at the floor: when the push at the floor
+  // began, its last push (pushes more than 1 s apart start a new gesture),
+  // and whether this gesture already asked for the overview.
+  const floorHold = useRef({ since: 0, last: -Infinity, asked: false });
   // The saved view. Both refs point at the module's objects, which the
   // handlers update in place.
   const state = useRef<ViewportState>(savedView.state);
@@ -663,9 +675,39 @@ export function useViewport(
     );
   }
 
+  /**
+   * A wheel or pinch zoom to `newScale`, measured against `floor`: true when
+   * it asked for the office overview. A push below the floor with the view
+   * already at it asks once it has lasted 350 ms in one gesture, and only once
+   * per gesture, so a zoom that only just reached the floor does not run on
+   * into the overview.
+   */
+  function pushAtFloor(newScale: number, floor: number): boolean {
+    const hold = floorHold.current;
+    const ask = onZoomPastFloor.current;
+    if (!ask) return false;
+    if (newScale >= floor * 0.999 || state.current.scale > floor * 1.001) {
+      // A zoom above the floor ends the hold.
+      if (newScale > floor * 1.001) hold.last = -Infinity;
+      return false;
+    }
+    const now = performance.now();
+    if (now - hold.last > 1000) {
+      hold.since = now;
+      hold.asked = false;
+    }
+    hold.last = now;
+    if (hold.asked || now - hold.since < 350) return false;
+    hold.asked = true;
+    ask();
+    return true;
+  }
+
   function zoomAt(cx: number, cy: number, newScale: number) {
     const s = state.current;
-    const clamped = clampScale(newScale, zoomFloor());
+    const floor = zoomFloor();
+    if (pushAtFloor(newScale, floor)) return;
+    const clamped = clampScale(newScale, floor);
     const ratio = clamped / s.scale;
     s.x = cx - ratio * (cx - s.x);
     s.y = cy - ratio * (cy - s.y);
@@ -707,6 +749,12 @@ export function useViewport(
   const zoomOut = useCallback(() => {
     const container = containerRef.current;
     if (!container) {
+      return;
+    }
+    // The minus button (and the "-" key) on a view already at its floor asks
+    // for the office overview at once.
+    if (onZoomPastFloor.current && state.current.scale <= zoomFloor() * 1.001) {
+      onZoomPastFloor.current();
       return;
     }
     const rect = container.getBoundingClientRect();
@@ -1075,7 +1123,9 @@ export function useViewport(
         const newMidY = (t1.clientY + t2.clientY) / 2 - rect.top;
 
         const newScale = g.initial.scale * (dist / g.startDist);
-        const clamped = clampScale(newScale, zoomFloor());
+        const floor = zoomFloor();
+        if (pushAtFloor(newScale, floor)) return;
+        const clamped = clampScale(newScale, floor);
         const scaleRatio = clamped / g.initial.scale;
 
         // Zoom anchored at the current midpoint, pinning the scene point that

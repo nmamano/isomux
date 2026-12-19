@@ -13,6 +13,7 @@ import {
   FLOOR_COL_DX,
   FLOOR_COL_DY,
   FLOOR_N,
+  WALL_TOP_Y,
 } from "./grid.ts";
 import { DESK_SLOTS } from "../../shared/desks.ts";
 import {
@@ -25,7 +26,7 @@ import {
   BLOSSOM_TONES,
   PlantDefs,
 } from "./plants.tsx";
-import { useAppState } from "../store.tsx";
+import { useAppState, useFeatures } from "../store.tsx";
 import {
   DecorWalls,
   useCurrentHomeLook,
@@ -755,10 +756,14 @@ function WallDoor({ side, door }: { side: DoorSide; door: DoorProps }) {
   // `measure` alone writes to, then wrapped over the door (door-label.ts).
   // Until the first measurement it draws whole on one line.
   const measureRef = useRef<SVGTextElement>(null);
+  // An office overview's small room draws no label: it names the tab
+  // neighbour, not the room drawn beside it. So nothing to measure there.
+  const { miniature } = useFeatures();
   const [fit, setFit] = useState<DoorLabelFit | null>(null);
   useLayoutEffect(() => {
     const el = measureRef.current;
-    if (!el || typeof el.getComputedTextLength !== "function") return;
+    if (miniature || !el || typeof el.getComputedTextLength !== "function")
+      return;
     let live = true;
     const label = door.label;
     const measure = () => {
@@ -776,7 +781,7 @@ function WallDoor({ side, door }: { side: DoorSide; door: DoorProps }) {
     return () => {
       live = false;
     };
-  }, [door.label]);
+  }, [door.label, miniature]);
   const labelFit = fit ?? { lines: [door.label], size: DOOR_LABEL_SIZE };
   // The last line sits just above the door; earlier lines stack upward.
   const labelLineHeight = labelFit.size * 1.2;
@@ -956,26 +961,28 @@ function WallDoor({ side, door }: { side: DoorSide; door: DoorProps }) {
               opacity={0.35}
             />
           )}
-          <text
-            y={-98 - (labelFit.lines.length - 1) * labelLineHeight}
-            textAnchor="middle"
-            fill={
-              door.reject
-                ? "var(--red-text)"
-                : door.dragOver
-                  ? "var(--accent-text)"
-                  : "var(--text-dim)"
-            }
-            fontSize={labelFit.size}
-            fontWeight="600"
-            style={{ fontFamily: "var(--font-ui)", userSelect: "none" }}
-          >
-            {labelFit.lines.map((line, i) => (
-              <tspan key={i} x="0" dy={i === 0 ? 0 : labelLineHeight}>
-                {line}
-              </tspan>
-            ))}
-          </text>
+          {!miniature && (
+            <text
+              y={-98 - (labelFit.lines.length - 1) * labelLineHeight}
+              textAnchor="middle"
+              fill={
+                door.reject
+                  ? "var(--red-text)"
+                  : door.dragOver
+                    ? "var(--accent-text)"
+                    : "var(--text-dim)"
+              }
+              fontSize={labelFit.size}
+              fontWeight="600"
+              style={{ fontFamily: "var(--font-ui)", userSelect: "none" }}
+            >
+              {labelFit.lines.map((line, i) => (
+                <tspan key={i} x="0" dy={i === 0 ? 0 : labelLineHeight}>
+                  {line}
+                </tspan>
+              ))}
+            </text>
+          )}
         </g>
       </g>
     </g>
@@ -1171,13 +1178,13 @@ export function Walls({
         strokeWidth="0.5"
       />
       <path
-        d="M-355 37.5 L120 -200 L120 -209 L-364 33 Z"
+        d={`M-355 37.5 L120 ${WALL_TOP_Y} L120 ${WALL_TOP_Y - 9} L-364 33 Z`}
         fill="var(--wall-top-left)"
         stroke="var(--wall-stroke)"
         strokeWidth="0.5"
       />
       <path
-        d="M120 -200 L595 37.5 L604 33 L120 -209 Z"
+        d={`M120 ${WALL_TOP_Y} L595 37.5 L604 33 L120 ${WALL_TOP_Y - 9} Z`}
         fill="var(--wall-top-right)"
         stroke="var(--wall-stroke)"
         strokeWidth="0.5"
@@ -1185,14 +1192,14 @@ export function Walls({
 
       {/* Left wall (2:1 iso ratio) */}
       <path
-        d="M-355 277.5 L-355 37.5 L120 -200 L120 40 Z"
+        d={`M-355 277.5 L-355 37.5 L120 ${WALL_TOP_Y} L120 40 Z`}
         fill="var(--wall-left)"
         stroke="var(--wall-stroke)"
         strokeWidth="0.5"
       />
       {/* Right wall (2:1 iso ratio) */}
       <path
-        d="M120 -200 L120 40 L595 277.5 L595 37.5 Z"
+        d={`M120 ${WALL_TOP_Y} L120 40 L595 277.5 L595 37.5 Z`}
         fill="var(--wall-right)"
         stroke="var(--wall-stroke)"
         strokeWidth="0.5"
@@ -1906,12 +1913,15 @@ export function RoomNamePlate({
   // and again once the web font has loaded. Until then it draws whole on one
   // line.
   const measureRef = useRef<SVGTextElement>(null);
+  // As WallDoor: drawn whole in an office overview's small room.
+  const { miniature } = useFeatures();
   const [fit, setFit] = useState<{ fit: DoorLabelFit; widest: number } | null>(
     null,
   );
   useLayoutEffect(() => {
     const el = measureRef.current;
-    if (!el || typeof el.getComputedTextLength !== "function") return;
+    if (miniature || !el || typeof el.getComputedTextLength !== "function")
+      return;
     let live = true;
     const measure = () => {
       if (!live) return;
@@ -1939,7 +1949,7 @@ export function RoomNamePlate({
     return () => {
       live = false;
     };
-  }, [name]);
+  }, [name, miniature]);
   const shown = fit?.fit ?? {
     lines: [name.trim()],
     size: PLATE_LABEL_BOX.size,

@@ -270,3 +270,27 @@ export function presencePageFor(page: Page | null): PresencePage | null {
       return null;
   }
 }
+
+/** The office overview's address (task 6edb6b07). Read only at boot; while
+ *  the overview shows and nothing deep covers it, the address bar shows it. */
+export const OVERVIEW_PATH = "/overview";
+
+/** True when a pathname names the office overview. A trailing slash is
+ *  forgiven. */
+export function isOverviewPath(pathname: string): boolean {
+  return pathname.replace(/\/+$/, "") === OVERVIEW_PATH;
+}
+
+/** The path to replace the address with so it follows the store: "/overview"
+ *  while the overview is open and nothing deep shows, "/" when it is closed
+ *  and the address still names it; null when the address is already right
+ *  (or a deep view owns it). */
+export function overviewPathFor(
+  overviewOpen: boolean,
+  deep: boolean,
+  pathname: string,
+): string | null {
+  if (deep) return null;
+  if (overviewOpen) return pathname === OVERVIEW_PATH ? null : OVERVIEW_PATH;
+  return isOverviewPath(pathname) ? "/" : null;
+}

@@ -72,6 +72,7 @@ _The UI makes agent state spatial and glanceable, so you remember who is doing w
 - **Lobby** - a room every member can open; members with no other room land there.
 - **Lobby elevator** - add other Isomux offices as floors and open them from the lobby.
 - **Isometric rooms with 8 desks** - see the whole room at a glance.
+- **Office overview** - see every room at once as one building, and open any room from it.
 - **Back room** - a basement behind a trap door holds up to 100 more agents. The front keeps the agents people talk to.
 - **Room working directory** - set one in a room's settings, and new agents in the room start there.
 - **Unique character per agent** - customize color, hat, shirt, hair, accessory, with live preview (or randomize).
@@ -116,9 +117,9 @@ _The UI makes agent state spatial and glanceable, so you remember who is doing w
 ### Navigation and shortcuts
 
 - **Sidebar**: the rooms and their agents, one click to open any chat or room, and a search by name.
-- **Number keys 1–8** jump to agents from office view.
+- **Number keys 1–8** jump to agents from office view; in the office overview, 1–9 open the Lobby and the rooms in order.
 - **Tab / Shift+Tab** cycle between agents in chat view.
-- **Escape** and **Back** close the page or chat on top and return to where you came from.
+- **Escape** and **Back** close the page or chat on top and return to where you came from. In a room, Escape opens the office overview.
 - **b** goes between a room's front and its back room.
 - **t**, **a**, **i** and **s** open Tasks, Apps, the Inbox and Settings when no text field has focus. Press t, a or i again to close the page.
 - **Spawn dialog**: pick model, permission mode, thinking effort, and working directory (with recent-CWD suggestions) when creating an agent.

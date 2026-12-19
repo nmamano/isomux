@@ -65,7 +65,10 @@ export function PetPicker({
       if (ref.current && !ref.current.contains(target as Node)) onClose();
     }
     function handleKey(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
+      if (e.key !== "Escape") return;
+      // The key closes the picker only, not the office overview too.
+      e.preventDefault();
+      onClose();
     }
     // pointerdown, not mousedown: the office viewport preventDefaults
     // pointerdown on the pannable background, which suppresses the

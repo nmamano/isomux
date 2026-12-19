@@ -3164,6 +3164,7 @@ export const zh: Catalog = {
   "cards.fileView.viewedFile": "已查看 {file}（点击显示）",
   "cards.fileView.viewedImages": "已查看 {count} 张附加图片（点击显示）",
   "office.newRoom.door": "新房间",
+  "office.overview.label": "办公室总览",
   "office.newRoom.title": "创建一个新的空房间？",
   "office.newRoom.confirm": "创建房间",
   "office.newRoom.failed": "无法创建房间。请重试。",

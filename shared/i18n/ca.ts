@@ -3551,6 +3551,7 @@ Coses que pots fer per ell:
   "cards.fileView.viewedImages":
     "Ha vist {count} imatges adjuntes (fes clic per mostrar-les)",
   "office.newRoom.door": "Sala nova",
+  "office.overview.label": "Vista de l'oficina",
   "office.newRoom.title": "Vols crear una sala nova i buida?",
   "office.newRoom.confirm": "Crea la sala",
   "office.newRoom.failed": "No s'ha pogut crear la sala. Torna-ho a provar.",

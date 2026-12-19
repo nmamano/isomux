@@ -7,7 +7,7 @@
 // so the viewport hook, stays mounted. The view must come back where it was.
 // On the old code the new scene was measured before it carried the saved
 // transform, so each round trip moved the front down by its rest offset.
-import { expect, it } from "bun:test";
+import { expect, it, spyOn } from "bun:test";
 import { useEffect } from "react";
 import { runTestFileResets } from "../test-file-resets.ts";
 import { setUpDomTestFile } from "../test-support/dom.ts";
@@ -96,11 +96,13 @@ function fakeLayout() {
 function Office({
   front,
   apiRef,
+  onZoomPastFloor,
 }: {
   front: boolean;
   apiRef?: { current: Viewport | null };
+  onZoomPastFloor?: () => void;
 }) {
-  const viewport = useViewport("test", true);
+  const viewport = useViewport("test", true, { onZoomPastFloor });
   useEffect(() => {
     if (apiRef) apiRef.current = viewport;
   });
@@ -668,5 +670,117 @@ it(
     expect(transformOf(scene()).s / rest.s).toBeCloseTo(2, 6);
     act(() => api.current!.resetView(false));
     view.unmount();
+  }),
+);
+
+// ---- A zoom out past the floor opens the office overview (task 6edb6b07) ---
+// Agreed at the design: the minus button (and the "-" key, which is the same
+// call) on a room already at its smallest zoom asks for the overview at once.
+// A wheel or pinch zoom out asks only when it keeps pushing at the floor for
+// 350 ms in one gesture (pushes less than 1 s apart), so a pinch that only
+// just reached the floor does not run on into the overview. A scroll is not a
+// zoom: a trackpad scroll at the floor never asks.
+
+/** The room mounted with an onZoomPastFloor counter, the clock on `clock`. */
+function mountFloorRoom() {
+  const now = spyOn(performance, "now").mockImplementation(() => clock);
+  const asks: number[] = [];
+  const api: { current: Viewport | null } = { current: null };
+  const view = render(
+    <Office front apiRef={api} onZoomPastFloor={() => asks.push(clock)} />,
+  );
+  const container = view.container.querySelector("[data-test-container]")!;
+  const scene = () => view.container.querySelector("[data-test-scene]")!;
+  act(() => api.current!.resetView(false));
+  const done = () => {
+    act(() => api.current!.resetView(false));
+    view.unmount();
+    now.mockRestore();
+  };
+  return { api, container, scene, asks, done };
+}
+
+/** One pinch-out event (a ctrlKey wheel), `after` ms past the one before. */
+const pinchOut = (container: Element, after: number) =>
+  wheel(container, { deltaY: 20, ctrlKey: true, after });
+
+it(
+  "the minus button zooms out down to the floor, and at the floor asks for the overview once per press",
+  withLayout(() => {
+    const { api, scene, asks, done } = mountFloorRoom();
+    let reached = false;
+    for (let press = 0; press < 20 && !reached; press++) {
+      const before = transformOf(scene()).s;
+      act(() => api.current!.zoomOut());
+      const after = transformOf(scene()).s;
+      if (after < before - 1e-9) {
+        // Still above the floor: a plain zoom step, no overview.
+        expect({ press, asks: asks.length }).toEqual({ press, asks: 0 });
+      } else {
+        // The press found the room already at its floor.
+        expect({ press, asks: asks.length }).toEqual({ press, asks: 1 });
+        expect(after).toBeCloseTo(before, 9);
+        reached = true;
+      }
+    }
+    expect(reached).toBe(true);
+    act(() => api.current!.zoomOut());
+    expect(asks).toHaveLength(2);
+    done();
+  }),
+);
+
+it(
+  "a pinch out held at the floor for 350 ms asks once; one that stops sooner does not",
+  withLayout(() => {
+    const { container, scene, asks, done } = mountFloorRoom();
+    const rest = transformOf(scene()).s;
+    // Out to the floor: the scale stops falling.
+    let s = rest;
+    for (let i = 0; i < 20; i++) {
+      pinchOut(container, 16);
+      const next = transformOf(scene()).s;
+      if (next >= s - 1e-9) break;
+      s = next;
+    }
+    expect(s).toBeLessThan(rest);
+    // That push found the floor. 200 ms more of the same gesture, then the
+    // fingers lift: not held long enough.
+    const floorSince = clock;
+    while (clock - floorSince < 200) pinchOut(container, 16);
+    expect(asks).toEqual([]);
+
+    // A new gesture (more than 1 s later), held: it asks once the push has
+    // lasted 350 ms at the floor, and only once.
+    pinchOut(container, 1500);
+    const start = clock;
+    while (clock - start < 330) pinchOut(container, 16);
+    expect(asks).toEqual([]);
+    while (clock - start < 700) pinchOut(container, 16);
+    expect(asks).toHaveLength(1);
+    expect(asks[0] - start).toBeGreaterThanOrEqual(350);
+    expect(asks[0] - start).toBeLessThan(400);
+    expect(transformOf(scene()).s).toBeCloseTo(s, 9);
+    done();
+  }),
+);
+
+it(
+  "a trackpad scroll at the floor never asks for the overview",
+  withLayout(() => {
+    const { api, container, scene, asks, done } = mountFloorRoom();
+    // To the floor with the minus button, stopping before a press at it.
+    for (let i = 0; i < 20; i++) {
+      const before = transformOf(scene()).s;
+      act(() => api.current!.zoomOut());
+      if (transformOf(scene()).s >= before - 1e-9) break;
+    }
+    asks.length = 0;
+    // Chrome on a Mac, scrolling down for 600 ms: a frame apart.
+    const start = clock;
+    while (clock - start < 600)
+      wheel(container, { deltaY: 20, wheelDeltaY: -60, after: 16 });
+    expect(asks).toEqual([]);
+    done();
   }),
 );

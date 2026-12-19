@@ -18,7 +18,7 @@ import { styleForModel } from "../model-styles.ts";
 import { PENDING_PROMPT_BADGE } from "../pending-prompt.ts";
 import { useI18n } from "../i18n.tsx";
 import { noTranslate } from "../no-translate.ts";
-import { isWorkingState } from "../store.tsx";
+import { isWorkingState, useFeatures } from "../store.tsx";
 
 /** How long an agent works without a break before it starts to sweat. */
 export const SWEAT_AFTER_MS = 2 * 60_000;
@@ -66,12 +66,14 @@ export function DeskUnit({
   );
   const isWorking = isWorkingState(agent.state);
   const modelStyle = styleForModel(agent.modelFamily);
+  // An office overview's small room hides the tag the clock ticks for.
+  const { miniature } = useFeatures();
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    if (!isWorking) return;
+    if (!isWorking || miniature) return;
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
-  }, [isWorking]);
+  }, [isWorking, miniature]);
 
   // Stable refs for callbacks so the touch listeners don't re-register on every render
   const onClickRef = useRef(onClick);
@@ -355,7 +357,7 @@ export function DeskUnit({
           left: pxLeft + 90 + (look ? CHARACTER_AT[look].left - 78 : 0),
           transform: "translateX(-50%)",
           zIndex: z + 10000,
-          display: "flex",
+          display: miniature ? "none" : "flex",
           flexDirection: "column",
           alignItems: "center",
           cursor: "pointer",

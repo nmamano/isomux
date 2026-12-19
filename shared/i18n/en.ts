@@ -3438,6 +3438,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "cards.fileView.viewedImages":
     "Viewed {count} attached images (click to show)",
   "office.newRoom.door": "New room",
+  "office.overview.label": "Office overview",
   "office.newRoom.title": "Create a new, empty room?",
   "office.newRoom.confirm": "Create room",
   "office.newRoom.failed": "Could not create the room. Try again.",

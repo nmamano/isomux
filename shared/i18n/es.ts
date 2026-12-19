@@ -3550,6 +3550,7 @@ Cosas que puedes hacer por él:
   "cards.fileView.viewedImages":
     "Ha visto {count} imágenes adjuntas (haz clic para mostrarlas)",
   "office.newRoom.door": "Nueva sala",
+  "office.overview.label": "Vista de la oficina",
   "office.newRoom.title": "¿Crear una sala nueva y vacía?",
   "office.newRoom.confirm": "Crear sala",
   "office.newRoom.failed": "No se ha podido crear la sala. Inténtalo de nuevo.",

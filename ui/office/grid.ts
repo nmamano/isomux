@@ -47,6 +47,8 @@ export const FLOOR_ROW_DX = -47.5,
 export const FLOOR_COL_DX = 47.5,
   FLOOR_COL_DY = 23.75;
 export const FLOOR_N = 10;
+// The back walls' top at the back corner; they rise 240 units from the floor.
+export const WALL_TOP_Y = -200;
 
 // The floor diamond's outline, from the back corner through the left, front
 // and right corners: M120 40 L-355 277.5 L120 515 L595 277.5 Z.

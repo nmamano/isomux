@@ -25,6 +25,7 @@ import {
   saveView,
 } from "./view-persistence.ts";
 import { OfficeView, type ViewportControls } from "./office/OfficeView.tsx";
+import type { OverviewControls } from "./office/overview/OfficeOverview.tsx";
 import { LogView } from "./log-view/LogView.tsx";
 import {
   asDraftAttachments,
@@ -91,6 +92,8 @@ import { cycleAgent, cycleListAgent } from "./agent-cycle.ts";
 import {
   pageForLocation,
   pageForPath,
+  isOverviewPath,
+  overviewPathFor,
   agentIdForPath,
   askIdForPath,
   pagerIdForSearch,
@@ -197,6 +200,7 @@ export function App({ routing = true }: { routing?: boolean }) {
     users,
     hasReceivedInitialState,
     lobbyOpen,
+    overviewOpen,
     rideArrival,
     isMobile,
     openHumanChat,
@@ -568,6 +572,7 @@ export function App({ routing = true }: { routing?: boolean }) {
   }, [selfUser]);
 
   const viewportControlsRef = useRef<ViewportControls | null>(null);
+  const overviewControlsRef = useRef<OverviewControls | null>(null);
   const focusedAgent = focusedAgentId
     ? agents.find((a) => a.id === focusedAgentId)
     : null;
@@ -584,6 +589,14 @@ export function App({ routing = true }: { routing?: boolean }) {
   // opens the back screen, and React re-renders once with it.
   const focusedInBack = !!focusedAgent && isBackSeat(focusedAgent.desk);
   if (focusedInBack && !backRoomOpen) setBackRoomOpen(true);
+  // The office overview and the back room are never open together: the
+  // overview's open closes the back room (task 6edb6b07), and every way into
+  // the back room closes the overview.
+  if (overviewOpen && backRoomOpen && !focusedInBack) setBackRoomOpen(false);
+  const openBackRoom = useCallback(() => {
+    dispatch({ type: "set_overview_open", open: false });
+    setBackRoomOpen(true);
+  }, [dispatch]);
 
   // Keep the browser tab title in sync with what's open - the focused agent,
   // else the current room, else the office name - so tabs on different agents
@@ -882,6 +895,33 @@ export function App({ routing = true }: { routing?: boolean }) {
   // restore, so it wins over the saved room, chat, page and lobby, and it is
   // tried once: an agent that appears later in the session does not take the
   // view.
+  // A load at /overview opens the office overview over the saved room (task
+  // 6edb6b07). Like the agent address, it waits for the saved-spot restore,
+  // whose room switch would close it, and is tried once.
+  const [bootOverview, setBootOverview] = useState(
+    () => routing && isOverviewPath(window.location.pathname),
+  );
+  // That overview shows with no pull-back from the room, until it closes.
+  const [overviewAtBoot, setOverviewAtBoot] = useState(false);
+  if (overviewAtBoot && !overviewOpen) setOverviewAtBoot(false);
+  useEffect(() => {
+    if (
+      !bootOverview ||
+      !hasReceivedInitialState ||
+      (persistEnabled && !restored)
+    )
+      return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setBootOverview(false);
+    setOverviewAtBoot(true);
+    dispatch({ type: "set_overview_open", open: true });
+  }, [
+    bootOverview,
+    hasReceivedInitialState,
+    persistEnabled,
+    restored,
+    dispatch,
+  ]);
   const [bootAgentId, setBootAgentId] = useState(() =>
     agentIdForPath(window.location.pathname),
   );
@@ -1367,6 +1407,36 @@ export function App({ routing = true }: { routing?: boolean }) {
         return;
       }
       const isInput = isInputTarget(e.target);
+      // Escape goes one layer at a time (task 6edb6b07): with nothing else
+      // open when the key came, it closes the office overview, and the
+      // member is back in the room the overview opened from; from the room
+      // view (the front room, not the back room) it opens the overview.
+      const nothingOpen =
+        !e.defaultPrevented &&
+        !isInput &&
+        page === null &&
+        !focusedAgentId &&
+        openHumanChat === null &&
+        ctxMenu === null &&
+        spawnPickerDesk === null &&
+        sidebarSpawn === null &&
+        !spawnBackOpen &&
+        !phoneDrawer &&
+        !document.querySelector('[role="dialog"], [aria-modal="true"]');
+      if (e.key === "Escape" && nothingOpen) {
+        if (overviewOpen) {
+          e.preventDefault();
+          // The camera flies back into the room under the overview.
+          if (!overviewControlsRef.current?.close())
+            dispatch({ type: "set_overview_open", open: false });
+          return;
+        }
+        if (!backRoomOpen && !features.embed) {
+          e.preventDefault();
+          dispatch({ type: "set_overview_open", open: true });
+          return;
+        }
+      }
       // Escape over a read of a past session goes back to the agent's
       // conversation (task cf2a3311); the chat stays open.
       if (e.key === "Escape" && focusedRead && focusedAgentId) {
@@ -1416,7 +1486,7 @@ export function App({ routing = true }: { routing?: boolean }) {
       );
       if (backRoomKey === "open") {
         e.preventDefault();
-        setBackRoomOpen(true);
+        openBackRoom();
       } else if (backRoomKey === "close") {
         e.preventDefault();
         goHome();
@@ -1444,12 +1514,30 @@ export function App({ routing = true }: { routing?: boolean }) {
           vp.zoomOut();
         }
       }
+      // Number keys under the office overview: 1-9 fly into that place, 1
+      // the Lobby, then the rooms in the overview's order.
+      if (
+        overviewOpen &&
+        page === null &&
+        !isInput &&
+        !focusedAgentId &&
+        !e.defaultPrevented &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        /^[1-9]$/.test(e.key) &&
+        overviewControlsRef.current?.openPlace(Number(e.key))
+      ) {
+        e.preventDefault();
+      }
       // Number keys: focus the agent at that desk in the current room (only
-      // from office view). The keys are 1-based while desks are 0-based
-      // everywhere else (state, API, drag-and-drop), so "1" is desk 0.
+      // from office view, not under the office overview). The keys are
+      // 1-based while desks are 0-based everywhere else (state, API,
+      // drag-and-drop), so "1" is desk 0.
       if (
         !isInput &&
         !focusedAgentId &&
+        !overviewOpen &&
         !e.metaKey &&
         !e.ctrlKey &&
         !e.altKey
@@ -1467,9 +1555,12 @@ export function App({ routing = true }: { routing?: boolean }) {
       }
       // Tab/Shift+Tab in office view: switch rooms, unless Shift+Tab just
       // left the back room.
+      // Under the office overview Tab is the browser's: it walks the rooms'
+      // targets.
       if (
         !isInput &&
         !focusedAgentId &&
+        !overviewOpen &&
         e.key === "Tab" &&
         backRoomKey === null &&
         roomCount > 1 &&
@@ -1526,6 +1617,15 @@ export function App({ routing = true }: { routing?: boolean }) {
     page,
     loneShift,
     focusedRead,
+    overviewOpen,
+    openHumanChat,
+    ctxMenu,
+    spawnPickerDesk,
+    sidebarSpawn,
+    spawnBackOpen,
+    phoneDrawer,
+    openBackRoom,
+    features.embed,
   ]);
 
   // The view under the phone's drawer is deep.
@@ -1571,12 +1671,33 @@ export function App({ routing = true }: { routing?: boolean }) {
     readOpen,
   ]);
 
+  // The office overview's address follows the store (task 6edb6b07): with
+  // nothing deep open, the address is /overview exactly while the overview
+  // shows. A replace, never a push: like a room or the Lobby, the overview is
+  // no history step. A deep view owns the address; when it leaves, this runs
+  // again (isDeep is a dep) and puts /overview back.
+  useEffect(() => {
+    if (!routing) return;
+    const target = overviewPathFor(
+      overviewOpen,
+      isDeep,
+      window.location.pathname,
+    );
+    if (target !== null)
+      window.history.replaceState({ isomux: true, page: null }, "", target);
+  }, [routing, overviewOpen, isDeep, page]);
+
   // Any path that is not a route shows the office, and the office is "/" - so
   // normalise rather than leave it sitting at /garbage. The entry the load made
   // is rewritten in place; nothing is pushed, so this cannot be navigated back
   // into. A page path is not handled here: the effect above owns it.
   useEffect(() => {
-    if (!routing || bootPage !== null || window.location.pathname === "/")
+    if (
+      !routing ||
+      bootPage !== null ||
+      window.location.pathname === "/" ||
+      isOverviewPath(window.location.pathname)
+    )
       return;
     window.history.replaceState({ isomux: true, page: null }, "", "/");
   }, [bootPage, routing]);
@@ -1785,7 +1906,7 @@ export function App({ routing = true }: { routing?: boolean }) {
           if (canSpawn) setSpawnPickerDesk(desk);
         }}
         onContextMenu={(x, y, agent) => setCtxMenu({ x, y, agent })}
-        onOpenBackRoom={() => setBackRoomOpen(true)}
+        onOpenBackRoom={openBackRoom}
         backRoomOpen={backRoomOpen}
         onCloseBackRoom={goHome}
         onSpawnBack={() => {
@@ -1819,6 +1940,8 @@ export function App({ routing = true }: { routing?: boolean }) {
         onSwipeLeft={swipeRoomNext}
         onSwipeRight={swipeRoomPrev}
         viewportControlsRef={viewportControlsRef}
+        overviewControlsRef={overviewControlsRef}
+        overviewAtBoot={overviewAtBoot}
         sidebarOpen={sidebarShown}
         onShowSidebar={showSidebar}
         onOpenChat={phoneChat ? () => openHumanChatView(phoneChat) : undefined}

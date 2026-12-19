@@ -97,7 +97,11 @@ export function TuckedRoomsChip({
       if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key !== "Escape") return;
+      // Handled: App's Esc gate reads defaultPrevented, so the key closes
+      // only this menu, not the office overview under it.
+      e.preventDefault();
+      setOpen(false);
     };
     document.addEventListener("pointerdown", onPointer);
     document.addEventListener("keydown", onKey);

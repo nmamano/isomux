@@ -325,6 +325,8 @@ export interface AppState {
   // access list. Open when the viewer clicked it, or landed on it because they
   // have no visible room. Selecting a room closes it.
   lobbyOpen: boolean;
+  // The office overview: CLIENT state; every room and Lobby switch closes it.
+  overviewOpen: boolean;
   // This load is an elevator ride (StoreProvider's ride prop). CLIENT state,
   // fixed for the page's life: the saved-spot restore keeps the lobby open.
   rideArrival: boolean;
@@ -673,6 +675,7 @@ export type Action =
       pinsRevisionAtRequest: number;
     }
   | { type: "set_lobby_open"; open: boolean }
+  | { type: "set_overview_open"; open: boolean }
   // Wire events for the same slices (server/events/registry.ts).
   | {
       type: "room_chat_message";
@@ -1055,6 +1058,8 @@ function afterTaskDelta(
   return { taskDeltaSeq, taskDeltaSeqById, summaryTaskIds };
 }
 
+// A room switch shows that room: not the Lobby, not the office overview.
+const IN_A_ROOM = { lobbyOpen: false, overviewOpen: false } as const;
 export function reducer(state: AppState, action: Action): AppState {
   return closeUnreachableRoomChat(reduceAction(state, action));
 }
@@ -2147,10 +2152,13 @@ function reduceAction(state: AppState, action: Action): AppState {
         webhooksRevision: state.webhooksRevision + 1,
       };
     case "set_current_room":
-      return { ...state, currentRoomId: action.roomId, lobbyOpen: false };
+      return { ...state, ...IN_A_ROOM, currentRoomId: action.roomId };
     case "set_lobby_open":
-      if (state.lobbyOpen === action.open) return state;
-      return { ...state, lobbyOpen: action.open };
+      // The Lobby tab on the Lobby still closes the office overview.
+      if (state.lobbyOpen === action.open && !state.overviewOpen) return state;
+      return { ...state, lobbyOpen: action.open, overviewOpen: false };
+    case "set_overview_open":
+      return { ...state, overviewOpen: action.open };
     case "room_created":
       // Select the new room only when nothing is currently selected (e.g. a
       // member whose visible rooms were all closed, then gains a freshly
@@ -2510,6 +2518,7 @@ export const initialState: AppState = {
   humanChatDrafts: {},
   floors: [],
   lobbyOpen: false,
+  overviewOpen: false,
   rideArrival: false,
   apps: [],
   appsLoaded: false,
