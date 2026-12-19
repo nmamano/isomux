@@ -3377,8 +3377,8 @@ Coses que pots fer per ell:
   "logView.lastConversation": "Última conversa: {title} ›",
   "logView.previousConversation": "De la conversa anterior: {title} ›",
   "logView.sessionReadBanner": "{title} · {when}",
-  "logView.sessionReadNote":
-    "Només lectura. L'agent no s'interromp i el que enviïs va a la seva conversa actual.",
+  "logView.sessionReadComposer":
+    "Aquesta conversa està en mode de només lectura.",
   "logView.sessionReadBack": "Torna a la conversa de l'agent",
   "logView.sessionReadFailed": "No s'ha pogut carregar aquesta conversa.",
   "logView.composer.type": "Escriu un missatge o / per a les ordres...",

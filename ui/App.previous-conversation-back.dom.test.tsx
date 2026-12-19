@@ -1,7 +1,7 @@
 // The previous conversation (task cf2a3311, GitHub #112): the ways from the
 // read view back to the agent's conversation - the banner's button, Escape,
-// the browser or phone Back, and a send from the composer, which goes to the
-// agent - with the chat still open. A read left while it loads is cancelled
+// the browser or phone Back - with the chat still open (the composer's
+// button: ui/App.previous-conversation-composer.dom.test.tsx). A read left while it loads is cancelled
 // (close_log with its sessionId); a read still loading is sent again on a new
 // socket. The link and the read view: ui/App.previous-conversation.dom.test.tsx.
 
@@ -10,7 +10,7 @@ import { setUpDomTestFile } from "./test-support/dom.ts";
 
 setUpDomTestFile();
 
-const { act, fireEvent } = await import("@testing-library/react");
+const { act } = await import("@testing-library/react");
 const {
   A,
   PAST,
@@ -25,7 +25,6 @@ const {
   openRead,
   readOpens,
   readView,
-  sentMessages,
   settle,
   setUpPreviousConversationTests,
 } = await import("./test-support/previous-conversation-fixture.tsx");
@@ -84,29 +83,6 @@ it("Back returns to the agent's conversation, keeps the chat open, and puts the 
   } finally {
     push.mockRestore();
   }
-});
-
-it("a send from the composer goes to the agent and returns the pane to its conversation", async () => {
-  const { view, socket } = await bootChat();
-  await finishOwn(socket, ["e1"]);
-  await openRead(view, socket, ["p1"]);
-  const composer = view.container.querySelector<HTMLTextAreaElement>(
-    ".log-view-shell textarea",
-  );
-  expect(composer).not.toBeNull();
-  await act(async () =>
-    fireEvent.change(composer!, { target: { value: "hello agent" } }),
-  );
-  // Enter sends (the fixture is not touch-primary).
-  await act(async () => {
-    fireEvent.keyDown(composer!, { key: "Enter" });
-  });
-  await settle();
-  expect(sentMessages.map((m) => m.path)).toEqual([
-    `/api/agents/${A.id}/messages`,
-  ]);
-  expect(sentMessages[0].body.text).toBe("hello agent");
-  expectLive(view);
 });
 
 it("leaving a read while it loads cancels it, and its late frames show nowhere", async () => {

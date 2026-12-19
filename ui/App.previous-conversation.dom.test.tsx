@@ -78,16 +78,10 @@ it("a whole chat links to the previous conversation at the top; the link opens i
       when: formatDateTime("en", PAST.lastModified, "dateTime"),
     }),
   );
-  // The banner says the read is read only, the agent is not interrupted, and
-  // a send goes to its current conversation (task 1a9b17d2). It is in the
-  // sticky banner with the way back, so it stays in view on scroll.
+  // The way back is in the sticky banner, so it stays in view on scroll. The
+  // composer says the read is read only: App.previous-conversation-composer.
   const banner = read.querySelector("[data-session-read-back]")?.parentElement;
   expect(banner?.style.position).toBe("sticky");
-  const note = banner!.querySelector("[data-session-read-note]");
-  expect(note).not.toBeNull();
-  expect(note!.textContent).toBe(t("logView.sessionReadNote"));
-  expect(note!.textContent).not.toBe("logView.sessionReadNote");
-  expect(note!.textContent!.trim()).not.toBe("");
   // Read only: no edit button on its user message.
   expect(read.querySelectorAll("[data-edit-message]").length).toBe(0);
 

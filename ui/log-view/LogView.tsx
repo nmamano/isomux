@@ -159,6 +159,7 @@ import {
   closeSessionRead,
   openSessionRead,
   previousSession,
+  SessionReadComposer,
   SessionReadView,
   useSessionReadResend,
 } from "./previous-conversation.tsx";
@@ -1437,6 +1438,8 @@ export function LogView({
   }, [agent.id, firstEntryId, dispatch]);
   const sessionsData = sessionsList.get(agent.id);
   const sessionRead = sessionReads.get(agent.id);
+  // While a past conversation is open for reading, the composer is read only.
+  const reading = sessionRead !== undefined;
   const sessionReadRef = useRef(sessionRead);
   useEffect(() => {
     sessionReadRef.current = sessionRead;
@@ -1858,9 +1861,29 @@ export function LogView({
         el.scrollTop = el.scrollHeight;
       }
     },
-    pushToTalk: true,
+    // Nothing is said into a read of a past conversation.
+    pushToTalk: !reading,
   });
   const { voiceInput, recorded, listening, micShown, micNeedsHttps } = voice;
+  // Opening a read stops the mic; its words stay on the draft.
+  const voiceStopRef = useRef(voice.stop);
+  useLayoutEffect(() => {
+    voiceStopRef.current = voice.stop;
+  });
+  // Back from the read-only composer puts the focus in the textarea, once
+  // it shows again.
+  const focusAfterReadRef = useRef(false);
+  useEffect(() => {
+    if (reading) voiceStopRef.current();
+    else if (focusAfterReadRef.current) {
+      focusAfterReadRef.current = false;
+      textareaRef.current?.focus({ preventScroll: true });
+    }
+  }, [reading]);
+  const backFromReadComposer = useCallback(() => {
+    focusAfterReadRef.current = !touchPrimary;
+    closeRead();
+  }, [touchPrimary, closeRead]);
 
   function handleFileSelect(files: FileList | null) {
     if (!files || files.length === 0) return;
@@ -1878,18 +1901,21 @@ export function LogView({
   }
 
   function handleDragOver(e: React.DragEvent) {
+    // Prevented during a read too, so the browser does not open the file.
     e.preventDefault();
-    e.dataTransfer.dropEffect = "copy";
+    e.dataTransfer.dropEffect = reading ? "none" : "copy";
   }
 
   function handleDragEnter(e: React.DragEvent) {
     e.preventDefault();
+    if (reading) return;
     dragCounterRef.current++;
     if (dragCounterRef.current === 1) setDraggingOver(true);
   }
 
   function handleDragLeave(e: React.DragEvent) {
     e.preventDefault();
+    if (reading) return;
     dragCounterRef.current--;
     if (dragCounterRef.current === 0) setDraggingOver(false);
   }
@@ -1898,7 +1924,8 @@ export function LogView({
     e.preventDefault();
     dragCounterRef.current = 0;
     setDraggingOver(false);
-    if (e.dataTransfer.files.length > 0) {
+    // A file dropped on a read of a past conversation is not staged.
+    if (!reading && e.dataTransfer.files.length > 0) {
       handleFileSelect(e.dataTransfer.files);
     }
   }
@@ -2069,7 +2096,9 @@ export function LogView({
     keepListening?: boolean;
   }): boolean {
     const text = (opts?.text ?? input).trim();
-    if (hasUploading || editingLogEntryId) return false;
+    // A read of a past conversation sends nothing, not even a spoken "send"
+    // whose words arrive after the mic stopped: they stay on the draft.
+    if (reading || hasUploading || editingLogEntryId) return false;
     if (!text && validAttachments.length === 0) {
       // Ctrl/Cmd+Enter with an empty composer still means "deliver the queue
       // now" - hit the same endpoint as the Send-now button instead of
@@ -2117,8 +2146,6 @@ export function LogView({
       textareaRef.current.style.height = "auto";
     }
     setAutoScroll(true);
-    // A send goes to the agent's conversation, and the pane goes back to it.
-    closeRead();
     return true;
   }
   handleSendRef.current = handleSend;
@@ -3079,616 +3106,628 @@ export function LogView({
               style={{ display: "none" }}
               onChange={(e) => handleFileSelect(e.target.files)}
             />
-            <AsksStack
-              key={agent.id}
-              agentId={agent.id}
-              isMobile={isMobile}
-              maxHeight={
-                isMobile && visibleHeight != null
-                  ? Math.round(visibleHeight * MOBILE_VISIBLE_SHARE)
-                  : undefined
-              }
-            />
-            <SessionSwapIndicator swapping={agent.sessionSwapping ?? false} />
-            {editError !== null && (
-              <div
-                role="alert"
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 6,
-                  marginBottom: 8,
-                  padding: "6px 10px",
-                  borderRadius: 6,
-                  background: "var(--red-bg, rgba(192,57,43,0.12))",
-                  border: "1px solid var(--red, #c0392b)",
-                  color: "var(--red-text)",
-                  fontSize: isMobile ? 12 : 11,
-                  fontWeight: 600,
-                }}
-              >
-                <span>⚠</span>
-                <span>
-                  {i18n.rich("logView.editFailedBanner", {
-                    error: sendFailureNode(editError),
-                  })}
-                </span>
-              </div>
-            )}
-            {showSendError && (
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 6,
-                  marginBottom: 8,
-                  padding: "6px 10px",
-                  borderRadius: 6,
-                  background: "var(--red-bg, rgba(192,57,43,0.12))",
-                  border: "1px solid var(--red, #c0392b)",
-                  color: "var(--red-text)",
-                  fontSize: isMobile ? 12 : 11,
-                  fontWeight: 600,
-                }}
-              >
-                <span>⚠</span>
-                <span>{i18n.t("logView.sendFailedBanner")}</span>
-              </div>
-            )}
-            {saveError && (
-              <div
-                role="alert"
-                data-outbox-save-failed
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 6,
-                  marginBottom: 8,
-                  padding: "6px 10px",
-                  borderRadius: 6,
-                  background: "var(--red-bg, rgba(192,57,43,0.12))",
-                  border: "1px solid var(--red, #c0392b)",
-                  color: "var(--red-text)",
-                  fontSize: isMobile ? 12 : 11,
-                  fontWeight: 600,
-                }}
-              >
-                <span>⚠</span>
-                <span>{i18n.t("logView.outbox.saveFailed")}</span>
-              </div>
-            )}
-            {voiceInput === "openai" && (
-              <VoiceInputAlert dictation={recorded} isMobile={isMobile} />
-            )}
-            {voiceInput !== "openai" && voice.error && (
-              <div
-                role="alert"
-                style={{
-                  marginBottom: 8,
-                  color: "var(--red-text)",
-                  fontSize: isMobile ? 12 : 11,
-                }}
-              >
-                {voice.error}
-              </div>
-            )}
-            <QueueChips
-              queue={chatVisibleQueue(agent.queue)}
-              agentId={agent.id}
-              isMobile={isMobile}
-            />
-            <OutboxRows
-              agentId={agent.id}
-              isMobile={isMobile}
-              onEdit={editFailedAttempt}
-            />
-            {stagedAttachments.length > 0 && (
-              <div
-                style={{
-                  display: "flex",
-                  flexWrap: "wrap",
-                  gap: 6,
-                  marginBottom: 8,
-                }}
-              >
-                {stagedAttachments.map((att) => (
-                  <div
-                    key={att.id}
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: 6,
-                      padding: "4px 8px",
-                      borderRadius: 6,
-                      background: att.error
-                        ? "var(--red-bg)"
-                        : "var(--bg-hover)",
-                      border: `1px solid ${att.error ? "var(--red)" : "var(--border)"}`,
-                      fontSize: isMobile ? 13 : 11,
-                      fontFamily: "var(--font-ui)",
-                      color: att.error
-                        ? "var(--red-text)"
-                        : "var(--text-secondary)",
-                      maxWidth: "100%",
-                    }}
-                  >
-                    {att.mediaType.startsWith("image/")
-                      ? "🖼️"
-                      : att.mediaType === "application/pdf"
-                        ? "📄"
-                        : "📎"}
-                    <span
-                      style={{
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
-                        maxWidth: 150,
-                      }}
-                    >
-                      {att.originalName}
-                    </span>
-                    {att.uploading && (
-                      <span style={{ color: "var(--text-ghost)" }}>
-                        {i18n.t("logView.attachUploading")}
-                      </span>
-                    )}
-                    {att.error && (
-                      <span style={{ fontSize: isMobile ? 11 : 10 }}>
-                        {att.error.kind === "key"
-                          ? i18n.t(att.error.key)
-                          : att.error.kind === "status"
-                            ? i18n.t("logView.uploadFailed", {
-                                status: att.error.status,
-                              })
-                            : att.error.text}
-                      </span>
-                    )}
-                    <button
-                      onClick={() => removeStaged(att.id)}
-                      style={{
-                        background: "none",
-                        border: "none",
-                        color: att.error
-                          ? "var(--red-text)"
-                          : "var(--text-ghost)",
-                        cursor: "pointer",
-                        padding: "0 2px",
-                        fontSize: 14,
-                        lineHeight: 1,
-                        flexShrink: 0,
-                      }}
-                    >
-                      ×
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-            {(skillsOpen || showSlashMenu) && (
-              <SkillsPopover
-                skills={agentCmds?.skills ?? []}
-                commands={menuCommands}
+            {reading && (
+              <SessionReadComposer
+                onBack={backFromReadComposer}
                 isMobile={isMobile}
-                draftFilter={showSlashMenu ? (slashDraft ?? "") : undefined}
-                onPick={handleSkillPick}
-                onClose={() => {
-                  setSkillsOpen(false);
-                  if (showSlashMenu) setSlashMenuDismissed(true);
-                }}
               />
             )}
-            <div
-              data-chat-input-row=""
-              style={{ display: "flex", alignItems: "flex-start", gap: 8 }}
-            >
-              <button
-                onClick={() => fileInputRef.current?.click()}
-                style={composerToolBtn}
-                title={i18n.t("logView.attachFiles")}
-              >
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
-                </svg>
-              </button>
-              {(agentCmds?.skills.length ?? 0) +
-                (agentCmds?.commands.length ?? 0) >
-                0 &&
-                // Only offered on an empty draft: slash commands/skills are
-                // recognized only as the very first thing in a message
-                // (agent-manager isSlash checks startsWith), so mid-draft
-                // insertion would produce text that never expands.
-                input.trim() === "" && (
-                  // A plain-text face on purpose: decorative Unicode glyphs
-                  // get hijacked by iOS Safari's emoji renderer (see
-                  // StatusShape), and plain text needs no such
-                  // gating. The face is a translated word ("Skill"), and the
-                  // button grows to fit it (minWidth, not width).
-                  <button
-                    data-skills-toggle
-                    onClick={() => setSkillsOpen((o) => !o)}
-                    style={{
-                      ...composerToolBtn,
-                      padding: "0 5px",
-                      background: skillsOpen
-                        ? tintedFill("var(--green)")
-                        : composerToolBtn.background,
-                      color: skillsOpen
-                        ? "var(--green-text)"
-                        : "var(--text-muted)",
-                      fontSize: 12,
-                      fontWeight: 700,
-                      fontFamily: "'JetBrains Mono',monospace",
-                      whiteSpace: "nowrap",
-                      transition: "color 0.15s, background 0.15s",
-                    }}
-                    title={i18n.t("logView.skills.title")}
-                  >
-                    {i18n.t("logView.skills.buttonLabel")}
-                  </button>
-                )}
-              <span
-                style={{
-                  color: isBusy ? "var(--text-ghost)" : "var(--green-text)",
-                  fontWeight: 600,
-                  lineHeight: "20px",
-                  position: "relative",
-                  top: -2,
-                }}
-              >
-                &#10095;
-              </span>
-              <div style={{ flex: 1, position: "relative", top: -2 }}>
-                <textarea
-                  ref={textareaRef}
-                  value={input}
-                  onPaste={handlePaste}
-                  onChange={(e) => {
-                    if (
-                      !e.target.value.startsWith("/") ||
-                      !input.startsWith("/")
-                    )
-                      setSlashMenuDismissed(false);
-                    setInput(e.target.value);
-                    autoResize(e.target);
-                  }}
-                  onKeyDown={(e) => {
-                    // While the OS IME is composing (CJK / accent input), let
-                    // the composition consume Enter and other keys; we don't
-                    // want to send, autocomplete, or abort mid-composition.
-                    if (e.nativeEvent.isComposing) return;
-                    if (isSendNowKey(e) && !touchPrimary) {
-                      // Ctrl/Cmd+Enter: "deliver now". Identical to plain Enter
-                      // when the agent is idle; when it's busy, the server
-                      // interrupts the current turn and flushes the queue (same
-                      // machinery as the Send-now button). Must be checked
-                      // BEFORE the plain-Enter branch below, whose condition
-                      // also matches modifier+Enter.
-                      e.preventDefault();
-                      handleSend({ sendNow: true });
-                      return;
-                    }
-                    if (
-                      e.key === "Enter" &&
-                      !e.shiftKey &&
-                      !e.ctrlKey &&
-                      !e.metaKey &&
-                      !touchPrimary
-                    ) {
-                      e.preventDefault();
-                      handleSend();
-                    }
-                    if (e.key === "c" && (e.ctrlKey || e.metaKey) && isBusy) {
-                      // Don't intercept Ctrl/Cmd+C while the user has a real
-                      // selection - they're trying to copy. The textarea is no
-                      // longer disabled while busy (typing now queues), so this
-                      // path is more reachable than before.
-                      const sel = window.getSelection()?.toString() ?? "";
-                      if (!sel) {
-                        e.preventDefault();
-                        sendAbortDebounced(agent.id);
-                      }
-                    }
-                  }}
-                  placeholder={
-                    editingLogEntryId
-                      ? i18n.t("logView.composer.editing")
-                      : isBusy
-                        ? isMobile
-                          ? i18n.t("logView.composer.queueShort")
-                          : i18n.t("logView.composer.queueLong", {
-                              modifier: (navigator.platform || "").includes(
-                                "Mac",
-                              )
-                                ? "⌘"
-                                : "Ctrl+",
-                            })
-                        : isMobile
-                          ? i18n.t("logView.composer.typeShort")
-                          : i18n.t("logView.composer.type")
-                  }
-                  autoFocus={!touchPrimary}
-                  rows={1}
+            {/* Mounted during a read, so the draft, its files and the mic's
+            words stay; nothing in it shows or acts until the read closes. */}
+            <div style={{ display: reading ? "none" : "contents" }}>
+              <AsksStack
+                key={agent.id}
+                agentId={agent.id}
+                isMobile={isMobile}
+                maxHeight={
+                  isMobile && visibleHeight != null
+                    ? Math.round(visibleHeight * MOBILE_VISIBLE_SHARE)
+                    : undefined
+                }
+              />
+              <SessionSwapIndicator swapping={agent.sessionSwapping ?? false} />
+              {editError !== null && (
+                <div
+                  role="alert"
                   style={{
-                    width: "100%",
-                    background: "transparent",
-                    border: "none",
-                    outline: "none",
-                    color:
-                      isBusy || editingLogEntryId
-                        ? "var(--text-muted)"
-                        : "var(--text-secondary)",
-                    fontFamily: "var(--font-ui)",
-                    fontSize: isMobile ? COMPOSER_MOBILE_FONT_SIZE : 13,
-                    caretColor: "var(--green)",
-                    resize: "none",
-                    padding: "0 0 4px",
-                    lineHeight: "20px",
-                    maxHeight: composerMaxHeight(isMobile),
-                    overflowY: "auto",
-                  }}
-                />
-              </div>
-              {micShown ? (
-                <button
-                  // Toggle: click to start dictation, click again to stop.
-                  onClick={voice.toggle}
-                  aria-busy={recorded.state === "transcribing" || undefined}
-                  style={{
-                    flexShrink: 0,
-                    // Pin to the row's bottom edge (viewport-stable) so the
-                    // button doesn't ride up as dictation fills the textarea.
-                    // marginTop -9 keeps the single-line position unchanged.
-                    alignSelf: "flex-end",
-                    width: 36,
-                    height: 36,
-                    marginTop: -9,
-                    touchAction: "none",
-                    borderRadius: 6,
-                    border: listening
-                      ? "1px solid var(--red)"
-                      : secondaryBorder,
-                    background: listening
-                      ? "rgba(255,50,50,0.15)"
-                      : secondaryFill,
-                    color: listening ? "var(--red-text)" : "var(--text-muted)",
-                    cursor:
-                      recorded.state === "transcribing"
-                        ? "progress"
-                        : "pointer",
-                    opacity: recorded.state === "transcribing" ? 0.6 : 1,
                     display: "flex",
                     alignItems: "center",
-                    justifyContent: "center",
-                    padding: 0,
-                    transition: "all 0.15s",
-                    animation: listening
-                      ? "mic-pulse 1.5s ease-in-out infinite"
-                      : "none",
-                    userSelect: "none",
-                    WebkitUserSelect: "none",
+                    gap: 6,
+                    marginBottom: 8,
+                    padding: "6px 10px",
+                    borderRadius: 6,
+                    background: "var(--red-bg, rgba(192,57,43,0.12))",
+                    border: "1px solid var(--red, #c0392b)",
+                    color: "var(--red-text)",
+                    fontSize: isMobile ? 12 : 11,
+                    fontWeight: 600,
                   }}
-                  title={i18n.t(
-                    recorded.state === "transcribing"
-                      ? "voice.mic.transcribing"
-                      : "logView.voice.talkHint",
-                  )}
                 >
-                  <MicIcon />
-                </button>
-              ) : micNeedsHttps ? (
+                  <span>⚠</span>
+                  <span>
+                    {i18n.rich("logView.editFailedBanner", {
+                      error: sendFailureNode(editError),
+                    })}
+                  </span>
+                </div>
+              )}
+              {showSendError && (
                 <div
                   style={{
-                    position: "relative",
-                    flexShrink: 0,
-                    alignSelf: "flex-end",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                    marginBottom: 8,
+                    padding: "6px 10px",
+                    borderRadius: 6,
+                    background: "var(--red-bg, rgba(192,57,43,0.12))",
+                    border: "1px solid var(--red, #c0392b)",
+                    color: "var(--red-text)",
+                    fontSize: isMobile ? 12 : 11,
+                    fontWeight: 600,
                   }}
                 >
-                  <button
-                    onClick={() => setShowMicHint((v) => !v)}
+                  <span>⚠</span>
+                  <span>{i18n.t("logView.sendFailedBanner")}</span>
+                </div>
+              )}
+              {saveError && (
+                <div
+                  role="alert"
+                  data-outbox-save-failed
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                    marginBottom: 8,
+                    padding: "6px 10px",
+                    borderRadius: 6,
+                    background: "var(--red-bg, rgba(192,57,43,0.12))",
+                    border: "1px solid var(--red, #c0392b)",
+                    color: "var(--red-text)",
+                    fontSize: isMobile ? 12 : 11,
+                    fontWeight: 600,
+                  }}
+                >
+                  <span>⚠</span>
+                  <span>{i18n.t("logView.outbox.saveFailed")}</span>
+                </div>
+              )}
+              {voiceInput === "openai" && (
+                <VoiceInputAlert dictation={recorded} isMobile={isMobile} />
+              )}
+              {voiceInput !== "openai" && voice.error && (
+                <div
+                  role="alert"
+                  style={{
+                    marginBottom: 8,
+                    color: "var(--red-text)",
+                    fontSize: isMobile ? 12 : 11,
+                  }}
+                >
+                  {voice.error}
+                </div>
+              )}
+              <QueueChips
+                queue={chatVisibleQueue(agent.queue)}
+                agentId={agent.id}
+                isMobile={isMobile}
+              />
+              <OutboxRows
+                agentId={agent.id}
+                isMobile={isMobile}
+                onEdit={editFailedAttempt}
+              />
+              {stagedAttachments.length > 0 && (
+                <div
+                  style={{
+                    display: "flex",
+                    flexWrap: "wrap",
+                    gap: 6,
+                    marginBottom: 8,
+                  }}
+                >
+                  {stagedAttachments.map((att) => (
+                    <div
+                      key={att.id}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 6,
+                        padding: "4px 8px",
+                        borderRadius: 6,
+                        background: att.error
+                          ? "var(--red-bg)"
+                          : "var(--bg-hover)",
+                        border: `1px solid ${att.error ? "var(--red)" : "var(--border)"}`,
+                        fontSize: isMobile ? 13 : 11,
+                        fontFamily: "var(--font-ui)",
+                        color: att.error
+                          ? "var(--red-text)"
+                          : "var(--text-secondary)",
+                        maxWidth: "100%",
+                      }}
+                    >
+                      {att.mediaType.startsWith("image/")
+                        ? "🖼️"
+                        : att.mediaType === "application/pdf"
+                          ? "📄"
+                          : "📎"}
+                      <span
+                        style={{
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                          maxWidth: 150,
+                        }}
+                      >
+                        {att.originalName}
+                      </span>
+                      {att.uploading && (
+                        <span style={{ color: "var(--text-ghost)" }}>
+                          {i18n.t("logView.attachUploading")}
+                        </span>
+                      )}
+                      {att.error && (
+                        <span style={{ fontSize: isMobile ? 11 : 10 }}>
+                          {att.error.kind === "key"
+                            ? i18n.t(att.error.key)
+                            : att.error.kind === "status"
+                              ? i18n.t("logView.uploadFailed", {
+                                  status: att.error.status,
+                                })
+                              : att.error.text}
+                        </span>
+                      )}
+                      <button
+                        onClick={() => removeStaged(att.id)}
+                        style={{
+                          background: "none",
+                          border: "none",
+                          color: att.error
+                            ? "var(--red-text)"
+                            : "var(--text-ghost)",
+                          cursor: "pointer",
+                          padding: "0 2px",
+                          fontSize: 14,
+                          lineHeight: 1,
+                          flexShrink: 0,
+                        }}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {(skillsOpen || showSlashMenu) && (
+                <SkillsPopover
+                  skills={agentCmds?.skills ?? []}
+                  commands={menuCommands}
+                  isMobile={isMobile}
+                  draftFilter={showSlashMenu ? (slashDraft ?? "") : undefined}
+                  onPick={handleSkillPick}
+                  onClose={() => {
+                    setSkillsOpen(false);
+                    if (showSlashMenu) setSlashMenuDismissed(true);
+                  }}
+                />
+              )}
+              <div
+                data-chat-input-row=""
+                style={{ display: "flex", alignItems: "flex-start", gap: 8 }}
+              >
+                <button
+                  onClick={() => fileInputRef.current?.click()}
+                  style={composerToolBtn}
+                  title={i18n.t("logView.attachFiles")}
+                >
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+                  </svg>
+                </button>
+                {(agentCmds?.skills.length ?? 0) +
+                  (agentCmds?.commands.length ?? 0) >
+                  0 &&
+                  // Only offered on an empty draft: slash commands/skills are
+                  // recognized only as the very first thing in a message
+                  // (agent-manager isSlash checks startsWith), so mid-draft
+                  // insertion would produce text that never expands.
+                  input.trim() === "" && (
+                    // A plain-text face on purpose: decorative Unicode glyphs
+                    // get hijacked by iOS Safari's emoji renderer (see
+                    // StatusShape), and plain text needs no such
+                    // gating. The face is a translated word ("Skill"), and the
+                    // button grows to fit it (minWidth, not width).
+                    <button
+                      data-skills-toggle
+                      onClick={() => setSkillsOpen((o) => !o)}
+                      style={{
+                        ...composerToolBtn,
+                        padding: "0 5px",
+                        background: skillsOpen
+                          ? tintedFill("var(--green)")
+                          : composerToolBtn.background,
+                        color: skillsOpen
+                          ? "var(--green-text)"
+                          : "var(--text-muted)",
+                        fontSize: 12,
+                        fontWeight: 700,
+                        fontFamily: "'JetBrains Mono',monospace",
+                        whiteSpace: "nowrap",
+                        transition: "color 0.15s, background 0.15s",
+                      }}
+                      title={i18n.t("logView.skills.title")}
+                    >
+                      {i18n.t("logView.skills.buttonLabel")}
+                    </button>
+                  )}
+                <span
+                  style={{
+                    color: isBusy ? "var(--text-ghost)" : "var(--green-text)",
+                    fontWeight: 600,
+                    lineHeight: "20px",
+                    position: "relative",
+                    top: -2,
+                  }}
+                >
+                  &#10095;
+                </span>
+                <div style={{ flex: 1, position: "relative", top: -2 }}>
+                  <textarea
+                    ref={textareaRef}
+                    value={input}
+                    onPaste={handlePaste}
+                    onChange={(e) => {
+                      if (
+                        !e.target.value.startsWith("/") ||
+                        !input.startsWith("/")
+                      )
+                        setSlashMenuDismissed(false);
+                      setInput(e.target.value);
+                      autoResize(e.target);
+                    }}
+                    onKeyDown={(e) => {
+                      // While the OS IME is composing (CJK / accent input), let
+                      // the composition consume Enter and other keys; we don't
+                      // want to send, autocomplete, or abort mid-composition.
+                      if (e.nativeEvent.isComposing) return;
+                      if (isSendNowKey(e) && !touchPrimary) {
+                        // Ctrl/Cmd+Enter: "deliver now". Identical to plain Enter
+                        // when the agent is idle; when it's busy, the server
+                        // interrupts the current turn and flushes the queue (same
+                        // machinery as the Send-now button). Must be checked
+                        // BEFORE the plain-Enter branch below, whose condition
+                        // also matches modifier+Enter.
+                        e.preventDefault();
+                        handleSend({ sendNow: true });
+                        return;
+                      }
+                      if (
+                        e.key === "Enter" &&
+                        !e.shiftKey &&
+                        !e.ctrlKey &&
+                        !e.metaKey &&
+                        !touchPrimary
+                      ) {
+                        e.preventDefault();
+                        handleSend();
+                      }
+                      if (e.key === "c" && (e.ctrlKey || e.metaKey) && isBusy) {
+                        // Don't intercept Ctrl/Cmd+C while the user has a real
+                        // selection - they're trying to copy. The textarea is no
+                        // longer disabled while busy (typing now queues), so this
+                        // path is more reachable than before.
+                        const sel = window.getSelection()?.toString() ?? "";
+                        if (!sel) {
+                          e.preventDefault();
+                          sendAbortDebounced(agent.id);
+                        }
+                      }
+                    }}
+                    placeholder={
+                      editingLogEntryId
+                        ? i18n.t("logView.composer.editing")
+                        : isBusy
+                          ? isMobile
+                            ? i18n.t("logView.composer.queueShort")
+                            : i18n.t("logView.composer.queueLong", {
+                                modifier: (navigator.platform || "").includes(
+                                  "Mac",
+                                )
+                                  ? "⌘"
+                                  : "Ctrl+",
+                              })
+                          : isMobile
+                            ? i18n.t("logView.composer.typeShort")
+                            : i18n.t("logView.composer.type")
+                    }
+                    autoFocus={!touchPrimary}
+                    rows={1}
                     style={{
+                      width: "100%",
+                      background: "transparent",
+                      border: "none",
+                      outline: "none",
+                      color:
+                        isBusy || editingLogEntryId
+                          ? "var(--text-muted)"
+                          : "var(--text-secondary)",
+                      fontFamily: "var(--font-ui)",
+                      fontSize: isMobile ? COMPOSER_MOBILE_FONT_SIZE : 13,
+                      caretColor: "var(--green)",
+                      resize: "none",
+                      padding: "0 0 4px",
+                      lineHeight: "20px",
+                      maxHeight: composerMaxHeight(isMobile),
+                      overflowY: "auto",
+                    }}
+                  />
+                </div>
+                {micShown ? (
+                  <button
+                    // Toggle: click to start dictation, click again to stop.
+                    onClick={voice.toggle}
+                    aria-busy={recorded.state === "transcribing" || undefined}
+                    style={{
+                      flexShrink: 0,
+                      // Pin to the row's bottom edge (viewport-stable) so the
+                      // button doesn't ride up as dictation fills the textarea.
+                      // marginTop -9 keeps the single-line position unchanged.
+                      alignSelf: "flex-end",
                       width: 36,
                       height: 36,
                       marginTop: -9,
+                      touchAction: "none",
                       borderRadius: 6,
-                      border: secondaryBorder,
-                      background: secondaryFill,
-                      color: "var(--text-muted)",
-                      cursor: "pointer",
+                      border: listening
+                        ? "1px solid var(--red)"
+                        : secondaryBorder,
+                      background: listening
+                        ? "rgba(255,50,50,0.15)"
+                        : secondaryFill,
+                      color: listening
+                        ? "var(--red-text)"
+                        : "var(--text-muted)",
+                      cursor:
+                        recorded.state === "transcribing"
+                          ? "progress"
+                          : "pointer",
+                      opacity: recorded.state === "transcribing" ? 0.6 : 1,
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "center",
                       padding: 0,
-                      opacity: 0.4,
+                      transition: "all 0.15s",
+                      animation: listening
+                        ? "mic-pulse 1.5s ease-in-out infinite"
+                        : "none",
+                      userSelect: "none",
+                      WebkitUserSelect: "none",
                     }}
-                    title={i18n.t("logView.voice.httpsTitle")}
+                    title={i18n.t(
+                      recorded.state === "transcribing"
+                        ? "voice.mic.transcribing"
+                        : "logView.voice.talkHint",
+                    )}
                   >
                     <MicIcon />
                   </button>
-                  {showMicHint && (
-                    <div
+                ) : micNeedsHttps ? (
+                  <div
+                    style={{
+                      position: "relative",
+                      flexShrink: 0,
+                      alignSelf: "flex-end",
+                    }}
+                  >
+                    <button
+                      onClick={() => setShowMicHint((v) => !v)}
                       style={{
-                        position: "absolute",
-                        bottom: "calc(100% + 8px)",
-                        right: 0,
-                        width: 320,
-                        background: "var(--bg-surface)",
-                        border: "1px solid var(--border-medium)",
-                        borderRadius: 8,
-                        padding: "12px 14px",
-                        fontSize: 12,
-                        color: "var(--text-secondary)",
-                        boxShadow: "0 4px 16px rgba(0,0,0,0.4)",
-                        zIndex: 20,
-                        animation: "fadeIn 0.1s ease-out",
+                        width: 36,
+                        height: 36,
+                        marginTop: -9,
+                        borderRadius: 6,
+                        border: secondaryBorder,
+                        background: secondaryFill,
+                        color: "var(--text-muted)",
+                        cursor: "pointer",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        padding: 0,
+                        opacity: 0.4,
                       }}
+                      title={i18n.t("logView.voice.httpsTitle")}
                     >
+                      <MicIcon />
+                    </button>
+                    {showMicHint && (
                       <div
-                        style={{
-                          fontWeight: 600,
-                          marginBottom: 8,
-                          color: "var(--text-primary)",
-                        }}
-                      >
-                        {i18n.t("logView.voice.httpsTitle")}
-                      </div>
-                      <div style={{ marginBottom: 8, lineHeight: 1.5 }}>
-                        {i18n.rich("logView.voice.httpsStep1", {
-                          console: (chunk) => (
-                            <span style={{ color: "var(--text-primary)" }}>
-                              {chunk}
-                            </span>
-                          ),
-                        })}
-                      </div>
-                      <code
-                        style={{
-                          display: "block",
-                          background: "var(--bg-base)",
-                          border: "1px solid var(--border)",
-                          borderRadius: 4,
-                          padding: "8px 10px",
-                          fontSize: 11,
-                          fontFamily: "'JetBrains Mono',monospace",
-                          color: "var(--text-secondary)",
-                          whiteSpace: "pre-wrap",
-                          wordBreak: "break-all",
-                          lineHeight: 1.6,
-                        }}
-                      >
-                        {`sudo tailscale set --operator=$USER\ntailscale serve --bg http://localhost:${window.location.port || "4000"}`}
-                      </code>
-                      <div
-                        style={{
-                          marginTop: 8,
-                          lineHeight: 1.5,
-                          color: "var(--text-muted)",
-                        }}
-                      >
-                        {/* The example URL is code and carries angle
-                            brackets, so it is passed in rather than written
-                            into the catalog (ruling 19). */}
-                        {i18n.rich("logView.voice.httpsStep2", {
-                          example: "https://my-mac-mini.<tailnet>.ts.net",
-                          url: (chunk) => (
-                            <code
-                              style={{
-                                background: "var(--bg-base)",
-                                padding: "1px 5px",
-                                borderRadius: 3,
-                                fontFamily: "'JetBrains Mono',monospace",
-                                fontSize: 11,
-                              }}
-                            >
-                              {chunk}
-                            </code>
-                          ),
-                        })}
-                      </div>
-                      <button
-                        onClick={() => setShowMicHint(false)}
                         style={{
                           position: "absolute",
-                          top: 8,
-                          right: 10,
-                          background: "none",
-                          border: "none",
-                          color: "var(--text-ghost)",
-                          cursor: "pointer",
-                          fontSize: 14,
-                          padding: 0,
+                          bottom: "calc(100% + 8px)",
+                          right: 0,
+                          width: 320,
+                          background: "var(--bg-surface)",
+                          border: "1px solid var(--border-medium)",
+                          borderRadius: 8,
+                          padding: "12px 14px",
+                          fontSize: 12,
+                          color: "var(--text-secondary)",
+                          boxShadow: "0 4px 16px rgba(0,0,0,0.4)",
+                          zIndex: 20,
+                          animation: "fadeIn 0.1s ease-out",
                         }}
                       >
-                        &times;
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ) : null}
-              {isMobile &&
-                (isBusy &&
-                chatVisibleQueue(agent.queue).length === 0 &&
-                !input.trim() &&
-                validAttachments.length === 0 ? (
-                  <button
-                    onClick={() => sendAbortDebounced(agent.id)}
-                    style={{
-                      flexShrink: 0,
-                      alignSelf: "flex-end",
-                      width: 36,
-                      height: 36,
-                      borderRadius: 8,
-                      border: "1px solid var(--red)",
-                      background: tintedFill("var(--red)"),
-                      color: "var(--red-text)",
-                      fontSize: 16,
-                      cursor: "pointer",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      lineHeight: 1,
-                    }}
-                    title={i18n.t("logView.abortTitle")}
-                  >
-                    ■
-                  </button>
-                ) : (
-                  <button
-                    // Wrapped so the click's MouseEvent doesn't leak into
-                    // handleSend's opts parameter.
-                    onClick={() => handleSend()}
-                    disabled={
-                      (!input.trim() && validAttachments.length === 0) ||
-                      hasUploading ||
-                      !!editingLogEntryId
-                    }
-                    style={{
-                      flexShrink: 0,
-                      alignSelf: "flex-end",
-                      width: 36,
-                      height: 36,
-                      borderRadius: 8,
-                      border: "none",
-                      background:
-                        (input.trim() || validAttachments.length > 0) &&
-                        !hasUploading &&
-                        !editingLogEntryId
-                          ? "var(--green-text)"
-                          : "var(--bg-hover)",
-                      color:
-                        (input.trim() || validAttachments.length > 0) &&
-                        !hasUploading &&
-                        !editingLogEntryId
-                          ? "var(--bg-base)"
-                          : "var(--text-ghost)",
-                      fontSize: 16,
-                      cursor:
-                        (input.trim() || validAttachments.length > 0) &&
-                        !hasUploading &&
-                        !editingLogEntryId
-                          ? "pointer"
-                          : "default",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      lineHeight: 1,
-                      transition: "background 0.15s, color 0.15s",
-                    }}
-                    title={i18n.t(
-                      isBusy ? "logView.composer.queue" : "common.send",
+                        <div
+                          style={{
+                            fontWeight: 600,
+                            marginBottom: 8,
+                            color: "var(--text-primary)",
+                          }}
+                        >
+                          {i18n.t("logView.voice.httpsTitle")}
+                        </div>
+                        <div style={{ marginBottom: 8, lineHeight: 1.5 }}>
+                          {i18n.rich("logView.voice.httpsStep1", {
+                            console: (chunk) => (
+                              <span style={{ color: "var(--text-primary)" }}>
+                                {chunk}
+                              </span>
+                            ),
+                          })}
+                        </div>
+                        <code
+                          style={{
+                            display: "block",
+                            background: "var(--bg-base)",
+                            border: "1px solid var(--border)",
+                            borderRadius: 4,
+                            padding: "8px 10px",
+                            fontSize: 11,
+                            fontFamily: "'JetBrains Mono',monospace",
+                            color: "var(--text-secondary)",
+                            whiteSpace: "pre-wrap",
+                            wordBreak: "break-all",
+                            lineHeight: 1.6,
+                          }}
+                        >
+                          {`sudo tailscale set --operator=$USER\ntailscale serve --bg http://localhost:${window.location.port || "4000"}`}
+                        </code>
+                        <div
+                          style={{
+                            marginTop: 8,
+                            lineHeight: 1.5,
+                            color: "var(--text-muted)",
+                          }}
+                        >
+                          {/* The example URL is code and carries angle
+                            brackets, so it is passed in rather than written
+                            into the catalog (ruling 19). */}
+                          {i18n.rich("logView.voice.httpsStep2", {
+                            example: "https://my-mac-mini.<tailnet>.ts.net",
+                            url: (chunk) => (
+                              <code
+                                style={{
+                                  background: "var(--bg-base)",
+                                  padding: "1px 5px",
+                                  borderRadius: 3,
+                                  fontFamily: "'JetBrains Mono',monospace",
+                                  fontSize: 11,
+                                }}
+                              >
+                                {chunk}
+                              </code>
+                            ),
+                          })}
+                        </div>
+                        <button
+                          onClick={() => setShowMicHint(false)}
+                          style={{
+                            position: "absolute",
+                            top: 8,
+                            right: 10,
+                            background: "none",
+                            border: "none",
+                            color: "var(--text-ghost)",
+                            cursor: "pointer",
+                            fontSize: 14,
+                            padding: 0,
+                          }}
+                        >
+                          &times;
+                        </button>
+                      </div>
                     )}
-                  >
-                    <StatusShape kind="triangle" rotate={-90} />
-                  </button>
-                ))}
+                  </div>
+                ) : null}
+                {isMobile &&
+                  (isBusy &&
+                  chatVisibleQueue(agent.queue).length === 0 &&
+                  !input.trim() &&
+                  validAttachments.length === 0 ? (
+                    <button
+                      onClick={() => sendAbortDebounced(agent.id)}
+                      style={{
+                        flexShrink: 0,
+                        alignSelf: "flex-end",
+                        width: 36,
+                        height: 36,
+                        borderRadius: 8,
+                        border: "1px solid var(--red)",
+                        background: tintedFill("var(--red)"),
+                        color: "var(--red-text)",
+                        fontSize: 16,
+                        cursor: "pointer",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        lineHeight: 1,
+                      }}
+                      title={i18n.t("logView.abortTitle")}
+                    >
+                      ■
+                    </button>
+                  ) : (
+                    <button
+                      // Wrapped so the click's MouseEvent doesn't leak into
+                      // handleSend's opts parameter.
+                      onClick={() => handleSend()}
+                      disabled={
+                        (!input.trim() && validAttachments.length === 0) ||
+                        hasUploading ||
+                        !!editingLogEntryId
+                      }
+                      style={{
+                        flexShrink: 0,
+                        alignSelf: "flex-end",
+                        width: 36,
+                        height: 36,
+                        borderRadius: 8,
+                        border: "none",
+                        background:
+                          (input.trim() || validAttachments.length > 0) &&
+                          !hasUploading &&
+                          !editingLogEntryId
+                            ? "var(--green-text)"
+                            : "var(--bg-hover)",
+                        color:
+                          (input.trim() || validAttachments.length > 0) &&
+                          !hasUploading &&
+                          !editingLogEntryId
+                            ? "var(--bg-base)"
+                            : "var(--text-ghost)",
+                        fontSize: 16,
+                        cursor:
+                          (input.trim() || validAttachments.length > 0) &&
+                          !hasUploading &&
+                          !editingLogEntryId
+                            ? "pointer"
+                            : "default",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        lineHeight: 1,
+                        transition: "background 0.15s, color 0.15s",
+                      }}
+                      title={i18n.t(
+                        isBusy ? "logView.composer.queue" : "common.send",
+                      )}
+                    >
+                      <StatusShape kind="triangle" rotate={-90} />
+                    </button>
+                  ))}
+              </div>
             </div>
           </div>
         </div>

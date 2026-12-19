@@ -101,6 +101,59 @@ export function useSessionReadResend(agentId: string): void {
   }, [agentId, read, logSocketGen, logsOnOpen, dispatch]);
 }
 
+/** In place of the composer while a past session is open for reading:
+ *  nothing is typed or sent, and a button goes back to the agent's
+ *  conversation. */
+export function SessionReadComposer({
+  onBack,
+  isMobile,
+}: {
+  onBack: () => void;
+  isMobile: boolean;
+}) {
+  const { t } = useI18n();
+  return (
+    <div
+      data-session-read-composer=""
+      style={{
+        display: "flex",
+        flexWrap: "wrap",
+        alignItems: "center",
+        gap: 8,
+        minHeight: 36,
+        padding: "6px 10px",
+        borderRadius: 6,
+        border: "1px solid var(--border)",
+        background: "var(--bg-hover)",
+        color: "var(--text-muted)",
+        fontSize: isMobile ? 13 : 12,
+      }}
+    >
+      <span style={{ flex: 1, minWidth: 160 }}>
+        {t("logView.sessionReadComposer")}
+      </span>
+      <button
+        type="button"
+        data-session-read-composer-back=""
+        onClick={onBack}
+        style={backButtonStyle}
+      >
+        {t("logView.sessionReadBack")}
+      </button>
+    </div>
+  );
+}
+
+const backButtonStyle: React.CSSProperties = {
+  padding: "4px 10px",
+  borderRadius: 6,
+  border: "1px solid var(--accent-text)",
+  background: "none",
+  color: "var(--accent-text)",
+  cursor: "pointer",
+  font: "inherit",
+};
+
 /** The read view of a past session: over the live chat in the same pane,
  *  which stays laid out under it. A banner with the way back, the link to
  *  the session before it, then the session's entries with no control that
@@ -200,22 +253,10 @@ export function SessionReadView({
           type="button"
           data-session-read-back=""
           onClick={onBack}
-          style={{
-            padding: "4px 10px",
-            borderRadius: 6,
-            border: "1px solid var(--accent-text)",
-            background: "none",
-            color: "var(--accent-text)",
-            cursor: "pointer",
-            font: "inherit",
-          }}
+          style={backButtonStyle}
         >
           {t("logView.sessionReadBack")}
         </button>
-        {/* What the read does not do, on its own row under the title. */}
-        <div data-session-read-note="" style={{ flexBasis: "100%" }}>
-          {t("logView.sessionReadNote")}
-        </div>
       </div>
       {link && !hasCarried && done && (
         <PreviousConversationLink

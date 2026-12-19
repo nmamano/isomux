@@ -3007,8 +3007,7 @@ export const zh: Catalog = {
   "logView.lastConversation": "上一个对话：{title} ›",
   "logView.previousConversation": "来自上一个对话：{title} ›",
   "logView.sessionReadBanner": "{title} · {when}",
-  "logView.sessionReadNote":
-    "只读。智能体不会被打断，你发送的消息会进入它当前的对话。",
+  "logView.sessionReadComposer": "此对话处于只读模式。",
   "logView.sessionReadBack": "返回智能体的对话",
   "logView.sessionReadFailed": "无法加载此对话。",
   "logView.composer.type": "输入消息，或输入 / 查看命令…",
