@@ -146,11 +146,11 @@ export const DOCS_BUILD_FILES = [
 export const DOM_FILES_PER_PROCESS = 72;
 
 /**
- * The files of each process, the DOM processes first: they are the longest.
- * The DOM files are dealt round-robin in input order, so the files of one
- * directory, which often cost the same, spread over the processes. Then the
- * docs group, the shared processes and every other file alone. Within a
- * process the files are sorted.
+ * The files of each process: the DOM processes, the docs group, the shared
+ * processes and every other file alone. The DOM files are dealt round-robin
+ * in input order, so the files of one directory, which often cost the same,
+ * spread over the processes. Within a process the files are sorted. byCost
+ * sets the order the processes start in.
  */
 export function plan(files: string[], workers: number): string[][] {
   const domFiles = files.filter((file) => DOM_FILE.test(file));
@@ -172,6 +172,33 @@ export function plan(files: string[], workers: number): string[][] {
     )
     .map((file) => [file]);
   return [...dom, ...(docs.length > 0 ? [docs] : []), ...byHash, ...rest];
+}
+
+/**
+ * The processes in the order they start: the most bytes of test files first,
+ * as an estimate of the longest, so a long process does not start last and
+ * run alone at the end. Ties keep their order. `bytes` gives a file's size.
+ */
+export function byCost(
+  processes: string[][],
+  bytes: (file: string) => number,
+): string[][] {
+  const size = (files: string[]) =>
+    files.reduce((sum, file) => sum + bytes(file), 0);
+  return processes
+    .map((files) => ({ files, size: size(files) }))
+    .sort((a, b) => b.size - a.size)
+    .map(({ files }) => files);
+}
+
+// A file that cannot be read (a broken link) counts as empty: its process
+// fails in bun test.
+function fileBytes(file: string): number {
+  try {
+    return statSync(file).size;
+  } catch {
+    return 0;
+  }
 }
 
 export type Counts = {
@@ -357,7 +384,7 @@ async function main(): Promise<void> {
     return;
   }
   const workers = workerCount();
-  const queue = plan(files, workers);
+  const queue = byCost(plan(files, workers), fileBytes);
   const logs = mkdtempSync(join(tmpdir(), "isomux-test-shards-"));
   const started = performance.now();
   console.log(

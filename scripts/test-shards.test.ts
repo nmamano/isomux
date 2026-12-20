@@ -18,6 +18,7 @@ import {
   SHARED_PROCESSES,
   STALL_LINE,
   STALL_MARK,
+  byCost,
   failed,
   parseCounts,
   plan,
@@ -138,8 +139,8 @@ it("stops at a link back to a directory it is in", () => {
   expect(testFiles(ancestor)).toEqual(["sub/x.test.ts"]);
 });
 
-async function runner(root: string) {
-  const child = Bun.spawn([process.execPath, RUNNER], {
+async function runner(root: string, prefix: string[] = []) {
+  const child = Bun.spawn([...prefix, process.execPath, RUNNER], {
     cwd: root,
     stdout: "pipe",
     stderr: "pipe",
@@ -353,7 +354,38 @@ it("writes a stall line with its gaps and time, and finds only stall lines in an
 it("exits 1 on a broken link, as bun test does", async () => {
   const root = tree(["a.test.ts"], { "broken.test.ts": "nowhere.ts" });
   expect(testFiles(root)).toEqual(["a.test.ts", "broken.test.ts"]);
-  expect((await runner(root)).code).toBe(1);
+  const { code, counts, out } = await runner(root);
+  expect(code).toBe(1);
+  // The other files still run and the runner still sums up: only the
+  // link's process is red.
+  expect(counts).toMatchObject({ pass: 1, fail: 0 });
+  const red = out.split("\n").filter((line) => line.startsWith("✗ "));
+  expect(red).toHaveLength(1);
+  expect(red[0]).toContain("broken.test.ts");
+});
+
+// One thread gives one worker (workerCount), so the processes run one after
+// another in the order the runner starts them. Each file writes its name and
+// the threads it sees to a log when it loads: the thread count shows that the
+// one-thread limit reached the runner's children.
+it("starts the process with the most bytes of test files first, not the first by path", async () => {
+  const root = scratch();
+  const log = join(root, "order.log");
+  const file = (name: string, padding = "") =>
+    writeFileSync(
+      join(root, `${name}.test.ts`),
+      `import { appendFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
+import { test } from "bun:test";
+appendFileSync(${JSON.stringify(log)}, \`${name} \${availableParallelism()}\\n\`);
+test("t", () => {});
+${padding}`,
+    );
+  file("a");
+  file("z", `// ${"x".repeat(4096)}\n`);
+  const { code, out, err } = await runner(root, ["taskset", "-c", "0"]);
+  expect(code, out + err).toBe(0);
+  expect(readFileSync(log, "utf8").trim().split("\n")).toEqual(["z 1", "a 1"]);
 });
 
 it("exits 1 when it finds no test files, as bun test does", async () => {
@@ -438,7 +470,7 @@ it("deals the DOM files round-robin, each to exactly one process", () => {
   expect(plan(two, 2)).toStrictEqual(dealt(two, 2));
 });
 
-it("runs the DOM processes first, then the docs group, then every other file alone", () => {
+it("plans the DOM processes first, then the docs group, then every other file alone", () => {
   const dom = domFiles(PER + 1);
   // Other files sort before, between and after the DOM files, so a deal
   // that counted every file, not only the DOM files, gives other processes.
@@ -522,7 +554,7 @@ it("keeps every other file's process mates when a shared file comes or goes", ()
   expect(joined).toBeGreaterThan(0);
 });
 
-it("runs the shared processes after the docs group and before the files alone", () => {
+it("plans the shared processes after the docs group and before the files alone", () => {
   const dom = domFiles(2);
   const shared = sharedFiles(3);
   const alone = ["server/a.test.ts", "server/test-support/x/y.test.ts"];
@@ -569,6 +601,51 @@ it("runs an excluded shared file alone, and names a reason for each", () => {
   } finally {
     delete SHARED_EXCLUDED[excluded];
   }
+});
+
+it("orders the processes by the summed bytes of their files, largest first", () => {
+  const size: Record<string, number> = {
+    "a.test.ts": 10,
+    "b.test.ts": 10,
+    "c.test.ts": 10,
+    "big.test.ts": 25,
+    "huge.test.ts": 100,
+  };
+  const bytes = (file: string) => size[file];
+  const group = ["a.test.ts", "b.test.ts", "c.test.ts"];
+  // Three small files outweigh one larger file: the sum, not the largest file.
+  expect(byCost([["big.test.ts"], group], bytes)).toEqual([
+    group,
+    ["big.test.ts"],
+  ]);
+  // One file outweighs three small ones: bytes, not the count of files.
+  expect(byCost([group, ["huge.test.ts"]], bytes)).toEqual([
+    ["huge.test.ts"],
+    group,
+  ]);
+  // Every process takes its place, not only the largest.
+  const cost = (n: number) => [`${n}.test.ts`];
+  expect(
+    byCost([cost(1), cost(4), cost(2), cost(5), cost(3)], (file) =>
+      Number.parseInt(file),
+    ),
+  ).toEqual([cost(5), cost(4), cost(3), cost(2), cost(1)]);
+});
+
+it("keeps the input order of processes with the same bytes", () => {
+  const processes = [
+    ["m.test.ts"],
+    ["x.test.ts"],
+    ["b.test.ts"],
+    ["q.test.ts"],
+  ];
+  const bytes = (file: string) => (file === "x.test.ts" ? 50 : 7);
+  expect(byCost(processes, bytes)).toEqual([
+    ["x.test.ts"],
+    ["m.test.ts"],
+    ["b.test.ts"],
+    ["q.test.ts"],
+  ]);
 });
 
 it("starts no DOM process when there are no DOM files", () => {
