@@ -104,6 +104,12 @@ const held: string[] = [];
 /** Schemas that must be dropped rather than recycled. */
 const disposable = new Set<string>();
 const stores: Store[] = [];
+/**
+ * Opens that have not settled yet. A test that timed out can still be inside
+ * one at its teardown (bun does not cancel the body), and that open's schema
+ * statements must end before its schema goes back to the free list.
+ */
+const opening = new Set<Promise<Store>>();
 
 let swept = false;
 
@@ -478,22 +484,40 @@ export async function openTestStore(now?: Clock): Promise<Store> {
 }
 
 /** Open a store on a schema you already have. Same teardown. */
-export async function openTestStoreOn(
+export function openTestStoreOn(dsn: string, now?: Clock): Promise<Store> {
+  return track(Store.open(dsn, now));
+}
+
+/** Open a store on a schema already built, with `Store.openRuntime`: no
+ * schema statements. Same teardown as `openTestStoreOn`. */
+export function openRuntimeTestStoreOn(
   dsn: string,
   now?: Clock,
 ): Promise<Store> {
-  let store: Store;
-  try {
-    store = await Store.open(dsn, now);
-  } catch (err) {
-    if ((err as { code?: string }).code === "ECONNREFUSED") {
-      // eslint-disable-next-line preserve-caught-error
-      throw new Error(UNREACHABLE);
-    }
-    throw err;
-  }
-  stores.push(store);
-  return store;
+  return track(Store.openRuntime(dsn, now));
+}
+
+/** Register an open so the teardown closes its store, also when the open
+ * settles only after the test ended. */
+function track(open: Promise<Store>): Promise<Store> {
+  const tracked = open.then(
+    (store) => {
+      stores.push(store);
+      return store;
+    },
+    (err: unknown) => {
+      if ((err as { code?: string }).code === "ECONNREFUSED") {
+        throw new Error(UNREACHABLE);
+      }
+      throw err;
+    },
+  );
+  opening.add(tracked);
+  const forget = () => {
+    opening.delete(tracked);
+  };
+  tracked.then(forget, forget);
+  return tracked;
 }
 
 /** Run SQL the Store cannot: the deliberately-wrong schemas the open check
@@ -642,6 +666,12 @@ export async function releaseTestStores(): Promise<void> {
   // at a timeout is still visible only now.
   const report = await inFlightReport();
   if (report) console.error(report);
+  // An open still in progress (a test that timed out inside it) ends first,
+  // so its store is closed below and no statement of it runs on the schema
+  // the next test gets. A failed open has nothing to close.
+  const pending = [...opening];
+  opening.clear();
+  await Promise.allSettled(pending);
   for (const store of stores.splice(0)) await store.close();
   for (const schema of held.splice(0)) {
     if (disposable.delete(schema)) {

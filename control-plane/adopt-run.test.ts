@@ -12,6 +12,7 @@ import * as path from "node:path";
 import { Store } from "./store.ts";
 import {
   freshDsn,
+  openRuntimeTestStoreOn,
   openTestStoreOn,
   PG_TEST_HOOK_TIMEOUT_MS,
   releaseTestStores,
@@ -110,8 +111,10 @@ function run(b: Bed, mode: string, over: Partial<Bed> = {}) {
   };
 }
 
+// bed() built the schema; reading it back needs no schema statements, the same
+// runtime open the command itself uses.
 async function open(b: Bed): Promise<Store> {
-  return await openTestStoreOn(b.db);
+  return await openRuntimeTestStoreOn(b.db);
 }
 
 describe("--start", () => {

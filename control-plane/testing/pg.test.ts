@@ -9,10 +9,13 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import path from "node:path";
 import pg from "pg";
+import type { Store } from "../store.ts";
 import {
   PG_TEST_HOOK_TIMEOUT_MS,
   SCHEMA_LEASE_CLASS,
   TEST_DATABASE_URL,
+  openRuntimeTestStoreOn,
+  openTestStoreOn,
   releaseTestStores,
   sweepAbandonedSchemas,
   testDsn,
@@ -266,4 +269,79 @@ describe("the lease session", () => {
       await thief.end().catch(() => {});
     }
   }, 20_000);
+});
+
+// A test that times out inside a store open leaves the open running: bun does
+// not cancel the body. The teardown must not give that schema to the next test
+// while the open's sessions are live, or two schema builds meet on one schema
+// (23505 on pg_type, task 6055c323).
+describe("an open still in progress at the teardown", () => {
+  /** Sessions on this schema's application_name, in any state. */
+  async function sessionsOn(schema: string): Promise<number> {
+    const rows = await admin.query(
+      "select 1 from pg_stat_activity where application_name = $1 " +
+        "and pid <> pg_backend_pid()",
+      [schema],
+    );
+    return rows.rowCount ?? 0;
+  }
+
+  /** Polls for a short time: a backend leaves pg_stat_activity just after its
+   * client closes. A store left open keeps its idle sessions for 10 s. */
+  async function noSessionsLeft(schema: string): Promise<boolean> {
+    const deadline = Date.now() + 2_000;
+    for (;;) {
+      if ((await sessionsOn(schema)) === 0) return true;
+      if (Date.now() > deadline) return false;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+  }
+
+  async function expectClosedWithItsSchema(
+    pending: Promise<Store>,
+    schema: string,
+  ): Promise<void> {
+    let settled = false;
+    const done = () => {
+      settled = true;
+    };
+    pending.then(done, done);
+    await releaseTestStores();
+    // The schema is free again only once the open is over: no schema build
+    // still runs on it when the next test wipes and builds it.
+    expect(settled).toBe(true);
+    // And the store it opened is closed, not left on a recycled schema.
+    expect(await noSessionsLeft(schema)).toBe(true);
+    const store = await pending;
+    await expect(store.sqlGet("select 1")).rejects.toThrow();
+  }
+
+  test("a schema build is closed before its schema goes back", async () => {
+    const dsn = await testDsn();
+    // Not awaited: the body that timed out is still inside this call.
+    const pending = openTestStoreOn(dsn);
+    await expectClosedWithItsSchema(pending, schemaOf(dsn));
+  });
+
+  test("a runtime open is closed before its schema goes back", async () => {
+    const dsn = await testDsn();
+    const built = await openTestStoreOn(dsn);
+    await built.close();
+    const pending = openRuntimeTestStoreOn(dsn);
+    await expectClosedWithItsSchema(pending, schemaOf(dsn));
+  });
+
+  test("an open that fails does not fail the teardown", async () => {
+    const dsn = await testDsn();
+    const url = new URL(dsn);
+    url.searchParams.set("options", "-c search_path=cp_test_no_such_schema");
+    const outcome = openTestStoreOn(url.toString()).then(
+      () => "opened",
+      () => "failed",
+    );
+    await releaseTestStores();
+    expect(await outcome).toBe("failed");
+    // The held schema went back: it is the next one handed out.
+    expect(schemaOf(await testDsn())).toBe(schemaOf(dsn));
+  });
 });
