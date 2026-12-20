@@ -309,23 +309,46 @@ function cli(dir: string, ...args: string[]) {
 const lines = (out: string) => out.split("\n").filter(Boolean);
 /** The ⚠ lines: the marker Isomux Main reads in a CI log. */
 const warned = (out: string) => lines(out).filter((l) => l.startsWith("⚠"));
+/** The numbers a line names, in order. */
+const numbers = (line: string) => (line.match(/\d+/g) ?? []).map(Number);
 
 describe("file-size-headroom CLI", () => {
   const BIG = "server/big.ts";
+  const HUGE = "server/huge.ts";
 
-  it("prints one ⚠ line naming the file, its count and the growth, and exits 0", () => {
+  // Under the limit the line gives the share only (sign-off of 7c822650);
+  // over it, the growth too.
+  it("prints one ⚠ line per file: the count and share under the limit, the growth over it", () => {
     const dir = repo();
-    const base = commit(dir, { [BIG]: text(AT - 10), "calm.ts": text(5) });
-    commit(dir, { [BIG]: text(AT + 25), "calm.ts": text(50) });
+    const base = commit(dir, {
+      [BIG]: text(AT - 10),
+      [HUGE]: text(MAX_FILE_LINES + 10),
+      "calm.ts": text(5),
+    });
+    commit(dir, {
+      [BIG]: text(AT + 25),
+      [HUGE]: text(MAX_FILE_LINES + 57),
+      "calm.ts": text(50),
+    });
     const r = cli(dir, base);
     expect(r.status, r.out + r.err).toBe(0);
     const w = warned(r.out);
-    expect(w, r.out).toHaveLength(1);
-    expect(w[0]).toContain(BIG);
-    expect(w[0]).toContain(String(AT + 25));
-    expect(w[0]).toContain(String(35));
-    expect(w[0]).toContain(String(MAX_FILE_LINES));
+    expect(w, r.out).toHaveLength(2);
     expect(r.out).not.toContain("calm");
+
+    const under = w.find((l) => l.includes(BIG));
+    expect(under, r.out).toBeDefined();
+    const share = Math.floor(((AT + 25) / MAX_FILE_LINES) * 100);
+    // The count, the share and the limit, and no growth (35).
+    expect(numbers(under!)).toEqual([AT + 25, share, MAX_FILE_LINES]);
+    // Nothing after the limit: no further clause.
+    const tail = under!.slice(under!.lastIndexOf(String(MAX_FILE_LINES)));
+    expect(tail).not.toMatch(/[,:;]/);
+
+    const over = w.find((l) => l.includes(HUGE));
+    expect(over, r.out).toBeDefined();
+    expect(numbers(over!)).toContain(MAX_FILE_LINES + 57);
+    expect(numbers(over!)).toContain(47);
   });
 
   it("prints one line and no ⚠ when nothing warns", () => {
@@ -342,23 +365,23 @@ describe("file-size-headroom CLI", () => {
   // A move is not growth: the old path gives the count at the base.
   it("counts a renamed file from its old path", () => {
     const dir = repo();
-    const base = commit(dir, { [BIG]: text(AT + 100) });
+    // Over the limit, where the line gives the growth.
+    const base = commit(dir, { [BIG]: text(MAX_FILE_LINES + 100) });
     git(dir, "mv", BIG, "server/moved.ts");
     git(dir, "commit", "-qm", "move");
     const moved = cli(dir, base);
     expect(moved.status, moved.out + moved.err).toBe(0);
     expect(warned(moved.out), moved.out).toEqual([]);
 
-    // Moved and grown by 5 lines: it warns with a growth of 5, not AT + 105.
-    commit(dir, { "server/moved.ts": text(AT + 105) });
+    // Moved and grown by 5 lines: a growth of 5, not MAX_FILE_LINES + 105.
+    commit(dir, { "server/moved.ts": text(MAX_FILE_LINES + 105) });
     const grown = cli(dir, base);
     expect(grown.status, grown.out + grown.err).toBe(0);
     const w = warned(grown.out);
     expect(w, grown.out).toHaveLength(1);
     expect(w[0]).toContain("server/moved.ts");
-    expect(w[0]).toContain(String(AT + 105));
-    expect(w[0]).not.toContain(String(AT + 100));
     expect(w[0]).not.toContain(BIG);
+    expect(numbers(w[0])).toEqual([MAX_FILE_LINES + 105, MAX_FILE_LINES, 5]);
   });
 
   // git quotes such paths in its default output; the check names the file.

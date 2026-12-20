@@ -171,12 +171,12 @@ function main(args: string[]): number {
     return 0;
   }
   for (const { path, before, after } of warnings) {
-    const where =
-      after > MAX_FILE_LINES
-        ? `over the ${MAX_FILE_LINES}-line limit`
-        : `${Math.floor((after / MAX_FILE_LINES) * 100)}% of the ${MAX_FILE_LINES}-line limit`;
+    // Under the limit the share is the whole message; over it, the growth
+    // and the advice follow.
     console.log(
-      `⚠ ${path}: ${after} lines, ${where}, ${after - before} more than at the base: do not make it longer; splitting it is a task of its own`,
+      after > MAX_FILE_LINES
+        ? `⚠ ${path}: ${after} lines, over the ${MAX_FILE_LINES}-line limit, ${after - before} more than at the base: do not make it longer; splitting it is a task of its own`
+        : `⚠ ${path}: ${after} lines, ${Math.floor((after / MAX_FILE_LINES) * 100)}% of the ${MAX_FILE_LINES}-line limit`,
     );
   }
   return 0;
