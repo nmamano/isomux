@@ -1,10 +1,12 @@
 // The member runtime (server/member-runtime.ts,
 // internal-docs/member-os-user-design.md 1.1): the runner bundle, Bun and the
 // engine packages, written by the office user into <share>/runtime/<hash>/.
-// The properties: the hash follows every installed byte; an install links an
-// office file only when the member can never write through the link, and
-// copies it with safe bits otherwise; nothing the member can reach is
-// writable while the install runs; a failed install changes nothing; the
+// The properties: the hash follows every installed byte; the first install
+// of a hash copies every file with safe bits, and a later install of it links
+// the first share's files, a file only when the member can never write
+// through the link and can read it, and copies it otherwise; nothing the
+// member can reach is writable while the install runs; a failed install
+// changes nothing; the
 // install is a no-op on a runtime that is there and passes the share check;
 // the prune keeps what a runner may still run; and an office builds the
 // bundle once, only for a member.
@@ -13,9 +15,10 @@
 // check needs a root-owned parent, which a test user cannot make, so its
 // probe reports the parent as root's; everything else is the real file
 // system.
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import {
   chmodSync,
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -30,10 +33,12 @@ import {
   writeFileSync,
 } from "fs";
 import { spawnSync } from "child_process";
+import * as fsp from "fs/promises";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 import {
   engineManifest,
+  forgetRuntimeLinkSources,
   installMemberRuntime,
   pruneMemberRuntime,
   runtimeHash,
@@ -87,6 +92,7 @@ afterEach(() => {
   process.umask(umask);
   setMemberRuntimeDeps(null);
   setMemberRuntimeCodexHook(null);
+  forgetRuntimeLinkSources();
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -141,13 +147,55 @@ function recordingFs(fail?: (src: string) => string | null): RuntimeFs & {
   };
 }
 
+// Another member's share next to `share`, made as the office makes one.
+function makeShare(name: string): string {
+  const path = join(dirname(share), name);
+  mkdirSync(path);
+  chmodSync(path, 0o2750);
+  return path;
+}
+
+const installIn = (at: string, src: RuntimeSource, fs?: RuntimeFs) =>
+  installMemberRuntime(at, src, { memberGid: GID, fs, probe });
 const install = (src: RuntimeSource, fs?: RuntimeFs) =>
-  installMemberRuntime(share, src, { memberGid: GID, fs, probe });
+  installIn(share, src, fs);
+
+const shareCheck = (at = share) =>
+  checkMemberShare({
+    share: at,
+    officeUid: process.getuid!(),
+    memberGid: GID,
+    probe,
+  });
+
+// Every regular file under `dir`, relative to it.
+function filesIn(dir: string): string[] {
+  return readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((rel) =>
+    lstatSync(join(dir, rel)).isFile(),
+  );
+}
+
+// The lines `run` writes through console.log, console.warn and console.error.
+async function logged(run: () => Promise<unknown>): Promise<string[]> {
+  const lines: string[] = [];
+  const spies = (["log", "warn", "error"] as const).map((level) =>
+    spyOn(console, level).mockImplementation((...args: unknown[]) => {
+      lines.push(args.map(String).join(" "));
+    }),
+  );
+  try {
+    await run();
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
+  return lines;
+}
 
 const runtimeDir = (hash: string) => join(share, "runtime", hash);
 const installed = (hash: string, rel: string) =>
   join(runtimeDir(hash), "node_modules", rel);
 const ino = (path: string) => statSync(path).ino;
+const nlink = (path: string) => statSync(path).nlink;
 const modeOf = (path: string) => lstatSync(path).mode & 0o7777;
 const current = () => readlinkSync(join(share, "runtime", "current"));
 const runtimeNames = () => readdirSync(join(share, "runtime")).sort();
@@ -224,15 +272,62 @@ describe("engineManifest", () => {
 });
 
 describe("installMemberRuntime", () => {
-  // Slice 2d-i: the office's hook artifact is 0700, which a link would keep
-  // and the member could not run.
-  it("carries the Codex hook as a copy the member can run, under runtime/current", async () => {
+  // Task fda8694b: the first install of a hash copies every file, so no file
+  // in a share is the inode of a file that bun or a build owns (bun gives a
+  // cache inode group write again at a later install); every later install of
+  // the hash links the first share's files.
+
+  it("copies every file at the first install of a hash, and points current at it", async () => {
+    const hookFile = join(root, "office", "hook");
+    writeFileSync(hookFile, "hook bytes\n");
+    chmodSync(hookFile, 0o755);
+    const src = { ...source(), codexHook: { path: hookFile, sha256: "h" } };
+    const fs = recordingFs();
+    const result = await install(src, fs);
+    const dir = runtimeDir(src.hash);
+    expect(result).toEqual({
+      hash: src.hash,
+      dir,
+      written: true,
+      linked: 0,
+      copied: filesIn(dir).length,
+    });
+    // Even 0755/0644 files of the office are not linked.
+    expect(fs.linked).toEqual([]);
+    expect(filesIn(dir).sort()).toEqual(
+      [
+        "runner.js",
+        "bun",
+        "bin/isomux-codex-safety-hook",
+        "node_modules/pkg-a/bin/tool",
+        "node_modules/pkg-a/lib/index.js",
+        "node_modules/@scope/pkg-b/native",
+      ].sort(),
+    );
+    // A copy: no other name for the inode, in the office or anywhere.
+    for (const rel of filesIn(dir)) expect(nlink(join(dir, rel))).toBe(1);
+    for (const [rel, office] of [
+      ["bun", bunFile],
+      ["bin/isomux-codex-safety-hook", hookFile],
+      ["node_modules/pkg-a/bin/tool", join(modules, "pkg-a/bin/tool")],
+      ["node_modules/pkg-a/lib/index.js", join(modules, "pkg-a/lib/index.js")],
+    ] as const)
+      expect(readFileSync(join(dir, rel), "utf8")).toBe(
+        readFileSync(office, "utf8"),
+      );
+    expect(readFileSync(join(dir, "runner.js"), "utf8")).toBe("bundle bytes\n");
+    // A relative name of the hash, which the share check accepts.
+    expect(current()).toBe(src.hash);
+    expect(shareCheck()).toEqual({ ok: true });
+  });
+
+  // Slice 2d-i: the office's hook artifact is 0700; the member must run it.
+  it("carries a 0700 Codex hook as a copy the member can run, under runtime/current", async () => {
     const hookFile = join(root, "office", "hook");
     writeFileSync(hookFile, "hook bytes\n");
     chmodSync(hookFile, 0o700);
     const src = { ...source(), codexHook: { path: hookFile, sha256: "h" } };
-    const fs = recordingFs();
-    await install(src, fs);
+    await install(src);
     const hook = join(
       share,
       "runtime",
@@ -241,127 +336,335 @@ describe("installMemberRuntime", () => {
       "isomux-codex-safety-hook",
     );
     expect(lstatSync(hook).isFile()).toBe(true);
-    expect(statSync(hook).ino).not.toBe(ino(hookFile));
-    expect(fs.linked).not.toContain(hookFile);
+    expect(nlink(hook)).toBe(1);
     expect(modeOf(hook)).toBe(0o755);
     expect(readFileSync(hook, "utf8")).toBe("hook bytes\n");
-    expect(
-      checkMemberShare({
-        share,
-        officeUid: process.getuid!(),
-        memberGid: GID,
-        probe,
-      }),
-    ).toEqual({ ok: true });
+    expect(shareCheck()).toEqual({ ok: true });
   });
 
-  it("links the office's files, writes the bundle and points current at the hash", async () => {
-    const src = source();
-    const fs = recordingFs();
-    const result = await install(src, fs);
-    expect(result).toEqual({
-      hash: src.hash,
-      dir: runtimeDir(src.hash),
-      written: true,
-    });
-    for (const rel of [
-      "pkg-a/bin/tool",
-      "pkg-a/lib/index.js",
-      "@scope/pkg-b/native",
-    ])
-      expect(ino(installed(src.hash, rel))).toBe(ino(join(modules, rel)));
-    expect(ino(join(runtimeDir(src.hash), "bun"))).toBe(ino(bunFile));
-    expect(readFileSync(join(runtimeDir(src.hash), "runner.js"), "utf8")).toBe(
-      "bundle bytes\n",
-    );
-    // A relative name of the hash, which the share check accepts.
-    expect(current()).toBe(src.hash);
-    expect(
-      checkMemberShare({
-        share,
-        officeUid: process.getuid!(),
-        memberGid: GID,
-        probe,
-      }),
-    ).toEqual({ ok: true });
-  });
-
-  it("copies when a link is not possible, with safe bits and the source mtime", async () => {
+  it("copies with safe bits and the source mtime, whatever the office file's mode", async () => {
     const past = new Date("2026-01-02T03:04:05Z");
     utimesSync(join(modules, "pkg-a/lib/index.js"), past, past);
+    chmodSync(join(modules, "pkg-a/lib/index.js"), 0o664);
+    chmodSync(join(modules, "pkg-a/bin/tool"), 0o775);
+    chmodSync(join(modules, "@scope/pkg-b/native"), 0o700);
     const src = source();
-    await install(
-      src,
-      recordingFs(() => "EXDEV"),
-    );
+    await install(src);
     for (const [rel, mode] of [
       ["pkg-a/bin/tool", 0o755],
       ["pkg-a/lib/index.js", 0o644],
       ["@scope/pkg-b/native", 0o755],
-    ] as const) {
-      const path = installed(src.hash, rel);
-      expect(ino(path)).not.toBe(ino(join(modules, rel)));
-      expect(modeOf(path)).toBe(mode);
-      expect(readFileSync(path, "utf8")).toBe(
-        readFileSync(join(modules, rel), "utf8"),
-      );
-    }
+    ] as const)
+      expect(modeOf(installed(src.hash, rel))).toBe(mode);
     expect(statSync(installed(src.hash, "pkg-a/lib/index.js")).mtimeMs).toBe(
       past.getTime(),
     );
   });
 
+  // The round-1 finding of task fda8694b: a later bun install re-chmods its
+  // cache inode in place; a share must not follow.
+  it("keeps every share's modes when the office's files change mode after the install", async () => {
+    const src = source();
+    const b = makeShare("isomux-bob");
+    await install(src);
+    await installIn(b, src);
+    chmodSync(join(modules, "pkg-a/bin/tool"), 0o775);
+    chmodSync(join(modules, "pkg-a/lib/index.js"), 0o666);
+    chmodSync(bunFile, 0o777);
+    for (const s of [share, b]) {
+      const dir = join(s, "runtime", src.hash);
+      expect(modeOf(join(dir, "node_modules/pkg-a/bin/tool"))).toBe(0o755);
+      expect(modeOf(join(dir, "node_modules/pkg-a/lib/index.js"))).toBe(0o644);
+      expect(modeOf(join(dir, "bun"))).toBe(0o755);
+    }
+  });
+
+  it("links every file of a later share from the first share's runtime", async () => {
+    const hookFile = join(root, "office", "hook");
+    writeFileSync(hookFile, "hook bytes\n");
+    chmodSync(hookFile, 0o700);
+    const src = { ...source(), codexHook: { path: hookFile, sha256: "h" } };
+    const b = makeShare("isomux-bob");
+    await install(src);
+    const fs = recordingFs();
+    const result = await installIn(b, src, fs);
+    const first = runtimeDir(src.hash);
+    const later = join(b, "runtime", src.hash);
+    expect(filesIn(later).sort()).toEqual(filesIn(first).sort());
+    expect(result).toEqual({
+      hash: src.hash,
+      dir: later,
+      written: true,
+      linked: filesIn(later).length,
+      copied: 0,
+    });
+    for (const rel of filesIn(later)) {
+      expect(statSync(join(later, rel)).dev).toBe(
+        statSync(join(first, rel)).dev,
+      );
+      expect(ino(join(later, rel))).toBe(ino(join(first, rel)));
+    }
+    expect(fs.linked.every((p) => p.startsWith(first + "/"))).toBe(true);
+    expect(readlinkSync(join(b, "runtime", "current"))).toBe(src.hash);
+    expect(shareCheck(b)).toEqual({ ok: true });
+  });
+
+  it("logs nothing for an install that links every file", async () => {
+    const src = source();
+    const b = makeShare("isomux-bob");
+    await install(src);
+    const lines = await logged(() => installIn(b, src, recordingFs()));
+    expect(lines).toEqual([]);
+  });
+
+  // Boot connects every member at once (connectMemberHosts, Promise.all).
+  it("copies once for parallel installs of one hash, and the other shares link", async () => {
+    const src = source();
+    const shares = [
+      share,
+      ...["bob", "carol", "dave"].map((n) => makeShare(`isomux-${n}`)),
+    ];
+    const results = await Promise.all(shares.map((s) => installIn(s, src)));
+    const total = filesIn(runtimeDir(src.hash)).length;
+    expect(results.map((r) => r.written)).toEqual(shares.map(() => true));
+    expect(
+      results.filter((r) => r.copied === total && r.linked === 0),
+    ).toHaveLength(1);
+    expect(
+      results.filter((r) => r.linked === total && r.copied === 0),
+    ).toHaveLength(3);
+    const tool = (s: string) =>
+      join(s, "runtime", src.hash, "node_modules/pkg-a/bin/tool");
+    expect(new Set(shares.map((s) => ino(tool(s)))).size).toBe(1);
+    expect(nlink(tool(share))).toBe(4);
+  });
+
+  it("makes a waiting share the first one when the first install fails, and nobody hangs", async () => {
+    // Enough files that the first install is still copying when the second
+    // starts; the last one is missing from the first install's source.
+    const bulk = Array.from(
+      { length: 300 },
+      (_, i) => `zz-bulk/f${String(i).padStart(4, "0")}`,
+    );
+    for (const rel of bulk) writeEngine(rel, `${rel}\n`, 0o644);
+    const manifest = engineManifest([...PACKAGES, "zz-bulk"], modules);
+    expect(manifest.at(-1)?.rel).toBe(bulk.at(-1));
+    const broken = join(root, "office-broken", "node_modules");
+    cpSync(modules, broken, { recursive: true });
+    rmSync(join(broken, bulk.at(-1)!));
+    const full = { ...source(), manifest, hash: "f".repeat(64) };
+    const failing = { ...full, modules: broken };
+    const b = makeShare("isomux-bob");
+    let firstSettled = false;
+    const first = install(failing).finally(() => (firstSettled = true));
+    // The first install is writing engine files (it has registered).
+    const runtime = join(share, "runtime");
+    while (!(
+      existsSync(runtime) &&
+      readdirSync(runtime).some(
+        (n) =>
+          n.startsWith(".tmp-") && existsSync(join(runtime, n, "node_modules")),
+      )
+    ))
+      await Bun.sleep(1);
+    const second = installIn(b, full);
+    // The enabling condition: the second install started while the first ran.
+    expect(firstSettled).toBe(false);
+    const [a, bResult] = await Promise.allSettled([first, second]);
+    expect(a.status).toBe("rejected");
+    expect(existsSync(runtimeDir(full.hash))).toBe(false);
+    expect(readdirSync(runtime).filter((n) => n.startsWith(".tmp-"))).toEqual(
+      [],
+    );
+    expect(bResult.status).toBe("fulfilled");
+    const later = join(b, "runtime", full.hash);
+    const total = filesIn(later).length;
+    expect(total).toBe(manifest.length + 2);
+    expect(bResult.status === "fulfilled" && bResult.value).toMatchObject({
+      written: true,
+      linked: 0,
+      copied: total,
+    });
+    // The share that copied is the source now.
+    const c = makeShare("isomux-carol");
+    const cResult = await installIn(c, full);
+    expect(cResult).toMatchObject({ linked: total, copied: 0 });
+    expect(ino(join(c, "runtime", full.hash, "bun"))).toBe(
+      ino(join(later, "bun")),
+    );
+  });
+
+  it("copies when the first share's runtime is gone, and that share is the source then", async () => {
+    const src = source();
+    const b = makeShare("isomux-bob");
+    const c = makeShare("isomux-carol");
+    await install(src);
+    rmSync(runtimeDir(src.hash), { recursive: true });
+    const bResult = await installIn(b, src);
+    const later = join(b, "runtime", src.hash);
+    expect(bResult).toMatchObject({
+      written: true,
+      linked: 0,
+      copied: filesIn(later).length,
+    });
+    for (const rel of filesIn(later)) expect(nlink(join(later, rel))).toBe(1);
+    expect(
+      readdirSync(join(b, "runtime")).filter((n) => n.startsWith(".tmp-")),
+    ).toEqual([]);
+    const cResult = await installIn(c, src);
+    expect(cResult).toMatchObject({ linked: filesIn(later).length, copied: 0 });
+    expect(ino(join(c, "runtime", src.hash, "bun"))).toBe(
+      ino(join(later, "bun")),
+    );
+  });
+
+  it("starts again as a first install when the source goes away in the middle of a link", async () => {
+    const src = source();
+    const b = makeShare("isomux-bob");
+    await install(src);
+    let calls = 0;
+    const fs: RuntimeFs = {
+      async link(from, to) {
+        // The source share is removed (member removed, runtime pruned)
+        // after the first file is linked.
+        if (++calls === 2) rmSync(runtimeDir(src.hash), { recursive: true });
+        await fsp.link(from, to);
+      },
+    };
+    const result = await installIn(b, src, fs);
+    // The enabling condition: a link ran into the removed source.
+    expect(calls).toBeGreaterThanOrEqual(2);
+    const later = join(b, "runtime", src.hash);
+    expect(result).toMatchObject({
+      written: true,
+      linked: 0,
+      copied: filesIn(later).length,
+    });
+    // Only copies: not the file linked before the source went away.
+    for (const rel of filesIn(later)) expect(nlink(join(later, rel))).toBe(1);
+    expect(
+      readdirSync(join(b, "runtime")).filter((n) => n.startsWith(".tmp-")),
+    ).toEqual([]);
+    expect(shareCheck(b)).toEqual({ ok: true });
+  });
+
+  it("registers a runtime that is there and passes the check as the source", async () => {
+    const src = source();
+    const b = makeShare("isomux-bob");
+    await install(src);
+    // A new process: nothing in memory, the runtime on disk.
+    forgetRuntimeLinkSources();
+    expect((await install(src)).written).toBe(false);
+    const result = await installIn(b, src);
+    expect(result).toMatchObject({
+      linked: filesIn(runtimeDir(src.hash)).length,
+      copied: 0,
+    });
+  });
+
   for (const [name, mode, safe] of [
-    // A link shares the inode: the member could write the office's own file.
+    // A link shares the inode: the member could write it.
     ["group write", 0o664, 0o644],
     ["other write", 0o646, 0o644],
     ["group write on an executable", 0o775, 0o755],
-    // A link shares the mode: the member would run an office file with its ids.
+    // A link shares the mode: the member would run a file with its ids.
     ["setuid", 0o4755, 0o755],
     ["setgid", 0o2755, 0o755],
+    // A link shares the mode: the member could not read or run it.
+    ["no read for others", 0o600, 0o644],
+    ["no run for others", 0o700, 0o755],
+    ["no other bits", 0o750, 0o755],
   ] as const) {
-    it(`never links an office file with ${name}; its copy has ${safe.toString(8)}`, async () => {
-      const path = join(modules, "pkg-a/bin/tool");
+    it(`never links a source file with ${name}; its copy has ${safe.toString(8)} and the source mtime`, async () => {
+      const src = source();
+      const b = makeShare("isomux-bob");
+      await install(src);
+      const path = installed(src.hash, "pkg-a/bin/tool");
+      const past = new Date("2026-01-02T03:04:05Z");
+      utimesSync(path, past, past);
       chmodSync(path, mode);
       // The enabling condition: the source really has those bits.
       expect(modeOf(path)).toBe(mode);
-      const src = source();
       const fs = recordingFs();
-      await install(src, fs);
+      const result = await installIn(b, src, fs);
+      const copy = join(b, "runtime", src.hash, "node_modules/pkg-a/bin/tool");
       expect(fs.linked).not.toContain(path);
-      expect(ino(installed(src.hash, "pkg-a/bin/tool"))).not.toBe(ino(path));
-      expect(modeOf(installed(src.hash, "pkg-a/bin/tool"))).toBe(safe);
+      expect(nlink(copy)).toBe(1);
+      expect(modeOf(copy)).toBe(safe);
+      expect(statSync(copy).mtimeMs).toBe(past.getTime());
+      expect(result).toMatchObject({
+        copied: 1,
+        linked: filesIn(runtimeDir(src.hash)).length - 1,
+      });
       // The other files are still links.
-      expect(fs.linked).toContain(join(modules, "pkg-a/lib/index.js"));
+      expect(ino(join(b, "runtime", src.hash, "bun"))).toBe(
+        ino(join(runtimeDir(src.hash), "bun")),
+      );
     });
   }
 
+  it("copies when a link is not possible, counts it, and logs one line with the reason", async () => {
+    const src = source();
+    const b = makeShare("isomux-bob");
+    await install(src);
+    let result: Awaited<ReturnType<typeof install>> | undefined;
+    const lines = await logged(async () => {
+      result = await installIn(
+        b,
+        src,
+        recordingFs(() => "EXDEV"),
+      );
+    });
+    const later = join(b, "runtime", src.hash);
+    expect(result).toMatchObject({
+      written: true,
+      linked: 0,
+      copied: filesIn(later).length,
+    });
+    for (const rel of filesIn(later)) expect(nlink(join(later, rel))).toBe(1);
+    expect(modeOf(join(later, "node_modules/pkg-a/bin/tool"))).toBe(0o755);
+    expect(modeOf(join(later, "node_modules/pkg-a/lib/index.js"))).toBe(0o644);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("EXDEV");
+  });
+
   it("keeps the folder it builds closed to everyone but the office while it writes", async () => {
     const src = source();
+    const b = makeShare("isomux-bob");
+    await install(src);
     const seen: { folder: string; mode: number }[] = [];
     const fs: RuntimeFs = {
       async link(_src, dst) {
         // The build folder is the runtime/ entry this file is under.
-        const rel = dst.slice(join(share, "runtime").length + 1);
-        const folder = join(share, "runtime", rel.split("/")[0]);
+        const rel = dst.slice(join(b, "runtime").length + 1);
+        const folder = join(b, "runtime", rel.split("/")[0]);
         seen.push({ folder, mode: modeOf(folder) });
         throw Object.assign(new Error("EXDEV: test"), { code: "EXDEV" });
       },
     };
-    await install(src, fs);
+    await installIn(b, src, fs);
     // The enabling condition: the hook saw the build folder, not the result.
     expect(seen.length).toBeGreaterThan(0);
-    expect(seen.every((s) => s.folder !== runtimeDir(src.hash))).toBe(true);
+    expect(seen.every((s) => s.folder !== join(b, "runtime", src.hash))).toBe(
+      true,
+    );
     // No group or other access: under a setgid share the folder has the
     // member's group, and a copy is made with the source's bits first.
     expect(seen.map((s) => s.mode & 0o077)).toEqual(seen.map(() => 0));
     // The result is open to read.
-    expect(modeOf(runtimeDir(src.hash)) & 0o055).toBe(0o055);
+    expect(modeOf(join(b, "runtime", src.hash)) & 0o055).toBe(0o055);
   });
 
-  it("leaves no member-writable entry after an install under umask 002", async () => {
+  it("leaves no member-writable entry after first, linked and copied installs under umask 002", async () => {
+    chmodSync(join(modules, "pkg-a/lib/index.js"), 0o664);
+    chmodSync(join(modules, "pkg-a/bin/tool"), 0o775);
     const src = source();
-    await install(
+    const b = makeShare("isomux-bob");
+    const c = makeShare("isomux-carol");
+    await install(src);
+    await installIn(b, src);
+    await installIn(
+      c,
       src,
       recordingFs(() => "EXDEV"),
     );
@@ -372,7 +675,7 @@ describe("installMemberRuntime", () => {
         ? [...own, ...readdirSync(path).flatMap((n) => walk(join(path, n)))]
         : own;
     };
-    expect(walk(join(share, "runtime"))).toEqual([]);
+    for (const s of [share, b, c]) expect(walk(join(s, "runtime"))).toEqual([]);
   });
 
   it("refuses a source file that is a link and changes nothing", async () => {
@@ -389,17 +692,21 @@ describe("installMemberRuntime", () => {
     expect(runtimeNames()).toEqual(["current", first.hash].sort());
   });
 
-  it("changes nothing when a write fails midway: no runtime folder, no temp, current as it was", async () => {
-    const first = source();
-    await install(first);
-    const src = source("other bundle\n");
+  it("changes nothing when a link fails midway, and the first share stays the source", async () => {
+    const src = source();
+    const b = makeShare("isomux-bob");
+    const c = makeShare("isomux-carol");
+    await install(src);
     let calls = 0;
     const failing = recordingFs(() => (++calls === 3 ? "EIO" : null));
-    await expectRejection(install(src, failing), /EIO/);
+    await expectRejection(installIn(b, src, failing), /EIO/);
     expect(calls).toBe(3);
-    expect(existsSync(runtimeDir(src.hash))).toBe(false);
-    expect(current()).toBe(first.hash);
-    expect(runtimeNames()).toEqual(["current", first.hash].sort());
+    expect(readdirSync(join(b, "runtime"))).toEqual([]);
+    const result = await installIn(c, src);
+    expect(result).toMatchObject({
+      linked: filesIn(runtimeDir(src.hash)).length,
+      copied: 0,
+    });
   });
 
   it("does nothing more on a runtime that is there and passes the share check", async () => {
@@ -407,7 +714,13 @@ describe("installMemberRuntime", () => {
     await install(src);
     const fs = recordingFs();
     const result = await install(src, fs);
-    expect(result.written).toBe(false);
+    expect(result).toEqual({
+      hash: src.hash,
+      dir: runtimeDir(src.hash),
+      written: false,
+      linked: 0,
+      copied: 0,
+    });
     expect(fs.linked).toEqual([]);
     expect(current()).toBe(src.hash);
   });
@@ -422,14 +735,7 @@ describe("installMemberRuntime", () => {
     writeFileSync(join(old, "x"), "x\n");
     chmodSync(join(old, "x"), 0o666);
     // The enabling condition: the whole share fails the check.
-    expect(
-      checkMemberShare({
-        share,
-        officeUid: process.getuid!(),
-        memberGid: GID,
-        probe,
-      }).ok,
-    ).toBe(false);
+    expect(shareCheck().ok).toBe(false);
     const fs = recordingFs();
     const result = await install(src, fs);
     expect(result.written).toBe(false);
@@ -447,19 +753,30 @@ describe("installMemberRuntime", () => {
     expect(current()).toBe(a.hash);
   });
 
-  it("replaces a runtime that is there but fails the share check", async () => {
+  // The source share itself fails the check: its rewrite must not wait on
+  // itself, and a later share links the new files.
+  it("replaces a source runtime that fails the share check, and later shares link the new one", async () => {
     const src = source();
-    await install(
-      src,
-      recordingFs(() => "EXDEV"),
-    );
+    const b = makeShare("isomux-bob");
+    await install(src);
     const bad = installed(src.hash, "pkg-a/lib/index.js");
     chmodSync(bad, 0o666);
-    const fs = recordingFs(() => "EXDEV");
-    const result = await install(src, fs);
-    expect(result.written).toBe(true);
-    expect(fs.linked.length).toBeGreaterThan(0);
+    const result = await install(src, recordingFs());
+    expect(result).toMatchObject({
+      written: true,
+      linked: 0,
+      copied: filesIn(runtimeDir(src.hash)).length,
+    });
     expect(modeOf(bad)).toBe(0o644);
+    expect(nlink(bad)).toBe(1);
+    const bResult = await installIn(b, src);
+    expect(bResult).toMatchObject({
+      linked: filesIn(runtimeDir(src.hash)).length,
+      copied: 0,
+    });
+    expect(
+      ino(join(b, "runtime", src.hash, "node_modules/pkg-a/lib/index.js")),
+    ).toBe(ino(bad));
   });
 });
 

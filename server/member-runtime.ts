@@ -332,32 +332,41 @@ const realRuntimeFs: RuntimeFs = { link: (src, dst) => fsp.link(src, dst) };
 
 const LINK_FALLBACK = new Set(["EXDEV", "EPERM", "EACCES", "EMLINK"]);
 
-// One file into the runtime. A hard link of the office's file when its mode
-// gives no group or other write and no setuid or setgid bit (a link shares
-// the inode and its mode); else a copy with mode 0755 or 0644 that keeps
-// the source mtime.
+// One file into the runtime: a hard link of `src` when `mayLink` and its
+// mode is exactly what a copy gets, 0755 or 0644 (a link shares the inode, so
+// its owner and mode: no group or other write, no setuid or setgid bit, and
+// the member can read it and, when it runs, run it); else a copy with mode
+// 0755 (any execute bit) or 0644 that keeps the source mtime. Returns null
+// for a link, else why it copied.
 async function place(
   src: string,
   dst: string,
   fs: RuntimeFs,
-): Promise<"link" | "copy"> {
+  mayLink: boolean,
+): Promise<string | null> {
   const st = await fsp.lstat(src);
   if (!st.isFile())
     throw new Error(`${src} is not a file; a member runtime takes only files`);
   const mode = st.mode & 0o7777;
-  if ((mode & 0o6000) === 0 && (mode & 0o022) === 0) {
-    try {
-      await fs.link(src, dst);
-      return "link";
-    } catch (error) {
-      if (!LINK_FALLBACK.has((error as NodeJS.ErrnoException).code ?? ""))
-        throw error;
+  const safe = mode & 0o111 ? 0o755 : 0o644;
+  let reason = "a first install";
+  if (mayLink) {
+    reason = `mode ${mode.toString(8).padStart(4, "0")}`;
+    if (mode === safe) {
+      try {
+        await fs.link(src, dst);
+        return null;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code ?? "";
+        if (!LINK_FALLBACK.has(code)) throw error;
+        reason = code;
+      }
     }
   }
   await fsp.copyFile(src, dst, constants.COPYFILE_EXCL);
-  await fsp.chmod(dst, mode & 0o111 ? 0o755 : 0o644);
+  await fsp.chmod(dst, safe);
   await fsp.utimes(dst, st.atime, st.mtime);
-  return "copy";
+  return reason;
 }
 
 // A folder the member may read: made 0755 (a umask only removes bits, so
@@ -414,6 +423,15 @@ export async function writeMemberCaBundle(
   }
 }
 
+// The source runtime folder of each hash: a promise of the first share's
+// runtime/<hash>, which later installs of the hash link from.
+const linkSources = new Map<string, Promise<string>>();
+
+// Tests: forget every link source.
+export function forgetRuntimeLinkSources(): void {
+  linkSources.clear();
+}
+
 // One install per share at a time.
 const installs = new Map<string, Promise<unknown>>();
 
@@ -422,6 +440,10 @@ export interface InstallResult {
   dir: string;
   // False when runtime/<hash> was there and passed the check.
   written: boolean;
+  // Files this install linked from another share's runtime of the same
+  // hash, and files it copied.
+  linked: number;
+  copied: number;
 }
 
 export interface InstallOptions {
@@ -432,9 +454,12 @@ export interface InstallOptions {
 }
 
 // Install `src` in <share>/runtime/<hash>/ (a temp folder, then a rename)
-// and point runtime/current at it. A runtime/<hash> that exists and passes
-// the share check is kept as it is; one that fails is replaced. Nothing is
-// pruned here (pruneMemberRuntime).
+// and point runtime/current at it. The first install of a hash copies every
+// file; a later one links the first share's files (internal-docs/
+// member-os-user-design.md 1.1: never the office's own files, whose inode
+// bun's install can make group-writable again). A runtime/<hash> that exists
+// and passes the share check is kept as it is; one that fails is replaced.
+// Nothing is pruned here (pruneMemberRuntime).
 export async function installMemberRuntime(
   share: string,
   src: RuntimeSource,
@@ -479,31 +504,120 @@ async function installNow(
       scope: { runtime: src.hash },
     });
     if (verdict.ok && existing.isDirectory()) {
+      // A runtime from an earlier process: later installs link it.
+      if (!linkSources.has(src.hash))
+        linkSources.set(src.hash, Promise.resolve(dir));
       await pointCurrent(runtime, src.hash);
-      return { hash: src.hash, dir, written: false };
+      return { hash: src.hash, dir, written: false, linked: 0, copied: 0 };
     }
     await fsp.rm(dir, { recursive: true, force: true });
   }
 
+  const drop = (entry: Promise<string>) => {
+    if (linkSources.get(src.hash) === entry) linkSources.delete(src.hash);
+  };
+  for (;;) {
+    const entry = linkSources.get(src.hash);
+    if (!entry) {
+      // The first install of the hash: it copies every file, and registers
+      // itself before its first await, so parallel installs wait for it.
+      const writing = writeRuntime(runtime, dir, src, fs, null);
+      const mine = writing.then(() => dir);
+      mine.catch(() => {});
+      linkSources.set(src.hash, mine);
+      let placed: Placed;
+      try {
+        placed = await writing;
+      } catch (error) {
+        drop(mine);
+        throw error;
+      }
+      await pointCurrent(runtime, src.hash);
+      return { hash: src.hash, dir, written: true, ...counts(placed) };
+    }
+    let from: string;
+    try {
+      from = await entry;
+    } catch {
+      // The first install failed: the next one to look is first.
+      drop(entry);
+      continue;
+    }
+    if (from === dir) {
+      // This share's own runtime, removed above: write it again.
+      drop(entry);
+      continue;
+    }
+    let placed: Placed;
+    try {
+      placed = await writeRuntime(runtime, dir, src, fs, from);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      // The source share was removed or pruned: start again.
+      drop(entry);
+      continue;
+    }
+    if (placed.copied > 0)
+      console.error(
+        `[member-runtime] ${share}: copied ${placed.copied} of ${placed.linked + placed.copied} runtime files instead of linking them from ${from} (${placed.reason})`,
+      );
+    await pointCurrent(runtime, src.hash);
+    return { hash: src.hash, dir, written: true, ...counts(placed) };
+  }
+}
+
+interface Placed {
+  linked: number;
+  copied: number;
+  // Why the first copy was not a link.
+  reason: string | null;
+}
+
+const counts = ({ linked, copied }: Placed) => ({ linked, copied });
+
+// Writes runtime/<hash> as `dir` (a temp folder, then a rename): copies of
+// the office's files when `from` is null, else links of the files of `from`,
+// another share's runtime of the same hash.
+async function writeRuntime(
+  runtime: string,
+  dir: string,
+  src: RuntimeSource,
+  fs: RuntimeFs,
+  from: string | null,
+): Promise<Placed> {
   // Closed while it is written: a copy starts with the source's bits and
   // the member's group, and an fd opened then would outlive the chmod.
   const tmp = join(runtime, `.tmp-${randomBytes(8).toString("hex")}`);
   await makeDir(tmp, 0o700);
+  const placed: Placed = { linked: 0, copied: 0, reason: null };
+  const put = async (source: string, rel: string) => {
+    const reason = await place(source, join(tmp, rel), fs, from !== null);
+    if (reason === null) {
+      placed.linked++;
+      return;
+    }
+    placed.copied++;
+    placed.reason ??= reason;
+  };
   try {
-    await fsp.writeFile(join(tmp, BUNDLE_NAME), src.bundle, {
-      mode: 0o644,
-      flag: "wx",
-    });
-    await fsp.chmod(join(tmp, BUNDLE_NAME), 0o644);
-    await place(src.bunPath, join(tmp, BUN_NAME), fs);
+    if (from) await put(join(from, BUNDLE_NAME), BUNDLE_NAME);
+    else {
+      await fsp.writeFile(join(tmp, BUNDLE_NAME), src.bundle, {
+        mode: 0o644,
+        flag: "wx",
+      });
+      await fsp.chmod(join(tmp, BUNDLE_NAME), 0o644);
+      placed.copied++;
+    }
+    await put(from ? join(from, BUN_NAME) : src.bunPath, BUN_NAME);
     if (src.codexHook) {
-      // Always a copy: the office's own file is 0700, and a hard link would
-      // share that mode, which the member cannot run. 0755 as the other
-      // executables here; the share (2750) keeps other users out.
+      // 0755 as the other executables here; the share (2750) keeps other
+      // users out.
       await makeDir(join(tmp, dirname(CODEX_HOOK_REL)));
-      const hook = join(tmp, CODEX_HOOK_REL);
-      await fsp.copyFile(src.codexHook.path, hook, constants.COPYFILE_EXCL);
-      await fsp.chmod(hook, 0o755);
+      await put(
+        from ? join(from, CODEX_HOOK_REL) : src.codexHook.path,
+        CODEX_HOOK_REL,
+      );
     }
     const made = new Set<string>([tmp]);
     const ensure = async (path: string) => {
@@ -512,11 +626,10 @@ async function installNow(
       await makeDir(path);
       made.add(path);
     };
-    const modules = join(tmp, "node_modules");
     for (const entry of src.manifest) {
-      const dst = join(modules, entry.rel);
-      await ensure(dirname(dst));
-      await place(join(src.modules, entry.rel), dst, fs);
+      const rel = join("node_modules", entry.rel);
+      await ensure(dirname(join(tmp, rel)));
+      await put(from ? join(from, rel) : join(src.modules, entry.rel), rel);
     }
     await fsp.chmod(tmp, 0o755);
     await fsp.rename(tmp, dir);
@@ -524,8 +637,7 @@ async function installNow(
     await fsp.rm(tmp, { recursive: true, force: true }).catch(() => {});
     throw error;
   }
-  await pointCurrent(runtime, src.hash);
-  return { hash: src.hash, dir, written: true };
+  return placed;
 }
 
 // runtime/current -> <hash>, switched by a rename.

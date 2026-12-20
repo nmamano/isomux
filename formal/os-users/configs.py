@@ -32,7 +32,7 @@ cfgs = [
  ('MCEnvMisroute', 'Mutant: no env tag; an env built for a member reaches another member\'s host.', dict(EnvTag='FALSE'), 'NoForeignExec'),
  ('MCKillAsOffice', 'Mutant: the office signals a pid that a runner sent, itself.', dict(KillThroughRunner='FALSE'), 'NoForeignSignal'),
  ('MCNoFence', 'Mutant: the office reads a path an isolated agent names.', dict(PathFence='FALSE'), 'NoForeignRead'),
- ('MCLinkWritable', 'Mutant: the runtime links a world-writable code file.', dict(SafeLink='FALSE'), 'NoForeignWrite'),
+ ('MCLinkWritable', 'Mutant: the runtime links the code file, which a package manager can make world-writable later.', dict(SafeLink='FALSE'), 'NoForeignWrite'),
  ('MCHomeOx', 'The office home is o+x; the trusted checks refuse every member user.', dict(HomeOtherSearch='TRUE'), ISO),
  ('MCHomeOxNoCheck', 'Mutant: MCHomeOx without the trusted checks.', dict(HomeOtherSearch='TRUE', TrustedChecks='FALSE'), 'NoForeignRead'),
  ('MCOfficeGroup', 'uA is in the office user\'s group, and the office home is 0750; the trusted checks refuse uA.', dict(ExtraGroups='<- MCExtraOfficeGroup'), ISO),

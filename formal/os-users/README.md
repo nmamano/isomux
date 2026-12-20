@@ -18,7 +18,7 @@ It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/
 
 - **Users.** root, the office user `O`, and the member users `uA` and `uB`. Each has a primary group and other groups (`PrimaryGid`, `ExtraGroups`).
 - **Members.** `mA` and `mB`. Each runs as the office user, as its own user (isolated), or is removed. A member that runs as the office user is not an attacker: the office user acts as anything (design, section 5).
-- **Objects.** The office home, `STATE_ROOT`, a world-readable file in the office home, a code file; per member user its home, its share (`/var/lib/isomux-share/<user>`), an upload in the share, the OpenCode authority socket, the runtime (a copy, or a hard link of the code file), the run dir `/run/isomux-runner-<user>` and `runner.sock`. Each has an owner, a group and mode bits as the code sets them; a read or a write needs search on the parent (K1).
+- **Objects.** The office home, `STATE_ROOT`, a world-readable file in the office home, a code file; per member user its home, its share (`/var/lib/isomux-share/<user>`), an upload in the share, the OpenCode authority socket, the runtime (the office's copy, or a hard link of another member user's share copy, which keeps that share's group; any share may be the source), the run dir `/run/isomux-runner-<user>` and `runner.sock`. Each has an owner, a group and mode bits as the code sets them; a read or a write needs search on the parent (K1).
 - **Processes.** A uid, whose code it runs (a member, or the office), its cgroup (the runner unit, the user manager, a login session, cron/atd, the office unit), and a fork bit that tells a forked process from its parent.
 - **The attacker.** Every process that runs the code of an isolated or a removed member in `Attackers` (`mA`; `mB` in the G1 models). The other member is the victim: its agents run, and its code does not act. It reads and writes what the kernel lets its uid, reads the env of and signals a process of the same uid, plants a crontab, an `at` job, an SSH key or a user unit, forks out of its process group, replaces `runner.sock` in its own run dir, connects to another user's runner or authority socket, becomes root when its user can, and asks the office for the reach that `member-reach.ts` refuses.
 - **The office.** `hostFor` (`server/member-hosts.ts`): no record, the office user; a record and a connected runner, the runner; else not ready. The env tag, the path fence, kills through the runner, the runtime link rule, the trusted checks at go-on and connect, and member removal.
@@ -48,7 +48,7 @@ The model takes these as given. Where a box may differ, the model has a flag, an
 - **K1.** Discretionary access control: owner, group and other bits, and search on each parent folder. Root passes every check. POSIX ACLs are left out: the office sets none on these objects, and a member who adds one widens only their own objects.
 - **K2.** `/`, `/home`, `/run`, `/var/lib` and `/var/lib/isomux-share` are root-owned with no group or other write, so no member user makes or renames an entry there. The share's parent is checked at each connect (`member-share-check.ts`).
 - **K3.** A process signals, ptraces or reads `/proc/<pid>/environ` of a process only with the same uid, or as root. The model gives the attacker all three for every process of its uid (no Yama, no `hidepid`).
-- **K4.** A hard link shares the inode, so its owner and mode. `fs.protected_hardlinks=1`, so a member cannot link a file it cannot write.
+- **K4.** A hard link shares the inode, so its owner, group and mode. `fs.protected_hardlinks=1`, so a member cannot link a file it cannot write. The runtime never links the code file: a package manager can widen the mode of the code file's inode later, in place (bun gives its cache inode group write again). So a runtime file stays at the mode the office gave its copy. A linked runtime file keeps the group of the share that copied it. That member's user can read the file but cannot reach it through the other share (no search there), and the file holds only engine bytes.
 - **K5.** Stopping or restarting a unit kills its whole cgroup and removes its `RuntimeDirectory`. A process can leave its process group (`setsid`), not its cgroup.
 - **K6.** No setuid path to root for a member user other than sudo or a privileged group (`rootCapable`). `NoNewPrivileges` in the runner unit keeps its processes from gaining root through sudo; a process of the user that started elsewhere (cron, a login, its user manager) can.
 - **K7.** cron, atd, sshd and `user@.service` run the PAM account check, which refuses an expired account (`usermod --expiredate 1`). A locked password alone does not stop them.
@@ -85,7 +85,7 @@ Other assumptions:
 | `MCEnvMisroute`               | Mutant: no env tag.                                                                                                                                            | Breaks `NoForeignExec`.                                                                                                                                 |
 | `MCKillAsOffice`              | Mutant: the office signals a runner-sent pid itself.                                                                                                           | Breaks `NoForeignSignal`.                                                                                                                               |
 | `MCNoFence`                   | Mutant: the office reads a path an isolated agent names.                                                                                                       | Breaks `NoForeignRead`.                                                                                                                                 |
-| `MCLinkWritable`              | Mutant: the runtime links a world-writable code file.                                                                                                          | Breaks `NoForeignWrite`.                                                                                                                                |
+| `MCLinkWritable`              | Mutant: the runtime links the code file, which a package manager can make world-writable later.                                                                | Breaks `NoForeignWrite`.                                                                                                                                |
 | `MCNoReach`                   | Mutant: an isolated member reaches an office-user agent.                                                                                                       | Breaks `NoForeignExec`.                                                                                                                                 |
 | `MCNoFolderRule`              | Mutant: a moved agent keeps a folder of the old member's user.                                                                                                 | Breaks `NoForeignExec`.                                                                                                                                 |
 | `MCRemoveWithRecord`          | Mutant: a member with an OS user can be removed.                                                                                                               | Breaks `RemovedRunsNothing`.                                                                                                                            |
@@ -107,25 +107,25 @@ Other assumptions:
 | `MCRescue`                    | Lockdown and unlock, with a root command that may die part way.                                                                                                | Holds.                                                                                                                                                  |
 | `MCRescueUnlockAll`           | Mutant: unlock lingers every member user.                                                                                                                      | Breaks `RescueNeverWidens`.                                                                                                                             |
 
-Results, 4 TLC workers on a desktop box, 2026-12-05 (task 7db754d2). A green model's distinct states and time; a red model stops at its first violation, and the states column shows the trace length.
+Results, 4 TLC workers on a desktop box, 2026-12-19 (task fda8694b). A green model's distinct states and time; a red model stops at its first violation, and the states column shows the trace length.
 
 | Model                  | Distinct states | Time     |
 | ---------------------- | --------------- | -------- |
-| `MCCode`               | 627,328         | 1.6 min  |
+| `MCCode`               | 627,328         | 1.5 min  |
 | `MCOfficeMember`       | 75,648          | 8 s      |
-| `MCShared`             | 231,552         | 26 s     |
-| `MCEnableNew`          | 1,178,880       | 3.1 min  |
-| `MCEnableReopen`       | 713,152         | 1.7 min  |
-| `MCEnableExisting`     | 808,192         | 1.8 min  |
-| `MCEnableResume`       | 391,552         | 47 s     |
+| `MCShared`             | 231,552         | 24 s     |
+| `MCEnableNew`          | 1,909,248       | 5.1 min  |
+| `MCEnableReopen`       | 793,984         | 1.9 min  |
+| `MCEnableExisting`     | 921,088         | 2.0 min  |
+| `MCEnableResume`       | 391,552         | 4.3 min  |
 | `MCHomeOx`             | 4               | 0 s      |
 | `MCOfficeGroup`        | 76              | 0 s      |
-| `MCClose`              | 627,328         | 1.5 min  |
-| `MCReopenOther`        | 75,776          | 8 s      |
-| `MCRootGrant`          | 104,576         | 11 s     |
-| `MCAdoptedSharedGroup` | 1,023,616       | 2.7 min  |
+| `MCClose`              | 627,328         | 1.6 min  |
+| `MCReopenOther`        | 75,776          | 7 s      |
+| `MCRootGrant`          | 104,576         | 10 s     |
+| `MCAdoptedSharedGroup` | 1,412,224       | 3.9 min  |
 | `MCSharedGroupBroker`  | 1,080           | 0 s      |
-| `MCRescue`             | 12,054,656      | 24.2 min |
+| `MCRescue`             | 12,054,656      | 27.2 min |
 
 Trace lengths of the red models: `MCFallback` 3, `MCRunnerNoPeer` 2, `MCEnvMisroute` 2, `MCKillAsOffice` 3, `MCNoFence` 2, `MCLinkWritable` 2, `MCHomeOxNoCheck` 2, `MCOfficeGroupNoCheck` 2, `MCNoReach` 2, `MCNoFolderRule` 2, `MCRemoveWithRecord` 2, `MCCloseAtomic` 14, `MCCloseFixedLoop` 19, `MCReopenOtherNoCheck` 25, `MCReopenProc` 26, `MCReopenSignal` 26, `MCRootGrantLate` 17, `MCAdoptedRoot` 5, `MCAdoptedSharedGroupNoCheck` 2, `MCBrokerNoPeer` 2, `MCLockdown` 7, `MCRescueUnlockAll` 14. Every witness is reachable.
 
@@ -141,7 +141,7 @@ Trace lengths of the red models: `MCFallback` 3, `MCRunnerNoPeer` 2, `MCEnvMisro
 
 **H3, expected before the first run** (Isomux Reviewer 1 asked for it in writing): `MCLockdown` breaks `LockdownStopsMemberCode`. `lockdown --stop` stops the office, its leftovers and each member user's `user@`, not the `isomux-member-runner@` units. The office's stop ends each runner connection's process group, so an agent process that left its group (a fork with `setsid`) keeps running in the runner unit, and a cron job outside the user slice keeps running too. The design calls the stop of a member's apps best effort; the probe is not a task property.
 
-Witnesses (each must be reachable). In its own model: `W_EnableNew`, `W_EnableReopen`, `W_EnableExisting`, `W_EnableResume` (that kind of enable passes go-on, in `MCEnable<kind>`), `W_PrivateGroupRefused` (in `MCAdoptedSharedGroup`), `W_ReopenRefused` (in `MCReopenOther`), `W_KillLoopScans` (in `MCCloseFixedLoop`: the code has no kill loop). In `MCWitness`: `W_AgentRuns`, `W_Fork`, `W_FakeEnv` (the member's own listener at `runner.sock` gets its env), `W_BrokerOwn` (an agent uses its own user's broker), `W_RunnerRefused`, `W_NotReady`, `W_CronFired`, `W_SshLogin`, `W_UserUnitFired`, `W_DisableDone`, `W_ReEnabled`, `W_Removed`, `W_RootCheckRefused`, `W_LockedStopped`, `W_Unlocked`.
+Witnesses (each must be reachable). In its own model: `W_EnableNew`, `W_EnableReopen`, `W_EnableExisting`, `W_EnableResume` (that kind of enable passes go-on, in `MCEnable<kind>`), `W_PrivateGroupRefused` (in `MCAdoptedSharedGroup`), `W_ReopenRefused` (in `MCReopenOther`), `W_KillLoopScans` (in `MCCloseFixedLoop`: the code has no kill loop). In `MCWitness`: `W_AgentRuns`, `W_Fork`, `W_FakeEnv` (the member's own listener at `runner.sock` gets its env), `W_BrokerOwn` (an agent uses its own user's broker), `W_RunnerRefused`, `W_NotReady`, `W_RuntimeLinked` (a runtime links another share's copy), `W_LinkOutlivesSource` (the link stays after the source share is gone), `W_CronFired`, `W_SshLogin`, `W_UserUnitFired`, `W_DisableDone`, `W_ReEnabled`, `W_Removed`, `W_RootCheckRefused`, `W_LockedStopped`, `W_Unlocked`.
 
 ## What it proves
 

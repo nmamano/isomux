@@ -101,7 +101,7 @@ CONSTANTS
     EnvTag,          \* an env built for a member goes only to its host
     KillThroughRunner, \* a pid a runner sends is signalled through the runner
     PathFence,       \* a path an isolated agent names is read through its host
-    SafeLink,        \* the runtime links only a source without group/other write
+    SafeLink,        \* the runtime links only another share's copy, never the code file
     TrustedChecks,   \* trusted-checks.ts at go-on and at each connect
     PrivateGroupCheck, \* the member's primary group has no other user (check_existing_user, trusted checks)
     ReachRules,      \* member-reach.ts: no terminal on, spawn of, or folder of an office agent
@@ -136,7 +136,9 @@ VARIABLES
     shareExists, envFile, linger, lingerBefore, mgrUp,
     unitOn,       \* uid -> the runner unit is enabled
     unitUp,       \* uid -> the runner listens (and its run dir exists)
-    linked,       \* uid -> the share's runtime is a hard link of the code file
+    linkSrc,      \* uid -> "none": the share's runtime is the office's copy;
+                  \* a member user: a hard link of that user's share copy,
+                  \* whose group it keeps; "code": a link of the code file
     fake,         \* uid -> the member whose process replaced runner.sock, or "none"
     planted,      \* triggers: [uid, kind, ctl]
     homeData,     \* uid -> the members whose files are in its home
@@ -156,7 +158,7 @@ VARIABLES
 
 vars == <<procs, mode, record, everUid, userExists, expired, made, adopted,
           rootCapable, rcAllowed, shareExists, envFile, linger, lingerBefore,
-          mgrUp, unitOn, unitUp, linked, fake, planted, homeData, rootPc,
+          mgrUp, unitOn, unitUp, linkSrc, fake, planted, homeData, rootPc,
           killScan, scanning, killRound, rootRuns, closed, serverUp, locked,
           lockPc, lockRecord, lockRuns, rootGranted, learned, wrote, signaled,
           rcStart, widened, seen>>
@@ -199,17 +201,20 @@ Parent(o) ==
 CodeMode == [u |-> RW, g |-> IF CodeWorldWritable THEN RW ELSE {"r"},
              o |-> IF CodeWorldWritable THEN RW ELSE {"r"}]
 
-\* A linked runtime file is the code file's inode: its owner and mode (K4).
+\* A runtime file is the office's: its own copy, a link of another share's
+\* copy, or (the mutant) a link of the code file (K4).
 Owner(o) ==
     CASE o[1] \in {"home", "rundir", "sock"} -> o[2]
-      [] o[1] = "runtime" /\ ~linked[o[2]] -> "O"
       [] OTHER -> "O"
 
 \* make_share: the share's group is the user's primary group (SHARE_GROUP),
 \* and the setgid share passes it to what the office writes in it.
 ShareGid(u) == CASE SHARE_GROUP = "primary" -> PrimaryGid[u]
+\* A link keeps the inode's group: the code file's (the office's), or the
+\* group of the share that copied it.
 Group(o) ==
-    IF o[2] = "O" \/ (o[1] = "runtime" /\ linked[o[2]]) THEN PrimaryGid["O"]
+    IF o[2] = "O" \/ (o[1] = "runtime" /\ linkSrc[o[2]] = "code") THEN PrimaryGid["O"]
+    ELSE IF o[1] = "runtime" /\ linkSrc[o[2]] \in MemberUids THEN ShareGid(linkSrc[o[2]])
     ELSE IF o[1] \in {"share", "upload", "authSock", "runtime"} THEN ShareGid(o[2])
     ELSE PrimaryGid[o[2]]
 
@@ -224,8 +229,10 @@ Mode(o) ==
       [] o[1] = "share" -> ModeOf(SHARE_MODE)
       [] o[1] = "upload" -> [u |-> RW, g |-> {"r"}, o |-> {}]
       [] o[1] = "authSock" -> [u |-> RW, g |-> RW, o |-> {}]
+      \* The copy is 0755 or 0644 (member-runtime.ts place), so is a link of
+      \* it: 0755 here, the wider of the two.
       [] o[1] = "runtime" ->
-            IF linked[o[2]] THEN CodeMode ELSE [u |-> RWX, g |-> RX, o |-> {}]
+            IF linkSrc[o[2]] = "code" THEN CodeMode ELSE [u |-> RWX, g |-> RX, o |-> RX]
       [] o[1] = "rundir" -> ModeOf(UNIT_RUNTIME_DIR_MODE)
       [] o[1] = "sock" -> ModeOf(UNIT_SOCKET_MODE)
 
@@ -281,9 +288,16 @@ ConnectOk(u) ==
     /\ TrustedChecks => TrustedOk(u)
     /\ PrivateGroupCheck => PrivateOk(u)
 
-\* The runtime install: a hard link only of a source with no group or
-\* other write (member-hosts.ts installMemberRuntime); else a copy.
-LinkNow == IF SafeLink THEN ~CodeWorldWritable ELSE TRUE
+\* The runtime install (member-runtime.ts installNow): the first install of
+\* the hash copies every file; a later one links the files of another share's
+\* runtime, which may itself be links of a third share's copy. Any share may
+\* be the source, also one not prepared yet (more behaviours). The mutant
+\* links the code file, whose mode a package manager may widen later.
+LinkSrcs(u) ==
+    IF SafeLink
+    THEN {"none"} \cup {IF linkSrc[v] \in MemberUids THEN linkSrc[v] ELSE v :
+                        v \in {w \in MemberUids \ {u} : shareExists[w]}}
+    ELSE {"code"}
 
 InitIso(m) ==
     /\ InitUser[m] \in MemberUids
@@ -309,7 +323,7 @@ Init ==
     /\ mgrUp = [u \in MemberUids |-> u \in InitUsed]
     /\ unitOn = [u \in MemberUids |-> u \in InitUsed]
     /\ unitUp = [u \in MemberUids |-> u \in InitUsed]
-    /\ linked = [u \in MemberUids |-> u \in InitUsed /\ LinkNow]
+    /\ linkSrc = [u \in MemberUids |-> IF u \in InitUsed /\ ~SafeLink THEN "code" ELSE "none"]
     /\ fake = [u \in MemberUids |-> "none"]
     /\ planted = {}
     /\ homeData = [u \in MemberUids |-> {m \in Members : InitIso(m) /\ InitUser[m] = u}]
@@ -374,7 +388,7 @@ ForeignProc(who, q) == Counts(who) /\ (q.uid \notin everUid[who] \/ q.ctl \notin
 AttackerKeeps ==
     UNCHANGED <<mode, record, everUid, userExists, expired, made, adopted,
                 rootCapable, rcAllowed, shareExists, envFile, linger,
-                lingerBefore, mgrUp, unitOn, unitUp, linked, homeData, rootPc,
+                lingerBefore, mgrUp, unitOn, unitUp, linkSrc, homeData, rootPc,
                 killScan, scanning, killRound, rootRuns, closed, serverUp,
                 locked, lockPc, lockRecord, lockRuns, rootGranted, widened>>
 
@@ -587,7 +601,7 @@ SpawnMisrouted(m) ==
 DaemonKeeps ==
     UNCHANGED <<mode, record, everUid, userExists, expired, made, adopted,
                 rootCapable, rcAllowed, shareExists, envFile, linger,
-                lingerBefore, unitOn, linked, planted, homeData, rootPc,
+                lingerBefore, unitOn, linkSrc, planted, homeData, rootPc,
                 killScan, scanning, killRound, rootRuns, closed, serverUp,
                 locked, lockPc, lockRecord, lockRuns, rootGranted, learned,
                 wrote, signaled, widened, seen>>
@@ -658,7 +672,7 @@ RootGrant ==
     /\ rootGranted' = TRUE
     /\ UNCHANGED <<procs, mode, record, everUid, userExists, expired, made,
                    adopted, rcAllowed, shareExists, envFile, linger,
-                   lingerBefore, mgrUp, unitOn, unitUp, linked, fake, planted,
+                   lingerBefore, mgrUp, unitOn, unitUp, linkSrc, fake, planted,
                    homeData, rootPc, killScan, scanning, killRound, rootRuns,
                    closed, serverUp, locked, lockPc, lockRecord, lockRuns,
                    learned, wrote, signaled, rcStart, widened, seen>>
@@ -678,7 +692,7 @@ Remove(m) ==
     /\ procs' = KillWhere(LAMBDA p : p.uid = "O" /\ p.ctl = m)
     /\ UNCHANGED <<record, everUid, userExists, expired, made, adopted,
                    rootCapable, rcAllowed, shareExists, envFile, linger,
-                   lingerBefore, mgrUp, unitOn, unitUp, linked, fake, planted,
+                   lingerBefore, mgrUp, unitOn, unitUp, linkSrc, fake, planted,
                    homeData, rootPc, killScan, scanning, killRound, rootRuns,
                    closed, serverUp, locked, lockPc, lockRecord, lockRuns,
                    rootGranted, learned, wrote, signaled, rcStart, widened, seen>>
@@ -742,7 +756,7 @@ RootRefuse ==
     /\ seen' = seen \cup {"reopenRefused"}
     /\ UNCHANGED <<procs, mode, record, everUid, userExists, expired, made,
                    adopted, rootCapable, rcAllowed, shareExists, envFile,
-                   linger, lingerBefore, mgrUp, unitOn, unitUp, linked, fake,
+                   linger, lingerBefore, mgrUp, unitOn, unitUp, linkSrc, fake,
                    planted, homeData, rootPc, killScan, scanning, killRound,
                    closed, serverUp, locked, lockPc, lockRecord, lockRuns,
                    rootGranted, learned, wrote, signaled, rcStart, widened>>
@@ -751,7 +765,7 @@ RootStart ==
     /\ \E m \in Members : StartDisable(m) \/ StartEnable(m)
     /\ UNCHANGED <<procs, mode, record, everUid, userExists, expired, made,
                    adopted, rootCapable, rcAllowed, shareExists, envFile,
-                   linger, lingerBefore, mgrUp, unitOn, unitUp, linked, fake,
+                   linger, lingerBefore, mgrUp, unitOn, unitUp, linkSrc, fake,
                    planted, homeData, killScan, scanning, killRound, serverUp,
                    locked, lockPc, lockRecord, lockRuns, rootGranted, learned,
                    wrote, signaled, rcStart, widened, seen>>
@@ -772,7 +786,7 @@ M == rootPc.m
 \* changes; the rest stay.
 RootVars == <<procs, mode, record, everUid, userExists, expired, made,
               adopted, rcAllowed, shareExists, envFile, linger, lingerBefore,
-              mgrUp, unitOn, unitUp, linked, fake, planted, homeData,
+              mgrUp, unitOn, unitUp, linkSrc, fake, planted, homeData,
               killScan, scanning, killRound, rcStart, seen>>
 
 Set(f, v) == [f EXCEPT ![U] = v]
@@ -800,7 +814,7 @@ Undo ==
             /\ planted' = {t \in planted : ~(t.uid = U /\ t.kind \in {"cron", "at"})}
             /\ envFile' = Set(envFile, FALSE)
             /\ shareExists' = Set(shareExists, FALSE)
-            /\ linked' = Set(linked, FALSE)
+            /\ linkSrc' = Set(linkSrc, "none")
             /\ expired' = Set(expired, TRUE)
             /\ UNCHANGED <<userExists, made, adopted, homeData>>
        ELSE IF rootPc.kind = "new"
@@ -812,7 +826,7 @@ Undo ==
             /\ procs' = KillWhere(LAMBDA p : p.uid = U)
             /\ envFile' = Set(envFile, FALSE)
             /\ shareExists' = Set(shareExists, FALSE)
-            /\ linked' = Set(linked, FALSE)
+            /\ linkSrc' = Set(linkSrc, "none")
             /\ userExists' = Set(userExists, FALSE)
             /\ made' = Set(made, FALSE)
             /\ homeData' = Set(homeData, {})
@@ -829,11 +843,11 @@ Undo ==
                           (stop /\ p.cg = "mgr")))
             /\ envFile' = Set(envFile, FALSE)
             /\ shareExists' = Set(shareExists, FALSE)
-            /\ linked' = Set(linked, FALSE)
+            /\ linkSrc' = Set(linkSrc, "none")
             /\ adopted' = Set(adopted, FALSE)
             /\ UNCHANGED <<expired, userExists, made, planted, homeData>>
        ELSE UNCHANGED <<unitOn, unitUp, fake, linger, mgrUp, procs, envFile,
-                        shareExists, linked, expired, userExists, made,
+                        shareExists, linkSrc, expired, userExists, made,
                         adopted, planted, homeData>>
 
 \* The user manager of u as a process record, for the kill loop's scan.
@@ -852,7 +866,7 @@ RootStep ==
               /\ Advance
               /\ UNCHANGED <<procs, mode, record, everUid, adopted, rcAllowed,
                              shareExists, envFile, linger, lingerBefore, mgrUp,
-                             unitOn, unitUp, linked, fake, planted, killScan,
+                             unitOn, unitUp, linkSrc, fake, planted, killScan,
                              scanning, killRound, rcStart, seen>>
          [] Step \in {"home-close", "made-mark"} ->
               /\ Advance
@@ -863,14 +877,14 @@ RootStep ==
               /\ Advance
               /\ UNCHANGED <<procs, mode, record, everUid, userExists, expired,
                              made, rcAllowed, shareExists, envFile, linger,
-                             mgrUp, unitOn, unitUp, linked, fake, planted,
+                             mgrUp, unitOn, unitUp, linkSrc, fake, planted,
                              homeData, killScan, scanning, killRound, rcStart, seen>>
          [] Step = "unexpire" ->
               /\ expired' = Set(expired, FALSE)
               /\ Advance
               /\ UNCHANGED <<procs, mode, record, everUid, userExists, made,
                              adopted, rcAllowed, shareExists, envFile, linger,
-                             lingerBefore, mgrUp, unitOn, unitUp, linked, fake,
+                             lingerBefore, mgrUp, unitOn, unitUp, linkSrc, fake,
                              planted, homeData, killScan, scanning, killRound,
                              rcStart, seen>>
          [] Step = "share" ->
@@ -878,11 +892,11 @@ RootStep ==
               /\ Advance
               /\ UNCHANGED <<procs, mode, record, everUid, userExists, expired,
                              made, adopted, rcAllowed, envFile, linger,
-                             lingerBefore, mgrUp, unitOn, unitUp, linked, fake,
+                             lingerBefore, mgrUp, unitOn, unitUp, linkSrc, fake,
                              planted, homeData, killScan, scanning, killRound,
                              rcStart, seen>>
          [] Step = "prepare" ->
-              /\ linked' = Set(linked, LinkNow)
+              /\ \E src \in LinkSrcs(U) : linkSrc' = Set(linkSrc, src)
               /\ Advance
               /\ UNCHANGED <<procs, mode, record, everUid, userExists, expired,
                              made, adopted, rcAllowed, shareExists, envFile,
@@ -894,7 +908,7 @@ RootStep ==
               /\ Advance
               /\ UNCHANGED <<procs, mode, record, everUid, userExists, expired,
                              made, adopted, rcAllowed, shareExists, linger,
-                             lingerBefore, mgrUp, unitOn, unitUp, linked, fake,
+                             lingerBefore, mgrUp, unitOn, unitUp, linkSrc, fake,
                              planted, homeData, killScan, scanning, killRound,
                              rcStart, seen>>
          [] Step = "linger" ->
@@ -905,7 +919,7 @@ RootStep ==
               /\ Advance
               /\ UNCHANGED <<procs, mode, record, everUid, userExists, expired,
                              made, adopted, rcAllowed, shareExists, envFile,
-                             lingerBefore, unitOn, unitUp, linked, fake,
+                             lingerBefore, unitOn, unitUp, linkSrc, fake,
                              planted, homeData, killScan, scanning, killRound,
                              rcStart, seen>>
          [] Step = "unit-start" ->
@@ -914,7 +928,7 @@ RootStep ==
               /\ Advance
               /\ UNCHANGED <<procs, mode, record, everUid, userExists, expired,
                              made, adopted, rcAllowed, shareExists, envFile,
-                             linger, lingerBefore, mgrUp, linked, fake,
+                             linger, lingerBefore, mgrUp, linkSrc, fake,
                              planted, homeData, killScan, scanning, killRound,
                              rcStart, seen>>
          [] Step = "root-check" ->
@@ -926,7 +940,7 @@ RootStep ==
                    /\ UNCHANGED <<procs, mode, record, everUid, userExists,
                                   expired, made, adopted, shareExists, envFile,
                                   linger, lingerBefore, mgrUp, unitOn, unitUp,
-                                  linked, fake, planted, homeData, killScan,
+                                  linkSrc, fake, planted, homeData, killScan,
                                   scanning, killRound, rcStart, seen>>
               ELSE IF rootCapable[U] /\ ~(rootPc.kind = "resume" /\ adopted[U])
               THEN /\ seen' = seen \cup {"rootCheckRefused"}
@@ -950,7 +964,7 @@ RootStep ==
                    /\ Advance
                    /\ UNCHANGED <<userExists, expired, made, adopted, rcAllowed,
                                   shareExists, envFile, linger, lingerBefore,
-                                  mgrUp, unitOn, unitUp, linked, fake, planted,
+                                  mgrUp, unitOn, unitUp, linkSrc, fake, planted,
                                   killScan, scanning, killRound, rcStart>>
               ELSE /\ seen' = seen \cup {"goOnRefused"}
                                  \cup (IF PrivateGroupCheck /\ ~PrivateOk(U)
@@ -969,7 +983,7 @@ RootStep ==
               /\ Advance
               /\ UNCHANGED <<everUid, userExists, expired, made, adopted,
                              rcAllowed, shareExists, envFile, linger,
-                             lingerBefore, mgrUp, unitOn, unitUp, linked, fake,
+                             lingerBefore, mgrUp, unitOn, unitUp, linkSrc, fake,
                              planted, homeData, killScan, scanning, killRound,
                              rcStart, seen>>
          [] Step = "unit-stop" ->
@@ -982,7 +996,7 @@ RootStep ==
               /\ Advance
               /\ UNCHANGED <<mode, record, everUid, userExists, expired, made,
                              adopted, rcAllowed, shareExists, envFile, linger,
-                             lingerBefore, mgrUp, linked, planted, homeData,
+                             lingerBefore, mgrUp, linkSrc, planted, homeData,
                              killScan, scanning, killRound, rcStart, seen>>
          [] Step = "terminate-user" ->
               \* loginctl terminate-user: the user's slice (K8).
@@ -991,7 +1005,7 @@ RootStep ==
               /\ Advance
               /\ UNCHANGED <<mode, record, everUid, userExists, expired, made,
                              adopted, rcAllowed, shareExists, envFile, linger,
-                             lingerBefore, unitOn, unitUp, linked, fake,
+                             lingerBefore, unitOn, unitUp, linkSrc, fake,
                              planted, homeData, killScan, scanning, killRound,
                              rcStart, seen>>
          [] Step \in {"disable-linger", "linger-restore"} ->
@@ -1005,7 +1019,7 @@ RootStep ==
                  /\ Advance
                  /\ UNCHANGED <<mode, record, everUid, userExists, expired,
                                 made, adopted, rcAllowed, shareExists, envFile,
-                                lingerBefore, unitOn, unitUp, linked, fake,
+                                lingerBefore, unitOn, unitUp, linkSrc, fake,
                                 planted, homeData, killScan, scanning,
                                 killRound, rcStart, seen>>
          [] Step = "kill-loop" ->
@@ -1028,7 +1042,7 @@ RootStep ==
                    /\ UNCHANGED <<mode, record, everUid, userExists, expired,
                                   made, adopted, rcAllowed, shareExists,
                                   envFile, linger, lingerBefore, unitOn,
-                                  unitUp, linked, fake, planted, homeData,
+                                  unitUp, linkSrc, fake, planted, homeData,
                                   rcStart, seen>>
               ELSE IF mine = {}
               THEN /\ killRound' = 0
@@ -1036,7 +1050,7 @@ RootStep ==
                    /\ UNCHANGED <<procs, mode, record, everUid, userExists,
                                   expired, made, adopted, rcAllowed,
                                   shareExists, envFile, linger, lingerBefore,
-                                  mgrUp, unitOn, unitUp, linked, fake, planted,
+                                  mgrUp, unitOn, unitUp, linkSrc, fake, planted,
                                   homeData, killScan, scanning, rcStart, seen>>
               ELSE IF NonAtomicPkill
               THEN /\ killScan' = mine
@@ -1044,7 +1058,7 @@ RootStep ==
                    /\ UNCHANGED <<procs, mode, record, everUid, userExists,
                                   expired, made, adopted, rcAllowed,
                                   shareExists, envFile, linger, lingerBefore,
-                                  mgrUp, unitOn, unitUp, linked, fake, planted,
+                                  mgrUp, unitOn, unitUp, linkSrc, fake, planted,
                                   homeData, killRound, rcStart, seen, rootPc,
                                   closed>>
               ELSE /\ KillAllOf
@@ -1054,7 +1068,7 @@ RootStep ==
                    /\ UNCHANGED <<mode, record, everUid, userExists, expired,
                                   made, adopted, rcAllowed, shareExists,
                                   envFile, linger, lingerBefore, unitOn,
-                                  unitUp, linked, fake, planted, homeData,
+                                  unitUp, linkSrc, fake, planted, homeData,
                                   killScan, scanning, rcStart, seen>>
          [] Step = "kill-all" ->
               \* kill_all_of: kill -KILL -1 as the user: the kernel
@@ -1064,7 +1078,7 @@ RootStep ==
               /\ Advance
               /\ UNCHANGED <<mode, record, everUid, userExists, expired, made,
                              adopted, rcAllowed, shareExists, envFile, linger,
-                             lingerBefore, unitOn, unitUp, linked, fake,
+                             lingerBefore, unitOn, unitUp, linkSrc, fake,
                              planted, homeData, killScan, scanning, killRound,
                              rcStart, seen>>
          [] Step \in {"crontab-remove", "at-remove"} ->
@@ -1074,11 +1088,11 @@ RootStep ==
                  /\ UNCHANGED <<procs, mode, record, everUid, userExists,
                                 expired, made, adopted, rcAllowed, shareExists,
                                 envFile, linger, lingerBefore, mgrUp, unitOn,
-                                unitUp, linked, fake, homeData, killScan,
+                                unitUp, linkSrc, fake, homeData, killScan,
                                 scanning, killRound, rcStart, seen>>
          [] Step = "share-remove" ->
               /\ shareExists' = Set(shareExists, FALSE)
-              /\ linked' = Set(linked, FALSE)
+              /\ linkSrc' = Set(linkSrc, "none")
               /\ Advance
               /\ UNCHANGED <<procs, mode, record, everUid, userExists, expired,
                              made, adopted, rcAllowed, envFile, linger,
@@ -1093,7 +1107,7 @@ RootStep ==
               /\ Advance
               /\ UNCHANGED <<procs, mode, record, everUid, userExists, expired,
                              made, rcAllowed, shareExists, linger,
-                             lingerBefore, mgrUp, unitOn, unitUp, linked, fake,
+                             lingerBefore, mgrUp, unitOn, unitUp, linkSrc, fake,
                              planted, homeData, killScan, scanning, killRound,
                              rcStart, seen>>
          [] Step = "expire" ->
@@ -1102,7 +1116,7 @@ RootStep ==
               /\ Advance
               /\ UNCHANGED <<procs, mode, record, everUid, userExists, made,
                              adopted, rcAllowed, shareExists, envFile, linger,
-                             lingerBefore, mgrUp, unitOn, unitUp, linked, fake,
+                             lingerBefore, mgrUp, unitOn, unitUp, linkSrc, fake,
                              planted, homeData, killScan, scanning, killRound,
                              rcStart, seen>>
 
@@ -1116,7 +1130,7 @@ RootDies ==
     /\ killRound' = 0
     /\ UNCHANGED <<procs, mode, record, everUid, userExists, expired, made,
                    adopted, rootCapable, rcAllowed, shareExists, envFile,
-                   linger, lingerBefore, mgrUp, unitOn, unitUp, linked, fake,
+                   linger, lingerBefore, mgrUp, unitOn, unitUp, linkSrc, fake,
                    planted, homeData, rootRuns, closed, serverUp, locked,
                    lockPc, lockRecord, lockRuns, rootGranted, learned, wrote,
                    signaled, rcStart, widened, seen>>
@@ -1132,7 +1146,7 @@ LockStart ==
     /\ lockRuns' = 1
     /\ UNCHANGED <<procs, mode, record, everUid, userExists, expired, made,
                    adopted, rootCapable, rcAllowed, shareExists, envFile,
-                   linger, lingerBefore, mgrUp, unitOn, unitUp, linked, fake,
+                   linger, lingerBefore, mgrUp, unitOn, unitUp, linkSrc, fake,
                    planted, homeData, rootPc, killScan, scanning, killRound,
                    rootRuns, closed, serverUp, lockRecord, rootGranted,
                    learned, wrote, signaled, rcStart, widened, seen>>
@@ -1166,7 +1180,7 @@ LockStep ==
                  /\ UNCHANGED <<serverUp, linger, lockRecord>>
     /\ UNCHANGED <<mode, record, everUid, userExists, expired, made, adopted,
                    rootCapable, rcAllowed, shareExists, envFile, lingerBefore,
-                   unitOn, unitUp, linked, fake, planted, homeData, rootPc,
+                   unitOn, unitUp, linkSrc, fake, planted, homeData, rootPc,
                    killScan, scanning, killRound, rootRuns, closed, locked,
                    lockRuns, rootGranted, learned, wrote, signaled, rcStart,
                    widened, seen>>
@@ -1195,7 +1209,7 @@ UnlockStep ==
                    /\ UNCHANGED <<linger, mgrUp, widened, lockRecord>>
     /\ UNCHANGED <<mode, record, everUid, userExists, expired, made, adopted,
                    rootCapable, rcAllowed, shareExists, envFile, lingerBefore,
-                   unitOn, unitUp, linked, fake, planted, homeData, rootPc,
+                   unitOn, unitUp, linkSrc, fake, planted, homeData, rootPc,
                    killScan, scanning, killRound, rootRuns, closed, lockRuns,
                    rootGranted, learned, wrote, signaled, rcStart, seen>>
 
@@ -1220,7 +1234,7 @@ Spec == Init /\ [][Next]_vars
 NoForeignRead == \A e \in learned : e.what \in Allowed(e.who)
 
 \* ... never writes a file that the office, root or another member's user
-\* owns (a linked runtime file is the office's code file).
+\* owns (a linkSrc runtime file is the office's code file).
 NoForeignWrite == \A e \in wrote : e.owner \in everUid[e.who]
 
 \* ... never signals (kill, ptrace) a process of root, the office or
@@ -1271,6 +1285,10 @@ W_FakeEnv == "fakeEnv" \notin seen
 W_BrokerOwn == "brokerOwn" \notin seen
 W_RunnerRefused == "runnerRefused" \notin seen
 W_NotReady == "notReady" \notin seen
+\* A runtime links another share's copy, and one outlives that share.
+W_RuntimeLinked == ~\E u \in MemberUids : linkSrc[u] \in MemberUids
+W_LinkOutlivesSource == ~\E u \in MemberUids :
+    linkSrc[u] \in MemberUids /\ shareExists[u] /\ ~shareExists[linkSrc[u]]
 W_CronFired == ~\E p \in procs : p.cg = "cron"
 W_SshLogin == ~\E p \in procs : p.cg = "sess" /\ p.uid \in MemberUids
 W_UserUnitFired == ~\E p \in procs : p.cg = "mgr"

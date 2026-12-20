@@ -116,7 +116,7 @@ models=(MCCode MCOfficeMember MCShared MCEnableNew MCEnableReopen MCEnableExisti
   MCCloseAtomic MCCloseFixedLoop MCReopenOther MCReopenOtherNoCheck
   MCReopenProc MCReopenSignal MCRootGrant MCRootGrantLate MCAdoptedRoot MCAdoptedSharedGroup
   MCAdoptedSharedGroupNoCheck MCSharedGroupBroker MCBrokerNoPeer MCLockdown MCRescue MCRescueUnlockAll)
-witnesses=(W_AgentRuns W_Fork W_FakeEnv W_BrokerOwn
+witnesses=(W_AgentRuns W_Fork W_FakeEnv W_BrokerOwn W_RuntimeLinked W_LinkOutlivesSource
   W_RunnerRefused W_NotReady W_CronFired W_SshLogin W_UserUnitFired
   W_DisableDone W_ReEnabled W_Removed W_RootCheckRefused W_KillLoopScans
   W_LockedStopped W_Unlocked W_EnableNew W_EnableReopen W_EnableExisting
