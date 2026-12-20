@@ -117,6 +117,17 @@ export function allow(): PolicyDecision {
   return ALLOW;
 }
 
+/** A line past a cap of the check (the find, xargs or walk budget, the
+ *  payload budget or the nesting depth): no check sees every command it
+ *  may run. Each cap is per tool call, so the fix is separate calls. */
+export function denyPastCap(): PolicyDecision {
+  return deny(
+    `BLOCKED by Isomux safety hooks\n\n` +
+      `Reason: This command is too long, or has too many nested levels, for Isomux to check every command it can run.\n\n` +
+      `Run it as several shorter commands, one per tool call.`,
+  );
+}
+
 // The way to the member a shell refusal names. "ask": an ask that holds the
 // command, which the member runs with one tap (task 0faacc4e). "none": the
 // reason says it, as for a read of secrets, whose output a run would give to

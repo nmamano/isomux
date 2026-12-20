@@ -45,6 +45,7 @@ import {
   allow,
   deny,
   denyMessage,
+  denyPastCap,
   isAtOrBelowStateRoot,
   policyCwd,
   type PolicyDecision,
@@ -1643,7 +1644,7 @@ function shellWriteFlow(
     // A find list is a command of its own, run in a child. The first
     // refusal stands: a later run would only name the same write again.
     const runs = takeFindRuns(candidate, runBudget);
-    if (!runs) decision = denyShellPath("{}", true);
+    if (!runs) decision = denyPastCap();
     else {
       for (const run of runs) {
         if (decision) break;
@@ -1667,7 +1668,7 @@ function shellWriteFlow(
     // Each run xargs makes is a command of its own, run where xargs runs.
     if (!decision) {
       const xargsRuns = takeXargsRuns(candidate, runBudget, variables);
-      if (!xargsRuns) decision = denyShellPath("{}", true);
+      if (!xargsRuns) decision = denyPastCap();
       else
         for (const words of xargsRuns) {
           if (decision) break;
@@ -2787,7 +2788,7 @@ function checkBashOnce(
   } catch (error) {
     // Nested past NESTING_CAP, or past the payload budget: no check sees
     // every command the line may run.
-    if (error instanceof TooDeep) return denyShellPath("{}", true);
+    if (error instanceof TooDeep) return denyPastCap();
     throw error;
   } finally {
     setEvaluationMemo(outer);
@@ -2900,10 +2901,10 @@ function checkBashCommand(
   if (typeof command !== "string" || !command) return allow();
 
   // Past the budget no check follows every find list, so refuse first.
-  if (findRunsPastCap(command)) return denyShellPath("{}", true);
+  if (findRunsPastCap(command)) return denyPastCap();
   // Past the wrapper or candidate budget no check sees every command the
   // line may run.
-  if (memo?.pastWalkCap) return denyShellPath("{}", true);
+  if (memo?.pastWalkCap) return denyPastCap();
 
   const protectedWrite = shellWriteDecision(command, cwd, shell);
   if (protectedWrite) return protectedWrite;
@@ -2989,7 +2990,7 @@ function checkBashCommand(
   // The checks above can build lists the first walk did not (an expanded
   // payload, for example), and each list has its own walk budgets. Read
   // the flag again so that no check order can let a cut walk through.
-  if (memo?.pastWalkCap) return denyShellPath("{}", true);
+  if (memo?.pastWalkCap) return denyPastCap();
   // Last, so that a check that reads the line gives its own reason first.
   const gitReason = commandLines(command).map(gitUnreadSetting).find(Boolean);
   if (gitReason) return denyMessage(gitReason, command);
