@@ -8,7 +8,7 @@ import { basename, isAbsolute } from "path";
 import { awkProgramEffects } from "./awk-script.ts";
 import { CURL_LONG_OPTIONS, CURL_VALUE_OPTIONS } from "./curl-options.ts";
 import { longReadings } from "./getopt.ts";
-import { AWK_COMMANDS, WRAPPERS } from "./shell-wrappers.ts";
+import { AWK_COMMANDS, SHELL_COMMANDS, WRAPPERS } from "./shell-wrappers.ts";
 import {
   longOptions,
   SED_LONG_OPTIONS,
@@ -31,6 +31,7 @@ import {
 import { expandWord } from "./safety-policy-expansion.ts";
 import { literalTilde } from "./safety-policy-quoting.ts";
 import {
+  WRITE_COMMANDS,
   writerCode,
   writerGrammar,
   writerReads,
@@ -451,25 +452,6 @@ export function remoteHostName(
     lines.length ? lines : (command.remoteShell ?? []),
   );
 }
-
-// Commands whose positional operands are write targets. Interpreters, text
-// processors, dd and truncate need command-specific handling in writeTargets:
-// their operands are programs, input files or option values, not destinations.
-export const WRITE_COMMANDS = [
-  "cp",
-  "mv",
-  "rm",
-  "mkdir",
-  "rmdir",
-  "touch",
-  "chmod",
-  "chown",
-  "tee",
-  "install",
-  "rsync",
-  "scp",
-  "ln",
-];
 
 /** Bash commands that read file contents. Every bare operand is a path. */
 const FILE_READ_COMMANDS = [
@@ -1831,25 +1813,9 @@ export function unlistedWriter(command: EffectiveCommand): boolean {
     OPTION_WRITERS.includes(name) ||
     writerGrammar(name) !== undefined ||
     Object.hasOwn(WRAPPERS, name) ||
-    SHELL_NAMES.includes(name)
+    SHELL_COMMANDS.includes(name)
   );
 }
-
-const SHELL_NAMES = [
-  "bash",
-  "sh",
-  "zsh",
-  "dash",
-  "ksh",
-  "ash",
-  "mksh",
-  "rbash",
-  "posh",
-  "yash",
-  "fish",
-  "csh",
-  "tcsh",
-];
 
 /** Where an unlisted call's words stand: each word's index in args
  *  (without redirects), the end of its options, and the script data an

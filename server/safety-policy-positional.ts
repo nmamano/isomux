@@ -8,7 +8,10 @@
  * the parameters stay unknown.
  */
 
-import { VARIABLE_VALUE_CAP } from "./safety-policy-expansion.ts";
+import {
+  DECLARATION_BUILTINS,
+  VARIABLE_VALUE_CAP,
+} from "./safety-policy-expansion.ts";
 import { literalTilde } from "./safety-policy-quoting.ts";
 import {
   CHECKED_SHELLS,
@@ -57,9 +60,6 @@ const UNFOLLOWED = [
   "coproc",
   "enable",
 ];
-
-// Declarations that may export a function to a child shell (-f with -x).
-const DECLARATIONS = ["export", "declare", "typeset", "local", "readonly"];
 
 // The function bash calls with a missing command's words.
 const NOT_FOUND_HANDLER = "command_not_found_handle";
@@ -213,7 +213,8 @@ export function linePositional(
         if (setExports(candidate.args)) exports = true;
       }
       if (
-        DECLARATIONS.includes(candidate.name) &&
+        // A declaration may export a function to a child shell (-f with -x).
+        DECLARATION_BUILTINS.includes(candidate.name) &&
         candidate.args.some((word) => /^[-+][A-Za-z]*f/.test(word.text))
       )
         exports = true;

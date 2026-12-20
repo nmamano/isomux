@@ -1,7 +1,21 @@
-/** Quiet-window benchmark for the standalone Codex safety hook. */
+/**
+ * Quiet-window benchmark for the standalone Codex safety hook.
+ *
+ * With `--from-logs <state root>` (for example ~/.isomux), it also replays
+ * the Bash commands agents ran in the last 4 days, from the office logs,
+ * through the policy, and reports the time per call. It prints numbers only,
+ * never a command: the commands can hold secrets.
+ */
 
-import { mkdtempSync, readFileSync, rmSync } from "fs";
-import { loadavg, tmpdir } from "os";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "fs";
+import { homedir, loadavg, tmpdir } from "os";
 import { join } from "path";
 import { evaluateProposedAction } from "../../safety-policy.ts";
 import { buildCodexSafetyHook } from "./safety-hook-build.ts";
@@ -53,6 +67,100 @@ async function runProcess(executablePath: string, payload: string) {
   return durationMs;
 }
 
+const REPLAY_DAYS = 4;
+
+type ReplayCall = { command: string; cwd: string };
+
+// The fields of an office log line the replay reads.
+type LogEntry = {
+  kind?: string;
+  content?: string;
+  timestamp?: number;
+  metadata?: { input?: { command?: unknown } };
+};
+
+// Each agent's folder by id, from the office's agents.json (rooms of agents).
+function agentFolders(stateRoot: string): Map<string, string> {
+  const folders = new Map<string, string>();
+  const file = join(stateRoot, "agents.json");
+  if (!existsSync(file)) return folders;
+  const rooms = JSON.parse(readFileSync(file, "utf8")) as {
+    agents?: { id: string; cwd?: string }[];
+  }[];
+  for (const room of rooms)
+    for (const agent of room.agents ?? [])
+      if (agent.cwd) folders.set(agent.id, agent.cwd);
+  return folders;
+}
+
+// The Bash commands of the last REPLAY_DAYS in the office logs, each with
+// its agent's folder (the home folder when the agent is gone).
+function loggedCalls(stateRoot: string): ReplayCall[] {
+  const since = Date.now() - REPLAY_DAYS * 24 * 60 * 60 * 1000;
+  const folders = agentFolders(stateRoot);
+  const logs = join(stateRoot, "logs");
+  const calls: ReplayCall[] = [];
+  for (const agent of readdirSync(logs)) {
+    const dir = join(logs, agent);
+    if (!statSync(dir).isDirectory()) continue;
+    for (const name of readdirSync(dir)) {
+      if (!/\.jsonl(\.gz)?$/.test(name)) continue;
+      const file = join(dir, name);
+      if (statSync(file).mtimeMs < since) continue;
+      const bytes = readFileSync(file);
+      const text = name.endsWith(".gz")
+        ? new TextDecoder().decode(Bun.gunzipSync(bytes))
+        : bytes.toString("utf8");
+      for (const line of text.split("\n")) {
+        if (!line.includes('"tool_call"')) continue;
+        let entry: LogEntry;
+        try {
+          entry = JSON.parse(line) as LogEntry;
+        } catch {
+          continue;
+        }
+        const command = entry.metadata?.input?.command;
+        if (
+          entry.kind !== "tool_call" ||
+          entry.content !== "Bash" ||
+          (entry.timestamp ?? 0) < since ||
+          typeof command !== "string"
+        )
+          continue;
+        calls.push({ command, cwd: folders.get(agent) ?? homedir() });
+      }
+    }
+  }
+  return calls;
+}
+
+// Two passes over the logged calls; the second is reported, so the first
+// warms the runtime. Numbers only.
+function replayLoggedCalls(stateRoot: string) {
+  const calls = loggedCalls(stateRoot);
+  if (calls.length === 0) throw new Error("benchmark found no logged calls");
+  let durations: number[] = [];
+  let denials = 0;
+  for (let pass = 0; pass < 2; pass++) {
+    durations = [];
+    denials = 0;
+    for (const call of calls) {
+      const started = performance.now();
+      const decision = evaluateProposedAction(
+        { kind: "shell", command: call.command },
+        { cwd: call.cwd },
+      );
+      durations.push(performance.now() - started);
+      if (decision.decision === "deny") denials++;
+    }
+  }
+  return {
+    definition: `in-process policy evaluation of each Bash call in the office logs of the last ${REPLAY_DAYS} days, second of two passes`,
+    denials,
+    ...distribution(durations),
+  };
+}
+
 function policyDurationMs() {
   const started = performance.now();
   const decision = evaluateProposedAction({
@@ -77,7 +185,7 @@ function sha256DurationMs(executablePath: string) {
   return durationMs;
 }
 
-export async function runSafetyHookBenchmark() {
+export async function runSafetyHookBenchmark(stateRoot?: string) {
   const root = mkdtempSync(join(tmpdir(), "isomux-safety-hook-benchmark-"));
   const keepArtifact = process.env.ISOMUX_BENCHMARK_KEEP === "1";
   try {
@@ -91,6 +199,7 @@ export async function runSafetyHookBenchmark() {
       hook_event_name: "PreToolUse",
       tool_name: "Bash",
       tool_input: { command: "git status --short" },
+      cwd: tmpdir(),
     });
 
     // Every sample starts a new process. "Pre-warmup" is the first series
@@ -149,6 +258,7 @@ export async function runSafetyHookBenchmark() {
         definition: "synchronous full executable read plus Bun SHA-256",
         ...distribution(fullFileSha256Ms),
       },
+      loggedCalls: stateRoot ? replayLoggedCalls(stateRoot) : undefined,
     };
   } finally {
     if (!keepArtifact) rmSync(root, { recursive: true, force: true });
@@ -156,5 +266,9 @@ export async function runSafetyHookBenchmark() {
 }
 
 if (import.meta.main) {
-  console.log(JSON.stringify(await runSafetyHookBenchmark(), null, 2));
+  const at = process.argv.indexOf("--from-logs");
+  const stateRoot = at === -1 ? undefined : process.argv[at + 1];
+  if (at !== -1 && !stateRoot)
+    throw new Error("--from-logs needs the office state root");
+  console.log(JSON.stringify(await runSafetyHookBenchmark(stateRoot), null, 2));
 }

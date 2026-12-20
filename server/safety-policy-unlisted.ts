@@ -1091,6 +1091,25 @@ function nameWord(node: WordsNode): ShellWord | undefined {
   );
 }
 
+// The operator of nodes[k], or null.
+function operatorAt(nodes: ShellSyntax[], k: number): string | null {
+  const node = nodes[k];
+  return node && "operator" in node ? node.operator : null;
+}
+
+// nodes[k] when it is a words node, or null.
+function wordsAt(nodes: ShellSyntax[], k: number): WordsNode | null {
+  const node = nodes[k];
+  return node && "words" in node ? node : null;
+}
+
+// Each words node, in substitutions too.
+function wordsNodes(list: ShellSyntax[]): WordsNode[] {
+  return list.flatMap((node) =>
+    "words" in node ? [node, ...node.substitutions.flatMap(wordsNodes)] : [],
+  );
+}
+
 /**
  * The calls of a line's own functions, and its array elements (task
  * 024ad5ad): each maps the words after the name to the name. A program
@@ -1107,14 +1126,6 @@ export function lineCalls(
   nodes: ShellSyntax[],
   into: WeakMap<ShellWord, string>,
 ): void {
-  const operator = (k: number) => {
-    const node = nodes[k];
-    return node && "operator" in node ? node.operator : null;
-  };
-  const words = (k: number) => {
-    const node = nodes[k];
-    return node && "words" in node ? node : null;
-  };
   const mark = (node: WordsNode, name: string) => {
     const at = node.words.indexOf(nameWord(node)!);
     for (const word of node.words.slice(at + 1)) into.set(word, name);
@@ -1125,26 +1136,21 @@ export function lineCalls(
     const last = node.words.at(-1)?.text ?? "";
     if (
       !/^[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=$/.test(last) ||
-      operator(k + 1) !== "("
+      operatorAt(nodes, k + 1) !== "("
     )
       return;
-    for (let j = k + 2; j < nodes.length && operator(j) !== ")"; j++) {
-      const element = words(j);
+    for (let j = k + 2; j < nodes.length && operatorAt(nodes, j) !== ")"; j++) {
+      const element = wordsAt(nodes, j);
       const first = element?.words[0];
       if (element && first) {
         for (const word of element.words) into.set(word, first.text);
       }
     }
   });
-  // Each words node, in substitutions too.
-  const every = (list: ShellSyntax[]): WordsNode[] =>
-    list.flatMap((node) =>
-      "words" in node ? [node, ...node.substitutions.flatMap(every)] : [],
-    );
   const defined = lineDefinitions(nodes);
   // A substitution's shell has the line's functions too.
   for (const found of defined ?? [])
-    for (const call of every(nodes.slice(found.end + 1)))
+    for (const call of wordsNodes(nodes.slice(found.end + 1)))
       if (literalText(nameWord(call)) === found.name) mark(call, found.name);
 }
 
@@ -1158,24 +1164,11 @@ export type LineDefinition = { name: string; at: number; end: number };
  * function in a way the check does not follow.
  */
 export function lineDefinitions(nodes: ShellSyntax[]): LineDefinition[] | null {
-  const operator = (k: number) => {
-    const node = nodes[k];
-    return node && "operator" in node ? node.operator : null;
-  };
-  const words = (k: number) => {
-    const node = nodes[k];
-    return node && "words" in node ? node : null;
-  };
-  // Each words node, in substitutions too.
-  const every = (list: ShellSyntax[]): WordsNode[] =>
-    list.flatMap((node) =>
-      "words" in node ? [node, ...node.substitutions.flatMap(every)] : [],
-    );
   const defined: LineDefinition[] = [];
   // A line that may remove or redefine a function through a command the
   // check reads as bash does (quotes removed, past runners such as builtin
   // and command), or through a command it cannot name, has no calls.
-  for (const node of every(nodes))
+  for (const node of wordsNodes(nodes))
     for (const candidate of commandCandidates(
       node.words.filter((word) => word.redirect !== "output"),
     ))
@@ -1210,23 +1203,24 @@ export function lineDefinitions(nodes: ShellSyntax[]): LineDefinition[] | null {
     }
     return count;
   };
-  nodes.forEach((_, k) => braceCount(words(k)));
+  nodes.forEach((_, k) => braceCount(wordsAt(nodes, k)));
   if (strayBrace) return null;
   // The body of a definition that starts at k: the index of its last
   // token, or -1.
   const bodyEnd = (k: number, open: number): number => {
-    if (operator(k) === "(") {
+    if (operatorAt(nodes, k) === "(") {
       let depth = 0;
       for (let j = k; j < nodes.length; j++) {
-        if (operator(j) === "(") depth++;
-        else if (operator(j) === ")" && --depth === 0) return j;
+        if (operatorAt(nodes, j) === "(") depth++;
+        else if (operatorAt(nodes, j) === ")" && --depth === 0) return j;
       }
       return -1;
     }
-    if (open === 0 && literalText(words(k)?.words[0]) !== "{") return -1;
+    if (open === 0 && literalText(wordsAt(nodes, k)?.words[0]) !== "{")
+      return -1;
     let depth = open;
     for (let j = k; j < nodes.length; j++) {
-      depth += braceCount(words(j));
+      depth += braceCount(wordsAt(nodes, j));
       if (depth <= 0) return depth === 0 ? j : -1;
     }
     return -1;
@@ -1234,9 +1228,10 @@ export function lineDefinitions(nodes: ShellSyntax[]): LineDefinition[] | null {
   // A definition that starts at node k, outside any group and after a ;
   // or a newline: its name and the index of its body's last token.
   const definition = (k: number): { name: string; end: number } | null => {
-    const node = words(k)!;
+    const node = wordsAt(nodes, k)!;
     const first = literalText(node.words[0]);
-    const parensAfter = operator(k + 1) === "(" && operator(k + 2) === ")";
+    const parensAfter =
+      operatorAt(nodes, k + 1) === "(" && operatorAt(nodes, k + 2) === ")";
     if (node.words.length === 1 && first !== null && parensAfter)
       return { name: first, end: bodyEnd(k + 3, 0) };
     const name = literalText(node.words[1]);
@@ -1254,7 +1249,7 @@ export function lineDefinitions(nodes: ShellSyntax[]): LineDefinition[] | null {
   let cases = 0;
   let before: string | null = null;
   for (let k = 0; k < nodes.length; k++) {
-    const op = operator(k);
+    const op = operatorAt(nodes, k);
     if (op !== null) {
       if (cases > 0 && (op === "(" || op === ")")) continue;
       if (op === "(") parens++;
@@ -1262,7 +1257,7 @@ export function lineDefinitions(nodes: ShellSyntax[]): LineDefinition[] | null {
       else if (parens === 0 && braces === 0) before = op;
       continue;
     }
-    for (const word of words(k)!.words) {
+    for (const word of wordsAt(nodes, k)!.words) {
       const text = literalText(word) ?? "";
       if (
         !COMMAND_KEYWORDS.includes(text) &&
@@ -1278,10 +1273,10 @@ export function lineDefinitions(nodes: ShellSyntax[]): LineDefinition[] | null {
       braces === 0 &&
       cases === 0 &&
       (before === null || before === ";" || before === "\n");
-    braces += braceCount(words(k));
+    braces += braceCount(wordsAt(nodes, k));
     const found = atTop ? definition(k) : null;
     if (!found || found.end === -1) continue;
-    const after = operator(found.end + 1);
+    const after = operatorAt(nodes, found.end + 1);
     if (
       found.end + 1 < nodes.length &&
       !(after === ";" || after === "\n" || after === "&&")

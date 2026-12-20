@@ -953,14 +953,7 @@ function gzipWrites(name: string, args: ShellWord[]): ShellWord[] {
     }
     if (named) out.push(withText(file, `${folder}*`, true));
     // The name without its suffix starts with the base name's stem.
-    const base = file.text.slice(slash + 1);
-    const unknownBase = [
-      ...(file.refs ?? []).map((ref) => ref.at),
-      ...(file.outputAt ?? []).map((output) => output.at),
-    ].some((at) => at > slash);
-    const cut = base.slice(1).search(/[._-]/);
-    const stem = unknownBase ? "" : cut === -1 ? base : base.slice(0, cut + 1);
-    out.push(withText(file, `${folder}${stem}*`, true));
+    out.push(stemWord(file));
     if (suffix && file.text.endsWith(suffix) && file.text !== suffix)
       out.push(withText(file, file.text.slice(0, -suffix.length)));
   }

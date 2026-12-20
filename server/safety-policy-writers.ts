@@ -74,30 +74,37 @@ export function writerVariables(name: string): readonly string[] {
   return writerGrammar(name)?.variables ?? [];
 }
 
+// Commands whose positional operands are write targets. Interpreters, text
+// processors, dd and truncate need command-specific handling in writeTargets:
+// their operands are programs, input files or option values, not destinations.
+export const WRITE_COMMANDS = [
+  "cp",
+  "mv",
+  "rm",
+  "mkdir",
+  "rmdir",
+  "touch",
+  "chmod",
+  "chown",
+  "tee",
+  "install",
+  "rsync",
+  "scp",
+  "ln",
+];
+
 /** Commands that read an unknown word that may start with - as an option,
  *  and take `--` to end their options before it (tasks 19bcd751,
  *  fbfeac7f, dcfc28eb). find and openssl take no `--`, and unzip reads -d
  *  after it. */
 export const DASH_COMMANDS = [
   ...WRITER_NAMES.filter((name) => writerGrammar(name)?.dash),
+  ...WRITE_COMMANDS,
   "curl",
   ...AWK_COMMANDS,
   "sed",
   "sort",
   "shuf",
   "wget",
-  "cp",
-  "install",
-  "scp",
-  "rsync",
-  "mv",
-  "ln",
-  "rm",
-  "rmdir",
-  "touch",
-  "chmod",
-  "chown",
-  "mkdir",
   "truncate",
-  "tee",
 ];
