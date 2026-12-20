@@ -92,8 +92,9 @@ function clientSocketFd(socket: Socket): number | null {
 }
 
 // One operation on its own connection. Callbacks get the runner's frames; the
-// connection ends after the runner's final control message.
-class RunnerStream {
+// connection ends after the runner's final control message. Also used by the
+// synchronous transport's worker (sync-worker.ts).
+export class RunnerStream {
   readonly socket: Socket;
   private closed = false;
   // Stdin bytes the runner has not yet put into the child's pipe, and the
@@ -113,6 +114,9 @@ class RunnerStream {
       stdout(chunk: Buffer): void;
       stderr(chunk: Buffer): void;
       close(): void;
+      // A frame that does not decode (too large, a bad length or type),
+      // just before the connection is destroyed.
+      protocolError?(): void;
     },
   ) {
     const decode = createFrameDecoder();
@@ -122,6 +126,7 @@ class RunnerStream {
       try {
         frames = decode(chunk);
       } catch {
+        handlers.protocolError?.();
         this.socket.destroy();
         return;
       }

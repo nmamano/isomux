@@ -3,32 +3,27 @@
 // as the office's systemd host (app-supervisor.ts), but every file and every
 // systemctl or journalctl call runs as the member, through their runner.
 //
-// The supervisor is synchronous, so each call is one spawnSync of
-// agent-runner/sync_call.py, bounded at CALL_BOUND_MS. The member controls
-// their runner (same uid), so a runner that hangs could hold the office's
-// event loop: a timeout, a dead socket or a reply that does not parse opens
-// the member's breaker, and for BREAKER_MS every call throws at once, with
-// no spawn.
+// The supervisor is synchronous, so each call blocks the office thread on
+// the synchronous transport (agent-runner/sync-transport.ts: a worker thread
+// runs the call), bounded at CALL_BOUND_MS. The member controls their runner
+// (same uid), so a runner that hangs could hold the office's event loop: a
+// timeout, a dead socket or a failed reply opens the member's breaker, and
+// for BREAKER_MS every call throws at once, with no call.
 
-import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   AppSupervisorError,
   type RunResult,
   type SupervisorHost,
 } from "./app-supervisor.ts";
 import type { RunnerControl, RunnerRequest } from "./agent-runner/frames.ts";
+import { syncWorkerCall } from "./agent-runner/sync-transport.ts";
 
 export const CALL_BOUND_MS = 5_000;
 export const BREAKER_MS = 60_000;
 // How long a "no systemd user manager" answer holds. A delete never reads it
 // (userManager(true)).
 export const USER_MANAGER_CHECK_MS = 60_000;
-
-const SYNC_CALL = fileURLToPath(
-  new URL("./agent-runner/sync_call.py", import.meta.url),
-);
 
 // The PATH the member's systemctl and journalctl run with: the system
 // folders only, nothing of the office's.
@@ -89,42 +84,22 @@ export interface MemberAppHost extends SupervisorHost {
 
 export function runnerSyncCall(socketPath: string, uid: number): SyncCall {
   return (request, input, boundMs) => {
-    const result = spawnSync("python3", ["-I", "-S", SYNC_CALL], {
-      input: JSON.stringify({
-        socket: socketPath,
+    const reply = syncWorkerCall(
+      {
+        socketPath,
         uid,
         request,
-        ...(input !== undefined ? { input: input.toString("base64") } : {}),
-      }),
-      encoding: "utf8",
-      timeout: boundMs,
-      killSignal: "SIGKILL",
-      maxBuffer: 4 * 1024 * 1024,
-    });
-    if (result.error || result.status !== 0) return null;
-    let parsed: {
-      ok?: unknown;
-      control?: RunnerControl;
-      stdout?: unknown;
-      stderr?: unknown;
-    };
-    try {
-      parsed = JSON.parse(result.stdout) as typeof parsed;
-    } catch {
-      return null;
-    }
-    if (
-      parsed.ok !== true ||
-      typeof parsed.control !== "object" ||
-      parsed.control === null ||
-      typeof parsed.stdout !== "string" ||
-      typeof parsed.stderr !== "string"
-    )
-      return null;
+        ...(input !== undefined ? { input } : {}),
+      },
+      boundMs,
+    );
+    if (!reply) return null;
+    const bytes = (data: Uint8Array) =>
+      Buffer.from(data.buffer, data.byteOffset, data.byteLength);
     return {
-      control: parsed.control,
-      stdout: Buffer.from(parsed.stdout, "base64"),
-      stderr: Buffer.from(parsed.stderr, "base64"),
+      control: reply.control,
+      stdout: bytes(reply.stdout),
+      stderr: bytes(reply.stderr),
     };
   };
 }

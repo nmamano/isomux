@@ -4,8 +4,8 @@
 // under their own systemd user manager and a lock must stop it, as it stops
 // an office app. The locked office calls the member's runner directly: a
 // synchronous runner call needs no office connect (the runner accepts the
-// office uid, and agent-runner/sync_call.py checks the listener's uid
-// first).
+// office uid, and the synchronous transport, agent-runner/sync-transport.ts,
+// checks the listener's uid first).
 //
 // lockedAppSupervisor: the router of a locked office. Its member target
 // comes from member-os-users.json and the member's passwd entry (getent),

@@ -1,5 +1,5 @@
 // The app supervisor's host as an isolated member (member-app-host.ts,
-// slice 3b of task b94dfd25) and its sync transport (sync_call.py). The
+// slice 3b of task b94dfd25) and its sync transport (sync-transport.ts). The
 // properties:
 // - a runner that does not answer costs the office one bound, then the
 //   breaker answers at once, with no connect, until it closes;
@@ -27,7 +27,13 @@ import {
   runnerSyncCall,
   type SyncCall,
 } from "../member-app-host.ts";
-import type { RunnerRequest } from "../agent-runner/frames.ts";
+import {
+  encodeData,
+  encodeJson,
+  FRAME_STDOUT,
+  type RunnerRequest,
+} from "../agent-runner/frames.ts";
+import { terminateSyncWorkerForTests } from "../agent-runner/sync-transport.ts";
 
 const UID = 4711;
 const exitReply = (code: number, stdout = "") => ({
@@ -259,7 +265,7 @@ describe("the sync transport", () => {
     ]);
   });
 
-  // MUTANT: no SO_PEERCRED check in sync_call.py (dies on a reply).
+  // MUTANT: no SO_PEERCRED check in the transport (dies on a reply).
   it("sends nothing to a listener of another uid", () => {
     const call = runnerSyncCall(socket(), me() + 1);
     expect(
@@ -288,5 +294,154 @@ describe("the sync transport", () => {
     expect(
       call({ op: "fs", call: "readText", path: "/x" }, undefined, 5_000),
     ).toBeNull();
+  });
+
+  // Task 80702200 part 2: the transport runs in the office process (a worker
+  // thread), not one python3 spawn per call (~65 ms each, most of the app
+  // passes' 11.6 s at boot). Same contract as before; the cases below add
+  // the properties of the new transport.
+  describe("in process", () => {
+    // Listeners of this uid: one that records every byte it gets, and one
+    // that answers each request LATE_MS after it, with "LATE" on stdout.
+    const LATE_MS = 600;
+    let recording: Server | null = null;
+    let late: Server | null = null;
+    let received = 0;
+    const recordingSocket = () => join(dir, "recording.sock");
+    const lateSocket = () => join(dir, "late.sock");
+
+    beforeAll(async () => {
+      recording = createServer((c) => {
+        c.on("data", (chunk: Buffer) => {
+          received += chunk.length;
+        });
+        c.on("error", () => {});
+      });
+      await new Promise<void>((r) => recording!.listen(recordingSocket(), r));
+      late = createServer((c) => {
+        c.on("error", () => {});
+        c.once("data", () => {
+          setTimeout(() => {
+            if (c.destroyed) return;
+            for (const frame of encodeData(FRAME_STDOUT, Buffer.from("LATE")))
+              c.write(frame);
+            c.write(encodeJson({ type: "exit", code: 0, signal: null }));
+          }, LATE_MS);
+        });
+      });
+      await new Promise<void>((r) => late!.listen(lateSocket(), r));
+    });
+    afterAll(() => {
+      recording?.close();
+      late?.close();
+    });
+
+    const readBack = (call: SyncCall, path: string) =>
+      call(
+        { op: "fs", call: "readText", path },
+        undefined,
+        5_000,
+      )?.stdout.toString() ?? null;
+
+    // MUTANT: today's transport (spawnSync of python3).
+    it("spawns no process: a call works with no python3 on PATH", () => {
+      const file = join(dir, "no-spawn.txt");
+      writeFileSync(file, "in process");
+      const empty = mkdtempSync(join(dir, "empty-path-"));
+      const path = process.env.PATH;
+      process.env.PATH = empty;
+      let got: string | null;
+      try {
+        got = readBack(runnerSyncCall(socket(), me()), file);
+      } finally {
+        process.env.PATH = path;
+      }
+      expect(got).toBe("in process");
+    });
+
+    // MUTANT: the peer check after the request is written.
+    it("sends not one byte to a listener of another uid", async () => {
+      received = 0;
+      const r = runnerSyncCall(recordingSocket(), me() + 1)(
+        { op: "fs", call: "readText", path: "/x" },
+        undefined,
+        2_000,
+      );
+      expect(r).toBeNull();
+      // Bytes written before the refusal would be in by now.
+      await Bun.sleep(100);
+      expect(received).toBe(0);
+    });
+
+    // MUTANT: no seq check, and no new worker after a timeout: the late
+    // reply waits in the port and is read as the next call's answer.
+    it("never gives a late reply of a timed-out call to the next call", async () => {
+      const file = join(dir, "own-answer.txt");
+      writeFileSync(file, "mine");
+      const begin = Date.now();
+      const first = runnerSyncCall(lateSocket(), me())(
+        { op: "fs", call: "readText", path: "/x" },
+        undefined,
+        LATE_MS / 2,
+      );
+      expect(first).toBeNull();
+      expect(Date.now() - begin).toBeLessThan(LATE_MS);
+      // The late answer has been sent by now, if anything still listens.
+      await Bun.sleep(LATE_MS + 300);
+      expect(readBack(runnerSyncCall(socket(), me()), file)).toBe("mine");
+    });
+
+    // MUTANT: no output bound (OUTPUT_MAX).
+    it("gives null for an output over 2 MiB, and the whole output under it", () => {
+      const call = runnerSyncCall(socket(), me());
+      const head = (bytes: number) =>
+        call(
+          { op: "spawn", argv: ["head", "-c", String(bytes), "/dev/zero"] },
+          undefined,
+          5_000,
+        );
+      const under = head(2 * 1024 * 1024 - 64 * 1024);
+      expect(under?.stdout.length).toBe(2 * 1024 * 1024 - 64 * 1024);
+      expect(head(2 * 1024 * 1024 + 64 * 1024)).toBeNull();
+    });
+
+    // MUTANT: input sent as one frame, or without stdin-end.
+    it("delivers an input larger than one frame byte for byte", () => {
+      const bytes = Buffer.alloc(1536 * 1024);
+      for (let i = 0; i < bytes.length; i++) bytes[i] = (i * 7919) & 0xff;
+      const file = join(dir, "big-input.bin");
+      const wrote = runnerSyncCall(socket(), me())(
+        {
+          op: "fs",
+          call: "writeText",
+          path: file,
+          mode: 0o600,
+          exclusive: true,
+        },
+        bytes,
+        5_000,
+      );
+      expect(wrote?.control.type).toBe("fs");
+      expect(readFileSync(file).equals(bytes)).toBe(true);
+    });
+
+    // MUTANT: a worker that died is used again for every later call.
+    it("works again after its worker died", () => {
+      const file = join(dir, "after-death.txt");
+      writeFileSync(file, "alive");
+      const call = runnerSyncCall(socket(), me());
+      expect(readBack(call, file)).toBe("alive");
+      terminateSyncWorkerForTests();
+      // The first call after the death may fail (within its bound) or work.
+      const begin = Date.now();
+      const next = call(
+        { op: "fs", call: "readText", path: file },
+        undefined,
+        1_000,
+      );
+      expect(Date.now() - begin).toBeLessThan(2_500);
+      expect(next === null || next.stdout.toString() === "alive").toBe(true);
+      expect(readBack(call, file)).toBe("alive");
+    });
   });
 });

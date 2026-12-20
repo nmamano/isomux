@@ -8091,7 +8091,7 @@ export interface StartServerOpts {
   appSupervisor?: AppSupervisor;
   // The same for an isolated member's apps (app-supervisor-router.ts): the
   // host and supervisor of a member whose runner is connected. Absent: their
-  // runner, through sync_call.py.
+  // runner, through the synchronous transport (agent-runner/sync-transport.ts).
   memberAppSupervisor?: AppSupervisorRouterDeps["memberSupervisor"];
   // The certificate warm-up of a new app's hostname (server/app-cert-warm.ts).
   // Production omits it and uses warmAppCertificate; the harness passes a
