@@ -175,6 +175,11 @@ async function remote(opts: {
   );
   for (const d of [nodeBin, bunDir, pgBin]) mkdirSync(d, { recursive: true });
   stub(join(nodeBin, "node"), "exit 0");
+  // First on the steps' PATH: a stub that reaches for ps fails.
+  stub(
+    join(nodeBin, "ps"),
+    'echo "fixture: ps reads every process on the box; read /proc" >&2; exit 1',
+  );
   // The policy proofs' tools: installed, or the Cedar CLI's build fails.
   const cvc5Bin = join(tools, `cvc5-${pinOf("CVC5_VERSION")}`, "bin");
   const cedarBin = join(tools, `cedar-${pinOf("CEDAR_VERSION")}`, "bin");
@@ -272,9 +277,12 @@ ${(opts.killed ?? []).map((c) => `[[ $* == "${c}" ]] && kill -KILL $$`).join("\n
 ${
   opts.killsGroup
     ? `if [[ $* == "${opts.killsGroup}" ]]; then
-  # Only timeout's own group: the test runner's must survive.
-  pg=$(ps -o pgid= -p $$ | tr -d ' ')
-  [[ $(ps -o comm= -p "$pg") == timeout ]] || { echo "fixture: the step is not in timeout's process group" >&2; exit 99; }
+  # Only timeout's own group: the test runner's must survive. Builtins read
+  # only these two processes' /proc files; ps reads every process on the box.
+  read -r stat </proc/$$/stat
+  read -r _ _ pg _ <<<"\${stat##*) }"
+  read -r comm </proc/$pg/comm
+  [[ $comm == timeout ]] || { echo "fixture: the step is not in timeout's process group" >&2; exit 99; }
   kill -KILL -- "-$pg"
 fi`
     : ""
