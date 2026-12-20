@@ -951,13 +951,15 @@ responding".
 
 ## Where it runs
 
-Next.js on Vercel with Auth.js, Google and an emailed sign-in link as the
-identity providers (no passwords, so no password reset; the link is sent through
-Resend, added 2026-10-19 for customers without Google), managed Postgres, and a **separate
+Next.js with Auth.js, Google and an emailed sign-in link as the identity
+providers (no passwords, so no password reset; the link is sent through Resend,
+added 2026-10-19 for customers without Google), PostgreSQL, and a **separate
 always-on provisioner** holding the provider credentials, the key master and
-the tick loop.
+the tick loop. Since 2026-10-06 all three run as one Compose project on a Docker
+host we own; before that, the web app ran on Vercel against Neon and the
+provisioner on Fly.io.
 
-The provisioner is the one component we operate, and that is deliberate: it is
+The provisioner is a separate component, and that is deliberate: it is
 what keeps SSH and key material out of the public app, and it removes any
 dependence on serverless cron granularity or outbound-SSH support. It fails
 gracefully - existing boxes and the dashboard are unaffected, and provisioning

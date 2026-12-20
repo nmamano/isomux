@@ -47,7 +47,7 @@ export const PROVISIONER_ROLE = "cp_provisioner";
  * These are NOT predictions about how many processes will exist. A budget is
  * what the engine will allow whatever the platform does, which is the whole
  * difference between this posture and the client-side one it replaces: no
- * number here has to be right about Vercel's scaling to be true.
+ * number here has to be right about how many web instances run to be true.
  *
  * WEB is generous rather than tight because exceeding it is not an error under
  * the pooled endpoint - it is a queue (measured, above). It is a throughput

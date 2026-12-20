@@ -39,7 +39,7 @@ test("every dependency in every package.json is an exact version", () => {
     "package.json",
     "control-plane/web/package.json",
     "control-plane/deploy/package.json",
-    "control-plane/deploy/vercel-root/package.json",
+    "control-plane/deploy/web-root/package.json",
     "server/whatsapp/bridge/package.json",
   ])
     expect(files).toContain(f);

@@ -29,7 +29,7 @@ export type SiteImageRun = {
   conclusion: string | null;
 };
 
-// The file a sitemap path serves from, resolved as Vercel's cleanUrls does:
+// The file a sitemap path serves from, resolved as the site host's cleanUrls does:
 // `<path>.html`, else `<path>/index.html`.
 function builtFileFor(siteDir: string, urlPath: string): string | null {
   const path = urlPath.replace(/\/+$/, "");
@@ -65,7 +65,7 @@ export function changedUrls(
     return !head.equals(base);
   });
   // IndexNow takes deleted URLs too: the engine then sees the 404 or the
-  // vercel.json redirect.
+  // site-routes.json redirect.
   const removed = sitemapUrls(baseSiteDir).filter(
     (url) => !headUrls.includes(url),
   );

@@ -270,7 +270,7 @@ describe("the storefront image's build context", () => {
       "control-plane/web/app/page.tsx",
       "control-plane/store.ts",
       "control-plane/stripe/mode.ts",
-      "control-plane/deploy/vercel-root/package.json",
+      "control-plane/deploy/web-root/package.json",
     ]) {
       expect({ file, ships: ships(file) }).toEqual({ file, ships: true });
     }

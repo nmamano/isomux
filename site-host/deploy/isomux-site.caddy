@@ -14,7 +14,7 @@ http://isomux.com, http://www.isomux.com {
 	redir https://{host}{uri} 308
 }
 
-# Both names go to the site, which redirects www to the apex itself (vercel.json).
+# Both names go to the site, which redirects www to the apex itself (site-routes.json).
 isomux.com, www.isomux.com {
 	# Refuse connections that do not come from Cloudflare. No handle blocks here, so a
 	# top-level import runs (Caddy sorts abort before reverse_proxy).

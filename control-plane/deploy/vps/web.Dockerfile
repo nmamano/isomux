@@ -2,7 +2,7 @@
 #
 # The build context is the repository root; web.Dockerfile.dockerignore beside
 # this file replaces the root .dockerignore, which belongs to the provisioner.
-# The install puts the deploy/vercel-root pair at the root, because
+# The install puts the deploy/web-root pair at the root, because
 # control-plane/ imports `pg` from above the web package, and then runs the web
 # package's own install. The storefront builds and serves under Node; Bun only
 # installs.
@@ -12,7 +12,7 @@ FROM oven/bun:1.5.0-slim@sha256:87bb0c95059d336a4f0eeb75385e4035a6027e7323ac0d91
 FROM node:24.24.0-bookworm-slim AS deps
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /app
-COPY control-plane/deploy/vercel-root/package.json control-plane/deploy/vercel-root/bun.lock ./
+COPY control-plane/deploy/web-root/package.json control-plane/deploy/web-root/bun.lock ./
 COPY control-plane/web/package.json control-plane/web/bun.lock ./control-plane/web/
 
 FROM deps AS build

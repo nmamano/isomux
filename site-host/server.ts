@@ -1,11 +1,11 @@
-// Self-hosted isomux.com: serves site/ with the routing in vercel.json, the
-// routing middleware (middleware.ts) and the functions in api/, so the site
-// behaves as it did on Vercel.
+// Self-hosted isomux.com: serves site/ with the routing in site-routes.json,
+// the routing middleware (middleware.ts) and the functions in api/, so the site
+// behaves as it did on Vercel before the move.
 //
-// Vercel's order, as recorded from live isomux.com in parity.json:
-// cleanUrls redirects, vercel.json redirects, the middleware, the files of the
-// output directory, the api/ functions, then the rewrites. The headers of
-// vercel.json go on every response except a redirect; a rule matches the
+// The routing file keeps Vercel's format and order, as recorded from live
+// isomux.com in parity.json: cleanUrls redirects, the file's redirects, the
+// middleware, the files of the output directory, the api/ functions, then the
+// rewrites. Its headers go on every response except a redirect; a rule matches the
 // ORIGINAL request path, never the path a rewrite produced (that is how
 // /.well-known/api-catalog gets its own Content-Type while the file served is
 // /api-catalog.json).
@@ -14,8 +14,11 @@ import { chmod, readdir, readFile, rm, stat } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
 import { match, type MatchFunction } from "path-to-regexp-6";
 
-/** The parsed vercel.json and the directory that holds it, api/ and middleware.ts. */
-export type SiteOptions = { root: string; vercelJson: unknown };
+/** The routing file at the repository root, read at boot. */
+export const ROUTES_FILE = "site-routes.json";
+
+/** The parsed ROUTES_FILE and the directory that holds it, api/ and middleware.ts. */
+export type SiteOptions = { root: string; routes: unknown };
 
 export type SiteHandler = (request: Request) => Promise<Response>;
 
@@ -33,7 +36,7 @@ const IMMUTABLE = "public, max-age=31536000, immutable";
 const NEVER = "no-store";
 // The hex characters of a file's sha1 (its ETag) that make its version.
 const VERSION_LENGTH = 12;
-// Vercel's own HSTS on the responses that vercel.json headers do not reach.
+// The HSTS Vercel sent on the responses that the routing headers do not reach.
 const PLATFORM_HSTS = "max-age=63072000";
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -86,7 +89,7 @@ type Handler = (request: Request) => Response | Promise<Response>;
 
 function refuse(what: string): never {
   throw new Error(
-    `vercel.json: ${what} is not supported by site-host/server.ts`,
+    `${ROUTES_FILE}: ${what} is not supported by site-host/server.ts`,
   );
 }
 
@@ -116,7 +119,7 @@ function list(value: unknown, what: string): unknown[] {
   return value;
 }
 
-// Vercel matches vercel.json sources with path-to-regexp 6, strict and case
+// Rule sources match with path-to-regexp 6, as on Vercel: strict and case
 // sensitive: "/demo" does not match "/demo/" (recorded in parity.json). The
 // middleware matcher follows Next.js instead and allows a trailing slash.
 // Raw segments are kept as they came, so a destination gets them still
@@ -154,19 +157,12 @@ function destination(value: unknown, source: string, what: string): string {
   return target;
 }
 
-function parse(vercelJson: unknown): Config {
-  const config = record(vercelJson, "vercel.json");
+function parse(routes: unknown): Config {
+  const config = record(routes, ROUTES_FILE);
   keys(
     config,
-    [
-      "$schema",
-      "outputDirectory",
-      "cleanUrls",
-      "redirects",
-      "headers",
-      "rewrites",
-    ],
-    "vercel.json",
+    ["outputDirectory", "cleanUrls", "redirects", "headers", "rewrites"],
+    ROUTES_FILE,
   );
   const output = text(config.outputDirectory, "outputDirectory");
   if (config.cleanUrls !== undefined && typeof config.cleanUrls !== "boolean")
@@ -326,7 +322,7 @@ async function loadMiddleware(root: string): Promise<Middleware | undefined> {
 }
 
 // Each api/<name>.ts is the function at /api/<name>. Files that start with "_"
-// are helpers and tests, as they were on Vercel.
+// are helpers and tests.
 async function loadFunctions(root: string): Promise<Map<string, Handler>> {
   const functions = new Map<string, Handler>();
   for (const file of await readdir(join(root, "api"))) {
@@ -340,13 +336,13 @@ async function loadFunctions(root: string): Promise<Map<string, Handler>> {
 }
 
 /**
- * Builds the request handler. Rejects when vercel.json uses a key, a `has`
+ * Builds the request handler. Rejects when ROUTES_FILE uses a key, a `has`
  * type or a pattern form this server does not implement.
  */
 export async function createSiteHandler(
   options: SiteOptions,
 ): Promise<SiteHandler> {
-  const config = parse(options.vercelJson);
+  const config = parse(options.routes);
   const root = resolve(options.root);
   const output = resolve(root, config.output);
   const middleware = await loadMiddleware(root);
@@ -574,7 +570,7 @@ if (import.meta.main) {
   const root = resolve(import.meta.dir, "..");
   const handler = await createSiteHandler({
     root,
-    vercelJson: JSON.parse(await readFile(join(root, "vercel.json"), "utf8")),
+    routes: JSON.parse(await readFile(join(root, ROUTES_FILE), "utf8")),
   });
   const servers = [serveSite(handler, { port: 3000, hostname: "127.0.0.1" })];
   const flag = process.argv.indexOf("--socket");

@@ -55,13 +55,13 @@ afterAll(() =>
 );
 
 // The file isomux.com serves at a path: a built docs page, a site file under
-// cleanUrls, or the file an exact vercel.json rewrite names. build:demo writes
+// cleanUrls, or the file an exact site-routes.json rewrite names. build:demo writes
 // /demo (gitignored), so a fresh checkout may not have it; its fragments are
 // not checked.
 const DEMO = "site/demo/index.html";
-const VERCEL = JSON.parse(readFileSync("vercel.json", "utf8"));
+const ROUTES = JSON.parse(readFileSync("site-routes.json", "utf8"));
 const REWRITES = new Map<string, string>(
-  (VERCEL.rewrites as { source: string; destination: string }[])
+  (ROUTES.rewrites as { source: string; destination: string }[])
     .filter(({ source }) => !source.includes(":"))
     .map(({ source, destination }) => [source, destination]),
 );
@@ -207,7 +207,7 @@ describe("use cases in the docs", () => {
 
   it("redirects the old URLs permanently to the new pages, and the old pages are gone", () => {
     for (const [source, destination] of Object.entries(MOVED)) {
-      const redirect = VERCEL.redirects.find(
+      const redirect = ROUTES.redirects.find(
         (r: { source: string }) => r.source === source,
       );
       expect(redirect, source).toBeDefined();
@@ -218,7 +218,7 @@ describe("use cases in the docs", () => {
       expect(existsSync(`site${source}/index.html`), source).toBe(false);
       // A moved docs page also moved its agent Markdown.
       if (!source.startsWith("/docs/")) continue;
-      const markdown = VERCEL.redirects.find(
+      const markdown = ROUTES.redirects.find(
         (r: { source: string }) => r.source === `/_agent${source}/index.md`,
       );
       expect(markdown, source).toBeDefined();

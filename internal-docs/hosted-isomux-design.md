@@ -224,5 +224,6 @@ stalls on Claude login churns silently.
    influencer-comped-only first.
 3. Update policy: who triggers customer-instance updates, and what is the
    maintenance-window story given restarts kill running agents?
-4. Where does the control plane run (Vercel vs. a box we own)?
+4. Where does the control plane run (Vercel vs. a box we own)? Decided: a
+   Docker host we own, since 2026-10-06.
 5. Support channel and expectations for comped users.

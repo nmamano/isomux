@@ -9,9 +9,8 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 
-// Vercel deployed every file under api/ as a public function, except a file
-// whose name starts with "_" or "." or ends in ".d.ts", and site-host keeps
-// that rule. Fail-closed: the rule reads the basename only, so a file in an
+// site-host serves every file under api/ as a public function, except a file
+// whose name starts with "_" or "." or ends in ".d.ts". Fail-closed: the rule reads the basename only, so a file in an
 // "_"-prefixed subdirectory counts as public, and every extension counts.
 function publicFiles(dir: string): string[] {
   return readdirSync(dir, { recursive: true, withFileTypes: true })
@@ -29,7 +28,7 @@ function publicFiles(dir: string): string[] {
 }
 
 describe("api/ public files", () => {
-  it("applies Vercel's exclusion rules to every file in the tree", () => {
+  it("applies the exclusion rules to every file in the tree", () => {
     const dir = mkdtempSync(join(tmpdir(), "api-public-files-"));
     try {
       const files = [

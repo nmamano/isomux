@@ -514,10 +514,10 @@ if not exists` and nothing else. Confirmed by running the bootstrap against
 ### The connection posture, and the number it is stated as
 
 The provisioner is one always-on machine, so "direct endpoint, small pool" is a
-complete answer for it. A Vercel deployment is not one machine, and that turns
-the same choice into a different question: the platform decides how many
-instances exist, each one holds its own pool, and what the database sees is the
-product of the two. A client-side pool cap bounds one factor and says nothing
+complete answer for it. The web app was then a Vercel deployment, which is not
+one machine, and that turned the same choice into a different question: the
+platform decided how many instances existed, each one held its own pool, and
+what the database saw was the product of the two. A client-side pool cap bounds one factor and says nothing
 about the other, which is how this section came to carry a dated FINDING
 (R-2026-08-11-1) rather than an answer: the aggregate was ungoverned, and
 nothing reserved any of the ceiling for the component that holds the keys.
@@ -602,7 +602,7 @@ concurrent clients, 80 statements of four seconds each, ZERO failures, server
 backends pinned at exactly 10, and 32 seconds of wall clock for 320 seconds of
 work. The pooler queued inside the cap. Pooled CLIENT sessions are not charged
 against `rolconnlimit` - server backends are - so the cap bounds the aggregate
-without refusing clients, and a frozen Vercel instance holding a client session
+without refusing clients, and a frozen web instance holding a client session
 costs the engine nothing. Uncapped, the same load opened 80 server backends and
 held them: the pooler's own ceiling is at least 80 and is not a number this
 posture leans on. THE CAP IS THE BOUND; the pooler is what turns exceeding it
@@ -972,14 +972,14 @@ because a legacy file is bytes on disk and the column's type is a claim about ou
 own writes; a directory that cannot be enumerated refuses to open the store at
 all. It is never deleted or rewritten, and it can only ever refuse a create.
 
-## Deployed: the web app on Vercel
+## Retired: the web app on Vercel
 
 The storefront ran on Vercel against Neon until the move to the Docker host
 (see "Deployed: Hosted Isomux on one Docker host"). Vercel was retired
 2026-10-06 and Neon was deleted 2026-10-15, so no rollback is left. The deploy
 programs (`deploy/*-phase.ts`, `deploy/vercel-*.ts`, the artifact builder and
 the two probes under `web/e2e/`) were removed on 2026-10-15. Git history keeps
-them. `deploy/vercel-root/` stays: the storefront image installs from it.
+them. `deploy/web-root/` stays: the storefront image installs from it.
 
 ## Deployed: the provisioner
 
@@ -1193,8 +1193,7 @@ measurement rather than argument:
 
 `deploy/vps/` runs the storefront, the provisioner and their PostgreSQL 18.6 as
 one Compose project on a plain Linux host with Docker. The project shares no
-network, volume or env file with other projects on the host. The Vercel path
-above stays only for a rollback.
+network, volume or env file with other projects on the host.
 
 ```
 control-plane/deploy/vps/deploy.sh <commit>            # on the host, from a clone that has the commit
@@ -1778,11 +1777,9 @@ says so and points at support rather than showing a button that cannot work.
 
 **Transport, and the deploy-time note.** HTTP request-response, bound to
 loopback in this loop because the provisioner and the web app are the same box.
-Deliberately not a unix socket: a socket path is same-box by construction, and
-the deployed shape is a web app on Vercel calling a private provisioner surface.
-The interface does not assume co-location; the private networking (or mTLS) in
-front of it, and a request budget that fits the platform's function timeout, are
-deployment work and are not built here. The bearer credential comes from the
+On the Docker host the web app reaches it at `http://provisioner:4311` on the
+Compose project's private network. Deliberately not a unix socket: a socket path
+is same-box by construction, and the interface does not assume co-location. The bearer credential comes from the
 environment on both sides - `CONTROL_PLANE_MINT_TOKEN` on the provisioner,
 plus `CONTROL_PLANE_MINT_URL` on the web app - with no default and no fallback:
 a provisioner started without one refuses to serve the seam at all, and says so.
@@ -3650,7 +3647,7 @@ and `--skip-update`. Without `--skip-update`, the CLI makes an update check
 before doing the work the operator asked for. The secret is transported in the
 listener child environment, never with `--api-key` in argv. The live consumer
 and its short-lived signing secret die when the window closes. Remove both
-Vercel test entries, redeploy from current source rather than cloning an old
+test entries from the storefront environment, redeploy from current source rather than cloning an old
 deployment artifact, and prove both absence and the disabled signup response.
 
 Importing an operator executable is not automatically read-only. In

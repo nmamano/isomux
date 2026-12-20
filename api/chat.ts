@@ -15,7 +15,8 @@ function jsonError(
     { error: { code, message, resolution } },
     {
       status,
-      // Response.json would add ";charset=utf-8"; Vercel sent this value.
+      // Response.json would add ";charset=utf-8"; site-host/parity.json pins
+      // this value.
       headers: {
         "Content-Type": "application/json",
         "Cache-Control": "no-store",

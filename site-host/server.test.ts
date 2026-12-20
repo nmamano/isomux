@@ -42,7 +42,9 @@ const REPO = resolve(import.meta.dir, "..");
 const PARITY = JSON.parse(
   readFileSync(join(REPO, "site-host/parity.json"), "utf8"),
 ) as { cases: Row[] };
-const VERCEL_JSON = JSON.parse(readFileSync(join(REPO, "vercel.json"), "utf8"));
+const ROUTES_JSON = JSON.parse(
+  readFileSync(join(REPO, "site-routes.json"), "utf8"),
+);
 
 type Row = {
   name: string;
@@ -63,7 +65,7 @@ const FILE = "public, max-age=3600, s-maxage=86400";
 // A script or style asked for with ?v=<its version>.
 const IMMUTABLE = "public, max-age=31536000, immutable";
 const ANALYTICS_CSP = " https://va.vercel-scripts.com";
-// vercel.json changed after the recording: the main rule (not /demo, which
+// site-routes.json changed after the recording: the main rule (not /demo, which
 // alone frames nilmamano.com) admits Cloudflare Turnstile for the enterprise
 // contact form.
 const TURNSTILE = " https://challenges.cloudflare.com";
@@ -275,7 +277,7 @@ beforeAll(async () => {
     join(REPO, "ui/demo-app.html"),
     join(root, "site/demo/app.html"),
   );
-  served = join(root, VERCEL_JSON.outputDirectory);
+  served = join(root, ROUTES_JSON.outputDirectory);
   // As the image workflow does after the build.
   await versionAssets(served);
 });
@@ -288,7 +290,7 @@ afterAll(() => {
 function site(): Promise<SiteHandler> {
   return (handlerPromise ??= createSiteHandler({
     root,
-    vercelJson: VERCEL_JSON,
+    routes: ROUTES_JSON,
   }));
 }
 
@@ -450,7 +452,7 @@ describe("every page loads only what its CSP allows", () => {
   });
 });
 
-describe("vercel.json strict parse", () => {
+describe("site-routes.json strict parse", () => {
   type Config = {
     [key: string]: unknown;
     redirects: Record<string, unknown>[];
@@ -478,18 +480,18 @@ describe("vercel.json strict parse", () => {
     "statusCode",
   ];
 
-  it("accepts the vercel.json in the repository", async () => {
+  it("accepts the site-routes.json in the repository", async () => {
     expect(typeof (await site())).toBe("function");
   });
 
   it.each(refusals.map(([label, edit], i) => [label, edit, named[i]] as const))(
     "refuses %s at boot, naming it",
     async (_label, edit, key) => {
-      const config = structuredClone(VERCEL_JSON) as Config;
+      const config = structuredClone(ROUTES_JSON) as Config;
       edit(config);
       const refusal = await createSiteHandler({
         root,
-        vercelJson: config,
+        routes: config,
       }).then(
         () => null,
         (error: unknown) => error,
@@ -508,18 +510,18 @@ describe("files outside the served directory", () => {
     "/docs/..%2f..%2fpackage.json",
     "/api/..%2fmiddleware.ts",
     "/..%2fapi%2fchat.ts",
-    "/%2e%2e/vercel.json",
+    "/%2e%2e/site-routes.json",
     "/package.json%00.html",
   ];
 
   it.each(paths)("%s serves the not-found page", async (path) => {
     // The files exist beside site/, so a traversal would find them.
-    for (const file of ["package.json", "middleware.ts", "vercel.json"])
+    for (const file of ["package.json", "middleware.ts", "site-routes.json"])
       expect(existsSync(join(root, file))).toBe(true);
     const res = await (await site())(new Request(`https://isomux.com${path}`));
     const body = new Uint8Array(await res.arrayBuffer());
     expect(res.status).toBe(404);
-    for (const file of ["package.json", "middleware.ts", "vercel.json"])
+    for (const file of ["package.json", "middleware.ts", "site-routes.json"])
       expect(sha256(body)).not.toBe(sha256(readFileSync(join(root, file))));
     expect(new TextDecoder().decode(body)).not.toContain("export default");
   });
@@ -828,7 +830,7 @@ describe("chat through the site host", () => {
       );
       const handle = await createSiteHandler({
         root: boom,
-        vercelJson: { outputDirectory: "site", cleanUrls: true },
+        routes: { outputDirectory: "site", cleanUrls: true },
       });
       // The fixture serves its page, so the 500 below comes from the function.
       expect((await handle(new Request("https://isomux.com/"))).status).toBe(

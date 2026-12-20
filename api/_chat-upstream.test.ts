@@ -1,6 +1,6 @@
 // A chat reply has CHAT_UPSTREAM.timeoutMs from the request to Anthropic to its
-// last byte. On Vercel the function limit ended a stalled reply; on the site
-// host one process serves for months and nothing else would. These tests run
+// last byte. The site host is one process that serves for months, and nothing
+// else ends a stalled reply. These tests run
 // the real handler with fetch replaced by an upstream that stalls until it is
 // aborted, on a short timeout, and race each reply against a deadline so a
 // missing timeout fails as "hung" instead of hanging the run.

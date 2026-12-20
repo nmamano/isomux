@@ -29,7 +29,7 @@ export const PROJECT_ROOT = join(import.meta.dir, "..");
 
 // args is a fixed shell fragment (constants below, never caller input); the
 // "v*" match pattern is single-quoted so the shell can't glob it against
-// repo-root files (vercel.json would match an unquoted v*). The ceiling stops
+// repo-root files (an unquoted v* matches any root file whose name starts with v). The ceiling stops
 // git at the root: a Homebrew keg has no .git, and on Apple silicon its
 // Cellar sits inside Homebrew's own checkout (/opt/homebrew).
 function git(root: string, args: string): string | null {

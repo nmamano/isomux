@@ -41,7 +41,7 @@ hashes, measurements, smoke commands, and acceptance limits live internally.
 `/docs/self-hosted` remains the entry point. Every retained fragment has a
 Markdown destination. `site/legacy-links.js` replaces a known legacy fragment
 URL with that destination; unknown fragments, and every fragment for a no-JS
-reader, stay on the entry page. The old Vercel redirect routes remain unchanged.
+reader, stay on the entry page. The old redirect routes in `site-routes.json` remain unchanged.
 
 ## Assertions removed or replaced
 

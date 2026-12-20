@@ -1204,8 +1204,8 @@ export function main() {
       );
     } else {
       // Directory-style output (`<slug>/index.html`) so any static server
-      // resolves the clean `/docs/<slug>` URL without relying on Vercel's
-      // `cleanUrls` for local previews.
+      // resolves the clean `/docs/<slug>` URL without relying on the site
+      // host's `cleanUrls` for local previews.
       const pageDir = join(OUT_DIR, pages[i].slug);
       mkdirSync(pageDir, { recursive: true });
       writeFileSync(join(pageDir, "index.html"), html);

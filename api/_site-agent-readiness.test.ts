@@ -16,16 +16,16 @@ function jsonLdBlocks(html: string): Record<string, any>[] {
 
 /**
  * How isomux.com serves a link target: a file under site/, a docs page built
- * from docs/, or a vercel.json rewrite. Null when nothing serves it.
+ * from docs/, or a site-routes.json rewrite. Null when nothing serves it.
  */
 async function resolves(
   href: string,
-  vercel: { rewrites: { source: string }[] },
+  routes: { rewrites: { source: string }[] },
 ): Promise<"file" | "doc" | "rewrite" | null> {
   const url = new URL(href, "https://isomux.com");
   if (url.origin !== "https://isomux.com") return null;
   const path = url.pathname;
-  if (vercel.rewrites.some((r) => r.source === path)) return "rewrite";
+  if (routes.rewrites.some((r) => r.source === path)) return "rewrite";
   if (path === "/docs") return "doc";
   const doc = path.match(/^\/docs\/([^/]+)$/);
   if (doc) return (await Bun.file(`docs/${doc[1]}.md`).exists()) ? "doc" : null;
@@ -129,12 +129,12 @@ describe("isomux.com agent readiness", () => {
     expect(llms).toContain("https://isomux.com/openapi.json");
     expect(llms).toContain("https://isomux.com/docs/developer-api");
 
-    const vercel = JSON.parse(await Bun.file("vercel.json").text());
-    expect(vercel.rewrites[0]).toEqual({
+    const routes = JSON.parse(await Bun.file("site-routes.json").text());
+    expect(routes.rewrites[0]).toEqual({
       source: "/.well-known/security.txt",
       destination: "/security.txt",
     });
-    expect(vercel.rewrites.at(-1)).toEqual({
+    expect(routes.rewrites.at(-1)).toEqual({
       source: "/:path*",
       destination: "/api/not-found?path=:path*",
     });
@@ -420,9 +420,9 @@ describe("isomux.com agent readiness", () => {
   });
 
   it("redirects /pricing to the Hosted plans without a permanent redirect", async () => {
-    const vercel = JSON.parse(await Bun.file("vercel.json").text());
+    const routes = JSON.parse(await Bun.file("site-routes.json").text());
     expect(
-      vercel.redirects.find((r: { source: string }) => r.source === "/pricing"),
+      routes.redirects.find((r: { source: string }) => r.source === "/pricing"),
     ).toEqual({
       source: "/pricing",
       destination: "/hosted#plans",
@@ -434,8 +434,8 @@ describe("isomux.com agent readiness", () => {
   });
 
   it("publishes an RFC 9727 API catalog for the chat endpoint", async () => {
-    const vercel = JSON.parse(await Bun.file("vercel.json").text());
-    const rewrites: { source: string; destination: string }[] = vercel.rewrites;
+    const routes = JSON.parse(await Bun.file("site-routes.json").text());
+    const rewrites: { source: string; destination: string }[] = routes.rewrites;
     const catchAll = rewrites.findIndex((r) => r.source === "/:path*");
     expect(catchAll).toBe(rewrites.length - 1);
     // Each rewrite before the catch-all serves a file that exists.
@@ -449,7 +449,7 @@ describe("isomux.com agent readiness", () => {
     );
     expect(rewrite).toBeDefined();
 
-    const headers = vercel.headers.find(
+    const headers = routes.headers.find(
       (h: { source: string }) => h.source === "/.well-known/api-catalog",
     );
     const type = headers?.headers.find(
@@ -466,19 +466,19 @@ describe("isomux.com agent readiness", () => {
       (e: { anchor: string }) => e.anchor === "https://isomux.com/api/chat",
     );
     expect(entry).toBeDefined();
-    expect(await resolves(entry["service-desc"][0].href, vercel)).toBe("file");
+    expect(await resolves(entry["service-desc"][0].href, routes)).toBe("file");
     expect(new URL(entry["service-desc"][0].href).pathname).toBe(
       "/openapi.json",
     );
     expect(new URL(entry["service-doc"][0].href).pathname).toBe(
       "/docs/developer-api",
     );
-    expect(await resolves(entry["service-doc"][0].href, vercel)).toBe("doc");
+    expect(await resolves(entry["service-doc"][0].href, routes)).toBe("doc");
   });
 
   it("points agents at the machine-readable resources from the homepage", async () => {
-    const vercel = JSON.parse(await Bun.file("vercel.json").text());
-    const root = vercel.headers.find(
+    const routes = JSON.parse(await Bun.file("site-routes.json").text());
+    const root = routes.headers.find(
       (h: { source: string }) => h.source === "/",
     );
     const link: string = root.headers.find(
@@ -500,10 +500,10 @@ describe("isomux.com agent readiness", () => {
     expect(
       new URL(targets.get("api-catalog")!, "https://isomux.com").pathname,
     ).toBe("/.well-known/api-catalog");
-    expect(await resolves(targets.get("api-catalog")!, vercel)).toBe("rewrite");
-    expect(await resolves(targets.get("service-desc")!, vercel)).toBe("file");
-    expect(await resolves(targets.get("describedby")!, vercel)).toBe("file");
-    expect(await resolves(targets.get("service-doc")!, vercel)).toBe("doc");
+    expect(await resolves(targets.get("api-catalog")!, routes)).toBe("rewrite");
+    expect(await resolves(targets.get("service-desc")!, routes)).toBe("file");
+    expect(await resolves(targets.get("describedby")!, routes)).toBe("file");
+    expect(await resolves(targets.get("service-doc")!, routes)).toBe("doc");
   });
 
   it("documents the rate-limit fields on every chat response", async () => {

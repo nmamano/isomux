@@ -4,8 +4,8 @@
 // /docs/** pages, and the demo - so the measurement ID lives in exactly one
 // place. Loaded the same way as theme-toggle.js: <script defer src="/analytics.js">.
 //
-// Only fires on the production host, so Vercel preview deployments and local
-// dev servers stay out of the real numbers.
+// Only fires on the production host, so local dev servers and other copies of
+// the site stay out of the real numbers.
 
 // The first-touch signup source. On the first page of a tab's session, keep the
 // referring site's host (not when it is isomux.com), the page path and the

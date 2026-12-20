@@ -25,7 +25,7 @@ Cheaper first evidence:
 
 ## 2. Platforms, audit fees and budget
 
-Public starting prices do not establish a one-person quote or coverage for Contabo, Fly, Neon, Vercel and custom provisioning. **Every row is priced as read on 2026-09-12.** Ask vendors to demonstrate evidence collection for this stack and price manual evidence support.
+Public starting prices do not establish a one-person quote or coverage for Contabo, Fly, Neon, Vercel and custom provisioning. **Every row is priced as read on 2026-09-12.** Hosted left Fly, Neon and Vercel in 2026-10 for one Docker host we own. Ask vendors to demonstrate evidence collection for this stack and price manual evidence support.
 
 | Vendor | Public source and annual price | Audit treatment / one-person limit |
 | --- | --- | --- |

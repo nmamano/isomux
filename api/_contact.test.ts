@@ -589,10 +589,10 @@ describe("the enterprise page form", () => {
   });
 
   it("loads only scripts the page's CSP admits, and the CSP admits Turnstile's frame", () => {
-    const vercel = JSON.parse(readFileSync("vercel.json", "utf8")) as {
+    const routes = JSON.parse(readFileSync("site-routes.json", "utf8")) as {
       headers: { source: string; headers: { key: string; value: string }[] }[];
     };
-    const main = vercel.headers.find(
+    const main = routes.headers.find(
       (rule) => rule.source === "/((?!demo$).*)",
     );
     const csp = main!.headers.find(
