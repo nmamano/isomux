@@ -11,7 +11,7 @@
 // given) changes. A renamed file counts from its old path. It prints one ⚠
 // line per file that grew into the band, or one line that says the check
 // ran, and exits 0; it exits 2 when git fails. It imports nothing from the
-// repo: ci-remote.test.ts copies it into its fixtures alone.
+// repo: ci-remote-fixture.ts copies it into its fixtures alone.
 import { spawnSync } from "node:child_process";
 
 /** The max of the max-lines rule in eslint.config.js. */

@@ -458,6 +458,95 @@ describe("selectGateTests, path literals", () => {
   });
 });
 
+// Task 8d95b62c: the split of scripts/ci-remote.test.ts moved the paths it
+// copies and runs (ci-remote.sh, the pre-push hook) into
+// scripts/ci-remote-fixture.ts, which is not a test. A test names what a
+// module it imports directly names, unless that module is a hub.
+describe("selectGateTests, path literals of an imported module", () => {
+  const fixture = (name: string) =>
+    `export const S = join(import.meta.dir, "${name}");\n`;
+  /** n tests in scripts/ that import scripts/fix.ts. */
+  const users = (n: number): Tree =>
+    Object.fromEntries(
+      Array.from({ length: n }, (_, i) => [
+        `scripts/u${i}.test.ts`,
+        'import { S } from "./fix.ts";\n',
+      ]),
+    );
+  const userTests = (n: number) =>
+    Array.from({ length: n }, (_, i) => `scripts/u${i}.test.ts`).sort();
+
+  const rows: [string, Tree, string, string[]][] = [
+    [
+      "selects each test that imports a module naming the changed path",
+      {
+        "scripts/fix.ts": fixture("run.sh"),
+        ...users(2),
+        "scripts/other.test.ts": 'import { x } from "./other.ts";\n',
+        "scripts/other.ts": "export const x = 1;\n",
+      },
+      "scripts/run.sh",
+      userTests(2),
+    ],
+    [
+      // ui/x/a.test.ts names no test-support piece: only the module's own
+      // directory places page.html.
+      "reads the module's path from the module's directory, not the test's",
+      {
+        "ui/test-support/fix.ts": fixture("page.html"),
+        "ui/x/a.test.ts": 'import { S } from "../test-support/fix.ts";\n',
+      },
+      "ui/test-support/page.html",
+      ["ui/x/a.test.ts"],
+    ],
+    [
+      "does not select a test two imports away from the module",
+      {
+        "scripts/fix.ts": fixture("run.sh"),
+        "scripts/mid.ts":
+          'import { S } from "./fix.ts";\nexport const m = S;\n',
+        "scripts/far.test.ts": 'import { m } from "./mid.ts";\n',
+      },
+      "scripts/run.sh",
+      [],
+    ],
+    [
+      // The walk skips a type-only import; the module's import strings are
+      // not paths it names.
+      "does not select through an import string of the module",
+      {
+        "scripts/fix.ts":
+          'import type { T } from "./types.ts";\nexport const x = 1;\n',
+        "scripts/u0.test.ts": 'import { x } from "./fix.ts";\n',
+      },
+      "scripts/types.ts",
+      [],
+    ],
+    [
+      `selects the tests of a module that ${HUB_IMPORTERS} tests import`,
+      {
+        "scripts/fix.ts": fixture("run.sh"),
+        ...users(HUB_IMPORTERS),
+      },
+      "scripts/run.sh",
+      userTests(HUB_IMPORTERS),
+    ],
+    [
+      "selects nothing through a hub",
+      {
+        "scripts/fix.ts": fixture("run.sh"),
+        ...users(HUB_IMPORTERS + 1),
+      },
+      "scripts/run.sh",
+      [],
+    ],
+  ];
+  it.each(rows)("%s", (_, tree, changed, expected) => {
+    const result = select({ ...tree, [changed]: "x\n" }, [changed]);
+    expect(result.tests).toEqual(expected);
+  });
+});
+
 // Task 3924f913: control-plane/web-enterprise.test.ts loads each route by
 // `await import(path.join(WEB, "app/api/enterprise", rel, "route.ts"))`. A
 // test that loads a module by a computed path imports each source file it

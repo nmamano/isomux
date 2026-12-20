@@ -380,6 +380,12 @@ export function selectGateTests(input: GateTestsInput): GateTests {
       if (list) list.push(file);
       else byName.set(name, [file]);
     }
+  // Modules, not tests, whose strings name a changed path.
+  const namers: string[] = [];
+  // A module names a path only if its text holds the file name.
+  const changedNames = input.changed.map((f) =>
+    f.slice(f.lastIndexOf("/") + 1),
+  );
   for (const file of input.files) {
     if (!SOURCE.test(file)) continue;
     const text = input.read(file);
@@ -399,6 +405,10 @@ export function selectGateTests(input: GateTestsInput): GateTests {
               addImporter(target, file);
               loads.set(target, (loads.get(target) ?? 0) + 1);
             }
+    } else if (changedNames.some((name) => text.includes(name))) {
+      const pieces = pathPieces(text.replace(IMPORT_STRING, ""));
+      if (input.changed.some((f) => namesPath(file, pieces, f)))
+        namers.push(file);
     }
     for (const target of runtimeImports(file, text, resolve))
       addImporter(target, file);
@@ -424,6 +434,17 @@ export function selectGateTests(input: GateTestsInput): GateTests {
     crowded.set(module, many);
     return many;
   };
+
+  // A test also names what a module it imports names, when that module is no
+  // hub: a fixture that copies or runs files by path (ci-remote-fixture.ts)
+  // names them for each test file that uses it.
+  for (const module of namers) {
+    const from = importers.get(module) ?? [];
+    const hub =
+      from.length - (loads.get(module) ?? 0) > HUB_IMPORTERS &&
+      manyTestsBehind(module);
+    if (!hub) for (const f of from) if (isTest(f)) selected.add(f);
+  }
 
   // The files that import a changed file directly.
   const direct = new Set([...changed].flatMap((f) => importers.get(f) ?? []));
