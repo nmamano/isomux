@@ -13,6 +13,14 @@
  *   8. Process environments - block reads of another process's environment
  *
  * Read operations on ~/.isomux/ are always allowed (agents need discovery/logs).
+ *
+ * Scope: the policy stops mistakes of honest agents. It is not a boundary
+ * against a determined attacker (docs/security-audit.md, section 6.3). Routes
+ * it closes stay closed, also the eval and `bash -c` payloads it reads today,
+ * and the write targets it reads stay strict: a line whose own words it
+ * misreads as safe is a bug. It does not chase new routes that hide a write
+ * inside eval, a shell, or the code or argv of an interpreter (perl -e,
+ * python -c, awk). Do not file such a route as a gap.
  */
 
 import { claudeToolsForStop, stopHasPack } from "../shared/agent-access.ts";
