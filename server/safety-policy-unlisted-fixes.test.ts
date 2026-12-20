@@ -628,6 +628,12 @@ describe("a word inside a substitution", () => {
       'read X; echo "$(git log $X --stat)" "$(git log $X --stat)"',
       'read X; echo "$(git log --stat --end-of-options $X)" "$(git log --stat --end-of-options $X)"',
     ],
+    // Outside "...", bash keeps the backslash of \" in a backtick body: the
+    // body is read as written, so its words keep their place (task d6c358b2).
+    [
+      'read X; echo `git log $X --stat --format=\\"%H\\"`',
+      'read X; echo `git log --stat --format=\\"%H\\" --end-of-options $X`',
+    ],
     // A line with a heredoc: the body stays as it is.
     [
       "read X; echo \"$(git log $X --stat)\"; cat <<'E'\nhi\nE",
@@ -652,22 +658,16 @@ describe("a word inside a substitution", () => {
     expect(fixOf(command)).toBe(fixed);
   });
 
-  // In a backtick body bash drops a backslash before \, $ or ` before it
-  // reads the body. A fix with none of those, such as the '\'' of a
-  // single-quoted line, reads the same there.
-  it("puts a single-quoted payload line with '\\'' in a backtick body", () => {
-    expect(
-      words(fixOf("echo `bash -c \"git log \\$(cat f) --format='%H x'\"`")),
-    ).toBe(
-      words(
-        "echo `bash -c 'git log --format='\\''%H x'\\'' --end-of-options $(cat f)'`",
-      ),
-    );
-  });
-
   it.each([
     // An arithmetic body has no place on the line.
     "read X; echo $(( $(git log $X --stat) + 1 ))",
+    // bash removes a backslash in the backtick body before it reads it
+    // (\` here, \" in "..."): the words have no place on the line (task
+    // d6c358b2).
+    "read X; echo `echo \\`git log $X --stat\\``",
+    'read X; echo "`git log $X --stat --format=\\"%H\\"`"',
+    // The same with \$: a payload line in it gets no fixed line either.
+    "echo `bash -c \"git log \\$(cat f) --format='%H x'\"`",
     // The fixed payload line would hold \\ in a backtick body.
     "echo `bash -c \"read X; git log \\$X --stat --grep='a\\\\\\\\b'\"`",
   ])("refuses %s with no fixed line", (command) => {

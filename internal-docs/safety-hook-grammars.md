@@ -32,7 +32,7 @@ The checks: **write** (protected writes: the state root, office systemd units), 
 | `eval` | The words, joined, as a payload. A name the line sets is expanded first, also when eval or source may set it again (`P='cat .env'; eval "$P"`). | A value the line does not set. |
 | A command name or an operand from a variable | The write check expands every name the line sets, and checks each word of a command named by an unknown value as a write target. The read and destructive checks expand a name the line sets, as a command name (`C=cat; $C .env`) or an operand (`X=.env; cat $X`, `F=-rf; rm $F ~/x`), up to the same bound of combinations as the write check. | The read and destructive checks: a name the line does not set, and a command name from command output (`$(echo cat) .env`). |
 | `coproc CMD`, `coproc NAME { … }` | The command; it runs in a child and does not move the directory. | |
-| `function f { … }`, `f() { … }` | The body. | |
+| `function f { … }`, `f() { … }`, `BASH_FUNC_f%%=` | The body. A call of a name the line defines (also in an eval or `bash -c` payload, or with a name the hook cannot read: any command) may run its arguments: a command may start at each later literal word that is no option, and an argument with shell syntax, and all of them joined, are read as lines with the values the line gives (`f(){ "$@"; }; P='cat .env' f eval '$P'`). A program named there that the check has no rule for is not taken as one that writes. | A line built from parts of several arguments (`eval "$1$2"`), and an argument with a value the hook does not know. |
 | `source FILE`, `. FILE` | | Runs the file; does not print it. Not listed. |
 
 ## Shell syntax
@@ -45,7 +45,7 @@ The checks: **write** (protected writes: the state root, office systemd units), 
 | `< f`, `N< f` on any command, group, subshell, loop, `if`, `exec`, and `$(< f)` | read | |
 | `<<<`, a heredoc | stdin text: data, or a shell's script | |
 | `<(…)`, `>(…)` | The commands inside, as a substitution. | |
-| `$(…)`, backticks, `"$(…)"` | The commands inside. | |
+| `$(…)`, backticks, `"$(…)"` | The commands inside. A backtick body as bash reads it, after the backslash before `\`, `$` or a backtick (and `"` inside `"…"`) goes; a case pattern's `)` does not close `$(…)`, and a heredoc body in it is not read. | |
 
 ## Readers and writers
 

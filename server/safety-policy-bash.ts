@@ -55,6 +55,7 @@ import {
   commandCandidates,
   type EffectiveCommand,
   type FindBudget,
+  lineFunctions,
   memo,
   setEvaluationMemo,
   parseCommands,
@@ -128,6 +129,7 @@ import {
   findBudget,
   findRunsPastCap,
   gitUnreadSetting,
+  callVariables,
   linePayloads,
   literal,
   POSIX_SHELLS,
@@ -2657,15 +2659,24 @@ function shellWriteFlow(
       move === null
         ? start
         : new Set([move === true ? UNKNOWN_DIRECTORY : namedMove(move, start)]);
-    for (const payload of linePayloads(command).texts) {
+    const fromLine = linePayloads(command);
+    // A function call's argument lines carry the values the line gives.
+    const payloads = [
+      ...fromLine.texts.map((text) => ({ text, values: variables })),
+      ...fromLine.calls.map((text) => ({
+        text,
+        values: callVariables(variables),
+      })),
+    ];
+    for (const payload of payloads) {
       const nested = shellWriteFlow(
-        payload,
+        payload.text,
         initialCwd,
         shell,
         depth + 1,
         directories,
         cdSearch,
-        variables,
+        payload.values,
         runBudget,
       );
       if (nested.decision) {
@@ -2760,6 +2771,8 @@ function checkBashOnce(
     },
   });
   try {
+    if (typeof commandValue === "string")
+      memo!.functions = lineFunctions(commandValue);
     return checkBashCommand(commandValue, cwd, codexHome, shell);
   } catch (error) {
     // Nested past NESTING_CAP, or past the payload budget: no check sees

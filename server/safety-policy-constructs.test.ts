@@ -209,3 +209,206 @@ describe("function bodies and coproc", () => {
     (command) => allows(command),
   );
 });
+
+// Two parse gaps that hid a command bash runs (task d6c358b2), each row
+// checked in bash 5.2.21 with a harmless echo in place of the payload:
+// a backtick body is read after bash's backslash removal (\\ \` \$, and \"
+// inside "..."), and a case inside $( ), <( ) or "$( )" keeps its pattern
+// ) from closing the substitution. § stands for the payload.
+const at = (form: string, body: string) => form.split("§").join(body);
+// git reset --hard is refused from the raw line wherever it stands.
+const HIDDEN = BODIES.filter((body) => !body.startsWith("git"));
+
+describe("a backtick body nested in a backtick body", () => {
+  const FORMS = [
+    "echo `echo \\`§\\``",
+    'echo "`echo \\`§\\``"',
+    "echo `echo \\`echo \\\\\\`§\\\\\\`\\``",
+    // An unquoted heredoc body, an arithmetic body and a ${ } word.
+    "cat <<X\n`echo \\`§\\``\nX",
+    "echo $(( `echo \\`§\\`` ))",
+    "echo ${x:-`echo \\`§\\``}",
+    // In "...", bash also removes the backslash of \": the body is
+    // echo "'"; §; echo "'".
+    'echo "`echo \\"\'\\"; §; echo \\"\'\\"`"',
+    // The scanner for heredocs: bash quotes <<X, so no heredoc hides line 2.
+    "echo `echo \\\\\\'<<X'`\n§",
+    'echo "`echo \\"<<X\\"`"\n§',
+  ];
+  const rows = FORMS.flatMap((form) => HIDDEN.map((body) => [form, body]));
+  it.each(rows)("%p | %p", (form, body) => {
+    expect(reason(at(form, body))).toBe(reason(body));
+  });
+
+  it.each(FORMS)("%p with a harmless payload", (form) => {
+    allows(at(form, "ls /tmp"));
+  });
+
+  // Outside "...", \" keeps its backslash: the body is the one word
+  // echo \"'\"; touch ~/.isomux/x; echo \"'\" with a single-quoted middle.
+  it("allows a body whose quote bash keeps escaped", () => {
+    allows('echo `echo \\"\'\\"; touch ~/.isomux/x; echo \\"\'\\"`');
+  });
+});
+
+describe("a case inside a substitution", () => {
+  const FORMS = [
+    "echo $(case a in a) §;; esac)",
+    'echo "$(case a in a) §;; esac)"',
+    "echo <(case a in a) §;; esac)",
+    "echo $(case a in a|b) §;; esac)",
+    "echo $(case a in b) :;; a) §;; esac)",
+    "echo $(case a in a) §;& b) :;; esac)",
+    "echo $(case a in a) :;;& a) §;; esac)",
+    "echo $(case a in a) §\nesac)",
+    "echo $(case a in a) case b in b) :;; esac; §;; esac)",
+    // Each place where bash reads case as a keyword.
+    "echo $(f() case a in a) §;; esac; f)",
+    "echo $(f () case a in a) §;; esac; f)",
+    "echo $(function f case a in a) §;; esac; f)",
+    "echo $(function f() case a in a) §;; esac; f)",
+    "echo $(coproc case a in a) §;; esac)",
+    "echo $(coproc x case a in a) §;; esac)",
+    "echo $(time case a in a) §;; esac)",
+    "echo $(time -p case a in a) §;; esac)",
+    "echo $(time -p -- case a in a) §;; esac)",
+    "echo $(! case a in a) §;; esac)",
+    "echo $({ case a in a) §;; esac; })",
+    "echo $( (case a in a) §;; esac) )",
+    "echo $(if case a in a) §;; esac; then :; fi)",
+    "echo $(if :; then case a in a) §;; esac; fi)",
+    "echo $(if false; then :; else case a in a) §;; esac; fi)",
+    "echo $(if false; then :; elif case a in a) §;; esac; then :; fi)",
+    "echo $(while case a in a) §;; esac; false; do :; done)",
+    "echo $(until case a in a) §;; esac; true; do :; done)",
+    "echo $(for i in 1; do case a in a) §;; esac; done)",
+    "echo $(: && case a in a) §;; esac)",
+    "echo $(false || case a in a) §;; esac)",
+    "echo $(: | case a in a) §;; esac)",
+    "echo $(: |& case a in a) §;; esac)",
+    "echo $(:; case a in a) §;; esac)",
+    "echo $(:\ncase a in a) §;; esac)",
+    // The scanner for heredocs: the "<<X" in the arm is quoted.
+    'echo "$(case a in a) echo "<<X";; esac)"\n§',
+    'echo "$(f() case a in a) echo "<<X";; esac)"\n§',
+    // A line continuation inside the keyword: bash reads case.
+    'echo "$(ca\\\nse a in a) echo "<<X";; esac)"\n§',
+  ];
+  const rows = FORMS.flatMap((form) => HIDDEN.map((body) => [form, body]));
+  it.each(rows)("%p | %p", (form, body) => {
+    expect(reason(at(form, body))).toBe(reason(body));
+  });
+
+  it.each(FORMS)("%p with a harmless payload", (form) => {
+    allows(at(form, "ls /tmp"));
+  });
+
+  // A heredoc inside $( ) in an unquoted heredoc body: its body line ) is
+  // data, so the $( ) goes on to the line after the delimiter.
+  it.each(HIDDEN)("reads past a heredoc body in $( ) | %p", (body) => {
+    expect(reason(at("cat <<X\n$(cat <<Y\n)\nY\n§)\nX", body))).toBe(
+      reason(body),
+    );
+  });
+
+  it("reads past a heredoc body in $( ) with a harmless payload", () => {
+    allows("cat <<X\n$(cat <<Y\n)\nY\nls /tmp)\nX");
+  });
+
+  // A word read as case where bash does not, or an esac missed, takes the
+  // ) that closes the substitution for a pattern's: the quotes after it
+  // pair the other way, and line 2 hides in a phantom heredoc or a string.
+  it.each([
+    'echo "$(echo do case x in)" "<<X"\n§',
+    // A line continuation joins the lines: case is an argument of echo.
+    'echo "$(echo \\\ncase x in)" "<<X"\n§',
+    'echo "$(echo do case x in)"; §',
+    'echo "$(echo time case x in)"; §',
+    'echo "$(echo coproc x)" "<<X"\n§',
+    'echo "$(x=1 case x in)" "<<X"\n§',
+    'echo "$(>/dev/null case x in)" "<<X"\n§',
+    'echo "$("case" x in)" "<<X"\n§',
+    'echo "$(ca\\se x in)" "<<X"\n§',
+    'echo "$([[ case == x ]])" "<<X"\n§',
+    'echo "$(case a in a) :;; esac)" "<<X"\n§',
+    'echo "$(case a in a) :;;esac)" "<<X"\n§',
+    'echo "$(case a in a) :\nesac)" "<<X"\n§',
+    'echo "$(case a in a) :;; esac)"; §',
+    // A heredoc body in $( ) is data, not a case.
+    'echo "$(cat <<Y\ncase x in\nY\n)" "<<X"\n§',
+  ])("%p keeps line 2 in view", (form) => {
+    expect(reason(at(form, "touch ~/.isomux/x"))).toBe(
+      reason("touch ~/.isomux/x"),
+    );
+  });
+});
+
+// A function the line defines runs its arguments: "$@" as a command, an
+// argument or all of them joined as a line (eval "$1", eval "$*"), with
+// every value the line gives a name, its prefix assignments too (task
+// d6c358b2). Each row checked in bash 5.2.21 with a harmless payload.
+describe("a function that runs its arguments", () => {
+  const FORMS = [
+    "f(){ \"$@\"; }; P='§' f eval '$P'",
+    "git(){ \"$@\"; }; P='§' git eval '$P'",
+    "P='§'; f(){ \"$@\"; }; f eval '$P'",
+    "f(){ eval \"$1\"; }; P='§' f '$P'",
+    "f(){ shift; \"$@\"; }; P='§' f x eval '$P'",
+    // The RETURN trap runs while the prefix value is still set.
+    "f(){ \"$@\"; }; P='§' f trap '$P' RETURN",
+    "eval 'f(){ \"$@\"; }'; P='§' f eval '$P'",
+    // The definition's ( comes only from a $'...' escape.
+    "eval $'f\\x28\\x29{ \"$@\"; }'; P='§' f eval '$P'",
+    "function f { \"$@\"; }; P='§' f eval '$P'",
+    "function f() { \"$@\"; }; P='§' f eval '$P'",
+    "f(){ \"$@\"; }; eval \"P='§' f eval '\\$P'\"",
+    'bash -c \'f(){ "$@"; }; P="§" f eval "\\$P"\'',
+    // A name that is not literal: any command may be a function.
+    "N=f; eval \"$N(){ \\\"\\$@\\\"; }\"; P='§' f eval '$P'",
+    // A function a child bash imports from its environment.
+    "env 'BASH_FUNC_f%%=() { \"$@\"; }' bash -c \"P='§' f eval '\\$P'\"",
+    // Names bash takes beyond [A-Za-z_][A-Za-z0-9_]*.
+    ...["a-b", "a.b", "a:b", "a/b", "[x", "1x", "a@b"].map(
+      (name) => `${name}(){ "$@"; }; P='§' ${name} eval '$P'`,
+    ),
+    // "$@" runs the arguments as written.
+    'f(){ "$@"; }; f §',
+  ];
+  const rows = FORMS.flatMap((form) => HIDDEN.map((body) => [form, body]));
+  it.each(rows)("%p | %p", (form, body) => {
+    expect(reason(at(form, body))).toBe(reason(body));
+  });
+
+  // Not ls /tmp: f stays a program that may write below each folder it
+  // names, and /tmp holds the test's state root.
+  it.each(FORMS)("%p with a harmless payload", (form) => {
+    allows(at(form, "echo hi"));
+  });
+
+  // No argument is a command or a line that writes: only the joined
+  // arguments are (touch ~/.isomux/x).
+  it("reads the arguments joined as one line", () => {
+    const line = (t: string) =>
+      `T=${t}; D=~/.isomux; f(){ eval "$*"; }; f '$T' '$D/x'`;
+    expect(reason(line("touch"))).toBe(reason("touch ~/.isomux/x"));
+    allows(line("echo"));
+  });
+
+  // An argument line is read like an eval payload: a program the check has
+  // no rule for still writes below each folder it names.
+  it("reads a program off the read list in an argument line", () => {
+    expect(reason("D=~/.isomux; f(){ eval \"$1\"; }; f './mytool $D/x'")).toBe(
+      reason("./mytool ~/.isomux/x"),
+    );
+  });
+
+  // A helper that runs each line of a script: no refusal, and the line's
+  // payload budget holds.
+  it("allows a helper called on every line of a script", () => {
+    const calls = Array.from(
+      { length: 40 },
+      (_, k) => `run git log --oneline -n ${k} --stat -- src/a${k}.ts`,
+    );
+    allows(['run(){ echo "+ $*"; "$@"; }', ...calls].join("\n"));
+  });
+});

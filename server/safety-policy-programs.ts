@@ -1818,7 +1818,8 @@ export function unlistedWriter(command: EffectiveCommand): boolean {
     /[$`]/.test(name) ||
     /^[-+]/.test(name) ||
     readOnlyCall(command) ||
-    callOnLine(command)
+    callOnLine(command) ||
+    command.call
   )
     return false;
   return !(

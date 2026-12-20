@@ -9,6 +9,7 @@ import {
   ASSIGNMENT,
   builtinOptions,
   commandCandidates,
+  lineFunction,
   declarationOptions,
   type EffectiveCommand,
   extractSubstitutions,
@@ -504,7 +505,56 @@ function uncachedLinePayloads(line: string): LinePayloads {
       if (variants === null) unknown = true;
       else variants.forEach(add);
     }
-  return { texts, unknown };
+  const calls: string[] = [];
+  // A function of the line may eval an argument or all of them joined
+  // (eval "$1", eval "$*"), with every value the line gives a name, its
+  // git prefixes too (task d6c358b2). A plain word is no other line.
+  const functions = memo?.functions;
+  if (functions === "any" || functions?.size) {
+    const lineValues = valuePrefix(callVariables(variables));
+    for (const words of withNamesExpanded(stripped, lists))
+      for (const call of commandCandidates(words)) {
+        if (call.written === undefined || !lineFunction(call.written)) continue;
+        // A value the hook does not know is not followed: such an
+        // argument gives no line, and the arguments no joined one.
+        const args = call.args.filter((word) => !word.redirect);
+        const unknown = (word: ShellWord) =>
+          Boolean(word.refs?.length || word.outputAt?.length);
+        const lines = args
+          .filter((word) => !unknown(word) && FUNCTION_LINE.test(word.text))
+          .map((word) => word.text);
+        if (lines.length && args.length > 1 && !args.some(unknown))
+          lines.unshift(args.map((word) => word.text).join(" "));
+        for (const line of lines)
+          if (!calls.includes(lineValues + line)) calls.push(lineValues + line);
+      }
+  }
+  return { texts, unknown, calls };
+}
+
+/**
+ * The values a function call's argument lines are read with (linePayloads):
+ * those the line gives, without the unknown value a name gets where the
+ * line may set any name (an eval, or "$@" in the function's body:
+ * evalMaySet).
+ */
+export function callVariables(variables: Variables): Variables {
+  const view: Variables = new Map(
+    [...variables].map(([name, variable]) => [
+      name,
+      variable.evalMaySet
+        ? {
+            ...variable,
+            unknown: false,
+            values: variable.values.filter((value) => value.text !== "$()"),
+          }
+        : variable,
+    ]),
+  );
+  view.untrackedUnknown = variables.untrackedUnknown;
+  view.anyName = variables.anyName;
+  view.home = variables.home;
+  return view;
 }
 
 /**
@@ -1412,12 +1462,17 @@ export function commandLines(
         : child;
       return shellPayloads(candidate, variables).map((p) => prefix + p);
     });
-  payloads.push(...linePayloads(command).texts.map((p) => sameShell + p));
+  const fromLine = linePayloads(command);
+  payloads.push(...fromLine.texts.map((p) => sameShell + p), ...fromLine.calls);
   return [
     command,
     ...payloads.flatMap((p) => commandLines(p, depth + 1, budget)),
   ];
 }
+
+// An argument that holds shell syntax: as a line, it may run more than the
+// one word it is.
+const FUNCTION_LINE = /[\s;&|<>()$`'"\\]/;
 
 // Commands whose payload runs in this shell, with every name the line sets.
 // Any other payload runs in a child, which gets a name only if it is

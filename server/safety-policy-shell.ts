@@ -48,10 +48,18 @@ type Heredoc = {
 /**
  * Where the scan stands: `'…'`, `"…"`, `$'…'`, `$( … )`, a bare `( … )`,
  * `${ … }` or a backtick span. A `"` inside `$( … )` within `"…"` opens a new
- * string, so the scan keeps a stack of these, not one quote character.
+ * string, so the scan keeps a stack of these, not one quote character. A
+ * `$( … )` or `( … )` frame reads its words for case (WordScan); a backtick
+ * frame holds the frames its body, as bash reads it, leaves open.
  */
 type ShellContext =
   "single" | "double" | "ansi" | "command" | "paren" | "brace" | "backtick";
+type ScanFrame = {
+  kind: ShellContext;
+  words?: WordScan;
+  quoted?: boolean;
+  inner?: ScanFrame[];
+};
 
 /**
  * The heredocs opened on one line, in the order their bodies follow it, and
@@ -63,23 +71,40 @@ type ShellContext =
  * So quotes are tracked across lines and through `"$( … )"`, `"${ … }"` and
  * backticks (`echo "$(echo "<<X")"`), a comment ends the scan, `<<<` is a
  * here-string with no body, and an arithmetic span is skipped whole because
- * `<<` inside it is a bit shift.
- *
- * A known fail-open limit: a case pattern's bare `)` inside `$( … )` closes
- * the substitution early, as matchClose does. In `"$(case a in a) …)"` a
- * later `"` is then read as the end of the outer string, and a `<<X` after it
- * opens a phantom heredoc that hides the lines below.
+ * `<<` inside it is a bit shift. A backtick body is read as bash reads it,
+ * after backslash removal (backtickBody), and a case pattern's `)` does not
+ * close a `$( … )` (CaseScan).
  */
 function heredocsOpenedOn(
   line: string,
-  open: readonly ShellContext[] = [],
-): { docs: Heredoc[]; open: ShellContext[] } {
+  open: readonly ScanFrame[] = [],
+): { docs: Heredoc[]; open: ScanFrame[] } {
   const found: Heredoc[] = [];
   const stack = [...open];
+  let continued = false;
+  // The body of the backtick span that opens at start (-1: the line goes
+  // on in one): its heredocs, at their place on the line. Returns the index
+  // after the span, or -1 when it goes on past the line.
+  const backtick = (start: number, frame: ScanFrame): number => {
+    const { end, body, at } = backtickBody(line, start, frame.quoted === true);
+    const inner = heredocsOpenedOn(body, frame.inner);
+    const place = (k: number) => (k < at.length ? at[k] : end);
+    for (const doc of inner.docs)
+      found.push({ ...doc, start: place(doc.start), end: place(doc.end) });
+    frame.inner = inner.open;
+    return end < line.length ? end + 1 : -1;
+  };
   let i = 0;
+  if (stack.at(-1)?.kind === "backtick") {
+    i = backtick(-1, stack.at(-1)!);
+    if (i === -1) return { docs: found, open: stack };
+    stack.pop();
+  }
   while (i < line.length) {
     const ch = line[i];
-    const context = stack[stack.length - 1];
+    const frame = stack.at(-1);
+    const context = frame?.kind;
+    const words = frame?.words;
     if (context === "single") {
       if (ch === "'") stack.pop();
       i++;
@@ -94,6 +119,10 @@ function heredocsOpenedOn(
       continue;
     }
     if (ch === "\\") {
+      // A backslash at the end of the line joins the next one to it: the
+      // word goes on there.
+      if (i === line.length - 1) continued = true;
+      else words?.part();
       i += 2;
       continue;
     }
@@ -101,23 +130,34 @@ function heredocsOpenedOn(
     // `$((a) && cat <<X)` is a command substitution.
     const arithmetic = arithmeticExpansion(line, i);
     if (arithmetic) {
+      words?.part();
       i = arithmetic.end + 1;
       continue;
     }
     if (ch === "$" && line[i + 1] === "(") {
-      stack.push("command");
+      words?.part();
+      stack.push({ kind: "command", words: new WordScan() });
       i += 2;
       continue;
     }
     if (ch === "$" && line[i + 1] === "{") {
-      stack.push("brace");
+      words?.part();
+      stack.push({ kind: "brace" });
       i += 2;
       continue;
     }
     if (ch === "`") {
-      if (context === "backtick") stack.pop();
-      else stack.push("backtick");
-      i++;
+      words?.part();
+      const span: ScanFrame = {
+        kind: "backtick",
+        quoted: context === "double",
+        inner: [],
+      };
+      i = backtick(i, span);
+      if (i === -1) {
+        stack.push(span);
+        return { docs: found, open: stack };
+      }
       continue;
     }
     if (context === "double") {
@@ -127,12 +167,14 @@ function heredocsOpenedOn(
     }
     // Unquoted from here: the top level or inside a substitution.
     if (ch === "$" && line[i + 1] === "'") {
-      stack.push("ansi");
+      words?.part();
+      stack.push({ kind: "ansi" });
       i += 2;
       continue;
     }
     if (ch === "'" || ch === '"') {
-      stack.push(ch === "'" ? "single" : "double");
+      words?.part();
+      stack.push({ kind: ch === "'" ? "single" : "double" });
       i++;
       continue;
     }
@@ -143,27 +185,69 @@ function heredocsOpenedOn(
       i++;
       continue;
     }
-    if (ch === ")" && (context === "command" || context === "paren")) {
-      stack.pop();
+    if (ch === ")" && words) {
+      words.end();
+      if (!words.scan.patternClose()) stack.pop();
       i++;
       continue;
     }
     if (ch === "#" && (i === 0 || /[\s;&|()]/.test(line[i - 1]))) {
       break; // a comment: `# heredocs are written <<EOF` opens nothing
     }
-    if (ch === "(" && arithmeticEnd(line, i) !== -1) {
-      // Arithmetic in the bare `(( x << 2 ))` spelling. `((a) && cat <<X)`
-      // is two subshells.
-      i = arithmeticEnd(line, i) + 1;
+    if (ch === " " || ch === "\t") {
+      words?.end();
+      i++;
+      continue;
+    }
+    if (ch === ";" || ch === "&" || ch === "|") {
+      words?.end();
+      // &> and &>> redirect.
+      if (ch === "&" && line[i + 1] === ">") {
+        i++;
+        continue;
+      }
+      const op = OPERATOR.exec(line.slice(i, i + 3))![0];
+      words?.scan.operator(op);
+      i += op.length;
+      continue;
+    }
+    if ((ch === "<" || ch === ">") && line[i + 1] === "(") {
+      // A process substitution is a word that holds a command list.
+      words?.part();
+      stack.push({ kind: "paren", words: new WordScan() });
+      i += 2;
       continue;
     }
     if (ch === "(") {
-      stack.push("paren");
+      const skip = words?.paren(line, i) ?? null;
+      if (skip !== null) {
+        i = skip;
+        continue;
+      }
+      if (arithmeticEnd(line, i) !== -1) {
+        // Arithmetic in the bare `(( x << 2 ))` spelling. `((a) && cat <<X)`
+        // is two subshells.
+        words?.scan.group();
+        i = arithmeticEnd(line, i) + 1;
+        continue;
+      }
+      // An extglob group in a word, or a subshell.
+      if (words?.reading()) words.part();
+      else words?.scan.group();
+      stack.push({ kind: "paren", words: new WordScan() });
       i++;
       continue;
     }
+    if (ch !== "<" && ch !== ">") {
+      words?.char(ch);
+      i++;
+      continue;
+    }
+    words?.end();
+    words?.scan.redirect();
     if (ch !== "<" || line[i + 1] !== "<") {
       i++;
+      while (/[<>&|]/.test(line[i] ?? "")) i++;
       continue;
     }
     if (line[i + 2] === "<") {
@@ -206,8 +290,13 @@ function heredocsOpenedOn(
       delimiter += c;
       i++;
     }
+    words?.scan.word(null);
     if (delimiter) found.push({ delimiter, stripTabs, expand, start, end: i });
   }
+  // The end of the line ends a word, and is a newline to the list it is in.
+  const last = continued ? undefined : stack.at(-1)?.words;
+  last?.end();
+  last?.scan.operator("\n");
   return { docs: found, open: stack };
 }
 
@@ -247,8 +336,7 @@ export function extractSubstitutions(text: string, prefix = ""): string {
       )
         parts.push(reference);
     } else if (text[i] === "`") {
-      const end = text.indexOf("`", i + 1);
-      const stop = end === -1 ? text.length - 1 : end;
+      const stop = Math.min(backtickEnd(text, i), text.length - 1);
       parts.push(text.slice(i, stop + 1));
       i = stop;
     }
@@ -276,7 +364,7 @@ export function stripHeredocBodies(cmd: string): string {
   if (!cmd.includes("<<")) return cmd;
   const lines = cmd.split("\n");
   const kept: string[] = [];
-  let open: ShellContext[] = [];
+  let open: ScanFrame[] = [];
   for (let i = 0; i < lines.length; i++) {
     const opened = heredocsOpenedOn(lines[i], open);
     open = opened.open;
@@ -505,6 +593,10 @@ export type EffectiveCommand = {
   written?: string;
   /** rsync: each RSYNC_RSH value the line gives it (task 33781106). */
   remoteShell?: string[];
+  /** A command a function of the line may start at a word after the
+   *  call's name: read for what the check knows of the program, not as a
+   *  program that may write; the call itself is (task d6c358b2). */
+  call?: true;
 };
 
 /** A wrapper's directory change: a directory word, a user's home, or unknown. */
@@ -537,8 +629,60 @@ type EvaluationMemo = {
   /** The words of the line's calls of its own functions and its array
    *  elements, each to the name it is called by (lineCalls). */
   calls?: WeakMap<ShellWord, string>;
+  /** The names the line may define as functions (lineFunctions). */
+  functions?: Set<string> | "any";
 };
 export let memo: EvaluationMemo | null = null;
+
+// A function's name as bash 5.2 takes it, written with \ escapes.
+const FUNCTION_NAME = String.raw`((?:[^\s;&|()<>'"\`$=\\]|\\.)+)`;
+const DEFINITIONS = [
+  new RegExp(
+    String.raw`(?:^|[\s;&|(){}!])${FUNCTION_NAME}[ \t]*\([ \t]*\)`,
+    "g",
+  ),
+  new RegExp(String.raw`(?:^|[\s;&|(){}!])function[ \t]+${FUNCTION_NAME}`, "g"),
+  // A function a child bash imports from its environment.
+  /BASH_FUNC_([^\s=%(]+)(?:%%|\(\))=/g,
+];
+// A definition whose name holds an expansion: $N() or function $N.
+const UNKNOWN_DEFINITION =
+  /(?:\$\{?[\w@*#?!-][^\s;&|()<>'"$]*[ \t]*\([ \t]*\)|(?:^|[\s;&|(){}!])function[ \t]+[^\s;&|()<>]*[$`])/;
+
+/**
+ * The names a command may define as functions (task d6c358b2): NAME() and
+ * function NAME, in the line as written and in the text of each word it
+ * parses to (an eval or bash -c payload, a $'...' word), and
+ * BASH_FUNC_NAME%%= in a child's environment. An over-read: text that only
+ * looks like a definition adds a name. "any": a definition whose name the
+ * hook cannot read, so any command may be a function.
+ */
+export function lineFunctions(command: string): Set<string> | "any" {
+  const names = new Set<string>();
+  // A word's text gains a ( only from $'...'.
+  if (!/\(|function|BASH_FUNC_|\$'/.test(command)) return names;
+  const texts = [
+    command,
+    ...parseCommands(command).flatMap((words) =>
+      words.map((word) => word.text),
+    ),
+  ];
+  for (const text of texts) {
+    if (!/\(|function|BASH_FUNC_/.test(text)) continue;
+    if (UNKNOWN_DEFINITION.test(text)) return "any";
+    for (const pattern of DEFINITIONS)
+      for (const match of text.matchAll(pattern))
+        names.add(match[1].replace(/\\(.)/g, "$1"));
+  }
+  return names;
+}
+
+/** Whether a name word, as written, may call a function of the line
+ *  (lineFunctions). */
+export function lineFunction(written: string): boolean {
+  const functions = memo?.functions;
+  return functions === "any" || Boolean(functions?.has(written));
+}
 
 /** Whether a command is a call of a function the line defines, or an
  *  array's elements (lineCalls): it runs no program of its own. */
@@ -576,8 +720,9 @@ const CLOSERS: Record<string, string> = { "(": ")", "{": "}", "[": "]" };
  * it: past escapes, quotes and nested $( ), ${ } and backticks. In a command
  * list ("command") a # at word start is a comment to the end of the line;
  * in "double" (a ${ } inside double quotes) a ' is a plain character. The
- * end of cmd when nothing closes it. A case pattern's bare ) still closes
- * early. Throws TooDeep past NESTING_CAP levels of brackets.
+ * end of cmd when nothing closes it. A case pattern's ) does not close a
+ * command list (scanCommandClose). Throws TooDeep past NESTING_CAP levels
+ * of brackets.
  */
 function matchClose(
   cmd: string,
@@ -621,6 +766,8 @@ function scanClose(
   open: number,
   mode: "command" | "word" | "double",
 ): number {
+  if (mode === "command" && cmd[open] === "(")
+    return scanCommandClose(cmd, open);
   const opener = cmd[open];
   const closer = CLOSERS[opener];
   for (let i = open + 1; i < cmd.length; i++) {
@@ -648,6 +795,353 @@ function scanClose(
   return cmd.length;
 }
 
+// Reserved words after which the next word is at a command start again.
+const START_WORDS = [
+  "if",
+  "then",
+  "else",
+  "elif",
+  "while",
+  "until",
+  "do",
+  "!",
+  "{",
+  "time",
+];
+
+/**
+ * Where a command list stands for bash's case command (task d6c358b2): fed
+ * the words and operators of one $( ), <( ) or ( ) body in order, it tells
+ * whether a ) ends a case pattern or closes the body. A reserved word counts
+ * only at a command start, as bash reads it: the start of the body, after
+ * ; & | && || |& ;; ;& ;;& a newline or (, after a reserved word that is
+ * itself at a start (if then else elif while until do ! { time, and time's
+ * options), after the pattern ) of an arm, after NAME() and function NAME,
+ * and after coproc and its NAME. Not after an assignment, a redirection or
+ * inside [[ ]], and never a quoted or escaped word (null). A word read as a
+ * keyword where bash reads none would pair the quotes after it the other
+ * way, so the rule stays exact.
+ */
+class CaseScan {
+  private start = true;
+  // The open case commands, innermost last.
+  private cases: ("subject" | "in" | "pattern" | "arm")[] = [];
+  // At the first word of a pattern list entry: esac or ( may come.
+  private patternStart = false;
+  private time = false;
+  private coproc = false;
+  private functionName = false;
+  // A word at a start that may name a function: NAME ( ).
+  private named = false;
+  private target = false;
+  private test = false;
+
+  /** A word: its text when it is plain (no quote, escape or expansion). */
+  word(text: string | null): void {
+    this.named = false;
+    if (this.target) {
+      this.target = false;
+      return;
+    }
+    if (this.test) {
+      if (text === "]]") this.test = false;
+      return;
+    }
+    const top = this.cases.at(-1);
+    if (top === "subject") {
+      this.cases[this.cases.length - 1] = "in";
+      return;
+    }
+    if (top === "in") {
+      if (text === "in") {
+        this.cases[this.cases.length - 1] = "pattern";
+        this.patternStart = true;
+      }
+      return;
+    }
+    if (top === "pattern") {
+      if (this.patternStart && text === "esac") this.closeCase();
+      this.patternStart = false;
+      return;
+    }
+    const start = this.start;
+    this.start = false;
+    if (this.functionName) {
+      this.functionName = false;
+      this.start = true;
+      this.named = true;
+      return;
+    }
+    if (!start) return;
+    if (this.time && text !== null && text.startsWith("-")) {
+      this.start = true;
+      return;
+    }
+    this.time = false;
+    if (this.coproc && text !== null && !this.isKeyword(text)) {
+      this.coproc = false;
+      this.start = true;
+      return;
+    }
+    this.coproc = false;
+    if (text === null) return;
+    if (text === "case") this.cases.push("subject");
+    else if (text === "esac" && top === "arm") this.closeCase();
+    else if (text === "[[") this.test = true;
+    else if (text === "function") this.functionName = true;
+    else if (text === "coproc") {
+      this.coproc = true;
+      this.start = true;
+    } else if (START_WORDS.includes(text)) {
+      this.start = true;
+      this.time = text === "time";
+    } else if (!ASSIGNMENT.test(text) && !this.isKeyword(text))
+      this.named = true;
+  }
+
+  /** An operator: ; & | && || |& ;; ;& ;;& or a newline. */
+  operator(op: string): void {
+    this.named = false;
+    this.target = false;
+    this.time = false;
+    this.coproc = false;
+    this.functionName = false;
+    const top = this.cases.at(-1);
+    if (top === "subject" || top === "in" || top === "pattern") return;
+    if (top === "arm" && (op === ";;" || op === ";&" || op === ";;&")) {
+      this.cases[this.cases.length - 1] = "pattern";
+      this.patternStart = true;
+      return;
+    }
+    this.start = true;
+  }
+
+  /** A redirection operator: the next word is its target. */
+  redirect(): void {
+    this.named = false;
+    this.start = false;
+    this.target = true;
+  }
+
+  /** A ( that is the optional paren before a case pattern. */
+  patternParen(): boolean {
+    return this.cases.at(-1) === "pattern" && this.patternStart;
+  }
+
+  /** Whether a ( ) here makes the word before it a function's name. */
+  defines(): boolean {
+    return this.named;
+  }
+
+  /** The ( ) of a definition: its body is at a command start. */
+  definition(): void {
+    this.named = false;
+    this.start = true;
+  }
+
+  /** A ( ) subshell or (( )) at this point: what follows is not a start. */
+  group(): void {
+    this.named = false;
+    this.start = false;
+    this.time = false;
+    this.coproc = false;
+  }
+
+  /** A ): true when it ends a case pattern, which starts the arm. */
+  patternClose(): boolean {
+    if (this.cases.at(-1) !== "pattern" || this.test) return false;
+    this.cases[this.cases.length - 1] = "arm";
+    this.patternStart = false;
+    this.start = true;
+    return true;
+  }
+
+  private closeCase(): void {
+    this.cases.pop();
+    this.start = false;
+  }
+
+  private isKeyword(text: string): boolean {
+    return (
+      START_WORDS.includes(text) ||
+      ["case", "esac", "function", "coproc", "[[", "fi", "done", "}"].includes(
+        text,
+      )
+    );
+  }
+}
+
+/** A CaseScan fed one character at a time: it gathers each word. */
+class WordScan {
+  readonly scan = new CaseScan();
+  private text = "";
+  private inWord = false;
+  private plain = true;
+
+  /** Part of the word that is not plain text: a quote, escape or
+   *  expansion. */
+  part(): void {
+    this.inWord = true;
+    this.plain = false;
+  }
+
+  char(c: string): void {
+    this.inWord = true;
+    this.text += c;
+  }
+
+  /** The end of the word, if one is being read. */
+  end(): void {
+    if (this.inWord) this.scan.word(this.plain ? this.text : null);
+    this.text = "";
+    this.inWord = false;
+    this.plain = true;
+  }
+
+  /** Whether a word is being read, and whether it is plain so far. */
+  reading(): "plain" | "other" | null {
+    return this.inWord ? (this.plain ? "plain" : "other") : null;
+  }
+
+  /**
+   * A ( at at: true when it is the ( ) of a function definition (the
+   * index after it is returned in skip) or a case pattern's optional
+   * paren, which the caller skips.
+   */
+  paren(line: string, at: number): number | null {
+    const empty = /\(\s*\)/y;
+    empty.lastIndex = at;
+    if (empty.test(line) && this.reading() !== "other") {
+      this.end();
+      if (this.scan.defines()) {
+        this.scan.definition();
+        return empty.lastIndex;
+      }
+    }
+    if (this.reading() === null && this.scan.patternParen()) return at + 1;
+    return null;
+  }
+}
+
+/**
+ * The index of the ) that closes the command list whose ( is at open, as
+ * bash finds it: matchClose's "command" mode. A case pattern's ) does not
+ * close it (CaseScan), and a heredoc body is not read (bash 5.2).
+ */
+function scanCommandClose(cmd: string, open: number): number {
+  const words = new WordScan();
+  const scan = words.scan;
+  let heredocs: { delimiter: string; stripTabs: boolean }[] = [];
+  // Part of a word that is not plain text, up to end.
+  const part = (end: number) => {
+    words.part();
+    return end;
+  };
+  for (let i = open + 1; i < cmd.length; i++) {
+    const c = cmd[i];
+    if (c === "\\") {
+      // A line continuation joins the word around it.
+      i = cmd[i + 1] === "\n" ? i + 1 : part(i + 1);
+    } else if (c === "'") {
+      const close = cmd.indexOf("'", i + 1);
+      i = part(close === -1 ? cmd.length : close);
+    } else if (c === "$" && cmd[i + 1] === "'")
+      i = part(decodeAnsiC(cmd, i + 2).end);
+    else if (c === '"') i = part(doubleQuoteEnd(cmd, i));
+    else if (c === "`") i = part(backtickEnd(cmd, i));
+    else if (c === "$" && (cmd[i + 1] === "(" || cmd[i + 1] === "{"))
+      i = part(expansionEnd(cmd, i + 1, false));
+    else if ((c === "<" || c === ">") && cmd[i + 1] === "(" && !words.reading())
+      i = part(matchClose(cmd, i + 1, "command"));
+    else if (c === "#" && !words.reading()) {
+      const newline = cmd.indexOf("\n", i);
+      i = newline === -1 ? cmd.length : newline - 1;
+    } else if (c === " " || c === "\t") words.end();
+    else if (c === "\n") {
+      words.end();
+      scan.operator("\n");
+      for (const doc of heredocs) i = heredocBodyEnd(cmd, i, doc);
+      heredocs = [];
+    } else if (c === ";" || c === "&" || c === "|") {
+      words.end();
+      // &> and &>> redirect.
+      if (c === "&" && cmd[i + 1] === ">") continue;
+      const op = OPERATOR.exec(cmd.slice(i, i + 3))![0];
+      scan.operator(op);
+      i += op.length - 1;
+    } else if (c === "<" || c === ">") {
+      words.end();
+      scan.redirect();
+      if (c === "<" && cmd[i + 1] === "<" && cmd[i + 2] !== "<") {
+        const doc = heredocDelimiter(cmd, i + 2);
+        heredocs.push(doc);
+        scan.word(null);
+        i = doc.end - 1;
+      } else while (/[<>&|]/.test(cmd[i + 1] ?? "")) i++;
+    } else if (c === "(") {
+      const skip = words.paren(cmd, i);
+      const arithmetic = arithmeticEnd(cmd, i);
+      if (skip !== null) i = skip - 1;
+      else if (words.reading()) i = part(matchClose(cmd, i, "word"));
+      else {
+        i = arithmetic !== -1 ? arithmetic : matchClose(cmd, i, "command");
+        scan.group();
+      }
+    } else if (c === ")") {
+      words.end();
+      if (!scan.patternClose()) return i;
+    } else words.char(c);
+  }
+  return cmd.length;
+}
+
+// A control operator at the start of a string.
+const OPERATOR = /^(?:;;&|;;|;&|&&|\|\||\|&|[;&|])/;
+
+/** The delimiter of the heredoc whose word starts after the << at at (a -
+ *  first strips tabs), and the index after the word. */
+function heredocDelimiter(
+  cmd: string,
+  at: number,
+): { delimiter: string; stripTabs: boolean; end: number } {
+  let i = at;
+  const stripTabs = cmd[i] === "-";
+  if (stripTabs) i++;
+  while (cmd[i] === " " || cmd[i] === "\t") i++;
+  let delimiter = "";
+  let inner: string | null = null;
+  for (; i < cmd.length; i++) {
+    const c = cmd[i];
+    if (inner) {
+      if (c === inner) inner = null;
+      else delimiter += c;
+    } else if (c === "'" || c === '"') inner = c;
+    else if (c === "\\") delimiter += cmd[++i] ?? "";
+    else if (/[\s;&|<>()]/.test(c)) break;
+    else delimiter += c;
+  }
+  return { delimiter, stripTabs, end: i };
+}
+
+/** The index of the newline that ends the heredoc body whose line ends at
+ *  newline (the terminator's line), or the end of cmd. */
+function heredocBodyEnd(
+  cmd: string,
+  newline: number,
+  doc: { delimiter: string; stripTabs: boolean },
+): number {
+  let at = newline;
+  while (at < cmd.length) {
+    const next = cmd.indexOf("\n", at + 1);
+    const end = next === -1 ? cmd.length : next;
+    const line = cmd.slice(at + 1, end);
+    if ((doc.stripTabs ? line.replace(/^\t+/, "") : line) === doc.delimiter)
+      return end;
+    at = end;
+  }
+  return cmd.length;
+}
+
 /** The index of the " that closes the string opened at open, or the end. */
 function doubleQuoteEnd(cmd: string, open: number): number {
   for (let i = open + 1; i < cmd.length; i++) {
@@ -668,6 +1162,39 @@ function backtickEnd(cmd: string, open: number): number {
     else if (cmd[i] === "`") return i;
   }
   return cmd.length;
+}
+
+/**
+ * The backtick span that opens at open (-1: text that goes on in one): the
+ * index of its closing backtick (or the end), its body as bash parses it,
+ * and the index in cmd of each character of the body. bash removes a
+ * backslash before \\, ` or $ there, and inside double quotes before " too;
+ * every other backslash stays (bash 5.2).
+ */
+function backtickBody(
+  cmd: string,
+  open: number,
+  quoted: boolean,
+): { end: number; body: string; at: number[] } {
+  const end = backtickEnd(cmd, open);
+  let body = "";
+  const at: number[] = [];
+  for (let i = open + 1; i < end; i++) {
+    const next = cmd[i + 1];
+    if (cmd[i] !== "\\" || i + 1 >= end) {
+      body += cmd[i];
+      at.push(i);
+    } else if ("\\`$".includes(next) || (quoted && next === '"')) {
+      body += next;
+      at.push(i + 1);
+      i++;
+    } else {
+      body += cmd[i] + next;
+      at.push(i, i + 1);
+      i++;
+    }
+  }
+  return { end, body, at };
 }
 
 /** The index of the bracket that closes the $( or ${ whose bracket is at
@@ -720,6 +1247,7 @@ function arithmeticExpansion(
 export function spanSubstitutions(
   text: string,
   arithmetic: boolean,
+  quoted = false,
 ): { commands: string[]; arithmetic: string[] } {
   const commands: string[] = [];
   const bodies: string[] = [];
@@ -732,15 +1260,15 @@ export function spanSubstitutions(
       continue;
     }
     if (c === "`") {
-      const end = backtickEnd(text, i);
-      commands.push(text.slice(i + 1, end));
+      const { end, body } = backtickBody(text, i, quoted);
+      commands.push(body);
       plain += "$()";
       i = end;
       continue;
     }
     const expansion = arithmeticExpansion(text, i);
     if (expansion) {
-      const inner = spanSubstitutions(expansion.body, true);
+      const inner = spanSubstitutions(expansion.body, true, quoted);
       commands.push(...inner.commands);
       bodies.push(...inner.arithmetic);
       plain += "0";
@@ -1042,8 +1570,8 @@ function parseUncached(
   // A span that is not a command line (spanSubstitutions): its command
   // substitutions run, and its arithmetic may assign names.
   // Its words have no place in cmd: a refusal cannot rewrite them.
-  const parseSpan = (text: string, isArithmetic: boolean) => {
-    const span = spanSubstitutions(text, isArithmetic);
+  const parseSpan = (text: string, isArithmetic: boolean, quoted = false) => {
+    const span = spanSubstitutions(text, isArithmetic, quoted);
     for (const body of span.commands) {
       const nested: ShellSyntax[] = [];
       commands.push(
@@ -1064,18 +1592,26 @@ function parseUncached(
   // A command line in cmd from start to end ($( ), <( ), >( ) or a
   // backtick body): its commands run. With syntax, its word spans are
   // offsets in cmd, so a refusal can rewrite a word in it (task 974db8ae).
-  const parseBody = (start: number, end: number, backquoted = false) => {
+  // A backtick body bash reads with backslashes removed (backtickBody)
+  // comes as text: its words have no place in cmd.
+  const parseBody = (
+    start: number,
+    end: number,
+    backquoted = false,
+    text = cmd.slice(start, end),
+  ) => {
     const nested: ShellSyntax[] = [];
     commands.push(
       ...parseCommands(
-        cmd.slice(start, end),
+        text,
         keepInputTargets,
         keepOutputTargets,
         syntax ? nested : undefined,
       ),
     );
     if (!syntax) return;
-    placeWords(nested, start, backquoted);
+    const placed = text === cmd.slice(start, end);
+    placeWords(nested, placed ? start : null, backquoted);
     substitutions.push(nested);
   };
 
@@ -1109,9 +1645,8 @@ function parseUncached(
       continue;
     }
     if (ch === "`") {
-      const end = cmd.indexOf("`", i + 1);
-      const stop = end === -1 ? cmd.length : end;
-      parseBody(i + 1, stop, true);
+      const { end: stop, body } = backtickBody(cmd, i, false);
+      parseBody(i + 1, stop, true, body);
       curDynamic = true;
       curOutputAt.push({ at: cur.length, quoted: false });
       cur += "``";
@@ -1158,7 +1693,7 @@ function parseUncached(
         }
         const quotedExpansion = arithmeticExpansion(cmd, i);
         if (quotedExpansion) {
-          parseSpan(quotedExpansion.body, true);
+          parseSpan(quotedExpansion.body, true, true);
           curDynamic = true;
           cur += "$()";
           i = quotedExpansion.end + 1;
@@ -1174,9 +1709,8 @@ function parseUncached(
           continue;
         }
         if (cmd[i] === "`") {
-          const end = cmd.indexOf("`", i + 1);
-          const stop = end === -1 ? cmd.length : end;
-          parseBody(i + 1, stop, true);
+          const { end: stop, body } = backtickBody(cmd, i, true);
+          parseBody(i + 1, stop, true, body);
           curDynamic = true;
           curOutputAt.push({ at: cur.length, quoted: true });
           cur += "``";
@@ -1581,6 +2115,14 @@ type WrapperBudget = { left: number };
 const CANDIDATE_WORD_CAP = 32768;
 
 /**
+ * The words of the commands a function call may start at its arguments
+ * (visit, task d6c358b2), counted on their own: a call with n literal
+ * arguments starts up to n commands, n * n / 2 words in all. Past the cap
+ * the line is refused, as past CANDIDATE_WORD_CAP.
+ */
+const CALL_WORD_CAP = 131072;
+
+/**
  * parseWrapper with each program's exceptions. The wrapper's words are
  * args[offset..], so a caller need not copy the rest of a long line.
  */
@@ -1882,6 +2424,7 @@ function uncachedCandidates(words: ShellWord[]): EffectiveCommand[] {
   const found: EffectiveCommand[] = [];
   const budget: WrapperBudget = { left: WRAPPER_STEP_CAP };
   let wordsLeft = CANDIDATE_WORD_CAP;
+  let callWordsLeft = CALL_WORD_CAP;
   // Past either cap the whole walk stops: the list is cut short, and the
   // line is refused (pastWalkCap).
   let cut = false;
@@ -1892,10 +2435,14 @@ function uncachedCandidates(words: ShellWord[]): EffectiveCommand[] {
     child: boolean;
     held: ShellWord[];
     stdinRead: boolean;
+    call?: true;
   };
   const listed = (command: EffectiveCommand, context: Context) => {
-    wordsLeft -= words.length;
-    if (wordsLeft < 0) {
+    // A command started at a function call's argument costs its own words
+    // (task d6c358b2): a call with many arguments starts one per word.
+    if (context.call) callWordsLeft -= command.args.length + 1;
+    else wordsLeft -= words.length;
+    if (wordsLeft < 0 || callWordsLeft < 0) {
       cut = true;
       if (memo) memo.pastWalkCap = true;
       return;
@@ -1919,6 +2466,7 @@ function uncachedCandidates(words: ShellWord[]): EffectiveCommand[] {
       ...(context.child ? { child: true as const } : {}),
       ...(context.held.length ? { held: context.held } : {}),
       ...(context.stdinRead ? { stdinRead: true as const } : {}),
+      ...(context.call ? { call: true as const } : {}),
     });
   };
   const visit = (from: number, context: Context) => {
@@ -1956,6 +2504,21 @@ function uncachedCandidates(words: ShellWord[]): EffectiveCommand[] {
           { name, args: words.slice(i + 1), ...folder, written: raw },
           context,
         );
+        // A function of the line may run its arguments as a command
+        // ("$@", shift; "$@", "${@:2}"), in this shell: a command may start
+        // at each later word that can name one (task d6c358b2).
+        if (lineFunction(raw))
+          for (let j = i + 1; j < words.length && !cut; j++) {
+            const later = words[j];
+            if (
+              !later.redirect &&
+              !later.dynamic &&
+              later.text &&
+              !later.text.startsWith("-") &&
+              !/[\s$`]/.test(later.text)
+            )
+              visit(j, { ...context, call: true });
+          }
         // A program the check has no model of may run a later shell name
         // with the words after it (`docker exec c sh -c …`, `xvfb-run env
         // sh -c …`): that call is read too (task 00dfd2b1). A program that
@@ -2089,7 +2652,13 @@ export function builtinOptions(
 export const PROMPT_REFERENCE =
   /^\$\{(!?)([A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*#?$!-])(?:\[[^\]]*\])?@P\}$/;
 
-export type LinePayloads = { texts: string[]; unknown: boolean };
+/** calls: the lines a call of the line's own function may run from its
+ *  arguments, each after the values the line gives (linePayloads). */
+export type LinePayloads = {
+  texts: string[];
+  unknown: boolean;
+  calls: string[];
+};
 
 /** Every ${...} reference in text, also those nested in another
  *  reference's operator word. */
