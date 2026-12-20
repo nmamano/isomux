@@ -563,3 +563,39 @@ describe("the runners", () => {
     expect(decide(command).decision).toBe("allow");
   });
 });
+
+// Task dfc2c0c9: a variable that may still hold its value from before the
+// line (a loop over a word with ~, a value set after &&) has the empty
+// value too. An empty value names no file, as the literal word "" does:
+// it is no folder the program may write in. The other values of the same
+// variable stay write targets, refused as the literal word is.
+describe("an empty value of a word an unlisted program may write", () => {
+  // A folder that holds the state root, as a member's home does.
+  const holder = dirname(STATE_ROOT);
+  const atHolder: PolicyContext = { cwd: holder, shellHome: holder };
+
+  it.each([
+    // The task's lines, with neutral paths.
+    `for d in /tmp/rev-a /tmp/rev-b ~/src/site; do echo "== $d"; git -C $d log --format='%H %s' -2 2>/dev/null; done; ls ~/src/notes/bin/; sed -n 1,30p ~/src/notes/bin/push.sh | grep -E "^#|usage|Usage" | head -15`,
+    `cd ~/src/game && F=assets/sounds/phew-1.mp3; ls -la "$F"; sha256sum "$F"; git status --short "$F"; git check-ignore -v "$F"; ffprobe -v error -show_entries format=duration -of csv=p=0 "$F"`,
+    'F=; prog "$F"',
+    'F=; prog --dir="$F"',
+    "for d in ~/x; do git -C $d status; done",
+  ])("allows %s", (command) => {
+    // The condition: the literal empty word passes here, and the folder
+    // holds the state root.
+    expect(decide('prog ""', atHolder).decision).toBe("allow");
+    expect(decide("prog .", atHolder).decision).toBe("deny");
+    expect(decide(command, atHolder).decision).toBe("allow");
+  });
+
+  // A known value of the same variable stays a target, named by its path.
+  it.each(['cd /tmp && F=~; prog "$F"', 'F=; prog "${F:-~}"'])(
+    "refuses %s as the folder it names",
+    (command) => {
+      expect(reason(command, atHolder)).toBe(
+        reason(`prog ${holder}`, atHolder),
+      );
+    },
+  );
+});

@@ -645,8 +645,11 @@ function shellWriteFlow(
         }
         continue;
       }
-      // A whole known value of a word keeps the folder rule.
-      if (!hole) add(text, target.possible === "word" ? words : texts);
+      // A whole known value of a word keeps the folder rule. An empty one
+      // names no file, as an empty word does (unlistedTargets).
+      if (!hole) {
+        if (text) add(text, target.possible === "word" ? words : texts);
+      }
       // An unknown start where options have not ended is refused as a
       // word that may be an option, with its fix (dropReadWords).
       else if (!text) {
