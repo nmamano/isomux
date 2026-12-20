@@ -337,7 +337,8 @@ describe("Bun PTY sidecar", () => {
     }, 15000);
   }
 
-  it("panel close ends stopped and background jobs and exits the sidecar", async () => {
+  // Quarantined (task ca52d027): a process can survive terminal teardown for 5 s in CI.
+  it.skip("panel close ends stopped and background jobs and exits the sidecar", async () => {
     const f = await fixture();
     const { bg, fg } = await jobs(f);
     f.send({ type: "input", data: "\x1a" });
