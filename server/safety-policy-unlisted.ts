@@ -204,7 +204,7 @@ const VALUE_OPTIONS: Record<string, ValueOptions> = {
     read: ["-i", "-f", "-ss", "-t", "-v", "-loglevel", "-x", "-y"],
     graph: ["-vf", "-af"],
   },
-  "git commit": { read: [...GIT_MESSAGE, "-am", "-F", "--file"] },
+  "git commit": { read: [...GIT_MESSAGE, "-F", "--file"] },
   "git tag": { read: [...GIT_MESSAGE, "-F", "--file"] },
   "git merge": { read: GIT_MESSAGE },
   "git stash": { read: GIT_MESSAGE },
@@ -353,6 +353,14 @@ export function valueOption(
   return optionKind(name, args, word.text);
 }
 
+/** The short options that take no value, which git reads in a cluster
+ *  before the one that takes the next word (git commit -h, git tag -h on
+ *  git 2.43). -u and -S take a value joined to them, git tag -n too. */
+const CLUSTER_FLAGS: Record<string, string> = {
+  "git commit": "qvseaipnoz",
+  "git tag": "asf",
+};
+
 /** What an option, by its name, takes as its value (VALUE_OPTIONS). With
  *  `-f lavfi`, an ffmpeg-family input is a filter graph. */
 export function optionKind(
@@ -364,14 +372,26 @@ export function optionKind(
   const option = optionName(name, text);
   if (option === "-i" && lavfi(name, args)) return "graph";
   let kind: ValueKind | null = null;
-  for (const key of callKeys(name, args).keys) {
+  const keys = callKeys(name, args).keys;
+  for (const key of keys) {
     if (!Object.hasOwn(VALUE_OPTIONS, key)) continue;
     const table = VALUE_OPTIONS[key];
     if (table.write?.includes(option)) return "write";
     if (table.graph?.includes(option)) return "graph";
     if (table.read?.includes(option)) kind = "read";
   }
-  return kind;
+  if (kind) return kind;
+  // A cluster of flags that ends in an option with a value (git commit
+  // -qam), read as git does: the last letter takes the next word.
+  const cluster = /^-([a-zA-Z]+)([a-zA-Z])$/.exec(text);
+  if (!cluster) return null;
+  for (const key of keys) {
+    if (!Object.hasOwn(CLUSTER_FLAGS, key)) continue;
+    if (![...cluster[1]].every((flag) => CLUSTER_FLAGS[key].includes(flag)))
+      continue;
+    return optionKind(name, args, `-${cluster[2]}`);
+  }
+  return null;
 }
 
 /** Whether an ffmpeg-family call reads a filter graph as an input

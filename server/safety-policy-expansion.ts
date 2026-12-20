@@ -532,23 +532,42 @@ export function startsWithGlob(text: string): boolean {
  * to it. `**` spans any number of segments.
  */
 export function globMayReachStateRoot(pattern: string, home: string): boolean {
-  const parts = pattern.split("/").filter(Boolean);
+  return stateRoots(home).some((root) =>
+    globDepths(pattern, root).has(root.split("/").filter(Boolean).length),
+  );
+}
+
+/**
+ * True when a glob path can match a folder above the state root, which a
+ * program that writes below each folder it names may write into
+ * (holdsStateRoot for a literal path).
+ */
+export function globMayHoldStateRoot(pattern: string, home: string): boolean {
   return stateRoots(home).some((root) => {
-    const names = root.split("/").filter(Boolean);
-    let reached = new Set([0]);
-    for (const part of parts) {
-      const next = new Set<number>();
-      for (const at of reached) {
-        if (at === names.length) next.add(at);
-        else if (part.includes("**"))
-          for (let k = at; k <= names.length; k++) next.add(k);
-        else if (segmentMayBe(part, names[at])) next.add(at + 1);
-      }
-      reached = next;
-      if (reached.size === 0) return false;
-    }
-    return reached.has(names.length);
+    const depth = root.split("/").filter(Boolean).length;
+    return [...globDepths(pattern, root)].some((at) => at < depth);
   });
+}
+
+/** How many leading segments of root a match of the glob path can be:
+ *  root's length for a match at or below root. `**` spans any number of
+ *  segments. */
+function globDepths(pattern: string, root: string): Set<number> {
+  const parts = pattern.split("/").filter(Boolean);
+  const names = root.split("/").filter(Boolean);
+  let reached = new Set([0]);
+  for (const part of parts) {
+    const next = new Set<number>();
+    for (const at of reached) {
+      if (at === names.length) next.add(at);
+      else if (part.includes("**"))
+        for (let k = at; k <= names.length; k++) next.add(k);
+      else if (segmentMayBe(part, names[at])) next.add(at + 1);
+    }
+    reached = next;
+    if (reached.size === 0) break;
+  }
+  return reached;
 }
 
 /** The paths that hold office state (globMayReachStateRoot). */

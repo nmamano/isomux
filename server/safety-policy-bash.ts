@@ -99,6 +99,7 @@ import {
   unreadName,
   expandWord,
   expandWordBraces,
+  globMayHoldStateRoot,
   globMayReachStateRoot,
   holdsStateRoot,
   hasGlob,
@@ -610,6 +611,7 @@ function shellWriteFlow(
     // The values that are a whole word, and the host paths a mount value
     // names, keep the folder rule (task a28a1539).
     const words = new Set<string>();
+    const globs = new Set<string>();
     for (const pieces of value.unresolvable ? [] : value.results) {
       let text = "";
       let hole = false;
@@ -620,8 +622,16 @@ function shellWriteFlow(
         }
         text += piece.text;
       }
-      // A glob character in the known text stays literal: cut there.
+      // A whole known value with a glob character (a for loop over *.pdf)
+      // is checked as that glob written in the command. A literal value
+      // (F='*', a loop glob with no match) differs only in a segment with
+      // a glob character, which cannot be a segment of the state root.
       const special = text.search(/[*?[\]{}]/);
+      if (special !== -1 && !hole && !target.mount) {
+        add(text, globs);
+        continue;
+      }
+      // A glob character after a hole, or in a mount value: cut there.
       if (special !== -1) {
         text = text.slice(0, special);
         hole = true;
@@ -672,6 +682,22 @@ function shellWriteFlow(
           dynamic: /[*?[\]{}]/.test(text),
           possible: "part",
           shown,
+        },
+        directories,
+        writer,
+      );
+      if (decision) return;
+    }
+    for (const text of globs) {
+      checkTarget(
+        {
+          text,
+          raw: text,
+          quoted: false,
+          dynamic: true,
+          possible: "word",
+          ...(target.ended ? { ended: true as const } : {}),
+          ...(target.written ? { written: true as const } : {}),
         },
         directories,
         writer,
@@ -829,8 +855,9 @@ function shellWriteFlow(
       if (
         resolved !== null &&
         target.possible === "word" &&
-        !glob &&
-        holdsStateRoot(resolved, shell.home)
+        (glob
+          ? globMayHoldStateRoot(resolved, shell.home)
+          : holdsStateRoot(resolved, shell.home))
       ) {
         decision = denyFolder(
           target.shown ?? target.raw ?? target.text,

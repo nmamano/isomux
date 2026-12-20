@@ -599,3 +599,105 @@ describe("an empty value of a word an unlisted program may write", () => {
     },
   );
 });
+
+// Task c2a31e82: a loop over a glob gives each match to the program, so a
+// loop value is checked as the direct glob is: allowed where the direct
+// form is, and refused where the glob may name or hold the state root.
+// A glob that may match a folder holding the state root is refused in the
+// direct form too, as the literal folder is.
+describe("a for-loop value that is a glob", () => {
+  // A folder that holds the state root, as a member's home does, and a
+  // glob that may match it.
+  const holder = dirname(STATE_ROOT);
+  const atHolder: PolicyContext = { cwd: holder, shellHome: holder };
+  const holderGlob = `${holder.slice(0, -3)}*`;
+  const atTmp: PolicyContext = { cwd: "/tmp" };
+
+  it.each([
+    'for f in *.pdf; do mutool show -- "$f"; done',
+    'for f in ./*.pdf; do mutool show "$f"; done',
+    'for f in ~/*.pdf; do mutool show "$f"; done',
+  ])("allows %s", (command) => {
+    // The condition: the direct glob passes in the same folder.
+    expect(decide("mutool show -- *.pdf", atHolder).decision).toBe("allow");
+    expect(decide(command, atHolder).decision).toBe("allow");
+  });
+
+  it.each([
+    ['cd /tmp; for f in *.pdf; do mutool show "$f" trailer/Info; done', atTmp],
+    ['for f in *.pdf; do mutool show "$f" trailer/Info; done', atHolder],
+  ] as const)("refuses %s with a fix that passes", (command, context) => {
+    // A match may be named like an option: the fix ends the options.
+    expect(fixOf(command, context)).toBeDefined();
+  });
+
+  // The label keeps the temp folder out of the test name.
+  it.each([
+    ["*", 'for f in *; do prog -- "$f"; done', "prog -- *", atHolder],
+    [
+      "**/*.pdf",
+      'for f in **/*.pdf; do prog -- "$f"; done',
+      "prog -- **/*.pdf",
+      atHolder,
+    ],
+    [
+      "a glob that may match the holder",
+      `for d in ${holderGlob}; do prog -- "$d"; done`,
+      `prog -- ${holderGlob}`,
+      atTmp,
+    ],
+  ] as const)(
+    "refuses a loop over %s as the direct glob",
+    (_label, command, direct, context) => {
+      expect(decide(direct, context).decision).toBe("deny");
+      expect(reason(command, context)).toBe(reason(direct, context));
+    },
+  );
+
+  it("refuses a direct glob that may match a folder holding the state root", () => {
+    expect(decide(`prog -- ${holder}`, atTmp).decision).toBe("deny");
+    expect(decide(`prog -- ${holderGlob}`, atTmp).decision).toBe("deny");
+  });
+});
+
+// Task c2a31e82: git reads a cluster of short options as git does: flags
+// that take no value, then a value option whose value is the next word. A
+// commit or tag message is then read, not written.
+describe("a git cluster of short options", () => {
+  const holder = dirname(STATE_ROOT);
+  const atHolder: PolicyContext = { cwd: holder, shellHome: holder };
+  // The message as an operand: a path the command may write.
+  const operand = () => reason('git commit "a ~/.isomux b"', atHolder);
+
+  it.each([
+    'git commit -qam "a ~/.isomux \\`x\\` b"',
+    'git commit -qam "a ~/.isomux b"',
+    'git commit -sm "a ~/.isomux b"',
+    'git commit -qm "a ~/.isomux b"',
+    'git commit -am "a ~/.isomux b"',
+    'git commit -vsaF "a ~/.isomux b"',
+    'git tag -am "a ~/.isomux b" v1',
+    'git tag -sfm "a ~/.isomux b" v1',
+  ])("allows %s", (command) => {
+    // The condition: the message with a plain -m passes.
+    expect(decide('git commit -m "a ~/.isomux b"', atHolder).decision).toBe(
+      "allow",
+    );
+    expect(decide(command, atHolder).decision).toBe("allow");
+  });
+
+  it.each([
+    // -u takes an attached value: -uam is -u with the mode "am".
+    'git commit -uam "a ~/.isomux b"',
+    // -C takes the next word, a commit: the message word is an operand.
+    'git commit -qC HEAD "a ~/.isomux b"',
+    // A letter git commit does not know.
+    'git commit -xam "a ~/.isomux b"',
+    // The value is attached: the next word is an operand.
+    'git commit -qamfoo "a ~/.isomux b"',
+    // -n<num> takes an attached value in git tag.
+    'git tag -nam "a ~/.isomux b" v1',
+  ])("refuses %s, the message word an operand", (command) => {
+    expect(reason(command, atHolder)).toBe(operand());
+  });
+});
