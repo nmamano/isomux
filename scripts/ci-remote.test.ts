@@ -24,6 +24,7 @@ import {
   AGENT_REFERENCE_PAGE_CAP,
   AGENT_REFERENCE_WARN_AT,
 } from "../server/agent-reference-size.ts";
+import { FILE_SIZE_WARN_AT, MAX_FILE_LINES } from "./file-size-headroom.ts";
 import {
   SYSTEM_PROMPT_CAPS,
   SYSTEM_PROMPT_WARN_AT,
@@ -47,6 +48,8 @@ const HEADROOM = [
   // without one is not measured at its base; promptLane commits a stub.
   "scripts/prompt-headroom.ts",
   "server/system-prompt-caps.ts",
+  // The file size check (task 7c822650). It warns and never fails.
+  "scripts/file-size-headroom.ts",
 ];
 /**
  * The CI run history writer and what it imports, copied beside a patched
@@ -242,7 +245,7 @@ exec bash -c "$*"`,
   // the real bun and are not logged calls.
   stub(
     join(bin, "bun"),
-    `if [[ $1 == */scripts/gate-tests.ts || $1 == *scripts/reference-headroom.ts || $1 == *scripts/prompt-headroom.ts ]]; then exec "$REAL_BUN" "$@"; fi
+    `if [[ $1 == */scripts/gate-tests.ts || $1 == *scripts/reference-headroom.ts || $1 == *scripts/prompt-headroom.ts || $1 == *scripts/file-size-headroom.ts ]]; then exec "$REAL_BUN" "$@"; fi
 for a in "$@"; do [[ $a == */ci-history.ts ]] && exec "$REAL_BUN" "$@"; done
 echo "$* $(git rev-parse HEAD)" >> "$FIX/bun.log"
 exit ${localCode}`,
@@ -1535,6 +1538,74 @@ describe("ci-remote, the headroom checks before the remote", () => {
     const r = f.run([head], { target: TARGET, merge: true });
     expect(r.status, r.out).toBe(1);
     expect(f.sshCalls(), r.out).toEqual([]);
+  });
+});
+
+// --- the file size check, in the gate and in a CI run (task 7c822650) -------
+
+// The third headroom check warns about a code file the diff makes grow to
+// FILE_SIZE_WARN_AT of ESLint's max-lines limit or more. It only warns: the
+// verdict stays the remote's, and the ⚠ line is in the output, where the
+// worker reads the gate log and Isomux Main the CI log.
+const BAND_LINES = MAX_FILE_LINES * FILE_SIZE_WARN_AT;
+const BIG_FILE = "lib/big-probe.ts";
+const codeLines = (n: number) => "x;\n".repeat(n);
+
+/** The big file at `before` lines on main, at `after` lines on the lane. */
+function bigFileLane(
+  f: Local,
+  before: number,
+  after: number,
+): { base: string; head: string } {
+  gateCommit(f);
+  mkdirSync(join(f.repo, "lib"), { recursive: true });
+  writeFileSync(join(f.repo, BIG_FILE), codeLines(before));
+  git(f.repo, "add", ".");
+  git(f.repo, "commit", "-qm", "big file");
+  const base = git(f.repo, "rev-parse", "HEAD");
+  git(f.repo, "checkout", "-qb", "lane");
+  writeFileSync(join(f.repo, BIG_FILE), codeLines(after));
+  git(f.repo, "commit", "-qam", "grow the big file");
+  return { base, head: git(f.repo, "rev-parse", "HEAD") };
+}
+
+/** The ⚠ lines that name the big file. */
+const bigFileWarnings = (out: string) =>
+  out.split("\n").filter((l) => l.startsWith("⚠") && l.includes("big-probe"));
+
+describe("ci-remote, the file size check", () => {
+  it.each([0, 1, 3])(
+    "prints the ⚠ line in the gate and keeps the remote's code %i",
+    (remoteCode) => {
+      const f = local(remoteCode, 0);
+      const { head } = bigFileLane(f, 100, BAND_LINES + 20);
+      const r = f.run(["--gate"], { target: TARGET, merge: true });
+      expectFrame(r, head, remoteCode);
+      expect(f.remoteRuns(), r.out).toHaveLength(1);
+      const w = bigFileWarnings(r.out);
+      expect(w, r.out).toHaveLength(1);
+      expect(w[0]).toContain(String(BAND_LINES + 20));
+    },
+  );
+
+  it("prints no ⚠ line for a file that stays under the band", () => {
+    const f = local(0, 0);
+    const { head } = bigFileLane(f, 100, BAND_LINES - 1);
+    const r = f.run(["--gate"], { target: TARGET, merge: true });
+    expectFrame(r, head, 0);
+    expect(bigFileWarnings(r.out), r.out).toEqual([]);
+  });
+
+  it("prints the ⚠ line in a CI run, before the remote, and runs the remote", () => {
+    const f = local(0, 0);
+    const { head } = bigFileLane(f, 100, BAND_LINES + 20);
+    // The commit under test is not HEAD: ci:remote <rev> tests the commit.
+    git(f.repo, "checkout", "-q", "main");
+    const r = f.run([head], { target: TARGET, merge: true });
+    expect(r.status, r.out).toBe(0);
+    expect(f.remoteRuns(), r.out).toHaveLength(1);
+    expect(f.remoteRuns()[0]).toContain(head);
+    expect(bigFileWarnings(r.out), r.out).toHaveLength(1);
   });
 });
 

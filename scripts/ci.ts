@@ -11,7 +11,13 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { heapEnv, heapLines, readHeapReport, rssLines } from "./heap-report";
+import {
+  HEAP_WARN_RATIO,
+  heapEnv,
+  heapLines,
+  readHeapReport,
+  rssLines,
+} from "./heap-report";
 import { MAX_WORKERS, stallLines, workerCount } from "./test-shards";
 import { findProofTools } from "./policy-proof-tools";
 
@@ -445,7 +451,9 @@ export const BUN_TEST_BUDGET_S = 175;
 /**
  * The summary lines of the bun test stage's time against its budget, scaled
  * to `workers` test processes: the stage takes about the sum of its process
- * times over the worker count. None for a skipped stage.
+ * times over the worker count. A ⚠ line from HEAP_WARN_RATIO of the budget,
+ * so the warning comes before the budget is spent, and another one over it.
+ * None for a skipped stage.
  */
 export function bunTestBudgetLines(
   result: StageResult,
@@ -460,6 +468,10 @@ export function bunTestBudgetLines(
   if (result.seconds > budget)
     lines.push(
       `⚠ bun test took ${Math.round(result.seconds)}s, over its ${Math.round(budget)}s budget: cut the cost of the files that added seconds (the stage log gives each process's time), or raise BUN_TEST_BUDGET_S in scripts/ci.ts with a new measurement`,
+    );
+  else if (result.seconds >= budget * HEAP_WARN_RATIO)
+    lines.push(
+      `⚠ bun test took ${Math.round(result.seconds)}s, ${percent}% of its ${Math.round(budget)}s budget: cut the cost of the files that added seconds before it is over (the stage log gives each process's time)`,
     );
   return lines;
 }

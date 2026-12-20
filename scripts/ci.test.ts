@@ -21,6 +21,7 @@ import {
   runPipeline,
   stages,
 } from "./ci";
+import { HEAP_WARN_RATIO } from "./heap-report";
 import { MAX_WORKERS, STALL_LINE, stallLine, workerCount } from "./test-shards";
 
 const roots: string[] = [];
@@ -801,25 +802,88 @@ describe("the bun test time budget", () => {
     expect(BUN_TEST_BUDGET_S).toBeGreaterThan(0);
   });
 
-  it("prints the time and the budget, and one more line only when over", () => {
-    for (const status of ["passed", "failed"] as const) {
-      const under = bunTestBudgetLines(
-        stage(budgetAt(MAX_WORKERS) * 0.9, status),
-        MAX_WORKERS,
-      );
-      expect({ status, n: under.length }).toEqual({ status, n: 1 });
-      expect(under[0]).toContain(String(Math.round(budgetAt(MAX_WORKERS))));
-      const at = bunTestBudgetLines(
-        stage(budgetAt(MAX_WORKERS), status),
-        MAX_WORKERS,
-      );
-      expect({ status, n: at.length }).toEqual({ status, n: 1 });
-      const over = bunTestBudgetLines(
-        stage(budgetAt(MAX_WORKERS) * 1.1, status),
-        MAX_WORKERS,
-      );
-      expect({ status, n: over.length }).toEqual({ status, n: 2 });
-    }
+  // The ⚠ lines (task 7c822650): a near line from HEAP_WARN_RATIO of the
+  // budget up to the budget itself, an over line past it. Isomux Main reads
+  // every summary line that starts with ⚠. The two kinds are told apart by
+  // their shape with the numbers masked, not by their words.
+  const shape = (line: string) => line.replace(/\d+(\.\d+)?/g, "N");
+  const warnings = (lines: string[]) => lines.filter((l) => l.startsWith("⚠"));
+
+  it("prints the time and the budget, a near line from the warn share, and an over line past the budget", () => {
+    for (const workers of [MAX_WORKERS, MAX_WORKERS / 2])
+      for (const status of ["passed", "failed"] as const) {
+        const budget = budgetAt(workers);
+        const at = (share: number) =>
+          bunTestBudgetLines(stage(budget * share, status), workers);
+        const ctx = { workers, status };
+        // Under the share: the time line only, with the budget in it.
+        for (const share of [0.5, HEAP_WARN_RATIO - 0.01]) {
+          const lines = at(share);
+          expect({ ...ctx, share, lines }).toEqual({
+            ...ctx,
+            share,
+            lines: [expect.stringContaining(String(Math.round(budget)))],
+          });
+          expect(warnings(lines)).toEqual([]);
+        }
+        // From the share up to the budget itself: one near line, the same
+        // shape at every share, naming the rounded time and the budget.
+        const near = [HEAP_WARN_RATIO, 0.99, 1].map((share) => {
+          const lines = at(share);
+          expect({ ...ctx, share, n: lines.length }).toEqual({
+            ...ctx,
+            share,
+            n: 2,
+          });
+          const warned = warnings(lines);
+          expect({ ...ctx, share, n: warned.length }).toEqual({
+            ...ctx,
+            share,
+            n: 1,
+          });
+          expect(warned[0]).toContain(String(Math.round(budget * share)));
+          expect(warned[0]).toContain(String(Math.round(budget)));
+          return warned[0];
+        });
+        expect(new Set(near.map(shape)).size, near.join("\n")).toBe(1);
+        // The percent of the budget is in the near line.
+        expect(near[0]).toContain(`${Math.floor(HEAP_WARN_RATIO * 100)}%`);
+        // Past the budget: one over line, not the near line as well.
+        for (const share of [1.01, 1.5]) {
+          const lines = at(share);
+          expect({ ...ctx, share, n: lines.length }).toEqual({
+            ...ctx,
+            share,
+            n: 2,
+          });
+          const warned = warnings(lines);
+          expect(warned).toHaveLength(1);
+          expect(shape(warned[0])).not.toBe(shape(near[0]));
+          expect(warned[0]).toContain(String(Math.round(budget)));
+        }
+      }
+  });
+
+  // The near share is of the budget scaled to the worker count, as the over
+  // line is: a time near the full-worker budget is far under the budget of
+  // half the workers.
+  it("takes the warn share of the scaled budget", () => {
+    const half = MAX_WORKERS / 2;
+    const seconds = budgetAt(MAX_WORKERS) * 0.85;
+    expect(
+      warnings(bunTestBudgetLines(stage(seconds), MAX_WORKERS)),
+    ).toHaveLength(1);
+    expect(bunTestBudgetLines(stage(seconds), half)).toHaveLength(1);
+    expect(warnings(bunTestBudgetLines(stage(seconds), half))).toEqual([]);
+    // And the other way: near at half the workers is over at all of them.
+    const nearHalf = bunTestBudgetLines(stage(budgetAt(half) * 0.85), half);
+    const overAll = bunTestBudgetLines(
+      stage(budgetAt(half) * 0.85),
+      MAX_WORKERS,
+    );
+    expect(warnings(nearHalf)).toHaveLength(1);
+    expect(warnings(overAll)).toHaveLength(1);
+    expect(shape(warnings(nearHalf)[0])).not.toBe(shape(warnings(overAll)[0]));
   });
 
   it("scales the budget with the worker count", () => {

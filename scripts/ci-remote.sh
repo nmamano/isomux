@@ -38,7 +38,9 @@
 # it runs scripts/reference-headroom.ts and scripts/prompt-headroom.ts here: an
 # agent reference page or a rendered system prompt over 90% of its cap that
 # the diff makes grow gives exit 1, whatever the remote says. So does a hit of
-# scripts/private-names.ts. Both entry points run these checks here on the
+# scripts/private-names.ts. It also runs scripts/file-size-headroom.ts, which
+# only prints a ⚠ line for each code file the diff makes grow to 80% of
+# ESLint's max-lines limit or more. Both entry points run these checks here on the
 # commit, never in the remote half (the deny list is a gitignored file of
 # this clone); a CI run measures the headroom from the merge base with main,
 # or with origin/main for a commit already on main, and is red before the
@@ -173,11 +175,12 @@ private_names() {
 # f3858003, and scripts/prompt-headroom.ts, task 3886eae4) from <base> to
 # <head>, run here: an agent reference page or a rendered system prompt over
 # 90% of its cap must not grow. Both run, so the worker sees every cut to
-# make. Returns 0 green, 1 a check is red, 2 a check could not run (a missing
-# script included).
+# make. scripts/file-size-headroom.ts (task 7c822650) runs with them and only
+# warns: it exits 0 with its ⚠ lines. Returns 0 green, 1 a check is red, 2 a
+# check could not run (a missing script included).
 headroom_checks() {
   local top=$1 base=$2 head=$3 check script out status red=0
-  for check in reference-headroom prompt-headroom; do
+  for check in reference-headroom prompt-headroom file-size-headroom; do
     script=$top/scripts/$check.ts
     if [[ ! -f $script ]]; then
       echo "✗ $script is missing: the headroom cannot be checked"
