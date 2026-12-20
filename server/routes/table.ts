@@ -77,6 +77,9 @@ import type {
   ProviderApiKeySetReq,
   ProviderApiKeyRemoveReq,
   MemberProviderApiKeySetReq,
+  ProviderCloudSetReq,
+  ProviderCloudRemoveReq,
+  MemberProviderCloudSetReq,
   LogEntry,
   UpdateStatusWire,
   MembersChatMessage,
@@ -3256,6 +3259,27 @@ export const API_ROUTES: readonly RouteDef[] = [
     auth: member(cap("user:self", "userScope")),
     emits: ["provider_accounts_updated"],
   }),
+  // The Claude cloud route of a scope (task e1aabe70): Amazon Bedrock or
+  // Google Vertex AI. Claude only. The office scope needs the office account
+  // rule, as the key. No credential comes back in a reply.
+  defineRoute<ProviderCloudSetReq, ProviderAccountsWire>({
+    opId: "providerAccounts.setCloud",
+    tokenArea: { area: "environment", level: "write" },
+    audit: { owner: "executor", targets: selectedTargets({ self: true }) },
+    method: "POST",
+    path: "/api/me/provider-accounts/:provider/cloud",
+    auth: member(cap("user:self", "userScope")),
+    emits: ["provider_accounts_updated"],
+  }),
+  defineRoute<ProviderCloudRemoveReq, ProviderAccountsWire>({
+    opId: "providerAccounts.removeCloud",
+    tokenArea: { area: "environment", level: "write" },
+    audit: { owner: "executor", targets: selectedTargets({ self: true }) },
+    method: "POST",
+    path: "/api/me/provider-accounts/:provider/cloud/remove",
+    auth: member(cap("user:self", "userScope")),
+    emits: ["provider_accounts_updated"],
+  }),
   // A member's own Claude and Codex sign-ins, for an office owner who sets
   // them up (task f183fac3): the /api/me/provider-accounts routes above, on
   // the member's personal sign-in. Like memberConnections.list, an owner's
@@ -3351,6 +3375,24 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: resourceTargets },
     method: "POST",
     path: "/api/users/:username/provider-accounts/:provider/api-key/remove",
+    auth: cap("integration:manage", "officeOwner"),
+    emits: ["provider_accounts_updated"],
+  }),
+  defineRoute<MemberProviderCloudSetReq, ProviderAccountsWire>({
+    opId: "memberProviderAccounts.setCloud",
+    tokenArea: { area: "environment", level: "write" },
+    audit: { owner: "executor", targets: resourceTargets },
+    method: "POST",
+    path: "/api/users/:username/provider-accounts/:provider/cloud",
+    auth: cap("integration:manage", "officeOwner"),
+    emits: ["provider_accounts_updated"],
+  }),
+  defineRoute<MemberProviderScopeReq, ProviderAccountsWire>({
+    opId: "memberProviderAccounts.removeCloud",
+    tokenArea: { area: "environment", level: "write" },
+    audit: { owner: "executor", targets: resourceTargets },
+    method: "POST",
+    path: "/api/users/:username/provider-accounts/:provider/cloud/remove",
     auth: cap("integration:manage", "officeOwner"),
     emits: ["provider_accounts_updated"],
   }),

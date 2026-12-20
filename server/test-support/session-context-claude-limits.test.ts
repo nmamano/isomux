@@ -1,8 +1,12 @@
 // session_context carries the Claude families limited in the member's own env
-// (office plus personal variables), and goes out again when either is saved.
+// (office plus personal variables, and the Bedrock or Vertex entry of the
+// Model providers page that applies to the member), and goes out again when
+// either is saved. Task e1aabe70: a cloud is picked by the office entry, no
+// longer by a variable.
 import { afterEach, beforeEach, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { removeClaudeCloudEntry } from "../claude-cloud-entries.ts";
 import { startTestServer, type TestServer } from "./harness.ts";
 
 const HOST_VARIABLES = [
@@ -33,6 +37,7 @@ beforeEach(() => {
 afterEach(async () => {
   await server?.stop();
   server = null;
+  removeClaudeCloudEntry({ office: true });
   for (const name of HOST_VARIABLES) {
     if (saved[name] === undefined) delete process.env[name];
     else process.env[name] = saved[name];
@@ -85,6 +90,22 @@ it("sends each member and each agent the families limited in its own env, again 
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ values }),
     });
+  // The owner's office Vertex entry (task e1aabe70).
+  const officeVertex = (region: string) =>
+    srv.http("/api/me/provider-accounts/claude/cloud", {
+      method: "POST",
+      rawSessionId: morgan.rawSessionId,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        scope: "office",
+        entry: {
+          cloud: "vertex",
+          projectId: "proj-limits-1",
+          region,
+          credential: { kind: "machine" },
+        },
+      }),
+    });
   const limitedIn = (message: Record<string, unknown>) =>
     (message.context as { limitedClaudeFamilies?: string[] })
       .limitedClaudeFamilies;
@@ -134,13 +155,8 @@ it("sends each member and each agent the families limited in its own env, again 
 
     morganSocket.messages.length = 0;
     memberSocket.messages.length = 0;
-    expect(
-      (
-        await put("/api/office/env", morgan.rawSessionId, {
-          CLAUDE_CODE_USE_VERTEX: "1",
-        })
-      ).status,
-    ).toBe(204);
+    // A region with no current model: the CLI's defaults.
+    expect((await officeVertex("us-east5")).status).toBe(200);
     const vertexContext = await morganSocket.waitFor("session_context");
     expect(limitedIn(vertexContext)).toEqual(["sonnet", "haiku"]);
     expect(modelsIn(vertexContext)).toEqual({
@@ -201,14 +217,7 @@ it("sends each member and each agent the families limited in its own env, again 
     // A supported office region moves unpinned families to the current models.
     morganSocket.messages.length = 0;
     memberSocket.messages.length = 0;
-    expect(
-      (
-        await put("/api/office/env", morgan.rawSessionId, {
-          CLAUDE_CODE_USE_VERTEX: "1",
-          CLOUD_ML_REGION: "global",
-        })
-      ).status,
-    ).toBe(204);
+    expect((await officeVertex("global")).status).toBe(200);
     const coveredContext = await morganSocket.waitFor("session_context");
     expect(limitedIn(coveredContext)).toEqual([]);
     expect(modelsIn(coveredContext)).toEqual({});

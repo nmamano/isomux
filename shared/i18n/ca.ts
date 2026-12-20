@@ -1505,8 +1505,6 @@ Coses que pots fer per ell:
     "Una d'aquestes apps ja llegeix un secret amb aquest nom.",
   "settings.secrets.error.memberOnly":
     "Només el membre pot afegir adreces o apps, o canviar la capçalera o l'intercanvi de testimoni. Pots treure adreces i apps.",
-  "settings.connections.bedrockHint":
-    "Vols connectar Bedrock? Llegeix <link>aquí</link>.",
   "settings.mcpServers.loadFailed":
     "No s'han pogut carregar els servidors MCP.",
   "settings.mcpServers.saveFailed": "No s'ha pogut desar el servidor MCP.",
@@ -2073,7 +2071,7 @@ Coses que pots fer per ell:
   "settings.signIn.scopePersonal":
     "Personal: inicia la sessió per als agents que creo",
   "settings.signIn.officeHint":
-    "Aquesta subscripció es fa servir per a cada agent de l'oficina tret dels que crea un membre amb el seu propi <link>inici de sessió personal</link>.",
+    "Aquesta connexió es fa servir per a cada agent de l'oficina tret dels que crea un membre amb el seu propi <link>inici de sessió personal</link>.",
   "settings.signIn.personalHint":
     "Fes servir un compte a part per als teus agents.",
   "settings.signIn.askOfficeOwner":
@@ -2099,6 +2097,39 @@ Coses que pots fer per ell:
     "Una clau d'API té d'1 a 512 caràcters, sense espais.",
   "settings.signIn.apiKeySaveFailed": "No s'ha pogut desar la clau d'API.",
   "settings.signIn.apiKeyRemoveFailed": "No s'ha pogut treure la clau d'API.",
+  "settings.signIn.cloudBedrock": "S'utilitza Amazon Bedrock",
+  "settings.signIn.cloudVertex": "S'utilitza Google Vertex AI",
+  "settings.signIn.cloudOffice": "Els agents s'executen a {cloud}, a {region}.",
+  "settings.signIn.cloudPersonal":
+    "Els teus agents s'executen a {cloud}, a {region}.",
+  "settings.signIn.cloudMember":
+    "Els agents de {member} s'executen a {cloud}, a {region}.",
+  "settings.signIn.cloudServer":
+    "Els agents s'executen a {cloud}, configurat a l'entorn amb què s'inicia Isomux.",
+  "settings.signIn.cloudUseBedrock": "Fer servir Amazon Bedrock",
+  "settings.signIn.cloudUseVertex": "Fer servir Google Vertex AI",
+  "settings.signIn.cloudRemoveBedrock": "Treure Bedrock",
+  "settings.signIn.cloudRemoveVertex": "Treure Vertex AI",
+  "settings.signIn.cloudRegion": "Regió",
+  "settings.signIn.cloudProjectId": "ID del projecte",
+  "settings.signIn.cloudCredentials": "Credencials",
+  "settings.signIn.cloudBedrockApiKey": "Clau d'API de Bedrock",
+  "settings.signIn.cloudAccessKey": "Clau d'accés",
+  "settings.signIn.cloudAccessKeyId": "ID de la clau d'accés",
+  "settings.signIn.cloudSecretAccessKey": "Clau d'accés secreta",
+  "settings.signIn.cloudMachineAws":
+    "Sense clau: fer servir les credencials d'AWS de la màquina on s'executa Isomux",
+  "settings.signIn.cloudServiceAccount": "Clau del compte de servei",
+  "settings.signIn.cloudServiceAccountJson": "Clau del compte de servei (JSON)",
+  "settings.signIn.cloudMachineGoogle":
+    "Sense clau: fer servir les credencials de Google de la màquina on s'executa Isomux",
+  "settings.signIn.cloudInvalidBedrock": "Revisa la regió i la clau.",
+  "settings.signIn.cloudInvalidVertex":
+    "Revisa l'ID del projecte, la regió i la clau.",
+  "settings.signIn.cloudSaveFailed": "No s'ha pogut desar la configuració.",
+  "settings.signIn.cloudRemoveFailed": "No s'ha pogut treure la configuració.",
+  "settings.signIn.cloudVariable":
+    "<code>{name}</code> a Variables ja no tria cap núvol.",
   "settings.signIn.envKey.server":
     "Els teus agents fan servir <code>{name}</code> de l'entorn del servidor en lloc d'un inici de sessió.",
   "settings.signIn.envKey.officeVariable":
@@ -2918,6 +2949,10 @@ Coses que pots fer per ell:
     "Desar una clau d'API d'un proveïdor de models",
   "apiCall.providerAccounts.removeApiKey":
     "Treure una clau d'API d'un proveïdor de models",
+  "apiCall.providerAccounts.setCloud":
+    "Configurar un proveïdor de núvol per a Claude",
+  "apiCall.providerAccounts.removeCloud":
+    "Treure un proveïdor de núvol de Claude",
   "apiCall.providerAccounts.refresh": "Actualitzar els comptes de proveïdor",
   "apiCall.providerAccounts.signInCode":
     "Enviar el codi d'inici de sessió del proveïdor",

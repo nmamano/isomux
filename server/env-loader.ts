@@ -19,16 +19,25 @@ import { memberCaBundlePath } from "./member-runtime.ts";
 import { CA_BUNDLE_VARIABLES } from "./secret-proxy/material.ts";
 import {
   claudeFamilyModels,
+  cloudFlag,
   limitedClaudeFamilies,
 } from "./backends/claude-install-check.ts";
 import type {
+  ClaudeCloudEntry,
   ClaudeEnvSource,
   ClaudeFamilyModels,
   EnvVariableSource,
+  ProviderAccountScope,
 } from "../shared/types.ts";
 import { readEnvFile } from "./persistence.ts";
 import { logicalAgentPath } from "./split/roots.ts";
-import { CLAUDE_PROVIDER_KEY_ENV } from "./backends/claude/engine-env.ts";
+import {
+  CLAUDE_CLOUD_CREDENTIAL_NAMES,
+  CLAUDE_CLOUD_CREDENTIALS_ENV,
+  CLAUDE_PROVIDER_KEY_ENV,
+  type ClaudeCloudCredentials,
+} from "./backends/claude/engine-env.ts";
+import { readClaudeCloudEntry } from "./claude-cloud-entries.ts";
 import { CODEX_PROVIDER_KEY_ENV } from "./backends/codex/engine-env.ts";
 import {
   readProviderApiKey,
@@ -185,7 +194,13 @@ export function buildEnvForUserId(
 }
 
 // Where the env of `userId`'s agents gets `name` from, by the merge order of
-// buildEnvForUserId. Null when the merged value is unset or empty.
+// buildEnvForUserId. Null when the merged value is unset or empty. A cloud
+// entry's selection names can come from the entry (task e1aabe70) in every
+// env.
+export function envSourceForUserId(
+  userId: string | null | undefined,
+  name: ClaudeCloudSelectionName,
+): ClaudeEnvSource | null;
 export function envSourceForUserId(
   userId: string | null | undefined,
   name: string,
@@ -237,7 +252,112 @@ export const PROVIDER_KEY_ENV: Record<ProviderApiKeyProvider, string> = {
   claude: CLAUDE_PROVIDER_KEY_ENV,
   codex: CODEX_PROVIDER_KEY_ENV,
 };
-const PROVIDER_KEY_NAMES = Object.values(PROVIDER_KEY_ENV);
+// The private names only the store and the merge set.
+const PROVIDER_KEY_NAMES = [
+  ...Object.values(PROVIDER_KEY_ENV),
+  CLAUDE_CLOUD_CREDENTIALS_ENV,
+];
+
+// The cloud switches no variable or secret sets any more (task e1aabe70):
+// only a card entry or the base env selects Bedrock or Vertex.
+const CLOUD_SWITCHES = ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"];
+const ALL_CLOUD_SWITCHES = [...CLOUD_SWITCHES, "CLAUDE_CODE_USE_FOUNDRY"];
+
+// The names a cloud entry's selection sets.
+export type ClaudeCloudSelectionName =
+  | "CLAUDE_CODE_USE_BEDROCK"
+  | "CLAUDE_CODE_USE_VERTEX"
+  | "AWS_REGION"
+  | "ANTHROPIC_VERTEX_PROJECT_ID"
+  | "CLOUD_ML_REGION";
+
+// An entry's selection: the switch and where the cloud runs. Not secret, so
+// it goes into every env of the scope (the readers judge the route on a
+// plain env, as they did with a variable). The cost: the entry's AWS_REGION
+// also reaches the commands and the Codex and OpenCode envs, over a
+// variable's, as a variable AWS_REGION did before.
+function cloudSelection(
+  entry: ClaudeCloudEntry,
+): Partial<Record<ClaudeCloudSelectionName, string>> {
+  return entry.cloud === "bedrock"
+    ? { CLAUDE_CODE_USE_BEDROCK: "1", AWS_REGION: entry.region }
+    : {
+        CLAUDE_CODE_USE_VERTEX: "1",
+        ANTHROPIC_VERTEX_PROJECT_ID: entry.projectId,
+        CLOUD_ML_REGION: entry.region,
+      };
+}
+
+// The cloud names a Claude account reader of one scope starts on: the
+// scope's entry selection, else every switch off (the scope's own card
+// measures its own route; the office card's env is buildOfficeEnv).
+export function claudeCloudSelectionEnv(
+  entry: ClaudeCloudEntry | null,
+): Record<string, string> {
+  const off: Record<string, string> = {};
+  for (const name of ALL_CLOUD_SWITCHES) off[name] = "";
+  return entry ? { ...off, ...cloudSelection(entry) } : off;
+}
+
+// The engine's credential names of the base env: "No key", and a cloud the
+// base env selects. For an isolated member the base is their runner's env.
+function baseCloudCredentials(base: {
+  [key: string]: string | undefined;
+}): ClaudeCloudCredentials["env"] {
+  const env: ClaudeCloudCredentials["env"] = {};
+  for (const name of CLAUDE_CLOUD_CREDENTIAL_NAMES) {
+    const value = base[name];
+    if (value !== undefined) env[name] = value;
+  }
+  return env;
+}
+
+function entryCredentials(
+  entry: ClaudeCloudEntry,
+  base: { [key: string]: string | undefined },
+): ClaudeCloudCredentials {
+  const credential = entry.credential;
+  switch (credential.kind) {
+    case "bedrock_api_key":
+      return { env: { AWS_BEARER_TOKEN_BEDROCK: credential.apiKey } };
+    case "access_key":
+      return {
+        env: {
+          AWS_ACCESS_KEY_ID: credential.accessKeyId,
+          AWS_SECRET_ACCESS_KEY: credential.secretAccessKey,
+        },
+      };
+    case "service_account":
+      return { env: {}, vertexKeyJson: credential.json };
+    case "machine":
+      return { env: baseCloudCredentials(base) };
+  }
+}
+
+// The cloud switch (CLAUDE_CODE_USE_BEDROCK or CLAUDE_CODE_USE_VERTEX) that a
+// scope's own variables or secrets still turn on, or null. It selects
+// nothing; the card names it. An env file waiting for import: null.
+export function cloudVariableForScope(
+  userId: string,
+  scope: ProviderAccountScope,
+): string | null {
+  let layers: Array<Record<string, string | undefined>>;
+  try {
+    const secrets = getSecretEnvironment(userId);
+    if (scope === "office") {
+      const file = resolveOfficeEnvSource();
+      layers = [file ? readEnvFile(file) : {}, secrets?.office ?? {}];
+    } else {
+      const file = resolveUserEnvSource(userId);
+      layers = [file ? readEnvFile(file) : {}, secrets?.member ?? {}];
+    }
+  } catch {
+    return null;
+  }
+  for (const name of CLOUD_SWITCHES)
+    if (layers.some((layer) => cloudFlag(layer[name]))) return name;
+  return null;
+}
 
 export interface EnvBuildOptions {
   // The env is this engine's: it gets the engine's provider key (see
@@ -282,9 +402,17 @@ function mergeEnvForUserId(
   const officeKey = provider
     ? readProviderApiKey(provider, { office: true })
     : null;
+  // The Claude cloud entries (task e1aabe70): in every env.
+  const memberCloud = userId ? readClaudeCloudEntry({ userId }) : null;
+  const officeCloud = readClaudeCloudEntry({ office: true });
   if (
     !memberKey &&
     !officeKey &&
+    !memberCloud &&
+    !officeCloud &&
+    !(
+      provider === "claude" && CLOUD_SWITCHES.some((n) => cloudFlag(base[n]))
+    ) &&
     !PROVIDER_KEY_NAMES.some((name) => name in base) &&
     !officeEnvFile &&
     !userEnvFile &&
@@ -344,18 +472,55 @@ function mergeEnvForUserId(
     delete env[name];
     sources.delete(name);
   }
+  // No variable or secret selects a cloud (task e1aabe70): a switch from
+  // them goes back to the base env's value.
+  for (const name of CLOUD_SWITCHES) {
+    if (!sources.has(name) || sources.get(name) === "server") continue;
+    sources.delete(name);
+    if (base[name] === undefined) delete env[name];
+    else env[name] = base[name];
+  }
+  // The member's personal scope of an engine (activated, or their own
+  // config folder) takes their own key, cloud entry or none; else the
+  // office's applies.
+  const personalScopeOf = (engine: ProviderApiKeyProvider) => {
+    const folderSource = sources.get(
+      engine === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME",
+    );
+    return (
+      (engine === "claude" ? personalClaude : personalCodex) ||
+      folderSource === "member_variable" ||
+      folderSource === "member_secret"
+    );
+  };
+  const claudePersonal = personalScopeOf("claude");
+  const cloud = claudePersonal ? memberCloud : officeCloud;
+  const cloudSource: ClaudeEnvSource = claudePersonal
+    ? "member_provider_key"
+    : "office_provider_key";
+  if (cloud) {
+    for (const name of ALL_CLOUD_SWITCHES) {
+      delete env[name];
+      sources.delete(name);
+    }
+    layer(cloudSource, cloudSelection(cloud));
+  }
+  // A Claude engine on a cloud route (an entry, or the base env's switch):
+  // its credential comes from the entry or the base env, never a variable.
+  if (
+    provider === "claude" &&
+    CLOUD_SWITCHES.some((name) => cloudFlag(env[name]))
+  ) {
+    const credentials = cloud
+      ? entryCredentials(cloud, base)
+      : { env: baseCloudCredentials(base) };
+    layer(cloud ? cloudSource : "server", {
+      [CLAUDE_CLOUD_CREDENTIALS_ENV]: JSON.stringify(credentials),
+    });
+  }
   if (!provider) return { env, sources };
-  // The member's personal scope of the engine (activated, or their own
-  // config folder) takes their own key or none; else the office's key
-  // applies.
   const keyName = PROVIDER_KEY_ENV[provider];
-  const folderSource = sources.get(
-    provider === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME",
-  );
-  const personalScope =
-    (provider === "claude" ? personalClaude : personalCodex) ||
-    folderSource === "member_variable" ||
-    folderSource === "member_secret";
+  const personalScope = personalScopeOf(provider);
   if (personalScope) {
     if (memberKey) layer("member_provider_key", { [keyName]: memberKey });
   } else if (officeKey) layer("office_provider_key", { [keyName]: officeKey });
@@ -434,11 +599,21 @@ export function claudeFamilyModelsForUserId(
 export function buildOfficeEnv(): {
   [key: string]: string | undefined;
 } {
-  const merged: { [key: string]: string | undefined } = {
-    ...officeAgentHost().baseEnv(),
-  };
+  const base = officeAgentHost().baseEnv();
+  const merged: { [key: string]: string | undefined } = { ...base };
   const officeEnvFile = resolveOfficeEnvSource();
   if (officeEnvFile) Object.assign(merged, readEnvFile(officeEnvFile));
+  // As buildEnvForUserId: no variable selects a cloud; the office entry
+  // does (task e1aabe70).
+  for (const name of CLOUD_SWITCHES) {
+    if (base[name] === undefined) delete merged[name];
+    else merged[name] = base[name];
+  }
+  const entry = readClaudeCloudEntry({ office: true });
+  if (entry) {
+    for (const name of ALL_CLOUD_SWITCHES) delete merged[name];
+    Object.assign(merged, cloudSelection(entry));
+  }
   return merged;
 }
 

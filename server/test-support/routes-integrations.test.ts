@@ -991,6 +991,8 @@ describe("privileged agents", () => {
           "memberProviderAccounts.disconnect",
           "memberProviderAccounts.setApiKey",
           "memberProviderAccounts.removeApiKey",
+          "memberProviderAccounts.setCloud",
+          "memberProviderAccounts.removeCloud",
           "pagerSettings.get",
           "pagerSettings.update",
           "pagerSettings.test",

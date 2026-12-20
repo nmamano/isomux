@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import type { SpawnOptions } from "@anthropic-ai/claude-agent-sdk";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -20,7 +21,10 @@ import {
 } from "../../agent-host.ts";
 import { realV1SdkClient } from "../claude.ts";
 import { withAgentSpawn } from "./agent-spawn.ts";
-import { claudeEnvFilePath } from "./engine-env.ts";
+import {
+  CLAUDE_CLOUD_CREDENTIALS_ENV,
+  claudeEnvFilePath,
+} from "./engine-env.ts";
 
 afterEach(() => setOfficeAgentHost(localAgentHost));
 
@@ -178,5 +182,77 @@ describe("withAgentSpawn and a variable Claude key", () => {
       signal: new AbortController().signal,
     });
     expect(spawns[1].claudeKeys).toEqual({});
+  });
+});
+
+// Task e1aabe70: a one-shot or a reader (topic, account read, usage probe)
+// on a Vertex service account key has no session key file: the step names
+// one of its own, and it goes when the CLI exits or its spawn fails, so the
+// key does not stay on disk.
+// MUTANTS: the one-shot gets no key file (the engine falls back to the
+// machine's credentials); the file stays after the exit; a failed spawn
+// leaves it.
+describe("withAgentSpawn and a one-shot on a Vertex key", () => {
+  const SA = JSON.stringify({
+    type: "service_account",
+    private_key:
+      "-----BEGIN PRIVATE KEY-----\nMIIoneShot\n-----END PRIVATE KEY-----\n",
+    client_email: "a@p.iam.gserviceaccount.com",
+  });
+  const env = () => ({
+    PATH: process.env.PATH ?? "/usr/bin",
+    CLAUDE_CODE_USE_VERTEX: "1",
+    [CLAUDE_CLOUD_CREDENTIALS_ENV]: JSON.stringify({
+      env: {},
+      vertexKeyJson: SA,
+    }),
+  });
+  const gone = async (file: string) => {
+    const deadline = Date.now() + 2000;
+    while (existsSync(file)) {
+      if (Date.now() > deadline) throw new Error(`still there: ${file}`);
+      await new Promise((r) => setTimeout(r, 5));
+    }
+  };
+
+  it("gets its own key file, which goes when its CLI exits", async () => {
+    recordingHost();
+    const first = withAgentSpawn({ env: env() });
+    const second = withAgentSpawn({ env: env() });
+    const file = first.env?.GOOGLE_APPLICATION_CREDENTIALS ?? "";
+    expect(first.env?.[CLAUDE_CLOUD_CREDENTIALS_ENV]).toBeUndefined();
+    expect(readFileSync(file, "utf8")).toBe(SA);
+    // Two one-shots never share a file.
+    expect(second.env?.GOOGLE_APPLICATION_CREDENTIALS).not.toBe(file);
+    const child = first.spawnClaudeCodeProcess!({
+      command: "claude",
+      args: [],
+      env: first.env!,
+      signal: new AbortController().signal,
+    });
+    await new Promise((r) => child.once("exit", r));
+    await gone(file);
+    rmSync(second.env?.GOOGLE_APPLICATION_CREDENTIALS ?? "", { force: true });
+  });
+
+  it("a spawn that fails removes it", async () => {
+    setOfficeAgentHost({
+      ...localAgentHost,
+      spawnChild: () => {
+        throw new Error("spawn failed");
+      },
+    });
+    const options = withAgentSpawn({ env: env() });
+    const file = options.env?.GOOGLE_APPLICATION_CREDENTIALS ?? "";
+    expect(existsSync(file)).toBe(true);
+    expect(() =>
+      options.spawnClaudeCodeProcess!({
+        command: "claude",
+        args: [],
+        env: options.env!,
+        signal: new AbortController().signal,
+      }),
+    ).toThrow("spawn failed");
+    await gone(file);
   });
 });

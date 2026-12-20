@@ -11,17 +11,28 @@ import { listUsers } from "./users.ts";
 import {
   buildEnvForUserId,
   buildOfficeEnv,
+  claudeCloudSelectionEnv,
+  cloudVariableForScope,
   envSourceForUserId,
   environmentSourceRevisionForUserId,
   readOfficeEnvFile,
 } from "./env-loader.ts";
+import {
+  claudeCloudEntryProblem,
+  readClaudeCloudEntry,
+  removeClaudeCloudEntry,
+  saveClaudeCloudEntry,
+} from "./claude-cloud-entries.ts";
 import {
   ISOMUX_CODEX_HOME,
   withIsomuxCodexHome,
 } from "./backends/codex/native-bin.ts";
 import { CodexAccountClient } from "./backends/codex/account.ts";
 import { ClaudeAccountClient } from "./backends/claude/account.ts";
-import { isClaudeCloudSelected } from "./backends/claude-install-check.ts";
+import {
+  cloudFlag,
+  isClaudeCloudSelected,
+} from "./backends/claude-install-check.ts";
 import {
   CLAUDE_MOVED_KEYS,
   claudeKeyInEngine,
@@ -29,7 +40,9 @@ import {
 } from "./backends/claude/engine-env.ts";
 import type { HandlerErrorStatus } from "./routes/executor.ts";
 import type {
+  ClaudeCloudEntry,
   EnvVariableSource,
+  ProviderCloudWire,
   ProviderAccountProvider,
   ProviderAccountScope,
   ProviderAccountWire,
@@ -55,6 +68,12 @@ import { providerFallback } from "./provider-fallback.ts";
 import { memberUsageCap } from "./member-usage-cap.ts";
 import { clearClaudeConnectors } from "./claude-connectors.ts";
 import { officeAgentHost } from "./agent-host.ts";
+
+// Never an entry's credential, nor a parser's message.
+const INVALID_CLOUD_ENTRY =
+  "The Bedrock or Vertex AI settings are not valid. Check the region, the project ID and the key.";
+const CLOUD_UNAVAILABLE =
+  "The Bedrock or Vertex AI settings could not be saved.";
 
 const CLAUDE_CONFIG_INVALID =
   "CLAUDE_CONFIG_DIR must be an absolute directory.";
@@ -222,8 +241,9 @@ export class ProviderAccountManager {
       const timer = setTimeout(onTimeout, ACCOUNT_STATUS_TIMEOUT_MS);
       return () => clearTimeout(timer);
     },
-    // Where the member's agents get a Claude model key (ANTHROPIC_API_KEY or
-    // ANTHROPIC_AUTH_TOKEN). Read on every read, never cached.
+    // Where the member's agents get a name: a Claude model key
+    // (ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN), or CLAUDE_CONFIG_DIR. Read
+    // on every read, never cached.
     private readonly apiKeySource: (
       userId: string,
       name: string,
@@ -239,6 +259,16 @@ export class ProviderAccountManager {
       userId: string,
     ) => Record<string, string | undefined> | undefined = (userId) =>
       buildEnvForUserId(userId, undefined, { provider: "claude" }),
+    // The Claude cloud entry of a scope (claude-cloud-entries.ts, task
+    // e1aabe70). Read on every read, never cached.
+    private readonly cloudEntry: (
+      owner: { office: true } | { userId: string },
+    ) => ClaudeCloudEntry | null = readClaudeCloudEntry,
+    // The cloud switch a scope's own variables or secrets still turn on.
+    private readonly cloudVariable: (
+      userId: string,
+      scope: ProviderAccountScope,
+    ) => string | null = cloudVariableForScope,
   ) {}
 
   effectiveTarget(
@@ -248,7 +278,17 @@ export class ProviderAccountManager {
     const office = this.target(userId, provider, "office");
     const env = this.envForUser(userId) ?? officeAgentHost().baseEnv();
     if (provider === "claude" && isClaudeCloudSelected(env)) {
-      const target = isClaudeCloudSelected(this.userEnv(userId))
+      // The member's own entry, when it is the route; else the office's
+      // entry or the server's own cloud.
+      // (the merge's personal scope rule, env-loader.ts: active, or their
+      // own config folder from a variable or a secret).
+      const folder = this.apiKeySource(userId, "CLAUDE_CONFIG_DIR");
+      const personal =
+        this.cloudEntry({ userId }) !== null &&
+        (this.personalActive(userId, "claude") ||
+          folder === "member_variable" ||
+          folder === "member_secret");
+      const target = personal
         ? this.target(userId, provider, "personal")
         : office;
       return { provider, scope: target.scope, dir: target.dir };
@@ -456,10 +496,10 @@ export class ProviderAccountManager {
       env: {
         ...(this.envForUser(userId) ?? officeAgentHost().baseEnv()),
         CLAUDE_CONFIG_DIR: dir,
-        // This card measures the member's connection, like its personal home.
-        // Office cloud selection belongs to the office card.
-        CLAUDE_CODE_USE_BEDROCK: own.CLAUDE_CODE_USE_BEDROCK ?? "",
-        CLAUDE_CODE_USE_VERTEX: own.CLAUDE_CODE_USE_VERTEX ?? "",
+        // This card measures the member's connection, like its personal home:
+        // their own cloud entry or none. Office cloud selection belongs to
+        // the office card.
+        ...claudeCloudSelectionEnv(this.cloudEntry({ userId })),
       },
       autoPersonal,
       externalCli: false,
@@ -544,9 +584,77 @@ export class ProviderAccountManager {
     userId: string,
     wires: ProviderAccountWire[],
   ): Promise<ProviderAccountWire[]> {
-    return this.withEffective(
+    return this.withCloud(
       userId,
-      await this.withApiKeySource(userId, wires),
+      this.withEffective(userId, await this.withApiKeySource(userId, wires)),
+    );
+  }
+
+  // The Claude wires' cloud and cloudVariable (task e1aabe70): the scope's
+  // entry, or on the office wire the cloud the server's own env selects;
+  // the switch the scope's own variables still turn on.
+  private withCloud(
+    userId: string,
+    wires: ProviderAccountWire[],
+  ): ProviderAccountWire[] {
+    return wires.map((wire) => {
+      if (wire.provider !== "claude") return wire;
+      const next = { ...wire };
+      delete next.cloud;
+      delete next.cloudVariable;
+      const cloud = this.cloudWire(userId, wire.scope);
+      if (cloud) next.cloud = cloud;
+      const variable = this.cloudVariable(userId, wire.scope);
+      if (variable) next.cloudVariable = variable;
+      return next;
+    });
+  }
+
+  private cloudWire(
+    userId: string,
+    scope: ProviderAccountScope,
+  ): ProviderCloudWire | null {
+    const entry = this.cloudEntry(
+      scope === "office" ? { office: true } : { userId },
+    );
+    if (entry)
+      return entry.cloud === "bedrock"
+        ? { name: "bedrock", region: entry.region, from: "entry" }
+        : {
+            name: "vertex",
+            region: entry.region,
+            projectId: entry.projectId,
+            from: "entry",
+          };
+    if (scope !== "office") return null;
+    const env = officeAgentHost().baseEnv();
+    if (cloudFlag(env.CLAUDE_CODE_USE_BEDROCK))
+      return {
+        name: "bedrock",
+        region: env.AWS_REGION || env.AWS_DEFAULT_REGION || "",
+        from: "server",
+      };
+    if (cloudFlag(env.CLAUDE_CODE_USE_VERTEX))
+      return {
+        name: "vertex",
+        region: env.CLOUD_ML_REGION || "",
+        ...(env.ANTHROPIC_VERTEX_PROJECT_ID
+          ? { projectId: env.ANTHROPIC_VERTEX_PROJECT_ID }
+          : {}),
+        from: "server",
+      };
+    return null;
+  }
+
+  // A route the member stored for the engine's personal scope: a key, or a
+  // Claude cloud entry. It keeps the scope on (activation "api_key").
+  private storedRoute(
+    userId: string,
+    provider: ProviderAccountProvider,
+  ): boolean {
+    return (
+      readProviderApiKey(provider, { userId }) !== null ||
+      (provider === "claude" && this.cloudEntry({ userId }) !== null)
     );
   }
 
@@ -1282,6 +1390,64 @@ export class ProviderAccountManager {
     return this.apiKeyChanged(userId, provider, scope);
   }
 
+  // The Claude cloud route of a scope (task e1aabe70,
+  // claude-cloud-entries.ts). A personal save activates the member's
+  // personal Claude scope as a key save does; the office scope needs the
+  // office rule the route checks. Both release the agents.
+  async setCloud(
+    userId: string,
+    scope: ProviderAccountScope,
+    entry: ClaudeCloudEntry,
+  ): Promise<
+    | { ok: true; value: { accounts: ProviderAccountWire[] } }
+    | { ok: false; status: HandlerErrorStatus; code: string; message: string }
+  > {
+    if (claudeCloudEntryProblem(entry) !== null)
+      return this.failure(422, "invalid_cloud_entry", INVALID_CLOUD_ENTRY);
+    let target: Target;
+    try {
+      target = this.target(userId, "claude", scope);
+      if (scope === "personal" && target.autoPersonal)
+        await this.ensurePersonalHome(userId, "claude");
+      saveClaudeCloudEntry(
+        scope === "office" ? { office: true } : { userId },
+        entry,
+      );
+    } catch {
+      // The store's message never holds a credential; a fixed one is
+      // still safer.
+      return this.failure(422, "cloud_entry_unavailable", CLOUD_UNAVAILABLE);
+    }
+    if (scope === "personal" && target.autoPersonal)
+      this.activatePersonal(userId, "claude", "api_key");
+    return this.apiKeyChanged(userId, "claude", scope);
+  }
+
+  // Removes the scope's cloud route. A personal remove deactivates as a key
+  // remove does (provider-homes.ts).
+  async removeCloud(
+    userId: string,
+    scope: ProviderAccountScope,
+  ): Promise<
+    | { ok: true; value: { accounts: ProviderAccountWire[] } }
+    | { ok: false; status: HandlerErrorStatus; code: string; message: string }
+  > {
+    try {
+      removeClaudeCloudEntry(
+        scope === "office" ? { office: true } : { userId },
+      );
+    } catch {
+      return this.failure(422, "cloud_entry_unavailable", CLOUD_UNAVAILABLE);
+    }
+    if (
+      scope === "personal" &&
+      personalProviderActivation(userId, "claude") === "api_key" &&
+      !this.storedRoute(userId, "claude")
+    )
+      this.deactivatePersonal(userId, "claude");
+    return this.apiKeyChanged(userId, "claude", scope);
+  }
+
   // Removes the scope's key. A personal remove deactivates the personal
   // scope of the engine only when its activation value is "api_key".
   async removeApiKey(
@@ -1302,7 +1468,8 @@ export class ProviderAccountManager {
     }
     if (
       scope === "personal" &&
-      personalProviderActivation(userId, provider) === "api_key"
+      personalProviderActivation(userId, provider) === "api_key" &&
+      !this.storedRoute(userId, provider)
     )
       this.deactivatePersonal(userId, provider);
     return this.apiKeyChanged(userId, provider, scope);
@@ -1388,11 +1555,11 @@ export class ProviderAccountManager {
       await client?.close();
     }
 
-    // A personal API key keeps the scope on (tasks 2abdc171, b34bf45c): the
-    // activation goes back to the key's.
+    // A personal API key or cloud entry keeps the scope on (tasks
+    // 2abdc171, b34bf45c, e1aabe70): the activation goes back to theirs.
     if (scope === "personal" && target.autoPersonal) {
       this.deactivatePersonal(userId, provider);
-      if (readProviderApiKey(provider, { userId }))
+      if (this.storedRoute(userId, provider))
         this.activatePersonal(userId, provider, "api_key");
     }
     if (scope === "office") memberUsageCap().invalidate(provider);

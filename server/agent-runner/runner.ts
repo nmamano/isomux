@@ -78,14 +78,17 @@ function isCostStateRead(value: unknown): value is CostStateRead {
 }
 
 // The Claude key step of a spawn (server/backends/claude/engine-env.ts): the
-// runner writes a file at envFile as its user, so the path must be absolute.
+// runner writes files at envFile and vertexKeyFile as its user, so the paths
+// must be absolute.
 function isClaudeKeyStep(value: unknown): value is ClaudeKeyStep {
   const c = value as Partial<ClaudeKeyStep> | null;
+  const path = (p: unknown) =>
+    p === undefined || (typeof p === "string" && isAbsolute(p));
   return (
     typeof c === "object" &&
     c !== null &&
-    (c.envFile === undefined ||
-      (typeof c.envFile === "string" && isAbsolute(c.envFile)))
+    path(c.envFile) &&
+    path(c.vertexKeyFile)
   );
 }
 

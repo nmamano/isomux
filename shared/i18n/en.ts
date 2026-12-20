@@ -1476,8 +1476,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "One of these apps already reads a secret with this name.",
   "settings.secrets.error.memberOnly":
     "Only the member can add addresses or apps, or change the header or the token exchange. You can remove addresses and apps.",
-  "settings.connections.bedrockHint":
-    "Want to connect Bedrock? Read <link>here</link>.",
   "settings.mcpServers.loadFailed": "Could not load MCP servers.",
   "settings.mcpServers.saveFailed": "Could not save the MCP server.",
   "settings.mcpServers.add": "Add an MCP server",
@@ -2012,7 +2010,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Office-wide: sign in for every agent in this office",
   "settings.signIn.scopePersonal": "Personal: sign in for agents I spawn",
   "settings.signIn.officeHint":
-    "This subscription is used for every agent in the office except for agents spawned by an office member who has their own <link>personal sign-in</link>.",
+    "This connection is used for every agent in the office except for agents spawned by an office member who has their own <link>personal sign-in</link>.",
   "settings.signIn.personalHint": "Use a separate account for your agents.",
   "settings.signIn.askOfficeOwner": "Ask an office owner to sign in.",
   "settings.signIn.status": "Status:",
@@ -2034,6 +2032,38 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "An API key is 1 to 512 characters, with no spaces.",
   "settings.signIn.apiKeySaveFailed": "Could not save the API key.",
   "settings.signIn.apiKeyRemoveFailed": "Could not remove the API key.",
+  "settings.signIn.cloudBedrock": "Using Amazon Bedrock",
+  "settings.signIn.cloudVertex": "Using Google Vertex AI",
+  "settings.signIn.cloudOffice": "Agents run on {cloud} in {region}.",
+  "settings.signIn.cloudPersonal": "Your agents run on {cloud} in {region}.",
+  "settings.signIn.cloudMember":
+    "{member}'s agents run on {cloud} in {region}.",
+  "settings.signIn.cloudServer":
+    "Agents run on {cloud}, set in the environment Isomux starts with.",
+  "settings.signIn.cloudUseBedrock": "Use Amazon Bedrock",
+  "settings.signIn.cloudUseVertex": "Use Google Vertex AI",
+  "settings.signIn.cloudRemoveBedrock": "Remove Bedrock",
+  "settings.signIn.cloudRemoveVertex": "Remove Vertex AI",
+  "settings.signIn.cloudRegion": "Region",
+  "settings.signIn.cloudProjectId": "Project ID",
+  "settings.signIn.cloudCredentials": "Credentials",
+  "settings.signIn.cloudBedrockApiKey": "Bedrock API key",
+  "settings.signIn.cloudAccessKey": "Access key",
+  "settings.signIn.cloudAccessKeyId": "Access key ID",
+  "settings.signIn.cloudSecretAccessKey": "Secret access key",
+  "settings.signIn.cloudMachineAws":
+    "No key: use the AWS credentials of the machine Isomux runs on",
+  "settings.signIn.cloudServiceAccount": "Service account key",
+  "settings.signIn.cloudServiceAccountJson": "Service account key (JSON)",
+  "settings.signIn.cloudMachineGoogle":
+    "No key: use the Google credentials of the machine Isomux runs on",
+  "settings.signIn.cloudInvalidBedrock": "Check the region and the key.",
+  "settings.signIn.cloudInvalidVertex":
+    "Check the project ID, the region and the key.",
+  "settings.signIn.cloudSaveFailed": "Could not save the settings.",
+  "settings.signIn.cloudRemoveFailed": "Could not remove the settings.",
+  "settings.signIn.cloudVariable":
+    "<code>{name}</code> in Variables no longer chooses a cloud.",
   "settings.signIn.envKey.server":
     "Your agents use <code>{name}</code> from the server's environment instead of a sign-in.",
   "settings.signIn.envKey.officeVariable":
@@ -2829,6 +2859,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "apiCall.providerAccounts.refresh": "Refresh provider accounts",
   "apiCall.providerAccounts.setApiKey": "Set a model provider API key",
   "apiCall.providerAccounts.removeApiKey": "Remove a model provider API key",
+  "apiCall.providerAccounts.setCloud": "Set a Claude cloud provider",
+  "apiCall.providerAccounts.removeCloud": "Remove a Claude cloud provider",
   "apiCall.providerAccounts.signInCode": "Submit provider sign-in code",
   "apiCall.users.readMemberPrompt": "Read member special instructions",
   "apiCall.users.updatePrompt": "Edit member special instructions",

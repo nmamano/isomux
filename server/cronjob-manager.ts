@@ -13,7 +13,10 @@ import {
   type OfficeLoginSync,
 } from "./office-login-sync.ts";
 import { hostFor, memberHostConnected } from "./member-hosts.ts";
-import { claudeEnvFilePath } from "./backends/claude/engine-env.ts";
+import {
+  claudeEnvFilePath,
+  claudeVertexKeyFilePath,
+} from "./backends/claude/engine-env.ts";
 import {
   agentCwdProblem,
   memberFolderHost,
@@ -1503,16 +1506,18 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     removeRunClaudeEnvFile(active);
   }
 
-  // A Claude run's session env file holds the variable keys its commands got
-  // (engine-env.ts). It goes when the run ends: a resumed or edit-forked
-  // turn writes it again at its spawn.
+  // A Claude run's session env file holds the variable keys its commands
+  // got, and its Vertex key file a key (engine-env.ts). They go when the run
+  // ends: a resumed or edit-forked turn writes them again at its spawn.
   function removeRunClaudeEnvFile(active: SessionRun): void {
     if (active.claudeEnvOwner === undefined) return;
     try {
       const host = hostFor(active.claudeEnvOwner);
-      void host.fs
-        .rm(claudeEnvFilePath(host.agentRoot(), active.streamId))
-        .catch(() => {});
+      for (const file of [
+        claudeEnvFilePath(host.agentRoot(), active.streamId),
+        claudeVertexKeyFilePath(host.agentRoot(), active.streamId),
+      ])
+        void host.fs.rm(file).catch(() => {});
     } catch {
       // No host for the member now: nothing to reach.
     }

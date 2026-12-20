@@ -51,6 +51,12 @@ export const INTEGRATION_CHANGE_OPS: Record<
     kind: "provider",
     action: "removed",
   },
+  // An owner sets or removes the member's Claude cloud route (task e1aabe70).
+  "memberProviderAccounts.setCloud": { kind: "provider", action: "set" },
+  "memberProviderAccounts.removeCloud": {
+    kind: "provider",
+    action: "removed",
+  },
 };
 
 export interface IntegrationChangesDeps {

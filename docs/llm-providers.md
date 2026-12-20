@@ -10,7 +10,7 @@ The office owner can set up office-wide connections for each LLM provider; invit
 
 Sign in to a provider on the `Integrations` page, `Model providers` tab: on the Office-wide card for every agent in the office (owners only), or on the Personal card for the agents you spawn. Claude and Codex support browser sign-in in either scope. Isomux creates a separate personal provider home when needed.
 
-For CLI sign-in, the personal provider directory takes precedence. Provider selection variables still apply; a personal login does not disable office-wide Bedrock or Vertex settings.
+For CLI sign-in, the personal provider directory takes precedence. A member's own Claude sign-in, API key or cloud wins over the office's. A Bedrock or Vertex route set in the environment Isomux starts with applies to every agent that has no cloud of its own, also over a personal sign-in.
 
 To run Claude or Codex agents on an API key, select `Use an API key` on its card of the `Model providers` tab, Personal or Office-wide. A personal key applies to the agents you spawn; the office-wide key applies to agents of members who have no personal sign-in or key for that provider.
 
@@ -22,21 +22,18 @@ Claude agents start without the claude.ai Artifact tool, which makes every reque
 
 ## Claude on Amazon Bedrock
 
-On the `Integrations` page, `Variables` tab, add to the Office-wide card:
+On the `Model providers` tab, select `Use Amazon Bedrock` or `Use Google Vertex AI` on the Claude card, Office-wide or Personal.
 
-```text
-CLAUDE_CODE_USE_BEDROCK=1
-AWS_REGION=us-west-2 (or your region)
-AWS_BEARER_TOKEN_BEDROCK=ABSK...
-```
+- Bedrock: the region, and a Bedrock API key (AWS console, Bedrock → API keys), an IAM access key, or no key: the AWS credentials of the machine Isomux runs on (an instance role, a pod's IAM role, `~/.aws`). Temporary credentials expire, so the card takes no session token: use no key and let the machine renew them.
+- Vertex AI: the project ID, the region (`global` by default), and a service account key (JSON), or no key: the Google credentials of the machine.
 
-The bearer token is a Bedrock API key from the AWS console (Bedrock → API keys). If you use an IAM access key instead, replace that line with `AWS_ACCESS_KEY_ID=AKIA...` and `AWS_SECRET_ACCESS_KEY=...`, plus `AWS_SESSION_TOKEN=...` if the credentials are temporary.
+Variables do not choose a cloud: `CLAUDE_CODE_USE_BEDROCK` and `CLAUDE_CODE_USE_VERTEX` there have no effect. AWS and Google variables still reach the agents' shell commands.
 
-Agents run the same Claude models as with a Claude login. To use a different model, add `ANTHROPIC_DEFAULT_SONNET_MODEL` (or `_HAIKU_`, `_OPUS_`, `_FABLE_`) with its ID to the same environment variables.
+Agents run the same Claude models as with a Claude login. To use a different model, add `ANTHROPIC_DEFAULT_SONNET_MODEL` (or `_HAIKU_`, `_OPUS_`, `_FABLE_`) with its ID on the `Variables` tab.
 
 Bedrock offices outside the US, EU, Australia and Japan, and Vertex offices in a region that does not serve the current models, must set these to a model their region serves.
 
-The `Model providers` tab shows Bedrock as connected when the variables are set; it does not check AWS model access. A member who wants their own Claude login in a Bedrock office sets `CLAUDE_CODE_USE_BEDROCK=0` on their Personal card of the `Variables` tab. Vertex works the same way with `CLAUDE_CODE_USE_VERTEX`.
+The card does not check model access in your cloud account.
 
 ## Connection variables and directories
 

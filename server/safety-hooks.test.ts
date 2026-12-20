@@ -13,6 +13,7 @@ import type {
 import { homedir } from "os";
 import { join, sep } from "path";
 import { STATE_ROOT } from "./config.ts";
+import { claudeCloudEntryPath } from "./claude-cloud-entries.ts";
 import { providerApiKeyPath } from "./provider-api-keys.ts";
 import { createSafetyHooks } from "./safety-hooks.ts";
 import { isOfficeApiCall } from "./office-api-call.ts";
@@ -675,7 +676,7 @@ describe("NotebookEdit coverage", () => {
   // Task 2abdc171: the Claude API keys of the Model providers page are
   // sign-ins too (backend-credential-paths.ts), at the paths the store
   // writes and under another state root.
-  it("denies reading the Claude API keys of the Model providers page", async () => {
+  it("denies reading the Claude API keys and cloud entries of the Model providers page", async () => {
     for (const file_path of [
       providerApiKeyPath("claude", { office: true }),
       providerApiKeyPath("claude", { userId: "u-alice" }),
@@ -684,6 +685,12 @@ describe("NotebookEdit coverage", () => {
       // The temp file of the atomic write: no .key ending, so only the
       // credential list's entry blocks it.
       `${providerApiKeyPath("claude", { office: true })}.tmp`,
+      // Task e1aabe70: the Bedrock and Vertex entries, with their temp file.
+      claudeCloudEntryPath({ office: true }),
+      claudeCloudEntryPath({ userId: "u-alice" }),
+      "/home/someone/.isomux/provider-keys/claude-cloud/office.json",
+      "/home/someone/.isomux/provider-keys/claude-cloud/users/u-1.json",
+      `${claudeCloudEntryPath({ office: true })}.tmp`,
     ]) {
       const { denied } = await decide("Read", { file_path });
       expect({ file_path, denied }).toEqual({ file_path, denied: true });

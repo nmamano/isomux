@@ -323,7 +323,10 @@ import {
 } from "./internal-types.ts";
 import { getBackend as defaultResolveBackend } from "./backends/index.ts";
 import { isClaudeCloudSelected } from "./backends/claude-install-check.ts";
-import { claudeEnvFilePath } from "./backends/claude/engine-env.ts";
+import {
+  claudeEnvFilePath,
+  claudeVertexKeyFilePath,
+} from "./backends/claude/engine-env.ts";
 import { engineRunsAccessHere } from "./backends/access-here.ts";
 import type {
   ApprovalDecision,
@@ -9591,13 +9594,16 @@ export function createAgentManager(deps: ManagerDeps) {
       await managed.sessionManager.drainConsumerBounded(oldConsumer);
     }
     killSidecar(managed);
-    // Its Claude env file holds the variable keys its sessions' commands got
-    // (engine-env.ts); a revive writes it again.
+    // Its Claude env file holds the variable keys its sessions' commands got,
+    // and its Vertex key file the office's or member's key (engine-env.ts);
+    // a revive writes them again.
     try {
       const host = hostFor(managed.info.userId);
-      void host.fs
-        .rm(claudeEnvFilePath(host.agentRoot(), agentId))
-        .catch(() => {});
+      for (const file of [
+        claudeEnvFilePath(host.agentRoot(), agentId),
+        claudeVertexKeyFilePath(host.agentRoot(), agentId),
+      ])
+        void host.fs.rm(file).catch(() => {});
     } catch {
       // No host for the member now: nothing to reach.
     }

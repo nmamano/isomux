@@ -119,6 +119,8 @@ import type {
   ProviderAccountProvider,
   ProviderAccountScope,
   ProviderAccountWire,
+  ProviderCloudWire,
+  ClaudeCloudEntry,
   ProviderLoginWire,
 } from "../shared/types.ts";
 import {
@@ -5144,6 +5146,26 @@ const demoMemberSignIns = new Map<string, ProviderLoginWire | "signedOut">();
 // only which "<provider>:<scope>" has one (scope "office", "personal", or a
 // member's user id), never the key.
 const demoApiKeys = new Set<string>();
+// The Claude cloud routes set on the cards (task e1aabe70), by scope
+// ("office", "personal", or a member's user id): what the wire says only.
+const demoClouds = new Map<string, ProviderCloudWire>();
+
+// The cloud a demo entry shows; null for an entry the demo refuses (the
+// server's rule is claude-cloud-entries.ts; the demo checks the shape only).
+function demoCloudWire(entry: unknown): ProviderCloudWire | null {
+  const e = entry as Partial<ClaudeCloudEntry> | null;
+  if (!e || typeof e.region !== "string" || !e.region) return null;
+  if (e.cloud === "bedrock")
+    return { name: "bedrock", region: e.region, from: "entry" };
+  if (e.cloud === "vertex" && typeof e.projectId === "string" && e.projectId)
+    return {
+      name: "vertex",
+      region: e.region,
+      projectId: e.projectId,
+      from: "entry",
+    };
+  return null;
+}
 
 // The server's rule for a key (provider-api-keys.ts): 1 to 512 characters,
 // no whitespace or control character.
@@ -5276,6 +5298,9 @@ function demoProviderAccounts(): ProviderAccountWire[] {
         ? {}
         : { shared: scope === "office" }),
       ...(demoApiKeys.has(`${provider}:${scope}`) ? { apiKey: true } : {}),
+      ...(provider === "claude" && demoClouds.has(scope)
+        ? { cloud: demoClouds.get(scope) }
+        : {}),
       canBrowserLogin: true,
     };
   });
@@ -6121,6 +6146,22 @@ export async function demoApi(
       }
       return pushDemoProviderAccounts();
     }
+    case "POST /api/me/provider-accounts/claude/cloud":
+    case "POST /api/me/provider-accounts/claude/cloud/remove": {
+      const b = (body ?? {}) as { scope?: unknown; entry?: unknown };
+      if (b.scope !== "office" && b.scope !== "personal")
+        throw new ApiError(422, "invalid_scope", "Invalid scope");
+      if (b.scope === "office" && sessionContext?.role !== "owner")
+        throw new ApiError(403, "forbidden", "Forbidden");
+      if (route.endsWith("/remove")) demoClouds.delete(b.scope);
+      else {
+        const cloud = demoCloudWire(b.entry);
+        if (!cloud)
+          throw new ApiError(422, "invalid_cloud_entry", "Invalid entry");
+        demoClouds.set(b.scope, cloud);
+      }
+      return pushDemoProviderAccounts();
+    }
     case "POST /api/me/api-tokens": {
       const b = (body ?? {}) as ApiTokenCreateReq;
       const now = Date.now();
@@ -6664,7 +6705,7 @@ export async function demoApi(
   // in with the account memberConnections.list names; a sign-out or a
   // sign-in here changes only the demo's memory.
   const memberSignInMatch = pathname.match(
-    /^\/api\/users\/([^/]+)\/provider-accounts(?:\/refresh|\/(claude|codex)\/(login|callback|cancel|disconnect|api-key\/remove|api-key))?$/,
+    /^\/api\/users\/([^/]+)\/provider-accounts(?:\/refresh|\/(claude|codex)\/(login|callback|cancel|disconnect|api-key\/remove|api-key|cloud\/remove|cloud))?$/,
   );
   if (memberSignInMatch) {
     if (sessionContext?.role !== "owner")
@@ -6701,6 +6742,18 @@ export async function demoApi(
           throw new ApiError(422, "invalid_api_key", "Invalid API key");
         demoApiKeys.add(`${selected}:${existing.id}`);
       }
+    } else if (action === "cloud" || action === "cloud/remove") {
+      if (selected !== "claude")
+        throw new ApiError(404, "provider_not_found", "Not found");
+      if (action === "cloud/remove") demoClouds.delete(existing.id);
+      else {
+        const cloud = demoCloudWire(
+          (body as { entry?: unknown } | undefined)?.entry,
+        );
+        if (!cloud)
+          throw new ApiError(422, "invalid_cloud_entry", "Invalid entry");
+        demoClouds.set(existing.id, cloud);
+      }
     }
     const accounts: ProviderAccountWire[] = (["claude", "codex"] as const).map(
       (provider) => {
@@ -6711,6 +6764,9 @@ export async function demoApi(
           canBrowserLogin: true,
           ...(demoApiKeys.has(`${provider}:${existing.id}`)
             ? { apiKey: true }
+            : {}),
+          ...(provider === "claude" && demoClouds.has(existing.id)
+            ? { cloud: demoClouds.get(existing.id) }
             : {}),
         };
         if (state && state !== "signedOut")

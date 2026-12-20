@@ -36,6 +36,8 @@ const LIVE_MARKERS = new Set([
   "data-sign-in-test",
   "data-provider-api-key-open",
   "data-provider-api-key-remove",
+  "data-claude-cloud-open",
+  "data-claude-cloud-remove",
 ]);
 
 // On the owner's page, the controls of the Model providers office card that
@@ -45,6 +47,8 @@ const OWNER_ONLY_PROVIDERS = [
   "[data-provider-sign-out]",
   "[data-provider-api-key-open]",
   "[data-provider-api-key-remove]",
+  "[data-claude-cloud-open]",
+  "[data-claude-cloud-remove]",
   "[data-opencode-key-edit]",
   "[data-opencode-key-remove]",
   "[data-member-usage-card] input",

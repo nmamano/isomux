@@ -51,16 +51,20 @@ export const BACKEND_CREDENTIAL_PATHS: readonly BackendCredentialPath[] = [
     archivePatterns: (root) => anywhere(root, ".credentials.json"),
   },
   // The Claude and Codex API keys of the Model providers page
-  // (provider-api-keys.ts), with the temp file of an atomic write.
+  // (provider-api-keys.ts) and the Claude cloud entries
+  // (claude-cloud-entries.ts), with the temp file of an atomic write.
   {
     id: "provider-api-key",
     pattern:
-      /(^|\/)provider-keys\/(?:claude|codex)\/(?:office|users\/[^/]+)\.key(?:\.tmp)?$/,
-    archivePatterns: (root) =>
-      ["claude", "codex"].flatMap((provider) => [
+      /(^|\/)provider-keys\/(?:(?:claude|codex)\/(?:office|users\/[^/]+)\.key|claude-cloud\/(?:office|users\/[^/]+)\.json)(?:\.tmp)?$/,
+    archivePatterns: (root) => [
+      ...["claude", "codex"].flatMap((provider) => [
         `${root}/provider-keys/${provider}/office.key*`,
         `${root}/provider-keys/${provider}/users/*.key*`,
       ]),
+      `${root}/provider-keys/claude-cloud/office.json*`,
+      `${root}/provider-keys/claude-cloud/users/*.json*`,
+    ],
   },
   // auth.json is a generic name (locale files, fixtures), so unlike the
   // Claude entry this one matches only the directory shapes Isomux uses. A

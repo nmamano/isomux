@@ -31,7 +31,6 @@ import { canUse } from "../hooks/useCan.ts";
 import { useSelfUser } from "../hooks/useSelfUser.ts";
 import type { ApiTokenArea } from "../../shared/api-token-limits.ts";
 import { useI18n } from "../i18n.tsx";
-import { BEDROCK_GUIDE } from "../connection-rows.ts";
 import {
   MyConnectionsProvider,
   useMyConnectionsFailed,
@@ -563,7 +562,6 @@ function IntegrationsPage({
 
             {personalCard}
 
-            {tab === "providers" && <ProvidersFooter />}
             <p style={{ ...hintText, marginTop: 8 }}>
               {t("integrations.applies")}
             </p>
@@ -767,25 +765,5 @@ function PersonalCard({
       )}
       {children}
     </section>
-  );
-}
-
-function ProvidersFooter() {
-  const { rich } = useI18n();
-  return (
-    <p style={{ ...hintText, marginTop: 14 }}>
-      {rich("settings.connections.bedrockHint", {
-        link: (chunk) => (
-          <a
-            href={BEDROCK_GUIDE}
-            target="_blank"
-            rel="noreferrer"
-            style={{ color: "var(--accent-text)" }}
-          >
-            {chunk}
-          </a>
-        ),
-      })}
-    </p>
   );
 }

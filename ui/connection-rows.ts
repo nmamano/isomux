@@ -11,9 +11,6 @@ import {
 export const CLAUDE_CONNECTORS_URL =
   "https://claude.ai/new#customize/connectors";
 
-export const BEDROCK_GUIDE =
-  "https://isomux.com/docs/llm-providers#claude-on-amazon-bedrock";
-
 // A tool count from the server, or undefined for anything else.
 function toolCount(value: unknown): number | undefined {
   return typeof value === "number" && Number.isInteger(value) && value >= 0

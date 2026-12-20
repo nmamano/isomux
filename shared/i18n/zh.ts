@@ -1346,8 +1346,6 @@ export const zh: Catalog = {
   "settings.secrets.error.appClash": "其中某个应用已读取同名密钥。",
   "settings.secrets.error.memberOnly":
     "只有该成员可以添加地址或应用，或更改请求头或令牌交换。你可以移除地址和应用。",
-  "settings.connections.bedrockHint":
-    "想连接 Bedrock？请阅读<link>此处</link>。",
   "settings.mcpServers.loadFailed": "无法加载 MCP 服务器。",
   "settings.mcpServers.saveFailed": "无法保存 MCP 服务器。",
   "settings.mcpServers.add": "添加 MCP 服务器",
@@ -1836,7 +1834,7 @@ export const zh: Catalog = {
   "settings.signIn.scopeOffice": "办公室通用：为此办公室中的所有智能体登录",
   "settings.signIn.scopePersonal": "个人：为我创建的智能体登录",
   "settings.signIn.officeHint":
-    "办公室中的所有智能体都会使用此订阅，但拥有自己<link>个人登录</link>的成员所创建的智能体除外。",
+    "办公室中的所有智能体都会使用此连接，但拥有自己<link>个人登录</link>的成员所创建的智能体除外。",
   "settings.signIn.personalHint": "为你的智能体使用独立账户。",
   "settings.signIn.askOfficeOwner": "请让办公室所有者登录。",
   "settings.signIn.status": "状态：",
@@ -1857,6 +1855,38 @@ export const zh: Catalog = {
     "API 密钥长度为 1 到 512 个字符，不能含空格。",
   "settings.signIn.apiKeySaveFailed": "无法保存 API 密钥。",
   "settings.signIn.apiKeyRemoveFailed": "无法移除 API 密钥。",
+  "settings.signIn.cloudBedrock": "正在使用 Amazon Bedrock",
+  "settings.signIn.cloudVertex": "正在使用 Google Vertex AI",
+  "settings.signIn.cloudOffice": "智能体在 {cloud} 上运行，区域为 {region}。",
+  "settings.signIn.cloudPersonal":
+    "你的智能体在 {cloud} 上运行，区域为 {region}。",
+  "settings.signIn.cloudMember":
+    "{member} 的智能体在 {cloud} 上运行，区域为 {region}。",
+  "settings.signIn.cloudServer":
+    "智能体在 {cloud} 上运行，由 Isomux 启动时的环境设置。",
+  "settings.signIn.cloudUseBedrock": "使用 Amazon Bedrock",
+  "settings.signIn.cloudUseVertex": "使用 Google Vertex AI",
+  "settings.signIn.cloudRemoveBedrock": "移除 Bedrock",
+  "settings.signIn.cloudRemoveVertex": "移除 Vertex AI",
+  "settings.signIn.cloudRegion": "区域",
+  "settings.signIn.cloudProjectId": "项目 ID",
+  "settings.signIn.cloudCredentials": "凭据",
+  "settings.signIn.cloudBedrockApiKey": "Bedrock API 密钥",
+  "settings.signIn.cloudAccessKey": "访问密钥",
+  "settings.signIn.cloudAccessKeyId": "访问密钥 ID",
+  "settings.signIn.cloudSecretAccessKey": "秘密访问密钥",
+  "settings.signIn.cloudMachineAws":
+    "不使用密钥：使用运行 Isomux 的机器上的 AWS 凭据",
+  "settings.signIn.cloudServiceAccount": "服务账号密钥",
+  "settings.signIn.cloudServiceAccountJson": "服务账号密钥（JSON）",
+  "settings.signIn.cloudMachineGoogle":
+    "不使用密钥：使用运行 Isomux 的机器上的 Google 凭据",
+  "settings.signIn.cloudInvalidBedrock": "请检查区域和密钥。",
+  "settings.signIn.cloudInvalidVertex": "请检查项目 ID、区域和密钥。",
+  "settings.signIn.cloudSaveFailed": "无法保存设置。",
+  "settings.signIn.cloudRemoveFailed": "无法移除设置。",
+  "settings.signIn.cloudVariable":
+    "变量中的 <code>{name}</code> 不再选择云服务。",
   "settings.signIn.envKey.server":
     "你的智能体使用服务器环境中的 <code>{name}</code>，而不是登录账户。",
   "settings.signIn.envKey.officeVariable":
@@ -2587,6 +2617,8 @@ export const zh: Catalog = {
   "apiCall.providerAccounts.refresh": "刷新提供方账户",
   "apiCall.providerAccounts.setApiKey": "设置模型提供商 API 密钥",
   "apiCall.providerAccounts.removeApiKey": "移除模型提供商 API 密钥",
+  "apiCall.providerAccounts.setCloud": "设置 Claude 云服务提供商",
+  "apiCall.providerAccounts.removeCloud": "移除 Claude 云服务提供商",
   "apiCall.providerAccounts.signInCode": "提交提供方登录验证码",
   "apiCall.users.readMemberPrompt": "读取成员特别指令",
   "apiCall.users.updatePrompt": "编辑成员特别指令",

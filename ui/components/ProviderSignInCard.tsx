@@ -26,6 +26,7 @@ import { Reserved } from "./Reserved.tsx";
 import { BuildingIcon, PersonIcon } from "./NavIcons.tsx";
 import { HelpTip } from "../integrations/kit.tsx";
 import { Data } from "./Data.tsx";
+import { ClaudeCloudEntry } from "./ClaudeCloudEntry.tsx";
 import {
   drawnProviderRow,
   getProviderLayout,
@@ -442,10 +443,12 @@ function ProviderScopeConnection({
       : "checking"
     : account.loginStatus === "waiting_external"
       ? "waiting"
-      : account.accountStatus === "not_connected" &&
-          (account.apiKey || (scope === "personal" && apiKeySource))
-        ? "apiKey"
-        : account.accountStatus;
+      : account.cloud
+        ? "cloud"
+        : account.accountStatus === "not_connected" &&
+            (account.apiKey || (scope === "personal" && apiKeySource))
+          ? "apiKey"
+          : account.accountStatus;
   const status =
     statusState === "checking"
       ? t("settings.signIn.checking")
@@ -461,7 +464,13 @@ function ProviderScopeConnection({
             ? t("settings.signIn.unavailable")
             : statusState === "apiKey"
               ? t("settings.signIn.apiKey")
-              : t("settings.signIn.notConnected");
+              : statusState === "cloud"
+                ? t(
+                    account?.cloud?.name === "vertex"
+                      ? "settings.signIn.cloudVertex"
+                      : "settings.signIn.cloudBedrock",
+                  )
+                : t("settings.signIn.notConnected");
   const externalWarning = account?.externalCli
     ? t("settings.signIn.externalWarning", { provider: title })
     : account?.explicitDirectory
@@ -823,26 +832,58 @@ function ProviderScopeConnection({
         <SignInTestResult test={test} provider={provider} />
       )}
       {account ? (
-        <ProviderApiKey
-          provider={provider}
-          scope={scope}
-          set={account.apiKey === true}
-          canAct={canAct}
-          pageLook={pageLook}
-          routes={routes}
-          member={member}
-        />
+        <>
+          {/* A cloud owns the route: no API key to set beside it. */}
+          {!account.cloud && (
+            <ProviderApiKey
+              provider={provider}
+              scope={scope}
+              set={account.apiKey === true}
+              canAct={canAct}
+              pageLook={pageLook}
+              routes={routes}
+              member={member}
+            />
+          )}
+          {provider === "claude" && (
+            <ClaudeCloudEntry
+              scope={scope}
+              cloud={account.cloud}
+              cloudVariable={account.cloudVariable}
+              canAct={canAct}
+              pageLook={pageLook}
+              routes={routes}
+              member={member}
+            />
+          )}
+        </>
       ) : (
         // While the status loads, the page holds the button's space.
         pageLook &&
         statusState === "checking" && (
-          <Reserved dim>
-            <div style={{ margin: "12px 0" }}>
-              <button style={filledSecondaryBtn} disabled>
-                {t("settings.signIn.apiKeyUse")}
-              </button>
-            </div>
-          </Reserved>
+          <>
+            <Reserved dim>
+              <div style={{ margin: "12px 0" }}>
+                <button style={filledSecondaryBtn} disabled>
+                  {t("settings.signIn.apiKeyUse")}
+                </button>
+              </div>
+            </Reserved>
+            {provider === "claude" && (
+              <Reserved dim>
+                <div style={{ margin: "12px 0" }}>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    <button style={filledSecondaryBtn} disabled>
+                      {t("settings.signIn.cloudUseBedrock")}
+                    </button>
+                    <button style={filledSecondaryBtn} disabled>
+                      {t("settings.signIn.cloudUseVertex")}
+                    </button>
+                  </div>
+                </div>
+              </Reserved>
+            )}
+          </>
         )
       )}
       {onStartNewConversation &&

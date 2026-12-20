@@ -8,6 +8,10 @@ import type { RoomWire } from "../../shared/types.ts";
 import { STATE_ROOT } from "../config.ts";
 import { createAgentManager } from "../agent-manager.ts";
 import { buildEnvForUserId } from "../env-loader.ts";
+import {
+  removeClaudeCloudEntry,
+  saveClaudeCloudEntry,
+} from "../claude-cloud-entries.ts";
 import { officeAgentHost } from "../agent-host.ts";
 import { claudeConfigRoot } from "../claude-session-root.ts";
 import { removeManagedUserEnv, writeManagedUserEnv } from "../user-env.ts";
@@ -26,6 +30,7 @@ afterEach(() => {
   resetClaudeConnectorsForTests();
   resetClaudeEngineServersForTests();
   removeManagedUserEnv(USER);
+  removeClaudeCloudEntry({ office: true });
 });
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -181,7 +186,16 @@ describe("claude.ai connectors from a running session", () => {
   });
 
   it("records nothing from a session launched on Bedrock", async () => {
-    writeManagedUserEnv(USER, { CLAUDE_CODE_USE_BEDROCK: "1" });
+    // The office's Bedrock entry (task e1aabe70); the member has no scope
+    // of their own.
+    saveClaudeCloudEntry(
+      { office: true },
+      {
+        cloud: "bedrock",
+        region: "us-east-1",
+        credential: { kind: "machine" },
+      },
+    );
     // The launch env really selects Bedrock.
     expect(buildEnvForUserId(USER)?.CLAUDE_CODE_USE_BEDROCK).toBe("1");
     const { launchDir, statusReads } = await runSession({ afterTurn: [drive] });

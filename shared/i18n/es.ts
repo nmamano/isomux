@@ -1511,8 +1511,6 @@ Cosas que puedes hacer por él:
     "Una de estas apps ya lee un secreto con este nombre.",
   "settings.secrets.error.memberOnly":
     "Solo el miembro puede añadir direcciones o apps, o cambiar la cabecera o el intercambio de token. Puedes quitar direcciones y apps.",
-  "settings.connections.bedrockHint":
-    "¿Quieres conectar Bedrock? Lee <link>aquí</link>.",
   "settings.mcpServers.loadFailed": "No se pudieron cargar los servidores MCP.",
   "settings.mcpServers.saveFailed": "No se pudo guardar el servidor MCP.",
   "settings.mcpServers.add": "Añadir un servidor MCP",
@@ -2067,7 +2065,7 @@ Cosas que puedes hacer por él:
   "settings.signIn.scopePersonal":
     "Personal: inicia sesión para los agentes que creo",
   "settings.signIn.officeHint":
-    "Esta suscripción se usa para cada agente de la oficina salvo los que crea un miembro con su propio <link>inicio de sesión personal</link>.",
+    "Esta conexión se usa para cada agente de la oficina salvo los que crea un miembro con su propio <link>inicio de sesión personal</link>.",
   "settings.signIn.personalHint": "Usa una cuenta aparte para tus agentes.",
   "settings.signIn.askOfficeOwner":
     "Pide a un propietario de la oficina que inicie sesión.",
@@ -2094,6 +2092,43 @@ Cosas que puedes hacer por él:
     "No se ha podido guardar la clave de API.",
   "settings.signIn.apiKeyRemoveFailed":
     "No se ha podido quitar la clave de API.",
+  "settings.signIn.cloudBedrock": "Se usa Amazon Bedrock",
+  "settings.signIn.cloudVertex": "Se usa Google Vertex AI",
+  "settings.signIn.cloudOffice":
+    "Los agentes se ejecutan en {cloud}, en {region}.",
+  "settings.signIn.cloudPersonal":
+    "Tus agentes se ejecutan en {cloud}, en {region}.",
+  "settings.signIn.cloudMember":
+    "Los agentes de {member} se ejecutan en {cloud}, en {region}.",
+  "settings.signIn.cloudServer":
+    "Los agentes se ejecutan en {cloud}, configurado en el entorno con el que se inicia Isomux.",
+  "settings.signIn.cloudUseBedrock": "Usar Amazon Bedrock",
+  "settings.signIn.cloudUseVertex": "Usar Google Vertex AI",
+  "settings.signIn.cloudRemoveBedrock": "Quitar Bedrock",
+  "settings.signIn.cloudRemoveVertex": "Quitar Vertex AI",
+  "settings.signIn.cloudRegion": "Región",
+  "settings.signIn.cloudProjectId": "ID del proyecto",
+  "settings.signIn.cloudCredentials": "Credenciales",
+  "settings.signIn.cloudBedrockApiKey": "Clave de API de Bedrock",
+  "settings.signIn.cloudAccessKey": "Clave de acceso",
+  "settings.signIn.cloudAccessKeyId": "ID de la clave de acceso",
+  "settings.signIn.cloudSecretAccessKey": "Clave de acceso secreta",
+  "settings.signIn.cloudMachineAws":
+    "Sin clave: usar las credenciales de AWS de la máquina donde se ejecuta Isomux",
+  "settings.signIn.cloudServiceAccount": "Clave de la cuenta de servicio",
+  "settings.signIn.cloudServiceAccountJson":
+    "Clave de la cuenta de servicio (JSON)",
+  "settings.signIn.cloudMachineGoogle":
+    "Sin clave: usar las credenciales de Google de la máquina donde se ejecuta Isomux",
+  "settings.signIn.cloudInvalidBedrock": "Revisa la región y la clave.",
+  "settings.signIn.cloudInvalidVertex":
+    "Revisa el ID del proyecto, la región y la clave.",
+  "settings.signIn.cloudSaveFailed":
+    "No se ha podido guardar la configuración.",
+  "settings.signIn.cloudRemoveFailed":
+    "No se ha podido quitar la configuración.",
+  "settings.signIn.cloudVariable":
+    "<code>{name}</code> en Variables ya no elige una nube.",
   "settings.signIn.envKey.server":
     "Tus agentes usan <code>{name}</code> del entorno del servidor en lugar de un inicio de sesión.",
   "settings.signIn.envKey.officeVariable":
@@ -2917,6 +2952,10 @@ Cosas que puedes hacer por él:
     "Guardar una clave de API de un proveedor de modelos",
   "apiCall.providerAccounts.removeApiKey":
     "Quitar una clave de API de un proveedor de modelos",
+  "apiCall.providerAccounts.setCloud":
+    "Configurar un proveedor de nube para Claude",
+  "apiCall.providerAccounts.removeCloud":
+    "Quitar un proveedor de nube de Claude",
   "apiCall.providerAccounts.refresh": "Actualizar las cuentas de proveedor",
   "apiCall.providerAccounts.signInCode":
     "Enviar el código de inicio de sesión del proveedor",

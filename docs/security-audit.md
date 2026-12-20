@@ -108,7 +108,7 @@ The [isolation model](isolation-model.md) tells which boundaries are hard and wh
 
 For a company, set an office-wide Bedrock or Vertex route. On Kubernetes, Bedrock can use an IAM role in place of keys ([guide](hosting-kubernetes.md#claude-on-amazon-bedrock-with-an-iam-role)); Isomux has not verified that setup end to end. [LLM providers](llm-providers.md) has the setup.
 
-A member without a permission pack can leave the office route: they can set `CLAUDE_CODE_USE_BEDROCK=0` and sign in to a Claude account of their own, or spawn a Codex or OpenCode agent with their own account (finding 4). A permission pack without the Environment area stops this.
+A member without a permission pack can leave the office route: they can sign in to a Claude account of their own or set their own API key or cloud, or spawn a Codex or OpenCode agent with their own account (finding 4). A permission pack without the Environment area stops this.
 
 ### 1.7 What is formally verified
 

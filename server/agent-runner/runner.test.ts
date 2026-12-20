@@ -303,7 +303,65 @@ describe("agent runner spawn", () => {
     expect(sourced.stdout).toBe("sk-ant-api03-variable");
   });
 
-  // MUTANT: the runner's spawn check lets any claudeKeys through.
+  // Task e1aabe70: a Vertex service account key crosses to the runner under
+  // the cloud's private name; the runner writes it to the step's key file
+  // as its own user and names that file to the CLI, which never sees the
+  // private name. The commands keep their own path through the env file.
+  // MUTANTS: the runner spawns with the env as it came (no key step); the
+  // runner drops vertexKeyFile from the step.
+  it("writes the Vertex key file and names it to the CLI", async () => {
+    start();
+    const envFile = join(dir, "agent-root", "claude-env", "agent-v.sh");
+    const keyFile = join(dir, "agent-root", "claude-env", "agent-v.gcp.json");
+    const json = JSON.stringify({
+      type: "service_account",
+      private_key:
+        "-----BEGIN PRIVATE KEY-----\nMIIrunner\n-----END PRIVATE KEY-----\n",
+      client_email: "a@p.iam.gserviceaccount.com",
+    });
+    const host = await RunnerAgentHost.connect(socketPath);
+    const child = host.spawnChild(
+      [
+        "sh",
+        "-c",
+        'printf "%s|%s" "${GOOGLE_APPLICATION_CREDENTIALS-unset}" "${ISOMUX_CLAUDE_CLOUD_CREDENTIALS-unset}"',
+      ],
+      {
+        env: {
+          PATH: process.env.PATH,
+          CLAUDE_CODE_USE_VERTEX: "1",
+          GOOGLE_APPLICATION_CREDENTIALS: "/home/m/for-commands.json",
+          ISOMUX_CLAUDE_CLOUD_CREDENTIALS: JSON.stringify({
+            env: {},
+            vertexKeyJson: json,
+          }),
+        },
+        claudeKeys: { envFile, vertexKeyFile: keyFile },
+      },
+    );
+    let out = "";
+    child.stdout.on("data", (chunk: Buffer) => (out += chunk.toString()));
+    const code = await new Promise<number | null>((resolve) =>
+      child.once("close", (c: number | null) => resolve(c)),
+    );
+    expect([code, out]).toEqual([0, `${keyFile}|unset`]);
+    expect(readFileSync(keyFile, "utf8")).toBe(json);
+    expect(statSync(keyFile).mode & 0o777).toBe(0o600);
+    const sourced = spawnSync(
+      "sh",
+      [
+        "-c",
+        '. "$1"; printf %s "$GOOGLE_APPLICATION_CREDENTIALS"',
+        "_",
+        envFile,
+      ],
+      { env: { PATH: process.env.PATH }, encoding: "utf8" },
+    );
+    expect(sourced.stdout).toBe("/home/m/for-commands.json");
+  });
+
+  // MUTANTS: the runner's spawn check lets any claudeKeys through; it
+  // checks envFile and not vertexKeyFile.
   it("refuses a spawn with a malformed claudeKeys", async () => {
     start();
     const host = await RunnerAgentHost.connect(socketPath);
@@ -311,6 +369,9 @@ describe("agent runner spawn", () => {
       "no",
       { envFile: "relative/a.sh" },
       { envFile: 7 },
+      // Task e1aabe70: the runner writes the key file as its user too.
+      { vertexKeyFile: "relative/k.json" },
+      { vertexKeyFile: 7 },
     ]) {
       const child = host.spawnChild(["echo", "out"], {
         claudeKeys: claudeKeys as unknown as SpawnChildOptions["claudeKeys"],

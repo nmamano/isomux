@@ -15,7 +15,10 @@ import { join } from "path";
 import { STATE_ROOT } from "./config.ts";
 import { parseDotenv } from "./persistence.ts";
 import { nextVariableNotes } from "../shared/connection-notes.ts";
-import { CLAUDE_PROVIDER_KEY_ENV } from "./backends/claude/engine-env.ts";
+import {
+  CLAUDE_CLOUD_CREDENTIALS_ENV,
+  CLAUDE_PROVIDER_KEY_ENV,
+} from "./backends/claude/engine-env.ts";
 import { CODEX_PROVIDER_KEY_ENV } from "./backends/codex/engine-env.ts";
 
 const USER_ENV_DIR = join(STATE_ROOT, "user-env");
@@ -65,12 +68,14 @@ export function readManagedOfficeEnv(): ManagedEnvValues | null {
 }
 
 // The rule for a variable's name, in a body or in a path. The private names
-// of the provider keys are the store's alone (provider-api-keys.ts).
+// of the provider keys and cloud credentials are the store's alone
+// (provider-api-keys.ts, claude-cloud-entries.ts).
 export function isManagedEnvKey(key: string): boolean {
   return (
     SAFE_KEY.test(key) &&
     key !== "__proto__" &&
     key !== CLAUDE_PROVIDER_KEY_ENV &&
+    key !== CLAUDE_CLOUD_CREDENTIALS_ENV &&
     key !== CODEX_PROVIDER_KEY_ENV
   );
 }

@@ -26,6 +26,10 @@ import { STATE_ROOT } from "../config.ts";
 import { english } from "../i18n.ts";
 import { renderLogText } from "../../shared/i18n/log-message.ts";
 import { FakeBackend } from "./fake-backend.ts";
+import {
+  removeClaudeCloudEntry,
+  saveClaudeCloudEntry,
+} from "../claude-cloud-entries.ts";
 import { loadAgents } from "../persistence.ts";
 import { claudeBackend } from "../backends/claude.ts";
 import { codexBackend } from "../backends/codex/adapter.ts";
@@ -38,7 +42,10 @@ import {
 } from "./managed-office-env.ts";
 import type { AgentEvent } from "../internal-types.ts";
 
-afterEach(() => clearTestManagedOfficeEnv());
+afterEach(() => {
+  clearTestManagedOfficeEnv();
+  removeClaudeCloudEntry({ office: true });
+});
 
 // Claude credentials that exist on disk, for the paths where Claude rejected
 // them. Without any, the agent gets the plain sign-in notice instead.
@@ -215,15 +222,22 @@ describe("provider auth affordances", () => {
   {
     const selector = "CLAUDE_CODE_USE_BEDROCK";
     it(`keeps an auth topic and passes ${selector} to the topic launch`, async () => {
-      const env = {
+      const variables = {
         CLAUDE_CONFIG_DIR: join(STATE_ROOT, `signed-out-${selector}`),
         ANTHROPIC_API_KEY: "",
-        CLAUDE_CODE_USE_VERTEX: "",
-        [selector]: "1",
-        AWS_REGION: "us-east-1",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "us.anthropic.claude-sonnet-4-6",
       };
-      setTestManagedOfficeEnv(env);
+      setTestManagedOfficeEnv(variables);
+      // The cloud is the office's Bedrock entry (task e1aabe70).
+      saveClaudeCloudEntry(
+        { office: true },
+        {
+          cloud: "bedrock",
+          region: "us-east-1",
+          credential: { kind: "machine" },
+        },
+      );
+      const env = { ...variables, [selector]: "1", AWS_REGION: "us-east-1" };
       const label = "OAuth authentication flow design";
       let topicEnv: unknown;
       const fake = new FakeBackend({

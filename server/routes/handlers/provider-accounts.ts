@@ -9,15 +9,21 @@ import {
 import type { GuardDeps } from "../../identity/guards.ts";
 import { memberSubject } from "./member-subject.ts";
 import type {
+  ClaudeCloudEntry,
   ProviderAccountProvider,
   ProviderAccountScope,
   ProviderAccountWire,
 } from "../../../shared/types.ts";
 import { accountScopeAllowed } from "../../policy/calls.ts";
+import { claudeCloudEntryProblem } from "../../claude-cloud-entries.ts";
 import {
   providerApiKeyProblem,
   type ProviderApiKeyProvider,
 } from "../../provider-api-keys.ts";
+
+// Never the entry's credential, nor a parser's message.
+const INVALID_CLOUD_ENTRY =
+  "The Bedrock or Vertex AI settings are not valid. Check the region, the project ID and the key.";
 
 // Never the key itself.
 const INVALID_API_KEY =
@@ -72,6 +78,14 @@ export interface ProviderAccountsDeps {
     provider: ProviderApiKeyProvider,
     scope: ProviderAccountScope,
   ): Promise<Result>;
+  // The Claude cloud route of a scope (task e1aabe70). The handler checks
+  // the provider, the scope rule and the entry's shape first.
+  setCloud(
+    userId: string,
+    scope: ProviderAccountScope,
+    entry: ClaudeCloudEntry,
+  ): Promise<Result>;
+  removeCloud(userId: string, scope: ProviderAccountScope): Promise<Result>;
 }
 
 function provider(value: string): ProviderAccountProvider | null {
@@ -239,6 +253,40 @@ export function providerAccountsHandlers(
       if (refused) return refused;
       return answer(await deps.removeApiKey(id, keyProvider, selectedScope));
     },
+    "providerAccounts.setCloud": async (ctx) => {
+      const id = memberIdOf(ctx);
+      // Only Claude has a cloud route.
+      if (ctx.params.provider !== "claude")
+        return fail(404, "provider_not_found");
+      const body = (ctx.body ?? {}) as { scope?: unknown; entry?: unknown };
+      const selectedScope = scope(body.scope);
+      if (!selectedScope) return fail(422, "invalid_scope");
+      const refused = decisionRefusal(
+        accountScopeAllowed(ctx.identity, selectedScope),
+        "forbidden",
+      );
+      if (refused) return refused;
+      if (claudeCloudEntryProblem(body.entry) !== null)
+        return fail(422, "invalid_cloud_entry", INVALID_CLOUD_ENTRY);
+      return answer(
+        await deps.setCloud(id, selectedScope, body.entry as ClaudeCloudEntry),
+      );
+    },
+    "providerAccounts.removeCloud": async (ctx) => {
+      const id = memberIdOf(ctx);
+      if (ctx.params.provider !== "claude")
+        return fail(404, "provider_not_found");
+      const selectedScope = scope(
+        (ctx.body as { scope?: unknown } | undefined)?.scope,
+      );
+      if (!selectedScope) return fail(422, "invalid_scope");
+      const refused = decisionRefusal(
+        accountScopeAllowed(ctx.identity, selectedScope),
+        "forbidden",
+      );
+      if (refused) return refused;
+      return answer(await deps.removeCloud(id, selectedScope));
+    },
   };
 }
 
@@ -353,6 +401,31 @@ export function memberProviderAccountsHandlers(
       return answer(
         await deps.removeApiKey(member.userId, keyProvider, "personal"),
       );
+    },
+    "memberProviderAccounts.setCloud": async (ctx) => {
+      const member = subject(ctx);
+      if (!member) return fail(404, "not_found");
+      if (ctx.params.provider !== "claude")
+        return fail(404, "provider_not_found");
+      if (!personalOnly(ctx.body)) return fail(422, "invalid_scope");
+      const entry = (ctx.body as { entry?: unknown } | undefined)?.entry;
+      if (claudeCloudEntryProblem(entry) !== null)
+        return fail(422, "invalid_cloud_entry", INVALID_CLOUD_ENTRY);
+      return answer(
+        await deps.setCloud(
+          member.userId,
+          "personal",
+          entry as ClaudeCloudEntry,
+        ),
+      );
+    },
+    "memberProviderAccounts.removeCloud": async (ctx) => {
+      const member = subject(ctx);
+      if (!member) return fail(404, "not_found");
+      if (ctx.params.provider !== "claude")
+        return fail(404, "provider_not_found");
+      if (!personalOnly(ctx.body)) return fail(422, "invalid_scope");
+      return answer(await deps.removeCloud(member.userId, "personal"));
     },
   };
 }

@@ -139,6 +139,8 @@ describe("provider account routes", () => {
       disconnect: async () => ({ ok: true, value: { accounts: [] } }),
       setApiKey: async () => ({ ok: true, value: { accounts: [] } }),
       removeApiKey: async () => ({ ok: true, value: { accounts: [] } }),
+      setCloud: async () => ({ ok: true, value: { accounts: [] } }),
+      removeCloud: async () => ({ ok: true, value: { accounts: [] } }),
     });
     const context = (body: unknown) =>
       ({
@@ -180,6 +182,8 @@ describe("provider account routes", () => {
       disconnect: async () => ({ ok: true, value: { accounts: [] } }),
       setApiKey: async () => ({ ok: true, value: { accounts: [] } }),
       removeApiKey: async () => ({ ok: true, value: { accounts: [] } }),
+      setCloud: async () => ({ ok: true, value: { accounts: [] } }),
+      removeCloud: async () => ({ ok: true, value: { accounts: [] } }),
     });
     const request = (role: "owner" | "member") =>
       handlers["providerAccounts.cancel"]({
@@ -219,6 +223,8 @@ describe("provider account routes", () => {
       },
       setApiKey: async () => ({ ok: true, value: { accounts: [] } }),
       removeApiKey: async () => ({ ok: true, value: { accounts: [] } }),
+      setCloud: async () => ({ ok: true, value: { accounts: [] } }),
+      removeCloud: async () => ({ ok: true, value: { accounts: [] } }),
     });
     const bodies = {
       "providerAccounts.start": { method: "browser" },
@@ -276,6 +282,8 @@ describe("provider account routes", () => {
       disconnect: async () => ({ ok: true, value: { accounts: [] } }),
       setApiKey: async () => ({ ok: true, value: { accounts: [] } }),
       removeApiKey: async () => ({ ok: true, value: { accounts: [] } }),
+      setCloud: async () => ({ ok: true, value: { accounts: [] } }),
+      removeCloud: async () => ({ ok: true, value: { accounts: [] } }),
     });
     const result = await handlers["providerAccounts.start"]({
       identity: {
@@ -312,6 +320,8 @@ describe("provider account routes", () => {
       disconnect: async () => ({ ok: true, value: { accounts: [] } }),
       setApiKey: async () => ({ ok: true, value: { accounts: [] } }),
       removeApiKey: async () => ({ ok: true, value: { accounts: [] } }),
+      setCloud: async () => ({ ok: true, value: { accounts: [] } }),
+      removeCloud: async () => ({ ok: true, value: { accounts: [] } }),
     });
     const result = await handlers["providerAccounts.start"]({
       identity: {
@@ -1808,6 +1818,14 @@ const SPEC_ROUTE_CONTRACT: Record<
     caps: ["integration:manage"],
     emits: ["provider_accounts_updated"],
   },
+  "memberProviderAccounts.setCloud": {
+    caps: ["integration:manage"],
+    emits: ["provider_accounts_updated"],
+  },
+  "memberProviderAccounts.removeCloud": {
+    caps: ["integration:manage"],
+    emits: ["provider_accounts_updated"],
+  },
   "providerAccounts.start": {
     caps: ["user:self"],
     emits: ["provider_accounts_updated"],
@@ -1833,6 +1851,14 @@ const SPEC_ROUTE_CONTRACT: Record<
     emits: ["provider_accounts_updated"],
   },
   "providerAccounts.removeApiKey": {
+    caps: ["user:self"],
+    emits: ["provider_accounts_updated"],
+  },
+  "providerAccounts.setCloud": {
+    caps: ["user:self"],
+    emits: ["provider_accounts_updated"],
+  },
+  "providerAccounts.removeCloud": {
     caps: ["user:self"],
     emits: ["provider_accounts_updated"],
   },

@@ -15,6 +15,10 @@ import {
   providerApiKeyUserIds,
   removeProviderApiKey,
 } from "./provider-api-keys.ts";
+import {
+  claudeCloudEntryUserIds,
+  removeClaudeCloudEntry,
+} from "./claude-cloud-entries.ts";
 
 const PROVIDER_HOMES_DIR = join(STATE_ROOT, "provider-homes");
 const PROVIDER_ACCOUNT_STATE_FILE = join(
@@ -24,8 +28,9 @@ const PROVIDER_ACCOUNT_STATE_FILE = join(
 
 const SAFE_USER_ID = /^[a-zA-Z0-9_-]+$/;
 
-// true: activated by a sign-in. "api_key": activated by saving a personal
-// Claude API key (task 2abdc171); removing that key deactivates it.
+// true: activated by a sign-in. "api_key": activated by a stored route, a
+// personal API key (task 2abdc171) or a personal Claude cloud entry (task
+// e1aabe70); removing the last of them deactivates it.
 export type ProviderActivation = true | "api_key";
 
 type ProviderActivationState = Record<
@@ -173,6 +178,7 @@ export function removePersonalProviderHomes(userId: string): void {
   });
   for (const provider of PROVIDER_API_KEY_PROVIDERS)
     removeProviderApiKey(provider, { userId });
+  removeClaudeCloudEntry({ userId });
   dropStateEntries((id) => id === userId);
 }
 
@@ -191,6 +197,8 @@ export function sweepPersonalProviderHomes(keepIds: Iterable<string>): void {
       removePersonalProviderHomes(name);
   for (const { provider, userId } of providerApiKeyUserIds())
     if (!keep.has(userId)) removeProviderApiKey(provider, { userId });
+  for (const userId of claudeCloudEntryUserIds())
+    if (!keep.has(userId)) removeClaudeCloudEntry({ userId });
   dropStateEntries((id) => !keep.has(id));
 }
 

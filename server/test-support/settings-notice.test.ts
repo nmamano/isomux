@@ -9,6 +9,10 @@ import { describe, it, expect, afterEach, setSystemTime } from "bun:test";
 import { mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
 import { startTestServer, type TestServer } from "./harness.ts";
+import {
+  removeClaudeCloudEntry,
+  saveClaudeCloudEntry,
+} from "../claude-cloud-entries.ts";
 import { claudeFileMentions } from "./claude-file-mentions.ts";
 import { FakeBackend, type FakeSession } from "./fake-backend.ts";
 import type { NormalizedEvent } from "../backends/types.ts";
@@ -30,6 +34,7 @@ import {
 let server: TestServer | null = null;
 
 afterEach(async () => {
+  removeClaudeCloudEntry({ office: true });
   await server?.stop();
   server = null;
   clearTestManagedOfficeEnv();
@@ -460,11 +465,19 @@ describe("settings notice", () => {
     const srv = await startTestServer({ fakeBackend: holdingBackend() });
     server = srv;
     const owner = await srv.seedOwner("Morgan");
-    // On Vertex, Sonnet is a limited family: it has no "max" effort.
-    const id = await liveAgent(srv, srv.workDir, {
-      effort: "max",
-      env: { CLAUDE_CODE_USE_VERTEX: "1" },
-    });
+    // On Vertex, Sonnet is a limited family: it has no "max" effort. The
+    // office runs on Vertex through its entry (task e1aabe70), in a region
+    // with no current model.
+    saveClaudeCloudEntry(
+      { office: true },
+      {
+        cloud: "vertex",
+        projectId: "proj-notice-1",
+        region: "us-east5",
+        credential: { kind: "machine" },
+      },
+    );
+    const id = await liveAgent(srv, srv.workDir, { effort: "max" });
     const models = agentOf(srv, id).claudeFamilyModels;
 
     await patch(srv, id, { modelFamily: "sonnet" }, owner);

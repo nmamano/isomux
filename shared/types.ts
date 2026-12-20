@@ -3063,6 +3063,16 @@ export interface ProviderAccountWire {
   // An API key is set on the Model providers page for this scope (tasks
   // 2abdc171, b34bf45c). Never the key itself.
   apiKey?: boolean;
+  // Claude only (task e1aabe70): the cloud that owns this scope's route.
+  // "entry": the scope's Bedrock or Vertex entry on the Model providers page.
+  // "server": on the office wire only, the environment Isomux starts with
+  // selects the cloud and no office entry exists. Never a credential, nor
+  // which kind of credential.
+  cloud?: ProviderCloudWire;
+  // Claude only: the cloud switch (CLAUDE_CODE_USE_BEDROCK or
+  // CLAUDE_CODE_USE_VERTEX) that this scope's variables or secrets still turn
+  // on. It no longer selects a cloud; the card says so.
+  cloudVariable?: string;
   shared?: boolean;
   // The one account per provider the viewer's agents use now
   // (ProviderAccountManager.effectiveTarget). Absent when it cannot be told.
@@ -3128,6 +3138,50 @@ export interface ProviderApiKeyRemoveReq {
 
 export interface MemberProviderApiKeySetReq extends MemberProviderScopeReq {
   key: string;
+}
+
+// A Claude cloud route of the Model providers page (task e1aabe70): Amazon
+// Bedrock or Google Vertex AI, set per scope like the API key. "machine":
+// no stored credential; the engine uses the credentials of the environment
+// it starts in (an instance role, IRSA, ~/.aws, gcloud).
+export type ClaudeCloudEntry =
+  | {
+      cloud: "bedrock";
+      region: string;
+      credential:
+        | { kind: "bedrock_api_key"; apiKey: string }
+        | { kind: "access_key"; accessKeyId: string; secretAccessKey: string }
+        | { kind: "machine" };
+    }
+  | {
+      cloud: "vertex";
+      projectId: string;
+      region: string;
+      credential:
+        { kind: "service_account"; json: string } | { kind: "machine" };
+    };
+
+export type ClaudeCloudName = ClaudeCloudEntry["cloud"];
+
+// What the wire says of a cloud route: never the credential.
+export interface ProviderCloudWire {
+  name: ClaudeCloudName;
+  region: string;
+  projectId?: string;
+  from: "entry" | "server";
+}
+
+export interface ProviderCloudSetReq {
+  scope: ProviderAccountScope;
+  entry: ClaudeCloudEntry;
+}
+
+export interface ProviderCloudRemoveReq {
+  scope: ProviderAccountScope;
+}
+
+export interface MemberProviderCloudSetReq extends MemberProviderScopeReq {
+  entry: ClaudeCloudEntry;
 }
 
 // Update-available status feeding the header banner (server/update-checker.ts).

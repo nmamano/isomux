@@ -14,9 +14,13 @@ import type { SessionFilesPrepare } from "../../engine-session-store.ts";
 import type { CostStateRead } from "../../agent-runner/frames.ts";
 import {
   applyClaudeKeyMove,
+  CLAUDE_CLOUD_CREDENTIALS_ENV,
   CLAUDE_PROVIDER_KEY_ENV,
+  claudeEnvCarriesVertexKey,
+  claudeVertexKeyFilePath,
   type ClaudeKeyStep,
 } from "./engine-env.ts";
+import { randomUUID } from "node:crypto";
 import { hostForEnv } from "../../member-hosts.ts";
 
 export function spawnClaudeThroughHost(
@@ -57,11 +61,45 @@ export function spawnClaudeThroughHost(
   return child;
 }
 
+// Starts the CLI through the host (so its exit is seen) and removes the
+// one-shot's key file at the exit or a spawn error.
+function withOneShotKeyFile(
+  options: Options,
+  host: AgentHost,
+  vertexKeyFile: string,
+  isolate: boolean,
+): Options {
+  const remove = () => {
+    void host.fs.rm(vertexKeyFile).catch(() => {});
+  };
+  const spawnThrough =
+    options.spawnClaudeCodeProcess ??
+    ((spawn: SpawnOptions) => spawnClaudeThroughHost(host, spawn, isolate));
+  return {
+    ...options,
+    pathToClaudeCodeExecutable:
+      options.pathToClaudeCodeExecutable ?? host.claudeBin(),
+    spawnClaudeCodeProcess: (spawn) => {
+      let child: SpawnedProcess;
+      try {
+        child = spawnThrough(spawn);
+      } catch (err) {
+        remove();
+        throw err;
+      }
+      child.once("exit", remove);
+      child.once("error", remove);
+      return child;
+    },
+  };
+}
+
 function withoutProviderKey(env: { [key: string]: string | undefined }): {
   [key: string]: string | undefined;
 } {
   const copy = { ...env };
   delete copy[CLAUDE_PROVIDER_KEY_ENV];
+  delete copy[CLAUDE_CLOUD_CREDENTIALS_ENV];
   return copy;
 }
 
@@ -85,6 +123,31 @@ export function withAgentSpawn(
     claudeKeys?: ClaudeKeyStep;
   } = {},
 ): Options {
+  // A one-shot or a reader on a Vertex key: its own key file, removed when
+  // its CLI exits (task e1aabe70).
+  const keyHost = hostForEnv(options.env);
+  if (
+    !claudeKeys.vertexKeyFile &&
+    options.env &&
+    claudeEnvCarriesVertexKey(options.env)
+  ) {
+    const vertexKeyFile = claudeVertexKeyFilePath(
+      keyHost.agentRoot(),
+      `oneshot-${randomUUID()}`,
+    );
+    return withOneShotKeyFile(
+      withAgentSpawn(options, {
+        isolate,
+        prepare,
+        costState,
+        onRestoredCost,
+        claudeKeys: { ...claudeKeys, vertexKeyFile },
+      }),
+      keyHost,
+      vertexKeyFile,
+      isolate,
+    );
+  }
   // An isolated member's env names its member: the CLI starts on that
   // member's host, which refuses any env not built for them.
   const host = hostForEnv(options.env);

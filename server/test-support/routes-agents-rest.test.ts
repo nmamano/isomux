@@ -17,6 +17,7 @@
 // FakeBackend auto-completes), so spawn/kill/move are deterministic.
 
 import { describe, it, expect, afterEach, setSystemTime } from "bun:test";
+import { removeClaudeCloudEntry } from "../claude-cloud-entries.ts";
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { join } from "path";
 import { homedir } from "os";
@@ -47,6 +48,7 @@ let server: TestServer | null = null;
 afterEach(async () => {
   await server?.stop();
   server = null;
+  removeClaudeCloudEntry({ office: true });
 });
 
 interface Res {
@@ -1157,13 +1159,23 @@ describe("agents.update REST (Phase 3d slice 7b)", () => {
     const ownerRecord = getUserByName(owner.username);
     if (!ownerRecord) throw new Error("seeded owner record missing");
     const r1 = srv.agentManager.getRooms()[0].id;
-    const env = await srv.http("/api/office/env", {
-      method: "PUT",
+    // The office runs on Vertex (task e1aabe70: the Model providers entry),
+    // in a region with no current model.
+    const env = await srv.http("/api/me/provider-accounts/claude/cloud", {
+      method: "POST",
       rawSessionId: owner.rawSessionId,
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ values: { CLAUDE_CODE_USE_VERTEX: "1" } }),
+      body: JSON.stringify({
+        scope: "office",
+        entry: {
+          cloud: "vertex",
+          projectId: "proj-effort-1",
+          region: "us-east5",
+          credential: { kind: "machine" },
+        },
+      }),
     });
-    expect(env.status).toBe(204);
+    expect(env.status).toBe(200);
     for (const [desk, modelFamily] of [
       [0, "sonnet"],
       [1, "opus"],
@@ -1700,13 +1712,23 @@ describe("agents.spawn REST: mode of an agent-spawned agent", () => {
   // Auto over would give a child on a family without Auto the Ask mode.
   it("an Auto spawner's child starts in bypass, also on a family without Auto", async () => {
     const { srv, owner, spawn } = await setup("claude", "auto");
-    const env = await srv.http("/api/office/env", {
-      method: "PUT",
+    // The office runs on Vertex (task e1aabe70: the Model providers entry),
+    // in a region with no current model.
+    const env = await srv.http("/api/me/provider-accounts/claude/cloud", {
+      method: "POST",
       rawSessionId: owner.rawSessionId,
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ values: { CLAUDE_CODE_USE_VERTEX: "1" } }),
+      body: JSON.stringify({
+        scope: "office",
+        entry: {
+          cloud: "vertex",
+          projectId: "proj-effort-1",
+          region: "us-east5",
+          credential: { kind: "machine" },
+        },
+      }),
     });
-    expect(env.status).toBe(204);
+    expect(env.status).toBe(200);
     for (const [desk, modelFamily] of [
       [1, "sonnet"],
       [2, "opus"],

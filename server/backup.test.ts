@@ -390,6 +390,10 @@ describe("a folder copy", () => {
       // The Claude API keys of the Model providers page (task 2abdc171).
       "provider-keys/claude/office.key",
       "provider-keys/claude/users/u-alice.key",
+      // The Bedrock and Vertex entries (task e1aabe70).
+      "provider-keys/claude-cloud/office.json",
+      "provider-keys/claude-cloud/users/u-alice.json",
+      "provider-keys/claude-cloud/users/u-alice.json.tmp",
       "provider-homes/u-alice/codex/shell_snapshots/two.sh",
       // "*" in a credential glob matches "/" too: a sign-in at any depth.
       "agent-homes/a1/deep/er/.credentials.json",

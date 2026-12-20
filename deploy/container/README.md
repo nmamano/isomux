@@ -235,8 +235,8 @@ that the server allows inbound ports 80 and 443. DNS changes can take time to ap
 - If you use an Anthropic or OpenAI API key, select **Use an API key** on the
   Claude or Codex card.
   Provider charges and subscription limits are separate from AWS hosting.
-- For Claude through Amazon Bedrock, use the
-  [Bedrock setup instructions](https://isomux.com/docs/llm-providers#claude-on-amazon-bedrock).
+- For Claude through Amazon Bedrock or Google Vertex AI, select
+  **Use Amazon Bedrock** or **Use Google Vertex AI** on the Claude card.
 - Open an agent that uses that provider and send a short message. A reply confirms
   that the office can use your provider account.
 - To invite someone else, open **Settings → Office → Invites**.

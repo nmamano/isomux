@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { ProviderAccountManager } from "./provider-account-manager.ts";
-import type { ProviderLoginWire } from "../shared/types.ts";
+import type { ClaudeCloudEntry, ProviderLoginWire } from "../shared/types.ts";
 import { ClaudeAccountClient } from "./backends/claude/account.ts";
 import { ISOMUX_CODEX_HOME } from "./backends/codex/native-bin.ts";
 import { writeManagedUserEnv, removeManagedUserEnv } from "./user-env.ts";
@@ -112,9 +112,24 @@ describe("ProviderAccountManager", () => {
     "CLAUDE_CODE_USE_BEDROCK",
     "CLAUDE_CODE_USE_VERTEX",
   ]) {
-    it(`probes personal ${selector} without activating an OAuth home`, async () => {
+    // Task e1aabe70: the member's own cloud is their personal entry (its
+    // save turned the personal scope on), no longer a variable.
+    it(`probes a personal ${selector} entry without signing in an OAuth home`, async () => {
       let connected = true;
       let probes = 0;
+      const entry: ClaudeCloudEntry =
+        selector === "CLAUDE_CODE_USE_BEDROCK"
+          ? {
+              cloud: "bedrock",
+              region: "us-east-1",
+              credential: { kind: "machine" },
+            }
+          : {
+              cloud: "vertex",
+              projectId: "proj-cloud-1",
+              region: "global",
+              credential: { kind: "machine" },
+            };
       const manager = new ProviderAccountManager(
         () => {},
         disconnectedAccountClient as never,
@@ -130,11 +145,19 @@ describe("ProviderAccountManager", () => {
         })) as never,
         () => ({}),
         () => ({}),
-        () => ({ [selector]: "1" }),
+        () => ({}),
         () => [{ id: "cloud-member" }],
         () => "/tmp/cloud-personal",
         () => "/tmp/cloud-personal",
-        () => false,
+        () => true,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        (owner) => ("userId" in owner ? entry : null),
+        () => null,
       );
       const personal = (accounts: Awaited<ReturnType<typeof manager.list>>) =>
         accounts.find(
@@ -194,6 +217,50 @@ describe("ProviderAccountManager", () => {
           selector
         ],
       ).toBe("1");
+    });
+  }
+
+  // Task e1aabe70: the card names the scope the merge picks the cloud entry
+  // from. A member's own config folder makes it theirs, from a variable or a
+  // secret, without the personal scope turned on.
+  for (const [folderSource, scope] of [
+    ["member_secret", "personal"],
+    ["member_variable", "personal"],
+    ["office_secret", "office"],
+    [null, "office"],
+  ] as const) {
+    it(`names the ${scope} cloud entry for a ${folderSource ?? "missing"} config folder`, () => {
+      const entry: ClaudeCloudEntry = {
+        cloud: "bedrock",
+        region: "us-east-1",
+        credential: { kind: "machine" },
+      };
+      const manager = new ProviderAccountManager(
+        () => {},
+        disconnectedAccountClient as never,
+        undefined,
+        (id) => id,
+        () => ({ CLAUDE_CODE_USE_BEDROCK: "1" }),
+        undefined,
+        () => ({}),
+        () => ({}),
+        () => ({}),
+        () => [{ id: "cloud-member" }],
+        () => "/tmp/cloud-personal",
+        () => "/tmp/cloud-personal",
+        () => false,
+        undefined,
+        undefined,
+        undefined,
+        (_userId, name) => (name === "CLAUDE_CONFIG_DIR" ? folderSource : null),
+        undefined,
+        undefined,
+        () => entry,
+        () => null,
+      );
+      expect(manager.effectiveTarget("cloud-member", "claude").scope).toBe(
+        scope,
+      );
     });
   }
 

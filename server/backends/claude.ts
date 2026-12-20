@@ -7,7 +7,10 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { claudeSessionStore } from "./claude/session-store.ts";
 import { withAgentSpawn } from "./claude/agent-spawn.ts";
-import { claudeEnvFilePath, type ClaudeKeyStep } from "./claude/engine-env.ts";
+import {
+  claudeSessionKeyStep,
+  type ClaudeKeyStep,
+} from "./claude/engine-env.ts";
 import { hostForEnv, isMemberEnv } from "../member-hosts.ts";
 // `msg` names the SDK message throughout this file.
 import {
@@ -2558,9 +2561,10 @@ function buildSdkOpts(
   sdkOpts.env = claudeLaunchEnv(env, isomuxLabel);
   // The agent's commands get a variable key the engine leaves out back
   // through this file (engine-env.ts).
-  sdkOpts.claudeKeys = {
-    envFile: claudeEnvFilePath(hostForEnv(env).agentRoot(), opts.agentId),
-  };
+  sdkOpts.claudeKeys = claudeSessionKeyStep(
+    hostForEnv(env).agentRoot(),
+    opts.agentId,
+  );
   return sdkOpts;
 }
 

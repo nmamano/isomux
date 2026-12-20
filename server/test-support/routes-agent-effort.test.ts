@@ -13,6 +13,7 @@
 // - The listing runs after the cheap refusals.
 
 import { describe, it, expect, afterEach } from "bun:test";
+import { removeClaudeCloudEntry } from "../claude-cloud-entries.ts";
 import { startTestServer, type TestServer } from "./harness.ts";
 import type { StartServerOpts } from "../isomux-office.ts";
 import { FakeBackend } from "./fake-backend.ts";
@@ -23,6 +24,7 @@ let server: TestServer | null = null;
 afterEach(async () => {
   await server?.stop();
   server = null;
+  removeClaudeCloudEntry({ office: true });
 });
 
 interface Res {
@@ -239,13 +241,23 @@ describe("agents routes: a named effort the model does not list", () => {
   it("Claude reads the families limited in the owner's env", async () => {
     const { srv, owner, spawn, patch } = await setup();
     // Vertex limits sonnet (no effort levels there) and not opus.
-    const env = await srv.http("/api/office/env", {
-      method: "PUT",
+    // The office runs on Vertex (task e1aabe70: the Model providers entry),
+    // in a region with no current model.
+    const env = await srv.http("/api/me/provider-accounts/claude/cloud", {
+      method: "POST",
       rawSessionId: owner.rawSessionId,
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ values: { CLAUDE_CODE_USE_VERTEX: "1" } }),
+      body: JSON.stringify({
+        scope: "office",
+        entry: {
+          cloud: "vertex",
+          projectId: "proj-effort-1",
+          region: "us-east5",
+          credential: { kind: "machine" },
+        },
+      }),
     });
-    expect(env.status).toBe(204);
+    expect(env.status).toBe(200);
     const sonnet = await spawn("S", {
       agentType: "claude",
       modelFamily: "sonnet",

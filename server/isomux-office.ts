@@ -1909,6 +1909,17 @@ function resendSessionContexts(userId?: string): void {
       sendSessionContext(ws);
   }
 }
+// After a Claude cloud entry save or remove: the agents first, then the
+// browsers' session_context. `userId` undefined: the office scope.
+function cloudChanged<T extends { ok: boolean }>(
+  result: T,
+  userId: string | undefined,
+): T {
+  if (!result.ok) return result;
+  agentManager.refreshLimitedClaudeFamilies(userId);
+  resendSessionContexts(userId);
+  return result;
+}
 // The move routes the new box calls (task 78733adf). Built at the first
 // /api/move/ request, over the seams buildExecutorDeps recorded.
 let officeMoveSeams: MoveSeams = {};
@@ -7059,6 +7070,18 @@ function buildExecutorDeps(
       providerAccountManager.setApiKey(userId, provider, scope, key),
     removeApiKey: (userId, provider, scope) =>
       providerAccountManager.removeApiKey(userId, provider, scope),
+    // A cloud route changes the families and models of the agents it
+    // reaches, as an office or member variables save did (task e1aabe70).
+    setCloud: async (userId, scope, entry) =>
+      cloudChanged(
+        await providerAccountManager.setCloud(userId, scope, entry),
+        scope === "office" ? undefined : userId,
+      ),
+    removeCloud: async (userId, scope) =>
+      cloudChanged(
+        await providerAccountManager.removeCloud(userId, scope),
+        scope === "office" ? undefined : userId,
+      ),
   };
   register(providerAccountsHandlers(providerAccountsDeps));
   register(
