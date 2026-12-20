@@ -9,7 +9,6 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import {
   CHECK_FAILED,
-  evaluateProposedAction,
   type FolderConfinement,
   type PolicyDecision,
   type ProposedAction,
@@ -21,6 +20,7 @@ import {
   repeatRefusalKey,
 } from "./repeat-refusal.ts";
 import { isOfficeApiCall } from "./office-api-call.ts";
+import { checkOffThread, type SafetyCheck } from "./safety-check-pool.ts";
 
 // The port agents reach the office API on, as server/system-prompt.ts names it.
 const OFFICE_PORT = process.env.PORT || "4000";
@@ -136,6 +136,10 @@ interface HookSettings {
   onDeny?: (denial: SafetyDenial) => void;
   shellHome?: string;
   repeats: RepeatRefusals;
+  check: SafetyCheck;
+  // The end of the session's last call: each call's outcome waits for the
+  // one before it.
+  order: { tail: Promise<unknown> };
 }
 
 function callbackFor(
@@ -143,18 +147,16 @@ function callbackFor(
   settings: HookSettings,
   officeCalls = false,
 ): HookCallback {
-  const { codexHome, confine, onDeny, shellHome, repeats } = settings;
-  // Never rejects: a check that throws refuses the call.
-  return async (input) => {
-    const hookInput = input as PreToolUseHookInput;
-    let decision: PolicyDecision;
+  const { codexHome, confine, onDeny, shellHome, repeats, check, order } =
+    settings;
+
+  // The outcome of a checked call. Never throws.
+  const settle = (
+    hookInput: PreToolUseHookInput,
+    checked: PolicyDecision,
+  ): HookJSONOutput => {
+    let decision = checked;
     try {
-      decision = evaluateProposedAction(toAction(hookInput), {
-        cwd: hookInput.cwd,
-        codexHome,
-        ...(shellHome ? { shellHome } : {}),
-        ...(confine ? { confine } : {}),
-      });
       if (decision.decision === "allow") {
         repeats.allow(hookInput);
         if (officeCalls && officeCallAllowed(hookInput, confine))
@@ -181,6 +183,30 @@ function callbackFor(
     return stop
       ? { ...denied, continue: false, stopReason: REPEAT_REFUSAL_STOP }
       : denied;
+  };
+
+  // Never rejects: a check that throws or rejects refuses the call. The
+  // checks of a session run at once, off the office thread; their outcomes
+  // are settled in the order the calls came, as the repeat count reads them.
+  return (input) => {
+    const hookInput = input as PreToolUseHookInput;
+    const failed: PolicyDecision = { decision: "deny", reason: CHECK_FAILED };
+    let decided: Promise<PolicyDecision>;
+    try {
+      decided = check(toAction(hookInput), {
+        cwd: hookInput.cwd,
+        codexHome,
+        ...(shellHome ? { shellHome } : {}),
+        ...(confine ? { confine } : {}),
+      }).catch(() => failed);
+    } catch {
+      decided = Promise.resolve(failed);
+    }
+    const outcome = order.tail.then(() =>
+      decided.then((decision) => settle(hookInput, decision)),
+    );
+    order.tail = outcome;
+    return outcome;
   };
 }
 
@@ -218,12 +244,14 @@ export interface SafetyDenial {
 // Glob calls are checked too, since Glob takes a path. onDeny hears each
 // refusal.
 // shellHome: where `~` starts for the agent's tools; absent, the server's
-// own home.
+// own home. check: runs the policy (a test seam; default off the office
+// thread).
 export function createSafetyHooks(
   codexHome?: string | null,
   confine?: FolderConfinement,
   onDeny?: (denial: SafetyDenial) => void,
   shellHome?: string,
+  check: SafetyCheck = checkOffThread,
 ): Partial<Record<HookEvent, HookCallbackMatcher[]>> {
   const repeats = new RepeatRefusals();
   const settings: HookSettings = {
@@ -232,6 +260,8 @@ export function createSafetyHooks(
     onDeny,
     shellHome,
     repeats,
+    check,
+    order: { tail: Promise.resolve() },
   };
   const shell = callbackFor(shellAction, settings, true);
   const readFiles = callbackFor(fileAction("read-files"), settings);
@@ -254,14 +284,7 @@ export function createSafetyHooks(
             // Every other tool: the confinement denies a tool off the stop's
             // list, whatever lets it through.
             {
-              hooks: [
-                callbackFor(uncoveredAction, {
-                  codexHome,
-                  confine,
-                  onDeny,
-                  repeats,
-                }),
-              ],
+              hooks: [callbackFor(uncoveredAction, settings)],
             },
           ]
         : []),

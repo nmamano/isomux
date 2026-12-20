@@ -33,22 +33,22 @@ const cwd = join(STATE_ROOT, "..", "opencode-safety-cwd");
 const stateFile = relative(cwd, join(STATE_ROOT, "users.json"));
 
 describe("OpenCode safety adapter", () => {
-  it("checks a shell request's command", () => {
-    expect(evaluateOpenCodePermission(permission(), cwd)).toEqual({
+  it("checks a shell request's command", async () => {
+    expect(await evaluateOpenCodePermission(permission(), cwd)).toEqual({
       kind: "policy",
       decision: { decision: "allow" },
     });
     expect(
-      evaluateOpenCodePermission(
+      await evaluateOpenCodePermission(
         permission({ resources: ["git reset --hard"] }),
         cwd,
       ),
     ).toMatchObject({ kind: "policy", decision: { decision: "deny" } });
   });
 
-  it("checks every file of an edit, resolved against the folder", () => {
+  it("checks every file of an edit, resolved against the folder", async () => {
     expect(
-      evaluateOpenCodePermission(
+      await evaluateOpenCodePermission(
         permission({ action: "edit", resources: ["notes.md"] }),
         cwd,
       ),
@@ -63,15 +63,15 @@ describe("OpenCode safety adapter", () => {
     );
     expect(direct.decision).toBe("deny");
     // MUTANT: only the first file is checked.
-    const result = evaluateOpenCodePermission(
+    const result = await evaluateOpenCodePermission(
       permission({ action: "edit", resources: ["notes.md", stateFile] }),
       cwd,
     );
     expect(result).toEqual({ kind: "policy", decision: direct });
   });
 
-  it("reads an edit's files from its metadata when it names no resource", () => {
-    const result = evaluateOpenCodePermission(
+  it("reads an edit's files from its metadata when it names no resource", async () => {
+    const result = await evaluateOpenCodePermission(
       permission({
         action: "edit",
         resources: [],
@@ -85,22 +85,22 @@ describe("OpenCode safety adapter", () => {
     });
   });
 
-  it("fails open with the shared visible warning when a request names nothing to check", () => {
+  it("fails open with the shared visible warning when a request names nothing to check", async () => {
     for (const envelope of [
       permission({ resources: [] }),
       permission({ action: "edit", resources: [], metadata: {} }),
       permission({ action: undefined }),
       permission({ resources: "printf safe" }),
     ])
-      expect(evaluateOpenCodePermission(envelope, cwd)).toEqual({
+      expect(await evaluateOpenCodePermission(envelope, cwd)).toEqual({
         kind: "fail_open",
         warning: SAFETY_WARNING,
       });
   });
 
-  it("maps another action to the neutral uncovered kind", () => {
+  it("maps another action to the neutral uncovered kind", async () => {
     const seen: ProposedAction[] = [];
-    evaluateOpenCodePermission(
+    await evaluateOpenCodePermission(
       permission({ action: "webfetch", resources: ["https://example.com"] }),
       cwd,
       (action, context) => {
@@ -117,14 +117,19 @@ describe("OpenCode safety adapter", () => {
   });
 
   // A hook that cannot check a call never lets it run (task 794e92ce).
-  it("denies a request whose check throws", () => {
-    expect(
-      evaluateOpenCodePermission(permission(), cwd, () => {
+  // The off-thread check rejects when its worker fails (task 06b6d6e3).
+  it("denies a request whose check throws or rejects", async () => {
+    for (const evaluate of [
+      () => {
         throw new Error("mutant evaluator fault");
-      }),
-    ).toEqual({
-      kind: "policy",
-      decision: { decision: "deny", reason: CHECK_FAILED },
-    });
+      },
+      () => Promise.reject(new Error("worker died")),
+    ])
+      expect(
+        await evaluateOpenCodePermission(permission(), cwd, evaluate),
+      ).toEqual({
+        kind: "policy",
+        decision: { decision: "deny", reason: CHECK_FAILED },
+      });
   });
 });

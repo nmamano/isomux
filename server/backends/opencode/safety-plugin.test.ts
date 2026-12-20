@@ -541,7 +541,7 @@ describe("the safety plugin and the ask path", () => {
     const label = JSON.stringify(input).replaceAll(STATE_ROOT, "<state root>");
     it(`agree on ${tool} ${label}`, async () => {
       const hooks = await loaded(repo);
-      const asked = evaluateOpenCodePermission(
+      const asked = await evaluateOpenCodePermission(
         { id: "per_1", sessionId: "ses_1", ...ask },
         repo,
       );

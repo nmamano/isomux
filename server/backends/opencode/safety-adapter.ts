@@ -1,10 +1,11 @@
 import {
   CHECK_FAILED,
-  evaluateProposedAction,
+  type PolicyContext,
   type PolicyDecision,
   type ProposedAction,
 } from "../../safety-policy.ts";
 import { resolve } from "node:path";
+import { checkOffThread } from "../../safety-check-pool.ts";
 import { SAFETY_WARNING } from "../codex/safety-hook.ts";
 
 // A permission.asked frame of OpenCode 2: an action and the
@@ -73,18 +74,24 @@ export function openCodePermissionToActions(
   ];
 }
 
-export function evaluateOpenCodePermission(
+// Runs the policy on one action: the office's off-thread check, or a test's.
+export type OpenCodeEvaluate = (
+  action: ProposedAction,
+  context: PolicyContext,
+) => PolicyDecision | Promise<PolicyDecision>;
+
+export async function evaluateOpenCodePermission(
   envelope: OpenCodePermissionEnvelope,
   cwd: string,
-  evaluate: typeof evaluateProposedAction = evaluateProposedAction,
-): OpenCodePermissionDecision {
+  evaluate: OpenCodeEvaluate = checkOffThread,
+): Promise<OpenCodePermissionDecision> {
   try {
     const actions = openCodePermissionToActions(envelope, cwd);
     if (!actions) return { kind: "fail_open", warning: SAFETY_WARNING };
     // The first deny wins: an edit of several files is denied when one is.
     let decision: PolicyDecision | undefined;
     for (const action of actions) {
-      decision = evaluate(action, { cwd });
+      decision = await evaluate(action, { cwd });
       if (decision.decision === "deny") break;
     }
     return { kind: "policy", decision: decision! };

@@ -19,6 +19,8 @@ import { createSafetyHooks } from "./safety-hooks.ts";
 import { isOfficeApiCall } from "./office-api-call.ts";
 import { CHECK_FAILED, type FolderConfinement } from "./safety-policy.ts";
 import { REPEAT_REFUSAL_STOP } from "./repeat-refusal.ts";
+import type { SafetyCheck } from "./safety-check-pool.ts";
+import { evaluateProposedAction } from "./safety-policy.ts";
 
 const realStateRoot = join(homedir(), ".isomux");
 if (
@@ -1489,11 +1491,15 @@ describe("office API calls", () => {
 describe("the stop for a repeated refusal", () => {
   type Ids = { session_id: string; agent_id?: string };
   type Outcome = { denied: boolean; stop: boolean; reason: string };
-  function session(confine?: FolderConfinement) {
+  function session(confine?: FolderConfinement, check?: SafetyCheck) {
     const denials: string[] = [];
     const matchers =
-      createSafetyHooks(undefined, confine, (denial) =>
-        denials.push(denial.reason),
+      createSafetyHooks(
+        undefined,
+        confine,
+        (denial) => denials.push(denial.reason),
+        undefined,
+        check,
       ).PreToolUse ?? [];
     let n = 0;
     // As the SDK runs a call's hooks: every matcher that names the tool or
@@ -1642,5 +1648,109 @@ describe("the stop for a repeated refusal", () => {
     }
     expect(outcomes.map((o) => o.denied)).toEqual(Array(5).fill(true));
     expect(stops(outcomes)).toEqual([false, false, false, false, true]);
+  });
+
+  // Task 06b6d6e3: the check runs off the office thread, so a later call
+  // can be checked before an earlier one. The count still follows the order
+  // the calls arrived in: here the refused call came first, so the passing
+  // call after it does not start the count again, and the third refusal
+  // stops the session.
+  it("counts in the order the calls arrived, when a later call is checked first", async () => {
+    let releaseSlow!: () => void;
+    const slowHeld = new Promise<void>((resolve) => (releaseSlow = resolve));
+    let fastChecked!: () => void;
+    const fastDone = new Promise<void>((resolve) => (fastChecked = resolve));
+    let holdNext = false;
+    const check: SafetyCheck = async (action, context) => {
+      const decision = evaluateProposedAction(action, context);
+      const command = action.kind === "shell" ? action.command : null;
+      if (command === refused.command && holdNext) {
+        holdNext = false;
+        await slowHeld;
+      } else if (command === "ls") fastChecked();
+      return decision;
+    };
+    const { call } = session(undefined, check);
+    await call("Bash", refused);
+    await call("Bash", refused);
+    holdNext = true;
+    const third = call("Bash", refused);
+    const passing = call("Bash", { command: "ls" });
+    // The condition: the later call's check is done while the earlier one
+    // is still held.
+    await fastDone;
+    releaseSlow();
+    const [stopped, passed] = await Promise.all([third, passing]);
+    expect(passed.denied).toBe(false);
+    expect({ denied: stopped.denied, stop: stopped.stop }).toEqual({
+      denied: true,
+      stop: true,
+    });
+  });
+});
+
+// Task 06b6d6e3: the hooks check each call off the office thread, and a
+// check that fails there refuses the call.
+describe("the check off the office thread", () => {
+  const readInput = (extra: Record<string, unknown> = {}) =>
+    ({
+      hook_event_name: "PreToolUse",
+      tool_name: "Read",
+      tool_input: { file_path: "/tmp/probe/notes.md", ...extra },
+      tool_use_id: "toolu-thread",
+      cwd: "/tmp/probe",
+      session_id: "s-thread",
+    }) as unknown as Parameters<HookCallback>[0];
+  const readHook = (hooks: ReturnType<typeof createSafetyHooks>) =>
+    (hooks.PreToolUse ?? [])
+      .filter((m) => m.matcher === "Read")
+      .flatMap((m) => m.hooks)[0]!;
+  const reasonOf = (out: HookJSONOutput) =>
+    (out as { hookSpecificOutput?: Record<string, unknown> }).hookSpecificOutput
+      ?.permissionDecisionReason ?? "allow";
+
+  // A value that cannot be copied to another thread shows where the
+  // default check runs: inline it is an extra field the policy ignores.
+  it("sends the default check to another thread", async () => {
+    const hook = readHook(createSafetyHooks());
+    const notCopyable = { note: () => "x" };
+    // The condition: inline, the same input is allowed.
+    expect(
+      evaluateProposedAction(
+        {
+          kind: "read-files",
+          toolName: "Read",
+          input: { file_path: "/tmp/probe/notes.md", ...notCopyable },
+        },
+        { cwd: "/tmp/probe" },
+      ).decision,
+    ).toBe("allow");
+    const signal = { signal: new AbortController().signal };
+    expect(reasonOf(await hook(readInput(), "toolu-thread", signal))).toBe(
+      "allow",
+    );
+    expect(
+      reasonOf(await hook(readInput(notCopyable), "toolu-thread", signal)),
+    ).toBe(CHECK_FAILED);
+  });
+
+  it("refuses a call whose check rejects, and onDeny hears it", async () => {
+    const heard: unknown[] = [];
+    const hook = readHook(
+      createSafetyHooks(
+        undefined,
+        undefined,
+        (denial) => heard.push(denial),
+        undefined,
+        () => Promise.reject(new Error("worker died")),
+      ),
+    );
+    const out = await hook(readInput(), "toolu-thread", {
+      signal: new AbortController().signal,
+    });
+    expect(reasonOf(out)).toBe(CHECK_FAILED);
+    expect(heard).toEqual([
+      { toolUseId: "toolu-thread", toolName: "Read", reason: CHECK_FAILED },
+    ]);
   });
 });

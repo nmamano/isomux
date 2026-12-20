@@ -55,9 +55,9 @@ import { safetyDenialEvent } from "../safety-denial.ts";
 import { SAFETY_WARNING } from "../codex/safety-hook.ts";
 import {
   evaluateOpenCodePermission,
+  type OpenCodeEvaluate,
   type OpenCodePermissionEnvelope,
 } from "./safety-adapter.ts";
-import type { evaluateProposedAction } from "../../safety-policy.ts";
 import {
   DEFAULT_EFFORT,
   type EffortLevel,
@@ -304,6 +304,9 @@ export interface OpenCodeTransportOptions {
   completedStepSink?: (breakdown: OpenCodeContextBreakdown) => void;
   eventStreamDeadlineMs?: number;
   deadlineScheduler?: OpenCodeDeadlineScheduler;
+  // The policy check of a permission request. Default: off the office
+  // thread (safety-check-pool.ts); a test on a driven clock checks inline.
+  safetyCheck?: OpenCodeEvaluate;
   // A session below standard (task e77304b1, backends/opencode/access.ts).
   limited?: OpenCodeLimitedSession;
   // Runs before the session is created or resumed: the empty folder, a move
@@ -344,13 +347,13 @@ export async function handleOpenCodePermission(
     warningState: { shown: boolean };
     reply: (reply: "once" | "reject", message?: string) => Promise<void>;
     sink: EventSink;
-    evaluate?: typeof evaluateProposedAction;
+    evaluate?: OpenCodeEvaluate;
     // A refusal of a call the chat shows: its refused card replaces the
     // system line (task fcfffe51).
     onRefusal?: (reason: string) => void;
   },
 ): Promise<"answered" | "prompt"> {
-  const result = evaluateOpenCodePermission(
+  const result = await evaluateOpenCodePermission(
     event,
     options.cwd,
     options.evaluate,
@@ -504,6 +507,7 @@ export class OpenCodeTransport {
   ) => void;
   private readonly eventStreamDeadlineMs: number;
   private readonly deadlineScheduler: OpenCodeDeadlineScheduler;
+  private readonly safetyCheck: OpenCodeEvaluate | undefined;
   private lease: OpenCodeLease | null = null;
   private prefetchedCatalog: {
     serverKey: string;
@@ -638,6 +642,7 @@ export class OpenCodeTransport {
     this.eventStreamDeadlineMs =
       options.eventStreamDeadlineMs ?? OPENCODE_EVENT_STREAM_DEADLINE_MS;
     this.deadlineScheduler = options.deadlineScheduler ?? realDeadlineScheduler;
+    this.safetyCheck = options.safetyCheck;
     this.limited = options.limited;
     this.prepare = options.prepare;
   }
@@ -2424,6 +2429,7 @@ export class OpenCodeTransport {
         warningState,
         reply: (reply, message) =>
           this.replyPermission(session, id, reply, message),
+        evaluate: this.safetyCheck,
         sink,
       },
     );
@@ -3688,6 +3694,7 @@ export class OpenCodeTransport {
                 warningState: safetyWarningState,
                 reply: (reply, message) =>
                   this.replyPermission(frameSessionId, id, reply, message),
+                evaluate: this.safetyCheck,
                 sink,
                 ...(callKey
                   ? {

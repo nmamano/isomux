@@ -21,6 +21,7 @@ import {
   type FakeOptions,
 } from "./fake-opencode-v2.ts";
 import type { NormalizedEvent } from "../types.ts";
+import { evaluateProposedAction } from "../../safety-policy.ts";
 import type { LogText } from "../../../shared/i18n/log-message.ts";
 
 export const DEADLINE_MS = 1_000;
@@ -59,6 +60,9 @@ export function drivenTurn(
     sessionId: FAKE_SESSION,
     eventStreamDeadlineMs: DEADLINE_MS,
     deadlineScheduler: clock.scheduler,
+    // Inline: the harness counts event-loop turns, and a check thread
+    // answers in wall-clock time.
+    safetyCheck: evaluateProposedAction,
     safeErrorSink: (error, context) => {
       errors.push(error);
       contexts.push(context);

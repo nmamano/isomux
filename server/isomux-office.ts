@@ -129,6 +129,7 @@ import {
   codexHookArtifact,
   prepareCodexSafetyHookArtifact,
 } from "./backends/codex/safety-hook-install.ts";
+import { warmSafetyCheck } from "./safety-check-pool.ts";
 import { setMemberRuntimeCodexHook } from "./member-runtime.ts";
 import { engineRunsAccessHere } from "./backends/access-here.ts";
 import { type AgentManager } from "./agent-manager.ts";
@@ -8878,6 +8879,9 @@ export async function runOfficeMain(): Promise<void> {
     setIsolationSetupFailureListener(() => void reportIsolationSetupFailure()),
   );
   await bootStep("runProcessIsolationProbe", runProcessIsolationProbe);
+  // The first thread of the safety check (safety-check-pool.ts) loads now,
+  // so the first agent call does not wait for it.
+  bootStep("warmSafetyCheck", warmSafetyCheck);
   // The Codex hook build and trust probe take seconds, so the boot does not
   // wait for them: a Codex spawn that starts before they end waits for them.
   // After the isolation probe, so the trust probe sees its result. Codex
