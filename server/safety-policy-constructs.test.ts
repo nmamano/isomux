@@ -412,3 +412,79 @@ describe("a function that runs its arguments", () => {
     allows(['run(){ echo "+ $*"; "$@"; }', ...calls].join("\n"));
   });
 });
+
+// A value given with set (its operands, as bash 5.2 parses set's options)
+// may run as a positional parameter: "$@" as a command, an operand or all
+// of them joined as a line (eval "$1", eval "$*"), as for a function's
+// arguments (task ad6eac41). Each form checked in bash 5.2.21 with a
+// harmless payload.
+describe("a value given with set", () => {
+  const FORMS = [
+    "set -- '§'; eval \"$1\"",
+    "set -- eval '§'; \"$@\"",
+    'set -- §; "$@"',
+    'set -- x §; shift; "$@"',
+    "set -- a '§'; shift; eval \"$1\"",
+    "set -- '§'; eval \"$@\"",
+    "set -- '§'; eval $*",
+    "set -- '§'; eval \"${1}\"",
+    "set -- '§'; bash -c \"$1\"",
+    "set -- '§'; for x; do eval \"$x\"; done",
+    // Where set's options end: no --, after an option, at -.
+    "set '§'; eval \"$1\"",
+    "set -e -- '§'; eval \"$1\"",
+    "set - '§'; eval \"$1\"",
+    // After -- or -, a word that looks like -o is an operand.
+    "set -- -o '§'; eval \"$2\"",
+    "set - -o '§'; eval \"$2\"",
+    "set -euo pipefail '§'; eval \"$1\"",
+    "set +o pipefail '§'; eval \"$1\"",
+    "set -oo pipefail errexit '§'; eval \"$1\"",
+    // -o takes no word that starts with - as its name: -- ends the options.
+    "set -o -- -o '§'; eval \"$2\"",
+    // A word the hook does not know can be --: it starts the operands.
+    "read n; set -o $n -o '§'; eval \"$2\"",
+    "read o; set $o -o '§'; eval \"$2\"",
+    // A set the check reads as bash does.
+    "builtin set -- '§'; eval \"$1\"",
+    "command set -- '§'; eval \"$1\"",
+    "time set -- '§'; eval \"$1\"",
+    '"se"t -- \'§\'; eval "$1"',
+    "s\\et -- '§'; eval \"$1\"",
+    "x=set; $x -- '§'; eval \"$1\"",
+    'eval "set -- \'§\'"; eval "$1"',
+    'x=\'§\'; set -- "$x"; eval "$1"',
+    // A function named set keeps the function reading: all its arguments.
+    "set(){ eval \"$2\"; }; set -o '§'",
+  ];
+  const rows = FORMS.flatMap((form) => HIDDEN.map((body) => [form, body]));
+  it.each(rows)("%p | %p", (form, body) => {
+    expect(reason(at(form, body))).toBe(reason(body));
+  });
+
+  it.each(FORMS)("%p with a harmless payload", (form) => {
+    allows(at(form, "echo hi"));
+  });
+
+  // The word after an o in an option cluster is an option name, not a
+  // value: bash refuses the name and keeps the parameters.
+  const NAMES = ["set -o '§'", "set +o '§'", "set -eo '§'"];
+  const named = NAMES.flatMap((form) => HIDDEN.map((body) => [form, body]));
+  it.each(named)("%p | %p allows", (form, body) => {
+    allows(`${at(form, body)}; eval "$1"`);
+  });
+
+  it("reads the operands joined as one line", () => {
+    const line = (t: string) =>
+      `T=${t}; D=~/.isomux; set -- '$T' '$D/x'; eval "$*"`;
+    expect(reason(line("touch"))).toBe(reason("touch ~/.isomux/x"));
+    allows(line("echo"));
+  });
+
+  // Each operand may start a command: a long literal list stays within
+  // the line's budget.
+  it("allows a set with many operands", () => {
+    const words = Array.from({ length: 300 }, (_, k) => `src/a${k}.ts`);
+    allows(`set -- ${words.join(" ")}; ls "$@"`);
+  });
+});

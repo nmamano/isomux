@@ -10,6 +10,7 @@ import {
   builtinOptions,
   commandCandidates,
   lineFunction,
+  setOperands,
   declarationOptions,
   type EffectiveCommand,
   extractSubstitutions,
@@ -509,26 +510,28 @@ function uncachedLinePayloads(line: string): LinePayloads {
   // A function of the line may eval an argument or all of them joined
   // (eval "$1", eval "$*"), with every value the line gives a name, its
   // git prefixes too (task d6c358b2). A plain word is no other line.
-  const functions = memo?.functions;
-  if (functions === "any" || functions?.size) {
-    const lineValues = valuePrefix(callVariables(variables));
-    for (const words of withNamesExpanded(stripped, lists))
-      for (const call of commandCandidates(words)) {
-        if (call.written === undefined || !lineFunction(call.written)) continue;
-        // A value the hook does not know is not followed: such an
-        // argument gives no line, and the arguments no joined one.
-        const args = call.args.filter((word) => !word.redirect);
-        const unknown = (word: ShellWord) =>
-          Boolean(word.refs?.length || word.outputAt?.length);
-        const lines = args
-          .filter((word) => !unknown(word) && FUNCTION_LINE.test(word.text))
-          .map((word) => word.text);
-        if (lines.length && args.length > 1 && !args.some(unknown))
-          lines.unshift(args.map((word) => word.text).join(" "));
-        for (const line of lines)
-          if (!calls.includes(lineValues + line)) calls.push(lineValues + line);
-      }
-  }
+  // So may a later "$@" or eval "$1" with set's operands (task ad6eac41).
+  let lineValues: string | undefined;
+  for (const words of withNamesExpanded(stripped, lists))
+    for (const call of commandCandidates(words)) {
+      const own = call.written !== undefined && lineFunction(call.written);
+      if (!own && call.name !== "set") continue;
+      const given = own ? call.args : call.args.slice(setOperands(call.args));
+      // A value the hook does not know is not followed: such an
+      // argument gives no line, and the arguments no joined one.
+      const args = given.filter((word) => !word.redirect);
+      const unknown = (word: ShellWord) =>
+        Boolean(word.refs?.length || word.outputAt?.length);
+      const lines = args
+        .filter((word) => !unknown(word) && FUNCTION_LINE.test(word.text))
+        .map((word) => word.text);
+      if (lines.length && args.length > 1 && !args.some(unknown))
+        lines.unshift(args.map((word) => word.text).join(" "));
+      if (!lines.length) continue;
+      const prefix = (lineValues ??= valuePrefix(callVariables(variables)));
+      for (const line of lines)
+        if (!calls.includes(prefix + line)) calls.push(prefix + line);
+    }
   return { texts, unknown, calls };
 }
 

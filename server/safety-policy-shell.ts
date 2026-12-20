@@ -684,6 +684,35 @@ export function lineFunction(written: string): boolean {
   return functions === "any" || Boolean(functions?.has(written));
 }
 
+/**
+ * Where set's operands, the positional parameters it gives, start in its
+ * words (task ad6eac41): after `--` or `-`, at the first word that is no
+ * option, or at the first word with an expansion, which can be `--`. Each
+ * o of an option word takes the next word as an option name when that word
+ * exists, has no expansion and starts with neither - nor +. args.length:
+ * no operands.
+ */
+export function setOperands(args: ShellWord[]): number {
+  const known = (word: ShellWord) =>
+    !word.dynamic && !word.refs?.length && !word.outputAt?.length;
+  let names = 0;
+  for (let k = 0; k < args.length; k++) {
+    const word = args[k];
+    if (word.redirect) continue;
+    if (!known(word)) return k;
+    const text = word.text;
+    if (names > 0 && !/^[-+]/.test(text)) {
+      names--;
+      continue;
+    }
+    names = 0;
+    if (text === "--" || text === "-") return k + 1;
+    if (!/^[-+]/.test(text)) return k;
+    names = text.split("o").length - 1;
+  }
+  return args.length;
+}
+
 /** Whether a command is a call of a function the line defines, or an
  *  array's elements (lineCalls): it runs no program of its own. */
 export function callOnLine(command: EffectiveCommand): boolean {
@@ -2506,9 +2535,15 @@ function uncachedCandidates(words: ShellWord[]): EffectiveCommand[] {
         );
         // A function of the line may run its arguments as a command
         // ("$@", shift; "$@", "${@:2}"), in this shell: a command may start
-        // at each later word that can name one (task d6c358b2).
-        if (lineFunction(raw))
-          for (let j = i + 1; j < words.length && !cut; j++) {
+        // at each later word that can name one (task d6c358b2). So may a
+        // later "$@" or eval "$1" with set's operands (task ad6eac41).
+        const runsFrom = lineFunction(raw)
+          ? i + 1
+          : name === "set"
+            ? i + 1 + setOperands(words.slice(i + 1))
+            : words.length;
+        if (runsFrom < words.length)
+          for (let j = runsFrom; j < words.length && !cut; j++) {
             const later = words[j];
             if (
               !later.redirect &&
