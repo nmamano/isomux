@@ -14,6 +14,15 @@
 // it in the env under CLAUDE_PROVIDER_KEY_ENV; the engine signs in with it as
 // ANTHROPIC_API_KEY. The private name never reaches the CLI. With a cloud or
 // a base URL the provider key is not applied.
+//
+// The CLI gives its own env to the shells it starts, so the env file sets
+// each moved name to the commands' value: an export for a variable key, else
+// an unset, which takes the provider key out of the commands' env. Foreground
+// and background Bash calls and Monitor scripts source the file (Claude Code
+// 2.1.332). The limit: the CLI's hooks and stdio MCP servers get its env
+// as it is, and a process of the same OS user can read the CLI's env from
+// /proc. The file keeps the key out of what the commands get, not out of
+// reach of an agent that looks for it.
 
 import { createHash, randomBytes } from "crypto";
 import {
@@ -44,8 +53,10 @@ export const CLAUDE_PROVIDER_KEY_ENV = "ISOMUX_CLAUDE_PROVIDER_KEY";
 export interface ClaudeEngineEnv {
   // The env the CLI starts with.
   engine: Env;
-  // The names moved out, with their values, for the env file.
-  commands: Partial<Record<ClaudeMovedKey, string>>;
+  // The names moved out, with their values, for the env file. Null when a
+  // cloud or a base URL owns the sign-in: nothing moves, and the file sets
+  // nothing.
+  commands: Partial<Record<ClaudeMovedKey, string>> | null;
 }
 
 // What a spawn carries for the step (also the runner spawn field).
@@ -88,7 +99,7 @@ export function claudeEngineEnv(env: Env): ClaudeEngineEnv {
   const commands: Partial<Record<ClaudeMovedKey, string>> = {};
   const providerKey = engine[CLAUDE_PROVIDER_KEY_ENV];
   delete engine[CLAUDE_PROVIDER_KEY_ENV];
-  if (ownRoute(env)) return { engine, commands };
+  if (ownRoute(env)) return { engine, commands: null };
   for (const name of CLAUDE_MOVED_KEYS) {
     if (!(name in engine)) continue;
     const value = engine[name];
@@ -112,16 +123,20 @@ export function claudeEngineEnvForReaders(env: Env): Env {
   return claudeEngineEnv(env).engine;
 }
 
-// The env file's text: one `export NAME='value'` line per moved name, with
-// each ' written as '\''.
+// The env file's text: per moved name, `export NAME='value'` (each '
+// written as '\'') when the commands get a value, else `unset NAME`. Empty
+// when nothing moves.
 export function claudeEnvFileText(
-  commands: Partial<Record<ClaudeMovedKey, string>>,
+  commands: Partial<Record<ClaudeMovedKey, string>> | null,
 ): string {
+  if (commands === null) return "";
   let text = "";
   for (const name of CLAUDE_MOVED_KEYS) {
     const value = commands[name];
-    if (value === undefined) continue;
-    text += `export ${name}='${value.replaceAll("'", `'\\''`)}'\n`;
+    text +=
+      value === undefined
+        ? `unset ${name}\n`
+        : `export ${name}='${value.replaceAll("'", `'\\''`)}'\n`;
   }
   return text;
 }
@@ -144,7 +159,7 @@ export function claudeEnvFilePath(agentRoot: string, agentId: string): string {
 // mode 0600, then a rename. Makes the folder (0700) when missing.
 export function writeClaudeEnvFile(
   path: string,
-  commands: Partial<Record<ClaudeMovedKey, string>>,
+  commands: Partial<Record<ClaudeMovedKey, string>> | null,
 ): void {
   const folder = dirname(path);
   mkdirSync(folder, { recursive: true, mode: 0o700 });

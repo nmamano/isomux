@@ -4,8 +4,9 @@
 // to, and the engine signs in with it (API billing). It is not a variable:
 // only the engine env of its provider gets it, through the env builder's
 // provider option (env-loader.ts), under the engine's private name
-// (CLAUDE_PROVIDER_KEY_ENV, CODEX_PROVIDER_KEY_ENV). A variable key is for
-// commands only.
+// (CLAUDE_PROVIDER_KEY_ENV, CODEX_PROVIDER_KEY_ENV), and the agents' shell
+// commands do not get it (each engine-env.ts says how, and the limit). A
+// variable key is for commands only.
 //
 // Files: STATE_ROOT/provider-keys/<provider>/office.key and
 // STATE_ROOT/provider-keys/<provider>/users/<userId>.key, mode 0600, in

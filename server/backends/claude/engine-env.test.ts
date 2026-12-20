@@ -55,9 +55,15 @@ function configDir(credentials: string | null): string {
   return path;
 }
 
-// Runs the env file in a clean bash, as the CLI does before a command, and
-// returns the value each name has after it, or "<unset>".
-function sourced(file: string, names: string[]): Record<string, string> {
+// Runs the env file in a bash, as the CLI does before a command, and
+// returns the value each name has after it, or "<unset>". The CLI's Bash
+// child starts on the engine env: pass it as `engine`. With none, a clean
+// shell shows what the file alone sets.
+function sourced(
+  file: string,
+  names: string[],
+  engine: Env = {},
+): Record<string, string> {
   const script = [
     'set -e; . "$1"',
     ...names.map((name) => `printf '%s\\0' "\${${name}-<unset>}"`),
@@ -65,7 +71,11 @@ function sourced(file: string, names: string[]): Record<string, string> {
   const run = spawnSync(
     "bash",
     ["--noprofile", "--norc", "-c", script, "_", file],
-    { env: { PATH: process.env.PATH }, cwd: dir, encoding: "utf8" },
+    {
+      env: { ...engine, PATH: process.env.PATH },
+      cwd: dir,
+      encoding: "utf8",
+    },
   );
   if (run.status !== 0) throw new Error(`env file did not run: ${run.status}`);
   const values = run.stdout.split("\0").slice(0, names.length);
@@ -204,8 +214,10 @@ describe("the provider key", () => {
         ANTHROPIC_API_KEY: PROVIDER,
         CLAUDE_ENV_FILE: file,
       });
+      // In the commands' shell, which starts on the engine env, the
+      // variable keys win over the provider key.
       expect(
-        sourced(file, ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]),
+        sourced(file, ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"], engine),
       ).toEqual({
         ANTHROPIC_API_KEY: KEY,
         ANTHROPIC_AUTH_TOKEN: "variable-token",
@@ -213,21 +225,30 @@ describe("the provider key", () => {
     },
   );
 
-  it("with no variable key, the commands get nothing from the file", () => {
-    const file = envFile();
-    const engine = applyClaudeKeyMove(
-      {
-        CLAUDE_CONFIG_DIR: configDir(SIGN_IN),
-        [CLAUDE_PROVIDER_KEY_ENV]: PROVIDER,
-      },
-      { envFile: file },
-    );
-    expect(engine.ANTHROPIC_API_KEY).toBe(PROVIDER);
-    expect(engine[CLAUDE_PROVIDER_KEY_ENV]).toBeUndefined();
-    expect(sourced(file, ["ANTHROPIC_API_KEY"]).ANTHROPIC_API_KEY).toBe(
-      "<unset>",
-    );
-  });
+  // Task 779d014d: the CLI's Bash child inherits the engine env, so the
+  // provider key reaches the commands unless the file takes it out.
+  it.each([
+    ["beside a Claude sign-in", () => configDir(SIGN_IN)],
+    ["with no Claude sign-in", () => configDir(null)],
+  ] as const)(
+    "%s, with no variable key, the commands do not get the provider key",
+    (_label, folder) => {
+      const file = envFile();
+      const engine = applyClaudeKeyMove(
+        { CLAUDE_CONFIG_DIR: folder(), [CLAUDE_PROVIDER_KEY_ENV]: PROVIDER },
+        { envFile: file },
+      );
+      // The condition: the engine signs in with the provider key.
+      expect(engine.ANTHROPIC_API_KEY).toBe(PROVIDER);
+      expect(engine[CLAUDE_PROVIDER_KEY_ENV]).toBeUndefined();
+      expect(
+        sourced(file, ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"], engine),
+      ).toEqual({
+        ANTHROPIC_API_KEY: "<unset>",
+        ANTHROPIC_AUTH_TOKEN: "<unset>",
+      });
+    },
+  );
 
   it.each([
     ["Bedrock", { CLAUDE_CODE_USE_BEDROCK: "1" }],
@@ -392,6 +413,11 @@ describe("the env file of a session", () => {
     expect(engine).toEqual({ ...keyOnly, CLAUDE_ENV_FILE: file });
     expect(sourced(file, ["ANTHROPIC_API_KEY"]).ANTHROPIC_API_KEY).toBe(
       "<unset>",
+    );
+    // The commands keep the key the engine keeps: the file takes nothing
+    // out.
+    expect(sourced(file, ["ANTHROPIC_API_KEY"], engine).ANTHROPIC_API_KEY).toBe(
+      KEY,
     );
   });
 });
