@@ -117,7 +117,11 @@ import {
   unlistedWriter,
   writeTargets,
 } from "./safety-policy-programs.ts";
-import { quotedThroughout, quotedWord } from "./safety-policy-quoting.ts";
+import {
+  literalTilde,
+  quotedThroughout,
+  quotedWord,
+} from "./safety-policy-quoting.ts";
 import {
   runnerCode,
   runnerOperands,
@@ -875,7 +879,9 @@ function shellWriteFlow(
     // A leading ~ is each value HOME may have. A number the line may give
     // any name (numberEverything) holds no / and reads as a relative name.
     const home = variables.get("HOME");
+    const literal = literalTilde(target);
     const add = (text: string, into = texts) => {
+      if (literal && text.startsWith("~")) into.add(`./${text}`);
       if (!/^~(?:\/|$)/.test(text) || !home || home.unknown) into.add(text);
       else if (!home.state && !home.unresolvable)
         for (const one of home.values)
@@ -997,7 +1003,14 @@ function shellWriteFlow(
           expanded: false,
           results: [{ text, raws: [] }],
         };
-    const tilde = expandTilde(results, variables);
+    // A ~ bash leaves as a name is also that name in the folder; the home
+    // reading stays (task 3a80e07f).
+    const named = literalTilde(target)
+      ? results
+          .filter((result) => result.text.startsWith("~"))
+          .map((result) => ({ ...result, text: `./${result.text}` }))
+      : [];
+    const tilde = expandTilde([...results, ...named], variables);
     if (state || tilde.state) {
       decision = denyStateRoot();
       return;
@@ -1239,11 +1252,17 @@ function shellWriteFlow(
 
   // Where a literal directory operand leads from each directory, as cd goes:
   // ~ expands from HOME as the line sets it.
+  // A ~ bash leaves as a name in the word is also that name in each folder.
   const resolveDirectory = (
     text: string,
     directories: DirectorySet,
+    word?: ShellWord,
   ): ShellDirectory[] => {
-    const tilde = expandTilde([{ text, raws: [] }], variables);
+    const texts = [
+      { text, raws: [] },
+      ...(word && literalTilde(word) ? [{ text: `./${text}`, raws: [] }] : []),
+    ];
+    const tilde = expandTilde(texts, variables);
     if (tilde.state || tilde.unresolvable) return [UNKNOWN_DIRECTORY];
     return [...directories].flatMap((directory) =>
       tilde.results.map(
@@ -1420,7 +1439,9 @@ function shellWriteFlow(
           success = new Set([UNKNOWN_DIRECTORY]);
         } else {
           // cd ~ goes where a write to ~ does.
-          success = new Set(resolveDirectory(target!.text, directories));
+          success = new Set(
+            resolveDirectory(target!.text, directories, target),
+          );
         }
       }
       // eval runs its payload in this shell, so the payload's directory flow
@@ -1486,7 +1507,7 @@ function shellWriteFlow(
             ? new Set(resolveDirectory("~", current))
             : dynamicDirectoryTarget(step)
               ? new Set([UNKNOWN_DIRECTORY])
-              : new Set(resolveDirectory(step.text, current));
+              : new Set(resolveDirectory(step.text, current, step));
     return current;
   };
   const checkCandidateWrites = (
@@ -1552,7 +1573,7 @@ function shellWriteFlow(
           target,
           dynamicDirectoryTarget(directory)
             ? new Set([UNKNOWN_DIRECTORY])
-            : new Set(resolveDirectory(directory.text, directories)),
+            : new Set(resolveDirectory(directory.text, directories, directory)),
           "rsync",
         );
     const code = decision ? null : codeOption(candidate);
@@ -1641,7 +1662,7 @@ function shellWriteFlow(
             ? new Set<ShellDirectory>([UNKNOWN_DIRECTORY])
             : new Set<ShellDirectory>(
                 // dirname of the text would turn `~` and `..` into `.`.
-                resolveDirectory(start.text, directories).flatMap(
+                resolveDirectory(start.text, directories, start).flatMap(
                   (path): ShellDirectory[] =>
                     typeof path === "string" ? [dirname(path), path] : [path],
                 ),
@@ -1681,10 +1702,9 @@ function shellWriteFlow(
                   (folder !== "home" && dynamicDirectoryTarget(folder))
                 ? new Set([UNKNOWN_DIRECTORY])
                 : new Set(
-                    resolveDirectory(
-                      folder === "home" ? "~" : folder.text,
-                      directories,
-                    ),
+                    folder === "home"
+                      ? resolveDirectory("~", directories)
+                      : resolveDirectory(folder.text, directories, folder),
                   );
           const nested = shellWriteFlow(
             payload.text,

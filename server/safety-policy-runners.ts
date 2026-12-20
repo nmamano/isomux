@@ -37,6 +37,15 @@ function nameWord(text: string): string {
   return singleQuoted(text);
 }
 
+/** A file name entr reads, as shell words: a leading ~ is a name, so it
+ *  is also that name in the folder; the home reading stays (task
+ *  3a80e07f). */
+function dataNameWords(text: string): string[] {
+  return text.startsWith("~")
+    ? [nameWord(text), `./${singleQuoted(text)}`]
+    : [nameWord(text)];
+}
+
 /** Whether a path reads a descriptor of the shell (/dev/stdin, /dev/fd/N,
  *  /proc/self/fd/N), in any spelling of it (/dev//stdin, /dev/./stdin). */
 export function descriptorPath(text: string): boolean {
@@ -2071,7 +2080,7 @@ function entrPayloads(args: ShellWord[]): Payload[] {
     .flatMap((text) => text.split("\n"))
     .map((file) => file.trim())
     .filter(Boolean);
-  const names = files.length ? files.map(nameWord) : [UNKNOWN_WORD];
+  const names = files.length ? files.flatMap(dataNameWords) : [UNKNOWN_WORD];
   const text = shell ? rest[0].word.text : argvLine(rest.map((r) => r.word));
   const words = (shell ? rest.slice(0, 1) : rest).map((r) => ({
     text: r.word.text,

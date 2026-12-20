@@ -29,6 +29,7 @@ import {
   wrapperParse,
 } from "./safety-policy-shell.ts";
 import { expandWord } from "./safety-policy-expansion.ts";
+import { literalTilde } from "./safety-policy-quoting.ts";
 import {
   writerCode,
   writerGrammar,
@@ -2390,7 +2391,7 @@ export function rsyncDestinationWrites(
       ({ name, value }) =>
         RSYNC_DESTINATION_RELATIVE.includes(name) &&
         !isAbsolute(value.text) &&
-        !value.text.startsWith("~"),
+        (!value.text.startsWith("~") || literalTilde(value)),
     )
     .flatMap(({ value }) =>
       destinations

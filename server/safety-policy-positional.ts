@@ -9,6 +9,7 @@
  */
 
 import { VARIABLE_VALUE_CAP } from "./safety-policy-expansion.ts";
+import { literalTilde } from "./safety-policy-quoting.ts";
 import {
   CHECKED_SHELLS,
   linePayloads,
@@ -85,10 +86,7 @@ const LEADING = new Set([
  */
 function wordValue(word: ShellWord): string | null {
   if (!literal(word)) return null;
-  const raw = word.raw ?? word.text;
-  return word.text.startsWith("~") && !raw.startsWith("~")
-    ? `./${word.text}`
-    : word.text;
+  return literalTilde(word) ? `./${word.text}` : word.text;
 }
 
 /** The values of literal words, or null when one is not literal. */

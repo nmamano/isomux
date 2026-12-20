@@ -1573,7 +1573,12 @@ function xargsItem(item: string | null): ShellWord {
         raw: XARGS_INPUT,
         outputAt: [{ at: 0, quoted: false }],
       }
-    : { text: item, quoted: true, raw: item };
+    : // A ~ xargs reads is a name bash did not expand (literalTilde).
+      {
+        text: item,
+        quoted: true,
+        raw: item.startsWith("~") ? singleQuoted(item) : item,
+      };
 }
 
 /**

@@ -180,3 +180,17 @@ function quotedRest(word: ShellWord, from: number): string | null {
   const quoted = `${raw.slice(0, k)}"${rest}"`;
   return quotedThroughout({ ...word, raw: quoted }, from) ? quoted : null;
 }
+
+/**
+ * Whether the word's text opens with a ~ that bash leaves as a name (task
+ * 3a80e07f). true: bash leaves the ~ as a name, as the raw word does not
+ * open with a tilde prefix bash expands (an unquoted ~ at the start, or
+ * after NAME= of a word that looks like an assignment, with no quote or
+ * backslash before the first /). A raw that opens with a brace ({~,x})
+ * reads as true while bash expands it: the caller only adds the name
+ * reading and keeps the home one. No raw: false.
+ */
+export function literalTilde(word: ShellWord): boolean {
+  if (!word.text.startsWith("~") || word.raw === undefined) return false;
+  return !/^(?:[A-Za-z_][A-Za-z0-9_]*=)?~[^/'"\\]*(?:\/|$)/.test(word.raw);
+}
