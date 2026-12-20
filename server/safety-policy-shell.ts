@@ -2788,7 +2788,8 @@ export type FindBudget = { left: number; text: number };
  * closed. `state` marks a name Isomux sets to a state path; `unresolvable`
  * one whose value the hook cannot follow (printf -v, a chain past the cap).
  * `unknown` marks a value the line gives that the hook does not compute
- * (read, command output, a positional parameter): a write target through it
+ * (read, command output, a positional parameter the line gives no known
+ * value: linePositional): a write target through it
  * fails closed, and a quoted reference to it stays one word.
  * `untrackedUnknown` is set when the line holds a setter the hook does not
  * follow: then a name the line does not set may hold anything, too. A name
@@ -2836,6 +2837,10 @@ export type Variables = Map<string, Variable> & {
   arithmeticPayloads?: Set<string>;
   /** The shell's home, for a ~ value that lands inside a word. */
   home?: string;
+  /** Each list of values the positional parameters may hold at a use on
+   *  the line (linePositional, task dc5aeeec). Unset: they are unknown. A
+   *  view of the names (childVariables and the like) does not copy it. */
+  positional?: string[][];
 };
 export const ASSIGNMENT = /^([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?\+?=/;
 

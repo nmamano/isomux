@@ -5,6 +5,7 @@
 // known to one check and missing from another.
 
 import { ARCHIVER_GRAMMARS } from "./safety-policy-archivers.ts";
+import { AWK_COMMANDS } from "./shell-wrappers.ts";
 import {
   layoutReads,
   type ReadWord,
@@ -72,3 +73,31 @@ export function writerCode(command: EffectiveCommand): string | null {
 export function writerVariables(name: string): readonly string[] {
   return writerGrammar(name)?.variables ?? [];
 }
+
+/** Commands that read an unknown word that may start with - as an option,
+ *  and take `--` to end their options before it (tasks 19bcd751,
+ *  fbfeac7f, dcfc28eb). find and openssl take no `--`, and unzip reads -d
+ *  after it. */
+export const DASH_COMMANDS = [
+  ...WRITER_NAMES.filter((name) => writerGrammar(name)?.dash),
+  "curl",
+  ...AWK_COMMANDS,
+  "sed",
+  "sort",
+  "shuf",
+  "wget",
+  "cp",
+  "install",
+  "scp",
+  "rsync",
+  "mv",
+  "ln",
+  "rm",
+  "rmdir",
+  "touch",
+  "chmod",
+  "chown",
+  "mkdir",
+  "truncate",
+  "tee",
+];

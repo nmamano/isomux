@@ -626,7 +626,9 @@ describe("a value given to a shell's line or script", () => {
   ])("allows %p", (command) => allows(command));
 
   it("still reads a parameter as a write target of the line", () => {
-    expect(reason("bash -c 'rm \"$1\"' _ ~/.isomux/x")).toBe(reason('rm "$1"'));
+    expect(reason("bash -c 'rm \"$1\"' _ ~/.isomux/x")).toBe(
+      reason("rm ~/.isomux/x"),
+    );
   });
 
   // Each parameter may start a command: a long literal list stays within

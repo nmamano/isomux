@@ -19,16 +19,6 @@ const changedCwd =
 const nonLiteral =
   "could not resolve the write target because it is not a literal path";
 const protectedWrite = "Writing to ~/.isomux/ is not allowed";
-// The Reason line of a sed script the hook cannot check (task 21214cfa).
-const sedRefusal = (() => {
-  const result = evaluateProposedAction(
-    { kind: "shell", command: "sed '1e true' /tmp/f" },
-    { cwd: "/tmp" },
-  );
-  return result.decision === "deny"
-    ? (result.reason.match(/Reason: .*/)?.[0] ?? "no reason line")
-    : "not denied";
-})();
 type Case = {
   name: string;
   command: string;
@@ -705,13 +695,12 @@ const cases: Case[] = [
   },
   {
     // Neutral paths; the shape of a line the hook refused (task 03588f78).
-    // The directory flow resolves; the function's `sed -i "$1"` takes its
-    // script from an argument, which can write anywhere, so the line denies
-    // for the sed script (tasks 0b12c74c, 21214cfa), not for the directory.
+    // The directory flow resolves, and the function's `sed -i "$1"` takes
+    // its scripts from the literal calls (task dc5aeeec): each writes only
+    // $F in the lane folder.
     name: "verbatim cp before a function that writes through a variable",
     command: functionLines.cpBeforeFunction,
-    denied: true,
-    reason: sedRefusal,
+    denied: false,
   },
   {
     name: "relative write before a function definition",

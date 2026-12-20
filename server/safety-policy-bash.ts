@@ -6,18 +6,13 @@
 import { lstatSync, statSync } from "fs";
 import { basename, dirname, isAbsolute, normalize } from "path";
 import {
-  AWK_COMMANDS,
   COMMAND_KEYWORDS,
   programName,
   SHELL_COMMANDS,
   WRAPPERS,
 } from "./shell-wrappers.ts";
 import { sedScriptEffects } from "./sed-script.ts";
-import {
-  WRITER_NAMES,
-  writerGrammar,
-  writerVariables,
-} from "./safety-policy-writers.ts";
+import { DASH_COMMANDS, writerVariables } from "./safety-policy-writers.ts";
 import {
   knownFlag,
   laterOptions,
@@ -29,6 +24,11 @@ import {
   unreadTeeOutput,
 } from "./safety-policy-unlisted.ts";
 import { denyRemotePath, unreadRemotePaths } from "./safety-policy-remote.ts";
+import {
+  linePositional,
+  positionalFields,
+  shellLinePositional,
+} from "./safety-policy-positional.ts";
 import {
   containerRefusal,
   mountOpenTargets,
@@ -224,34 +224,6 @@ function unionDirectories(...sets: DirectorySet[]): DirectorySet {
  *  The commands whose writes the hook reads from their words are
  *  writesFromWords. */
 const CODE_COMMANDS = [...SHELL_COMMANDS, "eval"];
-
-/** Commands that read an unknown word that may start with - as an option,
- *  and take `--` to end their options before it (tasks 19bcd751,
- *  fbfeac7f, dcfc28eb). find and openssl take no `--`, and unzip reads -d
- *  after it. */
-const DASH_COMMANDS = [
-  ...WRITER_NAMES.filter((name) => writerGrammar(name)?.dash),
-  "curl",
-  ...AWK_COMMANDS,
-  "sed",
-  "sort",
-  "shuf",
-  "wget",
-  "cp",
-  "install",
-  "scp",
-  "rsync",
-  "mv",
-  "ln",
-  "rm",
-  "rmdir",
-  "touch",
-  "chmod",
-  "chown",
-  "mkdir",
-  "truncate",
-  "tee",
-];
 
 /** The target line's note on the command that writes to the target. */
 function writtenBy(writer: string | undefined): string {
@@ -654,6 +626,8 @@ function shellWriteFlow(
   // may rewrite its words, and the caller puts the fixed line back into
   // that word (task 00dfd2b1).
   fixable = false,
+  // A -c line's positional parameters (shellLinePositional).
+  inheritedPositional?: string[] | null,
 ): { decision: PolicyDecision | null; flow: DirectoryFlow } {
   // CDPATH and cdable_vars can send a relative cd anywhere, so with either
   // named on the line such a cd leaves the directory unresolved.
@@ -758,10 +732,20 @@ function shellWriteFlow(
     const head = [...moved.map((one) => one.raw), marker].join(" ");
     return `${line.slice(0, at)}${head} ${line.slice(at)}`;
   };
+  // The positional parameters' values reach every value the line reads.
+  const seed = inheritedVariables ?? seededVariables(shell, initialCwd);
   const variables = collectVariables(
     syntax,
-    inheritedVariables ?? seededVariables(shell, initialCwd),
+    Object.assign(new Map(seed), {
+      untrackedUnknown: seed.untrackedUnknown,
+      home: seed.home,
+      positional: linePositional(stripped, syntax, inheritedPositional),
+    }),
   );
+  // A shell's words here are all it gets (shellLinePositional), except in
+  // a find or xargs run (runDepth > 0).
+  const exactLevel = depth === 0 || inheritedPositional !== undefined;
+  let runDepth = 0;
   // Whether PWD holds the shell folder: the line does not set it. Then
   // $PWD in a word of a command is its folder, where the check knows that
   // (inShellFolder, task 024ad5ad).
@@ -1662,7 +1646,9 @@ function shellWriteFlow(
                     typeof path === "string" ? [dirname(path), path] : [path],
                 ),
               );
+        runDepth++;
         simple({ words: run.words, substitutions: [] }, runDirectories);
+        runDepth--;
       }
     }
     // Each run xargs makes is a command of its own, run where xargs runs.
@@ -1672,7 +1658,9 @@ function shellWriteFlow(
       else
         for (const words of xargsRuns) {
           if (decision) break;
+          runDepth++;
           simple({ words, substitutions: [] }, directories);
+          runDepth--;
         }
     }
     const flows: DirectoryFlow[] = [];
@@ -1708,6 +1696,12 @@ function shellWriteFlow(
             sameShell ? variables : childVariables(variables),
             runBudget,
             Boolean(payload.whole),
+            shellLinePositional(
+              candidate,
+              payload,
+              words,
+              exactLevel && !runDepth,
+            ),
           );
           if (nested.decision)
             decision = outerFix(
@@ -2212,6 +2206,16 @@ function shellWriteFlow(
       // A glob can match a name that starts with - (task fbfeac7f).
       if (!code && !word.refs && leadingGlob(word)) unknown.push(word);
       if (!word.refs) return [[word]];
+      const all = code ? null : positionalFields(word, variables);
+      if (all) {
+        changed = true;
+        for (const field of all.flat()) {
+          origins.set(field, word);
+          const call = memo?.calls?.get(word);
+          if (call !== undefined) memo?.calls?.set(field, call);
+        }
+        return all;
+      }
       // Code is checked with the values the line sets even where eval or
       // source may change them: `P='touch …'; eval "$P"`.
       // A word read once may hold more values than the cap of a word list

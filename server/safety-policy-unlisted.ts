@@ -1141,6 +1141,37 @@ export function lineCalls(
     list.flatMap((node) =>
       "words" in node ? [node, ...node.substitutions.flatMap(every)] : [],
     );
+  const defined = lineDefinitions(nodes);
+  // A substitution's shell has the line's functions too.
+  for (const found of defined ?? [])
+    for (const call of every(nodes.slice(found.end + 1)))
+      if (literalText(nameWord(call)) === found.name) mark(call, found.name);
+}
+
+/** A definition of a line function (lineDefinitions): its name, the index
+ *  of the node that starts it and of its body's last token. */
+export type LineDefinition = { name: string; at: number; end: number };
+
+/**
+ * The definitions of a line's own functions that run for certain, as
+ * lineCalls reads them, or null when the line may remove or redefine a
+ * function in a way the check does not follow.
+ */
+export function lineDefinitions(nodes: ShellSyntax[]): LineDefinition[] | null {
+  const operator = (k: number) => {
+    const node = nodes[k];
+    return node && "operator" in node ? node.operator : null;
+  };
+  const words = (k: number) => {
+    const node = nodes[k];
+    return node && "words" in node ? node : null;
+  };
+  // Each words node, in substitutions too.
+  const every = (list: ShellSyntax[]): WordsNode[] =>
+    list.flatMap((node) =>
+      "words" in node ? [node, ...node.substitutions.flatMap(every)] : [],
+    );
+  const defined: LineDefinition[] = [];
   // A line that may remove or redefine a function through a command the
   // check reads as bash does (quotes removed, past runners such as builtin
   // and command), or through a command it cannot name, has no calls.
@@ -1152,7 +1183,7 @@ export function lineCalls(
         /[$`]/.test(candidate.name) ||
         ["unset", "eval", "source", ".", "trap"].includes(candidate.name)
       )
-        return;
+        return null;
   // The braces a node opens (+) and closes (-): those in its leading run
   // of reserved words. A brace word anywhere else leaves the line with no
   // function the check can follow.
@@ -1180,7 +1211,7 @@ export function lineCalls(
     return count;
   };
   nodes.forEach((_, k) => braceCount(words(k)));
-  if (strayBrace) return;
+  if (strayBrace) return null;
   // The body of a definition that starts at k: the index of its last
   // token, or -1.
   const bodyEnd = (k: number, open: number): number => {
@@ -1218,18 +1249,34 @@ export function lineCalls(
   };
   let parens = 0;
   let braces = 0;
+  // The open case commands: a case pattern ends with a ) of its own, so no
+  // ( or ) counts inside one, and no definition there runs for certain.
+  let cases = 0;
   let before: string | null = null;
   for (let k = 0; k < nodes.length; k++) {
     const op = operator(k);
     if (op !== null) {
+      if (cases > 0 && (op === "(" || op === ")")) continue;
       if (op === "(") parens++;
-      else if (op === ")") parens--;
+      else if (op === ")" && --parens < 0) return null;
       else if (parens === 0 && braces === 0) before = op;
       continue;
+    }
+    for (const word of words(k)!.words) {
+      const text = literalText(word) ?? "";
+      if (
+        !COMMAND_KEYWORDS.includes(text) &&
+        !BLOCK_ENDS.includes(text) &&
+        !["case", "for", "select"].includes(text)
+      )
+        break;
+      if (text === "case") cases++;
+      else if (text === "esac" && --cases < 0) return null;
     }
     const atTop =
       parens === 0 &&
       braces === 0 &&
+      cases === 0 &&
       (before === null || before === ";" || before === "\n");
     braces += braceCount(words(k));
     const found = atTop ? definition(k) : null;
@@ -1240,10 +1287,9 @@ export function lineCalls(
       !(after === ";" || after === "\n" || after === "&&")
     )
       continue;
-    // A substitution's shell has the line's functions too.
-    for (const call of every(nodes.slice(found.end + 1)))
-      if (literalText(nameWord(call)) === found.name) mark(call, found.name);
+    defined.push({ name: found.name, at: k, end: found.end });
   }
+  return defined;
 }
 
 /**

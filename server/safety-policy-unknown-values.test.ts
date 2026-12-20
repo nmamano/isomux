@@ -369,10 +369,8 @@ describe("a glob in a systemd unit path", () => {
 
 describe("a positional or special parameter in a write target", () => {
   it.each([
-    // The lines of c816e271.
-    "bash -c 'touch $1' _ ~/.isomux/x",
+    // The lines of c816e271 ($1 has a known value since task dc5aeeec).
     "bash -c 'touch \"$0\"' ~/.isomux/x",
-    'f() { touch "$1"; }; f ~/.isomux/x',
     // Each parameter that can hold a path.
     "touch $1",
     'touch "${1}/x"',
@@ -390,10 +388,19 @@ describe("a positional or special parameter in a write target", () => {
     expect(reason(command)).toBe(nonLiteral);
   });
 
+  // The other lines of c816e271: the line gives $1 its value (task
+  // dc5aeeec), so the refusal names the state root.
+  it.each([
+    "bash -c 'touch $1' _ ~/.isomux/x",
+    'f() { touch "$1"; }; f ~/.isomux/x',
+  ])("denies %p for its value", (command) => {
+    expect(reason(command)).toBe(stateRoot);
+  });
+
   it.each([
     // A parameter that is a word of a command that may write: it can be
     // the option that makes another word the target.
-    'set -- -t ~/.isomux; cp "$@" x',
+    'cp "$@" ~/.isomux x',
   ])("denies %p", (command) => {
     expect(reason(command)).toBe(unknownWord);
   });
@@ -402,10 +409,10 @@ describe("a positional or special parameter in a write target", () => {
   // (task fbfeac7f), and the fixed line goes back into the payload word
   // (task 00dfd2b1).
   it("denies a parameter in a payload that can be an option", () => {
-    const command = "bash -c 'cp \"$1\" ~/.isomux x' _ -t";
+    const command = 'bash -c \'cp "$1" ~/.isomux x\' _ "$X"';
     expect(reason(command)).toBe(reason('read u; curl -s "$u"'));
     expect(fixOf(command, { cwd: home })).toBe(
-      "bash -c 'cp -- \"$1\" ~/.isomux x' _ -t",
+      'bash -c \'cp -- "$1" ~/.isomux x\' _ "$X"',
     );
   });
 

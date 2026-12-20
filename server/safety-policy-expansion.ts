@@ -378,15 +378,39 @@ export function seededVariables(shell: AgentShell, cwd: unknown): Variables {
 }
 
 /**
+ * The values of $N or ${N} (N from 1 to 9) where the line gives the
+ * positional parameters known values (Variables.positional, task
+ * dc5aeeec): the Nth value of each list, or "" where a list is shorter.
+ * Any other form ($0, ${10}, an operator) stays unknown: undefined.
+ */
+function positionalVariable(
+  match: RegExpMatchArray,
+  variables: Variables,
+): Variable | undefined {
+  const lists = variables.positional;
+  if (!lists) return undefined;
+  const digit = match[3] ?? /^\$\{([1-9])\}$/.exec(match[0])?.[1];
+  if (!digit || !/^[1-9]$/.test(digit)) return undefined;
+  const texts = new Set(lists.map((list) => list[Number(digit) - 1] ?? ""));
+  return {
+    values: [...texts].map((text) => ({ text, raws: [] })),
+    state: false,
+    unresolvable: false,
+  };
+}
+
+/**
  * True when a reference stands for a value the hook does not know: a
- * positional parameter, a name bash sets, an operator the hook does not
- * compute, or a name the line fills in a way the hook does not follow.
+ * positional parameter with no known value (positionalVariable), a name
+ * bash sets, an operator the hook does not compute, or a name the line
+ * fills in a way the hook does not follow.
  * $# $? $$ $! $- and ${#NAME} give numbers or flags, never a path.
  */
 function unknownReference(
   match: RegExpMatchArray,
   variables: Variables,
 ): boolean {
+  if (positionalVariable(match, variables)) return false;
   if (match[3]) {
     if (/^[0-9@*]$/.test(match[3])) return true;
     if (/^[#?$!-]$/.test(match[3])) return false;
@@ -653,6 +677,21 @@ export function expandVariables(
   expanded: boolean;
   results: VariableValue[];
 } {
+  // "$@" as a whole word: each value of each list the line gives the
+  // positional parameters is one word (task dc5aeeec). An empty list
+  // gives none; it stands as "" here.
+  const all = variables.positional;
+  if (all && /^"\$(?:@|\{@\})"$/.test(word.raw ?? "")) {
+    const texts = new Set(all.flat());
+    if (all.some((list) => !list.length)) texts.add("");
+    return {
+      state: false,
+      unresolvable: false,
+      unknown: false,
+      expanded: true,
+      results: [...texts].map((text) => ({ text, raws: [word.raw ?? ""] })),
+    };
+  }
   let state = false;
   let unresolvable = false;
   let unknown = false;
@@ -676,7 +715,9 @@ export function expandVariables(
       append(match[0]);
       continue;
     }
-    const variable = name ? variables.get(name) : undefined;
+    const variable =
+      positionalVariable(match, variables) ??
+      (name ? variables.get(name) : undefined);
     const rest = match[3] ? "" : (BRACED_REFERENCE.exec(match[0])?.[1] ?? "");
     const operator = DEFAULT_OPERATOR.exec(rest);
     // The word of ${N?w} is only an error message.
@@ -957,8 +998,9 @@ export function expandWord(
       literal(match[0], { quoted: !split && !match[0].includes("@") });
       continue;
     }
-    const variable = name ? variables.get(name) : undefined;
-    if (!name || variable?.unresolvable) {
+    const positional = positionalVariable(match, variables);
+    const variable = positional ?? (name ? variables.get(name) : undefined);
+    if ((!name && !positional) || variable?.unresolvable) {
       if (variable?.unresolvable) unresolvable = true;
       literal(match[0]);
       continue;
@@ -1337,6 +1379,7 @@ export function collectVariables(
       });
     variables.untrackedUnknown = inherited.untrackedUnknown;
     variables.home = inherited.home;
+    variables.positional = inherited.positional;
     anyName = false;
     unreadNames = false;
     numberAny = false;
