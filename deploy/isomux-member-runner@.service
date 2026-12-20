@@ -16,7 +16,7 @@ RuntimeDirectoryMode=0711
 EnvironmentFile=/etc/isomux/member-runner/%i.env
 ExecStart=/var/lib/isomux-share/%i/runtime/current/bun /var/lib/isomux-share/%i/runtime/current/runner.js runner --socket /run/isomux-runner-%i/runner.sock --server-uid ${ISOMUX_OFFICE_UID} --socket-mode 0666
 Restart=always
-RestartSec=5
+RestartSec=1
 NoNewPrivileges=yes
 PrivateTmp=yes
 

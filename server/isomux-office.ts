@@ -20,6 +20,7 @@ import {
   setMemberSecretHooks,
   writeMemberCaBundles,
 } from "./member-hosts.ts";
+import { bootListening, bootMark, bootStep } from "./boot-timing.ts";
 import {
   removeMemberShareFiles,
   setAgentManagerResolver,
@@ -3641,7 +3642,7 @@ function reconcileAppTokensAtBoot(
       tokens: appTokens,
       readToken: (name) => appSupervisor.readToken(name),
       removeToken: (name) => appSupervisor.removeToken(name),
-      reloadUnits: () => appSupervisor.reloadUnits(),
+      reloadUnits: (names) => appSupervisor.reloadUnits(names),
       unitInjectsToken: (name) => appSupervisor.unitInjectsToken(name),
       provisionToken: (name, raw) => appSupervisor.provisionToken(name, raw),
       regenerate: (record) => appSupervisor.regenerate(record),
@@ -8333,176 +8334,205 @@ function migrateOldPages(startOpts: StartServerOpts): void {
 export async function startServer(
   opts: StartServerOpts = {},
 ): Promise<ServerHandle> {
-  resetServerModuleState();
-  bootPrelude();
+  // The boot timing lines (boot-timing.ts): a step of 250 ms or more logs
+  // its time, so a slow restart shows where it went.
+  const timing = opts.quiet ? { log: () => {} } : {};
+  const step = <T>(name: string, fn: () => T): T => bootStep(name, fn, timing);
+  step("resetServerModuleState", resetServerModuleState);
+  step("bootPrelude", bootPrelude);
   // The policy core's rules load here, before the first request
   // (server/policy/core.ts). The main process already refused to start when
   // they do not load. The capability sets are built now too
   // (server/policy/capabilities.ts); in process (tests) a failure only logs,
   // and a request then answers 500 with its code.
-  bootPolicy();
-  const capabilityError = warmCapabilities();
+  step("bootPolicy", bootPolicy);
+  const capabilityError = step("warmCapabilities", warmCapabilities);
   if (capabilityError !== null) console.error(`[policy] ${capabilityError}`);
-  createManagers(opts, {
-    liveEmit,
-    stepsChanged,
-    mayUseExtension,
-    mayReachExtension,
-    shareWithAgent,
-    deliverCronjobToAgent,
-    scheduleMakerLimits,
-    pushAskChange,
-    askAudienceIds: (entry) => askMemberIds(entry, askAudience),
-    askAudience,
-    secretStore,
-    broadcast,
-    canAccess,
-    memberReachesAgentRoom: (userId, agentId) => {
-      const user = getUserById(userId);
-      if (!user) return false;
-      const guardDeps = buildLiveGuardDeps();
-      const roomId = guardDeps.roomIdForAgent(agentId);
-      if (roomId === null) return false;
-      return guardDeps.hasRoomAccess(
-        withMemberPack(
-          { scope: "user", userId, role: user.role, capabilities: [] },
-          (id) => getUserById(id),
-        ),
-        roomId,
-      );
-    },
-    isLobbyRoom,
-    UI_DIST,
-  });
-  bootPagedAsks();
+  step("createManagers", () =>
+    createManagers(opts, {
+      liveEmit,
+      stepsChanged,
+      mayUseExtension,
+      mayReachExtension,
+      shareWithAgent,
+      deliverCronjobToAgent,
+      scheduleMakerLimits,
+      pushAskChange,
+      askAudienceIds: (entry) => askMemberIds(entry, askAudience),
+      askAudience,
+      secretStore,
+      broadcast,
+      canAccess,
+      memberReachesAgentRoom: (userId, agentId) => {
+        const user = getUserById(userId);
+        if (!user) return false;
+        const guardDeps = buildLiveGuardDeps();
+        const roomId = guardDeps.roomIdForAgent(agentId);
+        if (roomId === null) return false;
+        return guardDeps.hasRoomAccess(
+          withMemberPack(
+            { scope: "user", userId, role: user.role, capabilities: [] },
+            (id) => getUserById(id),
+          ),
+          roomId,
+        );
+      },
+      isLobbyRoom,
+      UI_DIST,
+    }),
+  );
+  step("bootPagedAsks", bootPagedAsks);
   // The office sign-in in the own space of members with their own OS user
   // (server/office-login-sync.ts) replaces the members' Claude token.
-  removeLegacyMemberToken();
-  officeLoginSync()?.start();
-  configureWelcomeModelTiming(opts);
-  migrateManagedEnvAtBoot({
-    office: {
-      label: "office variables",
-      path: agentManager.getOfficeSettings().envFile,
-      legacyExists: legacyEnvFileExists,
-      managedExists: managedOfficeEnvExists,
-      readManaged: readManagedOfficeEnv,
-      readLegacy: readEnvFile,
-      writeManaged: writeManagedOfficeEnv,
-      clearLegacyPath: () => {
-        const settings = agentManager.getOfficeSettings();
-        agentManager.setOfficeSettings(settings.prompt, null, settings.name);
+  step("removeLegacyMemberToken", removeLegacyMemberToken);
+  step("officeLoginSync", () => officeLoginSync()?.start());
+  step("configureWelcomeModelTiming", () => configureWelcomeModelTiming(opts));
+  step("migrateManagedEnvAtBoot", () =>
+    migrateManagedEnvAtBoot({
+      office: {
+        label: "office variables",
+        path: agentManager.getOfficeSettings().envFile,
+        legacyExists: legacyEnvFileExists,
+        managedExists: managedOfficeEnvExists,
+        readManaged: readManagedOfficeEnv,
+        readLegacy: readEnvFile,
+        writeManaged: writeManagedOfficeEnv,
+        clearLegacyPath: () => {
+          const settings = agentManager.getOfficeSettings();
+          agentManager.setOfficeSettings(settings.prompt, null, settings.name);
+        },
       },
-    },
-    log: (message) => console.error(message),
-  });
-  registerBootHooks();
-  wireEventSinks();
+      log: (message) => console.error(message),
+    }),
+  );
+  step("registerBootHooks", registerBootHooks);
+  step("wireEventSinks", wireEventSinks);
   // Migrate any PERSISTED owner from the old materialized-grants model to
   // rule-based access (seed hidden from old grants, then clear
   // grants). Idempotent; needs rooms (createManagers, synchronous) + users
   // (lazy load) ready. Fresh-install owners are created later via /auth/claim
   // and seeded grants=[] directly (auth.ts), so this is a no-op for them.
-  migrateOwnersToRuleBasedAccess();
-  settleMemberSkillFolders();
-  settleRemovedMembers();
-  wireAgentHostMove();
+  step("migrateOwnersToRuleBasedAccess", migrateOwnersToRuleBasedAccess);
+  step("settleMemberSkillFolders", settleMemberSkillFolders);
+  step("settleRemovedMembers", settleRemovedMembers);
+  step("wireAgentHostMove", wireAgentHostMove);
   // After the managers (the supervisor is assigned in createManagers) and
   // before the listener: an app's token should be settled before anything can
   // present one.
-  const appsOff = appHostingUnsupported();
+  const appsOff = step("appHostingUnsupported", appHostingUnsupported);
   if (appsOff !== null) {
     console.log(`[apps] app hosting is off: ${appsOff}`);
   } else {
     // First, before any pass below writes a unit: the apps with none (a
     // restore onto a new box). The ones meant to run start at the end.
-    const noUnit = appsWithoutUnitAtBoot();
+    const noUnit = step("appsWithoutUnitAtBoot", appsWithoutUnitAtBoot);
     // The first boot after a move-in (slice 2c-1): the app units came with
     // the old office's home and name its machine (the app's address, PATH).
-    if (readMovedIn(STATE_ROOT)?.report.units === null)
-      regenerateAppsAfterMoveIn();
+    if (
+      step("readMovedIn", () => readMovedIn(STATE_ROOT))?.report.units === null
+    )
+      step("regenerateAppsAfterMoveIn", regenerateAppsAfterMoveIn);
     // A restore from backup has no launchers (backup-exclusions.ts): they
     // are written before the token pass restarts anything.
-    const failedApps = reconcileAppLaunchersAtBoot();
-    reconcileAppTokensAtBoot();
+    const failedApps = step("reconcileAppLaunchersAtBoot", () =>
+      reconcileAppLaunchersAtBoot(),
+    );
+    step("reconcileAppTokensAtBoot", () => reconcileAppTokensAtBoot());
     // Then their addresses, on the units the pass above may just have written.
-    reconcileAppUrlsAtBoot();
+    step("reconcileAppUrlsAtBoot", () => reconcileAppUrlsAtBoot());
     // Then their vault secrets: a lost file is written again, and a unit
     // written before app secrets existed gets its line.
-    await appSecrets.sync({ boot: true });
+    await step("appSecrets.sync", () => appSecrets.sync({ boot: true }));
     // Last: the apps that failed with no launcher start with their token,
     // address and secrets in place.
-    restartAppsWithLostLaunchers(failedApps);
+    step("restartAppsWithLostLaunchers", () =>
+      restartAppsWithLostLaunchers(failedApps),
+    );
     // Then the apps that had no unit and were meant to run.
-    startWantedAppsAtBoot(noUnit);
+    step("startWantedAppsAtBoot", () => startWantedAppsAtBoot(noUnit));
     // A member's apps move with their OS user (member-app-move.ts).
-    setMemberAppMoveDeps({
-      apps: () => appRegistry.list(),
-      supervisor: appSupervisor,
-      provisionToken: provisionAppToken,
-      revokeToken: (name) => appTokens.revoke(name),
-      syncSecrets: () => appSecrets.syncNow(),
-    });
+    step("setMemberAppMoveDeps", () =>
+      setMemberAppMoveDeps({
+        apps: () => appRegistry.list(),
+        supervisor: appSupervisor,
+        provisionToken: provisionAppToken,
+        revokeToken: (name) => appTokens.revoke(name),
+        syncSecrets: () => appSecrets.syncNow(),
+      }),
+    );
     // One listener per server, also when a test boots several.
-    stopMemberAppReconcile?.();
-    stopMemberAppReconcile = onMemberConnected(reconcileMemberApps);
+    step("onMemberConnected(reconcileMemberApps)", () => {
+      stopMemberAppReconcile?.();
+      stopMemberAppReconcile = onMemberConnected(reconcileMemberApps);
+    });
   }
   // Slice 5c-1: a member's units that a move stopped (one listener per
   // server, also when a test boots several).
-  stopMemberUnitsRestore?.();
-  stopMemberUnitsRestore = onMemberConnected(restoreMemberUnitsAtConnect);
-  // Task 4088f164: a member's runner that connects, and the end of a verb of
-  // the root command, may be the change a member-os-user ask waits for.
-  stopMemberOsUserAsks?.();
-  stopMemberOsUserAsks = onMemberConnected(() => stepsChanged());
-  setMemberUserVerbEnded(stepsChanged);
+  step("member connect listeners", () => {
+    stopMemberUnitsRestore?.();
+    stopMemberUnitsRestore = onMemberConnected(restoreMemberUnitsAtConnect);
+    // Task 4088f164: a member's runner that connects, and the end of a verb
+    // of the root command, may be the change a member-os-user ask waits for.
+    stopMemberOsUserAsks?.();
+    stopMemberOsUserAsks = onMemberConnected(() => stepsChanged());
+    setMemberUserVerbEnded(stepsChanged);
+  });
   // A member renamed before renames reached the hooks (task 3278f29c): each
   // hook takes its owner's name now. No record keeps the name.
-  webhookRegistry.syncOwnerNames((userId) => getUserById(userId)?.name);
+  step("webhookRegistry.syncOwnerNames", () =>
+    webhookRegistry.syncOwnerNames((userId) => getUserById(userId)?.name),
+  );
   // Before the listener: the delivery logs load (and a crash's `pending` rows
   // become retryable) before the first delivery can arrive.
-  webhookIngress = createWebhookIngress({
-    registry: webhookRegistry,
-    now: opts.webhookNow,
-    agentReachableByUser: webhookAgentReachable,
-    prepareAgent: (agentId) => agentManager.prepareEnqueue(agentId),
-    // As sendAsApp: no steer, so a delivery never interrupts a turn.
-    enqueueToAgent: (agentId, sender, text) => {
-      const result = agentManager.enqueueMessage(agentId, { sender, text });
-      return result.ok ? { ok: true } : { ok: false, code: result.error };
-    },
-    cronjobRunnableByUser: webhookCronjobRunnable,
-    startCronjobRun: (cronjobId, webhook, block) => {
-      const run = cronjobManager.runCronjobFromWebhook(
-        cronjobId,
-        webhook,
-        block,
-      );
-      return run ? { runId: run.id } : null;
-    },
-  });
-  webhookIngress.recover();
-  enterpriseSeats = createEnterpriseSeats({
-    stateRoot: STATE_ROOT,
-    countMembers: () => listUsers().length,
-    installKind: opts.installKind ?? INSTALL_KIND,
-    publicOrigin: () => loadServerConfig().publicOrigin ?? null,
-    url: opts.enterpriseSeats?.url,
-    timeoutMs: opts.enterpriseSeats?.timeoutMs,
-  });
-  executorDeps = buildExecutorDeps(
-    opts.getBackupStatus,
-    opts.installKind,
-    opts.connectionTestFetch,
-    opts.officeProbe,
-    opts.sudoPath,
-    opts.rescue,
-    opts.warmAppCertificate,
+  const ingress = step("createWebhookIngress", () =>
+    createWebhookIngress({
+      registry: webhookRegistry,
+      now: opts.webhookNow,
+      agentReachableByUser: webhookAgentReachable,
+      prepareAgent: (agentId) => agentManager.prepareEnqueue(agentId),
+      // As sendAsApp: no steer, so a delivery never interrupts a turn.
+      enqueueToAgent: (agentId, sender, text) => {
+        const result = agentManager.enqueueMessage(agentId, { sender, text });
+        return result.ok ? { ok: true } : { ok: false, code: result.error };
+      },
+      cronjobRunnableByUser: webhookCronjobRunnable,
+      startCronjobRun: (cronjobId, webhook, block) => {
+        const run = cronjobManager.runCronjobFromWebhook(
+          cronjobId,
+          webhook,
+          block,
+        );
+        return run ? { runId: run.id } : null;
+      },
+    }),
+  );
+  webhookIngress = ingress;
+  step("webhookIngress.recover", () => ingress.recover());
+  enterpriseSeats = step("createEnterpriseSeats", () =>
+    createEnterpriseSeats({
+      stateRoot: STATE_ROOT,
+      countMembers: () => listUsers().length,
+      installKind: opts.installKind ?? INSTALL_KIND,
+      publicOrigin: () => loadServerConfig().publicOrigin ?? null,
+      url: opts.enterpriseSeats?.url,
+      timeoutMs: opts.enterpriseSeats?.timeoutMs,
+    }),
+  );
+  executorDeps = step("buildExecutorDeps", () =>
+    buildExecutorDeps(
+      opts.getBackupStatus,
+      opts.installKind,
+      opts.connectionTestFetch,
+      opts.officeProbe,
+      opts.sudoPath,
+      opts.rescue,
+      opts.warmAppCertificate,
+    ),
   );
   // What a crash or an earlier run left in the exports folder: no owner
   // export outlives the office that made it.
-  officeExportJobs?.sweep();
-  const server = buildServer(opts);
+  step("officeExportJobs.sweep", () => officeExportJobs?.sweep());
+  const server = step("buildServer", () => buildServer(opts));
   // Bun.serve resolves a concrete TCP port (including when opts.port is 0). The
   // `| undefined` in the type is for unix-socket servers, which we never create.
   const port = server.port;
@@ -8514,7 +8544,8 @@ export async function startServer(
   // origin checks (WS upgrade + HTTP form posts) and minted localhost URLs are
   // consistent. Production: server.port === PORT, so byte-for-byte unchanged.
   setLoopbackOriginPort(port);
-  if (!opts.quiet) logBootBanners();
+  if (!opts.quiet) step("logBootBanners", logBootBanners);
+  bootListening(timing);
   const restore = runBackgroundBoot(opts, server);
   if (opts.awaitRestore) {
     // The listener is already bound; if restore rejects, stop it so we do not
@@ -8710,12 +8741,14 @@ export async function runOfficeMain(): Promise<void> {
   // module scope because it renames the calling thread: the in-process test
   // harness calls startServer() directly and must not rename itself. After the
   // CLI fast-path above, which is a different program and keeps its own name.
-  setProcessName();
+  // The module load and what ran before this line (boot-timing.ts).
+  bootMark("the office modules are loaded");
+  bootStep("setProcessName", setProcessName);
   // At a systemd stop, SIGKILL what still runs in the unit's cgroup a short
   // grace after the signal, so a process that ignores SIGTERM cannot hold the
   // restart for the unit's stop timeout (server/stop-reap.ts). Decided before
   // the marker is set: every process this office starts inherits it.
-  armStopReap();
+  bootStep("armStopReap", armStopReap);
   // A locked office (task cdd7883d) starts nothing but the locked page: no
   // auth state, secrets proxy, agent, schedule or bridge. The root marker's
   // dir is the constant, never an override from the environment.
@@ -8726,7 +8759,9 @@ export async function runOfficeMain(): Promise<void> {
   // office's copy runs before anything reads the state root. A swap that
   // fails serves the swap-failed page and nothing else: a normal boot would
   // write over a state root that holds parts of two offices.
-  const swap = runMoveInSwapAtBoot({ home: homedir(), now: () => new Date() });
+  const swap = bootStep("runMoveInSwapAtBoot", () =>
+    runMoveInSwapAtBoot({ home: homedir(), now: () => new Date() }),
+  );
   if (swap.kind === "failed") {
     startSwapFailedOfficeFromBoot(swap);
     return;
@@ -8740,7 +8775,9 @@ export async function runOfficeMain(): Promise<void> {
   // office never serves the sign-ins of the copy.
   let restored: ReturnType<typeof endSignInsOfRestoredCopy>;
   try {
-    restored = endSignInsOfRestoredCopy(STATE_ROOT, new Date());
+    restored = bootStep("endSignInsOfRestoredCopy", () =>
+      endSignInsOfRestoredCopy(STATE_ROOT, new Date()),
+    );
   } catch (err) {
     console.error(
       `[restore] refusing to start: could not end the sign-ins of the restored copy at ${join(STATE_ROOT, RESTORED_MARKER_FILE)}: ${errMessage(err)}`,
@@ -8751,7 +8788,7 @@ export async function runOfficeMain(): Promise<void> {
     console.log(
       `[restore] first boot of a restored backup copy${restored.copyId ? ` (${restored.copyId})` : ""}: every sign-in ended; the files are in ${restored.dir}`,
     );
-  const bootMode = moveBootMode(STATE_ROOT);
+  const bootMode = bootStep("moveBootMode", () => moveBootMode(STATE_ROOT));
   if (bootMode === "lockdown") {
     await startLockedOfficeFromBoot();
     return;
@@ -8761,21 +8798,25 @@ export async function runOfficeMain(): Promise<void> {
     return;
   }
   // Before anything reads PATH: agents and terminals inherit it.
-  if (process.env.PATH)
-    process.env.PATH = pathWithBundledClaude(
-      normalizeBunRunPath(process.env.PATH, process.cwd()),
-      CLAUDE_NATIVE_BIN,
-    );
+  bootStep("PATH", () => {
+    if (process.env.PATH)
+      process.env.PATH = pathWithBundledClaude(
+        normalizeBunRunPath(process.env.PATH, process.cwd()),
+        CLAUDE_NATIVE_BIN,
+      );
+  });
   // The other half of the same protection: mark every process this office
   // starts as a better candidate for the kill than the office itself, since
   // they all inherit the server's own score otherwise (server/oom-stamp.ts).
   // Here for the same reason as the sweeps below - main process only, never
   // inherited by the in-process test harness - and it stamps whatever is
   // already running, so it can start before the server does.
-  startAgentOomStamping();
+  bootStep("startAgentOomStamping", startAgentOomStamping);
   // Split mode (task 01f5038c): agents run as a second OS user through the
   // agent runner. A failed check stops the start; there is no fallback.
-  const split = await startSplitMode(process.env, STATE_ROOT);
+  const split = await bootStep("startSplitMode", () =>
+    startSplitMode(process.env, STATE_ROOT),
+  );
   if (split.mode === "refused") {
     for (const reason of split.reasons)
       console.error(`[split] refusing to start: ${reason}`);
@@ -8785,45 +8826,54 @@ export async function runOfficeMain(): Promise<void> {
   // The policy core decides every token area, pack fit and trust label
   // (server/policy/core.ts): without its rules it refuses them all, so an
   // office whose rules do not load does not start.
-  const policyError = bootPolicy() ?? warmCapabilities();
+  const policyError = bootStep(
+    "bootPolicy and warmCapabilities",
+    () => bootPolicy() ?? warmCapabilities(),
+  );
   if (policyError !== null) {
     console.error(`[policy] refusing to start: ${policyError}`);
     process.exit(1);
   }
   // Close the state root to other OS users (task fe7619bc). After the split
   // check, which must still see and refuse a root that is not private.
-  secureStateRoot();
+  bootStep("secureStateRoot", secureStateRoot);
   // Members with their own OS user (task b94dfd25): connect each runner
   // before any agent restores. One that is not ready keeps its agents on a
   // host that fails every operation, and a retry connects it later.
-  await connectMemberHosts();
+  await bootStep("connectMemberHosts", connectMemberHosts);
   // Before any agent starts: an office with a secret gets its proxy and its
   // placeholders. An office without one changes nothing.
   try {
-    await secretsRuntime.enable();
+    await bootStep("secretsRuntime.enable", () => secretsRuntime.enable());
   } catch {
     console.error("[secret-proxy] could not start the secrets proxy");
   }
   // Each agent in its own PID namespace (task 8db21c8b): the probe ends
   // before the restore starts any agent, through the agent host that spawns.
   // A wrapped spawn that fails its bwrap setup probes again.
-  setIsolationSetupFailureListener(() => void reportIsolationSetupFailure());
-  await runProcessIsolationProbe();
+  bootStep("setIsolationSetupFailureListener", () =>
+    setIsolationSetupFailureListener(() => void reportIsolationSetupFailure()),
+  );
+  await bootStep("runProcessIsolationProbe", runProcessIsolationProbe);
   // The Codex hook build and trust probe take seconds, so the boot does not
   // wait for them: a Codex spawn that starts before they end waits for them.
   // After the isolation probe, so the trust probe sees its result. Codex
   // preflight is deliberately fail-open. Keep the office available; every
   // later Codex spawn retries preparation and emits the loud safety warning
   // if the artifact is still unavailable.
-  void prepareCodexSafetyHookArtifact().catch((err) => {
-    console.error("[codex safety] artifact unavailable at boot:", err);
+  bootStep("prepareCodexSafetyHookArtifact (start)", () => {
+    void prepareCodexSafetyHookArtifact().catch((err) => {
+      console.error("[codex safety] artifact unavailable at boot:", err);
+    });
   });
   // A gateway office learns now whether api.anthropic.com answers, so the
   // agents it resumes after a restart start without Claude Code's wait.
   // Best effort: an office env file that does not parse must not stop the
   // boot here.
   try {
-    primeClaudeStartProbe(buildOfficeEnv());
+    bootStep("primeClaudeStartProbe", () =>
+      primeClaudeStartProbe(buildOfficeEnv()),
+    );
   } catch (err) {
     console.error("[vendor reach] no start probe at boot:", errMessage(err));
   }

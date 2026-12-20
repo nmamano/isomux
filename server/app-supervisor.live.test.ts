@@ -413,7 +413,7 @@ suite("app-supervisor against real systemd", () => {
           ])
           .stdout.trim();
       expect(needsReload()).toBe("yes"); // systemd knows it is behind
-      supervisor.reloadUnits();
+      supervisor.reloadUnits([APP_NAME]);
       expect(needsReload()).toBe("no"); // ...and now it is not
       expect(supervisor.states([APP_NAME]).get(APP_NAME)?.state).toBe(
         "running",

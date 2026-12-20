@@ -26,6 +26,7 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -777,6 +778,271 @@ describe("installMemberRuntime", () => {
     expect(
       ino(join(b, "runtime", src.hash, "node_modules/pkg-a/lib/index.js")),
     ).toBe(ino(bad));
+  });
+});
+
+// Task 80702200: the first install of a NEW hash in a share that runs an
+// older one links each engine file from that share's runtime/current when
+// the file there is the office's copy of the same file (same size, mtime
+// and safe mode, owned by the office), and copies the rest. Bun and the
+// Codex hook are always copied, the bundle is always written, and no file is
+// ever the inode of an office file.
+describe("installMemberRuntime: a new hash next to the share's current runtime", () => {
+  const ENGINE = [
+    "pkg-a/bin/tool",
+    "pkg-a/lib/index.js",
+    "@scope/pkg-b/native",
+  ];
+  const officeFile = (rel: string) => join(modules, rel);
+  // The share's runtime of the bundle `v1`, written as a real first install.
+  const installFirst = async () => {
+    const src = source("bundle v1\n");
+    await install(src);
+    expect(current()).toBe(src.hash);
+    return src;
+  };
+  // A new hash with the same engine files (only the bundle changes).
+  const next = (bundle = "bundle v2\n") => source(bundle);
+  const sameInode = (a: string, b: string) =>
+    statSync(a).dev === statSync(b).dev && ino(a) === ino(b);
+
+  // MUTANT: no link source -> copy everything (today's first install).
+  // MUTANT: compare the mtime without the copy's rounding (every file copies).
+  it("links every unchanged engine file from the share's current runtime", async () => {
+    const old = await installFirst();
+    const src = next();
+    expect(src.hash).not.toBe(old.hash);
+    const box: { result?: Awaited<ReturnType<typeof install>> } = {};
+    const lines = await logged(async () => {
+      box.result = await install(src, recordingFs());
+    });
+    expect(box.result?.linked).toBe(ENGINE.length);
+    for (const rel of ENGINE) {
+      expect(
+        sameInode(installed(src.hash, rel), installed(old.hash, rel)),
+      ).toBe(true);
+      expect(sameInode(installed(src.hash, rel), officeFile(rel))).toBe(false);
+    }
+    expect(readFileSync(join(runtimeDir(src.hash), "runner.js"), "utf8")).toBe(
+      "bundle v2\n",
+    );
+    expect(current()).toBe(src.hash);
+    expect(shareCheck()).toEqual({ ok: true });
+    expect(lines).toEqual([]);
+    // The prune of the old runtime leaves the linked files whole.
+    await pruneMemberRuntime(share, [src.hash]);
+    for (const rel of ENGINE)
+      expect(readFileSync(installed(src.hash, rel), "utf8")).toBe(
+        readFileSync(officeFile(rel), "utf8"),
+      );
+  });
+
+  // MUTANT: bun and the hook placed by the same metadata match as the
+  // engine files.
+  it("copies bun and the Codex hook even when they did not change", async () => {
+    const hookFile = join(root, "office", "hook");
+    writeFileSync(hookFile, "hook bytes\n");
+    chmodSync(hookFile, 0o755);
+    const hook = { path: hookFile, sha256: "h" };
+    const old = { ...source("bundle v1\n"), codexHook: hook };
+    await install(old);
+    const src = { ...next(), codexHook: hook };
+    await install(src);
+    const HOOK = "bin/isomux-codex-safety-hook";
+    for (const rel of ["bun", HOOK]) {
+      const now = join(runtimeDir(src.hash), rel);
+      expect(sameInode(now, join(runtimeDir(old.hash), rel))).toBe(false);
+      expect(nlink(now)).toBe(1);
+    }
+    // The engine files were linked: the previous runtime was used.
+    expect(
+      sameInode(installed(src.hash, ENGINE[0]), installed(old.hash, ENGINE[0])),
+    ).toBe(true);
+    expect(shareCheck()).toEqual({ ok: true });
+  });
+
+  // MUTANT: link on a path match alone, without the size or mtime check.
+  it.each([
+    [
+      "size",
+      () => {
+        // The same mtime (to the ms, as the copy has it): only the size
+        // tells the files apart.
+        const path = officeFile("pkg-a/lib/index.js");
+        const { atime, mtime } = statSync(path);
+        writeEngine("pkg-a/lib/index.js", "index, longer\n", 0o644);
+        utimesSync(path, atime, mtime);
+      },
+    ],
+    [
+      "mtime",
+      () => {
+        const later = new Date(Date.now() + 60_000);
+        utimesSync(officeFile("pkg-a/lib/index.js"), later, later);
+      },
+    ],
+  ] as const)(
+    "copies an engine file whose %s changed, and links the others",
+    async (_what, change) => {
+      const old = await installFirst();
+      change();
+      const src = next();
+      await install(src);
+      const rel = "pkg-a/lib/index.js";
+      expect(
+        sameInode(installed(src.hash, rel), installed(old.hash, rel)),
+      ).toBe(false);
+      expect(nlink(installed(src.hash, rel))).toBe(1);
+      expect(readFileSync(installed(src.hash, rel), "utf8")).toBe(
+        readFileSync(officeFile(rel), "utf8"),
+      );
+      for (const other of ["pkg-a/bin/tool", "@scope/pkg-b/native"])
+        expect(
+          sameInode(installed(src.hash, other), installed(old.hash, other)),
+        ).toBe(true);
+      expect(shareCheck()).toEqual({ ok: true });
+    },
+  );
+
+  // MUTANT: no mode check on the previous file (a 0644 copy linked where the
+  // office file is executable, or a 0700 one the member cannot read).
+  it.each([
+    ["0644", 0o644],
+    ["0700", 0o700],
+    ["0775", 0o775],
+  ] as const)(
+    "copies an engine file whose previous copy has mode %s",
+    async (_name, mode) => {
+      const old = await installFirst();
+      const rel = "pkg-a/bin/tool";
+      chmodSync(installed(old.hash, rel), mode);
+      const src = next();
+      await install(src);
+      expect(
+        sameInode(installed(src.hash, rel), installed(old.hash, rel)),
+      ).toBe(false);
+      expect(modeOf(installed(src.hash, rel))).toBe(0o755);
+      // Only the new runtime: the old one holds the bad mode.
+      expect(
+        checkMemberShare({
+          share,
+          officeUid: process.getuid!(),
+          memberGid: GID,
+          probe,
+          scope: { runtime: src.hash },
+        }),
+      ).toEqual({ ok: true });
+    },
+  );
+
+  // A test user cannot chown, so the office uid is set to another one: then
+  // no previous file is the office's.
+  // MUTANT: no owner check on the previous file.
+  it("copies every file when the previous runtime is not the office's", async () => {
+    const old = await installFirst();
+    const src = next();
+    const fs = recordingFs();
+    const result = await installMemberRuntime(share, src, {
+      officeUid: process.getuid!() + 1,
+      memberGid: GID,
+      fs,
+      probe,
+    });
+    expect(result.linked).toBe(0);
+    expect(fs.linked).toEqual([]);
+    for (const rel of ENGINE)
+      expect(
+        sameInode(installed(src.hash, rel), installed(old.hash, rel)),
+      ).toBe(false);
+  });
+
+  // MUTANT: no (dev, ino) check against the office source file.
+  it("never links a previous file that is the office's own inode", async () => {
+    const old = await installFirst();
+    const rel = "pkg-a/bin/tool";
+    // The previous runtime holds the office's inode (made as a link, then a
+    // rename over the copy).
+    const prev = installed(old.hash, rel);
+    const tmp = `${prev}.office`;
+    await fsp.link(officeFile(rel), tmp);
+    await fsp.rename(tmp, prev);
+    expect(sameInode(prev, officeFile(rel))).toBe(true);
+    const src = next();
+    await install(src);
+    expect(sameInode(installed(src.hash, rel), officeFile(rel))).toBe(false);
+    expect(nlink(installed(src.hash, rel))).toBe(1);
+    // The other files still come from the previous runtime.
+    expect(
+      sameInode(
+        installed(src.hash, "pkg-a/lib/index.js"),
+        installed(old.hash, "pkg-a/lib/index.js"),
+      ),
+    ).toBe(true);
+  });
+
+  // MUTANT: ENOENT from the link of a previous file thrown (or the install
+  // started again) instead of a copy.
+  it("copies a previous file that goes away during the install", async () => {
+    const old = await installFirst();
+    const rel = "pkg-a/lib/index.js";
+    const prev = installed(old.hash, rel);
+    const fs = recordingFs((from) => {
+      if (from !== prev) return null;
+      rmSync(prev);
+      return "ENOENT";
+    });
+    const src = next();
+    const result = await install(src, fs);
+    expect(fs.linked).toContain(prev);
+    expect(result.written).toBe(true);
+    expect(readFileSync(installed(src.hash, rel), "utf8")).toBe(
+      readFileSync(officeFile(rel), "utf8"),
+    );
+    expect(nlink(installed(src.hash, rel))).toBe(1);
+    expect(
+      sameInode(
+        installed(src.hash, "pkg-a/bin/tool"),
+        installed(old.hash, "pkg-a/bin/tool"),
+      ),
+    ).toBe(true);
+    expect(current()).toBe(src.hash);
+    expect(shareCheck()).toEqual({ ok: true });
+  });
+
+  // MUTANT: the previous runtime taken from a directory scan, or found
+  // through a followed link.
+  it.each([
+    [
+      "there is no runtime/current",
+      (_old: RuntimeSource) => rmSync(join(share, "runtime", "current")),
+    ],
+    [
+      "runtime/current names this hash, which is not there",
+      (_old: RuntimeSource) => {
+        rmSync(join(share, "runtime", "current"));
+        symlinkSync(next().hash, join(share, "runtime", "current"));
+      },
+    ],
+    [
+      "runtime/<current> is a link to a folder",
+      (old: RuntimeSource) => {
+        // The same inodes, behind a link.
+        const moved = join(root, "elsewhere");
+        renameSync(runtimeDir(old.hash), moved);
+        symlinkSync(moved, runtimeDir(old.hash));
+      },
+    ],
+  ] as const)("copies every file when %s", async (_what, damage) => {
+    const old = await installFirst();
+    damage(old);
+    const src = next();
+    const fs = recordingFs();
+    const result = await install(src, fs);
+    expect(result.linked).toBe(0);
+    expect(fs.linked).toEqual([]);
+    for (const rel of filesIn(runtimeDir(src.hash)))
+      expect(nlink(join(runtimeDir(src.hash), rel))).toBe(1);
+    expect(current()).toBe(src.hash);
   });
 });
 

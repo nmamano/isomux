@@ -254,17 +254,26 @@ export function createAppSupervisorRouter(
     readUnitFile: (appName) => byName(appName).readUnitFile(appName),
     restoreUnitFile: (appName, contents) =>
       byName(appName).restoreUnitFile(appName, contents),
-    reloadUnits: () => {
-      deps.office.reloadUnits();
+    // Each manager checks only its own apps' units.
+    reloadUnits: (appNames) => {
+      const owners = deps.anyIsolated()
+        ? deps.owners(appNames)
+        : new Map<string, string | null>();
+      let reloaded = deps.office.reloadUnits(appNames.filter(officeApp));
       for (const [userId, entry] of members) {
         try {
-          if (entry.host.userManager(false)) entry.supervisor.reloadUnits();
+          if (entry.host.userManager(false))
+            reloaded =
+              entry.supervisor.reloadUnits(
+                appNames.filter((name) => owners.get(name) === userId),
+              ) || reloaded;
         } catch {
           log(
             `[apps] the app units of ${deps.memberName(userId)} could not be reloaded`,
           );
         }
       }
+      return reloaded;
     },
     regenerate: (app) => supervisorFor(routeOwner(app.userId)).regenerate(app),
     reinstall: (app) => supervisorFor(routeOwner(app.userId)).reinstall(app),

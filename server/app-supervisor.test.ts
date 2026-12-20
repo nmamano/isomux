@@ -1248,20 +1248,86 @@ describe("app-supervisor: the app's token file", () => {
     expect(sup.unitInjectsSecrets("hello")).toBe(true);
   });
 
-  it("reloadUnits tells systemd to re-read, and does nothing else", () => {
-    const host = fakeHost();
-    supervisor(host).reloadUnits();
-    expect(verbs(host)).toEqual(["daemon-reload"]);
-    expect(host.files.size).toBe(0); // no writes: this is not a regeneration
-  });
+  // Task 80702200: a daemon-reload costs about 0.5 s per manager at boot, so
+  // reloadUnits asks systemd first whether a unit of these apps changed on
+  // disk since it was loaded (NeedDaemonReload), and reloads only then, or
+  // when the answer cannot be read.
+  describe("reloadUnits reloads only when systemd holds an old unit", () => {
+    const UNITS = ["isomux-app-hello.service", "isomux-app-other.service"];
+    // The NeedDaemonReload values per unit, in the format systemd 255 prints
+    // for `show -p NeedDaemonReload --value u1 u2`: a blank line between
+    // units. `answer` overrides the whole result.
+    const showHost = (
+      values: Record<string, string>,
+      answer?: Partial<RunResult>,
+    ) => {
+      const asked: string[][] = [];
+      const host = fakeHost((argv) => {
+        if (argv[2] !== "show" || !argv.join(" ").includes("NeedDaemonReload"))
+          return undefined;
+        const units = argv.slice(3).filter((a) => a.endsWith(".service"));
+        asked.push(units);
+        return (
+          answer ?? {
+            stdout: units.map((u) => `${values[u] ?? "no"}\n`).join("\n"),
+          }
+        );
+      });
+      return { host, asked };
+    };
+    const reloads = (host: FakeHost) =>
+      verbs(host).filter((v) => v === "daemon-reload").length;
 
-  it("reloadUnits throws when systemd refuses, rather than reporting success", () => {
-    const host = fakeHost((argv) =>
-      isRun(argv, "systemctl", "--user", "daemon-reload")
-        ? { code: 1, stderr: "no user manager" }
-        : undefined,
-    );
-    expect(() => supervisor(host).reloadUnits()).toThrow(AppSupervisorError);
+    // MUTANT: always daemon-reload (today).
+    it("does not reload when no unit needs it, and asks about each app's unit", () => {
+      const { host, asked } = showHost({});
+      expect(supervisor(host).reloadUnits(["hello", "other"])).toBe(false);
+      expect(reloads(host)).toBe(0);
+      expect(asked.flat().sort()).toEqual(UNITS);
+      expect(host.files.size).toBe(0);
+    });
+
+    // MUTANT: reload only when the first unit says yes.
+    it("reloads once when one unit needs it", () => {
+      const { host } = showHost({ "isomux-app-other.service": "yes" });
+      expect(supervisor(host).reloadUnits(["hello", "other"])).toBe(true);
+      expect(reloads(host)).toBe(1);
+      expect(host.files.size).toBe(0);
+    });
+
+    // MUTANT: a failed or unreadable show read as "no reload needed".
+    it.each([
+      ["the show fails", { code: 1, stdout: "", stderr: "no user manager" }],
+      [
+        "the show exits non-zero after a full answer",
+        { code: 1, stdout: "no\n\nno\n", stderr: "partial" },
+      ],
+      ["a unit has no value", { stdout: "no\n" }],
+      ["a value is neither yes nor no", { stdout: "no\n\nmaybe\n" }],
+    ] as const)("reloads when %s", (_what, answer) => {
+      const { host } = showHost({}, answer);
+      expect(supervisor(host).reloadUnits(["hello", "other"])).toBe(true);
+      expect(reloads(host)).toBe(1);
+    });
+
+    it("runs nothing for a manager with no apps", () => {
+      const host = fakeHost();
+      expect(supervisor(host).reloadUnits([])).toBe(false);
+      expect(host.runs).toEqual([]);
+    });
+
+    it("throws when systemd refuses the reload, rather than reporting success", () => {
+      const host = fakeHost((argv) =>
+        argv[2] === "daemon-reload"
+          ? { code: 1, stderr: "no user manager" }
+          : argv[2] === "show"
+            ? { stdout: "yes\n" }
+            : undefined,
+      );
+      expect(() => supervisor(host).reloadUnits(["hello"])).toThrow(
+        AppSupervisorError,
+      );
+    });
   });
 
   it("removeToken drops the file", () => {

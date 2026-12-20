@@ -182,6 +182,7 @@ export function createFakeAppSupervisor(
 
     reloadUnits() {
       fake.calls.push("reloadUnits");
+      return true;
     },
 
     removeToken(name: string) {

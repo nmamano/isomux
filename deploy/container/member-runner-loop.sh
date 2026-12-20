@@ -3,7 +3,7 @@
 # runs the isomux-member-runner@ unit (internal-docs/member-os-user-design.md,
 # section 1.2). member-users.py starts it as the member, with a fixed
 # environment, no_new_privs and no inherited fd. It runs the unit's argv and
-# starts the runner again 5 s after it exits, as Restart=always does.
+# starts the runner again 1 s after it exits, as Restart=always does.
 #
 #   member-runner-loop.sh <share> <socket> <office uid>
 set -u
@@ -23,5 +23,5 @@ while :; do
   "$share/runtime/current/bun" "$share/runtime/current/runner.js" runner \
     --socket "$socket" --server-uid "$office_uid" --socket-mode 0666 \
     </dev/null >>"$log" 2>&1
-  sleep 5
+  sleep 1
 done

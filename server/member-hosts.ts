@@ -613,7 +613,7 @@ const DEFAULT_DEPS: MemberHostDeps = {
     },
   },
   restartWaitMs: 30_000,
-  restartPollMs: 500,
+  restartPollMs: 100,
   retryMs: 30_000,
   codeCheck: {
     command: [process.execPath, CODE_CHECK_CHILD],

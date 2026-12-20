@@ -107,6 +107,7 @@ export function createContainerAppSupervisor(
       rpc("descriptor.restore", { name, descriptor }),
     reloadUnits: () => {
       rpc("ping");
+      return false;
     },
     regenerate: (app) => rpc("regenerate", { definition: definition(app) }),
     reinstall: (app) => rpc("reinstall", { definition: definition(app) }),

@@ -232,6 +232,7 @@ function reconcileDeps(
     readToken: (name: string) => files.tokens.get(name) ?? null,
     reloadUnits: () => {
       files.reloads += 1;
+      return true;
     },
     removeToken: (name: string) => {
       files.removed.push(name);

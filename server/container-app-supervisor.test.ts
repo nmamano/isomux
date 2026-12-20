@@ -95,7 +95,7 @@ async function boot(
   );
   await until(() => {
     try {
-      supervisor.reloadUnits();
+      supervisor.reloadUnits([]);
       return true;
     } catch {
       return false;

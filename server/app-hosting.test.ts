@@ -27,7 +27,7 @@ describe("app hosting on a host without systemd", () => {
       () => supervisor.stop("hello"),
       () => supervisor.restart("hello"),
       () => supervisor.logs("hello", 10),
-      () => supervisor.reloadUnits(),
+      () => supervisor.reloadUnits([]),
       () => supervisor.restoreUnitFile("hello", "unit"),
     ];
     for (const refusal of refusals) {

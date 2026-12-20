@@ -201,8 +201,9 @@ Parent(o) ==
 CodeMode == [u |-> RW, g |-> IF CodeWorldWritable THEN RW ELSE {"r"},
              o |-> IF CodeWorldWritable THEN RW ELSE {"r"}]
 
-\* A runtime file is the office's: its own copy, a link of another share's
-\* copy, or (the mutant) a link of the code file (K4).
+\* A runtime file is the office's: its own copy (also a link of the share's
+\* previous copy), a link of another share's copy, or (the mutant) a link of
+\* the code file (K4).
 Owner(o) ==
     CASE o[1] \in {"home", "rundir", "sock"} -> o[2]
       [] OTHER -> "O"
@@ -289,10 +290,12 @@ ConnectOk(u) ==
     /\ PrivateGroupCheck => PrivateOk(u)
 
 \* The runtime install (member-runtime.ts installNow): the first install of
-\* the hash copies every file; a later one links the files of another share's
-\* runtime, which may itself be links of a third share's copy. Any share may
-\* be the source, also one not prepared yet (more behaviours). The mutant
-\* links the code file, whose mode a package manager may widen later.
+\* the hash copies every file, or links an unchanged file of the share's own
+\* previous copy (same inode, group and mode as a copy: "none" here); a later
+\* one links the files of another share's runtime, which may itself be links
+\* of a third share's copy. Any share may be the source, also one not
+\* prepared yet (more behaviours). The mutant links the code file, whose mode
+\* a package manager may widen later.
 LinkSrcs(u) ==
     IF SafeLink
     THEN {"none"} \cup {IF linkSrc[v] \in MemberUids THEN linkSrc[v] ELSE v :

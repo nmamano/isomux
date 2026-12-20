@@ -173,6 +173,9 @@ export interface RunnerOptions {
   bundle?: { path: string; hash: string };
   readPeerUid?: (fd: number) => number | null;
   killGraceMs?: number;
+  // How often an exit checks whether the groups it signalled are gone
+  // (default 50 ms).
+  groupPollMs?: number;
   // Tests: the readText bound in place of RUNNER_READ_MAX.
   readMax?: number;
   // Called after an "exit" op has closed the listener; default exits 0.
@@ -789,9 +792,25 @@ function pumpStdin(socket: RunnerSocket, child: ChildProcess): void {
   }
 }
 
+// Is any process of `group` still there? Only ESRCH says it is gone: any
+// other answer (EPERM) is a process that still runs.
+function groupAlive(group: number): boolean {
+  try {
+    process.kill(-group, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
+
 // The end of an operation ends its process group, also when the leader has
-// already exited: its exit says nothing about the rest of the group.
-function stopGroup(data: Connection, graceMs: number): void {
+// already exited: its exit says nothing about the rest of the group. A group
+// that got the signal goes in `signalled`, which the exit waits on.
+function stopGroup(
+  data: Connection,
+  graceMs: number,
+  signalled: Set<number>,
+): void {
   if (data.groupStopped) return;
   data.groupStopped = true;
   const group = data.group;
@@ -799,7 +818,10 @@ function stopGroup(data: Connection, graceMs: number): void {
     data.isolated && group !== null
       ? signalIsolated(group, "SIGTERM", "namespace")
       : signalGroup(group, "SIGTERM");
-  if (!sent) return;
+  if (!sent || group === null) return;
+  // The groups of earlier operations that are gone, so the set stays small.
+  for (const old of signalled) if (!groupAlive(old)) signalled.delete(old);
+  signalled.add(group);
   const timer = setTimeout(() => signalGroup(group, "SIGKILL"), graceMs);
   timer.unref?.();
 }
@@ -808,18 +830,32 @@ export function startRunner(options: RunnerOptions): { stop(): void } {
   const readPeerUid =
     options.readPeerUid ?? ((fd) => readPeerCredentials(fd)?.uid ?? null);
   const graceMs = options.killGraceMs ?? KILL_GRACE_MS;
+  const pollMs = options.groupPollMs ?? 50;
   readMax = options.readMax ?? RUNNER_READ_MAX;
   const open = new Set<RunnerSocket>();
+  // Every group this runner sent SIGTERM to (also through a connection that
+  // closed before the exit), until a check sees it gone.
+  const signalled = new Set<number>();
   let exiting = false;
   // Stop accepting, end every process group this runner started (SIGTERM,
-  // SIGKILL after the grace), then exit: no process of the old runtime
-  // outlives it. The "exiting" answer still drains on its connection.
+  // SIGKILL after the grace), then exit as soon as every group it signalled
+  // is gone, at the latest a moment after the grace: no process of the old
+  // runtime outlives it. The "exiting" answer still drains on its
+  // connection.
   const exit = () => {
     if (exiting) return;
     exiting = true;
     listener.stop(false);
-    for (const socket of open) stopGroup(socket.data, graceMs);
-    setTimeout(options.onExit ?? (() => process.exit(0)), graceMs + 100);
+    for (const socket of open) stopGroup(socket.data, graceMs, signalled);
+    const done = options.onExit ?? (() => process.exit(0));
+    const deadline = performance.now() + graceMs + 100;
+    const check = () => {
+      for (const group of signalled)
+        if (!groupAlive(group)) signalled.delete(group);
+      if (signalled.size === 0 || performance.now() >= deadline) done();
+      else setTimeout(check, pollMs);
+    };
+    setTimeout(check, 0);
   };
   if (existsSync(options.socketPath)) {
     if (!lstatSync(options.socketPath).isSocket())
@@ -863,7 +899,7 @@ export function startRunner(options: RunnerOptions): { stop(): void } {
         try {
           frames = socket.data.decode(chunk);
         } catch {
-          stopGroup(socket.data, graceMs);
+          stopGroup(socket.data, graceMs, signalled);
           socket.data.ended = true;
           socket.terminate();
           return;
@@ -876,12 +912,12 @@ export function startRunner(options: RunnerOptions): { stop(): void } {
       close(socket) {
         open.delete(socket);
         socket.data.ended = true;
-        stopGroup(socket.data, graceMs);
+        stopGroup(socket.data, graceMs, signalled);
       },
       error(socket) {
         open.delete(socket);
         socket.data.ended = true;
-        stopGroup(socket.data, graceMs);
+        stopGroup(socket.data, graceMs, signalled);
       },
     },
   });

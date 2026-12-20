@@ -1013,8 +1013,12 @@ describe("a member runner", () => {
       killGraceMs: 300,
       onExit: () => {
         exited = true;
+        aliveAtExit = [leader, grandchild].filter(running);
       },
     });
+    let leader = 0;
+    let grandchild = 0;
+    let aliveAtExit = null as number[] | null;
     // A child that ignores SIGTERM, with a grandchild in its group.
     const child = new RunnerProcess(socketPath, [
       "sh",
@@ -1023,10 +1027,10 @@ describe("a member runner", () => {
     ]);
     const reader = child.stdout.getReader();
     const first = new TextDecoder().decode((await reader.read()).value);
-    const grandchild = Number(first.trim());
+    grandchild = Number(first.trim());
     expect(grandchild).toBeGreaterThan(0);
     expect(await waitFor(() => (child.pid ?? 0) > 0)).toBe(true);
-    const leader = child.pid!;
+    leader = child.pid!;
     expect([running(leader), running(grandchild)]).toEqual([true, true]);
 
     await exitRunner(socketPath);
@@ -1036,6 +1040,112 @@ describe("a member runner", () => {
       true,
     );
     expect(await waitFor(() => exited)).toBe(true);
+    // Task 80702200: onExit comes after the SIGKILL, never before it.
+    expect(aliveAtExit).toEqual([]);
+  });
+
+  // Task 80702200: the grace is an upper limit. The runner exits as soon as
+  // every group it signalled is gone, and never before: also a group whose
+  // connection closed before the "exit" (the old office's agents at a boot).
+  describe("exit waits only as long as a group lives", () => {
+    // The grace of the cases that must exit early: a red run waits it out.
+    const GRACE_MS = 3000;
+    // When onExit was called, and the watched pids running at that time.
+    let exitedAt = 0;
+    let aliveAtExit: number[] = [];
+    let watched: number[] = [];
+    const started = (killGraceMs = GRACE_MS) =>
+      (runner = startRunner({
+        socketPath,
+        serverUid: process.getuid!(),
+        readPeerUid: () => process.getuid!(),
+        killGraceMs,
+        onExit: () => {
+          exitedAt = performance.now();
+          aliveAtExit = watched.filter(running);
+        },
+      }));
+    // A raw connection that spawns `script` and reports the leader pid and
+    // the first stdout line (a grandchild's pid).
+    const spawnRaw = async (script: string) => {
+      const socket = connect(socketPath);
+      const decode = createFrameDecoder();
+      let leader = 0;
+      let line = "";
+      socket.on("data", (chunk: Buffer) => {
+        for (const frame of decode(chunk)) {
+          if (frame.type === FRAME_JSON) {
+            const message = JSON.parse(frame.payload.toString());
+            if (message.type === "spawned") leader = message.pid;
+          } else if (frame.type === FRAME_STDOUT)
+            line += frame.payload.toString();
+        }
+      });
+      socket.write(encodeJson({ op: "spawn", argv: ["sh", "-c", script] }));
+      expect(await waitFor(() => leader > 0 && line.includes("\n"))).toBe(true);
+      return { socket, leader, grandchild: Number(line.trim()) };
+    };
+
+    beforeEach(() => {
+      exitedAt = 0;
+      aliveAtExit = [];
+      watched = [];
+    });
+    afterEach(() => {
+      for (const pid of watched) {
+        if (!running(pid)) continue;
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {
+          // The process may have exited between the check and the signal.
+        }
+      }
+    });
+
+    // MUTANT: exit() waits graceMs + 100 whatever it signalled (today).
+    it("exits at once when no process group was started", async () => {
+      started();
+      const at = performance.now();
+      await exitRunner(socketPath);
+      expect(await waitFor(() => exitedAt > 0, GRACE_MS + 1000)).toBe(true);
+      expect(exitedAt - at).toBeLessThan(GRACE_MS / 2);
+    });
+
+    // MUTANT: exit() waits graceMs + 100 whatever it signalled (today).
+    it("exits soon after a group that ends on SIGTERM", async () => {
+      started();
+      const { leader, grandchild } = await spawnRaw(
+        "sleep 300 </dev/null >/dev/null 2>&1 & echo $!; exec sleep 300",
+      );
+      watched = [leader, grandchild];
+      expect(watched.map(running)).toEqual([true, true]);
+      const at = performance.now();
+      await exitRunner(socketPath);
+      expect(await waitFor(() => exitedAt > 0, GRACE_MS + 1000)).toBe(true);
+      expect(aliveAtExit).toEqual([]);
+      expect(exitedAt - at).toBeLessThan(GRACE_MS / 2);
+    });
+
+    // MUTANT: exit() waits only for the groups of the connections open at
+    // the exit, not for those close() already signalled.
+    it("does not exit before a group whose connection closed earlier is gone", async () => {
+      // Short: the green run waits for the SIGKILL.
+      started(1000);
+      // The shell ignores TERM before the fork, so both ignore it from the
+      // start (an ignored signal stays ignored through fork and exec).
+      const { socket, leader, grandchild } = await spawnRaw(
+        'trap "" TERM; sleep 300 </dev/null >/dev/null 2>&1 & echo $!; exec sleep 300',
+      );
+      watched = [leader, grandchild];
+      expect(watched.map(running)).toEqual([true, true]);
+      socket.destroy();
+      // The runner has seen the close and sent SIGTERM, which both ignore.
+      await Bun.sleep(200);
+      expect(watched.map(running)).toEqual([true, true]);
+      await exitRunner(socketPath);
+      expect(await waitFor(() => exitedAt > 0, GRACE_MS + 1000)).toBe(true);
+      expect(aliveAtExit).toEqual([]);
+    });
   });
 
   it("refuses exit from any uid but the server's", async () => {

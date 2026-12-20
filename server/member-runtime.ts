@@ -8,7 +8,7 @@
 // process; an office with no isolated member never builds it.
 
 import { createHash, randomBytes } from "crypto";
-import { readdirSync, lstatSync } from "fs";
+import { readdirSync, lstatSync, type Stats } from "fs";
 import * as fsp from "fs/promises";
 import { constants } from "fs";
 import { dirname, join, relative, sep } from "path";
@@ -332,23 +332,41 @@ const realRuntimeFs: RuntimeFs = { link: (src, dst) => fsp.link(src, dst) };
 
 const LINK_FALLBACK = new Set(["EXDEV", "EPERM", "EACCES", "EMLINK"]);
 
+// A file of the share's previous runtime that is the office's copy of the
+// source file: link it instead of copying the source again.
+interface Previous {
+  path: string;
+  officeUid: number;
+}
+
 // One file into the runtime: a hard link of `src` when `mayLink` and its
 // mode is exactly what a copy gets, 0755 or 0644 (a link shares the inode, so
 // its owner and mode: no group or other write, no setuid or setgid bit, and
-// the member can read it and, when it runs, run it); else a copy with mode
-// 0755 (any execute bit) or 0644 that keeps the source mtime. Returns null
-// for a link, else why it copied.
+// the member can read it and, when it runs, run it); else a link of
+// `previous` when it is a copy of `src` (unchangedCopy); else a copy with
+// mode 0755 (any execute bit) or 0644 that keeps the source mtime. Returns
+// null for a link, else why it copied.
 async function place(
   src: string,
   dst: string,
   fs: RuntimeFs,
   mayLink: boolean,
+  previous: Previous | null = null,
 ): Promise<string | null> {
   const st = await fsp.lstat(src);
   if (!st.isFile())
     throw new Error(`${src} is not a file; a member runtime takes only files`);
   const mode = st.mode & 0o7777;
   const safe = mode & 0o111 ? 0o755 : 0o644;
+  // Any failure to read or link the previous file gives a copy: it may have
+  // been pruned since, or sit on another filesystem.
+  if (previous && (await unchangedCopy(previous, st, safe).catch(() => false)))
+    try {
+      await fs.link(previous.path, dst);
+      return null;
+    } catch {
+      // A copy below.
+    }
   let reason = "a first install";
   if (mayLink) {
     reason = `mode ${mode.toString(8).padStart(4, "0")}`;
@@ -367,6 +385,26 @@ async function place(
   await fsp.chmod(dst, safe);
   await fsp.utimes(dst, st.atime, st.mtime);
   return reason;
+}
+
+// Is `previous` the office's copy of the source file `st`? A regular file
+// the office owns, with the mode a copy gets, the same size and the source
+// mtime (the copy sets it from a Date, to the whole ms), and never the
+// source's own inode: the office's node_modules files are never linked.
+async function unchangedCopy(
+  previous: Previous,
+  st: Stats,
+  safe: number,
+): Promise<boolean> {
+  const prev = await fsp.lstat(previous.path);
+  return (
+    prev.isFile() &&
+    prev.uid === previous.officeUid &&
+    (prev.mode & 0o7777) === safe &&
+    prev.size === st.size &&
+    Math.abs(prev.mtimeMs - Math.trunc(st.mtimeMs)) < 0.5 &&
+    !(prev.dev === st.dev && prev.ino === st.ino)
+  );
 }
 
 // A folder the member may read: made 0755 (a umask only removes bits, so
@@ -521,7 +559,19 @@ async function installNow(
     if (!entry) {
       // The first install of the hash: it copies every file, and registers
       // itself before its first await, so parallel installs wait for it.
-      const writing = writeRuntime(runtime, dir, src, fs, null);
+      // An engine file that did not change since the share's current
+      // runtime is linked from there instead.
+      const officeUid = options.officeUid ?? process.getuid!();
+      const writing = previousRuntime(runtime, src.hash).then((previous) =>
+        writeRuntime(
+          runtime,
+          dir,
+          src,
+          fs,
+          null,
+          previous === null ? null : { dir: previous, officeUid },
+        ),
+      );
       const mine = writing.then(() => dir);
       mine.catch(() => {});
       linkSources.set(src.hash, mine);
@@ -575,23 +625,50 @@ interface Placed {
 
 const counts = ({ linked, copied }: Placed) => ({ linked, copied });
 
+// The share's current runtime folder when it holds another hash: the target
+// of the runtime/current link, a hash folder that is a real folder (lstat,
+// no link followed). Else null.
+async function previousRuntime(
+  runtime: string,
+  hash: string,
+): Promise<string | null> {
+  const target = await fsp.readlink(join(runtime, "current")).catch(() => null);
+  if (target === null || target === hash || !RUNTIME_HASH_PATTERN.test(target))
+    return null;
+  const dir = join(runtime, target);
+  const st = await fsp.lstat(dir).catch(() => null);
+  return st?.isDirectory() ? dir : null;
+}
+
 // Writes runtime/<hash> as `dir` (a temp folder, then a rename): copies of
 // the office's files when `from` is null, else links of the files of `from`,
-// another share's runtime of the same hash.
+// another share's runtime of the same hash. With `previous`, an older
+// runtime of this share, a copy of an engine file is a link of its file
+// there when that is an unchanged copy (bun, the hook and the bundle are
+// always written).
 async function writeRuntime(
   runtime: string,
   dir: string,
   src: RuntimeSource,
   fs: RuntimeFs,
   from: string | null,
+  previous: { dir: string; officeUid: number } | null = null,
 ): Promise<Placed> {
   // Closed while it is written: a copy starts with the source's bits and
   // the member's group, and an fd opened then would outlive the chmod.
   const tmp = join(runtime, `.tmp-${randomBytes(8).toString("hex")}`);
   await makeDir(tmp, 0o700);
   const placed: Placed = { linked: 0, copied: 0, reason: null };
-  const put = async (source: string, rel: string) => {
-    const reason = await place(source, join(tmp, rel), fs, from !== null);
+  const put = async (source: string, rel: string, mayReuse = false) => {
+    const reason = await place(
+      source,
+      join(tmp, rel),
+      fs,
+      from !== null,
+      mayReuse && previous
+        ? { path: join(previous.dir, rel), officeUid: previous.officeUid }
+        : null,
+    );
     if (reason === null) {
       placed.linked++;
       return;
@@ -629,7 +706,11 @@ async function writeRuntime(
     for (const entry of src.manifest) {
       const rel = join("node_modules", entry.rel);
       await ensure(dirname(join(tmp, rel)));
-      await put(from ? join(from, rel) : join(src.modules, entry.rel), rel);
+      await put(
+        from ? join(from, rel) : join(src.modules, entry.rel),
+        rel,
+        from === null,
+      );
     }
     await fsp.chmod(tmp, 0o755);
     await fsp.rename(tmp, dir);

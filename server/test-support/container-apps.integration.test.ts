@@ -54,7 +54,7 @@ test("office API starts a real app, authenticates its hostname, relays WS, and p
   const deadline = Date.now() + 5000;
   for (;;) {
     try {
-      adapter.reloadUnits();
+      adapter.reloadUnits([]);
       break;
     } catch {
       if (Date.now() > deadline)

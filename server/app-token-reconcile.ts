@@ -16,9 +16,11 @@
 // actually injects it, and systemd having READ that file. The last one is
 // separate on purpose: the user systemd manager outlives isomux, so a unit
 // written by a previous run whose daemon-reload never completed sits on disk
-// looking perfect while systemd knows nothing about it. One reload at the top
-// of the pass is what makes the on-disk fact a loaded fact - it changes no
-// file, starts nothing, and costs one subprocess on a boot that has apps.
+// looking perfect while systemd knows nothing about it. The check at the top
+// of the pass makes the on-disk fact a loaded fact: each manager reloads only
+// when a unit of its apps is loaded and changed on disk (NeedDaemonReload),
+// or when that cannot be read. A unit systemd has not loaded is read from
+// disk at its next show or start. It changes no file and starts nothing.
 //
 // A hash, a plaintext, and a unit that actually injects it. The pair being healthy says nothing about the third:
 // registration provisions the token BEFORE it installs the unit (a process's
@@ -59,8 +61,9 @@ export interface AppTokenReconcileDeps {
   // The supervisor's token verbs + its no-activation file regeneration.
   readToken(appName: string): string | null;
   removeToken(appName: string): void;
-  // daemon-reload: no writes, no activation. See the header's fourth fact.
-  reloadUnits(): void;
+  // daemon-reload of the managers whose app units need it: no writes, no
+  // activation; true when one reloaded. See the header's fourth fact.
+  reloadUnits(appNames: readonly string[]): boolean;
   unitInjectsToken(appName: string): boolean;
   provisionToken(appName: string, raw: string): void;
   regenerate(app: AppRecord): void;
@@ -128,8 +131,7 @@ export function reconcileAppTokens(
   // an app could look wired and not be running, so it is never silent.
   if (apps.length > 0) {
     try {
-      deps.reloadUnits();
-      report.reloaded = true;
+      report.reloaded = deps.reloadUnits(apps.map((app) => app.name));
     } catch (err) {
       console.error(
         "[app-tokens] boot: systemd would not reload its unit files:",

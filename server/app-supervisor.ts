@@ -696,7 +696,10 @@ export interface AppSupervisor {
   // one thing an on-disk unit cannot tell you is whether the long-lived user
   // manager ever loaded it, and a unit written by a previous isomux run whose
   // daemon-reload failed is invisible to systemd until somebody asks for one.
-  reloadUnits(): void;
+  // `appNames`: the apps of this supervisor's manager. Reloads only when one
+  // of their units needs it (NeedDaemonReload) or that cannot be read; true
+  // when it reloaded.
+  reloadUnits(appNames: readonly string[]): boolean;
   // Converge an app's generated files on its record - launcher, unit,
   // daemon-reload - and DO NOTHING ELSE. No enable, no start, no restart.
   // Reinstall's file half without its activation half, for the one caller that
@@ -1139,7 +1142,21 @@ export function createAppSupervisor(
       invalidate();
     },
 
-    reloadUnits() {
+    reloadUnits(appNames) {
+      if (appNames.length === 0) return false;
+      // A unit that is loaded and changed on disk says yes; one that is not
+      // loaded is read from disk at its next show or start. An answer that
+      // cannot be read reloads, as before this check.
+      const units = appNames.map(unitName);
+      const show = host.run(
+        systemctl("show", "--property=NeedDaemonReload", "--value", ...units),
+      );
+      const values = show.stdout.split("\n").filter((line) => line !== "");
+      const fresh =
+        show.code === 0 &&
+        values.length === units.length &&
+        values.every((value) => value === "no");
+      if (fresh) return false;
       try {
         must(
           systemctl("daemon-reload"),
@@ -1149,6 +1166,7 @@ export function createAppSupervisor(
         // systemd's view of every app just changed; a cached read predates it.
         invalidate();
       }
+      return true;
     },
 
     regenerate(app) {
