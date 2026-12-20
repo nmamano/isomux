@@ -520,10 +520,25 @@ async function main(): Promise<void> {
     await goOn();
   }
 
-  const listWindows = async () =>
-    records(await ready.call("list_windows", {})).filter(
-      (r): r is { window_id: number; pid: number; app_name?: string } =>
-        typeof r.window_id === "number" && typeof r.pid === "number",
+  // With a pid (Mac popups, identity.ts): that pid's on-screen windows on
+  // every layer, within timeoutMs.
+  const listWindows = async (pid?: number, timeoutMs?: number) =>
+    records(
+      await ready.call(
+        "list_windows",
+        pid === undefined ? {} : { pid, on_screen_only: true },
+        timeoutMs,
+      ),
+    ).filter(
+      (
+        r,
+      ): r is {
+        window_id: number;
+        pid: number;
+        app_name?: string;
+        layer?: number;
+        is_on_screen?: boolean;
+      } => typeof r.window_id === "number" && typeof r.pid === "number",
     );
   const installed = async () =>
     records(await ready.call("list_apps", {}))

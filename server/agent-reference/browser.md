@@ -16,6 +16,8 @@ A result with `challenge` (`cloudflare`, `hcaptcha` or `recaptcha`) means the pa
 
 An offered tab acts as the member who offered it on every site where their Chrome is signed in. A tab you opened acts as the member whose browser it is. A tab they offered on an Isomux office lets you use that office as them; a tab you opened refuses every office page. Browser control refuses any other Isomux office page (`office_page_refused`). Isomux apps are not office pages: open one by its direct `url`, not its `shortUrl`, which is an office page.
 
+Chrome fills a saved password only after a pick in its login list, which browser control cannot make. On a Mac, sign in with it through the paired computer (`computer` page).
+
 Only HTTP(S) URLs without URL credentials are accepted. Desktop localhost is the member's computer; use `preview-url` for a server-local page. A connection loss or `action_timeout` can leave side effects unknown, so inspect before retrying. On an offered tab that is not your own, `close` ends the offer for every agent. An offer lasts until the member turns it off. The extension uses the desktop viewport. Errors include `invalid_request`, `action_failed`, `action_timeout`, `browser_not_paired`, `browser_offline`, `browser_target_required`, `browser_control_ended`, `office_page_refused` and `agent_tabs_off`; ask the member to pair or reconnect when needed. When an action fails or times out, a click or `check` returns `action_failed`, an office page is refused, or a tab or browser goes away, fetch the `browser-failures` page.
 
 Safe example: `POST /api/agents/:id/browser` with `{"action":"snapshot"}`.

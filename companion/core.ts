@@ -19,6 +19,7 @@ import {
   type GrantStore,
   type AppList,
 } from "./grants";
+import { isPopupOf, POPUP_LIST_MS, POPUP_SCAN_MS } from "./identity";
 import type { ToolResult } from "./mcp";
 import { cropPng, pngSize, type PixelRect } from "./png-crop";
 import {
@@ -632,10 +633,11 @@ export function createCore(given: CoreDeps): Core {
       ...args,
       delivery_mode: "background",
     });
-    return driverAnswer(result);
+    return driverAnswer(result, args.pid as number);
   }
 
-  function driverAnswer(result: ToolResult): ComputerResult {
+  // pid: the target window's process, for a refusal under its own popup.
+  function driverAnswer(result: ToolResult, pid?: number): ComputerResult {
     const detail = result.text.slice(0, DRIVER_TEXT_MAX);
     // The Mac driver refuses a background click that would open a web
     // dropdown's menu (the menu brings the browser in front), and its text
@@ -663,6 +665,25 @@ export function createCore(given: CoreDeps): Core {
         code: "window_covered",
         error:
           "Another window covers that point: raise this window, then try again.",
+      };
+    // The Mac refuses a background input at a point that a popup or menu of
+    // the same app covers (it would land on the window under it), and its
+    // text names tools agents do not have. The popup is a window of its own:
+    // the agent reads it and clicks in it.
+    const covering = result.structured;
+    if (
+      result.isError &&
+      covering?.code === "target_occluded" &&
+      pid !== undefined &&
+      covering.covering_pid === pid &&
+      isWindow(covering.covering_window)
+    )
+      return {
+        kind: "result",
+        id: "",
+        ok: false,
+        code: "popup_covers",
+        error: `A popup or menu of this app covers that point. It is window ${covering.covering_window}: read it with state, then click in it.`,
       };
     if (result.isError)
       return {
@@ -779,9 +800,61 @@ export function createCore(given: CoreDeps): Core {
     return found.length === 1 && found[0].value ? found[0].value : undefined;
   }
 
+  // Mac: the popups of allowed apps (Chrome's saved-login list, a context
+  // menu) are above layer 0, so the list with no pid leaves them out. One
+  // short read per pid, all within POPUP_SCAN_MS; a failed or late read
+  // drops only that pid's popups.
+  async function addPopups(pids: Map<number, ComputerApp>): Promise<void> {
+    const reads = [...pids].map(async ([pid, app]) => {
+      const result = await deps.driver.call(
+        "list_windows",
+        { pid, on_screen_only: true },
+        POPUP_LIST_MS,
+      );
+      if (result.isError || !Array.isArray(result.structured?.windows)) return;
+      return { app, pid, records: result.structured.windows as unknown[] };
+    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, POPUP_SCAN_MS);
+    });
+    const answered: Awaited<(typeof reads)[number]>[] = [];
+    await Promise.race([
+      Promise.all(
+        reads.map((read) =>
+          read.then(
+            (answer) => void answered.push(answer),
+            () => {},
+          ),
+        ),
+      ),
+      late,
+    ]);
+    clearTimeout(timer);
+    for (const answer of answered) {
+      if (!answer) continue;
+      const { app, pid, records } = answer;
+      for (const raw of records) {
+        const r = raw as Record<string, unknown>;
+        if (
+          !isWindow(r.window_id) ||
+          !isPopupOf(r as Parameters<typeof isPopupOf>[0], pid) ||
+          app.windows!.some((w) => w.window === r.window_id)
+        )
+          continue;
+        app.windows!.push({
+          window: r.window_id,
+          title: typeof r.title === "string" ? r.title.slice(0, 200) : "",
+        });
+      }
+    }
+  }
+
   async function apps(): Promise<ComputerApp[]> {
     const grants = deps.grants.grants();
     const byKey = new Map<string, ComputerApp>();
+    // Each pid with a window of an allowed app, and its app.
+    const allowedPids = new Map<number, ComputerApp>();
     const listed = await deps.driver.call("list_windows", {});
     const records = Array.isArray(listed.structured?.windows)
       ? (listed.structured.windows as Record<string, unknown>[])
@@ -810,12 +883,15 @@ export function createCore(given: CoreDeps): Core {
         };
         byKey.set(key, app);
       }
-      if (allowed)
+      if (allowed) {
         app.windows!.push({
           window: r.window_id,
           title: typeof r.title === "string" ? r.title.slice(0, 200) : "",
         });
+        allowedPids.set(resolved.pid, app);
+      }
     }
+    if (deps.platform === "darwin") await addPopups(allowedPids);
     // Installed apps that are not running, when the driver lists them.
     try {
       const installed = await deps.driver.call("list_apps", {});
@@ -1202,7 +1278,7 @@ export function createCore(given: CoreDeps): Core {
             ? {}
             : { delivery_mode: "background" }),
         });
-        if (result.isError) return driverAnswer(result);
+        if (result.isError) return driverAnswer(result, t.pid);
         const shows = await selectCheck(base, kind!);
         if (shows === undefined)
           return {

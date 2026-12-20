@@ -16,7 +16,28 @@ export interface WindowResolver {
   raiseWindow?(windowId: number): Promise<boolean>;
 }
 
-type WindowRecord = { window_id: number; pid: number; app_name?: string };
+type WindowRecord = {
+  window_id: number;
+  pid: number;
+  app_name?: string;
+  layer?: number;
+  is_on_screen?: boolean;
+};
+
+// Mac: a popup window of an app (Chrome's saved-login list, a context menu)
+// is above the normal window layer, and list_windows without a pid lists
+// only layer-0 windows. The resolver then asks list_windows {pid} of each
+// app with an on-screen window: each call has its own short limit, and the
+// whole scan has a fixed budget whatever the number of apps.
+export const POPUP_LIST_MS = 1000;
+export const POPUP_SCAN_MS = 3000;
+
+// A window of the asked pid's own list that is on screen above layer 0.
+export const isPopupOf = (record: WindowRecord, pid: number) =>
+  record.pid === pid &&
+  typeof record.layer === "number" &&
+  record.layer !== 0 &&
+  record.is_on_screen === true;
 
 const baseName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 
@@ -24,18 +45,26 @@ export function createResolver(options: {
   platform: NodeJS.Platform;
   // Linux: the driver's list_windows. Windows: only for the app's display
   // name (the driver's app_name); the pid and app come from Windows itself.
-  listWindows?: () => Promise<WindowRecord[]>;
+  // Mac: with a pid, that pid's on-screen windows on every layer, within
+  // timeoutMs.
+  listWindows?: (pid?: number, timeoutMs?: number) => Promise<WindowRecord[]>;
   // Windows: installed apps, for the name of a packaged app. The driver
   // names its window after the host, ApplicationFrameHost.exe.
   listApps?: () => Promise<AppIdentity[]>;
   // Mac: a process's executable path (proc_pidpath), or null when it is
   // gone. Tests pass their own.
   pidPath?: (pid: number) => string | null;
+  // Mac, tests only: POPUP_SCAN_MS.
+  scanMs?: number;
 }): WindowResolver {
   if (options.platform === "win32")
     return windowsResolver(options.listWindows, options.listApps);
   if (options.platform === "darwin")
-    return macResolver(options.listWindows, options.pidPath ?? loadPidPath());
+    return macResolver(
+      options.listWindows,
+      options.pidPath ?? loadPidPath(),
+      options.scanMs ?? POPUP_SCAN_MS,
+    );
   return {
     async resolveWindow(windowId) {
       const records = (await options.listWindows?.()) ?? [];
@@ -70,15 +99,72 @@ export function appBundle(exePath: string): string {
 }
 
 // Mac: the driver's list_windows pid, its executable (proc_pidpath), and
-// the app bundle around it. The display name is the driver's app_name.
+// the app bundle around it. The display name is the driver's app_name. A
+// window not in the layer-0 list is looked for as a popup of an app with an
+// on-screen window (see POPUP_SCAN_MS); the pid whose own list holds it
+// decides its app.
 function macResolver(
-  listWindows: (() => Promise<WindowRecord[]>) | undefined,
+  listWindows:
+    ((pid?: number, timeoutMs?: number) => Promise<WindowRecord[]>) | undefined,
   pidPath: (pid: number) => string | null,
+  scanMs: number,
 ): WindowResolver {
+  // The pid each popup was last found under: asked first next time, so an
+  // action on the same popup costs one call. A hint only: the answer always
+  // comes from a fresh list.
+  const popupPid = new Map<number, number>();
+  const popupIn = async (
+    pid: number,
+    windowId: number,
+  ): Promise<WindowRecord | undefined> => {
+    const records = await listWindows!(pid, POPUP_LIST_MS);
+    return records.find((r) => r.window_id === windowId && isPopupOf(r, pid));
+  };
+  // The first pid whose list holds the popup, or undefined when none does
+  // within the budget. A failed or late pid counts as not holding it.
+  const scan = (pids: number[], windowId: number) =>
+    new Promise<WindowRecord | undefined>((resolve) => {
+      let left = pids.length;
+      const timer = setTimeout(() => resolve(undefined), scanMs);
+      const done = (record: WindowRecord | undefined) => {
+        left--;
+        if (record || left === 0) {
+          clearTimeout(timer);
+          resolve(record);
+        }
+      };
+      if (!left) done(undefined);
+      for (const pid of pids)
+        popupIn(pid, windowId).then(done, () => done(undefined));
+    });
+  const findPopup = async (records: WindowRecord[], windowId: number) => {
+    if (!listWindows) return undefined;
+    const pids = [
+      ...new Set(
+        records
+          .filter((r) => r.is_on_screen === true && Number.isSafeInteger(r.pid))
+          .map((r) => r.pid),
+      ),
+    ];
+    const hint = popupPid.get(windowId);
+    if (hint !== undefined && pids.includes(hint)) {
+      const found = await scan([hint], windowId);
+      if (found) return found;
+    }
+    popupPid.delete(windowId);
+    const found = await scan(
+      pids.filter((pid) => pid !== hint),
+      windowId,
+    );
+    if (found) popupPid.set(windowId, found.pid);
+    return found;
+  };
   return {
     async resolveWindow(windowId) {
       const records = (await listWindows?.()) ?? [];
-      const record = records.find((r) => r.window_id === windowId);
+      const record =
+        records.find((r) => r.window_id === windowId) ??
+        (await findPopup(records, windowId));
       if (!record || !Number.isSafeInteger(record.pid) || record.pid <= 0)
         return null;
       const exe = pidPath(record.pid);
