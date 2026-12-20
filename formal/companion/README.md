@@ -6,7 +6,7 @@
 
 ```
 formal/companion/check.sh               # the ablation and witness models, a few minutes
-formal/companion/check.sh --all         # also the five MCFixed models (about 1 hour with 6 workers; up to 20 GB of TLC state each)
+formal/companion/check.sh --all         # also the six MCFixed models (about 1 hour with 6 workers; up to 20 GB of TLC state each)
 formal/companion/check.sh MCNoFifo      # one model (a .cfg name)
 ```
 
@@ -18,31 +18,33 @@ Each process runs its JavaScript between two awaits as one step: its own parts (
 
 - **Files**: `companion.pid`, `companion.updating`, `office.json` (the credential), `grants.json` (the "Always allow" apps), the installed binary (old or new), the Run entry or LaunchAgent plist.
 - **A companion** (`main.ts`, `shutdown.ts`): `takeLock` (`lock.ts`) as its file steps, the pairing dialog, the install, `ensureDriver` and the driver start, the grant store (`grants.ts`: "Allow until restart" in memory, "Always allow" in memory and in `grants.json`), the connection (`office.ts`: hello, ready or paired, refused, unpair and its 5 s timer, the drain), one call at a time (`core.ts`: decide, the prompt shared per app, the 30 s wait, the act), the menu picks (also those the closing icon still delivers), the shutdown as its awaits (the unpair wait, the driver stop, the tray close, `killAll`, `uninstall` as its file steps, the lock, the message box) and a second shutdown that joins it, and the update (`update.ts`) as its awaits.
-- **Starts**: a sign-in (the Run entry's watchdog, or launchd's RunAtLoad), a double-click (Windows: a new watchdog; Mac: the program outside launchd), the watchdog's restart after a non-zero exit (`supervise.ts`), launchd's KeepAlive, the update's `Start-Process` (a new watchdog) or the Mac restart script.
+- **Starts**: a sign-in (the Run entry's watchdog, or launchd's RunAtLoad), a double-click (Windows: a new watchdog; Mac: the program outside launchd), the watchdog's restart after a non-zero exit (`supervise.ts`), Windows' scheduled task (`TaskCheck`: a `--restart` start that goes on only on a paired computer whose `companion.pid` names a dead pid with no fresh hand-over naming it), launchd's KeepAlive, the update's `Start-Process` (a new watchdog) or the Mac restart script.
+- **Deaths**: a companion's crash, and on Windows a death of the watchdog with its child (`KillTree`: libuv's kill-on-close job; neither logs), both counted in `MaxCrashes`. `KillTreeOn` turns `KillTree` off in the update models. With the update, a crash and the scheduled task together, TLC passed 79 million states with no end in sight, so `MCFixedUpdWin` keeps the crash and `MCFixedUpdTask` the task.
 - **The member**: Stop agent use and Unpair in the menu of a visible icon, the prompt's answers, the pairing key, `--unpair`, a new pairing key, Unpair in Integrations.
 - **The office** (`computer-service.ts`, `computer-store.ts`, `device-pairing.ts`): one pairing code (single use, a new one voids the old, it can expire), the credentials, the re-pair that replaces entries with no live socket, the newest socket of a credential wins, the unpair frame (revoke, `unpaired`, close), the refused frame, and an agent that sends one call at a time to an open socket of a valid credential.
 
 ## The models
 
-No single model with every fix on and every step finishes (one passed 110 million states, still growing), so the fixed check is five bounded models that each finish; a combination none of them holds (an update together with `--unpair`, or with a revoke) is not checked.
+No single model with every fix on and every step finishes (one passed 110 million states, still growing), so the fixed check is six bounded models that each finish; a combination none of them holds (an update together with `--unpair`, or with a revoke) is not checked.
 
 Every finding is fixed, and each fix is the model of the code. A new finding gets a toggle (`FALSE` the code as it is, `TRUE` the fix) and a model that turns it off, until the code fixes it.
 
-| Model              | What it is                                                                                                        | Expected                     |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------- | ---------------------------- |
-| `MCFixedCore`      | Windows, every fix on: calls, prompts, a crash, a revoke, a second start, a new key; no update, no `--unpair`.    | Every property holds.        |
-| `MCFixedCoreMac`   | As `MCFixedCore`, on the Mac, with no second start (with one, TLC passed 20 GB of state).                         | Every property holds.        |
-| `MCFixedUpdWin`    | Windows, every fix on: one sign-in, the update hand-over, two calls, a crash; no second start, new key or revoke. | Every property holds.        |
-| `MCFixedUpdMac`    | As `MCFixedUpdWin`, on the Mac.                                                                                   | Every property holds.        |
-| `MCFixedCli`       | Windows, every fix on, with `--unpair`; no update.                                                                | Every property holds.        |
-| `MCCrashAfterStop` | Every fix on, without A5.                                                                                         | Breaks `StopWinsStrict`.     |
-| `MCNoFifo`         | Every fix on, without A4.                                                                                         | Breaks `AlwaysEndsAtUnpair`. |
-| `MCClickAnyTime`   | Every fix on, without A3.                                                                                         | Breaks `StopWins`.           |
-| `MCAnyStart`       | Every fix on, without A8 (the `.cfg` replaces `StartUnderWay`).                                                   | Breaks `StopWins`.           |
+| Model              | What it is                                                                                                                        | Expected                     |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| `MCFixedCore`      | Windows, every fix on: calls, prompts, a crash, a revoke, a second start, a new key; no update, no `--unpair`.                    | Every property holds.        |
+| `MCFixedCoreMac`   | As `MCFixedCore`, on the Mac, with no second start (with one, TLC passed 20 GB of state).                                         | Every property holds.        |
+| `MCFixedUpdWin`    | Windows, every fix on: one sign-in, the update hand-over, two calls, a crash; no second start, new key, revoke or scheduled task. | Every property holds.        |
+| `MCFixedUpdTask`   | As `MCFixedUpdWin` with the scheduled task and no crash: a check during or after the hand-over.                                   | Every property holds.        |
+| `MCFixedUpdMac`    | As `MCFixedUpdWin`, on the Mac.                                                                                                   | Every property holds.        |
+| `MCFixedCli`       | Windows, every fix on, with `--unpair`; no update.                                                                                | Every property holds.        |
+| `MCCrashAfterStop` | Every fix on, without A5.                                                                                                         | Breaks `StopWinsStrict`.     |
+| `MCNoFifo`         | Every fix on, without A4.                                                                                                         | Breaks `AlwaysEndsAtUnpair`. |
+| `MCClickAnyTime`   | Every fix on, without A3.                                                                                                         | Breaks `StopWins`.           |
+| `MCAnyStart`       | Every fix on, without A8 (the `.cfg` replaces `StartUnderWay`).                                                                   | Breaks `StopWins`.           |
 
 `check.sh` fails when a model does not break the invariant it is expected to break, so a change that hides a modeled case fails there until the spec changes with the code.
 
-The witness models show that the states the properties speak about are reachable: an update that ends with the new version running, a Stop during an update that takes the `stopped()` branch, a re-pair that replaces an entry, an act after the member allowed the app at the prompt, a watchdog restart, a launchd restart, the refused path, a `--unpair` run, and an Unpair that completes.
+The witness models show that the states the properties speak about are reachable: an update that ends with the new version running, a Stop during an update that takes the `stopped()` branch, a re-pair that replaces an entry, an act after the member allowed the app at the prompt, a watchdog restart, a start by the scheduled task, a launchd restart, the refused path, a `--unpair` run, and an Unpair that completes.
 
 Deadlock checking is on. The `Done` step stutters only when no process runs and the member's bounded steps are used up, so a companion that can get stuck is a deadlock.
 
@@ -75,29 +77,31 @@ No finding is open. Task 7b0d01f9 fixed F1, F4, F6, F7 and F8 in the code, task 
 
 ## State counts
 
-Distinct states and wall time on task 006ca4f1's `Companion.tla` (sha256 `fd6ae3d2`), one `check.sh` run and `MCFixedCore` and `MCFixedCli`, with 4 workers on a desktop box. `MCFixedCoreMac`, `MCFixedUpdWin` and `MCFixedUpdMac` come from task f8c94ff3's run (sha256 `98122fa9`, 6 workers): those models already ran with the F3 and F5 fixes on, which is all that task 006ca4f1 changed in the spec. A red model and a witness stop at the first trace, so their counts are the states TLC read until then and change with the worker count; the fixed models finish, with every state read.
+Distinct states and wall time on task d6bc1f48's `Companion.tla` (sha256 `18e3fb50`), one `check.sh` run and the Windows fixed models, with 8 workers on a desktop box. `MCFixedCoreMac` and `MCFixedUpdMac` come from task f8c94ff3's run (6 workers): what tasks 006ca4f1 and d6bc1f48 changed since does not run on the Mac (the F3 and F5 fixes were already on there; `TaskCheck` and `KillTree` are Windows only). A red model and a witness stop at the first trace, so their counts are the states TLC read until then and change with the worker count; the fixed models finish, with every state read.
 
-| Model                    | Distinct states | Time      | Note                   |
-| ------------------------ | --------------- | --------- | ---------------------- |
-| `MCFixedCore`            | 32,263,423      | 13min 42s | full run               |
-| `MCFixedCoreMac`         | 107,109,982     | 22min 23s | full run               |
-| `MCFixedUpdWin`          | 22,654,814      | 08min 12s | full run               |
-| `MCFixedUpdMac`          | 15,009,032      | 05min 01s | full run               |
-| `MCFixedCli`             | 28,762,009      | 10min 26s | full run               |
-| `MCCrashAfterStop`       | 3,925           | 01s       | stops at the first red |
-| `MCNoFifo`               | 5,385,483       | 01min 48s | stops at the first red |
-| `MCClickAnyTime`         | 47,415          | 02s       | stops at the first red |
-| `MCAnyStart`             | 158,990         | 03s       | stops at the first red |
-| `W_Updated (Win)`        | 231,201         | 04s       | stops when reached     |
-| `W_StopInUpdate (Win)`   | 224,066         | 04s       | stops when reached     |
-| `W_Replaced (Win)`       | 894,493         | 16s       | stops when reached     |
-| `W_PromptAct (Win)`      | 72,943          | 02s       | stops when reached     |
-| `W_WdRestart (Win)`      | 222             | 00s       | stops when reached     |
-| `W_Refused (Win)`        | 8,311           | 01s       | stops when reached     |
-| `W_CliUnpair (Win)`      | 79              | 00s       | stops when reached     |
-| `W_UnpairDone (Win)`     | 15,350          | 01s       | stops when reached     |
-| `W_Updated (Mac)`        | 172,777         | 03s       | stops when reached     |
-| `W_LaunchdRestart (Mac)` | 155             | 00s       | stops when reached     |
+| Model                    | Distinct states | Time      | Note                    |
+| ------------------------ | --------------- | --------- | ----------------------- |
+| `MCFixedCore`            | 34,310,665      | 05min 59s | full run                |
+| `MCFixedCoreMac`         | 107,109,982     | 22min 23s | full run, task f8c94ff3 |
+| `MCFixedUpdWin`          | 22,654,814      | 05min 17s | full run                |
+| `MCFixedUpdTask`         | 980,556         | 16s       | full run                |
+| `MCFixedUpdMac`          | 15,009,032      | 05min 01s | full run, task f8c94ff3 |
+| `MCFixedCli`             | 50,775,624      | 13min 25s | full run                |
+| `MCCrashAfterStop`       | 7,244           | 01s       | stops at the first red  |
+| `MCNoFifo`               | 7,942,683       | 07min 09s | stops at the first red  |
+| `MCClickAnyTime`         | 111,317         | 02s       | stops at the first red  |
+| `MCAnyStart`             | 256,433         | 03s       | stops at the first red  |
+| `W_Updated (Win)`        | 644,456         | 06s       | stops when reached      |
+| `W_StopInUpdate (Win)`   | 639,286         | 06s       | stops when reached      |
+| `W_Replaced (Win)`       | 1,996,922       | 17s       | stops when reached      |
+| `W_PromptAct (Win)`      | 169,786         | 02s       | stops when reached      |
+| `W_WdRestart (Win)`      | 415             | 00s       | stops when reached      |
+| `W_TaskRestart (Win)`    | 1,355           | 00s       | stops when reached      |
+| `W_Refused (Win)`        | 17,626          | 01s       | stops when reached      |
+| `W_CliUnpair (Win)`      | 136             | 00s       | stops when reached      |
+| `W_UnpairDone (Win)`     | 33,526          | 01s       | stops when reached      |
+| `W_Updated (Mac)`        | 178,124         | 02s       | stops when reached      |
+| `W_LaunchdRestart (Mac)` | 188             | 00s       | stops when reached      |
 
 ## Assumptions
 
@@ -105,7 +109,7 @@ Distinct states and wall time on task 006ca4f1's `Companion.tla` (sha256 `fd6ae3
 - **A2.** One agent sends one call at a time, and the office sends a call only to an open socket of a valid credential.
 - **A3.** A menu pick is read only at an await (the helper's line is an I/O event). `MCClickAnyTime` lets a pick run inside a sync code path: one inside the refused hook ends the companion with its credential kept.
 - **A4.** The socket keeps the order of frames both ways. `MCNoFifo` drops it: a call read before `paired` writes a grant while the computer has no credential.
-- **A5.** A crash after the member's request is excused in `StopWins` (the watchdog and KeepAlive restart a crashed companion by design). In `GrantedOnly` it excuses only the "Always allow" choices that an Unpair meant to clear when the companion that took it crashed first (the companion comes back still paired with them), until an Unpair completes. `MCCrashAfterStop` checks `StopWinsStrict`, which has no excuse.
+- **A5.** A crash after the member's request is excused in `StopWins` (the watchdog, the scheduled task and KeepAlive restart a crashed companion by design). In `GrantedOnly` it excuses only the "Always allow" choices that an Unpair meant to clear when the companion that took it crashed first (the companion comes back still paired with them), until an Unpair completes. `MCCrashAfterStop` checks `StopWinsStrict`, which has no excuse.
 - **A6.** A hand-over file reads as fresh or stale at any time (`HANDOVER_STALE_MS` is untimed).
 - **A7.** `launchctl kickstart` of a job that runs starts nothing and succeeds (unchecked). The watchdog restarts the binary `process.execPath` names after the update's rename, old or new (unchecked): the model picks either.
 - **A8.** The member clicks Stop or Unpair, or runs `--unpair`, when no other start is under way; only the clicked companion's own update races a click. A start the member made before the click (also its watchdog's restart after that start crashed before taking the lock) may still come up after a Stop: that is the member's own start, not a lost Stop. `MCAnyStart` drops A8 and shows that case.
@@ -113,6 +117,7 @@ Distinct states and wall time on task 006ca4f1's `Companion.tla` (sha256 `fd6ae3
 - **A10.** `tray.close()` handles every pick the helper printed. In the code it waits at most 500 ms for the helper's output after the helper exits (a process the helper started can keep the pipe open), so a pick held back longer is lost.
 - **A11.** The update has no failure after it leaves the office. In the code a failed driver stop is logged and the update goes on, and a hand-over file it cannot write starts nothing; either way the companion exits (`update.ts`).
 - **A12.** `DriverUp` is one await for `ready.start()` and the Mac permission check. The code checks for a shutdown after each of them (`main.ts` `goOn`). A fatal error that joins a shutdown adds nothing; the model has no fatal path after the start.
+- **A13.** The scheduled task's check reads `companion.pid`, `companion.updating` and `office.json` as one step; in the code they are three reads. A check that reads a lock taken just after starts a watchdog whose child stops at `takeLock`: the same steps as a start by hand while a companion runs. The child of a sign-in or task start stops with no message, a start by hand with "already running": one step in the model (`LkFail`). The task lives and goes with the Run entry.
 
 ## What it leaves out
 

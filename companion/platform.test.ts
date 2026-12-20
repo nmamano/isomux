@@ -18,6 +18,8 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   LAUNCH_AGENT_LABEL,
+  RESTART_EVERY_MINUTES,
+  RESTART_TASK_NAME,
   companionHome,
   createPlatform,
   launchAgentPlist,
@@ -228,4 +230,156 @@ test("Mac install of a new download replaces the installed program with a new fi
   expect(statSync(installed).mode & 0o111).not.toBe(0);
   // Nothing else is left in the companion's folder.
   expect(readdirSync(rig.home)).toEqual(["isomux-companion"]);
+});
+
+// Windows (task d6bc1f48): the Run entry starts the companion at sign-in,
+// and a per-user scheduled task starts it again every RESTART_EVERY_MINUTES
+// when its last run ended with no stop (its watchdog went with it). The
+// task's XML is read back by an independent XML parser (Python's
+// ElementTree), not by the code that wrote it.
+function parseTaskXml(bytes: Buffer): Record<string, string> {
+  const child = Bun.spawnSync(
+    [
+      "python3",
+      "-I",
+      "-c",
+      `import json,sys,xml.etree.ElementTree as ET
+raw=sys.stdin.buffer.read()
+assert raw[:2]==b"\\xff\\xfe", "no UTF-16 LE BOM"
+root=ET.fromstring(raw[2:].decode("utf-16-le"))
+out={}
+def walk(e,path):
+    tag=e.tag.split("}")[-1]
+    p=path+"/"+tag if path else tag
+    if len(e)==0: out[p]=(e.text or "").strip()
+    for c in e: walk(c,p)
+walk(root,"")
+print(json.dumps(out))`,
+    ],
+    { stdin: bytes, stdout: "pipe", stderr: "pipe" },
+  );
+  if (child.exitCode !== 0)
+    throw new Error("not task XML: " + child.stderr.toString());
+  return JSON.parse(child.stdout.toString()) as Record<string, string>;
+}
+
+function windowsRig(name: string, codes: { schtasks?: number } = {}) {
+  // A user name that XML must escape.
+  const root = mkdtempSync(join(dir, `${name}-`));
+  const home = join(root, "Tom & Jerry <x>", "companion");
+  const downloads = join(root, "Downloads");
+  mkdirSync(downloads);
+  const execPath = join(downloads, "isomux-companion.exe");
+  writeFileSync(execPath, "companion program bytes");
+  const calls: string[][] = [];
+  // The task file as schtasks reads it, during the call.
+  const taskFiles: Buffer[] = [];
+  const platform = createPlatform({
+    platform: "win32",
+    home,
+    execPath,
+    run: (cmd) => {
+      calls.push(cmd);
+      const schtasks = /schtasks\.exe$/i.test(cmd[0] ?? "");
+      const xmlAt = cmd.findIndex((a) => a.toUpperCase() === "/XML");
+      const file = cmd[xmlAt + 1];
+      if (schtasks && xmlAt > 0 && file) taskFiles.push(readFileSync(file));
+      return Promise.resolve(schtasks ? (codes.schtasks ?? 0) : 0);
+    },
+  });
+  const schtasks = () =>
+    calls.filter((c) => /schtasks\.exe$/i.test(c[0] ?? ""));
+  const upper = (c: string[]) => c.map((a) => a.toUpperCase());
+  const after = (c: string[], flag: string) => c[upper(c).indexOf(flag) + 1];
+  return { home, calls, taskFiles, platform, schtasks, upper, after };
+}
+
+test("Windows install: the Run entry starts the companion at sign-in as a quiet start, and a scheduled task checks it every few minutes", async () => {
+  const rig = windowsRig("win-install");
+  const exe = rig.platform.installedExe;
+  await rig.platform.install();
+  expect(existsSync(exe)).toBe(true);
+
+  // The Run entry's value: the installed program, quoted, with --sign-in.
+  const runEntry = rig.calls.find(
+    (c) => c.includes("add") && c.some((a) => /\\CurrentVersion\\Run$/.test(a)),
+  );
+  expect(runEntry).toBeDefined();
+  expect(rig.after(runEntry ?? [], "/D")).toBe(`"${exe}" --sign-in`);
+
+  // One task, created over any older one, from an XML file.
+  const creates = rig
+    .schtasks()
+    .filter((c) => rig.upper(c).includes("/CREATE"));
+  expect(creates).toHaveLength(1);
+  const create = creates[0] ?? [];
+  expect(rig.after(create, "/TN")).toBe(RESTART_TASK_NAME);
+  expect(rig.upper(create)).toContain("/F");
+  // The file lives in the companion's folder, and is gone after the call.
+  const file = rig.after(create, "/XML") ?? "";
+  expect(file.startsWith(rig.home)).toBe(true);
+  expect(existsSync(file)).toBe(false);
+
+  expect(rig.taskFiles).toHaveLength(1);
+  const task = parseTaskXml(rig.taskFiles[0] ?? Buffer.alloc(0));
+  // Runs the installed program with --restart (the escaped path read back
+  // whole).
+  expect(task["Task/Actions/Exec/Command"]).toBe(exe);
+  expect(task["Task/Actions/Exec/Arguments"]).toBe("--restart");
+  // Every RESTART_EVERY_MINUTES from a moment in the past, with no end.
+  expect(task["Task/Triggers/TimeTrigger/Repetition/Interval"]).toBe(
+    `PT${RESTART_EVERY_MINUTES}M`,
+  );
+  expect(task["Task/Triggers/TimeTrigger/Repetition/Duration"]).toBeUndefined();
+  expect(task["Task/Triggers/TimeTrigger/EndBoundary"]).toBeUndefined();
+  const start = Date.parse(
+    task["Task/Triggers/TimeTrigger/StartBoundary"] ?? "",
+  );
+  expect(start).toBeLessThan(Date.now());
+  expect(task["Task/Triggers/TimeTrigger/Enabled"] ?? "true").toBe("true");
+  // Only while the member is signed in, in their session, with their rights.
+  expect(task["Task/Principals/Principal/LogonType"]).toBe("InteractiveToken");
+  expect(task["Task/Principals/Principal/RunLevel"]).toBe("LeastPrivilege");
+  // A companion it started runs as long as it likes, on battery too, at
+  // normal priority, and one at a time.
+  const settings = (key: string) => task[`Task/Settings/${key}`];
+  expect(settings("ExecutionTimeLimit")).toBe("PT0S");
+  expect(settings("DisallowStartIfOnBatteries")).toBe("false");
+  expect(settings("StopIfGoingOnBatteries")).toBe("false");
+  expect(settings("MultipleInstancesPolicy")).toBe("IgnoreNew");
+  expect(settings("Priority")).toBe("4");
+  // A missed check is not made up later (the next one comes in minutes).
+  expect(settings("StartWhenAvailable") ?? "false").toBe("false");
+  expect(settings("Enabled") ?? "true").toBe("true");
+});
+
+test("Windows install: a failed schtasks does not stop the install, and leaves no task file", async () => {
+  const rig = windowsRig("win-fail", { schtasks: 1 });
+  await rig.platform.install();
+  const file = rig.after(rig.schtasks()[0] ?? [], "/XML") ?? "";
+  expect(file).not.toBe("");
+  expect(existsSync(file)).toBe(false);
+  // The Run entry is still written.
+  expect(
+    rig.calls.some(
+      (c) => rig.after(c, "/D") === `"${rig.platform.installedExe}" --sign-in`,
+    ),
+  ).toBe(true);
+});
+
+test("Windows uninstall deletes the scheduled task as well as the Run entry", async () => {
+  const rig = windowsRig("win-uninstall");
+  await rig.platform.uninstall();
+  const deletes = rig
+    .schtasks()
+    .filter((c) => rig.upper(c).includes("/DELETE"));
+  expect(deletes).toHaveLength(1);
+  expect(rig.after(deletes[0] ?? [], "/TN")).toBe(RESTART_TASK_NAME);
+  expect(rig.upper(deletes[0] ?? [])).toContain("/F");
+  expect(
+    rig.calls.some(
+      (c) =>
+        c.includes("delete") && c.some((a) => /\\CurrentVersion\\Run$/.test(a)),
+    ),
+  ).toBe(true);
 });

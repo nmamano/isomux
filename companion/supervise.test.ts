@@ -6,7 +6,11 @@
 // companion/scripts/windows-check.ts.
 import { expect, test } from "bun:test";
 import {
+  childArgs,
+  quietStart,
+  RESTART_FLAG,
   RESTART_GAP_MS,
+  SIGN_IN_FLAG,
   SUPERVISED_FLAG,
   supervise,
   superviseMode,
@@ -98,8 +102,11 @@ const compiled = (...args: string[]) => ({
 });
 
 test("the watchdog runs only for a plain start of the compiled companion on Windows", () => {
-  // The Run key, a double-click and an update's Start-Process pass no flag.
+  // A double-click and an update's Start-Process pass no flag; the Run
+  // entry passes SIGN_IN_FLAG, the scheduled task RESTART_FLAG.
   expect(superviseMode(compiled())).toBe(true);
+  expect(superviseMode(compiled(SIGN_IN_FLAG))).toBe(true);
+  expect(superviseMode(compiled(RESTART_FLAG))).toBe(true);
   // The watchdog's own child, and the flags that do one thing and exit.
   for (const flag of [SUPERVISED_FLAG, "--build", "--unpair"])
     expect(superviseMode(compiled(flag))).toBe(false);
@@ -120,4 +127,48 @@ test("the watchdog runs only for a plain start of the compiled companion on Wind
         argv: ["bun", "/$bunfs/root/isomux-companion"],
       }),
     ).toBe(false);
+});
+
+// Task d6bc1f48: the restart line names how the child ended, so the log
+// tells a crash (an NTSTATUS such as 0xC0000005) from a kill (exit code 1).
+test("the restart line names the child's exit code: decimal, an NTSTATUS in hex in either sign, and a signal", async () => {
+  const line = async (code: number | null) => {
+    const { logs } = await run([{ ms: 60_000, code }]);
+    expect(logs).toHaveLength(1);
+    return logs[0] ?? "";
+  };
+  expect(await line(7)).toMatch(/\b7\b/);
+  expect(await line(0x7fffffff)).toMatch(/\b2147483647\b/);
+  // GetExitCodeProcess gives a DWORD; a runtime may hand it on as an i32.
+  for (const code of [0xc0000005, 0xc0000005 | 0])
+    expect(await line(code)).toMatch(/0xC0000005/i);
+  expect(await line(0x80000000)).toMatch(/0x80000000/i);
+  expect(await line(-1)).toMatch(/0xFFFFFFFF/i);
+  // No code: no number, and not the word of a missing value.
+  const signal = await line(null);
+  expect(signal).not.toMatch(/\d|null|undefined|NaN/);
+  // Every line is the restart line: the same words around the code.
+  const words = (text: string) => text.replace(/0x[0-9a-f]+|\d+/gi, "#");
+  expect(words(await line(7))).toBe(words(await line(-1)));
+});
+
+test("the watchdog's child runs the companion and keeps the start's flag; only the Run entry's and the task's starts are quiet", () => {
+  const argv = (...args: string[]) => compiled(...args).argv;
+  for (const flag of [SIGN_IN_FLAG, RESTART_FLAG]) {
+    const child = childArgs(argv(flag));
+    expect([...child].sort()).toEqual([SUPERVISED_FLAG, flag].sort());
+    // The child is the companion, not another watchdog, and stays quiet
+    // when another companion runs.
+    expect(superviseMode(compiled(...child))).toBe(false);
+    expect(quietStart(argv(...child))).toBe(true);
+    expect(quietStart(argv(flag))).toBe(true);
+  }
+  // A double-click or an update's start: the member's own start, which
+  // says "already running".
+  const plain = childArgs(argv());
+  expect(plain).toEqual([SUPERVISED_FLAG]);
+  expect(superviseMode(compiled(...plain))).toBe(false);
+  expect(quietStart(argv(...plain))).toBe(false);
+  expect(quietStart(argv())).toBe(false);
+  expect(quietStart(argv("--unpair"))).toBe(false);
 });

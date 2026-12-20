@@ -16,7 +16,13 @@
 // (terminalHandOver). `--unpair` forgets the office and every app grant. It
 // updates itself from its office (update.ts); `--build` prints the build id
 // the office compiled into it.
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { createConnection } from "node:net";
 import { homedir, hostname, release } from "node:os";
 import { join } from "node:path";
@@ -43,7 +49,7 @@ import {
 } from "./driver-daemon";
 import { GrantStore, NEVER_LIST, type AppIdentity } from "./grants";
 import { createResolver } from "./identity";
-import { releaseLock, takeLock } from "./lock";
+import { endedWithoutStop, releaseLock, takeLock } from "./lock";
 import { McpClient, type ToolResult } from "./mcp";
 import {
   connect,
@@ -61,7 +67,14 @@ import {
   type ShutdownAfter,
 } from "./shutdown";
 import { createTray, trayStatus, type TrayState } from "./tray";
-import { SUPERVISED_FLAG, supervise, superviseMode } from "./supervise";
+import {
+  childArgs,
+  quietStart,
+  RESTART_FLAG,
+  SUPERVISED_FLAG,
+  supervise,
+  superviseMode,
+} from "./supervise";
 import { createUiRunner, showLog, showMessage } from "./ui-runner";
 import { CHECK_EVERY_MS, createUpdater, siblingPath } from "./update";
 import type { CompanionTarget } from "../shared/computer-protocol";
@@ -101,12 +114,39 @@ const say = (text: string) =>
 // log in the companion's menu).
 const writeLog = activityLog(logPath);
 // Local time, as the member reads it ("2026-11-29 15:04:05").
-const stamp = () => new Date().toLocaleString("sv-SE");
+const stamp = (at = new Date()) => at.toLocaleString("sv-SE");
 const log = (line: string) => {
   const entry = `${stamp()}  ${plainLine(line)}`;
   writeLog(entry);
   console.log(entry);
 };
+
+// The last run ended with no stop on purpose (endedWithoutStop): a Windows
+// sign-out or shutdown, a power loss, a kill or a crash. Nothing could log
+// that end, so the next start does, with the time of the last log line.
+// Called before this process writes a line.
+function logEndWithoutStop(): void {
+  let last: string | undefined;
+  try {
+    last = stamp(statSync(logPath).mtime);
+  } catch {
+    // no log yet
+  }
+  log(
+    last
+      ? `The companion's last run ended after ${last} (a sign-out, a shutdown or a crash).`
+      : "The companion's last run ended with no log line (a sign-out, a shutdown or a crash).",
+  );
+}
+
+// An error no code catches: logged, then a non-zero exit, so the watchdog or
+// launchd starts the companion again.
+function crashed(error: unknown): never {
+  log(
+    `The companion stopped on an error: ${error instanceof Error ? error.message : String(error)}`,
+  );
+  process.exit(1);
+}
 
 type Config = { origin: string; credential: string };
 
@@ -171,6 +211,7 @@ const platform = createPlatform({
   launchAgents: join(homedir(), "Library", "LaunchAgents"),
   execPath: process.execPath,
   run,
+  log,
 });
 
 // The running companion passes its own store, so its memory is cleared
@@ -267,9 +308,15 @@ async function main(): Promise<void> {
       execPath: process.execPath,
     })
   ) {
+    // The scheduled task's check: go on only after a run that ended with no
+    // stop, on a paired computer. Silent otherwise.
+    const ended = endedWithoutStop(home);
+    if (process.argv.includes(RESTART_FLAG) && !(ended && readConfig()))
+      process.exit(0);
+    if (ended) logEndWithoutStop();
     await supervise({
       start: () =>
-        Bun.spawn([process.execPath, SUPERVISED_FLAG], {
+        Bun.spawn([process.execPath, ...childArgs(process.argv)], {
           stdin: "ignore",
           stdout: "ignore",
           stderr: "ignore",
@@ -301,6 +348,8 @@ async function main(): Promise<void> {
     return;
   }
   process.title = "Isomux companion";
+  process.on("uncaughtException", crashed);
+  process.on("unhandledRejection", crashed);
   if (process.argv.includes("--unpair")) {
     await unpairCommand({
       platform: process.platform,
@@ -321,7 +370,12 @@ async function main(): Promise<void> {
     });
     return;
   }
+  // The watchdog has logged it already (Windows).
+  if (!process.argv.includes(SUPERVISED_FLAG) && endedWithoutStop(home))
+    logEndWithoutStop();
   if (!(await takeLock(home, { log }))) {
+    // The Run entry's or the scheduled task's start: nothing to tell.
+    if (quietStart(process.argv)) return;
     await say(
       windows
         ? "The Isomux companion is already running on this computer. Its icon is in the notification area of the taskbar."
@@ -661,7 +715,10 @@ if (import.meta.main) {
     log(message);
     if (stopWith) await stopWith(message);
     await say(message);
-    // Told: exit 0, as every stop the companion makes (shutdown).
+    // Told: exit 0, as every stop the companion makes (shutdown), which
+    // frees the lock: a lock left behind reads as a run that ended with no
+    // stop, and the scheduled task would start it again.
+    releaseLock(home);
     process.exit(0);
   });
 }

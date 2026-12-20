@@ -2,7 +2,7 @@
   "sources": [
     {
       "path": "companion/lock.ts",
-      "file": "2c0aa9878bb60111a9ef34c27e467f816f1ff07d865f3975d9212613db9ee61b"
+      "file": "181d66925c832edf6c8651f639d5d4bbbb0fa2a2f400552d502ba18910619191"
     },
     {
       "path": "companion/grants.ts",
@@ -22,7 +22,7 @@
     },
     {
       "path": "companion/supervise.ts",
-      "file": "7a2682b3b267d7907220bd67bb7ccfdf0427f9a7bdac155b38bef89f41a3540c"
+      "file": "6b910d66a22dae01e1024d1122f1720588561d11b7bc0a058c60071a6d8523c9"
     },
     {
       "path": "companion/office.ts",
@@ -33,7 +33,7 @@
     {
       "path": "companion/main.ts",
       "symbols": {
-        "main": "6810e4b7e38e9102cbf0bc71c2f37ddeaaa908bd9c85f9711d55539dcac16405"
+        "main": "4b35090d1be95c4dd4967fb92f479e64c00476a75bb5cbcce86190849f9e7116"
       }
     },
     {

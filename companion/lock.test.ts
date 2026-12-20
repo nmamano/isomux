@@ -16,6 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  endedWithoutStop,
   HANDOVER_FILE,
   LOCK_FILE,
   releaseLock,
@@ -283,4 +284,59 @@ test("many starts at the same moment: exactly one runs", async () => {
   const runs = results.filter((r) => r.took);
   expect(runs).toHaveLength(1);
   expect(readFileSync(join(dir, LOCK_FILE), "utf8")).toBe(String(runs[0]?.pid));
+});
+
+// The next start's view of the last run (task d6bc1f48): every stop on
+// purpose removes LOCK_FILE, so a LOCK_FILE left with a pid that does not run
+// means the last run ended with no stop (a kill, a crash of the watchdog with
+// its child, a power loss). Windows' scheduled task starts the companion
+// again only then, and the next start logs it.
+test("endedWithoutStop: a companion killed while it held the lock, and nothing else", async () => {
+  // Never ran here, or stopped on purpose (releaseLock).
+  const never = fresh();
+  expect(endedWithoutStop(never)).toBe(false);
+  const stopped = fresh();
+  expect(await takeLock(stopped)).toBe(true);
+  releaseLock(stopped);
+  expect(endedWithoutStop(stopped)).toBe(false);
+
+  // Runs now.
+  const dir = fresh();
+  const holder = await startHolder(dir);
+  expect(holder.took).toBe(true);
+  expect(endedWithoutStop(dir)).toBe(false);
+
+  // Killed: its pid is left in LOCK_FILE.
+  holder.child.kill("SIGKILL");
+  await holder.child.exited;
+  expect(readFileSync(join(dir, LOCK_FILE), "utf8")).toBe(String(holder.pid));
+  expect(endedWithoutStop(dir)).toBe(true);
+  // Reading does not change it: the scheduled task asks every few minutes.
+  expect(endedWithoutStop(dir)).toBe(true);
+  expect(readFileSync(join(dir, LOCK_FILE), "utf8")).toBe(String(holder.pid));
+});
+
+test("endedWithoutStop: an update's hand-over counts as a stop while it is fresh, and only for the pid it names", async () => {
+  const dir = fresh();
+  // The old companion of an update: it names itself, then exits.
+  const old = await startHolder(dir, ["--handover", "--exit-after", "0"]);
+  expect(old.took).toBe(true);
+  expect(await old.child.exited).toBe(0);
+  expect(readFileSync(join(dir, LOCK_FILE), "utf8")).toBe(String(old.pid));
+  expect(readFileSync(join(dir, HANDOVER_FILE), "utf8").trim()).toBe(
+    String(old.pid),
+  );
+  const written = statSync(join(dir, HANDOVER_FILE)).mtimeMs;
+  // The new version is starting: not a run to start again.
+  expect(
+    endedWithoutStop(dir, { staleMs: 60_000, now: () => written + 59_000 }),
+  ).toBe(false);
+  // The new version never started (a failed update): start it again.
+  expect(
+    endedWithoutStop(dir, { staleMs: 60_000, now: () => written + 61_000 }),
+  ).toBe(true);
+
+  // A fresh hand-over of another process does not cover this one.
+  writeHandover(dir, await deadPid());
+  expect(endedWithoutStop(dir)).toBe(true);
 });

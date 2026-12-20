@@ -11,13 +11,16 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { driverPath } from "./driver";
 import { LOCK_FILE } from "./lock";
+import { RESTART_FLAG, SIGN_IN_FLAG, SUPERVISED_FLAG } from "./supervise";
 import { companionHome, createPlatform } from "./platform";
 import { siblingPath } from "./update";
 
@@ -48,13 +51,29 @@ function paired(driver: string) {
   return { user, home };
 }
 
-function start(user: string) {
-  return Bun.spawn([process.execPath, MAIN], {
-    env: { HOME: user, PATH: process.env.PATH ?? "/usr/bin:/bin" },
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
+function start(
+  user: string,
+  o: {
+    args?: string[];
+    env?: Record<string, string>;
+    preload?: string;
+    stdin?: "ignore" | Blob;
+  } = {},
+) {
+  return Bun.spawn(
+    [
+      process.execPath,
+      ...(o.preload ? ["--preload", o.preload] : []),
+      MAIN,
+      ...(o.args ?? []),
+    ],
+    {
+      env: { HOME: user, PATH: process.env.PATH ?? "/usr/bin:/bin", ...o.env },
+      stdin: o.stdin ?? "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
 }
 
 // A driver that answers MCP, so the companion runs on to the office. It
@@ -160,5 +179,168 @@ test.skipIf(!linux)(
     // Precondition: the .old was still there to fail on.
     expect(existsSync(join(old, "held"))).toBe(true);
     expect(reached).toBe(true);
+  },
+);
+
+// Task d6bc1f48: every exit 0 is a stop on purpose and removes LOCK_FILE, so
+// a LOCK_FILE left behind tells the next start (and Windows' scheduled task,
+// which starts the companion again only then) that the last run ended with
+// no stop. An error the companion tells the member before it can stop in
+// order must not leave it: the task would start it again, and show the same
+// dialog, every few minutes.
+test.skipIf(!linux)(
+  "an error after the lock and before the ordered stop frees the lock",
+  async () => {
+    const user = join(root, String(++n));
+    const home = companionHome("linux", {}, user);
+    mkdirSync(home, { recursive: true });
+    // Not paired: the companion asks for a key (stdin on Linux), then
+    // clears the grants, which fails: grants.json.tmp cannot be written.
+    mkdirSync(join(home, "grants.json.tmp"));
+    const child = start(user, {
+      stdin: new Blob(["http://127.0.0.1:9#abc\n"]),
+    });
+    const code = await child.exited;
+    const out = await new Response(child.stdout).text();
+    // Precondition: it took the key and failed on the grants, in main's own
+    // error path.
+    expect(out).toContain("EISDIR");
+    expect(code).toBe(0);
+    expect(existsSync(join(home, LOCK_FILE))).toBe(false);
+  },
+);
+
+// The last log line's time, as the activity log writes times (the
+// companion runs with TZ=UTC).
+const LAST_LINE = new Date(Date.UTC(2026, 0, 2, 3, 4, 5));
+const LAST_LINE_TEXT = "2026-01-02 03:04:05";
+
+// A paired companion whose last run was killed: LOCK_FILE names a pid that
+// does not run, and the activity log was last written at LAST_LINE.
+async function killedBefore() {
+  const c = paired(MCP_DRIVER);
+  const gone = Bun.spawn(["true"]);
+  await gone.exited;
+  writeFileSync(join(c.home, LOCK_FILE), String(gone.pid));
+  const logFile = join(c.home, "activity.log");
+  writeFileSync(logFile, "an earlier line\n");
+  utimesSync(logFile, LAST_LINE, LAST_LINE);
+  return { ...c, logFile };
+}
+
+// Runs the companion until its driver is up, then quits it (SIGTERM, a stop
+// that frees the lock).
+async function runOnce(
+  c: { user: string; home: string },
+  args: string[] = [],
+): Promise<void> {
+  const ready = driverPath(c.home, "linux") + "-ready";
+  rmSync(ready, { force: true });
+  const child = start(c.user, { args, env: { TZ: "UTC" } });
+  const reached = await until(() => existsSync(ready), 4000);
+  child.kill("SIGTERM");
+  expect(await child.exited).toBe(0);
+  expect(reached).toBe(true);
+  expect(existsSync(join(c.home, LOCK_FILE))).toBe(false);
+}
+
+const linesWith = (file: string, text: string) =>
+  readFileSync(file, "utf8")
+    .split("\n")
+    .filter((line) => line.includes(text)).length;
+
+test.skipIf(!linux)(
+  "a start after a run that ended with no stop logs it once, with the time of the last log line",
+  async () => {
+    const c = await killedBefore();
+    await runOnce(c);
+    expect(linesWith(c.logFile, LAST_LINE_TEXT)).toBe(1);
+    // The last run stopped in order: the next start logs nothing of the
+    // kind.
+    utimesSync(c.logFile, LAST_LINE, LAST_LINE);
+    await runOnce(c);
+    expect(linesWith(c.logFile, LAST_LINE_TEXT)).toBe(1);
+  },
+);
+
+test.skipIf(!linux)(
+  "a child of the watchdog does not log it: the watchdog has logged the end already",
+  async () => {
+    const c = await killedBefore();
+    await runOnce(c, [SUPERVISED_FLAG]);
+    expect(linesWith(c.logFile, LAST_LINE_TEXT)).toBe(0);
+    // Precondition: the run wrote to the log.
+    expect(readFileSync(c.logFile, "utf8").split("\n").length).toBeGreaterThan(
+      2,
+    );
+  },
+);
+
+const holderScript = join(import.meta.dir, "test-fixtures", "lock-holder.ts");
+
+test.skipIf(!linux)(
+  "the Run entry's and the scheduled task's starts say nothing when a companion runs; a start by hand says so",
+  async () => {
+    const c = paired(MCP_DRIVER);
+    const holder = Bun.spawn([process.execPath, holderScript, c.home], {
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "inherit",
+    });
+    try {
+      const reader = holder.stdout.getReader();
+      const first = await reader.read();
+      expect(new TextDecoder().decode(first.value)).toContain('"took":true');
+      const logFile = join(c.home, "activity.log");
+      for (const flag of [SIGN_IN_FLAG, RESTART_FLAG]) {
+        const child = start(c.user, { args: [flag] });
+        expect(await child.exited).toBe(0);
+        expect(await new Response(child.stdout).text()).toBe("");
+        expect(existsSync(logFile)).toBe(false);
+      }
+      // A double-click: the member is told it already runs.
+      const byHand = start(c.user);
+      expect(await byHand.exited).toBe(0);
+      expect((await new Response(byHand.stdout).text()).trim()).not.toBe("");
+      // The holder still runs and holds the lock.
+      expect(readFileSync(join(c.home, LOCK_FILE), "utf8")).toBe(
+        String(holder.pid),
+      );
+    } finally {
+      holder.kill();
+      await holder.exited;
+    }
+  },
+);
+
+// An error no code catches (a throw in a callback, a rejection with no
+// handler): Bun printed it to stderr, which the Windows watchdog drops. The
+// companion logs it and exits non-zero, so the watchdog or launchd starts it
+// again.
+test.skipIf(!linux)(
+  "an uncaught error or unhandled rejection is logged and exits non-zero",
+  async () => {
+    for (const kind of ["throw", "reject"]) {
+      const c = paired(MCP_DRIVER);
+      const token = `crash-${kind}-${crypto.randomUUID()}`;
+      const child = start(c.user, {
+        preload: join(import.meta.dir, "test-fixtures", "crash-after-ready.ts"),
+        env: {
+          CRASH_AFTER: driverPath(c.home, "linux") + "-ready",
+          CRASH_KIND: kind,
+          CRASH_TOKEN: token,
+        },
+      });
+      const code = await Promise.race([
+        child.exited,
+        Bun.sleep(2000).then(() => "timeout" as const),
+      ]);
+      if (code === "timeout") child.kill("SIGKILL");
+      // Precondition: the companion reached its driver before the error.
+      expect(existsSync(driverPath(c.home, "linux") + "-ready")).toBe(true);
+      expect(code).not.toBe("timeout");
+      expect(code).not.toBe(0);
+      expect(linesWith(join(c.home, "activity.log"), token)).toBe(1);
+    }
   },
 );

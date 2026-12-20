@@ -275,6 +275,31 @@ function releaseOs(osPath: string): void {
   release?.();
 }
 
+// True when the last companion in `dir` ended with no stop on purpose: every
+// such stop removes LOCK_FILE (releaseLock), so LOCK_FILE names a pid that
+// does not run, and no fresh hand-over names that pid (an update keeps
+// LOCK_FILE for its successor).
+export function endedWithoutStop(
+  dir: string,
+  options: { staleMs?: number; now?: () => number } = {},
+): boolean {
+  const staleMs = options.staleMs ?? HANDOVER_STALE_MS;
+  const now = options.now ?? Date.now;
+  const holder = readPid(join(dir, LOCK_FILE));
+  if (holder === undefined || alive(holder)) return false;
+  const handoverPath = join(dir, HANDOVER_FILE);
+  try {
+    if (
+      now() - statSync(handoverPath).mtimeMs <= staleMs &&
+      readPid(handoverPath) === holder
+    )
+      return false;
+  } catch {
+    // no hand-over
+  }
+  return true;
+}
+
 // Frees the lock in `dir`. LOCK_FILE goes first, and only when it names this
 // process: freed first, the OS lock could pass to a new companion that writes
 // its pid before this removal deletes it.

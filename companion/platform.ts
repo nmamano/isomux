@@ -21,7 +21,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { ICON_PNG_BASE64 } from "./icon";
 import { COMPANION_AUMID } from "./ui-runner";
-import { REG } from "./windows-system";
+import { REG, systemProgram } from "./windows-system";
 
 export const LAUNCH_AGENT_LABEL = "com.isomux.companion";
 
@@ -35,6 +35,8 @@ export interface PlatformDeps {
   execPath: string;
   // Runs a system command; resolves to its exit code.
   run(cmd: string[]): Promise<number>;
+  // The activity log, for a step that failed but does not stop the start.
+  log?(line: string): void;
 }
 
 export interface Platform {
@@ -119,6 +121,65 @@ export function launchAgentPlist(exe: string): string {
 `;
 }
 
+// Windows: the Task Scheduler task that starts the companion again when its
+// last run ended with no stop (the watchdog went with it), every
+// RESTART_EVERY_MINUTES while the member is signed in.
+export const RESTART_TASK_NAME = "Isomux companion";
+// The flags of the Run entry's start and the task's start (supervise.ts).
+export const SIGN_IN_FLAG = "--sign-in";
+export const RESTART_FLAG = "--restart";
+export const RESTART_EVERY_MINUTES = 5;
+
+// The task's XML for schtasks /Create /XML: runs `exe --restart`.
+// InteractiveToken: only while the member is signed in, in their session (the
+// icon and the dialogs need it), with no stored password and no admin right
+// (schtasks needs admin for a sign-in trigger, so the Run entry stays).
+// IgnoreNew: no second check while a companion the task started runs.
+// ExecutionTimeLimit PT0S: the default 72 h would end that companion.
+// Priority 4: the default 7 runs it below normal priority. StartBoundary is
+// fixed in the past, so the checks run on a 5-minute grid from it.
+export function restartTaskXml(exe: string): string {
+  return `<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>Starts the Isomux companion again if it stopped unexpectedly.</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <TimeTrigger>
+      <StartBoundary>2026-01-01T00:00:00</StartBoundary>
+      <Repetition>
+        <Interval>PT${RESTART_EVERY_MINUTES}M</Interval>
+      </Repetition>
+      <Enabled>true</Enabled>
+    </TimeTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <StartWhenAvailable>false</StartWhenAvailable>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>4</Priority>
+    <Enabled>true</Enabled>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>${xml(exe)}</Command>
+      <Arguments>${RESTART_FLAG}</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+`;
+}
+
+const SCHTASKS = () => systemProgram("schtasks.exe");
+
 // bun itself in development: nothing to install.
 export const isBun = (execPath: string) => /[\\/]bun(\.exe)?$/i.test(execPath);
 
@@ -190,6 +251,40 @@ export function createPlatform(deps: PlatformDeps): Platform {
   }
   if (deps.platform === "win32") {
     const installedExe = join(deps.home, EXE_NAME.win32);
+    // The scheduled task, created over any older one (the path may have
+    // changed). schtasks reads the XML from a UTF-16 LE file with a BOM. A
+    // failure leaves the watchdog and the Run entry, so the start goes on.
+    const registerRestartTask = async (exe: string) => {
+      const file = join(deps.home, "restart-task.xml");
+      let result: string | undefined;
+      try {
+        writeFileSync(
+          file,
+          Buffer.concat([
+            Buffer.from([0xff, 0xfe]),
+            Buffer.from(restartTaskXml(exe).replace(/\n/g, "\r\n"), "utf16le"),
+          ]),
+        );
+        const code = await deps.run([
+          SCHTASKS(),
+          "/Create",
+          "/TN",
+          RESTART_TASK_NAME,
+          "/XML",
+          file,
+          "/F",
+        ]);
+        if (code !== 0) result = `exit code ${code}`;
+      } catch (error) {
+        result = (error as Error).message;
+      } finally {
+        rmSync(file, { force: true });
+      }
+      if (result)
+        deps.log?.(
+          `Could not create the scheduled task that starts the companion again after a crash (${result}).`,
+        );
+    };
     return {
       installedExe,
       async install() {
@@ -205,9 +300,10 @@ export function createPlatform(deps: PlatformDeps): Platform {
           "/t",
           "REG_SZ",
           "/d",
-          `"${installedExe}"`,
+          `"${installedExe}" ${SIGN_IN_FLAG}`,
           "/f",
         ]);
+        await registerRestartTask(installedExe);
         // The name and icon are cosmetic: a failed write never stops the
         // companion (the shell may hold the icon open).
         const icon = join(deps.home, "isomux.png");
@@ -238,6 +334,7 @@ export function createPlatform(deps: PlatformDeps): Platform {
       },
       async uninstall() {
         await deps.run([REG(), "delete", RUN_KEY, "/v", RUN_VALUE, "/f"]);
+        await deps.run([SCHTASKS(), "/Delete", "/TN", RESTART_TASK_NAME, "/F"]);
         await deps.run([REG(), "delete", AUMID_KEY, "/f"]);
       },
     };

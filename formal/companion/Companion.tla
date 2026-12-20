@@ -46,7 +46,9 @@ CONSTANTS
     MaxCalls,      \* calls the agent sends in all
     MaxLogins,     \* sign-ins after the first
     MaxStarts,     \* starts by the member (a double-click, Finder)
-    MaxCrashes,    \* non-zero deaths of a companion
+    MaxCrashes,    \* non-zero deaths of a companion (or of a watchdog with it)
+    MaxChecks,     \* Windows: the scheduled task's checks that start one
+    KillTreeOn,    \* Windows: a watchdog may die with its child (KillTree)
     MaxCodes,      \* pairing keys the member makes
     MaxUpdates,    \* update attempts in all
     MaxRevokes,    \* unpairs in Integrations
@@ -58,6 +60,7 @@ CONSTANTS
     FifoSocket     \* A4: the socket keeps the order of frames
 
 ASSUME Platform \in {"win", "mac"}
+ASSUME KillTreeOn \in BOOLEAN
 \* The model keeps the lock and the hand-over as two files.
 ASSUME LOCK_FILE # HANDOVER_FILE
 \* The menu picks the model takes ("open-log" changes nothing it holds).
@@ -130,7 +133,7 @@ VARIABLES
     ocred,       \* Procs -> the credential of the office's socket
     outbox,      \* Procs -> frames from the companion to the office
     \* bounds
-    nCalls, nLogins, nStarts, nCrashes, nUpdates, nRevokes,
+    nCalls, nLogins, nStarts, nChecks, nCrashes, nUpdates, nRevokes,
     \* ghosts: the member's requests and what happened after them
     memberAlways,  \* apps the member allowed always since the last unpair
     reqClick,      \* the member clicked Stop or Unpair (or ran --unpair)
@@ -152,7 +155,7 @@ VARIABLES
 
 vars == <<P, nProcs, lockFile, handover, configFile, grantsFile, installed,
           runEntry, jobLoaded, jobProc, creds, nCreds, codeLive, nCodes,
-          osock, ocred, outbox, nCalls, nLogins, nStarts, nCrashes,
+          osock, ocred, outbox, nCalls, nLogins, nStarts, nChecks, nCrashes,
           nUpdates, nRevokes, memberAlways, reqClick, reqHandled,
           crashAfterReq, unpairPending, revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit,
           badGrant, badPair, wit>>
@@ -172,7 +175,7 @@ Init ==
     /\ osock = [p \in Procs |-> "none"]
     /\ ocred = [p \in Procs |-> 0]
     /\ outbox = [p \in Procs |-> <<>>]
-    /\ nCalls = 0 /\ nLogins = 0 /\ nStarts = 0 /\ nCrashes = 0
+    /\ nCalls = 0 /\ nLogins = 0 /\ nStarts = 0 /\ nChecks = 0 /\ nCrashes = 0
     /\ nUpdates = 0 /\ nRevokes = 0
     \* The grants on disk at the start are the member's own.
     /\ memberAlways = grantsFile
@@ -291,7 +294,7 @@ Login ==
             /\ jobLoaded' = TRUE /\ jobProc' = NewId
     /\ UNCHANGED <<lockFile, handover, configFile, grantsFile, installed,
                    runEntry, creds, nCreds, codeLive, nCodes, osock, ocred,
-                   outbox, nCalls, nStarts, nCrashes, nUpdates, nRevokes,
+                   outbox, nCalls, nStarts, nChecks, nCrashes, nUpdates, nRevokes,
                    memberAlways, unpairPending, revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit,
                    badGrant, badPair, wit>>
 
@@ -309,7 +312,7 @@ MemberStart ==
                    runEntry, jobLoaded, jobProc, creds, nCreds, codeLive,
                    nCodes, osock, ocred, outbox, nCalls, nLogins, nCrashes,
                    nUpdates, nRevokes, memberAlways, unpairPending, revoked,
-                   badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
+                   badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit, nChecks>>
 
 \* The member picks Stop agent use or Unpair in the menu of a visible icon.
 \* The helper prints the pick; the companion reads it at an await
@@ -324,7 +327,7 @@ Click(p, c) ==
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
-                   nStarts, nCrashes, nUpdates, nRevokes, memberAlways,
+                   nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
                    reqHandled, crashAfterReq, unpairPending, revoked,
                    badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
 
@@ -337,7 +340,7 @@ Answer(p, a, ans) ==
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
-                   nStarts, nCrashes, nUpdates, nRevokes, reqClick,
+                   nStarts, nChecks, nCrashes, nUpdates, nRevokes, reqClick,
                    reqHandled, crashAfterReq, unpairPending, revoked,
                    badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
 
@@ -348,7 +351,7 @@ IssueCode ==
     /\ codeLive' = nCodes + 1
     /\ UNCHANGED <<P, nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
-                   osock, ocred, outbox, nCalls, nLogins, nStarts, nCrashes,
+                   osock, ocred, outbox, nCalls, nLogins, nStarts, nChecks, nCrashes,
                    nUpdates, nRevokes, memberAlways, reqClick, reqHandled,
                    crashAfterReq, unpairPending, revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq,
                    badAdmit, badGrant, badPair, wit>>
@@ -359,7 +362,7 @@ ExpireCode ==
     /\ codeLive' = None
     /\ UNCHANGED <<P, nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
-                   nCodes, osock, ocred, outbox, nCalls, nLogins, nStarts,
+                   nCodes, osock, ocred, outbox, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
                    reqHandled, crashAfterReq, unpairPending, revoked,
                    badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
@@ -386,7 +389,7 @@ Revoke(c) ==
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, nCreds,
                    codeLive, nCodes, ocred, outbox, nCalls, nLogins,
-                   nStarts, nCrashes, nUpdates, reqClick, reqHandled,
+                   nStarts, nChecks, nCrashes, nUpdates, reqClick, reqHandled,
                    crashAfterReq, unpairPending, badStart, badStrict, badUnpair, badAdmit,
                    badGrant, badPair, wit>>
 
@@ -407,7 +410,7 @@ CliStart ==
                    nCodes, osock, ocred, outbox, nCalls, nLogins, nCrashes,
                    nUpdates, nRevokes, memberAlways, reqClick, reqHandled,
                    crashAfterReq, unpairPending, revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq,
-                   badAdmit, badGrant, badPair, wit>>
+                   badAdmit, badGrant, badPair, wit, nChecks>>
 
 -----------------------------------------------------------------------------
 (* The office (server/computer-service.ts, computer-store.ts,              *)
@@ -425,7 +428,7 @@ OfficeCall(p, a) ==
                 Append(@, Frame("call", [a |-> a, n |-> reqN]))]
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
-                   codeLive, nCodes, osock, ocred, outbox, nLogins, nStarts,
+                   codeLive, nCodes, osock, ocred, outbox, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
                    reqHandled, crashAfterReq, unpairPending, revoked,
                    badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
@@ -486,7 +489,7 @@ OfficeHello(p) ==
                                 badPair, wit>>
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, nCodes, nCalls,
-                   nLogins, nStarts, nCrashes, nUpdates, nRevokes,
+                   nLogins, nStarts, nChecks, nCrashes, nUpdates, nRevokes,
                    memberAlways, reqClick, reqHandled, crashAfterReq,
                    unpairPending, badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant>>
 
@@ -514,7 +517,7 @@ OfficeUnpair(p) ==
        ELSE UNCHANGED <<creds, revoked, osock, P>>
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, nCreds,
-                   codeLive, nCodes, ocred, nCalls, nLogins, nStarts,
+                   codeLive, nCodes, ocred, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
                    reqHandled, crashAfterReq, unpairPending, badStart, badStrict, badUnpair, reqN, alwaysAtReq,
                    badAdmit, badGrant, badPair, wit>>
@@ -536,7 +539,7 @@ Lk1(p) ==
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
-                   nStarts, nCrashes, nUpdates, nRevokes, memberAlways,
+                   nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
                    reqClick, reqHandled, crashAfterReq, unpairPending,
                    revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
 
@@ -550,7 +553,7 @@ LkWait(p) ==
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
-                   nStarts, nCrashes, nUpdates, nRevokes, memberAlways,
+                   nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
                    reqClick, reqHandled, crashAfterReq, unpairPending,
                    revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
 
@@ -560,7 +563,7 @@ LkRm(p) ==
     /\ P' = [P EXCEPT ![p].main = "lkx"]
     /\ UNCHANGED <<nProcs, lockFile, configFile, grantsFile, installed,
                    runEntry, jobLoaded, jobProc, creds, nCreds, codeLive,
-                   nCodes, osock, ocred, outbox, nCalls, nLogins, nStarts,
+                   nCodes, osock, ocred, outbox, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
                    reqHandled, crashAfterReq, unpairPending, revoked,
                    badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
@@ -584,7 +587,7 @@ LkX(p) ==
        ELSE Held(p)
     /\ UNCHANGED <<nProcs, handover, configFile, grantsFile, installed,
                    runEntry, jobLoaded, jobProc, creds, nCreds, codeLive,
-                   nCodes, osock, ocred, outbox, nCalls, nLogins, nStarts,
+                   nCodes, osock, ocred, outbox, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
                    reqHandled, crashAfterReq, unpairPending, revoked,
                    badAdmit, badGrant, badPair>>
@@ -608,7 +611,7 @@ LkFail(p) ==
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, ocred, outbox, nCalls, nLogins,
-                   nStarts, nCrashes, nUpdates, nRevokes, memberAlways,
+                   nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
                    reqClick, reqHandled, crashAfterReq, revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq,
                    badAdmit, badGrant, badPair, wit>>
 
@@ -623,7 +626,7 @@ Setup(p) ==
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
-                   nStarts, nCrashes, nUpdates, nRevokes, memberAlways,
+                   nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
                    reqClick, reqHandled, crashAfterReq, unpairPending,
                    revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
 
@@ -643,7 +646,7 @@ PairDialog(p) ==
           /\ UNCHANGED <<reqClick, reqHandled, crashAfterReq>>
     /\ UNCHANGED <<nProcs, handover, configFile, grantsFile, installed,
                    runEntry, jobLoaded, jobProc, creds, nCreds, codeLive,
-                   nCodes, ocred, outbox, nCalls, nLogins, nStarts,
+                   nCodes, ocred, outbox, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, memberAlways, revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit,
                    badGrant, badPair, wit>>
 
@@ -655,7 +658,7 @@ Install(p) ==
     /\ P' = [P EXCEPT ![p].main = "ens", ![p].tray = "up"]
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, jobLoaded, jobProc, creds, nCreds, codeLive,
-                   nCodes, osock, ocred, outbox, nCalls, nLogins, nStarts,
+                   nCodes, osock, ocred, outbox, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
                    reqHandled, crashAfterReq, unpairPending, revoked,
                    badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
@@ -670,7 +673,7 @@ Ensure(p) ==
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
-                   nStarts, nCrashes, nUpdates, nRevokes, memberAlways,
+                   nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
                    reqClick, reqHandled, crashAfterReq, unpairPending,
                    revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
 
@@ -683,7 +686,7 @@ DriverUp(p) ==
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
-                   nStarts, nCrashes, nUpdates, nRevokes, memberAlways,
+                   nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
                    reqClick, reqHandled, crashAfterReq, unpairPending,
                    revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
 
@@ -703,7 +706,7 @@ DriverUpConnect(p) ==
           /\ badStrict' = (badStrict \/ (reqClick /\ back))
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
-                   codeLive, nCodes, ocred, nCalls, nLogins, nStarts,
+                   codeLive, nCodes, ocred, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
                    reqHandled, crashAfterReq, unpairPending, revoked,
                    badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
@@ -716,7 +719,7 @@ Redial(p) ==
     /\ outbox' = [outbox EXCEPT ![p] = <<Frame("hello", P[p].auth)>>]
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
-                   codeLive, nCodes, ocred, nCalls, nLogins, nStarts,
+                   codeLive, nCodes, ocred, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
                    reqHandled, crashAfterReq, unpairPending, revoked,
                    badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
@@ -733,7 +736,7 @@ MainDone(p) ==
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
-                   nStarts, nCrashes, nUpdates, nRevokes, memberAlways,
+                   nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
                    reqClick, reqHandled, crashAfterReq, unpairPending,
                    revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
 
@@ -766,7 +769,7 @@ HandleClick(p, c) ==
                         ELSE unpairPending
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
-                   codeLive, nCodes, ocred, nCalls, nLogins, nStarts,
+                   codeLive, nCodes, ocred, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, reqClick, crashAfterReq,
                    revoked, badStart, badStrict, badUnpair, badAdmit, badGrant, badPair, wit>>
 
@@ -839,7 +842,7 @@ HandleFrame(p) ==
                              unpairPending, badAdmit, wit>>
     /\ UNCHANGED <<nProcs, lockFile, handover, installed, runEntry,
                    jobLoaded, jobProc, creds, nCreds, codeLive, nCodes,
-                   ocred, outbox, nCalls, nLogins, nStarts, nCrashes,
+                   ocred, outbox, nCalls, nLogins, nStarts, nChecks, nCrashes,
                    nUpdates, nRevokes, reqClick, reqHandled, crashAfterReq,
                    revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq, badGrant, badPair>>
 
@@ -853,7 +856,7 @@ Refused2(p) ==
     /\ osock' = [osock EXCEPT ![p] = "closed"]
     /\ UNCHANGED <<nProcs, lockFile, handover, installed, runEntry,
                    jobLoaded, jobProc, creds, nCreds, codeLive, nCodes,
-                   ocred, outbox, nCalls, nLogins, nStarts, nCrashes,
+                   ocred, outbox, nCalls, nLogins, nStarts, nChecks, nCrashes,
                    nUpdates, nRevokes, memberAlways, reqClick, reqHandled,
                    crashAfterReq, unpairPending, revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq,
                    badAdmit, badGrant, badPair, wit>>
@@ -866,7 +869,7 @@ UnpairTimeout(p) ==
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, ocred, outbox, nCalls, nLogins,
-                   nStarts, nCrashes, nUpdates, nRevokes, memberAlways,
+                   nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
                    reqClick, reqHandled, crashAfterReq, unpairPending,
                    revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
 
@@ -890,7 +893,7 @@ CallDecide(p) ==
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
-                   nStarts, nCrashes, nUpdates, nRevokes, memberAlways,
+                   nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
                    reqClick, reqHandled, crashAfterReq, unpairPending,
                    revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
 
@@ -905,7 +908,7 @@ CallUnanswered(p) ==
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
-                   nStarts, nCrashes, nUpdates, nRevokes, memberAlways,
+                   nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
                    reqClick, reqHandled, crashAfterReq, unpairPending,
                    revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
 
@@ -931,7 +934,7 @@ PromptThen(p, a) ==
                            ELSE grantsFile
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, installed,
                    runEntry, jobLoaded, jobProc, creds, nCreds, codeLive,
-                   nCodes, osock, ocred, outbox, nCalls, nLogins, nStarts,
+                   nCodes, osock, ocred, outbox, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
                    reqHandled, crashAfterReq, unpairPending, revoked,
                    badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
@@ -950,7 +953,7 @@ CallAct(p) ==
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
-                   nStarts, nCrashes, nUpdates, nRevokes, memberAlways,
+                   nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
                    reqClick, reqHandled, crashAfterReq, unpairPending,
                    revoked, badStart, badPair>>
     /\ UNCHANGED <<badUnpair, reqN, alwaysAtReq>>
@@ -983,7 +986,7 @@ SdUnpw(p) ==
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, ocred, outbox, nCalls, nLogins,
-                   nStarts, nCrashes, nUpdates, nRevokes, memberAlways,
+                   nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
                    reqClick, reqHandled, crashAfterReq, unpairPending,
                    revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
 
@@ -997,7 +1000,7 @@ SdDrv(p) ==
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
-                   nStarts, nCrashes, nUpdates, nRevokes, memberAlways,
+                   nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
                    reqClick, reqHandled, crashAfterReq, unpairPending,
                    revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
 
@@ -1021,7 +1024,7 @@ SdTray(p) ==
             /\ UNCHANGED <<configFile, grantsFile>>
     /\ UNCHANGED <<nProcs, handover, installed, runEntry, jobLoaded,
                    jobProc, creds, nCreds, codeLive, nCodes, ocred, outbox,
-                   nCalls, nLogins, nStarts, nCrashes, nUpdates, nRevokes,
+                   nCalls, nLogins, nStarts, nChecks, nCrashes, nUpdates, nRevokes,
                    memberAlways, reqClick, reqHandled, crashAfterReq,
                    revoked, badStart, badStrict, badAdmit, badGrant, badPair, wit>>
 
@@ -1035,7 +1038,7 @@ SdU2(p) ==
                       ![p].mem = {}, ![p].sess = {}]
     /\ UNCHANGED <<nProcs, lockFile, handover, installed, runEntry,
                    jobLoaded, jobProc, creds, nCreds, codeLive, nCodes,
-                   osock, ocred, outbox, nCalls, nLogins, nStarts,
+                   osock, ocred, outbox, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
                    reqHandled, crashAfterReq, unpairPending, revoked,
                    badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
@@ -1051,7 +1054,7 @@ SdUninst(p) ==
     /\ alwaysAtReq' = {}
     /\ UNCHANGED <<nProcs, handover, configFile, grantsFile, installed,
                    jobLoaded, jobProc, creds, nCreds, codeLive, nCodes,
-                   ocred, outbox, nCalls, nLogins, nStarts, nCrashes,
+                   ocred, outbox, nCalls, nLogins, nStarts, nChecks, nCrashes,
                    nUpdates, nRevokes, memberAlways, reqClick, reqHandled,
                    crashAfterReq, revoked, badStart, badStrict, badUnpair, reqN, badAdmit, badGrant,
                    badPair>>
@@ -1063,7 +1066,7 @@ Say(p) ==
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, ocred, outbox, nCalls, nLogins,
-                   nStarts, nCrashes, nUpdates, nRevokes, memberAlways,
+                   nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
                    reqClick, reqHandled, crashAfterReq, revoked, badStart,
                    badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
 
@@ -1081,7 +1084,7 @@ UpdStart(p) ==
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
-                   nStarts, nCrashes, nRevokes, memberAlways, reqClick,
+                   nStarts, nChecks, nCrashes, nRevokes, memberAlways, reqClick,
                    reqHandled, crashAfterReq, unpairPending, revoked,
                    badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
 
@@ -1095,7 +1098,7 @@ UpdDownloaded(p) ==
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
-                   nStarts, nCrashes, nUpdates, nRevokes, memberAlways,
+                   nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
                    reqClick, reqHandled, crashAfterReq, unpairPending,
                    revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
 
@@ -1105,7 +1108,7 @@ UpdFail(p) ==
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
-                   nStarts, nCrashes, nUpdates, nRevokes, memberAlways,
+                   nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
                    reqClick, reqHandled, crashAfterReq, unpairPending,
                    revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
 
@@ -1118,7 +1121,7 @@ UpdSwap(p) ==
     /\ osock' = [osock EXCEPT ![p] = "closed"]
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    runEntry, jobLoaded, jobProc, creds, nCreds, codeLive,
-                   nCodes, ocred, outbox, nCalls, nLogins, nStarts,
+                   nCodes, ocred, outbox, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
                    reqHandled, crashAfterReq, unpairPending, revoked,
                    badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
@@ -1132,7 +1135,7 @@ UpdDriverStopped(p) ==
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
-                   nStarts, nCrashes, nUpdates, nRevokes, memberAlways,
+                   nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
                    reqClick, reqHandled, crashAfterReq, unpairPending,
                    revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
 
@@ -1144,7 +1147,7 @@ UpdTrayClosed(p) ==
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
-                   nStarts, nCrashes, nUpdates, nRevokes, memberAlways,
+                   nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
                    reqClick, reqHandled, crashAfterReq, unpairPending,
                    revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
 
@@ -1184,7 +1187,7 @@ UpdDecide(p) ==
        ELSE Spawn(p)
     /\ UNCHANGED <<lockFile, configFile, grantsFile, installed, runEntry,
                    jobLoaded, jobProc, creds, nCreds, codeLive, nCodes,
-                   osock, ocred, outbox, nCalls, nLogins, nStarts,
+                   osock, ocred, outbox, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
                    reqHandled, crashAfterReq, unpairPending, revoked,
                    badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair>>
@@ -1194,7 +1197,7 @@ UpdSpawn(p) ==
     /\ Spawn(p)
     /\ UNCHANGED <<lockFile, configFile, grantsFile, installed, runEntry,
                    jobLoaded, jobProc, creds, nCreds, codeLive, nCodes,
-                   osock, ocred, outbox, nCalls, nLogins, nStarts,
+                   osock, ocred, outbox, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
                    reqHandled, crashAfterReq, unpairPending, revoked,
                    badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair>>
@@ -1217,7 +1220,7 @@ WdStart(w) ==
             /\ UNCHANGED nProcs
     /\ UNCHANGED <<lockFile, handover, configFile, grantsFile, installed,
                    runEntry, jobLoaded, jobProc, creds, nCreds, codeLive,
-                   nCodes, ocred, outbox, nCalls, nLogins, nStarts,
+                   nCodes, ocred, outbox, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
                    reqHandled, crashAfterReq, revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq,
                    badAdmit, badGrant, badPair, wit, unpairPending>>
@@ -1238,7 +1241,7 @@ WdChildExit(w) ==
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, ocred, outbox, nCalls, nLogins,
-                   nStarts, nCrashes, nUpdates, nRevokes, memberAlways,
+                   nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
                    reqClick, reqHandled, crashAfterReq, revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq,
                    badAdmit, badGrant, badPair>>
 
@@ -1255,7 +1258,7 @@ LaunchdExit ==
             /\ UNCHANGED <<nProcs, P, wit>>
     /\ UNCHANGED <<lockFile, handover, configFile, grantsFile, installed,
                    runEntry, jobLoaded, creds, nCreds, codeLive, nCodes,
-                   osock, ocred, outbox, nCalls, nLogins, nStarts,
+                   osock, ocred, outbox, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
                    reqHandled, crashAfterReq, unpairPending, revoked,
                    badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair>>
@@ -1280,7 +1283,7 @@ ScriptRun(s) ==
                /\ UNCHANGED <<nProcs, jobProc, jobLoaded>>
     /\ UNCHANGED <<lockFile, handover, configFile, grantsFile, installed,
                    runEntry, creds, nCreds, codeLive, nCodes, osock, ocred,
-                   outbox, nCalls, nLogins, nStarts, nCrashes, nUpdates,
+                   outbox, nCalls, nLogins, nStarts, nChecks, nCrashes, nUpdates,
                    nRevokes, memberAlways, reqClick, reqHandled,
                    crashAfterReq, unpairPending, revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq,
                    badAdmit, badGrant, badPair, wit>>
@@ -1307,7 +1310,7 @@ Cli1(p) ==
             /\ UNCHANGED osock
     /\ UNCHANGED <<nProcs, handover, configFile, grantsFile, installed,
                    runEntry, jobLoaded, jobProc, creds, nCreds, codeLive,
-                   nCodes, ocred, outbox, nCalls, nLogins, nStarts,
+                   nCodes, ocred, outbox, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, crashAfterReq, revoked,
                    badStart, badStrict, badUnpair, badAdmit, badGrant, badPair>>
 
@@ -1319,7 +1322,7 @@ Cli2(p) ==
           /\ P' = [P EXCEPT ![p].main = IF first THEN "c3" ELSE "c4"]
     /\ UNCHANGED <<nProcs, lockFile, handover, installed, runEntry,
                    jobLoaded, jobProc, creds, nCreds, codeLive, nCodes,
-                   osock, ocred, outbox, nCalls, nLogins, nStarts,
+                   osock, ocred, outbox, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
                    reqHandled, crashAfterReq, unpairPending, revoked,
                    badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
@@ -1331,7 +1334,7 @@ Cli4(p) ==
     /\ ExitVars(p, TRUE)
     /\ UNCHANGED <<nProcs, handover, configFile, grantsFile, installed,
                    jobLoaded, jobProc, creds, nCreds, codeLive, nCodes,
-                   ocred, outbox, nCalls, nLogins, nStarts, nCrashes,
+                   ocred, outbox, nCalls, nLogins, nStarts, nChecks, nCrashes,
                    nUpdates, nRevokes, memberAlways, reqClick, reqHandled,
                    crashAfterReq, revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant,
                    badPair, wit>>
@@ -1353,9 +1356,63 @@ Crash(p) ==
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, ocred, outbox, nCalls, nLogins,
-                   nStarts, nUpdates, nRevokes, memberAlways, reqClick,
+                   nStarts, nChecks, nUpdates, nRevokes, memberAlways, reqClick,
                    reqHandled, revoked, badStart, badStrict, badUnpair, reqN, badAdmit, badGrant,
                    badPair, wit>>
+
+\* Windows: the watchdog dies, and its child with it (libuv starts each child
+\* in a kill-on-close job): a kill of both, a WSL restart that ends what WSL
+\* interop started, a crash of the watchdog itself. Neither logs, and
+\* nothing restarts them but the scheduled task (TaskCheck).
+KillTree(w) ==
+    /\ KillTreeOn /\ nCrashes < MaxCrashes
+    /\ Alive(w) /\ P[w].kind = "wd"
+    /\ nCrashes' = nCrashes + 1
+    /\ LET c == P[w].other
+           child == c # None /\ Alive(c)
+       IN /\ crashAfterReq' = (crashAfterReq \/ reqClick)
+          /\ P' = [q \in Procs |->
+                     IF q = w \/ (child /\ q = c)
+                     THEN ExitRec(P[q], FALSE) ELSE P[q]]
+          /\ osock' = [q \in Procs |->
+                         IF (q = w \/ (child /\ q = c)) /\ osock[q] # "none"
+                         THEN "closed" ELSE osock[q]]
+          /\ unpairPending' = unpairPending \ {w, c}
+          /\ alwaysAtReq' = IF child /\ c \in unpairPending
+                            THEN alwaysAtReq \cup P[c].reqAlways
+                            ELSE alwaysAtReq
+    /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
+                   installed, runEntry, jobLoaded, jobProc, creds, nCreds,
+                   codeLive, nCodes, ocred, outbox, nCalls, nLogins,
+                   nStarts, nChecks, nUpdates, nRevokes, memberAlways, reqClick,
+                   reqHandled, revoked, badStart, badStrict, badUnpair, reqN,
+                   badAdmit, badGrant, badPair, wit>>
+
+\* Windows: the scheduled task's check (main.ts, a `--restart` start), every
+\* few minutes while the member is signed in. On a paired computer whose
+\* last run ended with no stop (lock.ts endedWithoutStop: companion.pid
+\* names a pid that does not run, and no fresh hand-over names it), it runs
+\* as a watchdog; else it exits and changes nothing (no step here). The
+\* task lives and goes with the Run entry (platform.ts install and
+\* uninstall). Its file reads are one step (A13). Freshness is untimed, as
+\* in takeLock (A6).
+TaskCheck ==
+    /\ Win /\ runEntry /\ nChecks < MaxChecks
+    /\ configFile # None
+    /\ lockFile # None /\ ~Alive(lockFile)
+    /\ \E fresh \in BOOLEAN : ~(fresh /\ handover = lockFile)
+    /\ CanSpawn
+    /\ nChecks' = nChecks + 1
+    /\ nProcs' = NewId
+    /\ P' = [P EXCEPT ![NewId] = WdRec(installed, None)]
+    /\ wit' = wit \cup {"taskRestart"}
+    /\ UNCHANGED <<lockFile, handover, configFile, grantsFile, installed,
+                   runEntry, jobLoaded, jobProc, creds, nCreds, codeLive,
+                   nCodes, osock, ocred, outbox, nCalls, nLogins, nStarts,
+                   nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
+                   reqHandled, crashAfterReq, unpairPending, revoked,
+                   badStart, badStrict, badUnpair, reqN, alwaysAtReq,
+                   badAdmit, badGrant, badPair>>
 
 -----------------------------------------------------------------------------
 
@@ -1367,6 +1424,7 @@ Done ==
 
 Next ==
     \/ Login \/ MemberStart \/ IssueCode \/ ExpireCode \/ CliStart
+    \/ TaskCheck
     \/ \E c \in creds : Revoke(c)
     \/ \E p \in Procs :
         \/ \E c \in Picks : Click(p, c) \/ HandleClick(p, c)
@@ -1385,7 +1443,7 @@ Next ==
         \/ UpdSpawn(p)
         \/ WdStart(p) \/ WdChildExit(p) \/ ScriptRun(p)
         \/ Cli1(p) \/ Cli2(p) \/ Cli4(p)
-        \/ Crash(p)
+        \/ Crash(p) \/ KillTree(p)
     \/ LaunchdExit
     \/ Done
 
@@ -1395,7 +1453,7 @@ Spec == Init /\ [][Next]_vars
 NoWitView == <<P, nProcs, lockFile, handover, configFile, grantsFile,
                installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
-               nStarts, nCrashes, nUpdates, nRevokes, memberAlways,
+               nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
                reqClick, reqHandled, crashAfterReq, unpairPending, revoked,
                badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair>>
 
@@ -1453,6 +1511,7 @@ W_StopInUpdate == W("stopInUpdate")
 W_Replaced == W("replaced")
 W_PromptAct == W("promptAct")
 W_WdRestart == W("wdRestart")
+W_TaskRestart == W("taskRestart")
 W_LaunchdRestart == W("launchdRestart")
 W_Refused == W("refused")
 W_CliUnpair == W("cliUnpair")
