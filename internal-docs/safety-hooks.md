@@ -26,6 +26,7 @@ The policy's one entry point is `server/safety-policy.ts` (`evaluateProposedActi
 - `safety-policy-git.ts`: the command lines git runs from a config value, a variable or an argument (`core.pager`, `GIT_PAGER`, `rebase -x`, a value `git config` writes), and the variables other programs run (`LESSOPEN`, `MANPAGER`).
 - `safety-policy-payloads.ts`: code a line runs from text (`eval`, `trap`, `source`, `-c`, aliases, `find -exec`).
 - `safety-policy-rules.ts`: secrets, process environments, tunnels, the admin socket, process kills, systemd units, destructive git and rm.
+- `safety-policy-denials.ts`: the refusals the Bash check builds, with their reasons and the fix each one shows.
 - `safety-policy-bash.ts`: the Bash check, which applies the rules to each command of a line.
 
 ## Security boundary
