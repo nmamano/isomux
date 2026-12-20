@@ -35,14 +35,17 @@ async function waitForOwner(pid: number, owner: string) {
   }
 }
 
-async function fixture(shellName?: string) {
+// script: the body of a shell script to run as the shell, instead of a
+// symlink to Bash.
+async function fixture(shellName?: string, script?: string) {
   const home = await mkdtemp(join(tmpdir(), "isomux-pty-"));
   await writeFile(
     join(home, ".bash_profile"),
     "stty -echo\nPS1='PTY_READY> '\n",
   );
   const shell = shellName ? join(home, shellName) : "/bin/bash";
-  if (shellName) await symlink("/bin/bash", shell);
+  if (script) await writeFile(shell, "#!/bin/bash\n" + script, { mode: 0o755 });
+  else if (shellName) await symlink("/bin/bash", shell);
   const child = Bun.spawn(
     [process.execPath, join(import.meta.dir, "pty-sidecar.ts")],
     {
@@ -107,6 +110,7 @@ async function fixture(shellName?: string) {
   const shellPid = Number(identity.match(/PID=(\d+)/)![1]);
   return {
     child,
+    home,
     shellPid,
     send,
     command,
@@ -337,8 +341,7 @@ describe("Bun PTY sidecar", () => {
     }, 15000);
   }
 
-  // Quarantined (task ca52d027): a process can survive terminal teardown for 5 s in CI.
-  it.skip("panel close ends stopped and background jobs and exits the sidecar", async () => {
+  it("panel close ends stopped and background jobs and exits the sidecar", async () => {
     const f = await fixture();
     const { bg, fg } = await jobs(f);
     f.send({ type: "input", data: "\x1a" });
@@ -353,6 +356,49 @@ describe("Bun PTY sidecar", () => {
     await gone(f.shellPid, true);
     await gone(fg, true);
     await gone(bg, true);
+  }, 15000);
+
+  // Bash hangs up its background jobs only when the SIGHUP reaches it before
+  // it reads EOF from a closed terminal (at the prompt with a stopped job).
+  // Interactive Bash runs no HUP trap at the readline prompt, so a script
+  // shell stands in: it blocks in read on the terminal and records at the
+  // SIGHUP whether the terminal is still open.
+  it("panel close hangs up the shell while it still reads an open terminal", async () => {
+    const f = await fixture(
+      "hup-shell",
+      [
+        `trap 'if stty size >/dev/null 2>&1; then r=open; else r=closed; fi; echo "$r" > "$HOME/hup"; exit' HUP`,
+        "stty -echo",
+        "while printf 'PTY_READY> ' && IFS= read -r line; do eval \"$line\"; done",
+        "",
+      ].join("\n"),
+    );
+    await waitFor(() => f.output.endsWith("PTY_READY> "), "script prompt");
+    f.send({ type: "kill" });
+    const exited = await Promise.race([
+      f.child.exited.then(() => true),
+      Bun.sleep(1500).then(() => false),
+    ]);
+    expect(exited).toBe(true);
+    await gone(f.shellPid, true);
+    const record = await readFile(join(f.home, "hup"), "utf8").catch(
+      () => "none",
+    );
+    expect(record.trim()).toBe("open");
+  }, 15000);
+
+  // A shell that ignores SIGHUP still loses its terminal, so it exits on EOF.
+  it("panel close ends a shell that ignores SIGHUP", async () => {
+    const f = await fixture();
+    // The condition under test: the shell ignores SIGHUP.
+    await f.command("trap '' HUP; trap -p HUP", /trap -- '' SIGHUP\r?\n/);
+    f.send({ type: "kill" });
+    const exited = await Promise.race([
+      f.child.exited.then(() => true),
+      Bun.sleep(1500).then(() => false),
+    ]);
+    expect(exited).toBe(true);
+    await gone(f.shellPid, true);
   }, 15000);
 
   it("reports an actionable error and exits when Bun.Terminal is unavailable", async () => {

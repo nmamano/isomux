@@ -52,6 +52,10 @@ The panel-close tests also cover a stopped foreground job.
 On 2026-10-10, the same panel-close test on Bun 1.3.11 failed 5/100
 times when stop closed the master and sent an explicit SIGHUP; it failed
 0/100 times with master close alone. The failures left background jobs alive.
+Now stop sends SIGHUP to the shell first and keeps the master open until
+the shell exits (500 ms bound for a shell that ignores SIGHUP). With master
+close first, Bash at the prompt with a stopped job can read EOF and exit
+before the hangup, and a running background job survives (task ca52d027).
 The sidecar sends Bun's numeric exit status and a separate signal string;
 `terminal.ts` passes the numeric status to the existing terminal-exit event.
 

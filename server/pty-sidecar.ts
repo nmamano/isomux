@@ -11,6 +11,7 @@ let statusTimer: ReturnType<typeof setTimeout> | null = null;
 let activityChecks = 0;
 let drainTimer: ReturnType<typeof setTimeout> | null = null;
 let stopping = false;
+let closeTimer: ReturnType<typeof setTimeout> | null = null;
 let outputEnded = false;
 let exit: { exitCode: number; signal: string | null } | null = null;
 const decoder = new TextDecoder();
@@ -26,6 +27,7 @@ function finish() {
   if (!exit || !outputEnded) return;
   if (statusTimer) clearTimeout(statusTimer);
   if (drainTimer) clearTimeout(drainTimer);
+  if (closeTimer) clearTimeout(closeTimer);
   const tail = decoder.decode();
   if (tail) send({ type: "output", data: tail });
   send({ type: "exit", ...exit });
@@ -61,12 +63,25 @@ function stop() {
   if (stopping) return;
   stopping = true;
   if (statusTimer) clearTimeout(statusTimer);
-  // Master close hangs up the controlling terminal. Bash forwards SIGHUP
-  // to its jobs, including a foreground group different from its own.
-  // Do not send a second SIGHUP: it can interrupt Bash forwarding the first.
-  terminal?.close();
   input.close();
   process.stdin.pause();
+  if (!child || child.exitCode !== null || child.signalCode !== null) {
+    terminal?.close();
+    return;
+  }
+  // Hang up the shell while its terminal is still open. Bash then sends
+  // SIGHUP to all its jobs (and SIGCONT to stopped ones) before it exits.
+  // A master close first can let Bash at the prompt read EOF and exit
+  // without that, and a running background job survives. finish() closes
+  // the master after the shell exits; the timer covers a shell that
+  // ignores SIGHUP.
+  child.kill("SIGHUP");
+  closeTimer = setTimeout(() => {
+    closeTimer = null;
+    try {
+      terminal?.close();
+    } catch {}
+  }, 500);
 }
 
 // What server/terminal.ts writes to this process, one JSON object a line.
