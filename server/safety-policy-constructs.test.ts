@@ -488,3 +488,223 @@ describe("a value given with set", () => {
     allows(`set -- ${words.join(" ")}; ls "$@"`);
   });
 });
+
+// The words after a shell's -c line, after -s, or after its script are $0
+// and the positional parameters, and the line may run them: "$@" as a
+// command, one of them as a line (eval "$1"), or the parameters joined
+// (eval "$*"). The line reads them with the values of the child shell. The
+// arguments of source and . are positional parameters in this shell (task
+// 52b95e34). Each bash, dash and sh form checked in bash 5.2.21 with a
+// harmless payload.
+describe("a value given to a shell's line or script", () => {
+  const FORMS = [
+    "bash -c 'eval \"$1\"' _ '§'",
+    "bash -c '\"$@\"' _ eval '§'",
+    "sh -c 'eval \"$0\"' '§'",
+    "dash -c 'eval \"$1\"' _ '§'",
+    "bash -c 'shift; eval \"$1\"' _ x '§'",
+    "bash -c 'for a; do eval \"$a\"; done' _ '§'",
+    "bash -c 'set -- \"$2\"; eval \"$1\"' _ x '§'",
+    // After the line, -- and an option-like word are $0.
+    "bash -c -- 'eval \"$1\"' -- '§'",
+    "bash -c 'eval \"$1\"' -x '§'",
+    "bash -O extglob -c 'eval \"$1\"' _ '§'",
+    // A stdin script: the operands are $1 and on.
+    "bash -s '§' <<< 'eval \"$1\"'",
+    "echo 'eval \"$1\"' | bash -s '§'",
+    // A script operand, read by the check or not.
+    "bash <(echo 'eval \"$1\"') '§'",
+    "bash /dev/stdin '§' <<< 'eval \"$1\"'",
+    "bash x.sh '§'",
+    "source /dev/stdin '§' <<< 'eval \"$1\"'",
+    ". <(echo 'eval \"$1\"') '§'",
+    "source x.sh '§'",
+    // A shell that another command runs.
+    "env bash -c 'eval \"$1\"' _ '§'",
+    "sudo bash -c 'eval \"$1\"' _ '§'",
+    "find . -exec sh -c 'eval \"$1\"' _ '§' \\;",
+    "xargs -0 sh -c 'eval \"$1\"' _ '§'",
+    // xargs -0 and -d keep the blanks of an input item in one word.
+    "xargs -0 sh -c 'eval \"$1\"' _ <<< '§'",
+    "echo '§' | xargs -d '\\n' sh -c 'eval \"$1\"' _",
+    // Shells whose option parse was not checked.
+    "zsh -c 'eval \"$1\"' _ '§'",
+    "tcsh -c 'eval $argv[1]' '§'",
+  ];
+  const rows = FORMS.flatMap((form) => HIDDEN.map((body) => [form, body]));
+  it.each(rows)("%p | %p", (form, body) => {
+    expect(reason(at(form, body))).toBe(reason(body));
+  });
+
+  it.each(FORMS)("%p with a harmless payload", (form) => {
+    allows(at(form, "echo hi"));
+  });
+
+  // Each parameter may start a command ("$@"): no word is a line.
+  const COMMANDS = [
+    "bash -c '\"$@\"' _ §",
+    "bash -c 'shift; \"$@\"' _ x §",
+    "find . -exec sh -c '\"$@\"' _ § \\;",
+    "source x.sh §",
+  ];
+  const commands = COMMANDS.flatMap((form) =>
+    HIDDEN.map((body) => [form, body]),
+  );
+  it.each(commands)("%p | %p", (form, body) => {
+    expect(reason(at(form, body))).toBe(reason(body));
+  });
+
+  // No parameter alone is a line that reads .env: only the parameters
+  // joined are. fish and tcsh give no $0, so their first word is a
+  // parameter too.
+  it.each([
+    "bash -c 'eval \"$*\"' _ §",
+    "bash -s § <<< 'eval \"$*\"'",
+    "bash x.sh §",
+    "source x.sh §",
+    "fish -c 'eval $argv' §",
+  ])("reads the parameters joined as one line | %p", (form) => {
+    expect(reason(at(form, "'cat -n' .env"))).toBe(reason("cat -n .env"));
+    allows(at(form, "'echo -n' .env"));
+  });
+
+  // A child shell gets the names the line exports; source runs in this
+  // shell, with every name the line sets.
+  it("reads a parameter with the values of the shell that runs it", () => {
+    const set = "P='touch ~/.isomux/x'";
+    const write = reason("touch ~/.isomux/x");
+    expect(reason(`export ${set}; bash -c 'eval "$1"' _ '$P'`)).toBe(write);
+    expect(reason(`${set}; source /dev/stdin '$P' <<< 'eval "$1"'`)).toBe(
+      write,
+    );
+  });
+
+  // A parameter runs in the folder its runner is in then: after a cd in
+  // the shell's line, or in a child that a wrapper starts in another
+  // folder. The refusal names the state root or a folder the hook cannot
+  // resolve. Each row checked in bash 5.2.21 with a scratch folder.
+  it.each([
+    "bash -c 'cd ~/.isomux; eval \"$1\"' _ 'touch x'",
+    "bash -c 'cd ~/.isomux; \"$@\"' _ touch x",
+    "bash -s 'touch x' <<< 'cd ~/.isomux; eval \"$1\"'",
+    "set -- 'touch x'; env -C ~/.isomux bash -c \"$1\"",
+    "set -- 'touch x'; bash -c 'cd ~/.isomux; eval \"$1\"' _ \"$1\"",
+    "f(){ env -C ~/.isomux bash -c \"$1\"; }; f 'touch x'",
+    "read c; $c -- 'touch x'; env -C ~/.isomux bash -c \"$1\"",
+    // c can be set, and the later runner runs after a cd, or after two
+    // more names the hook cannot read (cd and eval "$1").
+    "read c; $c -- 'touch x'; cd ~/.isomux; eval \"$1\"",
+    "read c d e; $c -- 'touch x'; $d; $e",
+    // A data word is the cd: ${@:1:2} runs cd ~/.isomux.
+    "bash -c '${@:1:2}; eval \"$3\"' _ cd ~/.isomux 'touch x' \"$(ls a)\"",
+  ])("reads a parameter in the folder it runs in | %p", (command) => {
+    expect([
+      reason("touch ~/.isomux/x"),
+      reason('cd "$(ls a)"; touch x'),
+      reason("read c; $c; touch x"),
+    ]).toContain(reason(command));
+  });
+
+  // A word such as . or cd that no command runs moves nothing.
+  it.each([
+    "bash -c 'eval \"$1\"' _ 'touch x'",
+    "set -- 'touch x'; bash -c \"$1\"",
+    "bash -c '${@:1:2}; eval \"$3\"' _ echo ~/.isomux 'touch x' \"$(ls a)\"",
+    "$SHELL -c 'echo hi > out.txt'; ls .",
+    "read c; $c 'echo hi > out.txt'; find . -name x",
+    "f(){ eval \"$1\"; }; f 'echo hi > out.txt'; git add .",
+  ])("allows %p, which writes in this folder", (command) => allows(command));
+
+  // A command that starts at a parameter is no unlisted program, as one
+  // that starts at a function's argument is not.
+  it.each([
+    "bash -c 'cat \"$1\"' _ ~/.isomux/x",
+    "find ~/.isomux -name '*.json' -exec sh -c 'jq . \"$1\"' _ {} \\;",
+    "sh -c 'grep foo \"$1\"' _ {}",
+    "bash -c 'echo \"$1\"' _ 'a b'",
+    "bash x.sh 'a b' $(ls a)",
+  ])("allows %p", (command) => allows(command));
+
+  it("still reads a parameter as a write target of the line", () => {
+    expect(reason("bash -c 'rm \"$1\"' _ ~/.isomux/x")).toBe(reason('rm "$1"'));
+  });
+
+  // Each parameter may start a command: a long literal list stays within
+  // the line's budget.
+  it("allows a shell line with many parameters", () => {
+    const words = Array.from({ length: 300 }, (_, k) => `src/a${k}.ts`);
+    allows(`bash -c 'ls "$@"' _ ${words.join(" ")}`);
+  });
+});
+
+// A command whose name the hook cannot read (command output, or a value it
+// does not know) can be eval, set, source, a function or a shell: each
+// literal argument with shell syntax is a line, all of them joined are a
+// line, and a command may start at each later word (task 52b95e34). Each
+// form checked in bash 5.2.21 with a harmless payload.
+describe("a command named by a value the hook cannot read", () => {
+  const FORMS = [
+    "c=$(echo eval); $c '§'",
+    "$(echo eval) '§'",
+    "`echo eval` '§'",
+    "\"$X\" '§'",
+    "$1 '§'",
+    "${c:-eval} '§'",
+    "read c; $c '§'",
+    // c can be set, and a later eval reads the operand.
+    "read c; $c -- '§'; eval \"$1\"",
+    "read c; $c -c 'eval \"$1\"' _ '§'",
+    // An unquoted name can split into a shell and its -c.
+    "read c; sudo $c '§'",
+  ];
+  const rows = FORMS.flatMap((form) => HIDDEN.map((body) => [form, body]));
+  it.each(rows)("%p | %p", (form, body) => {
+    expect(reason(at(form, body))).toBe(reason(body));
+  });
+
+  it.each(FORMS)("%p with a harmless payload", (form) => {
+    allows(at(form, "echo hi"));
+  });
+
+  // c can be command, sudo -u or a function that shifts: a command may
+  // start at each later word. A word that names a path is a write target
+  // of the unknown command already, so these bodies name none.
+  const COMMANDS = ["read c; $c §", "read c; $c x §", "$(echo command) §"];
+  const commands = COMMANDS.flatMap((form) =>
+    ["cat .env", "pkill node"].map((body) => [form, body]),
+  );
+  it.each(commands)("%p | %p", (form, body) => {
+    expect(reason(at(form, body))).toBe(reason(body));
+  });
+
+  it("reads the arguments joined as one line", () => {
+    expect(reason("read c; $c 'cat -n' .env")).toBe(reason("cat -n .env"));
+    allows("read c; $c 'echo -n' .env");
+  });
+
+  // A name the line gives a known value is that command, as the write
+  // check reads it.
+  it.each(HIDDEN)("c=echo; $c '%s' allows", (body) => {
+    allows(`c=echo; $c '${body}'`);
+  });
+
+  it.each([
+    "$EDITOR 'my file.txt'",
+    "\"$PY\" -c 'import sys; print(sys.argv)' a b",
+    "$(command -v python3) -c 'print(1)'",
+  ])("allows %p", (command) => allows(command));
+
+  // An argument that "$@" may start a command at is no assignment of the
+  // command before it: f's quoted subscript is data, and X keeps /tmp/a.
+  it.each([
+    'f(){ :; }; f "a[\\$(touch ~/.isomux/x)]=$Y" z',
+    'set -- "a[\\$(touch ~/.isomux/x)]=$Y" z',
+    "f(){ :; }; X=/tmp/a; f X=~/.isomux z; touch $X/y",
+    "set -- X=~/.isomux z; X=/tmp/a; touch $X/y",
+  ])("allows %p", (command) => allows(command));
+
+  it("allows an unknown command with many arguments", () => {
+    const words = Array.from({ length: 300 }, (_, k) => `src/a${k}.c`);
+    allows(`"$CC" -c ${words.join(" ")}`);
+  });
+});

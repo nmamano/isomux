@@ -38,6 +38,7 @@ import {
   DECLARATION_BUILTINS,
   expandVariables,
   spendPayload,
+  unreadName,
   VARIABLE_VALUE_CAP,
 } from "./safety-policy-expansion.ts";
 import {
@@ -234,6 +235,11 @@ export function commandPayloads(
 ): Payload[] {
   const { args } = cmd;
   const plain = (index: number) => !args[index].redirect;
+  // A command named by a value the hook cannot read may be eval, source, a
+  // shell or a function: it may run its arguments where it stands (task
+  // 52b95e34). A later command may run them too (linePayloads).
+  if (cmd.named && (!variables || unreadName(cmd.named, variables)))
+    return argumentLines(args);
   if (cmd.name === "eval") {
     const at = args.map((_, i) => i).filter(plain);
     return [{ text: at.map((i) => args[i].text).join(" "), at }];
@@ -252,7 +258,14 @@ export function commandPayloads(
     );
   if (cmd.name === "source" || cmd.name === ".") {
     const file = args.findIndex((word) => !word.redirect && word.text !== "--");
-    return file === -1 ? [] : scriptPayloads(args, file, variables);
+    // The words after the file are its positional parameters (task
+    // 52b95e34), in this shell.
+    return file === -1
+      ? []
+      : [
+          ...scriptPayloads(args, file, variables),
+          ...argumentLinesFrom(args, file + 1),
+        ];
   }
   if (cmd.name === "mapfile" || cmd.name === "readarray")
     return mapfilePayloads(args, variables);
@@ -510,29 +523,128 @@ function uncachedLinePayloads(line: string): LinePayloads {
   // A function of the line may eval an argument or all of them joined
   // (eval "$1", eval "$*"), with every value the line gives a name, its
   // git prefixes too (task d6c358b2). A plain word is no other line.
-  // So may a later "$@" or eval "$1" with set's operands (task ad6eac41).
+  // So may a later "$@" or eval "$1" with set's operands (task ad6eac41),
+  // and with the arguments of a command whose name the hook cannot read,
+  // which can be set (task 52b95e34). Where it stands, such a command's
+  // lines are its payloads (commandPayloads); here they count only when
+  // something else on the line may run them later in another folder: a
+  // directory command, eval or source, or another name that expands
+  // (laterRunner). A name is read with the values the line gives it.
   let lineValues: string | undefined;
+  let setValues: Variables | undefined;
+  let later: boolean | undefined;
   for (const words of withNamesExpanded(stripped, lists))
     for (const call of commandCandidates(words)) {
       const own = call.written !== undefined && lineFunction(call.written);
-      if (!own && call.name !== "set") continue;
-      const given = own ? call.args : call.args.slice(setOperands(call.args));
+      const unread =
+        !own &&
+        call.name !== "set" &&
+        call.named !== undefined &&
+        unreadName(call.named, (setValues ??= callVariables(variables))) &&
+        (later ??= laterRunner(stripped));
+      if (!own && !unread && call.name !== "set") continue;
+      const given =
+        own || unread ? call.args : call.args.slice(setOperands(call.args));
       // A value the hook does not know is not followed: such an
       // argument gives no line, and the arguments no joined one.
-      const args = given.filter((word) => !word.redirect);
-      const unknown = (word: ShellWord) =>
-        Boolean(word.refs?.length || word.outputAt?.length);
-      const lines = args
-        .filter((word) => !unknown(word) && FUNCTION_LINE.test(word.text))
-        .map((word) => word.text);
-      if (lines.length && args.length > 1 && !args.some(unknown))
-        lines.unshift(args.map((word) => word.text).join(" "));
+      const lines = argumentLines(given);
       if (!lines.length) continue;
-      const prefix = (lineValues ??= valuePrefix(callVariables(variables)));
-      for (const line of lines)
-        if (!calls.includes(prefix + line)) calls.push(prefix + line);
+      const prefix = (lineValues ??= valuePrefix(
+        (setValues ??= callVariables(variables)),
+      ));
+      for (const { text } of lines)
+        if (!calls.includes(prefix + text)) calls.push(prefix + text);
     }
   return { texts, unknown, calls };
+}
+
+/**
+ * True when a line may run positional parameters a command set earlier in
+ * another folder (linePayloads): something moves (lineMovers), or two
+ * command names expand (one gives the values, the other can be cd).
+ */
+function laterRunner(line: string): boolean {
+  const movers = lineMovers([line]);
+  return movers.direct || movers.named > 1;
+}
+
+/** True when the argument lines of a line's functions, set and unknown
+ *  commands (calls) may run in another folder than the line starts in:
+ *  the line, a line it runs, or one of them may move (lineMovers). */
+export function callsMove(line: string, calls: string[]): boolean {
+  if (!calls.length) return false;
+  const movers = lineMovers([line, ...calls]);
+  return movers.direct || movers.named > 0;
+}
+
+// Commands that move the folder of the shell that runs them.
+const FOLDER_MOVERS = ["cd", "pushd", "popd", "trap", "source", "."];
+
+// A positional parameter: $1, $@, $*, ${10}, ${@:2}.
+const POSITIONAL = /\$(?:[0-9@*]|\{(?:[0-9]+|[@*])(?::[^}]*)?\})/g;
+
+/** A word that holds only positional parameters ("$1", "$@"). */
+function positionalOnly(word: ShellWord): boolean {
+  return (
+    Boolean(word.refs?.length) &&
+    !word.outputAt?.length &&
+    word.text.replace(POSITIONAL, "") === ""
+  );
+}
+
+/** What may move a value a line runs to another folder (lineMovers). */
+export type Movers = {
+  /** A folder command (also in a line run), or a command
+   *  with a folder step (env -C, sudo -D, chroot). */
+  direct: boolean;
+  /** Command names that expand to a value: each may be cd. */
+  named: number;
+};
+
+/**
+ * What in the lines, or in a line they run (a payload such as eval's text,
+ * also a value's own line), may move a value they run to another folder
+ * (task 52b95e34): a folder command; a command
+ * with a folder step; and each command name that expands, except one that
+ * is only positional parameters ("$@"). eval "$1" and "$@" run the values
+ * the check reads apart, so they move nothing of their own.
+ */
+export function lineMovers(
+  lines: string[],
+  depth = 0,
+  countNames = true,
+): Movers {
+  const found: Movers = { direct: false, named: 0 };
+  for (const line of lines) {
+    const stripped = stripHeredocBodies(line);
+    for (const words of withNamesExpanded(stripped, parseCommands(stripped))) {
+      for (const candidate of commandCandidates(words)) {
+        if (candidate.cwd?.length || FOLDER_MOVERS.includes(candidate.name))
+          found.direct = true;
+        const named =
+          candidate.named !== undefined &&
+          !candidate.call &&
+          !positionalOnly(candidate.named);
+        if (named && countNames) found.named++;
+        const payloads = commandPayloads(candidate);
+        // Past the depth a line that runs a line may move.
+        if (depth >= 4) {
+          if (payloads.length) found.direct = true;
+          continue;
+        }
+        // An unknown command's own lines are a guess at what it runs: a
+        // name that expands there counts as no second name.
+        const inner = lineMovers(
+          payloads.map((payload) => payload.text),
+          depth + 1,
+          countNames && !named,
+        );
+        found.direct ||= inner.direct;
+        found.named += inner.named;
+      }
+    }
+  }
+  return found;
 }
 
 /**
@@ -939,8 +1051,19 @@ function aliasVariants(
 }
 
 /** A shell's `-c` lines, or with neither `-c` nor a script operand, its
- *  stdin script. A script operand can be stdin too (scriptPayloads). */
+ *  stdin script. A script operand can be stdin too (scriptPayloads). And
+ *  the lines its data words give (shellDataPayloads). */
 function shellCommandPayloads(
+  name: string,
+  args: ShellWord[],
+  variables?: Variables,
+): Payload[] {
+  const code = shellCodePayloads(name, args, variables);
+  return [...code, ...shellDataPayloads(name, args, code)];
+}
+
+/** A shell's `-c` lines, or its stdin script, or the script it reads. */
+function shellCodePayloads(
   name: string,
   args: ShellWord[],
   variables?: Variables,
@@ -970,6 +1093,117 @@ function shellCommandPayloads(
   // A shell whose option parse was not checked: read the line both ways.
   if (!CHECKED_SHELLS.includes(name)) add(legacyShellPayloads(args, variables));
   return payloads;
+}
+
+/** argumentLines of the words from args[from], with indices in args. */
+function argumentLinesFrom(
+  args: ShellWord[],
+  from: number,
+  joinFrom = 0,
+): Payload[] {
+  return argumentLines(args.slice(from), joinFrom).map((line) => ({
+    ...line,
+    at: line.at.map((k) => k + from),
+  }));
+}
+
+/**
+ * The lines a shell's line or script may run from the words after it, its
+ * $0 and positional parameters (task 52b95e34): eval "$1" runs one, eval
+ * "$*" the parameters joined (argumentLines). After a -c line the first
+ * word is $0; after -s or a script operand, every word is a parameter, as
+ * for fish, csh and tcsh after -c, which give no $0. Each reading of the
+ * words counts. A script the check does not read can run them too. They
+ * run in the shell's folder, or in any folder where the shell may move
+ * first (dataMoves).
+ */
+function shellDataPayloads(
+  name: string,
+  args: ShellWord[],
+  code: Payload[],
+): Payload[] {
+  const lines = shellDataLines(name, args);
+  if (!lines.length || !dataMoves(args, code, lines)) return lines;
+  return lines.map((line) => ({ ...line, folders: ["unknown"] }));
+}
+
+/**
+ * True when a shell's line or script may run its data words in another
+ * folder than the one it starts in (task 52b95e34): what it runs, or a
+ * data word's own line, may move (lineMovers), or a word is a folder
+ * command. A script the check does not read is not seen.
+ */
+function dataMoves(
+  args: ShellWord[],
+  code: Payload[],
+  data: Payload[],
+): boolean {
+  if (args.some((word) => !word.redirect && FOLDER_MOVERS.includes(word.text)))
+    return true;
+  const movers = lineMovers([...code, ...data].map((payload) => payload.text));
+  return movers.direct || movers.named > 0;
+}
+
+/** dataMoves for a shell's words: a command that starts at a data word
+ *  ("$@") runs where its data lines do. */
+export function shellDataMoves(
+  name: string,
+  args: ShellWord[],
+  variables?: Variables,
+): boolean {
+  return dataMoves(
+    args,
+    shellCodePayloads(name, args, variables),
+    shellDataLines(name, args),
+  );
+}
+
+function shellDataLines(name: string, args: ShellWord[]): Payload[] {
+  const lines: Payload[] = [];
+  if (POSIX_SHELLS.includes(name))
+    for (const call of shellInvocations(args)) {
+      if (call.first === -1) continue;
+      if (call.command)
+        lines.push(...argumentLinesFrom(args, call.first + 1, 1));
+      else if (call.stdin) lines.push(...argumentLinesFrom(args, call.first));
+      else lines.push(...argumentLinesFrom(args, call.first + 1));
+    }
+  if (!CHECKED_SHELLS.includes(name)) {
+    const from = legacyShellData(args);
+    if (from !== null) lines.push(...argumentLinesFrom(args, from));
+  }
+  return lines;
+}
+
+/**
+ * Where a shell's data words start, read as legacyShellPayloads reads its
+ * words: after the word after `-c`, after `-s` or `-`, or after the script
+ * operand. null: no data words.
+ */
+function legacyShellData(args: ShellWord[]): number | null {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i].text;
+    if (args[i].redirect) continue;
+    if (arg === "--") break;
+    if (SHELL_COMMAND_FLAG.test(arg)) return i + 2;
+  }
+  for (let i = 0; i < args.length; i++) {
+    const word = args[i];
+    if (word.redirect) continue;
+    const text = word.text;
+    if (text === "-" || /^-[A-Za-z]*s[A-Za-z]*$/.test(text)) return i + 1;
+    if (text === "--") {
+      const file = args.findIndex((w, k) => k > i && !w.redirect);
+      return file === -1 ? null : file + 1;
+    }
+    if (/^[-+]/.test(text)) {
+      if (["-o", "+o", "-O", "+O", "--rcfile", "--init-file"].includes(text))
+        i++;
+      continue;
+    }
+    return i + 1;
+  }
+  return null;
 }
 
 /**
@@ -1476,6 +1710,31 @@ export function commandLines(
 // An argument that holds shell syntax: as a line, it may run more than the
 // one word it is.
 const FUNCTION_LINE = /[\s;&|<>()$`'"\\]/;
+
+/**
+ * The lines a command that may run its arguments reads from them (tasks
+ * d6c358b2, ad6eac41, 52b95e34): eval "$1" runs one argument, eval "$*"
+ * all of them joined. Each literal argument with shell syntax is a line,
+ * and the arguments from joinFrom joined are one when there are more than
+ * one and none holds a value the hook does not know. A plain word is no
+ * other line: "$@" runs it as a command (commandCandidates). at: the
+ * indices in args.
+ */
+function argumentLines(args: ShellWord[], joinFrom = 0): Payload[] {
+  const at = args.map((_, k) => k).filter((k) => !args[k].redirect);
+  const unknown = (k: number) =>
+    Boolean(args[k].refs?.length || args[k].outputAt?.length);
+  const lines: Payload[] = at
+    .filter((k) => !unknown(k) && FUNCTION_LINE.test(args[k].text))
+    .map((k) => ({ text: args[k].text, at: [k] }));
+  const joined = at.slice(joinFrom);
+  if (lines.length && joined.length > 1 && !joined.some(unknown))
+    lines.unshift({
+      text: joined.map((k) => args[k].text).join(" "),
+      at: joined,
+    });
+  return lines;
+}
 
 // Commands whose payload runs in this shell, with every name the line sets.
 // Any other payload runs in a child, which gets a name only if it is

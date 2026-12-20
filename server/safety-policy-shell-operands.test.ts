@@ -2,8 +2,9 @@
 // -c (from a short cluster that starts with - or +), that operand is the
 // command line; without it, the operand is the script file. Each o and O in
 // a cluster takes the next word. `--` or a lone `-` ends the options. The
-// words after the code are $0 and the positional parameters: data, never
-// options, code or write targets, so command output there is allowed.
+// words after the code are $0 and the positional parameters: never options
+// or write targets, so command output there is allowed. A literal one can
+// still be code the line runs (task 52b95e34, in constructs.test.ts).
 // A word the hook cannot read is refused where bash may still read it as an
 // option or as code, and the refusal names that word as written. Every
 // shell shape in these tables was run in real bash, dash and busybox ash
@@ -43,8 +44,8 @@ describe("a shell's script arguments are data", () => {
     'bash x.sh "$(ls a)"',
     'bash ./x.sh $(ls a) "$(ls b)" $(echo c) $X',
     // Option-looking data: bash passes -c and the line to the script.
-    `bash x.sh $(echo -c) ${WRITE}`,
-    `bash x.sh -c ${WRITE} $(ls a)`,
+    `bash x.sh $(echo -c) ${HARMLESS}`,
+    `bash x.sh -c $(ls a) ${HARMLESS}`,
     "bash -- x.sh $(ls a)",
     "bash - x.sh $(ls a)",
     "bash -O extglob x.sh $(ls a)",
@@ -55,7 +56,7 @@ describe("a shell's script arguments are data", () => {
     // bash, dash and ash reject an option word that holds a /.
     'bash "$D/x.sh" $(ls a)',
     'bash "$(git rev-parse --show-toplevel)/x.sh" $(ls a)',
-    `bash "$(echo -c)/x.sh" ${WRITE}`,
+    `bash "$(echo -c)/x.sh" ${HARMLESS}`,
     // $0 and the parameters of a -c line, and of a stdin script.
     "bash -c 'echo hi' name $(ls a)",
     "bash -c -x 'echo hi' name $(ls a)",

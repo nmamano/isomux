@@ -165,7 +165,7 @@ describe("a split the hook cannot follow", () => {
     // cp $D x could be cp -t ~/.isomux x.
     "printf -v D %s x; cp $D x",
     // As a shell flag: bash -c, or not.
-    'printf -v P -c; bash $P "touch ~/.isomux/x"',
+    'printf -v P -c; bash $P "touch /tmp/x"',
     // An IFS the hook cannot read.
     "IFS=$X; D=/tmp/a; touch $D",
   ])("denies %p", (command) => {

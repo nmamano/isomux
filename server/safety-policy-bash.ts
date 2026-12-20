@@ -72,6 +72,7 @@ import {
   DIRECTORY_COMMANDS,
   expandTilde,
   expandVariables,
+  unreadName,
   expandWord,
   expandWordBraces,
   globMayReachStateRoot,
@@ -131,6 +132,8 @@ import {
   gitUnreadSetting,
   callVariables,
   linePayloads,
+  callsMove,
+  shellDataMoves,
   literal,
   POSIX_SHELLS,
   shellDataStart,
@@ -1296,17 +1299,8 @@ function shellWriteFlow(
 
   // True when a command name word holds command output, or a value the hook
   // does not have: unknown, or a name the line never sets.
-  const unknownName = (word: ShellWord | undefined): boolean => {
-    if (!word?.dynamic) return false;
-    if (word.outputAt?.length) return true;
-    if (!word.refs) return false;
-    const { unresolvable, unknown, results } = expandVariables(word, variables);
-    return (
-      unresolvable ||
-      unknown ||
-      results.some((result) => /\$/.test(result.text))
-    );
-  };
+  const unknownName = (word: ShellWord | undefined): boolean =>
+    unreadName(word, variables);
 
   // A wrapper word before a command's name that holds a value the hook does
   // not have can move the command: unquoted, it can split into a command or
@@ -1492,7 +1486,13 @@ function shellWriteFlow(
     candidate: EffectiveCommand,
     directories: DirectorySet,
   ): DirectorySet => {
-    let current = directories;
+    // A command a shell's line may start at a data word ("$@") runs
+    // where that line may have moved (task 52b95e34).
+    let current: DirectorySet =
+      candidate.dataOf &&
+      shellDataMoves(candidate.dataOf.name, candidate.dataOf.args, variables)
+        ? new Set([UNKNOWN_DIRECTORY])
+        : directories;
     for (const step of candidate.cwd ?? [])
       current =
         step === "unknown"
@@ -2660,12 +2660,22 @@ function shellWriteFlow(
         ? start
         : new Set([move === true ? UNKNOWN_DIRECTORY : namedMove(move, start)]);
     const fromLine = linePayloads(command);
-    // A function call's argument lines carry the values the line gives.
+    // A function call's argument lines carry the values the line gives,
+    // and run where the line may move them (callsMove, task 52b95e34).
+    const away = typeof move === "string" ? namedMove(move, start) : null;
+    const calls: DirectorySet = callsMove(command, fromLine.calls)
+      ? new Set([away ?? UNKNOWN_DIRECTORY])
+      : start;
     const payloads = [
-      ...fromLine.texts.map((text) => ({ text, values: variables })),
+      ...fromLine.texts.map((text) => ({
+        text,
+        values: variables,
+        directories,
+      })),
       ...fromLine.calls.map((text) => ({
         text,
         values: callVariables(variables),
+        directories: calls,
       })),
     ];
     for (const payload of payloads) {
@@ -2674,7 +2684,7 @@ function shellWriteFlow(
         initialCwd,
         shell,
         depth + 1,
-        directories,
+        payload.directories,
         cdSearch,
         payload.values,
         runBudget,

@@ -591,6 +591,12 @@ export type EffectiveCommand = {
   folder?: string;
   /** The name word as the parse gave it (task 024ad5ad). */
   written?: string;
+  /** The name word, when it holds an expansion: a value the hook may not
+   *  know makes the command any command (task 52b95e34). */
+  named?: ShellWord;
+  /** The shell whose data word ($0 or a positional parameter) it starts
+   *  at ("$@"): it runs where the shell's line runs it (task 52b95e34). */
+  dataOf?: { name: string; args: ShellWord[] };
   /** rsync: each RSYNC_RSH value the line gives it (task 33781106). */
   remoteShell?: string[];
   /** A command a function of the line may start at a word after the
@@ -2465,6 +2471,7 @@ function uncachedCandidates(words: ShellWord[]): EffectiveCommand[] {
     held: ShellWord[];
     stdinRead: boolean;
     call?: true;
+    dataOf?: { name: string; args: ShellWord[] };
   };
   const listed = (command: EffectiveCommand, context: Context) => {
     // A command started at a function call's argument costs its own words
@@ -2496,7 +2503,42 @@ function uncachedCandidates(words: ShellWord[]): EffectiveCommand[] {
       ...(context.held.length ? { held: context.held } : {}),
       ...(context.stdinRead ? { stdinRead: true as const } : {}),
       ...(context.call ? { call: true as const } : {}),
+      ...(context.dataOf ? { dataOf: context.dataOf } : {}),
     });
+  };
+  // A command may start at each literal word from `from` that can name one
+  // ("$@", "${@:2}"): a word the hook cannot read gives none.
+  const visitLater = (from: number, context: Context) => {
+    const starts: number[] = [];
+    let cost = 0;
+    for (let j = from; j < words.length; j++) {
+      const later = words[j];
+      if (
+        !later.redirect &&
+        !later.dynamic &&
+        later.text &&
+        !later.text.startsWith("-") &&
+        !/[\s$`]/.test(later.text)
+      ) {
+        starts.push(j);
+        // Each start that names a command lists the words after it.
+        if (
+          !ASSIGNMENT.test(later.text) &&
+          !COMMAND_KEYWORDS.includes(later.text)
+        )
+          cost += words.length - j;
+      }
+    }
+    // A list past the cap is cut before its quadratic walk.
+    if (cost > callWordsLeft) {
+      cut = true;
+      if (memo) memo.pastWalkCap = true;
+      return;
+    }
+    for (const j of starts) {
+      if (cut) return;
+      visit(j, { ...context, call: true });
+    }
   };
   const visit = (from: number, context: Context) => {
     for (let i = from; i < words.length; i++) {
@@ -2529,31 +2571,32 @@ function uncachedCandidates(words: ShellWord[]): EffectiveCommand[] {
       const shell = SHELL_COMMANDS.includes(name);
       const spec = shell ? SHELL_SPEC : WRAPPERS[name];
       if (!spec && name !== "gdb") {
+        const expands = Boolean(word.refs?.length || word.outputAt?.length);
         listed(
-          { name, args: words.slice(i + 1), ...folder, written: raw },
+          {
+            name,
+            args: words.slice(i + 1),
+            ...folder,
+            written: raw,
+            ...(expands ? { named: word } : {}),
+          },
           context,
         );
         // A function of the line may run its arguments as a command
         // ("$@", shift; "$@", "${@:2}"), in this shell: a command may start
         // at each later word that can name one (task d6c358b2). So may a
-        // later "$@" or eval "$1" with set's operands (task ad6eac41).
-        const runsFrom = lineFunction(raw)
-          ? i + 1
-          : name === "set"
-            ? i + 1 + setOperands(words.slice(i + 1))
-            : words.length;
-        if (runsFrom < words.length)
-          for (let j = runsFrom; j < words.length && !cut; j++) {
-            const later = words[j];
-            if (
-              !later.redirect &&
-              !later.dynamic &&
-              later.text &&
-              !later.text.startsWith("-") &&
-              !/[\s$`]/.test(later.text)
-            )
-              visit(j, { ...context, call: true });
-          }
+        // later "$@" or eval "$1" with set's operands (task ad6eac41), the
+        // file source runs with its parameters, and a command whose name
+        // the hook cannot read: it can be any of them (task 52b95e34).
+        const runsFrom =
+          lineFunction(raw) || expands
+            ? i + 1
+            : name === "set"
+              ? i + 1 + setOperands(words.slice(i + 1))
+              : name === "source" || name === "."
+                ? i + 2
+                : words.length;
+        visitLater(runsFrom, context);
         // A program the check has no model of may run a later shell name
         // with the words after it (`docker exec c sh -c …`, `xvfb-run env
         // sh -c …`): that call is read too (task 00dfd2b1). A program that
@@ -2594,6 +2637,13 @@ function uncachedCandidates(words: ShellWord[]): EffectiveCommand[] {
       if (spec?.report)
         listed({ name, args: words.slice(i + 1), wrapper: true }, next);
       for (const start of parse.starts) visit(i + 1 + start, next);
+      // A shell's line or script may run its $0 and parameters, the words
+      // after its first operand, as a command ("$@", task 52b95e34).
+      if (shell && parse.starts.length)
+        visitLater(i + 2 + Math.min(...parse.starts), {
+          ...next,
+          dataOf: { name, args: words.slice(i + 1) },
+        });
       return;
     }
   };

@@ -617,6 +617,25 @@ function wordReferences(word: {
 }
 
 /**
+ * True when the hook cannot read a command name word: it holds command
+ * output, or a reference whose value it does not have (unknown, or a name
+ * the line never sets). Such a command can be any command, eval and set
+ * too (task 52b95e34).
+ */
+export function unreadName(
+  word: ShellWord | undefined,
+  variables: Variables,
+): boolean {
+  if (!word?.dynamic) return false;
+  if (word.outputAt?.length) return true;
+  if (!word.refs) return false;
+  const { unresolvable, unknown, results } = expandVariables(word, variables);
+  return (
+    unresolvable || unknown || results.some((result) => /\$/.test(result.text))
+  );
+}
+
+/**
  * The texts a word may expand to with the names tracked so far. A reference
  * to an untracked name stays as written. The word of a default or
  * alternative operator (${N:-w}, ${N:+w}) is one more value. unknown: a
@@ -1176,8 +1195,11 @@ function nameOperands(nodeWords: ShellWord[]): {
   // read, mapfile and readarray, and the words of printf -v.
   const values: string[] = [];
   const candidates = commandCandidates(words);
-  const commandStart = candidates.length
-    ? words.length - candidates.at(-1)!.args.length - 1
+  // A command that may start at an argument ("$@", task d6c358b2) is no
+  // end of the assignments.
+  const last = candidates.findLast((candidate) => !candidate.call);
+  const commandStart = last
+    ? words.length - last.args.length - 1
     : words.length;
   for (const word of words.slice(0, commandStart))
     found.set(word, "assignment");
@@ -1692,8 +1714,10 @@ export function collectVariables(
       const candidates = commandCandidates(words);
       // Assignments before the command, also those a wrapper passes on
       // (`env D=x sh -c ...`, `sudo D=x ...`).
-      const commandStart = candidates.length
-        ? words.length - candidates.at(-1)!.args.length - 1
+      // A command that may start at an argument ("$@") ends none.
+      const last = candidates.findLast((candidate) => !candidate.call);
+      const commandStart = last
+        ? words.length - last.args.length - 1
         : words.length;
       for (const word of words.slice(0, commandStart)) assignWord(word);
       for (const candidate of candidates) {
