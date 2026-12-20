@@ -14,12 +14,13 @@
 // field as a chip at its start (× or Backspace at the field's start takes
 // it off); the send button takes its name and the tag's button sends, as an
 // option's does. At most one tag; a tap on an option takes it off. A tag tap
-// keeps the field's text, an untouched default too (task 9429915c), and the
-// field goes with the tag as it is (blank = no words). Postpone and Rewrite
-// show suggestions above the field, whose words replace the field's ("File as
-// a task" too: the agent files it); a tap on the one the field holds sends
-// it, as an option's does, except a suggestion that asks for words after it
-// (task 6439c0f5). A suggestion tap that erases the member's own words shows
+// keeps the member's text (task 9429915c), but an untouched field holds no
+// default under a tag, only the agent's words for its own tag (task
+// 52ebeb9a), and the field goes with the tag as it is (blank = no words).
+// Postpone and Rewrite show suggestions above the field, whose words replace
+// the field's ("File as a task" too: the agent files it); a tap on the one the
+// field holds sends it, as an option's does, except a suggestion that asks for
+// words after it (task 6439c0f5). A suggestion tap that erases the member's own words shows
 // a line with Undo (task 9d79a544). The
 // agent can recommend a tag with words (recommendedTag): an untouched card
 // starts with it, so Enter sends it. Rewrite asks the agent to rewrite the
@@ -747,10 +748,13 @@ function ReplyAskCard({
   // No stored tag: the card is untouched and shows the agent's.
   const tag: AskTag | null =
     storedTag === undefined ? recommendedTag : storedTag;
-  // A tag tap leaves the field untouched, so the agent's words stay in it.
+  // An untouched field under a tag holds the agent's words for that tag, or
+  // nothing: a tag tap erases the default answer (task 52ebeb9a).
   const fallback =
-    untouched && recommendedTag !== null
-      ? (entry.recommendedText ?? "")
+    untouched && tag !== null
+      ? tag === recommendedTag
+        ? (entry.recommendedText ?? "")
+        : ""
       : replyDefault(entry, t("asks.replyDefault"));
   const reply = draft ?? fallback;
   // The field and tag before a tap replaced the member's words, and what the
@@ -928,8 +932,9 @@ function ReplyAskCard({
       dispatch({ type: "set_ask_tag", askId: entry.id, tag: null });
   }
 
-  // A tag tap puts the tag on and keeps the field as it is, untouched too
-  // (task 9429915c): it erases nothing, so it ends a suggestion's Undo line.
+  // A tag tap puts the tag on and writes no draft, so an untouched field
+  // stays untouched and shows the tag's fallback (task 52ebeb9a). It erases
+  // none of the member's words, so it ends a suggestion's Undo line.
   function applyTag(name: AskTag) {
     setReplaced(null);
     dispatch({ type: "set_ask_tag", askId: entry.id, tag: name });

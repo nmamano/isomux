@@ -8,6 +8,7 @@
 // with an Undo line when it erased the member's own words; "File as a task"
 // is plain Postpone words; each tag button carries the option's mark.
 // Task 9429915c: a tag tap keeps the box's words and puts the tag on top.
+// Task 52ebeb9a: on a box the member never touched, it empties the default.
 import { afterAll, afterEach, beforeEach, expect, it, jest } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
 
@@ -655,7 +656,8 @@ it("on the Inbox, every kind of ask shows each tag's suggestions as a plain ask 
 
 // Task 9d79a544: a suggestion tap that erases the member's own words shows a
 // line with Undo, which brings back the words and the tag from before the
-// tap. Task 9429915c: a tag tap erases nothing and shows no line.
+// tap. Task 9429915c: a tag tap erases nothing of the member's and shows
+// no line.
 const focusedField = () => {
   const el = document.activeElement as HTMLElement | null;
   return el?.hasAttribute("data-ask-reply-input")
@@ -663,36 +665,28 @@ const focusedField = () => {
     : null;
 };
 
-it("a tag tap keeps what the box shows and puts the tag on top, with no Undo line, and focuses the box: typed words, the untouched default, a tapped option, the agent's option, the agent's words for its tag; a tap on another tag keeps them too", async () => {
+it("a tag tap keeps the member's own words in the box and puts the tag on top, with no Undo line, and focuses the box: typed words, the default typed again, a tapped option; a tap on another tag keeps them too", async () => {
   const view = await stack(
     ask("tttt3001"),
-    ask("tttt3002"),
+    ask("tttt3018"),
     ask("tttt3013", { options: ["Yes", "No"] }),
-    ask("tttt3014", { options: ["Yes", "No"], recommended: "No" }),
-    ask("tttt3015", {
-      recommendedTag: "postpone",
-      recommendedText: "Circle back at: Monday",
-    }),
   );
   const root = view.container;
   await type(root, "tttt3001", "My own words");
+  // The member typed the untouched default again: the box is theirs. (A
+  // change to the same value fires no change event: clear it first.)
+  const typedDefault = input(root, "tttt3018").value;
+  await type(root, "tttt3018", "");
+  await type(root, "tttt3018", typedDefault);
   await click(
     card(root, "tttt3013").querySelectorAll<HTMLElement>(
       "[data-ask-option]",
     )[1],
   );
-  // The recommended-tag card starts with Postpone, whose tap would send.
-  const taps: Record<string, [string, string]> = {
-    tttt3001: ["dismiss", "postpone"],
-    tttt3002: ["dismiss", "postpone"],
-    tttt3013: ["dismiss", "postpone"],
-    tttt3014: ["dismiss", "postpone"],
-    tttt3015: ["dismiss", "rewrite"],
-  };
-  for (const [id, [first, second]] of Object.entries(taps)) {
+  for (const id of ["tttt3001", "tttt3018", "tttt3013"]) {
     const shown = input(root, id).value;
     expect([id, shown === ""]).toEqual([id, false]);
-    for (const name of [first, second]) {
+    for (const name of ["dismiss", "postpone"]) {
       await act(async () => (document.activeElement as HTMLElement)?.blur());
       expect([id, name, focusedField()]).toEqual([id, name, null]);
       await click(tagButton(root, id, name));
@@ -705,6 +699,94 @@ it("a tag tap keeps what the box shows and puts the tag on top, with no Undo lin
     }
   }
   expect(posts).toEqual([]);
+});
+
+// Task 52ebeb9a (Nil, 2026-12-20): the exception to 9429915c. A box the
+// member never touched holds only the agent's default; a tag tap empties it,
+// or shows the agent's words when the tag is the agent's own.
+it("a tag tap empties an untouched box: the 'done' default, the agent's recommended option, the agent's words under another tag; a tap back on the agent's tag shows its words again; × keeps the box empty", async () => {
+  const view = await stack(
+    ask("tttt3101"),
+    ask("tttt3102", { options: ["Yes", "No"], recommended: "No" }),
+    ask("tttt3103", {
+      recommendedTag: "postpone",
+      recommendedText: "Circle back at: Monday",
+    }),
+  );
+  const root = view.container;
+  // The recommended-tag card starts with Postpone, whose tap would send.
+  const taps: Record<string, [string, string]> = {
+    tttt3101: ["dismiss", "rewrite"],
+    tttt3102: ["postpone", "dismiss"],
+    tttt3103: ["dismiss", "rewrite"],
+  };
+  for (const [id, [first, second]] of Object.entries(taps)) {
+    expect([id, input(root, id).value === ""]).toEqual([id, false]);
+    for (const name of [first, second]) {
+      await act(async () => (document.activeElement as HTMLElement)?.blur());
+      expect([id, name, focusedField()]).toEqual([id, name, null]);
+      await click(tagButton(root, id, name));
+      expect([id, name, state(root, id), focusedField()]).toEqual([
+        id,
+        name,
+        { value: "", chip: name, line: 0 },
+        id,
+      ]);
+    }
+  }
+  await click(tagButton(root, "tttt3103", "postpone"));
+  expect(state(root, "tttt3103")).toEqual({
+    value: "Circle back at: Monday",
+    chip: "postpone",
+    line: 0,
+  });
+  // The tap erased the default; taking the tag off does not bring it back.
+  await click(
+    card(root, "tttt3101").querySelector<HTMLElement>(
+      "[data-ask-tag-chip-remove]",
+    )!,
+  );
+  expect(state(root, "tttt3101")).toEqual({ value: "", chip: null, line: 0 });
+  expect(posts).toEqual([]);
+});
+
+it("sends each tag with no words after a tag tap on an untouched box, and the agent's words with the agent's tag tapped back", async () => {
+  let n = 0;
+  for (const fields of [
+    {},
+    { options: ["Yes", "No"], recommended: "No" },
+    { recommendedTag: "dismiss" as const, recommendedText: "Not needed" },
+  ])
+    for (const tag of ["dismiss", "postpone", "rewrite"]) {
+      // The recommended-tag card starts with Dismiss: move off it first.
+      if (fields.recommendedTag === tag) continue;
+      const id = `tttt32${String(n++).padStart(2, "0")}`;
+      posts = [];
+      const view = await stack(ask(id, fields));
+      const root = view.container;
+      await click(tagButton(root, id, tag));
+      await click(tagButton(root, id, tag));
+      expect({ fields, tag, posts }).toEqual({
+        fields,
+        tag,
+        posts: [{ path: `/api/asks/${id}/${tag}`, text: undefined }],
+      });
+      view.unmount();
+    }
+  posts = [];
+  const view = await stack(
+    ask("tttt3299", {
+      recommendedTag: "dismiss",
+      recommendedText: "Not needed",
+    }),
+  );
+  const root = view.container;
+  await click(tagButton(root, "tttt3299", "postpone"));
+  await click(tagButton(root, "tttt3299", "dismiss"));
+  await click(tagButton(root, "tttt3299", "dismiss"));
+  expect(posts).toEqual([
+    { path: "/api/asks/tttt3299/dismiss", text: "Not needed" },
+  ]);
 });
 
 it("a suggestion tap over typed words shows the Undo line, and Undo brings back the typed words with the tag", async () => {
@@ -776,7 +858,7 @@ it("shows no Undo line when a suggestion tap after a tag tap erases only the unt
     line: 0,
   });
   // The untouched default, the agent's words for another tag, the agent's
-  // option: each kept by the tag tap, then erased by the suggestion.
+  // option: each emptied by the tag tap, then the suggestion fills the box.
   for (const id of ["tttt3005", "tttt3007", "tttt3016"]) {
     expect([id, input(root, id).value === ""]).toEqual([id, false]);
     await click(tagButton(root, id, "postpone"));

@@ -408,7 +408,7 @@ const field = (root: HTMLElement, id: string) =>
   root.querySelector<HTMLTextAreaElement>(
     `[data-ask="${id}"] form [data-ask-reply-input]`,
   )!;
-it("sends a typed note with a dismiss or a postpone, nothing for a blank field, the untouched one's words as they stand, and closes the card", async () => {
+it("sends a typed note with a dismiss or a postpone, nothing for a blank field or an untouched one, and closes the card", async () => {
   // A tag, then the send button that names it (task 1466ea8b).
   const clicks = {
     dismiss: ['[data-ask-tag="dismiss"]'],
@@ -423,8 +423,8 @@ it("sends a typed note with a dismiss or a postpone, nothing for a blank field, 
     // 1466ea8b dropped the "changed from the prefill" rule).
     ["dismiss", "DEFAULT", { text: "DEFAULT" }],
     ["postpone", "  not this week ", { text: "  not this week " }],
-    // The tag keeps the untouched default (task 9429915c).
-    ["postpone", null, { text: "DEFAULT" }],
+    // A tag tap empties the untouched default (task 52ebeb9a).
+    ["postpone", null, {}],
   ] as const;
   for (const [verb, typed, want] of cases) {
     posts = [];

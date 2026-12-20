@@ -309,15 +309,16 @@ it("starts an ask with options and no recommendation empty, and Reply waits for 
   view.unmount();
 });
 
-// Task 9429915c: the Dismiss tag keeps what the field holds (the untouched
-// recommendation, a filled option, typed words), so a dismiss right after
-// the tap goes with those words; words typed after the tap go as they are,
-// and a field cleared after the tap goes with no reason.
-it("sends the field's words as the dismiss reason after the tag tap, whatever it held, and the words typed after the tap as they are", async () => {
+// Task 9429915c: the Dismiss tag keeps what the field holds (a filled
+// option, typed words), so a dismiss right after the tap goes with those
+// words; words typed after the tap go as they are, and a field cleared after
+// the tap goes with no reason. Task 52ebeb9a: the untouched recommendation is
+// the agent's, not the member's: the tap empties it.
+it("sends the field's words as the dismiss reason after the tag tap, whatever the member put there, none for the untouched default, and the words typed after the tap as they are", async () => {
   // A tap on the option the field holds sends it, so the recommendation
   // comes back into the field by a tap after another option.
   for (const [label, step, after, body] of [
-    ["untouched", null, null, { text: "No" }],
+    ["untouched", null, null, {}],
     ["filled the recommendation again", { taps: [0, 1] }, null, { text: "No" }],
     ["typed the recommendation again", { type: "No" }, null, { text: "No" }],
     ["tapped the other option", { taps: [0] }, null, { text: "Yes" }],
@@ -348,7 +349,8 @@ it("sends the field's words as the dismiss reason after the tag tap, whatever it
       fireEvent.change(input, { target: { value: "" } });
       fireEvent.change(input, { target: { value: step.type } });
     }
-    const held = input.value;
+    // A field the member has not touched yet holds the agent's default.
+    const held = step === null ? "" : input.value;
     await act(async () => {
       fireEvent.click(
         card.querySelector<HTMLButtonElement>('[data-ask-tag="dismiss"]')!,
