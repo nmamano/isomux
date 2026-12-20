@@ -14,12 +14,13 @@
 // field as a chip at its start (× or Backspace at the field's start takes
 // it off); the send button takes its name and the tag's button sends, as an
 // option's does. At most one tag; a tap on an option takes it off. A tag tap
-// empties the field, and the field goes with the tag as it is (blank = no
-// words). Postpone and Rewrite show suggestions above the field, whose words
-// replace the field's ("File as a task" too: the agent files it); a tap on the
-// one the field holds sends it, as an option's does, except a suggestion that
-// asks for words after it (task 6439c0f5). A tap that
-// erases the member's words shows a line with Undo (task 9d79a544). The
+// keeps the field's text, an untouched default too (task 9429915c), and the
+// field goes with the tag as it is (blank = no words). Postpone and Rewrite
+// show suggestions above the field, whose words replace the field's ("File as
+// a task" too: the agent files it); a tap on the one the field holds sends
+// it, as an option's does, except a suggestion that asks for words after it
+// (task 6439c0f5). A suggestion tap that erases the member's own words shows
+// a line with Undo (task 9d79a544). The
 // agent can recommend a tag with words (recommendedTag): an untouched card
 // starts with it, so Enter sends it. Rewrite asks the agent to rewrite the
 // ask as the field says: the ask stays open, and until the agent changes it
@@ -746,8 +747,9 @@ function ReplyAskCard({
   // No stored tag: the card is untouched and shows the agent's.
   const tag: AskTag | null =
     storedTag === undefined ? recommendedTag : storedTag;
+  // A tag tap leaves the field untouched, so the agent's words stay in it.
   const fallback =
-    untouched && storedTag === undefined && recommendedTag !== null
+    untouched && recommendedTag !== null
       ? (entry.recommendedText ?? "")
       : replyDefault(entry, t("asks.replyDefault"));
   const reply = draft ?? fallback;
@@ -926,24 +928,30 @@ function ReplyAskCard({
       dispatch({ type: "set_ask_tag", askId: entry.id, tag: null });
   }
 
-  // A tag tap empties the field, and a suggestion tap puts its words in
-  // place of the field's (task 9d79a544). When that erases the member's own
-  // words, a line under the field offers Undo, which brings back the words
-  // and the tag from before the first such tap: a tag tap and then a
-  // suggestion tap keep the line. It shows while the field still holds what
-  // the taps left.
-  function replaceWords(text: string, next: AskTag | null) {
+  // A tag tap puts the tag on and keeps the field as it is, untouched too
+  // (task 9429915c): it erases nothing, so it ends a suggestion's Undo line.
+  function applyTag(name: AskTag) {
+    setReplaced(null);
+    dispatch({ type: "set_ask_tag", askId: entry.id, tag: name });
+    if (!touchPrimary) pendingFocus.current = true;
+  }
+
+  // A suggestion tap puts its words in place of the field's (task 9d79a544).
+  // When that erases the member's own words, a line under the field offers
+  // Undo, which brings back the words and the tag from before the first such
+  // tap. It shows while the field still holds what the taps left.
+  function replaceWords(text: string) {
     const erases = !untouched && reply.trim() !== "" && reply !== text;
     setReplaced(
       afterReplacingTap(
         replacedShown ? replaced : null,
         erases,
         { draft, tag: storedTag },
-        { text, tag: next },
+        { text, tag },
       ),
     );
     dispatch({ type: "set_ask_draft", askId: entry.id, text });
-    dispatch({ type: "set_ask_tag", askId: entry.id, tag: next });
+    dispatch({ type: "set_ask_tag", askId: entry.id, tag });
     if (!touchPrimary) pendingFocus.current = true;
   }
 
@@ -1759,7 +1767,7 @@ function ReplyAskCard({
                 }
               : {})}
             disabled={answerOff || (name === "rewrite" && simplifying)}
-            onClick={() => (sends ? sendTagged() : replaceWords("", name))}
+            onClick={() => (sends ? sendTagged() : applyTag(name))}
             style={{
               display: "inline-flex",
               alignItems: "center",
@@ -1798,7 +1806,7 @@ function ReplyAskCard({
       isMobile={isMobile}
       fontSize={buttonFont}
       onSend={() => sendTagged()}
-      onWords={(words) => replaceWords(words, tag)}
+      onWords={(words) => replaceWords(words)}
     />
   );
 

@@ -278,8 +278,8 @@ it("asks for a simpler ask with no text; the pushed mark puts the banner with Un
   expect(
     inCard(view.container, "qqqq0017", "[data-ask-simplify-pending]"),
   ).toBe(null);
-  // The tag replaces the untouched default, so the field is blank and the
-  // request has no text.
+  // The tag keeps the untouched default (task 9429915c): a blank field
+  // sends the request with no text.
   await act(async () => {
     fireEvent.click(
       inCard(view.container, "qqqq0017", '[data-ask-tag="rewrite"]')!,
@@ -287,6 +287,10 @@ it("asks for a simpler ask with no text; the pushed mark puts the banner with Un
     await tick();
   });
   expect(posts).toEqual([]);
+  fireEvent.change(
+    inCard(view.container, "qqqq0017", "[data-ask-reply-input]")!,
+    { target: { value: "" } },
+  );
   await act(async () => {
     fireEvent.click(inCard(view.container, "qqqq0017", "[data-ask-send]")!);
     await tick();

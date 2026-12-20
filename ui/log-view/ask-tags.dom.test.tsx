@@ -4,10 +4,10 @@
 // takes it off. Suggestions sit above the box for Postpone and Rewrite. Each
 // tag sends the box to its own route as typed. The agent can recommend one.
 // The stack sends at once; the Inbox holds every answer but a rewrite.
-// Task 9d79a544: a tag or suggestion tap replaces the box's words (no
-// append), with an Undo line when it erased the member's own words; "File
-// as a task" is plain Postpone words; each tag button carries the option's
-// mark.
+// Task 9d79a544: a suggestion tap replaces the box's words (no append),
+// with an Undo line when it erased the member's own words; "File as a task"
+// is plain Postpone words; each tag button carries the option's mark.
+// Task 9429915c: a tag tap keeps the box's words and puts the tag on top.
 import { afterAll, afterEach, beforeEach, expect, it, jest } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
 
@@ -170,30 +170,24 @@ it("puts a tag on the box as a chip that names the send button and makes its but
     ask("tttt1003", { options: ["Yes", "No"] }),
   );
   const root = view.container;
-  // The untouched default of an ask with no options.
-  expect(input(root, "tttt1002").value).not.toBe("");
-
   await click(tagButton(root, "tttt1002", "dismiss"));
   expect(posts).toEqual([]);
-  // The tag replaces the untouched default.
   expect([
     chip(root, "tttt1002"),
     sends(root, "tttt1002"),
     tagSends(root, "tttt1002"),
-    input(root, "tttt1002").value,
-  ]).toEqual(["dismiss", "dismiss", ["dismiss"], ""]);
+  ]).toEqual(["dismiss", "dismiss", ["dismiss"]]);
   // A tagged send with an empty box is on.
+  await type(root, "tttt1002", "");
   expect(sendButton(root, "tttt1002").disabled).toBe(false);
 
-  // Another tag replaces it, and the typed words go too (task 9d79a544).
-  await type(root, "tttt1002", "The new rule covers it");
+  // Another tag takes its place.
   await click(tagButton(root, "tttt1002", "postpone"));
   expect([
     chip(root, "tttt1002"),
     sends(root, "tttt1002"),
     tagSends(root, "tttt1002"),
-    input(root, "tttt1002").value,
-  ]).toEqual(["postpone", "postpone", ["postpone"], ""]);
+  ]).toEqual(["postpone", "postpone", ["postpone"]]);
   expect(
     card(root, "tttt1002").querySelectorAll("[data-ask-tag-chip]").length,
   ).toBe(1);
@@ -659,8 +653,9 @@ it("on the Inbox, every kind of ask shows each tag's suggestions as a plain ask 
   expect(posts).toEqual([]);
 });
 
-// Task 9d79a544: a tap that erases the member's own words shows a line with
-// Undo, which brings back the words and the tag from before the tap.
+// Task 9d79a544: a suggestion tap that erases the member's own words shows a
+// line with Undo, which brings back the words and the tag from before the
+// tap. Task 9429915c: a tag tap erases nothing and shows no line.
 const focusedField = () => {
   const el = document.activeElement as HTMLElement | null;
   return el?.hasAttribute("data-ask-reply-input")
@@ -668,55 +663,54 @@ const focusedField = () => {
     : null;
 };
 
-it("a tag tap over typed words empties the box with an Undo line; Undo brings back the words and the tag before the tap, and focuses the box", async () => {
-  const view = await stack(ask("tttt3001"), ask("tttt3002"));
+it("a tag tap keeps what the box shows and puts the tag on top, with no Undo line, and focuses the box: typed words, the untouched default, a tapped option, the agent's option, the agent's words for its tag; a tap on another tag keeps them too", async () => {
+  const view = await stack(
+    ask("tttt3001"),
+    ask("tttt3002"),
+    ask("tttt3013", { options: ["Yes", "No"] }),
+    ask("tttt3014", { options: ["Yes", "No"], recommended: "No" }),
+    ask("tttt3015", {
+      recommendedTag: "postpone",
+      recommendedText: "Circle back at: Monday",
+    }),
+  );
   const root = view.container;
-
-  // No tag before the tap.
   await type(root, "tttt3001", "My own words");
-  expect(state(root, "tttt3001")).toEqual({
-    value: "My own words",
-    chip: null,
-    line: 0,
-  });
-  await click(tagButton(root, "tttt3001", "dismiss"));
-  expect(state(root, "tttt3001")).toEqual({
-    value: "",
-    chip: "dismiss",
-    line: 1,
-  });
-  await act(async () => input(root, "tttt3001").blur());
-  expect(focusedField()).toBe(null);
-  await click(replacedUndo(root, "tttt3001"));
-  expect(state(root, "tttt3001")).toEqual({
-    value: "My own words",
-    chip: null,
-    line: 0,
-  });
-  expect(focusedField()).toBe("tttt3001");
-  expect(sends(root, "tttt3001")).toBe("reply");
-
-  // Another tag before the tap: Undo puts that tag back.
-  await click(tagButton(root, "tttt3002", "postpone"));
-  await type(root, "tttt3002", "Monday works");
-  await click(tagButton(root, "tttt3002", "rewrite"));
-  expect(state(root, "tttt3002")).toEqual({
-    value: "",
-    chip: "rewrite",
-    line: 1,
-  });
-  await click(replacedUndo(root, "tttt3002"));
-  expect(state(root, "tttt3002")).toEqual({
-    value: "Monday works",
-    chip: "postpone",
-    line: 0,
-  });
+  await click(
+    card(root, "tttt3013").querySelectorAll<HTMLElement>(
+      "[data-ask-option]",
+    )[1],
+  );
+  // The recommended-tag card starts with Postpone, whose tap would send.
+  const taps: Record<string, [string, string]> = {
+    tttt3001: ["dismiss", "postpone"],
+    tttt3002: ["dismiss", "postpone"],
+    tttt3013: ["dismiss", "postpone"],
+    tttt3014: ["dismiss", "postpone"],
+    tttt3015: ["dismiss", "rewrite"],
+  };
+  for (const [id, [first, second]] of Object.entries(taps)) {
+    const shown = input(root, id).value;
+    expect([id, shown === ""]).toEqual([id, false]);
+    for (const name of [first, second]) {
+      await act(async () => (document.activeElement as HTMLElement)?.blur());
+      expect([id, name, focusedField()]).toEqual([id, name, null]);
+      await click(tagButton(root, id, name));
+      expect([id, name, state(root, id), focusedField()]).toEqual([
+        id,
+        name,
+        { value: shown, chip: name, line: 0 },
+        id,
+      ]);
+    }
+  }
   expect(posts).toEqual([]);
 });
 
-it("a suggestion tap over typed words shows the Undo line too, and Undo brings back the typed words with the tag", async () => {
-  const view = await stack(ask("tttt3003"));
+it("a suggestion tap over typed words shows the Undo line, and Undo brings back the typed words with the tag", async () => {
+  const view = await stack(ask("tttt3003"), ask("tttt3004"));
   const root = view.container;
+  // Words typed after the tag.
   const id = "tttt3003";
   await click(tagButton(root, id, "rewrite"));
   await type(root, id, "Please");
@@ -732,35 +726,34 @@ it("a suggestion tap over typed words shows the Undo line too, and Undo brings b
     chip: "rewrite",
     line: 0,
   });
-  expect(posts).toEqual([]);
-});
 
-it("keeps the Undo line through a tag tap then a suggestion tap, and Undo brings back the words from before the first tap", async () => {
-  const view = await stack(ask("tttt3004"));
-  const root = view.container;
-  const id = "tttt3004";
-  await type(root, id, "My long note");
-  await click(tagButton(root, id, "postpone"));
-  expect(state(root, id)).toEqual({ value: "", chip: "postpone", line: 1 });
-  await click(suggestion(root, id, "circle-back"));
-  expect(state(root, id)).toEqual({
-    value: wordsOf(root, id, "circle-back"),
+  // Words typed before the tag; a second suggestion tap keeps the line, and
+  // Undo brings back the words from before the first.
+  const other = "tttt3004";
+  await type(root, other, "My long note");
+  await click(tagButton(root, other, "postpone"));
+  expect(state(root, other)).toEqual({
+    value: "My long note",
+    chip: "postpone",
+    line: 0,
+  });
+  await click(suggestion(root, other, "circle-back"));
+  await click(suggestion(root, other, "file"));
+  expect(state(root, other)).toEqual({
+    value: wordsOf(root, other, "file"),
     chip: "postpone",
     line: 1,
   });
-  // A second tag tap in the chain keeps it too.
-  await click(tagButton(root, id, "rewrite"));
-  expect(state(root, id)).toEqual({ value: "", chip: "rewrite", line: 1 });
-  await click(replacedUndo(root, id));
-  expect(state(root, id)).toEqual({
+  await click(replacedUndo(root, other));
+  expect(state(root, other)).toEqual({
     value: "My long note",
-    chip: null,
+    chip: "postpone",
     line: 0,
   });
   expect(posts).toEqual([]);
 });
 
-it("shows no Undo line when the tap erases only the untouched default, the agent's recommended words or a blank box", async () => {
+it("shows no Undo line when a suggestion tap after a tag tap erases only the untouched default, the agent's option, the agent's words or a blank box", async () => {
   const view = await stack(
     ask("tttt3005"),
     ask("tttt3006", {
@@ -768,69 +761,67 @@ it("shows no Undo line when the tap erases only the untouched default, the agent
       recommendedText: "Circle back at: Monday",
     }),
     ask("tttt3007", {
-      recommendedTag: "postpone",
-      recommendedText: "Circle back at: Monday",
+      recommendedTag: "dismiss",
+      recommendedText: "Not needed any more",
     }),
+    ask("tttt3016", { options: ["Yes", "No"], recommended: "No" }),
+    ask("tttt3017"),
   );
   const root = view.container;
-  // The untouched default of an ask with no options.
-  expect(input(root, "tttt3005").value).not.toBe("");
-  await click(tagButton(root, "tttt3005", "dismiss"));
-  expect(state(root, "tttt3005")).toEqual({
-    value: "",
-    chip: "dismiss",
-    line: 0,
-  });
-  // Blank box with a tag: a suggestion erases nothing.
-  await click(tagButton(root, "tttt3005", "postpone"));
-  await click(suggestion(root, "tttt3005", "file"));
-  expect(state(root, "tttt3005")).toEqual({
-    value: wordsOf(root, "tttt3005", "file"),
-    chip: "postpone",
-    line: 0,
-  });
-  // The agent's words: a suggestion tap and a tag tap.
+  // The agent's words with its own tag: no tag tap.
   await click(suggestion(root, "tttt3006", "file"));
   expect(state(root, "tttt3006")).toEqual({
     value: wordsOf(root, "tttt3006", "file"),
     chip: "postpone",
     line: 0,
   });
-  await click(tagButton(root, "tttt3007", "dismiss"));
-  expect(state(root, "tttt3007")).toEqual({
-    value: "",
-    chip: "dismiss",
+  // The untouched default, the agent's words for another tag, the agent's
+  // option: each kept by the tag tap, then erased by the suggestion.
+  for (const id of ["tttt3005", "tttt3007", "tttt3016"]) {
+    expect([id, input(root, id).value === ""]).toEqual([id, false]);
+    await click(tagButton(root, id, "postpone"));
+    await click(suggestion(root, id, "file"));
+    expect([id, state(root, id)]).toEqual([
+      id,
+      { value: wordsOf(root, id, "file"), chip: "postpone", line: 0 },
+    ]);
+  }
+  // A blank box with a tag.
+  await click(tagButton(root, "tttt3017", "postpone"));
+  await type(root, "tttt3017", "");
+  await click(suggestion(root, "tttt3017", "file"));
+  expect(state(root, "tttt3017")).toEqual({
+    value: wordsOf(root, "tttt3017", "file"),
+    chip: "postpone",
     line: 0,
   });
   expect(posts).toEqual([]);
 });
 
-it("takes the Undo line away when the box changes another way: typing, an option, or the tag's ×", async () => {
+it("takes the Undo line away when the box changes another way: typing, an option, the tag's ×, or a tag tap, which does not bring it back on a tap back to the first tag", async () => {
   const view = await stack(
     ask("tttt3008"),
     ask("tttt3009", { options: ["Yes", "No"] }),
     ask("tttt3010"),
+    ask("tttt3018"),
   );
   const root = view.container;
   const replace = async (id: string) => {
+    await click(tagButton(root, id, "rewrite"));
     await type(root, id, "Words of mine");
-    await click(tagButton(root, id, "dismiss"));
+    await click(suggestion(root, id, "context"));
     expect([id, replacedLines(root, id)]).toEqual([id, 1]);
   };
   await replace("tttt3008");
   await type(root, "tttt3008", "x");
   expect(state(root, "tttt3008")).toEqual({
     value: "x",
-    chip: "dismiss",
+    chip: "rewrite",
     line: 0,
   });
   // Typed back to what the tap left: the line stays gone.
-  await type(root, "tttt3008", "");
-  expect(state(root, "tttt3008")).toEqual({
-    value: "",
-    chip: "dismiss",
-    line: 0,
-  });
+  await type(root, "tttt3008", wordsOf(root, "tttt3008", "context"));
+  expect(replacedLines(root, "tttt3008")).toBe(0);
 
   await replace("tttt3009");
   await click(
@@ -841,12 +832,28 @@ it("takes the Undo line away when the box changes another way: typing, an option
   expect(state(root, "tttt3009")).toEqual({ value: "No", chip: null, line: 0 });
 
   await replace("tttt3010");
+  const left = input(root, "tttt3010").value;
   await click(
     card(root, "tttt3010").querySelector<HTMLElement>(
       "[data-ask-tag-chip-remove]",
     )!,
   );
-  expect(state(root, "tttt3010")).toEqual({ value: "", chip: null, line: 0 });
+  expect(state(root, "tttt3010")).toEqual({ value: left, chip: null, line: 0 });
+
+  await replace("tttt3018");
+  const words = input(root, "tttt3018").value;
+  await click(tagButton(root, "tttt3018", "postpone"));
+  expect(state(root, "tttt3018")).toEqual({
+    value: words,
+    chip: "postpone",
+    line: 0,
+  });
+  await click(tagButton(root, "tttt3018", "rewrite"));
+  expect(state(root, "tttt3018")).toEqual({
+    value: words,
+    chip: "rewrite",
+    line: 0,
+  });
   expect(posts).toEqual([]);
 });
 
