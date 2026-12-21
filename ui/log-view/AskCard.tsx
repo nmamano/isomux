@@ -1695,32 +1695,40 @@ function ReplyAskCard({
   // automate section with the line in its box.
   const ruleKind: Exclude<AskTag, "rewrite"> | "reply" =
     tag === null || tag === "rewrite" ? "reply" : tag;
+  // The answer and the owner of the instructions are plain bold text, not a
+  // Data chip: the chip's padding leaves a gap before "'s" (Nil, task
+  // f80adc3b).
+  const ruleValueStyle: React.CSSProperties = {
+    color: "var(--text-primary)",
+    overflowWrap: "anywhere",
+  };
+  const ruleOwner = (name: string) => (
+    <b {...noTranslate()} style={ruleValueStyle}>
+      {name}
+    </b>
+  );
   const ruleWhere = (() => {
     if (!ruleOffer) return null;
     const { scope, targetId } = ruleOffer;
     if (scope === "agent")
       return rich("asks.ruleWhere.agent", {
-        agent: (
-          <Data>{agents.find((a) => a.id === targetId)?.name ?? targetId}</Data>
+        agent: ruleOwner(
+          agents.find((a) => a.id === targetId)?.name ?? targetId,
         ),
       });
     if (scope === "room")
       return rich("asks.ruleWhere.room", {
-        room: (
-          <Data>
-            {(
-              rooms.find((r) => r.id === targetId) ??
-              allRooms.find((r) => r.id === targetId)
-            )?.name ?? targetId}
-          </Data>
+        room: ruleOwner(
+          (
+            rooms.find((r) => r.id === targetId) ??
+            allRooms.find((r) => r.id === targetId)
+          )?.name ?? targetId,
         ),
       });
     if (targetId === sessionContext?.userId) return t("asks.ruleWhere.yours");
     return rich("asks.ruleWhere.member", {
-      member: (
-        <Data>
-          {[...users.values()].find((u) => u.id === targetId)?.name ?? targetId}
-        </Data>
+      member: ruleOwner(
+        [...users.values()].find((u) => u.id === targetId)?.name ?? targetId,
       ),
     });
   })();
@@ -1744,9 +1752,7 @@ function ReplyAskCard({
         {ruleAnswer === ""
           ? rich(`asks.ruleOffer.${ruleKind}Bare`, { where: ruleWhere })
           : rich(`asks.ruleOffer.${ruleKind}`, {
-              answer: (
-                <b style={{ color: "var(--text-primary)" }}>{ruleAnswer}</b>
-              ),
+              answer: <b style={ruleValueStyle}>{ruleAnswer}</b>,
               where: ruleWhere,
             })}
       </span>
