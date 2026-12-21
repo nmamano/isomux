@@ -16,9 +16,9 @@
 
 import { ok, fail, type RouteHandler } from "../executor.ts";
 
-// The shape moved to shared/contract-shapes.ts when the storage panel became
-// its first UI consumer (ui/ imports nothing from server/). Re-exported here so
-// it stays the name every existing server caller already reaches for.
+// The shape moved to shared/contract-shapes/storage.ts when the storage panel
+// became its first UI consumer (ui/ imports nothing from server/). Re-exported
+// here so it stays the name every existing server caller already reaches for.
 import type {
   BackupSettingsReq,
   BackupSettingsRes,

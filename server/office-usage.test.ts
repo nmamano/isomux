@@ -38,7 +38,7 @@ import {
   type OfficeUsageProbe,
   type ProbeResult,
 } from "./office-usage.ts";
-import { normalizeClaudeSubscriptionUsage } from "./backends/claude.ts";
+import { normalizeClaudeSubscriptionUsage } from "./backends/claude/subscription-usage.ts";
 import {
   CODEX_PREFERRED_LIMIT_ID,
   normalizeCodexSubscriptionUsage,

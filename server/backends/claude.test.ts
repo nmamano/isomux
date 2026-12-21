@@ -15,7 +15,7 @@ import {
   translateSDKMessage,
   type ImageSink,
   type TranslateOptions,
-} from "./claude";
+} from "./claude/translate.ts";
 import { msg } from "../../shared/i18n/log-message.ts";
 import { inertMarkdown, providerText } from "./provider-text.ts";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";

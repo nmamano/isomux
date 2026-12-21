@@ -17,11 +17,11 @@ import { tmpdir } from "node:os";
 import type { ProviderAccountProvider } from "../shared/types.ts";
 import type { SubscriptionUsageWindow } from "./backends/types.ts";
 import { CLAUDE_NATIVE_BIN } from "./engine-binaries.ts";
+import { CLAUDE_LAUNCH_SETTINGS } from "./backends/claude.ts";
 import {
-  CLAUDE_LAUNCH_SETTINGS,
   normalizeClaudeSubscriptionUsage,
   USAGE_LIMITS_ONLY,
-} from "./backends/claude.ts";
+} from "./backends/claude/subscription-usage.ts";
 import { withAgentSpawn } from "./backends/claude/agent-spawn.ts";
 import { JsonRpcLiteClient } from "./backends/codex/client.ts";
 import {

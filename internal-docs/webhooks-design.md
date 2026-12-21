@@ -379,7 +379,7 @@ Later: a docs section on a path-only Funnel. Funnel makes a whole port public ("
 
 | Part | Files |
 |---|---|
-| Types | `shared/types.ts` (webhook types, `CronjobRunTrigger`, `CronjobRun.webhook`, sender variant), `shared/contract-shapes.ts` (request and response shapes) |
+| Types | `shared/types.ts` (webhook types, `CronjobRunTrigger`, `CronjobRun.webhook`, sender variant), `shared/contract-shapes/webhooks.ts` (request and response shapes) |
 | Prefix | `shared/identity.ts` (`formatWebhookSenderPrefix`) |
 | Core (new) | `server/webhooks/verify.ts`, `server/webhooks/match.ts`, `server/webhooks/block.ts` (data block), `server/webhooks/registry.ts` (records and secrets), `server/webhooks/deliveries.ts` (log, dedup, counters), `server/webhooks/ingress.ts` (the public handler) |
 | Limits | `server/app-message-limits.ts` (reuse the factory) |

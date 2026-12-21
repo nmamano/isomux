@@ -15,7 +15,7 @@ import {
   type AccountUsageSourceDeps,
 } from "./account-usage.ts";
 import type { AccountUsageAnswer, AccountUsageTarget } from "./office-usage.ts";
-import { normalizeClaudeSubscriptionUsage } from "./backends/claude.ts";
+import { normalizeClaudeSubscriptionUsage } from "./backends/claude/subscription-usage.ts";
 import { CODEX_PROVIDER_KEY_ENV } from "./backends/codex/engine-env.ts";
 import { normalizeCodexSubscriptionUsage } from "./backends/codex/adapter.ts";
 import { accountUsageHandlers } from "./routes/handlers/account-usage.ts";

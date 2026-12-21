@@ -4,9 +4,9 @@ import type {
   SDKMessage,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
+import { normalizeClaudeSubscriptionUsage } from "./claude/subscription-usage.ts";
 import {
   makePushableInput,
-  normalizeClaudeSubscriptionUsage,
   sessionOptsToV1,
   registerMcpServers,
   wrapV1Query,

@@ -1,0 +1,111 @@
+// The wire contract for the app registry (internal-docs/agent-apps-design.md).
+// Defined here rather than in server/app-registry.ts so the route table, the
+// registry, and the handler cannot drift.
+
+// AppState + AppWire's canonical home is shared/types.ts (next to AppRecord and
+// ServerMessage, which carries AppWire on app_upserted). Re-exported here so
+// every route-table / handler / registry import site keeps taking its wire
+// shapes from one module (shared/contract-shapes.ts re-exports this file),
+// exactly as UserPublicWire does there.
+export type {
+  AppListWire,
+  AppState,
+  AppViewerWire,
+  AppWire,
+} from "../types.ts";
+
+// GET /api/apps/:name/logs. Newest last, exactly as journald renders them - the
+// caller is a human reading a tail or an agent debugging its own app, and
+// re-structuring log lines into fields would only lose what journald already
+// formatted.
+export interface AppLogsRes {
+  name: string;
+  lines: string[];
+}
+
+// POST /api/apps. The port is NOT here and never will be: allocating it is the
+// point of the registry. cwd may use `~/`; the response carries it resolved.
+export interface AppRegisterReq {
+  name: string;
+  command: string;
+  cwd: string;
+  description?: string;
+}
+
+// POST /api/app/message - the app-SELF surface. There is no app field: the token
+// says which app is speaking. targetAgentId names any agent the app's live
+// owner agent could message; without it the message goes to the configured
+// target.
+export interface AppMessageReq {
+  text: string;
+  targetAgentId?: string;
+}
+
+// PATCH /api/apps/:name. Any subset of the mutable fields; an absent key
+// is a field left alone. `name` and `port` are deliberately NOT here: they are
+// the app's address, so a typo in either is fixed by deleting and registering
+// again rather than quietly rewritten under whoever already bookmarked it.
+//
+// The verb exists for the opposite case. A mistyped COMMAND used to be curable
+// only by deleting the app, which costs it its data directory and its port - a
+// steep price for a missing `run`.
+//
+// `description` is three-way on purpose: absent leaves it alone, a string sets
+// it, and `null` removes it. An empty string is NOT the same as absence - it
+// persists as a present, empty value and reads back that way - so without null
+// there would be no way to undo a description at all.
+export interface AppUpdateReq {
+  command?: string;
+  cwd?: string;
+  description?: string | null;
+  messageTargetAgentId?: string;
+  createdByAgentId?: string;
+}
+
+// The `error.code` values the app routes answer with, as a closed union so the
+// registry (which raises them) and the handler (which maps them to statuses)
+// cannot drift.
+export type AppErrorCode =
+  | "invalid_name"
+  | "reserved_name"
+  | "invalid_command"
+  | "invalid_cwd"
+  | "invalid_description"
+  | "name_taken"
+  // The requested name is an ORIGIN some other app already held. Not
+  // `name_taken`: no live app has the name, and no app ever will - the label
+  // ledger keeps a retired origin spoken for forever, so the address cannot be
+  // handed to unrelated code. Permanent, which is why it is not `name_taken`'s
+  // "come back after a delete".
+  | "origin_retired"
+  | "app_limit_reached"
+  // The app's owner is a member whose permission pack has no apps write: the
+  // app does not run.
+  | "owner_pack_no_apps"
+  // The app's owner has no member record (a member removed before their apps
+  // passed to the heir): the app does not run.
+  | "owner_gone"
+  // The app's folder is inside the office state: the app does not run.
+  | "folder_not_allowed"
+  | "no_port_available"
+  // The three server-side failures. Where one of these is the error CODE, the
+  // request genuinely failed - none of them is ever dressed up as a success.
+  | "registry_corrupt"
+  | "persist_failed"
+  // The machine refused: systemd could not install, load or control the app's
+  // unit. Distinct from the registry failures because the registry is fine -
+  // the record exists and the name is spoken for - and the caller's next move
+  // is different.
+  //
+  // One deliberate asymmetry: this code is NOT used when registration commits
+  // and the supervisor then fails. That answers 201, because the app really was
+  // created, and the same diagnosis rides on the success body as `startError`.
+  // The code is for the control routes and delete, where nothing was created
+  // and a failure is simply a failure.
+  | "supervisor_failed"
+  // This host cannot run apps at all (no systemd: macOS). HTTP 501, and every
+  // route that would change or run an app answers it before any side effect.
+  | "apps_not_supported"
+  // The app's owner has their own OS user (member-os-user-design.md), and it
+  // is not ready: their runner is not connected or does not answer. HTTP 409.
+  | "member_os_user";

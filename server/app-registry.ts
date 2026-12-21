@@ -5,7 +5,7 @@
 // Nothing here starts a process. Registration allocates a port, reserves a name
 // and issues a hostname label; running the app is the supervisor's job, and the
 // registry deliberately persists no runtime state (see AppState in
-// shared/contract-shapes.ts).
+// shared/types.ts).
 //
 // THE INVARIANT IS WHOLE-LIFE, NOT FOREVER. A name and a port are bound to one
 // app for as long as that app exists, and there is no verb that rewrites either

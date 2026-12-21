@@ -57,7 +57,7 @@
       }
     },
     {
-      "path": "server/backends/claude.ts",
+      "path": "server/backends/claude/translate.ts",
       "symbols": {
         "translateSDKMessage": "522514f4d9375c83299fcaea9541b5c28393f3b06b0f4f32b6f54b457edf56d3"
       }
