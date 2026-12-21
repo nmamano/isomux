@@ -2,10 +2,7 @@ import { useCreatesRooms } from "../hooks/useCan.ts";
 import { createRoom } from "./create-room.ts";
 import { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import { useAppState, useDispatch, useRoomList } from "../store.tsx";
-import {
-  OverviewTab,
-  OVERVIEW_TAB_RIGHT_INSET,
-} from "./overview/OverviewTab.tsx";
+import { OverviewTab } from "./overview/OverviewTab.tsx";
 import { apiFetch } from "../api.ts";
 import type {
   TuckedRoomsReq,
@@ -116,11 +113,7 @@ function EdgeScrollHint({
         position: "absolute",
         top: 0,
         bottom: 0,
-        // Left of the bar sits the pinned overview tab. A bare fade (touch)
-        // starts behind its right padding, so it is clear by the same
-        // distance from the icon as the bar's edge; the chevron starts at
-        // the tab's edge.
-        [side]: side === "left" && !onScroll ? -OVERVIEW_TAB_RIGHT_INSET : 0,
+        [side]: 0,
         display: "flex",
         alignItems: "stretch",
         // The fade must not block clicks on the tab edges showing
@@ -518,10 +511,9 @@ export function RoomTabBar({
           display: "flex",
           alignItems: "center",
           flexShrink: 0,
-          paddingLeft: 14,
-          // Above the left fade, which starts behind the tab's right padding.
-          position: "relative",
-          zIndex: 1,
+          // With the tab's 9px padding and border, the icon sits 13px from the
+          // bar's edge (task 90162bbf).
+          paddingLeft: 4,
         }}
       >
         <OverviewTab />
@@ -562,7 +554,8 @@ export function RoomTabBar({
               display: "flex",
               alignItems: "center",
               gap: 2,
-              padding: "0 12px 0 0",
+              // Left: the 2px tab gap to the pinned overview tab.
+              padding: "0 12px 0 2px",
               height: "100%",
               width: "max-content",
               minWidth: "100%",

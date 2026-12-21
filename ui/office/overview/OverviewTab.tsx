@@ -3,11 +3,6 @@
 import { useAppState, useDispatch } from "../../store.tsx";
 import { useI18n } from "../../i18n.tsx";
 
-// Side padding plus the 1px border: the room tab bar tucks its left fade
-// this far behind the tab, so cut tab names fade out at a fixed distance
-// from the icon (task b4fa68aa).
-export const OVERVIEW_TAB_RIGHT_INSET = 7;
-
 export function OverviewTab() {
   const { overviewOpen } = useAppState();
   const dispatch = useDispatch();
@@ -26,7 +21,7 @@ export function OverviewTab() {
       }}
       style={{
         flexShrink: 0,
-        padding: `4px ${OVERVIEW_TAB_RIGHT_INSET - 1}px`,
+        padding: "4px 8px",
         borderRadius: 6,
         border: overviewOpen
           ? "1px solid var(--accent)"
