@@ -92,6 +92,7 @@ const BASE = 70;
 // Room above the top room for its plaque, screen px.
 const NAME_PAD = 46;
 const CAMERA_MS = 520;
+const CAMERA_EASE = "cubic-bezier(.4,0,.2,1)";
 const FLIGHT_MS = 2600;
 const MAX_ZOOM = 4;
 // A drag past this many px is a pan, not a click.
@@ -330,7 +331,8 @@ export function OfficeOverview({
 
   // Open: start on the room the member came from, then pull back. Names
   // show only while the camera is idle. A click flies into a room, then
-  // opens it.
+  // opens it. The thick walls are not in the room view: they fade in with
+  // the pull back and out with the flight (data-walls on the root).
   const [camera, setCamera] = useState<Camera>({ kind: "opening" });
   const opened = () =>
     setCamera((c) => (c.kind === "opening" ? { kind: "idle" } : c));
@@ -342,11 +344,14 @@ export function OfficeOverview({
       opened();
       return;
     }
+    const root = rootRef.current;
+    if (root) root.dataset.walls = "none";
     el.style.transition = "none";
     el.style.transform = start;
     void el.getBoundingClientRect();
-    el.style.transition = `transform ${CAMERA_MS}ms cubic-bezier(.4,0,.2,1)`;
+    el.style.transition = `transform ${CAMERA_MS}ms ${CAMERA_EASE}`;
     el.style.transform = "none";
+    if (root) delete root.dataset.walls;
     const timer = setTimeout(opened, CAMERA_MS);
     return () => clearTimeout(timer);
     // Once per open, on the measured layout: the overview mounts on each
@@ -381,8 +386,9 @@ export function OfficeOverview({
     const el = camRef.current;
     const end = roomCamera(id, restBox);
     if (el && end) {
-      el.style.transition = `transform ${CAMERA_MS}ms cubic-bezier(.4,0,.2,1)`;
+      el.style.transition = `transform ${CAMERA_MS}ms ${CAMERA_EASE}`;
       el.style.transform = end;
+      if (rootRef.current) rootRef.current.dataset.walls = "out";
     }
     flight.current = setTimeout(() => {
       flight.current = null;
@@ -394,6 +400,7 @@ export function OfficeOverview({
       }
       setCamera({ kind: "idle" });
       if (el) el.style.transform = "none";
+      if (rootRef.current) delete rootRef.current.dataset.walls;
     }, CAMERA_MS);
   };
 
@@ -759,7 +766,7 @@ export function OfficeOverview({
     const Bo = P(u0 - tw, v0 - tw, wallH);
     const Ro = P(u0 + 1, v0 - tw, wallH);
     return (
-      <g>
+      <g data-overview-wall="">
         <polygon
           points={poly([L, Lo, P(u0 - tw, v0 + 1), P(u0, v0 + 1)])}
           fill="#6e6457"
@@ -822,6 +829,9 @@ export function OfficeOverview({
         }
         .ov-hit { fill: transparent; stroke: none; cursor: pointer; outline: none; }
         .ov-outline { fill: none; stroke: none; pointer-events: none; }
+        [data-overview-wall] { transition: opacity ${CAMERA_MS}ms ${CAMERA_EASE}; }
+        [data-walls] [data-overview-wall] { opacity: 0; }
+        [data-walls="none"] [data-overview-wall] { transition: none; }
         ${outlineCss}
       `}</style>
       <div
