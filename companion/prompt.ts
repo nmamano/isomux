@@ -120,7 +120,11 @@ export function createPrompt(options: {
   // Starts the prompt window (main.ts passes the companion's one runner, so
   // the prompt counts as the companion's own window while it shows).
   runner?: UiRunner;
-}): (agent: ComputerAgent, app: AppIdentity) => Promise<PromptAnswer> {
+}): (
+  agent: ComputerAgent,
+  app: AppIdentity,
+  signal?: AbortSignal,
+) => Promise<PromptAnswer> {
   const command =
     options.command ??
     (options.platform === "win32"
@@ -129,9 +133,10 @@ export function createPrompt(options: {
         ? macCommand()
         : undefined);
   const runner = options.runner ?? createUiRunner();
-  return async (agent, app) => {
-    // No way to ask on this computer: nobody can allow it.
-    if (!command) return "deny";
+  return async (agent, app, signal) => {
+    // No way to ask on this computer: nobody can allow it. Answered on the
+    // card already: nothing to show.
+    if (!command || signal?.aborted) return "deny";
     try {
       const child = runner.spawn(command, {
         env: {
@@ -144,6 +149,8 @@ export function createPrompt(options: {
         },
       });
       pipeDone(child.stdin.end());
+      // The member answered on the card: the window closes.
+      signal?.addEventListener("abort", () => child.kill(), { once: true });
       // No time limit: the prompt ends when the member answers or closes
       // it, or when the companion exits (runner.killAll).
       const output = new Response(child.stdout).text();

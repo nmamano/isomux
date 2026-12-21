@@ -4,6 +4,7 @@ export const AUDIT_OPERATIONS = [
   "asks.appCreate",
   "asks.appDelete",
   "asks.appEdit",
+  "asks.computerAnswer",
   "asks.dismiss",
   "asks.postpone",
   "asks.reply",

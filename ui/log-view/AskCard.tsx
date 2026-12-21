@@ -124,6 +124,7 @@ import { noTranslate } from "../no-translate.ts";
 import { Data } from "../components/Data.tsx";
 import { RecommendedStar } from "./recommended-star.tsx";
 import { SudoAskCard } from "./SudoAskCard.tsx";
+import { ComputerAskCard } from "./ComputerAskCard.tsx";
 import { SecretAskCard } from "./SecretAskCard.tsx";
 import { askLinkFor, outsideLinkFor } from "../../shared/office-links.ts";
 import { OutsideLinkButton } from "./OutsideLink.tsx";
@@ -473,6 +474,14 @@ export function AskCard({
     <SecretAskCard
       entry={entry}
       secret={entry.secret}
+      isMobile={isMobile}
+      onFocusAgent={onFocusAgent}
+      onChatAgent={onChatAgent}
+    />
+  ) : entry.computer ? (
+    <ComputerAskCard
+      entry={entry}
+      computer={entry.computer}
       isMobile={isMobile}
       onFocusAgent={onFocusAgent}
       onChatAgent={onChatAgent}

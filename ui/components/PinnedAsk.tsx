@@ -73,6 +73,30 @@ function outcomeText(
       return t("asks.closedSudoRefused");
     case "agent_removed":
       return t("asks.closedAgentRemoved");
+    // A computer prompt card (task 1557fc23): a member on the card, or
+    // nobody (the answer at the computer).
+    case "computer_answered": {
+      const here = ask.closed.by === null;
+      if (answer === "always")
+        return t(
+          here
+            ? "asks.closedComputerAtComputerAlways"
+            : "asks.closedComputerAlways",
+        );
+      if (answer === "session")
+        return t(
+          here
+            ? "asks.closedComputerAtComputerSession"
+            : "asks.closedComputerSession",
+        );
+      return t(
+        here ? "asks.closedComputerAtComputerDeny" : "asks.closedComputerDeny",
+      );
+    }
+    case "computer_expired":
+      return t("asks.closedComputerExpired");
+    case "computer_offline":
+      return t("asks.closedComputerOffline");
   }
 }
 

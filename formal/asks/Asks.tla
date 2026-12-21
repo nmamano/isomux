@@ -16,6 +16,8 @@ EXTENDS Integers, FiniteSets, Sequences
 \* and privileged), "ownerAgentPrivileged" (a privileged agent of an office
 \* owner), "app", "cronRun". No agent, app or schedule run calls any of
 \* them, and only an office owner's browser session runs a sudo request.
+\* Only a member's browser session answers a computer prompt card, and no
+\* API token.
 ROUTE_CALLERS == {
   <<"asks.reply", "member">>, <<"asks.reply", "owner">>,
   <<"asks.reply", "token">>, <<"asks.reply", "ownerToken">>,
@@ -35,7 +37,8 @@ ROUTE_CALLERS == {
   <<"secretRequests.decline", "token">>,
   <<"secretRequests.decline", "ownerToken">>,
   <<"sudoRequests.run", "owner">>,
-  <<"sudoRequests.decline", "owner">>
+  <<"sudoRequests.decline", "owner">>,
+  <<"asks.computerAnswer", "member">>, <<"asks.computerAnswer", "owner">>
 }
 \* Who may answer an open ask, as the handlers decide it (readableBy for a
 \* plain ask: askVisibleTo or askShownToOwnerAsOther over askAudienceFor; a
@@ -50,7 +53,10 @@ ROUTE_CALLERS == {
 \*     names a member who is not the manager; the value goes to the
 \*     manager's secrets, and the manager who opened it still manages the
 \*     agent), "secretPersonalOtherMoved" (the same after the agent's
-\*     manager changed), "sudo" (a sudo request; it names an owner).
+\*     manager changed), "sudo" (a sudo request; it names an owner),
+\*     "computer" (a computer prompt card; it names the computer's member,
+\*     the agent's manager when it opened, and asks.computerAnswer is its
+\*     only answer: every other answer route refuses it).
 \*   role: "named" (a member the ask names, not an office owner),
 \*     "namedOwner" (an office owner the ask names), "other" (a member it
 \*     does not name, not an owner), "owner" (an office owner it does not
@@ -99,8 +105,20 @@ MAY_ANSWER == {
   <<"secretPersonalOtherMoved", "namedOwner", "session", "reach", "shown">>,
   <<"secretPersonalOtherMoved", "namedOwner", "session", "reach", "hidden">>,
   <<"sudo", "namedOwner", "session", "reach", "shown">>,
-  <<"sudo", "namedOwner", "session", "reach", "hidden">>
+  <<"sudo", "namedOwner", "session", "reach", "hidden">>,
+  <<"computer", "named", "session", "reach", "shown">>,
+  <<"computer", "named", "session", "reach", "hidden">>,
+  <<"computer", "named", "session", "noReach", "shown">>,
+  <<"computer", "named", "session", "noReach", "hidden">>,
+  <<"computer", "namedOwner", "session", "reach", "shown">>,
+  <<"computer", "namedOwner", "session", "reach", "hidden">>,
+  <<"computer", "namedOwner", "session", "noReach", "shown">>,
+  <<"computer", "namedOwner", "session", "noReach", "hidden">>
 }
+\* The asks.* answer routes that answer a computer prompt card. Reply,
+\* dismiss, postpone, rewrite and simplify refuse a card (409
+\* computer_prompt), so no text answer closes one.
+CARD_ANSWER_ROUTES == {"asks.computerAnswer"}
 \* END CONFORMANCE
 
 MayAnswer(kind, role, via, reach, view) ==
@@ -135,10 +153,13 @@ Agent == "agt"
 \* on the answer routes.
 AgentCallers == {"agentStandard", "agentPrivileged", "ownerAgentPrivileged"}
 \* The value requests: a personal secret request ("s1", and "s2" when a
-\* manager move opens it again) and a sudo request ("u1").
+\* manager move opens it again), a sudo request ("u1") and a computer prompt
+\* card ("c1"; the office opens and closes it, the member's answer grants an
+\* app on their own computer).
 SecretIds == {"s1", "s2"}
 SudoIds == {"u1"}
-ValueIds == SecretIds \cup SudoIds
+ComputerIds == {"c1"}
+ValueIds == SecretIds \cup SudoIds \cup ComputerIds
 None == "none"
 \* The member a secret request names, and the agent's manager after a move.
 SecretMember == IF SecretNamed = "other" THEN "mem" ELSE "mgr"
@@ -165,7 +186,8 @@ VARIABLES
                 \* hosts, a sudo request's command), named]
     vcard,      \* each member's value cards: the target and what each shows
     store,      \* the secret store: the values saved
-    runner,     \* the sudo runs: the passwords that reached them
+    runner,     \* the sudo runs: the passwords that reached them; and the
+                \* answers sent to a computer: the card each was tapped on
     vcount,     \* saves, declines and runs per value request
     owners, reach, manager,
     env,        \* the office changes done (each at most once)
@@ -221,6 +243,7 @@ PlainVisible(m) ==
 \* (task 8956535e), who answers only while the target manages the agent.
 ValueKind(id) ==
   IF id \in SudoIds THEN "sudo"
+  ELSE IF id \in ComputerIds THEN "computer"
   ELSE IF reqs[id].named = reqs[id].target THEN "secretPersonal"
   ELSE IF manager = reqs[id].target THEN "secretPersonalOther"
   ELSE "secretPersonalOtherMoved"
@@ -244,10 +267,12 @@ ValueVisible(m, id) ==
 \* ask, every member who reaches the room and shows it) or, for a plain ask,
 \* an office owner; for a secret request only the member it names; for a
 \* sudo request only the owner it names while still an owner. Always while
-\* they reach the agent's room; never an agent.
+\* they reach the agent's room; never an agent. A computer prompt card only
+\* the member it names, in a browser session, room or not: it is their own
+\* computer.
 SpecMay(m, ask) ==
   /\ m \in Members
-  /\ m \in reach
+  /\ ask \notin ComputerIds => m \in reach
   /\ IF ask = "P"
      THEN IF PlainKind = "room" THEN m \notin Hidden
           ELSE m \in Named \/ m \in owners
@@ -575,15 +600,21 @@ Stop ==
 
 \* --- Value requests ---------------------------------------------------------
 
-\* agents.secretRequest (personal: the manager's secrets) and
-\* agents.sudoRequest (names the office owner).
+\* agents.secretRequest (personal: the manager's secrets),
+\* agents.sudoRequest (names the office owner), and a computer prompt card,
+\* which the office opens for the member whose computer showed the prompt
+\* (server/computer-prompts.ts; the computer is the manager's, the app "a1").
 OpenValue(id) ==
   /\ reqs[id].st = None
   /\ \/ id = "s1" /\ On("secret")
      \/ id \in SudoIds /\ On("sudo")
+     \/ id \in ComputerIds /\ On("computer")
   /\ reqs' = [reqs EXCEPT ![id] =
        IF id \in SudoIds
        THEN [st |-> "open", target |-> "u1", what |-> "c1", named |-> "own"]
+       ELSE IF id \in ComputerIds
+       THEN [st |-> "open", target |-> manager, what |-> "a1",
+             named |-> manager]
        ELSE [st |-> "open", target |-> manager, what |-> "h1",
              named |-> SecretMember]]
   /\ UNCHANGED <<p, hist, card, held, delivering, fly, queue, read, deleted,
@@ -622,6 +653,8 @@ ValueAnswerable(m, id) ==
   /\ ValueVisible(m, id)
   /\ id \in SudoIds => MayCall("sudoRequests.run",
                                IF SudoOwner(m) THEN "owner" ELSE "member")
+  /\ id \in ComputerIds => \E r \in CARD_ANSWER_ROUTES :
+                             MayCall(r, IF Owner(m) THEN "owner" ELSE "member")
 
 \* The member types the value into the card's masked form and saves.
 Save(m, id) ==
@@ -650,7 +683,7 @@ Run(m, id) ==
                  fails, lateAnswer, staleQuote, closeNewer, reopenWithdrawn, events>>
 
 Decline(m, id) ==
-  /\ ValueAnswerable(m, id)
+  /\ id \notin ComputerIds /\ ValueAnswerable(m, id)
   /\ reqs' = [reqs EXCEPT ![id].st = "closed"]
   /\ vcount' = [vcount EXCEPT ![id] = @ + 1]
   /\ wrongAnswerer' = (wrongAnswerer \/ ~SpecMay(m, id))
@@ -658,6 +691,50 @@ Decline(m, id) ==
                  vcard, store, runner, owners, reach, manager, env, taps,
                  stops, fails, lateAnswer, staleQuote, closeNewer,
                  reopenWithdrawn, events>>
+
+\* asks.computerAnswer: the member taps an answer on a computer prompt card.
+\* The office sends it to that computer's companion (a run here: what the
+\* card showed goes to the app it named) and refuses a second answer; the
+\* card closes when the companion says the prompt settled (OfficeClose).
+ComputerAnswer(m, id) ==
+  /\ id \in ComputerIds /\ ValueAnswerable(m, id)
+  /\ runner' = runner \cup {[id |-> id,
+                             dest |-> <<reqs[id].target, reqs[id].what>>,
+                             shown |-> vcard[m][id], by |-> m]}
+  /\ reqs' = [reqs EXCEPT ![id].st = "sent"]
+  /\ vcount' = [vcount EXCEPT ![id] = @ + 1]
+  /\ wrongAnswerer' = (wrongAnswerer \/ ~SpecMay(m, id))
+  /\ UNCHANGED <<p, hist, card, held, delivering, fly, queue, read, deleted,
+                 vcard, store, owners, reach, manager, env, taps, stops,
+                 fails, lateAnswer, staleQuote, closeNewer, reopenWithdrawn, events>>
+
+\* The office closes a computer prompt card: the prompt settled (at the
+\* computer, or after the card's answer), its card time ran out, or the
+\* computer's socket closed.
+OfficeClose(id) ==
+  /\ id \in ComputerIds /\ reqs[id].st \in {"open", "sent"}
+  /\ reqs' = [reqs EXCEPT ![id].st = "expired"]
+  /\ UNCHANGED <<p, hist, card, held, delivering, fly, queue, read, deleted,
+                 vcard, store, runner, vcount, owners, reach, manager, env,
+                 taps, stops, fails, ghosts>>
+
+\* An API token of the card's member on asks.computerAnswer: the guards
+\* admit no token (ROUTE_CALLERS), unless bug computerToken. A token is
+\* never who may answer.
+TokenComputer(id) ==
+  /\ id \in ComputerIds /\ reqs[id].st = "open"
+  /\ \/ \E r \in CARD_ANSWER_ROUTES : MayCall(r, "token")
+     \/ Bug("computerToken")
+  /\ runner' = runner \cup {[id |-> id,
+                             dest |-> <<reqs[id].target, reqs[id].what>>,
+                             shown |-> <<reqs[id].target, reqs[id].what>>,
+                             by |-> "token"]}
+  /\ reqs' = [reqs EXCEPT ![id].st = "sent"]
+  /\ vcount' = [vcount EXCEPT ![id] = @ + 1]
+  /\ wrongAnswerer' = (wrongAnswerer \/ ~SpecMay("token", id))
+  /\ UNCHANGED <<p, hist, card, held, delivering, fly, queue, read, deleted,
+                 vcard, store, owners, reach, manager, env, taps, stops,
+                 fails, lateAnswer, staleQuote, closeNewer, reopenWithdrawn, events>>
 
 \* A save, decline or run from a card the server no longer admits (the
 \* member lost the room, the owner was demoted, the request moved).
@@ -673,11 +750,15 @@ TryValue(m, id) ==
 
 \* A reply, dismiss, postpone or rewrite posted on a value request (an older
 \* client, an API call, or a member who pastes the value in a reply field):
-\* answerable refuses 409 secret_request or sudo_request, unless the bug.
+\* answerable refuses 409 secret_request, sudo_request or computer_prompt
+\* (these routes also admit the member's API token), unless the bug.
 ValueText(m, id) ==
   /\ m \in Answerers /\ vcard[m][id] # NoCard /\ reqs[id].st = "open"
   /\ ValueVisible(m, id)
-  /\ IF id \in SudoIds THEN Bug("sudoReply") ELSE Bug("secretReply")
+  /\ IF id \in SudoIds THEN Bug("sudoReply")
+     ELSE IF id \in ComputerIds
+     THEN "asks.reply" \in CARD_ANSWER_ROUTES \/ Bug("computerReply")
+     ELSE Bug("secretReply")
   /\ queue' = Append(queue, [ask |-> id, by |-> m, kind |-> "reply",
                              seen |-> 0, quoted |-> 0, n |-> 0, val |-> TRUE])
   /\ UNCHANGED <<p, hist, card, held, delivering, fly, read, deleted, reqs,
@@ -686,12 +767,17 @@ ValueText(m, id) ==
 
 \* agents.editAsk on a value request answers 409 (prev.secret, prev.sudo);
 \* with bug editValueAsk the agent changes a secret request's hosts, with
-\* editSudoAsk a sudo request's command, after the card was drawn.
+\* editSudoAsk a sudo request's command, with editComputerAsk a computer
+\* card's app (computer_prompt), after the card was drawn.
 EditValue(id) ==
   /\ reqs[id].st = "open"
-  /\ IF id \in SudoIds THEN Bug("editSudoAsk") ELSE Bug("editValueAsk")
-  /\ reqs[id].what \in {"h1", "c1"}
-  /\ reqs' = [reqs EXCEPT ![id].what = IF id \in SudoIds THEN "c2" ELSE "h2"]
+  /\ IF id \in SudoIds THEN Bug("editSudoAsk")
+     ELSE IF id \in ComputerIds THEN Bug("editComputerAsk")
+     ELSE Bug("editValueAsk")
+  /\ reqs[id].what \in {"h1", "c1", "a1"}
+  /\ reqs' = [reqs EXCEPT ![id].what = IF id \in SudoIds THEN "c2"
+                                       ELSE IF id \in ComputerIds THEN "a2"
+                                       ELSE "h2"]
   /\ UNCHANGED <<p, hist, card, held, delivering, fly, queue, read, deleted,
                  vcard, store, runner, vcount, owners, reach, manager, env,
                  taps, stops, fails, ghosts>>
@@ -701,10 +787,11 @@ EditValue(id) ==
 \* handler then reads the agent's userId, its manager.
 AgentValue(id) == \E c \in AgentCallers :
   /\ AgentMayCall(IF id \in SudoIds THEN "sudoRequests.run"
+                  ELSE IF id \in ComputerIds THEN "asks.computerAnswer"
                   ELSE "secretRequests.save", c)
   /\ reqs[id].st = "open"
   /\ ValueVisible(AgentMember(c), id)
-  /\ IF id \in SudoIds
+  /\ IF id \in SudoIds \cup ComputerIds
      THEN /\ runner' = runner \cup {[id |-> id,
                          dest |-> <<reqs[id].target, reqs[id].what>>,
                          shown |-> <<reqs[id].target, reqs[id].what>>,
@@ -722,9 +809,11 @@ AgentValue(id) == \E c \in AgentCallers :
                  vcard, owners, reach, manager, env, taps, stops, fails,
                  lateAnswer, staleQuote, closeNewer, reopenWithdrawn, events>>
 
-\* agents.deleteAsk on a value request: it is withdrawn.
+\* agents.deleteAsk on a value request: it is withdrawn. A computer card
+\* answers 409 computer_prompt, unless bug computerWithdraw.
 WithdrawValue(id) ==
   /\ reqs[id].st = "open"
+  /\ id \in ComputerIds => Bug("computerWithdraw")
   /\ reqs' = [reqs EXCEPT ![id].st = "withdrawn"]
   /\ UNCHANGED <<p, hist, card, held, delivering, fly, queue, read, deleted,
                  vcard, store, runner, vcount, owners, reach, manager, env,
@@ -754,10 +843,11 @@ Next ==
   \/ \E f \in fly : Accept(f) \/ Refuse(f) \/ Close(f) \/ CloseFails(f)
   \/ \E i \in 1..Len(queue) : TakeBack(i)
   \/ \E id \in ValueIds : OpenValue(id) \/ EditValue(id) \/ WithdrawValue(id)
-                         \/ AgentValue(id)
+                         \/ AgentValue(id) \/ OfficeClose(id)
+                         \/ TokenComputer(id)
   \/ \E m \in Answerers, id \in ValueIds :
        Save(m, id) \/ Run(m, id) \/ Decline(m, id) \/ ValueText(m, id)
-       \/ TryValue(m, id)
+       \/ TryValue(m, id) \/ ComputerAnswer(m, id)
   \/ MoveManager \/ LoseAccess \/ Demote
 
 Spec == Init /\ [][Next]_vars
@@ -802,6 +892,10 @@ DeletedTakesNone == ~lateAnswer
 \* A withdrawn ask never opens again.
 NoWithdrawnReopen == ~reopenWithdrawn
 
+\* No agent closes a computer prompt card: only the member's answer or the
+\* office (the prompt settled, the card's time, the socket) does.
+CardClosedByOffice == \A id \in ComputerIds : reqs[id].st # "withdrawn"
+
 TypeOK ==
   /\ p.st \in {None, "open", "closed", "withdrawn"}
   /\ p.ver \in 0..MaxEdits
@@ -844,7 +938,11 @@ W_TakeBack == ~(p.st = "open" /\ hist.kind = "answered" /\ taps >= 1
 W_Delete == ~(p.st = "withdrawn")
 W_Save == ~(\E e \in store : e.id = "s1")
 W_MoveSave == ~(\E e \in store : e.id = "s2")
-W_Run == ~(runner # {})
+W_Run == ~(\E r \in runner : r.id \in SudoIds)
+\* The member's answer on a computer card goes to the computer, and the
+\* office closes the card.
+W_ComputerAnswer == ~(\E r \in runner : r.id \in ComputerIds
+                      /\ reqs[r.id].st = "expired")
 W_Decline == ~(\E id \in ValueIds : reqs[id].st = "closed"
                /\ store = {} /\ runner = {})
 W_Lost == ~(env = {"lose"} /\ p.st = "open" /\ card["mem"] = -1

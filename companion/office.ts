@@ -2,9 +2,13 @@
 // a saved credential, then calls in and results out, with ping/pong.
 import {
   COMPUTER_ACTIONS,
+  COMPUTER_PROMPT_ANSWERS,
   COMPUTER_PROTOCOL,
   COMPUTER_SOCKET_PATH,
   type ComputerCall,
+  type ComputerPromptAnswer,
+  type ComputerPromptClosed,
+  type ComputerPromptOpened,
   type ComputerResult,
 } from "../shared/computer-protocol";
 
@@ -20,6 +24,13 @@ export interface OfficeHooks {
   outdated?(): void;
   // The office let this computer in.
   ready?(): void;
+  // The member's answer from a card in their Isomux Inbox (a promptAnswer
+  // frame after the office let this computer in): core.answerPrompt.
+  promptAnswer?(id: string, answer: ComputerPromptAnswer): void;
+  // The prompts whose card is open (core.openPrompts): sent again each
+  // time the office lets this computer in, since a closed socket closed
+  // their cards.
+  openPrompts?(): ComputerPromptOpened[];
   log?(line: string): void;
   // "connecting" at each dial (the first and every retry), "connected" when
   // the office accepts the hello (ready or paired).
@@ -46,6 +57,10 @@ export interface OfficeConnection {
   // when not connected, on a close before an answer, or after timeoutMs
   // (default 5 s). Then the connection stops for good.
   unpair(timeoutMs?: number): Promise<boolean>;
+  // Sends a prompt frame on the socket the office let in; dropped when
+  // there is none (a reconnect sends openPrompts again, and the office
+  // closed the cards of the old socket).
+  sendPrompt(frame: ComputerPromptOpened | ComputerPromptClosed): void;
 }
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -122,6 +137,23 @@ export function connect(
     unpairing = undefined;
     clearTimeout(unpairTimer);
     settle?.(unpaired);
+  };
+
+  // The prompts with an open card, on a socket the office just let in: a
+  // closed socket closed their cards at the office.
+  const sendOpenPrompts = (ws: WebSocket) => {
+    let frames: ComputerPromptOpened[] = [];
+    try {
+      frames = hooks.openPrompts?.() ?? [];
+    } catch {
+      frames = [];
+    }
+    for (const frame of frames)
+      try {
+        ws.send(JSON.stringify(frame));
+      } catch {
+        return;
+      }
   };
 
   const stop = (how: "refused" | "closed" | "outdated") => {
@@ -281,6 +313,7 @@ export function connect(
             hooks.paired?.(m.credential);
             log("Paired with the office.");
             status("connected");
+            sendOpenPrompts(ws);
           }
           return;
         case "ready":
@@ -289,6 +322,7 @@ export function connect(
           log("Connected to the office.");
           status("connected");
           hooks.ready?.();
+          sendOpenPrompts(ws);
           return;
         case "outdated":
           // The office closes the socket next; with a credential the
@@ -317,6 +351,18 @@ export function connect(
           return;
         case "call":
           void onCall(ws, m);
+          return;
+        case "promptAnswer":
+          if (
+            letIn &&
+            typeof m.id === "string" &&
+            COMPUTER_PROMPT_ANSWERS.includes(m.answer as ComputerPromptAnswer)
+          )
+            try {
+              hooks.promptAnswer?.(m.id, m.answer as ComputerPromptAnswer);
+            } catch {
+              // The core's trouble is not the connection's.
+            }
           return;
       }
     };
@@ -347,6 +393,15 @@ export function connect(
     },
     undrain: () => {
       draining = false;
+    },
+    sendPrompt: (frame) => {
+      const ws = socket;
+      if (stopped || !letIn || ws?.readyState !== WebSocket.OPEN) return;
+      try {
+        ws.send(JSON.stringify(frame));
+      } catch {
+        // closed meanwhile: the office closes its cards
+      }
     },
     unpair: (timeoutMs = 5000) => {
       const ws = socket;

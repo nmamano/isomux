@@ -23,6 +23,7 @@ import { InlineMarkdown } from "../members-chat/InlineMarkdown.tsx";
 import { AskCard } from "./AskCard.tsx";
 import { AskResultCard } from "./AskResultCard.tsx";
 import { sudoAskTitle } from "./SudoAskCard.tsx";
+import { computerAskTitle } from "./ComputerAskCard.tsx";
 import { valueAskTitle } from "./SecretAskCard.tsx";
 import { loadFoldedAsks, saveFoldedAsks } from "../view-persistence.ts";
 import { OfficeLinkOpener } from "../office-link.tsx";
@@ -241,6 +242,8 @@ export function AsksStack({
                 valueAskTitle(t, entries[0].secret, users)
               ) : entries[0].sudo ? (
                 sudoAskTitle(t)
+              ) : entries[0].computer ? (
+                computerAskTitle(t, entries[0].computer)
               ) : (
                 <InlineMarkdown
                   content={entries[0].prompt}

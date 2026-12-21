@@ -123,6 +123,50 @@ export interface ComputerUnpaired {
   kind: "unpaired";
 }
 
+// The first-use prompt of an app, answered at the computer or on a card in
+// the member's Isomux Inbox (internal-docs/computer-use.md, Prompt). The
+// companion makes the id (16 random bytes, base64url) and takes an answer
+// for it once, only while that prompt is open in that process and within
+// PROMPT_REMOTE_MS of the card opening. An office or a companion that does
+// not know these frames ignores them: the prompt is then only at the
+// computer.
+export type ComputerPromptAnswer = "session" | "always" | "deny";
+export const COMPUTER_PROMPT_ANSWERS: readonly ComputerPromptAnswer[] = [
+  "session",
+  "always",
+  "deny",
+];
+// companion -> office: a prompt opened, or is still open after a reconnect.
+// The office trusts neither name: it checks the agent against its own
+// records and shows the app name as plain text.
+export interface ComputerPromptOpened {
+  kind: "prompt";
+  id: string;
+  agent: ComputerAgent;
+  // The app's name, and whether it reaches the whole computer (the prompt's
+  // extra line).
+  app: { name: string; whole: boolean };
+}
+// office -> companion: the member's answer on the card.
+export interface ComputerPromptAnswerFrame {
+  kind: "promptAnswer";
+  id: string;
+  answer: ComputerPromptAnswer;
+}
+// companion -> office: the prompt settled (`answer`, at the computer or on
+// the card), or its remote answer window ended with no answer (`expired`;
+// the prompt at the computer stays). `waited`: the agents whose call for it
+// stopped waiting (app_unanswered), whom the office tells the answer.
+export type ComputerPromptClosed =
+  | {
+      kind: "promptClosed";
+      id: string;
+      answer: ComputerPromptAnswer;
+      by: "computer" | "office";
+      waited: string[];
+    }
+  | { kind: "promptClosed"; id: string; expired: true };
+
 // One computer in the answer of the `computers` action.
 export interface AgentComputer {
   id: string;

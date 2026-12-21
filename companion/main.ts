@@ -29,6 +29,7 @@ import { join } from "node:path";
 import {
   appId,
   createCore,
+  promptAppName,
   installedIdentity,
   plainLine,
   type Core,
@@ -563,11 +564,8 @@ async function main(): Promise<void> {
     resolveApp,
     prompt: (() => {
       const ask = createPrompt({ platform: process.platform, runner });
-      return (agent, app) =>
-        ask(agent, {
-          ...app,
-          name: `${app.name} (${app.aumid ?? app.exeName})`,
-        });
+      return (agent, app, signal) =>
+        ask(agent, { ...app, name: promptAppName(app) }, signal);
     })(),
     grants,
     never: { ...NEVER_LIST, pathPrefixes: [home] },
@@ -578,6 +576,9 @@ async function main(): Promise<void> {
       activity.used(agent, app);
       refresh();
     },
+    // The prompt's card in the member's Inbox (bound after connect).
+    promptOpened: (frame) => connection.sendPrompt(frame),
+    promptClosed: (frame) => connection.sendPrompt(frame),
   });
 
   // Bound after connect: the updater drains the connection.
@@ -607,6 +608,8 @@ async function main(): Promise<void> {
         checkForUpdate();
       },
       ready: () => checkForUpdate(),
+      promptAnswer: (id, answer) => core.answerPrompt(id, answer),
+      openPrompts: () => core.openPrompts(),
       // The office dials back every minute at most; one line is enough.
       outdated: () => {
         if (!toldOutdated)

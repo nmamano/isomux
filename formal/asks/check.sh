@@ -113,7 +113,7 @@ expect() {
 
 # The models that hold every property (README "Models").
 models=(AsksMember AsksSeveral AsksRoom AsksValues AsksValuesNamed AsksRace
-  AsksRaceRewrite AsksStop AsksWriteFail)
+  AsksRaceRewrite AsksStop AsksWriteFail AsksComputer)
 
 # <base cfg>:<witness>[:<bugs put back>]. A branch the fix leaves no way to
 # reach has its witness with the bug that reaches it: no queued answer of a
@@ -132,6 +132,7 @@ witnesses=(
   AsksRace:W_VersionRefused AsksRace:W_EditBusy AsksRace:W_DeleteBusy
   AsksRaceRewrite:W_EditBusy 'AsksStop:W_TakeBackKept:"noDurableMark"'
   AsksStop:W_BootSettled AsksStop:W_BootDropped AsksWriteFail:W_MarkBusy
+  AsksComputer:W_ComputerAnswer AsksComputer:W_ValueRefused
 )
 
 # <label>:<bugs put back>:<base cfg>:<property>
@@ -140,6 +141,12 @@ mutants=(
   'agentAnswersValue:"agentAnswers":AsksValues:OnlyNamed'
   'ownerAgentSudo:"ownerAgentSudo":AsksValues:OnlyNamed'
   'noReachCheck:"noReachCheck":AsksSeveral:OnlyNamed'
+  'agentAnswersComputer:"agentAnswers":AsksComputer:OnlyNamed'
+  'ownerOtherOnComputer:"ownerOtherOnValue":AsksComputer:OnlyNamed'
+  'computerToken:"computerToken":AsksComputer:OnlyNamed'
+  'computerReply:"computerReply":AsksComputer:ValueOnlyItsRequest'
+  'editComputerAsk:"editComputerAsk":AsksComputer:ValueOnlyItsRequest'
+  'computerWithdraw:"computerWithdraw":AsksComputer:CardClosedByOffice'
   'noReachCheckRoom:"noReachCheck":AsksRoom:OnlyNamed'
   'roomOwnerOther:"roomOwnerOther":AsksRoom:OnlyNamed'
   'ownerOtherOnValue:"ownerOtherOnValue":AsksValues:OnlyNamed'

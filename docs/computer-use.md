@@ -25,7 +25,7 @@ On its first run the companion downloads [Cua Driver](https://github.com/trycua/
 
 ## Allow apps
 
-The first time an agent uses an app, the computer asks you: **Allow until restart**, **Always allow** or **Deny**. The prompt stays until you answer it. Only your own agents can use your computer. For a terminal, File Explorer and other apps that can run programs, the prompt warns that the agent can then use every app and file on your computer.
+The first time an agent uses an app, the computer asks you: **Allow until restart**, **Always allow** or **Deny**. The prompt stays until you answer it. The same question comes to your Inbox, so you can answer it away from the computer; the first answer counts. Only your own agents can use your computer. For a terminal, File Explorer and other apps that can run programs, the prompt warns that the agent can then use every app and file on your computer.
 
 The companion's icon shows which agent uses which app. Its menu opens the activity log, a record of every action, and **Stop agent use** stops all agent use at once. The companion starts again at your next sign-in, or when you run it again. If it stops unexpectedly, it starts again on its own.
 

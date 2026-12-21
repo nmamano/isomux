@@ -165,6 +165,9 @@ export const REACH_TABLE: Readonly<Record<string, ReachRule>> = {
     "commandRunRefusal checks the ask's agent with agentReachRefusal",
   ),
   "asks.runAction": ASK_ACTION,
+  "asks.computerAnswer": open(
+    "the member's own computer: the answer goes to the companion of the card's computer, which is theirs",
+  ),
   // Agents: reads.
   "agents.discovery": READ,
   "agents.avatar": READ,

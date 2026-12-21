@@ -1476,6 +1476,13 @@ const SPEC_ROUTE_CONTRACT: Record<
     caps: ["terminal:use"],
     emits: ["ask_upserted", "others_ask_upserted"],
   },
+  // The member answers a computer prompt card (task 1557fc23): user:self in
+  // user scope, a browser session only. The card closes later, on the
+  // companion's promptClosed, through the store.
+  "asks.computerAnswer": {
+    caps: ["user:self"],
+    emits: [],
+  },
   // The member runs a refused command from its card (task 0faacc4e): the
   // ask Run's gate. The run's end comes as a log entry after the 202.
   "agents.runDeniedCommand": {

@@ -58,6 +58,7 @@ import {
   type FilePayload,
   type SecretAskRequest,
   type SudoAskRequest,
+  type ComputerAskPrompt,
   type AskOfficeSource,
   type AskPage,
   type AskPageWire,
@@ -253,6 +254,16 @@ const isAskReadFile = (v: unknown) =>
   isAttachment(v) &&
   isObject(v) &&
   (v.path === undefined || (typeof v.path === "string" && isAbsolute(v.path)));
+
+const isComputerAskPrompt = (v: unknown) =>
+  isObject(v) &&
+  typeof v.promptId === "string" &&
+  v.promptId !== "" &&
+  typeof v.computerId === "string" &&
+  v.computerId !== "" &&
+  typeof v.computerName === "string" &&
+  typeof v.app === "string" &&
+  typeof v.whole === "boolean";
 
 // Four shapes: a plain ask, a personal secret request and a sudo request are
 // for one member; an office secret request is for every office owner and
@@ -558,6 +569,27 @@ function isAskEntry(v: unknown): v is AskEntry {
     )
   )
     return false;
+  // A computer prompt card (task 1557fc23) is for one member, the
+  // computer's, and has only its prompt and its prompt record.
+  if (r.computer !== undefined)
+    return (
+      hasMember &&
+      r.agentId !== "" &&
+      r.otherMemberUserIds === undefined &&
+      r.room === undefined &&
+      r.secret === undefined &&
+      r.sudo === undefined &&
+      r.link === undefined &&
+      r.options === undefined &&
+      r.commands === undefined &&
+      r.editFiles === undefined &&
+      r.readFiles === undefined &&
+      r.step === undefined &&
+      r.app === undefined &&
+      r.messaging === undefined &&
+      r.page === undefined &&
+      isComputerAskPrompt(r.computer)
+    );
   // A sudo request (task 43a28eed) is for one office owner and has only its
   // prompt (the reason) and its request.
   if (r.sudo !== undefined)
@@ -700,7 +732,10 @@ function askSeeLookups(
   return {
     use: "see",
     userId,
-    hasAgent: agentId !== null,
+    // A computer prompt card is about the member's own computer: like an
+    // ask with no agent, only its member sees it, room or not, and no
+    // office owner as another member's.
+    hasAgent: agentId !== null && entry.computer === undefined,
     roomAsk: entry.room === true,
     scope: secret === undefined ? "none" : secret.scope,
     kind: askValueKind(secret),
@@ -875,6 +910,9 @@ export interface AskStore {
     prompt: string;
     secret?: SecretAskRequest;
     sudo?: SudoAskRequest;
+    // A computer prompt card (server/computer-prompts.ts only): not in the
+    // agent's cap.
+    computer?: ComputerAskPrompt;
     link?: string;
     options?: string[];
     recommended?: string;
@@ -1588,6 +1626,7 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
       prompt,
       secret,
       sudo,
+      computer,
       link,
       options,
       recommended,
@@ -1606,11 +1645,12 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
     }) {
       check();
       // An ask with no agent counts toward no agent's cap. A migrated page
-      // counts toward none.
+      // counts toward none. A computer prompt card neither counts nor is
+      // refused: the agent cannot hold one back by filling its cap.
       const open = entries.filter(
-        (e) => agentId !== "" && e.agentId === agentId,
+        (e) => agentId !== "" && e.agentId === agentId && !e.computer,
       ).length;
-      if (!migrated && open >= ASK_MAX_OPEN_PER_AGENT)
+      if (!migrated && !computer && open >= ASK_MAX_OPEN_PER_AGENT)
         return { ok: false, code: "too_many" };
       const source = askPageSource({ agentId, app, office, memberUserId });
       if (
@@ -1633,6 +1673,7 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
         updatedAt: at,
         ...(secret ? { secret } : {}),
         ...(sudo ? { sudo } : {}),
+        ...(computer ? { computer } : {}),
         ...(link !== undefined ? { link } : {}),
         ...(options !== undefined ? { options } : {}),
         ...(recommended !== undefined ? { recommended } : {}),

@@ -1,6 +1,6 @@
 # The asks model in TLA+
 
-`Asks.tla` is a model of an agent's asks and the answers to them: a plain ask (to one member, to several, or to the room), its answers (reply, dismiss, postpone, rewrite, and a reply with "... and automate"), the agent's edits and deletes, the member's take-back of a queued answer, and two value requests: a personal secret request and a sudo request. TLC checks who may answer, that an ask takes one answer, that an answer goes with the text the member answered, where a secret value or a sudo password goes, and that a deleted ask takes no answer.
+`Asks.tla` is a model of an agent's asks and the answers to them: a plain ask (to one member, to several, or to the room), its answers (reply, dismiss, postpone, rewrite, and a reply with "... and automate"), the agent's edits and deletes, the member's take-back of a queued answer, and three value requests: a personal secret request, a sudo request and a computer prompt card. TLC checks who may answer, that an ask takes one answer, that an answer goes with the text the member answered, where a secret value or a sudo password goes, and that a deleted ask takes no answer.
 
 ## Run it
 
@@ -44,12 +44,13 @@ It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/
 
 ## Properties
 
-- `OnlyNamed`: every answer, save, decline or run the server took came from a member the ask names (a room ask: who reaches the room and shows it) or, on a plain ask, an office owner; on a secret request only the member it names, while the manager whose secrets it fills still manages the agent; on a sudo request only the owner it names while still an owner; always while they reach the agent's room; never from an agent.
+- `OnlyNamed`: every answer, save, decline or run the server took came from a member the ask names (a room ask: who reaches the room and shows it) or, on a plain ask, an office owner; on a secret request only the member it names, while the manager whose secrets it fills still manages the agent; on a sudo request only the owner it names while still an owner; always while they reach the agent's room (but a computer card, which only its member answers, on its own route, room or not); never from an agent or an API token.
 - `AnswerOnce`: at most one answer of the plain ask reaches the agent (a rule decline after an answer with automate is not a second answer; an answer taken back from the queue never reached it), and a value request takes one save, decline or run.
 - `NoOldTextAnswer`: an answer quotes the text the member answered (`NoStaleQuote`), never closes or marks a newer text (`NoCloseNewer`), and the rule stage stays on the text that was answered (`RuleOnAnswered`).
 - `ValueOnlyItsRequest`: a secret value goes only where the card it was typed into said (the manager's secrets, the hosts), a sudo password only to a run of the command its card showed, and neither ever reaches the agent's messages.
 - `DeletedTakesNone`: no answer is taken, or reaches the agent, after the agent's delete of the ask returned.
 - `NoWithdrawnReopen`: a withdrawn ask never opens again.
+- `CardClosedByOffice`: no agent closes a computer card; only its member's answer or the office does.
 
 ## Models
 
@@ -64,6 +65,7 @@ It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/
 | `AsksRaceRewrite` | `AsksRace` with rewrite requests only                                                                                   |
 | `AsksStop`        | a server stop between the accepted answer and the close, then the boot                                                  |
 | `AsksWriteFail`   | the close's write fails: a limit; the ask stays busy until the boot                                                     |
+| `AsksComputer`    | a computer prompt card to the manager; `mem` and `own` try to answer it; `mem` loses the room, `own` is demoted         |
 
 `AsksSeveral` and `AsksRoom` have the same state count: once `own` hides the room, the two have the same shape.
 
@@ -81,28 +83,32 @@ Each branch has a witness, a property that must be violated in its model (`check
 
 ## Mutants
 
-| Bug                 | What it puts back                                                                                                                                                       | Caught by                               |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
-| `agentAnswers`      | `ROUTE_CALLERS` admits an agent on `asks.reply` and on the save and run routes (it answers as its manager); in `AsksMember` and `AsksValues`                            | `OnlyNamed`                             |
-| `ownerAgentSudo`    | `ROUTE_CALLERS` admits an office owner's privileged agent on `sudoRequests.run` (it runs as the owner the request names)                                                | `OnlyNamed`                             |
-| `noReachCheck`      | the answer check does not read room access live                                                                                                                         | `OnlyNamed`                             |
-| `roomOwnerOther`    | `askShownToOwnerAsOther` admits a room ask: an owner who hides the room answers it                                                                                      | `OnlyNamed`                             |
-| `ownerOtherOnValue` | the save, decline and run routes also admit `askShownToOwnerAsOther` (the server's own refusal of a value request in it is equivalent code: those routes never call it) | `OnlyNamed`                             |
-| `sudoNoLiveOwner`   | a sudo answer reads the owner role from when the request opened                                                                                                         | `OnlyNamed`                             |
-| `noBusy`            | no `delivering` set and no mark                                                                                                                                         | `AnswerOnce`                            |
-| `ruleReply`         | a reply passes at the rule stage                                                                                                                                        | `AnswerOnce`                            |
-| `secretReply`       | `answerable` does not refuse a secret request                                                                                                                           | `ValueOnlyItsRequest`                   |
-| `sudoReply`         | `answerable` does not refuse a sudo request                                                                                                                             | `ValueOnlyItsRequest`                   |
-| `moveKeepsId`       | a manager move keeps the request id and gives it the new target (`AsksValuesNamed`)                                                                                     | `ValueOnlyItsRequest`                   |
-| `editValueAsk`      | an edit of a secret request (no `prev.secret` refusal) changes its hosts after the card was drawn                                                                       | `ValueOnlyItsRequest`                   |
-| `editSudoAsk`       | an edit of a sudo request (no `prev.sudo` refusal) changes its command after the card was drawn                                                                         | `ValueOnlyItsRequest`                   |
-| `editAtRuleStage`   | an edit at the rule stage changes the text that was answered                                                                                                            | `NoOldTextAnswer`                       |
-| `answerClosed`      | the answer check takes a withdrawn entry                                                                                                                                | `DeletedTakesNone`                      |
-| `noAnswerVersion`   | the answer check does not compare the version the card showed (gap 1 before task 41d23a98); also with "... and automate"                                                | `NoStaleQuote`, `RuleOnAnswered`        |
-| `editInFlight`      | the edit does not look at `delivering` (gap 2); in `AsksRace` and, for a rewrite request, `AsksRaceRewrite`                                                             | `NoCloseNewer`                          |
-| `deleteInFlight`    | the delete does not look at `delivering` (gap 3)                                                                                                                        | `DeletedTakesNone`                      |
-| `takeBackWithdrawn` | `takeBackAnswer` reopens whatever closed the ask (gap 4): with `noDurableMark`, after a stop and a delete in `AsksStop`, and with `deleteInFlight` in `AsksRace`        | `NoWithdrawnReopen`, `DeletedTakesNone` |
-| `noDurableMark`     | the answer's mark is memory only (gap 5): after a stop in `AsksStop`, and after a failed write of the close in `AsksWriteFail`, the ask takes a second answer           | `AnswerOnce`                            |
+| Bug                 | What it puts back                                                                                                                                                                                                   | Caught by                               |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
+| `agentAnswers`      | `ROUTE_CALLERS` admits an agent on `asks.reply` and on the save, run and card answer routes (it answers as its manager); in `AsksMember`, `AsksValues` and `AsksComputer`                                           | `OnlyNamed`                             |
+| `ownerAgentSudo`    | `ROUTE_CALLERS` admits an office owner's privileged agent on `sudoRequests.run` (it runs as the owner the request names)                                                                                            | `OnlyNamed`                             |
+| `noReachCheck`      | the answer check does not read room access live                                                                                                                                                                     | `OnlyNamed`                             |
+| `roomOwnerOther`    | `askShownToOwnerAsOther` admits a room ask: an owner who hides the room answers it                                                                                                                                  | `OnlyNamed`                             |
+| `ownerOtherOnValue` | the save, decline, run and card answer routes also admit `askShownToOwnerAsOther` (`AsksValues`, `AsksComputer`) (the server's own refusal of a value request in it is equivalent code: those routes never call it) | `OnlyNamed`                             |
+| `sudoNoLiveOwner`   | a sudo answer reads the owner role from when the request opened                                                                                                                                                     | `OnlyNamed`                             |
+| `noBusy`            | no `delivering` set and no mark                                                                                                                                                                                     | `AnswerOnce`                            |
+| `ruleReply`         | a reply passes at the rule stage                                                                                                                                                                                    | `AnswerOnce`                            |
+| `secretReply`       | `answerable` does not refuse a secret request                                                                                                                                                                       | `ValueOnlyItsRequest`                   |
+| `sudoReply`         | `answerable` does not refuse a sudo request                                                                                                                                                                         | `ValueOnlyItsRequest`                   |
+| `moveKeepsId`       | a manager move keeps the request id and gives it the new target (`AsksValuesNamed`)                                                                                                                                 | `ValueOnlyItsRequest`                   |
+| `editValueAsk`      | an edit of a secret request (no `prev.secret` refusal) changes its hosts after the card was drawn                                                                                                                   | `ValueOnlyItsRequest`                   |
+| `editSudoAsk`       | an edit of a sudo request (no `prev.sudo` refusal) changes its command after the card was drawn                                                                                                                     | `ValueOnlyItsRequest`                   |
+| `editAtRuleStage`   | an edit at the rule stage changes the text that was answered                                                                                                                                                        | `NoOldTextAnswer`                       |
+| `answerClosed`      | the answer check takes a withdrawn entry                                                                                                                                                                            | `DeletedTakesNone`                      |
+| `noAnswerVersion`   | the answer check does not compare the version the card showed (gap 1 before task 41d23a98); also with "... and automate"                                                                                            | `NoStaleQuote`, `RuleOnAnswered`        |
+| `editInFlight`      | the edit does not look at `delivering` (gap 2); in `AsksRace` and, for a rewrite request, `AsksRaceRewrite`                                                                                                         | `NoCloseNewer`                          |
+| `deleteInFlight`    | the delete does not look at `delivering` (gap 3)                                                                                                                                                                    | `DeletedTakesNone`                      |
+| `takeBackWithdrawn` | `takeBackAnswer` reopens whatever closed the ask (gap 4): with `noDurableMark`, after a stop and a delete in `AsksStop`, and with `deleteInFlight` in `AsksRace`                                                    | `NoWithdrawnReopen`, `DeletedTakesNone` |
+| `computerToken`     | the guards admit an API token on `asks.computerAnswer`                                                                                                                                                              | `OnlyNamed`                             |
+| `computerReply`     | `answerable` does not refuse a computer card: a reply closes it and reaches the agent as text                                                                                                                       | `ValueOnlyItsRequest`                   |
+| `editComputerAsk`   | an edit of a computer card (no `computer_prompt` refusal) changes its app after the card was drawn                                                                                                                  | `ValueOnlyItsRequest`                   |
+| `computerWithdraw`  | the agent's delete closes a computer card                                                                                                                                                                           | `CardClosedByOffice`                    |
+| `noDurableMark`     | the answer's mark is memory only (gap 5): after a stop in `AsksStop`, and after a failed write of the close in `AsksWriteFail`, the ask takes a second answer                                                       | `AnswerOnce`                            |
 
 ## Gaps
 
@@ -112,7 +118,7 @@ Task 3d7c839e fixed gap 5 (`noDurableMark`): a server stop between the delivery 
 
 ## Conformance
 
-`conformance.test.ts` compares the spec's conformance block with the server. `ROUTE_CALLERS` is who the route guards admit to the answer, save, decline and run routes, through the real route declarations. `MAY_ANSWER` is who may answer each kind of ask, by role, room access, view and token rooms, through the real handlers (`asks.reply`, and the secret and sudo declines), and it must equal the server's answer both ways. The model reads `MAY_ANSWER` for its plain ask and its value requests, and `ROUTE_CALLERS` for the sudo run. The Inbox's hold (`ASK_UNDO_MS`) is the UI's; the model does not depend on its length.
+`conformance.test.ts` compares the spec's conformance block with the server. `ROUTE_CALLERS` is who the route guards admit to the answer, save, decline, run and card answer routes, through the real route declarations. `CARD_ANSWER_ROUTES` is the answer routes that answer a computer card; every other one refuses it. `MAY_ANSWER` is who may answer each kind of ask, by role, room access, view and token rooms, through the real handlers (`asks.reply`, and the secret and sudo declines), and it must equal the server's answer both ways. The model reads `MAY_ANSWER` for its plain ask and its value requests, and `ROUTE_CALLERS` for the sudo run. The Inbox's hold (`ASK_UNDO_MS`) is the UI's; the model does not depend on its length.
 
 ## Left out
 

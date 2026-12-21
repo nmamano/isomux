@@ -34,6 +34,7 @@ import {
   createAskStore,
   type AskAudienceDeps,
 } from "../../server/asks.ts";
+import { createComputerPrompts } from "../../server/computer-prompts.ts";
 import { buildProductionGuardDeps } from "../../server/identity/guard-deps.ts";
 import type { GuardDeps } from "../../server/identity/guards.ts";
 import { type Identity } from "../../server/identity/index.ts";
@@ -60,7 +61,12 @@ import {
   type IdentSpec,
   type MemberSpec,
 } from "../guard-calls.ts";
-import { afterBlock, parseConformanceBlock, strings } from "../tla-literal.ts";
+import {
+  afterBlock,
+  parseConformanceBlock,
+  stringSet,
+  strings,
+} from "../tla-literal.ts";
 import {
   userCapabilities,
   apiCapabilities,
@@ -123,6 +129,7 @@ const ANSWER_ROUTES = [
   "secretRequests.decline",
   "sudoRequests.run",
   "sudoRequests.decline",
+  "asks.computerAnswer",
 ];
 
 function officeFor(x: IdentSpec): GuardDeps {
@@ -223,6 +230,7 @@ const KINDS = [
   "secretOffice",
   "secretOfficeNamed",
   "sudo",
+  "computer",
 ] as const;
 type Kind = (typeof KINDS)[number];
 const ROLES = ["named", "namedOwner", "other", "owner"] as const;
@@ -356,6 +364,11 @@ function askOf(r: Row): {
           secret: secretRequest({ scope: "office", answerUserId: named }),
         },
       };
+    case "computer":
+      // A computer prompt card (task 1557fc23): the office opens it, from
+      // the companion of a computer of the member it names, for that
+      // member's own agent. askOf leaves the input unused (computerCard).
+      return { manager: named, input: { ...base, memberUserId: named } };
     case "sudo":
       return {
         manager: MANAGER,
@@ -390,19 +403,16 @@ const ctxOf = (
   req: new Request("http://localhost/"),
 });
 
-// The plain answer route over a real store and the handlers' own checks.
-async function plainAnswers(
-  r: Row,
-  identity: Identity,
-  entry: AskEntry,
+// The ask handlers over a real store, with the caller's audience.
+function asksDepsOf(
   store: ReturnType<typeof createAskStore>,
   audience: AskAudienceDeps,
   manager: string,
-): Promise<boolean> {
+): AsksDeps {
   const unused = () => {
     throw new Error("unused");
   };
-  const deps: AsksDeps = {
+  return {
     store,
     history: {
       record: () => {},
@@ -442,6 +452,18 @@ async function plainAnswers(
     untrustedFileHeaders: () => ({}),
     deliver: async () => ({ ok: true }),
   };
+}
+
+// The plain answer route over a real store and the handlers' own checks.
+async function plainAnswers(
+  r: Row,
+  identity: Identity,
+  entry: AskEntry,
+  store: ReturnType<typeof createAskStore>,
+  audience: AskAudienceDeps,
+  manager: string,
+): Promise<boolean> {
+  const deps = asksDepsOf(store, audience, manager);
   const result = await askHandlers(deps)["asks.reply"](
     ctxOf(identity, { askId: entry.id }, { text: "Yes" }),
   );
@@ -498,6 +520,70 @@ async function valueAnswers(
   return false;
 }
 
+// A computer prompt card as the office opens it: from the socket of a
+// computer of the member it names (`manager`, the agent's manager).
+function computerCard(
+  store: ReturnType<typeof createAskStore>,
+  manager: string,
+  sent: unknown[][],
+) {
+  const prompts = createComputerPrompts({
+    asks: store,
+    agent: (id) =>
+      id === AGENT ? { name: "Helper", managerUserId: manager } : null,
+    memberName: () => "pat",
+    sendAnswer: (...args) => {
+      sent.push(args);
+      return true;
+    },
+    notify: () => {},
+  });
+  prompts.opened(
+    { member: manager, computerId: "c1", computerName: "Laptop" },
+    {
+      kind: "prompt",
+      id: "p1",
+      agent: { id: AGENT, name: "Helper" },
+      app: { name: "Calculator", whole: false },
+    },
+  );
+  const entry = store.listAll().find((e) => e.computer !== undefined);
+  if (!entry) throw new Error("no card opened");
+  return { prompts, entry };
+}
+
+// A card's answer route, through the handler over the real card core.
+async function computerAnswers(
+  r: Row,
+  identity: Identity,
+  store: ReturnType<typeof createAskStore>,
+  audience: AskAudienceDeps,
+  manager: string,
+): Promise<boolean> {
+  const sent: unknown[][] = [];
+  const { prompts, entry } = computerCard(store, manager, sent);
+  const deps = {
+    ...asksDepsOf(store, audience, manager),
+    computerPrompts: prompts,
+  };
+  const result = await askHandlers(deps)["asks.computerAnswer"](
+    ctxOf(identity, { askId: entry.id }, { answer: "session" }),
+  );
+  if (result.kind !== "error") {
+    expect({ row: rowKey(r), sent: sent.length }).toEqual({
+      row: rowKey(r),
+      sent: 1,
+    });
+    return true;
+  }
+  expect({
+    row: rowKey(r),
+    refusal: `${result.status} ${result.code}`,
+    sent,
+  }).toEqual({ row: rowKey(r), refusal: "404 not_found", sent: [] });
+  return false;
+}
+
 async function serverAnswers(
   r: Row,
   identity: Identity = identityOf(r),
@@ -505,6 +591,8 @@ async function serverAnswers(
   const { manager, input } = askOf(r);
   const audience = baseAudience(r, manager);
   const store = newStore();
+  if (r.kind === "computer")
+    return computerAnswers(r, identity, store, audience, manager);
   const made = store.create(input);
   if (!made.ok) throw new Error(`${rowKey(r)}: ${made.code}`);
   return r.kind === "member" || r.kind === "room"
@@ -554,7 +642,10 @@ describe("Asks.tla MAY_ANSWER", () => {
 
   it("an API token with no room limit answers as a browser session does", async () => {
     const differ: string[] = [];
-    for (const r of ALL_ROWS.filter((row) => row.via === "session")) {
+    // A card is answered by a browser session only (task 1557fc23).
+    for (const r of ALL_ROWS.filter(
+      (row) => row.via === "session" && row.kind !== "computer",
+    )) {
       const session = await serverAnswers(r);
       const fullToken = await serverAnswers(r, fullTokenOf(r));
       if (session !== fullToken) differ.push(rowKey(r));
@@ -570,6 +661,96 @@ const fullTokenOf = (r: Row): Identity => ({
   apiTokenId: "t1",
   role: callerOwner(r.role) ? "owner" : "member",
   capabilities: apiCapabilities(),
+});
+
+// --- CARD_ANSWER_ROUTES -------------------------------------------------------
+
+// The ask answer routes that answer a computer prompt card. Every other one
+// refuses it with 409 computer_prompt, and the card's own route answers no
+// other ask. Driven as the card's member, in a browser session.
+describe("Asks.tla CARD_ANSWER_ROUTES", () => {
+  const model = def("CARD_ANSWER_ROUTES");
+  const ASK_ROUTES = ANSWER_ROUTES.filter((route) => route.startsWith("asks."));
+  const BODIES: Record<string, unknown> = {
+    "asks.reply": { text: "Yes" },
+    "asks.dismiss": {},
+    "asks.postpone": { text: "Monday" },
+    "asks.rewrite": { text: "Say which" },
+    "asks.simplify": {},
+    "asks.computerAnswer": { answer: "session" },
+  };
+  const session: Identity = {
+    scope: "user",
+    userId: CALLER,
+    role: "member",
+    capabilities: userCapabilities(),
+  };
+  const shown: Row = {
+    kind: "member",
+    role: "named",
+    via: "session",
+    reach: true,
+    hidden: false,
+  };
+
+  it("equals the routes that answer a card, in both directions; every other refuses it", async () => {
+    const modelRoutes = stringSet(model, "CARD_ANSWER_ROUTES");
+    const server: string[] = [];
+    for (const route of ASK_ROUTES) {
+      const store = newStore();
+      const audience = baseAudience(shown, CALLER);
+      const sent: unknown[][] = [];
+      const { prompts, entry } = computerCard(store, CALLER, sent);
+      const before = structuredClone(store.get(entry.id));
+      const deps = {
+        ...asksDepsOf(store, audience, CALLER),
+        computerPrompts: prompts,
+      };
+      const result = await askHandlers(deps)[route](
+        ctxOf(session, { askId: entry.id }, BODIES[route]),
+      );
+      if (result.kind !== "error") {
+        server.push(route);
+        continue;
+      }
+      expect({
+        route,
+        refusal: `${result.status} ${result.code}`,
+        unchanged: store.get(entry.id),
+        sent,
+      }).toEqual({
+        route,
+        refusal: "409 computer_prompt",
+        unchanged: before,
+        sent: [],
+      });
+    }
+    expect(modelRoutes).toEqual(server.sort());
+  });
+
+  it("a card's answer route answers no plain ask", async () => {
+    const store = newStore();
+    const audience = baseAudience(shown, CALLER);
+    const sent: unknown[][] = [];
+    const { prompts } = computerCard(store, CALLER, sent);
+    const made = store.create({
+      agentId: AGENT,
+      memberUserId: CALLER,
+      prompt: "Which key?",
+    });
+    if (!made.ok) throw new Error(made.code);
+    const deps = {
+      ...asksDepsOf(store, audience, CALLER),
+      computerPrompts: prompts,
+    };
+    const result = await askHandlers(deps)["asks.computerAnswer"](
+      ctxOf(session, { askId: made.entry.id }, { answer: "session" }),
+    );
+    expect(
+      result.kind === "error" ? `${result.status} ${result.code}` : "answered",
+    ).toBe("404 not_found");
+    expect(sent).toEqual([]);
+  });
 });
 
 // --- The block ----------------------------------------------------------------

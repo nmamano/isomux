@@ -2753,6 +2753,16 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "asks.closedDeclined": "Secret request declined",
   "asks.closedSudoRan": "Ran as root",
   "asks.closedSudoDeclined": "Sudo request declined",
+  "asks.closedComputerSession": "Allowed until restart",
+  "asks.closedComputerAlways": "Always allowed",
+  "asks.closedComputerDeny": "Denied",
+  "asks.closedComputerAtComputerSession":
+    "Allowed until restart, on the computer",
+  "asks.closedComputerAtComputerAlways": "Always allowed, on the computer",
+  "asks.closedComputerAtComputerDeny": "Denied on the computer",
+  "asks.closedComputerExpired":
+    "Closed after 15 minutes: answer on the computer",
+  "asks.closedComputerOffline": "Closed: the computer disconnected",
   "asks.closedSudoRefused": "Closed: sudo refused every attempt",
   "asks.closedAgentRemoved": "Closed: the agent was removed",
   "apiCall.tasks.listOpen": "List open tasks",
@@ -3077,6 +3087,19 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "The agent viewed a file attached earlier in this chat. Click to show it.",
   "cards.editRequest.open": "Open in editor",
   "cards.editRequest.openHint": "Open {path} in the editor side panel",
+  "cards.computerPrompt.title": "Allow an app on {computer}",
+  "cards.computerPrompt.wants": "{agent} wants to use {app}.",
+  "cards.computerPrompt.reach":
+    "The agent can read this app's windows, and click and type in them.",
+  "cards.computerPrompt.whole":
+    "With this app, the agent can also use every other app and file on this computer.",
+  "cards.computerPrompt.session": "Allow until restart",
+  "cards.computerPrompt.always": "Always allow",
+  "cards.computerPrompt.deny": "Deny",
+  "cards.computerPrompt.sent": "Sent. Waiting for the computer…",
+  "cards.computerPrompt.offline":
+    "The computer is not connected. Answer on the computer.",
+  "cards.computerPrompt.failed": "Could not send the answer.",
   "cards.sudoRequest.title": "Runs as root",
   "cards.sudoRequest.byAgent": "From {agent}",
   "cards.sudoRequest.byAgentOf": "From {agent}, {manager}'s agent",
@@ -4601,6 +4624,12 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "systemEntries.sudoRequest.exited": "Ended with exit code {code}: {command}",
   "systemEntries.sudoRequest.timedOut": "Stopped after 30 minutes: {command}",
   "systemEntries.sudoRequest.killed": "Ended by {signal}: {command}",
+  "systemEntries.computerPrompt.session":
+    "{member} allowed {app} on {computer} until restart",
+  "systemEntries.computerPrompt.always":
+    "{member} always allows {app} on {computer}",
+  "systemEntries.computerPrompt.deny":
+    "{member} did not allow {app} on {computer}",
   "systemEntries.sudoRequest.lost": "Result unknown: {command}",
   "systemEntries.askRun.exited":
     "Ran from the ask, exit code {code}: {command}",

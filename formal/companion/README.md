@@ -1,12 +1,12 @@
 # The computer use companion in TLA+
 
-`Companion.tla` is a model of the computer use companion (`internal-docs/computer-use.md`) on one computer of one member: its starts and the lock, pairing, the per-app grants and their prompt, Stop agent use and Unpair, `--unpair`, the self-update hand-over, the Windows watchdog and launchd on the Mac, and the office's side of the socket. TLC checks that an agent acts only on an app the member allowed, that Stop and Unpair win, that no grant outlives its pairing, and that two companions never run at once.
+`Companion.tla` is a model of the computer use companion (`internal-docs/computer-use.md`) on one computer of one member: its starts and the lock, pairing, the per-app grants and their prompt and its card in the member's Inbox, Stop agent use and Unpair, `--unpair`, the self-update hand-over, the Windows watchdog and launchd on the Mac, and the office's side of the socket. TLC checks that an agent acts only on an app the member allowed, that Stop and Unpair win, that no grant outlives its pairing, and that two companions never run at once.
 
 ## Run it
 
 ```
 formal/companion/check.sh               # the ablation and witness models, a few minutes
-formal/companion/check.sh --all         # also the six MCFixed models (about 1 hour with 6 workers; up to 20 GB of TLC state each)
+formal/companion/check.sh --all         # also the eight MCFixed models (about 1 hour with 6 workers; up to 20 GB of TLC state each)
 formal/companion/check.sh MCNoFifo      # one model (a .cfg name)
 ```
 
@@ -20,12 +20,13 @@ Each process runs its JavaScript between two awaits as one step: its own parts (
 - **A companion** (`main.ts`, `shutdown.ts`): `takeLock` (`lock.ts`) as its file steps, the pairing dialog, the install, `ensureDriver` and the driver start, the grant store (`grants.ts`: "Allow until restart" in memory, "Always allow" in memory and in `grants.json`), the connection (`office.ts`: hello, ready or paired, refused, unpair and its 5 s timer, the drain), one call at a time (`core.ts`: decide, the prompt shared per app, the 30 s wait, the act), the menu picks (also those the closing icon still delivers), the shutdown as its awaits (the unpair wait, the driver stop, the tray close, `killAll`, `uninstall` as its file steps, the lock, the message box) and a second shutdown that joins it, and the update (`update.ts`) as its awaits.
 - **Starts**: a sign-in (the Run entry's watchdog, or launchd's RunAtLoad), a double-click (Windows: a new watchdog; Mac: the program outside launchd), the watchdog's restart after a non-zero exit (`supervise.ts`), Windows' scheduled task (`TaskCheck`: a `--restart` start that goes on only on a paired computer whose `companion.pid` names a dead pid with no fresh hand-over naming it), launchd's KeepAlive, the update's `Start-Process` (a new watchdog) or the Mac restart script.
 - **Deaths**: a companion's crash, and on Windows a death of the watchdog with its child (`KillTree`: libuv's kill-on-close job; neither logs), both counted in `MaxCrashes`. `KillTreeOn` turns `KillTree` off in the update models. With the update, a crash and the scheduled task together, TLC passed 79 million states with no end in sight, so `MCFixedUpdWin` keeps the crash and `MCFixedUpdTask` the task.
-- **The member**: Stop agent use and Unpair in the menu of a visible icon, the prompt's answers, the pairing key, `--unpair`, a new pairing key, Unpair in Integrations.
+- **The prompt card** (task 1557fc23): a call that shows a prompt, or joins one whose card expired, opens a card (a new id, `MaxCards` in all) and sends `prompt` on a socket the office let in; the office keeps a card per socket while it is open with a valid credential; the member's tap (`MaxTaps`) goes as `promptAnswer` on that card's socket and the office takes no second one; the companion takes it once, only for the live id of a prompt still shown (`HandleFrame`), and the prompt settles once (`PromptThen`, which sends `promptClosed`); a card expires at any time (`CardExpire`, untimed) and the companion sends open cards again on a let-in socket (`CardResend`). `MaxCards = 0` turns the card off: the models without it are as before.
+- **The member**: Stop agent use and Unpair in the menu of a visible icon, the prompt's answers, the card's answers, the pairing key, `--unpair`, a new pairing key, Unpair in Integrations.
 - **The office** (`computer-service.ts`, `computer-store.ts`, `device-pairing.ts`): one pairing code (single use, a new one voids the old, it can expire), the credentials, the re-pair that replaces entries with no live socket, the newest socket of a credential wins, the unpair frame (revoke, `unpaired`, close), the refused frame, and an agent that sends one call at a time to an open socket of a valid credential.
 
 ## The models
 
-No single model with every fix on and every step finishes (one passed 110 million states, still growing), so the fixed check is six bounded models that each finish; a combination none of them holds (an update together with `--unpair`, or with a revoke) is not checked.
+No single model with every fix on and every step finishes (one passed 110 million states, still growing), so the fixed check is eight bounded models that each finish; a combination none of them holds (an update together with `--unpair`, or with a revoke) is not checked.
 
 Every finding is fixed, and each fix is the model of the code. A new finding gets a toggle (`FALSE` the code as it is, `TRUE` the fix) and a model that turns it off, until the code fixes it.
 
@@ -37,6 +38,10 @@ Every finding is fixed, and each fix is the model of the code. A new finding get
 | `MCFixedUpdTask`   | As `MCFixedUpdWin` with the scheduled task and no crash: a check during or after the hand-over.                                   | Every property holds.        |
 | `MCFixedUpdMac`    | As `MCFixedUpdWin`, on the Mac.                                                                                                   | Every property holds.        |
 | `MCFixedCli`       | Windows, every fix on, with `--unpair`; no update.                                                                                | Every property holds.        |
+| `MCFixedCard`      | Windows, every fix on, one app: two calls, two cards, two taps, expiries and re-sends, a revoke; no crash.                        | Every property holds.        |
+| `MCFixedCardCrash` | As `MCFixedCard` with a crash and the watchdog's restart, one card and one tap, and no revoke.                                    | Every property holds.        |
+| `MCCardAnyId`      | The card without its id check: the companion takes an answer for any id of the app.                                               | Breaks `CardOwn`.            |
+| `MCCardNoExpiry`   | The card without its expiry: the companion takes an answer for an expired card of the prompt.                                     | Breaks `CardShortLife`.      |
 | `MCCrashAfterStop` | Every fix on, without A5.                                                                                                         | Breaks `StopWinsStrict`.     |
 | `MCNoFifo`         | Every fix on, without A4.                                                                                                         | Breaks `AlwaysEndsAtUnpair`. |
 | `MCClickAnyTime`   | Every fix on, without A3.                                                                                                         | Breaks `StopWins`.           |
@@ -44,7 +49,7 @@ Every finding is fixed, and each fix is the model of the code. A new finding get
 
 `check.sh` fails when a model does not break the invariant it is expected to break, so a change that hides a modeled case fails there until the spec changes with the code.
 
-The witness models show that the states the properties speak about are reachable: an update that ends with the new version running, a Stop during an update that takes the `stopped()` branch, a re-pair that replaces an entry, an act after the member allowed the app at the prompt, a watchdog restart, a start by the scheduled task, a launchd restart, the refused path, a `--unpair` run, and an Unpair that completes.
+The witness models show that the states the properties speak about are reachable: an update that ends with the new version running, a Stop during an update that takes the `stopped()` branch, a re-pair that replaces an entry, an act after the member allowed the app at the prompt, an act after the member allowed it on the card (`W_CardAct`), a watchdog restart, a start by the scheduled task, a launchd restart, the refused path, a `--unpair` run, and an Unpair that completes.
 
 Deadlock checking is on. The `Done` step stutters only when no process runs and the member's bounded steps are used up, so a companion that can get stuck is a deadlock.
 
@@ -57,6 +62,8 @@ Deadlock checking is on. The `Done` step stutters only when no process runs and 
 | `AlwaysEndsAtUnpair` | With no credential saved and no unpair under way, `grants.json` holds only "Always allow" choices made after the last unpair request: no grant outlives its pairing.                                                                                    |
 | `OneCompanion`       | At most one companion holds the lock (took it, has not exited or removed it).                                                                                                                                                                           |
 | `PairingRules`       | The office lets no revoked credential in, and a re-pair replaces only entries with no live socket.                                                                                                                                                      |
+| `CardOwn`            | An allow comes from the member's answer to that very prompt, at the computer or on one of its cards, never from an answer to an earlier prompt of the app.                                                                                              |
+| `CardShortLife`      | No answer is taken on a card after it expired.                                                                                                                                                                                                          |
 
 Where each property counts from: `StopWins` and `GrantedOnly` count from the request a companion handled (the menu pick it read, the `--unpair` run, the revoke in Integrations); a call admitted before it may finish, as with Stop today. The click part of `StopWins` counts from the click itself, since an update can drop a pick it never read. `AlwaysEndsAtUnpair` counts from the end of the unpair (the process that handles it exits), because `grants.json` holds the grants until the clear; a process that dies first ends it too, which was F5's case.
 
@@ -87,6 +94,11 @@ Distinct states and wall time on task d6bc1f48's `Companion.tla` (sha256 `18e3fb
 | `MCFixedUpdTask`         | 980,556         | 16s       | full run                |
 | `MCFixedUpdMac`          | 15,009,032      | 05min 01s | full run, task f8c94ff3 |
 | `MCFixedCli`             | 50,775,624      | 13min 25s | full run                |
+| `MCFixedCard`            | 6,585,668       | 01min 35s | full run, task 1557fc23 |
+| `MCFixedCardCrash`       | 14,491,738      | 02min 57s | full run, task 1557fc23 |
+| `MCCardAnyId`            | 952,224         | 03min 33s | stops at the first red  |
+| `MCCardNoExpiry`         | 61,710          | 15s       | stops at the first red  |
+| `W_CardAct (Card)`       | 94,575          | 19s       | stops when reached      |
 | `MCCrashAfterStop`       | 7,244           | 01s       | stops at the first red  |
 | `MCNoFifo`               | 7,942,683       | 07min 09s | stops at the first red  |
 | `MCClickAnyTime`         | 111,317         | 02s       | stops at the first red  |

@@ -17,8 +17,10 @@ import {
   type CompanionTarget,
   type ComputerAction,
   type ComputerApp,
+  type ComputerPromptAnswer,
   type MemberComputerStatus,
 } from "../shared/computer-protocol";
+import type { ComputerPrompts } from "./computer-prompts";
 import { recordAudit } from "./audit-store";
 import type { CompanionBinary } from "./companion-build";
 import type { ComputerStore } from "./computer-store";
@@ -209,6 +211,10 @@ export class ComputerService {
       memberName?(member: string): string;
     },
     private options: {
+      // Computer prompt cards (computer-prompts.ts): the socket's prompt
+      // frames go to it. Absent: the frames are ignored, as an office
+      // before them did.
+      prompts?: Pick<ComputerPrompts, "opened" | "closed" | "computerGone">;
       callMs?: number;
       // The build id this office serves (companionBuild), read at each call.
       build?: () => string;
@@ -494,6 +500,39 @@ export class ComputerService {
     });
   }
 
+  // Sends the member's card answer on the live socket of that computer
+  // (computer-prompts.ts). False when it has none.
+  sendPromptAnswer(
+    member: string,
+    computerId: string,
+    promptId: string,
+    answer: ComputerPromptAnswer,
+  ): boolean {
+    const computer = this.store
+      .computers(member)
+      .find((c) => c.id === computerId);
+    const ws = computer ? this.online.get(computer.hash) : undefined;
+    if (!ws) return false;
+    try {
+      ws.send(JSON.stringify({ kind: "promptAnswer", id: promptId, answer }));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // The socket's computer, for its prompt frames.
+  private promptSource(ws: ServerWebSocket<ComputerWsData>) {
+    const { member, computer } = ws.data;
+    if (!member || !computer) return undefined;
+    const name = this.store
+      .computers(member)
+      .find((c) => c.id === computer)?.name;
+    return name === undefined
+      ? undefined
+      : { member, computerId: computer, computerName: name };
+  }
+
   // Ends the member's live connections, or only the one with this hash.
   disconnect(member: string, hash?: string): void {
     for (const ws of [...this.sockets]) {
@@ -539,6 +578,21 @@ export class ComputerService {
     }
     if (isRecord(m) && m.kind === "unpair") {
       this.unpair(ws);
+      return;
+    }
+    // A prompt card's frames (computer-prompts.ts), only from the socket
+    // that is its computer's online one.
+    if (isRecord(m) && (m.kind === "prompt" || m.kind === "promptClosed")) {
+      const prompts = this.options.prompts;
+      const hash = ws.data.credentialHash;
+      const source = this.promptSource(ws);
+      if (!prompts || !source || !hash || this.online.get(hash) !== ws) return;
+      try {
+        if (m.kind === "prompt") prompts.opened(source, m);
+        else prompts.closed(source, m);
+      } catch {
+        console.error("[computer] a prompt card frame failed");
+      }
       return;
     }
     if (!isRecord(m) || m.kind !== "result" || typeof m.id !== "string") return;
@@ -680,10 +734,15 @@ export class ComputerService {
     ws.data.computer = computer;
     ws.data.os = text(m!.os, 60);
     ws.data.companion = text(m!.companion, 30);
-    // The newest connection of a computer wins.
+    // The newest connection of a computer wins. Its prompt cards close: a
+    // new companion process cannot answer the old ids, and the companion
+    // sends its open prompts again once it is let in.
     const previous = this.online.get(hash);
     this.online.set(hash, ws);
-    if (previous && previous !== ws) previous.close(1000);
+    if (previous && previous !== ws) {
+      this.promptsGone(computer);
+      previous.close(1000);
+    }
     if (m!.credential !== undefined) ws.send(JSON.stringify({ kind: "ready" }));
     startHeartbeat(ws.data, () => this.heartbeat(ws));
   }
@@ -698,11 +757,22 @@ export class ComputerService {
     ws.send(JSON.stringify({ kind: "ping" }));
   }
 
+  private promptsGone(computer: string): void {
+    try {
+      this.options.prompts?.computerGone(computer);
+    } catch {
+      console.error("[computer] closing the prompt cards failed");
+    }
+  }
+
   close(ws: ServerWebSocket<ComputerWsData>): void {
     clearSocketTimers(ws.data);
     this.sockets.delete(ws);
     const hash = ws.data.credentialHash;
-    if (hash && this.online.get(hash) === ws) this.online.delete(hash);
+    if (hash && this.online.get(hash) === ws) {
+      this.online.delete(hash);
+      if (ws.data.computer) this.promptsGone(ws.data.computer);
+    }
     for (const settle of [...(ws.data.pending?.values() ?? [])])
       settle({
         ok: false,

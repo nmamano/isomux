@@ -157,6 +157,17 @@ A secret request (`server/secret-requests.ts`, `POST /api/agents/:id/secret-requ
 - The save creates the secret, then removes the ask, with no await between the permission check and the removal. If the removal fails, the agent is still told, since the secret exists. A decline removes the ask first and tells the agent only after that.
 - The chat shows the agent's call and a system line with the outcome. The agent gets the same line, in English, as an office notice (`QueuedMessage.notice`): its sender is the member who answered, so the turn and the usage cap are that member's, but the agent reads only `[Isomux: <line>]`, and its delivery writes no chat entry. The queue strip leaves notices out. A `secret-request` log entry from a server before this change draws a read-only card: its outcome, else closed.
 
+## Computer prompt cards
+
+Task 1557fc23 (internal-docs/computer-use.md, Prompt card). A card is an ask with `computer: {promptId, computerId, computerName, app, whole}` on the agent that triggered the prompt, for the computer's member. Only `server/computer-prompts.ts` opens and closes one, from the companion's frames; no route makes one.
+
+- Load check: one member, no member list, room, options, link, affordances, step, secret, sudo, app, reply draft or page. An older server reads it as a plain ask, whose reply only reaches the agent as text.
+- Audience: its member only, room or not, and no office owner as another member's (`askSeeLookups` reads it as an ask with no agent).
+- Answer: `POST /api/asks/:askId/computer-answer` with `{answer: "session" | "always" | "deny", updatedAt?}` (`asks.computerAnswer`): user:self in user scope, and the handler refuses any scope but a member's browser session, 404 like a card of another member. 400 `invalid_answer`, 409 `ask_changed`, 409 `answer_sent` for a second answer, 409 `computer_offline` (the card closes). 202: the card closes when the companion says the prompt settled.
+- Every other writer refuses a card with 409 `computer_prompt`, before its other checks: reply (also with automate), dismiss, postpone, rewrite, simplify and its undo, the priority, Run, an action step, and the agent's edit and delete. A card is not in the agent's 500 asks. The one agent-side close is the removal of the agent (by a member or another agent); the prompt on the computer stays.
+- Outcomes: `computer_answered` (`answer`, and `byUserId` when the member answered on the card), `computer_expired` (the card's 15 minutes; the prompt on the computer stays), `computer_offline` (the socket closed or was replaced, the boot, or an answer that found the computer offline).
+- The [asks model](../formal/asks/README.md) checks that only the card's member answers it, only on its own route, and that no agent closes it.
+
 ## UI
 
 - The store slice `asks` is filled by `useAsksSync` (`GET /api/asks` on each hydration epoch) and kept live by `ask_upserted` and `ask_removed`, which only the sockets of members `askVisibleTo` admits receive.

@@ -1343,6 +1343,19 @@ export interface SudoAskRequest {
   cwd: string;
 }
 
+// A computer prompt card (AskEntry.computer, task 1557fc23). `promptId` is
+// the companion's id of the prompt; `computerId` the paired computer whose
+// socket opened it, the only one its answer goes to. `app` is the
+// companion's name for the app: untrusted plain text, cut and with control
+// characters replaced. `whole`: the app reaches the whole computer.
+export interface ComputerAskPrompt {
+  promptId: string;
+  computerId: string;
+  computerName: string;
+  app: string;
+  whole: boolean;
+}
+
 // Whether this release knows the request's kind. A kind from a later release
 // loads (server/asks.ts), but can only be declined here.
 export function knownValueRequest(request: SecretAskRequest): boolean {
@@ -1692,6 +1705,11 @@ export interface AskEntry {
   // Present when the ask is a sudo request: the member answers it with the
   // password form, not a reply. The prompt holds the request's reason.
   sudo?: SudoAskRequest;
+  // Present when the ask is a computer prompt card (task 1557fc23): the
+  // companion's first-use prompt of an app, which the member answers with
+  // its three answers (asks.computerAnswer), never a reply. Only the office
+  // opens and closes it (server/computer-prompts.ts).
+  computer?: ComputerAskPrompt;
   // The office page where the member acts, as one of OFFICE_LINK_PATHS
   // (shared/office-links.ts). Never on a secret request.
   link?: string;
@@ -1928,6 +1946,13 @@ export const ASK_OUTCOMES = [
   "refused",
   // The agent went (a kill or a delete).
   "agent_removed",
+  // A computer prompt card (task 1557fc23): the prompt settled, at the
+  // computer or on the card (`answer` is session, always or deny; byUserId
+  // only on the card); its card time ran out (the prompt at the computer
+  // stays); or the computer's companion disconnected.
+  "computer_answered",
+  "computer_expired",
+  "computer_offline",
 ] as const;
 export type AskOutcome = (typeof ASK_OUTCOMES)[number];
 
@@ -2050,11 +2075,12 @@ export type AskTag = (typeof ASK_TAGS)[number];
 // Whether an answer to the ask may carry "... and automate", and the ask its
 // automateText (task 33891b5b): only an ask the agent could decide alone next
 // time. Not an app's ask, a messaging draft, an ask with no agent, a step ask
-// (only the member can do it), a secret or a sudo request.
+// (only the member can do it), a secret or a sudo request, or a computer
+// prompt card.
 export function automateOffered(
   entry: Pick<
     AskEntry,
-    "agentId" | "app" | "messaging" | "step" | "secret" | "sudo"
+    "agentId" | "app" | "messaging" | "step" | "secret" | "sudo" | "computer"
   >,
 ): boolean {
   return (
@@ -2063,7 +2089,8 @@ export function automateOffered(
     !entry.messaging &&
     !entry.step &&
     !entry.secret &&
-    !entry.sudo
+    !entry.sudo &&
+    !entry.computer
   );
 }
 

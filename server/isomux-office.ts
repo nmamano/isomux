@@ -838,6 +838,7 @@ import {
   extensionService,
   extensionSessions,
   computerService,
+  computerPrompts,
   appHostingUnsupported,
   createManagers,
   officePagers,
@@ -4809,6 +4810,7 @@ function buildExecutorDeps(
       store: askStore!,
       sudoRunInProgress: (agentId, requestId) =>
         sudoRequests?.runInProgress(agentId, requestId) ?? false,
+      ...(computerPrompts ? { computerPrompts } : {}),
       onSecretWithdrawn: (entry) => secretRequests?.withdrawn(entry),
       history: officeAskHistory(),
       steps: stepAsks,

@@ -19,6 +19,7 @@
 // The store emits the per-recipient events on commit, so these handlers never
 // emit directly. LEAF over the executor, the store and shared types.
 
+import type { ComputerPrompts } from "../../computer-prompts.ts";
 import type {
   StepAsks,
   StepCheck,
@@ -144,6 +145,9 @@ export interface AsksDeps {
   // left holds its own request until the boot's recover (task 5cb34bef).
   // The agent's withdraw of a sudo request waits for it.
   sudoRunInProgress?(agentId: string, requestId: string): boolean;
+  // Computer prompt cards (task 1557fc23, server/computer-prompts.ts): the
+  // member's answer. Absent: the route answers 404.
+  computerPrompts?: Pick<ComputerPrompts, "answer">;
   // The agent withdrew a secret request (task 65bfe3a8): its pass-on cards
   // close with it.
   onSecretWithdrawn?(entry: AskEntry): void;
@@ -684,6 +688,14 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
   const secretRequest = (message: string) =>
     fail(409, "secret_request", message);
   const sudoRequest = (message: string) => fail(409, "sudo_request", message);
+  // A computer prompt card (task 1557fc23): only its own answer route
+  // answers it, and only the office changes or closes it.
+  const computerPrompt = () =>
+    fail(
+      409,
+      "computer_prompt",
+      "This ask is a computer prompt card: only its member answers it, with its own buttons.",
+    );
   const tooManyPages = () =>
     fail(
       429,
@@ -994,6 +1006,7 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     const entry = readableBy(ctx.identity, ctx.params.askId);
     if (isPolicyFailure(entry)) return refuse(unchecked(entry));
     if (!entry) return refuse(closedOrNotFound(ctx.identity, ctx.params.askId));
+    if (entry.computer) return refuse(computerPrompt());
     // Before any other refusal of the ask, so every route answers it alike.
     // A draft the caller may not answer stays a 404 below.
     if (
@@ -1392,6 +1405,7 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
       return secretRequest("A secret request has no priority to change.");
     if (entry.sudo)
       return sudoRequest("A sudo request has no priority to change.");
+    if (entry.computer) return computerPrompt();
     const set = store.setPriority(entry.id, priority, userId);
     if (!set) return closedOrNotFound(ctx.identity, ctx.params.askId);
     return ok(
@@ -1824,6 +1838,7 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
       return sudoRequest(
         "A sudo request cannot be edited. Delete it to withdraw it.",
       );
+    if (prev.computer) return computerPrompt();
     // The rule stage (task 1b4dfa91): the prompt is what the member
     // answered, so the edit takes the rule only.
     if (
@@ -1998,6 +2013,27 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     return entry && openedBy(entry, app) ? entry : null;
   };
 
+  // POST /api/asks/:askId/computer-answer: the route admits a member's
+  // browser session only; computer-prompts.ts checks the card and the member.
+  const computerAnswer: RouteHandler = (ctx) => {
+    const prompts = deps.computerPrompts;
+    if (!prompts) return notFound();
+    // A member's browser session only, also past the route guard: an
+    // agent, an app or an API token never grants an app on a computer.
+    const userId = ctx.identity.userId;
+    if (ctx.identity.scope !== "user" || !userId) return notFound();
+    const body = (ctx.body ?? {}) as Record<string, unknown>;
+    const result = prompts.answer(
+      ctx.params.askId,
+      userId,
+      body.answer,
+      body.updatedAt,
+    );
+    return result.ok
+      ? ok(undefined, 202)
+      : fail(result.status, result.code, result.error);
+  };
+
   // The member the ask is for runs its action step (task e3d1bc63): the
   // step's own route, dispatched as the caller, answers. The run does not
   // close the ask; the change does, through reconcile.
@@ -2012,6 +2048,7 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     );
     if (isPolicyFailure(seen)) return unchecked(seen);
     if (!seen) return notFound();
+    if (entry.computer) return computerPrompt();
     const runs = deps.stepRuns;
     const run =
       entry.step && runs
@@ -2067,6 +2104,7 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     if (isPolicyFailure(entry)) return unchecked(entry);
     if (!entry || !deps.agent(entry.agentId) || !ctx.identity.userId)
       return notFound();
+    if (entry.computer) return computerPrompt();
     if (!runs || entry.secret || entry.sudo || entry.messaging)
       return fail(409, "not_runnable", "This ask has no command to run.");
     const refusal = runs.refusal(ctx.identity, entry.agentId);
@@ -2216,6 +2254,7 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
 
   return {
     "asks.runAction": guarded(runAction),
+    "asks.computerAnswer": guarded(computerAnswer),
     "asks.runCommand": guarded(runCommand),
     "agents.createAsk": guarded((ctx) =>
       create(
@@ -2298,6 +2337,7 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     "agents.deleteAsk": guarded((ctx) => {
       const entry = own(ctx.params.id, ctx.params.askId);
       if (!entry) return notFound();
+      if (entry.computer) return computerPrompt();
       if (delivering.has(entry.id)) return answerOnItsWay();
       if (
         entry.sudo &&

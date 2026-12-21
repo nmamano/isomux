@@ -6,10 +6,14 @@
 import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type {
-  ComputerCall,
-  ComputerUnpair,
-  ComputerUnpaired,
+import {
+  COMPUTER_PROMPT_ANSWERS,
+  type ComputerCall,
+  type ComputerPromptAnswerFrame,
+  type ComputerPromptClosed,
+  type ComputerPromptOpened,
+  type ComputerUnpair,
+  type ComputerUnpaired,
 } from "../../shared/computer-protocol.ts";
 import type { PromptAnswer } from "../../companion/core.ts";
 import { HANDOVER_FILE, LOCK_FILE } from "../../companion/lock.ts";
@@ -30,11 +34,20 @@ const COMMANDS: Record<TrayCommand, true> = {
   "open-log": true,
 };
 type TypedFrame =
-  ComputerCall["kind"] | ComputerUnpair["kind"] | ComputerUnpaired["kind"];
+  | ComputerCall["kind"]
+  | ComputerUnpair["kind"]
+  | ComputerUnpaired["kind"]
+  | ComputerPromptOpened["kind"]
+  | ComputerPromptAnswerFrame["kind"]
+  | ComputerPromptClosed["kind"];
 const TYPED_FRAMES: Record<TypedFrame, true> = {
   call: true,
   unpair: true,
   unpaired: true,
+  // The prompt card (task 1557fc23).
+  prompt: true,
+  promptAnswer: true,
+  promptClosed: true,
 };
 // The office's refusal frame has no type: server/computer-service.ts sends
 // {kind: "refused"} and companion/office.ts reads it. A protocol value.
@@ -108,6 +121,10 @@ const sorted = (list: readonly string[]) => [...list].sort();
 describe("Companion.tla conformance", () => {
   it("copies the prompt answers of companion/core.ts", () => {
     expect(specSet("PROMPT_ANSWERS")).toEqual(sorted(Object.keys(ANSWERS)));
+    // The card's answers are the prompt's (shared/computer-protocol.ts).
+    expect(sorted(COMPUTER_PROMPT_ANSWERS)).toEqual(
+      sorted(Object.keys(ANSWERS)),
+    );
   });
 
   it("copies the menu commands of companion/tray.ts", () => {

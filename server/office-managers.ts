@@ -120,6 +120,10 @@ import { BrowserExtensionStore } from "./browser-extension-store";
 import { BrowserExtensionService } from "./browser-extension-service";
 import { ComputerStore } from "./computer-store";
 import { ComputerService } from "./computer-service";
+import {
+  createComputerPrompts,
+  type ComputerPrompts,
+} from "./computer-prompts";
 import { ExtensionBrowserSessions } from "./browser-extension-session";
 import { translatorForUserId } from "./i18n.ts";
 import { getUserById, listUsers } from "./users.ts";
@@ -357,6 +361,8 @@ export function appHostingUnsupported(): string | null {
 export let extensionService: BrowserExtensionService | undefined;
 export let extensionSessions: ExtensionBrowserSessions | undefined;
 export let computerService: ComputerService | undefined;
+// Computer prompt cards (task 1557fc23): made with the asks store below.
+export let computerPrompts: ComputerPrompts | undefined;
 
 // A page about one member's own feature opens a P1 paged ask for that member
 // alone, with no agent, or re-raises the open one with the same key. The
@@ -615,7 +621,16 @@ export function createManagers(
       memberExists: (member) => !!getUserById(member),
       memberName: (member) => getUserById(member)?.name ?? "",
     },
-    { build: companionBuild, binary: companionBuilder(STATE_ROOT) },
+    {
+      build: companionBuild,
+      binary: companionBuilder(STATE_ROOT),
+      // Bound once the asks store exists, before any socket opens.
+      prompts: {
+        opened: (source, frame) => computerPrompts?.opened(source, frame),
+        closed: (source, frame) => computerPrompts?.closed(source, frame),
+        computerGone: (computer) => computerPrompts?.computerGone(computer),
+      },
+    },
   );
   extensionSessions = new ExtensionBrowserSessions(
     extensionService,
@@ -884,6 +899,29 @@ export function createManagers(
     },
   });
   askStore = asks;
+  computerPrompts = createComputerPrompts({
+    asks,
+    agent: (agentId) => {
+      const agent = agentManager.getAgent(agentId);
+      return agent
+        ? { name: agent.name, managerUserId: agent.userId ?? null }
+        : null;
+    },
+    memberName: (userId) => getUserById(userId)?.name ?? null,
+    sendAnswer: (member, computer, promptId, answer) =>
+      computerService?.sendPromptAnswer(member, computer, promptId, answer) ??
+      false,
+    notify: (agentId, member, line, chat) =>
+      agentManager.emitAgentComputerPromptReport(
+        agentId,
+        chat,
+        member,
+        `[Isomux: ${line}]`,
+      ),
+  });
+  // No companion is connected at boot: a card left from the last run has
+  // no prompt behind it. Each companion opens its cards again.
+  computerPrompts.closeAll();
   pagerSettings = createPagerSettingsStore(
     createPagerSettingsFilePersistence(join(STATE_ROOT, "pager-settings.json")),
   );

@@ -176,6 +176,7 @@ import type {
   AskEditReq,
   AskReplyReq,
   AskRunCommandReq,
+  AskComputerAnswerReq,
   DeniedCommandRunReq,
   AskDismissReq,
   AskSetPriorityReq,
@@ -1402,6 +1403,21 @@ export const API_ROUTES: readonly RouteDef[] = [
     tokenArea: { area: "asks", level: "write" },
     emits: ["ask_upserted", "others_ask_upserted"],
     preconditions: ["officeNotEnterpriseLocked"],
+  }),
+  // The member's answer to a computer prompt card (task 1557fc23,
+  // server/computer-prompts.ts): it grants or denies an app on their own
+  // computer, so user:self in user scope, a member's browser session only:
+  // no agent, app, cron run or API token answers. Only the member the card
+  // is for (404 for anyone else, an office owner included). 202: the card
+  // closes when the companion says the prompt settled.
+  defineRoute<AskComputerAnswerReq, NoContent>({
+    opId: "asks.computerAnswer",
+    audit: { owner: "executor", targets: resourceTargets },
+    method: "POST",
+    path: "/api/asks/:askId/computer-answer",
+    auth: member(cap("user:self", "userScope")),
+    tokenArea: { area: "asks", level: "write" },
+    emits: [],
   }),
   // The member runs a command the agent's tool call was refused (task
   // 0faacc4e), from the refused card, in the agent's terminal environment.

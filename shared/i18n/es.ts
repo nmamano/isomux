@@ -2832,6 +2832,16 @@ Cosas que puedes hacer por él:
   "asks.closedDeclined": "Petición de secreto rechazada",
   "asks.closedSudoRan": "Se ejecutó como root",
   "asks.closedSudoDeclined": "Solicitud sudo rechazada",
+  "asks.closedComputerSession": "Permitida hasta reiniciar",
+  "asks.closedComputerAlways": "Permitida siempre",
+  "asks.closedComputerDeny": "Denegada",
+  "asks.closedComputerAtComputerSession":
+    "Permitida hasta reiniciar, en el ordenador",
+  "asks.closedComputerAtComputerAlways": "Permitida siempre, en el ordenador",
+  "asks.closedComputerAtComputerDeny": "Denegada en el ordenador",
+  "asks.closedComputerExpired":
+    "Cerrada tras 15 minutos: responde en el ordenador",
+  "asks.closedComputerOffline": "Cerrada: el ordenador se desconectó",
   "asks.closedSudoRefused": "Cerrada: sudo rechazó todos los intentos",
   "asks.closedAgentRemoved": "Cerrada: se eliminó el agente",
   "apiCall.tasks.listOpen": "Listar tareas abiertas",
@@ -3186,6 +3196,19 @@ Cosas que puedes hacer por él:
     "El agente ha visto un archivo adjuntado antes en este chat. Haz clic para mostrarlo.",
   "cards.editRequest.open": "Abrir en el editor",
   "cards.editRequest.openHint": "Abrir {path} en el panel lateral del editor",
+  "cards.computerPrompt.title": "Permitir una app en {computer}",
+  "cards.computerPrompt.wants": "{agent} quiere usar {app}.",
+  "cards.computerPrompt.reach":
+    "El agente puede leer las ventanas de esta app, y hacer clic y escribir en ellas.",
+  "cards.computerPrompt.whole":
+    "Con esta app, el agente también puede usar todas las demás apps y archivos de este ordenador.",
+  "cards.computerPrompt.session": "Permitir hasta reiniciar",
+  "cards.computerPrompt.always": "Permitir siempre",
+  "cards.computerPrompt.deny": "Denegar",
+  "cards.computerPrompt.sent": "Enviada. Esperando al ordenador…",
+  "cards.computerPrompt.offline":
+    "El ordenador no está conectado. Responde en el ordenador.",
+  "cards.computerPrompt.failed": "No se pudo enviar la respuesta.",
   "cards.sudoRequest.title": "Se ejecuta como root",
   "cards.sudoRequest.byAgent": "De {agent}",
   "cards.sudoRequest.byAgentOf": "De {agent}, agente de {manager}",
@@ -4726,6 +4749,12 @@ Cosas que puedes hacer por él:
     "Terminó con código de salida {code}: {command}",
   "systemEntries.sudoRequest.timedOut": "Detenido tras 30 minutos: {command}",
   "systemEntries.sudoRequest.killed": "Terminado por {signal}: {command}",
+  "systemEntries.computerPrompt.session":
+    "{member} permitió {app} en {computer} hasta reiniciar",
+  "systemEntries.computerPrompt.always":
+    "{member} permite siempre {app} en {computer}",
+  "systemEntries.computerPrompt.deny":
+    "{member} no permitió {app} en {computer}",
   "systemEntries.sudoRequest.lost": "Resultado desconocido: {command}",
   "systemEntries.askRun.exited":
     "Ejecutado desde la petición, código de salida {code}: {command}",

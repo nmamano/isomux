@@ -3,11 +3,16 @@
 // lives here: field validation (only the fixed fields of the action), the
 // window's own app (resolved by the companion, never taken from the office),
 // the grant decision and prompt, and the driver args.
+import { randomBytes } from "node:crypto";
 import {
   COMPUTER_ACTION_FIELDS,
   COMPUTER_ACTIONS,
+  COMPUTER_PROMPT_ANSWERS,
   type ComputerApp,
   type ComputerCall,
+  type ComputerPromptAnswer,
+  type ComputerPromptClosed,
+  type ComputerPromptOpened,
   type ComputerResult,
 } from "../shared/computer-protocol";
 import {
@@ -15,6 +20,7 @@ import {
   appKey,
   decide,
   neverGrantable,
+  reachesWholeComputer,
   type AppIdentity,
   type GrantStore,
   type AppList,
@@ -30,7 +36,7 @@ import {
   type ScrollRow,
 } from "./scroll-check";
 
-export type PromptAnswer = "session" | "always" | "deny";
+export type PromptAnswer = ComputerPromptAnswer;
 
 // How long a call waits for the member's answer at the prompt. The prompt
 // itself stays until the member answers or closes it; a call that stops
@@ -38,6 +44,11 @@ export type PromptAnswer = "session" | "always" | "deny";
 // Well under the office's COMPUTER_CALL_MS, so the office never times out
 // first.
 export const PROMPT_WAIT_MS = 30_000;
+
+// How long the member can answer an open prompt from the card in their
+// Isomux Inbox, from the card's open. After it the card closes and the
+// prompt at the computer stays; a later call for the app opens a new card.
+export const PROMPT_REMOTE_MS = 15 * 60_000;
 
 // The waits before the reads after a scroll: the app draws the move after
 // the input, and a smooth scroll takes a moment.
@@ -89,8 +100,18 @@ export interface CoreDeps {
   // computer; null when it is not an app the companion can find.
   resolveApp?(app: string): Promise<AppIdentity | null>;
   // Asks the member at the computer, with no time limit. Never rejects: an
-  // error or a closed prompt is "deny".
-  prompt(agent: ComputerCall["agent"], app: AppIdentity): Promise<PromptAnswer>;
+  // error or a closed prompt is "deny". An abort (the member answered on
+  // the card) closes the prompt window; the answer then does not matter.
+  prompt(
+    agent: ComputerCall["agent"],
+    app: AppIdentity,
+    signal?: AbortSignal,
+  ): Promise<PromptAnswer>;
+  // The office side of the prompt (office.ts sends them): a prompt opened,
+  // or opened a new card after the last one expired; a prompt settled, or
+  // its card expired. Their trouble never fails a call.
+  promptOpened?(frame: ComputerPromptOpened): void;
+  promptClosed?(frame: ComputerPromptClosed): void;
   grants: Pick<GrantStore, "grants" | "allowForSession" | "allowAlways">;
   // Defaults to NEVER_LIST.
   never?: AppList;
@@ -107,6 +128,8 @@ export interface CoreDeps {
   raiseWindow?(windowId: number): Promise<boolean>;
   // Tests only: PROMPT_WAIT_MS.
   promptWaitMs?: number;
+  // Tests only: PROMPT_REMOTE_MS.
+  promptRemoteMs?: number;
   // Tests only: SCROLL_SETTLE, the waits before the reads after a scroll or
   // a drag.
   scrollSettle?: { firstMs: number; nextMs: number };
@@ -114,6 +137,12 @@ export interface CoreDeps {
 
 export interface Core {
   handleCall(call: ComputerCall): Promise<ComputerResult>;
+  // The member's answer from the card (office.ts, a promptAnswer frame).
+  // Taken once, only for a prompt open in this process whose card has not
+  // expired; any other id is ignored.
+  answerPrompt(id: string, answer: PromptAnswer): void;
+  // The prompts whose card is open, for the office after a reconnect.
+  openPrompts(): ComputerPromptOpened[];
 }
 
 // Keys the agent may press: named keys, and chords of Ctrl, Alt or Shift
@@ -359,6 +388,26 @@ function joinReasons(reasons: string[]): string {
   return reasons.map((r) => r.slice(0, share)).join("\n");
 }
 
+// One prompt of an app: at the computer, and on a card in the member's
+// Inbox while `card` is set. Settled once, by the first answer.
+interface OpenPrompt {
+  answer: Promise<PromptAnswer>;
+  identity: AppIdentity;
+  // The agent of the call that opened the current card.
+  agent: ComputerCall["agent"];
+  card?: string;
+  cardTimer?: ReturnType<typeof setTimeout>;
+  // The agents whose call stopped waiting (app_unanswered).
+  waited: Set<string>;
+  settled: boolean;
+  settle(answer: PromptAnswer, by: "computer" | "office"): void;
+}
+
+// The app as the prompt names it: its name and the AUMID or exe name, so a
+// look-alike name shows what it is.
+export const promptAppName = (app: AppIdentity) =>
+  `${app.name} (${app.aumid ?? app.exeName})`;
+
 export function createCore(given: CoreDeps): Core {
   const deps: CoreDeps = {
     ...given,
@@ -371,7 +420,10 @@ export function createCore(given: CoreDeps): Core {
   // The screenshot of the last read of the last IMAGES_KEPT windows read, in
   // memory only: it leaves the computer only as a crop an agent asks for.
   const images = new Map<number, { snapshot: string; png?: string }>();
-  const prompts = new Map<string, Promise<PromptAnswer>>();
+  // The open prompt of each app key, shared by every call for that app,
+  // and the prompts whose card is open, by card id.
+  const prompts = new Map<string, OpenPrompt>();
+  const cards = new Map<string, OpenPrompt>();
   // The member hears once per run why screenshots do not work.
   let screenshotFailureLogged = false;
 
@@ -422,23 +474,17 @@ export function createCore(given: CoreDeps): Core {
     if (decision === "allowed") return;
     const key = appKey(identity);
     let pending = prompts.get(key);
-    if (!pending) {
-      pending = deps
-        .prompt(agent, identity)
-        .catch((): PromptAnswer => "deny")
-        .then((answer) => {
-          if (answer === "always") deps.grants.allowAlways(key);
-          else if (answer === "session") deps.grants.allowForSession(key);
-          return answer;
-        })
-        .finally(() => prompts.delete(key));
-      prompts.set(key, pending);
+    if (!pending) pending = openPrompt(key, agent, identity);
+    else if (!pending.card && !pending.settled) {
+      // Its card expired: a new call opens a new one.
+      pending.agent = { id: agent.id, name: agent.name };
+      openCard(pending);
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
     let answer: PromptAnswer | "unanswered";
     try {
       answer = await Promise.race([
-        pending,
+        pending.answer,
         new Promise<"unanswered">((resolve) => {
           timer = setTimeout(
             () => resolve("unanswered"),
@@ -449,16 +495,105 @@ export function createCore(given: CoreDeps): Core {
     } finally {
       clearTimeout(timer);
     }
+    if (answer === "unanswered" && !pending.settled)
+      pending.waited.add(agent.id);
     if (answer === "unanswered")
       refuse(
         "app_unanswered",
-        `The member has not answered the prompt for ${identity.name || identity.exeName} on this computer yet. Ask them to answer it, then try again.`,
+        `The member has not answered the prompt for ${identity.name || identity.exeName} on this computer yet. They can answer it on the computer or in their Inbox. When they answer within 15 minutes you get a message; then try again.`,
       );
     if (answer === "deny")
       refuse(
         "app_denied",
         `The member did not allow ${identity.name || identity.exeName} on this computer.`,
       );
+  }
+
+  // An office hook's trouble never fails a call.
+  const tell = (send: () => void) => {
+    try {
+      send();
+    } catch {
+      // the socket's trouble
+    }
+  };
+  const openedFrame = (id: string, open: OpenPrompt): ComputerPromptOpened => ({
+    kind: "prompt",
+    id,
+    agent: { id: open.agent.id, name: open.agent.name },
+    app: {
+      name: promptAppName(open.identity),
+      whole: reachesWholeComputer(open.identity),
+    },
+  });
+  // A card for the prompt: a fresh id, its time, and the office told.
+  function openCard(open: OpenPrompt) {
+    const id = randomBytes(16).toString("base64url");
+    open.card = id;
+    cards.set(id, open);
+    open.cardTimer = setTimeout(() => {
+      if (open.card !== id) return;
+      cards.delete(id);
+      open.card = undefined;
+      tell(() =>
+        deps.promptClosed?.({ kind: "promptClosed", id, expired: true }),
+      );
+    }, deps.promptRemoteMs ?? PROMPT_REMOTE_MS);
+    open.cardTimer.unref?.();
+    tell(() => deps.promptOpened?.(openedFrame(id, open)));
+  }
+  // The prompt at the computer and its first card. The first answer wins:
+  // the grant is written, the card closes, and a card answer closes the
+  // window at the computer.
+  function openPrompt(
+    key: string,
+    agent: ComputerCall["agent"],
+    identity: AppIdentity,
+  ): OpenPrompt {
+    const local = new AbortController();
+    let resolve!: (answer: PromptAnswer) => void;
+    const first = new Promise<PromptAnswer>((r) => (resolve = r));
+    const open: OpenPrompt = {
+      answer: first
+        .then((answer) => {
+          if (answer === "always") deps.grants.allowAlways(key);
+          else if (answer === "session") deps.grants.allowForSession(key);
+          return answer;
+        })
+        .finally(() => prompts.delete(key)),
+      identity,
+      agent: { id: agent.id, name: agent.name },
+      waited: new Set(),
+      settled: false,
+      settle(answer, by) {
+        if (open.settled) return;
+        open.settled = true;
+        clearTimeout(open.cardTimer);
+        const card = open.card;
+        open.card = undefined;
+        if (card) {
+          cards.delete(card);
+          tell(() =>
+            deps.promptClosed?.({
+              kind: "promptClosed",
+              id: card,
+              answer,
+              by,
+              waited: [...open.waited],
+            }),
+          );
+        }
+        if (by === "office") local.abort();
+        resolve(answer);
+      },
+    };
+    prompts.set(key, open);
+    openCard(open);
+    void deps
+      .prompt(agent, identity, local.signal)
+      .catch((): PromptAnswer => "deny")
+      .then((answer) => open.settle(answer, "computer"));
+    return open;
   }
 
   // The window's app, resolved now, and the grant for it.
@@ -1358,6 +1493,15 @@ export function createCore(given: CoreDeps): Core {
           ),
         };
       }
+    },
+    answerPrompt(id, answer) {
+      if (!COMPUTER_PROMPT_ANSWERS.includes(answer)) return;
+      const open = cards.get(id);
+      if (!open || open.settled || open.card !== id) return;
+      open.settle(answer, "office");
+    },
+    openPrompts() {
+      return [...cards].map(([id, open]) => openedFrame(id, open));
     },
   };
 }

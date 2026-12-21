@@ -30,10 +30,13 @@ TRAY_COMMANDS == {"stop", "unpair", "open-log"}
 LOCK_FILE == "companion.pid"
 HANDOVER_FILE == "companion.updating"
 \* The socket frames the model uses: "call" (office -> companion), "unpair"
-\* (companion -> office), "unpaired" and "refused" (office -> companion).
-\* shared/computer-protocol.ts types call, unpair and unpaired; "refused" is
-\* a string in companion/office.ts and server/computer-service.ts only.
-FRAME_KINDS == {"call", "unpair", "unpaired", "refused"}
+\* (companion -> office), "unpaired" and "refused" (office -> companion), and
+\* the prompt card's "prompt" and "promptClosed" (companion -> office) and
+\* "promptAnswer" (office -> companion). shared/computer-protocol.ts types
+\* all but "refused", a string in companion/office.ts and
+\* server/computer-service.ts only.
+FRAME_KINDS == {"call", "unpair", "unpaired", "refused", "prompt",
+                "promptAnswer", "promptClosed"}
 \* END CONFORMANCE
 
 (***************************************************************************)
@@ -55,12 +58,20 @@ CONSTANTS
     InitPaired,    \* the computer starts paired
     UpdateOn,      \* the office serves a newer build
     CliOn,         \* the member may run `--unpair`
+    \* The prompt card in the member's Inbox (task 1557fc23). MaxCards = 0
+    \* turns it off: no card, and the models without it are as before.
+    MaxCards,      \* card ids the companion makes in all
+    MaxTaps,       \* answers the member taps on cards
+    CardBugs,      \* ablations: "anyId" (an answer for any id of the app),
+                   \* "noExpiry" (an answer for an expired card of the prompt)
     \* Assumptions with an ablation each.
     ClickAtAwait,  \* A3: a tray click is handled only at an await
     FifoSocket     \* A4: the socket keeps the order of frames
 
 ASSUME Platform \in {"win", "mac"}
 ASSUME KillTreeOn \in BOOLEAN
+ASSUME CardBugs \subseteq {"anyId", "noExpiry"}
+CardsOn == MaxCards > 0
 \* The model keeps the lock and the hand-over as two files.
 ASSUME LOCK_FILE # HANDOVER_FILE
 \* The menu picks the model takes ("open-log" changes nothing it holds).
@@ -108,6 +119,11 @@ Blank == [
     \* shutdown ends with a message box; the office answered the unpair
     drvSet |-> FALSE, drvStop |-> FALSE, msg |-> FALSE, told |-> FALSE,
     prm |-> NoPrompt,
+    \* the prompt card (core.ts): the shown prompt's instance (a ghost, for
+    \* CardOwn), its live card id (0: none, or expired) and every card id
+    \* it had
+    pn |-> [a \in Apps |-> 0], cid |-> [a \in Apps |-> 0],
+    cids |-> [a \in Apps |-> {}],
     \* the update (update.ts attempt)
     upd |-> "idle",
     driver |-> "none"]
@@ -151,6 +167,9 @@ VARIABLES
     badAdmit,      \* a call admitted after a handled request acted
     badGrant,      \* an act with no grant of the member
     badPair,       \* the office broke a pairing rule
+    cv,            \* the prompt cards: the office's open cards, the ids
+                   \* and prompt instances made, the member's taps and
+                   \* answers (ghost), and CardOwn's and CardShortLife's flags
     wit            \* witnesses reached
 
 vars == <<P, nProcs, lockFile, handover, configFile, grantsFile, installed,
@@ -158,7 +177,7 @@ vars == <<P, nProcs, lockFile, handover, configFile, grantsFile, installed,
           osock, ocred, outbox, nCalls, nLogins, nStarts, nChecks, nCrashes,
           nUpdates, nRevokes, memberAlways, reqClick, reqHandled,
           crashAfterReq, unpairPending, revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit,
-          badGrant, badPair, wit>>
+          badGrant, badPair, cv, wit>>
 
 Init ==
     /\ P = [p \in Procs |-> Blank]
@@ -185,6 +204,8 @@ Init ==
     /\ badStart = FALSE /\ badStrict = FALSE /\ badUnpair = FALSE /\ reqN = 0 /\ alwaysAtReq = {}
     /\ badAdmit = FALSE /\ badGrant = FALSE
     /\ badPair = FALSE
+    /\ cv = [cards |-> {}, nIds |-> 0, nInst |-> 0, nTaps |-> 0,
+             answered |-> {}, took |-> {}, bad |-> FALSE, late |-> FALSE]
     /\ wit = {}
 
 -----------------------------------------------------------------------------
@@ -289,10 +310,10 @@ Login ==
     /\ nProcs' = NewId
     /\ IF Win
        THEN /\ P' = [P EXCEPT ![NewId] = WdRec(installed, None)]
-            /\ UNCHANGED <<jobLoaded, jobProc>>
+            /\ UNCHANGED <<cv, jobLoaded, jobProc>>
        ELSE /\ P' = [P EXCEPT ![NewId] = CompRec(installed, TRUE, None)]
             /\ jobLoaded' = TRUE /\ jobProc' = NewId
-    /\ UNCHANGED <<lockFile, handover, configFile, grantsFile, installed,
+    /\ UNCHANGED <<cv, lockFile, handover, configFile, grantsFile, installed,
                    runEntry, creds, nCreds, codeLive, nCodes, osock, ocred,
                    outbox, nCalls, nStarts, nChecks, nCrashes, nUpdates, nRevokes,
                    memberAlways, unpairPending, revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit,
@@ -308,7 +329,7 @@ MemberStart ==
     /\ nProcs' = NewId
     /\ P' = [P EXCEPT ![NewId] = IF Win THEN WdRec(installed, None)
                                  ELSE CompRec(installed, FALSE, None)]
-    /\ UNCHANGED <<lockFile, handover, configFile, grantsFile, installed,
+    /\ UNCHANGED <<cv, lockFile, handover, configFile, grantsFile, installed,
                    runEntry, jobLoaded, jobProc, creds, nCreds, codeLive,
                    nCodes, osock, ocred, outbox, nCalls, nLogins, nCrashes,
                    nUpdates, nRevokes, memberAlways, unpairPending, revoked,
@@ -324,7 +345,7 @@ Click(p, c) ==
     /\ ~StartUnderWay({p})
     /\ P' = [P EXCEPT ![p].clicks = @ \cup {c}]
     /\ reqClick' = TRUE
-    /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
+    /\ UNCHANGED <<cv, nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
                    nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
@@ -337,6 +358,9 @@ Answer(p, a, ans) ==
     /\ P' = [P EXCEPT ![p].prm[a] = ans]
     /\ memberAlways' = IF ans = "always" THEN memberAlways \cup {a}
                        ELSE memberAlways
+    /\ cv' = IF CardsOn
+             THEN [cv EXCEPT !.answered = @ \cup {<<p, P[p].pn[a], ans>>}]
+             ELSE cv
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
@@ -349,7 +373,7 @@ IssueCode ==
     /\ nCodes < MaxCodes
     /\ nCodes' = nCodes + 1
     /\ codeLive' = nCodes + 1
-    /\ UNCHANGED <<P, nProcs, lockFile, handover, configFile, grantsFile,
+    /\ UNCHANGED <<cv, P, nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    osock, ocred, outbox, nCalls, nLogins, nStarts, nChecks, nCrashes,
                    nUpdates, nRevokes, memberAlways, reqClick, reqHandled,
@@ -360,7 +384,7 @@ IssueCode ==
 ExpireCode ==
     /\ codeLive # None
     /\ codeLive' = None
-    /\ UNCHANGED <<P, nProcs, lockFile, handover, configFile, grantsFile,
+    /\ UNCHANGED <<cv, P, nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    nCodes, osock, ocred, outbox, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
@@ -386,7 +410,7 @@ Revoke(c) ==
                      THEN [P[q] EXCEPT !.inbox = Append(Append(@,
                               Frame("refused", 0)), Frame("close", 0))]
                      ELSE P[q]]
-    /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
+    /\ UNCHANGED <<cv, nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, nCreds,
                    codeLive, nCodes, ocred, outbox, nCalls, nLogins,
                    nStarts, nChecks, nCrashes, nUpdates, reqClick, reqHandled,
@@ -405,7 +429,7 @@ CliStart ==
     /\ nProcs' = NewId
     /\ P' = [P EXCEPT ![NewId] = [Blank EXCEPT !.kind = "cli",
                                     !.alive = TRUE, !.main = "c1"]]
-    /\ UNCHANGED <<lockFile, handover, configFile, grantsFile, installed,
+    /\ UNCHANGED <<cv, lockFile, handover, configFile, grantsFile, installed,
                    runEntry, jobLoaded, jobProc, creds, nCreds, codeLive,
                    nCodes, osock, ocred, outbox, nCalls, nLogins, nCrashes,
                    nUpdates, nRevokes, memberAlways, reqClick, reqHandled,
@@ -426,7 +450,7 @@ OfficeCall(p, a) ==
     /\ nCalls' = nCalls + 1
     /\ P' = [P EXCEPT ![p].inbox =
                 Append(@, Frame("call", [a |-> a, n |-> reqN]))]
-    /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
+    /\ UNCHANGED <<cv, nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, osock, ocred, outbox, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
@@ -462,7 +486,7 @@ OfficeHello(p) ==
             ELSE /\ osock' = [osock EXCEPT ![p] = "closed"]
                  /\ P' = [P EXCEPT ![p].inbox = Append(Append(@,
                              Frame("refused", 0)), Frame("close", 0))]
-                 /\ UNCHANGED <<nCreds, creds, revoked, codeLive, ocred,
+                 /\ UNCHANGED <<cv, nCreds, creds, revoked, codeLive, ocred,
                                 badPair, wit>>
        ELSE IF auth.v \in creds
             THEN \* The newest connection of a computer wins.
@@ -481,13 +505,13 @@ OfficeHello(p) ==
                                       Append(@, Frame("close", 0))]
                               ELSE P[q]]
                     /\ badPair' = (badPair \/ auth.v \in revoked)
-                    /\ UNCHANGED <<nCreds, creds, revoked, codeLive, wit>>
+                    /\ UNCHANGED <<cv, nCreds, creds, revoked, codeLive, wit>>
             ELSE /\ osock' = [osock EXCEPT ![p] = "closed"]
                  /\ P' = [P EXCEPT ![p].inbox = Append(Append(@,
                              Frame("refused", 0)), Frame("close", 0))]
-                 /\ UNCHANGED <<nCreds, creds, revoked, codeLive, ocred,
+                 /\ UNCHANGED <<cv, nCreds, creds, revoked, codeLive, ocred,
                                 badPair, wit>>
-    /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
+    /\ UNCHANGED <<cv, nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, nCodes, nCalls,
                    nLogins, nStarts, nChecks, nCrashes, nUpdates, nRevokes,
                    memberAlways, reqClick, reqHandled, crashAfterReq,
@@ -514,13 +538,86 @@ OfficeUnpair(p) ==
                          THEN [P[q] EXCEPT !.inbox =
                                  Append(@, Frame("close", 0))]
                          ELSE P[q]]
-       ELSE UNCHANGED <<creds, revoked, osock, P>>
-    /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
+       ELSE UNCHANGED <<cv, creds, revoked, osock, P>>
+    /\ UNCHANGED <<cv, nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, nCreds,
                    codeLive, nCodes, ocred, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
                    reqHandled, crashAfterReq, unpairPending, badStart, badStrict, badUnpair, reqN, alwaysAtReq,
                    badAdmit, badGrant, badPair, wit>>
+
+-----------------------------------------------------------------------------
+(* The prompt card (task 1557fc23): server/computer-prompts.ts and         *)
+(* computer-service.ts on the office's side, core.ts and office.ts on the  *)
+(* companion's. The member answers on the card or at the computer; the     *)
+(* first answer wins.                                                      *)
+
+\* What the card steps leave as they are, but P, outbox, memberAlways, cv.
+CardOthers == <<nProcs, lockFile, handover, configFile, grantsFile,
+                installed, runEntry, jobLoaded, jobProc, creds, nCreds,
+                codeLive, nCodes, osock, ocred, nCalls, nLogins, nStarts,
+                nChecks, nCrashes, nUpdates, nRevokes, reqClick, reqHandled,
+                crashAfterReq, unpairPending, revoked, badStart, badStrict,
+                badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
+
+\* The office reads a prompt frame: a card of that socket, while it is open
+\* with a valid credential; a promptClosed frame closes that socket's card.
+OfficePrompt(p) ==
+    /\ outbox[p] # <<>> /\ Head(outbox[p]).k \in {"prompt", "promptClosed"}
+    /\ outbox' = [outbox EXCEPT ![p] = Tail(@)]
+    /\ LET f == Head(outbox[p])
+       IN cv' = [cv EXCEPT !.cards =
+                   IF f.k = "prompt"
+                   THEN IF osock[p] = "open" /\ ocred[p] \in creds
+                        THEN @ \cup {[s |-> p, id |-> f.v.id, a |-> f.v.a,
+                                      inst |-> f.v.inst]}
+                        ELSE @
+                   ELSE {c \in @ : ~(c.s = p /\ c.id = f.v.id)}]
+    /\ UNCHANGED <<P, memberAlways>>
+    /\ UNCHANGED CardOthers
+
+\* The member taps an answer on a card (asks.computerAnswer, a browser
+\* session of the computer's member). The office sends it on the card's own
+\* socket, only while that socket is open, and takes no second answer.
+CardTap(c, ans) ==
+    /\ cv.nTaps < MaxTaps
+    /\ c \in cv.cards
+    /\ osock[c.s] = "open"
+    /\ P' = [P EXCEPT ![c.s].inbox = Append(@, Frame("promptAnswer",
+                 [id |-> c.id, a |-> c.a, ans |-> ans]))]
+    /\ memberAlways' = IF ans = "always" THEN memberAlways \cup {c.a}
+                       ELSE memberAlways
+    /\ cv' = [cv EXCEPT !.nTaps = @ + 1, !.cards = @ \ {c},
+                        !.answered = @ \cup {<<c.s, c.inst, ans>>}]
+    /\ UNCHANGED outbox
+    /\ UNCHANGED CardOthers
+
+\* PROMPT_REMOTE_MS passes (untimed: at any time): the card expires and
+\* closes; the prompt at the computer stays.
+CardExpire(p, a) ==
+    /\ Free(p) /\ Comp(p)
+    /\ P[p].prm[a] = "shown" /\ P[p].cid[a] # 0
+    /\ P' = [P EXCEPT ![p].cid[a] = 0]
+    /\ outbox' = IF P[p].conn = "open"
+                 THEN [outbox EXCEPT ![p] = Append(@,
+                         Frame("promptClosed", [id |-> P[p].cid[a]]))]
+                 ELSE outbox
+    /\ UNCHANGED <<memberAlways, cv>>
+    /\ UNCHANGED CardOthers
+
+\* After a ready or paired frame the companion sends its open cards again
+\* (openPrompts): here at any time on a let-in socket, while the office has
+\* no card of that socket for it and none is on its way.
+CardResend(p, a) ==
+    /\ Free(p) /\ Comp(p) /\ P[p].conn = "open"
+    /\ P[p].prm[a] = "shown" /\ P[p].cid[a] # 0
+    /\ ~\E c \in cv.cards : c.s = p /\ c.id = P[p].cid[a]
+    /\ ~\E i \in 1..Len(outbox[p]) : outbox[p][i].k = "prompt"
+                                     /\ outbox[p][i].v.id = P[p].cid[a]
+    /\ outbox' = [outbox EXCEPT ![p] = Append(@, Frame("prompt",
+                    [id |-> P[p].cid[a], a |-> a, inst |-> P[p].pn[a]]))]
+    /\ UNCHANGED <<P, memberAlways, cv>>
+    /\ UNCHANGED CardOthers
 
 -----------------------------------------------------------------------------
 (* A companion's start: takeLock (lock.ts), then main.ts main.            *)
@@ -536,7 +633,7 @@ Lk1(p) ==
         IN P' = [P EXCEPT ![p].holder = holder,
                           ![p].main = IF wait THEN "lkwait"
                                       ELSE "lkx"]
-    /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
+    /\ UNCHANGED <<cv, nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
                    nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
@@ -550,7 +647,7 @@ LkWait(p) ==
           /\ P' = [P EXCEPT ![p].main = "lkrm"]
        \/ /\ Alive(P[p].holder)
           /\ P' = [P EXCEPT ![p].main = "lkfail"]
-    /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
+    /\ UNCHANGED <<cv, nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
                    nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
@@ -561,7 +658,7 @@ LkRm(p) ==
     /\ Free(p) /\ P[p].main = "lkrm"
     /\ handover' = None
     /\ P' = [P EXCEPT ![p].main = "lkx"]
-    /\ UNCHANGED <<nProcs, lockFile, configFile, grantsFile, installed,
+    /\ UNCHANGED <<cv, nProcs, lockFile, configFile, grantsFile, installed,
                    runEntry, jobLoaded, jobProc, creds, nCreds, codeLive,
                    nCodes, osock, ocred, outbox, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
@@ -573,7 +670,7 @@ Held(p) ==
     /\ P' = [P EXCEPT ![p].main = "setup", ![p].held = TRUE,
                       ![p].holder = None]
     /\ lockFile' = p
-    /\ UNCHANGED <<badStart, badStrict, badUnpair, reqN, alwaysAtReq>>
+    /\ UNCHANGED <<cv, badStart, badStrict, badUnpair, reqN, alwaysAtReq>>
     /\ UNCHANGED wit
 
 \* The OS file lock (lock.ts): the test and the take are one step, and a
@@ -583,9 +680,9 @@ LkX(p) ==
     /\ Free(p) /\ P[p].main = "lkx"
     /\ IF lockFile # None /\ lockFile # p /\ Alive(lockFile)
        THEN /\ P' = [P EXCEPT ![p].main = "lkfail"]
-            /\ UNCHANGED <<lockFile, badStart, badStrict, badUnpair, reqN, alwaysAtReq, wit>>
+            /\ UNCHANGED <<cv, lockFile, badStart, badStrict, badUnpair, reqN, alwaysAtReq, wit>>
        ELSE Held(p)
-    /\ UNCHANGED <<nProcs, handover, configFile, grantsFile, installed,
+    /\ UNCHANGED <<cv, nProcs, handover, configFile, grantsFile, installed,
                    runEntry, jobLoaded, jobProc, creds, nCreds, codeLive,
                    nCodes, osock, ocred, outbox, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
@@ -608,7 +705,7 @@ ExitVars(p, zero) ==
 LkFail(p) ==
     /\ Free(p) /\ P[p].main = "lkfail"
     /\ ExitVars(p, TRUE)
-    /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
+    /\ UNCHANGED <<cv, nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, ocred, outbox, nCalls, nLogins,
                    nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
@@ -623,7 +720,7 @@ Setup(p) ==
                       ![p].auth = IF configFile # None
                                   THEN [t |-> "cred", v |-> configFile]
                                   ELSE @]
-    /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
+    /\ UNCHANGED <<cv, nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
                    nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
@@ -640,11 +737,11 @@ PairDialog(p) ==
           \* Pasting a key is the member's new start.
           /\ reqClick' = FALSE /\ reqHandled' = FALSE
           /\ crashAfterReq' = FALSE
-          /\ UNCHANGED <<lockFile, osock, unpairPending>>
+          /\ UNCHANGED <<cv, lockFile, osock, unpairPending>>
        \/ /\ lockFile' = None
           /\ ExitVars(p, TRUE)
-          /\ UNCHANGED <<reqClick, reqHandled, crashAfterReq>>
-    /\ UNCHANGED <<nProcs, handover, configFile, grantsFile, installed,
+          /\ UNCHANGED <<cv, reqClick, reqHandled, crashAfterReq>>
+    /\ UNCHANGED <<cv, nProcs, handover, configFile, grantsFile, installed,
                    runEntry, jobLoaded, jobProc, creds, nCreds, codeLive,
                    nCodes, ocred, outbox, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, memberAlways, revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit,
@@ -656,7 +753,7 @@ Install(p) ==
     /\ Free(p) /\ P[p].main = "inst"
     /\ runEntry' = TRUE
     /\ P' = [P EXCEPT ![p].main = "ens", ![p].tray = "up"]
-    /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
+    /\ UNCHANGED <<cv, nProcs, lockFile, handover, configFile, grantsFile,
                    installed, jobLoaded, jobProc, creds, nCreds, codeLive,
                    nCodes, osock, ocred, outbox, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
@@ -670,7 +767,7 @@ Ensure(p) ==
     /\ Free(p) /\ P[p].main = "ens"
     /\ P' = [P EXCEPT ![p].main = IF P[p].stopping THEN "end" ELSE "drv",
                       ![p].drvSet = TRUE]
-    /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
+    /\ UNCHANGED <<cv, nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
                    nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
@@ -683,7 +780,7 @@ Ensure(p) ==
 DriverUp(p) ==
     /\ Free(p) /\ P[p].main = "drv" /\ P[p].drvStop
     /\ P' = [P EXCEPT ![p].main = "end"]
-    /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
+    /\ UNCHANGED <<cv, nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
                    nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
@@ -704,7 +801,7 @@ DriverUpConnect(p) ==
     /\ LET back == P[p].auth.t = "cred" /\ P[p].clicks = {}
        IN /\ badStart' = (badStart \/ (BackAfterClick /\ back))
           /\ badStrict' = (badStrict \/ (reqClick /\ back))
-    /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
+    /\ UNCHANGED <<cv, nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, ocred, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
@@ -717,7 +814,7 @@ Redial(p) ==
     /\ P' = [P EXCEPT ![p].conn = "hello", ![p].inbox = <<>>]
     /\ osock' = [osock EXCEPT ![p] = "pending"]
     /\ outbox' = [outbox EXCEPT ![p] = <<Frame("hello", P[p].auth)>>]
-    /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
+    /\ UNCHANGED <<cv, nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, ocred, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
@@ -733,7 +830,7 @@ MainDone(p) ==
                  ELSE IF r0.stopping THEN Shutdown(r0, TRUE, FALSE, FALSE)
                  ELSE [Shutdown(r0, TRUE, FALSE, FALSE) EXCEPT !.msg = TRUE]
        IN P' = [P EXCEPT ![p] = r1]
-    /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
+    /\ UNCHANGED <<cv, nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
                    nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
@@ -767,7 +864,7 @@ HandleClick(p, c) ==
     /\ UNCHANGED alwaysAtReq
     /\ unpairPending' = IF c = "unpair" THEN unpairPending \cup {p}
                         ELSE unpairPending
-    /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
+    /\ UNCHANGED <<cv, nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, ocred, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, reqClick, crashAfterReq,
@@ -794,12 +891,12 @@ HandleFrame(p) ==
               /\ P' = [P EXCEPT ![p] = [r EXCEPT !.conn = "open",
                           !.letIn = TRUE, !.auth = [t |-> "cred", v |-> f.v]]]
               /\ configFile' = f.v
-              /\ UNCHANGED <<grantsFile, osock, memberAlways, unpairPending,
+              /\ UNCHANGED <<cv, grantsFile, osock, memberAlways, unpairPending,
                              badAdmit, wit>>
          [] f.k = "ready" ->
               /\ P' = [P EXCEPT ![p] = [r EXCEPT !.conn = "open",
                                                  !.letIn = TRUE]]
-              /\ UNCHANGED <<configFile, grantsFile, osock, memberAlways,
+              /\ UNCHANGED <<cv, configFile, grantsFile, osock, memberAlways,
                              unpairPending, badAdmit, wit>>
          [] f.k = "refused" ->
               \* hooks.refused (forgetPairing): grants.clear() on the
@@ -812,14 +909,14 @@ HandleFrame(p) ==
               /\ UNCHANGED configFile
               /\ unpairPending' = unpairPending \cup {p}
               /\ wit' = wit \cup {"refused"}
-              /\ UNCHANGED <<osock, memberAlways, badAdmit>>
+              /\ UNCHANGED <<cv, osock, memberAlways, badAdmit>>
          [] f.k = "unpaired" ->
               /\ P' = [P EXCEPT ![p] = IF P[p].conn = "unpairing"
                                        THEN [Stopped(r) EXCEPT !.told = TRUE]
                                        ELSE r]
               /\ osock' = [osock EXCEPT ![p] = IF P[p].conn = "unpairing"
                                                THEN "closed" ELSE @]
-              /\ UNCHANGED <<configFile, grantsFile, memberAlways,
+              /\ UNCHANGED <<cv, configFile, grantsFile, memberAlways,
                              unpairPending, badAdmit, wit>>
          [] f.k = "close" ->
               \* onclose: an unpair waiting stops; else dial again.
@@ -828,7 +925,7 @@ HandleFrame(p) ==
                                        ELSE [r EXCEPT !.conn = "none",
                                                       !.inbox = <<>>]]
               /\ osock' = [osock EXCEPT ![p] = "closed"]
-              /\ UNCHANGED <<configFile, grantsFile, memberAlways,
+              /\ UNCHANGED <<cv, configFile, grantsFile, memberAlways,
                              unpairPending, badAdmit, wit>>
          [] f.k = "call" ->
               \* onCall: an update drains, or an unpair waits.
@@ -838,8 +935,29 @@ HandleFrame(p) ==
                               !.capp = f.v.a, !.cn = f.v.n,
                               !.cAfter = reqHandled /\ ~crashAfterReq,
                               !.cAfterX = reqHandled]]
-              /\ UNCHANGED <<configFile, grantsFile, osock, memberAlways,
+              /\ UNCHANGED <<cv, configFile, grantsFile, osock, memberAlways,
                              unpairPending, badAdmit, wit>>
+         [] f.k = "promptAnswer" ->
+              \* core.answerPrompt: taken once, only for the live card id of
+              \* a prompt still shown; it closes the prompt window (the
+              \* abort), and PromptThen settles it. Any other id is ignored.
+              LET a == f.v.a
+                  ok == /\ P[p].prm[a] = "shown"
+                        /\ IF "anyId" \in CardBugs THEN TRUE
+                           ELSE IF "noExpiry" \in CardBugs
+                           THEN f.v.id \in P[p].cids[a]
+                           ELSE f.v.id = P[p].cid[a] /\ f.v.id # 0
+              IN /\ P' = [P EXCEPT ![p] = IF ok THEN [r EXCEPT !.prm[a] = f.v.ans]
+                                         ELSE r]
+                 \* CardShortLife: no answer is taken for a card of this
+                 \* prompt that expired.
+                 /\ cv' = IF ok
+                          THEN [cv EXCEPT !.took = @ \cup {<<p, a>>},
+                                  !.late = @ \/ (f.v.id \in P[p].cids[a]
+                                                 /\ f.v.id # P[p].cid[a])]
+                          ELSE cv
+                 /\ UNCHANGED <<configFile, grantsFile, osock, memberAlways,
+                                unpairPending, badAdmit, wit>>
     /\ UNCHANGED <<nProcs, lockFile, handover, installed, runEntry,
                    jobLoaded, jobProc, creds, nCreds, codeLive, nCodes,
                    ocred, outbox, nCalls, nLogins, nStarts, nChecks, nCrashes,
@@ -854,7 +972,7 @@ Refused2(p) ==
     /\ P' = [P EXCEPT ![p] = [Stopped(@) EXCEPT !.busy = "none",
                                  !.sess = {}, !.mem = {}]]
     /\ osock' = [osock EXCEPT ![p] = "closed"]
-    /\ UNCHANGED <<nProcs, lockFile, handover, installed, runEntry,
+    /\ UNCHANGED <<cv, nProcs, lockFile, handover, installed, runEntry,
                    jobLoaded, jobProc, creds, nCreds, codeLive, nCodes,
                    ocred, outbox, nCalls, nLogins, nStarts, nChecks, nCrashes,
                    nUpdates, nRevokes, memberAlways, reqClick, reqHandled,
@@ -866,7 +984,7 @@ UnpairTimeout(p) ==
     /\ Free(p) /\ P[p].conn = "unpairing"
     /\ P' = [P EXCEPT ![p] = Stopped(@)]
     /\ osock' = [osock EXCEPT ![p] = "closed"]
-    /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
+    /\ UNCHANGED <<cv, nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, ocred, outbox, nCalls, nLogins,
                    nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
@@ -877,22 +995,41 @@ UnpairTimeout(p) ==
 (* One call (core.ts): resolve the window, decide, maybe prompt, act.     *)
 
 \* After resolveWindow: decide on the store's grants now.
+\* A new prompt, or a call that joins a shown prompt whose card expired,
+\* opens a card (a new id) while the companion has ids left; the prompt
+\* frame goes out only on a socket the office let in (sendPrompt).
 CallDecide(p) ==
     /\ Free(p) /\ P[p].cpc = "resolve"
     /\ LET a == P[p].capp
            allowed == a \in P[p].sess \cup P[p].mem
-       IN P' = [P EXCEPT ![p].cpc = IF allowed THEN "act" ELSE "wait",
+           fresh == ~allowed /\ P[p].prm[a] = "none"
+           needCard == /\ ~allowed /\ cv.nIds < MaxCards
+                       /\ \/ fresh
+                          \/ P[p].prm[a] = "shown" /\ P[p].cid[a] = 0
+           inst == IF fresh /\ CardsOn THEN cv.nInst + 1 ELSE P[p].pn[a]
+           id == cv.nIds + 1
+       IN /\ P' = [P EXCEPT ![p].cpc = IF allowed THEN "act" ELSE "wait",
                          \* A call the office sent before the last unpair
                          \* request is in flight; A5 excuses only a grant
                          \* that a crashed unpair did not clear.
                          ![p].cok = a \in P[p].sess \/ a \in memberAlways
                                     \/ P[p].cn < reqN
                                     \/ a \in alwaysAtReq,
-                         ![p].prm[a] = IF ~allowed /\ @ = "none" THEN "shown"
-                                       ELSE @]
+                         ![p].prm[a] = IF fresh THEN "shown" ELSE @,
+                         ![p].pn[a] = inst,
+                         ![p].cid[a] = IF needCard THEN id ELSE @,
+                         ![p].cids[a] = IF needCard THEN @ \cup {id}
+                                        ELSE @]
+          /\ cv' = [cv EXCEPT !.nIds = IF needCard THEN id ELSE @,
+                              !.nInst = IF fresh /\ CardsOn THEN inst ELSE @]
+          /\ outbox' = IF needCard /\ P[p].conn = "open"
+                       THEN [outbox EXCEPT ![p] = Append(@,
+                               Frame("prompt", [id |-> id, a |-> a,
+                                                inst |-> inst]))]
+                       ELSE outbox
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
-                   codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
+                   codeLive, nCodes, osock, ocred, nCalls, nLogins,
                    nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
                    reqClick, reqHandled, crashAfterReq, unpairPending,
                    revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
@@ -905,7 +1042,7 @@ CallDone(r) == [r EXCEPT !.cpc = "none", !.capp = "none", !.cn = 0,
 CallUnanswered(p) ==
     /\ Free(p) /\ P[p].cpc = "wait"
     /\ P' = [P EXCEPT ![p] = CallDone(@)]
-    /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
+    /\ UNCHANGED <<cv, nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
                    nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
@@ -916,6 +1053,10 @@ CallUnanswered(p) ==
 \* (GrantStore.allowAlways writes every key of the store's memory) and the
 \* waiting call gets the answer. A store that a shutdown closed, or the
 \* refused hook cleared, takes no grant.
+\* The prompt settles once, at the computer or on the card: its card closes
+\* (promptClosed, on a socket the office let in). CardOwn: an allow comes
+\* from the member's answer to this prompt, at the computer or on one of
+\* its cards.
 PromptThen(p, a) ==
     /\ Free(p) /\ P[p].prm[a] \in PROMPT_ANSWERS
     /\ LET ans == P[p].prm[a]
@@ -925,16 +1066,23 @@ PromptThen(p, a) ==
            sess2 == IF ans = "session" /\ write THEN P[p].sess \cup {a}
                     ELSE P[p].sess
            waiting == P[p].cpc = "wait" /\ P[p].capp = a
-           r == [P[p] EXCEPT !.prm[a] = "none", !.mem = mem2, !.sess = sess2]
+           r == [P[p] EXCEPT !.prm[a] = "none", !.mem = mem2, !.sess = sess2,
+                             !.cid[a] = 0, !.cids[a] = {}]
        IN /\ P' = [P EXCEPT ![p] =
                      IF waiting /\ ans = "deny" THEN CallDone(r)
                      ELSE IF waiting THEN [r EXCEPT !.cpc = "act", !.cok = TRUE]
                      ELSE r]
           /\ grantsFile' = IF ans = "always" /\ write THEN mem2
                            ELSE grantsFile
+          /\ cv' = [cv EXCEPT !.bad = @ \/ (CardsOn /\ ans # "deny"
+                       /\ <<p, P[p].pn[a], ans>> \notin cv.answered)]
+          /\ outbox' = IF P[p].cid[a] # 0 /\ P[p].conn = "open"
+                       THEN [outbox EXCEPT ![p] = Append(@,
+                               Frame("promptClosed", [id |-> P[p].cid[a]]))]
+                       ELSE outbox
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, installed,
                    runEntry, jobLoaded, jobProc, creds, nCreds, codeLive,
-                   nCodes, osock, ocred, outbox, nCalls, nLogins, nStarts, nChecks,
+                   nCodes, osock, ocred, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
                    reqHandled, crashAfterReq, unpairPending, revoked,
                    badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
@@ -947,16 +1095,18 @@ CallAct(p) ==
        THEN /\ badGrant' = (badGrant \/ ~P[p].cok)
             /\ badAdmit' = (badAdmit \/ P[p].cAfter)
             /\ badStrict' = (badStrict \/ P[p].cAfterX)
-            /\ wit' = IF P[p].cok /\ P[p].capp \notin memberAlways
-                      THEN wit \cup {"promptAct"} ELSE wit
-       ELSE UNCHANGED <<badGrant, badAdmit, badStrict, badUnpair, reqN, alwaysAtReq, wit>>
-    /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
+            /\ wit' = (IF P[p].cok /\ P[p].capp \notin memberAlways
+                       THEN wit \cup {"promptAct"} ELSE wit)
+                      \cup (IF P[p].cok /\ <<p, P[p].capp>> \in cv.took
+                            THEN {"cardAct"} ELSE {})
+       ELSE UNCHANGED <<cv, badGrant, badAdmit, badStrict, badUnpair, reqN, alwaysAtReq, wit>>
+    /\ UNCHANGED <<cv, nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
                    nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
                    reqClick, reqHandled, crashAfterReq, unpairPending,
                    revoked, badStart, badPair>>
-    /\ UNCHANGED <<badUnpair, reqN, alwaysAtReq>>
+    /\ UNCHANGED <<cv, badUnpair, reqN, alwaysAtReq>>
 
 -----------------------------------------------------------------------------
 (* The shutdown (main.ts shutdown), one step per await.                   *)
@@ -972,7 +1122,7 @@ ExitOrSay(p) ==
          /\ P' = [P EXCEPT ![p] = [Killed(@) EXCEPT !.tray = "none",
                                      !.clicks = {}, !.sd = "say",
                                      !.held = @ /\ P[p].sdKeep]]
-         /\ UNCHANGED <<osock, unpairPending>>
+         /\ UNCHANGED <<cv, osock, unpairPending>>
     ELSE ExitVars(p, TRUE)
 
 \* `await connection.unpair()` settled (answer, close, timer, or not sent).
@@ -983,7 +1133,7 @@ SdUnpw(p) ==
                               !.busy = IF P[p].drvSet THEN "none" ELSE "drv0",
                               !.drvStop = P[p].drvSet]]
     /\ osock' = [osock EXCEPT ![p] = "closed"]
-    /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
+    /\ UNCHANGED <<cv, nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, ocred, outbox, nCalls, nLogins,
                    nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
@@ -997,7 +1147,7 @@ SdDrv(p) ==
     /\ P' = [P EXCEPT ![p].driver = IF P[p].drvSet THEN "down" ELSE @,
                       ![p].tray = IF @ = "up" THEN "draining" ELSE @,
                       ![p].sd = "tray", ![p].busy = "none"]
-    /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
+    /\ UNCHANGED <<cv, nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
                    nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
@@ -1013,16 +1163,16 @@ SdTray(p) ==
        THEN /\ P' = [P EXCEPT ![p] = [Killed(@) EXCEPT !.tray = "none",
                                          !.sd = "u2", !.busy = "u2"]]
             /\ grantsFile' = {} /\ UNCHANGED configFile
-            /\ UNCHANGED <<lockFile, osock, unpairPending, badUnpair>>
-            /\ UNCHANGED <<reqN, alwaysAtReq>>
+            /\ UNCHANGED <<cv, lockFile, osock, unpairPending, badUnpair>>
+            /\ UNCHANGED <<cv, reqN, alwaysAtReq>>
        ELSE /\ lockFile' = IF P[p].sdKeep THEN lockFile ELSE None
             /\ ExitOrSay(p)
             \* An Unpair this process took ends with the credential kept.
             /\ badUnpair' = (badUnpair \/ (p \in unpairPending
                                             /\ configFile # None))
-            /\ UNCHANGED <<reqN, alwaysAtReq>>
-            /\ UNCHANGED <<configFile, grantsFile>>
-    /\ UNCHANGED <<nProcs, handover, installed, runEntry, jobLoaded,
+            /\ UNCHANGED <<cv, reqN, alwaysAtReq>>
+            /\ UNCHANGED <<cv, configFile, grantsFile>>
+    /\ UNCHANGED <<cv, nProcs, handover, installed, runEntry, jobLoaded,
                    jobProc, creds, nCreds, codeLive, nCodes, ocred, outbox,
                    nCalls, nLogins, nStarts, nChecks, nCrashes, nUpdates, nRevokes,
                    memberAlways, reqClick, reqHandled, crashAfterReq,
@@ -1036,7 +1186,7 @@ SdU2(p) ==
     /\ configFile' = None /\ UNCHANGED grantsFile
     /\ P' = [P EXCEPT ![p].busy = "none", ![p].sd = "uninst",
                       ![p].mem = {}, ![p].sess = {}]
-    /\ UNCHANGED <<nProcs, lockFile, handover, installed, runEntry,
+    /\ UNCHANGED <<cv, nProcs, lockFile, handover, installed, runEntry,
                    jobLoaded, jobProc, creds, nCreds, codeLive, nCodes,
                    osock, ocred, outbox, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
@@ -1052,7 +1202,7 @@ SdUninst(p) ==
     /\ ExitOrSay(p)
     /\ wit' = wit \cup {"unpairDone"}
     /\ alwaysAtReq' = {}
-    /\ UNCHANGED <<nProcs, handover, configFile, grantsFile, installed,
+    /\ UNCHANGED <<cv, nProcs, handover, configFile, grantsFile, installed,
                    jobLoaded, jobProc, creds, nCreds, codeLive, nCodes,
                    ocred, outbox, nCalls, nLogins, nStarts, nChecks, nCrashes,
                    nUpdates, nRevokes, memberAlways, reqClick, reqHandled,
@@ -1063,7 +1213,7 @@ SdUninst(p) ==
 Say(p) ==
     /\ Free(p) /\ P[p].sd = "say"
     /\ ExitVars(p, TRUE)
-    /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
+    /\ UNCHANGED <<cv, nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, ocred, outbox, nCalls, nLogins,
                    nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
@@ -1081,7 +1231,7 @@ UpdStart(p) ==
     /\ P[p].letIn /\ P[p].bin = "old" /\ P[p].auth.t = "cred"
     /\ nUpdates' = nUpdates + 1
     /\ P' = [P EXCEPT ![p].upd = "dl"]
-    /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
+    /\ UNCHANGED <<cv, nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
                    nStarts, nChecks, nCrashes, nRevokes, memberAlways, reqClick,
@@ -1095,7 +1245,7 @@ UpdDownloaded(p) ==
     /\ IF P[p].auth.v \in creds
        THEN P' = [P EXCEPT ![p].upd = "drain", ![p].draining = TRUE]
        ELSE P' = [P EXCEPT ![p].upd = "idle"]
-    /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
+    /\ UNCHANGED <<cv, nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
                    nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
@@ -1105,7 +1255,7 @@ UpdDownloaded(p) ==
 UpdFail(p) ==
     /\ Free(p) /\ P[p].upd = "dl"
     /\ P' = [P EXCEPT ![p].upd = "idle"]
-    /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
+    /\ UNCHANGED <<cv, nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
                    nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
@@ -1119,7 +1269,7 @@ UpdSwap(p) ==
     /\ installed' = "new"
     /\ P' = [P EXCEPT ![p] = [Stopped(@) EXCEPT !.upd = "sdrv"]]
     /\ osock' = [osock EXCEPT ![p] = "closed"]
-    /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
+    /\ UNCHANGED <<cv, nProcs, lockFile, handover, configFile, grantsFile,
                    runEntry, jobLoaded, jobProc, creds, nCreds, codeLive,
                    nCodes, ocred, outbox, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
@@ -1132,7 +1282,7 @@ UpdDriverStopped(p) ==
     /\ Free(p) /\ P[p].upd = "sdrv"
     /\ P' = [P EXCEPT ![p].driver = "down", ![p].upd = "trayc",
                       ![p].tray = IF @ = "up" THEN "draining" ELSE @]
-    /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
+    /\ UNCHANGED <<cv, nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
                    nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
@@ -1144,7 +1294,7 @@ UpdTrayClosed(p) ==
     /\ Free(p) /\ P[p].upd = "trayc" /\ P[p].clicks = {}
     /\ P' = [P EXCEPT ![p].upd = "decide",
                       ![p].tray = IF @ = "draining" THEN "none" ELSE @]
-    /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
+    /\ UNCHANGED <<cv, nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
                    nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
@@ -1179,13 +1329,13 @@ UpdDecide(p) ==
     /\ IF P[p].stopping
        THEN /\ P' = [P EXCEPT ![p].upd = "done"]
             /\ wit' = wit \cup {"stopInUpdate"}
-            /\ UNCHANGED <<nProcs, handover>>
+            /\ UNCHANGED <<cv, nProcs, handover>>
        ELSE IF ~ClickAtAwait
        THEN \* Ablation of A3: a pick may run inside this sync step.
             /\ P' = [P EXCEPT ![p].upd = "spawn", ![p].busy = "spawn"]
-            /\ UNCHANGED <<nProcs, handover, wit>>
+            /\ UNCHANGED <<cv, nProcs, handover, wit>>
        ELSE Spawn(p)
-    /\ UNCHANGED <<lockFile, configFile, grantsFile, installed, runEntry,
+    /\ UNCHANGED <<cv, lockFile, configFile, grantsFile, installed, runEntry,
                    jobLoaded, jobProc, creds, nCreds, codeLive, nCodes,
                    osock, ocred, outbox, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
@@ -1195,7 +1345,7 @@ UpdDecide(p) ==
 UpdSpawn(p) ==
     /\ Alive(p) /\ P[p].busy = "spawn"
     /\ Spawn(p)
-    /\ UNCHANGED <<lockFile, configFile, grantsFile, installed, runEntry,
+    /\ UNCHANGED <<cv, lockFile, configFile, grantsFile, installed, runEntry,
                    jobLoaded, jobProc, creds, nCreds, codeLive, nCodes,
                    osock, ocred, outbox, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
@@ -1218,7 +1368,7 @@ WdStart(w) ==
        ELSE \* Out of process ids: a model bound, not a behavior.
             /\ ExitVars(w, TRUE)
             /\ UNCHANGED nProcs
-    /\ UNCHANGED <<lockFile, handover, configFile, grantsFile, installed,
+    /\ UNCHANGED <<cv, lockFile, handover, configFile, grantsFile, installed,
                    runEntry, jobLoaded, jobProc, creds, nCreds, codeLive,
                    nCodes, ocred, outbox, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
@@ -1237,8 +1387,8 @@ WdChildExit(w) ==
        ELSE /\ \E b \in {P[w].bin, installed} :
                  P' = [P EXCEPT ![w].main = "wstart", ![w].bin = b]
             /\ wit' = wit \cup {"wdRestart"}
-            /\ UNCHANGED <<osock, unpairPending>>
-    /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
+            /\ UNCHANGED <<cv, osock, unpairPending>>
+    /\ UNCHANGED <<cv, nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, ocred, outbox, nCalls, nLogins,
                    nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
@@ -1255,8 +1405,8 @@ LaunchdExit ==
             /\ jobProc' = NewId
             /\ wit' = wit \cup {"launchdRestart"}
        ELSE /\ jobProc' = None
-            /\ UNCHANGED <<nProcs, P, wit>>
-    /\ UNCHANGED <<lockFile, handover, configFile, grantsFile, installed,
+            /\ UNCHANGED <<cv, nProcs, P, wit>>
+    /\ UNCHANGED <<cv, lockFile, handover, configFile, grantsFile, installed,
                    runEntry, jobLoaded, creds, nCreds, codeLive, nCodes,
                    osock, ocred, outbox, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
@@ -1280,8 +1430,8 @@ ScriptRun(s) ==
                /\ jobProc' = IF bare THEN jobProc ELSE NewId
                /\ jobLoaded' = (jobLoaded \/ ~bare)
           ELSE /\ P' = [P EXCEPT ![s] = ExitRec(@, TRUE)]
-               /\ UNCHANGED <<nProcs, jobProc, jobLoaded>>
-    /\ UNCHANGED <<lockFile, handover, configFile, grantsFile, installed,
+               /\ UNCHANGED <<cv, nProcs, jobProc, jobLoaded>>
+    /\ UNCHANGED <<cv, lockFile, handover, configFile, grantsFile, installed,
                    runEntry, creds, nCreds, codeLive, nCodes, osock, ocred,
                    outbox, nCalls, nLogins, nStarts, nChecks, nCrashes, nUpdates,
                    nRevokes, memberAlways, reqClick, reqHandled,
@@ -1297,7 +1447,7 @@ Cli1(p) ==
     /\ IF lockFile # None /\ Alive(lockFile)
        THEN \* "A companion runs: unpair it from its menu." No request.
             /\ ExitVars(p, TRUE)
-            /\ UNCHANGED <<lockFile, reqClick, reqHandled, memberAlways,
+            /\ UNCHANGED <<cv, lockFile, reqClick, reqHandled, memberAlways,
                            wit, reqN, alwaysAtReq>>
        ELSE /\ P' = [P EXCEPT ![p].main = "c2"]
             /\ lockFile' = p
@@ -1308,7 +1458,7 @@ Cli1(p) ==
             /\ unpairPending' = unpairPending \cup {p}
             /\ wit' = wit \cup {"cliUnpair"}
             /\ UNCHANGED osock
-    /\ UNCHANGED <<nProcs, handover, configFile, grantsFile, installed,
+    /\ UNCHANGED <<cv, nProcs, handover, configFile, grantsFile, installed,
                    runEntry, jobLoaded, jobProc, creds, nCreds, codeLive,
                    nCodes, ocred, outbox, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, crashAfterReq, revoked,
@@ -1320,7 +1470,7 @@ Cli2(p) ==
        IN /\ IF first THEN grantsFile' = {} /\ UNCHANGED configFile
                     ELSE configFile' = None /\ UNCHANGED grantsFile
           /\ P' = [P EXCEPT ![p].main = IF first THEN "c3" ELSE "c4"]
-    /\ UNCHANGED <<nProcs, lockFile, handover, installed, runEntry,
+    /\ UNCHANGED <<cv, nProcs, lockFile, handover, installed, runEntry,
                    jobLoaded, jobProc, creds, nCreds, codeLive, nCodes,
                    osock, ocred, outbox, nCalls, nLogins, nStarts, nChecks,
                    nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
@@ -1332,7 +1482,7 @@ Cli4(p) ==
     /\ runEntry' = FALSE
     /\ lockFile' = IF lockFile = p THEN None ELSE lockFile
     /\ ExitVars(p, TRUE)
-    /\ UNCHANGED <<nProcs, handover, configFile, grantsFile, installed,
+    /\ UNCHANGED <<cv, nProcs, handover, configFile, grantsFile, installed,
                    jobLoaded, jobProc, creds, nCreds, codeLive, nCodes,
                    ocred, outbox, nCalls, nLogins, nStarts, nChecks, nCrashes,
                    nUpdates, nRevokes, memberAlways, reqClick, reqHandled,
@@ -1353,7 +1503,7 @@ Crash(p) ==
     \* An Unpair it took did not finish: the grants it meant to clear stay.
     /\ alwaysAtReq' = IF p \in unpairPending
                      THEN alwaysAtReq \cup P[p].reqAlways ELSE alwaysAtReq
-    /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
+    /\ UNCHANGED <<cv, nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, ocred, outbox, nCalls, nLogins,
                    nStarts, nChecks, nUpdates, nRevokes, memberAlways, reqClick,
@@ -1381,7 +1531,7 @@ KillTree(w) ==
           /\ alwaysAtReq' = IF child /\ c \in unpairPending
                             THEN alwaysAtReq \cup P[c].reqAlways
                             ELSE alwaysAtReq
-    /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
+    /\ UNCHANGED <<cv, nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, ocred, outbox, nCalls, nLogins,
                    nStarts, nChecks, nUpdates, nRevokes, memberAlways, reqClick,
@@ -1406,7 +1556,7 @@ TaskCheck ==
     /\ nProcs' = NewId
     /\ P' = [P EXCEPT ![NewId] = WdRec(installed, None)]
     /\ wit' = wit \cup {"taskRestart"}
-    /\ UNCHANGED <<lockFile, handover, configFile, grantsFile, installed,
+    /\ UNCHANGED <<cv, lockFile, handover, configFile, grantsFile, installed,
                    runEntry, jobLoaded, jobProc, creds, nCreds, codeLive,
                    nCodes, osock, ocred, outbox, nCalls, nLogins, nStarts,
                    nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
@@ -1426,10 +1576,13 @@ Next ==
     \/ Login \/ MemberStart \/ IssueCode \/ ExpireCode \/ CliStart
     \/ TaskCheck
     \/ \E c \in creds : Revoke(c)
+    \/ \E c \in cv.cards, ans \in PROMPT_ANSWERS : CardTap(c, ans)
     \/ \E p \in Procs :
         \/ \E c \in Picks : Click(p, c) \/ HandleClick(p, c)
         \/ \E a \in Apps, ans \in PROMPT_ANSWERS : Answer(p, a, ans)
         \/ \E a \in Apps : OfficeCall(p, a) \/ PromptThen(p, a)
+                           \/ CardExpire(p, a) \/ CardResend(p, a)
+        \/ OfficePrompt(p)
         \/ OfficeHello(p) \/ OfficeUnpair(p)
         \/ Lk1(p) \/ LkWait(p) \/ LkRm(p) \/ LkX(p)
         \/ LkFail(p) \/ Setup(p) \/ PairDialog(p) \/ Install(p)
@@ -1455,7 +1608,8 @@ NoWitView == <<P, nProcs, lockFile, handover, configFile, grantsFile,
                codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
                nStarts, nChecks, nCrashes, nUpdates, nRevokes, memberAlways,
                reqClick, reqHandled, crashAfterReq, unpairPending, revoked,
-               badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair>>
+               badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair,
+               cv>>
 
 -----------------------------------------------------------------------------
 (* Properties *)
@@ -1481,6 +1635,13 @@ StopWinsStrict == ~badStrict
 AlwaysEndsAtUnpair ==
     (configFile = None /\ unpairPending = {})
         => grantsFile \subseteq memberAlways
+
+\* The prompt card: an allow comes from the member's answer to that very
+\* prompt, at the computer or on one of its cards (never an answer to an
+\* earlier prompt of the app), and no answer is taken on a card after it
+\* expired.
+CardOwn == ~cv.bad
+CardShortLife == ~cv.late
 
 \* At most one companion holds the lock (took it in takeLock, not exited).
 OneCompanion ==
@@ -1510,6 +1671,7 @@ W_Updated == ~\E p \in Procs : Comp(p) /\ P[p].held /\ P[p].bin = "new"
 W_StopInUpdate == W("stopInUpdate")
 W_Replaced == W("replaced")
 W_PromptAct == W("promptAct")
+W_CardAct == W("cardAct")
 W_WdRestart == W("wdRestart")
 W_TaskRestart == W("taskRestart")
 W_LaunchdRestart == W("launchdRestart")

@@ -2829,6 +2829,16 @@ Coses que pots fer per ell:
   "asks.closedDeclined": "Petició de secret rebutjada",
   "asks.closedSudoRan": "S'ha executat com a root",
   "asks.closedSudoDeclined": "Sol·licitud sudo rebutjada",
+  "asks.closedComputerSession": "Permesa fins a reiniciar",
+  "asks.closedComputerAlways": "Permesa sempre",
+  "asks.closedComputerDeny": "Denegada",
+  "asks.closedComputerAtComputerSession":
+    "Permesa fins a reiniciar, a l'ordinador",
+  "asks.closedComputerAtComputerAlways": "Permesa sempre, a l'ordinador",
+  "asks.closedComputerAtComputerDeny": "Denegada a l'ordinador",
+  "asks.closedComputerExpired":
+    "Tancada després de 15 minuts: respon a l'ordinador",
+  "asks.closedComputerOffline": "Tancada: l'ordinador s'ha desconnectat",
   "asks.closedSudoRefused": "Tancada: sudo ha rebutjat tots els intents",
   "asks.closedAgentRemoved": "Tancada: s'ha eliminat l'agent",
   "apiCall.tasks.listOpen": "Llistar tasques obertes",
@@ -3179,6 +3189,19 @@ Coses que pots fer per ell:
     "L'agent ha vist un fitxer adjuntat abans en aquest xat. Fes clic per mostrar-lo.",
   "cards.editRequest.open": "Obre a l'editor",
   "cards.editRequest.openHint": "Obre {path} al plafó lateral de l'editor",
+  "cards.computerPrompt.title": "Permetre una app a {computer}",
+  "cards.computerPrompt.wants": "{agent} vol fer servir {app}.",
+  "cards.computerPrompt.reach":
+    "L'agent pot llegir les finestres d'aquesta app, i fer-hi clic i escriure-hi.",
+  "cards.computerPrompt.whole":
+    "Amb aquesta app, l'agent també pot fer servir totes les altres apps i fitxers d'aquest ordinador.",
+  "cards.computerPrompt.session": "Permetre fins a reiniciar",
+  "cards.computerPrompt.always": "Permetre sempre",
+  "cards.computerPrompt.deny": "Denegar",
+  "cards.computerPrompt.sent": "Enviada. Esperant l'ordinador…",
+  "cards.computerPrompt.offline":
+    "L'ordinador no està connectat. Respon a l'ordinador.",
+  "cards.computerPrompt.failed": "No s'ha pogut enviar la resposta.",
   "cards.sudoRequest.title": "S'executa com a root",
   "cards.sudoRequest.byAgent": "De {agent}",
   "cards.sudoRequest.byAgentOf": "De {agent}, agent de {manager}",
@@ -4721,6 +4744,12 @@ Coses que pots fer per ell:
   "systemEntries.sudoRequest.timedOut":
     "Aturat després de 30 minuts: {command}",
   "systemEntries.sudoRequest.killed": "Acabat per {signal}: {command}",
+  "systemEntries.computerPrompt.session":
+    "{member} ha permès {app} a {computer} fins a reiniciar",
+  "systemEntries.computerPrompt.always":
+    "{member} permet sempre {app} a {computer}",
+  "systemEntries.computerPrompt.deny":
+    "{member} no ha permès {app} a {computer}",
   "systemEntries.sudoRequest.lost": "Resultat desconegut: {command}",
   "systemEntries.askRun.exited":
     "Executat des de la petició, codi de sortida {code}: {command}",

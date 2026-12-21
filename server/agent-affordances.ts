@@ -433,6 +433,24 @@ export function createAgentAffordances(deps: AgentAffordancesDeps) {
     emitAgentAskOutcome(agentId, line, { stepAskDone: askId }, memberUserId);
   }
 
+  // A computer prompt card settled (task 1557fc23): the system line, and
+  // `notice` to an agent whose call stopped waiting for it, from the
+  // computer's member.
+  function emitAgentComputerPromptReport(
+    agentId: string,
+    line: LogMessage,
+    memberUserId: string,
+    notice: string,
+  ): void {
+    emitAgentAskOutcome(
+      agentId,
+      line,
+      { computerPromptSettled: true },
+      memberUserId,
+      notice,
+    );
+  }
+
   // The end of a member's Run of an ask's command (task c3b91695) that did
   // not answer the ask: the system entry, and `notice` to the agent from the
   // member who ran it.
@@ -856,6 +874,7 @@ export function createAgentAffordances(deps: AgentAffordancesDeps) {
     emitAgentAskRunReport,
     emitAgentDeniedCommandRun,
     emitAgentStepAskDone,
+    emitAgentComputerPromptReport,
     copyAskReadFile,
     emitAgentReadFile,
     emitAgentPreviewUrl,

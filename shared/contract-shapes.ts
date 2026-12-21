@@ -1234,6 +1234,14 @@ export interface AskReplyReq {
   // ask_changed when the ask changed since. Absent: not checked.
   updatedAt?: number;
 }
+
+// POST /api/asks/:askId/computer-answer (task 1557fc23): the member's answer
+// to a computer prompt card. updatedAt as on the other answers.
+export interface AskComputerAnswerReq {
+  answer: "session" | "always" | "deny";
+  updatedAt?: number;
+}
+
 // The member's Run of an ask's command (task c3b91695): the command as the
 // card shows it, byte for byte.
 export interface AskRunCommandReq {
