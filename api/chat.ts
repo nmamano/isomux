@@ -82,7 +82,7 @@ Licensing: Business Source License 1.1 (see LICENSE and COMMERCIAL-LICENSE.md in
 The core thesis: **by anthropomorphizing agents, we reduce cognitive load** - we're more used to coordinating humans than terminals.
 
 - **Multi-provider**: spawn Claude Code, Codex, and OpenCode agents in the same office, side-by-side.
-- Claude can use your existing Claude Code login or Amazon Bedrock through connection variables (isomux.com/docs/llm-providers#claude-on-amazon-bedrock). Codex ships bundled and connects to ChatGPT from the Integrations page (Model providers tab) or through the terminal fallback. OpenCode also ships bundled with Free, Pay-as-you-go, and Subscription models.
+- Claude can use your existing Claude Code login, an API key, Amazon Bedrock, or Google Vertex AI, chosen on the Claude card of the Integrations page (Model providers tab) (isomux.com/docs/llm-providers#claude-on-amazon-bedrock-or-google-vertex-ai). Codex ships bundled and connects to ChatGPT from the Integrations page (Model providers tab) or through the terminal fallback. OpenCode also ships bundled with Free, Pay-as-you-go, and Subscription models.
 - Built with Bun, React, TypeScript. Runs as a single Bun process. Bun bundles the UI. Tasks and the audit log use one SQLite file; other state stays in plain files.
 - GitHub: github.com/nmamano/isomux
 - Docs: isomux.com/docs (full feature list, self-hosted setup including the unattended VPS install and Render Blueprint, access and invites, backup/restore, security audit)
@@ -140,7 +140,7 @@ Hosted customers sign in at the Hosted Isomux dashboard and open their office fr
 - The office scene is drawn with React and SVG.
 
 ### Agent Backends
-- **Claude** (Anthropic): best general-purpose coding agent. Uses your existing Claude Code login or Amazon Bedrock connection variables.
+- **Claude** (Anthropic): best general-purpose coding agent. Uses your existing Claude Code login, an API key, Amazon Bedrock, or Google Vertex AI from its Model providers card.
 - **Codex** (OpenAI): ships bundled. Uses a ChatGPT subscription via one-click sign-in on first use, or \`OPENAI_API_KEY\`.
 - **OpenCode**: ships as a pinned bundled server and exposes models from its connected providers. To use your own Anthropic or OpenAI API key with OpenCode, add ANTHROPIC_API_KEY or OPENAI_API_KEY on the Integrations page, Variables tab.
 - The engine is chosen at spawn time and can be switched later from the agent's edit dialog. Model family and effort/reasoning can also be changed at any time.

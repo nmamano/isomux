@@ -20,7 +20,7 @@ Variables on the `Integrations` page reach the agents' shell commands. Isomux st
 
 Claude agents start without the claude.ai Artifact tool, which makes every request larger. Set `CLAUDE_CODE_ARTIFACT=1` on the `Variables` tab to turn it on.
 
-## Claude on Amazon Bedrock
+## Claude on Amazon Bedrock or Google Vertex AI
 
 On the `Model providers` tab, select `Use Amazon Bedrock` or `Use Google Vertex AI` on the Claude card, Office-wide or Personal.
 

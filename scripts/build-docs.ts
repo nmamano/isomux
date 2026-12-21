@@ -298,7 +298,8 @@ function loadPage(filename: string): DocPage {
 export const ACCESS_LEGACY_LINKS: Record<string, string> = {
   "use-your-own-provider-account":
     "/docs/llm-providers#use-your-own-provider-account",
-  "claude-on-amazon-bedrock": "/docs/llm-providers#claude-on-amazon-bedrock",
+  "claude-on-amazon-bedrock":
+    "/docs/llm-providers#claude-on-amazon-bedrock-or-google-vertex-ai",
   "connection-variables-and-directories":
     "/docs/llm-providers#connection-variables-and-directories",
   "personal-api-tokens": "/docs/developer-api#personal-api-tokens",
@@ -345,12 +346,20 @@ export const SECURITY_AUDIT_LEGACY_LINKS: Record<string, string> = {
   "10-findings": "/docs/security-audit#9-findings",
 };
 
+// The Bedrock section that also covers Vertex AI now (task afe428af). Released
+// offices link to the old fragment.
+export const LLM_PROVIDERS_LEGACY_LINKS: Record<string, string> = {
+  "claude-on-amazon-bedrock":
+    "/docs/llm-providers#claude-on-amazon-bedrock-or-google-vertex-ai",
+};
+
 export const LEGACY_LINKS: Record<string, Record<string, string>> = {
   [LANDING_SLUG]: FEATURES_LEGACY_LINKS,
   hosting: HOSTING_LEGACY_LINKS,
   "access-and-invites": ACCESS_LEGACY_LINKS,
   "hosting-reference": HOSTING_REFERENCE_LEGACY_LINKS,
   "security-audit": SECURITY_AUDIT_LEGACY_LINKS,
+  "llm-providers": LLM_PROVIDERS_LEGACY_LINKS,
 };
 
 function legacyLinksHtml(links: Record<string, string>): string {

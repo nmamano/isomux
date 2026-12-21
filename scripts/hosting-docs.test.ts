@@ -189,6 +189,7 @@ describe("complete hosting guides", () => {
         "lobby-and-members-chat",
       ],
       "hosting-reference": ["desktop-chrome-extension", "provider-api-keys"],
+      "llm-providers": ["claude-on-amazon-bedrock"],
     };
     for (const [slug, kept] of Object.entries(fragments))
       expect(Object.keys(LEGACY_LINKS[slug] ?? {}), slug).toEqual(
