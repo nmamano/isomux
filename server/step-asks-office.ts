@@ -10,8 +10,7 @@ import type {
   InstructionsScope,
 } from "../shared/types.ts";
 import { msg, type LogMessage } from "../shared/i18n/log-message.ts";
-import { ASK_RULE_LINE_MAX } from "./asks.ts";
-import { isRunnableCommand } from "../shared/runnable-command.ts";
+import { ASK_RULE_LINE_MAX, instructionsLineFault } from "./asks.ts";
 import { backupSettingsShapeError } from "./backup.ts";
 import { hostedAccessRule } from "./install-kind.ts";
 import { normalizePublicOrigin } from "../shared/public-origin.ts";
@@ -59,17 +58,20 @@ function withLine(text: string | null, line: string): string {
   if (now === "") return line;
   return now.endsWith("\n") ? `${now}${line}` : `${now}\n${line}`;
 }
-// Why a line cannot be an instructions line, or null: it goes verbatim into
-// a system prompt, so one line that shows all it holds.
+// Why a line cannot be an instructions line, or null (instructionsLineFault).
 function lineRefusal(line: unknown): string | null {
-  if (typeof line !== "string" || line.trim() === "")
-    return "step.line is the line to add";
-  if (line.includes("\n")) return "step.line is one line";
-  if (line.length > ASK_RULE_LINE_MAX)
-    return `step.line is at most ${ASK_RULE_LINE_MAX} characters`;
-  if (!isRunnableCommand(line))
-    return "step.line has characters that do not show";
-  return null;
+  switch (instructionsLineFault(line)) {
+    case "blank":
+      return "step.line is the line to add";
+    case "lines":
+      return "step.line is one line";
+    case "long":
+      return `step.line is at most ${ASK_RULE_LINE_MAX} characters`;
+    case "hidden":
+      return "step.line has characters that do not show";
+    case null:
+      return null;
+  }
 }
 const INSTRUCTIONS_SCOPES: readonly InstructionsScope[] = [
   "agent",

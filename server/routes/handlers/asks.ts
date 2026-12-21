@@ -81,7 +81,9 @@ import {
   type AskEntry,
   type AskEvent,
   type AskReadFile,
+  type AskRuleSave,
   type AskStep,
+  type InstructionsScope,
   type TaskPriority,
 } from "../../../shared/types.ts";
 import {
@@ -121,6 +123,9 @@ import {
   ASK_MAX_OPEN_PER_AGENT,
   ASK_PAGES_MAX_OPEN_PER_SOURCE,
   ASK_PROMPT_MAX,
+  ASK_RULE_LINE_MAX,
+  askAutomateRule,
+  instructionsLineFault,
   type AskAffordanceEdit,
   type AskAffordances,
   checkOptions,
@@ -179,6 +184,9 @@ export interface AsksDeps {
   memberCanSeeRoom(userId: string, roomId: string): boolean;
   // Whether a member hides a room from their view (task 9461c464).
   memberRoomHidden(userId: string, roomId: string): boolean;
+  // Who may save an ask's suggested rule (task 4898c572), for the member
+  // wire (AskAudienceDeps.canWriteInstructions). Absent: nobody.
+  canWriteInstructions?: AskAudienceDeps["canWriteInstructions"];
   // Every member who reaches a room.
   roomMemberIds(roomId: string): string[];
   isOfficeOwner(userId: string): boolean;
@@ -295,6 +303,8 @@ export interface AsksDeps {
       // this proposed line, or a dismiss that does not want the rule.
       ruleChange?: string;
       ruleDeclined?: boolean;
+      // The agent's suggested rule, saved before this answer (task 4898c572).
+      ruleSaved?: { scope: InstructionsScope; line: string };
       // The ask's answering mark (task 3d7c839e): rides on the AskRef.
       answerId?: string;
       // The answerer as they are now (the request's credential read again,
@@ -521,6 +531,9 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
       const agent = deps.agent(agentId);
       return agent ? agent.managerUserId : undefined;
     },
+    ...(deps.canWriteInstructions
+      ? { canWriteInstructions: deps.canWriteInstructions }
+      : {}),
   };
   const audienceFor = (identity: Identity) =>
     askAudienceFor(audience, identity);
@@ -596,6 +609,9 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
   // The member's automate words, for the message and the record, when sent.
   const automateOf = (automate: string | undefined) =>
     automate !== undefined ? { automate } : {};
+  // The saved suggested rule, for the message (task 4898c572).
+  const ruleSavedOf = (rule: AskRuleSave | undefined) =>
+    rule ? { ruleSaved: { scope: rule.scope, line: rule.line } } : {};
 
   // "... and automate" in the same ask (task 1b4dfa91). At the rule stage
   // the member has answered and only the rule is open.
@@ -625,6 +641,8 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     outcome: "replied" | "dismissed" | "postponed",
     text: string | undefined,
     words: string | undefined,
+    // The suggested rule saved with the answer (task 4898c572).
+    rule?: string,
   ): AskAnswerStep =>
     words !== undefined
       ? {
@@ -633,7 +651,14 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
           words,
           answer: { outcome, ...(text !== undefined ? { text } : {}) },
         }
-      : { kind: "close", how: { outcome, ...answeredBy(identity, text) } };
+      : {
+          kind: "close",
+          how: {
+            outcome,
+            ...answeredBy(identity, text),
+            ...(rule !== undefined ? { rule } : {}),
+          },
+        };
 
   const notFound = () => fail(404, "not_found", "No such open ask.");
   const invalidLink = () =>
@@ -889,42 +914,81 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     return { ok: true, recommendedTag, recommendedText };
   };
 
-  // The automate rule's prefill (task 33891b5b), as sent: absent keeps (none
-  // on a create), "" removes on an edit. Only on an ask the agent could
-  // decide alone next time (automateOffered). Every refusal is 422
-  // invalid_automate, as the tag's are 422.
+  // The agent's suggested rule (task 33891b5b; task 4898c572): automateText,
+  // the instructions line as it would be saved, and automateScope, where.
+  // Absent keeps (none on a create), automateText "" removes both on an
+  // edit. A scope needs the line, sent or kept; member scope needs the
+  // agent's manager. Only on an ask the agent could decide alone next time
+  // (automateOffered). Every refusal is 422 invalid_automate, as the tag's
+  // are 422.
   const invalidAutomate = (message: string) =>
     fail(422, "invalid_automate", message);
+  const AUTOMATE_SCOPES: readonly string[] = ["agent", "room", "member"];
   const checkAutomateText = (
     body: Record<string, unknown>,
     mode: "create" | "edit",
     offered: boolean,
+    agentId: string,
+    prev: AskEntry | null = null,
   ):
-    | { ok: true; automateText?: string | null }
+    | {
+        ok: true;
+        automateText?: string | null;
+        automateScope?: InstructionsScope;
+      }
     | { ok: false; result: HandlerResult } => {
+    const refuse = (message: string) => ({
+      ok: false as const,
+      result: invalidAutomate(message),
+    });
     const text = body.automateText;
-    if (text === undefined) return { ok: true };
-    if (typeof text !== "string")
-      return {
-        ok: false,
-        result: invalidAutomate("automateText must be a string"),
-      };
-    if (text.length > ASK_PROMPT_MAX)
-      return {
-        ok: false,
-        result: invalidAutomate(
-          `automateText must be at most ${ASK_PROMPT_MAX} characters`,
-        ),
-      };
-    if (mode === "edit" && text === "") return { ok: true, automateText: null };
+    const scope = body.automateScope;
+    if (text === undefined && scope === undefined) return { ok: true };
+    if (text !== undefined && typeof text !== "string")
+      return refuse("automateText must be a string");
+    if (scope !== undefined && !AUTOMATE_SCOPES.includes(scope as string))
+      return refuse("automateScope is one of agent, room, member");
+    if (typeof text === "string" && text !== "")
+      switch (instructionsLineFault(text)) {
+        case "blank":
+          return refuse("automateText is the line to save, or empty");
+        case "lines":
+          return refuse("automateText is one line");
+        case "long":
+          return refuse(
+            `automateText must be at most ${ASK_RULE_LINE_MAX} characters`,
+          );
+        case "hidden":
+          return refuse("automateText has characters that do not show");
+        default:
+          break;
+      }
+    const removed = mode === "edit" && text === "";
+    // The line the ask holds after this create or edit.
+    const line =
+      typeof text === "string" && text !== ""
+        ? text
+        : removed || mode === "create"
+          ? undefined
+          : prev?.automateText;
+    if (scope !== undefined && line === undefined)
+      return refuse("automateScope needs automateText");
+    if (removed && scope === undefined) return { ok: true, automateText: null };
     if (!offered)
-      return {
-        ok: false,
-        result: invalidAutomate(
-          "this ask takes no automateText: the agent cannot decide asks like it alone",
-        ),
-      };
-    return { ok: true, automateText: text === "" ? undefined : text };
+      return refuse(
+        "this ask takes no automateText: the agent cannot decide asks like it alone",
+      );
+    if (scope === "member" && !audience.agentManagerId?.(agentId))
+      return refuse("automateScope member needs an agent with a manager");
+    return {
+      ok: true,
+      ...(typeof text === "string" && text !== ""
+        ? { automateText: text }
+        : {}),
+      ...(scope !== undefined
+        ? { automateScope: scope as InstructionsScope }
+        : {}),
+    };
   };
 
   // The checks every answer shares: the body's device and text, the open
@@ -945,6 +1009,7 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
         text?: string;
         device?: string;
         automate?: string;
+        rule?: AskRuleSave;
       }
     | { ok: false; result: HandlerResult } => {
     const refuse = (result: HandlerResult) => ({ ok: false as const, result });
@@ -1003,6 +1068,31 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
       return refuse(
         fail(400, "invalid_automate", "simplify takes no automate"),
       );
+    // The agent's suggested rule, saved with a reply, dismiss or postpone
+    // (task 4898c572): never with a rewrite or automate's own rule.
+    const rule = body.rule;
+    if (rule !== undefined) {
+      if (textRule === "rewrite" || textRule === "none")
+        return refuse(
+          fail(
+            400,
+            "invalid_rule",
+            "only a reply, dismiss or postpone saves a rule",
+          ),
+        );
+      if (automate !== undefined)
+        return refuse(
+          fail(400, "invalid_rule", "send rule or automate, not both"),
+        );
+      if (!isRuleSave(rule))
+        return refuse(
+          fail(
+            400,
+            "invalid_rule",
+            "rule is {scope, targetId, line} as the card showed it",
+          ),
+        );
+    }
     const entry = readableBy(ctx.identity, ctx.params.askId);
     if (isPolicyFailure(entry)) return refuse(unchecked(entry));
     if (!entry) return refuse(closedOrNotFound(ctx.identity, ctx.params.askId));
@@ -1019,6 +1109,19 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
           409,
           "automate_not_offered",
           "The agent cannot decide asks like this one alone: answer without automate.",
+        ),
+      );
+    // A suggested rule goes only where automate may (task 4898c572).
+    if (
+      rule !== undefined &&
+      (!automateOffered(entry) || atRuleStage(entry)) &&
+      !(entry.messaging && !draftAnswerer(ctx.identity, entry))
+    )
+      return refuse(
+        fail(
+          409,
+          "automate_not_offered",
+          "This ask takes no rule: answer without it.",
         ),
       );
     // The rule stage (task 1b4dfa91) asks for no second rule.
@@ -1077,7 +1180,90 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
       text,
       device: body.device,
       ...(typeof automate === "string" ? { automate } : {}),
+      ...(rule !== undefined ? { rule } : {}),
     };
+  };
+  const isRuleSave = (rule: unknown): rule is AskRuleSave => {
+    if (typeof rule !== "object" || rule === null || Array.isArray(rule))
+      return false;
+    const r = rule as Record<string, unknown>;
+    return (
+      AUTOMATE_SCOPES.includes(r.scope as string) &&
+      typeof r.targetId === "string" &&
+      r.targetId !== "" &&
+      typeof r.line === "string"
+    );
+  };
+
+  // The suggested rule of an answer (task 4898c572), checked against the
+  // ask now: the card's must be askAutomateRule's, else 409 rule_changed and
+  // the ask goes out again, so the card redraws (its target or savers read
+  // live state no push follows).
+  const ruleNow = (entry: AskEntry, rule: AskRuleSave | undefined) => {
+    if (rule === undefined) return null;
+    const now = askAutomateRule(entry, audience);
+    if (
+      now !== null &&
+      now.scope === rule.scope &&
+      now.targetId === rule.targetId &&
+      now.line === rule.line
+    )
+      return null;
+    store.republish(entry.id);
+    return fail(
+      409,
+      "rule_changed",
+      "The suggested rule changed. Read the ask again.",
+    );
+  };
+
+  // Save the suggested rule as the member (task 4898c572), through the
+  // instructions-line step's own path: no write when the instructions hold
+  // the line; else the step's PUT, run as the caller as the card's Apply
+  // runs it. The refusal, or null once the line is in the instructions.
+  const saveRule = async (
+    ctx: Parameters<RouteHandler>[0],
+    entry: AskEntry,
+    rule: AskRuleSave,
+  ): Promise<HandlerResult | null> => {
+    const step: AskStep = {
+      kind: "instructions-line",
+      scope: rule.scope,
+      line: rule.line,
+      targetId: rule.targetId,
+    };
+    if (await deps.steps.isStepDone({ ...entry, step })) return null;
+    const runs = deps.stepRuns;
+    const run = runs?.routeOf(
+      step,
+      ctx.identity.userId ?? entry.memberUserId ?? "",
+      ctx.callerSessionIdHash,
+      { scope: rule.scope, line: rule.line },
+    );
+    if (!runs || !run)
+      return fail(409, "not_runnable", "This office cannot save the rule.");
+    if (!run.ok) return fail(run.status, run.code, run.message);
+    for (const route of run.routes) {
+      const res = await runs.dispatch(ctx.identity, route, {
+        askId: entry.id,
+        callerSessionIdHash: ctx.callerSessionIdHash,
+        resolveAgain: ctx.resolveAgain ?? (() => null),
+      });
+      if (res.status >= 400) return dispatchFailure(res);
+    }
+    return null;
+  };
+  // A refused step route, answered as its own route answered.
+  const dispatchFailure = (res: { status: number; body: unknown }) => {
+    const error =
+      (res.body as { error?: Record<string, unknown> } | null)?.error ?? {};
+    const { code, message, ...detail } = error;
+    return fail(
+      res.status as HandlerErrorStatus,
+      typeof code === "string" ? code : "action_failed",
+      typeof message === "string" ? message : undefined,
+      Object.keys(detail).length > 0 ? detail : undefined,
+    );
   };
   // Whether the caller answers a messaging draft: the row's member, signed
   // in.
@@ -1322,7 +1508,9 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
         dismissed,
       );
       if (!checked.ok) return checked.result;
-      const { entry, device } = checked;
+      const { entry, device, rule } = checked;
+      const changed = ruleNow(entry, rule);
+      if (changed) return changed;
       // An ask with no agent closes with no message to anyone.
       if (askAgentId(entry) === null) {
         close(entry, {
@@ -1349,6 +1537,8 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
       const outcome = dismissed ? "dismissed" : "replied";
       delivering.add(entry.id);
       try {
+        const refused = rule ? await saveRule(ctx, entry, rule) : null;
+        if (refused) return refused;
         const result = await sendAnswer(
           ctx.identity,
           entry,
@@ -1358,8 +1548,9 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
             device,
             ...automateOf(words),
             ...(ruleStage ? { ruleDeclined: true } : {}),
+            ...ruleSavedOf(rule),
           },
-          answerStep(ctx.identity, outcome, checked.text, words),
+          answerStep(ctx.identity, outcome, checked.text, words, rule?.line),
           ctx.authorizeAgain,
         );
         if (!result.ok) return fail(result.status, result.code, result.message);
@@ -1493,7 +1684,9 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
   const postpone: RouteHandler = async (ctx) => {
     const checked = answerable(ctx, "note");
     if (!checked.ok) return checked.result;
-    const { entry, text: note, device } = checked;
+    const { entry, text: note, device, rule } = checked;
+    const changed = ruleNow(entry, rule);
+    if (changed) return changed;
     if (entry.messaging)
       return answerDraft(
         ctx,
@@ -1505,6 +1698,8 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     const words = automateFor(entry, checked.automate);
     delivering.add(entry.id);
     try {
+      const refused = rule ? await saveRule(ctx, entry, rule) : null;
+      if (refused) return refused;
       const result = await sendAnswer(
         ctx.identity,
         entry,
@@ -1514,8 +1709,9 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
           postponed: true,
           device,
           ...automateOf(words),
+          ...ruleSavedOf(rule),
         },
-        answerStep(ctx.identity, "postponed", note, words),
+        answerStep(ctx.identity, "postponed", note, words, rule?.line),
         ctx.authorizeAgain,
       );
       if (!result.ok) return fail(result.status, result.code, result.message);
@@ -1652,6 +1848,7 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
       body,
       "create",
       body.step === undefined && !asker.app,
+      agentId,
     );
     if (!automateText.ok) return automateText.result;
     // Everyone it is for, the stored member first.
@@ -1748,6 +1945,9 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
       ...(tag.recommendedText ? { recommendedText: tag.recommendedText } : {}),
       ...(automateText.automateText
         ? { automateText: automateText.automateText }
+        : {}),
+      ...(automateText.automateScope
+        ? { automateScope: automateText.automateScope }
         : {}),
       ...(body.priority !== undefined
         ? { priority: body.priority }
@@ -1955,7 +2155,13 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     // An ask with no agent takes no answer but a dismiss.
     if (typeof tag.recommendedTag === "string" && askAgentId(prev) === null)
       return invalidOptions(tagRefused);
-    const automateText = checkAutomateText(body, "edit", automateOffered(prev));
+    const automateText = checkAutomateText(
+      body,
+      "edit",
+      automateOffered(prev),
+      prev.agentId,
+      prev,
+    );
     if (!automateText.ok) return automateText.result;
     const lists = affordanceLists(body, prev);
     if (!lists.ok) return lists.result;
@@ -1982,6 +2188,7 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
         recommendedTag: tag.recommendedTag,
         recommendedText: tag.recommendedText,
         automateText: automateText.automateText,
+        automateScope: automateText.automateScope,
         ...(step ? { step } : {}),
       },
     );
@@ -2082,15 +2289,7 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
       }
       if (res.status < 400)
         return res.status === 204 ? noContent() : ok(res.body, res.status);
-      const error =
-        (res.body as { error?: Record<string, unknown> } | null)?.error ?? {};
-      const { code, message, ...detail } = error;
-      return fail(
-        res.status as HandlerErrorStatus,
-        typeof code === "string" ? code : "action_failed",
-        typeof message === "string" ? message : undefined,
-        Object.keys(detail).length > 0 ? detail : undefined,
-      );
+      return dispatchFailure(res);
     } finally {
       running.delete(id);
     }

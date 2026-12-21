@@ -106,6 +106,7 @@ import {
   type AskAutomateAnswer,
   type AskMemberWire,
   type AskReadFile,
+  type AskRuleSave,
   type AskTag,
   type TaskPriority,
 } from "../../shared/types.ts";
@@ -736,6 +737,8 @@ function ReplyAskCard({
     askSentAnswers,
     agents,
     rooms,
+    allRooms,
+    users,
     sessionContext,
     drafts,
     connected,
@@ -1118,6 +1121,17 @@ function ReplyAskCard({
     entry.automateRequest === undefined &&
     automateOffered(entry);
   const automateOpen = automateShown && automateDraft?.open === true;
+  // The agent's suggested rule (task 4898c572): one tap answers and saves
+  // it, for a member who may write those instructions (the wire's savers).
+  // Not while the automate section is open, nor under Rewrite.
+  const ruleOffer = entry.automateRule;
+  const ruleShown =
+    automateShown &&
+    !automateOpen &&
+    tag !== "rewrite" &&
+    ruleOffer !== undefined &&
+    entry.automateText !== undefined &&
+    ruleOffer.savers.some((name) => name.toLowerCase() === viewer);
 
   // Cite (task ad4b51ac): a selection inside the prompt shows the chat's
   // Cite pill (AskCitePill). It puts the selection into the agent's chat
@@ -1244,13 +1258,19 @@ function ReplyAskCard({
   // The field with its tag: the answer the send button names. Not while an
   // OpenAI clip records or transcribes, as answer.
   // `automate`: the automate box's words, with "... and automate".
-  function sendTagged(text: string = reply, automate?: string) {
+  // `rule`: the agent's suggested rule, saved with the answer (task
+  // 4898c572).
+  function sendTagged(
+    text: string = reply,
+    automate?: string,
+    rule?: AskRuleSave,
+  ) {
     if (voiceHolds) return;
-    commitTagged(text, automate);
+    commitTagged(text, automate, rule);
   }
 
   // A spoken submit sends from inside the clip's end.
-  function commitTagged(text: string, automate?: string) {
+  function commitTagged(text: string, automate?: string, rule?: AskRuleSave) {
     if (tag === "rewrite") {
       void rewrite(text, automate);
       return;
@@ -1259,10 +1279,16 @@ function ReplyAskCard({
       tag === null ? "reply" : tag === "postpone" ? "postpone" : "dismiss",
       text,
       automate,
+      rule,
     );
   }
 
-  function commit(kind: AnswerKind, text: string, automate?: string) {
+  function commit(
+    kind: AnswerKind,
+    text: string,
+    automate?: string,
+    rule?: AskRuleSave,
+  ) {
     if (sending.current) return;
     if (kind === "reply" && text.trim() === "") return;
     // The browser recognizer stops and drops its pending words, which would
@@ -1274,7 +1300,10 @@ function ReplyAskCard({
     const device = getDevice() || undefined;
     // The field goes with a tag as it is; blank is no words.
     const reason = kind === "reply" || text.trim() === "" ? null : text;
-    const withAutomate = automate !== undefined ? { automate } : {};
+    const withAutomate = {
+      ...(automate !== undefined ? { automate } : {}),
+      ...(rule !== undefined ? { rule } : {}),
+    };
     // The version the card shows: the server refuses the answer if the ask
     // changed before the held answer posts (task 41d23a98).
     const updatedAt = entry.updatedAt;
@@ -1659,6 +1688,117 @@ function ReplyAskCard({
         onFocusAgent={onFocusAgent}
         onChatAgent={onChatAgent}
       />
+    </div>
+  );
+  // The agent's suggested rule (task 4898c572): what one tap sends, where the
+  // line goes and the line, then the tap and Change rule, which opens the
+  // automate section with the line in its box.
+  const ruleKind: Exclude<AskTag, "rewrite"> | "reply" =
+    tag === null || tag === "rewrite" ? "reply" : tag;
+  const ruleWhere = (() => {
+    if (!ruleOffer) return null;
+    const { scope, targetId } = ruleOffer;
+    if (scope === "agent")
+      return rich("asks.ruleWhere.agent", {
+        agent: (
+          <Data>{agents.find((a) => a.id === targetId)?.name ?? targetId}</Data>
+        ),
+      });
+    if (scope === "room")
+      return rich("asks.ruleWhere.room", {
+        room: (
+          <Data>
+            {(
+              rooms.find((r) => r.id === targetId) ??
+              allRooms.find((r) => r.id === targetId)
+            )?.name ?? targetId}
+          </Data>
+        ),
+      });
+    if (targetId === sessionContext?.userId) return t("asks.ruleWhere.yours");
+    return rich("asks.ruleWhere.member", {
+      member: (
+        <Data>
+          {[...users.values()].find((u) => u.id === targetId)?.name ?? targetId}
+        </Data>
+      ),
+    });
+  })();
+  const ruleAnswer = reply.trim();
+  const ruleBlock = ruleShown && ruleOffer && (
+    <div
+      data-ask-rule=""
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        gap: 6,
+        padding: isMobile ? "8px 10px" : "6px 10px",
+        border: "1px dashed var(--border-light)",
+        borderRadius: 8,
+        color: "var(--text-dim)",
+        fontSize: isMobile ? 13 : 12,
+        lineHeight: 1.45,
+      }}
+    >
+      <span>
+        {ruleAnswer === ""
+          ? rich(`asks.ruleOffer.${ruleKind}Bare`, { where: ruleWhere })
+          : rich(`asks.ruleOffer.${ruleKind}`, {
+              answer: (
+                <b style={{ color: "var(--text-primary)" }}>{ruleAnswer}</b>
+              ),
+              where: ruleWhere,
+            })}
+      </span>
+      <div
+        {...noTranslate()}
+        style={{
+          paddingLeft: 8,
+          borderLeft: "2px solid var(--border-light)",
+          color: "var(--text-primary)",
+          overflowWrap: "anywhere",
+        }}
+      >
+        {entry.automateText}
+      </div>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+        <button
+          type="button"
+          data-ask-rule-save={ruleKind}
+          disabled={automateSendOff}
+          onClick={() =>
+            sendTagged(reply, undefined, {
+              scope: ruleOffer.scope,
+              targetId: ruleOffer.targetId,
+              line: entry.automateText!,
+            })
+          }
+          style={{
+            padding: buttonPad,
+            borderRadius: 8,
+            border: "none",
+            background: tag === null ? "var(--accent-text)" : tagHue(tag).text,
+            color: "var(--bg-base)",
+            fontSize: buttonFont,
+            fontWeight: 600,
+            cursor: "pointer",
+          }}
+        >
+          {t(`asks.ruleSave.${ruleKind}`)}
+        </button>
+        <button
+          type="button"
+          data-ask-rule-change=""
+          disabled={busy}
+          onClick={() => {
+            if (!touchPrimary) pendingAutomateFocus.current = "box";
+            setAutomate(true);
+          }}
+          style={secondaryButton}
+        >
+          {t("asks.ruleChangeOpen")}
+        </button>
+      </div>
     </div>
   );
   // The rule stage (task 1b4dfa91): what the member sent, then (once the
@@ -2540,6 +2680,7 @@ function ReplyAskCard({
               </div>
             )}
             {replyButtons}
+            {ruleBlock}
           </form>
         )}
         {/* "... and automate" (task 33891b5b): under the bottom row, with

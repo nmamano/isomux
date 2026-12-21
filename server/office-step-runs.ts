@@ -8,6 +8,7 @@ import type { AgentAccess } from "../shared/agent-access.ts";
 import {
   LOBBY_ROOM_ID,
   type AgentInfo,
+  type InstructionsScope,
   type UserRecord,
 } from "../shared/types.ts";
 import type { SpawnAccessRefusal } from "./agent-manager.ts";
@@ -277,28 +278,52 @@ export function officeStepRuns(deps: {
     sessionRevokeStrandsOffice: wouldRevokeMemberSessionStrandOffice,
     // The member as their session would be, judged on the route. Runs
     // nothing.
-    authorizeAs: (memberUserId, route) => {
-      const user = getUserById(memberUserId);
-      const match = matchRoute(API_ROUTES, route.method, route.path);
-      if (!user || !match)
-        return { status: 404, code: "not_found", message: "not found" };
-      const refused = authorizeRoute(
-        match.route,
-        withMemberPack(
-          identityFromSession({ userId: user.id, role: user.role }),
-          getUserById,
-        ),
-        match.params,
-        route.body,
-        deps.guardDeps(),
-      );
-      return refused?.kind === "error"
-        ? {
-            status: refused.status === 404 ? 404 : 403,
-            code: refused.code,
-            message: refused.message ?? refused.code,
-          }
-        : null;
-    },
+    authorizeAs: (memberUserId, route) =>
+      authorizeMemberRoute(memberUserId, route, deps.guardDeps()),
   };
+}
+
+// Whether the member passes the route's own authorization, as from the page:
+// the refusal, or null. Runs nothing.
+export function authorizeMemberRoute(
+  memberUserId: string,
+  route: { method: string; path: string; body?: unknown },
+  guardDeps: GuardDeps,
+): { status: 403 | 404; code: string; message: string } | null {
+  const user = getUserById(memberUserId);
+  const match = matchRoute(API_ROUTES, route.method, route.path);
+  if (!user || !match)
+    return { status: 404, code: "not_found", message: "not found" };
+  const refused = authorizeRoute(
+    match.route,
+    withMemberPack(
+      identityFromSession({ userId: user.id, role: user.role }),
+      getUserById,
+    ),
+    match.params,
+    route.body,
+    guardDeps,
+  );
+  return refused?.kind === "error"
+    ? {
+        status: refused.status === 404 ? 404 : 403,
+        code: refused.code,
+        message: refused.message ?? refused.code,
+      }
+    : null;
+}
+
+// The route that writes one scope's instructions (task 4898c572), for the
+// check of who may save an ask's suggested rule; null when the member is
+// gone.
+export function instructionsPath(
+  scope: InstructionsScope,
+  targetId: string,
+): string | null {
+  if (scope === "agent")
+    return `/api/agents/${encodeURIComponent(targetId)}/instructions`;
+  if (scope === "room")
+    return `/api/rooms/${encodeURIComponent(targetId)}/instructions`;
+  const name = getUserById(targetId)?.name;
+  return name ? `/api/users/${encodeURIComponent(name)}/instructions` : null;
 }

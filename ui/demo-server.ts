@@ -3472,6 +3472,14 @@ function demoAskEntries(): AskMemberWire[] {
       updatedAt: now - 5 * 60_000,
       options: ["Dev Worker 1", "Dev Worker 2"],
       recommended: "Dev Worker 2",
+      automateText:
+        "Give each new bug to the worker with fewer open tasks. Ask me only for P0 bugs.",
+      // The agent's suggested rule, offered with the answer (task 4898c572).
+      automateRule: {
+        scope: "agent",
+        targetId: "demo-dev-pm",
+        savers: [sessionContext?.username ?? "demo"],
+      },
     },
     // A paged ask (task 74e8fc07): it rings until the viewer acks it.
     {

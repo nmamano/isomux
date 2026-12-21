@@ -42,6 +42,7 @@ import type {
   WebhookWire,
   PagerDeliveryFailure,
   AskMemberWire,
+  AskRuleSave,
   AskEvent,
   TaskPriority,
   AskClosure,
@@ -1184,8 +1185,12 @@ export interface AskCreateReq {
   recommendedTag?: string;
   recommendedText?: string;
   // The rule the agent suggests for "... and automate" (task 33891b5b).
-  // Refused on an ask that cannot be automated.
+  // Refused on an ask that cannot be automated. Task 4898c572: one
+  // instructions line, as it would be saved.
   automateText?: string;
+  // Where automateText would be saved (task 4898c572): agent (default),
+  // room or member. Only with automateText.
+  automateScope?: string;
   // One of P0-P4, the board's scale (TaskPriority). P1 for a paged ask that
   // sets none.
   priority?: string;
@@ -1211,8 +1216,10 @@ export interface AskEditReq {
   // option mark. The text needs a tag, sent or kept.
   recommendedTag?: string;
   recommendedText?: string;
-  // Absent keeps it; "" removes it.
+  // Absent keeps it; "" removes it with automateScope.
   automateText?: string;
+  // Absent keeps it; needs automateText, sent or kept (task 4898c572).
+  automateScope?: string;
   // An instructions-line step only (task 33891b5b): the agent's tuned rule.
   // Every other step is fixed after create.
   step?: unknown;
@@ -1228,6 +1235,9 @@ export interface AskReplyReq {
   // "... and automate" (task 33891b5b): the member's words for the rule;
   // "" asks the agent to propose it. Absent: no automate.
   automate?: string;
+  // The agent's suggested rule as the card showed it (task 4898c572): the
+  // line is saved before the answer goes. Not with automate.
+  rule?: AskRuleSave;
   // The member's device label, as on a chat message (user sessions only).
   device?: string;
   // The ask's updatedAt as the member read it (task 41d23a98): 409
@@ -1260,6 +1270,9 @@ export interface AskDismissReq {
   // "... and automate" (task 33891b5b): the member's words for the rule;
   // "" asks the agent to propose it. Absent: no automate.
   automate?: string;
+  // The agent's suggested rule as the card showed it (task 4898c572): the
+  // line is saved before the answer goes. Not with automate.
+  rule?: AskRuleSave;
   device?: string;
   // The ask's updatedAt as the member read it (task 41d23a98): 409
   // ask_changed when the ask changed since. Absent: not checked.
@@ -1294,6 +1307,9 @@ export interface AskPostponeReq {
   // "... and automate" (task 33891b5b): the member's words for the rule;
   // "" asks the agent to propose it. Absent: no automate.
   automate?: string;
+  // The agent's suggested rule as the card showed it (task 4898c572): the
+  // line is saved before the answer goes. Not with automate.
+  rule?: AskRuleSave;
   device?: string;
   // The ask's updatedAt as the member read it (task 41d23a98): 409
   // ask_changed when the ask changed since. Absent: not checked.

@@ -485,7 +485,12 @@ import { askRunLine, askRunLostNotice } from "./ask-command-runner.ts";
 import { createSudoRunStore } from "./sudo-run-store.ts";
 import { createConnectionWrites } from "./connection-writes.ts";
 import { createStepAsks, type StepAsks } from "./step-asks.ts";
-import { createInProcessDispatch, officeStepRuns } from "./office-step-runs.ts";
+import {
+  authorizeMemberRoute,
+  createInProcessDispatch,
+  instructionsPath,
+  officeStepRuns,
+} from "./office-step-runs.ts";
 import { mcpServersHandlers } from "./routes/handlers/mcp-servers.ts";
 import { createMcpOAuth, type McpOAuth } from "./mcp-oauth.ts";
 import {
@@ -1151,6 +1156,19 @@ const askAudience: AskAudienceDeps = {
   agentManagerId: (agentId) => {
     const agent = agentManager.getAgent(agentId);
     return agent ? (agent.userId ?? null) : undefined;
+  },
+  // Who may save an ask's suggested rule (task 4898c572): the instructions
+  // route's own check, as the instructions-line step's Apply.
+  canWriteInstructions: (userId, scope, targetId) => {
+    const path = instructionsPath(scope, targetId);
+    return (
+      path !== null &&
+      authorizeMemberRoute(
+        userId,
+        { method: "PUT", path },
+        buildLiveGuardDeps(),
+      ) === null
+    );
   },
 };
 // Also the rule for computer use (office-managers.ts runComputerAction).
@@ -4850,6 +4868,7 @@ function buildExecutorDeps(
       },
       memberName: (userId) => getUserById(userId)?.name ?? null,
       memberCanSeeRoom: askAudience.canSeeRoom,
+      canWriteInstructions: askAudience.canWriteInstructions,
       memberRoomHidden: askAudience.roomHidden,
       roomMemberIds: askAudience.roomMemberIds,
       // The terminal panel's gate (terminalAllowed), then the agent's access.

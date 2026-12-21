@@ -53,10 +53,22 @@ export function askRefOf(entry: LogEntry): AskRef | null {
     ...(typeof r.automate === "string" ? { automate: r.automate } : {}),
     ...(typeof r.ruleChange === "string" ? { ruleChange: r.ruleChange } : {}),
     ...(r.ruleDeclined === true ? { ruleDeclined: true } : {}),
+    ...ruleSavedOf(r.ruleSaved),
     ...(typeof r.messagingApp === "string"
       ? { messagingApp: r.messagingApp }
       : {}),
   };
+}
+
+// The suggested rule saved with an answer (task 4898c572), when its shape
+// holds.
+function ruleSavedOf(raw: unknown): Pick<AskRef, "ruleSaved"> {
+  if (!raw || typeof raw !== "object") return {};
+  const r = raw as Record<string, unknown>;
+  return (r.scope === "agent" || r.scope === "room" || r.scope === "member") &&
+    typeof r.line === "string"
+    ? { ruleSaved: { scope: r.scope, line: r.line } }
+    : {};
 }
 
 /**
@@ -69,7 +81,8 @@ export function askRefOf(entry: LogEntry): AskRef | null {
  * with the member's note when they typed one. An answer with "... and
  * automate" (task 33891b5b) adds a line with the member's words for the rule;
  * at the rule stage (task 1b4dfa91), a change of the rule and a rule not
- * saved have their own labels.
+ * saved have their own labels. An answer that saved the agent's suggested
+ * rule (task 4898c572) adds a line with the rule.
  */
 export function askAnswerText(
   t: Translator["t"],
@@ -77,6 +90,9 @@ export function askAnswerText(
   content: string,
 ): string {
   const text = answerText(t, ask, content);
+  // The agent's suggested rule, saved with the answer (task 4898c572).
+  if (ask?.ruleSaved)
+    return `${text}\n\n${t("asks.rule.saved", { rule: ask.ruleSaved.line.trim() })}`;
   if (ask?.automate === undefined) return text;
   const rule = ask.automate.trim();
   return `${text}\n\n${rule === "" ? t("asks.automateLineBare") : t("asks.automateLine", { rule })}`;

@@ -41,6 +41,7 @@ import type { PolicyFailure } from "./policy/core.ts";
 import {
   ASK_EDITABLE_KEYS,
   ASK_OUTCOMES,
+  automateOffered,
   generateAskId,
   generatePagerId,
   isValidPriority,
@@ -54,6 +55,9 @@ import {
   type AskMemberWire,
   type AskOutcome,
   type AskRef,
+  type AskRuleSave,
+  type AskAutomateRuleWire,
+  type InstructionsScope,
   type AskReadFile,
   type FilePayload,
   type SecretAskRequest,
@@ -67,6 +71,7 @@ import {
   type TaskPriority,
 } from "../shared/types.ts";
 import type { AskAgentWire } from "../shared/contract-shapes.ts";
+import { isRunnableCommand } from "../shared/runnable-command.ts";
 
 // Sanity bounds only.
 export const ASK_PROMPT_MAX = 4000;
@@ -517,7 +522,11 @@ function isAskEntry(v: unknown): v is AskEntry {
       !(typeof r.recommendedTag === "string" && r.recommendedTag !== "")) ||
     (r.recommendedText !== undefined &&
       typeof r.recommendedText !== "string") ||
-    (r.automateText !== undefined && typeof r.automateText !== "string")
+    (r.automateText !== undefined && typeof r.automateText !== "string") ||
+    // Task 4898c572: any non-empty name, as for the tag; askAutomateRule
+    // offers no rule for a scope it does not know.
+    (r.automateScope !== undefined &&
+      !(typeof r.automateScope === "string" && r.automateScope !== ""))
   )
     return false;
   if (r.priority !== undefined && !isValidPriority(r.priority)) return false;
@@ -635,6 +644,51 @@ export interface AskAudienceDeps {
   // when there is no such agent (task 8956535e). Absent: no member other
   // than the owner answers a personal secret request (fail-closed).
   agentManagerId?: (agentId: string) => string | null | undefined;
+  // Whether the member may change these instructions (task 4898c572): the
+  // PUT route's own authorization, as the instructions-line step's Apply
+  // checks it. Absent: nobody may save an ask's suggested rule.
+  canWriteInstructions?: (
+    userId: string,
+    scope: InstructionsScope,
+    targetId: string,
+  ) => boolean;
+}
+
+// The agent's suggested rule an answer may save (task 4898c572), or null:
+// the line (automateText, one instructions line), its scope and its target
+// resolved now. The wire and the answer routes both read it here.
+export function askAutomateRule(
+  entry: AskEntry,
+  audience: AskAudienceDeps,
+): AskRuleSave | null {
+  const line = entry.automateText;
+  // An ask from before the line was checked can hold free text for the box.
+  if (line === undefined || instructionsLineFault(line) !== null) return null;
+  if (!automateOffered(entry) || entry.automateRequest !== undefined)
+    return null;
+  const scope = entry.automateScope ?? "agent";
+  const targetId =
+    scope === "agent"
+      ? entry.agentId
+      : scope === "room"
+        ? audience.agentRoomId(entry.agentId)
+        : scope === "member"
+          ? audience.agentManagerId?.(entry.agentId)
+          : null;
+  return targetId ? { scope, targetId, line } : null;
+}
+
+// Why a text cannot be one instructions line (task 33891b5b), or null: it
+// goes verbatim into a system prompt, so one line that shows all it holds.
+// The instructions-line step and automateText (task 4898c572) share it.
+export function instructionsLineFault(
+  line: unknown,
+): "blank" | "lines" | "long" | "hidden" | null {
+  if (typeof line !== "string" || line.trim() === "") return "blank";
+  if (line.includes("\n")) return "lines";
+  if (line.length > ASK_RULE_LINE_MAX) return "long";
+  if (!isRunnableCommand(line)) return "hidden";
+  return null;
 }
 
 // The audience as one caller reaches it: a room-limited API token sees only
@@ -919,6 +973,7 @@ export interface AskStore {
     recommendedTag?: string;
     recommendedText?: string;
     automateText?: string;
+    automateScope?: InstructionsScope;
     priority?: TaskPriority;
     affordances?: AskAffordances;
     sessionId?: string;
@@ -968,6 +1023,8 @@ export interface AskStore {
       recommendedTag?: string | null;
       recommendedText?: string | null;
       automateText?: string | null;
+      // Task 4898c572: as link; removing automateText removes it too.
+      automateScope?: InstructionsScope | null;
       step?: AskStep;
     },
   ): AskEntry | null;
@@ -981,6 +1038,10 @@ export interface AskStore {
     priority: TaskPriority,
     byUserId: string,
   ): { outcome: "changed" | "unchanged"; entry: AskEntry } | null;
+  // Sends the open entry again as it is (an "upserted" change, no write, no
+  // event), so cards redraw what is derived from live state (task 4898c572:
+  // the suggested rule's target and savers). False when the entry is gone.
+  republish(id: string): boolean;
   // Marks the open entry as waiting for a simpler rewrite and records the
   // member who asked; null when the entry is gone.
   // `text` is the rewrite the member asked for, absent on a bare request.
@@ -1633,6 +1694,7 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
       recommendedTag,
       recommendedText,
       automateText,
+      automateScope,
       priority,
       affordances,
       sessionId,
@@ -1680,6 +1742,7 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
         ...(recommendedTag !== undefined ? { recommendedTag } : {}),
         ...(recommendedText !== undefined ? { recommendedText } : {}),
         ...(automateText !== undefined ? { automateText } : {}),
+        ...(automateScope !== undefined ? { automateScope } : {}),
         ...(priority !== undefined ? { priority } : {}),
         ...affordances,
         ...(sessionId ? { sessionId } : {}),
@@ -1771,9 +1834,17 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
       if (recommendedText === null) delete entry.recommendedText;
       else if (recommendedText !== undefined)
         entry.recommendedText = recommendedText;
-      if (tag.automateText === null) delete entry.automateText;
-      else if (tag.automateText !== undefined)
+      if (tag.automateText === null) {
+        delete entry.automateText;
+        delete entry.automateScope;
+      } else if (tag.automateText !== undefined)
         entry.automateText = tag.automateText;
+      if (tag.automateScope === null) delete entry.automateScope;
+      else if (
+        tag.automateScope !== undefined &&
+        entry.automateText !== undefined
+      )
+        entry.automateScope = tag.automateScope;
       if (tag.step !== undefined) entry.step = tag.step;
       if (priority === null) delete entry.priority;
       else if (priority !== undefined) entry.priority = priority;
@@ -1827,6 +1898,17 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
           before,
         });
       return { ...entry };
+    },
+    republish(id) {
+      check();
+      const entry = entries.find((e) => e.id === id);
+      if (!entry) return false;
+      try {
+        deps.onChange?.({ kind: "upserted", entry: { ...entry } });
+      } catch (err) {
+        console.error(`[asks] ${id}: could not send the ask again:`, err);
+      }
+      return true;
     },
     setPriority(id, priority, byUserId) {
       check();
@@ -2204,6 +2286,27 @@ export function askMemberWire(
     ...(unknownEmailCardKeyOf({ office: entry.office, page }) !== null
       ? { unknownEmailCard: true as const }
       : {}),
+    ...automateRuleWire(entry, memberName, audience),
+  };
+}
+
+// The suggested rule as the card offers it (task 4898c572): the target now
+// and who among the ask's members may write there.
+function automateRuleWire(
+  entry: AskEntry,
+  memberName: (userId: string) => string | null,
+  audience: AskAudienceDeps,
+): { automateRule?: AskAutomateRuleWire } {
+  const rule = askAutomateRule(entry, audience);
+  if (!rule) return {};
+  const can = audience.canWriteInstructions;
+  const savers = can
+    ? askMemberIds(entry, audience)
+        .filter((userId) => can(userId, rule.scope, rule.targetId))
+        .map((userId) => memberName(userId) ?? userId)
+    : [];
+  return {
+    automateRule: { scope: rule.scope, targetId: rule.targetId, savers },
   };
 }
 
@@ -2264,6 +2367,16 @@ function askReplyNoteText(
   currentSessionId: string | null,
 ): string {
   const note = answerNoteText(ref, currentSessionId);
+  // The agent's suggested rule, saved with the answer (task 4898c572).
+  if (ref.ruleSaved !== undefined) {
+    const where =
+      ref.ruleSaved.scope === "room"
+        ? "your room's"
+        : ref.ruleSaved.scope === "member"
+          ? "your manager's"
+          : "your";
+    return `${note}[The member saved your suggested rule in ${where} instructions: ${JSON.stringify(ref.ruleSaved.line.trim())}] `;
+  }
   // "... and automate" (task 33891b5b): a second note after the answer's,
   // with the member's words for the rule, or none for the agent to propose.
   if (ref.automate === undefined) return note;

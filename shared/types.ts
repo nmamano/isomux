@@ -3,7 +3,7 @@ import type {
   AskAgentWire,
   RemovedMemberWire,
 } from "./contract-shapes.ts";
-import type { ActionStepRequest } from "./action-steps.ts";
+import type { ActionStepRequest, InstructionsScope } from "./action-steps.ts";
 import { en } from "./i18n/en.ts";
 import type { Animal } from "./outfit-options.ts";
 import type { RoomPet } from "./pets.ts";
@@ -1764,8 +1764,14 @@ export interface AskEntry {
   recommendedText?: string;
   // The rule the agent suggests for "... and automate" (task 33891b5b):
   // the card starts the automate box with it. Never on an ask that cannot
-  // be automated (automateOffered).
+  // be automated (automateOffered). Task 4898c572: the rule as it would be
+  // saved, one instructions line (checked as an instructions-line step's).
   automateText?: string;
+  // Where automateText would be saved (task 4898c572): the agent's, its
+  // room's or its manager's instructions; absent = the agent's. The target
+  // is resolved live (askAutomateRule in server/asks.ts). Only with
+  // automateText.
+  automateScope?: InstructionsScope;
   // "... and automate" (task 1b4dfa91): the member asked the agent to
   // automate asks like this one. The ask stays open until the member has
   // answered and the rule is settled. Set by the server only.
@@ -1920,7 +1926,27 @@ export type AskMemberWire = Omit<AskEntry, "sessionId" | "page"> & {
   // the page key. The address is not on any ask wire; an owner's browser
   // reads it from GET /api/unknown-email-cards/:askId.
   unknownEmailCard?: true;
+  // The agent's suggested rule as the card offers it with the answer (task
+  // 4898c572): where it would be saved now, and the names of the ask's
+  // members who may change those instructions. Derived, never stored.
+  automateRule?: AskAutomateRuleWire;
 };
+
+// AskMemberWire.automateRule (task 4898c572). The line is the ask's
+// automateText.
+export interface AskAutomateRuleWire {
+  scope: InstructionsScope;
+  targetId: string;
+  savers: string[];
+}
+
+// The rule an answer saves with it (task 4898c572), as the card showed it:
+// the body field `rule` of reply, dismiss and postpone.
+export interface AskRuleSave {
+  scope: InstructionsScope;
+  targetId: string;
+  line: string;
+}
 
 // How an ask closed (task ff590b5e). The record of each closed ask is kept in
 // office.sqlite (server/ask-history.ts).
@@ -1989,6 +2015,7 @@ export const ASK_EDITABLE_KEYS = [
   "recommendedTag",
   "recommendedText",
   "automateText",
+  "automateScope",
   "priority",
   "commands",
   "editFiles",
@@ -2132,6 +2159,8 @@ export interface AskRef {
   // of the proposed rule, this line; a dismiss says the rule is not wanted.
   ruleChange?: string;
   ruleDeclined?: boolean;
+  // The agent's suggested rule, saved with this answer (task 4898c572).
+  ruleSaved?: { scope: InstructionsScope; line: string };
   // The answer's id (task 3d7c839e): the ask's `answering.id` while the
   // store waits on it, so a boot finds this message in the chat or queue.
   answerId?: string;

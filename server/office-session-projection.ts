@@ -14,6 +14,7 @@ import {
   type AskEntry,
   type AskRef,
   type Attachment,
+  type InstructionsScope,
   type CronjobRun,
   KILLED_AGENT_CHIP_CAP,
   type LogEntry,
@@ -981,6 +982,7 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
       automate?: string;
       ruleChange?: string;
       ruleDeclined?: boolean;
+      ruleSaved?: { scope: InstructionsScope; line: string };
       answerId?: string;
       answererNow: () =>
         | { ok: true; identity: Identity }
@@ -1006,6 +1008,7 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
       ...(opts.automate !== undefined ? { automate: opts.automate } : {}),
       ...(opts.ruleChange !== undefined ? { ruleChange: opts.ruleChange } : {}),
       ...(opts.ruleDeclined ? { ruleDeclined: true } : {}),
+      ...(opts.ruleSaved ? { ruleSaved: opts.ruleSaved } : {}),
       ...(opts.answerId !== undefined ? { answerId: opts.answerId } : {}),
     };
     const send = (device: string | undefined) =>

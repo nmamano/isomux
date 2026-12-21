@@ -2,7 +2,9 @@
 // the member's words for a rule (`automate`, "" = the agent proposes it) and
 // sends them under a second note after the answer's own; the rule stage that
 // follows is in ask-automate-rule.test.ts (task 1b4dfa91). The agent may
-// prefill the rule on the ask (automateText). Through the routes and /mcp,
+// suggest the rule on the ask (automateText: the instructions line as it
+// would be saved, which also starts the box; its one-tap save is in
+// ask-suggested-rule.test.ts, task 4898c572). Through the routes and /mcp,
 // FakeBackend only. The refusals on asks that cannot be automated, with
 // nothing sent or filed, are in server/routes/handlers/asks.test.ts, where a
 // messaging draft and an ask with no agent can be built.
@@ -287,7 +289,7 @@ describe("an answer with automate (task 33891b5b)", () => {
   });
 });
 
-describe("a rule the agent prefills (automateText, task 33891b5b)", () => {
+describe("a rule the agent suggests (automateText, task 33891b5b)", () => {
   const listed = async (w: Awaited<ReturnType<typeof world>>, id: string) =>
     (
       (await call(w.srv, "GET", "/api/asks", w.member)).body as AskMemberWire[]
