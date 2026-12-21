@@ -465,15 +465,14 @@ describe("settings notice", () => {
     const srv = await startTestServer({ fakeBackend: holdingBackend() });
     server = srv;
     const owner = await srv.seedOwner("Morgan");
-    // On Vertex, Sonnet is a limited family: it has no "max" effort. The
-    // office runs on Vertex through its entry (task e1aabe70), in a region
-    // with no current model.
+    // On Bedrock in a region in no geo, Sonnet is a limited family: it has
+    // no "max" effort. The office runs on Bedrock through its entry (task
+    // e1aabe70).
     saveClaudeCloudEntry(
       { office: true },
       {
-        cloud: "vertex",
-        projectId: "proj-notice-1",
-        region: "us-east5",
+        cloud: "bedrock",
+        region: "sa-east-1",
         credential: { kind: "machine" },
       },
     );

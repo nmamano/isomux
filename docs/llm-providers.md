@@ -29,9 +29,9 @@ On the `Model providers` tab, select `Use Amazon Bedrock` or `Use Google Vertex 
 
 Variables do not choose a cloud: `CLAUDE_CODE_USE_BEDROCK` and `CLAUDE_CODE_USE_VERTEX` there have no effect. AWS and Google variables still reach the agents' shell commands.
 
-Agents run the same Claude models as with a Claude login. To use a different model, add `ANTHROPIC_DEFAULT_SONNET_MODEL` (or `_HAIKU_`, `_OPUS_`, `_FABLE_`) with its ID on the `Variables` tab.
+Agents run the same Claude models as with a Claude login, or the version before where your region does not serve the newest one yet. To use a different model, add `ANTHROPIC_DEFAULT_SONNET_MODEL` (or `_HAIKU_`, `_OPUS_`, `_FABLE_`) with its ID on the `Variables` tab.
 
-Bedrock offices outside the US, EU, Australia and Japan, and Vertex offices in a region that does not serve the current models, must set these to a model their region serves.
+Bedrock offices outside the US, EU, India, Australia and Japan, and Vertex offices in a region that does not serve the current models, must set these to a model their region serves.
 
 The card does not check model access in your cloud account.
 

@@ -52,11 +52,18 @@ function idsMissingFrom(
 }
 
 describe("Claude cloud defaults", () => {
+  // A geo the cloud does not serve the picker model in yet keeps an older
+  // model of the same family; the US profile and Vertex carry the picker
+  // model, so a repoint without its row still fails here.
   it("keeps each cloud row aligned with the picker model", () => {
     for (const [family, row] of Object.entries(CLAUDE_CLOUD_MODEL_DEFAULTS)) {
       const model = FAMILY_TO_MODEL[family as keyof typeof FAMILY_TO_MODEL];
       expect(model).toBe(row.vertex);
-      for (const id of Object.values(row.bedrock)) expect(id).toContain(model);
+      expect(row.bedrock.us).toContain(model);
+      for (const id of Object.values(row.bedrock))
+        expect(id).toContain(`.anthropic.claude-${family}-`);
+      // The picker model itself is never a limited one.
+      expect(model).toContain(row.effortModel);
     }
   });
 
@@ -86,39 +93,65 @@ describe("Claude cloud defaults", () => {
     }
   });
 
-  for (const [region, sonnet, haiku] of [
-    ["us-west-2", "us", "us"],
-    ["ca-central-1", "us", "us"],
-    ["eu-west-1", "eu", "eu"],
-    ["ap-northeast-1", undefined, "jp"],
-    ["ap-southeast-2", "au", "au"],
-    ["ap-southeast-1", undefined, undefined],
-    ["us-gov-west-1", undefined, undefined],
-    ["unlisted", undefined, undefined],
-    [undefined, undefined, undefined],
+  // The pins per region, and the model a family runs where it has none: the
+  // id the opus alias sends unpinned in offline captures of Claude Code
+  // 2.1.354 (us-gov-west-1: us-gov.…opus-5-6, sa-east-1: global.…opus-5-6),
+  // and the 4.5 default of the sonnet and haiku aliases. The label
+  // (claudeFamilyModels) and the limits read the same model.
+  const opusApac = "apac.anthropic.claude-opus-5-5";
+  for (const [region, opus, sonnet, haiku] of [
+    [
+      "us-west-2",
+      "us.anthropic.claude-opus-5-6",
+      "us.anthropic.claude-sonnet-5-6",
+      "us.anthropic.claude-haiku-5-5",
+    ],
+    [
+      "ca-central-1",
+      "us.anthropic.claude-opus-5-6",
+      "us.anthropic.claude-sonnet-5-6",
+      "us.anthropic.claude-haiku-5-5",
+    ],
+    [
+      "eu-west-1",
+      "eu.anthropic.claude-opus-5-5",
+      "eu.anthropic.claude-sonnet-5-5",
+      "eu.anthropic.claude-haiku-5-5",
+    ],
+    [
+      "ap-southeast-2",
+      opusApac,
+      "au.anthropic.claude-sonnet-5-5",
+      "au.anthropic.claude-haiku-5-5",
+    ],
+    ["ap-northeast-1", opusApac, undefined, "jp.anthropic.claude-haiku-5-5"],
+    ["ap-south-1", opusApac, "in.anthropic.claude-sonnet-5-6", undefined],
+    ["ap-southeast-1", opusApac, undefined, undefined],
+    ["ap-northeast-2", opusApac, undefined, undefined],
+    ["sa-east-1", undefined, undefined, undefined],
+    ["us-gov-west-1", undefined, undefined, undefined],
+    ["unlisted", undefined, undefined, undefined],
+    [undefined, undefined, undefined, undefined],
   ] as const) {
     it(`resolves Bedrock defaults and metadata for ${region ?? "no region"}`, () => {
       const env = { CLAUDE_CODE_USE_BEDROCK: "1", AWS_REGION: region };
       const resolved = withCloudModelDefaults(env);
-      const expectedModels: Record<string, string> = {};
-      const limited: string[] = [];
-      for (const [family, geo] of [
-        ["sonnet", sonnet],
-        ["haiku", haiku],
-      ] as const) {
-        const id = geo ? `${geo}.anthropic.claude-${family}-5-5` : undefined;
-        expect(
-          resolved[`ANTHROPIC_DEFAULT_${family.toUpperCase()}_MODEL`],
-        ).toBe(id);
-        expectedModels[family] = id ?? `claude-${family}-4-5`;
-        if (!geo) limited.push(family);
-      }
-      expect(claudeFamilyModels(env)).toEqual(expectedModels);
-      expect(limitedClaudeFamilies(env)).toEqual(limited);
+      expect(resolved.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe(opus);
+      expect(resolved.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe(sonnet);
+      expect(resolved.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe(haiku);
+      expect(resolved.ANTHROPIC_DEFAULT_FABLE_MODEL).toBeUndefined();
+      // Unpinned, opus runs the picker model; sonnet and haiku run 4.5.
+      expect(claudeFamilyModels(env)).toEqual({
+        ...(opus ? { opus } : {}),
+        sonnet: sonnet ?? "claude-sonnet-4-5",
+        haiku: haiku ?? "claude-haiku-4-5",
+      });
+      expect(limitedClaudeFamilies(env)).toEqual([
+        ...(sonnet ? [] : ["sonnet"]),
+        ...(haiku ? [] : ["haiku"]),
+      ]);
       expect(resolved.AWS_REGION).toBe(region);
       expect(env).toEqual({ CLAUDE_CODE_USE_BEDROCK: "1", AWS_REGION: region });
-      expect(resolved.ANTHROPIC_DEFAULT_OPUS_MODEL).toBeUndefined();
-      expect(resolved.ANTHROPIC_DEFAULT_FABLE_MODEL).toBeUndefined();
     });
   }
 
@@ -137,7 +170,9 @@ describe("Claude cloud defaults", () => {
         AWS_DEFAULT_REGION: fallback,
       };
       expect(withCloudModelDefaults(env).ANTHROPIC_DEFAULT_SONNET_MODEL).toBe(
-        geo ? `${geo}.anthropic.claude-sonnet-5-5` : undefined,
+        geo
+          ? `${geo}.anthropic.claude-sonnet-${geo === "us" ? "5-6" : "5-5"}`
+          : undefined,
       );
     }
   });
@@ -150,6 +185,7 @@ describe("Claude cloud defaults", () => {
         ANTHROPIC_BEDROCK_REGION_PREFIX: prefix,
       };
       expect(withCloudModelDefaults(env)).toBe(env);
+      // Unpinned opus runs the picker model: neither limited nor relabelled.
       expect(limitedClaudeFamilies(env)).toEqual(["sonnet", "haiku"]);
       expect(claudeFamilyModels(env)).toEqual({
         sonnet: "claude-sonnet-4-5",
@@ -174,7 +210,10 @@ describe("Claude cloud defaults", () => {
       };
       const resolved = withCloudModelDefaults(env);
       expect(resolved.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe(
-        "us.anthropic.claude-sonnet-5-5",
+        "us.anthropic.claude-sonnet-5-6",
+      );
+      expect(resolved.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe(
+        "us.anthropic.claude-opus-5-6",
       );
       expect(resolved.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe(
         covered ? "us.anthropic.claude-haiku-5-5" : undefined,
@@ -189,19 +228,20 @@ describe("Claude cloud defaults", () => {
       const env = { CLAUDE_CODE_USE_VERTEX: " on ", CLOUD_ML_REGION: region };
       const resolved = withCloudModelDefaults(env);
       const covered = ["global", "us", "eu"].includes(region ?? "");
+      expect(resolved.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe(
+        covered ? "claude-opus-5-6" : undefined,
+      );
       expect(resolved.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe(
-        covered ? "claude-sonnet-5-5" : undefined,
+        covered ? "claude-sonnet-5-6" : undefined,
       );
       expect(resolved.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe(
         covered ? "claude-haiku-5-5" : undefined,
       );
-      expect(limitedClaudeFamilies(env)).toEqual(
-        covered ? [] : ["sonnet", "haiku"],
-      );
+      // Unpinned on any Vertex region, the opus and sonnet aliases send the
+      // picker models (Claude Code 2.1.354); the haiku alias sends 4.5.
+      expect(limitedClaudeFamilies(env)).toEqual(covered ? [] : ["haiku"]);
       expect(claudeFamilyModels(env)).toEqual(
-        covered
-          ? {}
-          : { sonnet: "claude-sonnet-4-5", haiku: "claude-haiku-4-5" },
+        covered ? {} : { haiku: "claude-haiku-4-5" },
       );
       expect(resolved.CLOUD_ML_REGION).toBe(region);
     });
@@ -215,13 +255,17 @@ describe("Claude cloud defaults", () => {
       const env = {
         CLAUDE_CODE_USE_VERTEX: "1",
         CLOUD_ML_REGION: base,
-        VERTEX_REGION_CLAUDE_5_5_SONNET: override,
+        VERTEX_REGION_CLAUDE_5_6_OPUS: override,
+        VERTEX_REGION_CLAUDE_5_6_SONNET: override,
         VERTEX_REGION_CLAUDE_HAIKU_5_5: override,
       };
       const resolved = withCloudModelDefaults(env);
       expect(resolved).toMatchObject(env);
+      expect(resolved.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe(
+        covered ? "claude-opus-5-6" : undefined,
+      );
       expect(resolved.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe(
-        covered ? "claude-sonnet-5-5" : undefined,
+        covered ? "claude-sonnet-5-6" : undefined,
       );
       expect(resolved.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe(
         covered ? "claude-haiku-5-5" : undefined,
@@ -233,11 +277,12 @@ describe("Claude cloud defaults", () => {
     const env = {
       CLAUDE_CODE_USE_VERTEX: "1",
       CLOUD_ML_REGION: "us-east5",
-      VERTEX_REGION_CLAUDE_5_5_SONNET: "global",
+      VERTEX_REGION_CLAUDE_5_6_SONNET: "global",
       VERTEX_REGION_CLAUDE_HAIKU_5_5: "us-east5",
     };
     const resolved = withCloudModelDefaults(env);
-    expect(resolved.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe("claude-sonnet-5-5");
+    expect(resolved.ANTHROPIC_DEFAULT_OPUS_MODEL).toBeUndefined();
+    expect(resolved.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe("claude-sonnet-5-6");
     expect(resolved.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBeUndefined();
     expect(limitedClaudeFamilies(env)).toEqual(["haiku"]);
     expect(claudeFamilyModels(env)).toEqual({ haiku: "claude-haiku-4-5" });
@@ -251,9 +296,13 @@ describe("Claude cloud defaults", () => {
       ANTHROPIC_DEFAULT_HAIKU_MODEL:
         "arn:aws:bedrock:us-east-1:1:application-inference-profile/x",
     };
-    expect(withCloudModelDefaults(env)).toEqual(env);
+    expect(withCloudModelDefaults(env)).toEqual({
+      ...env,
+      ANTHROPIC_DEFAULT_OPUS_MODEL: "us.anthropic.claude-opus-5-6",
+    });
     expect(limitedClaudeFamilies(env)).toEqual(["sonnet", "haiku"]);
     expect(claudeFamilyModels(env)).toEqual({
+      opus: "us.anthropic.claude-opus-5-6",
       sonnet: env.ANTHROPIC_DEFAULT_SONNET_MODEL.trim(),
       haiku: env.ANTHROPIC_DEFAULT_HAIKU_MODEL,
     });
@@ -270,6 +319,22 @@ describe("Claude cloud defaults", () => {
       ).toBe("eu.anthropic.claude-sonnet-5-5");
     });
   }
+
+  // An explicit opus pin to an older model is limited like any other family;
+  // a pin of the picker model is not.
+  it("judges an explicit opus pin by the model it names", () => {
+    for (const [pin, limited] of [
+      ["us.anthropic.claude-opus-4-6", true],
+      [" us.anthropic.claude-opus-5-6 ", false],
+    ] as const) {
+      const env = {
+        CLAUDE_CODE_USE_BEDROCK: "1",
+        AWS_REGION: "us-east-1",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: pin,
+      };
+      expect(limitedClaudeFamilies(env).includes("opus")).toBe(limited);
+    }
+  });
 
   it("does not inject into first-party or an explicit personal opt-out", () => {
     for (const value of [undefined, "0", "false", "off"]) {

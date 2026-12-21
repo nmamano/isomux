@@ -171,24 +171,37 @@ export type ClaudeModel = string;
 // Before a family repoint, check the bundled CLI's model metadata and context
 // resolver; bump @anthropic-ai/claude-agent-sdk if it cannot size the new model.
 // The CLI has a 200k base fallback, but native-1M metadata, [1m], and runtime
-// settings can override it. Fable 5.2 has native-1M metadata in SDK 0.3.322
-// (checked 2026-11-11; 0.3.319 does not know the id); a missing string in
+// settings can override it. Opus 5.6 and Sonnet 5.6 have native-1M metadata
+// in SDK 0.3.354 (checked 2026-12-21: the opus and sonnet aliases resolve to
+// them, and a signed-in turn reports a 1M window); a missing string in
 // sdk.mjs does not prove the model is unknown to the platform CLI binary.
 export const FAMILY_TO_MODEL: Record<ModelFamily, ClaudeModel> = {
-  opus: "claude-opus-5-5",
+  opus: "claude-opus-5-6",
   fable: "claude-fable-5-2",
-  sonnet: "claude-sonnet-5-5",
+  sonnet: "claude-sonnet-5-6",
   haiku: "claude-haiku-5-5",
 };
 
 // Update cloud defaults in the same change as FAMILY_TO_MODEL. See
 // internal-docs/model-discovery-design.md (model release rule).
-// Checked 2026-11-11 against Claude Code 2.1.322: Opus/Fable resolve to
-// 5.5/5.2 on both providers; recheck them on every release. Fable 5.2, read
-// 2026-11-11, has the same shape as 5.1: Bedrock lists only the us. geo
-// profile and global, Vertex lists global, us and eu. So Fable keeps no row.
+// Checked 2026-12-21 against Claude Code 2.1.354 (offline request captures):
+// the opus alias sends claude-opus-5-6 on Vertex and us.…opus-5-6 from US
+// regions, but eu.anthropic.claude-opus-5-5 from EU regions and
+// apac.anthropic.claude-opus-5-5 from every ap- region (AWS lists Opus 5.6
+// only in the us. geo profile). The opus row pins those same ids, so labels
+// and limits read the model that runs; ca- regions take the us. profile like
+// the other families (the CLI alone sends global there). Fable resolves to
+// 5.2 on both. Recheck aliases on every release. Fable 5.2, read 2026-11-11, has the same shape as
+// 5.1: Bedrock lists only the us. geo profile and global, Vertex lists
+// global, us and eu. So Fable keeps no row.
+// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-5-6.html
 // https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-fable-5-2.html
 // https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/partner-models/claude/fable-5-2
+// Sonnet 5.6, read 2026-12-21: Bedrock lists only the us. and in. geo
+// profiles and global, so the eu. and au. rows keep Sonnet 5.5 until AWS
+// lists 5.6 there; Vertex lists global, us and eu.
+// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-5-6.html
+// https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/partner-models/claude/sonnet-5-6
 // Model IDs and source regions, read 2026-10-10:
 // https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-5-5.html
 // https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-haiku-5-5.html
@@ -199,6 +212,11 @@ export const FAMILY_TO_MODEL: Record<ModelFamily, ClaudeModel> = {
 // cards' jp./au. profiles instead (no Sonnet geo profile in Japan).
 // Source regions below are per profile, checked against both model cards.
 // No global fallback: an unset pin must not change the office's geography.
+// cliDefault: the model the bare alias sends where no pin applies, per
+// provider (Claude Code 2.1.354, offline request captures 2026-12-21). On
+// Bedrock regions in no geo (global-only, us-gov) the alias goes through a
+// profile Isomux does not pin, so sonnet and haiku keep the conservative 4.5:
+// shown older and limited, never effort or Auto sent to a model without it.
 export const CLAUDE_BEDROCK_GEO_REGIONS = {
   us: [
     "us-east-1",
@@ -220,19 +238,46 @@ export const CLAUDE_BEDROCK_GEO_REGIONS = {
   ],
   au: ["ap-southeast-2", "ap-southeast-4"],
   jp: ["ap-northeast-1", "ap-northeast-3"],
+  in: ["ap-south-1", "ap-south-2"],
+  // The other ap- regions the model cards list; only Opus has a row here.
+  apac: [
+    "ap-east-2",
+    "ap-northeast-2",
+    "ap-southeast-1",
+    "ap-southeast-3",
+    "ap-southeast-5",
+    "ap-southeast-6",
+    "ap-southeast-7",
+  ],
 } as const;
 
 export const CLAUDE_CLOUD_MODEL_DEFAULTS = {
+  opus: {
+    bedrock: {
+      us: "us.anthropic.claude-opus-5-6",
+      eu: "eu.anthropic.claude-opus-5-5",
+      au: "apac.anthropic.claude-opus-5-5",
+      jp: "apac.anthropic.claude-opus-5-5",
+      in: "apac.anthropic.claude-opus-5-5",
+      apac: "apac.anthropic.claude-opus-5-5",
+    },
+    vertex: "claude-opus-5-6",
+    vertexRegionVariable: "VERTEX_REGION_CLAUDE_5_6_OPUS",
+    vertexRegions: ["global", "us", "eu"],
+    cliDefault: { bedrock: "claude-opus-5-6", vertex: "claude-opus-5-6" },
+    effortModel: "claude-opus-5",
+  },
   sonnet: {
     bedrock: {
-      us: "us.anthropic.claude-sonnet-5-5",
+      us: "us.anthropic.claude-sonnet-5-6",
+      in: "in.anthropic.claude-sonnet-5-6",
       eu: "eu.anthropic.claude-sonnet-5-5",
       au: "au.anthropic.claude-sonnet-5-5",
     },
-    vertex: "claude-sonnet-5-5",
-    vertexRegionVariable: "VERTEX_REGION_CLAUDE_5_5_SONNET",
+    vertex: "claude-sonnet-5-6",
+    vertexRegionVariable: "VERTEX_REGION_CLAUDE_5_6_SONNET",
     vertexRegions: ["global", "us", "eu"],
-    cliDefault: "claude-sonnet-4-5",
+    cliDefault: { bedrock: "claude-sonnet-4-5", vertex: "claude-sonnet-5-6" },
     effortModel: "claude-sonnet-5",
   },
   haiku: {
@@ -245,7 +290,7 @@ export const CLAUDE_CLOUD_MODEL_DEFAULTS = {
     vertex: "claude-haiku-5-5",
     vertexRegionVariable: "VERTEX_REGION_CLAUDE_HAIKU_5_5",
     vertexRegions: ["global", "us", "eu"],
-    cliDefault: "claude-haiku-4-5",
+    cliDefault: { bedrock: "claude-haiku-4-5", vertex: "claude-haiku-4-5" },
     effortModel: "claude-haiku-5-5",
   },
 } as const;
@@ -523,7 +568,7 @@ export function familyFromLegacyModel(model: string | undefined): ModelFamily {
 
 // Claude families that support the "max" effort level: the families whose
 // supportedModels() row lists "max" in supportedEffortLevels. Every family
-// does (SDK 0.3.322, 2026-11-11). Single source so the UI effort filters, the
+// does (SDK 0.3.354, 2026-12-21). Single source so the UI effort filters, the
 // backend's listModels metadata, and server-side validateEffort stay aligned.
 export function claudeFamilySupportsMaxEffort(
   family: string,
@@ -533,8 +578,8 @@ export function claudeFamilySupportsMaxEffort(
 }
 
 // Claude families that support effort levels: the families whose
-// supportedModels() row sets supportsEffort. Every family does (SDK 0.3.322,
-// 2026-11-11). For a family without it, the CLI drops the effort option and
+// supportedModels() row sets supportsEffort. Every family does (SDK 0.3.354,
+// 2026-12-21). For a family without it, the CLI drops the effort option and
 // sends no effort parameter.
 export function claudeFamilySupportsEffort(
   family: string,
@@ -584,8 +629,8 @@ export function selectSupportedEffort(
 
 // Claude families allowed to use Isomux's "auto" permission mode (the /resolve
 // auto-classifier). Gated for classifier reliability to the families whose
-// SDK model row reports supportsAutoMode: every family (SDK 0.3.322,
-// 2026-11-11).
+// SDK model row reports supportsAutoMode: every family (SDK 0.3.354,
+// 2026-12-21).
 export function claudeFamilySupportsAutoPermission(
   family: string,
   limited: readonly string[] = [],

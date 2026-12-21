@@ -188,6 +188,15 @@ export function withCloudModelDefaults(env: CloudEnv): CloudEnv {
   return result;
 }
 
+// The cloud a selected Claude cloud env runs on, as withCloudModelDefaults
+// reads it.
+function cloudOf(env: CloudEnv): "bedrock" | "vertex" {
+  return cloudFlag(env.CLAUDE_CODE_USE_BEDROCK) ? "bedrock" : "vertex";
+}
+
+// A family is limited when the model it runs, a pin or the CLI's own
+// default on that cloud, is older than the row's effort model: the same model
+// claudeFamilyModels shows.
 export function limitedClaudeFamilies(env: CloudEnv): string[] {
   if (!isClaudeCloudSelected(env)) return [];
   const effective = withCloudModelDefaults(env);
@@ -197,8 +206,10 @@ export function limitedClaudeFamilies(env: CloudEnv): string[] {
         !(
           effective[
             `ANTHROPIC_DEFAULT_${family.toUpperCase()}_MODEL`
-          ]?.toLowerCase() ?? ""
-        ).includes(row.effortModel),
+          ]?.trim() || row.cliDefault[cloudOf(env)]
+        )
+          .toLowerCase()
+          .includes(row.effortModel),
     )
     .map(([family]) => family);
 }
@@ -212,7 +223,7 @@ export function claudeFamilyModels(env: CloudEnv): ClaudeFamilyModels {
       family in CLAUDE_CLOUD_MODEL_DEFAULTS
         ? CLAUDE_CLOUD_MODEL_DEFAULTS[
             family as keyof typeof CLAUDE_CLOUD_MODEL_DEFAULTS
-          ].cliDefault
+          ].cliDefault[cloudOf(env)]
         : undefined;
     const model =
       effective[`ANTHROPIC_DEFAULT_${family.toUpperCase()}_MODEL`]?.trim() ||

@@ -14,7 +14,8 @@ const HOST_VARIABLES = [
   "AWS_DEFAULT_REGION",
   "ANTHROPIC_BEDROCK_REGION_PREFIX",
   "CLOUD_ML_REGION",
-  "VERTEX_REGION_CLAUDE_5_5_SONNET",
+  "VERTEX_REGION_CLAUDE_5_6_OPUS",
+  "VERTEX_REGION_CLAUDE_5_6_SONNET",
   "VERTEX_REGION_CLAUDE_HAIKU_5_5",
   "ANTHROPIC_SMALL_FAST_MODEL_AWS_REGION",
   "CLAUDE_CODE_USE_BEDROCK",
@@ -155,28 +156,22 @@ it("sends each member and each agent the families limited in its own env, again 
 
     morganSocket.messages.length = 0;
     memberSocket.messages.length = 0;
-    // A region with no current model: the CLI's defaults.
+    // A region with no current model: the CLI's defaults. On Vertex its
+    // sonnet alias sends the current Sonnet; its haiku alias sends 4.5.
     expect((await officeVertex("us-east5")).status).toBe(200);
     const vertexContext = await morganSocket.waitFor("session_context");
-    expect(limitedIn(vertexContext)).toEqual(["sonnet", "haiku"]);
-    expect(modelsIn(vertexContext)).toEqual({
-      sonnet: "claude-sonnet-4-5",
-      haiku: "claude-haiku-4-5",
-    });
+    expect(limitedIn(vertexContext)).toEqual(["haiku"]);
+    expect(modelsIn(vertexContext)).toEqual({ haiku: "claude-haiku-4-5" });
     expect(limitedIn(await memberSocket.waitFor("session_context"))).toEqual([
-      "sonnet",
       "haiku",
     ]);
-    expect(agentLimits(morganAgent)).toEqual(["sonnet", "haiku"]);
-    expect(agentLimits(memberAgent)).toEqual(["sonnet", "haiku"]);
+    expect(agentLimits(morganAgent)).toEqual(["haiku"]);
+    expect(agentLimits(memberAgent)).toEqual(["haiku"]);
     expect(agentUpdates(morganSocket.messages, memberAgent)).toHaveLength(1);
     // The stored Auto stays; the agent runs it as default.
     expect(srv.agentManager.getAgent(memberAgent)?.permissionMode).toBe("auto");
     expect(await reportedModes(memberAgent)).toEqual(["default", "default"]);
-    expect(agentModels(memberAgent)).toEqual({
-      sonnet: "claude-sonnet-4-5",
-      haiku: "claude-haiku-4-5",
-    });
+    expect(agentModels(memberAgent)).toEqual({ haiku: "claude-haiku-4-5" });
     expect(await reported(memberAgent, "model")).toEqual([
       "claude-haiku-4-5",
       "claude-haiku-4-5",
@@ -192,16 +187,16 @@ it("sends each member and each agent the families limited in its own env, again 
         })
       ).status,
     ).toBe(204);
-    expect(limitedIn(await memberSocket.waitFor("session_context"))).toEqual([
-      "sonnet",
-    ]);
+    expect(limitedIn(await memberSocket.waitFor("session_context"))).toEqual(
+      [],
+    );
     expect(
       morganSocket.messages.some(
         (message) => (message as { type?: string }).type === "session_context",
       ),
     ).toBe(false);
-    expect(agentLimits(memberAgent)).toEqual(["sonnet"]);
-    expect(agentLimits(morganAgent)).toEqual(["sonnet", "haiku"]);
+    expect(agentLimits(memberAgent)).toEqual([]);
+    expect(agentLimits(morganAgent)).toEqual(["haiku"]);
     expect(agentUpdates(morganSocket.messages, memberAgent)).toHaveLength(1);
     expect(agentUpdates(morganSocket.messages, morganAgent)).toEqual([]);
     expect(await reportedModes(memberAgent)).toEqual(["auto", "auto"]);

@@ -1159,8 +1159,8 @@ describe("agents.update REST (Phase 3d slice 7b)", () => {
     const ownerRecord = getUserByName(owner.username);
     if (!ownerRecord) throw new Error("seeded owner record missing");
     const r1 = srv.agentManager.getRooms()[0].id;
-    // The office runs on Vertex (task e1aabe70: the Model providers entry),
-    // in a region with no current model.
+    // The office runs on Bedrock (task e1aabe70: the Model providers entry),
+    // in a region with no current Sonnet, where Sonnet is limited.
     const env = await srv.http("/api/me/provider-accounts/claude/cloud", {
       method: "POST",
       rawSessionId: owner.rawSessionId,
@@ -1168,9 +1168,8 @@ describe("agents.update REST (Phase 3d slice 7b)", () => {
       body: JSON.stringify({
         scope: "office",
         entry: {
-          cloud: "vertex",
-          projectId: "proj-effort-1",
-          region: "us-east5",
+          cloud: "bedrock",
+          region: "sa-east-1",
           credential: { kind: "machine" },
         },
       }),
@@ -1712,8 +1711,8 @@ describe("agents.spawn REST: mode of an agent-spawned agent", () => {
   // Auto over would give a child on a family without Auto the Ask mode.
   it("an Auto spawner's child starts in bypass, also on a family without Auto", async () => {
     const { srv, owner, spawn } = await setup("claude", "auto");
-    // The office runs on Vertex (task e1aabe70: the Model providers entry),
-    // in a region with no current model.
+    // The office runs on Bedrock (task e1aabe70: the Model providers entry),
+    // in a region with no current Sonnet, where Sonnet is limited.
     const env = await srv.http("/api/me/provider-accounts/claude/cloud", {
       method: "POST",
       rawSessionId: owner.rawSessionId,
@@ -1721,9 +1720,8 @@ describe("agents.spawn REST: mode of an agent-spawned agent", () => {
       body: JSON.stringify({
         scope: "office",
         entry: {
-          cloud: "vertex",
-          projectId: "proj-effort-1",
-          region: "us-east5",
+          cloud: "bedrock",
+          region: "sa-east-1",
           credential: { kind: "machine" },
         },
       }),

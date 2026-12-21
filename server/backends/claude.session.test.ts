@@ -1733,12 +1733,26 @@ describe("tool-boundary delivery hook", () => {
 });
 
 describe("Claude cloud defaults at the SDK boundary", () => {
-  // One region the defaults cover and one they do not; the region table is
-  // claude-cloud-defaults.test.ts's.
-  for (const env of [
-    { CLAUDE_CODE_USE_BEDROCK: "1", AWS_REGION: "eu-west-1" },
-    { CLAUDE_CODE_USE_VERTEX: "1", CLOUD_ML_REGION: "us-east5" },
-  ] as Record<string, string>[]) {
+  // A region the defaults pin, one where the CLI's own sonnet is current
+  // (Vertex) and one where it is 4.5, a limited family (Bedrock in no geo);
+  // the region table is claude-cloud-defaults.test.ts's.
+  for (const [env, pin, limited] of [
+    [
+      { CLAUDE_CODE_USE_BEDROCK: "1", AWS_REGION: "eu-west-1" },
+      "eu.anthropic.claude-sonnet-5-5",
+      false,
+    ],
+    [
+      { CLAUDE_CODE_USE_VERTEX: "1", CLOUD_ML_REGION: "us-east5" },
+      undefined,
+      false,
+    ],
+    [
+      { CLAUDE_CODE_USE_BEDROCK: "1", AWS_REGION: "sa-east-1" },
+      undefined,
+      true,
+    ],
+  ] as [Record<string, string>, string | undefined, boolean][]) {
     it(`uses the same defaults for create, resume and titles in ${JSON.stringify(env)}`, async () => {
       const fake = new FakeSdkClient();
       const backend = createClaudeBackend(fake);
@@ -1754,20 +1768,18 @@ describe("Claude cloud defaults at the SDK boundary", () => {
       const created = backend.createSession(opts);
       const resumed = backend.resumeSession("cloud-defaults-session", opts);
       await backend.oneShotPrompt("Topic", opts);
-      const covered = env.AWS_REGION === "eu-west-1";
-      const expected = covered ? "eu.anthropic.claude-sonnet-5-5" : undefined;
       for (const call of [
         fake.createCalls[0].opts,
         fake.resumeCalls[0].opts,
         fake.oneShotCalls[0],
       ]) {
         expect(call.model).toBe("sonnet");
-        expect(call.env?.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe(expected);
+        expect(call.env?.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe(pin);
         expect(call.env).toMatchObject(env);
       }
       for (const call of [fake.createCalls[0].opts, fake.resumeCalls[0].opts]) {
-        expect(call.effort).toBe(covered ? "high" : undefined);
-        expect(call.permissionMode).toBe(covered ? "auto" : "default");
+        expect(call.effort).toBe(limited ? undefined : "high");
+        expect(call.permissionMode).toBe(limited ? "default" : "auto");
       }
       created.close();
       resumed.close();
@@ -1806,7 +1818,8 @@ describe("Claude cloud defaults at the SDK boundary", () => {
         expect(call.model).toBe("sonnet");
         expect(call.env).toEqual({
           ...env,
-          ANTHROPIC_DEFAULT_SONNET_MODEL: "us.anthropic.claude-sonnet-5-5",
+          ANTHROPIC_DEFAULT_OPUS_MODEL: "us.anthropic.claude-opus-5-6",
+          ANTHROPIC_DEFAULT_SONNET_MODEL: "us.anthropic.claude-sonnet-5-6",
           ANTHROPIC_DEFAULT_HAIKU_MODEL: "us.anthropic.claude-haiku-5-5",
           CLAUDE_CODE_ARTIFACT: "0",
         });

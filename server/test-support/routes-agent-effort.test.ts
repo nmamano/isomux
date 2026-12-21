@@ -240,9 +240,9 @@ describe("agents routes: a named effort the model does not list", () => {
 
   it("Claude reads the families limited in the owner's env", async () => {
     const { srv, owner, spawn, patch } = await setup();
-    // Vertex limits sonnet (no effort levels there) and not opus.
-    // The office runs on Vertex (task e1aabe70: the Model providers entry),
-    // in a region with no current model.
+    // Bedrock in a region in no geo limits sonnet (no effort levels there)
+    // and not opus. The office runs on Bedrock (task e1aabe70: the Model
+    // providers entry).
     const env = await srv.http("/api/me/provider-accounts/claude/cloud", {
       method: "POST",
       rawSessionId: owner.rawSessionId,
@@ -250,9 +250,8 @@ describe("agents routes: a named effort the model does not list", () => {
       body: JSON.stringify({
         scope: "office",
         entry: {
-          cloud: "vertex",
-          projectId: "proj-effort-1",
-          region: "us-east5",
+          cloud: "bedrock",
+          region: "sa-east-1",
           credential: { kind: "machine" },
         },
       }),
