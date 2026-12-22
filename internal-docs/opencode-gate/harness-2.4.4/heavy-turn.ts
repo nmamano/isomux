@@ -5,7 +5,7 @@
 // every 100 ms with Isomux's 2 s bound. Records only timings and counts.
 import { writeFileSync } from "node:fs"
 const H = `${import.meta.dir}/../harness-2.1.4`
-const { makeProfile, makeRepo, startServer, tapEvents, createSession, prompt, turnEnded, writeJson, GATE_ROOT, freePort } = await import(`${H}/common.ts`)
+const { versionOf, makeProfile, makeRepo, startServer, tapEvents, createSession, prompt, turnEnded, writeJson, GATE_ROOT, freePort } = await import(`${H}/common.ts`)
 let warm = true
 const STEPS = Number(process.env.STEPS ?? 12), DELTAS = Number(process.env.DELTAS ?? 4000), FILE_MB = Number(process.env.FILE_MB ?? 2), TURNS = Number(process.env.TURNS ?? 3)
 const port = await freePort()
@@ -36,7 +36,7 @@ Bun.serve({ hostname: "127.0.0.1", port, idleTimeout: 0,
   },
 })
 const out: any = { STEPS, DELTAS, FILE_MB, TURNS, versions: {} }
-for (const [name, bin] of [["2.2.7", process.env.GATE_V1_BIN!], ["2.4.4", process.env.GATE_V2_BIN!]]) {
+for (const [name, bin] of [[versionOf(process.env.GATE_V1_BIN!), process.env.GATE_V1_BIN!], [versionOf(process.env.GATE_V2_BIN!), process.env.GATE_V2_BIN!]]) {
   const dir = `${GATE_ROOT}/heavy-${name}-${Date.now()}`
   const p = makeProfile(dir); const repo = makeRepo(`${dir}/repo`)
   const line = "x".repeat(199) + "\n"; writeFileSync(`${repo}/small.txt`, "small\n")

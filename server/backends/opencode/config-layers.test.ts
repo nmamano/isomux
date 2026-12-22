@@ -149,6 +149,14 @@ const BASE = [
   // turns and commands Isomux does not show.
   rule("automation_create", "deny"),
   rule("automation_resume", "deny"),
+  // Since 2.6 a tool also changes a stored automation, and Code Mode's
+  // session tools start, prompt and interrupt any session of the shared
+  // server (task d4f350f0, evidence cross-session.json).
+  // MUTANT: one of these left out.
+  rule("automation_update", "deny"),
+  rule("opencode_session_create", "deny"),
+  rule("opencode_session_prompt", "deny"),
+  rule("opencode_session_interrupt", "deny"),
 ];
 // 2.1.4 takes the last matching rule; no action repeats here, so the order
 // of the list is free.

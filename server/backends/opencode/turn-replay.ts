@@ -60,11 +60,7 @@ export function finishedAfterInput(
 }
 
 // The terminal frame that a session's outcome stands for.
-export function outcomeFrame(
-  sessionId: string,
-  outcome: string,
-  rejected: boolean,
-): object {
+export function outcomeFrame(sessionId: string, outcome: string): object {
   if (outcome === "succeeded")
     return {
       type: "session.execution.succeeded",
@@ -73,7 +69,7 @@ export function outcomeFrame(
   if (outcome === "interrupted")
     return {
       type: "session.execution.interrupted",
-      data: { sessionID: sessionId, reason: rejected ? "shutdown" : "user" },
+      data: { sessionID: sessionId, reason: "user" },
     };
   return { type: "session.execution.failed", data: { sessionID: sessionId } };
 }

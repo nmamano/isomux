@@ -117,33 +117,31 @@ describe("autoHandoffTrigger", () => {
   });
 });
 
+// OpenCode 2's rule, the same in 2.4.4 and 2.6.6 (core/src/session/
+// compaction.ts, calculateCeiling and inputWindow): the window less 15%, and
+// less 16,000 at least when the window is 32,000 or more.
 describe("OpenCode compaction point", () => {
-  it("OpenCode: the context limit less the capped output limit", () => {
-    expect(
-      openCodeAutoCompactTokens({ context: 200_000, output: 10_000 }),
-    ).toBe(190_000);
-    // Output limits cap at 32k; a missing one counts as 32k.
-    expect(
-      openCodeAutoCompactTokens({ context: 200_000, output: 64_000 }),
-    ).toBe(168_000);
-    expect(openCodeAutoCompactTokens({ context: 200_000 })).toBe(168_000);
-  });
-
-  it("OpenCode: an input limit less a buffer of at most 20k", () => {
-    expect(
-      openCodeAutoCompactTokens({
-        context: 400_000,
-        input: 272_000,
-        output: 128_000,
-      }),
-    ).toBe(252_000);
-    expect(
-      openCodeAutoCompactTokens({
-        context: 400_000,
-        input: 272_000,
-        output: 8_000,
-      }),
-    ).toBe(264_000);
+  it.each([
+    ["Claude's window of 2.6.6", { context: 432_000 }, 367_200],
+    ["a 200k window", { context: 200_000 }, 170_000],
+    // MUTANT: 15% alone (85,000).
+    ["16k less, where 15% is smaller", { context: 100_000 }, 84_000],
+    ["16k less, from a 32k window", { context: 32_000 }, 16_000],
+    // MUTANT: 16k less at every size.
+    ["15% less, under a 32k window", { context: 31_999 }, 27_200],
+    [
+      "an input limit under the context limit",
+      { context: 400_000, input: 272_000 },
+      231_200,
+    ],
+    // MUTANT: the input limit wins whenever it is set.
+    [
+      "an input limit over the context limit",
+      { context: 200_000, input: 272_000 },
+      170_000,
+    ],
+  ] as const)("is %s", (_name, limits, point) => {
+    expect(openCodeAutoCompactTokens(limits)).toBe(point);
   });
 });
 

@@ -579,8 +579,8 @@ describe("OpenCode pinned transport", () => {
         { name: "Output", tokens: 79 },
         { name: "Reasoning", tokens: 0 },
       ],
-      // The catalog's 10k output limit: OpenCode compacts at context - 10k.
-      compactAtTokens: 190_000,
+      // OpenCode keeps 15% of the window free.
+      compactAtTokens: 170_000,
     });
   });
 
@@ -1361,9 +1361,18 @@ describe("OpenCode pinned transport", () => {
   // model mock: the mock tells the agent's first request, the child's, the
   // agent's request after the tool and the woken one apart, and records which
   // of the child's and the woken requests were cut.
+  const GRANDCHILD_TASK = "NESTED-TASK go";
   async function liveSubagentSession(
     name: string,
-    delays: { child: number; afterTool: number; woken: number },
+    // child "after the turn": each request of the child waits for the end of
+    // the agent's own turn. grandchild: how long the subagent works that the
+    // child starts with childTool (its prompt is GRANDCHILD_TASK).
+    delays: {
+      child: number | "after the turn";
+      afterTool: number;
+      woken: number;
+      grandchild?: number;
+    },
     // The child's first answer calls this tool, and its next one is text.
     childTool?: { name: string; args: Record<string, unknown> },
     // Who answers every request with childTool, without end (task
@@ -1381,6 +1390,11 @@ describe("OpenCode pinned transport", () => {
       agentRepeats: 0,
       woken: 0,
       wokenCut: 0,
+      // The subagent of the child, and the child woken by its report.
+      grandchild: 0,
+      grandchildCut: 0,
+      childWoken: 0,
+      childWokenCut: 0,
       // What the child's request after its tool carries, and the turn ends
       // shown when it came.
       childToolResults: [] as string[],
@@ -1428,14 +1442,33 @@ describe("OpenCode pinned transport", () => {
         );
         let delta: Record<string, unknown>;
         let finish = "stop";
-        if (userText.includes("background-result")) {
+        const ofChild = messages.some(
+          (m) =>
+            m.role === "user" && JSON.stringify(m.content).includes(CHILD_TASK),
+        );
+        if (userText.includes(GRANDCHILD_TASK)) {
+          seen.grandchild++;
+          await wait(
+            request,
+            delays.grandchild ?? 0,
+            () => seen.grandchildCut++,
+          );
+          delta = { content: "GRANDCHILD-OWN-TEXT" };
+        } else if (ofChild && userText.includes("background-result")) {
+          seen.childWoken++;
+          await wait(request, delays.woken, () => seen.childWokenCut++);
+          delta = { content: "CHILD-WOKE" };
+        } else if (userText.includes("background-result")) {
           seen.woken++;
           seen.wokenText = userText;
           await wait(request, delays.woken, () => seen.wokenCut++);
           delta = { content: "PARENT-WOKE" };
         } else if (userText.includes(CHILD_TASK)) {
           seen.child++;
-          await wait(request, delays.child, () => seen.childCut++);
+          if (delays.child === "after the turn") {
+            const deadline = Date.now() + 20_000;
+            while (ends() === 0 && Date.now() < deadline) await Bun.sleep(20);
+          } else await wait(request, delays.child, () => seen.childCut++);
           if (childTool && (!afterTool || repeat === "child")) {
             if (afterTool)
               for (const m of messages.slice(lastUser + 1))
@@ -1697,6 +1730,81 @@ describe("OpenCode pinned transport", () => {
     60_000,
   );
 
+  // Task d4f350f0: since 2.6.0 a subagent starts subagents of its own by
+  // default. Here the child's run ended and its subagent works. The Stop's
+  // cancel makes the subagent report to the child, which wakes and reports to
+  // the agent, which wakes too: each is cut at its start. The cases without a
+  // real server are in nested-subagents.test.ts.
+  it.skipIf(!LIVE)(
+    "a Stop ends a subagent's own subagent, wakes nobody, and the next message runs",
+    async () => {
+      const h = await liveSubagentSession(
+        "subagent-nested",
+        { child: 0, afterTool: 6_000, woken: 3_000, grandchild: 20_000 },
+        {
+          name: "subagent",
+          args: {
+            agent: "general",
+            description: "live nested helper",
+            prompt: GRANDCHILD_TASK,
+          },
+        },
+      );
+      void h.session.send(h.start);
+      await livePhase("nested subagent starts", async () => {
+        const deadline = Date.now() + 20_000;
+        while (
+          !(
+            h.seen.grandchild > 0 &&
+            h.shown().at(-1) === "background:live nested helper"
+          ) &&
+          Date.now() < deadline
+        )
+          await Bun.sleep(50);
+      });
+      // The conditions: the child's subagent works, the child is idle, and
+      // the agent's own turn is open.
+      expect(h.seen.grandchild, "the nested model request").toBeGreaterThan(0);
+      expect(h.shown().at(-1)).toBe("background:live nested helper");
+      expect(h.ends(), "the owned turn's end").toBe(0);
+      const before = h.shown().length;
+      await h.session.abort();
+      await livePhase("after the stop", async () => {
+        const deadline = Date.now() + 10_000;
+        while (
+          !(h.ends() > 0 && h.seen.grandchildCut > 0) &&
+          Date.now() < deadline
+        )
+          await Bun.sleep(10);
+      });
+      // At once: the reports are still on their way.
+      await h.session.send(h.next);
+      await livePhase("next message", async () => {
+        const deadline = Date.now() + 20_000;
+        while (h.ends() < 2 && Date.now() < deadline) await Bun.sleep(50);
+        // Longer than a woken request takes.
+        await Bun.sleep(4_000);
+      });
+      // MUTANT: the Stop reaches the agent's own subagents only.
+      expect(h.seen.grandchildCut, "nested requests cut").toBe(
+        h.seen.grandchild,
+      );
+      // MUTANT: only the agent's wakes are cut.
+      expect(h.seen.childWokenCut, "woken child's requests cut").toBe(
+        h.seen.childWoken,
+      );
+      // MUTANT: the message's execution is cut as a report's; or a report
+      // opens a turn after the Stop.
+      expect(h.shown().slice(before)).toEqual([
+        "background:none",
+        "end:interrupted",
+        "text:NEXT-ANSWER",
+        "end:completed",
+      ]);
+    },
+    60_000,
+  );
+
   // GitHub #95: a safety refusal inside a subagent. The child reads the cause
   // and goes on, the agent's turn is not cut, and the agent gets the child's
   // result. The refusal is the issue's: a search that reaches the secret
@@ -1772,7 +1880,9 @@ describe("OpenCode pinned transport", () => {
     async () => {
       const h = await liveSubagentSession(
         "subagent-repeat",
-        { child: 0, afterTool: 0, woken: 0 },
+        // The child outlives the agent's own turn, so its end wakes the agent
+        // for a second one.
+        { child: "after the turn", afterTool: 0, woken: 0 },
         repeated("bash"),
         "child",
       );

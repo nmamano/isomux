@@ -32,6 +32,7 @@ export interface FakeRequest {
   method: string;
   path: string;
   query: URLSearchParams;
+  headers: Headers;
   body: unknown;
 }
 
@@ -278,6 +279,7 @@ export function ourPluginRow(
 // the top layer, OPENCODE_CONFIG_CONTENT, is the one document without a path.
 export function configEntries(
   topLayer: Record<string, unknown> | null = {
+    update: "disable",
     agents: { "isomux-cron": { mode: "primary" } },
   },
 ): unknown[] {
@@ -959,6 +961,7 @@ export function fakeOpenCode(options: FakeOptions = {}) {
       method,
       path: url.pathname,
       query: url.searchParams,
+      headers: new Headers(init?.headers),
       body: bodyOf(init),
     });
     // PUT /api/experimental/session/:id/instructions/entries/:key

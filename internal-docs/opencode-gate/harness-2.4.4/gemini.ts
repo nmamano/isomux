@@ -1,10 +1,10 @@
 // Task be6635ff: why does the google provider send no request on 2.4.4 in
 // the supervisor's GEMINI_API_KEY case? Raw server, fake Google endpoint.
 const H = `${import.meta.dir}/../harness-2.1.4`
-const { makeProfile, makeRepo, startServer, tapEvents, createSession, GATE_ROOT, freePort } = await import(`${H}/common.ts`)
+const { versionOf, makeProfile, makeRepo, startServer, tapEvents, createSession, GATE_ROOT, freePort } = await import(`${H}/common.ts`)
 const port = await freePort(); const seen: string[] = []
 Bun.serve({ hostname: "127.0.0.1", port, fetch(req) { seen.push(new URL(req.url).pathname); return Response.json({ error: { code: 400, message: "probe", status: "INVALID_ARGUMENT" } }, { status: 400 }) } })
-for (const [name, bin] of [["2.2.7", process.env.GATE_V1_BIN!], ["2.4.4", process.env.GATE_V2_BIN!]]) {
+for (const [name, bin] of [[versionOf(process.env.GATE_V1_BIN!), process.env.GATE_V1_BIN!], [versionOf(process.env.GATE_V2_BIN!), process.env.GATE_V2_BIN!]]) {
   seen.length = 0
   const dir = `${GATE_ROOT}/gemini-${name}-${Date.now()}`; const p = makeProfile(dir); const repo = makeRepo(`${dir}/repo`)
   const s = await startServer(p, { bin, config: { providers: { google: { settings: { baseURL: `http://127.0.0.1:${port}/v1beta` } } }, update: "disable" }, env: { GEMINI_API_KEY: "gem-probe-key" } })

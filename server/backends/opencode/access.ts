@@ -4,7 +4,7 @@
 // own profile. It runs as one of four Isomux agents whose rules deny every
 // tool and allow the stop's tools by exact name; the session gets the same
 // list at create and at every agent switch. The safety plugin refuses any
-// tool call not in the session's exact list. Measured on OpenCode 2.4.4; a
+// tool call not in the session's exact list. Measured on OpenCode 2.6.6; a
 // new version runs these stops only after a new probe
 // (server/backends/opencode-access.live.test.ts).
 
@@ -32,7 +32,7 @@ export {
 import { OPENCODE_OFFICE_MCP_SERVER } from "./stop-rules.ts";
 
 // The OpenCode version the probe ran on. OPENCODE_CLI_VERSION must equal it.
-export const OPENCODE_BELOW_STANDARD_PROVEN_VERSION = "2.4.4";
+export const OPENCODE_BELOW_STANDARD_PROVEN_VERSION = "2.6.6";
 
 // The variables the limited server starts with on top of the member's
 // launch env. 2.1.4 reads them once, at boot: per server, never per folder.
@@ -155,15 +155,23 @@ function configLayers(body: unknown): ConfigLayer[] | null {
 }
 
 // The keys of the OpenCode Console's config layer: with OPENCODE_API_KEY set,
-// 2.2.5 fetches the Console's config a moment after the start and loads it
-// as a document without a path (core/src/config/integration.ts, Remote:
-// providers, remote MCP servers, policies, web search; no plugin and no
-// local command).
+// 2.6.6 fetches the Console's config a moment after the start and loads it
+// as a document without a path (core/src/config/integration.ts, Remote; no
+// plugin and no local command). A well-known document has no path either.
+// Both load before Isomux's document (core/src/config.ts), whose rules start
+// with deny *, so an agent block or a default agent here grants nothing.
 const CONSOLE_LAYER_KEYS = new Set([
   "providers",
   "mcp",
   "policies",
   "websearch",
+  "model",
+  "default_agent",
+  "compaction",
+  "tool_output",
+  "media",
+  "warming",
+  "agents",
 ]);
 
 function consoleLayer(layer: ConfigLayer): boolean {

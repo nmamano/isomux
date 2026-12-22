@@ -36,6 +36,7 @@ import {
 } from "./access.ts";
 import { openCodeProfilePaths } from "./profile-paths.ts";
 import { OPENCODE_CLI_VERSION } from "./runtime.ts";
+import { openCodeDefaultConfig } from "./supervisor.ts";
 
 const BELOW = ["chat", "office", "folder", "web"] as const;
 
@@ -350,7 +351,10 @@ describe("openCodeConfigLayersRefusal", () => {
   const ISOMUX_FILE = `${PROFILE}/opencode.json`;
   const isomuxDoc = {
     type: "document",
-    info: { agents: { "isomux-cron": { mode: "primary" } } },
+    info: {
+      update: "disable",
+      agents: { "isomux-cron": { mode: "primary" } },
+    },
   };
   const isomuxFile = { type: "document", path: ISOMUX_FILE, info: {} };
   const memberLayers = [
@@ -424,7 +428,7 @@ describe("openCodeConfigLayersRefusal", () => {
         "a second document without a path",
         [
           ...memberLayers,
-          { type: "document", info: { agents: {} } },
+          { type: "document", info: { permissions: [] } },
           isomuxDoc,
         ],
         MEMBER,
@@ -480,6 +484,8 @@ describe("openCodeConfigLayersRefusal", () => {
 // 2.2.5 with OPENCODE_API_KEY set layers the OpenCode Console's config as a
 // second document without a path (core/src/config/integration.ts: providers,
 // mcp, policies and websearch only), some seconds after the server starts.
+// 2.6 adds the default model and agent, agents, compaction, tool output,
+// media and warming (task d4f350f0).
 // The fixture is that layer as a 2.2.5 server sent it (2026-11-03, the org
 // id replaced).
 describe("openCodeConfigLayersRefusal and the OpenCode Console layer", () => {
@@ -494,7 +500,10 @@ describe("openCodeConfigLayersRefusal and the OpenCode Console layer", () => {
   const isomuxFile = { type: "document", path: ISOMUX_FILE, info: {} };
   const isomuxDoc = {
     type: "document",
-    info: { agents: { "isomux-cron": { mode: "primary" } } },
+    info: {
+      update: "disable",
+      agents: { "isomux-cron": { mode: "primary" } },
+    },
   };
   const memberDir = { type: "directory", path: MEMBER };
   const refusal = (body: unknown[]) =>
@@ -520,16 +529,44 @@ describe("openCodeConfigLayersRefusal and the OpenCode Console layer", () => {
         mcp: { servers: { docs: { type: "remote", url: "https://x" } } },
         policies: [{ action: "tool.use", resource: "shell:*", effect: "deny" }],
         websearch: { provider: "opencode" },
+        model: { providerID: "opencode", modelID: "x" },
+        default_agent: "build",
+        compaction: { auto: true },
+        tool_output: { max_lines: 100 },
+        media: { max_images: 4 },
+        warming: true,
+        agents: { build: { system: "Be brief." } },
       },
     };
     expect(refusal([full, memberDir, isomuxFile, isomuxDoc])).toBeNull();
+    // Each key alone, so the refusal cases below fail for their own key.
+    for (const [key, value] of Object.entries(full.info))
+      expect({
+        key,
+        refusal: refusal([
+          { type: "document", info: { [key]: value } },
+          memberDir,
+          isomuxFile,
+          isomuxDoc,
+        ]),
+      }).toEqual({ key, refusal: null });
+  });
+
+  // The real config Isomux sends, not the stand-in of the other cases.
+  it("counts Isomux's own config as Isomux's document, not as a Console layer", () => {
+    const real = { type: "document", info: openCodeDefaultConfig() };
+    // MUTANT: every key of Isomux's config is a Console key, so its document
+    // is skipped and the turn is refused, or a second one passes.
+    expect(refusal([consoleLayer, memberDir, isomuxFile, real])).toBeNull();
+    expect(typeof refusal([memberDir, isomuxFile, real, real])).toBe("string");
   });
 
   it("refuses a layer without a path that holds any other key, and a Console layer in place of Isomux's", () => {
     const cases: [string, unknown[]][] = [
       ...[
         "plugins",
-        "agents",
+        "commands",
+        "shell",
         "permissions",
         "instructions",
         "a_future_key",

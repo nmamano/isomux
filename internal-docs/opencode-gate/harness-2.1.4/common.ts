@@ -10,6 +10,9 @@ export const V2_BIN =
   process.env.GATE_V2_BIN ?? `${GATE_ROOT}/oc2/node_modules/@opencode/cli-linux-x64/bin/opencode`
 export const V1_BIN =
   process.env.GATE_V1_BIN ?? join(import.meta.dir, "../../../node_modules/opencode-linux-x64/bin/opencode")
+// A run's label: the version the binary itself names, so a later re-run with
+// other binaries does not carry the versions of the run a script was made for.
+export const versionOf = (bin: string): string => Bun.spawnSync([bin, "--version"]).stdout.toString().trim().split(" v").pop()!
 export const MOCK = join(import.meta.dir, "mock-openai.ts")
 export const HARNESS = import.meta.dir
 

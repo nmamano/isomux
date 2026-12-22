@@ -1,12 +1,13 @@
 # OpenCode third-backend scope
 
-Status: OC1 backend shipped; OpenCode 2 (`@opencode/cli` 2.4.4) since the cut-over\
+Status: OC1 backend shipped; OpenCode 2 (`@opencode/cli` 2.6.6) since the cut-over\
 Research date: 2026-08-26  
 OpenCode 2 review: 2026-08-27  
 OpenCode 2.1.4 gate: 2026-10-25\
 OpenCode 2.2.5 re-run: 2026-11-03\
 OpenCode 2.2.7 re-run: 2026-11-25\
-OpenCode 2.4.4 re-run: 2026-12-03
+OpenCode 2.4.4 re-run: 2026-12-03\
+OpenCode 2.6.6 re-run: 2026-12-21
 
 ## Decision summary
 
@@ -173,7 +174,7 @@ fails, stop. Do not fall back to several processes sharing one profile.
 | `tool_result` | tool part entering completed/error | Preserve output, attachments, duration, and error state. Emit once per terminal state. |
 | `approval_request` | `permission.asked` | Use the permission request ID. Map Allow once and Deny directly. Do not offer a wider choice unless its scope is proven session-only. |
 | `turn_completed` | final step plus session idle/error | Emit exactly once per Isomux send, and once per execution OpenCode runs on its own (the wake when background work ends, after a `turn_started`). Include step tokens and cost. Ordering and deduplication are spike requirements. |
-| `background_tasks` | `experimental.job.updated`, subagent sessions, background shells | The background work of the agent's session and its subagents (2.4.4). |
+| `background_tasks` | `experimental.job.updated`, subagent sessions, background shells | The background work of the agent's session and its subagents. |
 | `usage_update` | message/step token fields | Optional in v1; completion usage is sufficient if live totals are not reliable. |
 | `compacted` | `session.compaction.ended` | Emit one visible compaction event. |
 | `error` | `session.error` or typed assistant error | Preserve a safe provider error for classification and redact secrets. |

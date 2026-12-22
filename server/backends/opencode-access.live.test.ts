@@ -77,6 +77,13 @@ interface Seen {
 }
 let requests: Seen[] = [];
 let plan: Array<{ name: string; args: Record<string, unknown> }> = [];
+// The calls of a subagent whose task holds SUBAGENT_TASK. While `end` is
+// open, the agent's last answer waits for the subagent's.
+const SUBAGENT_TASK = "SUBAGENT-TASK-D4";
+let subagentPlan: {
+  calls: typeof plan;
+  end: PromiseWithResolvers<void>;
+} | null = null;
 let officeCalls: string[] = [];
 let plantedMcpHits = 0;
 
@@ -107,7 +114,19 @@ async function provider(req: Request): Promise<Response> {
   const step = messages
     .slice(lastUser + 1)
     .filter((m) => m.role === "assistant").length;
-  const call = plan[step];
+  const asked = JSON.stringify(messages[lastUser]?.content ?? "");
+  const inSubagent = asked.includes(SUBAGENT_TASK);
+  const call = inSubagent
+    ? subagentPlan?.calls[step]
+    : asked.includes("background-result")
+      ? undefined
+      : plan[step];
+  if (!call && subagentPlan) {
+    if (inSubagent) subagentPlan.end.resolve();
+    // Not the title request: it offers no tools.
+    else if ((body.tools ?? []).length > 0)
+      await Promise.race([subagentPlan.end.promise, Bun.sleep(30_000)]);
+  }
   const base = {
     id: `c${requests.length}`,
     object: "chat.completion.chunk",
@@ -723,6 +742,12 @@ describe.skipIf(!LIVE)("OpenCode automations, live", () => {
             resource: "*",
             effect: "allow",
           },
+          ...[
+            "automation_update",
+            "opencode_session_create",
+            "opencode_session_prompt",
+            "opencode_session_interrupt",
+          ].map((action) => ({ action, resource: "*", effect: "allow" })),
         ],
       }),
     );
@@ -795,6 +820,88 @@ describe.skipIf(!LIVE)("OpenCode automations, live", () => {
     expect(catalog).not.toContain(quoted("create"));
     // MUTANT: no deny rule for automation_resume.
     expect(catalog).not.toContain(quoted("resume"));
+  }, 120_000);
+
+  // Task d4f350f0: since 2.6 Code Mode also starts, prompts and interrupts
+  // any session of the shared server, another agent's too
+  // (tools.opencode.session, evidence cross-session.json), and changes a
+  // stored automation. Isomux shows none of it.
+  it("takes the session tools and automation_update away, from the agent and its subagent", async () => {
+    const session = backend.createSession({
+      agentId: `opencode-live-sessions-${process.pid}`,
+      cwd,
+      systemPrompt: "Isomux live test.",
+      modelFamily: GATE,
+      effort: "high",
+      // The interactive bypass agent may start subagents.
+      permissionMode: "bypassPermissions",
+      interactive: true,
+      environmentKey: key,
+      environmentRevision: "rev",
+      env: { OPENCODE_CONFIG_DIR: dir },
+    });
+    const PROMPTED = "PROMPTED-BY-A-TOOL-D4";
+    const calls = [
+      {
+        name: "execute",
+        args: {
+          code: 'return "names: " + [...Object.keys(tools.opencode.session).map((n) => "session." + n), ...Object.keys(tools.automation).map((n) => "automation." + n)].sort().join(" ")',
+        },
+      },
+      {
+        name: "execute",
+        args: {
+          code: `return "made: " + JSON.stringify(await tools.opencode.session.create({ prompt: ${JSON.stringify(PROMPTED)} }))`,
+        },
+      },
+    ];
+    subagentPlan = { calls, end: Promise.withResolvers<void>() };
+    let result: Awaited<ReturnType<typeof turn>>;
+    try {
+      result = await turn(session, [
+        ...calls,
+        {
+          name: "subagent",
+          args: {
+            agent: "general",
+            description: "live helper",
+            prompt: SUBAGENT_TASK,
+          },
+        },
+      ]);
+    } finally {
+      subagentPlan = null;
+    }
+    const { events, seen } = result;
+    expect(completed(events)).toBe(true);
+    const own = (inSubagent: boolean) =>
+      outputs(
+        seen.filter((s) => s.text.includes(SUBAGENT_TASK) === inSubagent),
+      ).slice(0, calls.length);
+    for (const [who, inSubagent] of [
+      ["the agent", false],
+      ["its subagent", true],
+    ] as const) {
+      const [names, made] = own(inSubagent);
+      // The condition: Code Mode runs, and both namespaces are there.
+      expect(names, who).toContain("session.rename");
+      expect(names, who).toContain("automation.list");
+      // MUTANT: one of the deny rules left out, or a rule that a subagent
+      // does not get.
+      for (const tool of [
+        "session.create",
+        "session.prompt",
+        "session.interrupt",
+        "automation.update",
+        "automation.create",
+      ])
+        expect(names, `${who}: ${tool}`).not.toContain(tool);
+      expect(made, who).not.toContain("made: ");
+    }
+    expect(
+      seen.some((s) => s.text.includes(PROMPTED) && !s.text.includes("made")),
+      "a session that a tool started",
+    ).toBe(false);
   }, 120_000);
 });
 

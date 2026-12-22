@@ -2900,7 +2900,6 @@ describe("OpenCode 2 model catalog (E4a)", () => {
     expect(byId.get("gate/gate-model")).toMatchObject({
       contextLimit: 262_144,
       inputLimit: 200_000,
-      outputLimit: 65_536,
       supportedEfforts: EFFORT_LEVELS.filter(({ level }) =>
         ["low", "high", "none"].includes(level),
       ).map(({ level }) => ({ level })),

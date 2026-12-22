@@ -2,9 +2,9 @@
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 const H = `${import.meta.dir}/../harness-2.1.4`
-const { makeProfile, makeRepo, startServer, GATE_ROOT } = await import(`${H}/common.ts`)
+const { versionOf, makeProfile, makeRepo, startServer, GATE_ROOT } = await import(`${H}/common.ts`)
 const out: any = {}
-for (const [name, bin] of [["2.1.4", process.env.GATE_V1_BIN], ["2.2.5", process.env.GATE_V2_BIN]] as const) {
+for (const [name, bin] of [[versionOf(process.env.GATE_V1_BIN!), process.env.GATE_V1_BIN], [versionOf(process.env.GATE_V2_BIN!), process.env.GATE_V2_BIN]] as const) {
   for (const flag of [false, true]) {
     const root = `${GATE_ROOT}/run/skills-${name}-${flag}-${Date.now()}`
     const p = makeProfile(root)

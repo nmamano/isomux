@@ -1,0 +1,47 @@
+{
+  "date": "2026-10-25",
+  "probe": "sp-p6-ptykill",
+  "runDir": "/tmp/t-d4f350f0/gate/run/sp-p6k-1797915122327",
+  "terminalCreate": 200,
+  "serverPid": 1260838,
+  "before": [
+    {
+      "pid": 1261099,
+      "comm": "opencode-pty",
+      "ppid": 1260838,
+      "ticks": "110827456"
+    },
+    {
+      "pid": 1261123,
+      "comm": "sh",
+      "ppid": 1261099,
+      "ticks": "110827466"
+    }
+  ],
+  "afterServerSigkill": [
+    {
+      "pid": 1261099,
+      "comm": "opencode-pty",
+      "ppid": 1260838,
+      "alive": false,
+      "ppidNowComm": null
+    },
+    {
+      "pid": 1261123,
+      "comm": "sh",
+      "ppid": 1261099,
+      "alive": false,
+      "ppidNowComm": null
+    }
+  ],
+  "cleaned": [
+    {
+      "pid": 1261099,
+      "aliveAfterOurKill": false
+    },
+    {
+      "pid": 1261123,
+      "aliveAfterOurKill": false
+    }
+  ]
+}

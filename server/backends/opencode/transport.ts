@@ -82,8 +82,16 @@ import {
   type DiscoveredOpenCodeModel,
   type OpenCodeDeadlineScheduler,
 } from "./catalog.ts";
-import { asRecord, listData, numberField, stringField } from "./records.ts";
+import {
+  asRecord,
+  frameSession,
+  listData,
+  numberField,
+  parseSseChunk,
+  stringField,
+} from "./records.ts";
 import { allowTokens, stepModelCall } from "./step-tokens.ts";
+import { releaseFollowedStops, StoppedSubagents } from "./stopped-subagents.ts";
 import {
   armFromMessages,
   finishedAfterInput,
@@ -106,9 +114,9 @@ export {
 
 // The OpenCode 2 transport (task e47be82a): the /api routes and the
 // /api/event frames of @opencode/cli 2.1.4, as recorded on 2026-10-25 in
-// fixtures/v2 and internal-docs/opencode-gate/report-2.1.4.md. 2.2.5, 2.2.7 and
-// the pinned 2.4.4 passed the same live tests (report-2.2.5.md,
-// report-2.2.7.md, report-2.4.4.md).
+// fixtures/v2 and internal-docs/opencode-gate/report-2.1.4.md. 2.2.5, 2.2.7,
+// 2.4.4 and the pinned 2.6.6 passed the same live tests (report-<version>.md
+// there).
 
 export const OPENCODE_PERMISSION_ID_WARNING =
   "Isomux stopped this turn: OpenCode asked to use a tool but sent no id " +
@@ -181,10 +189,6 @@ export const OPENCODE_WAKE_WAIT_MS = 30_000;
 // most OPENCODE_WATCH_RETRIES times in a row.
 const OPENCODE_WATCH_RETRY_MS = 1_000;
 const OPENCODE_WATCH_RETRIES = 3;
-// How long a stop waits for the wake that each cancelled subagent's report
-// starts (stopChildren).
-const OPENCODE_CANCEL_WAKE_WAIT_MS = 5_000;
-
 // The instruction entry that carries the agent's system prompt. 2.1.4 puts
 // it in the system message as <context key="isomux">, and a changed value
 // reaches the model at the next step as an update (2026-10-25). 2.1.4 takes
@@ -457,11 +461,11 @@ export interface TurnInput {
     | { kind: "terminal"; frame: Record<string, unknown> }
   >;
   // Isomux rejected a request of the turn's own session without a message.
-  // 2.1.4 then ends the busy period as interrupted/shutdown (T3), which a
-  // member's Deny on 1.18.35 ended as completed (2026-10-25).
+  // 2.6.6 then ends the busy period as interrupted/user (2.4.4: /shutdown,
+  // T3), which a member's Deny on 1.18.35 ended as completed (2026-10-25).
   rejected: boolean;
   // Those rejects still in flight. Each sets rejected once OpenCode takes
-  // it, and the shutdown frame can come before the reply's answer.
+  // it, and the interrupted frame can come before the reply's answer.
   rejecting: Array<Promise<void>>;
   // Wakes the loop when the id arrives, to decide the early frames.
   onId?: () => void;
@@ -564,16 +568,23 @@ export class OpenCodeTransport {
   private sessionSink: EventSink | null = null;
   // The background work of the agent's session and its subagents, as the
   // desk lists it: agent:<child session>, command:<shell id>, job:<job id>.
-  // 2.4.4 runs every subagent in the background, and the end of any of this
-  // work wakes the agent's session (task be6635ff).
+  // Since 2.4.4 every subagent runs in the background, and the end of any of
+  // this work wakes the agent's session (task be6635ff).
   private background = new Map<string, ReportedBackgroundTask>();
-  // A subagent's job id, by child session: a stop cancels the job.
+  // A subagent's running job, by child session: a stop cancels the job. A
+  // subagent that a report woke runs with no job.
   private childJobs = new Map<string, string>();
+  // A subagent's parent session: 2.6.6 lets a subagent start its own, and
+  // the end of one wakes its parent (task d4f350f0).
+  private childParents = new Map<string, string>();
+  // A subagent's label by its entry's key, for when it runs again.
+  private childLabels = new Map<string, string>();
+  // Subagents on the list because the end of one of theirs wakes them, until
+  // they start: the wait that takes one off when it does not.
+  private childWakes = new Map<string, unknown>();
   // Entries whose label is the fallback: no title or description yet.
   private fallbackLabels = new Set<string>();
-  // Subagents a stop ended: a late frame or job row of theirs does not put
-  // them back on the list. A later subagent call that names one reopens it.
-  private stoppedChildren = new Set<string>();
+  private readonly stoppedSubagents: StoppedSubagents;
   // A turn ended while subagents run on: its lease turn and its authority
   // binding stay until the last one ends, as on 2.2.7, where the child ran
   // inside the turn (releaseChildHold).
@@ -586,9 +597,6 @@ export class OpenCodeTransport {
   // A turn of OpenCode's own, from the start of the execution Isomux did not
   // send to its end.
   private engineTurnRun: Promise<void> | null = null;
-  // Stops of subagents whose wake is still to come (stopChildren): the read
-  // between turns makes no turn of an execution that starts meanwhile.
-  private stoppingChildren = 0;
   // The shells the open turn's tools moved to the background, or that ended
   // with their tool. A stop does not remove them.
   private keptShells = new Set<string>();
@@ -642,6 +650,11 @@ export class OpenCodeTransport {
     this.eventStreamDeadlineMs =
       options.eventStreamDeadlineMs ?? OPENCODE_EVENT_STREAM_DEADLINE_MS;
     this.deadlineScheduler = options.deadlineScheduler ?? realDeadlineScheduler;
+    this.stoppedSubagents = new StoppedSubagents(
+      (path, init) => this.request(path, init),
+      this.deadlineScheduler,
+      this.eventStreamDeadlineMs,
+    );
     this.safetyCheck = options.safetyCheck;
     this.limited = options.limited;
     this.prepare = options.prepare;
@@ -661,7 +674,6 @@ export class OpenCodeTransport {
   async getModelLimits(): Promise<{
     context: number;
     input?: number;
-    output?: number;
   } | null> {
     const models = await this.outsideTurn(() => this.catalog().catch(() => []));
     const model = models.find((entry) => entry.id === this.model);
@@ -669,7 +681,6 @@ export class OpenCodeTransport {
     return {
       context: model.contextLimit,
       ...(model.inputLimit !== undefined ? { input: model.inputLimit } : {}),
-      ...(model.outputLimit !== undefined ? { output: model.outputLimit } : {}),
     };
   }
 
@@ -1387,6 +1398,8 @@ export class OpenCodeTransport {
           }),
         });
         if (stale()) return;
+        await releaseFollowedStops(sessionId);
+        if (stale()) return;
         if (this.abortRequested) {
           emitHere({ kind: "turn_completed", status: "interrupted" });
           return;
@@ -1947,32 +1960,19 @@ export class OpenCodeTransport {
   }
 
   private liveChildren(): string[] {
-    return [...this.background.keys()].flatMap((key) =>
-      key.startsWith("agent:") ? [key.slice("agent:".length)] : [],
-    );
+    return [...this.background.keys()].flatMap((key) => childOf(key) ?? []);
   }
 
-  // A stop cancels each background subagent's job; a child whose job this
-  // transport never saw gets an interrupt of its session. Background shells
-  // stay (task 1c6c1b25); their end shows as a turn of OpenCode's own.
-  // OpenCode still reports each cancel to the agent's session, and the
-  // report wakes it (2.4.4, evidence subagent-cancel.json): that execution
-  // is interrupted at its start and shows no turn. Errors are dropped, as
-  // for the stop.
+  // Background shells stay (task 1c6c1b25); their end shows as a turn of
+  // OpenCode's own.
   private async stopChildren(children: string[]): Promise<void> {
-    const sessionId = this.sessionId;
-    if (children.length === 0 || !sessionId) return;
-    await this.stopCancelWakes(sessionId, new Set(children));
-    await Promise.all(
-      children.map((child) => {
-        const job = this.childJobs.get(child);
-        return this.request(
-          job
-            ? `/api/experimental/job/${encodeURIComponent(job)}/cancel`
-            : `/api/session/${encodeURIComponent(child)}/interrupt`,
-          { method: "POST" },
-        ).catch(() => undefined);
-      }),
+    if (children.length === 0 || !this.sessionId) return;
+    const parents = children.flatMap((child) => this.parentsOf(child));
+    await this.stoppedSubagents.stop(
+      this.sessionId,
+      children,
+      parents,
+      this.childJobs,
     );
   }
 
@@ -1980,11 +1980,24 @@ export class OpenCodeTransport {
   // is waited for.
   private takeLiveChildren(): string[] {
     const children = this.liveChildren();
-    for (const child of children) {
-      this.stoppedChildren.add(child);
-      this.endBackground(`agent:${child}`, false);
-    }
+    this.stoppedSubagents.add(
+      children.flatMap((child) => [child, ...this.parentsOf(child)]),
+    );
+    for (const child of children) this.dropBackground(`agent:${child}`);
+    this.reportBackground();
+    this.releaseChildHold();
     return children;
+  }
+
+  // The subagents between a subagent and the agent's session, nearest first.
+  private parentsOf(child: string): string[] {
+    const parents: string[] = [];
+    let parent = this.childParents.get(child);
+    while (parent && parent !== this.sessionId && !parents.includes(parent)) {
+      parents.push(parent);
+      parent = this.childParents.get(parent);
+    }
+    return parents;
   }
 
   // The last subagent ended after its turn: the turn's lease turn and
@@ -2002,86 +2015,17 @@ export class OpenCodeTransport {
     this.lease?.endTurn();
   }
 
-  // Reads the stream from before the cancels until each cancelled child's
-  // report and the execution it wakes are seen, or for at most
-  // OPENCODE_CANCEL_WAKE_WAIT_MS, and interrupts that execution. Resolves
-  // once the stream is open (or could not open); the read goes on alone.
-  private stopCancelWakes(
-    sessionId: string,
-    children: Set<string>,
-  ): Promise<void> {
-    this.stoppingChildren++;
-    const bounded = new AbortController();
-    const timer = this.deadlineScheduler.setTimeout(
-      () => bounded.abort(),
-      OPENCODE_CANCEL_WAKE_WAIT_MS,
-    );
-    const open = Promise.withResolvers<void>();
-    void (async () => {
-      try {
-        const response = await this.request("/api/event", {
-          signal: bounded.signal,
-        });
-        open.resolve();
-        if (!response.body) return;
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = "";
-        let wake = false;
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) return;
-          buffer =
-            `${buffer}${decoder.decode(value, { stream: true })}`.replaceAll(
-              "\r\n",
-              "\n",
-            );
-          let boundary: number;
-          while ((boundary = buffer.indexOf("\n\n")) >= 0) {
-            const frame = parseSseChunk(buffer.slice(0, boundary));
-            buffer = buffer.slice(boundary + 2);
-            if (!frame || frameSession(frame) !== sessionId) continue;
-            const data = asRecord(frame.data);
-            if (frame.type === "session.inbox.enqueued") {
-              const item = asRecord(data.item);
-              const metadata = asRecord(asRecord(item.payload).metadata);
-              const child = stringField(metadata, "childID");
-              if (
-                item.type === "synthetic" &&
-                metadata.source === "subagent" &&
-                child &&
-                children.delete(child)
-              )
-                wake = true;
-            } else if (frame.type === "session.execution.started" && wake) {
-              wake = false;
-              void this.request(
-                `/api/session/${encodeURIComponent(sessionId)}/interrupt`,
-                { method: "POST" },
-              ).catch(() => undefined);
-            }
-            if (children.size === 0 && !wake) return;
-          }
-        }
-      } catch {
-        // Bounded: the wait ends, or the server is gone.
-      } finally {
-        open.resolve();
-        this.deadlineScheduler.clearTimeout(timer);
-        bounded.abort();
-        this.stoppingChildren--;
-      }
-    })();
-    return open.promise;
-  }
-
   private addBackground(key: string, task: ReportedBackgroundTask): void {
+    if (this.stoppedSubagents.has(childOf(key) ?? "")) return;
     const known = this.background.get(key);
+    if (!task.label) task = { ...task, label: this.childLabels.get(key) ?? "" };
     // A label read later replaces only the fallback of an entry that had
     // none.
     if (known && (!this.fallbackLabels.has(key) || task.label === "")) return;
     if (task.label) this.fallbackLabels.delete(key);
     else this.fallbackLabels.add(key);
+    if (task.kind === "agent" && task.label)
+      this.childLabels.set(key, task.label);
     this.background.set(key, {
       ...task,
       label: task.label || (task.kind === "agent" ? "subagent" : task.kind),
@@ -2089,13 +2033,42 @@ export class OpenCodeTransport {
     this.reportBackground();
   }
 
-  // wake: the work's end wakes the agent's session, unless a stop ended it.
-  private endBackground(key: string, wake = true): void {
-    this.fallbackLabels.delete(key);
-    if (!this.background.delete(key)) return;
-    if (wake) this.backgroundEndedAt = Date.now();
+  // The work ended by itself: its end wakes the session that started it.
+  private endBackground(key: string): void {
+    if (!this.dropBackground(key)) return;
+    this.backgroundEndedAt = Date.now();
+    this.expectParentWake(childOf(key));
     this.reportBackground();
     this.releaseChildHold();
+  }
+
+  private dropBackground(key: string): boolean {
+    this.fallbackLabels.delete(key);
+    this.clearChildWake(childOf(key));
+    return this.background.delete(key);
+  }
+
+  // A subagent of a subagent ended: the parent runs again at once, so it
+  // takes the ended one's place on the list. The desk and the hold
+  // (releaseChildHold) see no gap.
+  private expectParentWake(child: string | null): void {
+    const parent = child && this.parentsOf(child)[0];
+    if (!parent || this.background.has(`agent:${parent}`)) return;
+    this.childRuns(parent);
+    if (!this.background.has(`agent:${parent}`)) return;
+    this.childWakes.set(
+      parent,
+      this.deadlineScheduler.setTimeout(() => {
+        this.childWakes.delete(parent);
+        this.endBackground(`agent:${parent}`);
+      }, OPENCODE_WAKE_WAIT_MS),
+    );
+  }
+
+  private clearChildWake(child: string | null): void {
+    if (!child) return;
+    this.deadlineScheduler.clearTimeout(this.childWakes.get(child));
+    this.childWakes.delete(child);
   }
 
   // The desk's list of background work, sent when it changes.
@@ -2108,8 +2081,9 @@ export class OpenCodeTransport {
   }
 
   // A subagent session that runs: an adopted one, or one that runs again.
-  private childRuns(sessionId: string, label = ""): void {
-    if (this.stoppedChildren.has(sessionId)) return;
+  private childRuns(sessionId: string, label = "", parent?: string): void {
+    if (parent) this.childParents.set(sessionId, parent);
+    if (this.stoppedSubagents.has(sessionId)) return;
     this.adoptSubagent(sessionId);
     this.addBackground(`agent:${sessionId}`, {
       id: sessionId,
@@ -2119,7 +2093,7 @@ export class OpenCodeTransport {
   }
 
   // What a frame says about the background work, in a turn and between
-  // turns: a job's start or end (2.4.4's experimental.job.updated, owner =
+  // turns: a job's start or end (experimental.job.updated, owner =
   // sessionID), a subagent's run and its end, and the synthetic item that
   // reports an end to the agent's session.
   private trackBackground(type: string, data: Record<string, unknown>): void {
@@ -2129,17 +2103,27 @@ export class OpenCodeTransport {
       if (!owner || !this.ownsSession(owner)) return;
       const entry = this.jobEntry(info);
       if (!entry) return;
-      if (info.status !== "running") this.endBackground(entry.key);
-      else if (!this.stoppedEntry(entry.key))
-        this.addBackground(entry.key, entry.task);
+      if (info.status !== "running") {
+        const child = stringField(info, "childSessionID");
+        if (child && this.childJobs.get(child) === info.id)
+          this.childJobs.delete(child);
+        this.endBackground(entry.key);
+      } else this.addBackground(entry.key, entry.task);
       return;
     }
     const session = stringField(data, "sessionID");
     if (!session) return;
     if (session !== this.sessionId) {
+      if (
+        type === "session.inbox.enqueued" &&
+        this.stoppedSubagents.reopenedBy(session, data)
+      )
+        this.childRuns(session);
       if (!this.subagentSessions.has(session)) return;
-      if (type === "session.execution.started") this.childRuns(session);
-      else if (TERMINAL_FRAMES.has(type))
+      if (type === "session.execution.started") {
+        this.clearChildWake(session);
+        this.childRuns(session);
+      } else if (TERMINAL_FRAMES.has(type))
         this.endBackground(`agent:${session}`);
       return;
     }
@@ -2155,13 +2139,6 @@ export class OpenCodeTransport {
       this.endBackground(`agent:${child}`);
   }
 
-  private stoppedEntry(key: string): boolean {
-    return (
-      key.startsWith("agent:") &&
-      this.stoppedChildren.has(key.slice("agent:".length))
-    );
-  }
-
   // A job of GET /api/experimental/job or experimental.job.updated as an
   // entry of the desk's list; a subagent's child is adopted.
   private jobEntry(
@@ -2173,7 +2150,13 @@ export class OpenCodeTransport {
     if (info.kind === "subagent") {
       const child = stringField(info, "childSessionID");
       if (!child) return null;
-      if (info.status === "running" && !this.stoppedChildren.has(child)) {
+      const owner = stringField(info, "sessionID");
+      if (owner && owner !== child) {
+        this.childParents.set(child, owner);
+        // A listed job can name a parent whose own frames were lost.
+        if (owner !== this.sessionId) this.adoptSubagent(owner);
+      }
+      if (info.status === "running" && !this.stoppedSubagents.has(child)) {
         this.childJobs.set(child, id);
         this.adoptSubagent(child);
       }
@@ -2201,19 +2184,25 @@ export class OpenCodeTransport {
 
   // A stream between turns opened: frames sent while none was open are
   // lost, so the list follows the running jobs of the agent's session and
-  // its descendants. A list that cannot be read leaves the list as it is.
+  // its descendants, and the known subagents that run with no job. A list
+  // that cannot be read leaves the list as it is.
   private async resyncJobs(
     sessionId: string,
     signal: AbortSignal,
   ): Promise<void> {
+    const read = (path: string): Promise<unknown> =>
+      this.request(path, { signal }).then((response) => response.json());
     let rows: Record<string, unknown>[];
+    let active: Record<string, unknown>;
     try {
-      rows = listData(
-        await this.request(
+      const [jobs, sessions] = await Promise.all([
+        read(
           `/api/experimental/job?sessionID=${encodeURIComponent(sessionId)}&descendants=true&status=running`,
-          { signal },
-        ).then((response) => response.json()),
-      ).map(asRecord);
+        ),
+        read("/api/session/active"),
+      ]);
+      rows = listData(jobs).map(asRecord);
+      active = asRecord(asRecord(sessions).data);
     } catch {
       return;
     }
@@ -2224,10 +2213,22 @@ export class OpenCodeTransport {
       const entry = this.jobEntry(row);
       if (entry) listed.set(entry.key, entry.task);
     }
+    for (const child of [...this.childJobs.keys()])
+      if (!listed.has(`agent:${child}`)) this.childJobs.delete(child);
+    for (const child of [...this.subagentSessions])
+      if (active[child] !== undefined && !listed.has(`agent:${child}`)) {
+        const id = `agent:${child}`;
+        listed.set(id, { id, kind: "agent", label: "" });
+      }
+    // Added first: an ended subagent whose parent works wakes nothing more.
+    for (const [key, task] of listed) {
+      this.clearChildWake(childOf(key));
+      this.addBackground(key, task);
+    }
+    // A subagent that is about to wake is in neither list yet.
     for (const key of [...this.background.keys()])
-      if (!listed.has(key)) this.endBackground(key);
-    for (const [key, task] of listed)
-      if (!this.stoppedEntry(key)) this.addBackground(key, task);
+      if (!listed.has(key) && !this.childWakes.has(childOf(key) ?? ""))
+        this.endBackground(key);
   }
 
   // Between turns, while background work runs or its wake can still come,
@@ -2278,6 +2279,8 @@ export class OpenCodeTransport {
     const warningState = { shown: false };
     // The synthetic item of the wake that comes next: the turn's input.
     let wakeInput: string | null = null;
+    // An item since the last execution is no report of a stopped subagent.
+    let ownWake = false;
     // Ends the read once nothing runs and the wake did not come in time.
     let waitTimer: unknown;
     const armWait = (): void => {
@@ -2328,14 +2331,17 @@ export class OpenCodeTransport {
                 const type = typeof frame.type === "string" ? frame.type : "";
                 const data = asRecord(frame.data);
                 const session = frameSession(frame);
-                if (session === sessionId && type === "session.inbox.enqueued")
+                if (
+                  session === sessionId &&
+                  type === "session.inbox.enqueued"
+                ) {
                   wakeInput = stringField(data, "inboxID") ?? wakeInput;
+                  if (!this.stoppedSubagents.reportOf(data)) ownWake = true;
+                }
                 if (
                   session === sessionId &&
                   type === "session.execution.started" &&
-                  // A cancelled subagent's report woke it: the stop
-                  // interrupts it (stopChildren).
-                  this.stoppingChildren === 0
+                  !this.stoppedSubagents.cuts(sessionId, frame, ownWake)
                 ) {
                   // The turn takes the stream over where this read stopped.
                   if (this.watcher === controller) this.watcher = null;
@@ -2399,7 +2405,7 @@ export class OpenCodeTransport {
     if (type === "session.created") {
       const parentId = stringField(data, "parentID");
       if (session && parentId && this.ownsSession(parentId))
-        this.childRuns(session, stringField(data, "title") ?? "");
+        this.childRuns(session, stringField(data, "title") ?? "", parentId);
       return;
     }
     this.trackBackground(type, data);
@@ -2580,6 +2586,7 @@ export class OpenCodeTransport {
     if (this.closed) return;
     this.closed = true;
     this.stopWatcher();
+    for (const child of [...this.childWakes.keys()]) this.clearChildWake(child);
     this.childHold = false;
     // release() only drops the supervisor reference count. It must keep this
     // lease's endpoint fields usable until this close-time reject and
@@ -2667,10 +2674,14 @@ export class OpenCodeTransport {
     const seenPermissions = new Set<string>();
     const safetyWarningState = { shown: false };
     // A subagent of an earlier turn that runs on in the background stays the
-    // agent's.
+    // agent's, and so does one that its end will wake.
+    const kept = new Set(
+      this.liveChildren().flatMap((child) => [child, ...this.parentsOf(child)]),
+    );
     for (const session of this.subagentSessions)
-      if (!this.liveChild(session)) this.subagentSessions.delete(session);
+      if (!kept.has(session)) this.subagentSessions.delete(session);
     this.keptShells.clear();
+    this.stoppedSubagents.forgetCuts();
     // What a silence report names: the turn's open steps, its running
     // tools, its permission names and its last frames.
     const openSteps = new Set<string>();
@@ -2784,7 +2795,7 @@ export class OpenCodeTransport {
         deliver({
           value: sseFrames([
             ...turnReplayFrames(sessionId, messages, turn.id),
-            outcomeFrame(sessionId, finished, turn.rejected),
+            outcomeFrame(sessionId, finished),
           ]),
           fresh: true,
           replay: true,
@@ -3105,10 +3116,7 @@ export class OpenCodeTransport {
         reportSilence("completed");
         reportDrop("completed");
         deliver({
-          value: sseFrames([
-            ...missed,
-            outcomeFrame(sessionId, finished, turn.rejected),
-          ]),
+          value: sseFrames([...missed, outcomeFrame(sessionId, finished)]),
           fresh: true,
           replay: true,
         });
@@ -3203,7 +3211,15 @@ export class OpenCodeTransport {
         return;
       }
       if (frame.type === "session.execution.interrupted") {
-        // A member's stop wins over the deny mapping below.
+        // T3: a Deny without a message ends the busy period like this. A
+        // member's stop wins over it.
+        if (!this.abortRequested) await Promise.all(turn.rejecting);
+        if (!this.abortRequested && turn.rejected) {
+          for (const result of interruptedToolResults(tools.values()))
+            sink(result);
+          settle({ kind: "turn_completed", status: "completed" });
+          return;
+        }
         if (this.abortRequested || data.reason !== "shutdown") {
           // The busy period is over, so every shell whose spawn returned is
           // in the list. The sweep runs before the turn ends, on the turn's
@@ -3215,15 +3231,7 @@ export class OpenCodeTransport {
           settle({ kind: "turn_completed", status: "interrupted" });
           return;
         }
-        // T3: a Deny without a message ends the busy period like this. A
-        // shutdown that Isomux did not cause is a failure.
-        await Promise.all(turn.rejecting);
-        if (turn.rejected) {
-          for (const result of interruptedToolResults(tools.values()))
-            sink(result);
-          settle({ kind: "turn_completed", status: "completed" });
-          return;
-        }
+        // A shutdown that Isomux did not cause is a failure.
         fail(new Error(), "OpenCode shut down the turn");
         return;
       }
@@ -3358,6 +3366,7 @@ export class OpenCodeTransport {
                 this.childRuns(
                   frameSessionId,
                   stringField(data, "title") ?? "",
+                  parentId,
                 );
               }
               continue;
@@ -3559,7 +3568,8 @@ export class OpenCodeTransport {
                 const subagent = stringField(tool.input, "sessionID");
                 if (tool.name === "subagent" && subagent) {
                   // A call that names a stopped child reopens it.
-                  this.stoppedChildren.delete(subagent);
+                  this.stoppedSubagents.reopen(subagent);
+                  this.childParents.set(subagent, sessionId);
                   this.adoptSubagent(subagent);
                 }
                 if (!tool.callEmitted && !tool.terminal) {
@@ -3577,6 +3587,7 @@ export class OpenCodeTransport {
                   this.childRuns(
                     child,
                     stringField(tool.input, "description") ?? "",
+                    sessionId,
                   );
                 tool.shellId =
                   stringField(asRecord(data.metadata), "shellID") ??
@@ -3592,7 +3603,7 @@ export class OpenCodeTransport {
               // A background command's tool succeeds while its shell runs.
               if (type === "session.tool.success" && tool.shellId) {
                 this.keptShells.add(tool.shellId);
-                // 2.4.4: its end wakes the agent's session.
+                // Its end wakes the agent's session.
                 if (asRecord(data.metadata).status === "running")
                   this.addBackground(`command:${tool.shellId}`, {
                     id: `command:${tool.shellId}`,
@@ -3778,7 +3789,11 @@ export class OpenCodeTransport {
       let current: string | null = start;
       for (let level = 0; current && level < 8; level++) {
         if (this.ownsSession(current)) {
-          for (const session of chain) this.adoptSubagent(session);
+          for (const session of chain) {
+            const parent = parents.get(session);
+            if (parent) this.childParents.set(session, parent);
+            this.adoptSubagent(session);
+          }
           break;
         }
         chain.push(current);
@@ -4272,6 +4287,9 @@ export class OpenCodeTransport {
       ...init,
       headers: {
         authorization: this.lease.authHeader,
+        // 2.6.6 compresses the stream for a client that takes gzip, as Bun's
+        // fetch does. On loopback that gains nothing.
+        ...(path === "/api/event" ? { "accept-encoding": "identity" } : {}),
         ...(init.body ? { "content-type": "application/json" } : {}),
         ...init.headers,
       },
@@ -4379,6 +4397,11 @@ export class OpenCodeTransport {
   }
 }
 
+// The subagent an entry of the background list is; null for other work.
+function childOf(key: string): string | null {
+  return key.startsWith("agent:") ? key.slice("agent:".length) : null;
+}
+
 // GET /api/provider activations of a connected provider.
 const CONNECTED_ACTIVATIONS = new Set(["enabled", "auto"]);
 
@@ -4408,25 +4431,6 @@ interface OpenedEventStream {
 interface EngineTurnInput {
   id: string | null;
   at?: number;
-}
-
-// One server-sent event: its data lines as a frame.
-function parseSseChunk(chunk: string): Record<string, unknown> | null {
-  const text = chunk
-    .split("\n")
-    .filter((line) => line.startsWith("data:"))
-    .map((line) => line.slice(5).trimStart())
-    .join("\n");
-  return text ? parseFrame(text) : null;
-}
-
-// The session a frame belongs to; a form names it inside the form.
-function frameSession(frame: Record<string, unknown>): string | null {
-  const data = asRecord(frame.data);
-  return (
-    stringField(data, "sessionID") ??
-    stringField(asRecord(data.form), "sessionID")
-  );
 }
 
 // A tool result's text items, one per line.
@@ -4735,14 +4739,6 @@ function allowTransportError(error: unknown): SafeOpenCodeError {
       ? { statusCode: status }
       : {}),
   };
-}
-
-function parseFrame(data: string): Record<string, unknown> | null {
-  try {
-    return asRecord(JSON.parse(data));
-  } catch {
-    return null;
-  }
 }
 
 // OpenCode names (event, tool and permission types) go to the journal only

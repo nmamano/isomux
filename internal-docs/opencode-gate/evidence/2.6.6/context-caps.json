@@ -1,0 +1,59 @@
+{
+  "none": {
+    "safetyPlugin": "active",
+    "limits": {
+      "anthropic/claude-opus-5-6": {
+        "context": 432000,
+        "output": 128000
+      },
+      "openai/gpt-6-sol": {
+        "context": 400000,
+        "input": 272000,
+        "output": 128000
+      },
+      "openai/gpt-6.2-sol": {
+        "context": 628000,
+        "input": 500000,
+        "output": 128000
+      }
+    }
+  },
+  "pluginsOff": {
+    "safetyPlugin": "active",
+    "limits": {
+      "anthropic/claude-opus-5-6": {
+        "context": 1000000,
+        "output": 128000
+      },
+      "openai/gpt-6-sol": {
+        "context": 1050000,
+        "input": 922000,
+        "output": 128000
+      },
+      "openai/gpt-6.2-sol": {
+        "context": 1050000,
+        "input": 922000,
+        "output": 128000
+      }
+    }
+  },
+  "ownLimit": {
+    "safetyPlugin": "active",
+    "limits": {
+      "anthropic/claude-opus-5-6": {
+        "context": 1000000,
+        "output": 128000
+      },
+      "openai/gpt-6-sol": {
+        "context": 400000,
+        "input": 272000,
+        "output": 128000
+      },
+      "openai/gpt-6.2-sol": {
+        "context": 628000,
+        "input": 500000,
+        "output": 128000
+      }
+    }
+  }
+}

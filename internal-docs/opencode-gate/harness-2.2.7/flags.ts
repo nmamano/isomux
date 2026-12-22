@@ -4,7 +4,7 @@
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 const H = `${import.meta.dir}/../harness-2.1.4`
-const { makeProfile, makeRepo, mockProviderConfig, startServer, tapEvents, createSession, prompt, turnEnded, writeJson, GATE_ROOT, freePort } = await import(`${H}/common.ts`)
+const { versionOf, makeProfile, makeRepo, mockProviderConfig, startServer, tapEvents, createSession, prompt, turnEnded, writeJson, GATE_ROOT, freePort } = await import(`${H}/common.ts`)
 
 const MARKERS = ["todowrite", "schedule_create", "schedule_list", "artifact_create", "artifact_update", "execute"]
 let seen: { tools: string[]; text: string }[] = []
@@ -33,7 +33,7 @@ const CASES: Record<string, { env?: Record<string, string>; project?: unknown; u
   userDirAllFlags: { user: { experimental: { all_flags: true } } },
   projectAllFlagsProjectConfigOff: { project: { experimental: { all_flags: true } }, env: { OPENCODE_DISABLE_PROJECT_CONFIG: "1" } },
 }
-const versions: [string, string][] = [["2.2.5", process.env.GATE_V1_BIN!], ["2.2.7", process.env.GATE_V2_BIN!]]
+const versions: [string, string][] = [[versionOf(process.env.GATE_V1_BIN!), process.env.GATE_V1_BIN!], [versionOf(process.env.GATE_V2_BIN!), process.env.GATE_V2_BIN!]]
 const root = `${GATE_ROOT}/run/flags-${Date.now()}`
 const out: any = { date: new Date().toISOString().slice(0, 10), task: "3cc9d863", script: "harness-2.2.7/flags.ts", markers: MARKERS, results: {} }
 for (const [version, bin] of versions) {

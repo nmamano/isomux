@@ -32,3 +32,30 @@ export function listData(raw: unknown): unknown[] {
   const data = asRecord(raw).data;
   return Array.isArray(data) ? data : [];
 }
+
+// One server-sent event: its data lines as a frame.
+export function parseSseChunk(chunk: string): Record<string, unknown> | null {
+  const text = chunk
+    .split("\n")
+    .filter((line) => line.startsWith("data:"))
+    .map((line) => line.slice(5).trimStart())
+    .join("\n");
+  return text ? parseFrame(text) : null;
+}
+
+// The session a frame belongs to; a form names it inside the form.
+export function frameSession(frame: Record<string, unknown>): string | null {
+  const data = asRecord(frame.data);
+  return (
+    stringField(data, "sessionID") ??
+    stringField(asRecord(data.form), "sessionID")
+  );
+}
+
+function parseFrame(data: string): Record<string, unknown> | null {
+  try {
+    return asRecord(JSON.parse(data));
+  } catch {
+    return null;
+  }
+}

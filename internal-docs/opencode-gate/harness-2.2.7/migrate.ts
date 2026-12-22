@@ -7,12 +7,13 @@ import { Database } from "bun:sqlite"
 import { mkdirSync, writeFileSync, cpSync } from "node:fs"
 import { join } from "node:path"
 const H = `${import.meta.dir}/../harness-2.1.4`
-const { makeProfile, startServer, writeJson, GATE_ROOT } = await import(`${H}/common.ts`)
+const { versionOf, makeProfile, startServer, writeJson, GATE_ROOT } = await import(`${H}/common.ts`)
 const ID = "20260805200742_import_legacy_credentials"
 const DB = "opencode-v2.db"
 const env = { OPENCODE_DB: DB }
 const root = `${GATE_ROOT}/run/migrate-${Date.now()}`
-const V: Record<string, string> = { "2.2.5": process.env.GATE_V1_BIN!, "2.2.7": process.env.GATE_V2_BIN! }
+const OLD = versionOf(process.env.GATE_V1_BIN!), NEW = versionOf(process.env.GATE_V2_BIN!)
+const V: Record<string, string> = { [OLD]: process.env.GATE_V1_BIN!, [NEW]: process.env.GATE_V2_BIN! }
 const AUTH = { gate: { type: "api", key: "LEGACY_KEY_SENTINEL_3cc9" } }
 function read(p: any) {
   const db = new Database(join(p.data, "opencode", DB), { readonly: true })
@@ -32,7 +33,7 @@ async function start(p: any, version: string) {
   return info
 }
 const out: any = { date: new Date().toISOString().slice(0, 10), task: "3cc9d863", script: "harness-2.2.7/migrate.ts", fresh: {}, upgrade: {} }
-for (const [version, auth] of [["2.2.5", AUTH], ["2.2.7", AUTH], ["2.2.5", []], ["2.2.7", []]] as const) {
+for (const [version, auth] of [[OLD, AUTH], [NEW, AUTH], [OLD, []], [NEW, []]] as const) {
   const name = `${version}/${Array.isArray(auth) ? "authNotObject" : "authKey"}`
   const p = makeProfile(join(root, "fresh", name.replace("/", "-")))
   mkdirSync(join(p.data, "opencode"), { recursive: true })
@@ -41,11 +42,11 @@ for (const [version, auth] of [["2.2.5", AUTH], ["2.2.7", AUTH], ["2.2.5", []], 
 }
 {
   const p = makeProfile(join(root, "upgrade"))
-  out.upgrade.made = { started: await start(p, "2.2.5"), ...read(p) }
+  out.upgrade.made = { started: await start(p, OLD), ...read(p) }
   mkdirSync(join(p.data, "opencode"), { recursive: true })
   writeFileSync(join(p.data, "opencode", "auth.json"), JSON.stringify(AUTH), { mode: 0o600 })
-  out.upgrade.on227WithAuthAdded = { started: await start(p, "2.2.7"), ...read(p) }
-  out.upgrade.back225 = { started: await start(p, "2.2.5"), ...read(p) }
+  out.upgrade.newWithAuthAdded = { started: await start(p, NEW), ...read(p) }
+  out.upgrade.backOnOld = { started: await start(p, OLD), ...read(p) }
 }
 writeJson(`${GATE_ROOT}/evidence/migration-200742.json`, out)
 console.log(JSON.stringify(out, null, 1))

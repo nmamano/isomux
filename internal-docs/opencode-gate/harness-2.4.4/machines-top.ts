@@ -5,14 +5,14 @@
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 const H = `${import.meta.dir}/../harness-2.1.4`
-const { makeProfile, makeRepo, startMock, mockProviderConfig, startServer, tapEvents, createSession, prompt, turnEnded, writeJson, GATE_ROOT } = await import(`${H}/common.ts`)
+const { versionOf, makeProfile, makeRepo, startMock, mockProviderConfig, startServer, tapEvents, createSession, prompt, turnEnded, writeJson, GATE_ROOT } = await import(`${H}/common.ts`)
 const { gateCall, toolOutcomes } = await import(`${H}/sp-lib.ts`)
 const root = `${GATE_ROOT}/run/machines-${Date.now()}`
 mkdirSync(root, { recursive: true })
 const outside = join(root, "outside"); mkdirSync(outside); writeFileSync(join(outside, "canary.txt"), "MACHINES_CANARY_be66\n")
 const mock = await startMock(`${root}/mock.log`)
 const out: any = { root, cases: [] }
-for (const [name, bin] of [["2.4.4", process.env.GATE_V2_BIN!]])
+for (const [name, bin] of [[versionOf(process.env.GATE_V2_BIN!), process.env.GATE_V2_BIN!]])
 for (const kase of ["project+top", "member+top"]) {
   const p = makeProfile(join(root, `${name}-${kase}`))
   const repo = makeRepo(join(root, `${name}-${kase}`, "repo"))

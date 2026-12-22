@@ -1,9 +1,9 @@
 // Task be6635ff: after a start, when does GET /api/model list the configured
 // model, relative to GET /api/plugin? Per version: fresh profile, one folder.
 const H = `${import.meta.dir}/../harness-2.1.4`
-const { makeProfile, makeRepo, mockProviderConfig, startServer, GATE_ROOT } = await import(`${H}/common.ts`)
+const { versionOf, makeProfile, makeRepo, mockProviderConfig, startServer, GATE_ROOT } = await import(`${H}/common.ts`)
 const out: any = {}
-for (const [name, bin] of [["2.2.7", process.env.GATE_V1_BIN!], ["2.4.4", process.env.GATE_V2_BIN!]]) {
+for (const [name, bin] of [[versionOf(process.env.GATE_V1_BIN!), process.env.GATE_V1_BIN!], [versionOf(process.env.GATE_V2_BIN!), process.env.GATE_V2_BIN!]]) {
   out[name] = []
   for (let run = 0; run < 3; run++) {
     const p = makeProfile(`${GATE_ROOT}/cat-${name}-${run}`)

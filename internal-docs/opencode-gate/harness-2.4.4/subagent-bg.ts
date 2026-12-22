@@ -3,7 +3,7 @@
 // Per version: a parent turn calls the subagent tool; the child's model call
 // waits 3 s. Records the parent's execution events and what the model saw.
 const H = `${import.meta.dir}/../harness-2.1.4`
-const { makeProfile, makeRepo, startServer, tapEvents, createSession, prompt, writeJson, GATE_ROOT, freePort } = await import(`${H}/common.ts`)
+const { versionOf, makeProfile, makeRepo, startServer, tapEvents, createSession, prompt, writeJson, GATE_ROOT, freePort } = await import(`${H}/common.ts`)
 const port = await freePort()
 const calls: any[] = []
 const chunk = (id: string, delta: any, finish: string | null = null) => `data: ${JSON.stringify({ id, object: "chat.completion.chunk", created: 1, model: "gate-model", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`
@@ -24,7 +24,7 @@ Bun.serve({ hostname: "127.0.0.1", port, async fetch(req) {
 } })
 const config = { providers: { gate: { name: "Gate", env: ["GATE_API_KEY"], package: "@opencode/ai/providers/openai-compatible", settings: { baseURL: `http://127.0.0.1:${port}/v1` }, models: { "gate-model": { name: "Gate model" } } } }, model: "gate/gate-model", update: "disable", permission: { "*": "allow" } }
 const out: any = {}
-for (const [name, bin] of [["2.2.7", process.env.GATE_V1_BIN!], ["2.4.4", process.env.GATE_V2_BIN!]]) {
+for (const [name, bin] of [[versionOf(process.env.GATE_V1_BIN!), process.env.GATE_V1_BIN!], [versionOf(process.env.GATE_V2_BIN!), process.env.GATE_V2_BIN!]]) {
   calls.length = 0
   const dir = `${GATE_ROOT}/subagent-bg-${name}-${Date.now()}`
   const p = makeProfile(dir); const repo = makeRepo(`${dir}/repo`)

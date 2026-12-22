@@ -64,3 +64,12 @@ The move to `@opencode/cli` 2.4.4 (task `be6635ff`) re-ran the items of the
 [`report-2.4.4.md`](report-2.4.4.md), evidence in `evidence/2.4.4/`. The other
 probes ran from the earlier harness folders as they are; `harness-2.4.4/`
 holds the new ones.
+
+## OpenCode 2.6.6 re-run (2026-12-21)
+
+The move to `@opencode/cli` 2.6.6 (task `d4f350f0`) re-ran the items of the
+2.4.4 run and new probes for nested subagents, the session tools of Code Mode,
+a restart with a stored wake and the smaller context windows:
+[`report-2.6.6.md`](report-2.6.6.md), evidence in `evidence/2.6.6/`. The other
+probes ran from the earlier harness folders as they are; `harness-2.6.6/`
+holds the new ones.

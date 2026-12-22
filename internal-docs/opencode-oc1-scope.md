@@ -2,7 +2,7 @@
 
 Status: OC1 implementation in progress\
 Decision dates: 2026-08-27 to 2026-08-28\
-Runtime target: `@opencode/cli` 2.4.4 (since 2026-12-03; 2.2.7 from 2026-11-25, 2.2.5 from 2026-11-03, 2.1.4 from 2026-10-25, 1.18.35 before)
+Runtime target: `@opencode/cli` 2.6.6 (since 2026-12-21; 2.4.4 from 2026-12-03, 2.2.7 from 2026-11-25, 2.2.5 from 2026-11-03, 2.1.4 from 2026-10-25, 1.18.35 before)
 
 This is the master implementation document for OC1. Where it conflicts with
 `opencode-backend-scope.md`, this document controls. The feasibility report and
@@ -12,7 +12,7 @@ its evidence support the decisions here; they are not separate product plans.
 
 OpenCode owns provider retries and its provider timeouts: five minutes to the
 first response header (ten for the Gemini and DeepSeek model families) and
-fifteen minutes between stream chunks (2.4.4). Isomux shows each retry cause and attempt out of five in chat and does not replay a failed
+fifteen minutes between stream chunks (2.6.6). Isomux shows each retry cause and attempt out of five in chat and does not replay a failed
 turn. The final error identifies the cause; reviewed error fields go to the
 server log with secret redaction.
 
@@ -101,7 +101,7 @@ server emits `permission.asked` and accepts
 route. A small HTTP client with narrow runtime validators avoids a mixed
 contract. Validators accept unknown fields but never log them.
 
-Pin the CLI exactly (2.4.4; 2.2.7 before 2026-12-03, 2.2.5 before 2026-11-25, 2.1.4 before 2026-11-03). Any CLI version change requires the gate harness and
+Pin the CLI exactly (2.6.6; 2.4.4 before 2026-12-21, 2.2.7 before 2026-12-03, 2.2.5 before 2026-11-25, 2.1.4 before 2026-11-03). Any CLI version change requires the gate harness and
 event analysis to run again. Keep the historical 1.18.23 recordings as
 regression inputs; an upgrade does not require wholesale re-recording.
 
@@ -452,7 +452,9 @@ config and migration items
 2.2.7 on 2026-11-25 after a re-run of the same items
 ([`opencode-gate/report-2.2.7.md`](opencode-gate/report-2.2.7.md)), and to
 2.4.4 on 2026-12-03
-([`opencode-gate/report-2.4.4.md`](opencode-gate/report-2.4.4.md)).
+([`opencode-gate/report-2.4.4.md`](opencode-gate/report-2.4.4.md)), and to
+2.6.6 on 2026-12-21
+([`opencode-gate/report-2.6.6.md`](opencode-gate/report-2.6.6.md)).
 
 The move is wider than the transport module. It also rewrites the safety plugin
 for the version 2 plugin API, the config layers and permission keys, the
@@ -955,7 +957,7 @@ chunk count, and how the drop ended: recovered, completed, server stopped,
 ended, or failed with the guard that failed it. A turn that fails because its server stopped answering or
 stopped, before the run sent any frame beyond its input's queueing and before
 any steer, goes once more to the replacement server (GitHub #87): first it
-cancels the lost input's pending inbox row, which a frozen 2.2.7 or 2.4.4 server keeps
+cancels the lost input's pending inbox row, which a frozen server keeps (measured from 2.2.7 to 2.6.6)
 and its replacement would promote with the next prompt, and it does not
 retry an input the replacement's history already holds. The transport names
 each prompt's input (`id` on the prompt route, a new one for the retry), so

@@ -5,7 +5,7 @@
 // it; then (case keep) prompt "beta" and record which marker texts reach the
 // model, or (case cancel) DELETE the row first. Records markers only.
 const H = `${import.meta.dir}/../harness-2.1.4`
-const { makeProfile, makeRepo, startServer, tapEvents, createSession, turnEnded, writeJson, GATE_ROOT, freePort } = await import(`${H}/common.ts`)
+const { versionOf, makeProfile, makeRepo, startServer, tapEvents, createSession, turnEnded, writeJson, GATE_ROOT, freePort } = await import(`${H}/common.ts`)
 const N = Number(process.env.N ?? 4)
 const port = await freePort()
 let seen: string[][] = []
@@ -20,7 +20,7 @@ Bun.serve({ hostname: "127.0.0.1", port, async fetch(req) {
 } })
 const config = { providers: { gate: { name: "Gate", env: ["GATE_API_KEY"], package: "@opencode/ai/providers/openai-compatible", settings: { baseURL: `http://127.0.0.1:${port}/v1` }, models: { "gate-model": { name: "Gate model" } } } }, model: "gate/gate-model", update: "disable" }
 const out: any = { N, versions: {} }
-for (const [name, bin] of [["2.2.7", process.env.GATE_V1_BIN!], ["2.4.4", process.env.GATE_V2_BIN!]]) {
+for (const [name, bin] of [[versionOf(process.env.GATE_V1_BIN!), process.env.GATE_V1_BIN!], [versionOf(process.env.GATE_V2_BIN!), process.env.GATE_V2_BIN!]]) {
   out.versions[name] = []
   for (let run = 0; run < N; run++) {
     const kase = run % 2 === 0 ? "keep" : "cancel"

@@ -1,0 +1,63 @@
+{
+  "version": "2.6.6",
+  "results": {
+    "claude-capped/366200": {
+      "limit": {
+        "context": 432000,
+        "output": 128000
+      },
+      "modelSet": 204,
+      "turnsEnded": true,
+      "compactionStarted": false
+    },
+    "claude-capped/367200": {
+      "limit": {
+        "context": 432000,
+        "output": 128000
+      },
+      "modelSet": 204,
+      "turnsEnded": true,
+      "compactionStarted": true
+    },
+    "gpt-new-capped/424000": {
+      "limit": {
+        "context": 628000,
+        "input": 500000,
+        "output": 128000
+      },
+      "modelSet": 204,
+      "turnsEnded": true,
+      "compactionStarted": false
+    },
+    "gpt-new-capped/425000": {
+      "limit": {
+        "context": 628000,
+        "input": 500000,
+        "output": 128000
+      },
+      "modelSet": 204,
+      "turnsEnded": true,
+      "compactionStarted": true
+    },
+    "gpt-old-capped/230200": {
+      "limit": {
+        "context": 400000,
+        "input": 272000,
+        "output": 128000
+      },
+      "modelSet": 204,
+      "turnsEnded": true,
+      "compactionStarted": false
+    },
+    "gpt-old-capped/231200": {
+      "limit": {
+        "context": 400000,
+        "input": 272000,
+        "output": 128000
+      },
+      "modelSet": 204,
+      "turnsEnded": true,
+      "compactionStarted": true
+    }
+  }
+}

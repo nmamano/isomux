@@ -1,0 +1,1454 @@
+{
+  "old/finish": {
+    "version": "2.4.4",
+    "grandchildCreated": false,
+    "jobsWhileRunning": [],
+    "stopAt": null,
+    "statuses": [],
+    "jobsAfter": [],
+    "events": [
+      {
+        "ms": 82,
+        "type": "session.created",
+        "session": "parent"
+      },
+      {
+        "ms": 8135,
+        "type": "session.inbox.enqueued",
+        "session": "parent",
+        "item": "user"
+      },
+      {
+        "ms": 8228,
+        "type": "session.execution.started",
+        "session": "parent"
+      },
+      {
+        "ms": 8791,
+        "type": "session.created",
+        "session": "child"
+      },
+      {
+        "ms": 8792,
+        "type": "session.inbox.enqueued",
+        "session": "child",
+        "item": "user"
+      },
+      {
+        "ms": 8792,
+        "type": "experimental.job.updated",
+        "session": "parent",
+        "job": "subagent",
+        "status": "running",
+        "child": "child"
+      },
+      {
+        "ms": 8801,
+        "type": "session.execution.started",
+        "session": "child"
+      },
+      {
+        "ms": 10178,
+        "type": "session.execution.succeeded",
+        "session": "parent"
+      },
+      {
+        "ms": 10538,
+        "type": "session.execution.succeeded",
+        "session": "child"
+      },
+      {
+        "ms": 10538,
+        "type": "session.inbox.enqueued",
+        "session": "parent",
+        "item": "synthetic",
+        "source": "subagent",
+        "of": "child"
+      },
+      {
+        "ms": 10676,
+        "type": "experimental.job.updated",
+        "session": "parent",
+        "job": "subagent",
+        "status": "completed",
+        "child": "child"
+      },
+      {
+        "ms": 10681,
+        "type": "session.execution.started",
+        "session": "parent"
+      },
+      {
+        "ms": 10935,
+        "type": "session.execution.succeeded",
+        "session": "parent"
+      }
+    ],
+    "modelCalls": [
+      {
+        "ms": 8130,
+        "role": "parent",
+        "step": "first",
+        "subagentOffered": true
+      },
+      {
+        "ms": 8787,
+        "role": "child",
+        "step": "first",
+        "subagentOffered": true
+      },
+      {
+        "ms": 9180,
+        "role": "parent",
+        "step": "after-tool",
+        "subagentOffered": true
+      },
+      {
+        "ms": 10047,
+        "role": "child",
+        "step": "after-tool",
+        "subagentOffered": true
+      },
+      {
+        "ms": 10676,
+        "role": "parent",
+        "step": "woken",
+        "subagentOffered": true
+      }
+    ]
+  },
+  "new/finish": {
+    "version": "2.6.6",
+    "grandchildCreated": true,
+    "jobsWhileRunning": [
+      {
+        "kind": "subagent",
+        "status": "running",
+        "owner": "child",
+        "child": "grandchild"
+      }
+    ],
+    "stopAt": null,
+    "statuses": [],
+    "jobsAfter": [],
+    "events": [
+      {
+        "ms": 304,
+        "type": "session.created",
+        "session": "parent"
+      },
+      {
+        "ms": 8431,
+        "type": "session.inbox.enqueued",
+        "session": "parent",
+        "item": "user"
+      },
+      {
+        "ms": 8431,
+        "type": "session.execution.started",
+        "session": "parent"
+      },
+      {
+        "ms": 9916,
+        "type": "session.created",
+        "session": "child"
+      },
+      {
+        "ms": 9916,
+        "type": "session.inbox.enqueued",
+        "session": "child",
+        "item": "user"
+      },
+      {
+        "ms": 9965,
+        "type": "experimental.job.updated",
+        "session": "parent",
+        "job": "subagent",
+        "status": "running",
+        "child": "child"
+      },
+      {
+        "ms": 9966,
+        "type": "session.execution.started",
+        "session": "child"
+      },
+      {
+        "ms": 10501,
+        "type": "session.created",
+        "session": "grandchild"
+      },
+      {
+        "ms": 10502,
+        "type": "session.inbox.enqueued",
+        "session": "grandchild",
+        "item": "user"
+      },
+      {
+        "ms": 10502,
+        "type": "experimental.job.updated",
+        "session": "child",
+        "job": "subagent",
+        "status": "running",
+        "child": "grandchild"
+      },
+      {
+        "ms": 10507,
+        "type": "session.execution.started",
+        "session": "grandchild"
+      },
+      {
+        "ms": 10696,
+        "type": "session.execution.succeeded",
+        "session": "parent"
+      },
+      {
+        "ms": 11201,
+        "type": "session.execution.succeeded",
+        "session": "child"
+      },
+      {
+        "ms": 11202,
+        "type": "session.inbox.enqueued",
+        "session": "parent",
+        "item": "synthetic",
+        "source": "subagent",
+        "of": "child"
+      },
+      {
+        "ms": 11202,
+        "type": "experimental.job.updated",
+        "session": "parent",
+        "job": "subagent",
+        "status": "completed",
+        "child": "child"
+      },
+      {
+        "ms": 11206,
+        "type": "session.execution.started",
+        "session": "parent"
+      },
+      {
+        "ms": 11409,
+        "type": "session.execution.succeeded",
+        "session": "parent"
+      },
+      {
+        "ms": 14828,
+        "type": "session.execution.succeeded",
+        "session": "grandchild"
+      },
+      {
+        "ms": 14828,
+        "type": "session.inbox.enqueued",
+        "session": "child",
+        "item": "synthetic",
+        "source": "subagent",
+        "of": "grandchild"
+      },
+      {
+        "ms": 14828,
+        "type": "experimental.job.updated",
+        "session": "child",
+        "job": "subagent",
+        "status": "completed",
+        "child": "grandchild"
+      },
+      {
+        "ms": 14828,
+        "type": "session.execution.started",
+        "session": "child"
+      },
+      {
+        "ms": 15087,
+        "type": "session.execution.succeeded",
+        "session": "child"
+      },
+      {
+        "ms": 15087,
+        "type": "session.inbox.enqueued",
+        "session": "parent",
+        "item": "synthetic",
+        "source": "subagent",
+        "of": "child"
+      },
+      {
+        "ms": 15095,
+        "type": "session.execution.started",
+        "session": "parent"
+      },
+      {
+        "ms": 15256,
+        "type": "session.execution.succeeded",
+        "session": "parent"
+      }
+    ],
+    "modelCalls": [
+      {
+        "ms": 8339,
+        "role": "parent",
+        "step": "first",
+        "subagentOffered": true
+      },
+      {
+        "ms": 9916,
+        "role": "child",
+        "step": "first",
+        "subagentOffered": true
+      },
+      {
+        "ms": 10181,
+        "role": "parent",
+        "step": "after-tool",
+        "subagentOffered": true
+      },
+      {
+        "ms": 10507,
+        "role": "grandchild",
+        "step": "first",
+        "subagentOffered": false
+      },
+      {
+        "ms": 10678,
+        "role": "child",
+        "step": "after-tool",
+        "subagentOffered": true
+      },
+      {
+        "ms": 11111,
+        "role": "parent",
+        "step": "woken",
+        "subagentOffered": true
+      },
+      {
+        "ms": 14809,
+        "role": "child",
+        "step": "woken",
+        "subagentOffered": true
+      },
+      {
+        "ms": 15080,
+        "role": "parent",
+        "step": "woken",
+        "subagentOffered": true
+      }
+    ]
+  },
+  "new/busy-loud": {
+    "version": "2.6.6",
+    "grandchildCreated": true,
+    "jobsWhileRunning": [
+      {
+        "kind": "subagent",
+        "status": "running",
+        "owner": "parent",
+        "child": "child"
+      },
+      {
+        "kind": "subagent",
+        "status": "running",
+        "owner": "child",
+        "child": "grandchild"
+      }
+    ],
+    "stopAt": 12017,
+    "statuses": [
+      {
+        "child": "child",
+        "status": 204
+      },
+      {
+        "child": "grandchild",
+        "status": 204
+      }
+    ],
+    "jobsAfter": [],
+    "events": [
+      {
+        "ms": 430,
+        "type": "session.created",
+        "session": "parent"
+      },
+      {
+        "ms": 7833,
+        "type": "session.inbox.enqueued",
+        "session": "parent",
+        "item": "user"
+      },
+      {
+        "ms": 7859,
+        "type": "session.execution.started",
+        "session": "parent"
+      },
+      {
+        "ms": 9249,
+        "type": "session.created",
+        "session": "child"
+      },
+      {
+        "ms": 9250,
+        "type": "session.inbox.enqueued",
+        "session": "child",
+        "item": "user"
+      },
+      {
+        "ms": 9250,
+        "type": "experimental.job.updated",
+        "session": "parent",
+        "job": "subagent",
+        "status": "running",
+        "child": "child"
+      },
+      {
+        "ms": 9324,
+        "type": "session.execution.started",
+        "session": "child"
+      },
+      {
+        "ms": 10015,
+        "type": "session.created",
+        "session": "grandchild"
+      },
+      {
+        "ms": 10016,
+        "type": "session.inbox.enqueued",
+        "session": "grandchild",
+        "item": "user"
+      },
+      {
+        "ms": 10016,
+        "type": "experimental.job.updated",
+        "session": "child",
+        "job": "subagent",
+        "status": "running",
+        "child": "grandchild"
+      },
+      {
+        "ms": 10109,
+        "type": "session.execution.started",
+        "session": "grandchild"
+      },
+      {
+        "ms": 10470,
+        "type": "session.execution.succeeded",
+        "session": "parent"
+      },
+      {
+        "ms": 12058,
+        "type": "experimental.job.updated",
+        "session": "parent",
+        "job": "subagent",
+        "status": "cancelled",
+        "child": "child"
+      },
+      {
+        "ms": 12066,
+        "type": "experimental.job.updated",
+        "session": "child",
+        "job": "subagent",
+        "status": "cancelled",
+        "child": "grandchild"
+      },
+      {
+        "ms": 12262,
+        "type": "session.execution.interrupted",
+        "session": "child"
+      },
+      {
+        "ms": 12262,
+        "type": "session.inbox.enqueued",
+        "session": "parent",
+        "item": "synthetic",
+        "source": "subagent",
+        "of": "child"
+      },
+      {
+        "ms": 12262,
+        "type": "session.execution.started",
+        "session": "parent"
+      },
+      {
+        "ms": 12463,
+        "type": "session.execution.interrupted",
+        "session": "grandchild"
+      },
+      {
+        "ms": 12463,
+        "type": "session.inbox.enqueued",
+        "session": "child",
+        "item": "synthetic",
+        "source": "subagent",
+        "of": "grandchild"
+      },
+      {
+        "ms": 12463,
+        "type": "session.execution.started",
+        "session": "child"
+      },
+      {
+        "ms": 12748,
+        "type": "session.execution.succeeded",
+        "session": "parent"
+      },
+      {
+        "ms": 12847,
+        "type": "session.execution.succeeded",
+        "session": "child"
+      },
+      {
+        "ms": 12850,
+        "type": "session.inbox.enqueued",
+        "session": "parent",
+        "item": "synthetic",
+        "source": "subagent",
+        "of": "child"
+      },
+      {
+        "ms": 12851,
+        "type": "session.execution.started",
+        "session": "parent"
+      },
+      {
+        "ms": 12963,
+        "type": "session.execution.succeeded",
+        "session": "parent"
+      }
+    ],
+    "modelCalls": [
+      {
+        "ms": 7751,
+        "role": "parent",
+        "step": "first",
+        "subagentOffered": true
+      },
+      {
+        "ms": 9249,
+        "role": "child",
+        "step": "first",
+        "subagentOffered": true
+      },
+      {
+        "ms": 9506,
+        "role": "parent",
+        "step": "after-tool",
+        "subagentOffered": true
+      },
+      {
+        "ms": 10008,
+        "role": "grandchild",
+        "step": "first",
+        "subagentOffered": false
+      },
+      {
+        "ms": 10468,
+        "role": "child",
+        "step": "after-tool",
+        "subagentOffered": true
+      },
+      {
+        "ms": 12253,
+        "role": "parent",
+        "step": "woken",
+        "subagentOffered": true
+      },
+      {
+        "ms": 12445,
+        "role": "child",
+        "step": "woken",
+        "subagentOffered": true
+      },
+      {
+        "ms": 12846,
+        "role": "parent",
+        "step": "woken",
+        "subagentOffered": true
+      }
+    ]
+  },
+  "new/busy-quiet": {
+    "version": "2.6.6",
+    "grandchildCreated": true,
+    "jobsWhileRunning": [
+      {
+        "kind": "subagent",
+        "status": "running",
+        "owner": "parent",
+        "child": "child"
+      },
+      {
+        "kind": "subagent",
+        "status": "running",
+        "owner": "child",
+        "child": "grandchild"
+      }
+    ],
+    "stopAt": 12974,
+    "statuses": [
+      {
+        "child": "child",
+        "status": 204
+      },
+      {
+        "child": "grandchild",
+        "status": 204
+      }
+    ],
+    "jobsAfter": [],
+    "events": [
+      {
+        "ms": -6,
+        "type": "session.created",
+        "session": "parent"
+      },
+      {
+        "ms": 9805,
+        "type": "session.inbox.enqueued",
+        "session": "parent",
+        "item": "user"
+      },
+      {
+        "ms": 9858,
+        "type": "session.execution.started",
+        "session": "parent"
+      },
+      {
+        "ms": 10515,
+        "type": "session.created",
+        "session": "child"
+      },
+      {
+        "ms": 10515,
+        "type": "session.inbox.enqueued",
+        "session": "child",
+        "item": "user"
+      },
+      {
+        "ms": 10515,
+        "type": "experimental.job.updated",
+        "session": "parent",
+        "job": "subagent",
+        "status": "running",
+        "child": "child"
+      },
+      {
+        "ms": 10547,
+        "type": "session.execution.started",
+        "session": "child"
+      },
+      {
+        "ms": 11173,
+        "type": "session.created",
+        "session": "grandchild"
+      },
+      {
+        "ms": 11205,
+        "type": "session.inbox.enqueued",
+        "session": "grandchild",
+        "item": "user"
+      },
+      {
+        "ms": 11205,
+        "type": "experimental.job.updated",
+        "session": "child",
+        "job": "subagent",
+        "status": "running",
+        "child": "grandchild"
+      },
+      {
+        "ms": 11205,
+        "type": "session.execution.started",
+        "session": "grandchild"
+      },
+      {
+        "ms": 11397,
+        "type": "session.execution.succeeded",
+        "session": "parent"
+      },
+      {
+        "ms": 13013,
+        "type": "experimental.job.updated",
+        "session": "parent",
+        "job": "subagent",
+        "status": "cancelled",
+        "child": "child"
+      },
+      {
+        "ms": 13026,
+        "type": "experimental.job.updated",
+        "session": "child",
+        "job": "subagent",
+        "status": "cancelled",
+        "child": "grandchild"
+      },
+      {
+        "ms": 13197,
+        "type": "session.execution.interrupted",
+        "session": "child"
+      },
+      {
+        "ms": 13204,
+        "type": "session.inbox.enqueued",
+        "session": "parent",
+        "item": "synthetic",
+        "source": "subagent",
+        "of": "child"
+      },
+      {
+        "ms": 13204,
+        "type": "session.execution.started",
+        "session": "parent"
+      },
+      {
+        "ms": 13362,
+        "type": "session.execution.interrupted",
+        "session": "grandchild"
+      },
+      {
+        "ms": 13366,
+        "type": "session.inbox.enqueued",
+        "session": "child",
+        "item": "synthetic",
+        "source": "subagent",
+        "of": "grandchild"
+      },
+      {
+        "ms": 13366,
+        "type": "session.execution.started",
+        "session": "child"
+      },
+      {
+        "ms": 13641,
+        "type": "session.execution.succeeded",
+        "session": "parent"
+      },
+      {
+        "ms": 13781,
+        "type": "session.execution.succeeded",
+        "session": "child"
+      },
+      {
+        "ms": 13787,
+        "type": "session.inbox.enqueued",
+        "session": "parent",
+        "item": "synthetic",
+        "source": "subagent",
+        "of": "child"
+      },
+      {
+        "ms": 13787,
+        "type": "session.execution.started",
+        "session": "parent"
+      },
+      {
+        "ms": 13917,
+        "type": "session.execution.succeeded",
+        "session": "parent"
+      }
+    ],
+    "modelCalls": [
+      {
+        "ms": 9774,
+        "role": "parent",
+        "step": "first",
+        "subagentOffered": true
+      },
+      {
+        "ms": 10513,
+        "role": "child",
+        "step": "first",
+        "subagentOffered": true
+      },
+      {
+        "ms": 10670,
+        "role": "parent",
+        "step": "after-tool",
+        "subagentOffered": true
+      },
+      {
+        "ms": 11173,
+        "role": "grandchild",
+        "step": "first",
+        "subagentOffered": false
+      },
+      {
+        "ms": 11392,
+        "role": "child",
+        "step": "after-tool",
+        "subagentOffered": true
+      },
+      {
+        "ms": 13189,
+        "role": "parent",
+        "step": "woken",
+        "subagentOffered": true
+      },
+      {
+        "ms": 13358,
+        "role": "child",
+        "step": "woken",
+        "subagentOffered": true
+      },
+      {
+        "ms": 13781,
+        "role": "parent",
+        "step": "woken",
+        "subagentOffered": true
+      }
+    ]
+  },
+  "new/idle-loud": {
+    "version": "2.6.6",
+    "grandchildCreated": true,
+    "jobsWhileRunning": [
+      {
+        "kind": "subagent",
+        "status": "running",
+        "owner": "child",
+        "child": "grandchild"
+      }
+    ],
+    "stopAt": 11989,
+    "statuses": [
+      {
+        "child": "grandchild",
+        "status": 204
+      }
+    ],
+    "jobsAfter": [],
+    "events": [
+      {
+        "ms": -8,
+        "type": "session.created",
+        "session": "parent"
+      },
+      {
+        "ms": 8592,
+        "type": "session.inbox.enqueued",
+        "session": "parent",
+        "item": "user"
+      },
+      {
+        "ms": 8605,
+        "type": "session.execution.started",
+        "session": "parent"
+      },
+      {
+        "ms": 9348,
+        "type": "session.created",
+        "session": "child"
+      },
+      {
+        "ms": 9714,
+        "type": "session.inbox.enqueued",
+        "session": "child",
+        "item": "user"
+      },
+      {
+        "ms": 9714,
+        "type": "experimental.job.updated",
+        "session": "parent",
+        "job": "subagent",
+        "status": "running",
+        "child": "child"
+      },
+      {
+        "ms": 9749,
+        "type": "session.execution.started",
+        "session": "child"
+      },
+      {
+        "ms": 10134,
+        "type": "session.created",
+        "session": "grandchild"
+      },
+      {
+        "ms": 10134,
+        "type": "session.inbox.enqueued",
+        "session": "grandchild",
+        "item": "user"
+      },
+      {
+        "ms": 10172,
+        "type": "experimental.job.updated",
+        "session": "child",
+        "job": "subagent",
+        "status": "running",
+        "child": "grandchild"
+      },
+      {
+        "ms": 10172,
+        "type": "session.execution.started",
+        "session": "grandchild"
+      },
+      {
+        "ms": 10503,
+        "type": "session.execution.succeeded",
+        "session": "parent"
+      },
+      {
+        "ms": 10728,
+        "type": "session.execution.succeeded",
+        "session": "child"
+      },
+      {
+        "ms": 10728,
+        "type": "session.inbox.enqueued",
+        "session": "parent",
+        "item": "synthetic",
+        "source": "subagent",
+        "of": "child"
+      },
+      {
+        "ms": 10735,
+        "type": "experimental.job.updated",
+        "session": "parent",
+        "job": "subagent",
+        "status": "completed",
+        "child": "child"
+      },
+      {
+        "ms": 10735,
+        "type": "session.execution.started",
+        "session": "parent"
+      },
+      {
+        "ms": 11132,
+        "type": "session.execution.succeeded",
+        "session": "parent"
+      },
+      {
+        "ms": 12010,
+        "type": "experimental.job.updated",
+        "session": "child",
+        "job": "subagent",
+        "status": "cancelled",
+        "child": "grandchild"
+      },
+      {
+        "ms": 12216,
+        "type": "session.execution.interrupted",
+        "session": "grandchild"
+      },
+      {
+        "ms": 12216,
+        "type": "session.inbox.enqueued",
+        "session": "child",
+        "item": "synthetic",
+        "source": "subagent",
+        "of": "grandchild"
+      },
+      {
+        "ms": 12216,
+        "type": "session.execution.started",
+        "session": "child"
+      },
+      {
+        "ms": 12403,
+        "type": "session.execution.succeeded",
+        "session": "child"
+      },
+      {
+        "ms": 12403,
+        "type": "session.inbox.enqueued",
+        "session": "parent",
+        "item": "synthetic",
+        "source": "subagent",
+        "of": "child"
+      },
+      {
+        "ms": 12404,
+        "type": "session.execution.started",
+        "session": "parent"
+      },
+      {
+        "ms": 12582,
+        "type": "session.execution.succeeded",
+        "session": "parent"
+      }
+    ],
+    "modelCalls": [
+      {
+        "ms": 8539,
+        "role": "parent",
+        "step": "first",
+        "subagentOffered": true
+      },
+      {
+        "ms": 9349,
+        "role": "child",
+        "step": "first",
+        "subagentOffered": true
+      },
+      {
+        "ms": 9927,
+        "role": "parent",
+        "step": "after-tool",
+        "subagentOffered": true
+      },
+      {
+        "ms": 10139,
+        "role": "grandchild",
+        "step": "first",
+        "subagentOffered": false
+      },
+      {
+        "ms": 10421,
+        "role": "child",
+        "step": "after-tool",
+        "subagentOffered": true
+      },
+      {
+        "ms": 10725,
+        "role": "parent",
+        "step": "woken",
+        "subagentOffered": true
+      },
+      {
+        "ms": 12209,
+        "role": "child",
+        "step": "woken",
+        "subagentOffered": true
+      },
+      {
+        "ms": 12396,
+        "role": "parent",
+        "step": "woken",
+        "subagentOffered": true
+      }
+    ]
+  },
+  "new/idle-quiet": {
+    "version": "2.6.6",
+    "grandchildCreated": true,
+    "jobsWhileRunning": [
+      {
+        "kind": "subagent",
+        "status": "running",
+        "owner": "child",
+        "child": "grandchild"
+      }
+    ],
+    "stopAt": 12317,
+    "statuses": [
+      {
+        "child": "grandchild",
+        "status": 204
+      }
+    ],
+    "jobsAfter": [],
+    "events": [
+      {
+        "ms": -14,
+        "type": "session.created",
+        "session": "parent"
+      },
+      {
+        "ms": 8373,
+        "type": "session.inbox.enqueued",
+        "session": "parent",
+        "item": "user"
+      },
+      {
+        "ms": 8396,
+        "type": "session.execution.started",
+        "session": "parent"
+      },
+      {
+        "ms": 9175,
+        "type": "session.created",
+        "session": "child"
+      },
+      {
+        "ms": 9175,
+        "type": "session.inbox.enqueued",
+        "session": "child",
+        "item": "user"
+      },
+      {
+        "ms": 9175,
+        "type": "experimental.job.updated",
+        "session": "parent",
+        "job": "subagent",
+        "status": "running",
+        "child": "child"
+      },
+      {
+        "ms": 9175,
+        "type": "session.execution.started",
+        "session": "child"
+      },
+      {
+        "ms": 10402,
+        "type": "session.created",
+        "session": "grandchild"
+      },
+      {
+        "ms": 10475,
+        "type": "session.inbox.enqueued",
+        "session": "grandchild",
+        "item": "user"
+      },
+      {
+        "ms": 10475,
+        "type": "experimental.job.updated",
+        "session": "child",
+        "job": "subagent",
+        "status": "running",
+        "child": "grandchild"
+      },
+      {
+        "ms": 10475,
+        "type": "session.execution.started",
+        "session": "grandchild"
+      },
+      {
+        "ms": 10826,
+        "type": "session.execution.succeeded",
+        "session": "parent"
+      },
+      {
+        "ms": 11397,
+        "type": "session.execution.succeeded",
+        "session": "child"
+      },
+      {
+        "ms": 11405,
+        "type": "session.inbox.enqueued",
+        "session": "parent",
+        "item": "synthetic",
+        "source": "subagent",
+        "of": "child"
+      },
+      {
+        "ms": 11406,
+        "type": "experimental.job.updated",
+        "session": "parent",
+        "job": "subagent",
+        "status": "completed",
+        "child": "child"
+      },
+      {
+        "ms": 11412,
+        "type": "session.execution.started",
+        "session": "parent"
+      },
+      {
+        "ms": 11601,
+        "type": "session.execution.succeeded",
+        "session": "parent"
+      },
+      {
+        "ms": 12337,
+        "type": "experimental.job.updated",
+        "session": "child",
+        "job": "subagent",
+        "status": "cancelled",
+        "child": "grandchild"
+      },
+      {
+        "ms": 12529,
+        "type": "session.execution.interrupted",
+        "session": "grandchild"
+      },
+      {
+        "ms": 12529,
+        "type": "session.inbox.enqueued",
+        "session": "child",
+        "item": "synthetic",
+        "source": "subagent",
+        "of": "grandchild"
+      },
+      {
+        "ms": 12529,
+        "type": "session.execution.started",
+        "session": "child"
+      },
+      {
+        "ms": 12680,
+        "type": "session.execution.succeeded",
+        "session": "child"
+      },
+      {
+        "ms": 12680,
+        "type": "session.inbox.enqueued",
+        "session": "parent",
+        "item": "synthetic",
+        "source": "subagent",
+        "of": "child"
+      },
+      {
+        "ms": 12686,
+        "type": "session.execution.started",
+        "session": "parent"
+      },
+      {
+        "ms": 12771,
+        "type": "session.execution.succeeded",
+        "session": "parent"
+      }
+    ],
+    "modelCalls": [
+      {
+        "ms": 8353,
+        "role": "parent",
+        "step": "first",
+        "subagentOffered": true
+      },
+      {
+        "ms": 9184,
+        "role": "child",
+        "step": "first",
+        "subagentOffered": true
+      },
+      {
+        "ms": 9269,
+        "role": "parent",
+        "step": "after-tool",
+        "subagentOffered": true
+      },
+      {
+        "ms": 10402,
+        "role": "grandchild",
+        "step": "first",
+        "subagentOffered": false
+      },
+      {
+        "ms": 10766,
+        "role": "child",
+        "step": "after-tool",
+        "subagentOffered": true
+      },
+      {
+        "ms": 11394,
+        "role": "parent",
+        "step": "woken",
+        "subagentOffered": true
+      },
+      {
+        "ms": 12522,
+        "role": "child",
+        "step": "woken",
+        "subagentOffered": true
+      },
+      {
+        "ms": 12680,
+        "role": "parent",
+        "step": "woken",
+        "subagentOffered": true
+      }
+    ]
+  },
+  "new/woken-interrupt": {
+    "version": "2.6.6",
+    "grandchildCreated": true,
+    "jobsWhileRunning": [],
+    "stopAt": 16344,
+    "statuses": [
+      {
+        "child": "child",
+        "status": 200
+      }
+    ],
+    "jobsAfter": [],
+    "events": [
+      {
+        "ms": 192,
+        "type": "session.created",
+        "session": "parent"
+      },
+      {
+        "ms": 8415,
+        "type": "session.inbox.enqueued",
+        "session": "parent",
+        "item": "user"
+      },
+      {
+        "ms": 8415,
+        "type": "session.execution.started",
+        "session": "parent"
+      },
+      {
+        "ms": 9412,
+        "type": "session.created",
+        "session": "child"
+      },
+      {
+        "ms": 9412,
+        "type": "session.inbox.enqueued",
+        "session": "child",
+        "item": "user"
+      },
+      {
+        "ms": 9412,
+        "type": "experimental.job.updated",
+        "session": "parent",
+        "job": "subagent",
+        "status": "running",
+        "child": "child"
+      },
+      {
+        "ms": 9439,
+        "type": "session.execution.started",
+        "session": "child"
+      },
+      {
+        "ms": 10166,
+        "type": "session.created",
+        "session": "grandchild"
+      },
+      {
+        "ms": 10166,
+        "type": "session.inbox.enqueued",
+        "session": "grandchild",
+        "item": "user"
+      },
+      {
+        "ms": 10166,
+        "type": "experimental.job.updated",
+        "session": "child",
+        "job": "subagent",
+        "status": "running",
+        "child": "grandchild"
+      },
+      {
+        "ms": 10181,
+        "type": "session.execution.started",
+        "session": "grandchild"
+      },
+      {
+        "ms": 10351,
+        "type": "session.execution.succeeded",
+        "session": "parent"
+      },
+      {
+        "ms": 10578,
+        "type": "session.execution.succeeded",
+        "session": "child"
+      },
+      {
+        "ms": 10578,
+        "type": "session.inbox.enqueued",
+        "session": "parent",
+        "item": "synthetic",
+        "source": "subagent",
+        "of": "child"
+      },
+      {
+        "ms": 10578,
+        "type": "experimental.job.updated",
+        "session": "parent",
+        "job": "subagent",
+        "status": "completed",
+        "child": "child"
+      },
+      {
+        "ms": 10603,
+        "type": "session.execution.started",
+        "session": "parent"
+      },
+      {
+        "ms": 10840,
+        "type": "session.execution.succeeded",
+        "session": "parent"
+      },
+      {
+        "ms": 14793,
+        "type": "session.execution.succeeded",
+        "session": "grandchild"
+      },
+      {
+        "ms": 14861,
+        "type": "session.inbox.enqueued",
+        "session": "child",
+        "item": "synthetic",
+        "source": "subagent",
+        "of": "grandchild"
+      },
+      {
+        "ms": 14861,
+        "type": "experimental.job.updated",
+        "session": "child",
+        "job": "subagent",
+        "status": "completed",
+        "child": "grandchild"
+      },
+      {
+        "ms": 14861,
+        "type": "session.execution.started",
+        "session": "child"
+      },
+      {
+        "ms": 16513,
+        "type": "session.execution.interrupted",
+        "session": "child"
+      },
+      {
+        "ms": 16527,
+        "type": "session.inbox.enqueued",
+        "session": "parent",
+        "item": "synthetic",
+        "source": "subagent",
+        "of": "child"
+      },
+      {
+        "ms": 16527,
+        "type": "session.execution.started",
+        "session": "parent"
+      },
+      {
+        "ms": 16607,
+        "type": "session.execution.succeeded",
+        "session": "parent"
+      }
+    ],
+    "modelCalls": [
+      {
+        "ms": 8241,
+        "role": "parent",
+        "step": "first",
+        "subagentOffered": true
+      },
+      {
+        "ms": 9411,
+        "role": "child",
+        "step": "first",
+        "subagentOffered": true
+      },
+      {
+        "ms": 9678,
+        "role": "parent",
+        "step": "after-tool",
+        "subagentOffered": true
+      },
+      {
+        "ms": 10165,
+        "role": "grandchild",
+        "step": "first",
+        "subagentOffered": false
+      },
+      {
+        "ms": 10320,
+        "role": "child",
+        "step": "after-tool",
+        "subagentOffered": true
+      },
+      {
+        "ms": 10579,
+        "role": "parent",
+        "step": "woken",
+        "subagentOffered": true
+      },
+      {
+        "ms": 14792,
+        "role": "child",
+        "step": "woken",
+        "subagentOffered": true
+      },
+      {
+        "ms": 16511,
+        "role": "parent",
+        "step": "woken",
+        "subagentOffered": true
+      }
+    ]
+  }
+}

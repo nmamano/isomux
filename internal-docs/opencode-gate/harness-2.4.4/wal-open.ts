@@ -4,11 +4,11 @@
 // start again; time to GET /api/info and to GET /api/session.
 import { statSync } from "node:fs"
 const H = `${import.meta.dir}/../harness-2.1.4`
-const { makeProfile, makeRepo, startServer, createSession, writeJson, GATE_ROOT, startMock, mockProviderConfig } = await import(`${H}/common.ts`)
+const { versionOf, makeProfile, makeRepo, startServer, createSession, writeJson, GATE_ROOT, startMock, mockProviderConfig } = await import(`${H}/common.ts`)
 const MB = Number(process.env.MB ?? 400), N = Number(process.env.N ?? 3)
 const mock = await startMock(`${GATE_ROOT}/wal-mock.log`)
 const out: any = { MB, N, runs: [] }
-for (const [name, bin] of [["2.2.7", process.env.GATE_V1_BIN!], ["2.4.4", process.env.GATE_V2_BIN!]]) for (let r = 0; r < N; r++) {
+for (const [name, bin] of [[versionOf(process.env.GATE_V1_BIN!), process.env.GATE_V1_BIN!], [versionOf(process.env.GATE_V2_BIN!), process.env.GATE_V2_BIN!]]) for (let r = 0; r < N; r++) {
   const dir = `${GATE_ROOT}/wal-${name}-${r}`; const p = makeProfile(dir); const repo = makeRepo(`${dir}/repo`)
   const config = mockProviderConfig(mock)
   let s = await startServer(p, { bin, config }); await createSession(s, repo); await s.stop()

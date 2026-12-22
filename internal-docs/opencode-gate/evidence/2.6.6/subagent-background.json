@@ -1,0 +1,126 @@
+{
+  "2.4.4": {
+    "parentEvents": [
+      {
+        "ms": 11010,
+        "type": "session.inbox.enqueued"
+      },
+      {
+        "ms": 11104,
+        "type": "session.execution.started"
+      },
+      {
+        "ms": 11105,
+        "type": "session.inbox.delivered"
+      },
+      {
+        "ms": 13196,
+        "type": "session.execution.succeeded"
+      },
+      {
+        "ms": 15642,
+        "type": "session.inbox.enqueued"
+      },
+      {
+        "ms": 16015,
+        "type": "session.execution.started"
+      },
+      {
+        "ms": 16019,
+        "type": "session.inbox.delivered"
+      },
+      {
+        "ms": 16394,
+        "type": "session.execution.succeeded"
+      }
+    ],
+    "modelCalls": [
+      {
+        "ms": 10894,
+        "kind": "parent-first"
+      },
+      {
+        "ms": 11011,
+        "kind": "parent-first"
+      },
+      {
+        "ms": 12169,
+        "kind": "child"
+      },
+      {
+        "ms": 12634,
+        "kind": "parent-after-tool"
+      },
+      {
+        "ms": 15856,
+        "kind": "parent-first"
+      },
+      {
+        "ms": 15965,
+        "kind": "parent-woken"
+      }
+    ]
+  },
+  "2.6.6": {
+    "parentEvents": [
+      {
+        "ms": 10493,
+        "type": "session.inbox.enqueued"
+      },
+      {
+        "ms": 10496,
+        "type": "session.execution.started"
+      },
+      {
+        "ms": 10497,
+        "type": "session.inbox.delivered"
+      },
+      {
+        "ms": 11141,
+        "type": "session.execution.succeeded"
+      },
+      {
+        "ms": 14260,
+        "type": "session.inbox.enqueued"
+      },
+      {
+        "ms": 14274,
+        "type": "session.execution.started"
+      },
+      {
+        "ms": 14274,
+        "type": "session.inbox.delivered"
+      },
+      {
+        "ms": 14476,
+        "type": "session.execution.succeeded"
+      }
+    ],
+    "modelCalls": [
+      {
+        "ms": 10373,
+        "kind": "parent-first"
+      },
+      {
+        "ms": 10487,
+        "kind": "parent-first"
+      },
+      {
+        "ms": 10859,
+        "kind": "child"
+      },
+      {
+        "ms": 10957,
+        "kind": "parent-after-tool"
+      },
+      {
+        "ms": 14203,
+        "kind": "parent-first"
+      },
+      {
+        "ms": 14239,
+        "kind": "parent-woken"
+      }
+    ]
+  }
+}

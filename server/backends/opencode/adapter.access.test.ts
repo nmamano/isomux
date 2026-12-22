@@ -88,7 +88,10 @@ function limitedConfig(
     ...extra,
     {
       type: "document",
-      info: { agents: { "isomux-cron": { mode: "primary" } } },
+      info: {
+        update: "disable",
+        agents: { "isomux-cron": { mode: "primary" } },
+      },
     },
   ];
 }

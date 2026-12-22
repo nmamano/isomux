@@ -1,0 +1,30 @@
+{
+  "old/queued": {
+    "version": "2.4.4",
+    "callsBeforeKill": 0,
+    "callsAfterRestart": 0,
+    "executionEvents": [],
+    "inboxRows": 1
+  },
+  "old/running": {
+    "version": "2.4.4",
+    "callsBeforeKill": 1,
+    "callsAfterRestart": 0,
+    "executionEvents": [],
+    "inboxRows": 0
+  },
+  "new/queued": {
+    "version": "2.6.6",
+    "callsBeforeKill": 0,
+    "callsAfterRestart": 0,
+    "executionEvents": [],
+    "inboxRows": 1
+  },
+  "new/running": {
+    "version": "2.6.6",
+    "callsBeforeKill": 1,
+    "callsAfterRestart": 0,
+    "executionEvents": [],
+    "inboxRows": 0
+  }
+}

@@ -1,0 +1,85 @@
+{
+  "old/open": {
+    "version": "2.4.4",
+    "prompt": 200,
+    "aEnded": true,
+    "offered": [
+      "edit",
+      "execute",
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "write"
+    ],
+    "outputs": [
+      "{\"session\":[\"move\",\"rename\"],\"opencode\":[\"list_mcp_events\",\"list_mcp_resources\",\"models\",\"read_mcp_resource\",\"session\",\"worktree_create\",\"worktree_list\",\"worktree_remove\"],\"automation\":[\"create\",\"delete\",\"list\",\"pause\",\"resume\"]}",
+      "Error: Unknown tool 'opencode.session.prompt'. Did you mean tools.opencode.session.rename?\n    at <program>:1:29\nUse search to find available tools.",
+      "Error: Unknown tool 'opencode.session.create'. Did you mean tools.opencode.worktree_create?\n    at <program>:1:41\nUse search to find available tools."
+    ],
+    "executions": [
+      "A"
+    ]
+  },
+  "new/open": {
+    "version": "2.6.6",
+    "prompt": 200,
+    "aEnded": true,
+    "offered": [
+      "edit",
+      "execute",
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "write"
+    ],
+    "outputs": [
+      "{\"session\":[\"create\",\"interrupt\",\"move\",\"prompt\",\"rename\"],\"opencode\":[\"list_mcp_events\",\"list_mcp_resources\",\"models\",\"read_mcp_resource\",\"session\",\"worktree_create\",\"worktree_list\",\"worktree_remove\"],\"automation\":[\"create\",\"delete\",\"list\",\"pause\",\"resume\",\"update\"]}",
+      "{\"delivered\":true}",
+      "[\"sessionID\",\"directory\"]"
+    ],
+    "executions": [
+      "A",
+      "B",
+      "new"
+    ]
+  },
+  "new/denied": {
+    "version": "2.6.6",
+    "prompt": 200,
+    "aEnded": true,
+    "offered": [
+      "edit",
+      "execute",
+      "glob",
+      "grep",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "webfetch",
+      "websearch",
+      "write"
+    ],
+    "outputs": [
+      "{\"session\":[\"move\",\"rename\"],\"opencode\":[\"list_mcp_events\",\"list_mcp_resources\",\"models\",\"read_mcp_resource\",\"session\",\"worktree_create\",\"worktree_list\",\"worktree_remove\"],\"automation\":[\"delete\",\"list\",\"pause\"]}",
+      "Error: Unknown tool 'opencode.session.prompt'. Did you mean tools.opencode.session.move?\n    at <program>:1:29\nUse search to find available tools.",
+      "Error: Unknown tool 'opencode.session.create'. Did you mean tools.opencode.worktree_create?\n    at <program>:1:41\nUse search to find available tools."
+    ],
+    "executions": [
+      "A"
+    ]
+  }
+}

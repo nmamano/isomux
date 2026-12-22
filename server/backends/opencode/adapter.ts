@@ -108,33 +108,34 @@ function authGuidance(): LogMessage {
   return msg("systemEntries.loginInstructions.openCode");
 }
 
-// Where OpenCode compacts a session on its own, on its default path:
-// SessionCompaction.isOverflow fires when a step's total tokens reach the
-// usable window, which is limit.input - min(20000, maxOutput) when the model
-// has an input limit and limit.context - maxOutput otherwise, with maxOutput =
-// min(limit.output, 32000) or 32000 when the output limit is 0. Off that path:
-// config compaction.auto = false turns it off, compaction.reserved replaces
-// the 20000 buffer, and the env var OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX
-// replaces 32000. The config Isomux writes (supervisor.ts) sets none of them;
-// Isomux does not read a member's own OpenCode config or that env var.
-// Source checked: vn() and yy() in the JavaScript bundled in OpenCode 1.18.35
-// (2026-10-14). The window the sample's percentage uses is limit.context.
-const OPENCODE_COMPACTION_BUFFER = 20_000;
-const OPENCODE_OUTPUT_TOKEN_MAX = 32_000;
+// Where OpenCode compacts a session on its own, on its default path: before a
+// request whose estimate reaches the ceiling. That is the input window less
+// 15%, and less at least 16000 tokens when the window is 32000 or more. The
+// input window is the smaller of limit.input and limit.context, or the one
+// that is set. Off that path: compaction.auto =
+// false turns it off, and compaction.buffer replaces the 15%. The config
+// Isomux writes (supervisor.ts) sets neither; Isomux does not read a member's
+// own OpenCode config or a Console's. Source: calculateCeiling and inputWindow
+// in core/src/session/compaction.ts, 2.6.6; measured on both sides of the
+// point (internal-docs/opencode-gate/evidence/2.6.6/compaction-point.json).
+// The window the sample's percentage uses is limit.context.
+const OPENCODE_COMPACTION_SHARE = 0.15;
+const OPENCODE_COMPACTION_RESERVE_MIN = 16_000;
 export function openCodeAutoCompactTokens(limits: {
   context: number;
   input?: number;
-  output?: number;
 }): number {
-  const maxOutput =
-    Math.min(limits.output ?? 0, OPENCODE_OUTPUT_TOKEN_MAX) ||
-    OPENCODE_OUTPUT_TOKEN_MAX;
-  if (limits.input)
-    return Math.max(
-      0,
-      limits.input - Math.min(OPENCODE_COMPACTION_BUFFER, maxOutput),
-    );
-  return Math.max(0, limits.context - maxOutput);
+  const window =
+    limits.input && limits.context
+      ? Math.min(limits.input, limits.context)
+      : limits.input || limits.context;
+  const reserve = Math.max(
+    Math.floor(window * OPENCODE_COMPACTION_SHARE),
+    window >= 2 * OPENCODE_COMPACTION_RESERVE_MIN
+      ? OPENCODE_COMPACTION_RESERVE_MIN
+      : 0,
+  );
+  return Math.max(0, window - reserve);
 }
 
 const CAPABILITIES: BackendCapabilities = {

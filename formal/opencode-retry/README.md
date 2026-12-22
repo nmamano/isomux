@@ -60,14 +60,14 @@ Fixed in task 864e01b1: the transport picks the input id itself (`id` on the pro
 - **A2.** A server marked after the prompt has exited before its replacement answers a request. The supervisor starts the replacement with `OPENCODE_SERVER_UNRESPONSIVE_PID`, and the start helper stops that server and waits for its exit (`start-server.ts`). The lost server can still write until it exits.
 - **A3.** A server promotes pending inbox rows only with a prompt, and then all of them (probe, 2026-12-03: a frozen server keeps an answered input as a pending row, and its replacement promotes it with the next prompt).
 - **A4.** Every frame of a run before the input's delivery is in `RUN_START_FRAMES`. `conformance.test.ts` keeps the spec's copy equal to the code's set.
-- **A5.** The run's user message is in the history before the run acts. In OpenCode 2.4.4, the runner's `advanceToStep` promotes the inbox (`SessionInbox.promote`, one durable `session.inbox.delivered` event per row) before it loads its context and starts a step. The projection of that event deletes the row and writes the user message in one step (`SessionInbox.projectDelivered`).
+- **A5.** The run's user message is in the history before the run acts. In OpenCode 2.6.6, the runner's `advanceToStep` promotes the inbox (`SessionInbox.promote`, one durable `session.inbox.delivered` event per row) before it loads its context and starts a step. The projection of that event deletes the row and writes the user message in one step (`SessionInbox.projectDelivered`).
 - **A6.** A delivered user message keeps the id of its inbox row: the same projection writes the message with the row's id.
-- **A7.** OpenCode 2.4.4's `session.prompt` handler passes the request's `id` to the prompt with any delivery. `MCClientId` depends on it.
-- **A8.** The prompt's answer leaves when the input is queued. OpenCode 2.4.4's `Session.prompt` admits the row, wakes the runner, which starts the run on a fiber of its own, and returns the row without waiting for the run.
+- **A7.** OpenCode 2.6.6's `session.prompt` handler passes the request's `id` to the prompt with any delivery. `MCClientId` depends on it.
+- **A8.** The prompt's answer leaves when the input is queued. OpenCode 2.6.6's `Session.prompt` admits the row, wakes the runner, which starts the run on a fiber of its own, and returns the row without waiting for the run.
 - **A9.** A run writes its reply before or with its first tool. Unchecked. Only F1 uses it: a run that runs a tool before it writes its reply leaves a user message last, and the check then refuses the retry.
 
 ## What it leaves out
 
 Other agents' turns on the shared server (only whether one runs), a dropped event stream that the transport opens again on the same server (a drop never marks the server and never sends the prompt again), subagent sessions, the next turn after a failed one and its cancel of the failed input, deadlines and their values, and OpenCode internals beyond A1-A9.
 
-The OpenCode 2.4.4 sources of A5-A8 are in its bundled server (`node_modules/@opencode/cli-linux-x64/bin/opencode`, read with `strings`).
+The OpenCode 2.6.6 sources of A5-A8 are in `packages/core/src/session/` (`inbox.ts`, `runner/llm.ts`, `session.ts`) and `packages/server/src/handlers/session.ts`, tag v2.6.6.

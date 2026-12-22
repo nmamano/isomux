@@ -1,0 +1,145 @@
+{
+  "date": "2026-10-25",
+  "probe": "sp-p6-census",
+  "version": "v2",
+  "runDir": "/tmp/t-d4f350f0/gate/run/sp-p6c-v2-1797915128956",
+  "before": {
+    "realDirs": {
+      "~/.config/opencode": {
+        "mtimeMs": 1789069063681
+      },
+      "~/.local/share/opencode": {
+        "mtimeMs": 1792733496232
+      },
+      "~/.cache/opencode": {
+        "mtimeMs": 1792733881603
+      },
+      "~/.local/state/opencode": {
+        "mtimeMs": 1788052815580
+      }
+    },
+    "tmpOpencode": [
+      {
+        "name": "opencode",
+        "mtimeMs": 1796814104109
+      },
+      {
+        "name": "opencode-pty-1001",
+        "mtimeMs": 1797915126830
+      }
+    ]
+  },
+  "serverComm": "opencode",
+  "toolResults": [
+    "success",
+    "success"
+  ],
+  "terminalCreate": 200,
+  "sideEffects": {
+    "shellFile": true,
+    "editApplied": true
+  },
+  "processesDuringRun": [
+    {
+      "pid": 1261654,
+      "comm": "opencode",
+      "startTicks": "110827870"
+    },
+    {
+      "pid": 1264221,
+      "comm": "opencode-pty",
+      "startTicks": "110833144"
+    },
+    {
+      "pid": 1265227,
+      "comm": "sh",
+      "startTicks": "110834763"
+    },
+    {
+      "pid": 1265242,
+      "comm": "sleep",
+      "startTicks": "110834783"
+    }
+  ],
+  "listeners": {
+    "tcp": [
+      "LISTEN 0 512 127.0.0.1:37087 0.0.0.0:* users:((\"opencode\",pid=1261654,fd=7)) "
+    ],
+    "unix": [
+      "u_str LISTEN 0 4096 /tmp/opencode-pty-1001/bdf69ac18be13610e1fc5c7154fe8f68.sock 46443157 * 0 users:((\"opencode-pty\",pid=1264221,fd=6))"
+    ],
+    "udp": []
+  },
+  "stoppedBySigterm": true,
+  "leftAfterStop": [],
+  "after": {
+    "realDirs": {
+      "~/.config/opencode": {
+        "mtimeMs": 1789069063681
+      },
+      "~/.local/share/opencode": {
+        "mtimeMs": 1792733496232
+      },
+      "~/.cache/opencode": {
+        "mtimeMs": 1792733881603
+      },
+      "~/.local/state/opencode": {
+        "mtimeMs": 1788052815580
+      }
+    },
+    "tmpOpencode": [
+      {
+        "name": "opencode",
+        "mtimeMs": 1796814104109
+      },
+      {
+        "name": "opencode-pty-1001",
+        "mtimeMs": 1797915203273
+      }
+    ]
+  },
+  "realDirsChanged": [],
+  "strace": {
+    "lines": 2469,
+    "positiveControlProfileWrites": 175,
+    "writesOutsideProfile": [
+      {
+        "path": "/tmp/opencode-pty-1001/bdf69ac18be13610e1fc5c7154fe8f68.sock",
+        "ops": [
+          "unlink"
+        ]
+      }
+    ],
+    "socketsOpened": {
+      "AF_INET/SOCK_STREAM": 9,
+      "AF_NETLINK/SOCK_RAW": 1,
+      "AF_UNIX/SOCK_STREAM": 12,
+      "AF_INET/SOCK_DGRAM": 2,
+      "AF_INET6/SOCK_DGRAM": 1,
+      "AF_INET6/SOCK_STREAM": 2
+    },
+    "binds": {
+      "127.0.0.1:37087": 1,
+      "/tmp/opencode-pty-1001/bdf69ac18be13610e1fc5c7154fe8f68.sock": 1
+    },
+    "connects": {
+      "127.0.0.53:53": 1,
+      "104.18.11.66:443": 2,
+      "104.18.10.66:443": 2,
+      "2606:4700::6812:a42:443": 1,
+      "2606:4700::6812:b42:443": 2,
+      "127.0.0.1:1234": 1,
+      "127.0.0.1:11434": 2,
+      "127.0.0.1:8000": 2,
+      "127.0.0.1:37995": 1,
+      "/tmp/opencode-pty-1001/bdf69ac18be13610e1fc5c7154fe8f68.sock": 5
+    }
+  },
+  "tmpTopLevelNewer": {
+    "total": 4,
+    "attributedToServer": [
+      "opencode-pty-1001"
+    ],
+    "otherProcessesCount": 3
+  }
+}

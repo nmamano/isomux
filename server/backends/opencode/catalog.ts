@@ -53,10 +53,9 @@ export interface DiscoveredOpenCodeModel {
   id: string;
   label: string;
   contextLimit?: number;
-  // The catalog's input and output limits, for the compaction point
+  // The catalog's input limit, for the compaction point
   // (openCodeAutoCompactTokens). Server-internal, like the rest of this type.
   inputLimit?: number;
-  outputLimit?: number;
   isFree?: boolean;
   // Only on a listing with the providerOrigin option (BackendModel).
   providerFromConfig?: boolean;
@@ -329,7 +328,6 @@ export function allowDiscoveredModels(raw: unknown): DiscoveredOpenCodeModel[] {
     const modelLabel = safeCatalogLabel(model.name, modelId);
     const contextLimit = positiveNumber(asRecord(model.limit), "context");
     const inputLimit = positiveNumber(asRecord(model.limit), "input");
-    const outputLimit = positiveNumber(asRecord(model.limit), "output");
     const variants = new Set(
       (Array.isArray(model.variants) ? model.variants.map(asRecord) : [])
         .map((variant) => variant.id)
@@ -351,7 +349,6 @@ export function allowDiscoveredModels(raw: unknown): DiscoveredOpenCodeModel[] {
             : `${providerId} - ${modelLabel}`,
         ...(contextLimit !== null ? { contextLimit } : {}),
         ...(inputLimit !== null ? { inputLimit } : {}),
-        ...(outputLimit !== null ? { outputLimit } : {}),
         ...(openCodeModelIsFree(model.cost) ? { isFree: true } : {}),
         supportedEfforts,
       });

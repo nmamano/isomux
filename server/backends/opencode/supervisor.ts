@@ -115,7 +115,10 @@ const rule = (
 // Mode's tools.automation.create has the id automation_create). Resume
 // would make a paused automation fire again; list, pause and delete stay,
 // so an agent can stop one made before this rule (2.4.4 copies a live
-// 2.2.x schedule into an automation).
+// 2.2.x schedule into an automation). Update (new in 2.6) can change what a
+// live one does. Code Mode's session tools reach every session on the
+// shared server: an agent could prompt or stop another agent's, or start one
+// that Isomux does not show (task d4f350f0).
 const BASE_RULES: OpenCodeRule[] = [
   rule("shell", "ask"),
   rule("edit", "ask"),
@@ -123,6 +126,10 @@ const BASE_RULES: OpenCodeRule[] = [
   rule("external_directory", "ask"),
   rule("automation_create", "deny"),
   rule("automation_resume", "deny"),
+  rule("automation_update", "deny"),
+  rule("opencode_session_create", "deny"),
+  rule("opencode_session_prompt", "deny"),
+  rule("opencode_session_interrupt", "deny"),
 ];
 
 // The full rule list of an agent Isomux runs sessions with. The transport

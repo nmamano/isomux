@@ -139,7 +139,7 @@ Complete(o, w) ==
 Up(s) == srv[s] = "up"
 
 \* The prompt route: an inbox row, a run scheduled (resume), and the answer
-\* with the row's id. OpenCode 2.4.4's Session.prompt admits the row, wakes
+\* with the row's id. OpenCode 2.6.6's Session.prompt admits the row, wakes
 \* the session's runner on a fiber of its own and returns the row, without
 \* waiting for the run (README, A8). The attempt that sent the prompt reads
 \* the id when it still waits on this server; a later attempt drops it

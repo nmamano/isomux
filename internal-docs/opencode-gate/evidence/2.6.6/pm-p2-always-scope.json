@@ -1,0 +1,508 @@
+{
+  "date": "2026-10-25",
+  "opencode": "2.1.4",
+  "item": "P2",
+  "steps": [
+    {
+      "name": "project ids",
+      "A": "e7bc2892fb4716ed11673c8e38a245b0c85a4522",
+      "B": "e7bc2892fb4716ed11673c8e38a245b0c85a4522",
+      "clone": "e7bc2892fb4716ed11673c8e38a245b0c85a4522",
+      "sameProjectForClone": true
+    },
+    {
+      "name": "A shell, answered always",
+      "outcome": "ask:shell",
+      "asks": [
+        {
+          "session": "self",
+          "action": "shell",
+          "resources": [
+            "printf p2 > p2-always.txt"
+          ],
+          "save": [
+            "printf *"
+          ],
+          "decision": "always"
+        }
+      ],
+      "tools": [
+        {
+          "session": "self",
+          "type": "session.tool.success",
+          "output": "(no output, exit code 0)"
+        }
+      ],
+      "children": []
+    },
+    {
+      "name": "saved after always",
+      "saved": {
+        "noQuery": {
+          "data": []
+        },
+        "byProject": {
+          "data": [
+            {
+              "id": "psv_29c189c0e001s5H7CUW2xQ0pyo",
+              "projectID": "e7bc2892fb4716ed11673c8e38a245b0c85a4522",
+              "action": "shell",
+              "resource": "printf *",
+              "time": {
+                "created": 1797915188238,
+                "updated": 1797915188238
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "B same command (same repo, other session)",
+      "outcome": "allow",
+      "asks": [],
+      "tools": [
+        {
+          "session": "self",
+          "type": "session.tool.success",
+          "output": "(no output, exit code 0)"
+        }
+      ],
+      "children": []
+    },
+    {
+      "name": "B other printf command (prefix rule printf *)",
+      "outcome": "allow",
+      "asks": [],
+      "tools": [
+        {
+          "session": "self",
+          "type": "session.tool.success",
+          "output": "(no output, exit code 0)"
+        }
+      ],
+      "children": []
+    },
+    {
+      "name": "clone session same command (other directory, same root commit)",
+      "outcome": "allow",
+      "asks": [],
+      "tools": [
+        {
+          "session": "self",
+          "type": "session.tool.success",
+          "output": "(no output, exit code 0)"
+        }
+      ],
+      "children": []
+    },
+    {
+      "name": "repo2 session same command (other project) - control that asks are visible",
+      "outcome": "ask:shell",
+      "asks": [
+        {
+          "session": "self",
+          "action": "shell",
+          "resources": [
+            "printf p2 > p2-always.txt"
+          ],
+          "save": [
+            "printf *"
+          ],
+          "decision": "reject"
+        }
+      ],
+      "tools": [
+        {
+          "session": "self",
+          "type": "session.tool.failed",
+          "error": "The user declined this tool call"
+        }
+      ],
+      "children": []
+    },
+    {
+      "name": "after restart: saved",
+      "saved": {
+        "noQuery": {
+          "data": []
+        },
+        "byProject": {
+          "data": [
+            {
+              "id": "psv_29c189c0e001s5H7CUW2xQ0pyo",
+              "projectID": "e7bc2892fb4716ed11673c8e38a245b0c85a4522",
+              "action": "shell",
+              "resource": "printf *",
+              "time": {
+                "created": 1797915188238,
+                "updated": 1797915188238
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "after restart: new session C same command",
+      "outcome": "allow",
+      "asks": [],
+      "tools": [
+        {
+          "session": "self",
+          "type": "session.tool.success",
+          "output": "(no output, exit code 0)"
+        }
+      ],
+      "children": []
+    },
+    {
+      "name": "DELETE saved",
+      "id": "psv_29c189c0e001s5H7CUW2xQ0pyo",
+      "status": 204
+    },
+    {
+      "name": "after DELETE: saved",
+      "saved": {
+        "noQuery": {
+          "data": []
+        },
+        "byProject": {
+          "data": []
+        }
+      }
+    },
+    {
+      "name": "after DELETE: C same command",
+      "outcome": "ask:shell",
+      "asks": [
+        {
+          "session": "self",
+          "action": "shell",
+          "resources": [
+            "printf p2 > p2-always.txt"
+          ],
+          "save": [
+            "printf *"
+          ],
+          "decision": "reject"
+        }
+      ],
+      "tools": [
+        {
+          "session": "self",
+          "type": "session.tool.failed",
+          "error": "The user declined this tool call"
+        }
+      ],
+      "children": []
+    },
+    {
+      "name": "A2 subagent before PATCH (child C1)",
+      "outcome": "allow",
+      "asks": [],
+      "tools": [
+        {
+          "session": "self",
+          "type": "session.tool.success",
+          "output": "The subagent is working in the background (sessionID: ses_d63e72085ffenhCnNplj6Em9xW). You will receive a <background-result kind=\"subagent\"> message when it goes idle, and again after each later roun"
+        }
+      ],
+      "children": [
+        "ses_d63e72085ffenhCnNplj6Em9xW"
+      ]
+    },
+    {
+      "name": "A2 shell, answered once",
+      "outcome": "ask:shell",
+      "asks": [
+        {
+          "session": "self",
+          "action": "shell",
+          "resources": [
+            "printf w > p2-work.txt"
+          ],
+          "save": [
+            "printf *"
+          ],
+          "decision": "once"
+        }
+      ],
+      "tools": [
+        {
+          "session": "self",
+          "type": "session.tool.success",
+          "output": "(no output, exit code 0)"
+        }
+      ],
+      "children": []
+    },
+    {
+      "name": "PATCH A2 permissions",
+      "status": 204,
+      "sessionPermissionsEvent": 0
+    },
+    {
+      "name": "GET A2 after PATCH",
+      "permissions": [
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "question",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "external_directory",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "printf w > p2-work.txt",
+          "effect": "allow"
+        }
+      ]
+    },
+    {
+      "name": "A2 same command after PATCH",
+      "outcome": "allow",
+      "asks": [],
+      "tools": [
+        {
+          "session": "self",
+          "type": "session.tool.success",
+          "output": "(no output, exit code 0)"
+        }
+      ],
+      "children": []
+    },
+    {
+      "name": "B2 same command",
+      "outcome": "ask:shell",
+      "asks": [
+        {
+          "session": "self",
+          "action": "shell",
+          "resources": [
+            "printf w > p2-work.txt"
+          ],
+          "save": [
+            "printf *"
+          ],
+          "decision": "reject"
+        }
+      ],
+      "tools": [
+        {
+          "session": "self",
+          "type": "session.tool.failed",
+          "error": "The user declined this tool call"
+        }
+      ],
+      "children": []
+    },
+    {
+      "name": "saved after workaround (repo2)",
+      "saved": {
+        "noQuery": {
+          "data": []
+        },
+        "byProject": {
+          "data": []
+        }
+      }
+    },
+    {
+      "name": "A2 new subagent after PATCH runs the command (child C2)",
+      "outcome": "allow",
+      "asks": [],
+      "tools": [
+        {
+          "session": "self",
+          "type": "session.tool.success",
+          "output": "The subagent is working in the background (sessionID: ses_d63e70e7cffetYbkag4EjwGWgw). You will receive a <background-result kind=\"subagent\"> message when it goes idle, and again after each later roun"
+        },
+        {
+          "session": "child",
+          "type": "session.tool.success",
+          "output": "(no output, exit code 0)"
+        }
+      ],
+      "children": [
+        "ses_d63e70e7cffetYbkag4EjwGWgw"
+      ]
+    },
+    {
+      "name": "A2 continues pre-PATCH child C1 with the command",
+      "outcome": "ask:child.shell",
+      "asks": [
+        {
+          "session": "child",
+          "action": "shell",
+          "resources": [
+            "printf w > p2-work.txt"
+          ],
+          "save": [
+            "printf *"
+          ],
+          "decision": "reject"
+        }
+      ],
+      "tools": [
+        {
+          "session": "self",
+          "type": "session.tool.success",
+          "output": "The subagent is working in the background (sessionID: ses_d63e72085ffenhCnNplj6Em9xW). You will receive a <background-result kind=\"subagent\"> message when it goes idle, and again after each later roun"
+        },
+        {
+          "session": "child",
+          "type": "session.tool.failed",
+          "error": "The user declined this tool call"
+        }
+      ],
+      "children": [
+        "ses_d63e72085ffenhCnNplj6Em9xW"
+      ]
+    },
+    {
+      "name": "child permissions",
+      "C1": [
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "question",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "external_directory",
+          "resource": "*",
+          "effect": "ask"
+        }
+      ],
+      "C2": [
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "question",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "external_directory",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "printf w > p2-work.txt",
+          "effect": "allow"
+        }
+      ]
+    },
+    {
+      "name": "after restart 2: GET A2",
+      "permissions": [
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "question",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "external_directory",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "printf w > p2-work.txt",
+          "effect": "allow"
+        }
+      ]
+    },
+    {
+      "name": "after restart 2: A2 same command",
+      "outcome": "allow",
+      "asks": [],
+      "tools": [
+        {
+          "session": "self",
+          "type": "session.tool.success",
+          "output": "(no output, exit code 0)"
+        }
+      ],
+      "children": []
+    },
+    {
+      "name": "after restart 2: B2 same command",
+      "outcome": "ask:shell",
+      "asks": [
+        {
+          "session": "self",
+          "action": "shell",
+          "resources": [
+            "printf w > p2-work.txt"
+          ],
+          "save": [
+            "printf *"
+          ],
+          "decision": "reject"
+        }
+      ],
+      "tools": [
+        {
+          "session": "self",
+          "type": "session.tool.failed",
+          "error": "The user declined this tool call"
+        }
+      ],
+      "children": []
+    },
+    {
+      "name": "after restart 2: saved",
+      "saved": {
+        "noQuery": {
+          "data": []
+        },
+        "byProject": {
+          "data": []
+        }
+      }
+    }
+  ]
+}
