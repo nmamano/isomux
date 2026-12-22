@@ -60,6 +60,9 @@ type Row = {
 // Pages and redirects: the edge keeps them a day (a deploy purges it); the
 // browser shows its copy and fetches the new one behind it.
 const PAGE = "public, max-age=0, s-maxage=86400, stale-while-revalidate=604800";
+// The pages of the demo: a browser never shows its old copy, because an old
+// page names chunks that a deploy removed.
+const DEMO_PAGE = "public, max-age=0, s-maxage=86400";
 // Every other file of site/, asked for without its version.
 const FILE = "public, max-age=3600, s-maxage=86400";
 // A script or style asked for with ?v=<its version>.
@@ -230,6 +233,8 @@ function cachePolicy(row: Row): string {
   // api/not-found keeps its own value.
   if (row.headers["cache-control"] === "public, max-age=60")
     return "public, max-age=60";
+  if (row.status === 200 && FILES[row.name]?.startsWith("demo/"))
+    return DEMO_PAGE;
   if (row.status === 200) return type.startsWith("text/html") ? PAGE : FILE;
   if (row.status >= 300 && row.status < 400) return PAGE;
   throw new Error(`no cache policy for row ${row.name}`);
@@ -785,6 +790,49 @@ describe("versioned scripts and styles", () => {
     await res.arrayBuffer();
     expect(res.status).toBe(206);
     expect(res.headers.get("cache-control")).toBe("no-store");
+  });
+});
+
+// build:demo names each chunk by its content, and the chunks import each other
+// by those names, so no ?v= can reach them.
+describe("the demo's chunks", () => {
+  const ADDED = [
+    "demo/demo-entry-0a1b2c3d.js",
+    "demo/unhashed.js",
+    "demo/demo-entry-0a1b2c3d.css",
+    "hand-0a1b2c3d.js",
+  ];
+  beforeAll(() => {
+    for (const path of ADDED)
+      writeFileSync(join(served, path), `/* ${path} */\n`);
+  });
+  afterAll(() => {
+    for (const path of ADDED) rmSync(join(served, path));
+  });
+
+  it.each([
+    ["a chunk of the demo", "/demo/demo-entry-0a1b2c3d.js", 200, IMMUTABLE],
+    ["a script of the demo with no hash", "/demo/unhashed.js", 200, FILE],
+    ["a style of the demo", "/demo/demo-entry-0a1b2c3d.css", 200, FILE],
+    // A person can give a file of the site such a name and edit it later.
+    ["a file outside the demo named so", "/hand-0a1b2c3d.js", 200, FILE],
+    // A deploy removed it, and a later one can bring it back.
+    [
+      "a chunk that is gone",
+      "/demo/demo-entry-9z8y7x6w.js",
+      404,
+      "public, max-age=60",
+    ],
+  ])("%s", async (_name, path, status, cache) => {
+    const handle = await site();
+    const res = await handle(
+      new Request(`https://isomux.com${path}`, { headers: { accept: "*/*" } }),
+    );
+    await res.arrayBuffer();
+    expect({
+      status: res.status,
+      cache: res.headers.get("cache-control"),
+    }).toEqual({ status, cache });
   });
 });
 

@@ -6,10 +6,9 @@ verified with headless Chrome.
 
 ## Demo-bundle route
 
-Build both demo bundles with `bun run build:demo`. It runs separate production
-builds for `ui/demo-entry.tsx` and `ui/demo-app-entry.tsx` WITHOUT `--splitting`
-(with it the office silently never mounts), and writes
-`/demo/demo-entry.js` and `/demo/demo-app-entry.js`. `demoApi` THROWS on
+Build both demo bundles with `bun run build:demo`. It runs one production build
+with `--splitting` for `ui/demo-entry.tsx` and one for `ui/demo-app-entry.tsx`,
+and writes `/demo/demo-entry.js`, `/demo/demo-app-entry.js` and their chunks. `demoApi` THROWS on
 unmapped routes, so a new endpoint needs a demo arm. Drive a /tmp COPY of the
 demo output served over HTTP - `file://` blocks ES modules (CORS) - with an
 injected `?goto=` driver.
