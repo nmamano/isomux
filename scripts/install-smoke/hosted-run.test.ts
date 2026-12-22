@@ -3,6 +3,7 @@
 import { afterEach, expect, test } from "bun:test";
 import {
   chmodSync,
+  existsSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -88,17 +89,20 @@ fi`,
   const out =
     (await new Response(child.stdout).text()) +
     (await new Response(child.stderr).text());
+  // A run that ends before its install step writes no install.log. Its output
+  // still names the step that failed.
+  const installLog = join(dir, "logs/install.log");
   return {
     code: await child.exited,
     out,
     checked: await Bun.file(join(dir, "office-checked")).exists(),
-    installLog: readFileSync(join(dir, "logs/install.log"), "utf8"),
+    installLog: existsSync(installLog) ? readFileSync(installLog, "utf8") : "",
   };
 }
 
 test("hosted runner reaches office checks with marker, saved address and invite", async () => {
   const result = await run("valid");
-  expect(result.code).toBe(0);
+  expect(result.code, result.out).toBe(0);
   expect(result.checked).toBe(true);
 });
 
@@ -111,9 +115,7 @@ for (const [mode, step] of [
   ["wrong-origin", "hosted-state"],
   ["missing-invite", "hosted-state"],
 ] as const) {
-  // Quarantined (task 01edf40e): run.sh can end before its install step in CI.
-  const row = mode === "missing-invite" ? test.skip : test;
-  row(`hosted runner refuses ${mode} before office checks`, async () => {
+  test(`hosted runner refuses ${mode} before office checks`, async () => {
     const result = await run(mode);
     expect(result.code).not.toBe(0);
     expect(result.out).toContain(`FAIL at step ${step} `);

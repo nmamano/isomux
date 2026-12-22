@@ -73,6 +73,10 @@ name=isomux-smoke-$path-$suffix
 work=$(mktemp -d)
 logs=${SMOKE_LOG_DIR:-$work/logs}
 mkdir -p "$logs"
+# Each heartbeat writes its ready line here (stop_heartbeat says why). Open for
+# both read and write, so that neither side waits for the other to open it.
+mkfifo "$work/beat-ready"
+exec {beat_ready}<>"$work/beat-ready"
 domain=office.example.com
 [[ $path != hosted ]] || domain=smoke.isomux.app
 images=()
@@ -146,15 +150,17 @@ kill_tree() {
 # shows.
 # The sleep runs in the background and gets no stdout: an orphaned sleep would
 # hold the caller's pipe open after this script exits.
-# No nap may outlive the heartbeat. stop_heartbeat's TERM can come before
-# $nap holds the new nap's pid: the trap sets a flag, which the loop reads
-# after each start of a nap. A nap gets SIGKILL: a TERM can reach the forked
+# No nap may outlive the heartbeat. stop_heartbeat's TERM comes after the
+# ready line, so it always meets the trap below, but it can come before $nap
+# holds the new nap's pid: the trap sets a flag, which the loop reads after
+# each start of a nap. A nap gets SIGKILL: a TERM can reach the forked
 # child before it runs sleep, while it still holds this shell's trap, and be
 # lost. The loop runs no command substitution: in bash 5.2, a trap that fires
 # while one is parsed fails with a syntax error, and the TERM is lost.
 heartbeat() {
   local step=$1 started=$2 pid=$3 end=$4 last nap="" seconds stop="" t
   trap 'stop=1; [[ -z $nap ]] || kill -KILL "$nap" 2>/dev/null || true' TERM
+  echo >&"$beat_ready"
   while :; do
     [[ -z $stop ]] || exit 0
     seconds=${SMOKE_HEARTBEAT_SECONDS:-20}
@@ -186,9 +192,19 @@ heartbeat() {
   done
 }
 
+# The TERM waits for the heartbeat's ready line, written once it has its own
+# TERM trap. In a child that bash has just forked, before it resets this
+# script's traps, a TERM runs this script's EXIT trap: cleanup then deletes
+# $work in the middle of the run (task 01edf40e). It can also be lost, and the
+# wait would not end. A heartbeat with no ready line after 10 s has no nap yet:
+# SIGKILL ends it.
 stop_heartbeat() {
   [[ -n $beat ]] || return 0
-  kill "$beat" 2>/dev/null || true
+  if read -r -t 10 -u "$beat_ready" _; then
+    kill "$beat" 2>/dev/null || true
+  else
+    kill -KILL "$beat" 2>/dev/null || true
+  fi
   wait "$beat" 2>/dev/null || true
   beat=""
 }

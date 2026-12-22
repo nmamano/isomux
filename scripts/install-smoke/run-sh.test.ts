@@ -287,6 +287,48 @@ describe("run.sh step progress", () => {
       await child.exited;
     }
   }, 30_000);
+
+  // Task 01edf40e: a forked bash holds its parent's traps for a moment. A
+  // TERM in that moment ran run.sh's own cleanup in the heartbeat, which
+  // deleted the work folder under the running script. The moment is inside
+  // bash, so this checks the order: BASH_ENV replaces two builtins in run.sh.
+  // `trap` makes each heartbeat slow to set its TERM trap, and `kill` records
+  // whether the trap was set when a TERM was sent.
+  it("sends a step's heartbeat no TERM before the heartbeat has its own trap", async () => {
+    const terms = join(base, "terms");
+    writeFileSync(
+      join(base, "bash-env"),
+      `if [[ $0 == */run.sh ]]; then
+  trap() {
+    if ((BASHPID != $$)) && [[ \${!#} == TERM ]]; then
+      sleep 0.2
+      builtin trap "$@"
+      : >"${base}/trapped-$BASHPID"
+    else
+      builtin trap "$@"
+    fi
+  }
+  kill() {
+    if [[ $1 != -KILL && $1 != -STOP ]]; then
+      if [[ -e ${base}/trapped-\${!#} ]]; then echo trapped; else echo early; fi >>"${terms}"
+    fi
+    builtin kill "$@"
+  }
+fi
+`,
+    );
+    const r = await run("passes", "installer-gate", {
+      BASH_ENV: join(base, "bash-env"),
+      STUB_FAIL_MATCH: "^build ",
+    });
+    expect(r.out).toContain("FAIL at step box-image ");
+    // One TERM for each step that ran.
+    const steps = r.out.match(/^\[smoke:installer-gate\] step \S+$/gm) ?? [];
+    expect(steps.length).toBeGreaterThan(1);
+    expect(readFileSync(terms, "utf8").trim().split("\n")).toEqual(
+      steps.map(() => "trapped"),
+    );
+  }, 30_000);
 });
 
 // 2026-11-10: a stalled Ubuntu archive held apt in the install step until
