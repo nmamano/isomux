@@ -454,27 +454,6 @@ export function expandBraces(word: string): string[] | null {
   return words;
 }
 
-/** A shell glob segment (`*`, `?`, `[...]`) as an anchored regex. */
-export function segmentPattern(segment: string): RegExp {
-  let source = "";
-  for (let i = 0; i < segment.length; i++) {
-    const c = segment[i];
-    if (c === "*") source += ".*";
-    else if (c === "?") source += ".";
-    else if (c === "[" && segment.indexOf("]", i + 2) !== -1) {
-      const close = segment.indexOf("]", i + 2);
-      const body = segment.slice(i + 1, close).replace(/\\/g, "\\\\");
-      source += `[${body.replace(/^[!^]/, "^")}]`;
-      i = close;
-    } else source += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
-  }
-  try {
-    return new RegExp(`^${source}$`);
-  } catch {
-    return /^.*$/; // a malformed class: assume it can match anything
-  }
-}
-
 /** One shell word, plus whether any of it arrived inside quotes.
  *
  *  `redirect` marks the target of an input redirection (`< file`), which is a

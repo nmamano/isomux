@@ -11,6 +11,7 @@ The policy's one entry point is `server/safety-policy.ts` (`evaluateProposedActi
 - `safety-policy-core.ts`: the decision and action types, deny and allow, the state root, path resolution.
 - `safety-policy-shell.ts`: shell words, heredocs, the command parser, wrappers.
 - `safety-policy-quoting.ts`: how a word is quoted as written, and the same word in double quotes as a fix.
+- `safety-policy-glob.ts`: whether a glob segment can match a name, as bash reads it.
 - `safety-policy-expansion.ts`: the values a line gives its names, and their expansion.
 - `safety-policy-options.ts`: the option tables of sort, shuf and wget, the getopt layout of a command's words, and the shape of a program grammar.
 - `safety-policy-archivers.ts`: the grammars of tar (GNU and bsdtar), unzip, the gzip family and the other compressors, split, csplit, uniq, iconv and xxd.

@@ -37,11 +37,11 @@ import {
   type EffectiveCommand,
   expandBraces,
   parseCommands,
-  segmentPattern,
   type ShellWord,
   stripHeredocBodies,
 } from "./safety-policy-shell.ts";
 import { hasGlob, segmentMayBe } from "./safety-policy-expansion.ts";
+import { withoutBrackets } from "./safety-policy-glob.ts";
 import {
   commandReads,
   COPY_VALUE_FLAGS,
@@ -388,9 +388,9 @@ function segmentTakes(segment: string, on: string): boolean {
   if (on === "any") return true;
   // Only an exact own name is surely own; a glob or a number can be another.
   if (on === "other") return !OWN_PROCESS.has(segment);
-  const pattern = segmentPattern(segment);
-  if (on === "own") return [...OWN_PROCESS].some((name) => pattern.test(name));
-  return pattern.test(on);
+  if (on === "own")
+    return [...OWN_PROCESS].some((name) => segmentMayBe(segment, name));
+  return segmentMayBe(segment, on);
 }
 
 function reachesForeignEnviron(segments: string[]): boolean {
@@ -1168,7 +1168,7 @@ export function systemctlReason(
  * only wildcards (*, ?, a bracket) can be every name.
  */
 function pinsName(segment: string): boolean {
-  return /[^*?]/.test(segment.replace(/\[[^\]]*\]/g, ""));
+  return /[^*?]/.test(withoutBrackets(segment));
 }
 
 /**

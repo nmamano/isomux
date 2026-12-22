@@ -27,7 +27,6 @@ import {
   nestedReferences,
   parseCommands,
   referenceAt,
-  segmentPattern,
   type ShellSyntax,
   type ShellWord,
   spanSubstitutions,
@@ -39,6 +38,7 @@ import {
   type Variables,
   type VariableValue,
 } from "./safety-policy-shell.ts";
+import { globMatches } from "./safety-policy-glob.ts";
 
 // A name an arithmetic expression assigns: `x = 1`, `x += 1`, `x <<= 1`,
 // `x++`, `--x`. `==`, `<=`, `>=` and `!=` compare. An element, `x[i] = 1`,
@@ -457,15 +457,15 @@ export function hasGlob(text: string): boolean {
 }
 
 /**
- * True when a path segment can be `name`. A glob matches ignoring case
- * (nocaseglob can be on), and its * a leading dot (dotglob); an extglob
- * group can be any name. A literal segment matches only itself.
+ * True when a path segment can be `name`. A glob matches with case or
+ * without (nocaseglob can be on), and its * a leading dot (dotglob); an
+ * extglob group can be any name. A literal segment matches only itself.
  */
 export function segmentMayBe(segment: string, name: string): boolean {
   if (segment === name) return true;
   if (!hasGlob(segment)) return false;
   if (EXTGLOB.test(segment)) return true;
-  return new RegExp(segmentPattern(segment).source, "i").test(name);
+  return globMatches(segment, name);
 }
 
 /** Like namesIsomuxSegment, for a segment that is a glob. */

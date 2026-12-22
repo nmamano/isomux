@@ -18,6 +18,10 @@ function decide(command: string): string {
 // A path with many empty segments: "//////x/usr/bin/ls" names /x/usr/bin/ls.
 const slashes = (n: number) => "/".repeat(n);
 
+// A write to a glob in this folder: start, then repeat to 30,000 characters.
+const bracketed = (start: string, repeat = start): string =>
+  `touch ./${start}${repeat.repeat(30_000 / repeat.length)}x`;
+
 describe("the safety hook on crafted command text", () => {
   it.each([
     // An absolute command path that names neither rm nor git.
@@ -40,6 +44,18 @@ describe("the safety hook on crafted command text", () => {
       "a long word read for array subscripts",
       "echo a-[1]",
       `echo ${"a".repeat(100_000)}-[1]`,
+    ],
+    // Brackets of a glob: many possible ends, or many brackets (task
+    // 813e0ab1).
+    ["a glob of many brackets", "touch ./[!]]x", bracketed("[!]]")],
+    ["a bracket with many ends", "touch ./[!a]]x", bracketed("[!a", "]")],
+    ["many brackets after a star", "touch ./*[!a]x", bracketed("*", "[!a]")],
+    ["many stars and brackets", "touch ./*[!a]*x", bracketed("", "*[!a]")],
+    ["a bracket with no end", "touch ./*[[x", bracketed("*", "[")],
+    [
+      "a bracket of classes with no end",
+      "touch ./*[![.x]",
+      `touch ./*[!${"[.".repeat(50_000)}x]`,
     ],
   ])(
     "%s gets its short form's verdict, fast",
