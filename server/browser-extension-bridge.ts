@@ -174,9 +174,11 @@ type Assignment = {
   draws: PageDraws;
   target?: Fields;
   // The tab's main frame id. After Chrome activates a prerendered page in the
-  // tab, it is not the tab's target id, and Playwright, which finds the main
-  // frame by the page's target id, never sets the page up
-  // (microsoft/playwright#41397). The client knows the tab by this id.
+  // tab, it is not the tab's target id, and Playwright before 1.66, which finds
+  // the main frame by the page's target id, never sets the page up
+  // (microsoft/playwright#41397). The client knows the tab by this id. It stays
+  // on later versions: the office gate, the script-context tracking and the
+  // opener of a popup need it.
   pageId?: string;
   children: Map<string, ChildFrame>;
   popups: Map<string, Fields>;

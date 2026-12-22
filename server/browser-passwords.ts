@@ -253,7 +253,7 @@ export function maskPasswordValues(text: string, values: string[]): string {
 }
 
 // Copies of Playwright's normalizeWhiteSpace and yamlEscapeValueIfNeeded
-// quoting (1.65): the snapshot prints a textbox value in this form.
+// quoting (1.66): the snapshot prints a textbox value in this form.
 function normalizeWhiteSpace(text: string): string {
   return text
     .replace(/[\u200b\u00ad]/g, "")

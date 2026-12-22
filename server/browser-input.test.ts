@@ -10,9 +10,9 @@ import {
   pressNotPerformedReason,
 } from "./browser-input";
 
-// Call logs as Playwright 1.65.1 reports them for a click that timed out
+// Call logs as Playwright 1.66.1 reports them for a click that timed out
 // before it dispatched input (recorded 2026-10-08 on 1.62.1 against real
-// Chrome, the same on 1.64.1 on 2026-11-11 and on 1.65.1 on 2026-11-25).
+// Chrome, the same on 1.66.1 on 2026-12-21).
 const log = (...lines: string[]) =>
   ["TimeoutError: click: Timeout 3500ms exceeded.", "Call log:", ...lines].join(
     "\n",
@@ -53,8 +53,9 @@ test("a click that never became clickable names the last state it saw", () => {
       log(...resolved, "      - element is outside of the viewport"),
     ),
   ).toBe(CLICK_REASON.outside);
-  // Recorded 2026-11-25 on 1.65.1 against real Chrome, for a button with the
-  // inert attribute and for one inside an inert div.
+  // Recorded 2026-11-25 on 1.65.1 against real Chrome, the same on 1.66.1 on
+  // 2026-12-21, for a button with the inert attribute and for one inside an
+  // inert div.
   expect(
     clickNotPerformedReason(
       log(
@@ -121,9 +122,9 @@ test("a colored call log gives the same reasons as a plain one", () => {
 });
 
 test("a known setChecked failure maps to a fixed reason, and any other error to none", () => {
-  // First message lines of isChecked and forced setChecked errors in Playwright 1.65.1
-  // against real Chrome (recorded 2026-10-15 on 1.62.1, the same on 1.64.1 on
-  // 2026-11-11 and on 1.65.1 on 2026-11-25). A call log follows them.
+  // First message lines of isChecked and forced setChecked errors in Playwright 1.66.1
+  // against real Chrome (recorded 2026-10-15 on 1.62.1, the same on 1.66.1 on
+  // 2026-12-21). A call log follows them.
   const failure = (first: string) =>
     [first, "Call log:", "  - waiting for locator('#x')"].join("\n");
   expect(
@@ -169,8 +170,8 @@ test("a known setChecked failure maps to a fixed reason, and any other error to 
 });
 
 // Call logs of a fill, a focus and a press that timed out, as Playwright
-// 1.65.1 reports them against real Chrome (recorded 2026-11-27, task
-// d376e203, with a 700 ms timeout).
+// 1.66.1 reports them against real Chrome (recorded 2026-11-27 on 1.65.1,
+// task d376e203, with a 700 ms timeout; the same on 1.66.1 on 2026-12-21).
 const fillLog = (state: string) => [
   "TimeoutError: fill: Timeout 700ms exceeded.",
   "Call log:",

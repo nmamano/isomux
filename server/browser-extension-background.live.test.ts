@@ -80,8 +80,8 @@ test.skipIf(process.env.ISOMUX_TEST_BROWSER_EXTENSION !== "1")(
           g.beforeFocus.push({ tabId: target.tabId, state });
         };
       });
-      // noDefaults on this administrator is essential: normal Playwright
-      // initialization emulates focus on all pages and would mask this defect.
+      // This administrator must not emulate focus on the pages, which would
+      // mask this defect. connectRaw keeps Playwright's command from Chrome.
       const state = () => ({
         visibility: document.visibilityState,
         focused: document.hasFocus(),

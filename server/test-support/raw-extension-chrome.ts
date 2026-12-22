@@ -122,7 +122,17 @@ async function connectRaw(endpoint: string) {
     };
   });
   const adminTransport: ConnectOverCDPTransport = {
-    send: (message) => socket.send(JSON.stringify(message)),
+    send: (message) => {
+      // Since 1.66, Playwright emulates focus on every page also with
+      // noDefaults. From this setup client that would make every tab read
+      // as visible and focused, so Chrome never gets the command.
+      const { id, sessionId, method } = message as Record<string, unknown>;
+      if (method === "Emulation.setFocusEmulationEnabled")
+        queueMicrotask(() =>
+          adminTransport.onmessage?.({ id, sessionId, result: {} }),
+        );
+      else socket.send(JSON.stringify(message));
+    },
     close: () => socket.close(),
   };
   socket.onmessage = (event) =>

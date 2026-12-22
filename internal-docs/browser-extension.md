@@ -229,7 +229,7 @@ during the metadata read triggers the same bounded selection check. Text, snapsh
 and screenshot payloads use that selected page. Other action or read errors remain
 failures.
 
-Pinned Playwright 1.65.1 runs inside the Bun office process. The public
+Pinned Playwright 1.66.1 runs inside the Bun office process. The public
 `chromium.connectOverCDP(transport, { noDefaults: true })` overload connects
 directly to an authorized assignment through `browser-extension-transport.ts`.
 There is no agent CDP HTTP/WS endpoint, private Playwright patch or Node child.
@@ -416,9 +416,9 @@ are not established by local Linux tests.
 
 ## Prior art
 
-The pinned Playwright BrowserModel, ExtensionProtocolV2 and CDPRelayServer
+The BrowserModel, ExtensionProtocolV2 and CDPRelayServer of Playwright 1.65
 informed the restricted adapter. References:
-[Playwright relay](https://github.com/microsoft/playwright/blob/main/packages/playwright-core/src/tools/mcp/cdpRelay.ts),
+[Playwright relay](https://github.com/microsoft/playwright/blob/v1.65.1/packages/playwright-core/src/tools/mcp/cdpRelay.ts),
 [Chrome debugger API](https://developer.chrome.com/docs/extensions/reference/api/debugger),
 [CDP extension loader](https://chromedevtools.github.io/devtools-protocol/tot/Extensions/).
 
@@ -429,12 +429,16 @@ A raw Chrome reproduction showed that a hidden task tab could navigate and
 fill, but a normal Playwright locator click waited indefinitely for animation
 frames during its stability check. The previous launch-based fixture supplied
 Playwright focus emulation and masked this difference. With `noDefaults: true`,
-our public CDP connection omits that default override.
+Playwright before 1.66 omits that default override.
 
 The extension now enables `Emulation.setFocusEmulationEnabled` on the exact
 owned root/popup attachment and rechecks ownership after the await. Release
-explicitly disables it before debugger detach. The real active tab and window
-stay unchanged; released pages remain open. Native CDP input itself can leave
+explicitly disables it before debugger detach. Since 1.66, Playwright also
+enables it when a client attaches. The extension keeps its own call: after a
+debugger recovery it attaches again under the same client, which is not
+expected to send the command again. `browser-extension/background.test.ts`
+covers the extension's call; the live test passes without it. The real active
+tab and window stay unchanged; released pages remain open. Native CDP input itself can leave
 `document.hasFocus()` true on a hidden tab, so release does not promise that
 property becomes false. The regression checks hidden visibility, debugger
 detachment, retained pages and unchanged active tab/window instead.
@@ -566,7 +570,7 @@ Chrome (seen on 151 and 158) pauses a dedicated worker at its start when auto-at
 
 ### A tab activated from a prerender (task 69602671, 2026-10-27)
 
-Chrome prerenders a page it expects the member to open, for example a site they often type in the omnibox, or a link with a speculation rule. When the tab shows that page, its main frame id is no longer its target id. Playwright finds the main frame by the page's target id, so it never sets the page up: `url()` is empty and every read waits (microsoft/playwright#41397, closed as not planned; 1.65.1 still fails). An attached debugger turns prerendering off, so the id moves only before the offer and stays fixed while the extension holds the tab.
+Chrome prerenders a page it expects the member to open, for example a site they often type in the omnibox, or a link with a speculation rule. When the tab shows that page, its main frame id is no longer its target id. Playwright up to 1.65 finds the main frame by the page's target id, so it never sets the page up: `url()` is empty and every read waits (microsoft/playwright#41397, closed as not planned). 1.66.1 finds it by the frame tree: on a plain CDP connection to real Chrome it reads, clicks and navigates such a tab. The bridge keeps the main frame id all the same: the office gate, the script-context tracking and the opener of a popup need it. An attached debugger turns prerendering off, so the id moves only before the offer and stays fixed while the extension holds the tab.
 
 The bridge shows the client the tab under its main frame id. When a client's browser-level `Target.setAutoAttach` arrives, the bridge reads the tab's `Page.getFrameTree` (its own command, outside the office gate), then announces the tab, then its popups, then answers. A popup that opens meanwhile goes out once, after the tab. The tab's main-frame `Page.frameNavigated` also gives the id; a failed frame tree keeps the id known so far. `Target.getTargets`, `Target.getTargetInfo` and the opener of a popup the tab opened use that id. The office gate's main-document check and the script-context diagnostics compare frame ids with it. Checks of Chrome's own target ids keep Chrome's ids.
 
@@ -802,7 +806,7 @@ run first: the element (first match on the main frame, strict in a frame),
 `isEnabled` (includes disabled fieldsets), then the option that `selectOption`
 picks, which is the first match in document order. Public utility-world reads
 find it: a candidate locator that holds every match in document order, then
-`getAttribute` and `textContent` per candidate, matched as Playwright 1.65
+`getAttribute` and `textContent` per candidate, matched as Playwright 1.66
 matches (value equal to `option.value`; label equal to `option.label` or equal
 after `normalizeWhiteSpace`; Chrome's `option.text` strips and collapses ASCII
 whitespace, and a `label=""` attribute gives an empty label). `isEnabled` on
@@ -836,9 +840,9 @@ with its popup or frame session. While one is listed on any page or frame of
 the grant, every action but `tabs` and `close` returns `action_failed` with
 the list in `error.dialogs`, after the office-page refusals and the fence
 checks, and sends nothing. Playwright 1.62 kept a dialog it did not answer
-and refused to evaluate on that page after it closed. 1.64 and 1.65 drop it
+and refused to evaluate on that page after it closed. 1.64 and later drop it
 on `Page.javascriptDialogClosed` and evaluate again (checked 2026-11-11 against
-real Chrome; 1.65.1 keeps the same handler). The next action still retires a client that left one open
+real Chrome; 1.66.1 keeps the same handler). The next action still retires a client that left one open
 (cause `held_dialog`) and attaches a fresh one, as a guard: it costs one
 attach, and keeps the tab working if a later Playwright keeps the dialog
 again. Agents cannot answer such a dialog; the member does. Not tracked: a
