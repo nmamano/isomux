@@ -25,6 +25,9 @@ export interface Plan {
 // plan-price-check.ts). A price change for new customers must keep the old
 // amount as a legacy amount, or every older subscription is reported as on the
 // wrong plan after the grace period.
+//
+// Prices are also shown on https://www.everydev.ai/tools/isomux: when they
+// change, send the correction there (Suggest an edit).
 export const ENTRY_PLAN: Plan = {
   id: "office",
   label: "Entry",
