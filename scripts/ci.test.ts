@@ -726,6 +726,60 @@ describe("install smoke retry", () => {
   }, 15_000);
 });
 
+// Task a7a055bf: the container stage has no cause classes and no retry, but a
+// failure on an npm registry that refuses many packages names that cause.
+describe("container stage registry cause", () => {
+  const MANY = ["uqr", "react", "pg-types", "@types/node"];
+  // A stage command that prints a refusal per package, as BuildKit shows
+  // bun's, and exits with `code`.
+  const refusing = (packages: string[], code: number) => [
+    "sh",
+    "-c",
+    'code=$1; shift; echo STAGE_RAN; for p; do echo "#12 14.84 error: GET https://registry.npmjs.org/$p/-/x-1.0.0.tgz - 403"; done; exit "$code"',
+    "sh",
+    String(code),
+    ...packages,
+  ];
+  const runs = (result: { log: string }) =>
+    readFileSync(result.log, "utf8").split("STAGE_RAN").length - 1;
+
+  it("names the network as the cause when the registry refused many packages, and stays red after one try", async () => {
+    // 75 is the exit code that the install smoke stage runs again on.
+    const { result, out } = await fakeStep(
+      refusing(MANY, 75),
+      60_000,
+      false,
+      false,
+      "container",
+    );
+    expect(result.reason).toMatch(/^cause: network\b/);
+    expect(out).toContain(result.reason);
+    expect(result.status).toBe("failed");
+    expect(result.exitCode).toBe(75);
+    expect(runs(result)).toBe(1);
+  });
+
+  it("gives no cause for one refused package, a stage that passed, or another stage", async () => {
+    for (const [stage, packages, code] of [
+      ["container", ["uqr"], 1],
+      ["container", MANY, 0],
+      ["lint", MANY, 1],
+    ] as const) {
+      const { result } = await fakeStep(
+        refusing([...packages], code),
+        60_000,
+        false,
+        false,
+        stage,
+      );
+      const label = `${stage} ${packages.length} ${code}`;
+      expect(runs(result), label).toBe(1);
+      expect(result.exitCode, label).toBe(code);
+      expect(result.reason, label).toBeUndefined();
+    }
+  });
+});
+
 it("lifts the box stall lines of the bun test stage into the CI summary, and no other stage's", () => {
   const root = mkdtempSync(join(tmpdir(), "isomux-ci-summary-"));
   roots.push(root);

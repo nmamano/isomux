@@ -258,10 +258,12 @@ step() {
 #   network  a final message that blames an outside host: install.sh's
 #            GitHub and apt messages, or apt-mirrors.sh's last one. Or a
 #            failed DNS lookup: Go's resolver error (Docker's image pull) or
-#            Bun's DNSResolveFailed. Raw apt errors are not signs: the
-#            second mirror may have repaired them.
+#            Bun's DNSResolveFailed. Or the npm registry refusing several
+#            packages (scripts/npm-refusals.sh). Raw apt errors are not
+#            signs: the second mirror may have repaired them.
 #   product  everything else, and any HTTP 4xx but 408 and 429 (install.sh
-#            counts those two as GitHub being down): a wrong URL or pin.
+#            counts those two as GitHub being down): a wrong URL or pin. The
+#            npm registry refusing one package is product too.
 # Network signs and the 4xx count only at the failure point: after the last
 # "--- step:" line of install.sh, and never on a "warning:" line, because
 # install.sh prints its advice also for a failure it survives. A survived
@@ -301,6 +303,7 @@ failure_cause() {
     return
   fi
   sign=$(grep -m1 -E 'GitHub did not answer|The cause is the network or the package mirror, not Isomux|did not get every index with either mirror first|lookup [^ ]+( on [^ ]+)?: .*(network is unreachable|no such host|server misbehaving|i/o timeout)|DNSResolveFailed' <<<"$section") || sign=""
+  [[ -n $sign ]] || sign=$(bash scripts/npm-refusals.sh 2>/dev/null <<<"$section") || sign=""
   if [[ -n $sign ]]; then
     echo "network (${sign:0:200})"
     return

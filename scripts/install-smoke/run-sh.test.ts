@@ -989,6 +989,128 @@ describe("run.sh failure cause", () => {
     expect(r.causes.map((c) => c[0])).toEqual(["product"]);
   }, 60_000);
 
+  // Task a7a055bf: the npm registry answered 403 for many packages of one bun
+  // install, and some minutes later 200. Refusals for several packages are the
+  // registry; a refusal for one package can be a wrong pin.
+  const refused = (path: string, status = 403, level = "error") =>
+    `${level}: GET https://registry.npmjs.org/${path} - ${status}`;
+  const URI_JS = "uri-js/-/uri-js-4.4.1.tgz";
+  const TYPES_NODE = "@types/node/-/node-25.5.0.tgz";
+  const EE_FIRST = "ee-first/-/ee-first-1.1.1.tgz";
+  const many = (status = 403) =>
+    [URI_JS, TYPES_NODE, EE_FIRST].map((path) => refused(path, status));
+  // Each row fails the installer's bun install step with these lines.
+  async function expectInstallCause(
+    rows: [label: string, lines: string[]][],
+    cause: "network" | "product",
+  ) {
+    for (const [label, lines] of rows) {
+      const r = await failStep(INSTALL, [STEP("build-isomux"), ...lines]);
+      failedAt(r.out, "install");
+      expect(
+        r.causes.map((c) => c[0]),
+        `${label}\n${r.out}`,
+      ).toEqual([cause]);
+      expect(r.code, label).toBe(cause === "network" ? 75 : 1);
+    }
+  }
+
+  it("classifies registry refusals for several packages as network", async () => {
+    await expectInstallCause(
+      [
+        ["403", many()],
+        ["429", many(429)],
+        ["503", many(503)],
+        [
+          "packages of one scope",
+          ["node", "react", "bun"].map((n) =>
+            refused(`@types/${n}/-/${n}-1.0.0.tgz`),
+          ),
+        ],
+        [
+          "one name in several scopes",
+          ["types", "babel", "eslint"].map((s) =>
+            refused(`@${s}/node/-/node-1.0.0.tgz`),
+          ),
+        ],
+        // An optional package: bun goes on without it.
+        [
+          "a wrong pin on a warn line",
+          [...many(), refused(URI_JS, 404, "warn")],
+        ],
+      ],
+      "network",
+    );
+  }, 120_000);
+
+  it("keeps registry refusals for one or two packages red as product", async () => {
+    await expectInstallCause(
+      [
+        [
+          "one package, repeated and in several versions",
+          ["4.4.1", "4.4.1", "4.4.0", "4.3.0"].map((v) =>
+            refused(`uri-js/-/uri-js-${v}.tgz`),
+          ),
+        ],
+        // The manifest URL of a scoped package has its slash encoded.
+        [
+          "two packages, one with both URL forms",
+          [refused(URI_JS), refused(TYPES_NODE), refused("@types%2fnode")],
+        ],
+        [
+          "warn lines",
+          [URI_JS, TYPES_NODE, EE_FIRST].map((p) => refused(p, 403, "warn")),
+        ],
+      ],
+      "product",
+    );
+  }, 120_000);
+
+  it("keeps many registry refusals red as product when one answer names a wrong pin", async () => {
+    await expectInstallCause(
+      [404, 401].map((status) => [
+        String(status),
+        [...many(), refused("hono/-/hono-99.0.0.tgz", status)],
+      ]),
+      "product",
+    );
+  }, 60_000);
+
+  it("ignores registry refusals from an earlier install section", async () => {
+    const r = await failStep(INSTALL, [
+      STEP("build-isomux"),
+      ...many(),
+      STEP("service"),
+      "[isomux-install] ERROR: isomux.service did not start",
+    ]);
+    failedAt(r.out, "install");
+    expect(r.code, r.out).toBe(1);
+    expect(r.causes.map((c) => c[0])).toEqual(["product"]);
+  }, 60_000);
+
+  // BuildKit puts a step number and a time before each line, and repeats the
+  // end of a failed step with the time only.
+  it("reads registry refusals in an image build's output", async () => {
+    for (const [lines, cause, code] of [
+      [many(), "network", 75],
+      [[refused(URI_JS)], "product", 1],
+    ] as const) {
+      const r = await failStep(BOX_IMAGE, [
+        ...lines.map((l) => `#12 14.84 ${l}`),
+        "------",
+        ...lines.map((l) => `14.84 ${l}`),
+        "------",
+        'ERROR: failed to build: failed to solve: process "/bin/sh -c bun install --frozen-lockfile" did not complete successfully: exit code: 1',
+      ]);
+      failedAt(r.out, "box-image");
+      expect(
+        r.causes.map((c) => c[0]),
+        r.out,
+      ).toEqual([cause]);
+      expect(r.code).toBe(code);
+    }
+  }, 60_000);
+
   it("classifies a machine that did not start as vm", async () => {
     const r = await failStep(
       MACHINE,

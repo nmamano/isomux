@@ -65,6 +65,11 @@ type Stage = {
    * once more, with its own ceiling. Its log's cause lines go in the reason.
    */
   retryOnExit?: number;
+  /**
+   * A failure whose log shows that the npm registry refused many packages
+   * (scripts/npm-refusals.sh) gets that network cause as its reason.
+   */
+  registryCause?: boolean;
 };
 
 // Twice a measured install smoke stage with a cold box image (the image
@@ -111,7 +116,11 @@ export const stages: Stage[] = [
   // The release image check (build, smoke, Compose) on the committed HEAD.
   // The release workflow runs the same scripts; without this stage they
   // drifted and two release tags published no image.
-  { name: "container", command: ["bash", "deploy/container/check.sh", "HEAD"] },
+  {
+    name: "container",
+    command: ["bash", "deploy/container/check.sh", "HEAD"],
+    registryCause: true,
+  },
   // deploy/install.sh on a server image that already holds its apt packages,
   // through the server routes it calls (claim, public access, invite), then
   // the office checks. No path filter decides when it runs: a server change
@@ -283,6 +292,22 @@ function causeIn(log: string, from = 0): string | undefined {
   return causes.at(-1)?.[1];
 }
 
+// The network cause of a failed stage whose log shows that the npm registry
+// refused many packages. Undefined without that sign, or when the script does
+// not run.
+function registryCauseIn(log: string): string | undefined {
+  try {
+    const { exitCode, stdout } = Bun.spawnSync(
+      ["bash", join(import.meta.dir, "npm-refusals.sh")],
+      { stdin: Bun.file(log), stdout: "pipe", stderr: "ignore" },
+    );
+    const sign = exitCode === 0 ? stdout.toString().trim() : "";
+    return sign === "" ? undefined : `network (${sign})`;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function runStage(
   name: StageName,
   command: string[],
@@ -332,6 +357,13 @@ export async function runStage(
     reason = retryOnExit === undefined ? limit() : outcome(last, undefined);
   } else if (retryOnExit !== undefined && last.exitCode !== 0) {
     const cause = causeIn(log);
+    if (cause !== undefined) reason = `cause: ${cause}`;
+  } else if (
+    definition(name).registryCause &&
+    last.exitCode !== 0 &&
+    !interruptedSignal
+  ) {
+    const cause = registryCauseIn(log);
     if (cause !== undefined) reason = `cause: ${cause}`;
   }
   const peakRssBytes =
