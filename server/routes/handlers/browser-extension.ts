@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { fail, ok, noContent, file, type RouteHandler } from "../executor";
 import type { BrowserExtensionService } from "../../browser-extension-service";
+import { storeOutdated } from "../../browser-extension-display";
 import { BROWSER_NAME_MAX, browserName } from "../../browser-extension-store";
 import { callerLive } from "../../auth";
 import {
@@ -120,12 +121,19 @@ export function browserExtensionHandlers(
           return fail(404, "browser_not_found", "No such paired browser");
         case "browser_offline":
           return fail(409, "browser_offline", "The browser is not connected");
-        case "extension_outdated":
+        case "extension_outdated": {
+          const browser = service.browserAccess(
+            ctx.identity.userId!,
+            ctx.params.id,
+          );
           return fail(
             409,
             "extension_outdated",
-            "Update the Isomux extension in this browser first",
+            browser?.store
+              ? `${storeOutdated(browser.name)} Until then, you can change the setting in the extension popup on that computer.`
+              : "Update the Isomux extension in this browser first",
           );
+        }
         case "access_changed":
           return fail(
             409,

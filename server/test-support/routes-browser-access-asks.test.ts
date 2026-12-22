@@ -56,6 +56,8 @@ const read = async (res: Response): Promise<Res> => ({
 });
 const codeOf = (res: Res) =>
   (res.body as { error?: { code?: string } } | null)?.error?.code;
+const messageOf = (res: Res) =>
+  (res.body as { error?: { message?: string } } | null)?.error?.message ?? "";
 const outcome = (res: Res) => ({ status: res.status, code: codeOf(res) });
 
 async function until(check: () => Promise<boolean> | boolean, label: string) {
@@ -143,12 +145,14 @@ const browsers = async (o: Office) =>
 // A browser of Morgan's on a real socket: it reports its access, keeps it,
 // and answers each setAccess as the extension does (set only while its
 // access equals `from`, then report the new value). `hold` keeps it from
-// answering.
+// answering. `install` is the hello's: "store" for a Chrome Web Store install,
+// absent for a ZIP one.
 async function browser(
   o: Office,
   name: string,
   pkg = EXTENSION_SET_ACCESS_PACKAGE,
   start: BrowserAccess = MINE_OFF,
+  install?: "store",
 ) {
   const { code } = (
     await asMember(o, o.morgan, "POST", "/api/me/browser/pair", { name })
@@ -158,6 +162,7 @@ async function browser(
     version: 4,
     code,
     package: pkg,
+    ...(install ? { install } : {}),
   });
   sockets.push(socket.ws);
   const generation = String((await socket.wait("ready")).generation);
@@ -667,5 +672,54 @@ describe("a browser-access ask", () => {
     await closedAsDone(o, tabs.id);
     await closedAsDone(o, picked.id);
     expect(laptop.setAccessFrames().length).toBe(0);
+  });
+});
+
+// Task 9fa79030: only Chrome updates a store install, so a refusal that tells
+// the member to update it asks for a step nobody can do. The store refusal
+// names the browser, the store and the way out (the extension's popup), for
+// the agent at the create and for the member at the Apply. Both kinds of
+// install are online at once, so a flag read for the wrong browser shows.
+describe("an extension too old for the setting", () => {
+  it("a store install's refusals name the store and the popup, each for its reader; a ZIP install's do not", async () => {
+    const o = await office();
+    const old = "0.10.10";
+    const kiosk = await browser(o, "Kiosk", old, MINE_OFF, "store");
+    const laptop = await browser(o, "Laptop", old);
+    const facts = (res: Res) => {
+      const message = messageOf(res);
+      return {
+        ...outcome(res),
+        told: message !== "",
+        named: message.includes("Kiosk"),
+        store: message.includes("Chrome Web Store"),
+        popup: message.includes("popup"),
+        toAgent: message.includes("your manager"),
+      };
+    };
+    const create = async (id: string) =>
+      facts(await ask(o, o.mine.id, accessStep(id, { openTabs: true })));
+    const apply = async (id: string) =>
+      facts(
+        await asMember(o, o.morgan, "PUT", accessPath(id), {
+          from: MINE_OFF,
+          access: MINE_ON,
+        }),
+      );
+    const refused = { status: 409, code: "extension_outdated", told: true };
+    const store = { ...refused, named: true, store: true, popup: true };
+    const zip = { ...refused, named: false, store: false, popup: false };
+    expect({
+      storeCreate: await create(kiosk.id),
+      storeApply: await apply(kiosk.id),
+      zipCreate: await create(laptop.id),
+      zipApply: await apply(laptop.id),
+    }).toEqual({
+      storeCreate: { ...store, toAgent: true },
+      storeApply: { ...store, toAgent: false },
+      zipCreate: { ...zip, toAgent: true },
+      zipApply: { ...zip, toAgent: false },
+    });
+    for (const b of [kiosk, laptop]) expect(b.setAccessFrames().length).toBe(0);
   });
 });

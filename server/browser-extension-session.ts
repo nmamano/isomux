@@ -88,6 +88,7 @@ import {
   EXTENSION_MAX_BYTES,
   type BrowserExtensionService,
 } from "./browser-extension-service";
+import { storeOutdated } from "./browser-extension-display";
 import type { BrowserExtensionStore } from "./browser-extension-store";
 import {
   BROWSER_ACTION_DEADLINE_MS,
@@ -241,8 +242,7 @@ const outdatedNote = (browsers: OutdatedBrowser[]) => {
       .map((b) => b.name)
       .join(", ");
   return [
-    names(true) &&
-      `The extension in ${names(true)} is out of date; the Chrome Web Store updates it.`,
+    names(true) && storeOutdated(names(true)),
     names(false) &&
       `The extension in ${names(false)} is out of date: ask your manager to update it in Integrations → Browser Use.`,
   ]

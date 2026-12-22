@@ -272,17 +272,20 @@ export interface StepRunDeps {
   osUserNames(
     memberId: string,
   ): Promise<{ existing: string[] | null; taken: string[] | null }>;
-  // One of the member's paired browsers (task 09e2ea81): whether it is
-  // online, its access setting now (null while it is offline or has not told
-  // it), and whether its extension takes setAccess. Null when the member has
-  // no browser with this id.
+  // One of the member's paired browsers (task 09e2ea81): its name, whether it
+  // is online, its access setting now (null while it is offline or has not
+  // told it), whether its extension takes setAccess, and whether that is a
+  // store install, which only Chrome updates. Null when the member has no
+  // browser with this id.
   browser(
     userId: string,
     browserId: string,
   ): {
+    name: string;
     online: boolean;
     access: BrowserAccess | null;
     setAccess: boolean;
+    store: boolean;
   } | null;
   // Whether the member passes the route's own authorization, as from the
   // page: the refusal, or null. Runs nothing.

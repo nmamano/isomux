@@ -217,16 +217,18 @@ export class BrowserExtensionService {
     member: string,
     browser: string,
   ): {
+    name: string;
     online: boolean;
     access: BrowserAccess | null;
     setAccess: boolean;
+    store: boolean;
   } | null {
-    const hash = this.store
-      .browsers(member)
-      .find((b) => b.id === browser)?.hash;
-    if (hash === undefined) return null;
+    const record = this.store.browsers(member).find((b) => b.id === browser);
+    if (!record) return null;
+    const { hash, name } = record;
     const connection = this.bridge.forCredentialHash(hash);
     return {
+      name,
       online: !!connection,
       access: this.knownAccess(hash),
       setAccess:
@@ -235,6 +237,7 @@ export class BrowserExtensionService {
           connection.extensionPackage,
           EXTENSION_SET_ACCESS_PACKAGE,
         ),
+      store: this.storeInstalls.has(hash),
     };
   }
   memberExists(member: string): boolean {

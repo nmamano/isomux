@@ -14,6 +14,7 @@ import {
   type BrowserSetAccessReq,
 } from "../shared/browser-extension-protocol.ts";
 import { msg, type LogMessage } from "../shared/i18n/log-message.ts";
+import { storeOutdated } from "./browser-extension-display.ts";
 import type { SecretScope } from "./secret-store.ts";
 import type {
   StepAskDeps,
@@ -339,7 +340,9 @@ export function createLinkSteps(deps: StepAskDeps): StepFamily<S> {
     if (!now.setAccess)
       return conflict(
         "extension_outdated",
-        "the browser's Isomux extension is too old for this: your manager must update it first",
+        now.store
+          ? `${storeOutdated(now.name)} Until then, your manager can change the setting in the extension popup on that computer.`
+          : "the browser's Isomux extension is too old for this: your manager must update it first",
       );
     // Just connected: whether the step is done is not known yet.
     if (!now.access)
