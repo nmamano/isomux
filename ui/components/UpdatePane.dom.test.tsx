@@ -4,8 +4,9 @@ import { setUpDomTestFile } from "../test-support/dom.ts";
 setUpDomTestFile();
 
 const { act, fireEvent, render } = await import("@testing-library/react");
-const { StateCtx, DispatchCtx, initialState } = await import("../store.tsx");
-const { setApiShim } = await import("../api.ts");
+const { StateCtx, DispatchCtx, initialState, reducer } =
+  await import("../store.tsx");
+const { ApiError, setApiShim } = await import("../api.ts");
 const { UpdatePane } = await import("./UpdatePane.tsx");
 const { translatorFor } = await import("../../shared/i18n/translate.ts");
 const { formatDateTime } = await import("../../shared/i18n/time.ts");
@@ -18,6 +19,8 @@ const oldStatus: Extract<Status, { mode: "release" }> = {
   current: { release: "v2026.9.1", version: "v2026.9.1" },
   latest: { tag: "v2026.9.8", publishedAt: null, url: null },
   apply: { kind: "host" },
+  // A release check has finished: only then can the pane say "up to date".
+  checkedAt: 1_800_000_000_000,
 };
 const t = translatorFor("en").t;
 
@@ -470,6 +473,7 @@ describe("an office with no update to offer", () => {
       latest: { tag: "v2026.9.8", url: null },
       releaseStanding: "ahead",
       mainAhead: 0,
+      checkedAt: 1_800_000_000_000,
     };
     const { view } = fixture(quiet);
     const copied = await expectQuiet(view);
@@ -615,5 +619,228 @@ describe("a restart is due", () => {
       view.queryByRole("button", { name: t("settings.update.restartNow") }),
     ).toBeNull();
     view.unmount();
+  });
+});
+
+// Task 24605cc1: the owner asks for a release check now. The status arrives as
+// an update_status frame, so these go through the store.
+describe("the release check button", () => {
+  const T0 = 1_800_000_000_000;
+  const quiet: Status = {
+    ...oldStatus,
+    updateAvailable: false,
+    latest: { tag: "v2026.9.1", publishedAt: null, url: null },
+    checkedAt: undefined,
+  };
+  const commit: Status = {
+    mode: "commit",
+    updateAvailable: false,
+    current: { release: null, sha: "x".repeat(40) },
+    latest: null,
+    releaseStanding: "unknown",
+    mainAhead: 0,
+  };
+
+  function pane(first: Status | null, role: "owner" | "member" = "owner") {
+    let state = {
+      ...initialState,
+      hydrationEpoch: 1,
+      sessionContext: {
+        userId: role,
+        username: role,
+        role,
+        currentSessionPrefix: "session",
+        connectionId: "connection",
+      },
+    };
+    const tree = () => (
+      <StateCtx.Provider value={state}>
+        <DispatchCtx.Provider value={() => {}}>
+          <UpdatePane onClose={() => {}} />
+        </DispatchCtx.Provider>
+      </StateCtx.Provider>
+    );
+    const apply = (s: Status) => {
+      state = reducer(state, { type: "update_status", ...s }) as typeof state;
+    };
+    if (first) apply(first);
+    let answer = Promise.withResolvers<unknown>();
+    let checks = 0;
+    setApiShim(async (method, path, body) => {
+      if (path === "/api/office/update" && method === "GET")
+        return { busyAgents: 0, status: first };
+      if (path !== "/api/office/update/check" || method !== "POST")
+        throw new Error(`Unexpected call ${method} ${path}`);
+      expect(body).toBeUndefined();
+      checks++;
+      return answer.promise;
+    });
+    const view = render(tree());
+    const find = (attr: string) =>
+      view.container.querySelector<HTMLButtonElement>(`[${attr}]`);
+    return {
+      checks: () => checks,
+      dots: () =>
+        !!find("data-update-checked")?.querySelector("[data-loading-dots]"),
+      // Scalars only: bun dumps a DOM node on a failed assertion.
+      button: () => {
+        const b = find("data-update-check");
+        return b ? (b.disabled ? "disabled" : "enabled") : "none";
+      },
+      line: () => find("data-update-checked")?.textContent?.trim() ?? "none",
+      error: () =>
+        find("data-update-check-error")?.textContent?.trim() ?? "none",
+      offersRelease: () =>
+        view.queryByRole("heading", {
+          name: t("settings.update.newRelease"),
+        }) !== null,
+      frame: (s: Status) =>
+        act(async () => {
+          apply(s);
+          view.rerender(tree());
+        }),
+      click: () =>
+        act(async () => {
+          answer = Promise.withResolvers<unknown>();
+          fireEvent.click(find("data-update-check")!);
+        }),
+      settle: (error?: unknown) =>
+        act(async () => {
+          if (error) answer.reject(error);
+          else answer.resolve({ status: quiet });
+        }),
+      unmount: () => view.unmount(),
+    };
+  }
+
+  it("one click asks once, the button is off while the check runs, and the new release shows", async () => {
+    const p = pane({ ...quiet, checkedAt: T0 });
+    const before = p.line();
+    expect(p.button()).toBe("enabled");
+    await p.click();
+    expect({ button: p.button(), checks: p.checks() }).toEqual({
+      button: "disabled",
+      checks: 1,
+    });
+    await p.frame({ ...oldStatus, checkedAt: T0 + 3 * 3600_000 });
+    await p.settle();
+    expect(p.offersRelease()).toBe(true);
+    expect({ button: p.button(), error: p.error() }).toEqual({
+      button: "enabled",
+      error: "none",
+    });
+    expect(p.line()).not.toBe(before);
+  });
+
+  it("a member reads when the last check was and has no button", () => {
+    const at = { ...quiet, checkedAt: T0 };
+    const owner = pane(at);
+    const line = owner.line();
+    expect(line).not.toBe("none");
+    owner.unmount();
+    const member = pane(at, "member");
+    expect({ button: member.button(), line: member.line() }).toEqual({
+      button: "none",
+      line,
+    });
+  });
+
+  it("the line tells a time, no check yet and checks off apart, in both modes; no status yet shows as loading", () => {
+    for (const s of [quiet, commit]) {
+      const seen = [
+        { ...s, checkedAt: T0 },
+        { ...s, checkedAt: T0 + 3 * 3600_000 },
+        s,
+        { ...s, checksOff: true as const },
+      ].map((status) => {
+        const p = pane(status);
+        const got = { line: p.line(), button: p.button(), dots: p.dots() };
+        p.unmount();
+        return got;
+      });
+      expect(new Set([...seen.map((x) => x.line), "none", ""]).size).toBe(6);
+      expect(seen.map((x) => x.button)).toEqual([
+        "enabled",
+        "enabled",
+        "enabled",
+        "disabled",
+      ]);
+      expect(seen.some((x) => x.dots)).toBe(false);
+    }
+    expect(pane(null).dots()).toBe(true);
+  });
+
+  it("does not say up to date, in the pane or on the clipboard, before a check has finished or with checks off", async () => {
+    for (const s of [quiet, commit]) {
+      const read = async (status: Status) => {
+        const { view } = fixture(status);
+        let copied = "";
+        Object.defineProperty(navigator, "clipboard", {
+          configurable: true,
+          value: { writeText: async (text: string) => void (copied = text) },
+        });
+        await act(async () => {
+          fireEvent.click(view.getByRole("button", { name: t("common.copy") }));
+        });
+        const heading = view.getByRole("heading").textContent;
+        const sentence = view.queryByText(t("settings.update.upToDate"));
+        view.unmount();
+        return {
+          heading,
+          says: sentence !== null,
+          head: copied.split("\n")[0],
+        };
+      };
+      const checked = await read({ ...s, checkedAt: T0 });
+      expect(checked.says).toBe(true);
+      expect(checked.heading).toBe(t("settings.update.upToDateTitle"));
+      for (const status of [s, { ...s, checksOff: true as const }]) {
+        const got = await read(status);
+        expect(got.says).toBe(false);
+        expect(["", checked.heading]).not.toContain(got.heading);
+        expect(["", checked.head]).not.toContain(got.head);
+      }
+    }
+  });
+
+  it("a later finished check, such as the hourly one, clears the failure; another change of the status does not", async () => {
+    const p = pane({ ...quiet, checkedAt: T0 });
+    await p.click();
+    await p.settle(new ApiError(502, "check_failed", "RAW"));
+    const failure = p.error();
+    expect(["none", ""]).not.toContain(failure);
+    await p.frame({ ...quiet, checkedAt: T0, restartDue: true });
+    expect(p.error()).toBe(failure);
+    await p.frame({ ...quiet, checkedAt: T0 + 3600_000 });
+    expect(p.error()).toBe("none");
+  });
+
+  it("each failure shows its own reason, without the raw error, and the next check clears it", async () => {
+    const p = pane({ ...quiet, checkedAt: T0 });
+    const limit = (retryAtMs: number) =>
+      new ApiError(429, "check_limit", "RAW", { retryAtMs });
+    const texts: string[] = [];
+    for (const error of [
+      limit(T0),
+      limit(T0 + 3 * 3600_000),
+      new ApiError(502, "check_failed", "RAW"),
+      new ApiError(409, "check_off", "RAW"),
+    ]) {
+      await p.click();
+      expect(p.error()).toBe("none");
+      await p.settle(error);
+      texts.push(p.error());
+      expect(p.button()).toBe("enabled");
+    }
+    expect(new Set([...texts, "none", ""]).size).toBe(6);
+    expect(texts.join(" ")).not.toContain("RAW");
+    // The office did not answer at all.
+    await p.click();
+    await p.settle(new TypeError("RAW"));
+    expect(["none", ""]).not.toContain(p.error());
+    expect(p.error()).not.toContain("RAW");
+    await p.click();
+    await p.settle();
+    expect(p.error()).toBe("none");
   });
 });

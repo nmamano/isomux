@@ -930,6 +930,14 @@ Coses que pots fer per ell:
   "settings.update.newRelease": "Nova versió disponible",
   "settings.update.upToDateTitle": "Actualitzat",
   "settings.update.upToDate": "Aquesta oficina està actualitzada.",
+  "settings.update.refresh": "Comprova",
+  "settings.update.lastChecked": "Última comprovació: {time}",
+  "settings.update.notChecked": "Última comprovació: encara cap",
+  "settings.update.checksOff": "Aquesta oficina no busca versions noves.",
+  "settings.update.checkFailed":
+    "La comprovació no ha acabat. Torna-ho a provar.",
+  "settings.update.checkLimit":
+    "S'ha arribat al límit de comprovacions de versions. Torna-ho a provar a aquesta hora: {time}.",
   "settings.update.releaseNotesParen": "(notes de la versió)",
   "settings.update.githubParen": "(GitHub)",
   "settings.update.toUpdate": "Per actualitzar:",
@@ -3011,6 +3019,7 @@ Coses que pots fer per ell:
   "apiCall.office.checkEnterprise": "Comprova les places Enterprise",
   "apiCall.office.lockdown": "Bloquejar l'oficina",
   "apiCall.office.restart": "Reiniciar l'oficina",
+  "apiCall.office.checkForRelease": "Buscar una versió nova",
   "apiCall.office.startExport": "Iniciar una exportació de l'oficina",
   "apiCall.office.exportStatus": "Comprovar una exportació de l'oficina",
   "apiCall.office.getMove": "Comprovar el trasllat de l'oficina",

@@ -1,5 +1,5 @@
 // Update-trigger resource handlers (release-channel, in-UI update slice).
-// opIds office.{updateInfo,triggerUpdate} - both owner-only in the route table
+// opIds office.{updateInfo,triggerUpdate} are owner-only in the route table
 // (office:admin + officeOwner), same posture as the office access/settings
 // surface: applying an update restarts the server and interrupts every agent,
 // an office-admin act. The owner-only gate is UX-level authorization; the
@@ -15,6 +15,7 @@
 
 import { ok, fail, type RouteHandler } from "../executor.ts";
 import type { UpdateStatusWire } from "../../../shared/types.ts";
+import type { ReleaseCheckNow } from "../../release-check.ts";
 
 export interface UpdateDeps {
   getUpdateInfo(): {
@@ -33,11 +34,32 @@ export interface UpdateDeps {
     | { ok: true; via: "system" | "user"; tag: string }
     | { ok: false; status: 400 | 409 | 500; code: string; message: string }
   >;
+  checkForRelease(): Promise<ReleaseCheckNow>;
 }
 
 export function updateHandlers(deps: UpdateDeps): Record<string, RouteHandler> {
   return {
     "office.updateInfo": () => ok(deps.getUpdateInfo()),
+
+    // An owner or an owner's agent. The messages are for agents: the page
+    // words each code itself.
+    "office.checkForRelease": async () => {
+      const r = await deps.checkForRelease();
+      if (r.ok) return ok({ status: deps.getUpdateInfo().status });
+      switch (r.code) {
+        case "check_limit":
+          return fail(
+            429,
+            r.code,
+            "The limit on release checks is reached. Try again at retryAtMs.",
+            { retryAtMs: r.retryAt },
+          );
+        case "check_failed":
+          return fail(502, r.code, "The release check did not finish.");
+        case "check_off":
+          return fail(409, r.code, "This office does not check for releases.");
+      }
+    },
 
     "office.triggerUpdate": async (ctx) => {
       if (

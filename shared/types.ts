@@ -3338,6 +3338,12 @@ export type UpdateStatusWire =
       // replaced on disk: the office runs the old copy until it restarts
       // (server/restart-due.ts). Absent: false.
       restartDue?: boolean;
+      // When the last completed release check ended, epoch ms. Absent: none
+      // completed since the office started.
+      checkedAt?: number;
+      // This office runs no release checks (no GitHub repository to ask, or no
+      // commit to compare).
+      checksOff?: true;
       // What this box runs: the exact CalVer tag when HEAD is at one, else
       // null with the full HEAD sha as the display identity.
       current: { release: string | null; sha: string };
@@ -3357,6 +3363,8 @@ export type UpdateStatusWire =
       updateAvailable: boolean;
       // As in commit mode.
       restartDue?: boolean;
+      checkedAt?: number;
+      checksOff?: true;
       // What this box runs: the exact release tag when pinned to one, else
       // null with `version` (git describe) as the display fallback.
       current: { release: string | null; version: string | null };

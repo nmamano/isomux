@@ -109,6 +109,7 @@ import type {
   SessionContext,
   SessionWire,
   TaskItem,
+  UpdateStatusWire,
   UserRecord,
   UserRole,
   MembersChatMessage,
@@ -5685,6 +5686,11 @@ export async function demoApi(
         "demo",
         "The demo office cannot move. Install Isomux to move an office.",
       );
+    // office.checkForRelease
+    case "POST /api/office/update/check":
+      demoUpdateStatus = { ...demoUpdateStatus, checkedAt: Date.now() };
+      shimEmit({ type: "update_status", ...demoUpdateStatus });
+      return { status: demoUpdateStatus };
     // office.enterprise.get
     case "GET /api/office/enterprise":
       return demoEnterpriseView;
@@ -7669,6 +7675,18 @@ export function handleCommand(cmd: ClientCommand) {
   }
 }
 
+// The demo office runs its latest release, and a check finds nothing newer.
+const demoRelease = "v2026.12.1";
+let demoUpdateStatus: UpdateStatusWire = {
+  mode: "release",
+  updateAvailable: false,
+  current: { release: demoRelease, version: demoRelease },
+  latest: { tag: demoRelease, publishedAt: null, url: null },
+  securityUpdate: null,
+  apply: { kind: "host" },
+  checkedAt: Date.now() - 12 * 60_000,
+};
+
 export function sendInitialState() {
   ensureSeeded();
   const s = state.getState();
@@ -7717,6 +7735,7 @@ export function sendInitialState() {
   if (sessionContext) {
     shimEmit({ type: "session_context", context: sessionContext });
   }
+  shimEmit({ type: "update_status", ...demoUpdateStatus });
   seedLogs();
   // The same fence the real server sends after its replay burst, so the demo
   // exercises the transcript swap instead of leaning on the client's fallback.

@@ -35,6 +35,7 @@
 // order. At 100 releases this becomes 3 calls/cycle. It refuses after 20 full
 // list pages: 21 calls/hour maximum, inside GitHub's anonymous 60/hour budget.
 // An untagged image adds at most 2 compare calls (23/hour maximum).
+// The Refresh button shares the budget: server/release-check.ts.
 // At 2,000 releases the scan hits that ceiling every cycle and publishes
 // NOTHING - ordinary latest and security data both keep their previous whole
 // status (or the cold quiet status) until history drops below the cliff or the
@@ -69,6 +70,11 @@ import {
 } from "./update-progress.ts";
 import { officeAuditStore, type AuditStore } from "./audit-store.ts";
 import { readRestartDue } from "./restart-due.ts";
+import {
+  ReleaseChecks,
+  type ReleaseCheckNow,
+  type ReleaseFetch,
+} from "./release-check.ts";
 import type { UpdateAudit } from "../shared/audit.ts";
 
 // Commit-mode drift target and the image-mode release channel. Host release
@@ -177,12 +183,13 @@ export function parseCompare(
 async function fetchCompare(
   ownerRepo: string,
   base: string,
+  fetchImpl: ReleaseFetch,
 ): Promise<CompareResult | null> {
   try {
     // per_page=1 trims the embedded commit list; ahead_by/behind_by are
     // totals regardless. base is a CalVer tag or a rev-parse sha (both
     // URL-safe by construction); the encode is defense in depth.
-    const res = await fetch(
+    const res = await fetchImpl(
       `https://api.github.com/repos/${ownerRepo}/compare/${encodeURIComponent(base)}...heads/main?per_page=1`,
       {
         headers: { Accept: "application/vnd.github.v3+json" },
@@ -197,25 +204,27 @@ async function fetchCompare(
   }
 }
 
-async function checkCommit() {
+// Each mode's check: the next status, or null after a transient error, which
+// keeps the previous status.
+async function checkCommit(
+  sha: string,
+  fetchImpl: ReleaseFetch,
+): Promise<UpdateStatusWire | null> {
   const v = getVersionInfo();
-  if (!v.commit) return; // not a usable git checkout
-  const fetched = await fetchLatestRelease(REPO);
-  if (fetched === null) return; // transient error: keep the previous status
+  const fetched = await fetchLatestRelease(REPO, fetchImpl);
+  if (fetched === null) return null;
   // A 404 and a newest non-CalVer release both mean that commit mode has no
   // usable release base. Keep its existing fallback behavior for both states.
   const latest =
     typeof fetched === "string" ? null : { tag: fetched.tag, url: fetched.url };
-  const base = pickCompareBase(v.release, latest?.tag ?? null, v.commit);
-  const cmp = await fetchCompare(REPO, base);
-  if (cmp === null) return; // transient error: keep the previous status
-  publish(
-    computeCommitStatus(
-      { release: v.release, sha: v.commit },
-      getReachableRelease(),
-      latest,
-      cmp,
-    ),
+  const base = pickCompareBase(v.release, latest?.tag ?? null, sha);
+  const cmp = await fetchCompare(REPO, base, fetchImpl);
+  if (cmp === null) return null;
+  return computeCommitStatus(
+    { release: v.release, sha },
+    getReachableRelease(),
+    latest,
+    cmp,
   );
 }
 
@@ -228,11 +237,6 @@ export interface LatestRelease {
 export interface ListedRelease extends LatestRelease {
   security: boolean;
 }
-
-export type ReleaseFetch = (
-  input: string | URL | Request,
-  init?: RequestInit,
-) => Promise<Response>;
 
 // "https://github.com/owner/repo[.git]" / "git@github.com:owner/repo[.git]"
 // → "owner/repo"; anything else null. The segment charset is restricted to
@@ -357,7 +361,7 @@ export function computeReleaseStatus(
 
 async function fetchLatestRelease(
   ownerRepo: string,
-  fetchImpl: ReleaseFetch = fetch,
+  fetchImpl: ReleaseFetch,
 ): Promise<LatestRelease | "none" | "empty" | null> {
   try {
     const res = await fetchImpl(
@@ -375,16 +379,18 @@ async function fetchLatestRelease(
   }
 }
 
-async function checkRelease(ownerRepo: string, apply: UpdateApply) {
+async function checkRelease(
+  ownerRepo: string,
+  apply: UpdateApply,
+  fetchImpl: ReleaseFetch,
+): Promise<UpdateStatusWire | null> {
   const v = getVersionInfo();
-  const channel = await fetchReleaseChannel(ownerRepo, v.release);
-  const next = releaseStatusAfterScan(
+  const channel = await fetchReleaseChannel(ownerRepo, v.release, fetchImpl);
+  return releaseStatusAfterScan(
     { release: v.release, version: v.version },
     channel,
     apply,
   );
-  if (next === null) return;
-  publish(next);
 }
 
 // The two remote sources are one atomic observation. Null from either means
@@ -557,21 +563,6 @@ export async function imageLineageStatusAfterScan(
   );
 }
 
-async function checkImage(apply: UpdateApply) {
-  const v = getVersionInfo();
-  // A release-tagged image compares tags, like an updater-managed box.
-  if (v.release) return checkRelease(REPO, apply);
-  if (!v.commit) return;
-  const next = await imageLineageStatusAfterScan(
-    REPO,
-    { release: v.release, version: v.version },
-    v.commit,
-    apply,
-  );
-  if (next === null) return;
-  publish(next);
-}
-
 // Which checker runs, pure for tests. update.conf PRESENCE wins (a damaged
 // conf stays a quiet host release box). Without it, a source checkout keeps
 // commit mode, and a container image or a Homebrew keg uses release mode with
@@ -611,9 +602,9 @@ export function statusChanged(
   return JSON.stringify(prev) !== JSON.stringify(next);
 }
 
-function publish(next: UpdateStatusWire) {
+function publish(next: UpdateStatusWire, checkedAt: number) {
   const before = getUpdateStatus();
-  status = next;
+  status = { ...next, checkedAt };
   const after = getUpdateStatus();
   if (statusChanged(before, after) && onChange) {
     onChange(after);
@@ -757,6 +748,14 @@ export function onUpdateChange(cb: (s: UpdateStatusWire) => void) {
   onChange = cb;
 }
 
+// Null while this office runs no release checks.
+let checks: ReleaseChecks<UpdateStatusWire> | null = null;
+
+// The Refresh button and its route: a release check now.
+export async function checkForReleaseNow(): Promise<ReleaseCheckNow> {
+  return checks ? checks.manual() : { ok: false, code: "check_off" };
+}
+
 // brew services runs the keg through its opt/ symlink; the real path names
 // the Cellar.
 function realInstallRoot(): string {
@@ -783,7 +782,10 @@ export function startUpdateChecker() {
     setRestartDue(readRestartDue());
   }, CHECK_INTERVAL);
   const v = getVersionInfo();
-  let run = () => void checkCommit();
+  const { commit } = v;
+  // Null: nothing to ask GitHub about, so release checks are off.
+  let run: ((f: ReleaseFetch) => Promise<UpdateStatusWire | null>) | null =
+    commit === null ? null : (f) => checkCommit(commit, f);
   if (mode.kind === "image") {
     const apply = mode.apply;
     // Quiet release-mode status until the first fetch lands.
@@ -793,7 +795,12 @@ export function startUpdateChecker() {
       null,
       apply,
     );
-    run = () => void checkImage(apply);
+    // A release-tagged image compares tags, like an updater-managed box.
+    if (v.release) run = (f) => checkRelease(REPO, apply, f);
+    else if (commit !== null) {
+      const current = { release: v.release, version: v.version };
+      run = (f) => imageLineageStatusAfterScan(REPO, current, commit, apply, f);
+    }
   } else if (mode.kind === "host" && conf.state !== "absent") {
     // Mode keys on PRESENCE, not parse success: a managed box with a damaged
     // conf stays in (quiet) release mode rather than nagging about main drift.
@@ -825,14 +832,19 @@ export function startUpdateChecker() {
           ? "[update-checker] update.conf is unreadable or malformed; release checks disabled"
           : "[update-checker] REPO_URL in update.conf is not a github.com repo; release checks disabled",
       );
-      return;
     }
-    run = () => void checkRelease(ownerRepo, HOST_APPLY);
+    run = ownerRepo ? (f) => checkRelease(ownerRepo, HOST_APPLY, f) : null;
   }
+  if (!run) {
+    status = { ...status, checksOff: true };
+    return;
+  }
+  const gate = new ReleaseChecks(run, publish);
+  checks = gate;
   // Initial check after a short delay to not slow down startup
   const tick = () => {
     noteLoopActivity("timer", "update-check");
-    run();
+    void gate.scheduled();
   };
   setTimeout(tick, 5000);
   setInterval(tick, CHECK_INTERVAL);

@@ -3842,6 +3842,21 @@ export const API_ROUTES: readonly RouteDef[] = [
     auth: cap("office:admin", "officeOwner"),
     emits: [],
   }),
+  // Task 24605cc1: the Refresh button on the Updates page, and the same check
+  // for an owner's agent. The gate in server/release-check.ts keeps many
+  // calls inside GitHub's limit.
+  defineRoute<void, { status: UpdateStatusWire }>({
+    opId: "office.checkForRelease",
+    audit: {
+      owner: "none",
+      reason: "Asks GitHub for the latest release; changes only its copy.",
+    },
+    method: "POST",
+    path: "/api/office/update/check",
+    auth: cap("office:rescue", "officeOwnerOrOwnersAgent"),
+    tokenArea: { area: "office", level: "write" },
+    emits: ["update_status"],
+  }),
 
   // The rescue kit inside the office (task cdd7883d; Nil, 2026-11-06: owners
   // and their agents). Lockdown writes its own audit row with the reason,

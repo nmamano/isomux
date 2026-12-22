@@ -1980,6 +1980,11 @@ const SPEC_ROUTE_CONTRACT: Record<
   // update_status event is fed by the checker, never by these routes.
   "office.updateInfo": { caps: ["office:admin"], emits: [] },
   "office.triggerUpdate": { caps: ["office:admin"], emits: [] },
+  // A finished check goes to every tab (task 24605cc1).
+  "office.checkForRelease": {
+    caps: ["office:rescue"],
+    emits: ["update_status"],
+  },
   // The rescue kit inside the office (task cdd7883d): owners and their agents
   // lock and start an export; only an owner's session downloads it.
   "office.lockdown": { caps: ["office:rescue"], emits: [] },
@@ -2527,6 +2532,7 @@ const APP_REFUSED_OPIDS = [
   // export of it (task cdd7883d), nor restarts it (task d3d229a8).
   "office.lockdown",
   "office.restart",
+  "office.checkForRelease",
   "office.startExport",
   "office.exportStatus",
   // Nor does it read or cancel a move of the office (task 78733adf).

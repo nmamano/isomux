@@ -280,6 +280,28 @@ async function unlockedProbe(srv: TestServer, who: Caller): Promise<number> {
   return (await call(srv, "GET", "/api/tasks", who)).status;
 }
 
+// Task 24605cc1. The harness runs no release checks, so a caller the guard
+// admits reads check_off. routes-office-update.test.ts owns the answers.
+describe("the release check route", () => {
+  it("admits an owner and an owner's agent, and refuses every other caller with 403", async () => {
+    const b = await boot();
+    const c = await cast(b.srv);
+    const got: Record<string, unknown> = {};
+    for (const name of [...REFUSED, "owner", "ownerAgent"] as const)
+      got[name] = outcome(
+        await call(b.srv, "POST", "/api/office/update/check", c[name]),
+      );
+    const off = { status: 409, code: "check_off" };
+    expect(got).toEqual({
+      ...Object.fromEntries(
+        REFUSED.map((name) => [name, { status: 403, code: "forbidden" }]),
+      ),
+      owner: off,
+      ownerAgent: off,
+    });
+  });
+});
+
 describe("the lockdown route", () => {
   it("refuses a member, a member's agent, an owner's limited agent, an owner's API token, a cron run and an app with 403, and the office stays open", async () => {
     const b = await boot();

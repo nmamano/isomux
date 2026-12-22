@@ -48,7 +48,7 @@ export const AGENT_REFERENCE_TOPICS = {
   "messaging-apps":
     "Replies to the member's contacts in messaging apps, or reading a WhatsApp chat routed to you",
   rescue:
-    "The office may be under attack, or a member needs its content out: export or lock it",
+    "The office may be under attack, or a member needs its content out: export or lock it. Also: restart it, or check for a new Isomux release",
   "browser-reads":
     "You read or act in a child frame, read one element of a long page, or a snapshot leaves out text you expect",
   "ask-replies":
@@ -230,6 +230,7 @@ export const AGENT_ROUTE_REFERENCE_TOPICS: Readonly<
   "office.enterprise.check": "office-settings",
   "office.lockdown": "rescue",
   "office.restart": "rescue",
+  "office.checkForRelease": "rescue",
   "office.startExport": "rescue",
   "office.exportStatus": "rescue",
   "office.getMove": "rescue",

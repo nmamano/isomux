@@ -552,6 +552,7 @@ export const REACH_TABLE: Readonly<Record<string, ReachRule>> = {
       "office.setAccess",
       "office.updateInfo",
       "office.triggerUpdate",
+      "office.checkForRelease",
       "office.lockdown",
       "office.restart",
       "office.startExport",

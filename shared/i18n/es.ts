@@ -932,6 +932,14 @@ Cosas que puedes hacer por él:
   "settings.update.newRelease": "Nueva versión disponible",
   "settings.update.upToDateTitle": "Actualizado",
   "settings.update.upToDate": "Esta oficina está actualizada.",
+  "settings.update.refresh": "Comprobar",
+  "settings.update.lastChecked": "Última comprobación: {time}",
+  "settings.update.notChecked": "Última comprobación: todavía ninguna",
+  "settings.update.checksOff": "Esta oficina no busca versiones nuevas.",
+  "settings.update.checkFailed":
+    "La comprobación no ha terminado. Inténtalo de nuevo.",
+  "settings.update.checkLimit":
+    "Se ha alcanzado el límite de comprobaciones de versiones. Vuelve a intentarlo a esta hora: {time}.",
   "settings.update.releaseNotesParen": "(notas de la versión)",
   "settings.update.githubParen": "(GitHub)",
   "settings.update.toUpdate": "Para actualizar:",
@@ -3014,6 +3022,7 @@ Cosas que puedes hacer por él:
   "apiCall.office.checkEnterprise": "Comprobar las plazas Enterprise",
   "apiCall.office.lockdown": "Bloquear la oficina",
   "apiCall.office.restart": "Reiniciar la oficina",
+  "apiCall.office.checkForRelease": "Buscar una versión nueva",
   "apiCall.office.startExport": "Iniciar una exportación de la oficina",
   "apiCall.office.exportStatus": "Comprobar una exportación de la oficina",
   "apiCall.office.getMove": "Comprobar el traslado de la oficina",

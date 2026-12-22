@@ -1,14 +1,16 @@
 import { useEffect, useCallback, useState, type ReactNode } from "react";
 import { useAppState, useDispatch } from "../store.tsx";
 import { useI18n } from "../i18n.tsx";
-import { formatDateTime } from "../../shared/i18n/time.ts";
+import { formatDateTime, sessionTime } from "../../shared/i18n/time.ts";
 import {
   DEFAULT_LANGUAGE,
   type SupportedLanguageCode,
 } from "../../shared/languages.ts";
 import { CopyButton } from "./CopyButton.tsx";
 import { UpdateOutcomeNotes } from "./UpdateOverlay.tsx";
-import { apiFetch } from "../api.ts";
+import { LoadingDots } from "./LoadingDots.tsx";
+import { Btn } from "../integrations/kit.tsx";
+import { ApiError, apiFetch } from "../api.ts";
 import type { UpdateStatusWire } from "../../shared/types.ts";
 import {
   buildCommitNotice,
@@ -119,7 +121,8 @@ function buildUpToDatePlainText(
   s: UpdateStatusWire | null,
   outcome: { at: string; messages: string[] } | undefined,
 ): string {
-  const lines = ["Up to date"];
+  const checked = !s || (!s.checksOff && s.checkedAt !== undefined);
+  const lines = [checked ? "Up to date" : "No release check has finished"];
   if (s) {
     lines.push("", runningLine(s));
     if (s.latest) lines.push(latestLine(s.latest));
@@ -591,6 +594,92 @@ function RestartDue() {
   );
 }
 
+type CheckError = { code: "failed" | "off" } | { code: "limit"; at: number };
+
+function checkErrorOf(err: unknown): CheckError {
+  if (err instanceof ApiError) {
+    const at = err.detail?.retryAtMs;
+    if (err.code === "check_limit" && typeof at === "number") {
+      return { code: "limit", at };
+    }
+    if (err.code === "check_off") return { code: "off" };
+  }
+  return { code: "failed" };
+}
+
+// The owner's release check now. Its result arrives as an update_status event,
+// like the hourly check's. A failure shows until a newer check finishes.
+function useReleaseCheck(checkedAt: number | undefined) {
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<{
+    error: CheckError;
+    // The last finished check when the owner asked.
+    after: number | undefined;
+  } | null>(null);
+  const check = useCallback(async () => {
+    setBusy(true);
+    setFailure(null);
+    try {
+      await apiFetch("POST", "/api/office/update/check");
+    } catch (err) {
+      setFailure({ error: checkErrorOf(err), after: checkedAt });
+    } finally {
+      setBusy(false);
+    }
+  }, [checkedAt]);
+  const error = failure?.after === checkedAt ? (failure?.error ?? null) : null;
+  return { busy, error, check };
+}
+
+// When the last release check ended, and why the owner's one gave nothing.
+function CheckedLine({
+  status,
+  busy,
+  error,
+}: {
+  status: UpdateStatusWire | null;
+  busy: boolean;
+  error: CheckError | null;
+}) {
+  const { t, rich, language } = useI18n();
+  const line: React.CSSProperties = {
+    fontSize: 12,
+    lineHeight: 1.5,
+    color: "var(--text-muted)",
+    margin: "4px 0 0",
+  };
+  return (
+    <>
+      <p style={line} data-update-checked="">
+        {status?.checksOff
+          ? t("settings.update.checksOff")
+          : !status || busy
+            ? rich("settings.update.lastChecked", { time: <LoadingDots /> })
+            : status.checkedAt === undefined
+              ? t("settings.update.notChecked")
+              : t("settings.update.lastChecked", {
+                  time: sessionTime(language, status.checkedAt),
+                })}
+      </p>
+      {error && (
+        <p
+          role="alert"
+          style={{ ...line, color: "var(--red-text)" }}
+          data-update-check-error=""
+        >
+          {error.code === "limit"
+            ? t("settings.update.checkLimit", {
+                time: sessionTime(language, error.at),
+              })
+            : error.code === "off"
+              ? t("settings.update.checksOff")
+              : t("settings.update.checkFailed")}
+        </p>
+      )}
+    </>
+  );
+}
+
 // The Updates pane. `onClose` leaves the settings page entirely: it is what
 // the old dialog's Close and "Got it" buttons did, and there is nothing
 // smaller to dismiss now that this is a pane rather than an overlay.
@@ -598,6 +687,7 @@ export function UpdatePane({ onClose }: { onClose: () => void }) {
   const { updateInfo, sessionContext } = useAppState();
   const i18n = useI18n();
   const { t, language } = i18n;
+  const releaseCheck = useReleaseCheck(updateInfo?.checkedAt);
 
   // Only a newer release gets the release body: an office on Latest, or past
   // it, takes the up-to-date branch below and is never offered a downgrade.
@@ -618,6 +708,10 @@ export function UpdatePane({ onClose }: { onClose: () => void }) {
   // with something to say; the guard below covers the status going quiet
   // while the pane is up.
   const notice = commit ? buildCommitNotice(i18n, commit) : null;
+  // No finished check: the page cannot say that the office is up to date.
+  const unchecked =
+    updateInfo !== null &&
+    (updateInfo.checksOff === true || updateInfo.checkedAt === undefined);
 
   const getText = useCallback(
     () =>
@@ -637,6 +731,7 @@ export function UpdatePane({ onClose }: { onClose: () => void }) {
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
+            gap: 8,
           }}
         >
           <h3
@@ -649,10 +744,34 @@ export function UpdatePane({ onClose }: { onClose: () => void }) {
           >
             {release
               ? t("settings.update.newRelease")
-              : (notice?.title ?? t("settings.update.upToDateTitle"))}
+              : (notice?.title ??
+                (unchecked
+                  ? t("settings.sidebar.updates")
+                  : t("settings.update.upToDateTitle")))}
           </h3>
-          <CopyButton getText={getText} size={28} />
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            {sessionContext?.role === "owner" && (
+              <Btn
+                small
+                data-update-check=""
+                disabled={
+                  releaseCheck.busy ||
+                  !updateInfo ||
+                  updateInfo.checksOff === true
+                }
+                onClick={() => void releaseCheck.check()}
+              >
+                {t("settings.update.refresh")}
+              </Btn>
+            )}
+            <CopyButton getText={getText} size={28} />
+          </div>
         </div>
+        <CheckedLine
+          status={updateInfo}
+          busy={releaseCheck.busy}
+          error={releaseCheck.error}
+        />
 
         {release ? (
           <ReleaseBody status={release} onClose={onClose} />
@@ -677,9 +796,11 @@ export function UpdatePane({ onClose }: { onClose: () => void }) {
           // now that the sidebar has a permanent Updates row, where the old
           // dialog could only be opened from the pill.
           <>
-            <p style={{ ...textStyle, margin: "16px 0 0" }}>
-              {t("settings.update.upToDate")}
-            </p>
+            {!unchecked && (
+              <p style={{ ...textStyle, margin: "16px 0 0" }}>
+                {t("settings.update.upToDate")}
+              </p>
+            )}
             {updateInfo?.restartDue && <RestartDue />}
             {quietOutcome && (
               <UpdateOutcomeNotes

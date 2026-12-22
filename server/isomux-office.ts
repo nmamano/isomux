@@ -156,6 +156,7 @@ import {
 import { normalizePublicOrigin } from "../shared/public-origin.ts";
 import type { InviteWire, SessionWire } from "../shared/types.ts";
 import {
+  checkForReleaseNow,
   startUpdateChecker,
   getUpdateStatus,
   onUpdateChange,
@@ -744,6 +745,7 @@ import {
 import { type StorageRoots } from "./storage-usage.ts";
 import { updateHandlers } from "./routes/handlers/update.ts";
 import { triggerUpdate } from "./update-trigger.ts";
+import type { ReleaseCheckNow } from "./release-check.ts";
 import { readUpdateConf } from "./update-conf.ts";
 import { viewHandlers } from "./routes/handlers/view.ts";
 import { preferencesHandlers } from "./routes/handlers/preferences.ts";
@@ -4466,6 +4468,7 @@ function buildExecutorDeps(
   sudoPath?: string,
   rescue: RescueSeams = {},
   warmCertificate: (hostname: string) => Promise<boolean> = warmAppCertificate,
+  checkForRelease: () => Promise<ReleaseCheckNow> = checkForReleaseNow,
 ): ExecutorDeps {
   const handlers = new Map<string, RouteHandler>();
   // The storage planners and appliers, shared by the storage routes and the
@@ -7365,6 +7368,7 @@ function buildExecutorDeps(
         };
       },
       triggerUpdate: (tag) => triggerUpdate(tag),
+      checkForRelease,
     }),
   );
 
@@ -8176,6 +8180,8 @@ export interface StartServerOpts {
     readPeerUid?: (fd: number) => number | null;
   };
   skipUpdateChecker?: boolean;
+  // The release check behind POST /api/office/update/check. Tests pass a fake.
+  checkForRelease?: () => Promise<ReleaseCheckNow>;
   // Internal backup status provider. The in-process harness supplies a fresh
   // value so a skipped backup scheduler cannot expose host backup state. The
   // route's production projection still runs over this internal shape.
@@ -8578,6 +8584,7 @@ export async function startServer(
       opts.sudoPath,
       opts.rescue,
       opts.warmAppCertificate,
+      opts.checkForRelease,
     ),
   );
   // What a crash or an earlier run left in the exports folder: no owner

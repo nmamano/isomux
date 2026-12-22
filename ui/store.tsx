@@ -2173,29 +2173,8 @@ function reduceAction(state: AppState, action: Action): AppState {
         currentRoomId: state.currentRoomId ?? action.room.id,
       };
     case "update_status": {
-      // Rebuild the wire union without the WS `type` tag.
-      const updateInfo: UpdateStatusWire =
-        action.mode === "commit"
-          ? {
-              mode: "commit",
-              updateAvailable: action.updateAvailable,
-              current: action.current,
-              latest: action.latest,
-              releaseStanding: action.releaseStanding,
-              mainAhead: action.mainAhead,
-              restartDue: action.restartDue ?? false,
-            }
-          : {
-              mode: "release",
-              updateAvailable: action.updateAvailable,
-              current: action.current,
-              latest: action.latest,
-              securityUpdate: action.securityUpdate,
-              apply: action.apply,
-              progress: action.progress ?? null,
-              ...(action.outcome ? { outcome: action.outcome } : {}),
-              restartDue: action.restartDue ?? false,
-            };
+      // The wire union without the WS `type` tag.
+      const { type: _type, ...updateInfo } = action;
       return {
         ...state,
         updateAvailable: action.updateAvailable,

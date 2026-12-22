@@ -18,6 +18,8 @@ import { FakeBackend } from "./fake-backend.ts";
 import { getAgentTokenRaw } from "../identity/tokens.ts";
 import { getUserByName, updateUserById } from "../users.ts";
 import type { AgentInfo } from "../../shared/types.ts";
+import { onUpdateChange, setRestartDue } from "../update-checker.ts";
+import type { ReleaseCheckNow } from "../release-check.ts";
 
 let server: TestServer | null = null;
 let dir: string | null = null;
@@ -290,6 +292,72 @@ describe("routes/office.triggerUpdate REST", () => {
       "invalid_tag",
     );
   });
+});
+
+// Task 24605cc1. Who may call it: office-rescue-routes.test.ts. What a check
+// does: server/release-check.test.ts and release-check-wiring.test.ts.
+describe("routes/office.checkForRelease REST", () => {
+  const RETRY = 1_900_000_000_000;
+  let result: ReleaseCheckNow;
+  let during: () => void;
+
+  async function check() {
+    const srv = await startTestServer({
+      startServer: {
+        checkForRelease: async () => {
+          during();
+          return result;
+        },
+      },
+    });
+    server = srv;
+    const owner = await srv.seedOwner("Morgan");
+    const res = await srv.http("/api/office/update/check", {
+      method: "POST",
+      rawSessionId: owner.rawSessionId,
+    });
+    return {
+      status: res.status,
+      body: (await res.json()) as Record<string, Record<string, unknown>>,
+    };
+  }
+
+  it("a finished check -> 200 with the status as the check left it", async () => {
+    result = { ok: true, checkedAt: 1 };
+    // A change that only the check makes.
+    during = () => setRestartDue(true);
+    onUpdateChange(() => {});
+    try {
+      const r = await check();
+      expect(r.status).toBe(200);
+      expect(Object.keys(r.body)).toEqual(["status"]);
+      expect(r.body.status).toMatchObject({ mode: "commit", restartDue: true });
+    } finally {
+      setRestartDue(false);
+    }
+  });
+
+  it.each([
+    [{ ok: false, code: "check_limit", retryAt: RETRY }, 429],
+    [{ ok: false, code: "check_failed" }, 502],
+    [{ ok: false, code: "check_off" }, 409],
+  ] as [Extract<ReleaseCheckNow, { ok: false }>, number][])(
+    "%j -> %i",
+    async (failure, status) => {
+      result = failure;
+      during = () => {};
+      const r = await check();
+      expect({
+        status: r.status,
+        code: r.body.error?.code,
+        retryAtMs: r.body.error?.retryAtMs,
+      }).toEqual({
+        status,
+        code: failure.code,
+        retryAtMs: failure.code === "check_limit" ? RETRY : undefined,
+      });
+    },
+  );
 });
 
 describe("container update request boundary", () => {

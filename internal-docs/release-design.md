@@ -602,7 +602,10 @@ Shipped (the shell-drivable slice):
   wire. The existing banner and updater do not consume this new field. A
   malformed or incomplete scan publishes nothing. The scan uses 2 GitHub calls
   normally and 3 once history reaches 100 releases. It refuses after 21 in one
-  hourly cycle, below the anonymous 60/hour budget. At 2,000 releases it keeps
+  check. The hourly check and the Refresh button (`POST
+  /api/office/update/check`) share one gate, `server/release-check.ts`, which
+  keeps manual checks to 30 calls an hour, so both stay below the anonymous
+  60/hour budget. At 2,000 releases it keeps
   the prior whole update status every cycle until the mechanism changes; it
   never converts an incomplete scan into a null security floor. Option C
   remains deferred.

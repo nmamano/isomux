@@ -890,6 +890,7 @@ const ROUTE_LABELS: Array<[string, string, RouteLabelKey]> = [
   ["POST", "/api/office/enterprise/check", "apiCall.office.checkEnterprise"],
   ["POST", "/api/office/lockdown", "apiCall.office.lockdown"],
   ["POST", "/api/office/restart", "apiCall.office.restart"],
+  ["POST", "/api/office/update/check", "apiCall.office.checkForRelease"],
   ["POST", "/api/office/exports", "apiCall.office.startExport"],
   ["GET", "/api/office/exports/*", "apiCall.office.exportStatus"],
   ["GET", "/api/office/move", "apiCall.office.getMove"],
