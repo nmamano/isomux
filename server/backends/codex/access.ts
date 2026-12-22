@@ -8,18 +8,21 @@
 // (confine-env.ts); web adds Codex's hosted web search. Measured on codex
 // 0.164.0 with gpt-5.5 (tasks e77304b1, 25015e41), again on 0.166.0 (task
 // 19d0dead), 0.170.0 (task 5d6e04da), 0.172.0 (task ccf09f09) and 0.179.0
-// (task f4998b48); another
-// version or model runs these stops only after a new probe
+// (task f4998b48), there also with gpt-6-luna and gpt-5.6-luna on the model
+// catalog of below-standard-catalog.ts (task 3a33f602); another version or
+// model runs these stops only after a new probe
 // (server/backends/codex-access.live.test.ts).
 
 import { join } from "path";
 import {
   belowStandard,
   CODEX_BELOW_STANDARD_MODELS,
+  codexBelowStandardModel,
   engineRunsAccess,
   stopHasFolder,
   type AgentAccess,
 } from "../../../shared/agent-access.ts";
+import type { BackendModelWire } from "../../../shared/types.ts";
 import { CODEX_EMPTY_CWD_ROOT, codexEmptyCwdRoot } from "../empty-folder.ts";
 import { hostForEnv } from "../../member-hosts.ts";
 import { makeEmptyFolder } from "../empty-folder-host.ts";
@@ -111,10 +114,44 @@ export function codexBelowStandardRefusal(
   model: string,
 ): string | null {
   if (!engineRunsAccess("codex", access, model))
-    return `Codex runs an agent below Standard only with ${CODEX_BELOW_STANDARD_MODELS.join(" or ")}. Change the model or the access level.`;
+    return `Codex runs an agent below Standard only with ${orList(CODEX_BELOW_STANDARD_MODELS)}. Change the model or the access level.`;
   if (!codexRunsBelowStandard(access))
     return "This Codex version cannot run an agent below Standard yet. Move the agent to Standard, or use Claude.";
   return null;
+}
+
+// Why the login's model list keeps a Codex agent with `model` from running
+// `access`, else null. `models`: the list with hidden models, or null when it
+// could not be read, which refuses only a request that names no model (null).
+export function codexListRefusal(
+  access: AgentAccess,
+  model: string | null,
+  models: BackendModelWire[] | null,
+): string | null {
+  if (!belowStandard(access)) return null;
+  if (!models)
+    return model
+      ? null
+      : `Isomux could not read the model list of this Codex login. Name a model that runs below Standard: ${orList(CODEX_BELOW_STANDARD_MODELS)}.`;
+  if (
+    model ? models.some((m) => m.id === model) : codexBelowStandardModel(models)
+  )
+    return null;
+  const works = CODEX_BELOW_STANDARD_MODELS.filter((id) =>
+    models.some((m) => m.id === id),
+  );
+  if (works.length === 0)
+    return "This Codex login has no model that runs below Standard. Use an OpenAI API key, Claude or OpenCode.";
+  return model
+    ? `This Codex login does not have ${model}. Below Standard, use ${orList(works)}.`
+    : `Name a model that runs below Standard: ${orList(works)}.`;
+}
+
+// "a, b or c".
+function orList(items: readonly string[]): string {
+  return items.length < 2
+    ? items.join("")
+    : `${items.slice(0, -1).join(", ")} or ${items.at(-1)}`;
 }
 
 // The thread config keys of the stop on top of CODEX_BELOW_STANDARD_CONFIG.

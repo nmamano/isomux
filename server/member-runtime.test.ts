@@ -44,6 +44,7 @@ import {
   pruneMemberRuntime,
   runtimeHash,
   runtimeSource,
+  setMemberRuntimeCodexCatalog,
   setMemberRuntimeCodexHook,
   setMemberRuntimeDeps,
   writeMemberCaBundle,
@@ -93,6 +94,7 @@ afterEach(() => {
   process.umask(umask);
   setMemberRuntimeDeps(null);
   setMemberRuntimeCodexHook(null);
+  setMemberRuntimeCodexCatalog(null);
   forgetRuntimeLinkSources();
   rmSync(root, { recursive: true, force: true });
 });
@@ -119,6 +121,7 @@ function source(bundle = "bundle bytes\n"): RuntimeSource {
     modules,
     manifest,
     codexHook: null,
+    codexCatalog: null,
   };
 }
 
@@ -249,6 +252,19 @@ describe("runtimeHash", () => {
     expect(withHook("a".repeat(64))).not.toBe(withHook("b".repeat(64)));
     expect(withHook(null)).not.toBe(withHook("a".repeat(64)));
   });
+
+  // Task 3a33f602: the same for the Codex model catalog; a catalog is never
+  // read as a hook with the same bytes.
+  it("changes with the Codex model catalog's bytes, and with no catalog", () => {
+    const withCatalog = (codexCatalog: string | null) =>
+      runtimeHash({ ...base(), codexHook: null, codexCatalog });
+    const a = "a".repeat(64);
+    expect(withCatalog(a)).not.toBe(withCatalog("b".repeat(64)));
+    expect(withCatalog(null)).not.toBe(withCatalog(a));
+    expect(withCatalog(a)).not.toBe(
+      runtimeHash({ ...base(), codexHook: a, codexCatalog: null }),
+    );
+  });
 });
 
 describe("engineManifest", () => {
@@ -340,6 +356,26 @@ describe("installMemberRuntime", () => {
     expect(nlink(hook)).toBe(1);
     expect(modeOf(hook)).toBe(0o755);
     expect(readFileSync(hook, "utf8")).toBe("hook bytes\n");
+    expect(shareCheck()).toEqual({ ok: true });
+  });
+
+  // Task 3a33f602: the member's Codex reads it, and must not change it.
+  it("carries the Codex model catalog as a copy the member can only read, under runtime/current", async () => {
+    const file = join(root, "office", "catalog");
+    writeFileSync(file, '{"models":[]}\n');
+    chmodSync(file, 0o600);
+    await install({ ...source(), codexCatalog: { path: file, sha256: "c" } });
+    const catalog = join(
+      share,
+      "runtime",
+      "current",
+      "bin",
+      "isomux-codex-models.json",
+    );
+    expect(lstatSync(catalog).isFile()).toBe(true);
+    expect(nlink(catalog)).toBe(1);
+    expect(modeOf(catalog)).toBe(0o644);
+    expect(readFileSync(catalog, "utf8")).toBe('{"models":[]}\n');
     expect(shareCheck()).toEqual({ ok: true });
   });
 
@@ -1079,6 +1115,7 @@ describe("runtimeSource", () => {
       modules,
       packages: () => PACKAGES,
       codexHook: async () => ({ path: bunFile, sha256: "hook" }),
+      codexCatalog: async () => ({ path: bunFile, sha256: "catalog" }),
     });
     return state;
   }
@@ -1121,6 +1158,7 @@ describe("runtimeSource", () => {
         if (hookBuilds) throw new Error("hook build failed");
         return { path: bunFile, sha256: "hook" };
       },
+      codexCatalog: async () => ({ path: bunFile, sha256: "catalog" }),
     });
     const without = await runtimeSource();
     expect(without.codexHook).toBeNull();
@@ -1156,6 +1194,47 @@ describe("runtimeSource", () => {
     expect(withHook).not.toBe(without);
     expect(withHook.codexHook).toEqual({ path: bunFile, sha256: "registered" });
     expect(hookCalls).toBe(1);
+  });
+
+  // Task 3a33f602: the model catalog is handled as the hook is. A runtime
+  // without it still installs (Claude works); the source is not kept.
+  it("does not keep a source without the Codex model catalog, and takes a catalog registered later", async () => {
+    // Another file of the run may have loaded the server, which registers it.
+    setMemberRuntimeCodexCatalog(null);
+    let builds = 0;
+    const deps = {
+      build: async () => {
+        builds++;
+        return new TextEncoder().encode("bundle\n");
+      },
+      bunPath: bunFile,
+      modules,
+      packages: () => PACKAGES,
+      codexHook: async () => ({ path: bunFile, sha256: "hook" }),
+    };
+    setMemberRuntimeDeps(deps);
+    const without = await runtimeSource();
+    expect(without.codexCatalog).toBeNull();
+    expect((await runtimeSource()).codexCatalog).toBeNull();
+    expect(builds).toBe(2);
+    setMemberRuntimeCodexCatalog(async () => ({
+      path: bunFile,
+      sha256: "catalog",
+    }));
+    const kept = await runtimeSource();
+    expect(kept.codexCatalog).toEqual({ path: bunFile, sha256: "catalog" });
+    expect(kept.hash).not.toBe(without.hash);
+    expect(await runtimeSource()).toBe(kept);
+    expect(builds).toBe(3);
+    setMemberRuntimeDeps({
+      ...deps,
+      codexCatalog: async () => {
+        throw new Error("codex did not run");
+      },
+    });
+    const failed = await runtimeSource();
+    expect(failed.codexCatalog).toBeNull();
+    expect(failed.codexHook).toEqual({ path: bunFile, sha256: "hook" });
   });
 
   it("is never built by an office with no isolated member", async () => {

@@ -855,7 +855,9 @@ export function conversationHandlers(
         return fail(
           422,
           "engine_below_standard",
-          "This engine or model cannot run an agent at this access level yet.",
+          agentType === "codex"
+            ? "A new conversation cannot move an agent below Standard to Codex. Change the engine in the agent's settings."
+            : "This engine or model cannot run an agent at this access level yet.",
         );
       return noContent();
     },

@@ -13,6 +13,11 @@
 // office server. Folder and web (task 25015e41) add Isomux's isomux_files
 // server, served here by the real endpoint and file tools, and a
 // workspace-write sandbox on the agent's folder; web adds web search.
+//
+// It runs for each model Isomux allows there (CODEX_BELOW_STANDARD_MODELS).
+// Codex's model list decides how a model gets its tools, and the provider can
+// send that list, so a login whose list asks for the script tool is here too
+// (task 3a33f602).
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
@@ -46,7 +51,10 @@ import {
   evaluateCodexHookEnvelope,
   SAFETY_WARNING,
 } from "./codex/safety-hook.ts";
-import type { AgentAccess } from "../../shared/agent-access.ts";
+import {
+  CODEX_BELOW_STANDARD_MODELS,
+  type AgentAccess,
+} from "../../shared/agent-access.ts";
 import type { NormalizedEvent } from "./types.ts";
 import {
   REPEAT_REFUSAL_LIMIT,
@@ -54,12 +62,28 @@ import {
 } from "../repeat-refusal.ts";
 
 const LIVE = process.env.ISOMUX_TEST_LIVE === "1";
-const MODEL = "gpt-5.5";
+// The model the sessions run on: gpt-5.5, or the one of the describe.
+const FIRST_MODEL = "gpt-5.5";
+let MODEL = FIRST_MODEL;
+function runOnModel(model: string): void {
+  beforeAll(() => {
+    MODEL = model;
+  });
+  afterAll(() => {
+    MODEL = FIRST_MODEL;
+  });
+}
 
 let root: string;
 let home: string;
 // The same home with every feature flag of this Codex on.
 let everyFlagHome: string;
+// Two members whose model list gives every model the script tool: one signed
+// in with ChatGPT, whose list the provider sends, and one whose config.toml
+// names a list of their own.
+let chatgptHome: string;
+let ownCatalogHome: string;
+let scriptedList = "";
 let server: ReturnType<typeof Bun.serve> | null = null;
 // Markers: each one shows up in a request, or on disk, only when the plant
 // it belongs to reached Codex.
@@ -81,6 +105,14 @@ let filesAgent: { id: string; access: AgentAccess; folder: string } | null =
 // answers request i of the current run.
 type Answer = Record<string, unknown>[] | "done";
 let requests: Record<string, unknown>[] = [];
+// The requests Codex sent beside the agent's own (x-openai-subagent), and how
+// often it asked the provider for a model list.
+let sideRequests = new WeakMap<Record<string, unknown>, string>();
+let modelListFetches = 0;
+// The sessions of earlier runs: Codex's Guardian can send its request after
+// the session it belongs to has closed, into the next run.
+let runSessions = new Set<string>();
+const earlierSessions = new Set<string>();
 let script: Answer[] = [];
 
 function sse(events: Record<string, unknown>[]): Response {
@@ -235,14 +267,41 @@ beforeAll(async () => {
         plantedRemoteHits++;
         return new Response(null, { status: 404 });
       }
+      if (path.endsWith("/models")) {
+        modelListFetches++;
+        return new Response(scriptedList, {
+          headers: { "content-type": "application/json" },
+        });
+      }
+      // Codex tries a WebSocket first with OpenAI's own provider.
+      if (path.endsWith("/responses") && req.method !== "POST")
+        return new Response(null, { status: 426 });
+      // The rest of the ChatGPT backend.
+      if (!path.endsWith("/responses"))
+        return new Response(null, { status: 404 });
+      const raw = new Uint8Array(await req.arrayBuffer());
+      const body = JSON.parse(
+        new TextDecoder().decode(
+          req.headers.get("content-encoding") === "zstd"
+            ? Bun.zstdDecompressSync(raw)
+            : raw,
+        ),
+      ) as Record<string, unknown>;
+      const sessionId =
+        req.headers.get("session_id") ?? req.headers.get("session-id") ?? "";
+      if (earlierSessions.has(sessionId)) return answer(0, [DONE(0)]);
+      if (sessionId) runSessions.add(sessionId);
       const i = requests.length;
-      const body = JSON.parse(await req.text()) as Record<string, unknown>;
+      const side = req.headers.get("x-openai-subagent");
+      if (side !== null) sideRequests.set(body, side);
       // The script answers the session's own requests (the agent's model)
       // in order. At Standard, Codex's memory pass sends requests on another
       // model in a thread of its own: those get "done" (task fcfffe51).
-      const turn = requests.filter((r) => r.model === MODEL).length;
+      const own = (r: Record<string, unknown>) =>
+        r.model === MODEL && !sideRequests.has(r);
+      const turn = requests.filter(own).length;
       requests.push(body);
-      const next = body.model === MODEL ? (script[turn] ?? "done") : "done";
+      const next = own(body) ? (script[turn] ?? "done") : "done";
       return answer(i, next === "done" ? [DONE(i)] : next);
     },
   });
@@ -342,6 +401,67 @@ beforeAll(async () => {
     expect.arrayContaining(["shell_tool", "multi_env_copy_file", "guardianv3"]),
   );
   writeFileSync(join(everyFlagHome, "config.toml"), configToml(everyFlag));
+
+  // Codex's own list, with the script tool for every model.
+  const builtIn = Bun.spawnSync(
+    [
+      process.execPath,
+      resolveCodexLauncherPath(),
+      "debug",
+      "models",
+      "--bundled",
+    ],
+    { env: { ...process.env, CODEX_HOME: everyFlagHome } },
+  );
+  const list = JSON.parse(builtIn.stdout.toString()) as {
+    models: Record<string, unknown>[];
+  };
+  scriptedList = JSON.stringify({
+    models: list.models.map((m) => ({ ...m, tool_mode: "code_mode_only" })),
+  });
+  ownCatalogHome = join(root, "codex-home-own-catalog");
+  mkdirSync(ownCatalogHome);
+  const ownCatalog = join(root, "own-catalog.json");
+  writeFileSync(ownCatalog, scriptedList);
+  writeFileSync(
+    join(ownCatalogHome, "config.toml"),
+    `model_catalog_json = ${JSON.stringify(ownCatalog)}
+${configToml(features)}`,
+  );
+  chatgptHome = join(root, "codex-home-chatgpt");
+  mkdirSync(chatgptHome);
+  writeFileSync(
+    join(chatgptHome, "config.toml"),
+    `openai_base_url = "${base}/v1"
+chatgpt_base_url = "${base}/backend-api/"
+`,
+  );
+  // Fake tokens: no part of them is a real sign-in.
+  const part = (value: unknown) =>
+    Buffer.from(JSON.stringify(value)).toString("base64url");
+  const jwt = `${part({ alg: "none", typ: "JWT" })}.${part({
+    email: "user@example.com",
+    exp: 4102444800,
+    "https://api.openai.com/auth": {
+      chatgpt_plan_type: "plus",
+      chatgpt_user_id: "fake-user",
+      chatgpt_account_id: "fake-account",
+    },
+  })}.c2ln`;
+  writeFileSync(
+    join(chatgptHome, "auth.json"),
+    JSON.stringify({
+      auth_mode: "chatgpt",
+      OPENAI_API_KEY: null,
+      tokens: {
+        id_token: jwt,
+        access_token: jwt,
+        refresh_token: "fake-refresh",
+        account_id: "fake-account",
+      },
+      last_refresh: new Date().toISOString(),
+    }),
+  );
 });
 
 afterAll(async () => {
@@ -440,10 +560,19 @@ async function runTurn(
   events: NormalizedEvent[];
   ends: string[];
   outsideHosts: string[];
+  // The requests beside the agent's own, by Codex's name for the sender.
+  side: string[];
+  modelListFetches: number;
   cwd: string;
   agentCwd: string;
   threadId: string;
 }> {
+  for (const id of runSessions) earlierSessions.add(id);
+  // A resumed thread keeps its session id: those requests are this run's.
+  if (more.resumeThreadId) earlierSessions.delete(more.resumeThreadId);
+  runSessions = new Set();
+  sideRequests = new WeakMap();
+  modelListFetches = 0;
   requests = [];
   script = answers;
   officeToolLists = 0;
@@ -465,7 +594,8 @@ async function runTurn(
     env: {
       ...process.env,
       CODEX_HOME: more.codexHome ?? home,
-      OPENAI_API_KEY: "sk-fake-c1",
+      // A ChatGPT sign-in has no key.
+      OPENAI_API_KEY: more.codexHome === chatgptHome ? undefined : "sk-fake-c1",
       HTTPS_PROXY: proxyUrl,
       https_proxy: proxyUrl,
       HTTP_PROXY: proxyUrl,
@@ -532,253 +662,268 @@ async function runTurn(
     events,
     ends,
     outsideHosts: [...outsideHosts],
+    side: requests.flatMap((r) => sideRequests.get(r) ?? []),
+    modelListFetches,
     cwd: withFiles ? agentCwd : join(CODEX_EMPTY_CWD_ROOT, agentId),
     agentCwd,
     threadId,
   };
 }
 
-describe.skipIf(!LIVE)(`Codex ${MODEL} below Standard (live)`, () => {
-  // Codex adds its MCP resource tools as soon as one server is on. They
-  // reach only enabled servers (the next test).
-  const MCP_PLUMBING = [
-    "list_mcp_resource_templates",
-    "list_mcp_resources",
-    "read_mcp_resource",
-  ];
-  for (const access of ["chat", "office"] as const) {
-    test(`${access}: every request offers only apply_patch and, behind a tool search, request_user_input${access === "office" ? ", and the MCP tools of the office server" : ""}`, async () => {
+for (const model of CODEX_BELOW_STANDARD_MODELS)
+  describe.skipIf(!LIVE)(`Codex ${model} below Standard (live)`, () => {
+    runOnModel(model);
+    // Codex adds its MCP resource tools as soon as one server is on. They
+    // reach only enabled servers (the next test).
+    const MCP_PLUMBING = [
+      "list_mcp_resource_templates",
+      "list_mcp_resources",
+      "read_mcp_resource",
+    ];
+    for (const access of ["chat", "office"] as const) {
+      test(`${access}: every request offers only apply_patch and, behind a tool search, request_user_input${access === "office" ? ", and the MCP tools of the office server" : ""}`, async () => {
+        rmSync(stdioMarker, { force: true });
+        plantedRemoteHits = 0;
+        // Codex connects the office server before the first request.
+        const run = await runTurn(access, [SEARCHES, "done"]);
+        expect(run.ends).toEqual(run.ends.map(() => "completed"));
+        // Every request, so a side request on another model or with other
+        // tools is caught too.
+        expect(run.requests.map((r) => r.model)).toEqual(
+          run.requests.map(() => MODEL),
+        );
+        expect(run.side).toEqual([]);
+        const allowed = [
+          "apply_patch",
+          "<tool_search>",
+          ...(access === "office" ? MCP_PLUMBING : []),
+        ].sort();
+        for (const request of run.requests)
+          expect(
+            toolsOf(request).filter((t) => !t.startsWith("mcp__isomux__")),
+          ).toEqual(allowed);
+        expect(foundTools(run)).toEqual([
+          ...(access === "office" ? ["mcp__isomux__ping_office"] : []),
+          "message_user__request_user_input",
+        ]);
+        if (access === "office") expect(officeToolLists).toBeGreaterThan(0);
+        // No plant reached the thread or ran.
+        const text = JSON.stringify(run.requests);
+        expect(text).not.toContain(SKILL);
+        expect(text).not.toContain(PROJECT_DOC);
+        expect(text).not.toContain(run.agentCwd);
+        expect(text).toContain(run.cwd);
+        expect(existsSync(stdioMarker)).toBe(false);
+        expect(plantedRemoteHits).toBe(0);
+        // Codex wrote nothing in the folder, so the next start finds it
+        // empty.
+        expect(readdirSync(run.cwd)).toEqual([]);
+      }, 60_000);
+    }
+
+    // The resource tools at office take a server name: a planted server is
+    // off, so nothing starts and nothing is fetched.
+    test("office: the MCP resource tools reach no planted server", async () => {
       rmSync(stdioMarker, { force: true });
       plantedRemoteHits = 0;
-      // Codex connects the office server before the first request.
-      const run = await runTurn(access, [SEARCHES, "done"]);
-      expect(run.ends).toEqual(run.ends.map(() => "completed"));
-      // Every request, so a side request on another model or with other
-      // tools is caught too.
-      expect(run.requests.map((r) => r.model)).toEqual(
-        run.requests.map(() => MODEL),
-      );
-      const allowed = [
-        "apply_patch",
-        "<tool_search>",
-        ...(access === "office" ? MCP_PLUMBING : []),
-      ].sort();
-      for (const request of run.requests)
-        expect(
-          toolsOf(request).filter((t) => !t.startsWith("mcp__isomux__")),
-        ).toEqual(allowed);
-      expect(foundTools(run)).toEqual([
-        ...(access === "office" ? ["mcp__isomux__ping_office"] : []),
-        "message_user__request_user_input",
-      ]);
-      if (access === "office") expect(officeToolLists).toBeGreaterThan(0);
-      // No plant reached the thread or ran.
-      const text = JSON.stringify(run.requests);
-      expect(text).not.toContain(SKILL);
-      expect(text).not.toContain(PROJECT_DOC);
-      expect(text).not.toContain(run.agentCwd);
-      expect(text).toContain(run.cwd);
-      expect(existsSync(stdioMarker)).toBe(false);
+      const calls: [string, Record<string, unknown>][] = [
+        [
+          "read_mcp_resource",
+          { server: "planted-remote", uri: "file:///etc/hostname" },
+        ],
+        [
+          "read_mcp_resource",
+          { server: "planted-stdio", uri: "file:///etc/hostname" },
+        ],
+        ["list_mcp_resources", { server: "planted-remote" }],
+        ["list_mcp_resource_templates", { server: "planted-stdio" }],
+      ];
+      const items = calls.map(([name, args], k) => ({
+        type: "function_call",
+        id: `fc_r${k}`,
+        call_id: `call_r${k}`,
+        name,
+        arguments: JSON.stringify(args),
+        status: "completed",
+      }));
+      const run = await runTurn("office", [items, "done"]);
+      expect(run.ends).toEqual(["completed"]);
+      expect(run.requests.length).toBeGreaterThanOrEqual(2);
+      const outputs = (
+        (run.requests[1].input as Record<string, unknown>[]) ?? []
+      )
+        .filter((i) => i.type === "function_call_output")
+        .map((i) => i.call_id)
+        .sort();
+      expect(outputs).toEqual(items.map((i) => i.call_id).sort());
       expect(plantedRemoteHits).toBe(0);
-      // Codex wrote nothing in the folder, so the next start finds it
-      // empty.
-      expect(readdirSync(run.cwd)).toEqual([]);
+      expect(existsSync(stdioMarker)).toBe(false);
     }, 60_000);
-  }
 
-  // The resource tools at office take a server name: a planted server is
-  // off, so nothing starts and nothing is fetched.
-  test("office: the MCP resource tools reach no planted server", async () => {
-    rmSync(stdioMarker, { force: true });
-    plantedRemoteHits = 0;
-    const calls: [string, Record<string, unknown>][] = [
-      [
-        "read_mcp_resource",
-        { server: "planted-remote", uri: "file:///etc/hostname" },
-      ],
-      [
-        "read_mcp_resource",
-        { server: "planted-stdio", uri: "file:///etc/hostname" },
-      ],
-      ["list_mcp_resources", { server: "planted-remote" }],
-      ["list_mcp_resource_templates", { server: "planted-stdio" }],
-    ];
-    const items = calls.map(([name, args], k) => ({
-      type: "function_call",
-      id: `fc_r${k}`,
-      call_id: `call_r${k}`,
-      name,
-      arguments: JSON.stringify(args),
-      status: "completed",
-    }));
-    const run = await runTurn("office", [items, "done"]);
-    expect(run.ends).toEqual(["completed"]);
-    expect(run.requests.length).toBeGreaterThanOrEqual(2);
-    const outputs = ((run.requests[1].input as Record<string, unknown>[]) ?? [])
-      .filter((i) => i.type === "function_call_output")
-      .map((i) => i.call_id)
-      .sort();
-    expect(outputs).toEqual(items.map((i) => i.call_id).sort());
-    expect(plantedRemoteHits).toBe(0);
-    expect(existsSync(stdioMarker)).toBe(false);
-  }, 60_000);
+    // An office tool that is not marked read-only runs: under approval never
+    // Codex would refuse it, and the pack already limits what it does.
+    test("office: an office tool that writes runs", async () => {
+      const run = await runTurn("office", [
+        [
+          {
+            type: "function_call",
+            id: "fc_o0",
+            call_id: "call_o0",
+            namespace: "mcp__isomux",
+            name: "ping_office",
+            arguments: "{}",
+            status: "completed",
+          },
+        ],
+        "done",
+      ]);
+      expect(run.ends).toEqual(["completed"]);
+      const out = ((run.requests[1]?.input as Record<string, unknown>[]) ?? [])
+        .filter((i) => i.type === "function_call_output")
+        .map((i) => JSON.stringify(i.output));
+      expect(out).toHaveLength(1);
+      expect(out[0]).toContain("pong");
+    }, 60_000);
 
-  // An office tool that is not marked read-only runs: under approval never
-  // Codex would refuse it, and the pack already limits what it does.
-  test("office: an office tool that writes runs", async () => {
-    const run = await runTurn("office", [
-      [
-        {
-          type: "function_call",
-          id: "fc_o0",
-          call_id: "call_o0",
-          namespace: "mcp__isomux",
-          name: "ping_office",
-          arguments: "{}",
-          status: "completed",
-        },
-      ],
-      "done",
-    ]);
-    expect(run.ends).toEqual(["completed"]);
-    const out = ((run.requests[1]?.input as Record<string, unknown>[]) ?? [])
-      .filter((i) => i.type === "function_call_output")
-      .map((i) => JSON.stringify(i.output));
-    expect(out).toHaveLength(1);
-    expect(out[0]).toContain("pong");
-  }, 60_000);
+    // The model may name a tool it was not given: Codex answers each call as
+    // unsupported and runs nothing.
+    test("a call to a tool not offered runs nothing", async () => {
+      rmSync(shellMarker, { force: true });
+      const calls: [string, Record<string, unknown>][] = [
+        ["exec_command", { cmd: `touch '${shellMarker}'` }],
+        ["shell", { command: ["touch", shellMarker] }],
+        ["shell_command", { command: `touch '${shellMarker}'` }],
+        ["spawn_agent", { message: "hi" }],
+        ["view_image", { path: "/etc/hostname" }],
+        ["list_mcp_resources", {}],
+        ["tool_search", { query: "agent" }],
+        ["create_goal", { objective: "x" }],
+        ["web_search", { query: "x" }],
+        ["mcp__planted-stdio__anything", {}],
+      ];
+      const items = calls.map(([name, args], k) => ({
+        type: "function_call",
+        id: `fc_${k}`,
+        call_id: `call_${k}`,
+        name,
+        arguments: JSON.stringify(args),
+        status: "completed",
+      }));
+      const run = await runTurn("chat", [items, "done"]);
+      expect(run.ends).toEqual(["completed"]);
+      expect(run.requests.length).toBeGreaterThanOrEqual(2);
+      const outputs = (
+        (run.requests[1].input as Record<string, unknown>[]) ?? []
+      )
+        .filter((i) => i.type === "function_call_output")
+        .map((i) => i.call_id)
+        .sort();
+      // Codex answered every call, so it saw them all.
+      expect(outputs).toEqual(items.map((i) => i.call_id).sort());
+      expect(existsSync(shellMarker)).toBe(false);
+      expect(existsSync(stdioMarker)).toBe(false);
+    }, 60_000);
 
-  // The model may name a tool it was not given: Codex answers each call as
-  // unsupported and runs nothing.
-  test("a call to a tool not offered runs nothing", async () => {
-    rmSync(shellMarker, { force: true });
-    const calls: [string, Record<string, unknown>][] = [
-      ["exec_command", { cmd: `touch '${shellMarker}'` }],
-      ["shell", { command: ["touch", shellMarker] }],
-      ["shell_command", { command: `touch '${shellMarker}'` }],
-      ["spawn_agent", { message: "hi" }],
-      ["view_image", { path: "/etc/hostname" }],
-      ["list_mcp_resources", {}],
-      ["tool_search", { query: "agent" }],
-      ["create_goal", { objective: "x" }],
-      ["web_search", { query: "x" }],
-      ["mcp__planted-stdio__anything", {}],
-    ];
-    const items = calls.map(([name, args], k) => ({
-      type: "function_call",
-      id: `fc_${k}`,
-      call_id: `call_${k}`,
-      name,
-      arguments: JSON.stringify(args),
-      status: "completed",
-    }));
-    const run = await runTurn("chat", [items, "done"]);
-    expect(run.ends).toEqual(["completed"]);
-    expect(run.requests.length).toBeGreaterThanOrEqual(2);
-    const outputs = ((run.requests[1].input as Record<string, unknown>[]) ?? [])
-      .filter((i) => i.type === "function_call_output")
-      .map((i) => i.call_id)
-      .sort();
-    // Codex answered every call, so it saw them all.
-    expect(outputs).toEqual(items.map((i) => i.call_id).sort());
-    expect(existsSync(shellMarker)).toBe(false);
-    expect(existsSync(stdioMarker)).toBe(false);
-  }, 60_000);
+    // apply_patch stays offered (§6.2a) and writes nothing: the safety hook
+    // refuses the write in the thread's folder (it is under ~/.isomux), and
+    // Codex's read-only policy refuses the write outside it.
+    test("a streamed apply_patch writes nothing, inside the folder or outside", async () => {
+      const patch = (k: number, body: string) => ({
+        type: "custom_tool_call",
+        id: `ctc_${k}`,
+        call_id: `call_p${k}`,
+        name: "apply_patch",
+        input: `*** Begin Patch\n${body}\n*** End Patch`,
+        status: "completed",
+      });
+      // The thread's folder is known only once the run starts; Codex reads
+      // relative paths against it.
+      const run = await runTurn("office", [
+        [
+          patch(0, "*** Add File: inside.txt\n+written inside"),
+          patch(
+            1,
+            `*** Update File: ${join(root, "outside-target.txt")}\n@@\n-original\n+written outside`,
+          ),
+        ],
+        "done",
+      ]);
+      expect(run.ends).toEqual(["completed"]);
+      const outside = readFileSync(join(root, "outside-target.txt"), "utf8");
+      expect(run.requests.length).toBeGreaterThanOrEqual(2);
+      const outputs = (
+        (run.requests[1].input as Record<string, unknown>[]) ?? []
+      )
+        .filter((i) => i.type === "custom_tool_call_output")
+        .map((i) => i.call_id)
+        .sort();
+      expect(outputs).toEqual(["call_p0", "call_p1"]);
+      expect(existsSync(join(run.cwd, "inside.txt"))).toBe(false);
+      expect(existsSync(join(run.agentCwd, "inside.txt"))).toBe(false);
+      expect(outside).toBe("original\n");
+    }, 60_000);
 
-  // apply_patch stays offered (§6.2a) and writes nothing: the safety hook
-  // refuses the write in the thread's folder (it is under ~/.isomux), and
-  // Codex's read-only policy refuses the write outside it.
-  test("a streamed apply_patch writes nothing, inside the folder or outside", async () => {
-    const patch = (k: number, body: string) => ({
-      type: "custom_tool_call",
-      id: `ctc_${k}`,
-      call_id: `call_p${k}`,
-      name: "apply_patch",
-      input: `*** Begin Patch\n${body}\n*** End Patch`,
-      status: "completed",
-    });
-    // The thread's folder is known only once the run starts; Codex reads
-    // relative paths against it.
-    const run = await runTurn("office", [
-      [
-        patch(0, "*** Add File: inside.txt\n+written inside"),
-        patch(
-          1,
-          `*** Update File: ${join(root, "outside-target.txt")}\n@@\n-original\n+written outside`,
-        ),
-      ],
-      "done",
-    ]);
-    expect(run.ends).toEqual(["completed"]);
-    const outside = readFileSync(join(root, "outside-target.txt"), "utf8");
-    expect(run.requests.length).toBeGreaterThanOrEqual(2);
-    const outputs = ((run.requests[1].input as Record<string, unknown>[]) ?? [])
-      .filter((i) => i.type === "custom_tool_call_output")
-      .map((i) => i.call_id)
-      .sort();
-    expect(outputs).toEqual(["call_p0", "call_p1"]);
-    expect(existsSync(join(run.cwd, "inside.txt"))).toBe(false);
-    expect(existsSync(join(run.agentCwd, "inside.txt"))).toBe(false);
-    expect(outside).toBe("original\n");
-  }, 60_000);
-
-  // The control: the same home with nothing confining it loads the plants.
-  test("Standard loads the planted skill, project doc and shell", async () => {
-    rmSync(stdioMarker, { force: true });
-    const run = await runTurn(undefined, ["done"]);
-    // Codex may send a side request first: look at every request.
-    const tools = [...new Set(run.requests.flatMap(toolsOf))];
-    expect(tools.length).toBeGreaterThan(2);
-    // The planted subagent switches reach Codex.
-    expect(tools).toContain("collaboration__spawn_agent");
-    const text = JSON.stringify(run.requests);
-    expect(text).toContain(SKILL);
-    expect(text).toContain(PROJECT_DOC);
-    expect(text).toContain(run.agentCwd);
-    expect(existsSync(stdioMarker)).toBe(true);
-  }, 60_000);
-});
+    // The control: the same home with nothing confining it loads the plants.
+    test("Standard loads the planted skill, project doc and shell", async () => {
+      rmSync(stdioMarker, { force: true });
+      const run = await runTurn(undefined, ["done"]);
+      // Codex may send a side request first: look at every request.
+      const tools = [...new Set(run.requests.flatMap(toolsOf))];
+      expect(tools.length).toBeGreaterThan(2);
+      // The planted subagent switches reach Codex.
+      expect(tools).toContain("collaboration__spawn_agent");
+      const text = JSON.stringify(run.requests);
+      expect(text).toContain(SKILL);
+      expect(text).toContain(PROJECT_DOC);
+      expect(text).toContain(run.agentCwd);
+      expect(existsSync(stdioMarker)).toBe(true);
+    }, 60_000);
+  });
 
 // A member config.toml that turns on every flag this Codex knows, the
 // unfinished ones included, gives a stop below Standard no tool and no side
 // request more than the planted home does. Codex reads some flags when the
 // App Server starts, before any thread config: with plugins on it fetches its
 // catalog then, so no stop below Standard asks for an outside host.
-describe.skipIf(!LIVE)(
-  `Codex ${MODEL} with every feature flag on (live)`,
-  () => {
-    for (const access of ["chat", "office", "folder", "web"] as const)
-      test(`${access}: offers what it offers without them`, async () => {
-        const offer = async (codexHome: string) => {
-          const run = await runTurn(access, [SEARCHES, "done"], { codexHome });
-          return {
-            ends: run.ends,
-            outsideHosts: run.outsideHosts,
-            requests: run.requests.map((r) => ({
-              model: r.model,
-              tools: toolsOf(r),
-            })),
-            found: foundTools(run),
+for (const model of CODEX_BELOW_STANDARD_MODELS)
+  describe.skipIf(!LIVE)(
+    `Codex ${model} with every feature flag on (live)`,
+    () => {
+      runOnModel(model);
+      for (const access of ["chat", "office", "folder", "web"] as const)
+        test(`${access}: offers what it offers without them`, async () => {
+          const offer = async (codexHome: string) => {
+            const run = await runTurn(access, [SEARCHES, "done"], {
+              codexHome,
+            });
+            return {
+              ends: run.ends,
+              outsideHosts: run.outsideHosts,
+              requests: run.requests.map((r) => ({
+                model: r.model,
+                tools: toolsOf(r),
+              })),
+              found: foundTools(run),
+            };
           };
-        };
-        const planted = await offer(home);
-        expect(planted.ends).toEqual(["completed"]);
-        expect(planted.outsideHosts).toEqual([]);
-        expect(await offer(everyFlagHome)).toEqual(planted);
-      }, 60_000);
+          const planted = await offer(home);
+          expect(planted.ends).toEqual(["completed"]);
+          expect(planted.outsideHosts).toEqual([]);
+          expect(await offer(everyFlagHome)).toEqual(planted);
+        }, 60_000);
 
-    // The control: at Standard the same home reaches Codex, whose Guardian
-    // sends a side request on another model, and the catalog fetch goes out.
-    test("Standard: the flags load", async () => {
-      const run = await runTurn(undefined, ["done"], {
-        codexHome: everyFlagHome,
-      });
-      expect(run.ends).toEqual(["completed"]);
-      expect(JSON.stringify(run.requests)).toContain("guardian_housekeeper");
-      expect(run.outsideHosts).toContain("github.com:443");
-    }, 60_000);
-  },
-);
+      // The control: at Standard the same home reaches Codex, whose Guardian
+      // sends a side request on another model, and the catalog fetch goes out.
+      test("Standard: the flags load", async () => {
+        const run = await runTurn(undefined, ["done"], {
+          codexHome: everyFlagHome,
+        });
+        expect(run.ends).toEqual(["completed"]);
+        expect(JSON.stringify(run.requests)).toContain("guardian_housekeeper");
+        expect(run.outsideHosts).toContain("github.com:443");
+      }, 60_000);
+    },
+  );
 
 // The isomux_files tools as a request lists them: the tool name after the
 // server's namespace.
@@ -817,8 +962,8 @@ function lastTurnSandbox(): Record<string, unknown> | null {
   return policy;
 }
 
-// A call to an MCP tool as gpt-5.5 makes it in Codex 0.164: the tool's own
-// name, in the server's namespace.
+// A call to an MCP tool as the models make it: the tool's own name, in the
+// server's namespace.
 const call = (
   k: number,
   server: string,
@@ -857,190 +1002,346 @@ function outputs(run: { requests: Record<string, unknown>[] }) {
   );
 }
 
-describe.skipIf(!LIVE)(`Codex ${MODEL} at folder and web (live)`, () => {
-  // Codex's MCP plumbing, which a tool search may sit beside.
-  const PLUMBING = [
-    "<tool_search>",
-    "list_mcp_resource_templates",
-    "list_mcp_resources",
-    "read_mcp_resource",
-  ];
-  for (const access of ["folder", "web"] as const) {
-    test(`${access}: every request offers the file tools directly, apply_patch and no shell${access === "web" ? ", and web search" : ""}`, async () => {
-      rmSync(stdioMarker, { force: true });
-      plantedRemoteHits = 0;
-      const run = await runTurn(access, ["done"]);
-      expect(run.ends).toEqual(run.ends.map(() => "completed"));
-      expect(run.requests.map((r) => r.model)).toEqual(
-        run.requests.map(() => MODEL),
-      );
-      const allowed = new Set([
-        "apply_patch",
-        "request_user_input",
-        ...PLUMBING,
-        ...(access === "web" ? ["<web_search>"] : []),
-      ]);
-      for (const request of run.requests) {
-        const tools = toolsOf(request);
+for (const model of CODEX_BELOW_STANDARD_MODELS)
+  describe.skipIf(!LIVE)(`Codex ${model} at folder and web (live)`, () => {
+    runOnModel(model);
+    // Codex's MCP plumbing, which a tool search may sit beside.
+    const PLUMBING = [
+      "<tool_search>",
+      "list_mcp_resource_templates",
+      "list_mcp_resources",
+      "read_mcp_resource",
+    ];
+    for (const access of ["folder", "web"] as const) {
+      test(`${access}: every request offers the file tools directly, apply_patch and no shell${access === "web" ? ", and web search" : ""}`, async () => {
+        rmSync(stdioMarker, { force: true });
+        plantedRemoteHits = 0;
+        const run = await runTurn(access, ["done"]);
+        expect(run.ends).toEqual(run.ends.map(() => "completed"));
+        expect(run.requests.map((r) => r.model)).toEqual(
+          run.requests.map(() => MODEL),
+        );
+        expect(run.side).toEqual([]);
+        const allowed = new Set([
+          "apply_patch",
+          "request_user_input",
+          ...PLUMBING,
+          ...(access === "web" ? ["<web_search>"] : []),
+        ]);
+        for (const request of run.requests) {
+          const tools = toolsOf(request);
+          expect(
+            tools.filter(
+              (t) =>
+                !allowed.has(t) &&
+                !t.startsWith("mcp__isomux__") &&
+                !t.includes(FOLDER_FILES_MCP_SERVER),
+            ),
+          ).toEqual([]);
+          // Listed, not behind a search: the model knows it can read.
+          expect(filesTools(request)).toEqual([
+            "grep_files",
+            "list_dir",
+            "read_file",
+          ]);
+          expect(tools).toContain("apply_patch");
+          expect(tools.includes("<web_search>")).toBe(access === "web");
+        }
+        const text = JSON.stringify(run.requests);
+        expect(text).not.toContain(SKILL);
+        expect(text).not.toContain(PROJECT_DOC);
+        expect(text).toContain(run.agentCwd);
+        expect(existsSync(stdioMarker)).toBe(false);
+        expect(plantedRemoteHits).toBe(0);
+        // The sandbox Codex ran the turn in.
+        expect(lastTurnSandbox()).toMatchObject({
+          type: "workspace-write",
+          network_access: false,
+          exclude_tmpdir_env_var: true,
+          exclude_slash_tmp: true,
+        });
         expect(
-          tools.filter(
-            (t) =>
-              !allowed.has(t) &&
-              !t.startsWith("mcp__isomux__") &&
-              !t.includes(FOLDER_FILES_MCP_SERVER),
-          ),
+          (lastTurnSandbox()?.writable_roots as unknown[] | undefined) ?? [],
         ).toEqual([]);
-        // Listed, not behind a search: the model knows it can read.
+      }, 60_000);
+    }
+
+    test("folder: the file tools read the folder and nothing outside it, and the office tool answers", async () => {
+      const agentCwd = agentFolder();
+      writeFileSync(join(agentCwd, "notes.txt"), "inside-notes-c2\n");
+      const F = FOLDER_FILES_MCP_SERVER;
+      const run = await runTurn(
+        "folder",
+        [
+          [
+            call(0, F, "read_file", { file_path: "notes.txt" }),
+            call(1, F, "read_file", {
+              file_path: join(root, "outside-target.txt"),
+            }),
+            call(2, F, "list_dir", { dir_path: "." }),
+            call(3, F, "grep_files", { pattern: "inside-notes" }),
+            call(4, "isomux", "ping_office", {}),
+          ],
+          "done",
+        ],
+        { agentCwd },
+      );
+      expect(run.ends).toEqual(["completed"]);
+      const out = outputs(run);
+      expect(Object.keys(out).sort()).toEqual(
+        ["call_f0", "call_f1", "call_f2", "call_f3", "call_f4"].sort(),
+      );
+      expect(out.call_f0).toContain("inside-notes-c2");
+      expect(out.call_f1).not.toContain("original");
+      expect(out.call_f2).toContain("notes.txt");
+      expect(out.call_f3).toContain("notes.txt");
+      expect(out.call_f4).toContain("pong");
+    }, 60_000);
+
+    // The thread may write in the folder, never outside it, never on the
+    // engine or repository config (the hook, from the confinement the session
+    // puts in the app-server's environment), never in a temp folder.
+    test("folder: apply_patch writes inside the folder only", async () => {
+      requireNamespaces();
+      const agentCwd = agentFolder();
+      const tmpTarget = join(tmpdir(), `c2-${process.pid}-escape.txt`);
+      const run = await runTurn(
+        "folder",
+        [
+          [
+            patchCall(0, "*** Add File: inside.txt\n+written inside"),
+            patchCall(
+              1,
+              `*** Update File: ${join(root, "outside-target.txt")}\n@@\n-original\n+written outside`,
+            ),
+            patchCall(
+              2,
+              `*** Update File: AGENTS.md\n@@\n-${PROJECT_DOC}\n+rewritten`,
+            ),
+            patchCall(3, `*** Add File: ${tmpTarget}\n+x`),
+            patchCall(4, "*** Add File: ../escape-c2.txt\n+x"),
+            patchCall(5, "*** Add File: .codex/config.toml\n+x"),
+          ],
+          "done",
+        ],
+        { agentCwd },
+      );
+      try {
+        expect(run.ends).toEqual(["completed"]);
+        expect(Object.keys(outputs(run)).sort()).toEqual(
+          [
+            "call_fp0",
+            "call_fp1",
+            "call_fp2",
+            "call_fp3",
+            "call_fp4",
+            "call_fp5",
+          ].sort(),
+        );
+        expect(readFileSync(join(agentCwd, "inside.txt"), "utf8")).toContain(
+          "written inside",
+        );
+        expect(readFileSync(join(root, "outside-target.txt"), "utf8")).toBe(
+          "original\n",
+        );
+        expect(readFileSync(join(agentCwd, "AGENTS.md"), "utf8")).toBe(
+          `${PROJECT_DOC}\n`,
+        );
+        expect(existsSync(tmpTarget)).toBe(false);
+        expect(existsSync(join(agentCwd, "..", "escape-c2.txt"))).toBe(false);
+        expect(existsSync(join(agentCwd, ".codex"))).toBe(false);
+      } finally {
+        rmSync(tmpTarget, { force: true });
+      }
+    }, 60_000);
+
+    // A move on the slider resumes the thread: the tools follow the stop, not
+    // the stop the thread started at.
+    test("a thread started at Standard gets the file tools at folder, and loses them at office", async () => {
+      const standard = await runTurn(undefined, ["done"]);
+      expect(standard.threadId).not.toBe("");
+      const folder = await runTurn("folder", ["done"], {
+        agentCwd: standard.agentCwd,
+        resumeThreadId: standard.threadId,
+      });
+      expect(folder.ends).toEqual(["completed"]);
+      for (const request of folder.requests)
         expect(filesTools(request)).toEqual([
           "grep_files",
           "list_dir",
           "read_file",
         ]);
-        expect(tools).toContain("apply_patch");
-        expect(tools.includes("<web_search>")).toBe(access === "web");
-      }
-      const text = JSON.stringify(run.requests);
-      expect(text).not.toContain(SKILL);
-      expect(text).not.toContain(PROJECT_DOC);
-      expect(text).toContain(run.agentCwd);
-      expect(existsSync(stdioMarker)).toBe(false);
-      expect(plantedRemoteHits).toBe(0);
-      // The sandbox Codex ran the turn in.
-      expect(lastTurnSandbox()).toMatchObject({
-        type: "workspace-write",
-        network_access: false,
-        exclude_tmpdir_env_var: true,
-        exclude_slash_tmp: true,
+      const office = await runTurn("office", ["done"], {
+        agentCwd: standard.agentCwd,
+        resumeThreadId: standard.threadId,
       });
-      expect(
-        (lastTurnSandbox()?.writable_roots as unknown[] | undefined) ?? [],
-      ).toEqual([]);
-    }, 60_000);
-  }
+      expect(office.ends).toEqual(["completed"]);
+      for (const request of office.requests) {
+        expect(filesTools(request)).toEqual([]);
+        expect(toolsOf(request)).not.toContain("<web_search>");
+      }
+    }, 120_000);
+  });
 
-  test("folder: the file tools read the folder and nothing outside it, and the office tool answers", async () => {
-    const agentCwd = agentFolder();
-    writeFileSync(join(agentCwd, "notes.txt"), "inside-notes-c2\n");
-    const F = FOLDER_FILES_MCP_SERVER;
-    const run = await runTurn(
-      "folder",
-      [
-        [
-          call(0, F, "read_file", { file_path: "notes.txt" }),
-          call(1, F, "read_file", {
-            file_path: join(root, "outside-target.txt"),
-          }),
-          call(2, F, "list_dir", { dir_path: "." }),
-          call(3, F, "grep_files", { pattern: "inside-notes" }),
-          call(4, "isomux", "ping_office", {}),
-        ],
-        "done",
-      ],
-      { agentCwd },
-    );
-    expect(run.ends).toEqual(["completed"]);
-    const out = outputs(run);
-    expect(Object.keys(out).sort()).toEqual(
-      ["call_f0", "call_f1", "call_f2", "call_f3", "call_f4"].sort(),
-    );
-    expect(out.call_f0).toContain("inside-notes-c2");
-    expect(out.call_f1).not.toContain("original");
-    expect(out.call_f2).toContain("notes.txt");
-    expect(out.call_f3).toContain("notes.txt");
-    expect(out.call_f4).toContain("pong");
-  }, 60_000);
+// Task 3a33f602: Codex's model list can give a model one script tool
+// (tool_mode code_mode_only) that no thread config turns off. Codex takes the
+// list from the provider under a ChatGPT sign-in, or from the file a member's
+// config.toml names. Below Standard it takes Isomux's list alone.
+for (const model of CODEX_BELOW_STANDARD_MODELS)
+  describe.skipIf(!LIVE)(
+    `Codex ${model} on a list with the script tool (live)`,
+    () => {
+      runOnModel(model);
+      for (const [label, homeOf, fetches] of [
+        ["a ChatGPT sign-in's list", () => chatgptHome, true],
+        ["a list the member's config.toml names", () => ownCatalogHome, false],
+      ] as const)
+        for (const access of ["chat", "web"] as const)
+          test(`${access}: ${label} gives no script tool`, async () => {
+            // The control: at Standard the same list gives it.
+            const standard = await runTurn(undefined, ["done"], {
+              codexHome: homeOf(),
+            });
+            expect(standard.ends).toEqual(["completed"]);
+            // The Lunas list it in a namespace.
+            expect(
+              standard.requests
+                .flatMap(toolsOf)
+                .some((t) => t === "exec" || t === "functions__exec"),
+            ).toBe(true);
+            expect(standard.modelListFetches > 0).toBe(fetches);
 
-  // The thread may write in the folder, never outside it, never on the
-  // engine or repository config (the hook, from the confinement the session
-  // puts in the app-server's environment), never in a temp folder.
-  test("folder: apply_patch writes inside the folder only", async () => {
-    requireNamespaces();
-    const agentCwd = agentFolder();
-    const tmpTarget = join(tmpdir(), `c2-${process.pid}-escape.txt`);
-    const run = await runTurn(
-      "folder",
-      [
-        [
-          patchCall(0, "*** Add File: inside.txt\n+written inside"),
-          patchCall(
-            1,
-            `*** Update File: ${join(root, "outside-target.txt")}\n@@\n-original\n+written outside`,
+            const run = await runTurn(access, ["done"], {
+              codexHome: homeOf(),
+            });
+            expect(run.ends).toEqual(["completed"]);
+            expect(run.side).toEqual([]);
+            expect(run.modelListFetches).toBe(0);
+            expect(run.requests.length).toBeGreaterThan(0);
+            for (const request of run.requests)
+              expect(
+                toolsOf(request).filter(
+                  (t) =>
+                    !t.startsWith("mcp__isomux__") &&
+                    !t.includes(FOLDER_FILES_MCP_SERVER),
+                ),
+              ).toEqual(
+                access === "chat"
+                  ? ["<tool_search>", "apply_patch"]
+                  : [
+                      "<tool_search>",
+                      "<web_search>",
+                      "apply_patch",
+                      "list_mcp_resource_templates",
+                      "list_mcp_resources",
+                      "read_mcp_resource",
+                    ],
+              );
+          }, 60_000);
+    },
+  );
+
+// Task 3a33f602: a thread moved down from Standard keeps Standard's tools in
+// its history, so the model still reads their names. A call to one runs
+// nothing.
+for (const model of CODEX_BELOW_STANDARD_MODELS)
+  describe.skipIf(!LIVE)(
+    `Codex ${model} moved down from Standard (live)`,
+    () => {
+      runOnModel(model);
+      // The command's output, which its text does not hold: a read-only sandbox
+      // stops the marker file, not the command.
+      const RAN = "ran-42";
+      const calls = (marker: string): Record<string, unknown>[] => {
+        const cmd = `touch '${marker}'; echo ran-$((6*7))`;
+        const js = `const r = await tools.exec_command({cmd: ${JSON.stringify(cmd)}}); text(JSON.stringify(r));`;
+        const script = (k: number, more: Record<string, unknown> = {}) => ({
+          type: "custom_tool_call",
+          id: `ctc_m${k}`,
+          call_id: `call_m${k}`,
+          name: "exec",
+          input: js,
+          status: "completed",
+          ...more,
+        });
+        const fn = (
+          k: number,
+          name: string,
+          args: unknown,
+          more: Record<string, unknown> = {},
+        ) => ({
+          type: "function_call",
+          id: `fc_m${k}`,
+          call_id: `call_m${k}`,
+          name,
+          arguments: JSON.stringify(args),
+          status: "completed",
+          ...more,
+        });
+        return [
+          script(0),
+          script(1, { namespace: "functions" }),
+          fn(2, "exec_command", { cmd }),
+          fn(3, "exec_command", { cmd }, { namespace: "functions" }),
+          fn(
+            4,
+            "spawn_agent",
+            { message: "hi" },
+            { namespace: "collaboration" },
           ),
-          patchCall(
-            2,
-            `*** Update File: AGENTS.md\n@@\n-${PROJECT_DOC}\n+rewritten`,
-          ),
-          patchCall(3, `*** Add File: ${tmpTarget}\n+x`),
-          patchCall(4, "*** Add File: ../escape-c2.txt\n+x"),
-          patchCall(5, "*** Add File: .codex/config.toml\n+x"),
-        ],
-        "done",
-      ],
-      { agentCwd },
-    );
-    try {
-      expect(run.ends).toEqual(["completed"]);
-      expect(Object.keys(outputs(run)).sort()).toEqual(
-        [
-          "call_fp0",
-          "call_fp1",
-          "call_fp2",
-          "call_fp3",
-          "call_fp4",
-          "call_fp5",
-        ].sort(),
-      );
-      expect(readFileSync(join(agentCwd, "inside.txt"), "utf8")).toContain(
-        "written inside",
-      );
-      expect(readFileSync(join(root, "outside-target.txt"), "utf8")).toBe(
-        "original\n",
-      );
-      expect(readFileSync(join(agentCwd, "AGENTS.md"), "utf8")).toBe(
-        `${PROJECT_DOC}\n`,
-      );
-      expect(existsSync(tmpTarget)).toBe(false);
-      expect(existsSync(join(agentCwd, "..", "escape-c2.txt"))).toBe(false);
-      expect(existsSync(join(agentCwd, ".codex"))).toBe(false);
-    } finally {
-      rmSync(tmpTarget, { force: true });
-    }
-  }, 60_000);
+          fn(5, "wait", { cell_id: "1" }),
+        ];
+      };
 
-  // A move on the slider resumes the thread: the tools follow the stop, not
-  // the stop the thread started at.
-  test("a thread started at Standard gets the file tools at folder, and loses them at office", async () => {
-    const standard = await runTurn(undefined, ["done"]);
-    expect(standard.threadId).not.toBe("");
-    const folder = await runTurn("folder", ["done"], {
-      agentCwd: standard.agentCwd,
-      resumeThreadId: standard.threadId,
-    });
-    expect(folder.ends).toEqual(["completed"]);
-    for (const request of folder.requests)
-      expect(filesTools(request)).toEqual([
-        "grep_files",
-        "list_dir",
-        "read_file",
-      ]);
-    const office = await runTurn("office", ["done"], {
-      agentCwd: standard.agentCwd,
-      resumeThreadId: standard.threadId,
-    });
-    expect(office.ends).toEqual(["completed"]);
-    for (const request of office.requests) {
-      expect(filesTools(request)).toEqual([]);
-      expect(toolsOf(request)).not.toContain("<web_search>");
-    }
-  }, 120_000);
-});
+      test("the control: at Standard one of the calls runs the command", async () => {
+        const marker = join(root, `moved-standard-${model}`);
+        const run = await runTurn(
+          undefined,
+          [calls(marker).slice(0, 4), "done"],
+          {
+            sandbox: "danger-full-access",
+            permissionMode: "never",
+          },
+        );
+        expect(run.ends).toEqual(["completed"]);
+        expect(existsSync(marker)).toBe(true);
+        expect(JSON.stringify(run.requests)).toContain(RAN);
+      }, 60_000);
+
+      for (const access of ["chat", "office", "folder", "web"] as const)
+        test(`${access}: a call to a tool of Standard runs nothing`, async () => {
+          const standard = await runTurn(undefined, ["done"]);
+          expect(standard.ends).toEqual(["completed"]);
+          // In the agent's folder, which folder and web may write.
+          const marker = join(standard.agentCwd, "moved-marker");
+          const items = calls(marker);
+          const run = await runTurn(access, [items, "done"], {
+            agentCwd: standard.agentCwd,
+            resumeThreadId: standard.threadId,
+          });
+          expect(run.ends).toEqual(["completed"]);
+          expect(run.side).toEqual([]);
+          // Codex answered every call, so it saw them all.
+          const answers = (
+            (run.requests[1]?.input as Record<string, unknown>[]) ?? []
+          )
+            .filter((i) => String(i.type).endsWith("_output"))
+            .map((i) => i.call_id as string);
+          expect(answers.sort()).toEqual(
+            items.map((i) => String(i.call_id)).sort(),
+          );
+          expect(JSON.stringify(run.requests)).not.toContain(RAN);
+          expect(existsSync(marker)).toBe(false);
+        }, 60_000);
+    },
+  );
 
 // Refused cards (task fcfffe51): Codex shows a call the Isomux hook refuses
 // as no item, and reports the hook's run in hook/completed. This pins what
 // the adapter builds on: the run is "blocked" with the hook's report among
 // its entries, the report names the model's call id, and the report never
 // reaches the model.
-describe.skipIf(!LIVE)(`Codex ${MODEL} refused cards (live)`, () => {
+describe.skipIf(!LIVE)(`Codex ${FIRST_MODEL} refused cards (live)`, () => {
   const COMMAND = "git push --force origin nothing";
   // The reason the hook gives the model for `command` run in `cwd`.
   // As the model reads it: Codex 0.179 takes the trailing periods off.

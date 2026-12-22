@@ -11,12 +11,14 @@ import {
   agentAccessOf,
   belowStandard,
   claudeToolsForStop,
+  codexBelowStandardModel,
   engineRunsAccess,
   parseAgentAccessGrant,
   sameAccessGrant,
   type AgentAccess,
 } from "./agent-access.ts";
 import type { ApiTokenLimits } from "./api-token-limits.ts";
+import type { BackendModelWire } from "./types.ts";
 
 // A record as an older release saved it, with a pack: the record type has
 // none since task 82da687b.
@@ -188,7 +190,7 @@ describe("claudeToolsForStop", () => {
 });
 
 // The UI and every server gate (setAccess, PATCH, spawn) read this rule. A
-// Codex stop below Standard is proven for one model, at every stop
+// Codex stop below Standard is proven for some models, at every stop
 // (server/backends/codex/access.ts; folder and web since task 25015e41);
 // OpenCode runs all four with any model (server/backends/opencode/access.ts).
 describe("engineRunsAccess", () => {
@@ -206,21 +208,23 @@ describe("engineRunsAccess", () => {
           privileged: true,
         },
       ],
-      [
-        "codex",
-        "gpt-5.5",
-        {
-          chat: true,
-          office: true,
-          folder: true,
-          web: true,
-          standard: true,
-          privileged: true,
-        },
-      ],
+      ...(["gpt-5.5", "gpt-6-luna", "gpt-5.6-luna"] as const).map(
+        (model): [string, string | null, Record<AgentAccess, boolean>] => [
+          "codex",
+          model,
+          {
+            chat: true,
+            office: true,
+            folder: true,
+            web: true,
+            standard: true,
+            privileged: true,
+          },
+        ],
+      ),
       // Another Codex model, or none resolved yet: no stop below Standard.
       ...(
-        ["gpt-5.6-sol", "gpt-5.6-luna", "gpt-6.1-sol", "", null] as const
+        ["gpt-5.6-sol", "gpt-6.3-astra", "gpt-6.1-sol", "", null] as const
       ).map((model): [string, string | null, Record<AgentAccess, boolean>] => [
         "codex",
         model,
@@ -273,6 +277,38 @@ describe("engineRunsAccess", () => {
         got: want,
       });
     }
+  });
+});
+
+// The model a Codex agent below Standard gets when its request names none
+// (task 3a33f602): the login's own default runs no such stop.
+describe("codexBelowStandardModel", () => {
+  const model = (id: string, more: Partial<BackendModelWire> = {}) => ({
+    id,
+    label: id,
+    supportedEfforts: [],
+    ...more,
+  });
+
+  it("is the first proven model the login shows, gpt-5.5 before the Lunas whatever the login's order", () => {
+    const astra = model("gpt-6.3-astra", { isDefault: true });
+    const old = model("gpt-5.6-luna");
+    const luna = model("gpt-6-luna");
+    const api = model("gpt-5.5");
+    const cases: [BackendModelWire[], string | undefined][] = [
+      [[astra, old, luna, api], "gpt-5.5"],
+      [[old, luna], "gpt-6-luna"],
+      [[astra, old], "gpt-5.6-luna"],
+      // A hidden model is not picked for a member who named none.
+      [[model("gpt-5.5", { hidden: true }), old], "gpt-5.6-luna"],
+      [[astra], undefined],
+      [[], undefined],
+    ];
+    for (const [models, want] of cases)
+      expect({
+        models: models.map((m) => m.id),
+        got: codexBelowStandardModel(models),
+      }).toEqual({ models: models.map((m) => m.id), got: want });
   });
 });
 

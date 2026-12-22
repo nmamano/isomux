@@ -187,6 +187,9 @@ export interface JsonRpcLiteClientOptions {
   // its home: for a feature Codex reads at start, where a thread config
   // comes too late.
   disableFeatures?: readonly string[];
+  // The model catalog this App Server uses instead of Codex's own list
+  // (below-standard-catalog.ts), as a path on its host.
+  modelCatalogPath?: string;
 }
 
 // The code of OfficeAuth.refresh's refusal when the office signed in to
@@ -325,6 +328,13 @@ export class JsonRpcLiteClient {
       ...(listOffline ? ["-c", "features.api_key_model_discovery=false"] : []),
       ...(this.providerKey || officeAuth
         ? ["-c", 'cli_auth_credentials_store="ephemeral"']
+        : []),
+      // A JSON string of a path is a TOML basic string too.
+      ...(this.opts.modelCatalogPath !== undefined
+        ? [
+            "-c",
+            `model_catalog_json=${JSON.stringify(this.opts.modelCatalogPath)}`,
+          ]
         : []),
       ...(this.opts.disableFeatures ?? []).flatMap((feature) => [
         "--disable",

@@ -27,6 +27,9 @@ export interface AccessSliderProps {
   // A line under the stop hint, for example that saving restarts the
   // session.
   note?: ReactNode;
+  // Codex at Standard and above on a model that runs no stop below it: the
+  // names of the ones that do. Undefined shows nothing.
+  codexModels?: string[];
   // The agent ceiling of the manager's permission pack: stops above it are
   // disabled.
   ceiling?: AgentAccess;
@@ -65,6 +68,7 @@ export function AccessSlider({
   agentType,
   model,
   note,
+  codexModels,
   ceiling,
   noFolder = false,
 }: AccessSliderProps) {
@@ -102,6 +106,7 @@ export function AccessSlider({
       <p style={{ ...dialogHint, margin: "6px 0 0", lineHeight: 1.4 }}>
         {t(STOP_HINT[access])}
       </p>
+      {codexModels && <CodexBelowStandardNote models={codexModels} />}
       {note && (
         <p style={{ ...dialogHint, margin: "6px 0 0", lineHeight: 1.4 }}>
           {note}
@@ -116,5 +121,37 @@ export function AccessSlider({
         </p>
       )}
     </div>
+  );
+}
+
+// Which Codex models run below Standard, or what to use when this login has
+// none. Visible text: a phone shows no title.
+export function CodexBelowStandardNote({
+  models,
+  error = false,
+}: {
+  models: string[];
+  // It blocks Save.
+  error?: boolean;
+}) {
+  const { t, language } = useI18n();
+  return (
+    <p
+      data-codex-below-standard=""
+      style={{
+        ...dialogHint,
+        ...(error ? { color: "var(--red-text)" } : {}),
+        margin: "6px 0 0",
+        lineHeight: 1.4,
+      }}
+    >
+      {models.length > 0
+        ? t("dialogs.agent.access.codexModels", {
+            models: new Intl.ListFormat(language, {
+              type: "disjunction",
+            }).format(models),
+          })
+        : t("dialogs.agent.access.codexNoModel")}
+    </p>
   );
 }

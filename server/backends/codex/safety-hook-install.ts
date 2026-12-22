@@ -258,8 +258,19 @@ async function awaitPreparation(
   }
 }
 
-export async function prepareCodexSafetyHookArtifact(): Promise<void> {
+// Whether this process installs files in the share's bin: the office server.
+export function isCodexHookWriter(): boolean {
+  return hookWriter;
+}
+
+// The office server says so at boot, before anything asks for a file in the
+// share's bin: the member runtimes, built first, carry the model catalog.
+export function becomeCodexHookWriter(): void {
   hookWriter = true;
+}
+
+export async function prepareCodexSafetyHookArtifact(): Promise<void> {
+  becomeCodexHookWriter();
   await awaitPreparation((preparation ??= prepareArtifact()));
 }
 
@@ -907,9 +918,7 @@ export const _test = {
   setHookWriter(value: boolean): void {
     hookWriter = value;
   },
-  isHookWriter(): boolean {
-    return hookWriter;
-  },
+  isHookWriter: isCodexHookWriter,
   goldenPath: GOLDEN_HOOK_PATH,
   trustSentinel: TRUST_SENTINEL,
   sha256File,

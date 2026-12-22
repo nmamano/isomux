@@ -19,7 +19,9 @@ import { translatorFor } from "../../shared/i18n/translate.ts";
 setUpDomTestFile();
 const { act, fireEvent } = await import("@testing-library/react");
 const {
+  API_KEY_LIST,
   BELOW,
+  CHATGPT_LIST,
   STOPS,
   agentAt,
   change,
@@ -204,7 +206,7 @@ describe("the engine and the stops", () => {
   // The model picker of a Codex agent: below Standard only a proven model
   // can be picked, and the stops follow the model picked, not the saved one.
   it("below Standard, a Codex model that is not proven is disabled; the stops follow the picked model", async () => {
-    shim();
+    shim({ models: API_KEY_LIST });
     const view = renderEdit(
       {
         ...agentAt("standard", "codex"),
@@ -230,21 +232,24 @@ describe("the engine and the stops", () => {
       expect(stopChecked(view.container, "office")).toBe(true);
       await openSection(view.container, "engine");
       expect(
-        [...models().options].filter((o) => !o.disabled).map((o) => o.value),
-      ).toEqual(["gpt-5.5"]);
+        [...models().options]
+          .filter((o) => !o.disabled)
+          .map((o) => o.value)
+          .sort(),
+      ).toEqual(["gpt-5.5", "gpt-6-luna"]);
     } finally {
       cleanup(view);
     }
   });
 
-  it("a switch to Codex at office lands on the proven model", async () => {
-    shim();
+  it("a switch to Codex at office lands on a proven model the login lists", async () => {
+    shim({ models: CHATGPT_LIST });
     const view = renderEdit(agentAt("office"), undefined, undefined, "engine");
     try {
       await settle();
       await pickEngine(view.container, "codex");
       await settle();
-      expect(modelSelect(view.container)().value).toBe("gpt-5.5");
+      expect(modelSelect(view.container)().value).toBe("gpt-6-luna");
     } finally {
       cleanup(view);
     }
@@ -255,7 +260,7 @@ describe("the engine and the stops", () => {
 function modelSelect(container: HTMLElement): () => HTMLSelectElement {
   return () => {
     const select = [...container.querySelectorAll("select")].find((s) =>
-      [...s.options].some((o) => o.value === "gpt-5.5"),
+      [...s.options].some((o) => o.value.startsWith("gpt-")),
     );
     if (!select) throw new Error("no Codex model select");
     return select;

@@ -60,7 +60,10 @@ import {
 } from "./app-visibility.ts";
 import { recheckOpenAppSockets } from "./app-ws-relay.ts";
 import { buildPublicOrigin, type SessionLookup } from "./auth.ts";
-import { engineRunsAccessHere } from "./backends/access-here.ts";
+import {
+  engineAccessRefusal,
+  engineRunsAccessHere,
+} from "./backends/access-here.ts";
 import { STATE_ROOT } from "./config.ts";
 import { resolveCwd } from "./cwd-utils.ts";
 import type {
@@ -347,11 +350,6 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
     };
   }
 
-  // The refusal of an engine or model that does not confine a stop below
-  // Standard (engineRunsAccessHere).
-  const ENGINE_BELOW_STANDARD_MESSAGE =
-    "This engine or model cannot run an agent at this access level yet.";
-
   // The refusal for a new agent `name` of engine `agentType` with `model` at
   // `access` in `cwd`: the engine and model, then the folder rules at folder
   // and web, else the overlap with the folder of an agent that keeps its files
@@ -368,7 +366,7 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
     if (!engineRunsAccessHere(agentType, access, model))
       return {
         refused: "engine_below_standard",
-        message: ENGINE_BELOW_STANDARD_MESSAGE,
+        message: engineAccessRefusal(agentType, access, model),
       };
     const state = folderRuleState();
     const message = stopHasFolder(access)
@@ -422,7 +420,11 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
       ? null
       : {
           refused: "engine_below_standard",
-          message: ENGINE_BELOW_STANDARD_MESSAGE,
+          message: engineAccessRefusal(
+            agent.agentType,
+            access,
+            agent.modelFamily || null,
+          ),
         };
   }
 
@@ -990,7 +992,6 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
   }
 
   return {
-    ENGINE_BELOW_STANDARD_MESSAGE,
     accessChangeRefusal,
     accessibleRoomIdsForIdentity,
     agentMayOpenApp,

@@ -85,12 +85,13 @@ import {
   resolvePart,
   type AgentField,
 } from "../settings-parts.ts";
-import { AccessSlider } from "./AccessSlider.tsx";
+import { AccessSlider, CodexBelowStandardNote } from "./AccessSlider.tsx";
 import {
   agentAccessOf,
   belowStandard,
   stopHasFolder,
   CODEX_BELOW_STANDARD_MODELS,
+  codexBelowStandardModel,
   engineRunsAccessOnSomeModel,
   FOLDER_NOT_ALLOWED,
   type AgentAccess,
@@ -674,6 +675,29 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
     message: string;
     authError: boolean;
   } | null>(null);
+  // The proven models below Standard that this login lists; null while the
+  // list is not read or empty (the picker then shows CODEX_MODELS), which
+  // blocks nothing.
+  const codexListed =
+    isCodex && backendModels?.length && !modelsError
+      ? CODEX_BELOW_STANDARD_MODELS.filter((id) =>
+          backendModels.some((m) => m.id === id),
+        )
+      : null;
+  const codexModelNames = (codexListed ?? CODEX_BELOW_STANDARD_MODELS).map(
+    (id) =>
+      backendModels?.find((m) => m.id === id)?.label ?? familyDisplayLabel(id),
+  );
+  // The server refuses a new engine or model that the login or the stop
+  // cannot run (codexListRefusal). An agent that keeps its model stays
+  // editable.
+  const codexChoiceBlocked =
+    codexListed !== null &&
+    belowStandard(access) &&
+    !codexListed.includes(modelFamily) &&
+    (isSpawn ||
+      targetEngine !== agentType ||
+      modelFamily !== agent!.modelFamily);
   const templateModelsPending =
     usesBackendModels && backendModels === null && modelsError === null;
   const pendingTemplateRef = useRef<AgentTemplate | null>(null);
@@ -1052,13 +1076,16 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
           (isSpawn || targetEngine !== agentType) &&
           !templateAppliedRef.current
         ) {
-          // Below Standard a new Codex agent lands on a proven model.
-          const def =
+          // Below Standard a new Codex agent lands on the first proven model
+          // of this login. With none it takes the login's default, and the
+          // dialog says what works.
+          const proven =
             isCodex && belowStandard(access)
-              ? (r.models.find(
-                  (m) => m.id === CODEX_BELOW_STANDARD_MODELS[0],
-                ) ?? null)
-              : defaultBackendModel(r.models, isCodex);
+              ? codexBelowStandardModel(r.models)
+              : undefined;
+          const def =
+            r.models.find((m) => m.id === proven) ??
+            defaultBackendModel(r.models, isCodex);
           if (def) {
             setModelFamily(def.id);
             // A machine-chosen default, not an edit - move the unsaved-changes
@@ -1597,6 +1624,9 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
             </>
           );
         })()}
+        {codexChoiceBlocked && (
+          <CodexBelowStandardNote models={codexModelNames} error />
+        )}
         {usesBackendModels && modelsLoading && (
           <p
             style={{
@@ -2264,6 +2294,11 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
           onAccess={setAccess}
           agentType={targetEngine}
           model={modelFamily}
+          {...(isCodex &&
+          !belowStandard(access) &&
+          !CODEX_BELOW_STANDARD_MODELS.includes(modelFamily)
+            ? { codexModels: codexModelNames }
+            : {})}
           {...(ceiling ? { ceiling } : {})}
           {...(roomHasNoFolder ? { noFolder: true } : {})}
           note={
@@ -2426,7 +2461,9 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
           dirty={dirty}
           saving={saving}
           saved={page.saved}
-          canSave={openCodeModelReady && !engineChoiceBlocked}
+          canSave={
+            openCodeModelReady && !engineChoiceBlocked && !codexChoiceBlocked
+          }
           // Cancel throws the edits away and stays, as on the room pane;
           // the header's close leaves.
           onCancel={page.onRevert}
@@ -2850,7 +2887,12 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
             <button
               onClick={handleSave}
               style={saveBtnStyle}
-              disabled={saving || !openCodeModelReady || engineChoiceBlocked}
+              disabled={
+                saving ||
+                !openCodeModelReady ||
+                engineChoiceBlocked ||
+                codexChoiceBlocked
+              }
             >
               {saving ? t("common.saving") : t("dialogs.agent.spawn")}
             </button>

@@ -4,6 +4,7 @@
 // limited to the fixed office grant.
 
 import type { ApiTokenAreaLevels, ApiTokenLimits } from "./api-token-limits.ts";
+import type { BackendModelWire } from "./types.ts";
 
 export const AGENT_ACCESS_STOPS = [
   // No tools and no office MCP server: the agent only answers in its chat.
@@ -151,9 +152,25 @@ const ENGINES_BELOW_STANDARD: ReadonlySet<string> = new Set([
   "opencode",
 ]);
 
-// The Codex models proven below standard (server/backends/codex/access.ts).
-// The others keep tools no thread config turns off.
-export const CODEX_BELOW_STANDARD_MODELS: readonly string[] = ["gpt-5.5"];
+// The Codex models proven below standard (server/backends/codex/access.ts),
+// in the order a new agent takes them. Each passed the live access proof and
+// a real turn with the model catalog that proof uses
+// (server/backends/codex/below-standard-catalog.ts).
+export const CODEX_BELOW_STANDARD_MODELS: readonly string[] = [
+  "gpt-5.5",
+  "gpt-6-luna",
+  "gpt-5.6-luna",
+];
+
+// The model a Codex agent below Standard gets when its request names none:
+// the first proven model the login's list shows. Undefined: it shows none.
+export function codexBelowStandardModel(
+  models: readonly BackendModelWire[],
+): string | undefined {
+  return CODEX_BELOW_STANDARD_MODELS.find((id) =>
+    models.some((model) => model.id === id && !model.hidden),
+  );
+}
 
 // Whether engine `agentType` with `model` may run an agent at `access`.
 // `model` is the resolved model: null (not known yet) runs no Codex stop

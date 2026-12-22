@@ -182,6 +182,27 @@ export function createOfficeOnboarding(deps: OfficeOnboardingDeps) {
     return (await resolveCodexDefault(userId, cwd)).modelFamily;
   }
 
+  // The login's models for a Codex agent below Standard, hidden ones
+  // included; null when they cannot be read. A request that names no model
+  // waits as long as resolveCodexDefault: without the list it is refused.
+  async function listCodexModelsForAccess(
+    userId: string | null,
+    cwd: string,
+  ): Promise<BackendModelWire[] | null> {
+    try {
+      return await boundedListing(
+        (signal) => listCodexModels(userId, cwd, true, signal),
+        codexModelDiscoveryTimeoutMs,
+      );
+    } catch (err) {
+      console.warn(
+        "[codex] the model list for an agent below Standard failed:",
+        errMessage(err),
+      );
+      return null;
+    }
+  }
+
   // The model list an agents-route write checks its effort against (issue
   // #94), hidden models included: an agent can hold one. Null when it cannot
   // be read in EFFORT_CHECK_TIMEOUT_MS, so a slow or broken backend never
@@ -799,6 +820,7 @@ export function createOfficeOnboarding(deps: OfficeOnboardingDeps) {
 
   return {
     resolveCodexDefault,
+    listCodexModelsForAccess,
     resolveCodexDefaultModel,
     listModelsForEffortCheck,
     listOpenCodeModelsForAgent,

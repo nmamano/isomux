@@ -36,12 +36,11 @@ import {
 } from "../../../shared/agent-access.ts";
 import { readFileSync, statSync } from "fs";
 import { basename, join } from "path";
+import { codexBelowStandardDiscovery, codexEmptyCwd } from "./access.ts";
 import {
-  CODEX_BELOW_STANDARD_LAUNCH_OFF,
-  codexBelowStandardDiscovery,
-  codexBelowStandardRefusal,
-  codexEmptyCwd,
-} from "./access.ts";
+  codexBelowStandardLaunch,
+  prepareCodexBelowStandard,
+} from "./below-standard-catalog.ts";
 import {
   CODEX_CONFINE_ENV,
   codexConfinedTools,
@@ -1522,9 +1521,7 @@ export class CodexSession implements BackendSession {
           }
         : opts.env,
       ...(opts.officeAuth ? { officeAuth: opts.officeAuth } : {}),
-      ...(this.belowStandard
-        ? { disableFeatures: CODEX_BELOW_STANDARD_LAUNCH_OFF }
-        : {}),
+      ...(this.belowStandard ? codexBelowStandardLaunch(opts.env) : {}),
     };
     this.client = opts.client ?? new JsonRpcLiteClient(clientOpts);
     this.client.onStderr((chunk) => this.handleStderr(chunk));
@@ -1542,11 +1539,8 @@ export class CodexSession implements BackendSession {
       // folder and web, an empty one at chat and office.
       let threadCwd: string | null = null;
       if (this.belowStandard) {
-        const refusal = codexBelowStandardRefusal(
-          this.opts.access!,
-          this.opts.modelFamily,
-        );
-        if (refusal) throw new Error(refusal);
+        const { access, modelFamily, env } = this.opts;
+        await prepareCodexBelowStandard(access!, modelFamily, env);
         threadCwd = this.inFolder
           ? this.opts.cwd
           : await codexEmptyCwd(this.opts.agentId, this.opts.env);
@@ -4931,8 +4925,7 @@ export const codexBackend: Backend = {
     const below = !!opts.access && belowStandard(opts.access);
     let cwd = opts.cwd;
     if (below) {
-      const refusal = codexBelowStandardRefusal(opts.access!, opts.modelFamily);
-      if (refusal) throw new Error(refusal);
+      await prepareCodexBelowStandard(opts.access!, opts.modelFamily, opts.env);
       // One folder for every one-shot: nothing writes to it.
       cwd = await codexEmptyCwd(CODEX_ONE_SHOT_FOLDER, opts.env);
     }
@@ -4940,7 +4933,7 @@ export const codexBackend: Backend = {
       cwd,
       env: opts.env,
       ...(opts.officeAuth ? { officeAuth: opts.officeAuth } : {}),
-      ...(below ? { disableFeatures: CODEX_BELOW_STANDARD_LAUNCH_OFF } : {}),
+      ...(below ? codexBelowStandardLaunch(opts.env) : {}),
     });
     try {
       await client.start();

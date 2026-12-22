@@ -18,7 +18,11 @@ import {
   settle,
   viewer,
 } from "./claude-limits-fixture.tsx";
-import type { AgentInfo, UserRecord } from "../../shared/types.ts";
+import type {
+  AgentInfo,
+  BackendModelWire,
+  UserRecord,
+} from "../../shared/types.ts";
 import type { AgentAccess } from "../../shared/agent-access.ts";
 
 export { openSection, settle, viewer };
@@ -38,6 +42,29 @@ export const MEMBER_ROOMS = [
 ];
 export const REFUSAL = "fixture refusal from the server";
 
+// What a Codex login lists (task 3a33f602); its default runs no stop below
+// Standard.
+const listed = (id: string, isDefault = false): BackendModelWire => ({
+  id,
+  label: id,
+  isDefault,
+  supportedEfforts: [{ level: "high" }],
+});
+export const API_KEY_LIST = [
+  listed("gpt-6.3-astra", true),
+  listed("gpt-6-luna"),
+  listed("gpt-5.5"),
+];
+export const CHATGPT_LIST = [
+  listed("gpt-6.3-astra", true),
+  listed("gpt-5.6-luna"),
+  listed("gpt-6-luna"),
+];
+export const NO_PROVEN_LIST = [
+  listed("gpt-6.3-astra", true),
+  listed("gpt-5.6-sol"),
+];
+
 export interface Call {
   method: string;
   path: string;
@@ -53,6 +80,8 @@ export function shim(
     rooms?: "ok" | "never" | "fail";
     refuseAccess?: boolean;
     refuse?: { route: string; code: string };
+    // The engine's model list: none by default, never answered, or an error.
+    models?: BackendModelWire[] | "never" | "fail";
   } = {},
 ): Call[] {
   const calls: Call[] = [];
@@ -68,7 +97,12 @@ export function shim(
     if (path.includes("/sessions"))
       return { sessions: [], currentSessionId: null };
     // The engine's model list, fetched when the engine changes: not a save.
-    if (path.startsWith("/api/backends/")) return { models: [] };
+    if (path.startsWith("/api/backends/")) {
+      if (opts.models === "never") return new Promise(() => {});
+      if (opts.models === "fail")
+        return { models: [], error: "the list cannot be read" };
+      return { models: opts.models ?? [] };
+    }
     if (method === "GET" || path === "/api/agents/system-prompt-preview")
       return {};
     calls.push({ method, path, body });
@@ -199,6 +233,26 @@ export function accessFieldControls(container: HTMLElement): number {
   return field.querySelectorAll("select, input, textarea").length;
 }
 
+// The visible reason why Codex, or its model, does not run a stop below
+// Standard (task 3a33f602); null when none shows. Text, not a title: a phone
+// shows no title.
+export function codexReason(container: HTMLElement): string | null {
+  const notes = [
+    ...container.querySelectorAll<HTMLElement>("[data-codex-below-standard]"),
+  ];
+  if (notes.length > 1) throw new Error(`${notes.length} reasons shown`);
+  const text = notes[0]?.textContent?.trim();
+  if (notes[0] && !text) throw new Error("the reason is empty");
+  return text ?? null;
+}
+
+export function saveButton(container: HTMLElement): HTMLButtonElement {
+  return (
+    container.querySelector<HTMLButtonElement>("[data-settings-save]") ??
+    [...container.querySelectorAll("button")].at(-1)!
+  );
+}
+
 export async function change(select: HTMLElement, value: string) {
   await act(async () => {
     fireEvent.change(select, { target: { value } });
@@ -207,9 +261,7 @@ export async function change(select: HTMLElement, value: string) {
 
 // The page's Save, or the spawn dialog's last button (Spawn).
 export async function save(container: HTMLElement) {
-  const button =
-    container.querySelector("[data-settings-save]") ??
-    [...container.querySelectorAll("button")].at(-1)!;
+  const button = saveButton(container);
   await act(async () => {
     fireEvent.click(button);
   });

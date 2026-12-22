@@ -6,7 +6,10 @@ import {
   engineRunsAccess,
   type AgentAccess,
 } from "../../shared/agent-access.ts";
-import { codexRunsBelowStandard } from "./codex/access.ts";
+import {
+  codexBelowStandardRefusal,
+  codexRunsBelowStandard,
+} from "./codex/access.ts";
 import { openCodeRunsBelowStandard } from "./opencode/access.ts";
 
 export function engineRunsAccessHere(
@@ -18,4 +21,18 @@ export function engineRunsAccessHere(
   if (agentType === "codex") return codexRunsBelowStandard(access);
   if (agentType === "opencode") return openCodeRunsBelowStandard(access);
   return true;
+}
+
+// Why engineRunsAccessHere is false, for the member or agent that asked.
+export function engineAccessRefusal(
+  agentType: string,
+  access: AgentAccess,
+  model: string | null,
+): string {
+  return (
+    (agentType === "codex"
+      ? codexBelowStandardRefusal(access, model ?? "")
+      : null) ??
+    "This engine or model cannot run an agent at this access level yet."
+  );
 }

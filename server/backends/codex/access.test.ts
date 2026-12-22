@@ -21,6 +21,7 @@ import {
   codexBelowStandardThreadConfig,
   codexConfigMcpServerNames,
   codexEmptyCwd,
+  codexListRefusal,
   codexProjectLayerRefusal,
   codexRunsBelowStandard,
   codexSkillPaths,
@@ -245,6 +246,64 @@ describe("the Codex version gate", () => {
         access,
         runs: true,
       });
+  });
+});
+
+// Task 3a33f602: a login that lists no proven model (or not the one named)
+// would give an agent whose every turn fails. The reason names what works.
+describe("codexListRefusal", () => {
+  const listed = (...ids: string[]) =>
+    ids.map((id) => ({ id, label: id, supportedEfforts: [] }));
+  const PROVEN = ["gpt-5.5", "gpt-6-luna", "gpt-5.6-luna"];
+  // The proven models a reason names.
+  const named = (reason: string | null) =>
+    PROVEN.filter((id) =>
+      new RegExp(`(^|[^\\w.-])${id}\\b(?![.-]\\w)`).test(reason ?? ""),
+    );
+
+  it("is null for a listed proven model, a hidden one too, and for a list that could not be read", () => {
+    for (const access of ["chat", "office", "folder", "web"] as const) {
+      expect(
+        codexListRefusal(access, "gpt-6-luna", listed("gpt-6-luna")),
+      ).toBeNull();
+      expect(
+        codexListRefusal(access, "gpt-5.5", [
+          ...listed("gpt-6-luna"),
+          { ...listed("gpt-5.5")[0]!, hidden: true },
+        ]),
+      ).toBeNull();
+      expect(codexListRefusal(access, "gpt-5.5", null)).toBeNull();
+    }
+  });
+
+  it("says nothing at Standard and above", () => {
+    for (const access of ["standard", "privileged"] as const)
+      for (const models of [null, [], listed("gpt-5.6-sol")])
+        for (const model of [null, "gpt-5.5"])
+          expect(codexListRefusal(access, model, models)).toBeNull();
+  });
+
+  it("names the listed proven models when the login does not list the one named", () => {
+    const models = listed("gpt-5.6-sol", "gpt-6-luna");
+    // gpt-5.5 may be named as what the login lacks; gpt-5.6-luna is neither.
+    const reason = codexListRefusal("office", "gpt-5.5", models);
+    expect(named(reason)).toContain("gpt-6-luna");
+    expect(named(reason)).not.toContain("gpt-5.6-luna");
+  });
+
+  it("names an API key, Claude and OpenCode when the login lists no proven model", () => {
+    for (const model of [null, "gpt-5.5", "gpt-6-luna"]) {
+      const reason = codexListRefusal("web", model, listed("gpt-5.6-sol"));
+      for (const works of [/API key/i, /Claude/, /OpenCode/])
+        expect({ model, reason }).toEqual({
+          model,
+          reason: expect.stringMatching(works),
+        });
+    }
+  });
+
+  it("asks for a model when none is named and the list could not be read", () => {
+    expect(named(codexListRefusal("chat", null, null))).toEqual(PROVEN);
   });
 });
 

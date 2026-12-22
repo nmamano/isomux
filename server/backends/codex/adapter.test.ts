@@ -18,6 +18,15 @@ import {
   MCP_SECRET_VALUE,
   placeholderMcpServers,
 } from "../../test-support/mcp-placeholder-fixture.ts";
+import {
+  builtInList,
+  OFFICE_CATALOG_PATH,
+  useFakeCodexCatalog,
+} from "../../test-support/codex-catalog.ts";
+import {
+  codexCatalogArtifact,
+  setCodexCatalogDeps,
+} from "./below-standard-catalog.ts";
 import { afterAll, afterEach, describe, expect, it, spyOn } from "bun:test";
 import {
   existsSync,
@@ -30,7 +39,7 @@ import {
   writeFileSync,
 } from "fs";
 import { tmpdir } from "os";
-import { join } from "path";
+import { basename, join } from "path";
 
 import { STATE_ROOT } from "../../config.ts";
 import { msg } from "../../../shared/i18n/log-message.ts";
@@ -1094,6 +1103,7 @@ const FEATURES_OFF = Object.fromEntries(
 );
 
 describe("Codex below Standard", () => {
+  useFakeCodexCatalog();
   const READ_ONLY_NO_NETWORK = { type: "readOnly", networkAccess: false };
   const OFFICE_MCP = {
     name: "isomux",
@@ -1700,6 +1710,21 @@ describe("Codex below Standard", () => {
       if (!made.ok) throw new Error(made.error);
       const iso = await isolateMember(made.user.id);
       setAgentShareResolver((agent) => (agent === id ? share : null));
+      // Their share has no runtime: the install brings the model catalog,
+      // without which their Codex does not start.
+      setCodexCatalogDeps({
+        readBuiltIn: async () => builtInList(),
+        shareOf: (userId) => (userId === made.user.id ? share : null),
+        reinstall: async () => {
+          const bin = join(share, "runtime", "current", "bin");
+          mkdirSync(bin, { recursive: true });
+          const { path } = await codexCatalogArtifact();
+          writeFileSync(
+            join(bin, basename(OFFICE_CATALOG_PATH)),
+            readFileSync(path),
+          );
+        },
+      });
       try {
         mkdirSync(files, { recursive: true });
         writeFileSync(join(files, "notes.md"), "NOTES 2d-ii-b\n");
@@ -1770,6 +1795,7 @@ describe("Codex below Standard", () => {
           },
         ]);
       } finally {
+        setCodexCatalogDeps({ readBuiltIn: async () => builtInList() });
         setAgentShareResolver(null);
         iso.dispose();
         rmSync(share, { recursive: true, force: true });
@@ -1860,7 +1886,9 @@ describe("Codex one-shot prompt", () => {
     cwd?: string;
     env?: unknown;
     disableFeatures?: readonly string[];
+    modelCatalogPath?: string;
   }[] = [];
+  useFakeCodexCatalog();
   let fake = new OneShotFake();
   function useFake(next = new OneShotFake()): OneShotFake {
     fake = next;
@@ -1892,6 +1920,7 @@ describe("Codex one-shot prompt", () => {
     expect(await codexBackend.oneShotPrompt("hi", opts())).toBe("A topic");
     expect(made.map((m) => m.cwd)).toEqual([AGENT_CWD]);
     expect(made[0].disableFeatures ?? []).toEqual([]);
+    expect(made[0].modelCatalogPath).toBeUndefined();
     expect(f.requests.map((r) => r.method)).toEqual([
       "thread/start",
       "turn/start",
@@ -1960,6 +1989,9 @@ describe("Codex one-shot prompt", () => {
         "guardianv3",
         "plugins",
       ]);
+      // Read at start too, and again at the thread start (task 3a33f602).
+      expect(made[0].modelCatalogPath).toBe(OFFICE_CATALOG_PATH);
+      expect(existsSync(OFFICE_CATALOG_PATH)).toBe(true);
       expect(f.folderEmptyAtStart).toBe(true);
       expect(f.requests[0].params).toMatchObject({ cwd });
       expect(f.requests[1].params).toEqual({ cwds: [cwd], forceReload: true });
@@ -2091,7 +2123,22 @@ describe("Codex one-shot prompt", () => {
     ],
     ["the model is not proven", () => {}, opts("office", "gpt-5.6-sol")],
     ["the model is not proven at web", () => {}, opts("web", "gpt-5.6-sol")],
+    [
+      "the model catalog cannot be made",
+      () => {
+        rmSync(OFFICE_CATALOG_PATH, { force: true });
+        setCodexCatalogDeps({
+          readBuiltIn: async () => {
+            throw new Error("codex did not run");
+          },
+        });
+      },
+      opts("office"),
+    ],
   ];
+  afterEach(() =>
+    setCodexCatalogDeps({ readBuiltIn: async () => builtInList() }),
+  );
   for (const [label, arrange, options] of refusals) {
     it(`below Standard, rejects with no thread when ${label}`, async () => {
       const f = useFake();

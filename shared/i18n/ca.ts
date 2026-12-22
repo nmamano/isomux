@@ -2426,6 +2426,10 @@ Coses que pots fer per ell:
     "Amb un terminal, un agent pot llegir els tokens d'oficina d'altres agents. Només Xat, Oficina, Carpeta i Web limiten el que pot abastar.",
   "dialogs.agent.access.engineCannot":
     "Encara no disponible per a aquest motor o model",
+  "dialogs.agent.access.codexModels":
+    "Per sota d'Estàndard, Codex només funciona amb {models}.",
+  "dialogs.agent.access.codexNoModel":
+    "Aquest compte no té cap model de Codex que funcioni per sota d'Estàndard. Fes servir una clau d'API d'OpenAI, Claude o OpenCode.",
   "dialogs.agent.access.roomHasNoFolder": "Aquesta sala no té carpeta",
   "dialogs.agent.roomFolderOnly":
     "Els teus agents treballen a la carpeta de la seva sala.",

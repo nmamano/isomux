@@ -126,11 +126,11 @@ import { restartOfficeProcess, runAtServerStop } from "./server-stop.ts";
 import { normalizeBunRunPath } from "./bun-run-path.ts";
 import { startAgentOomStamping } from "./oom-stamp.ts";
 import {
-  codexHookArtifact,
+  becomeCodexHookWriter,
   prepareCodexSafetyHookArtifact,
 } from "./backends/codex/safety-hook-install.ts";
 import { warmSafetyCheck } from "./safety-check-pool.ts";
-import { setMemberRuntimeCodexHook } from "./member-runtime.ts";
+import { registerCodexMemberRuntimeParts } from "./backends/codex/member-runtime-parts.ts";
 import { engineRunsAccessHere } from "./backends/access-here.ts";
 import { type AgentManager } from "./agent-manager.ts";
 import { getBackend } from "./backends/index.ts";
@@ -887,12 +887,10 @@ import {
 } from "./agent-host-move.ts";
 import { identityFromSession } from "./identity/session.ts";
 
-// A member runtime carries the Codex safety hook. Wired when this module
-// loads, not in startServer: runOfficeMain connects the member hosts (which
-// build the runtime) before it calls startServer. It only stores the
-// function, so importing this module still does no boot work.
-// member-runtime.ts needs no engine import.
-setMemberRuntimeCodexHook(codexHookArtifact);
+// Wired when this module loads, not in startServer: runOfficeMain connects the
+// member hosts (which build the runtime) before it calls startServer. It only
+// stores functions, so importing this module still does no boot work.
+registerCodexMemberRuntimeParts();
 
 // Boot is extracted into startServer() at the end of this file. The CLI
 // fast-path (`bun run server/isomux-office.ts owner-login`) and the production
@@ -1308,6 +1306,7 @@ let seedWelcomeAgentsForFirstOwner:
 
 const {
   resolveCodexDefault,
+  listCodexModelsForAccess,
   resolveCodexDefaultModel,
   listModelsForEffortCheck,
   listOpenCodeModelsForAgent,
@@ -1618,7 +1617,6 @@ function memberPushAllowed(userId: string, kind: WsPushKind): boolean {
 // The identity and visibility policy (server/office-access-policy.ts). Created
 // here, right after the last const it reads.
 const {
-  ENGINE_BELOW_STANDARD_MESSAGE,
   accessChangeRefusal,
   accessibleRoomIdsForIdentity,
   agentMayOpenApp,
@@ -6550,7 +6548,6 @@ function buildExecutorDeps(
   );
   register(
     createAgentsRoutes({
-      ENGINE_BELOW_STANDARD_MESSAGE,
       accessChangeRefusal,
       announceAppAudienceChanges,
       announceWebhookAudienceChanges,
@@ -6561,6 +6558,7 @@ function buildExecutorDeps(
       moveShareRefusal,
       listModelsForEffortCheck,
       resolveCodexDefault,
+      listCodexModelsForAccess,
       roomFolderOnlyFor,
       snapshotAppVisibility,
       snapshotWebhookAudience,
@@ -8898,6 +8896,7 @@ export async function runOfficeMain(): Promise<void> {
   // Members with their own OS user (task b94dfd25): connect each runner
   // before any agent restores. One that is not ready keeps its agents on a
   // host that fails every operation, and a retry connects it later.
+  becomeCodexHookWriter();
   await bootStep("connectMemberHosts", connectMemberHosts);
   // Before any agent starts: an office with a secret gets its proxy and its
   // placeholders. An office without one changes nothing.

@@ -60,6 +60,14 @@ export const BUN_NAME = "bun";
 // member's Codex runs as the member.
 export const CODEX_HOOK_REL = "bin/isomux-codex-safety-hook";
 
+// The model catalog of a Codex below Standard
+// (backends/codex/below-standard-catalog.ts).
+export const CODEX_CATALOG_REL = "bin/isomux-codex-models.json";
+
+export function memberCodexCatalogPath(share: string): string {
+  return join(share, "runtime", "current", CODEX_CATALOG_REL);
+}
+
 // The hook path that a member's Codex config names: through runtime/current,
 // so the path (and Codex's trust hash of it) stays the same across runtime
 // updates.
@@ -152,6 +160,8 @@ export function runtimeHash(input: {
   manifest: ManifestEntry[];
   // The sha256 of the Codex safety hook, or null for none.
   codexHook?: string | null;
+  // The sha256 of the Codex model catalog, or null for none.
+  codexCatalog?: string | null;
 }): string {
   const hash = createHash("sha256");
   hash.update("isomux-member-runtime 1\n");
@@ -160,6 +170,8 @@ export function runtimeHash(input: {
   // Absent from the input: the hash of a runtime made before the hook.
   if (input.codexHook !== undefined)
     hash.update(`codex-hook ${input.codexHook ?? "none"}\n`);
+  if (input.codexCatalog !== undefined)
+    hash.update(`codex-catalog ${input.codexCatalog ?? "none"}\n`);
   for (const entry of [...input.manifest].sort((a, b) =>
     a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0,
   ))
@@ -210,6 +222,8 @@ export interface RuntimeSource {
   // The Codex safety hook artifact, or null when it did not build (then
   // the member's Codex is refused, and this source is not kept).
   codexHook: CodexHookArtifact | null;
+  // The model catalog, handled as the hook is.
+  codexCatalog: CodexHookArtifact | null;
 }
 
 export interface CodexHookArtifact {
@@ -239,6 +253,8 @@ export interface MemberRuntimeDeps {
   packages: () => string[];
   // The prepared Codex safety hook; rejects while it does not build.
   codexHook: () => Promise<CodexHookArtifact>;
+  // The model catalog; rejects while it cannot be made.
+  codexCatalog: () => Promise<CodexHookArtifact>;
 }
 
 const DEFAULT_RUNTIME_DEPS: MemberRuntimeDeps = {
@@ -251,10 +267,15 @@ const DEFAULT_RUNTIME_DEPS: MemberRuntimeDeps = {
     codexHookSource
       ? codexHookSource()
       : Promise.reject(new Error("no Codex safety hook source is registered")),
+  codexCatalog: () =>
+    codexCatalogSource
+      ? codexCatalogSource()
+      : Promise.reject(new Error("no Codex model catalog is registered")),
 };
 let runtimeDeps = DEFAULT_RUNTIME_DEPS;
 let source: Promise<RuntimeSource> | null = null;
 let codexHookSource: (() => Promise<CodexHookArtifact>) | null = null;
+let codexCatalogSource: (() => Promise<CodexHookArtifact>) | null = null;
 
 // The prepared Codex safety hook (backends/codex/safety-hook-install.ts
 // codexHookArtifact), which startServer registers: this module does not
@@ -264,6 +285,13 @@ export function setMemberRuntimeCodexHook(
   hook: (() => Promise<CodexHookArtifact>) | null,
 ): void {
   codexHookSource = hook;
+}
+
+// The same for the model catalog (codexCatalogArtifact).
+export function setMemberRuntimeCodexCatalog(
+  catalog: (() => Promise<CodexHookArtifact>) | null,
+): void {
+  codexCatalogSource = catalog;
 }
 
 // Tests: replace some dependencies and forget the cached source; null
@@ -279,8 +307,8 @@ export function setMemberRuntimeDeps(
 
 // The runtime this server installs, built once per process. A failure is
 // not kept: the next connect tries again. Neither is a source without the
-// Codex hook (its build failed): the next call builds again, so a member's
-// Codex is refused only while the hook does not build.
+// Codex hook or the model catalog (its build failed): the next call builds
+// again, so a member's Codex is refused only while they do not build.
 export function runtimeSource(): Promise<RuntimeSource> {
   if (!source) {
     const deps = runtimeDeps;
@@ -288,32 +316,38 @@ export function runtimeSource(): Promise<RuntimeSource> {
       const bundle = await deps.build();
       const manifest = engineManifest(deps.packages(), deps.modules);
       const bun = await Bun.file(deps.bunPath).bytes();
-      let codexHook: CodexHookArtifact | null = null;
-      try {
-        codexHook = await deps.codexHook();
-      } catch (error) {
-        console.error(
-          `[member-runtime] the Codex safety hook is not in this runtime: ${(error as Error).message}`,
-        );
-      }
+      const orNull = (what: string, made: Promise<CodexHookArtifact>) =>
+        made.catch((error: unknown) => {
+          console.error(
+            `[member-runtime] the Codex ${what} is not in this runtime: ${(error as Error).message}`,
+          );
+          return null;
+        });
+      const [codexHook, codexCatalog] = await Promise.all([
+        orNull("safety hook", deps.codexHook()),
+        orNull("model catalog", deps.codexCatalog()),
+      ]);
       return {
         hash: runtimeHash({
           bundle,
           bun,
           manifest,
           codexHook: codexHook?.sha256 ?? null,
+          codexCatalog: codexCatalog?.sha256 ?? null,
         }),
         bundle,
         bunPath: deps.bunPath,
         modules: deps.modules,
         manifest,
         codexHook,
+        codexCatalog,
       };
     })();
     source = made;
     made.then(
       (built) => {
-        if (built.codexHook === null && source === made) source = null;
+        const whole = built.codexHook !== null && built.codexCatalog !== null;
+        if (!whole && source === made) source = null;
       },
       () => {
         if (source === made) source = null;
@@ -687,10 +721,16 @@ async function writeRuntime(
       placed.copied++;
     }
     await put(from ? join(from, BUN_NAME) : src.bunPath, BUN_NAME);
+    if (src.codexHook || src.codexCatalog)
+      await makeDir(join(tmp, dirname(CODEX_HOOK_REL)));
+    if (src.codexCatalog)
+      await put(
+        from ? join(from, CODEX_CATALOG_REL) : src.codexCatalog.path,
+        CODEX_CATALOG_REL,
+      );
     if (src.codexHook) {
       // 0755 as the other executables here; the share (2750) keeps other
       // users out.
-      await makeDir(join(tmp, dirname(CODEX_HOOK_REL)));
       await put(
         from ? join(from, CODEX_HOOK_REL) : src.codexHook.path,
         CODEX_HOOK_REL,

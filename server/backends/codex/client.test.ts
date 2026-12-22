@@ -11,6 +11,7 @@ import {
   mkdtempSync,
   writeFileSync,
   chmodSync,
+  existsSync,
   readFileSync,
   rmSync,
 } from "fs";
@@ -175,6 +176,37 @@ describe("JsonRpcLiteClient.close - real process reaping", () => {
       }
     }, 15_000);
   }
+
+  // Task 3a33f602: Codex reads a -c value as TOML, so the path goes as a TOML
+  // string. The cases above, with no catalog, pass no such key.
+  it("gives the App Server its model catalog as a TOML string", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "codex-catalog-arg-"));
+    tmpDirs.push(dir);
+    const argvFile = join(dir, "argv");
+    const bin = join(dir, "codex.sh");
+    writeFileSync(
+      bin,
+      '#!/bin/sh\nprintf "%s\\n" "$@" > "$ARGV_FILE.new"\nmv "$ARGV_FILE.new" "$ARGV_FILE"\nexec sleep 600\n',
+    );
+    chmodSync(bin, 0o755);
+    const path = '/srv/a "quoted" \\ folder/models.json';
+    const client = new JsonRpcLiteClient({
+      codexBin: bin,
+      modelCatalogPath: path,
+      env: { ...process.env, ARGV_FILE: argvFile },
+      skipSafetyPreflightForTestProbe: true,
+    });
+    try {
+      await client.start();
+      expect(await waitFor(() => existsSync(argvFile), 4000)).toBe(true);
+      const argv = readFileSync(argvFile, "utf8").trim().split("\n");
+      const at = argv.findIndex((arg) => arg.startsWith("model_catalog_json="));
+      expect(argv[at - 1]).toBe("-c");
+      expect(Bun.TOML.parse(argv[at]!)).toEqual({ model_catalog_json: path });
+    } finally {
+      await client.close();
+    }
+  }, 15_000);
 
   // Task 7fb543c9: Codex fetches its model list from chatgpt.com at each
   // thread start, and waits for it when a firewall refuses or drops the

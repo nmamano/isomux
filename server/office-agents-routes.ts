@@ -4,6 +4,8 @@
 // reviveLastRoomAccess precondition.
 import {
   agentAccessOf,
+  belowStandard,
+  codexBelowStandardModel,
   FOLDER_NOT_ALLOWED,
   stopHasFolder,
 } from "../shared/agent-access.ts";
@@ -38,7 +40,11 @@ import {
 } from "./agent-validators.ts";
 import { notePromptContent } from "./audit-context.ts";
 import { buildPublicOrigin } from "./auth.ts";
-import { engineRunsAccessHere } from "./backends/access-here.ts";
+import {
+  engineAccessRefusal,
+  engineRunsAccessHere,
+} from "./backends/access-here.ts";
+import { codexListRefusal } from "./backends/codex/access.ts";
 import {
   agentHome,
   resolveAgentCwd,
@@ -63,7 +69,6 @@ import type { ManagerTransferResult } from "./agent-host-move.ts";
 // What the agents routes read from server/isomux-office.ts.
 export interface AgentsRoutesDeps extends Pick<
   ReturnType<typeof createAccessPolicy>,
-  | "ENGINE_BELOW_STANDARD_MESSAGE"
   | "accessChangeRefusal"
   | "announceAppAudienceChanges"
   | "announceWebhookAudienceChanges"
@@ -81,6 +86,9 @@ export interface AgentsRoutesDeps extends Pick<
   resolveCodexDefault: ReturnType<
     typeof createOfficeOnboarding
   >["resolveCodexDefault"];
+  listCodexModelsForAccess: ReturnType<
+    typeof createOfficeOnboarding
+  >["listCodexModelsForAccess"];
   listModelsForEffortCheck: ReturnType<
     typeof createOfficeOnboarding
   >["listModelsForEffortCheck"];
@@ -99,7 +107,6 @@ export function createAgentsRoutes(
   deps: AgentsRoutesDeps,
 ): Record<string, RouteHandler> {
   const {
-    ENGINE_BELOW_STANDARD_MESSAGE,
     accessChangeRefusal,
     announceAppAudienceChanges,
     announceWebhookAudienceChanges,
@@ -108,6 +115,7 @@ export function createAgentsRoutes(
     folderRuleState,
     moveAgentsDown,
     moveShareRefusal,
+    listCodexModelsForAccess,
     listModelsForEffortCheck,
     resolveCodexDefault,
     roomFolderOnlyFor,
@@ -390,7 +398,17 @@ export function createAgentsRoutes(
       let modelFamily = modelSelection.modelFamily;
       // The list the default came from; the effort check reads it too.
       let listed: BackendModelWire[] | null | undefined;
-      if (input.agentType === "codex" && !modelFamily && input.userId)
+      const access = input.grant?.access ?? "standard";
+      const codexBelow = input.agentType === "codex" && belowStandard(access);
+      if (codexBelow && !modelFamily) {
+        // Below Standard the login's default runs no stop: the first proven
+        // model it lists.
+        listed = await listCodexModelsForAccess(
+          input.userId ?? null,
+          resolvedCwd,
+        );
+        modelFamily = codexBelowStandardModel(listed ?? []);
+      } else if (input.agentType === "codex" && !modelFamily && input.userId)
         ({ modelFamily, models: listed } = await resolveCodexDefault(
           input.userId,
           resolvedCwd,
@@ -399,13 +417,21 @@ export function createAgentsRoutes(
         const refusal = await spawnRefusal(input, input.spawner, modelFamily);
         if (refusal) return refusal;
       }
-      // The engine and folder refusals agentManager.spawn gives, before the
-      // effort check lists any model.
+      if (codexBelow && !modelFamily)
+        return {
+          ok: false,
+          reason: "engine_below_standard",
+          message:
+            codexListRefusal(access, null, listed ?? null) ??
+            engineAccessRefusal("codex", access, null),
+        };
+      // The engine and folder refusals agentManager.spawn gives, before a
+      // check lists any model.
       const accessRefusal = spawnAccessRefusal(
         input.name.trim(),
         input.agentType ?? "claude",
         modelFamily || null,
-        input.grant?.access ?? "standard",
+        access,
         resolvedCwd,
         input.roomId,
         input.userId ?? null,
@@ -416,6 +442,22 @@ export function createAgentsRoutes(
           reason: accessRefusal.refused,
           message: accessRefusal.message,
         };
+      // An agent on a model its login lacks fails at every turn. Before the
+      // spawn slot is taken; the effort check reads the same list.
+      if (codexBelow && modelFamily) {
+        listed ??= await listModelsForEffortCheck(
+          "codex",
+          resolvedCwd,
+          input.userId ?? null,
+        );
+        const refusal = codexListRefusal(access, modelFamily, listed);
+        if (refusal)
+          return {
+            ok: false,
+            reason: "engine_below_standard",
+            message: refusal,
+          };
+      }
       // No await between the take and the spawn: parallel spawns of one tree
       // each see the slots the others took. A spawn that makes no agent
       // gives its slot back.
@@ -685,12 +727,30 @@ export function createAgentsRoutes(
         }
         resolvedModelFamily = modelSelection.modelFamily;
       }
-      // An engine switch to Codex with no model takes the owner's login
-      // default, as a new Codex agent does.
+      // An engine switch to Codex with no model takes the model a new Codex
+      // agent at this access gets.
       let listed: BackendModelWire[] | null | undefined;
       if (changes.agentType === "codex" && !resolvedModelFamily) {
         const current = agentManager.getAgent(agentId);
-        if (current && current.agentType !== "codex" && current.userId)
+        if (
+          current &&
+          current.agentType !== "codex" &&
+          belowStandard(agentAccessOf(current))
+        ) {
+          listed = await listCodexModelsForAccess(
+            current.userId ?? null,
+            validatedCwd ?? current.cwd,
+          );
+          resolvedModelFamily = codexBelowStandardModel(listed ?? []);
+          if (!resolvedModelFamily)
+            return {
+              ok: false,
+              reason: "engine_below_standard",
+              message:
+                codexListRefusal(agentAccessOf(current), null, listed) ??
+                engineAccessRefusal("codex", agentAccessOf(current), null),
+            };
+        } else if (current && current.agentType !== "codex" && current.userId)
           ({ modelFamily: resolvedModelFamily, models: listed } =
             await resolveCodexDefault(
               current.userId,
@@ -698,8 +758,9 @@ export function createAgentsRoutes(
             ));
       }
       // An agent below Standard stays on an engine and model that confine
-      // its stop. A Codex switch with no model was judged on the login
-      // default just resolved.
+      // its stop, and on a Codex model its login lists. A Codex switch with no
+      // model is judged on the model just resolved. The same model again is no
+      // change: an agent whose login lost its model stays editable.
       {
         const current = agentManager.getAgent(agentId);
         const engine = changes.agentType ?? current?.agentType;
@@ -707,19 +768,37 @@ export function createAgentsRoutes(
         if (
           current &&
           engine &&
-          (switched || resolvedModelFamily !== undefined) &&
-          !engineRunsAccessHere(
-            engine,
-            agentAccessOf(current),
+          (switched || resolvedModelFamily !== undefined)
+        ) {
+          const access = agentAccessOf(current);
+          const model =
             (resolvedModelFamily ?? (switched ? null : current.modelFamily)) ||
-              null,
-          )
-        )
-          return {
-            ok: false,
-            reason: "engine_below_standard",
-            message: ENGINE_BELOW_STANDARD_MESSAGE,
-          };
+            null;
+          if (!engineRunsAccessHere(engine, access, model))
+            return {
+              ok: false,
+              reason: "engine_below_standard",
+              message: engineAccessRefusal(engine, access, model),
+            };
+          if (
+            engine === "codex" &&
+            belowStandard(access) &&
+            (switched || model !== current.modelFamily)
+          ) {
+            listed ??= await listModelsForEffortCheck(
+              "codex",
+              validatedCwd ?? current.cwd,
+              current.userId ?? null,
+            );
+            const refusal = codexListRefusal(access, model, listed);
+            if (refusal)
+              return {
+                ok: false,
+                reason: "engine_below_standard",
+                message: refusal,
+              };
+          }
+        }
       }
       // The effort against the target model's levels, after every check
       // above: it can list models.
@@ -807,7 +886,11 @@ export function createAgentsRoutes(
       return r === "engine_below_standard"
         ? {
             refused: "engine_below_standard" as const,
-            message: ENGINE_BELOW_STANDARD_MESSAGE,
+            message: engineAccessRefusal(
+              agent?.agentType ?? "",
+              grant.access,
+              agent?.modelFamily || null,
+            ),
           }
         : r;
     },

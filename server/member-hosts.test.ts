@@ -836,6 +836,7 @@ describe("the connect's runtime", () => {
       modules,
       packages: () => ["pkg-a"],
       codexHook: async () => ({ path: bun, sha256: "hook" }),
+      codexCatalog: async () => ({ path: bun, sha256: "catalog" }),
     });
     const gid = process.getgid!();
     const probe = {

@@ -1,6 +1,7 @@
 // A new agent on the access slider (task e77304b1, merge B): a stop below
 // Standard goes in the spawn itself, Privileged is one PUT /access after it,
-// and a Codex agent takes one only on its proven model.
+// and a Codex agent takes one only on a proven model
+// (EditAgentDialog.codex-below-standard.dom.test.tsx).
 import { describe, expect, it } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
 
@@ -15,7 +16,6 @@ const {
   save,
   settle,
   shim,
-  stopChecked,
   stopDisabled,
 } = await import("../test-support/access-slider-fixture.tsx");
 type AgentAccess = import("../../shared/agent-access.ts").AgentAccess;
@@ -54,7 +54,8 @@ describe("a new agent", () => {
     }
   });
 
-  // Codex runs every stop below Standard on gpt-5.5 only (engineRunsAccess).
+  // Codex runs the stops below Standard on its proven models only
+  // (engineRunsAccess).
   it("a new Codex agent on its default model has the stops below Standard disabled; the Codex card stays open at every stop", async () => {
     shim();
     const view = renderSpawn();
@@ -84,36 +85,6 @@ describe("a new agent", () => {
           stop,
           disabled: true,
         });
-    } finally {
-      cleanup(view);
-    }
-  });
-
-  it("Codex picked at office lands on the proven model and keeps every stop below Standard", async () => {
-    const calls = shim();
-    const view = renderSpawn();
-    try {
-      await settle();
-      await pick(view.container, "office");
-      await act(async () => {
-        fireEvent.click(codexCard(view.container));
-      });
-      await settle();
-      expect(stopChecked(view.container, "office")).toBe(true);
-      expect(
-        Object.fromEntries(
-          BELOW.map((stop) => [stop, stopDisabled(view.container, stop)]),
-        ),
-      ).toEqual({ chat: false, office: false, folder: false, web: false });
-      await save(view.container);
-      const spawn = calls.find(
-        (c) => c.method === "POST" && c.path === "/api/agents",
-      );
-      expect(spawn?.body).toMatchObject({
-        agentType: "codex",
-        modelFamily: "gpt-5.5",
-        access: "office",
-      });
     } finally {
       cleanup(view);
     }

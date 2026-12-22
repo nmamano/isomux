@@ -2358,6 +2358,10 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "With a shell, an agent can read the office tokens of other agents. Only Chat, Office, Folder and Web limit what it can reach.",
   "dialogs.agent.access.engineCannot":
     "Not available for this engine or model yet",
+  "dialogs.agent.access.codexModels":
+    "Below Standard, Codex runs only on {models}.",
+  "dialogs.agent.access.codexNoModel":
+    "This login has no Codex model that runs below Standard. Use an OpenAI API key, Claude or OpenCode.",
   "dialogs.agent.access.roomHasNoFolder": "This room has no folder",
   "dialogs.agent.roomFolderOnly": "Your agents work in their room's folder.",
   "dialogs.agent.access.aboveCeiling":
