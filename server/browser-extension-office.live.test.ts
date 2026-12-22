@@ -30,11 +30,10 @@ const wait = async (test: () => Promise<boolean>) => {
   }
   throw new Error("Extension did not connect");
 };
-async function runOfficeScenario(
-  framesOnly: boolean,
-  readingOnly = false,
-  officeGate = false,
-) {
+type OfficeScenario =
+  "control" | "limits" | "frames" | "reading" | "office-gate";
+async function runOfficeScenario(mode: OfficeScenario) {
+  const framesOnly = mode === "frames" || mode === "reading";
   const dir = mkdtempSync(join(tmpdir(), "isomux-extension-office-"));
   let setup: BrowserContext | undefined;
   let raw: Awaited<ReturnType<typeof launchRawExtensionChrome>> | undefined;
@@ -188,10 +187,7 @@ async function runOfficeScenario(
     });
     await settings.screenshot({ path: join(dir, "settings-connected.png") });
     let releaseNavigation!: () => void;
-    let navigationReached!: () => void;
-    const navigationStarted = new Promise<void>((resolve) => {
-      navigationReached = resolve;
-    });
+    let navigationReached = false;
     const navigationHeld = new Promise<void>((resolve) => {
       releaseNavigation = resolve;
     });
@@ -201,7 +197,7 @@ async function runOfficeScenario(
       async fetch(req) {
         const url = new URL(req.url);
         if (url.pathname === "/held-navigation") {
-          navigationReached();
+          navigationReached = true;
           await navigationHeld;
           return new Response(
             "<title>Late document</title><p id=late>Late navigation</p>",
@@ -271,13 +267,13 @@ async function runOfficeScenario(
     expect(
       (await action(first.id, { action: "snapshot" })).body.snapshot,
     ).toContain("textbox");
-    if (readingOnly) {
+    if (mode === "reading") {
       const { checkBrowserReading } =
         await import("./test-support/browser-reading-checks");
       await checkBrowserReading(firstPage, (body) => action(first.id, body));
       return;
     }
-    if (officeGate) {
+    if (mode === "office-gate") {
       const { checkOfficeGate } =
         await import("./test-support/browser-office-gate-checks");
       await checkOfficeGate({
@@ -292,6 +288,117 @@ async function runOfficeScenario(
             action(second.id, { ...fields(body), target: officeTab.target });
         },
       });
+      return;
+    }
+    if (mode === "limits") {
+      // Only an action that must run into its limit gets a short one. The rest
+      // keep the product's, so that a slow box does not fail them.
+      const limited = async (limit: number, body: unknown) => {
+        actionDeadline = limit;
+        const started = performance.now();
+        try {
+          const answer = await action(first.id, body);
+          return { ...answer, elapsed: performance.now() - started };
+        } finally {
+          actionDeadline = BROWSER_ACTION_DEADLINE_MS;
+        }
+      };
+      // A fill that cannot reach its field fails with the reason before the
+      // deadline, sends no input, and the client keeps working (task d376e203;
+      // it was an action_timeout, "outcome may be unknown").
+      // When the limit ends during one of Playwright's checks of a hidden or
+      // read-only field, the outcome is unknown and action_timeout is right. The
+      // checks repeat about every 500 ms, so the next limit moves by half of that.
+      // Each round fills its own text, so that #out proves that round's click.
+      for (const [selector, reason, limits, text] of [
+        ["#missing-timeout-fixture", FILL_REASON.missing, [3000], "a1"],
+        ["#hidden-timeout", FILL_REASON.hidden, [4500, 4750, 4625], "b2"],
+        ["#readonly-timeout", FILL_REASON.readOnly, [4500, 4750, 4625], "c3"],
+      ] as const) {
+        for (const [index, limit] of limits.entries()) {
+          const failed = await limited(limit, {
+            action: "fill",
+            selector,
+            text: "unused",
+          });
+          if (selector !== "#missing-timeout-fixture")
+            expect(await firstPage.locator(selector).inputValue()).toBe("");
+          const code = failed.body.error.code;
+          if (code === "action_timeout" && index < limits.length - 1) {
+            console.log("Refused fill retried:", {
+              selector,
+              attempt: index + 1,
+              limit,
+            });
+            continue;
+          }
+          expect({ selector, code }).toEqual({
+            selector,
+            code: "action_failed",
+          });
+          expect(failed.body.error.message).toContain(reason);
+          expect(failed.elapsed).toBeLessThan(limit);
+          break;
+        }
+        expect((await action(first.id, { action: "snapshot" })).status).toBe(
+          200,
+        );
+        expect(
+          (
+            await action(first.id, {
+              action: "fill",
+              selector: "#message",
+              text,
+            })
+          ).status,
+        ).toBe(200);
+        expect(
+          (await action(first.id, { action: "click", selector: "#apply" }))
+            .status,
+        ).toBe(200);
+        expect(await firstPage.locator("#out").innerText()).toBe(text);
+      }
+      // A press on a selector that matches nothing: the same rule.
+      const notPressed = await limited(3000, {
+        action: "press",
+        selector: "#missing-timeout-fixture",
+        key: "Enter",
+      });
+      expect(notPressed.body.error.code).toBe("action_failed");
+      expect(notPressed.body.error.message).toContain(PRESS_REASON.missing);
+      expect(notPressed.elapsed).toBeLessThan(3000);
+      const beforeNavigationURL = firstPage.url();
+      const navigation = await limited(3000, {
+        action: "goto",
+        url: `http://localhost:${site.port}/held-navigation`,
+      });
+      expect(navigation.body.error.code).toBe("action_timeout");
+      expect(navigationReached).toBe(true);
+      expect(
+        (
+          await action(first.id, {
+            action: "fill",
+            selector: "#message",
+            text: "d4",
+          })
+        ).status,
+      ).toBe(200);
+      releaseNavigation();
+      await Bun.sleep(250);
+      expect(firstPage.url()).toBe(beforeNavigationURL);
+      expect(await firstPage.locator("#message").inputValue()).toBe("d4");
+      expect((await action(first.id, { action: "snapshot" })).status).toBe(200);
+      popup = await openPopup(firstTarget);
+      expect(
+        await popup.read(
+          `chrome.runtime.sendMessage({ action: 'state' }).then(s => s.assignments.find(a => a.tabId === ${firstTab.tabId}))`,
+        ),
+      ).toMatchObject({ id: firstTab.grant, expiresAt: null, phase: "on" });
+      expect(
+        await popup.read<boolean>('document.querySelector("#allow").checked'),
+      ).toBe(true);
+      await popup.screenshot(join(dir, "extension-timeout-retained.png"));
+      await popup.close();
       return;
     }
     const secondTab = await offer(secondPage);
@@ -869,95 +976,15 @@ async function runOfficeScenario(
     ).toBe(200);
     expect((await action(second.id, { action: "snapshot" })).status).toBe(200);
     expect((await action(second.id, { action: "text" })).status).toBe(200);
-    // A fill that cannot reach its field fails with the reason before the
-    // deadline, sends no input, and the client keeps working (task d376e203;
-    // it was an action_timeout, "outcome may be unknown").
-    actionDeadline = 3000;
-    for (const [selector, reason] of [
-      ["#missing-timeout-fixture", FILL_REASON.missing],
-      ["#hidden-timeout", FILL_REASON.hidden],
-      ["#readonly-timeout", FILL_REASON.readOnly],
-    ] as const) {
-      const started = performance.now();
-      const failed = await action(second.id, {
-        action: "fill",
-        selector,
-        text: "unused",
-      });
-      expect({ selector, code: failed.body.error.code }).toEqual({
-        selector,
-        code: "action_failed",
-      });
-      expect(failed.body.error.message).toContain(reason);
-      expect(performance.now() - started).toBeLessThan(actionDeadline);
-      if (selector !== "#missing-timeout-fixture")
-        expect(await secondPage.locator(selector).inputValue()).toBe("");
-      expect((await action(second.id, { action: "snapshot" })).status).toBe(
-        200,
-      );
-      expect(
-        (
-          await action(second.id, {
-            action: "fill",
-            selector: "#message",
-            text: "after timeout",
-          })
-        ).status,
-      ).toBe(200);
-      expect(
-        (await action(second.id, { action: "click", selector: "#apply" }))
-          .status,
-      ).toBe(200);
-      expect(await secondPage.locator("#out").innerText()).toBe(
-        "after timeout",
-      );
-    }
-    // A press on a selector that matches nothing: the same rule.
-    const pressStarted = performance.now();
-    const notPressed = await action(second.id, {
-      action: "press",
-      selector: "#missing-timeout-fixture",
-      key: "Enter",
-    });
-    expect(notPressed.body.error.code).toBe("action_failed");
-    expect(notPressed.body.error.message).toContain(PRESS_REASON.missing);
-    expect(performance.now() - pressStarted).toBeLessThan(actionDeadline);
-    const beforeNavigationURL = secondPage.url();
-    actionDeadline = 150;
-    const navigation = action(second.id, {
-      action: "goto",
-      url: `http://localhost:${site.port}/held-navigation`,
-    });
-    await navigationStarted;
-    expect((await navigation).body.error.code).toBe("action_timeout");
-    actionDeadline = 3000;
     expect(
       (
         await action(second.id, {
           action: "fill",
           selector: "#message",
-          text: "after stopped navigation",
+          text: "second tab",
         })
       ).status,
     ).toBe(200);
-    releaseNavigation();
-    await Bun.sleep(250);
-    expect(secondPage.url()).toBe(beforeNavigationURL);
-    expect(await secondPage.locator("#message").inputValue()).toBe(
-      "after stopped navigation",
-    );
-    expect((await action(second.id, { action: "snapshot" })).status).toBe(200);
-    popup = await openPopup(secondTarget);
-    expect(
-      await popup.read(
-        `chrome.runtime.sendMessage({ action: 'state' }).then(s => s.assignments.find(a => a.tabId === ${secondAgain.tabId}))`,
-      ),
-    ).toMatchObject({ id: secondAgain.grant, expiresAt: null, phase: "on" });
-    expect(
-      await popup.read<boolean>('document.querySelector("#allow").checked'),
-    ).toBe(true);
-    await popup.screenshot(join(dir, "extension-timeout-retained.png"));
-    await popup.close();
     await offer(firstPage);
     const choices = (await action(first.id, { action: "tabs" })).body.tabs;
     expect(choices).toHaveLength(2);
@@ -982,7 +1009,7 @@ async function runOfficeScenario(
       "explicit first tab",
     );
     expect(await secondPage.locator("#message").inputValue()).toBe(
-      "after stopped navigation",
+      "second tab",
     );
     expect(
       (await action(first.id, { action: "snapshot", target: listed[0].target }))
@@ -1041,23 +1068,30 @@ async function runOfficeScenario(
 
 test.skipIf(process.env.ISOMUX_TEST_BROWSER_EXTENSION !== "1")(
   "real office routes use paired Chrome, separate agents, frames and retained popup opener",
-  () => runOfficeScenario(false),
+  () => runOfficeScenario("control"),
   130_000,
 );
+
+test.skipIf(process.env.ISOMUX_TEST_BROWSER_EXTENSION !== "1")(
+  "real office refuses an action that reaches its limit, and the client keeps working",
+  () => runOfficeScenario("limits"),
+  130_000,
+);
+
 test.skipIf(process.env.ISOMUX_TEST_BROWSER_EXTENSION !== "1")(
   "packaged Chrome reads and controls owned same-origin, cross-origin and nested frames",
-  () => runOfficeScenario(true),
+  () => runOfficeScenario("frames"),
   90_000,
 );
 
 test.skipIf(process.env.ISOMUX_TEST_BROWSER_EXTENSION !== "1")(
   "real office browser reads composers, scopes long feeds and sanitizes selector errors",
-  () => runOfficeScenario(true, true),
+  () => runOfficeScenario("reading"),
   130_000,
 );
 
 test.skipIf(process.env.ISOMUX_TEST_BROWSER_EXTENSION !== "1")(
   "real Chrome refuses an office page the member did not offer, also mid-click",
-  () => runOfficeScenario(false, false, true),
+  () => runOfficeScenario("office-gate"),
   130_000,
 );

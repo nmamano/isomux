@@ -352,8 +352,8 @@ systemd-run --user --scope -p MemoryMax=2G timeout 300s xvfb-run -a env ISOMUX_T
 ```
 
 The dialogs file reads `ISOMUX_TEST_BROWSER_DIALOGS=1` instead. Measured
-on a test box: the interactions file takes about 2.5 minutes and the
-office file about 1 minute; the others take about 10 seconds each.
+on a test box: the interactions file and the office file take about 2.5
+minutes each; the others take about 10 seconds each.
 [The bridge design](browser-extension.md) gives their limits. Those that do
 not boot an office connect through the loopback socket of
 `server/test-support/browser-extension-fixture.ts`, which no production office
