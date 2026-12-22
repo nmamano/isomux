@@ -624,8 +624,12 @@ type EvaluationMemo = {
   commands: Map<string, EffectiveCommand[]>[];
   /** lineVariables, by line. */
   variables: Map<string, Variables>;
-  /** commandCandidates, by word list. */
-  candidates: WeakMap<ShellWord[], EffectiveCommand[]>;
+  /** commandCandidates, by the words of the list: callers pass new arrays of
+   *  the same words. Under each first word, the lists that start with it. */
+  candidates: WeakMap<
+    ShellWord,
+    { words: ShellWord[]; found: EffectiveCommand[] }[]
+  >;
   /** linePayloads, by line. */
   linePayloads: Map<string, LinePayloads>;
   /** Set when a word list's walk passed WRAPPER_STEP_CAP or
@@ -2449,10 +2453,17 @@ function decodeEchoEscapes(text: string): string {
  * an extra candidate costs less than a missed command.
  */
 export function commandCandidates(words: ShellWord[]): EffectiveCommand[] {
-  const cached = memo?.candidates.get(words);
-  if (cached) return cached;
+  if (!memo || words.length === 0) return uncachedCandidates(words);
+  let lists = memo.candidates.get(words[0]);
+  if (!lists) memo.candidates.set(words[0], (lists = []));
+  const known = lists.find(
+    (list) =>
+      list.words.length === words.length &&
+      list.words.every((word, i) => word === words[i]),
+  );
+  if (known) return known.found;
   const found = uncachedCandidates(words);
-  memo?.candidates.set(words, found);
+  lists.push({ words, found });
   return found;
 }
 

@@ -13,6 +13,11 @@
 import { describe, expect, it } from "bun:test";
 import { homedir, userInfo } from "os";
 import { STATE_ROOT } from "./config.ts";
+import {
+  commandCandidates,
+  setEvaluationMemo,
+  type ShellWord,
+} from "./safety-policy-shell.ts";
 import { evaluateProposedAction, type PolicyContext } from "./safety-policy.ts";
 
 const home = homedir();
@@ -466,6 +471,63 @@ describe("the cost of a long wrapper chain", () => {
     const files = Array.from({ length: 1500 }, (_, i) => `t/f${i}.test.ts`);
     const command = `nice -n 19 timeout 600 bun test ${files.join(" ")}`;
     expect(decide(command, { cwd: "/tmp" }).decision).toBe("allow");
+  });
+});
+
+// Each check of a line filters the line's words into a new list and asks for
+// its commands, many times per command (task f25a35f9). One evaluation
+// reads each list once, and never gives a list another list's commands.
+describe("the commands of a word list within one evaluation", () => {
+  const word = (text: string): ShellWord => ({ text, quoted: false });
+  const [env, nice, ls, x] = ["env", "nice", "ls", "$x"].map(word);
+  const words = [env, nice, ls, x];
+
+  const withMemo = <T>(run: () => T): T => {
+    setEvaluationMemo({
+      parses: [0, 1, 2, 3].map(() => new Map()),
+      lines: new Map(),
+      commands: [0, 1].map(() => new Map()),
+      candidates: new WeakMap(),
+      variables: new Map(),
+      linePayloads: new Map(),
+      pastWalkCap: false,
+      payloads: { left: 1, text: 1 },
+    });
+    try {
+      return run();
+    } finally {
+      setEvaluationMemo(null);
+    }
+  };
+
+  it("are read once for the same words in a new list", () => {
+    withMemo(() => {
+      const first = commandCandidates(words);
+      expect(first.at(-1)?.name).toBe("ls");
+      expect(commandCandidates(words.filter(() => true))).toBe(first);
+    });
+  });
+
+  it.each([
+    ["another order", [env, ls, nice, x]],
+    ["fewer words", [env, nice, ls]],
+    ["more words", [env, nice, ls, x, x]],
+    // The same text, but a word bash expands.
+    [
+      "a word with the same text and other flags",
+      [
+        env,
+        nice,
+        ls,
+        { ...x, dynamic: true, refs: [{ at: 0, quoted: false }] },
+      ],
+    ],
+  ] as [string, ShellWord[]][])("are read again for %s", (_, other) => {
+    const alone = commandCandidates(other);
+    withMemo(() => {
+      expect(commandCandidates(words)).not.toEqual(alone);
+      expect(commandCandidates(other)).toEqual(alone);
+    });
   });
 });
 

@@ -314,14 +314,18 @@ describe("standalone Codex safety hook", () => {
     expect(evaluateCodexHookEnvelope(largePatch)).toEqual({});
   });
 
-  it("does not turn extreme valid agent content into a fault allow", () => {
-    const denyCommands = [
-      `${"( ".repeat(50_000)}rm -rf /${")".repeat(50_000)}`,
-      `${"true;".repeat(20_000)}rm -rf /`,
-      `${"`".repeat(5_000)}rm -rf /${"`".repeat(5_000)}`,
-      `${"x".repeat(256 * 1024)}; rm -rf /`,
-    ];
-    for (const command of denyCommands) {
+  // Each row looks for a fault, not for speed. A callback recursion with one
+  // level per command overflows near 16,000 levels (Bun 1.5), so the sizes stay above
+  // that, and a slow or loaded machine takes seconds for the longest row:
+  // the rows have a wide time budget (task f25a35f9).
+  it.each([
+    ["50,000 subshells", `${"( ".repeat(50_000)}rm -rf /${")".repeat(50_000)}`],
+    ["20,000 commands", `${"true;".repeat(20_000)}rm -rf /`],
+    ["5,000 backticks", `${"`".repeat(5_000)}rm -rf /${"`".repeat(5_000)}`],
+    ["a 256 KiB word", `${"x".repeat(256 * 1024)}; rm -rf /`],
+  ])(
+    "denies %s before a delete without a fault allow",
+    (_, command) => {
       const output = handleCodexHookInput(
         JSON.stringify(envelope("Bash", { command })),
       );
@@ -329,8 +333,11 @@ describe("standalone Codex safety hook", () => {
         hookSpecificOutput: { permissionDecision: "deny" },
       });
       expect(JSON.stringify(output)).not.toContain(SAFETY_WARNING);
-    }
+    },
+    20_000,
+  );
 
+  it("reads a tool input nested 10,000 deep without a fault", () => {
     const deepInput =
       '{"hook_event_name":"PreToolUse","cwd":"/tmp/probe","tool_name":"future_tool","tool_input":' +
       '{"nested":'.repeat(10_000) +
