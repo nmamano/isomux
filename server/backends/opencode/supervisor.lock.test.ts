@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterAll, afterEach, describe, expect, it } from "bun:test";
 import {
   chmod,
   mkdir,
@@ -230,7 +230,15 @@ await Bun.stdin.text();`,
 // foreground group), a closed terminal (SIGHUP) and a group SIGTERM reach it
 // too. A helper cut between the server's spawn and the record write left a
 // server that the stop helper did not know about.
-describe("an office stop during a server start", () => {
+// Each case waits out a slow health answer, so they run at the same time.
+describe.concurrent("an office stop during a server start", () => {
+  // Not root(): its cleanup follows each case, and the others still run.
+  const folders: string[] = [];
+  afterAll(async () => {
+    for (const path of folders)
+      await rm(path, { recursive: true, force: true });
+  });
+
   // Health answers this long after the launch, so the signal lands while the
   // helper waits for it.
   const HEALTH_DELAY_MS = 1_500;
@@ -265,7 +273,8 @@ await new Promise(() => {});
 
   for (const signal of signals)
     it(`${signal} to the office's group: the server that was starting does not outlive the office`, async () => {
-      const path = await root();
+      const path = await mkdtemp(join(tmpdir(), "isomux-opencode-lock-"));
+      folders.push(path);
       const { binary, launches } = await slowHealthBinary(path);
       const profileDir = join(path, "profile");
       // A fresh office process with the stop module and this supervisor, as

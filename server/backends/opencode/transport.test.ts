@@ -59,6 +59,13 @@ import {
 } from "../../../shared/i18n/log-message.ts";
 import { EFFORT_LEVELS } from "../../../shared/types.ts";
 import { expectRejection } from "../../test-support/expect-rejection.ts";
+import {
+  chunked,
+  editedTurn,
+  failingTurn,
+  terminalIndex,
+  withEmptyReasoning,
+} from "../../test-support/opencode-turn-edits.ts";
 
 // Isomux's own lines are messages each reader words (task c37a7365); these
 // checks read the English render.
@@ -74,7 +81,11 @@ afterEach(async () => {
 // Real time, bounded: the fake plays its frames on event-loop turns.
 async function until(condition: () => boolean, ms = 3_000): Promise<void> {
   const deadline = Date.now() + ms;
-  while (!condition() && Date.now() < deadline) await Bun.sleep(2);
+  while (!condition()) {
+    if (Date.now() >= deadline)
+      throw new Error(`the awaited condition did not come in ${ms} ms`);
+    await Bun.sleep(2);
+  }
 }
 
 function setup(
@@ -103,8 +114,15 @@ function setup(
     events.filter(
       (event): event is Completion => event.kind === "turn_completed",
     );
-  // One turn: its events, from send() to its turn_completed.
-  const turn = async (
+  // One turn: its events, from send() to its turn_completed. A case that ends
+  // with its turn open leaves the wait behind: its throw is then nobody's, and
+  // must not fail another test. An awaited turn still throws.
+  const turn = (...args: Parameters<typeof runTurn>) => {
+    const ended = runTurn(...args);
+    ended.catch(() => {});
+    return ended;
+  };
+  const runTurn = async (
     parts: { type: "text"; text: string }[] = [{ type: "text", text: "go" }],
     onEvent?: (event: NormalizedEvent) => void,
   ) => {
@@ -143,83 +161,9 @@ const approvals = (events: NormalizedEvent[]) =>
       e.kind === "approval_request",
   );
 
-// A recorded turn whose frames a test edits.
-function editedTurn(
-  name: string,
-  edit: (frames: Frame[]) => Frame[],
-  index = 0,
-  options: Omit<FakeTurn, "frames" | "session"> = {},
-): FakeTurn {
-  const recorded = fixtureTurn(name, index, options);
-  return { ...recorded, frames: edit(recorded.frames) };
-}
-
 // The turn's streamed parts, in the order they reached the chat.
 const parts = (events: NormalizedEvent[]) =>
   events.filter((e) => e.kind === "thinking" || e.kind === "assistant_text");
-
-const DELTAS = new Set(["session.text.delta", "session.reasoning.delta"]);
-// Each text and reasoning delta cut into deltas of `size` characters, as
-// 2.1.4 streams a real model's answer.
-function chunked(frames: Frame[], size = 3): Frame[] {
-  return frames.flatMap((frame) => {
-    if (!DELTAS.has(frame.type)) return [frame];
-    const delta = String(frame.data.delta);
-    const out: Frame[] = [];
-    for (let at = 0; at < delta.length; at += size)
-      out.push({
-        ...frame,
-        data: { ...frame.data, delta: delta.slice(at, at + size) },
-      });
-    return out;
-  });
-}
-
-// A second reasoning part with no text after the first one ends, as a model
-// that keeps its reasoning to itself streams it.
-function withEmptyReasoning(frames: Frame[]): Frame[] {
-  const ended = frames.findIndex((f) => f.type === "session.reasoning.ended");
-  const started = frames.find((f) => f.type === "session.reasoning.started")!;
-  const part = (type: string, offset: number, data = {}): Frame => ({
-    ...frames[ended],
-    id: `${frames[ended].id}_empty_${offset}`,
-    type,
-    created: frames[ended].created! + offset,
-    data: { ...started.data, ordinal: 1, ...data },
-  });
-  return [
-    ...frames.slice(0, ended + 1),
-    part("session.reasoning.started", 1),
-    part("session.reasoning.ended", 3, { text: "" }),
-    ...frames.slice(ended + 1),
-  ];
-}
-
-const terminalIndex = (frames: Frame[]) =>
-  frames.findIndex(
-    (frame) =>
-      frame.type.startsWith("session.execution.") &&
-      frame.type !== "session.execution.started",
-  );
-
-// A turn that ends with this failure instead of its recorded end.
-function failingTurn(error: Record<string, unknown>): FakeTurn {
-  return editedTurn("text-reasoning", (frames) => {
-    const session = frames.find((f) => f.type === "session.inbox.enqueued")!
-      .data.sessionID;
-    const delivered = frames.findIndex(
-      (frame) => frame.type === "session.inbox.delivered",
-    );
-    return [
-      ...frames.slice(0, delivered + 1),
-      {
-        type: "session.execution.failed",
-        created: frames[delivered].created! + 10,
-        data: { sessionID: session, error },
-      },
-    ];
-  });
-}
 
 describe("OpenCode 2 turn requests", () => {
   it("checks the plugin, sets the instructions, selects the model and sends the prompt, in that order, on every turn", async () => {
@@ -1003,7 +947,8 @@ describe("OpenCode 2 session settings", () => {
     });
     expect(checks(), "another folder").toBe(2);
     serverKey = "server-2";
-    await h.turn();
+    h.fake.queue(fixtureTurn("text-reasoning"));
+    expect((await h.turn()).end).toMatchObject({ status: "completed" });
     // MUTANT: one check per process of Isomux, so a server started later
     // with a dropped top layer runs turns.
     expect(checks(), "a new server").toBe(3);

@@ -195,11 +195,23 @@ const STOPPED = "STOPPED-THE-RUNNER";
 const STALL_FILE = `import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 test("stops the runner", async () => {
-  // Starts the stall well after a fast file's process has ended.
-  await Bun.sleep(3000);
   const parent = readFileSync(\`/proc/\${process.ppid}/cmdline\`, "utf8");
   if (!parent.includes("test-shards.ts"))
     throw new Error("the parent is not the runner: " + parent);
+  // Starts the stall after the fast files' processes have ended: this one is
+  // the runner's only child for half a second, some ticks of its stall watch.
+  const ended = () => {
+    const children = readFileSync(
+      \`/proc/\${process.ppid}/task/\${process.ppid}/children\`, "utf8");
+    return children.trim() === String(process.pid);
+  };
+  const deadline = performance.now() + 10_000;
+  for (let since = performance.now(); performance.now() - since < 500; ) {
+    if (!ended()) since = performance.now();
+    if (performance.now() > deadline)
+      throw new Error("the fast files did not end");
+    await Bun.sleep(20);
+  }
   process.kill(process.ppid, "SIGSTOP");
   try {
     Bun.sleepSync(2500);

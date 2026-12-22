@@ -110,7 +110,7 @@ describe("waiting for the box's own package work", () => {
   test("a held dpkg-style lock is seen as busy, and times out rather than lying", async () => {
     const holder = holdPosixLock();
     await waitForLock(holder);
-    const r = await runWait(2);
+    const r = await runWait(1);
     holder.kill();
     await holder.exited;
     expect(r.code).not.toBe(0);

@@ -871,23 +871,24 @@ test("office restarts back off, cap, reset after a stable run, and log each exit
   await closeDaemon();
   const starts = join(root, "office-starts");
   const exits = join(root, "office-exits");
+  // Run 4 is the stable one. The monotonic clock is one for every process.
   writeFileSync(
     join(root, "office.py"),
     `
 import sys, time
-with open(${JSON.stringify(starts)}, "a") as f: f.write(f"{time.time()}\\n")
+with open(${JSON.stringify(starts)}, "a") as f: f.write(f"{time.monotonic()}\\n")
 count = sum(1 for _ in open(${JSON.stringify(starts)}))
 print("office-canary-output", flush=True)
-if count == 4: time.sleep(2.5)
-with open(${JSON.stringify(exits)}, "a") as f: f.write(f"{time.time()}\\n")
+if count == 4: time.sleep(1.2)
+with open(${JSON.stringify(exits)}, "a") as f: f.write(f"{time.monotonic()}\\n")
 sys.exit(3)
 `,
   );
   await boot(["python3", join(root, "office.py")], "pipe", {
     patch: {
-      OFFICE_BACKOFF_START: 0.5,
-      OFFICE_BACKOFF_MAX: 1,
-      OFFICE_STABLE_RUN: 2,
+      OFFICE_BACKOFF_START: 0.15,
+      OFFICE_BACKOFF_MAX: 0.3,
+      OFFICE_STABLE_RUN: 1,
     },
   });
   const read = (file: string) => {
@@ -904,16 +905,22 @@ sys.exit(3)
   );
   const started = read(starts);
   const exited = read(exits);
-  // delay[k]: from the end of run k to the start of run k + 1.
-  const delay = [0, 1, 2, 3].map((k) => started[k + 1] - exited[k]);
-  expect(delay[1]).toBeGreaterThan(delay[0] + 0.25); // 0.5 -> 1
-  expect(delay[2]).toBeLessThan(delay[1] + 0.5); // capped at 1, not 2
-  expect(delay[3]).toBeLessThan(delay[2] - 0.25); // reset after a 2.5 s run
   await closeDaemon();
   expect(containerStdout).toContain("office-canary-output");
-  const lines = containerStderr.trim().split("\n");
-  expect(lines.length).toBeGreaterThanOrEqual(4);
   expect(containerStderr).not.toContain("office-canary-output");
+  // One line per exit, with the wait the supervisor chose: double, capped,
+  // and back to the start after the stable run.
+  const logged = containerStderr
+    .trim()
+    .split("\n")
+    .map((line) => Number(/([\d.]+) s$/.exec(line)?.[1]));
+  expect(logged.slice(0, 4), containerStderr).toEqual([0.15, 0.3, 0.3, 0.15]);
+  // Each start waited at least that long after the exit before it. A loaded
+  // box makes a wait longer, never shorter.
+  for (const k of [0, 1, 2, 3])
+    expect(started[k + 1] - exited[k], `start ${k + 2}`).toBeGreaterThanOrEqual(
+      logged[k],
+    );
 }, 40_000);
 
 test("office output is drained as fast as the office writes it", async () => {

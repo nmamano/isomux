@@ -1,4 +1,12 @@
-import { afterAll, afterEach, describe, expect, it, spyOn } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  spyOn,
+} from "bun:test";
 import {
   chmod,
   link,
@@ -72,6 +80,12 @@ import {
 } from "../../test-support/secret-env-fixture.ts";
 import { OPENCODE_CLI_VERSION } from "./runtime.ts";
 import { makeHealthOnlyBinary } from "../../test-support/opencode-fake-binary.ts";
+import {
+  alive,
+  childEnvironment,
+  expectChildEnvironment,
+  manualIdleScheduler,
+} from "../../test-support/opencode-server-process.ts";
 
 // Opt-in live tier (bun run test:opencode), same switch as adapter.test.ts.
 const LIVE = process.env.ISOMUX_TEST_OPENCODE === "1";
@@ -97,28 +111,6 @@ function pluginEntries(top: { plugins?: unknown }): unknown[] {
       ? fileURLToPath(entry)
       : entry,
   );
-}
-
-async function childEnvironment(pid: number): Promise<Map<string, string>> {
-  const entries = (await readFile(`/proc/${pid}/environ`))
-    .toString()
-    .split("\0");
-  return new Map(
-    entries.filter(Boolean).map((entry) => {
-      const separator = entry.indexOf("=");
-      return [entry.slice(0, separator), entry.slice(separator + 1)] as const;
-    }),
-  );
-}
-
-async function expectChildEnvironment(
-  pid: number,
-  expected: Record<string, string | undefined>,
-): Promise<void> {
-  const actual = await childEnvironment(pid);
-  for (const [name, value] of Object.entries(expected)) {
-    expect(actual.get(name) === value, `child environment: ${name}`).toBe(true);
-  }
 }
 
 afterEach(async () => {
@@ -218,7 +210,7 @@ function gateConfig(
 
 // The stop's wait after the SIGTERM in the kill cases, which are not about
 // its length (3 s in the office).
-const STOP_GRACE_MS = 1000;
+const STOP_GRACE_MS = 700;
 
 function makeSupervisor(
   path: string,
@@ -244,46 +236,6 @@ function makeSupervisor(
   });
   supervisors.push(supervisor);
   return supervisor;
-}
-
-function manualIdleScheduler() {
-  let callback: (() => void | Promise<void>) | null = null;
-  return {
-    scheduler: {
-      setTimeout(next: () => void) {
-        callback = next;
-        return 1 as unknown as ReturnType<typeof setTimeout>;
-      },
-      clearTimeout() {
-        callback = null;
-      },
-    },
-    isScheduled: () => callback !== null,
-    async fire() {
-      const scheduled = callback;
-      callback = null;
-      if (!scheduled) throw new Error("idle shutdown is not scheduled");
-      await scheduled();
-    },
-  };
-}
-
-// A process runs while any of its threads does: its main thread can be a
-// zombie while another thread still runs.
-function alive(pid: number): boolean {
-  try {
-    return readdirSync(`/proc/${pid}/task`).some((tid) => {
-      try {
-        const stat = readFileSync(`/proc/${pid}/task/${tid}/stat`, "utf8");
-        const state = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0];
-        return state !== "Z" && state !== "X";
-      } catch {
-        return false;
-      }
-    });
-  } catch {
-    return false;
-  }
 }
 
 describe("OpenCode shared server supervisor", () => {
@@ -1964,7 +1916,7 @@ describe("OpenCode shared server supervisor", () => {
       // gives a second start time to reach the host.
       async secondCaller(calls: () => number, count: number) {
         while (calls() < count) await Bun.sleep(5);
-        const deadline = Date.now() + 500;
+        const deadline = Date.now() + 200;
         while (held.length < 2 && Date.now() < deadline) await Bun.sleep(5);
       },
       // Runs the held starts one at a time, the last one first: a later start
@@ -1985,10 +1937,38 @@ describe("OpenCode shared server supervisor", () => {
     return (await readFile(marker, "utf8")).split("\n").filter(Boolean).length;
   }
 
-  async function dies(pid: number, ms = 5000): Promise<boolean> {
-    const deadline = Date.now() + ms;
+  async function dies(pid: number): Promise<boolean> {
+    const deadline = Date.now() + 5000;
     while (alive(pid) && Date.now() < deadline) await Bun.sleep(25);
     return !alive(pid);
+  }
+
+  // The server stops of this describe that are under way at the agent host.
+  let stopsRunning = 0;
+  let restoreRun = () => {};
+  beforeAll(() => {
+    const run = localAgentHost.run;
+    const spy = spyOn(localAgentHost, "run").mockImplementation(
+      async (argv, options) => {
+        const stop = options?.env?.OPENCODE_SERVER_ACTION === "stop";
+        if (stop) stopsRunning++;
+        try {
+          return await run(argv, options);
+        } finally {
+          if (stop) stopsRunning--;
+        }
+      },
+    );
+    restoreRun = () => spy.mockRestore();
+  });
+  afterAll(() => restoreRun());
+
+  // Whether what just happened leaves the server up. A wrong stop reaches the
+  // host a few file calls after the event and takes much longer than this
+  // wait to end, so there is no need to wait for a process to die.
+  async function staysUp(pid: number): Promise<boolean> {
+    await Bun.sleep(100);
+    return stopsRunning === 0 && alive(pid);
   }
 
   // Holds each server start or stop at the agent host while its kind is
@@ -2569,7 +2549,7 @@ describe("OpenCode shared server supervisor", () => {
   it("keeps the server for a model list in flight when the last turn ends, and replaces it after", async () => {
     const path = await root();
     const { supervisor, long, priorPid } = await pendingReplacement(path, {
-      providerDelayMs: 1500,
+      providerDelayMs: 800,
     });
     const list = discoverOpenCodeModels(supervisor, path).then(
       (models) => models,
@@ -2588,9 +2568,7 @@ describe("OpenCode shared server supervisor", () => {
     // A new session: acquire, then POST /session, then beginTurn.
     const next = await supervisor.acquire();
     long.endTurn();
-    expect(await dies(priorPid, 1000), "the acquire's hold keeps it").toBe(
-      false,
-    );
+    expect(await staysUp(priorPid), "the acquire's hold keeps it").toBe(true);
     // The server is idle now: the turn replaces it before it counts.
     await next.beginTurn();
     expect(next.pid).not.toBe(priorPid);
@@ -2640,7 +2618,7 @@ describe("OpenCode shared server supervisor", () => {
     const entered = next.beginTurn();
     while (!gated) await Bun.sleep(5);
     long.endTurn();
-    expect(await dies(priorPid, 1000), "the entry's hold keeps it").toBe(false);
+    expect(await staysUp(priorPid), "the entry's hold keeps it").toBe(true);
     open();
     await entered;
     expect(next.pid).not.toBe(priorPid);
@@ -2727,8 +2705,8 @@ describe("OpenCode shared server supervisor", () => {
     // No "previous settings" notice: the member's settings did not change,
     // and the /reload-plugins reply already says the reload waits.
     expect(long.replacementPending).toBe(false);
-    expect(await dies(priorPid, 500), "the running turn keeps its server").toBe(
-      false,
+    expect(await staysUp(priorPid), "the running turn keeps its server").toBe(
+      true,
     );
     const during = await supervisor.acquire();
     await during.beginTurn();
@@ -2739,7 +2717,7 @@ describe("OpenCode shared server supervisor", () => {
     expect(await launches(launchMarker)).toBe(1);
 
     during.endTurn();
-    expect(await dies(priorPid, 500), "another turn still runs").toBe(false);
+    expect(await staysUp(priorPid), "another turn still runs").toBe(true);
     long.endTurn();
     expect(await dies(priorPid), "the last turn's end replaces it").toBe(true);
     const after = await supervisor.acquire();
@@ -2768,7 +2746,7 @@ describe("OpenCode shared server supervisor", () => {
     const priorPid = held.pid;
     expect(await supervisor.requestReload()).toBe("pending");
     expect(held.replacementPending).toBe(false);
-    expect(await dies(priorPid, 500), "the hold keeps the server").toBe(false);
+    expect(await staysUp(priorPid), "the hold keeps the server").toBe(true);
     held.settle();
     expect(await dies(priorPid), "the hold's end replaces it").toBe(true);
     held.release();
@@ -2881,7 +2859,7 @@ describe("OpenCode shared server supervisor", () => {
     await expectChildEnvironment(startedPid, { S4_ENV_CANARY: "after" });
     entering.endTurn();
     long.endTurn();
-    expect(await dies(startedPid, 1000), "no second replacement").toBe(false);
+    expect(await staysUp(startedPid), "no second replacement").toBe(true);
     expect(long.pid).toBe(startedPid);
     entering.release();
     long.release();
@@ -3009,7 +2987,7 @@ describe("OpenCode shared server supervisor", () => {
       await starts.secondCaller(() => ensures, 2);
       await starts.releaseLastFirst();
       const next = await acquiring;
-      expect(await dies(heldPid, 500), "the held server stays").toBe(false);
+      expect(await staysUp(heldPid), "the held server stays").toBe(true);
       expect(next.pid).toBe(heldPid);
       await expectChildEnvironment(heldPid, { S4_ENV_CANARY: "after" });
       expect(next.replacementPending).toBe(true);
@@ -3051,7 +3029,7 @@ describe("OpenCode shared server supervisor", () => {
       await starts.releaseLastFirst();
       await entering;
       const turnPid = long.pid;
-      expect(await dies(turnPid, 500), "the turn's server stays").toBe(false);
+      expect(await staysUp(turnPid), "the turn's server stays").toBe(true);
       await expectChildEnvironment(turnPid, { S4_ENV_CANARY: "third" });
       expect(long.replacementPending).toBe(false);
       long.endTurn();
@@ -3105,7 +3083,7 @@ describe("OpenCode shared server supervisor", () => {
       expect(second.replacementPending).toBe(true);
       // The pending replacement runs once both holds end.
       first.settle();
-      expect(await dies(secondPid, 500), "the first hold keeps it").toBe(false);
+      expect(await staysUp(secondPid), "the first hold keeps it").toBe(true);
       second.settle();
       expect(await dies(secondPid), "replaced once no hold is left").toBe(true);
       const deadline = Date.now() + 5000;
@@ -4175,7 +4153,6 @@ const { spawn } = await import("node:child_process");
 const tool = spawn("sh", ["-c", "dd if=/dev/zero bs=${blockMb}M count=2 status=none | sleep 30"], { stdio: "ignore", detached: true });
 appendFileSync(${JSON.stringify(children)}, tool.pid + "\\n");`,
     );
-    // The kill follows the SIGTERM by 1 s here (3 s in the office).
     const supervisor = makeSupervisor(
       path,
       undefined,
@@ -4251,8 +4228,8 @@ appendFileSync(${JSON.stringify(children)}, tool.pid + "\\n");`,
       const padded = join(path, "padded");
       const padding = 200;
       const marker = `0.000${process.pid}${Date.now() % 1_000_000}`;
-      // From 0.5 s on: about 0.5 s before the kill, which follows the
-      // SIGTERM by 1 s here (STOP_GRACE_MS).
+      // From 0.2 s on: about 0.5 s before the kill, which follows the
+      // SIGTERM by STOP_GRACE_MS.
       const churn = `setTimeout(() => {
   const live = [];
   (function next() {
@@ -4262,7 +4239,7 @@ appendFileSync(${JSON.stringify(children)}, tool.pid + "\\n");`,
     if (live.length > 3) live.shift().kill("SIGKILL");
     setImmediate(next);
   })();
-}, 500);`;
+}, 200);`;
       const tool = `const { spawn } = require("node:child_process");
 const { appendFileSync } = require("node:fs");
 process.on("SIGTERM", () => {});
@@ -4694,7 +4671,9 @@ globalThis.migrationStatus = () => {
 });
 
 describe("OpenCode shared server under load and loss", () => {
-  it("adopts a busy server instead of stopping it when another session acquires", async () => {
+  // The two cases on a frozen server each wait out one health probe (2 s), so
+  // their runs go at the same time. Each case reads its own.
+  async function acquireOnFrozen() {
     const path = await root();
     const { binary } = await makeHealthOnlyBinary(path);
     const supervisor = makeSupervisor(
@@ -4707,18 +4686,17 @@ describe("OpenCode shared server under load and loss", () => {
     const first = await supervisor.acquire();
     const busy = await freezeBusy(supervisor);
     try {
-      expect(busy.stopped, "the server cannot answer").toBe(true);
       const second = await supervisor.acquire();
-      expect(second.pid).toBe(busy.pid);
-      expect(alive(busy.pid)).toBe(true);
+      const seen = { pid: second.pid, alive: alive(busy.pid) };
       second.release();
+      return { busy, seen };
     } finally {
       busy.thaw();
+      first.release();
     }
-    first.release();
-  }, 20_000);
+  }
 
-  it("begins a turn on a busy server without starting the helper", async () => {
+  async function turnOnFrozen() {
     const path = await root();
     const { binary } = await makeHealthOnlyBinary(path);
     let ensures = 0;
@@ -4733,16 +4711,37 @@ describe("OpenCode shared server under load and loss", () => {
     const lease = await supervisor.acquire();
     const busy = await freezeBusy(supervisor);
     try {
-      expect(busy.stopped, "the server cannot answer").toBe(true);
       await lease.beginTurn();
-      expect(ensures).toBe(1);
-      expect(lease.pid).toBe(busy.pid);
-      expect(alive(busy.pid)).toBe(true);
+      const seen = { ensures, pid: lease.pid, alive: alive(busy.pid) };
+      lease.endTurn();
+      return { busy, seen };
     } finally {
       busy.thaw();
+      lease.release();
     }
-    lease.endTurn();
-    lease.release();
+  }
+
+  async function runBothOnFrozen() {
+    const [acquired, turned] = await Promise.all([
+      acquireOnFrozen(),
+      turnOnFrozen(),
+    ]);
+    return { acquired, turned };
+  }
+  let frozen: ReturnType<typeof runBothOnFrozen> | undefined;
+  const onFrozen = () => (frozen ??= runBothOnFrozen());
+
+  it("adopts a busy server instead of stopping it when another session acquires", async () => {
+    const { busy, seen } = (await onFrozen()).acquired;
+    expect(busy.stopped, "the server cannot answer").toBe(true);
+    expect(seen).toEqual({ pid: busy.pid, alive: true });
+  }, 20_000);
+
+  it("begins a turn on a busy server without starting the helper", async () => {
+    const { busy, seen } = (await onFrozen()).turned;
+    expect(busy.stopped, "the server cannot answer").toBe(true);
+    // The one ensure is the first acquire's.
+    expect(seen).toEqual({ ensures: 1, pid: busy.pid, alive: true });
   }, 20_000);
 
   it("replaces a server marked after a prompt at the next turn entry, even with another turn active", async () => {

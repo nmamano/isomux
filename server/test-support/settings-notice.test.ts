@@ -997,17 +997,23 @@ describe("settings notice: a cut tool call", () => {
       // As the engine does: the abort ends the turn, so after it no turn and
       // no call is open. Only a read taken before the abort sees them.
       const s = session(srv, id);
+      let turnEnded = false;
       s.abort = async () => {
         s.abortCount++;
         s.completeTurn({ status: "interrupted" });
         await waitUntil(
-          () => agentOf(srv, id).state === "waiting_for_response",
+          () =>
+            !["thinking", "tool_executing"].includes(agentOf(srv, id).state),
           "aborted turn ended",
         );
+        turnEnded = true;
       };
 
       await setAccess(srv, id, "standard", owner);
       expect(s.abortCount).toBe(1);
+      // The office swallows a rejected abort, so a wait that expired shows
+      // only here.
+      expect(turnEnded, "the abort ended the turn").toBe(true);
       await turn(srv, id, "after-codex-access");
 
       expect(noticeSentWith(srv, id, "after-codex-access")).toBe(

@@ -125,6 +125,7 @@ function macResolver(
   const scan = (pids: number[], windowId: number) =>
     new Promise<WindowRecord | undefined>((resolve) => {
       let left = pids.length;
+      if (left === 0) return resolve(undefined);
       const timer = setTimeout(() => resolve(undefined), scanMs);
       const done = (record: WindowRecord | undefined) => {
         left--;
@@ -133,7 +134,6 @@ function macResolver(
           resolve(record);
         }
       };
-      if (!left) done(undefined);
       for (const pid of pids)
         popupIn(pid, windowId).then(done, () => done(undefined));
     });

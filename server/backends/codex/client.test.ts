@@ -17,7 +17,7 @@ import {
 } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { CODEX_KILL_GRACE_MS, JsonRpcLiteClient } from "./client.ts";
+import { JsonRpcLiteClient, setCodexKillGraceMsForTests } from "./client.ts";
 import {
   officeAgentHost,
   localAgentHost,
@@ -34,7 +34,12 @@ import { setVendorReach, vendorReach, type Reach } from "../vendor-reach.ts";
 
 const tmpDirs: string[] = [];
 
+// The grace of the two cases that wait it out: long enough to see that the
+// native outlives its launcher. client-stop.test.ts runs the office's own (2 s).
+const SHORT_GRACE_MS = 800;
+
 afterEach(() => {
+  setCodexKillGraceMsForTests(null);
   for (const d of tmpDirs.splice(0)) {
     try {
       rmSync(d, { recursive: true, force: true });
@@ -272,6 +277,7 @@ describe("JsonRpcLiteClient.close - real process reaping", () => {
   }
 
   it("SIGKILL-escalates a SIGTERM-ignoring child AND reaps the native grandchild", async () => {
+    setCodexKillGraceMsForTests(SHORT_GRACE_MS);
     const { client, pidFile } = makeClient(["ignore"]);
     await client.start();
     const launcherPid = client.pid();
@@ -296,6 +302,7 @@ describe("JsonRpcLiteClient.close - real process reaping", () => {
   // Task 14e12aa8: the launcher dies on SIGTERM at once, and its exit must
   // not cancel the SIGKILL that ends a native still shutting down (or hung).
   it("SIGKILLs the native grandchild after the grace when only the launcher dies on SIGTERM", async () => {
+    setCodexKillGraceMsForTests(SHORT_GRACE_MS);
     const { client, pidFile } = makeClient(["ignore-native"]);
     await client.start();
     const launcherPid = client.pid()!;
@@ -307,7 +314,7 @@ describe("JsonRpcLiteClient.close - real process reaping", () => {
       const grandchildOutlivedLauncher = isAlive(grandchildPid);
       const grandchildGone = await waitFor(
         () => !isAlive(grandchildPid),
-        CODEX_KILL_GRACE_MS + 2000,
+        SHORT_GRACE_MS + 2000,
       );
       expect({
         launcherGone,

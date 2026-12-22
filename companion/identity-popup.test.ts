@@ -57,7 +57,11 @@ const popup = (over: Partial<Rec> = {}): Rec => ({
   ...over,
 });
 
-function setup(perPid: Record<number, PidAnswer>, scanMs?: number) {
+function setup(
+  perPid: Record<number, PidAnswer>,
+  scanMs?: number,
+  windows: Rec[] = [finderMain, chromeMain],
+) {
   // Every list_windows the resolver made: pid undefined is the layer-0
   // list of every app.
   const calls: { pid?: number; timeoutMs?: number }[] = [];
@@ -65,7 +69,7 @@ function setup(perPid: Record<number, PidAnswer>, scanMs?: number) {
     platform: "darwin",
     listWindows: (pid?: number, timeoutMs?: number) => {
       calls.push({ pid, timeoutMs });
-      if (pid === undefined) return Promise.resolve([finderMain, chromeMain]);
+      if (pid === undefined) return Promise.resolve(windows);
       const answer = perPid[pid] ?? [];
       if (answer === "hang") return new Promise<Rec[]>(() => {});
       if (answer === "fail") return Promise.reject(new Error("driver down"));
@@ -170,4 +174,17 @@ test("the pid a popup was found under is asked first next time, and is only a hi
   t.calls.length = 0;
   expect(await within(t.resolver.resolveWindow(POPUP))).toBeNull();
   expect(t.perPidCalls().some((c) => c.pid === FINDER)).toBe(true);
+});
+
+// Task ec5e6063: a scan with no pid to ask waited out its whole budget.
+test("a scan with no app left to ask answers at once, not at the end of its budget", async () => {
+  const offScreen = { ...chromeMain, is_on_screen: false };
+  const none = setup({}, 60_000, [offScreen]);
+  expect(await within(none.resolver.resolveWindow(POPUP))).toBeNull();
+  expect(none.perPidCalls()).toEqual([]);
+  // The hint pid is the only app, and it no longer lists the popup.
+  const only = setup({ [CHROME]: [popup()] }, 60_000, [chromeMain]);
+  expect((await only.resolver.resolveWindow(POPUP))?.pid).toBe(CHROME);
+  only.perPid[CHROME] = [chromeMain];
+  expect(await within(only.resolver.resolveWindow(POPUP))).toBeNull();
 });

@@ -63,16 +63,23 @@ let table: string; // "version arch sha256" lines the test's bun_sha256 reads
 let link: string;
 let dir: string;
 
-beforeEach(() => {
-  base = mkdtempSync(join(tmpdir(), "isomux-install-bun-test-"));
+// Points the paths above at a box's folder.
+function enterBox(path: string) {
+  base = path;
   dl = join(base, "dl");
   table = join(base, "table");
   link = join(base, "bin", "bun");
   dir = join(base, "lib", "bun");
+}
+
+function newBox() {
+  enterBox(mkdtempSync(join(tmpdir(), "isomux-install-bun-test-")));
   mkdirSync(dl);
   mkdirSync(join(base, "bin"));
   writeFileSync(table, "");
-});
+}
+
+beforeEach(newBox);
 
 afterEach(() => {
   rmSync(base, { recursive: true, force: true });
@@ -457,7 +464,6 @@ describe("install.sh converge_bun: a failed install changes nothing the service 
 describe("install.sh converge_bun: GitHub does not answer", () => {
   let stubDir: string;
   let stub: GithubStub;
-  let cases = 0;
   const zipUrl = `${RELEASES}/bun-v9.9.1/bun-linux-x64.zip`;
   const githubDown = spawnSync(
     "bash",
@@ -470,52 +476,76 @@ describe("install.sh converge_bun: GitHub does not answer", () => {
     stub = await startGithubStub(stubDir);
   });
 
+  const boxes: string[] = [];
   afterAll(() => {
     stub.stop();
-    rmSync(stubDir, { recursive: true, force: true });
+    for (const path of [stubDir, ...boxes])
+      rmSync(path, { recursive: true, force: true });
   });
 
-  beforeEach(() => {
-    writeFakeBun(link, "9.9.0");
-    publishZip({ version: "9.9.1" });
-  });
+  // A box with Bun 9.9.0 whose download of 9.9.1 fails `failures` times first.
+  // The caller's paths stay at its own box.
+  function converge(id: string, failures: number) {
+    const own = base;
+    newBox();
+    const box = base;
+    boxes.push(box);
+    try {
+      writeFakeBun(link, "9.9.0");
+      publishZip({ version: "9.9.1" });
+      const before = ino(link);
+      const calls = join(box, "calls");
+      stub.plan(id, zipUrl, {
+        failures,
+        body: readFileSync(join(dl, "bun-v9.9.1", "bun-linux-x64.zip")),
+      });
+      return runConvergeFromStub(
+        { version: "9.9.1" },
+        stub.env(id, calls),
+      ).then((r) => ({ ...r, box, before, calls }));
+    } finally {
+      enterBox(own);
+    }
+  }
+
+  // Each run waits out five pauses of 1 s, so the two run at the same time.
+  let runs: Promise<Awaited<ReturnType<typeof converge>>[]> | undefined;
+  const bothRuns = () =>
+    (runs ??= Promise.all([
+      converge("recovers", 5),
+      converge("stays-down", 1_000),
+    ]));
+
+  // beforeEach made this case a box of its own: remove it, then look at the
+  // run's box.
+  function look(box: string) {
+    rmSync(base, { recursive: true, force: true });
+    enterBox(box);
+  }
 
   it("switches to the new Bun after five 504s on its download", async () => {
-    const id = `c${++cases}`;
-    const calls = join(base, "calls");
-    stub.plan(id, zipUrl, {
-      failures: 5,
-      body: readFileSync(join(dl, "bun-v9.9.1", "bun-linux-x64.zip")),
-    });
-    const r = await runConvergeFromStub(
-      { version: "9.9.1" },
-      stub.env(id, calls),
-    );
+    const [r] = await bothRuns();
+    look(r.box);
     expect({ code: r.code, out: r.out }).toEqual({
       code: 0,
       out: expect.any(String),
     });
     expectRegularLinkAt("9.9.1");
-    expect(stub.hits(id, zipUrl)).toBe(6);
-    const made = callsFor(readFileSync(calls, "utf8"), zipUrl);
+    expect(stub.hits("recovers", zipUrl)).toBe(6);
+    const made = callsFor(readFileSync(r.calls, "utf8"), zipUrl);
     expect(made).toHaveLength(1);
     // Minutes of retries, not seconds.
     expect(retryWaitSeconds(made[0]!)).toBeGreaterThanOrEqual(90);
   }, 20_000);
 
   it("after six tries changes nothing and says GitHub did not answer", async () => {
-    const id = `c${++cases}`;
-    stub.plan(id, zipUrl, { failures: 1_000 });
-    const before = ino(link);
-    const r = await runConvergeFromStub(
-      { version: "9.9.1" },
-      stub.env(id, join(base, "calls")),
-    );
+    const [, r] = await bothRuns();
+    look(r.box);
     expect(r.code).not.toBe(0);
-    expectUntouched(before, "9.9.0", "9.9.1");
+    expectUntouched(r.before, "9.9.0", "9.9.1");
     expect(githubDown.length).toBeGreaterThan(0);
     expect(r.out).toContain(githubDown);
-    expect(stub.hits(id, zipUrl)).toBe(6);
+    expect(stub.hits("stays-down", zipUrl)).toBe(6);
   }, 20_000);
 });
 

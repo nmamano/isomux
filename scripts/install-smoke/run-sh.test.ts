@@ -1,7 +1,14 @@
 // run.sh's Kubernetes cleanup deletes the fixed-name k3d cluster only when
 // this run created it. Driven with PATH stubs for docker, k3d and kubectl, so
 // no image is built and no cluster is touched.
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "bun:test";
 import {
   chmodSync,
   existsSync,
@@ -19,10 +26,9 @@ import { FREE_LIMIT_NOT_CHECKED } from "./check.ts";
 
 const RUN_SH = join(import.meta.dir, "run.sh");
 const GIT = Bun.which("git")!;
-let base: string;
-
-beforeEach(() => {
-  base = mkdtempSync(join(tmpdir(), "isomux-smoke-run-"));
+// The stubs, logs and records of one case, in a new folder.
+function makeBase(): string {
+  const base = mkdtempSync(join(tmpdir(), "isomux-smoke-run-"));
   const stub = (name: string, body: string) => {
     writeFileSync(
       join(base, name),
@@ -115,9 +121,18 @@ echo "2000000 bytes in 0.5s from 192.0.2.1: \${@: -1}"`,
     "kubectl",
     `[[ $STUB_MODE == checks-fail || $STUB_MODE == free-limit || $STUB_MODE == passes ]]`,
   );
-});
+  return base;
+}
 
-afterEach(() => rmSync(base, { recursive: true, force: true }));
+// The folder of the running case. Each describe asks for it, except the one
+// whose cases run at the same time.
+let base: string;
+function freshBasePerCase() {
+  beforeEach(() => {
+    base = makeBase();
+  });
+  afterEach(() => rmSync(base, { recursive: true, force: true }));
+}
 
 async function run(
   mode: string,
@@ -153,6 +168,8 @@ async function run(
 }
 
 describe("run.sh kubernetes cleanup", () => {
+  freshBasePerCase();
+
   it("does not delete a cluster when the image build fails before the cluster step", async () => {
     const r = await run("build-fails");
     expect(r.code).not.toBe(0);
@@ -186,6 +203,8 @@ describe("run.sh kubernetes cleanup", () => {
 // no summary file, so run.sh copies its not-checked line to the job summary.
 // Every path's checks are the office-checks step.
 describe("run.sh job summary", () => {
+  freshBasePerCase();
+
   const summary = () => {
     const file = join(base, "summary.md");
     return existsSync(file) ? readFileSync(file, "utf8") : "";
@@ -209,6 +228,8 @@ describe("run.sh job summary", () => {
 // process tree. CI sets SMOKE_DOCKER_LABEL so that scripts/ci-remote.sh can
 // remove what is left; a run started by hand sets nothing and is never swept.
 describe("run.sh Docker label", () => {
+  freshBasePerCase();
+
   // The calls that make a Docker resource.
   const creates = (calls: string) =>
     calls
@@ -242,6 +263,8 @@ describe("run.sh Docker label", () => {
 // CI's stage ceiling reports the stage log's last line. A stalled step must
 // be named there, so run.sh says which step it starts before it ends.
 describe("run.sh step progress", () => {
+  freshBasePerCase();
+
   it("names a step while the step still runs", async () => {
     const child = Bun.spawn(["bash", RUN_SH, "installer"], {
       env: {
@@ -341,6 +364,8 @@ fi
 // the key; a cached layer keeps the order of the build that made it, so the
 // box gets this run's order before the installer's apt runs.
 describe("run.sh Ubuntu archive probe", () => {
+  freshBasePerCase();
+
   const lines = (calls: string) => calls.split("\n");
   const builds = (calls: string) =>
     lines(calls).filter((l) => l.startsWith("docker build "));
@@ -406,6 +431,8 @@ describe("run.sh Ubuntu archive probe", () => {
 // apt-mirrors.sh on a copy of the ubuntu:24.04 sources: both archive hosts
 // become mirror lists, in the order asked, and nothing else changes.
 describe("apt-mirrors.sh", () => {
+  freshBasePerCase();
+
   const SOURCES = [
     "Types: deb",
     "URIs: http://archive.ubuntu.com/ubuntu/",
@@ -626,6 +653,8 @@ exit 0
 // and a pass on the second try leaves one line in run.sh's own output, the
 // only place a green CI run keeps it.
 describe("run.sh serve-revision retry", () => {
+  freshBasePerCase();
+
   const lines = (out: string, marker: string) =>
     out.split("\n").filter((l) => l.includes(marker));
   const stepLog = () =>
@@ -725,6 +754,8 @@ describe("run.sh serve-revision retry", () => {
 // survives, and box-image keeps apt's errors from a first update that the
 // second one repaired. A product failure must stay exit 1.
 describe("run.sh failure cause", () => {
+  freshBasePerCase();
+
   const INSTALL = String.raw`bash /root/install\.sh$`;
   const BOX_IMAGE = "^build ";
   const MACHINE = "^run -d ";
@@ -1013,7 +1044,18 @@ describe("run.sh failure cause", () => {
 // stops the running step itself, classifies it and cleans up. Each run starts
 // in a session of its own (detached), and nothing in it starts another: a
 // process still in that session after run.sh exits was left behind.
-describe("run.sh step deadline", () => {
+// Most cases wait out a 3 s deadline, so they run at the same time.
+describe.concurrent("run.sh step deadline", () => {
+  const bases: string[] = [];
+  const newBase = () => {
+    const base = makeBase();
+    bases.push(base);
+    return base;
+  };
+  afterAll(() => {
+    for (const base of bases) rmSync(base, { recursive: true, force: true });
+  });
+
   // The session of a process, from /proc/<pid>/stat, or undefined for a
   // zombie (a killed process init has not reaped yet) or a process gone.
   const sessionOf = (pid: number | string) => {
@@ -1055,7 +1097,7 @@ describe("run.sh step deadline", () => {
     });
   };
 
-  const hangPids = () => {
+  const hangPids = (base: string) => {
     const file = join(base, "hang-pids");
     return existsSync(file)
       ? readFileSync(file, "utf8").split(/\s+/).filter(Boolean).map(Number)
@@ -1072,7 +1114,11 @@ describe("run.sh step deadline", () => {
     }
   };
 
-  const spawnRun = (path: string, env: Record<string, string>) => {
+  const spawnRun = (
+    base: string,
+    path: string,
+    env: Record<string, string>,
+  ) => {
     const child = Bun.spawn(["bash", RUN_SH, path], {
       env: {
         ...process.env,
@@ -1093,11 +1139,12 @@ describe("run.sh step deadline", () => {
   // run.sh to its end, or SIGKILLed with its group after boundMs (a run that
   // does not stop its hung step: the stubs hang for 30 s).
   async function runWithin(
+    base: string,
     path: string,
     env: Record<string, string>,
     boundMs = 15_000,
   ) {
-    const { child, session } = spawnRun(path, env);
+    const { child, session } = spawnRun(base, path, env);
     const started = performance.now();
     const bound = setTimeout(() => {
       try {
@@ -1132,32 +1179,33 @@ describe("run.sh step deadline", () => {
     }
   }
 
-  const hangOut = (lines: string[]) => {
+  const hangOut = (base: string, lines: string[]) => {
     const file = join(base, "hang-out.txt");
     writeFileSync(file, `${lines.join("\n")}\n`);
     return file;
   };
 
   // The enabling condition of a stopped step: the stub hung, with a child.
-  const hung = () => {
-    const pids = hangPids();
+  const hung = (base: string) => {
+    const pids = hangPids(base);
     expect(pids.length).toBeGreaterThanOrEqual(2);
     return pids;
   };
 
   it("stops a box image build stalled in an apt download at the deadline as network, and cleans up", async () => {
-    const r = await runWithin("installer-gate", {
+    const base = newBase();
+    const r = await runWithin(base, "installer-gate", {
       SMOKE_DEADLINE_SECONDS: "3",
       STUB_HANG_MATCH: "^build ",
       // BuildKit's plain progress prefixes each line of the RUN; apt's last
       // fetch line is followed by an empty line.
-      STUB_HANG_OUT: hangOut([
+      STUB_HANG_OUT: hangOut(base, [
         "#7 [2/3] RUN --mount=type=secret,id=apt-order apt-get install -y git",
         "#7 11.92 Get:12 http://mirrors.edge.kernel.org/ubuntu noble-updates/main amd64 git-man all 1:2.43.0-1ubuntu7.3 [1100 kB]",
         "",
       ]),
     });
-    hung();
+    hung(base);
     expect(r.out).toMatch(/FAIL at step box-image /);
     expect(r.code, r.out).toBe(75);
     expect(r.causes).toEqual(["network"]);
@@ -1167,15 +1215,16 @@ describe("run.sh step deadline", () => {
   }, 30_000);
 
   it("counts apt's other fetch lines in the install step as network", async () => {
-    const r = await runWithin("installer-gate", {
+    const base = newBase();
+    const r = await runWithin(base, "installer-gate", {
       SMOKE_DEADLINE_SECONDS: "3",
       STUB_HANG_MATCH: String.raw`bash /root/install\.sh$`,
-      STUB_HANG_OUT: hangOut([
+      STUB_HANG_OUT: hangOut(base, [
         "[isomux-install] --- step: packages",
         "Hit:1 http://archive.ubuntu.com/ubuntu noble InRelease",
       ]),
     });
-    hung();
+    hung(base);
     expect(r.out).toMatch(/FAIL at step install /);
     expect(r.code, r.out).toBe(75);
     expect(r.causes).toEqual(["network"]);
@@ -1184,11 +1233,12 @@ describe("run.sh step deadline", () => {
 
   it("stops a hung step run by a shell function as product when its log shows no download", async () => {
     // The archive probe is a function of run.sh; its curl hangs.
-    const r = await runWithin("installer-gate", {
+    const base = newBase();
+    const r = await runWithin(base, "installer-gate", {
       SMOKE_DEADLINE_SECONDS: "3",
       STUB_ARCHIVE: "hangs",
     });
-    hung();
+    hung(base);
     expect(r.out).toMatch(/FAIL at step ubuntu-archive /);
     expect(r.code, r.out).toBe(1);
     expect(r.causes).toEqual(["product"]);
@@ -1197,15 +1247,16 @@ describe("run.sh step deadline", () => {
   }, 30_000);
 
   it("keeps a non-apt last line at the deadline as product", async () => {
-    const r = await runWithin("installer-gate", {
+    const base = newBase();
+    const r = await runWithin(base, "installer-gate", {
       SMOKE_DEADLINE_SECONDS: "3",
       STUB_HANG_MATCH: "^build ",
-      STUB_HANG_OUT: hangOut([
+      STUB_HANG_OUT: hangOut(base, [
         "#7 [2/3] RUN --mount=type=secret,id=apt-order apt-get install -y git",
         "#7 11.92 Setting up git-man (1:2.43.0-1ubuntu7.3) ...",
       ]),
     });
-    hung();
+    hung(base);
     expect(r.out).toMatch(/FAIL at step box-image /);
     expect(r.code, r.out).toBe(1);
     expect(r.causes).toEqual(["product"]);
@@ -1213,7 +1264,8 @@ describe("run.sh step deadline", () => {
   }, 30_000);
 
   it("leaves a run that ends before its deadline alone, with nothing behind", async () => {
-    const r = await runWithin("installer-gate", {
+    const base = newBase();
+    const r = await runWithin(base, "installer-gate", {
       SMOKE_DEADLINE_SECONDS: "60",
     });
     expect(r.code, r.out).toBe(0);
@@ -1223,13 +1275,15 @@ describe("run.sh step deadline", () => {
   }, 30_000);
 
   it("stops the running step and cleans up when run.sh gets SIGTERM", async () => {
-    const { child, session } = spawnRun("installer-gate", {
+    const base = newBase();
+    const { child, session } = spawnRun(base, "installer-gate", {
       STUB_HANG_MATCH: "^build ",
     });
     try {
       const until = Date.now() + 10_000;
-      while (hangPids().length < 2 && Date.now() < until) await Bun.sleep(50);
-      const pids = hung();
+      while (hangPids(base).length < 2 && Date.now() < until)
+        await Bun.sleep(50);
+      const pids = hung(base);
       // The instrument sees the hung step's processes while they run.
       expect(inSession(session)).toEqual(expect.arrayContaining(pids));
       process.kill(child.pid, "SIGTERM");
