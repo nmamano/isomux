@@ -994,18 +994,15 @@ describe("settings notice: a cut tool call", () => {
       await srv.agentManager.setPrivileged(id, true);
       await holdTurn(srv, id);
       await events(srv, id, [call("cx-1")]);
-      // As the engine does: the abort ends the turn, so after it no turn and
-      // no call is open. Only a read taken before the abort sees them.
+      // As the engine does: the abort ends the turn, and the office reads
+      // that end before the abort resolves.
       const s = session(srv, id);
       let turnEnded = false;
       s.abort = async () => {
         s.abortCount++;
-        s.completeTurn({ status: "interrupted" });
-        await waitUntil(
-          () =>
-            !["thinking", "tool_executing"].includes(agentOf(srv, id).state),
-          "aborted turn ended",
-        );
+        await events(srv, id, [
+          { kind: "turn_completed", status: "interrupted" },
+        ]);
         turnEnded = true;
       };
 
@@ -1014,6 +1011,11 @@ describe("settings notice: a cut tool call", () => {
       // The office swallows a rejected abort, so a wait that expired shows
       // only here.
       expect(turnEnded, "the abort ended the turn").toBe(true);
+      // A stop the office asked for is no error.
+      expect(agentOf(srv, id).state).toBe("waiting_for_response");
+      expect(
+        srv.agentManager.getAgentLogs(id).filter((e) => e.kind === "error"),
+      ).toEqual([]);
       await turn(srv, id, "after-codex-access");
 
       expect(noticeSentWith(srv, id, "after-codex-access")).toBe(

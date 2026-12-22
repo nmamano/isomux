@@ -5018,7 +5018,10 @@ export function createAgentManager(deps: ManagerDeps) {
     agentId: string,
     grant: AgentAccessGrant,
   ): Promise<AgentInfo | null | "engine_below_standard"> {
-    return oneAccessChangeAtATime(agentId, () => applyAccess(agentId, grant));
+    const sessions = agents.get(agentId)?.sessionManager;
+    return oneAccessChangeAtATime(agentId, () =>
+      applyAccess(agentId, grant).finally(() => sessions?.endStopForSwap()),
+    );
   }
 
   // Runs `change` after the agent's running access change, if any.
@@ -5057,19 +5060,16 @@ export function createAgentManager(deps: ManagerDeps) {
     if (current.access === grant.access) return managed.info;
     // A move down ends the running turn before the token rotates.
     const down = !stopIncludes(grant.access, current.access);
-    // An engine that can stop the turn in place stops it here; for the
-    // others (Claude) the swap below closes the session, which ends the turn.
-    // abort() is not used: its slow path builds a session of its own, on the
-    // old stop.
-    // Before the abort below, which ends the turn it reads.
-    const cut = restartCut(managed);
+    // An engine that can stop the turn in place stops it here; for Claude the
+    // swap below ends it. Not abort(): it can build a session on the old stop.
+    const cut = restartCut(managed); // read before the stop ends the turn
     const session = managed.sessionManager.session;
     if (
       down &&
       managed.sessionManager.pendingTurn !== null &&
       session?.canAbortInPlace()
     ) {
-      await session.abort().catch(() => {});
+      await managed.sessionManager.abortForSwap(session);
       // A kill during the abort revoked the token: do not mint a new one.
       if (agents.get(agentId) !== managed) return null;
     }

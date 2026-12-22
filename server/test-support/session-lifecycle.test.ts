@@ -71,7 +71,7 @@ import {
 import { OfficeState } from "../../shared/office-state.ts";
 import type { AgentInfo, LogEntry, RoomWire } from "../../shared/types.ts";
 import type { AgentEvent } from "../internal-types.ts";
-import type { ContextUsage } from "../backends/types.ts";
+import type { ContextUsage, NormalizedEvent } from "../backends/types.ts";
 import { STATE_ROOT } from "../config.ts";
 import { createAgentManager } from "../agent-manager.ts";
 import { getAgentTokenRaw } from "../identity/tokens.ts";
@@ -450,6 +450,193 @@ describe("session lifecycle: access change during a swap drain", () => {
     expect(lane.mgr.getAllAgents().some((a) => a.id === agent.id)).toBe(false);
     expect(getAgentTokenRaw(agent.id)).toBeNull();
   });
+});
+
+// An engine that stops a turn in place (Codex, OpenCode) can report the
+// turn's end before its abort() resolves, so before the swap closes the
+// session (task 23a04d44; seen live on OpenCode with a running subagent).
+describe("session lifecycle: a move down that stops the turn in place", () => {
+  const INTERRUPTED: NormalizedEvent = {
+    kind: "turn_completed",
+    status: "interrupted",
+  };
+
+  // A privileged agent mid-turn. The move's abort() parks until `settle`; a
+  // second abort() (a member's Stop) returns at once, as the engines' does
+  // for a turn that is already stopping.
+  async function parkedMove(lane: Lane) {
+    const agent = await spawnLazy(lane.mgr, "codex");
+    await lane.mgr.setPrivileged(agent.id, true);
+    const running = await parkHumanTurn(lane, agent.id, "long job");
+    const stop = Promise.withResolvers<void>();
+    openGates.push(() => stop.resolve());
+    expect(running.canAbortInPlace()).toBe(true);
+    running.abort = () =>
+      ++running.abortCount === 1 ? stop.promise : Promise.resolve();
+    return { agent, running, stop };
+  }
+
+  // Pushes `end`, and returns once the consumer read it: the consumer reads
+  // in order, and the chat holds the text pushed after it.
+  let marks = 0;
+  async function endTurn(
+    lane: Lane,
+    id: string,
+    session: FakeSession,
+    end: NormalizedEvent,
+  ) {
+    const text = `read-marker-${++marks}`;
+    session.pushAll([end, { kind: "system_text", text }]);
+    await waitUntil(
+      () =>
+        entriesSince(lane.events, id, 0).some((e) => e.content.includes(text)),
+      "turn end read",
+    );
+  }
+
+  const live = (lane: Lane, id: string) =>
+    sessionsFor(lane.fake, id).filter((s) => !s.closed);
+  const timesSent = (session: FakeSession, needle: string) =>
+    session.sent.filter((m) => m.text.includes(needle)).length;
+
+  for (const settles of ["resolves", "rejects"] as const)
+    it(`the turn's end comes before the stop ${settles}: no error, and the desk waits on a session with the new access`, async () => {
+      const lane = makeLane(parkingBackend({ abortInPlace: true }));
+      const { agent, running, stop } = await parkedMove(lane);
+      const from = lane.events.length;
+
+      const move = lane.mgr.setAccess(agent.id, { access: "standard" });
+      await waitUntil(() => running.abortCount === 1, "stop in flight");
+      await endTurn(lane, agent.id, running, INTERRUPTED);
+      if (settles === "resolves") stop.resolve();
+      else stop.reject(new Error("interrupt failed"));
+
+      expect(await move).toMatchObject({ access: "standard" });
+      expect(errorsSince(lane.events, agent.id, from)).toEqual([]);
+      expect(stateChanges(lane.events, agent.id, from)).not.toContain("error");
+      expect(stateOf(lane.mgr, agent.id)).toBe("waiting_for_response");
+      expect(running.closed).toBe(true);
+      expect(live(lane, agent.id)).toHaveLength(1);
+      expect(live(lane, agent.id)[0].opts.env?.ISOMUX_AGENT_TOKEN).toBe(
+        getAgentTokenRaw(agent.id)!,
+      );
+    });
+
+  it("a waiting message goes out once, on the replacement and never on the session that is being stopped", async () => {
+    const lane = makeLane(parkingBackend({ abortInPlace: true }));
+    const { agent, running, stop } = await parkedMove(lane);
+    agentSend(lane.mgr, agent.id, "queued-2");
+    expect(agentOf(lane.mgr, agent.id).queue).toHaveLength(1);
+    const from = lane.events.length;
+
+    const move = lane.mgr.setAccess(agent.id, { access: "standard" });
+    await waitUntil(() => running.abortCount === 1, "stop in flight");
+    await endTurn(lane, agent.id, running, INTERRUPTED);
+    // Time for a flush that takes the end as the desk's idle.
+    await sleep(50);
+    stop.resolve();
+    await move;
+
+    await waitUntil(
+      () => live(lane, agent.id).some((s) => sentTo(s, "queued-2")),
+      "waiting message delivered",
+    );
+    expect(sentTo(running, "queued-2")).toBe(false);
+    const [replacement] = live(lane, agent.id);
+    replacement.completeTurn();
+    await waitUntil(
+      () => stateOf(lane.mgr, agent.id) === "waiting_for_response",
+      "delivered turn ended",
+    );
+    expect(timesSent(replacement, "queued-2")).toBe(1);
+    expect(agentOf(lane.mgr, agent.id).queue).toEqual([]);
+    expect(errorsSince(lane.events, agent.id, from)).toEqual([]);
+  });
+
+  // The turn's end settles the member's Stop, whose own flush would then send
+  // the waiting message to the session the move is about to close.
+  for (const first of ["the turn's end", "the Stop"] as const)
+    it(`a member's Stop during the move's stop, ${first} first: no error, and a waiting message goes out once, on the replacement`, async () => {
+      const lane = makeLane(parkingBackend({ abortInPlace: true }));
+      const { agent, running, stop } = await parkedMove(lane);
+      agentSend(lane.mgr, agent.id, "queued-2");
+      const from = lane.events.length;
+
+      const move = lane.mgr.setAccess(agent.id, { access: "standard" });
+      await waitUntil(() => running.abortCount === 1, "stop in flight");
+      if (first === "the turn's end")
+        await endTurn(lane, agent.id, running, INTERRUPTED);
+      const stopped = lane.mgr.abort(agent.id);
+      if (first === "the Stop") running.push(INTERRUPTED);
+      // Time for the Stop to settle and flush.
+      await sleep(100);
+      expect(sentTo(running, "queued-2")).toBe(false);
+      stop.resolve();
+
+      expect(await move).toMatchObject({ access: "standard" });
+      expect(errorsSince(lane.events, agent.id, from)).toEqual([]);
+      expect(await stopped).toEqual({ ok: true });
+      await waitUntil(
+        () => live(lane, agent.id).some((s) => sentTo(s, "queued-2")),
+        "waiting message delivered",
+      );
+      expect(live(lane, agent.id)).toHaveLength(1);
+      expect(timesSent(live(lane, agent.id)[0], "queued-2")).toBe(1);
+      expect(errorsSince(lane.events, agent.id, from)).toEqual([]);
+      expect(stateChanges(lane.events, agent.id, from)).not.toContain("error");
+    });
+
+  it("a turn that fails during the stop still shows its error", async () => {
+    const lane = makeLane(parkingBackend({ abortInPlace: true }));
+    const { agent, running, stop } = await parkedMove(lane);
+    const from = lane.events.length;
+
+    const move = lane.mgr.setAccess(agent.id, { access: "standard" });
+    await waitUntil(() => running.abortCount === 1, "stop in flight");
+    await endTurn(lane, agent.id, running, {
+      kind: "turn_completed",
+      status: "failed",
+      error: "boom-in-stop",
+    });
+    stop.resolve();
+    expect(await move).toMatchObject({ access: "standard" });
+
+    const errors = errorsSince(lane.events, agent.id, from);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain("boom-in-stop");
+    expect(stateOf(lane.mgr, agent.id)).toBe("error");
+  });
+
+  // The old session stands when the replacement cannot be built, so its
+  // turn's end is a stop with no restart: it shows, and no turn stays open.
+  for (const when of ["before", "after"] as const)
+    it(`the replacement cannot be built, and the turn's end comes ${when} that: the error shows, and the agent takes the next message`, async () => {
+      const lane = makeLane(parkingBackend({ abortInPlace: true }));
+      const { agent, running, stop } = await parkedMove(lane);
+      const from = lane.events.length;
+      const move = lane.mgr.setAccess(agent.id, { access: "standard" });
+      move.catch(() => {});
+      await waitUntil(() => running.abortCount === 1, "stop in flight");
+      lane.fake.resumeSession = () => {
+        throw new Error("no replacement");
+      };
+
+      if (when === "before")
+        await endTurn(lane, agent.id, running, INTERRUPTED);
+      stop.resolve();
+      await expect(move).rejects.toThrow("no replacement");
+      if (when === "after") await endTurn(lane, agent.id, running, INTERRUPTED);
+
+      expect(running.closed).toBe(false);
+      expect(errorsSince(lane.events, agent.id, from)).toHaveLength(1);
+      expect(stateOf(lane.mgr, agent.id)).toBe("error");
+
+      humanSend(lane.mgr, agent.id, "after-failure");
+      await waitUntil(() => sentTo(running, "after-failure"), "next message");
+      // Nobody asked for this end: the move's stop is over.
+      await endTurn(lane, agent.id, running, INTERRUPTED);
+      expect(errorsSince(lane.events, agent.id, from)).toHaveLength(2);
+    });
 });
 
 describe("session lifecycle: kill during a swap drain", () => {

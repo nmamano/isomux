@@ -322,6 +322,13 @@ export class SessionManager<H extends SessionHost = SessionHost> {
   // Resolves with the initiating abort's outcome, which a joining abort reports
   // as its own. Never rejects.
   abortPromise: Promise<AbortResult> | null = null;
+  // Set while an access move down stops `session`'s turn in place, until the
+  // swap closes that session (abortForSwap). `heldEnd` is the turn's
+  // interrupted end, when it arrived before the close.
+  private stopForSwap: {
+    session: BackendSession;
+    heldEnd: NormalizedEvent | null;
+  } | null = null;
   // The explained backend-failure sentence the STREAM CONSUMER just wrote to
   // chat, held so the turn-owning caller's catch can recognize its own echo.
   //
@@ -636,6 +643,14 @@ export class SessionManager<H extends SessionHost = SessionHost> {
           ev.kind !== "background_tasks"
         )
           continue;
+        if (
+          this.stopForSwap?.session === boundSession &&
+          ev.kind === "turn_completed" &&
+          ev.status === "interrupted"
+        ) {
+          this.stopForSwap.heldEnd = ev;
+          continue;
+        }
         this.deps.processNormalizedEvent(this.agentId, ev);
       }
       // CLEAN stream end while still bound (no throw, no swap, not aborting):
@@ -861,6 +876,25 @@ export class SessionManager<H extends SessionHost = SessionHost> {
     if (oldConsumer) await this.drainConsumerBounded(oldConsumer);
   }
 
+  // Stop `session`'s turn in place, for a swap that follows. The engine can
+  // report the turn's end before the swap closes the session. That end is
+  // held: the swap ends the turn. Processed at once, it would read as a
+  // failure, and an idle desk would send the queue to the old session. The
+  // caller calls endStopForSwap when its swap ended or failed.
+  async abortForSwap(session: BackendSession): Promise<void> {
+    this.stopForSwap = { session, heldEnd: null };
+    await session.abort().catch(() => {});
+  }
+
+  // No swap closed the session (its replacement could not be built): the held
+  // end is processed now, so the turn does not stay open.
+  endStopForSwap(): void {
+    const stop = this.stopForSwap;
+    this.stopForSwap = null;
+    if (stop?.heldEnd && this.session === stop.session)
+      this.deps.processNormalizedEvent(this.agentId, stop.heldEnd);
+  }
+
   // The close steps shared by a release and a swap: cancel the turn, close
   // `bound`'s process. Returns its consumer, for the caller's drain, and
   // whether the close ended a turn the engine ran on its own while the desk
@@ -878,6 +912,7 @@ export class SessionManager<H extends SessionHost = SessionHost> {
       (host.engineTurn ?? null) !== null &&
       (host.info.state === "thinking" || host.info.state === "tool_executing");
     host.engineTurn = null;
+    this.stopForSwap = null;
     this.clearLiveTurn(host);
     this.turnCancelToken++;
     const turn = this.pendingTurn;
