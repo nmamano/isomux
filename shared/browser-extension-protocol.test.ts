@@ -151,10 +151,7 @@ test("a store URL is a listing page on the Chrome Web Store origin and nothing e
     undefined,
   ])
     expect([value, validStoreUrl(value)]).toEqual([value, false]);
-  // The built-in listing is either missing or one that passes.
-  expect(
-    CHROME_WEB_STORE_URL === null || validStoreUrl(CHROME_WEB_STORE_URL),
-  ).toBe(true);
+  expect(validStoreUrl(CHROME_WEB_STORE_URL)).toBe(true);
 });
 
 // Chrome updates every install but an unpacked one ("development"); the ZIP

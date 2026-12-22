@@ -199,9 +199,8 @@ A store build updates through Chrome, so the ZIP and Reload steps are wrong
 for it. The background reads `chrome.management.getSelf().installType` once
 per worker start, before the first socket, and the hello adds
 `install: "store"` for any value other than `"development"` (an unpacked or
-ZIP install). No store id is hard-coded: it does not exist before the first
-upload. The service keeps the flag per credential for this server run, as it
-keeps `package`; any other `install` value is ignored, not refused.
+ZIP install). The check needs no store id. The service keeps the flag per
+credential for this server run, as it keeps `package`; any other `install` value is ignored, not refused.
 `GET /api/me/browser` gives each browser `store`, and `outdatedBrowsers`
 tells the session which are store installs. A store browser that is out of
 date gets a sentence that Chrome updates it, in the Browser Use pane, the
@@ -209,10 +208,9 @@ popup and the agent errors, with no ZIP and no Reload. The store lags each
 office release by one review, so this notice can show for days.
 
 `CHROME_WEB_STORE_URL` in `shared/browser-extension-protocol.ts` is the
-listing; it stays null until the first listing. While it is set, status and
-`ready` carry `storeUrl`. The pane's setup starts with the store install and
-keeps the ZIP steps under "Install from the ZIP", with the move from a ZIP
-install: install from the store, pair it, remove the old copy and unpair it.
+listing. While it is not null, status and `ready` carry `storeUrl`. The
+pane's setup starts with the store install and keeps the ZIP steps under
+"Install from the ZIP", with the move from a ZIP install: install from the store, pair it, remove the old copy and unpair it.
 Pairing is bound to the Origin, so a store install is a new browser. The
 popup of an unpacked install links the listing; before a `ready`, it has
 only the built-in constant. `validStoreUrl` checks the constant and the

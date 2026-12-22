@@ -339,8 +339,9 @@ export function extensionOutdated(
   }
   return false;
 }
-// The extension's Chrome Web Store listing; null until the first listing.
-export const CHROME_WEB_STORE_URL: string | null = null;
+// The extension's Chrome Web Store listing; null for a build with no listing.
+export const CHROME_WEB_STORE_URL: string | null =
+  "https://chromewebstore.google.com/detail/mbpamngnppgjikiilfccmaibgbadpocd";
 // A Chrome Web Store listing URL: https://chromewebstore.google.com/detail/...
 export function validStoreUrl(value: unknown): value is string {
   if (typeof value !== "string") return false;

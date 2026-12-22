@@ -3,6 +3,8 @@ import { setUpDomTestFile } from "../test-support/dom";
 setUpDomTestFile();
 const { render, fireEvent, act } = await import("@testing-library/react");
 const { BrowserPane } = await import("./BrowserPane");
+const { CHROME_WEB_STORE_URL } =
+  await import("../../shared/browser-extension-protocol");
 const { setApiShim } = await import("../api");
 const { onLanguage } = await import("../test-support/language-fixture");
 const { translatorFor } = await import("../../shared/i18n/translate");
@@ -583,6 +585,8 @@ const noBrowsers: LoadStatus = {
   member: { id: "self", name: "Fixture member" },
   version: "0.9.0",
   browsers: [],
+  // As the server sends it, so the loading layout matches the answer's.
+  ...(CHROME_WEB_STORE_URL ? { storeUrl: CHROME_WEB_STORE_URL } : {}),
 };
 const oneBrowser: LoadStatus = {
   ...noBrowsers,
@@ -644,8 +648,8 @@ test("the page draws its cards while the status loads and keeps them when it arr
   expect(status.gets()).toBe(1);
   const loading = loadShape(view);
   expect(loading).toEqual({
-    // The setup card and the connection card.
-    headings: 2,
+    // The setup card, its ZIP steps and the connection card.
+    headings: 3,
     paragraphs: loading.paragraphs,
     steps: loading.steps,
     download: 1,
@@ -672,7 +676,7 @@ test("a failed status read keeps the cards, the one row and a disabled Generate 
   expect(view.queryAllByRole("alert")).toHaveLength(1);
   const failed = loadShape(view);
   expect(failed).toEqual({
-    headings: 2,
+    headings: 3,
     paragraphs: failed.paragraphs,
     steps: failed.steps,
     download: 1,
@@ -738,8 +742,9 @@ test("an out-of-date browser's notice draws under the browser list; nothing befo
       );
   };
   const loading = before();
-  // Enabling condition: the setup card is drawn above the list.
-  expect(loading.filter((k) => k.startsWith("OL|")).length).toBe(1);
+  // Enabling condition: the setup card (store and ZIP steps) is drawn above
+  // the list.
+  expect(loading.filter((k) => k.startsWith("OL|")).length).toBe(2);
 
   await act(async () => status.release(outdated));
   const notices = view.queryAllByTestId("browser-update");

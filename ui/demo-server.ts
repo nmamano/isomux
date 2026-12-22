@@ -26,6 +26,7 @@ import { translatorFor } from "../shared/i18n/translate.ts";
 import { displayLanguage } from "./preference-form.ts";
 import { demoAppFixtures } from "./demo-app.ts";
 import browserExtensionManifest from "../browser-extension/manifest.json";
+import { CHROME_WEB_STORE_URL } from "../shared/browser-extension-protocol.ts";
 import type {
   AskAgentWire,
   CronCreateReq,
@@ -6070,6 +6071,7 @@ export async function demoApi(
         member: { id: sessionContext?.userId ?? "", name: DEMO_USERNAME },
         version: browserExtensionManifest.version,
         browsers: [],
+        ...(CHROME_WEB_STORE_URL ? { storeUrl: CHROME_WEB_STORE_URL } : {}),
       };
     case "GET /api/me/provider-accounts":
       return { accounts: demoProviderAccounts() };
