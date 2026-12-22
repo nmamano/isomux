@@ -541,6 +541,7 @@ function shellWriteFlow(
           dynamic: /[*?[\]{}]/.test(text),
           possible: "part",
           shown,
+          ...(target.onlyRead ? { onlyRead: true as const } : {}),
         },
         directories,
         writer,
@@ -557,6 +558,7 @@ function shellWriteFlow(
           possible: "word",
           ...(target.ended ? { ended: true as const } : {}),
           ...(target.written ? { written: true as const } : {}),
+          ...(target.onlyRead ? { onlyRead: true as const } : {}),
         },
         directories,
         writer,
@@ -571,6 +573,7 @@ function shellWriteFlow(
           possible: "word",
           ...(target.ended || target.mount ? { ended: true as const } : {}),
           ...(target.written ? { written: true as const } : {}),
+          ...(target.onlyRead ? { onlyRead: true as const } : {}),
         },
         directories,
         writer,
@@ -725,7 +728,7 @@ function shellWriteFlow(
         return true;
       }
       const systemd =
-        resolved === null
+        resolved === null || target.onlyRead
           ? null
           : (protectedSystemdWrite(resolved, shell.units) ??
             (glob

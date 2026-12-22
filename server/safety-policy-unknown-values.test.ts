@@ -254,6 +254,108 @@ describe("a glob in a systemd unit path", () => {
     expect(reason("touch ~/.config/*/x.conf", context)).toBe(environment);
   });
 
+  // Outside those directories a glob counts only where its text names a
+  // unit: ** can stand for systemd/user anywhere (task 6d7763ff).
+  it.each([
+    "git grep -n vps -- docs/**/*.md",
+    "git grep -n vps -- server/**/*.ts",
+    "git grep -n vps -- **/*.md",
+    "git ls-files docs/**/*.md",
+    "git add docs/**/*.md",
+    "sed -i s/a/b/ docs/**/*.md",
+    "prettier --write src/**/user/*.ts",
+    "git add docs/**/foo*.service",
+  ])("allows a glob that can name no unit: %p", (command) => {
+    expect(decide(command, context).decision).toBe("allow");
+  });
+
+  // Each row matches one kind of protected name only.
+  const unitGlobs = [
+    // The office unit and its drop-ins.
+    "isomux-office-?.service",
+    "isomux-office-[a-c].service",
+    "ISOMUX-OFFICE-?.SERVICE",
+    "isomux-office-?.service.d/x.conf",
+    "isomux-offic?-.service.d/x.conf",
+    // Every service.
+    "servic?.d/x.conf",
+    // An app unit, by its end and by its start.
+    "*b.service",
+    "*B.SERVICE",
+    "*b.service.d/x.conf",
+    `${PREFIX}b*`,
+    `${PREFIX.toUpperCase()}B*`,
+    `${PREFIX.slice(0, -3)}*b.serv*`,
+  ];
+  it.each(unitGlobs)("denies a glob that can name a unit: %p", (entry) => {
+    expect(reason(`git add docs/**/${entry}`, context)).toBe(unit);
+  });
+
+  it("knows the units of an office that runs under no user unit", () => {
+    const none = { ...context, officeUnit: null };
+    expect(reason("touch docs/**/*b.service", none)).toBe(unit);
+    expect(reason("touch docs/**/servic?.d/x.conf", none)).toBe(unit);
+    expect(decide("touch docs/**/*.md", none).decision).toBe("allow");
+  });
+
+  // systemctl enable links each unit from default.target.wants, and a write
+  // through a glob of that link has no literal path to resolve.
+  it.each([
+    `tee ~/.config/systemd/user/*.wants/${OFFICE}`,
+    "tee ~/.config/systemd/user/*.wants/*.service",
+    `tee ~/.config/system?/user/*.wants/${OFFICE}`,
+    // ~/.config can be a link to such a folder.
+    `tee ~/dotfiles/systemd/user/*.wants/${OFFICE}`,
+  ])("denies a glob of a link in a unit directory: %p", (command) => {
+    expect(reason(command, context)).toBe(unit);
+  });
+
+  // git grep, ls-files, status and blame write none of their paths.
+  it.each([
+    "git grep -n vps -- deploy/**/*.service",
+    "git grep -n -eTODO -- **/*.service",
+    "git ls-files -- **/*.service",
+    "git status -- **/*.service",
+    `git blame ~/.config/systemd/user/${OFFICE}`,
+    "git -C /tmp/probe-repo ls-files -- **/*.service",
+    "P='**/*.service'; git ls-files -- $P",
+  ])("allows a git command that only reads a unit: %p", (command) => {
+    expect(decide(command, context).decision).toBe("allow");
+  });
+
+  // git grep -O runs a program on each file that matches.
+  it.each([
+    "git grep -Orm vps -- **/*.service",
+    "git grep -n3Orm vps -- **/*.service",
+    "git grep --open-files-in-pager=rm vps -- **/*.service",
+    "git grep --op=rm vps -- **/*.service",
+    // The first -- is the pattern of -e.
+    "git grep -e -- -Orm -- **/*.service",
+    "O=-Orm; git grep $O vps -- **/*.service",
+    // X is not set on the line: its value may be Orm.
+    "git grep -$X vps -- **/*.service",
+    "git grep {-Orm,vps} -- **/*.service",
+    "echo -Orm | xargs git grep vps **/*.service",
+    // The subcommand may be any command.
+    "S=rm; git $S -- **/*.service",
+    // A program in the folder, not git.
+    "./git ls-files -- **/*.service",
+    "git rm -- **/*.service",
+  ])("denies a git command that may write a unit: %p", (command) => {
+    expect(reason(command, context)).toBe(unit);
+  });
+
+  it("denies a redirect of a git command that only reads", () => {
+    expect(
+      reason("git ls-files > ~/.config/systemd/user/*.service", context),
+    ).toBe(unit);
+  });
+
+  // The other checks of the words stay: git grep --no-index reads any file.
+  it("denies office state in a git command that only reads", () => {
+    expect(reason("git grep --no-index x ~/.isomux/secrets/x")).toBe(stateRoot);
+  });
+
   it("reads XDG_CONFIG_HOME as a directory the user manager reads", () => {
     const command = "touch /tmp/probe-xdg/*/x.conf";
     const saved = process.env.XDG_CONFIG_HOME;

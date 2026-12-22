@@ -79,3 +79,22 @@ export function isProtectedUnitEntry(
     stem.startsWith(ctx.appPrefix)
   );
 }
+
+// The names isProtectedUnitEntry takes, except the open family of app units
+// (`<appPrefix>*.service` and its `.d`).
+export function fixedUnitEntries(ctx: {
+  appPrefix: string;
+  officeUnit: string | null;
+}): string[] {
+  const { appPrefix, officeUnit } = ctx;
+  const stems = [appPrefix, officeUnit?.slice(0, -".service".length) ?? ""];
+  return [
+    "service.d",
+    ...(officeUnit === null ? [] : [officeUnit, `${officeUnit}.d`]),
+    ...stems.flatMap((stem) =>
+      [...stem.matchAll(/-/g)].map(
+        ({ index }) => `${stem.slice(0, index + 1)}.service.d`,
+      ),
+    ),
+  ];
+}

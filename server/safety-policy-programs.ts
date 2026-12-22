@@ -45,6 +45,7 @@ import {
   optionKind,
   optionValues,
   readOnlyCall,
+  gitReadsPath,
   readOperand,
   unlistedEnd,
   unlistedParts,
@@ -1866,11 +1867,14 @@ function unlistedTargets(command: EffectiveCommand): ShellWord[] {
     // A revision or a path a git command that only reads takes, ffprobe's
     // input.
     if (readOperand(command.name, args, k)) return;
+    const onlyRead = gitReadsPath(command, args, k);
+    const add = (target: ShellWord) =>
+      out.push(onlyRead ? { ...target, onlyRead } : target);
     // A path inside the word's text, which the program may give a shell
     // (task 00dfd2b1).
     if (!lines.has(command.args.indexOf(word)))
       for (const piece of embeddedPaths(word.text))
-        out.push({
+        add({
           text: piece,
           quoted: true,
           possible: "part",
@@ -1886,7 +1890,7 @@ function unlistedTargets(command: EffectiveCommand): ShellWord[] {
     if (values.get(k) === "graph" || lavfiOperand(command, args, k)) {
       if (holds(word)) return;
       for (const piece of graphPieces(word.text))
-        out.push({
+        add({
           // A leading ~ may come from a value bash expanded: home.
           text: piece,
           quoted: true,
@@ -1900,7 +1904,7 @@ function unlistedTargets(command: EffectiveCommand): ShellWord[] {
     // check cannot read is refused (unreadTeeOutput).
     if (!values.has(k) && !holds(word))
       for (const part of teeOutputs(command.name, args, word) ?? [])
-        out.push({
+        add({
           text: part,
           quoted: true,
           possible: "word",
@@ -1925,7 +1929,7 @@ function unlistedTargets(command: EffectiveCommand): ShellWord[] {
       // A word of an expanded list holds a known value: a $ in it is text.
       if (!holds(part) && part.dynamic && !/[*?[\]{}]/.test(part.text))
         value.dynamic = false;
-      if (part.text) out.push(value);
+      if (part.text) add(value);
     }
   });
   return [

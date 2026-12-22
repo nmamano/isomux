@@ -176,6 +176,8 @@ export const NOT_WHOLE_TREE: Record<string, string> = {
     "names `git ls-files` only as a command the safety hook classifies",
   "server/safety-policy-unlisted.test.ts":
     "names `git ls-files` only as a command the safety hook classifies",
+  "server/safety-policy-unknown-values.test.ts":
+    "names `git ls-files` only as a command the safety hook classifies",
   "server/safety-policy-unlisted-fixes.test.ts":
     "names `git ls-tree` only as a command the safety hook classifies",
   "server/test-support/agent-manager.di.test.ts":

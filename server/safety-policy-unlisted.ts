@@ -755,6 +755,51 @@ export const GIT_DASH_END: readonly string[] = [
   "worktree unlock",
 ];
 
+/** The git subcommands that only read the paths they get, on top of
+ *  GIT_READ_OPERANDS. Their words keep the office state check, since git
+ *  grep --no-index reads any file, and git grep reads --end-of-options as an
+ *  operand (gitEnd). */
+const GIT_PATH_READERS = ["grep", "ls-files", "status", "blame"];
+
+/** Whether the word at k of a git call (its args) names only paths git
+ *  reads (task 6d7763ff). git grep -O runs a program on each file that
+ *  matches, so no word of a git grep that may hold -O does. A first `--` is
+ *  no end there: it can be the value of -e. */
+export function gitReadsPath(
+  command: EffectiveCommand,
+  args: ShellWord[],
+  k: number,
+): boolean {
+  if (command.name !== "git") return false;
+  if (command.folder !== undefined && !systemFolder(command.folder))
+    return false;
+  const { subcommand } = gitCall(args);
+  const sub = args[subcommand];
+  if (k <= subcommand || !sub || expands(sub)) return false;
+  if (!GIT_PATH_READERS.includes(sub.text)) return false;
+  return (
+    sub.text !== "grep" || !args.slice(subcommand + 1).some(mayBeGrepPager)
+  );
+}
+
+/** Whether a word of a git grep call may be -O or --open-files-in-pager:
+ *  alone, in a cluster (-n3Orm; -e and -f take the rest as their value), as
+ *  a prefix, or from an expansion or a brace with nothing before it that
+ *  makes the word an operand. */
+function mayBeGrepPager(word: ShellWord): boolean {
+  if (/^-(?:[^-ef][^ef]*)?O|^--o/.test(word.text)) return true;
+  return expands(word) && /^(?:-[^$`{]*)?[$`{]/.test(word.text);
+}
+
+/** Whether bash may give the word another text than it shows. */
+const expands = (word: ShellWord): boolean =>
+  Boolean(
+    word.dynamic ||
+    word.refs?.length ||
+    word.outputAt?.length ||
+    word.open !== undefined,
+  );
+
 /** Whether the word at k of a call (its args) is an operand the program
  *  only reads, so no write target: of a git subcommand that only reads its
  *  operands (GIT_READ_OPERANDS), or ffprobe's input (with no `-f lavfi`).
@@ -863,13 +908,12 @@ export type GitEnd = "--" | "--end-of-options" | "none" | "path" | "unnamed";
  *  of a git remote. */
 function gitUnnamed(args: ShellWord[]): boolean {
   const { subcommand } = gitCall(args);
-  const expands = (word: ShellWord | undefined) =>
-    word !== undefined &&
-    Boolean(word.dynamic || word.refs || word.outputAt?.length);
+  const mayBeAny = (word: ShellWord | undefined) =>
+    word !== undefined && expands(word);
   return (
-    expands(args[subcommand]) ||
+    mayBeAny(args[subcommand]) ||
     (args[subcommand]?.text === "remote" &&
-      expands(secondWord(args, subcommand)))
+      mayBeAny(secondWord(args, subcommand)))
   );
 }
 

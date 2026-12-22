@@ -15,7 +15,7 @@ import {
   isCredentialStorePath,
   realOrNearest,
 } from "./credential-store-paths.ts";
-import { isProtectedUnitEntry } from "./office-units.ts";
+import { fixedUnitEntries, isProtectedUnitEntry } from "./office-units.ts";
 import {
   GIT_GRAMMARS,
   gitOptions,
@@ -1216,12 +1216,37 @@ function systemdBases(home: string): { unit: string[]; environment: string[] } {
 }
 
 /**
+ * True when a glob segment can match a name isProtectedUnitEntry takes. An
+ * app unit has any name between the prefix and the suffix, so there only the
+ * text before the first glob character and after the last one is read.
+ */
+function globMayBeUnitEntry(segment: string, units: OfficeUnits): boolean {
+  // An expansion or a brace the check did not resolve can hold any text.
+  if (/[$`{}]/.test(segment)) return true;
+  if (fixedUnitEntries(units).some((name) => segmentMayBe(segment, name)))
+    return true;
+  const text = segment.toLowerCase();
+  const prefix = units.appPrefix.toLowerCase();
+  const head = text.slice(0, text.search(/[*?[]/));
+  const tail = text.slice(text.search(/[^*?\]]*$/));
+  return (
+    (head.startsWith(prefix) || prefix.startsWith(head)) &&
+    [".service", ".service.d"].some(
+      (suffix) => tail.endsWith(suffix) || suffix.endsWith(tail),
+    )
+  );
+}
+
+/**
  * protectedSystemdWrite for a glob path: the kind of some path it can match.
  * protectedSystemdWrite matches these names at any depth, so there a glob
  * counts only where its own text names one of them; else every glob would
  * match environment.d. Below a directory the user manager reads
- * (systemdBases), every glob counts, ** too (task ef364f13). A glob in the
- * unit entry slot can be an office unit.
+ * (systemdBases), every glob counts, ** too (task ef364f13). In the unit
+ * entry slot, a glob counts there and below a folder named systemd whatever
+ * its text, since it can match a link to an office unit
+ * (default.target.wants/); elsewhere only when it can match the name of an
+ * office unit (task 6d7763ff).
  */
 export function globSystemdWrite(
   pattern: string,
@@ -1233,12 +1258,26 @@ export function globSystemdWrite(
     (...names: string[]): Slot =>
     (segment) =>
       names.some((one) => segmentMayBe(segment, one));
-  const entry: Slot = (segment) =>
-    hasGlob(segment) || isProtectedUnitEntry(segment, units);
+  const unitShape = (globFits: Slot): [ProtectedSystemdWrite, Slot[]] => [
+    "unit",
+    [
+      name("systemd"),
+      name(...UNIT_DIR_NAMES),
+      (segment) =>
+        hasGlob(segment)
+          ? globFits(segment)
+          : isProtectedUnitEntry(segment, units),
+    ],
+  ];
+  const environmentConf: [ProtectedSystemdWrite, Slot[]] = [
+    "environment",
+    [name("systemd"), name("user.conf", "user.conf.d")],
+  ];
+  const anyEntry = unitShape(() => true);
   const shapes: [ProtectedSystemdWrite, Slot[]][] = [
     ["environment", [name("environment.d")]],
-    ["environment", [name("systemd"), name("user.conf", "user.conf.d")]],
-    ["unit", [name("systemd"), name(...UNIT_DIR_NAMES), entry]],
+    environmentConf,
+    unitShape((segment) => globMayBeUnitEntry(segment, units)),
   ];
   const matches = (parts: string[], slots: Slot[]): boolean => {
     // A state: how many slots are matched, and whether the text names one.
@@ -1289,17 +1328,24 @@ export function globSystemdWrite(
       below(base, [name("environment.d"), () => true]),
     ]),
     ...bases.unit.flatMap((base) =>
-      shapes
-        .slice(1)
-        .map(([kind, slots]): [ProtectedSystemdWrite, Slot[]] => [
+      [environmentConf, anyEntry].map(
+        ([kind, slots]): [ProtectedSystemdWrite, Slot[]] => [
           kind,
           below(base, slots),
-        ]),
+        ],
+      ),
     ),
   ];
   for (const candidate of new Set([pattern, realOrNearest(pattern)])) {
     const parts = candidate.split("/").filter(Boolean);
     for (const [kind, slots] of shapes) if (matches(parts, slots)) return kind;
+    if (
+      parts.some(
+        (part, i) =>
+          part === "systemd" && matchesFromRoot(parts.slice(i), anyEntry[1]),
+      )
+    )
+      return "unit";
     for (const [kind, slots] of anchored)
       if (matchesFromRoot(parts, slots)) return kind;
   }
