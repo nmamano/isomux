@@ -5,7 +5,7 @@
 // escaping, deterministic size formatting). Backend wrapper behavior is
 // frozen separately through each session's send() in
 // backends/claude.session.test.ts, backends/claude.below-standard.test.ts and
-// backends/codex/adapter.test.ts.
+// backends/codex/items.test.ts.
 import { describe, expect, it, afterAll } from "bun:test";
 import { join } from "path";
 import { mkdirSync, writeFileSync } from "fs";

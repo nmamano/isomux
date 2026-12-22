@@ -356,7 +356,7 @@ file the operator has to remember:
   `CLAUDE_CODE_DISABLE_AUTO_MEMORY` to an explicitly falsy value (`0`,
   `false`) is checked by the CLI before settings and turns auto-memory back
   on. Do not set it.
-- **Codex** (`server/backends/codex/adapter.ts`, `CODEX_THREAD_CONFIG_OVERRIDES`):
+- **Codex** (`server/backends/codex/thread-config.ts`, `CODEX_THREAD_CONFIG_OVERRIDES`):
   `memories.use_memories = false` and `memories.generate_memories = false` in
   the per-thread `config` map on every `thread/start` and `thread/resume`.
   Per-thread beats editing `config.toml` under `CODEX_HOME`: no shared-file

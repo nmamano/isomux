@@ -1,5 +1,4 @@
-// Codex token reports in our terms (the thread/tokenUsage/updated handler of
-// adapter.ts).
+// Codex token reports in our terms (used by context-meter.ts).
 import type { NormalizedEvent, TokenUsage } from "../types.ts";
 import type { TokenUsageBreakdown } from "./_generated/v2/TokenUsageBreakdown.ts";
 

@@ -28,7 +28,7 @@ import {
   CODEX_LEGACY_LIMIT_KEY,
   CODEX_PREFERRED_LIMIT_ID,
   normalizeCodexSubscriptionUsage,
-} from "./backends/codex/adapter.ts";
+} from "./backends/codex/rate-limits.ts";
 import type { GetAccountResponse } from "./backends/codex/_generated/v2/GetAccountResponse.ts";
 import type { GetAccountRateLimitsResponse } from "./backends/codex/_generated/v2/GetAccountRateLimitsResponse.ts";
 import type { RateLimitSnapshot } from "./backends/codex/_generated/v2/RateLimitSnapshot.ts";

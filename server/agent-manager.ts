@@ -4145,7 +4145,7 @@ export function createAgentManager(deps: ManagerDeps) {
         // the backend's thread id - install session tracking below; (2) the
         // codex bootstrap-failure path emits an empty sessionId so the agent
         // transitions to idle without us pretending it has a usable session,
-        // see backends/codex/adapter.ts bootstrap catch. Slash_commands/skills
+        // see backends/codex/session.ts bootstrap catch. Slash_commands/skills
         // still land below in either case.
         if (managed && ev.sessionId) {
           const sessionId = ev.sessionId;

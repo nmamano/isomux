@@ -42,7 +42,7 @@ import { normalizeClaudeSubscriptionUsage } from "./backends/claude/subscription
 import {
   CODEX_PREFERRED_LIMIT_ID,
   normalizeCodexSubscriptionUsage,
-} from "./backends/codex/adapter.ts";
+} from "./backends/codex/rate-limits.ts";
 import type { GetAccountRateLimitsResponse } from "./backends/codex/_generated/v2/GetAccountRateLimitsResponse.ts";
 
 const NOW = Date.parse("2026-10-02T12:00:00Z");

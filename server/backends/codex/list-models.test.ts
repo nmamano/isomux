@@ -13,7 +13,7 @@ import {
 } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { listCodexModels } from "./adapter.ts";
+import { listCodexModels } from "./models.ts";
 
 const tmpDirs: string[] = [];
 // Every fake pid seen. A red run (an abort that kills nothing) must not leave

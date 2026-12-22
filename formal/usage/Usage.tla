@@ -266,7 +266,7 @@ Turn(tok, c) ==
         cost == IF Engine = "codex" THEN 0 ELSE c
         \* Codex: the thread total after the turn, and the adapter's delta.
         \* On a resumed thread the first own report sets the baseline to
-        \* total - last (codex/adapter.ts thread/tokenUsage/updated).
+        \* total - last (codex/context-meter.ts update).
         t1 == tTotal[s] + tok
         base == IF resumedProc /\ ~baselineSet /\ Mutant # "CodexNoBaseline"
                 THEN t1 - tok ELSE lastCum

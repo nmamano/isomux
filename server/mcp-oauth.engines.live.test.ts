@@ -22,7 +22,7 @@ import {
   resolveCodexLauncherPath,
 } from "./engine-binaries.ts";
 import { sdkMcpRegistration } from "./backends/claude.ts";
-import { codexThreadConfig } from "./backends/codex/adapter.ts";
+import { codexThreadConfig } from "./backends/codex/thread-config.ts";
 import { resolveOpenCodeBinary } from "./backends/opencode/runtime.ts";
 import { openCodeMcpServerConfig } from "./backends/opencode/config-layers.ts";
 import { createMcpOAuth } from "./mcp-oauth.ts";

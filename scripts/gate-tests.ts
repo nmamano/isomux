@@ -107,6 +107,10 @@ export const WHOLE_TREE_TESTS: Record<string, string[]> = {
   ],
   "server/test-support/routes-table.test.ts": ["server/agent-reference/*.md"],
   "server/test-support/system-prompt.test.ts": ["server/agent-reference/*.md"],
+  // The memories pin check reads every source file of the folder.
+  "server/backends/codex/session-bootstrap.test.ts": [
+    "server/backends/codex/*.ts",
+  ],
   "server/backends/codex/safety-hook-install.test.ts": ["server/**/*.ts"],
   "server/backends/opencode/supervisor.test.ts": [
     "server/backends/opencode/*.ts",

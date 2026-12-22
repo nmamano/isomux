@@ -332,7 +332,7 @@ note and the sender prefix, and `editMessage` already excludes `tool_boundary` e
   - a claim whose session ends before `turn_completed` is delivered again;
   - boundary steers are not rate limited;
   - edit of a member message with the same text as a boundary-delivered agent message forks at the right message.
-- Unit, Codex push (`steer-boundary.test.ts` "steer at a push session", `codex/adapter.test.ts` "CodexSession
+- Unit, Codex push (`steer-boundary.test.ts` "steer at a push session", `codex/session-turns.test.ts` "CodexSession
   steer"): pending until recorded and logged only then; refusal released to the flush; accepted but never recorded
   is flushed once and a late record logs nothing; a late answer touches no later steer; two steers are two pushes;
   the `tool_call` retry; a member item blocks the push; Send now with the record before or without the record;

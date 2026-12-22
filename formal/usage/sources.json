@@ -53,7 +53,7 @@
     {
       "path": "server/session-manager.ts",
       "symbols": {
-        "SessionManager.consume": "73e51c884c6fa96f5664a398aad850ff1dd902b54efb678344625f19a9ea3bf4"
+        "SessionManager.consume": "105f6837f9e4ada71d3193ead933d930dd39058b621dd83ac21ee3273f77054e"
       }
     },
     {
@@ -63,9 +63,10 @@
       }
     },
     {
-      "path": "server/backends/codex/adapter.ts",
+      "path": "server/backends/codex/context-meter.ts",
       "symbols": {
-        "CodexSession.handleNotification": "fef40d94d7c0d1989b0f40410b7e2578c26a09ff13da5e53c144d9b5adde7cb8"
+        "CodexContextMeter.ownTurnStarted": "02ecc454647e8815e81071cfb6633b8b27527de4c47a85f7fde4d2f2a849a41c",
+        "CodexContextMeter.update": "94aaeecbb70380c7f8a777e445bd5db7c19b35312f8435542236417f85306df9"
       }
     },
     {

@@ -11,13 +11,10 @@
 // the first turn: the mode's settings outrank the turn's effort.
 //
 // Drives the real CodexSession through a small fake transport, as
-// adapter.test.ts does.
+// test-support/codex-session-fixture.ts does.
 import { afterAll, afterEach, describe, expect, it, jest } from "bun:test";
-import {
-  CodexSession,
-  type CodexSessionInitOpts,
-  type CodexTransport,
-} from "./adapter.ts";
+import { CodexSession, type CodexSessionInitOpts } from "./session.ts";
+import type { CodexTransport } from "./transport.ts";
 import type { NotificationHandler, ServerRequestHandler } from "./client.ts";
 import type { InitializeResponse } from "./_generated/InitializeResponse.ts";
 import type { NormalizedEvent } from "../types.ts";

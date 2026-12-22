@@ -1,7 +1,8 @@
 // Codex at chat and office (task e77304b1), live tier (ISOMUX_TEST_LIVE=1):
 // what the real Codex app-server offers the model for a session below
-// Standard. The unit tests (codex/adapter.test.ts) prove what Isomux sends;
-// this proves what Codex makes of it, from the Responses requests it sends.
+// Standard. The unit tests (codex/session-below-standard.test.ts) prove what
+// Isomux sends; this proves what Codex makes of it, from the Responses
+// requests it sends.
 //
 // No model is called: Codex talks to a fake Responses endpoint in this
 // process, set as the member's model provider. The member's Codex home turns
@@ -34,7 +35,7 @@ import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 
-import { CodexSession } from "./codex/adapter.ts";
+import { CodexSession } from "./codex/session.ts";
 import { CODEX_EMPTY_CWD_ROOT } from "./codex/access.ts";
 import { classifyCodexSandboxProbe } from "./codex/sandbox-probe.ts";
 import {

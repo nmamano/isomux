@@ -174,7 +174,7 @@ Rule: in split mode, each of these uses `agentRoot` and `agentRootWasDefault` fr
 - **Provider homes.** It creates them (provider-homes.ts:46-56) and unlinks `.credentials.json` on logout (server/provider-account-manager.ts:879). A member's removal unlinks both sign-in files, and the purge and a boot sweep delete `provider-homes/<userId>/` (task 548d607b). Sign-in itself already happens in a CLI child (#3, #4), which now runs as the agent user.
 - **Codex `hooks.json` and `config.toml` merge** (safety-hook-install.ts:227-244,377,509-537).
 - **App launcher and unit files** (app-supervisor.ts:716-723). The runner also runs `systemctl --user` and `journalctl --user`.
-- **Agent-named paths.** These are the fence in section 4: read-file, the editor, browser upload (server/browser-upload.ts:24-40), Codex image views (server/backends/codex/adapter.ts:1582-1594), skill discovery in the cwd and in `~/.claude` (server/skills.ts:326-342), and cwd existence checks.
+- **Agent-named paths.** These are the fence in section 4: read-file, the editor, browser upload (server/browser-upload.ts:24-40), Codex image views (server/backends/codex/items.ts), skill discovery in the cwd and in `~/.claude` (server/skills.ts:326-342), and cwd existence checks.
 
 ### 3.3 What agents read from server space
 

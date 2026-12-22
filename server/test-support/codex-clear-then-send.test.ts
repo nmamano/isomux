@@ -7,7 +7,7 @@
 //
 // Seam: the DI manager with a Codex-like fake session. Its send() waits for a
 // boot gate the test opens, and throws when the session closed meanwhile,
-// like CodexSession.send (backends/codex/adapter.ts).
+// like CodexSession.send (backends/codex/session.ts).
 
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { recordGoneSender } from "./gone-sender.ts";

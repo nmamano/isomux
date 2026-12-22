@@ -17,7 +17,7 @@ import {
 import type { AccountUsageAnswer, AccountUsageTarget } from "./office-usage.ts";
 import { normalizeClaudeSubscriptionUsage } from "./backends/claude/subscription-usage.ts";
 import { CODEX_PROVIDER_KEY_ENV } from "./backends/codex/engine-env.ts";
-import { normalizeCodexSubscriptionUsage } from "./backends/codex/adapter.ts";
+import { normalizeCodexSubscriptionUsage } from "./backends/codex/rate-limits.ts";
 import { accountUsageHandlers } from "./routes/handlers/account-usage.ts";
 import type { HandlerResult, RouteHandlerContext } from "./routes/executor.ts";
 import type { Identity } from "./identity/index.ts";

@@ -44,8 +44,8 @@ export interface AutoHandoffTrigger {
 
 /** The trigger for one fullness sample. `compactAtTokens` is the engine's own
  *  compaction point, absent when the engine does not compact or its point is
- *  not knowable (Codex: see backends/codex/adapter.ts getContextUsage). On a
- *  tie the earlier limit in the order tokens, percent, compaction is the one
+ *  not knowable (Codex: see backends/codex/context-meter.ts getContextUsage).
+ *  On a tie the earlier limit in the order tokens, percent, compaction is the one
  *  reported. `tokens` is the agent's own value (AgentInfo.autoHandoffTokens). */
 export function autoHandoffTrigger(
   snap: {

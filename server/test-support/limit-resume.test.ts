@@ -4,7 +4,7 @@
 // usage_limit_stop and the turn's end, then moves the clock. The engine
 // payloads behind usage_limit_stop are pinned in
 // server/backends/claude.usage-limit.test.ts and the usage-limit blocks of
-// server/backends/codex/adapter.test.ts.
+// server/backends/codex/rate-limits.test.ts.
 
 import {
   afterAll,
