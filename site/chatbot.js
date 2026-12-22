@@ -11,11 +11,37 @@
 // value falls back to English. The bot's answers come from /api/chat and are
 // not touched here. A starter button is both a label and the message it sends,
 // so a translated starter asks its question in that language.
+//
+// The look is the office's app chat widget (CHAT_PANEL_CSS in
+// ui/AppWidgetPage.tsx), copied by hand: the office code needs an office
+// session, and this page has none. The character is the lobby Receptionist.
 
 (function () {
-  const chatSvg = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`;
-  const closeSvg = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
-  const sendSvg = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>`;
+  const closeSvg = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
+
+  // The Receptionist: the shapes of ui/office/Character.tsx in the outfit of
+  // shared/receptionist-profile.ts. Drawn awake, since the office's idle pose
+  // sleeps, and with every pose's arms in the drawing: site/chatbot.css shows
+  // the ones that go with data-state and moves them. The page holds two
+  // copies, so the drawing has no ids. Its own size and hidden arms are for a
+  // page whose chatbot.css is missing: it stays small, in the idle pose.
+  const figureSvg = `<svg class="chat-figure" data-state="idle" width="34" height="44" viewBox="0 0 52 68" aria-hidden="true">
+      <g class="chat-figure-legs" fill="#444"><rect x="18" y="50" width="6" height="12" rx="2"/><rect x="28" y="50" width="6" height="12" rx="2"/></g>
+      <g class="chat-figure-rest" fill="#e8b48a"><rect x="12.5" y="38" width="4" height="13" rx="2"/><rect class="chat-figure-right" x="35.5" y="38" width="4" height="13" rx="2"/></g>
+      <rect x="16" y="36" width="20" height="16" rx="3" fill="#c97b4a"/>
+      <ellipse cx="26" cy="25" rx="10" ry="10" fill="#e8b48a"/>
+      <g transform="translate(26 25)" fill="none" stroke-linecap="round" stroke-width=".8">
+        <ellipse cy="-12" rx="5" ry="4.5" fill="#3b2a20"/>
+        <path d="M-3 -14 Q1 -17 3 -12" stroke="#fff" stroke-opacity=".16"/>
+        <path d="M-10 0 Q-12 -10 -3 -11 Q7 -14 10 -5 L10 0 L8 -3 Q4 -3 2 -7 Q-2 -2 -8 -3 Z" fill="#3b2a20"/>
+        <path d="M-7 -7 Q-3 -11 2 -9" stroke="#fff" stroke-opacity=".13"/>
+        <g stroke="#40505d" stroke-width="1"><rect x="-8.5" y="-2" width="7" height="6" rx="2.3"/><rect x="1.5" y="-2" width="7" height="6" rx="2.3"/><path d="M-1.5 0 Q0 -1 1.5 0 M-10 -1 L-8.5 0 M8.5 0 L10 -1"/></g>
+        <g class="chat-figure-eyes" fill="#333"><circle cx="-4.5" cy="1" r="1.6"/><circle cx="4.5" cy="1" r="1.6"/><g fill="#fff"><circle cx="-4" cy=".5" r=".55"/><circle cx="5" cy=".5" r=".55"/></g></g>
+        <path d="M-3 6 Q0 8 3 6" stroke="#333"/>
+      </g>
+      <g class="chat-figure-wave" display="none" fill="#e8b48a"><rect x="34" y="20" width="4" height="19" rx="2"/><circle cx="36" cy="19" r="4"/></g>
+      <g class="chat-figure-typing" display="none"><g fill="#e8b48a"><rect class="chat-figure-hand" x="11.5" y="43" width="8" height="4" rx="2"/><rect class="chat-figure-hand" x="32.5" y="43" width="8" height="4" rx="2"/></g><rect x="17" y="40" width="18" height="11.5" rx="1.5" fill="#35404d" stroke="#84909c" stroke-width=".6"/><circle cx="26" cy="45.7" r="1.5" fill="#9fd8ff"/></g>
+    </svg>`;
 
   // Read embedded page context once at load. Docs pages set
   // window.__docContext to the raw markdown for the current page; the
@@ -47,7 +73,10 @@
       ],
       pageIntro: "Ask me about this page or Isomux!",
       intro: "Ask me anything about Isomux!",
-      header: "Ask about Isomux",
+      launcher: "Ask about Isomux",
+      name: "Receptionist",
+      send: "Send",
+      close: "Close",
       placeholder: "Type a message...",
       powered: "Powered by Claude",
       noCredits: "The chatbot has run out of credits. Please try again later!",
@@ -68,7 +97,10 @@
       ],
       pageIntro: "¡Pregúntame sobre esta página o sobre Isomux!",
       intro: "¡Pregúntame lo que quieras sobre Isomux!",
-      header: "Pregunta sobre Isomux",
+      launcher: "Pregunta sobre Isomux",
+      name: "Recepcionista",
+      send: "Enviar",
+      close: "Cerrar",
       placeholder: "Escribe un mensaje...",
       powered: "Funciona con Claude",
       noCredits: "El chatbot se ha quedado sin crédito. ¡Inténtalo más tarde!",
@@ -89,7 +121,10 @@
       ],
       pageIntro: "可以向我询问此页面或 Isomux！",
       intro: "可以向我询问任何 Isomux 问题！",
-      header: "询问 Isomux",
+      launcher: "询问 Isomux",
+      name: "接待员",
+      send: "发送",
+      close: "关闭",
       placeholder: "输入消息…",
       powered: "由 Claude 提供支持",
       noCredits: "聊天机器人的额度已用完。请稍后重试！",
@@ -110,7 +145,10 @@
       ],
       pageIntro: "Pregunta'm sobre aquesta pàgina o sobre Isomux!",
       intro: "Pregunta'm el que vulguis sobre Isomux!",
-      header: "Pregunta sobre Isomux",
+      launcher: "Pregunta sobre Isomux",
+      name: "Recepcionista",
+      send: "Envia",
+      close: "Tanca",
       placeholder: "Escriu un missatge...",
       powered: "Funciona amb Claude",
       noCredits:
@@ -135,9 +173,10 @@
   const MAX_MESSAGE_CHARS = 16000;
   const MAX_TOTAL_CHARS = 48000;
 
-  let messages = [];
-  let isOpen = false;
-  let isLoading = false;
+  const messages = [];
+  // One answer at a time: "waiting" from the send to the first text, then
+  // "streaming" until the answer ends or fails.
+  let state = "idle";
 
   const container = document.getElementById("chat-widget");
 
@@ -177,8 +216,9 @@
       '$1<a href="$2" target="_blank" rel="noopener">$2</a>',
     );
     text = text.replace(/\x00L(\d+)\x00/g, (_, i) => links[+i]);
+    // The block brings its own space, so the line breaks around it go.
     text = text.replace(
-      /\x00B(\d+)\x00/g,
+      /\n{0,2}\x00B(\d+)\x00\n{0,2}/g,
       (_, i) => `<pre><code>${esc(blocks[+i].replace(/\n$/, ""))}</code></pre>`,
     );
     text = text.replace(
@@ -186,53 +226,6 @@
       (_, i) => `<code>${esc(inlines[+i])}</code>`,
     );
     return text;
-  }
-
-  function render() {
-    if (!container) return;
-    if (!isOpen) {
-      container.innerHTML = `<button class="chat-btn" onclick="window.__chatOpen()">${chatSvg}</button>`;
-      return;
-    }
-
-    let msgsHtml = "";
-    if (messages.length === 0) {
-      msgsHtml = `<div class="chat-starters">
-          <p>${pageContext ? L.pageIntro : L.intro}</p>
-          ${starters.map((q, i) => `<button class="chat-starter-btn" onclick="window.__chatStarter(${i})">${esc(q)}</button>`).join("")}
-        </div>`;
-    } else {
-      msgsHtml = messages
-        .map(
-          (m) =>
-            `<div class="chat-msg chat-msg-${m.role === "user" ? "user" : "bot"}">${m.role === "user" ? esc(m.content) : formatText(m.content)}</div>`,
-        )
-        .join("");
-      if (isLoading && messages[messages.length - 1]?.role === "user") {
-        msgsHtml += `<div class="chat-loading"><span></span><span></span><span></span></div>`;
-      }
-    }
-
-    container.innerHTML = `
-        <div class="chat-panel">
-          <div class="chat-header">
-            <div class="chat-header-left">${chatSvg} ${L.header}</div>
-            <button class="chat-close" onclick="window.__chatClose()">${closeSvg}</button>
-          </div>
-          <div class="chat-messages" id="chat-msgs">${msgsHtml}</div>
-          <div class="chat-footer">
-            <form class="chat-form" onsubmit="event.preventDefault(); window.__chatSubmit()">
-              <input class="chat-input" id="chat-input" placeholder="${L.placeholder}" maxlength="${MAX_MESSAGE_CHARS}" ${isLoading ? "disabled" : ""} autocomplete="off" />
-              <button class="chat-send" type="submit" ${isLoading ? "disabled" : ""}>${sendSvg}</button>
-            </form>
-            <div class="chat-powered">${L.powered}</div>
-          </div>
-        </div>`;
-
-    const msgsEl = document.getElementById("chat-msgs");
-    if (msgsEl) msgsEl.scrollTop = msgsEl.scrollHeight;
-    const inputEl = document.getElementById("chat-input");
-    if (inputEl && !isLoading) inputEl.focus();
   }
 
   function esc(s) {
@@ -295,12 +288,88 @@
     return sent;
   }
 
-  async function sendMessage(text) {
-    if (!text.trim() || isLoading) return;
-    messages.push({ role: "user", content: text });
-    isLoading = true;
-    render();
+  if (!container) return;
 
+  // Built once: an answer changes only its own message and the state, so the
+  // visitor's draft, focus and selection stay as they are.
+  container.innerHTML = `
+      <button type="button" class="chat-btn" aria-label="${L.launcher}" title="${L.launcher}" aria-expanded="false" aria-controls="chat-panel"><span class="chat-btn-figure">${figureSvg}</span></button>
+      <div class="chat-panel" id="chat-panel" role="dialog" aria-label="${L.name}" hidden>
+        <div class="chat-header">
+          ${figureSvg}
+          <div class="chat-header-left">${L.name}</div>
+          <button type="button" class="chat-close" aria-label="${L.close}" title="${L.close}">${closeSvg}</button>
+        </div>
+        <div class="chat-messages" role="log">
+          <div class="chat-starters">
+            <p>${pageContext ? L.pageIntro : L.intro}</p>
+            ${starters.map((q, i) => `<button type="button" class="chat-starter-btn" onclick="window.__chatStarter(${i})">${esc(q)}</button>`).join("")}
+          </div>
+        </div>
+        <form class="chat-form">
+          <textarea class="chat-input" id="chat-input" rows="2" placeholder="${L.placeholder}" aria-label="${L.placeholder}" maxlength="${MAX_MESSAGE_CHARS}" enterkeyhint="send" autocomplete="off"></textarea>
+          <div class="chat-actions">
+            <span class="chat-powered">${L.powered}</span>
+            <button type="submit" class="chat-send">${L.send}</button>
+          </div>
+        </form>
+      </div>`;
+
+  const launcher = container.querySelector(".chat-btn");
+  const panel = container.querySelector(".chat-panel");
+  const log = container.querySelector(".chat-messages");
+  const input = container.querySelector(".chat-input");
+  const sendButton = container.querySelector(".chat-send");
+  const figures = container.querySelectorAll(".chat-figure");
+  const dots = document.createElement("div");
+  dots.className = "chat-loading";
+  dots.innerHTML = "<span></span><span></span><span></span>";
+
+  function setState(next) {
+    state = next;
+    for (const figure of figures)
+      figure.dataset.state = state === "idle" ? "idle" : "answering";
+    sendButton.disabled = state !== "idle";
+    // A screen reader reads the answer when it is whole.
+    log.setAttribute("aria-busy", String(state !== "idle"));
+    if (state === "waiting") log.append(dots);
+    else dots.remove();
+  }
+
+  function scrollToEnd() {
+    log.scrollTop = log.scrollHeight;
+  }
+
+  /** Change the list; the end stays in view when the visitor is near it. */
+  function followEnd(change) {
+    const near = log.scrollHeight - log.scrollTop - log.clientHeight < 50;
+    change();
+    if (near) scrollToEnd();
+  }
+
+  function addMessage(message) {
+    messages.push(message);
+    const el = document.createElement("div");
+    const user = message.role === "user";
+    el.className = `chat-msg chat-msg-${user ? "user" : "bot"}`;
+    if (user) el.textContent = message.content;
+    else el.innerHTML = formatText(message.content);
+    log.append(el);
+    return el;
+  }
+
+  /** Start a send; false when it is refused, and the text stays the caller's. */
+  function sendMessage(text) {
+    if (!text.trim() || state !== "idle") return false;
+    log.querySelector(".chat-starters")?.remove();
+    addMessage({ role: "user", content: text });
+    setState("waiting");
+    scrollToEnd();
+    void receiveAnswer();
+    return true;
+  }
+
+  async function receiveAnswer() {
     try {
       const body = {
         messages: requestMessages(),
@@ -313,6 +382,9 @@
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
+        // Covers the whole answer, which the server stops at 45 s
+        // (CHAT_UPSTREAM in api/chat.ts). A browser without it has no limit.
+        signal: AbortSignal.timeout?.(60_000),
       });
 
       if (!res.ok) {
@@ -322,9 +394,8 @@
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
-      let botMsg = { role: "assistant", content: "" };
-      messages.push(botMsg);
-      isLoading = false;
+      const answer = { role: "assistant", content: "" };
+      let answerEl = null;
 
       let buffer = "";
       while (true) {
@@ -337,55 +408,147 @@
           if (!line.startsWith("data: ")) continue;
           const data = line.slice(6);
           if (data === "[DONE]") break;
+          let parsed;
           try {
-            const parsed = JSON.parse(data);
-            if (parsed.error) throw new Error(parsed.error);
-            if (parsed.text) {
-              botMsg.content += parsed.text;
-              render();
-            }
-          } catch (e) {
-            if (e.message && !e.message.includes("JSON")) throw e;
+            parsed = JSON.parse(data);
+          } catch {
+            continue;
           }
+          if (parsed.error) throw new Error(parsed.error);
+          if (!parsed.text) continue;
+          answer.content += parsed.text;
+          if (!answer.content.trim()) continue;
+          followEnd(() => {
+            if (answerEl) answerEl.innerHTML = formatText(answer.content);
+            else {
+              setState("streaming");
+              answerEl = addMessage(answer);
+            }
+          });
         }
       }
-      render();
+      if (!answerEl) throw new Error("Empty answer");
+      setState("idle");
     } catch (err) {
-      isLoading = false;
       const errorText =
         err.message?.includes("credit") || err.message?.includes("balance")
           ? L.noCredits
           : L.failed;
-      messages.push({
-        role: "assistant",
-        content: errorText,
-        error: true,
+      followEnd(() => {
+        setState("idle");
+        addMessage({ role: "assistant", content: errorText, error: true });
       });
-      render();
     }
   }
 
-  window.__chatOpen = () => {
-    isOpen = true;
-    render();
-  };
-  window.__chatClose = () => {
-    isOpen = false;
-    render();
-  };
-  window.__chatSubmit = () => {
-    const input = document.getElementById("chat-input");
-    if (input) {
-      sendMessage(input.value);
+  // --- Open and close ---
+  const phone = window.matchMedia("(max-width: 600px), (max-height: 500px)");
+  const finePointer = window.matchMedia("(pointer: fine)");
+
+  // A phone's keyboard covers the page's lower part without a resize of the
+  // page. While it is up, the panel fills what is left to see. A pinch zoom
+  // shrinks the visual viewport too, and it is not a keyboard.
+  function fitPanel() {
+    const vv = window.visualViewport;
+    const keyboard =
+      vv &&
+      !panel.hidden &&
+      phone.matches &&
+      Math.abs(vv.scale - 1) < 0.01 &&
+      window.innerHeight - vv.height > 120;
+    panel.style.top = keyboard ? `${Math.max(0, vv.offsetTop) + 8}px` : "";
+    panel.style.bottom = keyboard ? "auto" : "";
+    panel.style.height = keyboard ? `${vv.height - 16}px` : "";
+    // A phone on its side: only the messages and the composer fit.
+    panel.classList.toggle(
+      "chat-panel-short",
+      Boolean(keyboard && vv.height < 300),
+    );
+  }
+  window.visualViewport?.addEventListener("resize", fitPanel);
+  window.visualViewport?.addEventListener("scroll", fitPanel);
+
+  // With touch, focus brings the keyboard up over the starters.
+  function focusInput() {
+    if (finePointer.matches) input.focus();
+  }
+
+  // On a phone the page's buttons fill the width, so some of them come to rest
+  // under the launcher. It then leans in from the screen's edge instead.
+  function makeRoom() {
+    let covers = false;
+    if (phone.matches && panel.hidden) {
+      // The place it stands in, not the box it has while it leans.
+      const style = getComputedStyle(launcher);
+      const right = window.innerWidth - parseFloat(style.right);
+      const bottom = window.innerHeight - parseFloat(style.bottom);
+      for (const x of [right - 48, right - 25, right - 2])
+        for (const y of [bottom - 61, bottom - 41, bottom - 22, bottom - 2])
+          covers ||= document
+            .elementsFromPoint(x, y)
+            .some(
+              (el) =>
+                !container.contains(el) &&
+                el.closest("a, button, summary, input, select, textarea"),
+            );
     }
-  };
-  window.__chatSend = (text) => {
-    sendMessage(text);
-  };
+    launcher.classList.toggle("chat-btn-aside", covers);
+  }
+  let roomTimer;
+  function makeRoomSoon() {
+    clearTimeout(roomTimer);
+    roomTimer = setTimeout(makeRoom, 150);
+  }
+  window.addEventListener("scroll", makeRoomSoon, { passive: true });
+  window.addEventListener("resize", makeRoomSoon);
+  window.addEventListener("load", makeRoomSoon);
+  makeRoomSoon();
+
+  function setOpen(open) {
+    panel.hidden = !open;
+    launcher.setAttribute("aria-expanded", String(open));
+    fitPanel();
+    makeRoom();
+    if (open) {
+      // The starters open at their top.
+      if (messages.length) scrollToEnd();
+      focusInput();
+    } else launcher.focus();
+  }
+
+  function submit() {
+    if (sendMessage(input.value)) input.value = "";
+  }
+
+  window.__chatOpen = () => setOpen(true);
+  window.__chatClose = () => setOpen(false);
+  window.__chatSubmit = submit;
+  window.__chatSend = sendMessage;
   // A starter's text never goes into the onclick attribute.
   window.__chatStarter = (i) => {
-    sendMessage(starters[i]);
+    if (sendMessage(starters[i])) focusInput();
   };
 
-  render();
+  launcher.addEventListener("click", () => setOpen(panel.hidden));
+  container
+    .querySelector(".chat-close")
+    .addEventListener("click", () => setOpen(false));
+  container.querySelector(".chat-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    submit();
+  });
+  container.addEventListener("keydown", (event) => {
+    // Keys of an IME composition are the IME's. Safari sends the Enter that
+    // confirms one with isComposing false and keyCode 229.
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === "Escape" && !panel.hidden) setOpen(false);
+    else if (
+      event.key === "Enter" &&
+      !event.shiftKey &&
+      event.target === input
+    ) {
+      event.preventDefault();
+      submit();
+    }
+  });
 })();

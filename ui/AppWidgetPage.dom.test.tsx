@@ -1,7 +1,8 @@
 import { afterAll, expect, it, spyOn } from "bun:test";
 import { setUpDomTestFile } from "./test-support/dom.ts";
 setUpDomTestFile();
-const { render, fireEvent, act } = await import("@testing-library/react");
+const { render, fireEvent, act, within } =
+  await import("@testing-library/react");
 const { WidgetChat, AppWidgetPage } = await import("./AppWidgetPage.tsx");
 const { beginAppHandshake } = await import("./app-widget-state.ts");
 const { setApiShim } = await import("./api.ts");
@@ -506,6 +507,10 @@ it("folds the tool calls into one steps line, opens it on demand, and updates th
     },
   ];
   const view = render(<WidgetChat {...props} logs={entries} />);
+  const avatarHas = (part: string) =>
+    view.container.querySelector(`.app-widget-avatar [${part}]`) !== null;
+  // Awake between turns, not the office's sleeping pose.
+  expect(avatarHas("data-wave-arm")).toBe(true);
   const log = view.container.querySelector('[role="log"]')!;
   expect(log.textContent?.includes("first result body")).toBe(false);
   expect(log.textContent?.includes("pwd")).toBe(false);
@@ -527,7 +532,7 @@ it("folds the tool calls into one steps line, opens it on demand, and updates th
       .querySelector(".app-widget-avatar")
       ?.getAttribute("data-agent-state"),
   ).toBe("thinking");
-  expect(view.container.querySelector(".app-widget-avatar svg")).not.toBeNull();
+  expect(avatarHas("data-laptop")).toBe(true);
   // Busy, the run stays one closed line: no live cards open.
   expect(log.textContent?.includes("pwd")).toBe(false);
   expect(log.querySelectorAll("button[data-hidden-steps]").length).toBe(1);
@@ -587,6 +592,12 @@ for (const [device, phone, homeScreen, touch] of [
       // A button that opens the chat here, not a link that leaves the page.
       expect(launcher.tagName).toBe("BUTTON");
       expect(launcher.hasAttribute("href")).toBe(false);
+      // It shows the agent's character and no word, so its name is a label,
+      // which a mouse reads as the tooltip.
+      expect(launcher.textContent).toBe("");
+      expect(launcher.querySelector("[data-wave-arm]") !== null).toBe(true);
+      expect(launcher.getAttribute("aria-label")).toContain(agent.name);
+      expect(launcher.title).toBe(launcher.getAttribute("aria-label")!);
       const controls = launcher.getAttribute("aria-controls");
       expect(controls).toBeTruthy();
       const panel = document.getElementById(controls!)!;
@@ -634,14 +645,27 @@ for (const [device, phone, homeScreen, touch] of [
       // the panel at each open, as the office composer avoids.
       expect(window.matchMedia("(pointer: coarse)").matches).toBe(touch);
       expect(document.activeElement === textarea).toBe(!touch);
-      // The launcher is the only close control: the chat header holds none.
-      expect(panel.querySelector("header button")).toBeNull();
       await act(async () => {
         fireEvent.click(launcher);
       });
       expect(isOpen()).toBe(false);
       sameFrame();
       expect(dockLink()).toBeNull();
+      // The header's Close does what Escape does: the focus goes back too.
+      await act(async () => {
+        fireEvent.click(launcher);
+      });
+      launcher.blur();
+      await act(async () => {
+        fireEvent.click(
+          within(panel.querySelector("header")!).getByRole("button", {
+            name: en["common.close"],
+          }),
+        );
+      });
+      expect(isOpen()).toBe(false);
+      expect(document.activeElement?.className).toBe(launcher.className);
+      sameFrame();
       await act(async () => {
         fireEvent.click(launcher);
       });
@@ -758,9 +782,10 @@ for (const [device, phone, dockBottom] of [
           viewport.dispatchEvent(new Event(event));
         });
       };
-      // The launcher is more than 40px high: the panel ends above it.
+      // The launcher and the head over it are about 70px high: the panel
+      // ends above them.
       const aboveLauncher =
-        layoutHeight - Math.max(20, parseFloat(dockBottom) || 0) - 60;
+        layoutHeight - Math.max(20, parseFloat(dockBottom) || 0) - 70;
       const keyboardDown = () => {
         const { top, bottom, height } = box();
         expect(top).toBeGreaterThanOrEqual(0);
@@ -1371,6 +1396,80 @@ it("Ctrl+Enter sends nothing while the IME composes or on a touch screen", async
   }
 });
 
+// The composer stays the member's while a send is in flight: the focus and
+// what they type next survive it, whatever its outcome. In the app the widget
+// holds the draft; over the Inbox the office's chat draft does (textDraft).
+for (const host of ["app", "Inbox"] as const)
+  for (const outcome of ["arrives", "fails"] as const)
+    it(`keeps what the member types while a message is on its way (${host}, it ${outcome})`, async () => {
+      sessionStorage.clear();
+      const { useState } = await import("react");
+      const posts: { text: string; clientMessageId: string }[] = [];
+      const settle: { resolve: () => void; reject: () => void }[] = [];
+      setApiShim((_method, _path, body) => {
+        posts.push(body as (typeof posts)[number]);
+        return new Promise((resolve, reject) =>
+          settle.push({
+            resolve: () => resolve({}),
+            reject: () => reject(new Error("offline")),
+          }),
+        );
+      });
+      function Inbox() {
+        const [text, onChange] = useState("");
+        return (
+          <WidgetChat
+            {...props}
+            boot={undefined}
+            textDraft={{ text, onChange }}
+          />
+        );
+      }
+      const view = render(
+        host === "app" ? <WidgetChat {...props} /> : <Inbox />,
+      );
+      try {
+        const box = view.getByRole("textbox") as HTMLTextAreaElement;
+        const type = (value: string) =>
+          act(async () => {
+            fireEvent.change(box, { target: { value } });
+          });
+        const enter = () =>
+          act(async () => {
+            fireEvent.keyDown(box, { key: "Enter" });
+          });
+        box.focus();
+        await type("first message");
+        await enter();
+        expect(posts.map((p) => p.text)).toEqual(["first message"]);
+        expect(box.value).toBe("");
+        expect(box.disabled).toBe(false);
+        expect(document.activeElement?.tagName).toBe("TEXTAREA");
+        await type("second message");
+        // One send at a time: this one waits in the composer.
+        await enter();
+        expect(posts.length).toBe(1);
+        expect(box.value).toBe("second message");
+        await act(async () => {
+          if (outcome === "arrives") settle[0].resolve();
+          else settle[0].reject();
+        });
+        // A failed text comes back, before the later words.
+        expect(box.value).toMatch(
+          outcome === "arrives"
+            ? /^second message$/
+            : /^first message\s+second message$/,
+        );
+        await enter();
+        expect(posts.length).toBe(2);
+        // New words are a new message, not a retry of the first.
+        expect(posts[1].clientMessageId).not.toBe(posts[0].clientMessageId);
+      } finally {
+        view.unmount();
+        sessionStorage.clear();
+      }
+    });
+
 it("links the agent's name in the header to its office chat, in a new tab", () => {
   const view = render(<WidgetChat {...props} />);
   const link = view.container.querySelector<HTMLAnchorElement>(
@@ -1378,6 +1477,8 @@ it("links the agent's name in the header to its office chat, in a new tab", () =
   );
   expect(link).not.toBeNull();
   expect(link!.textContent).toBe(agent.name);
+  // The name is the whole title.
+  expect(link!.closest("h1")!.textContent).toBe(agent.name);
   expect(link!.getAttribute("href")).toBe(`/agents/${agent.id}`);
   expect(link!.getAttribute("target")).toBe("_blank");
   expect(link!.getAttribute("rel")?.split(" ")).toContain("noopener");

@@ -4959,7 +4959,6 @@ export const zh: Catalog = {
   "apiCall.skills.read": "读取技能",
   "apiCall.skills.save": "保存技能",
   "apiCall.skills.create": "创建技能",
-  "appWidget.launcher": "聊天",
   "appWidget.appChanged": "应用已更新",
   "appWidget.reload": "重新加载",
   "appWidget.title": "与 {agentName} 聊天",

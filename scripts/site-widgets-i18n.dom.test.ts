@@ -72,7 +72,10 @@ function openChat(lang: string): string {
 function widgetLabels(lang: string): string[] {
   document.body.innerHTML = openChat(lang);
   return [
+    document.querySelector(".chat-btn")?.getAttribute("aria-label") ?? "",
     document.querySelector(".chat-header-left")?.textContent ?? "",
+    document.querySelector(".chat-close")?.getAttribute("aria-label") ?? "",
+    document.querySelector(".chat-send")?.textContent ?? "",
     document.querySelector(".chat-input")?.getAttribute("placeholder") ?? "",
     ...Array.from(
       document.querySelectorAll(".chat-starter-btn"),

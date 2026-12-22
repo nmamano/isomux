@@ -523,6 +523,7 @@ export function Character({
   backgroundCount = 0,
   seated = false,
   phone = false,
+  chat = false,
 }: {
   state: AgentState;
   outfit: AgentOutfit;
@@ -542,6 +543,10 @@ export function Character({
   /** Mid-turn, the agent works on a phone instead of typing at a screen: a
    *  home seat has no monitor. */
   phone?: boolean;
+  /** In a chat's button and header: awake between turns, and mid-turn typing
+   *  on a laptop. The chat's stylesheet (CHAT_PANEL_CSS) moves the parts and
+   *  shows one of the two right arms. */
+  chat?: boolean;
 }) {
   // An animal head replaces the skin, the hair and the beard, and its paw
   // colour paints the arms and hands. A hat would cover its ears, so only a
@@ -608,6 +613,106 @@ export function Character({
         {children}
       </svg>
     );
+
+  // The error pose is the office's, in a chat too. The site chat
+  // (site/chatbot.js) holds a hand-drawn copy of these poses.
+  if (chat && vs !== "error" && !portrait) {
+    const hCx = 26,
+      hCy = 25;
+    const working = vs === "working";
+    const eyeY = hCy + (working ? 2.5 : 1);
+    const eyes = [hCx - 4, hCx + 4];
+    return wrap(
+      <>
+        <rect x={18} y={50} width={6} height={12} fill="#444" rx={2} />
+        <rect x={28} y={50} width={6} height={12} fill="#444" rx={2} />
+        {!working && (
+          <>
+            <rect x={12.5} y={38} width={4} height={13} fill={skin} rx={2} />
+            <rect
+              data-rest-arm=""
+              x={35.5}
+              y={38}
+              width={4}
+              height={13}
+              fill={skin}
+              rx={2}
+            />
+          </>
+        )}
+        <rect x={16} y={36} width={20} height={16} fill={bc} rx={3} />
+        <CostumeBody costume={costume} seated={false} />
+        {headAndHair(hCx, hCy, 10)}
+        {headwear(hCx, hCy)}
+        <Accessory type={outfit.accessory} headCx={hCx} headCy={hCy} />
+        <g data-eyes="">
+          {eyes.map((x) => (
+            <circle key={x} cx={x} cy={eyeY} r={1.7} fill="#333" />
+          ))}
+          {eyes.map((x) => (
+            <circle
+              key={x}
+              cx={x + 0.5}
+              cy={eyeY - 0.5}
+              r={0.55}
+              fill="white"
+            />
+          ))}
+        </g>
+        <path
+          d={`M${hCx - 3} ${hCy + 5.5} Q${hCx} ${hCy + 7.5} ${hCx + 3} ${hCy + 5.5}`}
+          stroke="#333"
+          fill="none"
+          strokeWidth={0.8}
+          strokeLinecap="round"
+        />
+        {beardOrNone(hCx, hCy)}
+        {working ? (
+          <g data-laptop="">
+            <rect
+              data-hand=""
+              x={11.5}
+              y={43}
+              width={8}
+              height={4}
+              fill={skin}
+              rx={2}
+            />
+            <rect
+              data-hand=""
+              x={32.5}
+              y={43}
+              width={8}
+              height={4}
+              fill={skin}
+              rx={2}
+            />
+            <rect
+              x={17}
+              y={40}
+              width={18}
+              height={11.5}
+              rx={1.5}
+              fill="#35404d"
+              stroke="#84909c"
+              strokeWidth={0.6}
+            />
+            <circle cx={26} cy={45.7} r={1.5} fill="#9fd8ff" />
+          </g>
+        ) : (
+          <g data-wave-arm="">
+            <rect x={34} y={20} width={4} height={19} fill={skin} rx={2} />
+            <circle cx={36} cy={19} r={4} fill={skin} />
+          </g>
+        )}
+        {working && sweating && <SweatDrops headCx={hCx} headCy={hCy} />}
+        {/* On the left: the raised hand is on the right. */}
+        {backgroundCount > 0 && (
+          <SceneBackgroundMark count={backgroundCount} cx={3} cy={10} />
+        )}
+      </>,
+    );
+  }
 
   if (vs === "idle" || portrait) {
     const hCx = 26,
