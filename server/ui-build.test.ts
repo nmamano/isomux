@@ -250,7 +250,10 @@ describe("addModulePreloads", () => {
   }
   // The chunk path each modulepreload link loads, as the browser resolves its
   // href against the page at /.
-  async function preloadsOf(dir: string): Promise<string[]> {
+  async function preloadsOf(
+    dir: string,
+    page = "index.html",
+  ): Promise<string[]> {
     const hrefs: string[] = [];
     await new HTMLRewriter()
       .on('link[rel="modulepreload"]', {
@@ -258,7 +261,7 @@ describe("addModulePreloads", () => {
           hrefs.push(el.getAttribute("href") ?? "");
         },
       })
-      .transform(new Response(readFileSync(join(dir, "index.html"), "utf8")))
+      .transform(new Response(readFileSync(join(dir, page), "utf8")))
       .text();
     return hrefs.map((href) => new URL(href, "https://office.test/").pathname);
   }
@@ -331,6 +334,29 @@ describe("addModulePreloads", () => {
     expect(withoutLinks.replace(/\s+/g, " ")).toBe(
       PLACEHOLDER_HTML.replace(/\s+/g, " "),
     );
+  });
+
+  // scripts/build-demo.ts: two pages in one folder, served under /demo/.
+  it("links the chunks of a named entry in a named page, under a base path", async () => {
+    const dir = stage({
+      "demo-entry.js": 'import"./a-1.js";import("./lazy-3.js");',
+      "a-1.js": 'import"./b-2.js";',
+      "b-2.js": "",
+      "lazy-3.js": "",
+      "index.js": 'import"./other-4.js";',
+      "other-4.js": "",
+    });
+    writeFileSync(join(dir, "app.html"), PLACEHOLDER_HTML);
+    addModulePreloads(dir, {
+      page: "app.html",
+      entry: "demo-entry.js",
+      base: "/demo/",
+    });
+    expect((await preloadsOf(dir, "app.html")).sort()).toEqual([
+      "/demo/a-1.js",
+      "/demo/b-2.js",
+    ]);
+    expect(await preloadsOf(dir)).toEqual([]);
   });
 
   it("adds no link for an index.js with no static import", async () => {

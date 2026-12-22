@@ -2,8 +2,7 @@ node_modules
 ui/dist/
 ui/.dist-stage.*/
 browser-extension/dist/
-site/demo/demo-entry.js
-site/demo/demo-app-entry.js
+site/demo/*.js
 site/demo/index.html
 site/demo/app.html
 site/demo/xterm.css

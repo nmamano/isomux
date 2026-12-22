@@ -32,14 +32,19 @@ function readUiBuild(distDir: string): string | null {
 }
 
 // Called by scripts/stamp-ui-build.ts on the stage dir before stampUiBuild,
-// so the build id covers the links. Adds a modulepreload link to the staged
-// index.html for each chunk index.js reaches through static imports: the
+// so the build id covers the links; scripts/build-demo.ts calls it for the
+// demo's pages. Adds a modulepreload link to the page for each chunk its entry
+// reaches through static imports, under the base path the page loads from: the
 // browser otherwise finds a chunk only after it parsed the file that imports
 // it, and the downloads run one after another. A dynamic import() stays lazy.
-export function addModulePreloads(stageDir: string): void {
+export function addModulePreloads(
+  stageDir: string,
+  opts: { page?: string; entry?: string; base?: string } = {},
+): void {
+  const { page = "index.html", entry = "index.js", base = "/" } = opts;
   const transpiler = new Bun.Transpiler({ loader: "js" });
-  const seen = new Set<string>(["index.js"]);
-  const queue = ["index.js"];
+  const seen = new Set<string>([entry]);
+  const queue = [entry];
   const chunks: string[] = [];
   while (queue.length > 0) {
     const file = queue.shift()!;
@@ -54,12 +59,12 @@ export function addModulePreloads(stageDir: string): void {
     }
   }
   if (chunks.length === 0) return;
-  const htmlPath = join(stageDir, "index.html");
+  const htmlPath = join(stageDir, page);
   const html = readFileSync(htmlPath, "utf8");
   if (!html.includes("</head>"))
     throw new Error(`${htmlPath} has no </head> for the module preloads`);
   const links = chunks
-    .map((chunk) => `    <link rel="modulepreload" href="/${chunk}" />\n`)
+    .map((chunk) => `    <link rel="modulepreload" href="${base}${chunk}" />\n`)
     .join("");
   writeFileSync(
     htmlPath,

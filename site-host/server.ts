@@ -11,7 +11,7 @@
 // /api-catalog.json).
 import { createHash } from "node:crypto";
 import { chmod, readdir, readFile, rm, stat } from "node:fs/promises";
-import { extname, join, resolve, sep } from "node:path";
+import { basename, extname, join, resolve, sep } from "node:path";
 import { match, type MatchFunction } from "path-to-regexp-6";
 
 /** The routing file at the repository root, read at boot. */
@@ -25,10 +25,13 @@ export type SiteHandler = (request: Request) => Promise<Response>;
 // Pages and redirects: the Cloudflare edge keeps a copy a day, and a deploy
 // purges it. The browser shows its own copy and fetches the new one behind it.
 const PAGE = "public, max-age=0, s-maxage=86400, stale-while-revalidate=604800";
+// The demo's pages: with no stale copy, a browser never runs an old page that
+// names chunks a deploy removed.
+const DEMO_PAGE = "public, max-age=0, s-maxage=86400";
 // Every other file of site/, asked for without its version.
 const FILE = "public, max-age=3600, s-maxage=86400";
 // A script or style asked for with ?v=<its version> (site-host/version-assets.ts
-// writes it into the pages): a new content gets a new URL.
+// writes it into the pages), or a chunk of the demo: a new content gets a new URL.
 const IMMUTABLE = "public, max-age=31536000, immutable";
 // Markdown and the 406 share their URL with the HTML page. Cloudflare does not
 // key its cache on Accept, so these must never enter a shared cache; nor must
@@ -402,13 +405,18 @@ export async function createSiteHandler(
     const versioned =
       (extension === ".js" || extension === ".css") &&
       new URL(request.url).searchParams.get("v") === cached.version;
+    // build:demo writes this folder, so a hash in a name there is bun's.
+    const inDemo = path.startsWith(join(output, "demo") + sep);
+    const chunk = inDemo && isHashedChunk(basename(path));
     const headers = new Headers({
       "Content-Type": type,
       ETag: cached.etag,
       "Accept-Ranges": "bytes",
       "Cache-Control": type.startsWith("text/html")
-        ? PAGE
-        : versioned
+        ? inDemo
+          ? DEMO_PAGE
+          : PAGE
+        : versioned || chunk
           ? IMMUTABLE
           : FILE,
     });
@@ -548,6 +556,11 @@ function cacheControl(request: Request, response: Response): string {
  */
 export function assetVersion(body: Uint8Array): string {
   return sha1(body).slice(0, VERSION_LENGTH);
+}
+
+/** True for a script name with bun's content hash, such as demo-entry-9r7r4sjc.js. */
+export function isHashedChunk(name: string): boolean {
+  return /-[a-z0-9]{8}\.js$/.test(name);
 }
 
 /** A file's sha1 in hex: its ETag, and its version's first characters. */
