@@ -73,3 +73,27 @@ export const commitsErrorPage = (code: string): boolean =>
   /^net::ERR_/.test(code) && !/^net::ERR_ABORTED\b/.test(code);
 export const errorPageWaitMs = (deadline: number): number =>
   Math.max(0, Math.min(ERROR_PAGE_COMMIT_MS, deadline - performance.now()));
+
+// What the extension sent for one grant, uncompressed: the total, and
+// [messages, bytes] by CDP method, with the answers as one entry.
+export type Received = {
+  receivedBytes: number;
+  receivedBy: Map<string, [number, number]>;
+};
+// The method comes from the extension: only a CDP method name enters the log.
+export const eventMethod = (method: unknown): string =>
+  typeof method === "string" && /^[A-Za-z]{1,40}\.[A-Za-z]{1,60}$/.test(method)
+    ? method
+    : "other";
+export function countReceived(r: Received, name: string, bytes: number): void {
+  r.receivedBytes += bytes;
+  const key =
+    r.receivedBy.has(name) || r.receivedBy.size < 200 ? name : "other";
+  const [messages, total] = r.receivedBy.get(key) ?? [0, 0];
+  r.receivedBy.set(key, [messages + 1, total + bytes]);
+}
+// The 8 largest entries, for the grant_released line.
+export const largestReceived = (r: Received): Fields =>
+  Object.fromEntries(
+    [...r.receivedBy].sort(([, x], [, y]) => y[1] - x[1]).slice(0, 8),
+  );

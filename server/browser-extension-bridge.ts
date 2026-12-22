@@ -42,10 +42,14 @@ import {
 import {
   clipInDips,
   commitsErrorPage,
+  countReceived,
   envelope,
   errorPageWaitMs,
+  eventMethod,
   extensionCause,
+  largestReceived,
   listen,
+  type Received,
 } from "./browser-extension-bridge-helpers";
 import {
   PageDraws,
@@ -193,6 +197,7 @@ type Assignment = {
   officeRefusals: number;
   // Bytes of the extension's events and answers for this grant, uncompressed.
   receivedBytes: number;
+  receivedBy: Received["receivedBy"];
   // Commands whose answer was too large to relay (receiveOversized).
   answersTooLarge: number;
   state: GrantState;
@@ -1758,6 +1763,7 @@ export class ExtensionConnection {
       childPages: new Map(),
       officeRefusals: 0,
       receivedBytes: 0,
+      receivedBy: new Map(),
       answersTooLarge: 0,
       state: { kind: "creating" },
       autoAttached: new Set(),
@@ -2299,7 +2305,7 @@ export class ExtensionConnection {
       if (owner) {
         owner.answersTooLarge++;
         // An answer the extension reports as too large never came here.
-        if (!source) owner.receivedBytes += bytes;
+        if (!source) countReceived(owner, "answers", bytes);
       }
       if (!pending.timedOut)
         pending.reject(new Error("Browser answer too large to relay"));
@@ -2328,7 +2334,7 @@ export class ExtensionConnection {
       if (trimmed) return this.receive(trimmed, bytes);
       const a = this.assignments.get(msg.assignment as string);
       if (a) {
-        a.receivedBytes += bytes;
+        countReceived(a, eventMethod(msg.method), bytes);
         this.fault(a, "too_large");
       }
       return;
@@ -2429,7 +2435,7 @@ export class ExtensionConnection {
         const pending = this.pending.get(msg.id);
         if (!pending) return;
         const owner = this.assignments.get(pending.assignment);
-        if (owner) owner.receivedBytes += bytes;
+        if (owner) countReceived(owner, "answers", bytes);
         if (!owner) return;
         owned = owner;
         if (!this.authorized(owner) || this.expired(owner)) {
@@ -2459,7 +2465,7 @@ export class ExtensionConnection {
         throw new Error("Invalid event");
       const a = this.assignments.get(msg.assignment);
       if (!a) return;
-      a.receivedBytes += bytes;
+      countReceived(a, eventMethod(msg.method), bytes);
       owned = a;
       if (!this.authorized(a) || this.expired(a)) {
         this.release(a, this.refusal(a));
@@ -3003,6 +3009,7 @@ export class ExtensionConnection {
           controlSession: a.session,
           pending: this.pendingCount(a.id),
           receivedBytes: a.receivedBytes,
+          receivedBy: largestReceived(a),
           cause,
         }),
     );

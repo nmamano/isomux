@@ -921,17 +921,101 @@ test("a grant's end logs the bytes of its own events and answers, a cut event at
           (m.kind === "event" && m.assignment === tab.assignment) ||
           (m.kind === "result" && answers.includes(m.id)),
       );
-      expect(own.some((frame) => frame.message.kind === "result")).toBe(true);
-      expect(
-        lines.find(
-          (l) =>
-            l.reason === "grant_released" && l.assignment === tab.assignment,
-        )?.receivedBytes,
-      ).toBe(own.reduce((sum, frame) => sum + frame.bytes, 0));
+      const of = (some: typeof own) => [
+        some.length,
+        some.reduce((sum, frame) => sum + frame.bytes, 0),
+      ];
+      const kind = (name: string) =>
+        own.filter(
+          ({ message: m }) => (m.kind === "result") === (name === "result"),
+        );
+      const consoleEvents = kind("event").filter(
+        ({ message: m }) => m.method === "Runtime.consoleAPICalled",
+      );
+      expect(kind("result").length).toBeGreaterThan(0);
+      const line = lines.find(
+        (l) => l.reason === "grant_released" && l.assignment === tab.assignment,
+      )!;
+      expect(line.receivedBytes).toBe(of(own)[1]);
+      // "detached" is the extension's own event, not a CDP one.
+      expect(line.receivedBy).toEqual({
+        "Runtime.consoleAPICalled": of(consoleEvents),
+        answers: of(kind("result")),
+        other: [1, of(own)[1] - of(consoleEvents)[1] - of(kind("result"))[1]],
+      });
     }
   } finally {
     f.done();
   }
+});
+
+// The released line of a grant for which the extension sent these events.
+async function releasedAfter(events: { method: unknown; size: number }[]) {
+  const f = serviceFixture("browser-received-by-");
+  try {
+    const h = await twoTabs(f.service, f.store.pair("member").code);
+    const { assignment } = h.tabs[0];
+    const lines = await logged(() => {
+      for (const { method, size } of events)
+        h.send({
+          kind: "event",
+          assignment,
+          method,
+          params: { text: "x".repeat(size) },
+        });
+      // The enabling condition: every event came to a live grant.
+      expect(h.connection.offered("agent")).toBe(assignment);
+      h.send({ kind: "event", assignment, method: "detached", params: {} });
+    });
+    const line = lines.find((l) => l.reason === "grant_released")!;
+    expect(line.assignment).toBe(assignment);
+    return line as Fields & { receivedBy: Record<string, [number, number]> };
+  } finally {
+    f.done();
+  }
+}
+
+test("a grant's end names only the eight methods with the most bytes, by bytes and not by count", async () => {
+  const large = [..."ABCDEFGH"].map((c, i) => ({
+    method: `Page.large${c}`,
+    size: 20_000 + i * 1000,
+  }));
+  const many = Array.from({ length: 50 }, () => ({
+    method: "Page.small",
+    size: 1,
+  }));
+  const { receivedBy } = await releasedAfter([...many, ...large]);
+  expect(Object.keys(receivedBy)).toEqual(large.map((e) => e.method).reverse());
+});
+
+test("a grant's end never logs a method name that is not a CDP one; its bytes count as other", async () => {
+  const names = [
+    "secret page text",
+    "Page.secret text",
+    "https://secret.test/",
+    "Page.secret\nPage.secret",
+    "Page." + "secret".repeat(20),
+    "secret",
+    { secret: "secret" },
+  ];
+  const line = await releasedAfter(
+    names.map((method) => ({ method, size: 3000 })),
+  );
+  // The detached event is the one more.
+  expect(line.receivedBy.other[0]).toBe(names.length + 1);
+  expect(line.receivedBy.other[1]).toBeGreaterThan(names.length * 3000);
+  expect(JSON.stringify(line)).not.toContain("secret");
+});
+
+test("an extension that invents method names cannot grow a grant's list without end, and a listed method still counts", async () => {
+  const letters = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
+  const invented = letters.flatMap((a) =>
+    letters.map((b) => ({ method: `Made.up${a}${b}`, size: 1 })),
+  );
+  const real = { method: "Page.frameNavigated", size: 100_000 };
+  const { receivedBy } = await releasedAfter([real, ...invented, real]);
+  expect(receivedBy["Page.frameNavigated"][0]).toBe(2);
+  expect(receivedBy.other[0]).toBeGreaterThan(invented.length / 2);
 });
 
 test("an event still over the size cap after the cut releases only its tab", async () => {
