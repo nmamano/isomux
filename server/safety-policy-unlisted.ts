@@ -22,6 +22,7 @@ import {
   type PolicyDecision,
   STATE_PATH_VARIABLES,
 } from "./safety-policy-core.ts";
+import { GIT_OPTIONS } from "./safety-policy-git-options.ts";
 import { tmuxOptionValues } from "./safety-policy-runners.ts";
 import { basename } from "path";
 
@@ -204,9 +205,6 @@ const VALUE_OPTIONS: Record<string, ValueOptions> = {
     read: ["-i", "-f", "-ss", "-t", "-v", "-loglevel", "-x", "-y"],
     graph: ["-vf", "-af"],
   },
-  "git commit": { read: [...GIT_MESSAGE, "-F", "--file"] },
-  "git tag": { read: [...GIT_MESSAGE, "-F", "--file"] },
-  "git merge": { read: GIT_MESSAGE },
   "git stash": { read: GIT_MESSAGE },
   "git notes": { read: GIT_MESSAGE },
   "git log": GIT_LOG_VALUES,
@@ -304,8 +302,9 @@ const VALUE_OPTIONS: Record<string, ValueOptions> = {
   },
 };
 
-/** The keys of a call in VALUE_OPTIONS and KNOWN_FLAGS, and the index of
- *  its first word that may be an option: after git's subcommand, after
+/** The keys of a call in VALUE_OPTIONS, KNOWN_FLAGS and GIT_OPTIONS (git's
+ *  subcommand, also with its second word: git worktree add), and the index
+ *  of its first word that may be an option: after git's subcommand, after
  *  gh's command words. */
 function callKeys(
   name: string,
@@ -313,9 +312,8 @@ function callKeys(
 ): { keys: string[]; from: number } {
   if (name === "git") {
     const { subcommand } = gitCall(args);
-    const sub = args[subcommand];
     return {
-      keys: sub && !sub.dynamic ? ["git", `git ${sub.text}`] : ["git"],
+      keys: ["git", ...gitNames(args).map((sub) => `git ${sub}`)],
       from: subcommand + 1,
     };
   }
@@ -353,13 +351,19 @@ export function valueOption(
   return optionKind(name, args, word.text);
 }
 
-/** The short options that take no value, which git reads in a cluster
- *  before the one that takes the next word (git commit -h, git tag -h on
- *  git 2.43). -u and -S take a value joined to them, git tag -n too. */
-const CLUSTER_FLAGS: Record<string, string> = {
-  "git commit": "qvseaipnoz",
-  "git tag": "asf",
-};
+/** The entry of a table by key, if it has one. */
+const entryOf = <T>(table: Record<string, T>, key: string): T | undefined =>
+  Object.hasOwn(table, key) ? table[key] : undefined;
+
+/** Whether each letter is a short option of a git command that takes no
+ *  value, so git reads the next letter of the cluster as an option too. */
+const gitFlagLetters = (key: string, letters: string): boolean =>
+  [...letters].every(
+    (letter) =>
+      !entryOf(GIT_OPTIONS, key)?.joined?.includes(letter) &&
+      (entryOf(GIT_OPTIONS, key)?.flags?.includes(`-${letter}`) ||
+        entryOf(KNOWN_FLAGS, key)?.includes(`-${letter}`)),
+  );
 
 /** What an option, by its name, takes as its value (VALUE_OPTIONS). With
  *  `-f lavfi`, an ffmpeg-family input is a filter graph. */
@@ -374,8 +378,9 @@ export function optionKind(
   let kind: ValueKind | null = null;
   const keys = callKeys(name, args).keys;
   for (const key of keys) {
-    if (!Object.hasOwn(VALUE_OPTIONS, key)) continue;
-    const table = VALUE_OPTIONS[key];
+    if (entryOf(GIT_OPTIONS, key)?.read?.includes(option)) kind = "read";
+    const table = entryOf(VALUE_OPTIONS, key);
+    if (!table) continue;
     if (table.write?.includes(option)) return "write";
     if (table.graph?.includes(option)) return "graph";
     if (table.read?.includes(option)) kind = "read";
@@ -385,13 +390,9 @@ export function optionKind(
   // -qam), read as git does: the last letter takes the next word.
   const cluster = /^-([a-zA-Z]+)([a-zA-Z])$/.exec(text);
   if (!cluster) return null;
-  for (const key of keys) {
-    if (!Object.hasOwn(CLUSTER_FLAGS, key)) continue;
-    if (![...cluster[1]].every((flag) => CLUSTER_FLAGS[key].includes(flag)))
-      continue;
-    return optionKind(name, args, `-${cluster[2]}`);
-  }
-  return null;
+  return keys.some((key) => gitFlagLetters(key, cluster[1]))
+    ? optionKind(name, args, `-${cluster[2]}`)
+    : null;
 }
 
 /** Whether an ffmpeg-family call reads a filter graph as an input
@@ -647,8 +648,9 @@ function optionProgram(name: string, args: ShellWord[]): string {
   return first ? first.text.replace(/@[^/]*$/, "") : name;
 }
 
-/** Whether an option word is a flag that takes no value: KNOWN_FLAGS, a
- *  long option with its value joined, and git's -<n> and -U<n>. */
+/** Whether an option word is a flag that takes no value: KNOWN_FLAGS and
+ *  GIT_OPTIONS, a long option with its value joined, and git's -<n>, -U<n>,
+ *  --no-<name> and a cluster of flags. */
 export function knownFlag(
   name: string,
   args: ShellWord[],
@@ -658,8 +660,14 @@ export function knownFlag(
   const text = option.text;
   if (/^--[^=]+=/.test(text)) return true;
   if (name === "git" && /^-(?:U?\d+)$/.test(text)) return true;
+  // git branch --no-contains takes a commit.
+  if (optionKind(name, args, text)) return false;
+  if (name === "git" && text.startsWith("--no-")) return true;
   return callKeys(name, args).keys.some(
-    (key) => Object.hasOwn(KNOWN_FLAGS, key) && KNOWN_FLAGS[key].includes(text),
+    (key) =>
+      entryOf(KNOWN_FLAGS, key)?.includes(text) ||
+      entryOf(GIT_OPTIONS, key)?.flags?.includes(text) ||
+      (/^-[a-zA-Z]{2,}$/.test(text) && gitFlagLetters(key, text.slice(1))),
   );
 }
 
@@ -697,11 +705,55 @@ const GIT_READ_OPERANDS = [
   "format-patch",
 ];
 
-/** The git subcommands that read `--end-of-options` as the end of their
- *  options and keep reading revisions after it (probed on git 2.43): -- would
- *  start pathspecs there. rev-parse prints it, checkout and branch refuse
- *  it, and range-diff and grep read it as an operand. */
-const GIT_END_OF_OPTIONS = [...GIT_READ_OPERANDS, "cherry-pick"];
+/** The git commands that read options after `--` and `--end-of-options` too
+ *  (probed on git 2.43), so nothing ends their options: pull and remote
+ *  update give the words to git fetch, which runs --upload-pack, and revert
+ *  and cherry-pick to the diff options, which write --output. So does
+ *  remote add with -f (remoteAddFetches). */
+const GIT_NO_END: readonly string[] = [
+  "pull",
+  "revert",
+  "cherry-pick",
+  "remote update",
+];
+
+/** The git commands that take `--` as the end of their options and read the
+ *  words after it as they do before it (probed on git 2.43): no path and
+ *  no pattern starts there. checkout and reset read a path after it. */
+export const GIT_DASH_END: readonly string[] = [
+  "add",
+  "am",
+  "apply",
+  "branch",
+  "clone",
+  "commit",
+  "fetch",
+  "init",
+  "ls-files",
+  "ls-remote",
+  "merge",
+  "mv",
+  "push",
+  "rebase",
+  "remote add",
+  "remote get-url",
+  "remote remove",
+  "remote rename",
+  "remote set-url",
+  "restore",
+  "rm",
+  "stash apply",
+  "stash pop",
+  "stash push",
+  "status",
+  "switch",
+  "tag",
+  "worktree add",
+  "worktree lock",
+  "worktree move",
+  "worktree remove",
+  "worktree unlock",
+];
 
 /** Whether the word at k of a call (its args) is an operand the program
  *  only reads, so no write target: of a git subcommand that only reads its
@@ -756,17 +808,101 @@ export function gitCall(args: ShellWord[]): {
   return { values, subcommand: i };
 }
 
+/** The word after a git call's subcommand that is no literal option. */
+function secondWord(
+  args: ShellWord[],
+  subcommand: number,
+): ShellWord | undefined {
+  return args
+    .slice(subcommand + 1)
+    .find(
+      (word) => word.dynamic || !/^-./.test(word.text) || word.text === "--",
+    );
+}
+
+/** A git call's subcommand, and with its second word, as the lists above
+ *  name it: `worktree`, `worktree add`. Only literal words count, and an
+ *  option before the second one does not (git remote -v update). */
+function gitNames(args: ShellWord[]): string[] {
+  const { subcommand } = gitCall(args);
+  const sub = args[subcommand];
+  if (!sub || sub.dynamic) return [];
+  const second = secondWord(args, subcommand);
+  return second && !second.dynamic
+    ? [sub.text, `${sub.text} ${second.text}`]
+    : [sub.text];
+}
+
+/** Whether a git remote add call may fetch: -f, --fetch or an option the
+ *  check does not know, before a literal end of options. A word with an
+ *  unknown value there is refused on its own. */
+function remoteAddFetches(args: ShellWord[]): boolean {
+  const { subcommand } = gitCall(args);
+  const add = args.findIndex(
+    (word, k) => k > subcommand && word.text === "add",
+  );
+  for (let k = add + 1; k < args.length; k++) {
+    const word = args[k];
+    if (word.dynamic || !word.text.startsWith("-")) continue;
+    if (["--", "--end-of-options"].includes(word.text)) return false;
+    if (word.text === "--fetch" || /^-[a-zA-Z]*f/.test(word.text)) return true;
+    if (valueOption("git", args, k)) k++;
+    else if (!knownFlag("git", args, word)) return true;
+  }
+  return false;
+}
+
+/** How a word of a git call can be kept from being an option: after a
+ *  marker that ends the options and keeps the meaning of the words after
+ *  it, after no word ("none": GIT_NO_END), not that the check knows
+ *  ("path": `--` starts paths there), or in a way the check cannot tell
+ *  ("unnamed": an expansion may name the command, as in S=pull; git $S). */
+export type GitEnd = "--" | "--end-of-options" | "none" | "path" | "unnamed";
+
+/** Whether an expansion may name a git call's command, or the second word
+ *  of a git remote. */
+function gitUnnamed(args: ShellWord[]): boolean {
+  const { subcommand } = gitCall(args);
+  const expands = (word: ShellWord | undefined) =>
+    word !== undefined &&
+    Boolean(word.dynamic || word.refs || word.outputAt?.length);
+  return (
+    expands(args[subcommand]) ||
+    (args[subcommand]?.text === "remote" &&
+      expands(secondWord(args, subcommand)))
+  );
+}
+
+export function gitEnd(args: ShellWord[]): GitEnd {
+  if (gitUnnamed(args)) return "unnamed";
+  const names = gitNames(args);
+  const listed = (list: readonly string[]) =>
+    names.some((name) => list.includes(name));
+  if (
+    listed(GIT_NO_END) ||
+    (names.includes("remote add") && remoteAddFetches(args))
+  )
+    return "none";
+  // They read revisions, and -- would start paths there. rev-parse prints
+  // --end-of-options, checkout refuses it, and range-diff and grep read it
+  // as an operand.
+  if (listed(GIT_READ_OPERANDS)) return "--end-of-options";
+  return listed(GIT_DASH_END) ? "--" : "path";
+}
+
 /** The word that ends an unlisted program's options for certain, as its
  *  index in args (without redirects), or -1: a literal `--`, and for the
- *  git subcommands that read revisions after it, `--end-of-options`. */
+ *  git subcommands that read revisions after it, `--end-of-options`. No
+ *  word does for a git command that reads options after both, or that an
+ *  expansion names. */
 export function unlistedEnd(name: string, args: ShellWord[]): number {
   let from = 0;
   let marker = "--";
   if (name === "git") {
-    const { subcommand } = gitCall(args);
-    if (GIT_END_OF_OPTIONS.includes(args[subcommand]?.text ?? ""))
-      marker = "--end-of-options";
-    from = subcommand + 1;
+    const end = gitEnd(args);
+    if (end === "none" || end === "unnamed") return -1;
+    if (end !== "path") marker = end;
+    from = gitCall(args).subcommand + 1;
   }
   for (let k = from; k < args.length; k++) {
     const word = args[k];
@@ -777,17 +913,14 @@ export function unlistedEnd(name: string, args: ShellWord[]): number {
 }
 
 /** The word a refusal puts before an unknown word to end the options, or
- *  null when the program has none the check knows: git subcommands outside
- *  GIT_END_OF_OPTIONS read `--` as the start of pathspecs. */
+ *  null when the program has none the check knows (gitEnd). */
 export function unlistedEndMarker(
   name: string,
   args: ShellWord[],
 ): string | null {
   if (name !== "git") return "--";
-  const { subcommand } = gitCall(args);
-  return GIT_END_OF_OPTIONS.includes(args[subcommand]?.text ?? "")
-    ? "--end-of-options"
-    : null;
+  const end = gitEnd(args);
+  return end === "--" || end === "--end-of-options" ? end : null;
 }
 
 /**
@@ -795,9 +928,10 @@ export function unlistedEndMarker(
  * 84e05fad), which read options anywhere before the end of their options:
  * each later literal option, with its value where VALUE_OPTIONS says it
  * takes one. Other words stay in place after the end of options, where
- * they are operands; so do a literal -- and the words after it. Null when
- * the program reads its options in place, or when an option of unknown
- * arity comes before a word that may be its value.
+ * they are operands; so do a literal -- and the words after it, except
+ * where -- is the marker: then that word moves too, as the last one, and is
+ * the end of options. Null when the program reads its options in place, or
+ * when an option of unknown arity comes before a word that may be its value.
  * args: the call's words without redirects; at: the unknown word.
  */
 export function laterOptions(
@@ -806,8 +940,7 @@ export function laterOptions(
   at: number,
 ): ShellWord[] | null {
   const marker = unlistedEndMarker(name, args);
-  if (!(name === "gh" || (name === "git" && marker === "--end-of-options")))
-    return null;
+  if (!(name === "gh" || (name === "git" && marker !== null))) return null;
   const option = (word: ShellWord | undefined) =>
     word !== undefined &&
     !word.dynamic &&
@@ -817,7 +950,10 @@ export function laterOptions(
   for (let k = at + 1; k < args.length; k++) {
     const word = args[k];
     if (!option(word)) continue;
-    if (word.text === "--") break;
+    if (word.text === "--") {
+      if (name === "git" && marker === "--") moved.push(word);
+      break;
+    }
     moved.push(word);
     if (knownFlag(name, args, word)) continue;
     if (valueOption(name, args, k)) {
@@ -986,6 +1122,7 @@ export function wordFrom(
       at: at(ref.at),
       ...(ref.end === undefined ? {} : { end: at(ref.end) }),
     }));
+  if (word.open !== undefined) part.open = at(Math.max(word.open, start));
   const quotes = word.quotedAt?.filter((n) => n >= start);
   if (quotes?.length) part.quotedAt = quotes.map(at);
   const outputs = word.outputAt?.filter((output) => output.at >= start);
@@ -1010,6 +1147,7 @@ export function unlistedParts(word: ShellWord, ended: boolean): ShellWord[] {
     text.length,
     ...(word.refs ?? []).map((ref) => ref.at),
     ...(word.outputAt ?? []).map((output) => output.at),
+    ...(word.open === undefined ? [] : [word.open]),
   );
   const value = (start: number, prefix = ""): ShellWord => ({
     ...wordFrom(word, start, prefix),

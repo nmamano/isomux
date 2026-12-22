@@ -37,6 +37,8 @@ import {
   writesFromWords,
 } from "./safety-policy-programs.ts";
 import {
+  type GitEnd,
+  gitEnd,
   knownFlag,
   laterOptions,
   unlistedEndMarker,
@@ -209,9 +211,8 @@ export function wordReadings(variables: Variables) {
     // For a word of git or gh before a later option: the later options a
     // fix moves before it (task 84e05fad).
     const moves = new Map<ShellWord, ShellWord[]>();
-    // A word of a git subcommand with no end of options the check knows:
-    // a name, never a path (lead advice).
-    const gitNames = new Set<ShellWord>();
+    // For a word of git: how the options of its command end.
+    const gitEnds = new Map<ShellWord, GitEnd>();
     // "read": the word adds no write. "quote": it would in double quotes.
     // "dash": it would after -- (and in quotes). "lead": with known text
     // first, where a later word can be an option and -- would make it an
@@ -297,12 +298,13 @@ export function wordReadings(variables: Variables) {
               : unlisted &&
                   before &&
                   !before.dynamic &&
-                  /^--[^=]+$/.test(before.text)
+                  /^--[^=]+$/.test(before.text) &&
+                  before.text !== "--end-of-options"
                 ? "join"
                 : null;
           if (owner) owners.set(word, before);
-          // A git word is a name or a path: ./ and -- make it a path.
-          if (unlisted && candidate.name === "git") gitNames.add(word);
+          if (unlisted && candidate.name === "git")
+            gitEnds.set(word, gitEnd(args));
           // The operand form of a joined word puts the marker before it,
           // which a later option cannot take.
           if (marker && !later) markers.set(word, marker);
@@ -318,7 +320,8 @@ export function wordReadings(variables: Variables) {
               : null;
           if (moved) {
             moves.set(word, moved);
-            markers.set(word, marker!);
+            // A later -- moves too, and is the marker.
+            markers.set(word, moved.at(-1)?.text === "--" ? "" : marker!);
           }
           // A glob as an option's value gives its later matches as words of
           // their own; the program wants the pattern: quote it.
@@ -443,7 +446,7 @@ export function wordReadings(variables: Variables) {
           moved,
           marker: markers.get(word) ?? "--",
           pattern,
-          ...(gitNames.has(word) ? { name: true as const } : {}),
+          git: gitEnds.get(word),
         });
       if (read === "pattern") {
         const raw = word.raw ?? word.text;
@@ -460,7 +463,7 @@ export function wordReadings(variables: Variables) {
         advice.set(word, {
           kind: "lead",
           pattern,
-          ...(gitNames.has(word) ? { name: true as const } : {}),
+          git: gitEnds.get(word),
         });
       const owner = owners.get(word);
       if (read === "value" && owner)
@@ -474,6 +477,7 @@ export function wordReadings(variables: Variables) {
             ? `${owner.text} ${markers.get(word)} ${word.raw ?? word.text}`
             : "",
           pattern,
+          git: gitEnds.get(word),
         });
       return read !== "read";
     });

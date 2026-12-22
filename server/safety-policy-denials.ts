@@ -5,6 +5,7 @@
 
 import { deny, type PolicyDecision } from "./safety-policy-core.ts";
 import type { ShellWord } from "./safety-policy-words.ts";
+import type { GitEnd } from "./safety-policy-unlisted.ts";
 
 /** The target line's note on the command that writes to the target. */
 export function writtenBy(writer: string | undefined): string {
@@ -61,14 +62,14 @@ export type Advice =
       moved: ShellWord[];
       marker: string;
       pattern: boolean;
-      name?: true;
+      git?: GitEnd;
     }
   | {
       kind: "lead" | "value";
       pattern: boolean;
       option?: string;
-      /** A git name (a branch, a commit): ./ or -- makes it a path. */
-      name?: true;
+      /** A word of git: a name (a branch, a commit) or a path. */
+      git?: GitEnd;
     }
   | {
       kind: "join";
@@ -76,6 +77,7 @@ export type Advice =
       option: ShellWord;
       operand: string;
       pattern: boolean;
+      git?: GitEnd;
     };
 
 /** How the command may read a word as an option, and the fix: -- before
@@ -150,22 +152,34 @@ export function denyFixableWord(
   return decision;
 }
 
+/** What to do with a word of git the check shows no line for. */
+function gitAdvice(end: GitEnd): string {
+  if (end === "unnamed")
+    return `Write the git command as literal text, such as git push or git remote add. With an expansion there, Isomux cannot tell which command runs and where its options end.`;
+  const literal = `Write the word as a literal, such as the branch or commit name`;
+  if (end === "path" || end === "--end-of-options")
+    return `${literal}. Known text or -- before it can make git read it as a path.`;
+  if (end === "none")
+    return `${literal}, or start it with known text, such as refs/heads/ for a branch. This git command has no end of options.`;
+  return `Write each option of the command before the word, and ${end} right before the word.`;
+}
+
 /** An unknown word whose value may start with -, where a later word of the
- *  command can be an option, which `--` would turn into an operand. name:
- *  a git name, which ./ and -- make a path. line: the line with the later
+ *  command can be an option, which `--` would turn into an operand. git:
+ *  how the options of a git command end. line: the line with the later
  *  options moved before the word and the end of options after them (task
  *  84e05fad), which checkBashSafety shows once the check allows it. */
 export function denyLeadWord(
   word: ShellWord,
   command: string,
-  name = false,
+  git?: GitEnd,
   line: string | null = null,
 ): PolicyDecision {
   const head = `BLOCKED by Isomux safety hooks\n\n${DASH_REASON}\n\n${wordLine(word, command)}\n`;
   const decision = deny(
     `${head}\n` +
-      (name
-        ? `Write the word as a literal, such as the branch or commit name. With known text or -- before it, git reads it as a path.`
+      (git !== undefined
+        ? gitAdvice(git)
         : `Start the word with known text, such as ./ for a file or the full URL. Do not add -- before it: the command would then read a later option as an operand.`),
   );
   if (line !== null)
@@ -203,12 +217,18 @@ export function denyJoinWord(
   operand: string,
   line: string | null,
   second: string | null,
+  git?: GitEnd,
 ): PolicyDecision {
+  // A git word is often a name, which ./ would make a path.
+  const otherwise =
+    git !== undefined
+      ? `Otherwise write the word as a literal.`
+      : `Otherwise start the word with known text, such as ./ for a file.`;
   const head = `BLOCKED by Isomux safety hooks\n\n${DASH_REASON}\n\n${wordLine(word, command)}\n`;
   const decision = deny(
     operand
       ? `${head}If the word is the value of ${option}, write: ${joined}\nIf it is an operand, write: ${operand}\n\nWrite the word in the form that matches.`
-      : `${head}If the word is the value of ${option}, write: ${joined}\n\nOtherwise start the word with known text, such as ./ for a file.`,
+      : `${head}If the word is the value of ${option}, write: ${joined}\n\n${otherwise}`,
   );
   if (line !== null)
     lineFixes.set(decision, {
@@ -218,7 +238,7 @@ export function denyJoinWord(
         `${head}If the word is the value of ${option}, run: ${fixed}\n` +
         (other !== undefined
           ? `If it is an operand, run: ${other}\n\nRun the line that matches.`
-          : `\nOtherwise start the word with known text, such as ./ for a file.`),
+          : `\n${otherwise}`),
     });
   return decision;
 }

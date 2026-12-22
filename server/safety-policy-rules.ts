@@ -46,7 +46,11 @@ import {
   READER_GRAMMAR,
   readerPathOperands,
 } from "./safety-policy-programs.ts";
-import { collectCommands, commandLines } from "./safety-policy-payloads.ts";
+import {
+  collectCommands,
+  commandLines,
+  withNamesExpanded,
+} from "./safety-policy-payloads.ts";
 import { GIT_GLOBAL_VALUE_OPTIONS } from "./safety-policy-unlisted.ts";
 
 // The root-or-home rm pattern. destructiveReason skips it when no operand is
@@ -434,8 +438,13 @@ export function bashForeignEnvironWord(
   command: string,
   cwd: unknown,
 ): string | null {
-  for (const line of commandLines(command))
-    for (const words of parseCommands(stripHeredocBodies(line), true))
+  for (const line of commandLines(command)) {
+    const stripped = stripHeredocBodies(line);
+    // Also with each name the line sets expanded.
+    for (const words of withNamesExpanded(
+      stripped,
+      parseCommands(stripped, true),
+    ))
       for (const { text, redirect } of words) {
         if (redirect === "string") continue;
         const parts = [text];
@@ -445,6 +454,7 @@ export function bashForeignEnvironWord(
         if (/^-[^-]/.test(text) && slash !== -1) parts.push(text.slice(slash));
         if (parts.some((part) => namesForeignEnviron(part, cwd))) return text;
       }
+  }
   return null;
 }
 
@@ -1520,7 +1530,10 @@ function gitDestructiveReason(args: ShellWord[]): string | null {
     case "push":
       if (any("-f")) return DESTRUCTIVE_REASONS.pushShortForce;
       // --mirror force-updates and deletes remote refs.
-      if (any("--force", "--mirror") || operands.some((o) => o.startsWith("+")))
+      if (
+        any("--force", "--mirror") ||
+        [...operands, ...paths].some((o) => o.startsWith("+"))
+      )
         return DESTRUCTIVE_REASONS.pushForce;
       return null;
     case "branch":

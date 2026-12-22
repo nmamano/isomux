@@ -74,6 +74,9 @@ export type ShellWord = {
    * one character long. Only a sed script word has them (sedHoledWord).
    */
   holes?: SedHole[];
+  /** In a word of an expanded list: the offset in text where a value the
+   *  hook does not know starts. The text before it is known. */
+  open?: number;
   /**
    * Each command substitution ($(...) or `...`, not $((...))), as its offset
    * in text, and whether it was inside double quotes.
@@ -368,20 +371,26 @@ export type VariableValue = {
   /** A glob a for loop walks: the names it matches can start with -
    *  (leadingGlob). */
   glob?: true;
+  /** The offset in text where a part the hook does not know starts; the
+   *  text before it is known (task 4703ea64). */
+  open?: number;
 };
 /** A word that gives a value: its text after NAME=, and the references bash
  *  expands in it (refs, offsets in text). */
 export type ValueWord = {
   text: string;
   raw?: string;
-  outputAt?: unknown[];
+  outputAt?: { at: number }[];
   refs?: { at: number; end?: number }[];
 };
 export type Variable = {
   values: VariableValue[];
   state: boolean;
   unresolvable: boolean;
-  unknown?: boolean;
+  /** "tail": unknown only through values that start with known text
+   *  (VariableValue.open), so a use of the name starts with one of its
+   *  values up to there. true: the name may hold anything. */
+  unknown?: boolean | "tail";
   /** Unknown only because eval or source may set the name: the values the
    *  line sets stay possible (withNamesExpanded). */
   evalMaySet?: boolean;

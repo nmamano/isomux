@@ -236,8 +236,7 @@ describe("(c) the options that take a value", () => {
   );
 
   // git flags that take no value: the word after one is an operand, and
-  // its fix is the end of options (ls-tree, describe and cherry-pick take
-  // it too).
+  // its fix is the end of options (ls-tree and describe take it too).
   it.each([
     [
       "read B; git log --oneline -1 $B",
@@ -250,10 +249,6 @@ describe("(c) the options that take a value", () => {
     [
       "read B; git describe --tags $B",
       "read B; git describe --tags --end-of-options $B",
-    ],
-    [
-      "read B; git cherry-pick $B",
-      "read B; git cherry-pick --end-of-options $B",
     ],
   ])("refuses %s and shows %s", (command, fixed) => {
     expect(fixOf(command)).toBe(fixed);

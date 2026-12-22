@@ -254,6 +254,9 @@ type RunGrammar = {
   verb?: string;
   /** Options of that verb before its command. */
   verbFlags?: readonly string[];
+  /** git reads the command's options after `--` too: it gives the words to
+   *  git fetch (GIT_NO_END in safety-policy-unlisted.ts). */
+  pastEnd?: true;
 };
 
 /** The git subcommands with arguments that are command lines. */
@@ -273,7 +276,8 @@ const RUN_ARGUMENTS: Record<string, RunGrammar> = {
     ],
   },
   fetch: { long: ["--upload-pack"] },
-  pull: { long: ["--upload-pack"] },
+  pull: { long: ["--upload-pack"], pastEnd: true },
+  remote: { long: ["--upload-pack"], pastEnd: true },
   clone: { long: ["--upload-pack"], short: "u" },
   "ls-remote": { long: ["--upload-pack"], short: "u" },
   push: { long: ["--receive-pack", "--exec"] },
@@ -330,7 +334,10 @@ function argumentPayloads(
   for (let p = 0; p < plain.length; p++) {
     const i = plain[p];
     const text = args[i].text;
-    if (text === "--") break;
+    if (text === "--") {
+      if (grammar.pastEnd) continue;
+      break;
+    }
     if (grammar.verb) {
       if (text.startsWith("-")) continue;
       if (text !== grammar.verb) break;

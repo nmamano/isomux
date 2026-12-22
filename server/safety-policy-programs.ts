@@ -1846,7 +1846,9 @@ function unlistedLayout(command: EffectiveCommand) {
 }
 
 const holds = (word: ShellWord) =>
-  Boolean(word.refs?.length || word.outputAt?.length);
+  Boolean(
+    word.refs?.length || word.outputAt?.length || word.open !== undefined,
+  );
 
 /**
  * The words an unlisted call may write: each part of a word where it may

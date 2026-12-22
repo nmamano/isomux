@@ -277,6 +277,9 @@ const ANY_NAME_SETTERS = ["eval", "source", "."];
 
 // Past this many values a name, or combinations a target, are unresolvable.
 export const VARIABLE_VALUE_CAP = 32;
+// Past this many values with an unknown part, a name is unknown from its
+// start (Variable.unknown).
+const OPEN_VALUE_CAP = 8;
 
 /** How many values a word may expand to when the check only looks for the
  *  array elements it may name (assignWordArithmetic). */
@@ -434,6 +437,27 @@ function unknownReference(
   return variable
     ? Boolean(variable.unknown)
     : Boolean(variables.untrackedUnknown);
+}
+
+/**
+ * The variable of a plain $NAME or ${NAME} that is unknown only after known
+ * text (Variable.unknown "tail"), or null: an operator or a subscript, a
+ * name bash sets, and a name with a state path or a value the hook cannot
+ * follow have no known start.
+ */
+function tailVariable(
+  match: RegExpMatchArray,
+  variables: Variables,
+): Variable | null {
+  const name =
+    match[3] ?? /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/.exec(match[0])?.[1];
+  if (name === undefined || BASH_SET_NAMES.has(name)) return null;
+  const variable = variables.get(name);
+  return variable?.unknown === "tail" &&
+    !variable.state &&
+    !variable.unresolvable
+    ? variable
+    : null;
 }
 
 /**
@@ -717,10 +741,17 @@ export function unreadName(
  * to an untracked name stays as written. The word of a default or
  * alternative operator (${N:-w}, ${N:+w}) is one more value. unknown: a
  * reference or an operator word the hook does not know the value of
- * (unknownReference, unknownOperand).
+ * (unknownReference, unknownOperand). A name whose values start with known
+ * text (tailVariable) gives those values, and is unknown too. open, in a
+ * result: where its first unknown part starts.
  */
 export function expandVariables(
-  word: { text: string; raw?: string; refs?: { at: number; end?: number }[] },
+  word: {
+    text: string;
+    raw?: string;
+    refs?: { at: number; end?: number }[];
+    outputAt?: { at: number }[];
+  },
   variables: Variables,
   cap = VARIABLE_VALUE_CAP,
 ): {
@@ -751,22 +782,41 @@ export function expandVariables(
   let expanded = false;
   let results: VariableValue[] = [{ text: "", raws: [word.raw ?? word.text] }];
   let last = 0;
-  const append = (text: string) => {
-    for (const result of results) result.text += text;
+  // hole: where in text a value the hook does not know starts.
+  const append = (text: string, hole = -1) => {
+    for (const result of results) {
+      if (hole !== -1) result.open ??= result.text.length + hole;
+      result.text += text;
+    }
+  };
+  // The text up to `end`, with the first command output in it a hole.
+  const appendLiteral = (end: number) => {
+    const output = Math.min(
+      ...(word.outputAt ?? [])
+        .map(({ at }) => at)
+        .filter((at) => at >= last && at < end),
+    );
+    append(
+      word.text.slice(last, end),
+      Number.isFinite(output) ? output - last : -1,
+    );
   };
   for (const match of wordReferences(word)) {
-    append(word.text.slice(last, match.index));
+    appendLiteral(match.index);
     last = match.index + match[0].length;
     const name = match[2] ?? match[3];
     if (match[1] === "!") {
       unresolvable = true;
-      append(match[0]);
+      append(match[0], 0);
       continue;
     }
     if (unknownReference(match, variables)) {
       unknown = true;
-      append(match[0]);
-      continue;
+      const tail = tailVariable(match, variables);
+      if (!tail || results.length * tail.values.length > cap) {
+        append(match[0], 0);
+        continue;
+      }
     }
     const variable =
       positionalVariable(match, variables) ??
@@ -777,7 +827,7 @@ export function expandVariables(
     const operand = operator?.[1] === "?" ? undefined : operator?.[2];
     if (operand !== undefined && unknownOperand(operand, match.index === 0)) {
       unknown = true;
-      append(match[0]);
+      append(match[0], 0);
       continue;
     }
     if (!variable && operand === undefined) {
@@ -815,16 +865,27 @@ export function expandVariables(
         const inWord = result.text ? tildeInWord(value, variables) : null;
         if (inWord?.state) state = true;
         if (inWord?.unresolvable) unresolvable = true;
-        return (inWord?.values ?? [value]).map((one) => ({
-          text: result.text + one.text,
-          raws: [...result.raws, ...one.raws],
-        }));
+        return (inWord?.values ?? [value]).map((one) =>
+          joinValues(result, one),
+        );
       }),
     );
     if (results.length > cap) unresolvable = true;
   }
-  append(word.text.slice(last));
+  appendLiteral(word.text.length);
   return { state, unresolvable, unknown, expanded, results };
+}
+
+/** The value of two values written one after the other. */
+function joinValues(first: VariableValue, second: VariableValue) {
+  const open =
+    first.open ??
+    (second.open === undefined ? undefined : first.text.length + second.open);
+  return {
+    text: first.text + second.text,
+    raws: [...first.raws, ...second.raws],
+    ...(open === undefined ? {} : { open }),
+  };
 }
 
 /** The hook's own OS user and its passwd home, read once. null where the
@@ -895,6 +956,9 @@ export function expandTilde(
       return {
         text: value.text + result.text.slice(prefix.length + 1),
         raws: [...result.raws, ...value.raws],
+        ...(result.open === undefined
+          ? {}
+          : { open: result.open + value.text.length - prefix.length - 1 }),
       };
     });
   });
@@ -927,7 +991,13 @@ function tildeInWord(
   return {
     values: tilde.results.map((one) =>
       /^~(?:\/|$)/.test(one.text)
-        ? { text: home + one.text.slice(1), raws: one.raws }
+        ? {
+            text: home + one.text.slice(1),
+            raws: one.raws,
+            ...(one.open === undefined
+              ? {}
+              : { open: one.open + home.length - 1 }),
+          }
         : one,
     ),
     state: tilde.state,
@@ -969,7 +1039,8 @@ type ExpansionPiece = {
  * changed is false when every result is the word as written. unresolvable
  * means a value the hook cannot follow: its words are unknown. Each unknown
  * reference and command output stays as written, in a piece of its own
- * marked a hole.
+ * marked a hole. A name whose values start with known text (tailVariable)
+ * gives that text, then a hole; unknownValue is true for it too.
  */
 export function expandWord(
   word: ShellWord,
@@ -1047,6 +1118,34 @@ export function expandWord(
       // Quoted or not, the text can be a flag, an operand or a script.
       if (name && variables.get(name)?.unresolvable) unresolvable = true;
       else unknownValue = true;
+      // Values with an unknown part and the same known start are one.
+      const starts = new Map(
+        tailVariable(match, variables)?.values.map((value) => [
+          `${value.open}:${value.text.slice(0, value.open)}`,
+          value,
+        ]),
+      );
+      if (starts.size && results.length * starts.size <= cap) {
+        changed = true;
+        results = results.flatMap((pieces) =>
+          [...starts.values()].map((value) => {
+            const next = pieces.map((piece) => ({ ...piece }));
+            push(next, {
+              text: value.text.slice(0, value.open),
+              split,
+              ...(value.glob ? { glob: true as const } : {}),
+            });
+            if (value.open !== undefined)
+              push(next, {
+                text: value.text.slice(value.open),
+                split: false,
+                hole: { quoted: !split },
+              });
+            return next;
+          }),
+        );
+        continue;
+      }
       // "$@" and "${A[@]}" make a word per value, even quoted.
       literal(match[0], { quoted: !split && !match[0].includes("@") });
       continue;
@@ -1117,21 +1216,30 @@ export function expandWord(
  * The words bash makes of an expanded word with this IFS. IFS characters
  * count only inside split pieces. IFS blanks collapse and are ignored at both
  * ends; each other IFS character ends a field, also an empty one, except at
- * the very end. An unquoted word that expands to nothing is removed.
+ * the very end. An unquoted word that expands to nothing is removed. open:
+ * where in a field a value the hook does not know starts.
  */
-export function splitFields(pieces: ExpansionPiece[], ifs: string): string[] {
+export function splitFields(
+  pieces: ExpansionPiece[],
+  ifs: string,
+): { text: string; open?: number }[] {
   const blank = (c: string) => ifs.includes(c) && DEFAULT_IFS.includes(c);
   const hard = (c: string) => ifs.includes(c) && !DEFAULT_IFS.includes(c);
-  type Unit = { c: string; split: boolean } | null; // null: a quote start
+  // null: a quote start
+  type Unit = { c: string; split: boolean; hole: boolean } | null;
   const units: Unit[] = pieces.flatMap((piece): Unit[] =>
     piece.quote
       ? [null]
-      : [...piece.text].map((c) => ({ c, split: piece.split })),
+      : [...piece.text].map((c) => ({
+          c,
+          split: piece.split,
+          hole: piece.hole !== undefined,
+        })),
   );
   const isBlank = (unit: Unit) => unit !== null && unit.split && blank(unit.c);
   const isHard = (unit: Unit) => unit !== null && unit.split && hard(unit.c);
-  const fields: string[] = [];
-  let field = "";
+  const fields: { text: string; open?: number }[] = [];
+  let field: { text: string; open?: number } = { text: "" };
   let started = false;
   for (let i = 0; i < units.length;) {
     const unit = units[i];
@@ -1141,7 +1249,8 @@ export function splitFields(pieces: ExpansionPiece[], ifs: string): string[] {
       continue;
     }
     if (!isBlank(unit) && !isHard(unit)) {
-      field += unit.c;
+      if (unit.hole) field.open ??= field.text.length;
+      field.text += unit.c;
       started = true;
       i++;
       continue;
@@ -1154,7 +1263,7 @@ export function splitFields(pieces: ExpansionPiece[], ifs: string): string[] {
       while (i < units.length && isBlank(units[i])) i++;
     }
     if (delimited || started) fields.push(field);
-    field = "";
+    field = { text: "" };
     started = false;
   }
   if (started) fields.push(field);
@@ -1190,7 +1299,7 @@ function valueWord(word: ShellWord, offset: number): ValueWord {
   return {
     text: word.text.slice(offset),
     raw: raw.slice(raw.indexOf("=") + 1),
-    outputAt: word.outputAt,
+    outputAt: word.outputAt?.map(({ at }) => ({ at: at - offset })),
     refs: (word.refs ?? [])
       .filter((ref) => ref.at >= offset)
       .map((ref) => ({
@@ -1447,7 +1556,27 @@ export function collectVariables(
     return variable;
   };
   const push = (variable: Variable, value: VariableValue) => {
-    if (variable.values.some((known) => known.text === value.text)) return;
+    const at = variable.values.findIndex((known) => known.text === value.text);
+    if (at !== -1) {
+      // One text, two values ('$()' is text): the shorter known start.
+      const known = variable.values[at];
+      if (
+        value.open !== undefined &&
+        (known.open === undefined || known.open > value.open)
+      )
+        variable.values[at] = { ...known, open: value.open };
+      return;
+    }
+    // Past this cap (OUT="$OUT $(x)" in a loop) the name is unknown from
+    // its start, and no more such values are kept.
+    if (
+      value.open !== undefined &&
+      variable.values.filter((one) => one.open !== undefined).length >=
+        OPEN_VALUE_CAP
+    ) {
+      variable.unknown = true;
+      return;
+    }
     if (variable.values.length >= VARIABLE_VALUE_CAP) {
       variable.unresolvable = true;
       return;
@@ -1456,8 +1585,15 @@ export function collectVariables(
   };
   // The values a word gives, with the flags of the names it reads.
   // In a payload (eval, trap, a callback) the names of the line it runs in
-  // are visible too.
-  const valuesOf = (name: string, word: ValueWord): VariableValue[] => {
+  // are visible too. before: the values += joins the word to. whole: the
+  // word is one value (no split), with its references and outputs marked,
+  // so each value it gives may keep its known start.
+  const valuesOf = (
+    name: string,
+    word: ValueWord,
+    whole: boolean,
+    before: VariableValue[] = [],
+  ): VariableValue[] => {
     const names = lookup();
     const { state, unresolvable, unknown, results } = expandVariables(
       word,
@@ -1466,25 +1602,39 @@ export function collectVariables(
     const variable = entry(name);
     if (state) variable.state = true;
     if (unresolvable) variable.unresolvable = true;
-    if (unknown || word.outputAt?.length)
+    if (unknown || word.outputAt?.length) {
+      const output = Boolean(word.outputAt?.length);
+      const starts = before.length
+        ? before.flatMap((old) => results.map((one) => joinValues(old, one)))
+        : results;
+      const isOpen = (one: VariableValue) => one.open !== undefined;
+      const tail =
+        whole &&
+        (output ? results.every(isOpen) : results.some(isOpen)) &&
+        starts.every((one) => one.open !== 0);
       markUnknown(
         variable,
-        Boolean(word.outputAt?.length) ||
+        output ||
           (word.refs ? expandsUnknown(word.text, word.refs, names) : unknown),
+        tail ? "tail" : true,
       );
+    }
     return results;
   };
-  const assign = (name: string, word: ValueWord) => {
-    const results = valuesOf(name, word);
+  const assign = (name: string, word: ValueWord, whole = false) => {
+    const results = valuesOf(name, word, whole);
     const variable = entry(name);
     for (const result of results) push(variable, result);
   };
   // NAME+=w joins w to each value NAME had; w alone covers an empty NAME.
-  const append = (name: string, word: ValueWord) => {
+  // An empty value is one of the values NAME had, so a w with an unknown
+  // part counts alone only where NAME had none.
+  const append = (name: string, word: ValueWord, whole = false) => {
     const old = [...entry(name).values];
-    const results = valuesOf(name, word);
+    const results = valuesOf(name, word, whole, old);
     const variable = entry(name);
-    for (const result of results) push(variable, result);
+    for (const result of results)
+      if (!old.length || result.open === undefined) push(variable, result);
     if (old.length * results.length > VARIABLE_VALUE_CAP) {
       variable.unresolvable = true;
       return;
@@ -1496,25 +1646,26 @@ export function collectVariables(
         if (inWord?.state) variable.state = true;
         if (inWord?.unresolvable) variable.unresolvable = true;
         for (const one of inWord?.values ?? [result])
-          push(variable, {
-            text: value.text + one.text,
-            raws: [...value.raws, ...one.raws],
-          });
+          push(variable, joinValues(value, one));
       }
   };
   const assignWord = (word: ShellWord) => {
     const match = ASSIGNMENT.exec(word.text);
     if (!match) return false;
     const value = valueWord(word, match[0].length);
-    if (match[0].endsWith("+=")) append(match[1], value);
-    else assign(match[1], value);
+    if (match[0].endsWith("+=")) append(match[1], value, true);
+    else assign(match[1], value, true);
     return true;
   };
   // A for list word or an array element: bash splits an unquoted expansion
   // on IFS, and each field is a value.
   const assignFields = (name: string, word: ShellWord) => {
     if (!word.refs?.some((ref) => !ref.quoted)) {
-      assign(name, word);
+      // Unquoted output splits, and "$@" gives a word per value.
+      const whole =
+        !word.outputAt?.some((output) => !output.quoted) &&
+        !word.text.includes("@");
+      assign(name, word, whole);
       return;
     }
     const ifs = ifsCandidates(variables);
@@ -1538,8 +1689,8 @@ export function collectVariables(
     const raws = [...new Set(expansion.results.flatMap((r) => r.raws))];
     for (const pieces of fields.results)
       for (const one of ifs)
-        for (const field of splitFields(pieces, one))
-          push(variable, { text: field, raws });
+        for (const { text } of splitFields(pieces, one))
+          push(variable, { text, raws });
   };
   // A for list word or an array element that is a glob gives the names it
   // matches, which can start with - (leadingGlob, task fbfeac7f).
@@ -1984,18 +2135,27 @@ export function collectVariables(
     pass();
   }
   if (loops) {
-    // Values and flags only grow, so equal totals mean nothing changed.
+    // Values and flags only grow and a start only gets shorter, so equal
+    // totals mean nothing changed.
     const totals = () => {
       let values = 0;
       let flags = 0;
+      // The known starts: a value gets one, or a shorter one.
+      let opens = 0;
+      let starts = 0;
       for (const variable of variables.values()) {
         values += variable.values.length;
         flags +=
-          Number(variable.unknown) +
+          (variable.unknown === "tail" ? 1 : variable.unknown ? 2 : 0) +
           Number(variable.unresolvable) +
           Number(variable.state);
+        for (const { open } of variable.values)
+          if (open !== undefined) {
+            opens++;
+            starts += open;
+          }
       }
-      return `${variables.size}:${values}:${flags}:${anyName}:${numberAny}:${variables.untrackedUnknown}`;
+      return `${variables.size}:${values}:${flags}:${opens}:${starts}:${anyName}:${numberAny}:${variables.untrackedUnknown}`;
     };
     let passes = 1;
     let before: string;
@@ -2091,9 +2251,14 @@ function withOuter(variables: Variables, outer: Variables): Variables {
   return view;
 }
 
-/** The name gets a value the hook does not know. */
-function markUnknown(variable: Variable, opaque = true): void {
-  variable.unknown = true;
+/** The name gets a value the hook does not know: from its start, or
+ *  ("tail") only after known text. */
+function markUnknown(
+  variable: Variable,
+  opaque = true,
+  unknown: true | "tail" = true,
+): void {
+  if (variable.unknown !== true) variable.unknown = unknown;
   variable.evalMaySet = false;
   if (opaque) variable.opaque = true;
 }

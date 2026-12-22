@@ -373,7 +373,12 @@ function shellWriteFlow(
         decision = denyShellPath(target.shown, true, undefined, writer);
       return;
     }
-    if (target.possible && (target.refs?.length || target.outputAt?.length)) {
+    if (
+      target.possible &&
+      (target.refs?.length ||
+        target.outputAt?.length ||
+        target.open !== undefined)
+    ) {
       checkPossible(target, directories, writer);
       return;
     }
@@ -418,7 +423,20 @@ function shellWriteFlow(
       decision = denyShellPath(shown, true, undefined, writer);
       return;
     }
-    const value = expandWord(target, variables);
+    // A word of an expanded list tells where its unknown part starts.
+    const { open } = target;
+    const value =
+      open === undefined
+        ? expandWord(target, variables)
+        : {
+            unresolvable: false,
+            results: [
+              [
+                { text: target.text.slice(0, open) },
+                { text: target.text.slice(open), hole: true },
+              ],
+            ],
+          };
     const texts = new Set<string>();
     // A leading ~ is each value HOME may have. A number the line may give
     // any name (numberEverything) holds no / and reads as a relative name.
@@ -508,8 +526,10 @@ function shellWriteFlow(
         }
         if (target.ended) texts.add("*");
       } else {
-        add(`${text}*`);
-        add(`${text}*/**`);
+        // $() in known text is a number (numberEverything).
+        const start = text.replaceAll("$()", "0");
+        add(`${start}*`);
+        add(`${start}*/**`);
       }
     }
     for (const text of texts) {
@@ -1423,13 +1443,14 @@ function shellWriteFlow(
           const fields = splitFields(pieces, value);
           lists.set(
             JSON.stringify(fields),
-            fields.map((text) => {
+            fields.map(({ text, open }) => {
               const field: ShellWord = {
                 text,
                 quoted: word.quoted,
                 dynamic: /[$`*?[\]{}]/.test(text),
                 raw: text,
                 ...(word.outputAt ? { outputAt: word.outputAt } : {}),
+                ...(open === undefined ? {} : { open }),
               };
               origins.set(field, word);
               // A word of a call of the line's own function (lineCalls).
@@ -1464,10 +1485,26 @@ function shellWriteFlow(
         alternatives[i] = [lists[0]];
       }
     });
-    const combinations = alternatives.reduce(
-      (count, lists) => count * lists.length,
-      1,
-    );
+    const countLists = () =>
+      alternatives.reduce((count, lists) => count * lists.length, 1);
+    // Past the cap, a word that starts with text on the line itself
+    // ("/tmp/s/$n") and has a value with an unknown part stays as written:
+    // checkPossible reads each start. A word that starts with an expansion
+    // is unknown there: the rules that read no word lists past the cap would
+    // miss its start (P="+$s$(x)"; git push origin "$r" "$P").
+    if (countLists() > VARIABLE_VALUE_CAP)
+      alternatives.forEach((lists, i) => {
+        const word = words[i];
+        const expansions = [...(word.refs ?? []), ...(word.outputAt ?? [])];
+        if (
+          expansions.every((expansion) => expansion.at > 0) &&
+          !word.text.startsWith("-") &&
+          lists.some((list) => list[0]?.open !== undefined) &&
+          lists.every((list) => list.length === 1)
+        )
+          alternatives[i] = [[word]];
+      });
+    const combinations = countLists();
     // Past the cap, a selector that can match - is refused as any glob is.
     if (combinations * (1 + dashWords.size) > VARIABLE_VALUE_CAP) {
       unknown.push(...[...dashWords.keys()].map((i) => words[i]));
@@ -1569,16 +1606,17 @@ function shellWriteFlow(
                   fix.operand
                     ? rewrite(unknown[0], fix.operand, fix.option)
                     : null,
+                  fix.git,
                 )
               : fix?.kind === "value"
                 ? denyValueWord(unknown[0], writer.name, fix.option ?? "")
                 : fix?.kind === "lead"
-                  ? denyLeadWord(unknown[0], writer.name, Boolean(fix.name))
+                  ? denyLeadWord(unknown[0], writer.name, fix.git)
                   : fix?.kind === "move"
                     ? denyLeadWord(
                         unknown[0],
                         writer.name,
-                        Boolean(fix.name),
+                        fix.git,
                         moveRewrite(unknown[0], fix.moved, fix.marker),
                       )
                     : denyUnknownWord(unknown[0], writer.name);

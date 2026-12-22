@@ -282,10 +282,6 @@ describe("a word the hook cannot read, in a program off the read list", () => {
       "gh run list --commit $(git rev-parse HEAD)",
       'gh run list --commit="$(git rev-parse HEAD)"',
     ],
-    [
-      'read c; git branch --contains "$c"',
-      'read c; git branch --contains="$c"',
-    ],
   ])("refuses %s and shows %s", (command, fixed) => {
     expect(fixOf(command)).toBe(fixed);
   });

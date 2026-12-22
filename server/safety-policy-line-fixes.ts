@@ -87,7 +87,8 @@ export function lineRewrites(
     return outer;
   };
   // The line with the words `moved` taken from their places and put, with
-  // the end of options `marker` after them, right before `word`, or null
+  // the end of options `marker` after them (empty when the last moved word
+  // is one), right before `word`, or null
   // (task 84e05fad). Each word must be as written on the line.
   const moveRewrite = (
     word: ShellWord,
@@ -110,7 +111,9 @@ export function lineRewrites(
       while (from > at && /[ \t]/.test(line[from - 1])) from--;
       line = line.slice(0, from) + line.slice(end);
     }
-    const head = [...moved.map((one) => one.raw), marker].join(" ");
+    const head = [...moved.map((one) => one.raw), marker]
+      .filter(Boolean)
+      .join(" ");
     return `${line.slice(0, at)}${head} ${line.slice(at)}`;
   };
   return { rewrite, outerFix, moveRewrite };
