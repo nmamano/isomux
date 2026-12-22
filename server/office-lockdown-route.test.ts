@@ -27,8 +27,10 @@ import {
 const NOW = new Date("2026-11-06T10:00:00.000Z");
 const ACTOR: AuditActor = { kind: "member", id: "u1", name: "Ann" };
 // The stop comes "a short delay after the response"; this is the most the
-// tests wait for it, and the window in which a refused call must not stop.
+// tests wait for it.
 const STOP_BUDGET_MS = 1_500;
+// The window in which a refused call must not stop: twice the route's delay.
+const NO_STOP_MS = 500;
 
 let dir = "";
 afterEach(() => {
@@ -175,7 +177,7 @@ test("the reason: trimmed, 1 to LOCKDOWN_REASON_MAX characters, a string; anythi
     return result.ok ? "ok" : result.status;
   });
   expect(refused).toEqual([422, 422, 422, 422, 422, 422, 422]);
-  await Bun.sleep(STOP_BUDGET_MS);
+  await Bun.sleep(NO_STOP_MS);
   expect({
     marker: existsSync(join(b.stateRoot, LOCK_MARKER_FILE)),
     locked: officeLockedNow(),
@@ -195,7 +197,7 @@ test("a marker that cannot be written is 500, with no gate, no closed socket, no
 
   expect(result.ok).toBe(false);
   expect(result.ok ? null : result.status).toBe(500);
-  await Bun.sleep(STOP_BUDGET_MS);
+  await Bun.sleep(NO_STOP_MS);
   expect({ locked: officeLockedNow(), events: b.events }).toEqual({
     locked: false,
     events: [],

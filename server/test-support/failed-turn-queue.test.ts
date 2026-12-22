@@ -35,6 +35,7 @@ import type {
   QueuedMessage,
   RoomWire,
 } from "../../shared/types.ts";
+import { settle } from "./settle.ts";
 
 beforeEach(() => {
   removeStateDir(STATE_ROOT);
@@ -54,11 +55,9 @@ async function waitUntil(pred: () => boolean, label: string): Promise<void> {
   for (;;) {
     if (pred()) return;
     if (Date.now() > deadline) throw new Error(`waitUntil timed out: ${label}`);
-    await sleep(10);
+    await sleep(2);
   }
 }
-// Long enough for a resume or a flush that must not happen to have happened.
-const settle = () => sleep(100);
 
 const HOUR = 60 * 60 * 1000;
 const rooms: RoomWire[] = [

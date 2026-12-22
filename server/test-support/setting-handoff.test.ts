@@ -59,6 +59,7 @@ import {
 } from "../member-usage-cap.ts";
 import { WEEK_MS } from "../office-usage.ts";
 import type { AgentInfo, LogEntry, RoomWire } from "../../shared/types.ts";
+import { settle } from "./settle.ts";
 
 beforeEach(() => resetStateRoot(STATE_ROOT));
 
@@ -76,11 +77,9 @@ async function waitUntil(pred: () => boolean, label: string): Promise<void> {
   for (;;) {
     if (pred()) return;
     if (Date.now() > deadline) throw new Error(`waitUntil timed out: ${label}`);
-    await sleep(10);
+    await sleep(2);
   }
 }
-// Long enough for a brief turn and a reset that are NOT supposed to happen.
-const settle = () => sleep(150);
 
 const rooms: RoomWire[] = [
   { id: "room-a", name: "room-a", prompt: null, canCloseWhenEmpty: false },

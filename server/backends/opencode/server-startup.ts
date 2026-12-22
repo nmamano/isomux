@@ -41,6 +41,8 @@ export async function waitHealthy(
   clock: StartupRuntime = runtime,
 ): Promise<boolean> {
   const deadline = clock.now() + OPENCODE_STARTUP_TIMEOUT_MS;
+  // Short at first, so a fast start is seen at once.
+  let pause = 5;
   while (clock.now() < deadline) {
     if (child.exitCode !== null || child.signalCode !== null || !child.pid)
       return false;
@@ -60,7 +62,8 @@ export async function waitHealthy(
       }
     } catch {}
     const remaining = deadline - clock.now();
-    if (remaining > 0) await clock.sleep(Math.min(50, remaining));
+    if (remaining > 0) await clock.sleep(Math.min(pause, remaining));
+    pause = Math.min(50, pause + 5);
   }
   return false;
 }

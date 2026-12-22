@@ -61,7 +61,7 @@ async function waitUntil(
   for (;;) {
     if (pred()) return;
     if (Date.now() > deadline) throw new Error(`waitUntil timed out: ${label}`);
-    await sleep(10);
+    await sleep(2);
   }
 }
 

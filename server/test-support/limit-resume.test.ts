@@ -48,6 +48,7 @@ import {
   type LogEntry,
   type RoomWire,
 } from "../../shared/types.ts";
+import { settle } from "./settle.ts";
 
 beforeEach(() => {
   resetStateRoot(STATE_ROOT);
@@ -67,11 +68,9 @@ async function waitUntil(pred: () => boolean, label: string): Promise<void> {
   for (;;) {
     if (pred()) return;
     if (Date.now() > deadline) throw new Error(`waitUntil timed out: ${label}`);
-    await sleep(10);
+    await sleep(2);
   }
 }
-// Long enough for a flush that is not supposed to happen to have happened.
-const settle = () => sleep(100);
 
 const HOUR = 60 * 60 * 1000;
 const OTHER = {

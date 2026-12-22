@@ -23,6 +23,7 @@ import {
   clearTestManagedOfficeEnv,
   setTestManagedOfficeEnv,
 } from "./managed-office-env.ts";
+import { settle } from "./settle.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function waitUntil(pred: () => boolean, label: string, timeoutMs = 2000) {
@@ -32,8 +33,6 @@ async function waitUntil(pred: () => boolean, label: string, timeoutMs = 2000) {
     await sleep(5);
   }
 }
-// Long enough for a send that must not happen to have happened.
-const settle = () => sleep(150);
 
 const ROOMS: RoomWire[] = [
   { id: "room-a", name: "room-a", prompt: null, canCloseWhenEmpty: false },

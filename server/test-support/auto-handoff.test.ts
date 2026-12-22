@@ -55,6 +55,7 @@ import type {
   RoomWire,
   UserRole,
 } from "../../shared/types.ts";
+import { settle } from "./settle.ts";
 
 beforeEach(() => {
   resetStateRoot(STATE_ROOT);
@@ -75,7 +76,7 @@ async function waitUntil(pred: () => boolean, label: string): Promise<void> {
   for (;;) {
     if (pred()) return;
     if (Date.now() > deadline) throw new Error(`waitUntil timed out: ${label}`);
-    await sleep(10);
+    await sleep(2);
   }
 }
 
@@ -407,10 +408,6 @@ async function freshSession(
   }, "fresh session received its first prompt");
   return h.fake.sessionForAgent(id)!;
 }
-
-// Long enough for a sample, a brief turn and a reset that are NOT supposed to
-// happen to have happened.
-const settle = () => sleep(150);
 
 const NEXT = "NEXT-MESSAGE";
 const sent = (s: FakeSession | undefined, needle: string) =>

@@ -29,6 +29,7 @@ import {
 import type { ContextUsage, NormalizedEvent } from "../backends/types.ts";
 import type { EventHandler } from "../internal-types.ts";
 import type { AgentInfo, LogEntry, RoomWire } from "../../shared/types.ts";
+import { settle } from "./settle.ts";
 
 beforeEach(() => {
   resetStateRoot(STATE_ROOT);
@@ -48,11 +49,9 @@ async function waitUntil(pred: () => boolean, label: string): Promise<void> {
   for (;;) {
     if (pred()) return;
     if (Date.now() > deadline) throw new Error(`waitUntil timed out: ${label}`);
-    await sleep(10);
+    await sleep(2);
   }
 }
-// Long enough for a close that must not happen to have happened.
-const settle = () => sleep(150);
 
 const rooms: RoomWire[] = [
   { id: "room-a", name: "room-a", prompt: null, canCloseWhenEmpty: false },

@@ -22,7 +22,7 @@ async function waitFor(check: () => boolean, label: string, timeout = 5000) {
   const deadline = Date.now() + timeout;
   while (!check()) {
     if (Date.now() >= deadline) throw new Error(`Timed out: ${label}`);
-    await Bun.sleep(10);
+    await Bun.sleep(2);
   }
 }
 
@@ -31,7 +31,7 @@ async function waitForOwner(pid: number, owner: string) {
   while ((await terminalOwner(pid)) !== owner) {
     if (Date.now() >= deadline)
       throw new Error(`Missing foreground owner ${owner}`);
-    await Bun.sleep(10);
+    await Bun.sleep(2);
   }
 }
 

@@ -85,17 +85,35 @@ export function workerCount(threads = availableParallelism()): number {
 // graph inside its 5 s cap, so a cap red in that file can be the cold start.
 const DOM_FILE = /\.dom\.test\.[a-z]+$/;
 
-// The files directly in server/ and server/test-support share processes too.
-// Most load the server's module graph for a few fast tests: 8 of them took
-// 24.8 s in a process each and 10.2 s in one (2026-12-16). A file's process
-// comes from a hash of its own path, so adding or removing a file changes no
-// other file's process mates, and a file that leaks into another shows on the
-// merge that put them together. The preload puts back the environment a file
-// leaves for the next one and fails the process
-// (server/test-support/file-boundary.ts).
+// Other files share processes by area. Most load one module graph for a few
+// fast tests: 8 files of server/test-support took 24.8 s in a process each and
+// 10.2 s in one (2026-12-16), and 474 files of the areas below them took 93 s
+// in a process each and 38 s shared (2026-12-22). A file's process comes from
+// a hash of its own path, so adding or removing a file changes no other file's
+// process mates, and a file that leaks into another shows on the merge that
+// put them together. The preload puts back the environment a file leaves for
+// the next one and fails the process (server/test-support/file-boundary.ts).
 // Every other file, and a slow one in SHARED_EXCLUDED, gets a process of its
 // own.
-const SHARED_FILE = /^server\/(test-support\/)?[^/]+\.test\.ts$/;
+/**
+ * The areas whose files share processes: a file is in the first that matches.
+ * A DOM file is in none.
+ */
+export const SHARED_AREAS: {
+  name: string;
+  files: RegExp;
+  processes: number;
+}[] = [
+  {
+    name: "server",
+    files: /^server\/(test-support\/)?[^/]+\.test\.ts$/,
+    processes: 48,
+  },
+  { name: "server deep", files: /^server\/.+\.test\.ts$/, processes: 8 },
+  { name: "ui", files: /^ui\/.+\.test\.tsx?$/, processes: 2 },
+  { name: "shared", files: /^shared\/.+\.test\.ts$/, processes: 1 },
+  { name: "formal", files: /^formal\/.+\.test\.ts$/, processes: 2 },
+];
 
 /**
  * Set for the shared processes, where a file that leaves state for the next
@@ -103,9 +121,6 @@ const SHARED_FILE = /^server\/(test-support\/)?[^/]+\.test\.ts$/;
  * gate, a `bun test` of several files) it is put back and printed.
  */
 export const SHARED_PROCESS_ENV = "ISOMUX_TEST_SHARED_PROCESS";
-
-/** The processes the shared files are hashed into: about 15 files each. */
-export const SHARED_PROCESSES = 48;
 
 /**
  * Shared files that keep a process of their own, each with the reason: the
@@ -117,21 +132,38 @@ export const SHARED_EXCLUDED: Record<string, string> = {
   "server/browser-extension-session.test.ts": "slow: 14 s (2026-12-22)",
   "server/container-app-supervisor.test.ts": "slow: 20 s (2026-12-22)",
   "server/office-move-in.test.ts": "slow: 7 s (2026-12-22)",
+  "server/backends/codex/client-stop.test.ts": "slow: 5 s (2026-12-22)",
+  "server/backends/codex/launch-gate.test.ts": "slow: 6 s (2026-12-22)",
+  "server/backends/codex/safety-hook-install.test.ts": "slow: 7 s (2026-12-22)",
+  "server/backends/opencode/nested-subagents.test.ts": "slow: 7 s (2026-12-22)",
+  "server/backends/opencode/supervisor.test.ts": "slow: 40 s (2026-12-22)",
+  "server/policy/route-guard.test.ts": "slow: 8 s (2026-12-22)",
+  "formal/authority-bend/conformance.test.ts": "slow: 5 s (2026-12-22)",
 };
 
-/** The shared process of a file: FNV-1a of its path, mod SHARED_PROCESSES. */
-export function sharedProcessOf(file: string): number {
+const areaOf = (file: string) =>
+  DOM_FILE.test(file)
+    ? undefined
+    : SHARED_AREAS.find((area) => area.files.test(file));
+
+/**
+ * The shared process of a file: its area's name and the FNV-1a hash of its
+ * path, mod the area's processes. Undefined for a file in no area.
+ */
+export function sharedProcessOf(file: string): string | undefined {
+  const area = areaOf(file);
+  if (!area) return undefined;
   let hash = 0x811c9dc5;
   for (const byte of new TextEncoder().encode(file)) {
     hash ^= byte;
     hash = Math.imul(hash, 0x01000193) >>> 0;
   }
-  return hash % SHARED_PROCESSES;
+  return `${area.name} ${hash % area.processes}`;
 }
 
 /** Whether a file runs in a shared process. */
 export function shared(file: string): boolean {
-  return SHARED_FILE.test(file) && !(file in SHARED_EXCLUDED);
+  return areaOf(file) !== undefined && !(file in SHARED_EXCLUDED);
 }
 
 // These files rebuild site/docs (build-docs deletes the directory first),
@@ -147,10 +179,11 @@ export const DOCS_BUILD_FILES = [
 
 /**
  * DOM files per process, before the worker count caps the processes. Each
- * extra process costs about 11 s of cold start against a process of about
- * 50 s (four processes of 72 files, 2026-11-02).
+ * extra process costs about 11 s of cold start: eight processes took 158 s
+ * together (the longest 24 s), five took 125 s (the longest 28 s), and the
+ * largest held about 0.6 GB in both (2026-12-22).
  */
-export const DOM_FILES_PER_PROCESS = 72;
+export const DOM_FILES_PER_PROCESS = 120;
 
 /**
  * The files of each process: the DOM processes, the docs group, the shared
@@ -170,8 +203,12 @@ export function plan(files: string[], workers: number): string[][] {
   );
   const docs = files.filter((file) => DOCS_BUILD_FILES.includes(file));
   const sharedFiles = files.filter((file) => shared(file));
-  const byHash = Array.from({ length: SHARED_PROCESSES }, (_, process) =>
-    sharedFiles.filter((file) => sharedProcessOf(file) === process).sort(),
+  const byHash = SHARED_AREAS.flatMap(({ name, processes }) =>
+    Array.from({ length: processes }, (_, process) =>
+      sharedFiles
+        .filter((file) => sharedProcessOf(file) === `${name} ${process}`)
+        .sort(),
+    ),
   ).filter((group) => group.length > 0);
   const rest = files
     .filter(

@@ -32,6 +32,7 @@ import {
   type AgentHost,
 } from "../agent-host.ts";
 import { hostFor } from "../member-hosts.ts";
+import { settle } from "./settle.ts";
 
 type Manager = ReturnType<typeof createAgentManager>;
 
@@ -193,9 +194,6 @@ function unsavedItems(id: string): number {
   return record.unsaved?.items.length ?? 0;
 }
 
-// A loop would make a session per pass: give one the time to start.
-const SETTLE_MS = 300;
-
 describe("a member's agent whose stored conversation the engine cannot find", () => {
   const cases: {
     name: string;
@@ -245,7 +243,8 @@ describe("a member's agent whose stored conversation the engine cannot find", ()
         () => mgr.getAgent(id)?.state === "waiting_for_response",
         "the new conversation's turn ended",
       );
-      await sleep(SETTLE_MS);
+      // A loop would make a session per pass: give one the time to start.
+      await settle();
 
       // The enabling condition: the gone session was resumed and got it.
       expect(gone().length).toBe(1);
@@ -292,7 +291,7 @@ describe("a member's agent whose stored conversation the engine cannot find", ()
           () => mgr.getAgent(id)?.state === "waiting_for_response",
           "the new conversation's turn ended",
         );
-        await sleep(SETTLE_MS);
+        await settle();
 
         expect(sendsOf(gone(), "hello")).toBe(1);
         const fresh = fake.sessions.filter((s) => !s.isResume);
@@ -319,7 +318,7 @@ describe("a member's agent whose stored conversation the engine cannot find", ()
         () => sendsOf(gone(), "hello") === 1,
         "the gone session got the send",
       );
-      await sleep(SETTLE_MS);
+      await settle();
 
       expect(
         sendsOf(

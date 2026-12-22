@@ -284,7 +284,7 @@ async function exited(
     if (!processIsRunning(record.pid)) return true;
     if (!processIdentityMatches(record.pid, record.startTicks)) return true;
     if (Date.now() >= deadline) return false;
-    await Bun.sleep(25);
+    await Bun.sleep(5);
   }
 }
 

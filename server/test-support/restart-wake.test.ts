@@ -39,6 +39,7 @@ import {
 } from "../restart-wake.ts";
 import type { EventHandler } from "../internal-types.ts";
 import type { AgentInfo, LogEntry, RoomWire } from "../../shared/types.ts";
+import { settle } from "./settle.ts";
 
 beforeEach(() => {
   removeStateDir(STATE_ROOT);
@@ -61,11 +62,9 @@ async function waitUntil(pred: () => boolean, label: string): Promise<void> {
   for (;;) {
     if (pred()) return;
     if (Date.now() > deadline) throw new Error(`waitUntil timed out: ${label}`);
-    await sleep(10);
+    await sleep(2);
   }
 }
-// Long enough for a flush that is not supposed to happen to have happened.
-const settle = () => sleep(100);
 
 const HOUR = 60 * 60 * 1000;
 const en = translatorForLanguage("en");
@@ -217,6 +216,9 @@ async function endTurn(h: Harness, id: string) {
   h.fake.sessionForAgent(id)!.completeTurn({ text: "done" });
   await waitUntil(() => !busy(h, id), "turn ended");
 }
+// What the office wrote before a stop or a restart has no sign to wait for:
+// longer than settle(), so a slow machine does not cut it.
+const settleBeforeStop = () => sleep(100);
 // Past the clear delay, with the clear's effects settled.
 async function pastClearDelay(h: Harness) {
   await h.clock.advance(RESTART_WAKE_CLEAR_DELAY_MS);
@@ -688,7 +690,7 @@ describe("background work a restart ended", () => {
         () => (h1.mgr.getAgent(id)?.backgroundTasks ?? null) === null,
         "live list cleared",
       );
-      await settle();
+      await settleBeforeStop();
 
       const h2 = await restart();
       expect(h2.mgr.getAgent(id)?.dormant).toBe(true);
@@ -719,7 +721,7 @@ describe("background work a restart ended", () => {
     session.endStream();
     await waitUntil(() => h1.mgr.getAgent(id)?.dormant === true, "dormant");
     h1.stopping.value = true;
-    await settle();
+    await settleBeforeStop();
 
     const h2 = await restart();
     const woken = await nextTurnText(h2, id, "after restart");
@@ -743,10 +745,10 @@ describe("background work a restart ended", () => {
       () => (h1.mgr.getAgent(id)?.backgroundTasks ?? null) === null,
       "work ended",
     );
-    await settle();
+    await settleBeforeStop();
     h1.stopping.value = true;
     session.failStream(new Error("process exited with code 143"));
-    await settle();
+    await settleBeforeStop();
 
     const h2 = await restart();
     const woken = await nextTurnText(h2, id, "after restart");
@@ -763,7 +765,7 @@ describe("background work a restart ended", () => {
       "live list cleared",
     );
     h1.stopping.value = true;
-    await settle();
+    await settleBeforeStop();
 
     const h2 = await restart();
     const woken = await nextTurnText(h2, id, "after restart");

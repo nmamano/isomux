@@ -85,6 +85,7 @@ import {
   type LogEntry,
   type RoomWire,
 } from "../../shared/types.ts";
+import { settle } from "./settle.ts";
 
 type Engine = "claude" | "codex";
 const HOUR = 60 * 60 * 1000;
@@ -142,11 +143,9 @@ async function waitUntil(pred: () => boolean, label: string): Promise<void> {
   for (;;) {
     if (pred()) return;
     if (Date.now() > deadline) throw new Error(`waitUntil timed out: ${label}`);
-    await sleep(10);
+    await sleep(2);
   }
 }
-// Long enough for a flush that is not supposed to happen to have happened.
-const settle = () => sleep(100);
 
 // The resume timers' clock, which the fallback store reads too. advance()
 // runs every timer due by the new time, in order.
@@ -2886,9 +2885,6 @@ describe("the topic and summary one-shots", () => {
     }
   }
 
-  // A one-shot that should NOT start gets this long to show up.
-  const quiet = () => sleep(150);
-
   // One member turn that runs to its end.
   async function turn(h: Harness, id: string, text: string, engine: Engine) {
     const s = await memberTurn(h, id, text, engine);
@@ -3025,7 +3021,7 @@ describe("the topic and summary one-shots", () => {
 
       // Still on her own sign-in, the wait holds.
       await turn(h, info.id, "second", "claude");
-      await quiet();
+      await settle();
       expect(rec.topics()).toHaveLength(1);
 
       h.office.store.start(aliceId(), "claude", {
@@ -3063,7 +3059,7 @@ describe("the topic and summary one-shots", () => {
 
       // Still on her own sign-in, the wait holds.
       await session("second");
-      await quiet();
+      await settle();
       expect(rec.summaries()).toHaveLength(1);
 
       h.office.store.start(aliceId(), "claude", {

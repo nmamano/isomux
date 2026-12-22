@@ -15,8 +15,8 @@ import {
   DOCS_BUILD_FILES,
   DOM_FILES_PER_PROCESS,
   MAX_WORKERS,
+  SHARED_AREAS,
   SHARED_EXCLUDED,
-  SHARED_PROCESSES,
   STALL_LINE,
   STALL_MARK,
   byCost,
@@ -489,8 +489,8 @@ it("plans the DOM processes first, then the docs group, then every other file al
   // that counted every file, not only the DOM files, gives other processes.
   const rest = [
     "a/x.test.ts",
-    "server/backends/a.test.ts",
-    "ui/f0001.test.tsx",
+    "control-plane/a.test.ts",
+    "ui/f0001_test.tsx",
     "z.test.ts",
   ];
   expect(plan([...dom, ...DOCS_BUILD_FILES, ...rest].sort(), 8)).toStrictEqual([
@@ -518,7 +518,7 @@ it("puts each file directly in server/ or server/test-support/ in the process it
   const processes = plan([...files].reverse(), 8);
   // The enabling condition: the files spread over most processes, with files
   // of both folders in some.
-  expect(processes.length).toBeGreaterThan(SHARED_PROCESSES / 2);
+  expect(processes.length).toBeGreaterThan(SHARED_AREAS[0]!.processes / 2);
   expect(
     processes.some(
       (group) => new Set(group.map((file) => dirname(file))).size === 2,
@@ -569,13 +569,92 @@ it("keeps every other file's process mates when a shared file comes or goes", ()
   expect(joined).toBeGreaterThan(0);
 });
 
+// 60 files per area, at more than one depth, with both extensions in ui/.
+const areaFiles = (area: string, name: (i: number) => string) =>
+  [area, Array.from({ length: 60 }, (_, i) => name(i)).sort()] as const;
+const pad = (i: number) => String(i).padStart(4, "0");
+const AREAS = [
+  areaFiles("server/", (i) => `server/s${pad(i)}.test.ts`),
+  areaFiles(
+    "server/test-support/",
+    (i) => `server/test-support/s${pad(i)}.test.ts`,
+  ),
+  areaFiles("deeper server/", (i) =>
+    i % 3 === 0
+      ? `server/policy/s${pad(i)}.test.ts`
+      : i % 3 === 1
+        ? `server/backends/codex/s${pad(i)}.test.ts`
+        : `server/test-support/x/s${pad(i)}.test.ts`,
+  ),
+  areaFiles(
+    "ui/",
+    (i) =>
+      `ui/${i % 2 ? "log-view/" : ""}s${pad(i)}.test.ts${i % 4 < 2 ? "x" : ""}`,
+  ),
+  areaFiles(
+    "shared/",
+    (i) => `shared/${i % 2 ? "i18n/" : ""}s${pad(i)}.test.ts`,
+  ),
+  areaFiles(
+    "formal/",
+    (i) => `formal/${i % 2 ? "a/b/" : "a/"}s${pad(i)}.test.ts`,
+  ),
+];
+
+it("shares processes among the files of each area, and never between areas", () => {
+  const dom = [
+    "server/backends/v.dom.test.tsx",
+    "ui/log-view/w.dom.test.tsx",
+    "ui/x.dom.test.ts",
+    "ui/y.dom.test.tsx",
+  ];
+  const all = [...AREAS.flatMap(([, files]) => files), ...dom].sort();
+  const processes = plan(all, 8);
+  // Each file runs once.
+  expect(processes.flat().sort()).toEqual(all);
+  // The DOM files of an area stay in the DOM process.
+  expect(processes[0]).toEqual(dom);
+
+  // The files directly in server/ and server/test-support/ are one area.
+  const areaOf = new Map(
+    AREAS.flatMap(([area, files]) =>
+      files.map(
+        (file) =>
+          [file, area === "server/test-support/" ? "server/" : area] as const,
+      ),
+    ),
+  );
+  for (const group of processes.slice(1))
+    expect(new Set(group.map((file) => areaOf.get(file))).size).toBe(1);
+
+  // A file that its area's pattern misses (an extension, a depth) runs alone.
+  // The direct server/ files have so many processes that one can be alone.
+  for (const [area, files] of AREAS.slice(2))
+    expect(
+      plan([...files], 8).filter((group) => group.length === 1),
+      `${area} files alone`,
+    ).toEqual([]);
+});
+
+it("plans the files of one area the same with and without the other areas", () => {
+  const together = mates(
+    plan(
+      AREAS.flatMap(([, files]) => files),
+      8,
+    ),
+  );
+  const direct = [...AREAS[0]![1], ...AREAS[1]![1]];
+  for (const files of [direct, ...AREAS.slice(2).map(([, files]) => files)]) {
+    const apart = mates(plan([...files], 8));
+    for (const file of files)
+      expect(together.get(file), file).toEqual(apart.get(file)!);
+  }
+});
+
 it("plans the shared processes after the docs group and before the files alone", () => {
   const dom = domFiles(2);
   const shared = sharedFiles(3);
-  const alone = [
-    "server/backends/a.test.ts",
-    "server/test-support/x/y.test.ts",
-  ];
+  const alone = ["control-plane/a.test.ts", "scripts/a.test.ts"];
   const processes = plan(
     [...dom, ...DOCS_BUILD_FILES, ...shared, ...alone].sort(),
     8,
@@ -600,7 +679,8 @@ it("plans the shared processes after the docs group and before the files alone",
 
 it("runs an excluded shared file alone, and names a reason for each", () => {
   for (const [file, reason] of Object.entries(SHARED_EXCLUDED)) {
-    expect(file).toMatch(/^server\/(test-support\/)?[^/]+\.test\.ts$/);
+    // An entry for a file that shares no process has no effect.
+    expect(sharedProcessOf(file), `${file} is in an area`).toBeDefined();
     // A renamed file would lose its entry and go back to a shared process.
     expect(existsSync(file), `${file} exists`).toBe(true);
     expect(reason.trim()).not.toBe("");
@@ -669,7 +749,7 @@ it("keeps the input order of processes with the same bytes", () => {
 });
 
 it("starts no DOM process when there are no DOM files", () => {
-  const rest = ["scripts/a.test.ts", "scripts/b.test.ts", "ui/c.test.tsx"];
+  const rest = ["scripts/a.test.ts", "scripts/b.test.ts", "z.test.ts"];
   expect(plan(rest, 8)).toStrictEqual(rest.map((file) => [file]));
   expect(plan([], 8)).toStrictEqual([]);
 });
