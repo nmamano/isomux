@@ -7075,6 +7075,12 @@ export interface StartServerOpts {
   // Production omits it and uses warmAppCertificate; the harness passes a
   // stand-in, so no test opens a handshake to the box's real :443.
   warmAppCertificate?: (hostname: string) => Promise<boolean>;
+  // Inject the download of the WhatsApp bridge package (BridgeInstallerDeps
+  // runInstall). Tests pass a stand-in: no test runs a real `bun install`.
+  whatsappInstall?: (
+    runtimeDir: string,
+    signal: AbortSignal,
+  ) => Promise<number>;
   // Inject the pager's HTTP send. Tests pass a stub: no test sends to Discord.
   pagerFetch?: (url: string, init: RequestInit) => Promise<Response>;
   // Inject the GitHub issue sync's HTTP calls (task 7fc83592). Tests pass a

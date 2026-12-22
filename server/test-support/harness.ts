@@ -338,6 +338,11 @@ async function bootTestServer(
       // production terminator) or looks up an app name in DNS: a test of the
       // warm-up passes its own through opts.startServer.warmAppCertificate.
       warmAppCertificate: async () => false,
+      // A boot with a linked WhatsApp member downloads the bridge package into
+      // STATE_ROOT and starts a bridge. Here the download fails at once. That
+      // is not only a saving: stop() below gives the office 500 ms, so a real
+      // install could outlive it and write into the next test's state root.
+      whatsappInstall: async () => 1,
       // No test sends a page to Discord: a test that saves a webhook passes
       // its own stub through opts.startServer.pagerFetch.
       pagerFetch: async () => {

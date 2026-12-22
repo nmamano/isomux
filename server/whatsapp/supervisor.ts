@@ -719,6 +719,8 @@ export function createWhatsAppSupervisor(
       }
       if (linked.length === 0) return;
       const installed = await deps.installer.ensure();
+      // The shutdown ended the download: it did not fail.
+      if (shuttingDown) return;
       if (!installed.ok) {
         // No page: the next boot or a new link tries the download again.
         for (const m of linked) {
@@ -730,8 +732,7 @@ export function createWhatsAppSupervisor(
       }
       runtimeDir = installed.runtimeDir;
       for (const m of linked)
-        if (m.status.state === "linked" && !m.child && !shuttingDown)
-          startOrFail(m);
+        if (m.status.state === "linked" && !m.child) startOrFail(m);
     },
 
     status(userId) {
@@ -886,7 +887,11 @@ export function createWhatsAppSupervisor(
         m.gen++;
         cancelRestart(m);
       }
-      await Promise.all(all.map((m) => stopChild(m, "stop")));
+      // The download too: it writes in the state directory.
+      await Promise.all([
+        deps.installer.stop(),
+        ...all.map((m) => stopChild(m, "stop")),
+      ]);
       // The times that wait for their write go now.
       for (const [userId, timer] of [...timesDue]) {
         clock.clearTimeout(timer);

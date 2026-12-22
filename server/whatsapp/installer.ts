@@ -20,6 +20,9 @@ export type InstallResult = { ok: true; runtimeDir: string } | { ok: false };
 
 export interface BridgeInstaller {
   ensure(): Promise<InstallResult>;
+  // Ends a running install and resolves once it has ended. From then on
+  // ensure() answers { ok: false } and starts nothing.
+  stop(): Promise<void>;
 }
 
 export interface BridgeInstallerDeps {
@@ -28,8 +31,10 @@ export interface BridgeInstallerDeps {
   // server/whatsapp/bridge (package.json + bun.lock)
   packageDir: string;
   // Runs `bun install --frozen-lockfile --ignore-scripts` in runtimeDir after
-  // the package files are copied there; resolves to its exit code.
-  runInstall(runtimeDir: string): Promise<number>;
+  // the package files are copied there; resolves to its exit code. The signal
+  // aborts at stop(): the run ends early, and resolves only once nothing
+  // writes in runtimeDir any more.
+  runInstall(runtimeDir: string, signal: AbortSignal): Promise<number>;
 }
 
 const STAMP = ".lock-sha256";
@@ -41,6 +46,7 @@ export function createBridgeInstaller(
   const { runtimeDir, packageDir } = deps;
   const stampPath = join(runtimeDir, STAMP);
   let inFlight: Promise<InstallResult> | null = null;
+  const stopping = new AbortController();
 
   async function install(): Promise<InstallResult> {
     try {
@@ -57,7 +63,8 @@ export function createBridgeInstaller(
       mkdirSync(runtimeDir, { recursive: true, mode: 0o700 });
       for (const name of PACKAGE_FILES)
         copyFileSync(join(packageDir, name), join(runtimeDir, name));
-      if ((await deps.runInstall(runtimeDir)) !== 0) return { ok: false };
+      const code = await deps.runInstall(runtimeDir, stopping.signal);
+      if (code !== 0 || stopping.signal.aborted) return { ok: false };
       writeFileSync(stampPath, want + "\n", { mode: 0o600 });
       return { ok: true, runtimeDir };
     } catch {
@@ -67,10 +74,15 @@ export function createBridgeInstaller(
 
   return {
     ensure() {
+      if (stopping.signal.aborted) return Promise.resolve({ ok: false });
       inFlight ??= install().finally(() => {
         inFlight = null;
       });
       return inFlight;
+    },
+    async stop() {
+      stopping.abort();
+      await inFlight;
     },
   };
 }

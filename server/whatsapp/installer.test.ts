@@ -1,7 +1,7 @@
 // The bridge package download (task d03a61d8): installs from the pinned
 // lockfile into the runtime dir once, again when the pin changes, one install
-// at a time, and reports a failure as a result, never a throw. runInstall is
-// faked; the files are real.
+// at a time, and reports a failure as a result, never a throw. stop() ends a
+// running install and waits for it. runInstall is faked; the files are real.
 
 import { afterEach, describe, expect, it } from "bun:test";
 import {
@@ -37,6 +37,8 @@ function fixture() {
     stamp: join(runtimeDir, ".lock-sha256"),
     // What runInstall found in runtimeDir at each call.
     calls: [] as { dir: string; pkg: string; lock: string }[],
+    // The signal of each call.
+    signals: [] as AbortSignal[],
     exitCode: 0 as number,
     throwIt: false,
     gate: null as Promise<void> | null,
@@ -49,7 +51,8 @@ function fixture() {
   const installer = createBridgeInstaller({
     runtimeDir,
     packageDir,
-    runInstall: async (dir) => {
+    runInstall: async (dir, signal) => {
+      f.signals.push(signal);
       f.calls.push({
         dir,
         pkg: readFileSync(join(dir, "package.json"), "utf8"),
@@ -140,5 +143,36 @@ describe("whatsapp bridge installer", () => {
     expect((await installer.ensure()).ok).toBe(true);
     expect(f.calls).toHaveLength(3);
     expect(readFileSync(f.stamp, "utf8").trim()).toBe(sha256("LOCK-B"));
+  });
+
+  // Task 9f4b886b: an install that outlives the stop writes into a folder the
+  // next boot may be removing.
+  it("stop ends the running install and waits until it has ended, also a second stop; it does not count as installed", async () => {
+    const { f, installer } = fixture();
+    let open!: () => void;
+    f.gate = new Promise((r) => (open = r));
+    const ensured = installer.ensure();
+    expect(f.signals.map((s) => s.aborted)).toEqual([false]);
+
+    const settled: string[] = [];
+    const stops = ["first", "second"].map((name) =>
+      installer.stop().then(() => settled.push(name)),
+    );
+    expect(f.signals[0].aborted).toBe(true);
+    await Bun.sleep(5);
+    expect(settled).toEqual([]);
+
+    // The run was done just before the abort reached it: it answers 0.
+    open();
+    await Promise.all(stops);
+    expect(await ensured).toEqual({ ok: false });
+    expect(existsSync(f.stamp)).toBe(false);
+  });
+
+  it("after a stop, ensure starts nothing", async () => {
+    const { f, installer } = fixture();
+    await installer.stop();
+    expect(await installer.ensure()).toEqual({ ok: false });
+    expect(f.calls).toHaveLength(0);
   });
 });

@@ -35,10 +35,12 @@ export function readProcRss(pid: number): number | null {
 }
 
 // `bun install` of the pinned bridge package, with no lifecycle scripts and
-// none of the office's environment beyond what bun needs to run.
+// none of the office's environment beyond what bun needs to run. An abort kills
+// it; the promise resolves once the process has ended.
 export async function runBridgeInstall(
   runtimeDir: string,
   env: Record<string, string | undefined>,
+  signal: AbortSignal,
 ): Promise<number> {
   const childEnv: Record<string, string> = {};
   for (const key of ["PATH", "HOME", "TZ", "LANG"])
@@ -51,10 +53,15 @@ export async function runBridgeInstall(
     stdout: "ignore",
     stderr: "ignore",
   });
-  const timer = setTimeout(() => proc.kill("SIGKILL"), INSTALL_TIMEOUT_MS);
+  const kill = () => proc.kill("SIGKILL");
+  const timer = setTimeout(kill, INSTALL_TIMEOUT_MS);
+  signal.addEventListener("abort", kill);
+  // A signal that aborted before the call sends no event.
+  if (signal.aborted) kill();
   try {
     return await proc.exited;
   } finally {
     clearTimeout(timer);
+    signal.removeEventListener("abort", kill);
   }
 }

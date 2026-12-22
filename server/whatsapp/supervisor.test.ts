@@ -164,6 +164,11 @@ interface Harness {
   spawns: { spec: BridgeSpawnSpec; child: FakeChild }[];
   installs: number;
   installResult: InstallResult;
+  // Set, a download runs until the installer's stop() was called and
+  // endInstall() ran: then ensure() fails and stop() resolves.
+  holdInstall: boolean;
+  installerStops: number;
+  endInstall(): void;
   pages: { userId: string; key: string }[];
   emits: { userId: string; status: WhatsAppStatus }[];
   rss: Map<number, number | null>;
@@ -188,6 +193,7 @@ afterEach(async () => {
   if (!current) return;
   const h = current;
   current = null;
+  h.endInstall();
   const done = h.sup.shutdown();
   await h.clock.advance(WHATSAPP_LOGOUT_WAIT_MS);
   await done;
@@ -199,6 +205,8 @@ function harness(root?: string): Harness {
   const stateRoot = root ?? mkdtempSync(join(tmpdir(), "t-d03a61d8-sup-"));
   const clock = new FakeClock();
   let pid = 4000;
+  let endInstall!: () => void;
+  const installEnded = new Promise<void>((r) => (endInstall = r));
   const h: Harness = {
     sup: undefined as unknown as WhatsAppSupervisor,
     stateRoot,
@@ -209,6 +217,9 @@ function harness(root?: string): Harness {
       ok: true,
       runtimeDir: join(stateRoot, "whatsapp", "runtime"),
     },
+    holdInstall: false,
+    installerStops: 0,
+    endInstall,
     pages: [],
     emits: [],
     rss: new Map(),
@@ -239,7 +250,13 @@ function harness(root?: string): Harness {
     installer: {
       ensure: async () => {
         h.installs++;
-        return h.installResult;
+        if (!h.holdInstall) return h.installResult;
+        await installEnded;
+        return { ok: false };
+      },
+      stop: async () => {
+        h.installerStops++;
+        if (h.holdInstall) await installEnded;
       },
     },
     clock,
@@ -773,6 +790,63 @@ describe("whatsapp supervisor: unlink, member removal and shutdown", () => {
     await h.clock.advance(10 * MINUTE);
     expect(h.spawns).toHaveLength(1);
     expect(h.pages).toEqual([]);
+  });
+
+  // Task 9f4b886b: the download writes in the office's state folder.
+  it("shutdown during the boot's download waits for its end, and it is not a failed download", async () => {
+    const h = harness();
+    h.holdInstall = true;
+    writeLink(h.stateRoot, U, { phone: PHONE, linkedAt: 5 });
+    const booted = h.sup.boot();
+    await settle();
+    expect(h.installs).toBe(1);
+
+    let stopped = false;
+    const done = h.sup.shutdown().then(() => (stopped = true));
+    await settle();
+    expect(stopped).toBe(false);
+    expect(h.installerStops).toBe(1);
+
+    h.endInstall();
+    await Promise.all([done, booted]);
+    const linked: WhatsAppStatus = {
+      state: "linked",
+      phone: PHONE,
+      linkedAt: 5,
+      connected: false,
+    };
+    expect(h.emits).toEqual([{ userId: U, status: linked }]);
+    expect(h.sup.status(U)).toEqual(linked);
+    expect(h.spawns).toHaveLength(0);
+  });
+
+  it("shutdown ends a new link's download at once, while another member's bridge does not answer the stop", async () => {
+    const h = harness();
+    const child = await bootLinked(h);
+    child.deaf = true;
+    h.holdInstall = true;
+    const link = h.sup.link(V, { method: "qr" });
+    await settle();
+    expect(h.installs).toBe(2);
+
+    let stopped = false;
+    const done = h.sup.shutdown().then(() => (stopped = true));
+    await settle();
+    expect(child.exited).toBe(false);
+    expect(h.installerStops).toBe(1);
+
+    // The download has ended; the bridge still runs.
+    h.endInstall();
+    await link;
+    await settle();
+    expect(stopped).toBe(false);
+    await h.clock.advance(WHATSAPP_LOGOUT_WAIT_MS);
+    await done;
+    expect(child.exited).toBe(true);
+    expect(h.emits.filter((e) => e.userId === V).map((e) => e.status)).toEqual([
+      { state: "linking", method: "qr" },
+    ]);
+    expect(h.spawns).toHaveLength(1);
   });
 });
 

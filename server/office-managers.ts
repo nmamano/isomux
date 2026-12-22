@@ -1079,7 +1079,9 @@ export function createManagers(
     installer: createBridgeInstaller({
       runtimeDir: join(whatsappRoot(STATE_ROOT), WHATSAPP_RUNTIME_DIR),
       packageDir: WHATSAPP_PACKAGE_DIR,
-      runInstall: (dir) => runBridgeInstall(dir, process.env),
+      runInstall:
+        startOpts.whatsappInstall ??
+        ((dir, signal) => runBridgeInstall(dir, process.env, signal)),
     }),
     clock: {
       now: () => Date.now(),
