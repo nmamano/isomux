@@ -9,6 +9,7 @@ import { readFileSync } from "fs";
 import {
   HUB_IMPORTERS,
   NOT_WHOLE_TREE,
+  PATH_LIST_TESTS,
   WHOLE_TREE_TESTS,
   selectGateTests,
   treeWalkers,
@@ -21,12 +22,14 @@ function select(
   tree: Tree,
   changed: string[],
   wholeTree: Record<string, string[]> = {},
+  pathLists: Record<string, string[]> = {},
 ): GateTests {
   return selectGateTests({
     files: Object.keys(tree),
     read: (path) => tree[path],
     changed,
     wholeTree,
+    pathLists,
   });
 }
 
@@ -699,6 +702,7 @@ describe("selectGateTests, whole-tree tests", () => {
       read: () => "",
       changed: Object.keys(WHOLE_TREE_TESTS),
       wholeTree: WHOLE_TREE_TESTS,
+      pathLists: {},
     });
     // Each key is a changed test here, so each one selects itself.
     expect([...result.tests, ...result.controlPlaneTests].sort()).toEqual(
@@ -772,8 +776,149 @@ describe("selectGateTests, whole-tree table at HEAD", () => {
       read: () => "",
       changed: [changed],
       wholeTree: WHOLE_TREE_TESTS,
+      pathLists: {},
     });
     expect([...result.tests, ...result.controlPlaneTests]).toContain(test);
+  });
+});
+
+describe("selectGateTests, path-list tests", () => {
+  // formal/sources.test.ts resolves each path and symbol that a manifest
+  // lists. Task c77c2bc2 moved a listed symbol out of a listed file, and the
+  // gate did not run the test.
+  const manifest = JSON.stringify(
+    {
+      sources: [
+        { path: "server/a.ts" },
+        { path: "server/gone.ts" },
+        { path: "server/c.tsx" },
+      ],
+    },
+    null,
+    2,
+  );
+  const tree: Tree = {
+    "formal/sources.test.ts": "// reads every manifest\n",
+    "formal/m/sources.json": manifest,
+    // Names server/b.ts, but no glob matches it.
+    "formal/m/notes.json": '{ "path": "server/b.ts" }\n',
+    "server/a.ts": "export const a = 1;\n",
+    "server/c.ts": "export const c = 1;\n",
+    "server/c.tsx": "export const x = 1;\n",
+    "server/b.ts": "export const b = 1;\n",
+    "a.ts": "export const r = 1;\n",
+  };
+  const table = { "formal/sources.test.ts": ["formal/*/sources.json"] };
+
+  it.each([
+    ["an edit to a listed file", ["server/a.ts"], ["formal/sources.test.ts"]],
+    // --no-renames: a move gives the old path, which the manifest still names.
+    [
+      "a move of a listed file",
+      ["server/gone.ts", "server/new.ts"],
+      ["formal/sources.test.ts"],
+    ],
+    [
+      "a change to a list file",
+      ["formal/m/sources.json"],
+      ["formal/sources.test.ts"],
+    ],
+    ["a new list file", ["formal/n/sources.json"], ["formal/sources.test.ts"]],
+    ["a file named only outside the list glob", ["server/b.ts"], []],
+    ["a file whose path is the start of a listed path", ["server/c.ts"], []],
+    ["a file whose path is the end of a listed path", ["a.ts"], []],
+  ])("%s", (_, changed, tests) => {
+    expect(select(tree, changed, {}, table).tests).toEqual(tests);
+  });
+
+  it("selects nothing without the table", () => {
+    expect(select(tree, ["server/a.ts"]).tests).toEqual([]);
+  });
+
+  // A rename of the test or of its lists must fail the gate, not drop the
+  // test from every later gate. The error names the path-list table.
+  it.each([
+    [
+      "a key that is not tracked",
+      { "formal/gone.test.ts": ["formal/*/sources.json"] },
+      "formal/gone.test.ts",
+    ],
+    [
+      "a key that is not a test file",
+      { "server/a.ts": ["formal/*/sources.json"] },
+      "server/a.ts",
+    ],
+    [
+      "a glob that matches no tracked file",
+      { "formal/sources.test.ts": ["formal/*/manifest.json"] },
+      "formal/*/manifest.json",
+    ],
+  ])("throws, naming it, on %s", (_, pathLists, offender) => {
+    let message = "";
+    try {
+      select(tree, ["server/b.ts"], {}, pathLists);
+    } catch (error) {
+      message = String(error);
+    }
+    expect(message).toContain(offender);
+    expect(message).not.toContain("whole-tree");
+  });
+});
+
+describe("selectGateTests, path-list table at HEAD", () => {
+  const { files, read } = headTree();
+  const lists = files.filter((f) => /^formal\/[^/]+\/sources\.json$/.test(f));
+  // A path of this repository that a manifest lists today.
+  const listed = lists
+    .map(
+      (f) =>
+        JSON.parse(read(f)) as { repo?: string; sources: { path: string }[] },
+    )
+    .find((m) => m.repo === undefined)!.sources[0]!.path;
+  // Only the manifests are read: the cases need no import edge.
+  const manifestsOnly = (path: string) =>
+    lists.includes(path) ? read(path) : "";
+
+  it("holds at the current HEAD", () => {
+    expect(Object.keys(PATH_LIST_TESTS)).toContain("formal/sources.test.ts");
+    // A key or glob that does not hold throws here.
+    selectGateTests({
+      files,
+      read: () => "",
+      changed: [],
+      wholeTree: {},
+      pathLists: PATH_LIST_TESTS,
+    });
+  });
+
+  // An edit keeps the file at HEAD; a deletion or a move takes it out.
+  it.each([
+    ["an edit to", files],
+    ["the deletion of", files.filter((f) => f !== listed)],
+  ])(`%s ${listed} selects formal/sources.test.ts`, (_, tracked) => {
+    const result = selectGateTests({
+      files: tracked,
+      read: manifestsOnly,
+      changed: [listed],
+      wholeTree: {},
+      pathLists: PATH_LIST_TESTS,
+    });
+    expect(result.tests).toContain("formal/sources.test.ts");
+  });
+
+  it("does not select formal/sources.test.ts on an unlisted file", () => {
+    const unlisted = "server/no-manifest-lists-this.ts";
+    expect(lists.some((f) => read(f).includes(JSON.stringify(unlisted)))).toBe(
+      false,
+    );
+    const result = selectGateTests({
+      files,
+      read: manifestsOnly,
+      changed: [unlisted],
+      wholeTree: {},
+      pathLists: PATH_LIST_TESTS,
+    });
+    expect(result.tests).not.toContain("formal/sources.test.ts");
   });
 });
 

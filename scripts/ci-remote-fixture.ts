@@ -137,17 +137,22 @@ export function patchRetry(dir: string, retry: Retry): string {
 }
 
 /**
- * Empties the selector copy's whole-tree table: its keys are this repo's
- * tests, which the fixture repo does not hold, and a key that is not tracked
- * fails the selector.
+ * Empties the selector copy's whole-tree and path-list tables: their keys are
+ * this repo's tests, which the fixture repo does not hold, and a key that is
+ * not tracked fails the selector.
  */
-export function emptyWholeTreeTable(path: string): void {
-  const text = readFileSync(path, "utf8");
-  const table =
-    /^(export const WHOLE_TREE_TESTS: Record<string, string\[\]> = )\{\n[\s\S]*?\n\};$/m;
-  if (!table.test(text))
-    throw new Error("gate-tests.ts has no WHOLE_TREE_TESTS table");
-  writeFileSync(path, text.replace(table, "$1{};"));
+export function emptyGateTables(path: string): void {
+  let text = readFileSync(path, "utf8");
+  for (const name of ["WHOLE_TREE_TESTS", "PATH_LIST_TESTS"]) {
+    const table = new RegExp(
+      `^(export const ${name}: Record<string, string\\[\\]> = )\\{\\n[\\s\\S]*?\\n\\};$`,
+      "m",
+    );
+    if (!table.test(text))
+      throw new Error(`gate-tests.ts has no ${name} table`);
+    text = text.replace(table, "$1{};");
+  }
+  writeFileSync(path, text);
 }
 
 export function local(remoteCode: number, localCode = 0, retry?: Retry): Local {
@@ -170,7 +175,7 @@ export function local(remoteCode: number, localCode = 0, retry?: Retry): Local {
   mkdirSync(join(repo, "server"));
   for (const file of HEADROOM)
     copyFileSync(join(import.meta.dir, "..", file), join(repo, file));
-  emptyWholeTreeTable(join(repo, "scripts", "gate-tests.ts"));
+  emptyGateTables(join(repo, "scripts", "gate-tests.ts"));
   git(repo, "add", ".");
   git(repo, "commit", "-qm", "one");
   const first = git(repo, "rev-parse", "HEAD");

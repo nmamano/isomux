@@ -23,6 +23,8 @@ export type GateTestsInput = {
   changed: string[];
   /** Whole-tree tests: test path -> globs of the files it reads. */
   wholeTree: Record<string, string[]>;
+  /** Path-list tests: test path -> globs of the lists of paths it resolves. */
+  pathLists: Record<string, string[]>;
 };
 
 export type GateTests = {
@@ -122,6 +124,18 @@ export const WHOLE_TREE_TESTS: Record<string, string[]> = {
   "site-host/server.test.ts": ["site/**", "docs/**/*.md"],
   "ui/audit-operations.test.ts": ["server/**/*.ts"],
   "ui/shorten-scan.test.ts": ["ui/**/*.{ts,tsx}"],
+};
+
+/**
+ * Tests that resolve the repository paths a tracked file lists: test path ->
+ * globs of the list files. Such a test runs when the diff changes a listed
+ * path (a move, a delete, or an edit that renames a symbol the test looks
+ * up) or a list file. A list names a path as a JSON string. Add a test that
+ * reads a list of repository paths here: no check finds one that is missing.
+ */
+export const PATH_LIST_TESTS: Record<string, string[]> = {
+  // Every path and symbol of each formal model's manifest must resolve.
+  "formal/sources.test.ts": ["formal/*/sources.json"],
 };
 
 // What treeWalkers takes for a walk of the repository: git ls-files, git
@@ -361,6 +375,31 @@ export function selectGateTests(input: GateTestsInput): GateTests {
     }
   }
 
+  for (const [test, globs] of Object.entries(input.pathLists)) {
+    if (!files.has(test) || !isTest(test))
+      throw new Error(`path-list table: ${test} is not a tracked test file`);
+    for (const pattern of globs) {
+      const glob = new Glob(pattern);
+      const lists = input.files.filter((f) => glob.match(f));
+      if (lists.length === 0)
+        throw new Error(
+          `path-list table: ${test}: ${pattern} matches no tracked file`,
+        );
+      // A list the diff adds, changes or deletes.
+      if (input.changed.some((f) => glob.match(f))) selected.add(test);
+      for (const list of lists) {
+        const text = input.read(list);
+        // A list names a path as a JSON string: server/a.ts is not in
+        // "server/a.tsx".
+        if (
+          text !== undefined &&
+          input.changed.some((f) => text.includes(JSON.stringify(f)))
+        )
+          selected.add(test);
+      }
+    }
+  }
+
   // Reverse runtime import edges: module -> the files that import it.
   const resolve = resolver(files);
   const importers = new Map<string, string[]>();
@@ -543,6 +582,7 @@ function main(): void {
       git("-C", top, "diff", "-z", "--name-only", "--no-renames", base, "HEAD"),
     ),
     wholeTree: WHOLE_TREE_TESTS,
+    pathLists: PATH_LIST_TESTS,
   });
   const out = [
     `base ${base}`,
