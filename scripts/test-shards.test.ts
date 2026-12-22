@@ -1,5 +1,6 @@
 import { afterEach, expect, it } from "bun:test";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -488,7 +489,7 @@ it("plans the DOM processes first, then the docs group, then every other file al
   // that counted every file, not only the DOM files, gives other processes.
   const rest = [
     "a/x.test.ts",
-    "server/a.test.ts",
+    "server/backends/a.test.ts",
     "ui/f0001.test.tsx",
     "z.test.ts",
   ];
@@ -499,27 +500,30 @@ it("plans the DOM processes first, then the docs group, then every other file al
   ]);
 });
 
-const sharedFiles = (count: number, from = 0) =>
+// Half in server/ and half in server/test-support/, sorted.
+const sharedFiles = (count: number) =>
   Array.from(
     { length: count },
     (_, i) =>
-      `server/test-support/s${String(from + i).padStart(4, "0")}.test.ts`,
-  );
-// The processes of the shared files among a plan's processes, by file.
+      `server/${i % 2 ? "test-support/" : ""}s${String(i).padStart(4, "0")}.test.ts`,
+  ).sort();
+// The process of each file.
 const mates = (processes: string[][]) =>
   new Map(
-    processes
-      .filter((files) => files[0]!.startsWith("server/test-support/"))
-      .flatMap((files) => files.map((file) => [file, files] as const)),
+    processes.flatMap((files) => files.map((file) => [file, files] as const)),
   );
 
-it("puts each server/test-support file in the process its own path hashes to, sorted", () => {
+it("puts each file directly in server/ or server/test-support/ in the process its own path hashes to, sorted", () => {
   const files = sharedFiles(200);
   const processes = plan([...files].reverse(), 8);
-  // The enabling condition: the files spread over most processes, with
-  // several files in some.
+  // The enabling condition: the files spread over most processes, with files
+  // of both folders in some.
   expect(processes.length).toBeGreaterThan(SHARED_PROCESSES / 2);
-  expect(processes.some((group) => group.length > 1)).toBe(true);
+  expect(
+    processes.some(
+      (group) => new Set(group.map((file) => dirname(file))).size === 2,
+    ),
+  ).toBe(true);
   expect(processes.flat().sort()).toEqual(files);
   for (const group of processes) {
     expect(group).toEqual([...group].sort());
@@ -535,13 +539,12 @@ it("keeps every other file's process mates when a shared file comes or goes", ()
   // process count taken from the file count would move files too.
   const before = sharedFiles(96);
   const was = mates(plan(before, 8));
-  const prefix = "server/test-support/";
   const changes: ({ add: string } | { remove: string })[] = [
     // A new file that sorts first, one in the middle and one last: a place
     // taken from the file's position in the list moves the files after it.
-    { add: `${prefix}a.test.ts` },
-    { add: `${prefix}s0047a.test.ts` },
-    { add: `${prefix}z.test.ts` },
+    { add: "server/a.test.ts" },
+    { add: "server/test-support/a.test.ts" },
+    { add: "server/test-support/z.test.ts" },
     { remove: before[0]! },
     { remove: before[47]! },
   ];
@@ -569,7 +572,10 @@ it("keeps every other file's process mates when a shared file comes or goes", ()
 it("plans the shared processes after the docs group and before the files alone", () => {
   const dom = domFiles(2);
   const shared = sharedFiles(3);
-  const alone = ["server/a.test.ts", "server/test-support/x/y.test.ts"];
+  const alone = [
+    "server/backends/a.test.ts",
+    "server/test-support/x/y.test.ts",
+  ];
   const processes = plan(
     [...dom, ...DOCS_BUILD_FILES, ...shared, ...alone].sort(),
     8,
@@ -594,7 +600,9 @@ it("plans the shared processes after the docs group and before the files alone",
 
 it("runs an excluded shared file alone, and names a reason for each", () => {
   for (const [file, reason] of Object.entries(SHARED_EXCLUDED)) {
-    expect(file).toMatch(/^server\/test-support\/[^/]+\.test\.ts$/);
+    expect(file).toMatch(/^server\/(test-support\/)?[^/]+\.test\.ts$/);
+    // A renamed file would lose its entry and go back to a shared process.
+    expect(existsSync(file), `${file} exists`).toBe(true);
     expect(reason.trim()).not.toBe("");
   }
   // A file whose process has other files: excluded, it leaves them.
@@ -661,13 +669,13 @@ it("keeps the input order of processes with the same bytes", () => {
 });
 
 it("starts no DOM process when there are no DOM files", () => {
-  const rest = ["server/a.test.ts", "server/b.test.ts", "ui/c.test.tsx"];
+  const rest = ["scripts/a.test.ts", "scripts/b.test.ts", "ui/c.test.tsx"];
   expect(plan(rest, 8)).toStrictEqual(rest.map((file) => [file]));
   expect(plan([], 8)).toStrictEqual([]);
 });
 
 it("runs the files that rebuild site/docs in one process", () => {
-  const rest = ["server/a.test.ts"];
+  const rest = ["ui/a.test.tsx"];
   expect(plan([...DOCS_BUILD_FILES, ...rest].sort(), 8)).toEqual([
     DOCS_BUILD_FILES,
     ...rest.map((file) => [file]),

@@ -85,16 +85,17 @@ export function workerCount(threads = availableParallelism()): number {
 // graph inside its 5 s cap, so a cap red in that file can be the cold start.
 const DOM_FILE = /\.dom\.test\.[a-z]+$/;
 
-// The server/test-support files share processes too. Each loads the server's
-// module graph for a few fast tests: 8 of them took 24.8 s in a process each
-// and 10.2 s in one (2026-12-16). A file's process comes from a hash of its
-// own path, so adding or removing a file changes no other file's process
-// mates, and a file that leaks into another shows on the merge that put them
-// together. The preload puts back the environment a file leaves for the next
-// one and fails the process (server/test-support/file-boundary.ts).
-// Every other file gets a process of its own, so a slow file never waits
-// behind others.
-const SHARED_FILE = /^server\/test-support\/[^/]+\.test\.ts$/;
+// The files directly in server/ and server/test-support share processes too.
+// Most load the server's module graph for a few fast tests: 8 of them took
+// 24.8 s in a process each and 10.2 s in one (2026-12-16). A file's process
+// comes from a hash of its own path, so adding or removing a file changes no
+// other file's process mates, and a file that leaks into another shows on the
+// merge that put them together. The preload puts back the environment a file
+// leaves for the next one and fails the process
+// (server/test-support/file-boundary.ts).
+// Every other file, and a slow one in SHARED_EXCLUDED, gets a process of its
+// own.
+const SHARED_FILE = /^server\/(test-support\/)?[^/]+\.test\.ts$/;
 
 /**
  * Set for the shared processes, where a file that leaves state for the next
@@ -103,14 +104,20 @@ const SHARED_FILE = /^server\/test-support\/[^/]+\.test\.ts$/;
  */
 export const SHARED_PROCESS_ENV = "ISOMUX_TEST_SHARED_PROCESS";
 
-/** The processes the shared files are hashed into: about 8 files each. */
+/** The processes the shared files are hashed into: about 15 files each. */
 export const SHARED_PROCESSES = 48;
 
 /**
- * Shared files that keep a process of their own, each with the leak seen in
- * a shared process.
+ * Shared files that keep a process of their own, each with the reason: the
+ * leak seen in a shared process, or its time when it is slow (5 s or more in
+ * CI). A slow file gains nothing from sharing, and the others would wait
+ * behind it.
  */
-export const SHARED_EXCLUDED: Record<string, string> = {};
+export const SHARED_EXCLUDED: Record<string, string> = {
+  "server/browser-extension-session.test.ts": "slow: 14 s (2026-12-22)",
+  "server/container-app-supervisor.test.ts": "slow: 20 s (2026-12-22)",
+  "server/office-move-in.test.ts": "slow: 7 s (2026-12-22)",
+};
 
 /** The shared process of a file: FNV-1a of its path, mod SHARED_PROCESSES. */
 export function sharedProcessOf(file: string): number {
