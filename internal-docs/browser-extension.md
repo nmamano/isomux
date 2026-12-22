@@ -74,6 +74,16 @@ the events sent before it. So the extension's socket, and no other office
 socket, takes the permessage-deflate that Chrome offers, and the bridge sets
 `maxPostDataSize: 1` on Network.enable, so that no event carries a request body
 (Chrome reads 0 as its default) (task 42b421d9).
+Since 0.11.2 the extension also filters (`browser-extension/page-events.ts`):
+of the Network events it sends only the request, response and end of a request
+that loads a page or a frame, and a response with the office marker header, by
+which the office learns another office's address. The initiator goes without its
+call stack, and the extra info events stay in the browser. Console and log
+events stay too, and the extension releases the objects they hold. So the
+office's client gets no `console` event and sees no other request; Playwright's
+`page.setContent`, which waits for a console event, hangs. There is no limit on
+the socket's queue: `bufferedAmount` reads 0 while the system still holds more
+than 1 MB, so a real limit needs acknowledgements from the office.
 Bun closes the whole socket for a frame over its payload limit (16 MB, counted
 after decompression) before
 the service sees it, so the extension (0.4.6) sends no frame over 8 MiB (task

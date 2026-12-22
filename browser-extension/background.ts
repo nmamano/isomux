@@ -38,6 +38,7 @@ import {
   sameBrowserAccess,
   validBrowserAccess,
 } from "../shared/browser-extension-protocol";
+import { eventForOffice, loggedObjects } from "./page-events";
 import { confirmPairedCode } from "./pairing-draft";
 import { SELECTION_MAX, TITLE_MAX } from "../shared/browser-share";
 
@@ -52,6 +53,8 @@ const spoken = (version: unknown): boolean =>
 type OwnedTab = {
   tabId: number;
   children: Set<string>;
+  // The page and frame loads in flight (eventForOffice).
+  documents?: Set<string>;
   targetId?: string;
   parentTabId?: number;
   leafTabId?: number;
@@ -2046,12 +2049,23 @@ function debuggerEvent(
     ) {
       if (!tab.children.delete(params.sessionId)) return;
     } else if (method.startsWith("Target.")) return;
+    for (const objectId of loggedObjects(method, params))
+      chrome.debugger
+        .sendCommand(
+          { tabId: tab.tabId, sessionId: source.sessionId },
+          "Runtime.releaseObject",
+          { objectId },
+        )
+        // The page is gone, and its objects with it.
+        .catch(() => {});
+    const event = eventForOffice((tab.documents ??= new Set()), method, params);
+    if (!event) return;
     send(c, {
       kind: "event",
       generation: c.generation,
       assignment,
       method,
-      params,
+      params: event,
       sessionId: source.sessionId ?? popupEntry?.[0],
     });
   }
@@ -2196,6 +2210,7 @@ function recoverDebugger(
 ): void {
   const recovery = { sent: false };
   tab.recovery = recovery;
+  tab.documents = undefined;
   tab.epoch = (tab.epoch ?? 0) + 1;
   const owned = () => {
     check(c);

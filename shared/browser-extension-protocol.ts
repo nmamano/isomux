@@ -132,6 +132,9 @@ export interface BridgePeer {
   send(message: Fields): void;
   close(): void;
 }
+// Every office response carries this header, in lower case.
+export const OFFICE_MARKER_HEADER = "x-isomux-office";
+
 export function fields(value: unknown): Fields {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new Error("Invalid browser message");

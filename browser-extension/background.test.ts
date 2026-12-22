@@ -3386,6 +3386,7 @@ test("an event over the size cap goes out without its request body and with its 
   const url = "https://example.com/upload?q=1";
   h.cdpEvent(7, "Network.requestWillBeSent", {
     requestId: "r1",
+    type: "Document",
     request: {
       url,
       method: "POST",
@@ -3413,6 +3414,162 @@ test("an event over the size cap goes out without its request body and with its 
   expect(detachCauses(h)).toEqual([]);
 });
 
+// Task 42b421d9: almost all the bytes of a heavy page are events of requests
+// the office does not read, and the answers to commands wait behind them.
+// Each case is one page's events in order, as [method, params, session], and
+// the indexes of those the office gets.
+const REQUEST = "Network.requestWillBeSent";
+const RESPONSE = "Network.responseReceived";
+const FINISHED = "Network.loadingFinished";
+const FAILED = "Network.loadingFailed";
+const pageRequest = { requestId: "page", type: "Document" };
+const dataRequest = { requestId: "data", type: "Fetch" };
+for (const [name, events, kept] of [
+  [
+    "a document's request, response and end go on; those of a fetch do not",
+    [
+      [REQUEST, pageRequest],
+      [REQUEST, dataRequest],
+      [RESPONSE, dataRequest],
+      [RESPONSE, pageRequest],
+      [FINISHED, { requestId: "data" }],
+      [FINISHED, { requestId: "page" }],
+    ],
+    [0, 3, 5],
+  ],
+  [
+    "a document that fails goes on; a fetch that fails does not",
+    [
+      [REQUEST, pageRequest],
+      [REQUEST, dataRequest],
+      [FAILED, dataRequest],
+      [FAILED, pageRequest],
+    ],
+    [0, 3],
+  ],
+  [
+    // A frame in its own process: its parent's session starts the load.
+    "a document that starts in one session and ends in another goes on",
+    [
+      [REQUEST, pageRequest],
+      [RESPONSE, pageRequest, "frame"],
+      [FINISHED, { requestId: "page" }, "frame"],
+    ],
+    [0, 1, 2],
+  ],
+  [
+    "events that hold cookies, bodies or socket data stay in the browser, also for a document",
+    [
+      [REQUEST, pageRequest],
+      ["Network.requestWillBeSentExtraInfo", { requestId: "page" }],
+      ["Network.responseReceivedExtraInfo", { requestId: "page" }],
+      ["Network.dataReceived", { requestId: "page" }],
+      ["Network.webSocketFrameReceived", { requestId: "socket" }],
+      ["Log.entryAdded", { entry: { text: "x" } }],
+      ["Runtime.consoleAPICalled", { type: "log", args: [] }],
+      ["Page.frameNavigated", { frame: { id: "f" } }],
+      ["Runtime.executionContextCreated", { context: { id: 1 } }],
+    ],
+    [0, 7, 8],
+  ],
+  [
+    // How the office learns the address of another office.
+    "a response with the office marker goes on, whatever asked for it",
+    [
+      [
+        RESPONSE,
+        { ...dataRequest, response: { headers: { "X-Isomux-Office": "1" } } },
+      ],
+      [RESPONSE, { ...dataRequest, response: { headers: { Server: "x" } } }],
+    ],
+    [0],
+  ],
+] as [string, [string, Fields, string?][], number[]][])
+  test(`page events: ${name}`, async () => {
+    const h = await harness();
+    await h.offer();
+    h.cdpEvent(7, "Target.attachedToTarget", {
+      sessionId: "frame",
+      targetInfo: { type: "iframe", targetId: "frame-target" },
+    });
+    const from = h.socket.sent.length;
+    events.forEach(([method, params, session], i) =>
+      h.cdpEvent(7, method, { ...params, mark: i }, session),
+    );
+    await settled();
+    const got = h.socket.sent.slice(from).filter((m) => m.kind === "event");
+    expect(got.map((m) => fields(m.params).mark)).toEqual(kept);
+    expect(got.map((m) => m.sessionId)).toEqual(kept.map((i) => events[i][2]));
+  });
+
+test("a document's events say that no extra info follows and carry no call stack, and Chrome's own object stays as it was", async () => {
+  const h = await harness();
+  await h.offer();
+  // On a heavy page the stack is most of the event.
+  const initiator = {
+    type: "script",
+    url: "https://a.test/app.js",
+    stack: { callFrames: [{ functionName: "go" }] },
+  };
+  const redirect = {
+    ...pageRequest,
+    initiator,
+    redirectHasExtraInfo: true,
+    redirectResponse: { status: 302 },
+  };
+  const response = { ...pageRequest, hasExtraInfo: true };
+  h.cdpEvent(7, REQUEST, redirect);
+  h.cdpEvent(7, RESPONSE, response);
+  await settled();
+  const sent = (method: string) =>
+    fields(h.socket.sent.find((m) => m.method === method)!.params);
+  expect(sent(REQUEST)).toEqual({
+    ...redirect,
+    initiator: { type: "script" },
+    redirectHasExtraInfo: false,
+  });
+  expect(sent(RESPONSE)).toEqual({ ...response, hasExtraInfo: false });
+  // Another office's connection reads the same object.
+  expect(redirect.redirectHasExtraInfo).toBe(true);
+  expect(redirect.initiator.stack.callFrames).toHaveLength(1);
+  expect(response.hasExtraInfo).toBe(true);
+});
+
+// Chrome keeps each logged object until its handle is released, and the
+// office, which gets no console event, cannot release it.
+test("the objects a page logs are released in the session that logged them", async () => {
+  const h = await harness();
+  await h.offer();
+  h.cdpEvent(7, "Target.attachedToTarget", {
+    sessionId: "frame",
+    targetInfo: { type: "iframe", targetId: "frame-target" },
+  });
+  h.cdpEvent(7, "Runtime.consoleAPICalled", {
+    type: "log",
+    args: [
+      { type: "string", value: "text" },
+      { type: "object", objectId: "one" },
+      { type: "object", objectId: "two" },
+    ],
+  });
+  h.cdpEvent(
+    7,
+    "Log.entryAdded",
+    { entry: { text: "x", args: [{ type: "object", objectId: "three" }] } },
+    "frame",
+  );
+  await settled();
+  expect(
+    h.commands
+      .filter((c) => c.method === "Runtime.releaseObject")
+      .map((c) => [c.tabId, c.sessionId, fields(c.params).objectId]),
+  ).toEqual([
+    [7, undefined, "one"],
+    [7, undefined, "two"],
+    [7, "frame", "three"],
+  ]);
+});
+
 test("an event still over the size cap after the cut ends only its own tab's grant, with cause too_large; the other tab and the connection stay", async () => {
   const h = await harness();
   expect(await h.offer()).not.toHaveProperty("error");
@@ -3423,17 +3580,14 @@ test("an event still over the size cap after the cut ends only its own tab's gra
   // Each string is at the cut length, so the cut keeps every one.
   const piece = "y".repeat(64 * 1024);
   const count = Math.ceil(EXTENSION_MAX_BYTES / piece.length) + 4;
-  h.cdpEvent(7, "Runtime.consoleAPICalled", {
-    type: "log",
-    args: Array.from({ length: count }, () => ({
-      type: "string",
-      value: piece,
-    })),
+  h.cdpEvent(7, "Runtime.bindingCalled", {
+    name: "fixture",
+    payload: Array.from({ length: count }, () => piece),
   });
   await settled();
   expect(largest(h)).toBeLessThanOrEqual(EXTENSION_MAX_BYTES);
   expect(
-    h.socket.sent.filter((m) => m.method === "Runtime.consoleAPICalled").length,
+    h.socket.sent.filter((m) => m.method === "Runtime.bindingCalled").length,
   ).toBe(0);
   expect(detachCauses(h)).toEqual([[first, "too_large"]]);
   expect(h.detachedTabs).toContain(7);

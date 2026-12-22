@@ -45,7 +45,7 @@ async function runOfficeScenario(mode: OfficeScenario) {
   const traceFrames = spyOn(
     ExtensionConnection.prototype,
     "receive",
-  ).mockImplementation(function (this: ExtensionConnection, message) {
+  ).mockImplementation(function (this: ExtensionConnection, message, bytes) {
     const m = fields(message);
     if (
       m.kind === "event" &&
@@ -55,7 +55,7 @@ async function runOfficeScenario(mode: OfficeScenario) {
       frameEvents.attached++;
     if (m.kind === "event" && m.method === "Page.frameNavigated")
       frameEvents.navigated++;
-    return originalReceive.call(this, message);
+    return originalReceive.call(this, message, bytes);
   });
   try {
     expect(BROWSER_ACTION_DEADLINE_MS).toBe(30_000);

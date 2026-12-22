@@ -2,10 +2,12 @@
 // Isomux office page that the member did not offer: every office response
 // carries this header, and the bridge learns office origins from it. Chrome
 // does not let extensions act on Chrome Web Store pages.
-import { httpOrigin } from "../shared/browser-extension-protocol";
+import {
+  httpOrigin,
+  OFFICE_MARKER_HEADER,
+} from "../shared/browser-extension-protocol";
 
-export { httpOrigin };
-export const OFFICE_MARKER_HEADER = "x-isomux-office";
+export { httpOrigin, OFFICE_MARKER_HEADER };
 // An app host sends a visitor without its sign-in through this office path,
 // which redirects back to the app (app-auth.ts).
 export const APP_MINT_PATH = "/auth/app";
