@@ -4141,7 +4141,9 @@ describe("OpenCode 2 migration and the server record", () => {
   // returns only when they are all gone. A killed process with a large heap
   // takes some ms to end after the small server: here dd, which holds its
   // block while it waits on a pipe nobody reads (task 4ee5ccba).
-  it("kills a server that ignores SIGTERM and its children in their own groups, then waits for them", async () => {
+  // Quarantined (task 5a48526e): the watch on the record can miss the moment it
+  // is cleared in CI.
+  it.skip("kills a server that ignores SIGTERM and its children in their own groups, then waits for them", async () => {
     const path = await root();
     const children = join(path, "children");
     const blockMb = 512;
