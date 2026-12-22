@@ -89,6 +89,8 @@ const WALL_T = 0.07;
 const MARGIN = WALL_T + 0.02;
 // The plate's base, box px.
 const BASE = 70;
+// The top of the plate and of the walls.
+const PLATE_TOP = "#9c9384";
 // Room above the top room for its plaque, screen px.
 const NAME_PAD = 46;
 const CAMERA_MS = 520;
@@ -333,6 +335,11 @@ export function OfficeOverview({
   // show only while the camera is idle. A click flies into a room, then
   // opens it. The thick walls are not in the room view: they fade in with
   // the pull back and out with the flight (data-walls on the root).
+  // The browser's layers must be the same before and after the move: a layer
+  // made at its end starts empty, and the building blinks. So the camera,
+  // the walls and the plaques keep will-change, and each room has an opaque
+  // background (without one, Chrome splits a room at its texts during the
+  // move, on a 1x screen).
   const [camera, setCamera] = useState<Camera>({ kind: "opening" });
   const opened = () =>
     setCamera((c) => (c.kind === "opening" ? { kind: "idle" } : c));
@@ -745,8 +752,8 @@ export function OfficeOverview({
       <polygon
         key={`pl${q.i},${q.j}`}
         points={poly([P(q.a, q.c), P(q.b, q.c), P(q.b, q.d), P(q.a, q.d)])}
-        fill="#9c9384"
-        stroke="#9c9384"
+        fill={PLATE_TOP}
+        stroke={PLATE_TOP}
         strokeWidth={1}
       />,
     );
@@ -777,8 +784,8 @@ export function OfficeOverview({
         />
         <polygon
           points={poly([L, B, R, Ro, Bo, Lo])}
-          fill="#9c9384"
-          stroke="#9c9384"
+          fill={PLATE_TOP}
+          stroke={PLATE_TOP}
           strokeWidth={1}
         />
       </g>
@@ -829,14 +836,19 @@ export function OfficeOverview({
         }
         .ov-hit { fill: transparent; stroke: none; cursor: pointer; outline: none; }
         .ov-outline { fill: none; stroke: none; pointer-events: none; }
-        [data-overview-wall] { transition: opacity ${CAMERA_MS}ms ${CAMERA_EASE}; }
+        [data-overview-wall] { will-change: opacity; transition: opacity ${CAMERA_MS}ms ${CAMERA_EASE}; }
         [data-walls] [data-overview-wall] { opacity: 0; }
         [data-walls="none"] [data-overview-wall] { transition: none; }
         ${outlineCss}
       `}</style>
       <div
         ref={camRef}
-        style={{ position: "absolute", inset: 0, transformOrigin: "0 0" }}
+        style={{
+          position: "absolute",
+          inset: 0,
+          transformOrigin: "0 0",
+          willChange: "transform",
+        }}
       >
         <div
           ref={viewRef}
@@ -869,6 +881,7 @@ export function OfficeOverview({
                   transform: `scale(${scale})`,
                   transformOrigin: "0 0",
                   overflow: "hidden",
+                  background: PLATE_TOP,
                   // Each small room paints on its own: a change in one does
                   // not repaint the others.
                   contain: "strict",
@@ -906,6 +919,7 @@ export function OfficeOverview({
             ))}
             <g
               style={{
+                willChange: "opacity",
                 opacity: camera.kind === "idle" ? 1 : 0,
                 transition: camera.kind === "idle" ? "opacity 200ms" : "none",
               }}
