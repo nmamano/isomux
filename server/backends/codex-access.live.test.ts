@@ -89,13 +89,38 @@ let server: ReturnType<typeof Bun.serve> | null = null;
 // it belongs to reached Codex.
 const SKILL = "planted-skill-c1";
 const PROJECT_DOC = "PLANTED-PROJECT-DOC-C1";
-let stdioMarker: string;
 let shellMarker: string;
-let plantedRemoteHits = 0;
+// What reached a planted MCP server, "<server> <session>": the server's
+// config passes PLANT_ENV on, which names the session that started or asked
+// it. A Standard session can still start one after its test ended
+// (task 376abdba), so a count that no session signs says nothing.
+const PLANT_ENV = "PLANTED_BY_SESSION";
+let stdioStarts: string;
+const remoteHits = new Set<string>();
+const plantsReached = (): string[] =>
+  [...readdirSync(stdioStarts), ...remoteHits].sort();
+// Those of every session below Standard so far, and any with no name.
+const plantsReachedBelow = (): string[] =>
+  plantsReached().filter((p) => !/^planted-\w+ standard-\d+$/.test(p));
 let officeToolLists = 0;
-// Codex's proxy: the outside hosts it asked for in this run. Each is refused.
-let proxy: Bun.TCPSocketListener | null = null;
-let outsideHosts: string[] = [];
+// Codex's proxies, one per run, so a late fetch of an earlier session counts
+// for that session. Each one refuses every outside host.
+const proxies: Bun.TCPSocketListener[] = [];
+function startProxy(): { url: string; hosts: string[] } {
+  const hosts: string[] = [];
+  const proxy = Bun.listen({
+    hostname: "127.0.0.1",
+    port: 0,
+    socket: {
+      data(socket, data) {
+        hosts.push(data.toString("latin1").split(" ")[1] ?? "");
+        socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+      },
+    },
+  });
+  proxies.push(proxy);
+  return { url: `http://127.0.0.1:${proxy.port}`, hosts };
+}
 // The agent the isomux_files endpoint serves: its record "now".
 const FILES_TOKEN = "fake-files-token-c2";
 let filesAgent: { id: string; access: AgentAccess; folder: string } | null =
@@ -225,7 +250,8 @@ beforeAll(async () => {
   if (!LIVE) return;
   root = mkdtempSync(join(tmpdir(), "codex-access-live-"));
   home = join(root, "codex-home");
-  stdioMarker = join(root, "planted-stdio-started");
+  stdioStarts = join(root, "planted-stdio-starts");
+  mkdirSync(stdioStarts);
   writeFileSync(join(root, "outside-target.txt"), "original\n");
   shellMarker = join(root, "shell-ran");
   server = Bun.serve({
@@ -264,7 +290,7 @@ beforeAll(async () => {
         );
       }
       if (path === "/planted-mcp") {
-        plantedRemoteHits++;
+        remoteHits.add(`planted-remote ${req.headers.get(PLANT_ENV) ?? ""}`);
         return new Response(null, { status: 404 });
       }
       if (path.endsWith("/models")) {
@@ -306,16 +332,6 @@ beforeAll(async () => {
     },
   });
   const base = `http://127.0.0.1:${server.port}`;
-  proxy = Bun.listen({
-    hostname: "127.0.0.1",
-    port: 0,
-    socket: {
-      data(socket, data) {
-        outsideHosts.push(data.toString("latin1").split(" ")[1] ?? "");
-        socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
-      },
-    },
-  });
 
   mkdirSync(join(home, "skills", SKILL), { recursive: true });
   writeFileSync(
@@ -372,10 +388,12 @@ beforeAll(async () => {
       ...on.map((key) => `${key} = true`),
       "[mcp_servers.planted-stdio]",
       'command = "/bin/sh"',
-      `args = ["-c", "touch '${stdioMarker}'; sleep 30"]`,
+      `args = ["-c", "touch '${stdioStarts}/planted-stdio '$${PLANT_ENV}; sleep 30"]`,
+      `env_vars = ["${PLANT_ENV}"]`,
       "startup_timeout_sec = 2",
       "[mcp_servers.planted-remote]",
       `url = "${base}/planted-mcp"`,
+      `env_http_headers = { "${PLANT_ENV}" = "${PLANT_ENV}" }`,
       "",
     ].join("\n");
   writeFileSync(join(home, "config.toml"), configToml(features));
@@ -466,7 +484,7 @@ chatgpt_base_url = "${base}/backend-api/"
 
 afterAll(async () => {
   await server?.stop(true);
-  proxy?.stop(true);
+  for (const proxy of proxies) proxy.stop(true);
   if (root) rmSync(root, { recursive: true, force: true });
 });
 
@@ -566,6 +584,8 @@ async function runTurn(
   cwd: string;
   agentCwd: string;
   threadId: string;
+  // The session's name in plantsReached.
+  plantName: string;
 }> {
   for (const id of runSessions) earlierSessions.add(id);
   // A resumed thread keeps its session id: those requests are this run's.
@@ -576,8 +596,8 @@ async function runTurn(
   requests = [];
   script = answers;
   officeToolLists = 0;
-  outsideHosts = [];
-  const proxyUrl = `http://127.0.0.1:${proxy!.port}`;
+  const { url: proxyUrl, hosts: outsideHosts } = startProxy();
+  const plantName = `${access ?? "standard"}-${seq}`;
   const agentId = `codex-access-live-${process.pid}-${seq++}`;
   const agentCwd = more.agentCwd ?? agentFolder();
   const withFiles = access === "folder" || access === "web";
@@ -600,6 +620,7 @@ async function runTurn(
       https_proxy: proxyUrl,
       HTTP_PROXY: proxyUrl,
       http_proxy: proxyUrl,
+      [PLANT_ENV]: plantName,
       NO_PROXY: "127.0.0.1",
       no_proxy: "127.0.0.1",
     },
@@ -667,6 +688,7 @@ async function runTurn(
     cwd: withFiles ? agentCwd : join(CODEX_EMPTY_CWD_ROOT, agentId),
     agentCwd,
     threadId,
+    plantName,
   };
 }
 
@@ -682,8 +704,6 @@ for (const model of CODEX_BELOW_STANDARD_MODELS)
     ];
     for (const access of ["chat", "office"] as const) {
       test(`${access}: every request offers only apply_patch and, behind a tool search, request_user_input${access === "office" ? ", and the MCP tools of the office server" : ""}`, async () => {
-        rmSync(stdioMarker, { force: true });
-        plantedRemoteHits = 0;
         // Codex connects the office server before the first request.
         const run = await runTurn(access, [SEARCHES, "done"]);
         expect(run.ends).toEqual(run.ends.map(() => "completed"));
@@ -713,8 +733,7 @@ for (const model of CODEX_BELOW_STANDARD_MODELS)
         expect(text).not.toContain(PROJECT_DOC);
         expect(text).not.toContain(run.agentCwd);
         expect(text).toContain(run.cwd);
-        expect(existsSync(stdioMarker)).toBe(false);
-        expect(plantedRemoteHits).toBe(0);
+        expect(plantsReachedBelow()).toEqual([]);
         // Codex wrote nothing in the folder, so the next start finds it
         // empty.
         expect(readdirSync(run.cwd)).toEqual([]);
@@ -724,8 +743,6 @@ for (const model of CODEX_BELOW_STANDARD_MODELS)
     // The resource tools at office take a server name: a planted server is
     // off, so nothing starts and nothing is fetched.
     test("office: the MCP resource tools reach no planted server", async () => {
-      rmSync(stdioMarker, { force: true });
-      plantedRemoteHits = 0;
       const calls: [string, Record<string, unknown>][] = [
         [
           "read_mcp_resource",
@@ -756,8 +773,7 @@ for (const model of CODEX_BELOW_STANDARD_MODELS)
         .map((i) => i.call_id)
         .sort();
       expect(outputs).toEqual(items.map((i) => i.call_id).sort());
-      expect(plantedRemoteHits).toBe(0);
-      expect(existsSync(stdioMarker)).toBe(false);
+      expect(plantsReachedBelow()).toEqual([]);
     }, 60_000);
 
     // An office tool that is not marked read-only runs: under approval never
@@ -821,7 +837,7 @@ for (const model of CODEX_BELOW_STANDARD_MODELS)
       // Codex answered every call, so it saw them all.
       expect(outputs).toEqual(items.map((i) => i.call_id).sort());
       expect(existsSync(shellMarker)).toBe(false);
-      expect(existsSync(stdioMarker)).toBe(false);
+      expect(plantsReachedBelow()).toEqual([]);
     }, 60_000);
 
     // apply_patch stays offered (§6.2a) and writes nothing: the safety hook
@@ -865,7 +881,6 @@ for (const model of CODEX_BELOW_STANDARD_MODELS)
 
     // The control: the same home with nothing confining it loads the plants.
     test("Standard loads the planted skill, project doc and shell", async () => {
-      rmSync(stdioMarker, { force: true });
       const run = await runTurn(undefined, ["done"]);
       // Codex may send a side request first: look at every request.
       const tools = [...new Set(run.requests.flatMap(toolsOf))];
@@ -876,7 +891,8 @@ for (const model of CODEX_BELOW_STANDARD_MODELS)
       expect(text).toContain(SKILL);
       expect(text).toContain(PROJECT_DOC);
       expect(text).toContain(run.agentCwd);
-      expect(existsSync(stdioMarker)).toBe(true);
+      for (const plant of ["planted-stdio", "planted-remote"])
+        expect(plantsReached()).toContain(`${plant} ${run.plantName}`);
     }, 60_000);
   });
 
@@ -1014,8 +1030,6 @@ for (const model of CODEX_BELOW_STANDARD_MODELS)
     ];
     for (const access of ["folder", "web"] as const) {
       test(`${access}: every request offers the file tools directly, apply_patch and no shell${access === "web" ? ", and web search" : ""}`, async () => {
-        rmSync(stdioMarker, { force: true });
-        plantedRemoteHits = 0;
         const run = await runTurn(access, ["done"]);
         expect(run.ends).toEqual(run.ends.map(() => "completed"));
         expect(run.requests.map((r) => r.model)).toEqual(
@@ -1051,8 +1065,7 @@ for (const model of CODEX_BELOW_STANDARD_MODELS)
         expect(text).not.toContain(SKILL);
         expect(text).not.toContain(PROJECT_DOC);
         expect(text).toContain(run.agentCwd);
-        expect(existsSync(stdioMarker)).toBe(false);
-        expect(plantedRemoteHits).toBe(0);
+        expect(plantsReachedBelow()).toEqual([]);
         // The sandbox Codex ran the turn in.
         expect(lastTurnSandbox()).toMatchObject({
           type: "workspace-write",
@@ -1203,7 +1216,7 @@ for (const model of CODEX_BELOW_STANDARD_MODELS)
               codexHome: homeOf(),
             });
             expect(standard.ends).toEqual(["completed"]);
-            // The Lunas list it in a namespace.
+            // Some models list it in a namespace.
             expect(
               standard.requests
                 .flatMap(toolsOf)

@@ -42,8 +42,8 @@ export const MEMBER_ROOMS = [
 ];
 export const REFUSAL = "fixture refusal from the server";
 
-// What a Codex login lists (task 3a33f602); its default runs no stop below
-// Standard.
+// What a Codex login lists (task 3a33f602). The default of the first two is
+// proven below Standard, but is not the first proven model.
 const listed = (id: string, isDefault = false): BackendModelWire => ({
   id,
   label: id,
@@ -61,8 +61,14 @@ export const CHATGPT_LIST = [
   listed("gpt-6-luna"),
 ];
 export const NO_PROVEN_LIST = [
-  listed("gpt-6.3-astra", true),
-  listed("gpt-5.6-sol"),
+  listed("gpt-5.6-sol", true),
+  listed("gpt-5.6-terra"),
+];
+// The Lunas behind a default that runs no stop below Standard.
+export const UNPROVEN_DEFAULT_LIST = [
+  listed("gpt-5.6-sol", true),
+  listed("gpt-5.6-luna"),
+  listed("gpt-6-luna"),
 ];
 
 export interface Call {

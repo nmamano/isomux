@@ -22,6 +22,7 @@ const {
   API_KEY_LIST,
   BELOW,
   CHATGPT_LIST,
+  NO_PROVEN_LIST,
   STOPS,
   agentAt,
   change,
@@ -206,7 +207,13 @@ describe("the engine and the stops", () => {
   // The model picker of a Codex agent: below Standard only a proven model
   // can be picked, and the stops follow the model picked, not the saved one.
   it("below Standard, a Codex model that is not proven is disabled; the stops follow the picked model", async () => {
-    shim({ models: API_KEY_LIST });
+    // Both lists: the larger model is proven, gpt-5.6-terra is not.
+    shim({
+      models: [
+        ...API_KEY_LIST,
+        ...NO_PROVEN_LIST.filter((m) => m.id === "gpt-5.6-terra"),
+      ],
+    });
     const view = renderEdit(
       {
         ...agentAt("standard", "codex"),
@@ -225,7 +232,7 @@ describe("the engine and the stops", () => {
       await openSection(view.container, "access");
       expect(stopDisabled(view.container, "office")).toBe(true);
       await openSection(view.container, "engine");
-      await change(models(), "gpt-5.5");
+      await change(models(), "gpt-6.3-astra");
       await openSection(view.container, "access");
       expect(stopDisabled(view.container, "office")).toBe(false);
       await pick(view.container, "office");
@@ -236,7 +243,9 @@ describe("the engine and the stops", () => {
           .filter((o) => !o.disabled)
           .map((o) => o.value)
           .sort(),
-      ).toEqual(["gpt-5.5", "gpt-6-luna"]);
+      ).toEqual(["gpt-5.5", "gpt-6-luna", "gpt-6.3-astra"]);
+      expect(models().value).toBe("gpt-6.3-astra");
+      expect(disabledModels()).toContain("gpt-5.6-terra");
     } finally {
       cleanup(view);
     }

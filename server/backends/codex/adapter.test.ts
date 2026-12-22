@@ -1057,7 +1057,7 @@ describe("CodexSession sandbox in a container", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Codex below Standard (task e77304b1): chat and office only, gpt-5.5 only.
+// Codex below Standard (task e77304b1), at chat and office.
 // At every start and resume the session finds the member's MCP servers and
 // skills in an empty folder the server makes, turns each one off in the
 // thread config, and runs read-only without network or approvals, whatever

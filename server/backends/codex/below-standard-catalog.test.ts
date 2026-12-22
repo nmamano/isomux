@@ -33,7 +33,16 @@ import {
 } from "./below-standard-catalog.ts";
 import { _test as hookInstall } from "./safety-hook-install.ts";
 
-const PROVEN = ["gpt-5.5", "gpt-6-luna", "gpt-5.6-luna"];
+const PROVEN = [
+  "gpt-5.5",
+  "gpt-6-luna",
+  "gpt-5.6-luna",
+  "gpt-6.3-astra",
+  "gpt-6.2-sol",
+  "gpt-6.2-astra",
+  "gpt-6.1-terra",
+  "gpt-6.1-sol",
+];
 const DIRECT = {
   tool_mode: "direct",
   experimental_supported_tools: [],

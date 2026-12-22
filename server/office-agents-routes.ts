@@ -401,8 +401,8 @@ export function createAgentsRoutes(
       const access = input.grant?.access ?? "standard";
       const codexBelow = input.agentType === "codex" && belowStandard(access);
       if (codexBelow && !modelFamily) {
-        // Below Standard the login's default runs no stop: the first proven
-        // model it lists.
+        // Below Standard: the first proven model the login lists, which may
+        // differ from its default.
         listed = await listCodexModelsForAccess(
           input.userId ?? null,
           resolvedCwd,

@@ -10,6 +10,7 @@ const { act, fireEvent } = await import("@testing-library/react");
 const {
   BELOW,
   cleanup,
+  NO_PROVEN_LIST,
   pick,
   renderSpawn,
   route,
@@ -56,8 +57,8 @@ describe("a new agent", () => {
 
   // Codex runs the stops below Standard on its proven models only
   // (engineRunsAccess).
-  it("a new Codex agent on its default model has the stops below Standard disabled; the Codex card stays open at every stop", async () => {
-    shim();
+  it("a new Codex agent on a default model that is not proven has the stops below Standard disabled; the Codex card stays open at every stop", async () => {
+    shim({ models: NO_PROVEN_LIST });
     const view = renderSpawn();
     try {
       await settle();

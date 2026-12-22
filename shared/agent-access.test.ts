@@ -208,35 +208,44 @@ describe("engineRunsAccess", () => {
           privileged: true,
         },
       ],
-      ...(["gpt-5.5", "gpt-6-luna", "gpt-5.6-luna"] as const).map(
+      ...(
+        [
+          "gpt-5.5",
+          "gpt-6-luna",
+          "gpt-5.6-luna",
+          "gpt-6.3-astra",
+          "gpt-6.2-sol",
+          "gpt-6.2-astra",
+          "gpt-6.1-terra",
+          "gpt-6.1-sol",
+        ] as const
+      ).map((model): [string, string | null, Record<AgentAccess, boolean>] => [
+        "codex",
+        model,
+        {
+          chat: true,
+          office: true,
+          folder: true,
+          web: true,
+          standard: true,
+          privileged: true,
+        },
+      ]),
+      // Another Codex model, or none resolved yet: no stop below Standard.
+      ...(["gpt-5.6-sol", "gpt-5.6-terra", "gpt-6.3", "", null] as const).map(
         (model): [string, string | null, Record<AgentAccess, boolean>] => [
           "codex",
           model,
           {
-            chat: true,
-            office: true,
-            folder: true,
-            web: true,
+            chat: false,
+            office: false,
+            folder: false,
+            web: false,
             standard: true,
             privileged: true,
           },
         ],
       ),
-      // Another Codex model, or none resolved yet: no stop below Standard.
-      ...(
-        ["gpt-5.6-sol", "gpt-6.3-astra", "gpt-6.1-sol", "", null] as const
-      ).map((model): [string, string | null, Record<AgentAccess, boolean>] => [
-        "codex",
-        model,
-        {
-          chat: false,
-          office: false,
-          folder: false,
-          web: false,
-          standard: true,
-          privileged: true,
-        },
-      ]),
       // OpenCode's tools are the same for every model (task e77304b1,
       // merge C2): every stop, whatever the model.
       ...(
@@ -281,7 +290,7 @@ describe("engineRunsAccess", () => {
 });
 
 // The model a Codex agent below Standard gets when its request names none
-// (task 3a33f602): the login's own default runs no such stop.
+// (task 3a33f602), which may differ from the login's own default.
 describe("codexBelowStandardModel", () => {
   const model = (id: string, more: Partial<BackendModelWire> = {}) => ({
     id,
@@ -290,18 +299,21 @@ describe("codexBelowStandardModel", () => {
     ...more,
   });
 
-  it("is the first proven model the login shows, gpt-5.5 before the Lunas whatever the login's order", () => {
+  it("is the first proven model the login shows: gpt-5.5, then the Lunas, then the larger ones, whatever the login's order or default", () => {
     const astra = model("gpt-6.3-astra", { isDefault: true });
     const old = model("gpt-5.6-luna");
     const luna = model("gpt-6-luna");
     const api = model("gpt-5.5");
+    const sol = model("gpt-6.1-sol");
     const cases: [BackendModelWire[], string | undefined][] = [
       [[astra, old, luna, api], "gpt-5.5"],
       [[old, luna], "gpt-6-luna"],
       [[astra, old], "gpt-5.6-luna"],
       // A hidden model is not picked for a member who named none.
       [[model("gpt-5.5", { hidden: true }), old], "gpt-5.6-luna"],
-      [[astra], undefined],
+      [[sol, astra], "gpt-6.3-astra"],
+      [[model("gpt-6.3-astra", { hidden: true }), sol], "gpt-6.1-sol"],
+      [[model("gpt-5.6-sol", { isDefault: true })], undefined],
       [[], undefined],
     ];
     for (const [models, want] of cases)

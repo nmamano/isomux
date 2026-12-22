@@ -1,8 +1,8 @@
 // A Codex agent below Standard and the models its owner's login lists (task
-// 3a33f602), through the real HTTP server. The login's default model runs no
-// stop below Standard, and a ChatGPT sign-in no longer lists gpt-5.5: an agent
-// on a model the login lacks fails at every turn, so the write is refused
-// first, with what works.
+// 3a33f602), through the real HTTP server. A login may list no model that runs
+// below Standard, and a ChatGPT sign-in no longer lists gpt-5.5: an agent on a
+// model the login lacks fails at every turn, so the write is refused first,
+// with what works.
 //
 // - No model named: the first proven model the login shows.
 // - A named proven model the login does not list, or no proven model listed:
@@ -43,10 +43,14 @@ const model = (
   ...more,
 });
 const ASTRA = model("gpt-6.3-astra", { isDefault: true });
-// What each login lists; the default is never a proven model.
+// What each login lists. The default of the first two is proven too, but not
+// the first proven model.
 const API_KEY = [ASTRA, model("gpt-6-luna"), model("gpt-5.5")];
 const CHATGPT = [ASTRA, model("gpt-5.6-luna"), model("gpt-6-luna")];
-const NONE = [ASTRA, model("gpt-5.6-sol")];
+const NONE = [
+  model("gpt-5.6-sol", { isDefault: true }),
+  model("gpt-5.6-terra"),
+];
 
 async function office(list: BackendModelWire[] | null) {
   const state = { listings: 0 };

@@ -24,6 +24,7 @@ const {
   shim,
   stopChecked,
   stopDisabled,
+  UNPROVEN_DEFAULT_LIST,
 } = await import("../test-support/access-slider-fixture.tsx");
 const { pickEngine } = await import("../test-support/engine-tiles.ts");
 
@@ -87,7 +88,7 @@ describe("a new Codex agent", () => {
   });
 
   it("Codex at Standard on a model that runs no stop below it names the listed models that do", async () => {
-    shim({ models: CHATGPT_LIST });
+    shim({ models: UNPROVEN_DEFAULT_LIST });
     const view = renderSpawn();
     try {
       await settle();

@@ -158,7 +158,10 @@ async function spawn(
   o: Office,
   name: string,
   manager: "Morgan" | "Casey" = "Morgan",
-  opts: { agentType?: AgentInfo["agentType"] } = {},
+  opts: {
+    agentType?: AgentInfo["agentType"];
+    modelFamily?: string;
+  } = {},
 ): Promise<AgentInfo> {
   const agent = await o.srv.agentManager.spawn(
     name,
@@ -168,7 +171,7 @@ async function spawn(
     undefined,
     o.room,
     undefined,
-    undefined,
+    opts.modelFamily,
     undefined,
     manager === "Morgan" ? o.ownerName : o.caseyName,
     opts.agentType ?? "claude",
@@ -1440,9 +1443,10 @@ describe("the pack and room grants on PATCH /api/users/:username", () => {
     }).toEqual({ role: "owner", pack: undefined });
 
     await promoteCasey(o);
-    // Codex on its default model runs only at Standard.
+    // Codex on gpt-5.6-sol runs only at Standard.
     const codex = await spawn(o, "Codex-Unmovable", "Casey", {
       agentType: "codex",
+      modelFamily: "gpt-5.6-sol",
     });
     const before = caseyRecord(o);
     const stuck = await asOwner(o, "PATCH", `/api/users/${o.caseyName}`, {

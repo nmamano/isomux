@@ -88,6 +88,7 @@ async function spawn(
     manager?: "Morgan" | "Casey";
     roomId?: string;
     agentType?: AgentInfo["agentType"];
+    modelFamily?: string;
     cwd?: string;
   } = {},
 ): Promise<AgentInfo> {
@@ -105,7 +106,7 @@ async function spawn(
     undefined,
     opts.roomId ?? o.room,
     undefined,
-    undefined,
+    opts.modelFamily,
     undefined,
     manager === "Morgan" ? o.morganName : o.caseyName,
     opts.agentType ?? "claude",
@@ -365,8 +366,11 @@ describe("an agent-access ask at create", () => {
   it("refuses a grant the slider route refuses past its guards: the engine and the folder rule (422, the route's codes)", async () => {
     const o = await office();
     const asker = await spawn(o, "Asker");
-    // Codex on its default model does not run below Standard.
-    const codex = await spawn(o, "Codex", { agentType: "codex" });
+    // Codex on gpt-5.6-sol does not run below Standard.
+    const codex = await spawn(o, "Codex", {
+      agentType: "codex",
+      modelFamily: "gpt-5.6-sol",
+    });
     expect(
       outcome(await ask(o, asker.id, accessStep(codex.id, "office"))),
     ).toEqual({ status: 422, code: "engine_below_standard" });
@@ -478,8 +482,8 @@ describe("an agent-access ask run from the card", () => {
     const asker = await spawn(o, "Asker");
     const target = await spawn(o, "Curator");
     const entry = await opened(o, asker.id, accessStep(target.id, "office"));
-    // After the create, the agent moves to an engine that does not run
-    // the stop.
+    // After the create, the agent moves to an engine and model that do not
+    // run the stop.
     const moved = await asSession(
       o,
       o.morgan,
@@ -487,6 +491,7 @@ describe("an agent-access ask run from the card", () => {
       `/api/agents/${target.id}`,
       {
         agentType: "codex",
+        modelFamily: "gpt-5.6-sol",
       },
     );
     expect(moved.status).toBe(200);

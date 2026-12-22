@@ -157,7 +157,11 @@ async function spawn(
   o: Office,
   name: string,
   manager: "Morgan" | "Casey" = "Morgan",
-  opts: { agentType?: AgentInfo["agentType"]; cwd?: string } = {},
+  opts: {
+    agentType?: AgentInfo["agentType"];
+    modelFamily?: string;
+    cwd?: string;
+  } = {},
 ): Promise<AgentInfo> {
   const agent = await o.srv.agentManager.spawn(
     name,
@@ -167,7 +171,7 @@ async function spawn(
     undefined,
     o.room,
     undefined,
-    undefined,
+    opts.modelFamily,
     undefined,
     manager === "Morgan" ? o.ownerName : o.caseyName,
     opts.agentType ?? "claude",
@@ -419,9 +423,10 @@ describe("a manager change and a revive move the agent down", () => {
   it("refuses to hand over an agent whose engine cannot run at the ceiling, and changes nothing", async () => {
     const o = await office();
     await packCasey(o, PACK);
-    // Codex on its default model runs only at Standard.
+    // Codex on gpt-5.6-sol runs only at Standard.
     const codex = await spawn(o, "Codex-Unmovable", "Morgan", {
       agentType: "codex",
+      modelFamily: "gpt-5.6-sol",
     });
     const res = await asOwner(o, "PUT", `/api/agents/${codex.id}/manager`, {
       userId: o.caseyId,
@@ -443,6 +448,7 @@ describe("a manager change and a revive move the agent down", () => {
     ).toBeLessThan(300);
     const codex = await spawn(o, "Codex-Unmovable", "Casey", {
       agentType: "codex",
+      modelFamily: "gpt-5.6-sol",
     });
     expect(
       (await asOwner(o, "DELETE", `/api/agents/${codex.id}`)).status,
@@ -610,6 +616,7 @@ describe("a pack save moves the member's agents down", () => {
     const claude = await spawn(o, "Claude", "Casey");
     const codex = await spawn(o, "Codex-Unmovable", "Casey", {
       agentType: "codex",
+      modelFamily: "gpt-5.6-sol",
     });
     const claudeToken = tokenOf(claude.id);
     const res = await setPack(o, COUNTED);
@@ -646,6 +653,7 @@ describe("a pack save moves the member's agents down", () => {
     await talkTo(o, claude, "before the restart");
     const codex = await spawn(o, "Codex-Unmovable", "Casey", {
       agentType: "codex",
+      modelFamily: "gpt-5.6-sol",
     });
     // A hand-edited file (or a crash between the save and the moves).
     const file = join(STATE_ROOT, "users.json");

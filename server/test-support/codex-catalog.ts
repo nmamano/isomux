@@ -29,6 +29,10 @@ const scripted = (slug: string) => ({
 
 export const BUILT_IN_MODELS = [
   scripted("gpt-6.3-astra"),
+  scripted("gpt-6.2-sol"),
+  scripted("gpt-6.2-astra"),
+  scripted("gpt-6.1-terra"),
+  scripted("gpt-6.1-sol"),
   scripted("gpt-6-luna"),
   scripted("gpt-5.6-sol"),
   scripted("gpt-5.6-luna"),

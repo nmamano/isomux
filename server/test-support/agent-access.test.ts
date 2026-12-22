@@ -418,11 +418,10 @@ describe("agents.setAccess", () => {
     });
   });
 
-  // Codex runs chat and office with gpt-5.5 only (task e77304b1); OpenCode
-  // runs every stop (merge C2). The rule is engineRunsAccess with the
-  // RESOLVED model: an engine switch that names no model gets the engine's
-  // default, which is not proven.
-  it("Claude and OpenCode go below Standard, and Codex at every stop with gpt-5.5", async () => {
+  // OpenCode runs every stop (merge C2), Codex only with a proven model. The
+  // rule is engineRunsAccess with the RESOLVED model: an agent that named none
+  // is judged on Codex's default, which is proven.
+  it("Claude and OpenCode go below Standard, and Codex at every stop with a proven model", async () => {
     const o = await office();
     const OFFICE = { access: "office" };
     const cases: [
@@ -436,7 +435,7 @@ describe("agents.setAccess", () => {
       ["opencode at office", "opencode", undefined, OFFICE, 200],
       ["opencode at chat", "opencode", undefined, { access: "chat" }, 200],
       ["opencode at folder", "opencode", undefined, { access: "folder" }, 200],
-      ["codex on its default model at office", "codex", undefined, OFFICE, 422],
+      ["codex on its default model at office", "codex", undefined, OFFICE, 200],
       [
         "codex on gpt-5.6-sol at chat",
         "codex",
@@ -497,7 +496,7 @@ describe("agents.setAccess", () => {
       200,
     );
     const refused: [string, string, Record<string, unknown>][] = [
-      // No model named: Codex's default, not proven.
+      // No model named, and this office cannot read the login's list.
       ["codex", "PATCH", { agentType: "codex" }],
       [
         "codex on gpt-5.6-sol",
@@ -1442,7 +1441,7 @@ describe("a spawn below Standard", () => {
         422,
         "engine_below_standard",
       ],
-      // No model named: Codex's default, not proven.
+      // No model named, and this office cannot read the login's list.
       [
         "codex with no model at chat",
         { cwd: freshFolder(), agentType: "codex", access: "chat" },

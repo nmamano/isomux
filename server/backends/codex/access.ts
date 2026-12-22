@@ -8,10 +8,13 @@
 // (confine-env.ts); web adds Codex's hosted web search. Measured on codex
 // 0.164.0 with gpt-5.5 (tasks e77304b1, 25015e41), again on 0.166.0 (task
 // 19d0dead), 0.170.0 (task 5d6e04da), 0.172.0 (task ccf09f09) and 0.179.0
-// (task f4998b48), there also with gpt-6-luna and gpt-5.6-luna on the model
-// catalog of below-standard-catalog.ts (task 3a33f602); another version or
+// (task f4998b48), there also with the other models of
+// CODEX_BELOW_STANDARD_MODELS on the model catalog of
+// below-standard-catalog.ts (tasks 3a33f602, 376abdba); another version or
 // model runs these stops only after a new probe
-// (server/backends/codex-access.live.test.ts).
+// (server/backends/codex-access.live.test.ts). The real turn of the models
+// after the Lunas ran at folder with an OpenAI API key; a paid ChatGPT
+// sign-in was not tested.
 
 import { join } from "path";
 import {
