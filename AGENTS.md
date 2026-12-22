@@ -110,4 +110,4 @@ ESLint warns (`max-lines`) on a file over 3,000 lines. Do not make such a file l
 
 - `~/.isomux/` - all persisted state: agent configs, conversation logs, cronjobs, tasks, office prompt, user profiles.
 - `ui/dist/` - UI build output (gitignored).
-- `server/isomux-office.ts` - the server entry point, named so the office's command line is recognizable. `server/index.ts` remains as a shim for systemd units written before the rename - don't delete it.
+- `server/isomux-office.ts` - the server entry point, named so the office's command line is recognizable. `server/index.ts` remains as a shim for systemd units written before the rename - don't delete it. The office's wiring lives in files next to it by concern (`office-move-wiring.ts`, `office-apps.ts`, `office-webhooks.ts`, `office-removed-members.ts`, and other `office-*.ts`): put new wiring there, or in a new one, not in the entry point.

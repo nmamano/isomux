@@ -52,7 +52,7 @@ export interface MemberAppMoveDeps {
 
 let moveDeps: MemberAppMoveDeps | null = null;
 
-// Boot (isomux-office.ts); null: a member has no apps to move (tests).
+// Boot (office-apps.ts bootApps); null: a member has no apps to move (tests).
 export function setMemberAppMoveDeps(next: MemberAppMoveDeps | null): void {
   moveDeps = next;
 }

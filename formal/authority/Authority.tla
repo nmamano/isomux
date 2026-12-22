@@ -675,7 +675,7 @@ MayChat(i, r) ==
     /\ IF i.kind = "agent" THEN (agent[i.id].stop # "privileged" => r = agent[i.id].room)
        ELSE TRUE
 
-\* isomux-office.ts webhookAgentReachable: the owner of a webhook or a
+\* office-webhooks.ts webhookAgentReachable: the owner of a webhook or a
 \* schedule reaches the agent's room and, with a pack, fits it. Checked at
 \* create and again at each delivery.
 OwnerReachesAgent(o, b) ==

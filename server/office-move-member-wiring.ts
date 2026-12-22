@@ -1,6 +1,6 @@
 // The production wiring of the homes of members with their own OS user at
 // an office move (task 78733adf, slice 5c-1): checkMoveMembers' deps, her
-// runner's streams and her units through her runner. server/isomux-office.ts
+// runner's streams and her units through her runner. server/office-move-wiring.ts
 // calls these; the logic and its tests are in office-move-members.ts.
 
 import { spawnSync } from "node:child_process";

@@ -1,6 +1,7 @@
 // The pull's production wiring for the MOVE-locked server (task 78733adf,
 // slice 2a): the scope of this office, the manifest jobs, the batch source
-// and the two audit rows. server/isomux-office.ts calls it at a MOVE boot.
+// and the two audit rows. server/office-move-wiring.ts calls it at a MOVE
+// boot.
 
 import { mkdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";

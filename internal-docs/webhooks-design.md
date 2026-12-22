@@ -383,7 +383,7 @@ Later: a docs section on a path-only Funnel. Funnel makes a whole port public ("
 | Prefix | `shared/identity.ts` (`formatWebhookSenderPrefix`) |
 | Core (new) | `server/webhooks/verify.ts`, `server/webhooks/match.ts`, `server/webhooks/block.ts` (data block), `server/webhooks/registry.ts` (records and secrets), `server/webhooks/deliveries.ts` (log, dedup, counters), `server/webhooks/ingress.ts` (the public handler) |
 | Limits | `server/app-message-limits.ts` (reuse the factory) |
-| Wiring | `server/isomux-office.ts` (ingress before the wall, handler deps, `sendAsWebhook`) |
+| Wiring | `server/office-webhooks.ts` (the ingress of a boot, target reach), `server/isomux-office.ts` (handler deps) |
 | Cronjob | `server/cronjob-manager.ts` (`runCronjobFromWebhook`, prompt line) |
 | Agent queue | `server/message-queue.ts` (sender kind in `senderMeta`, `senderPrefixText`, validator) |
 | Routes and auth | `server/routes/table.ts`, `server/routes/handlers/webhooks.ts` (new), `server/identity/index.ts`, `server/identity/guards.ts`, `server/identity/guard-deps.ts` |

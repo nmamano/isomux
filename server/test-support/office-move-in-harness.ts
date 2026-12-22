@@ -272,7 +272,7 @@ export function oldOffice(
   const now = () => new Date();
   let preflightHold: Promise<void> | null = null;
   // The old office's check of its members, as production gives it to both
-  // the preflight and the routes (isomux-office.ts).
+  // the preflight and the routes (office-move-wiring.ts).
   const memberCheck = memberList
     ? {
         moveMembers: async () => ({

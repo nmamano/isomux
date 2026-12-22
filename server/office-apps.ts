@@ -1,0 +1,561 @@
+// The apps of this office over the live registry and supervisor: which app may
+// run, the boot passes, the passes at a member's runner connect, app tokens,
+// and the apps of a locked office. New code that starts, stops or repairs
+// apps outside a request goes here, not in server/isomux-office.ts.
+import {
+  createWidgetMetadataCache,
+  type WidgetMetadata,
+} from "./app-widget-metadata.ts";
+import { setMemberAppMoveDeps } from "./member-app-move.ts";
+import { onMemberConnected, memberRunnerSocketPath } from "./member-hosts.ts";
+import type { BootStep } from "./boot-timing.ts";
+import { bumpAppRestartSeq, requestAppReload } from "./app-revision.ts";
+import { isFolderFailure, stateFolderRefusal } from "./agent-folder-rules.ts";
+import {
+  FolderRulesFailedError,
+  type FolderFailure,
+} from "./policy/folders.ts";
+import { AppSupervisorError, type AppSupervisor } from "./app-supervisor.ts";
+import { resolveCwd } from "./cwd-utils.ts";
+import type { AppRecord } from "../shared/types.ts";
+import { getUserById, usersFileReadable } from "./users.ts";
+import { appRegistry, appRegistrationGeneration } from "./app-registry.ts";
+import { appHostDomain, appPublicUrl } from "./app-domain.ts";
+import { appTokens } from "./app-tokens.ts";
+import { reconcileAppTokens } from "./app-token-reconcile.ts";
+import {
+  reconcileAppLaunchers,
+  restartFailedApps,
+} from "./app-launcher-reconcile.ts";
+import {
+  appsWithoutUnit,
+  seedRunIntent,
+  startWantedApps,
+} from "./app-run-intent.ts";
+import { reconcileAppUrls } from "./app-url-reconcile.ts";
+import type { AppSecrets } from "./app-secrets.ts";
+import { productionAppProxySecret } from "./app-proxy-secret.ts";
+import { readMovedIn } from "./office-move-swap.ts";
+import { officeLockedNow } from "./office-lock-gate.ts";
+import { STATE_ROOT } from "./config.ts";
+import {
+  anyMemberOsUser,
+  hasMemberOsUser,
+  memberOsUserState,
+} from "./member-os-users.ts";
+import {
+  keepStoppingMemberApps,
+  lockedAppSupervisor,
+} from "./locked-member-apps.ts";
+import { restartAppsAfterLock, type LockdownApps } from "./lockdown.ts";
+import { lockdownApps as lockdownAppsOver } from "./lockdown-apps.ts";
+import { defaultAppSupervisor } from "./app-supervisor-default.ts";
+import { appSupervisor, appHostingUnsupported } from "./office-managers.ts";
+
+// Every office verb that runs a new process for an app moves the widget's
+// revision and asks its open widgets to reload (task d7ac4f73).
+export function appProcessStarted(name: string): void {
+  bumpAppRestartSeq(name);
+  requestAppReload(name);
+}
+
+// Whether the apps of member `userId` may run: a live owner, a member with
+// no pack or a pack with apps write (an app runs code as the office's user),
+// or no owner. An owner id with no record (a member removed before their apps
+// passed to the heir, task cfcb76f8) may not, unless users.json did not read:
+// then every id looks gone.
+function appsMayRunFor(userId: string | null | undefined): boolean {
+  if (appOwnerGone(userId)) return false;
+  const user = userId ? getUserById(userId) : undefined;
+  return (
+    user?.role !== "member" || !user.pack || user.pack.areas.apps === "write"
+  );
+}
+
+function appOwnerGone(userId: string | null | undefined): boolean {
+  return !!userId && !getUserById(userId) && usersFileReadable();
+}
+
+// Whether app `app` may run: its owner's pack allows apps, and its folder is
+// not inside the office state (agent-folder-rules.ts). A FolderFailure: the
+// pack allows it and the folder rules made no choice (a policy core
+// failure): nothing starts it, and the stop sweep stops it.
+function appMayRun(app: {
+  userId?: string | null;
+  cwd: string;
+}): boolean | FolderFailure {
+  if (!appsMayRunFor(app.userId)) return false;
+  const inState = stateFolderRefusal(resolveCwd(app.cwd), STATE_ROOT);
+  if (isFolderFailure(inState)) return inState;
+  return inState === null;
+}
+
+// Refuses to run app `name` when its owner's pack has no apps write, or when
+// its folder is inside the office state.
+export function refuseAppThatMayNotRun(name: string): void {
+  const app = appRegistry.get(name);
+  if (!app) return;
+  if (appOwnerGone(app.userId))
+    throw new AppSupervisorError(
+      "owner_gone",
+      "This app's owner is no longer a member, so the app cannot run.",
+    );
+  if (!appsMayRunFor(app.userId))
+    throw new AppSupervisorError(
+      "owner_pack_no_apps",
+      "This app's owner has no apps write in their permission pack, so the app cannot run.",
+    );
+  const inState = stateFolderRefusal(resolveCwd(app.cwd), STATE_ROOT);
+  // The apps routes answer it with a 500 and the failure code.
+  if (isFolderFailure(inState))
+    throw new FolderRulesFailedError(inState.failure);
+  if (inState) throw new AppSupervisorError("folder_not_allowed", inState);
+}
+
+// Stops each app among `which` whose owner's pack has no apps write, whose
+// folder is inside the office state, or whose folder the rules could not
+// check (a policy core failure, logged). At boot for every app: an app unit
+// is enabled, so a reboot starts it again.
+export function stopAppsThatMayNotRun(
+  which: (app: AppRecord) => boolean,
+): void {
+  let apps: ReturnType<typeof appRegistry.list>;
+  try {
+    apps = appRegistry.list();
+  } catch (err) {
+    console.error("[ceiling] the app registry could not be read:", err);
+    return;
+  }
+  for (const app of apps) {
+    if (!which(app)) continue;
+    const mayRun = appMayRun(app);
+    if (mayRun === true) continue;
+    // Fails closed: no rule allows the app to run. No folder path in the log.
+    if (mayRun !== false)
+      console.error(
+        `[ceiling] the folder rules made no choice for the app ${app.name} (${mayRun.failure}), so it stops.`,
+      );
+    try {
+      appSupervisor.stop(app.name);
+    } catch (err) {
+      console.error(`[ceiling] the app ${app.name} did not stop:`, err);
+    }
+  }
+}
+
+// Each app's title and icons, for its short-link page and its manifest
+// (task ac70b38c): one cache, so both read the same entry.
+const widgetMetadataCache = createWidgetMetadataCache();
+export function appWidgetMetadata(app: AppRecord): Promise<WidgetMetadata> {
+  return widgetMetadataCache.get(
+    {
+      app,
+      host: new URL(appPublicUrl(app.hostLabel, appHostDomain())!).host,
+      apps: appRegistry.list(),
+      supervisor: appSupervisor,
+      proxySecret: () => productionAppProxySecret(app),
+    },
+    appRegistrationGeneration(app),
+  );
+}
+
+// The apps of an isolated member whose runner is not connected wait: the
+// reconcile passes skip them, with one line per member, and run for them at
+// their runner's connect (reconcileMemberApps).
+export function appOwnerReachable(app: AppRecord): boolean {
+  if (appSupervisor.ownerReady(app.userId)) return true;
+  if (app.userId && !appsWaitLogged.has(app.userId)) {
+    appsWaitLogged.add(app.userId);
+    console.log(
+      `[apps] the apps of ${getUserById(app.userId)?.name ?? app.userId} wait for their runner to connect`,
+    );
+  }
+  return false;
+}
+const appsWaitLogged = new Set<string>();
+let stopMemberAppReconcile: (() => void) | null = null;
+
+// A member's runner connected: their apps get the boot passes now. The
+// starts come last, after their tokens, URLs and secrets. Nothing while the
+// process is locked (the lockdown route's gap before the stop): no app
+// starts, and the unlock still finds the names it needs.
+function reconcileMemberApps(userId: string, appSecrets: AppSecrets): void {
+  if (officeLockedNow()) return;
+  if (appHostingUnsupported() !== null) return;
+  appsWaitLogged.delete(userId);
+  appSupervisor.forget(userId);
+  const theirs = (app: AppRecord) => app.userId === userId;
+  if (!appRegistry.list().some(theirs)) return;
+  const noUnit = appsWithoutUnitAtBoot(theirs);
+  const failedApps = reconcileAppLaunchersAtBoot(theirs);
+  reconcileAppTokensAtBoot(theirs);
+  reconcileAppUrlsAtBoot(theirs);
+  appSecrets.syncNow({ boot: true });
+  stopAppsThatMayNotRun(theirs);
+  restartAppsWithLostLaunchers(failedApps);
+  startWantedAppsAtBoot(noUnit);
+  startAppsAfterLock((name) => appRegistry.get(name)?.userId === userId);
+  seedAppRunIntent(theirs);
+}
+
+// Starts the apps a lock stopped (restartAppsAfterLock) whose owner is
+// `reachable`; the others wait for a later call.
+export function startAppsAfterLock(reachable: (name: string) => boolean): void {
+  try {
+    const started = restartAppsAfterLock(
+      STATE_ROOT,
+      lockdownApps(appSupervisor),
+      (name) => {
+        const app = appRegistry.get(name);
+        if (!app) return appsMayRunFor(undefined);
+        // A failure keeps the app waiting; false would drop it for good.
+        const mayRun = appMayRun(app);
+        return typeof mayRun === "boolean" ? mayRun : "unknown";
+      },
+      reachable,
+    );
+    if (started.length > 0)
+      console.log(
+        `[lockdown] started the apps the lock stopped: ${started.join(", ")}`,
+      );
+  } catch (err) {
+    console.error("[lockdown] could not start the apps the lock stopped:", err);
+  }
+}
+
+// Writes every app's launcher and unit again from its record.
+function regenerateAppsAfterMoveIn(): void {
+  for (const app of appRegistry.list().filter(appOwnerReachable)) {
+    try {
+      appSupervisor.regenerate(app);
+    } catch (err) {
+      console.error(
+        `[move-in] could not write the unit of the app ${app.name} again:`,
+        err,
+      );
+    }
+  }
+}
+
+// One-time-per-boot launcher pass (server/app-launcher-reconcile.ts): every
+// app's launcher is written again when it is missing or differs from its
+// record, before the token pass can restart an app onto it. Returns the
+// apps that failed because their launcher was missing;
+// restartAppsWithLostLaunchers starts them after the other passes.
+// ADVISORY: never throws.
+function reconcileAppLaunchersAtBoot(
+  only: (app: AppRecord) => boolean = appOwnerReachable,
+): string[] {
+  try {
+    const report = reconcileAppLaunchers({
+      list: () => appRegistry.list(),
+      skip: (app) => !only(app),
+      ensureLauncher: (record) => appSupervisor.ensureLauncher(record),
+      states: (names) => appSupervisor.states(names),
+    });
+    if (report.written.length + report.failed.length > 0)
+      console.log(
+        `[app-launchers] boot: ${report.written.length} launcher(s) written, ${report.failed.length} failed`,
+      );
+    return report.toRestart;
+  } catch (err) {
+    console.error("[app-launchers] boot reconciliation failed:", err);
+    return [];
+  }
+}
+
+// The second half of the launcher pass, after the token, URL and secrets
+// passes: the apps that failed with no launcher start again, unless the
+// office is locked or the app may not run.
+function restartAppsWithLostLaunchers(names: readonly string[]): void {
+  if (names.length === 0) return;
+  const report = restartFailedApps(names, {
+    locked: () => officeLockedNow(),
+    mayRun: (name) => {
+      const app = appRegistry.get(name);
+      return !!app && !appOwnerGone(app.userId) && appMayRun(app) === true;
+    },
+    restart: (name) => {
+      appSupervisor.restart(name);
+      appProcessStarted(name);
+    },
+  });
+  console.log(
+    `[app-launchers] boot: ${report.restarted.length} app(s) restarted, ${report.skipped.length} skipped, ${report.failed.length} failed`,
+  );
+}
+
+// Before any boot pass writes a unit: the apps with no unit on their host,
+// as after a restore onto a new box (server/app-run-intent.ts). ADVISORY.
+function appsWithoutUnitAtBoot(
+  only: (app: AppRecord) => boolean = appOwnerReachable,
+): string[] {
+  try {
+    return appsWithoutUnit({
+      list: () => appRegistry.list(),
+      skip: (app) => !only(app),
+      readUnitFile: (name) => appSupervisor.readUnitFile(name),
+    });
+  } catch (err) {
+    console.error("[apps] boot: the app units could not be listed:", err);
+    return [];
+  }
+}
+
+// After the launcher, token, URL and secrets passes: the apps that had no
+// unit and whose record says they should run are installed (written,
+// enabled, started), unless the office is locked or the app may not run.
+function startWantedAppsAtBoot(names: readonly string[]): void {
+  if (names.length === 0) return;
+  const report = startWantedApps(names, {
+    locked: () => officeLockedNow(),
+    get: (name) => appRegistry.get(name),
+    mayRun: (app) => !appOwnerGone(app.userId) && appMayRun(app) === true,
+    install: (app) => {
+      appSupervisor.install(app);
+      appProcessStarted(app.name);
+    },
+  });
+  if (report.started.length + report.failed.length > 0)
+    console.log(
+      `[apps] boot: ${report.started.length} app(s) with no unit started, ${report.skipped.length} skipped, ${report.failed.length} failed`,
+    );
+}
+
+// Records written before the run intent existed get one from the app's
+// state. After startAppsAfterLock, so an app a lock stopped reads running.
+// ADVISORY.
+export function seedAppRunIntent(
+  only: (app: AppRecord) => boolean = appOwnerReachable,
+): void {
+  try {
+    const report = seedRunIntent({
+      list: () => appRegistry.list(),
+      skip: (app) => !only(app),
+      locked: () => officeLockedNow(),
+      states: (names) => appSupervisor.states(names),
+      setShouldRun: (name, value) => {
+        appRegistry.update(name, { shouldRun: value });
+      },
+    });
+    if (report.seeded.length > 0)
+      console.log(
+        `[apps] boot: run intent recorded for ${report.seeded.length} app(s)`,
+      );
+  } catch (err) {
+    console.error("[apps] boot: the run intent could not be recorded:", err);
+  }
+}
+
+// One-time-per-boot convergence of app tokens (server/app-token-reconcile.ts):
+// every registered app ends up with a token whose hash and environment file
+// agree, and hashes for apps that no longer exist are dropped. Nothing is
+// started, stopped or restarted - a running app picks its token up on its next
+// restart.
+//
+// ADVISORY: a failure here must never stop the office from booting, so the
+// whole pass is caught. It is also the reason an app registered before tokens
+// existed converges without anyone doing anything by hand.
+// `only`: the apps to check (an isolated member's, at their runner's
+// connect); the others stay live.
+function reconcileAppTokensAtBoot(
+  only: (app: AppRecord) => boolean = appOwnerReachable,
+): void {
+  try {
+    const report = reconcileAppTokens({
+      list: () => appRegistry.list(),
+      skip: (app) => !only(app),
+      tokens: appTokens,
+      readToken: (name) => appSupervisor.readToken(name),
+      removeToken: (name) => appSupervisor.removeToken(name),
+      reloadUnits: (names) => appSupervisor.reloadUnits(names),
+      unitInjectsToken: (name) => appSupervisor.unitInjectsToken(name),
+      provisionToken: (name, raw) => appSupervisor.provisionToken(name, raw),
+      regenerate: (record) => appSupervisor.regenerate(record),
+      states: (names) => appSupervisor.states(names),
+      restart: (name) => appSupervisor.restart(name),
+    });
+    const touched =
+      report.provisioned.length + report.rewired.length + report.pruned.length;
+    if (touched > 0) {
+      console.log(
+        `[app-tokens] boot: provisioned ${report.provisioned.length}, rewired ${report.rewired.length}, restarted ${report.restarted.length}, restart failed ${report.restartFailed.length}, pruned ${report.pruned.length}`,
+      );
+    }
+  } catch (err) {
+    console.error("[app-tokens] boot reconciliation failed:", err);
+  }
+}
+
+// One-time-per-boot convergence of app URLs (server/app-url-reconcile.ts):
+// every app's unit declares the address the office would give it today, and
+// apps that were running are restarted once onto it. Runs AFTER the token pass,
+// which may write a unit for an app that had none - a unit that pass creates is
+// already current, so this one has nothing to do for it.
+//
+// ADVISORY, for the same reason as the token pass: a failure here must never
+// stop the office from booting.
+function reconcileAppUrlsAtBoot(
+  only: (app: AppRecord) => boolean = appOwnerReachable,
+): void {
+  try {
+    const report = reconcileAppUrls({
+      list: () => appRegistry.list().filter(only),
+      expectedUrl: (app) => appPublicUrl(app.hostLabel, appHostDomain()),
+      readUnitFile: (name) => appSupervisor.readUnitFile(name),
+      restoreUnitFile: (name, contents) =>
+        appSupervisor.restoreUnitFile(name, contents),
+      regenerate: (record) => appSupervisor.regenerate(record),
+      states: (names) => appSupervisor.states(names),
+      restart: (name) => appSupervisor.restart(name),
+    });
+    if (report.converged.length + report.failed.length > 0) {
+      console.log(
+        `[app-urls] boot: ${report.converged.length} unit(s) updated, ${report.restarted.length} restarted, ${report.failed.length} failed`,
+      );
+    }
+  } catch (err) {
+    console.error("[app-urls] boot reconciliation failed:", err);
+  }
+}
+
+// The app passes of startServer, before the listener. startServer skips them
+// when app hosting is off.
+export async function bootApps({
+  step,
+  appSecrets,
+}: {
+  step: BootStep;
+  appSecrets: AppSecrets;
+}): Promise<void> {
+  // First, before any pass below writes a unit: the apps with none (a
+  // restore onto a new box). The ones meant to run start at the end.
+  const noUnit = step("appsWithoutUnitAtBoot", appsWithoutUnitAtBoot);
+  // The first boot after a move-in (slice 2c-1): the app units came with
+  // the old office's home and name its machine (the app's address, PATH).
+  if (step("readMovedIn", () => readMovedIn(STATE_ROOT))?.report.units === null)
+    step("regenerateAppsAfterMoveIn", regenerateAppsAfterMoveIn);
+  // A restore from backup has no launchers (backup-exclusions.ts): they
+  // are written before the token pass restarts anything.
+  const failedApps = step("reconcileAppLaunchersAtBoot", () =>
+    reconcileAppLaunchersAtBoot(),
+  );
+  step("reconcileAppTokensAtBoot", () => reconcileAppTokensAtBoot());
+  // Then their addresses, on the units the pass above may just have written.
+  step("reconcileAppUrlsAtBoot", () => reconcileAppUrlsAtBoot());
+  // Then their vault secrets: a lost file is written again, and a unit
+  // written before app secrets existed gets its line.
+  await step("appSecrets.sync", () => appSecrets.sync({ boot: true }));
+  // Last: the apps that failed with no launcher start with their token,
+  // address and secrets in place.
+  step("restartAppsWithLostLaunchers", () =>
+    restartAppsWithLostLaunchers(failedApps),
+  );
+  // Then the apps that had no unit and were meant to run.
+  step("startWantedAppsAtBoot", () => startWantedAppsAtBoot(noUnit));
+  // A member's apps move with their OS user (member-app-move.ts).
+  step("setMemberAppMoveDeps", () =>
+    setMemberAppMoveDeps({
+      apps: () => appRegistry.list(),
+      supervisor: appSupervisor,
+      provisionToken: provisionAppToken,
+      revokeToken: (name) => appTokens.revoke(name),
+      syncSecrets: () => appSecrets.syncNow(),
+    }),
+  );
+  // One listener per server, also when a test boots several.
+  step("onMemberConnected(reconcileMemberApps)", () => {
+    stopMemberAppReconcile?.();
+    stopMemberAppReconcile = onMemberConnected((userId) =>
+      reconcileMemberApps(userId, appSecrets),
+    );
+  });
+}
+
+// The token and its environment file, written together. A failure to write
+// the file takes the hash back, so an app either has a usable token or has
+// none - never a hash whose plaintext was lost, which is unrepairable (isomux
+// cannot reproduce a token it does not keep). Never throws.
+export function provisionAppToken(record: AppRecord): boolean {
+  let minted: string;
+  try {
+    minted = appTokens.mint(record.name, record.userId);
+  } catch (err) {
+    console.error(`[apps] "${record.name}" got no token:`, err);
+    return false;
+  }
+  try {
+    appSupervisor.provisionToken(record.name, minted);
+    return true;
+  } catch (err) {
+    console.error(
+      `[apps] "${record.name}" token could not be delivered, revoking it:`,
+      err,
+    );
+    try {
+      appTokens.revoke(record.name);
+    } catch (revokeErr) {
+      console.error(
+        `[apps] "${record.name}" token could not be revoked either:`,
+        revokeErr,
+      );
+    }
+    return false;
+  }
+}
+
+// A Start or Restart writes a lost or stale launcher first (task 0f82b4eb).
+export function ensureAppLauncher(name: string): void {
+  const record = appRegistry.get(name);
+  if (record) appSupervisor.ensureLauncher(record);
+}
+
+// Before a start or restart: an app whose host holds no token that matches
+// its hash (a move whose install failed after the mint, a lost file) gets a
+// new one first, so the process starts with a token that verifies. A host
+// that cannot be read throws, as the start would.
+export function ensureAppToken(name: string): void {
+  const record = appRegistry.get(name);
+  if (!record) return;
+  const current = appSupervisor.readToken(name);
+  if (current !== null && appTokens.matches(name, current)) return;
+  provisionAppToken(record);
+}
+
+// The apps of a locked office: the office's own through its supervisor, an
+// isolated member's through their runner (locked-member-apps.ts).
+let lockedApps: LockdownApps | null = null;
+export function lockedOfficeApps(): LockdownApps {
+  lockedApps ??= lockdownApps(
+    lockedAppSupervisor({
+      office: defaultAppSupervisor(process.platform),
+      owners: (names) => {
+        const wanted = new Set(names);
+        return new Map(
+          appRegistry
+            .list()
+            .filter((app) => wanted.has(app.name))
+            .map((app) => [app.name, app.userId]),
+        );
+      },
+      anyIsolated: anyMemberOsUser,
+      memberState: memberOsUserState,
+      socketPath: memberRunnerSocketPath,
+    }),
+  );
+  return lockedApps;
+}
+
+// A member's runner that did not answer at the locked boot is asked again
+// until their apps are stopped.
+export function keepStoppingLockedMemberApps(): void {
+  if (!anyMemberOsUser()) return;
+  keepStoppingMemberApps({
+    apps: lockedOfficeApps(),
+    isMemberApp: (name) => hasMemberOsUser(appRegistry.get(name)?.userId),
+  });
+}
+
+export function lockdownApps(supervisor: AppSupervisor): LockdownApps {
+  return lockdownAppsOver(supervisor, appRegistry);
+}

@@ -3,45 +3,27 @@ import {
   noteLoopActivity,
   startEventLoopStallMonitor,
 } from "./event-loop-stall.ts";
-import {
-  createWidgetMetadataCache,
-  type WidgetMetadata,
-} from "./app-widget-metadata.ts";
 import { terminalAllowed as terminalAllowedFor } from "./terminal-access.ts";
-import { setMemberAppMoveDeps } from "./member-app-move.ts";
 import type { AppSupervisorRouterDeps } from "./app-supervisor-router.ts";
 import {
   connectMemberHosts,
   hostFor,
   onMemberConnected,
   memberHostConnected,
-  memberRunnerSocketPath,
   memberShareOf,
   setMemberSecretHooks,
   writeMemberCaBundles,
 } from "./member-hosts.ts";
 import { bootListening, bootMark, bootStep } from "./boot-timing.ts";
 import {
-  removeMemberShareFiles,
   setAgentManagerResolver,
   setAgentShareResolver,
   setMemberShareLister,
 } from "./member-share-files.ts";
 import { closestHeardFrom } from "./recipient-hint.ts";
 import { appWidgetHandlers } from "./routes/handlers/app-widget.ts";
-import {
-  appFilesRevision,
-  appServing,
-  bumpAppRestartSeq,
-  requestAppReload,
-} from "./app-revision.ts";
+import { appFilesRevision, appServing } from "./app-revision.ts";
 
-// Every office verb that runs a new process for an app moves the widget's
-// revision and asks its open widgets to reload (task d7ac4f73).
-function appProcessStarted(name: string): void {
-  bumpAppRestartSeq(name);
-  requestAppReload(name);
-}
 import { auditHandlers } from "./routes/handlers/audit.ts";
 import { terminalRecordingHandlers } from "./routes/handlers/terminal-recordings.ts";
 import { auditActor } from "./audit-actor.ts";
@@ -57,16 +39,10 @@ import {
   confinedFolderRefusal,
   FOLDER_RULES_UNCHECKED,
   folderOverlapRefusal,
-  isFolderFailure,
   stateFolderRefusal,
 } from "./agent-folder-rules.ts";
-import {
-  FolderRulesFailedError,
-  type FolderFailure,
-} from "./policy/folders.ts";
 import { isPolicyFailure } from "./policy/schedules.ts";
 import { createMemberCeiling } from "./member-ceiling.ts";
-import { AppSupervisorError } from "./app-supervisor.ts";
 import { type GithubSync } from "./github-sync.ts";
 import { githubSyncHandlers } from "./routes/handlers/github-sync.ts";
 import { formatIssueData } from "../shared/github-issue.ts";
@@ -185,9 +161,8 @@ import {
   setBackupSpaceNotice,
   type BackupStatus,
 } from "./backup.ts";
-import { getVersionInfo, PROJECT_ROOT } from "./version.ts";
+import { getVersionInfo } from "./version.ts";
 import { setTrustedProxy } from "./proxy-trust.ts";
-import { resolveCwd } from "./cwd-utils.ts";
 import { CLAUDE_NATIVE_BIN, pathWithBundledClaude } from "./engine-binaries.ts";
 import {
   agentCwdProblem,
@@ -196,7 +171,7 @@ import {
   validateAgentCwd,
 } from "./agent-folder.ts";
 import { modelFamilyMismatchError } from "./agent-validators.ts";
-import type { AppRecord, Cronjob, CronjobTarget } from "../shared/types.ts";
+import type { Cronjob, CronjobTarget } from "../shared/types.ts";
 import {
   LOBBY_ROOM_ID,
   cronjobRunStreamId,
@@ -209,7 +184,7 @@ import {
   buildProductionGuardDeps,
   type GuardDepsLiveReaders,
 } from "./identity/guard-deps.ts";
-import { bootPolicy, type PolicyFailure } from "./policy/core.ts";
+import { bootPolicy } from "./policy/core.ts";
 import {
   identityFitsAgent,
   textIsPlain,
@@ -238,11 +213,9 @@ import {
   roomInAccessibleSet,
 } from "./policy/rooms.ts";
 import {
-  hasOwner,
   listUsers,
   getUser,
   getUserById,
-  usersFileReadable,
   getUserByName,
   pruneStaleRoomRefs,
   updateUserById,
@@ -335,12 +308,7 @@ import {
   type HandlerErrorStatus,
 } from "./routes/executor.ts";
 import { tasksHandlers } from "./routes/handlers/tasks.ts";
-import {
-  agentTargetReachable,
-  ownerMayRunCronjob,
-  ownerReachesAgent,
-  type TargetReachDeps,
-} from "./identity/target-reach.ts";
+import { agentTargetReachable } from "./identity/target-reach.ts";
 import { pagerHandlers } from "./routes/handlers/pager.ts";
 import {
   pagerEntryFromAsk,
@@ -388,10 +356,6 @@ import { warmAppCertificate } from "./app-cert-warm.ts";
 import { appShortUrl } from "./app-short-url.ts";
 import { webhookRegistry } from "./webhooks/registry.ts";
 import {
-  createWebhookIngress,
-  type WebhookIngress,
-} from "./webhooks/ingress.ts";
-import {
   webhooksHandlers,
   webhookTargetPrecondition,
 } from "./routes/handlers/webhooks.ts";
@@ -413,17 +377,6 @@ import { recheckOpenAppSockets, type AppRelayWsData } from "./app-ws-relay.ts";
 import { type AppSupervisor } from "./app-supervisor.ts";
 import { appTokens, setAppOwnerAgentResolver } from "./app-tokens.ts";
 import { appMessageLimiter } from "./app-message-limits.ts";
-import { reconcileAppTokens } from "./app-token-reconcile.ts";
-import {
-  reconcileAppLaunchers,
-  restartFailedApps,
-} from "./app-launcher-reconcile.ts";
-import {
-  appsWithoutUnit,
-  seedRunIntent,
-  startWantedApps,
-} from "./app-run-intent.ts";
-import { reconcileAppUrls } from "./app-url-reconcile.ts";
 import { memoryAccessDeps, memoryHandlers } from "./routes/handlers/memory.ts";
 import { memoryStore, isSafeScopeId, versionOf } from "./memory-store.ts";
 import { cronHandlers } from "./routes/handlers/cron.ts";
@@ -562,80 +515,15 @@ import {
 } from "./enterprise-seats-routes.ts";
 import { rescueHandlers } from "./routes/handlers/rescue.ts";
 import { officeMoveHandlers } from "./routes/handlers/office-move.ts";
-import { RECEPTIONIST_NAME } from "./welcome-opencode-model.ts";
-import {
-  createMoveIn,
-  MOVE_IN_LIMITS,
-  MOVE_IN_STATE_FILE,
-  MOVE_IN_TIMING,
-  type MoveIn,
-  type MoveInDeps,
-  type MoveInLimits,
-  type MoveInTiming,
-} from "./office-move-in.ts";
-import {
-  createOfficeMoveFrontDoor,
-  MOVE_AUDIT_ACTOR,
-  requestStopForMove,
-  type OfficeMoveFrontDoor,
-} from "./office-move-routes.ts";
-import {
-  createMovePreflightJobs,
-  spawnPreflightExec,
-  type MovePreflightJobs,
-  type MovePreflightResult,
-  type PreflightExec,
-  type TurnInFlight,
-} from "./office-move-preflight.ts";
-import {
-  listAgentUnits,
-  officeRestartPolicy,
-  restoreUnitsAfterMove,
-  stopRecordedUnits,
-  type AgentUnit,
-  type UnitRunner,
-} from "./office-move-units.ts";
+import { MOVE_IN_STATE_FILE } from "./office-move-in.ts";
+import { officeRestartPolicy } from "./office-move-units.ts";
 import { officeRestartsAfterExit } from "./office-restart-route.ts";
-import {
-  clearMoveCancelled,
-  MOVE_SCRATCH_DIR,
-  MOVE_STATE_FILE,
-  moveBootMode,
-  readMoveCancelled,
-  readMoveState,
-  type MoveOfficeUnit,
-} from "./office-move.ts";
-import { startMoveLockedOffice } from "./move-locked-office.ts";
-import {
-  readMovedIn,
-  runMoveInSwapAtBoot,
-  writeMovedInReport,
-  type MoveInReport,
-} from "./office-move-swap.ts";
+import { moveBootMode } from "./office-move.ts";
+import { runMoveInSwapAtBoot } from "./office-move-swap.ts";
 import {
   endSignInsOfRestoredCopy,
   RESTORED_MARKER_FILE,
 } from "./restored-copy.ts";
-import { startSwapFailedOffice } from "./move-swap-failed-office.ts";
-import { createMovePull, movePullForBoot } from "./move-pull-boot.ts";
-import {
-  MOVE_MEMBER_UNITS_FILE,
-  readMemberUnitsRecord,
-  restoreMemberUnits,
-  type MoveMember,
-  type MoveMembersCheck,
-} from "./office-move-members.ts";
-import {
-  memberUnitRunner,
-  moveMembersCheck,
-  passwdEntry,
-  productionMemberHomeSource,
-} from "./office-move-member-wiring.ts";
-import { createSystemdHost } from "./app-supervisor.ts";
-import { officeUnitFromCgroup, unitPrefixFor } from "./office-units.ts";
-import { AGENT_ROOT, AGENT_ROOT_IS_DEFAULT } from "./split/roots.ts";
-import { allowMoveRedeemRequest } from "./ready-limiter.ts";
-import { lockOfficeNow, officeLockedNow } from "./office-lock-gate.ts";
 import {
   createOfficeExportJobs,
   spawnExportChildProcess,
@@ -683,25 +571,15 @@ import {
 import {
   isPersonalProviderActive,
   officePersonalProviderHome,
-  removePersonalProviderHomes,
-  sweepPersonalProviderHomes,
 } from "./provider-homes.ts";
 import {
-  anyMemberOsUser,
   hasMemberOsUser,
   sameAgentHost,
   memberOsUidTies,
   sameMemberOsUser,
-  memberOsUserRecordsForMove,
   memberOsUserIds,
-  memberOsUsersForMove,
   memberOsUserState,
 } from "./member-os-users.ts";
-import {
-  keepStoppingMemberApps,
-  lockedAppSupervisor,
-} from "./locked-member-apps.ts";
-import { purgeMemberAgentSpace } from "./member-move-out.ts";
 import { BUNDLED_SKILLS_DIR } from "./skills.ts";
 import { ISOMUX_CODEX_HOME } from "./backends/codex/native-bin.ts";
 import {
@@ -714,7 +592,6 @@ import {
   readManagedOfficeEnvNotes,
   readManagedUserEnv,
   readManagedUserEnvNotes,
-  removeManagedUserEnv,
   writeManagedOfficeEnv,
   writeManagedOfficeEnvNotes,
   writeManagedUserEnv,
@@ -724,13 +601,7 @@ import {
   legacyEnvFileExists,
   migrateManagedEnvAtBoot,
 } from "./managed-env-migration.ts";
-import {
-  loadAgentHistory,
-  readEnvFile,
-  readSessionCwds,
-} from "./persistence.ts";
-import { collectMoveOutsideFolders } from "./office-move-outside.ts";
-import type { MoveOutsideFolders } from "../shared/office-move.ts";
+import { readEnvFile } from "./persistence.ts";
 import {
   memberUsageCap,
   officeAccountUsageReader,
@@ -763,14 +634,7 @@ import {
   revokeApiToken,
   type ApiTokenInboxSender,
 } from "./api-tokens.ts";
-import {
-  dropRemovedMember,
-  getRemovedMember,
-  listRemovedMembers,
-  purgeExpiredRemovedMembers,
-  reconcileRemovedMembers,
-  removedMemberWire,
-} from "./removed-members.ts";
+import { getRemovedMember } from "./removed-members.ts";
 import { roomsHandlers } from "./routes/handlers/rooms.ts";
 import { conversationHandlers } from "./routes/handlers/conversation.ts";
 import type {
@@ -783,15 +647,8 @@ import { createIdempotencyCache } from "./transport/idempotency.ts";
 import { emit, type EmitContext, type EmitDeps } from "./events/emit.ts";
 import type { EventId, EventPayloads } from "./events/registry.ts";
 import { createFrontDoor, PORT, UI_DIST } from "./office-front-door.ts";
-import {
-  restartAppsAfterLock,
-  stopAppsForLock,
-  type LockdownApps,
-} from "./lockdown.ts";
-import { existsSync, readFileSync, rmSync, statfsSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { applyLockEffects, startLockedOffice } from "./locked-office.ts";
-import { lockdownApps as lockdownAppsOver } from "./lockdown-apps.ts";
-import { defaultAppSupervisor } from "./app-supervisor-default.ts";
 import { createAccessPolicy } from "./office-access-policy.ts";
 import { createEventFanout } from "./office-event-fanout.ts";
 import { createSessionProjection } from "./office-session-projection.ts";
@@ -813,7 +670,6 @@ import {
   memberOsUserView,
   readMemberUserCandidateNames,
 } from "./member-os-user-view.ts";
-import { sweepMovedHomes } from "./office-move-members-in.ts";
 import {
   createInvitesRoutes,
   createSessionsRoutes,
@@ -851,10 +707,45 @@ import {
   createManagers,
   officePagers,
 } from "./office-managers.ts";
+import {
+  type MoveSeams,
+  endOfficeMovePull,
+  clearOfficeMovePairing,
+  resetOfficeMove,
+  currentOfficeMove,
+  currentMoveIn,
+  moveUnitRunner,
+  moveCgroupText,
+  finishMoveAtBoot,
+  restoreMemberUnitsAtConnect,
+  startSwapFailedOfficeFromBoot,
+  startMoveLockedOfficeFromBoot,
+} from "./office-move-wiring.ts";
+import {
+  appProcessStarted,
+  refuseAppThatMayNotRun,
+  stopAppsThatMayNotRun,
+  appWidgetMetadata,
+  appOwnerReachable,
+  startAppsAfterLock,
+  seedAppRunIntent,
+  bootApps,
+  provisionAppToken,
+  ensureAppLauncher,
+  ensureAppToken,
+  lockedOfficeApps,
+  keepStoppingLockedMemberApps,
+  lockdownApps,
+} from "./office-apps.ts";
+import {
+  currentWebhookIngress,
+  startWebhookIngress,
+  createOfficeWebhooks,
+} from "./office-webhooks.ts";
+import { createRemovedMembers } from "./office-removed-members.ts";
 import { backupSpaceNotice } from "./backup-space-page.ts";
 import {
   createOfficeOnboarding,
-  WELCOME_AGENT_NAMES,
   type WelcomeModelTiming,
 } from "./office-onboarding.ts";
 import { appDeltaFor, type AppChange } from "./events/app-delta.ts";
@@ -1702,59 +1593,6 @@ const memberCeiling = createMemberCeiling({
   setAccess: (agentId, grant) => agentManager.setAccess(agentId, grant),
 });
 
-// Whether the apps of member `userId` may run: a live owner, a member with
-// no pack or a pack with apps write (an app runs code as the office's user),
-// or no owner. An owner id with no record (a member removed before their apps
-// passed to the heir, task cfcb76f8) may not, unless users.json did not read:
-// then every id looks gone.
-function appsMayRunFor(userId: string | null | undefined): boolean {
-  if (appOwnerGone(userId)) return false;
-  const user = userId ? getUserById(userId) : undefined;
-  return (
-    user?.role !== "member" || !user.pack || user.pack.areas.apps === "write"
-  );
-}
-
-function appOwnerGone(userId: string | null | undefined): boolean {
-  return !!userId && !getUserById(userId) && usersFileReadable();
-}
-
-// Whether app `app` may run: its owner's pack allows apps, and its folder is
-// not inside the office state (agent-folder-rules.ts). A FolderFailure: the
-// pack allows it and the folder rules made no choice (a policy core
-// failure): nothing starts it, and the stop sweep stops it.
-function appMayRun(app: {
-  userId?: string | null;
-  cwd: string;
-}): boolean | FolderFailure {
-  if (!appsMayRunFor(app.userId)) return false;
-  const inState = stateFolderRefusal(resolveCwd(app.cwd), STATE_ROOT);
-  if (isFolderFailure(inState)) return inState;
-  return inState === null;
-}
-
-// Refuses to run app `name` when its owner's pack has no apps write, or when
-// its folder is inside the office state.
-function refuseAppThatMayNotRun(name: string): void {
-  const app = appRegistry.get(name);
-  if (!app) return;
-  if (appOwnerGone(app.userId))
-    throw new AppSupervisorError(
-      "owner_gone",
-      "This app's owner is no longer a member, so the app cannot run.",
-    );
-  if (!appsMayRunFor(app.userId))
-    throw new AppSupervisorError(
-      "owner_pack_no_apps",
-      "This app's owner has no apps write in their permission pack, so the app cannot run.",
-    );
-  const inState = stateFolderRefusal(resolveCwd(app.cwd), STATE_ROOT);
-  // The apps routes answer it with a 500 and the failure code.
-  if (isFolderFailure(inState))
-    throw new FolderRulesFailedError(inState.failure);
-  if (inState) throw new AppSupervisorError("folder_not_allowed", inState);
-}
-
 // After a member's pack is saved: their agents move down to the ceiling,
 // their apps stop when the pack has no apps write, and their schedules with
 // no target agent turn off.
@@ -1790,35 +1628,6 @@ function turnOffSchedulesAbovePack(which: (job: Cronjob) => boolean): void {
       );
     } catch (err) {
       console.error(`[ceiling] the schedule ${job.id} did not turn off:`, err);
-    }
-  }
-}
-
-// Stops each app among `which` whose owner's pack has no apps write, whose
-// folder is inside the office state, or whose folder the rules could not
-// check (a policy core failure, logged). At boot for every app: an app unit
-// is enabled, so a reboot starts it again.
-function stopAppsThatMayNotRun(which: (app: AppRecord) => boolean): void {
-  let apps: ReturnType<typeof appRegistry.list>;
-  try {
-    apps = appRegistry.list();
-  } catch (err) {
-    console.error("[ceiling] the app registry could not be read:", err);
-    return;
-  }
-  for (const app of apps) {
-    if (!which(app)) continue;
-    const mayRun = appMayRun(app);
-    if (mayRun === true) continue;
-    // Fails closed: no rule allows the app to run. No folder path in the log.
-    if (mayRun !== false)
-      console.error(
-        `[ceiling] the folder rules made no choice for the app ${app.name} (${mayRun.failure}), so it stops.`,
-      );
-    try {
-      appSupervisor.stop(app.name);
-    } catch (err) {
-      console.error(`[ceiling] the app ${app.name} did not stop:`, err);
     }
   }
 }
@@ -1943,468 +1752,9 @@ function cloudChanged<T extends { ok: boolean }>(
   resendSessionContexts(userId);
   return result;
 }
-// The move routes the new box calls (task 78733adf). Built at the first
-// /api/move/ request, over the seams buildExecutorDeps recorded.
-let officeMoveSeams: MoveSeams = {};
-let officeMoveFrontDoor: OfficeMoveFrontDoor | null = null;
-let officeMovePreflights: MovePreflightJobs | null = null;
-/** Slice 4: an ended pairing stops the live pass's streams and deletes the
- *  move scratch, also when this process never served a move request. */
-function endOfficeMovePull(): void {
-  officeMoveFrontDoor?.endPull();
-  rmSync(join(STATE_ROOT, MOVE_SCRATCH_DIR), { recursive: true, force: true });
-}
-function currentOfficeMove(): OfficeMoveFrontDoor {
-  officeMoveFrontDoor ??= buildOfficeMoveFrontDoor(officeMoveSeams);
-  return officeMoveFrontDoor;
-}
-// The new office's side of a move (slice 2b), built at the first use.
-let officeMoveIn: MoveIn | null = null;
-function currentMoveIn(): MoveIn {
-  officeMoveIn ??= buildMoveIn(officeMoveSeams);
-  return officeMoveIn;
-}
-function buildMoveIn(seams: MoveSeams): MoveIn {
-  const version = getVersionInfo();
-  const home = seams.home ?? homedir();
-  return createMoveIn({
-    stateRoot: STATE_ROOT,
-    home,
-    fetch: seams.moveIn?.fetch ?? ((url, init) => fetch(url, init)),
-    ours: () => ({
-      release: version.release,
-      commit: version.commit,
-      homePath: home,
-      stateRoot: STATE_ROOT,
-    }),
-    freshness: () => {
-      // The seed's first front room (the welcome agents) and the lobby.
-      const firstRoom = agentManager
-        .getRooms()
-        .find((r) => r.id !== LOBBY_ROOM_ID)?.id;
-      const tasks = (
-        officeAuditStore()
-          .db.query("SELECT count(*) AS n FROM tasks")
-          .get() as { n: number }
-      ).n;
-      return {
-        users: [...listUsers(), ...listRemovedMembers().map((m) => m.user)].map(
-          (u) => ({ role: u.role }),
-        ),
-        agents: [
-          ...agentManager
-            .getAllAgents()
-            .map((a) => ({ name: a.name, roomId: a.roomId ?? null })),
-          ...agentManager
-            .getKilledAgentSummaries()
-            .map((k) => ({ name: k.name, roomId: k.lastRoomId })),
-        ],
-        seededAgents: [
-          ...(firstRoom
-            ? WELCOME_AGENT_NAMES.map((name) => ({ name, roomId: firstRoom }))
-            : []),
-          { name: RECEPTIONIST_NAME, roomId: LOBBY_ROOM_ID },
-        ],
-        apps: appRegistry.list().length,
-        tasks,
-      };
-    },
-    statfs: seams.moveIn?.statfs ?? ((path) => statfsSync(path)),
-    audit: (operation, actor) =>
-      recordAudit({
-        actor,
-        operation,
-        targets: ["office"],
-        fields: [],
-      }),
-    box: () => {
-      let backupDir: string | null = null;
-      try {
-        backupDir = currentBackupDir();
-      } catch {
-        // No backup folder: nothing of it to delete at the swap.
-      }
-      const pub = buildPublicOrigin();
-      const cfg = loadServerConfig();
-      const external = cfg.externalAccess ?? cfg.publicOrigin !== null;
-      return {
-        loopbackOnly: cfg.networkBind === "loopback" || !external,
-        codeDir: PROJECT_ROOT,
-        backupDir,
-        officeUnit: officeOwnUnit(seams),
-        restartPolicy:
-          officeRestartPolicy(moveCgroupText(seams), moveUnitRunner(seams))
-            ?.restart ?? null,
-        publicOrigin: pub.source === "config" ? pub.origin : null,
-      };
-    },
-    // After the 202 is out.
-    requestRestart:
-      seams.moveIn?.requestRestart ??
-      (() => void setTimeout(restartOfficeProcess, 200)),
-    now: () => new Date(),
-    timing: { ...MOVE_IN_TIMING, ...seams.moveIn?.timing },
-    limits: { ...MOVE_IN_LIMITS, ...seams.moveIn?.limits },
-  });
-}
-function moveUnitRunner(seams: MoveSeams): UnitRunner {
-  return seams.runUnits ?? ((argv) => createSystemdHost().run(argv));
-}
-
-function moveCgroupText(seams: MoveSeams): string {
-  if (seams.cgroupText !== undefined) return seams.cgroupText;
-  try {
-    return readFileSync("/proc/self/cgroup", "utf8");
-  } catch {
-    return "";
-  }
-}
-
-/** This office's own user unit and its file (slice 2c-1): the new office's
- *  swap keeps it, and sets the old office's aside. null for a system unit
- *  or none. */
-function officeOwnUnit(seams: MoveSeams): MoveOfficeUnit | null {
-  const run = moveUnitRunner(seams);
-  const policy = officeRestartPolicy(moveCgroupText(seams), run);
-  if (!policy || policy.manager !== "user") return null;
-  const r = run([
-    "systemctl",
-    "--user",
-    "show",
-    "--property=FragmentPath",
-    "--value",
-    policy.unit,
-  ]);
-  const fragmentPath = r.code === 0 ? r.stdout.trim() : "";
-  return { name: policy.unit, fragmentPath: fragmentPath || null };
-}
-
-function buildOfficeMoveFrontDoor(seams: MoveSeams): OfficeMoveFrontDoor {
-  const runUnits: UnitRunner =
-    seams.runUnits ?? ((argv) => createSystemdHost().run(argv));
-  const cgroupText = (): string => {
-    if (seams.cgroupText !== undefined) return seams.cgroupText;
-    try {
-      return readFileSync("/proc/self/cgroup", "utf8");
-    } catch {
-      return "";
-    }
-  };
-  const home = seams.home ?? homedir();
-  const listUnits = (): AgentUnit[] =>
-    listAgentUnits(runUnits, {
-      home,
-      appPrefix: unitPrefixFor(AGENT_ROOT, AGENT_ROOT_IS_DEFAULT),
-      officeUnit: officeUnitFromCgroup(cgroupText()),
-      uid: process.getuid?.() ?? -1,
-    });
-  const restartPolicy = () => officeRestartPolicy(cgroupText(), runUnits);
-  const turnsInFlight = (): TurnInFlight[] =>
-    agentManager
-      .getManifest()
-      .filter((a) => a.inFlightTurn)
-      .map((a) => ({
-        agentId: a.id,
-        name: a.name,
-        roomName: a.roomName ?? null,
-      }));
-  // The host names the old office answers on: its public origin and the
-  // origin the code carries. Loopback names would match every local URL.
-  const hosts = (): string[] => {
-    const names = new Set<string>();
-    const add = (origin: string | undefined) => {
-      try {
-        if (origin) names.add(new URL(origin).hostname);
-      } catch {
-        // Not an origin.
-      }
-    };
-    add(buildPublicOrigin().origin);
-    add(readMoveState(STATE_ROOT, new Date()).current?.origin);
-    return [...names].filter(
-      (h) => h !== "localhost" && !/^127\./.test(h) && h !== "[::1]",
-    );
-  };
-  let backupDir: string | null = null;
-  try {
-    backupDir = currentBackupDir();
-  } catch {
-    // No backup folder: nothing of it to leave out.
-  }
-  // Slice 5b: the folders outside the home that the office's records name.
-  const outsideFolders = (): MoveOutsideFolders => {
-    const paths: string[] = [];
-    const add = (p: string | null | undefined) => {
-      if (typeof p === "string" && p) paths.push(resolveCwd(p));
-    };
-    const agents = agentManager.getAllAgents();
-    const history = loadAgentHistory();
-    for (const a of agents) add(a.cwd);
-    for (const h of Object.values(history)) add(h.cwd);
-    // A history-only agent by its last name; a strict read: a session the
-    // office cannot read fails the check, with the agent's name.
-    const named = new Map(agents.map((a) => [a.id, a.name]));
-    for (const [id, h] of Object.entries(history))
-      if (!named.has(id)) named.set(id, h.name || id);
-    for (const cwd of readSessionCwds(
-      [...named].map(([id, name]) => ({ id, name })),
-    ))
-      add(cwd);
-    for (const room of agentManager.getRooms()) add(room.cwd);
-    for (const app of appRegistry.list()) {
-      add(app.cwd);
-      add(app.dataDir);
-    }
-    for (const job of cronjobManager.listCronjobs()) add(job.cwd);
-    return collectMoveOutsideFolders({
-      paths,
-      home,
-      stateRoot: STATE_ROOT,
-      codeDir: PROJECT_ROOT,
-      backupDir,
-      uid: process.getuid?.() ?? -1,
-    });
-  };
-  // Slice 5c-1: the members with their own OS user, checked through their
-  // runners. The live pass walks the ready ones of the last check (the
-  // preflight runs before it, and again after it).
-  let lastReadyMembers: MoveMember[] = [];
-  const moveMembers = async (): Promise<MoveMembersCheck> => {
-    const check = await moveMembersCheck({
-      stateRoot: STATE_ROOT,
-      officeHome: home,
-      appPrefix: unitPrefixFor(AGENT_ROOT, AGENT_ROOT_IS_DEFAULT),
-      nameOf: (id) => getUserById(id)?.name ?? null,
-    });
-    lastReadyMembers = "broken" in check ? [] : check.ready;
-    return check;
-  };
-  const preflight = createMovePreflightJobs({
-    home,
-    hosts,
-    apps: () =>
-      appRegistry.list().map((a) => ({ name: a.name, folder: a.cwd })),
-    turnsInFlight,
-    listUnits,
-    restartPolicy,
-    memberOsUsers: moveMemberOsUsers,
-    moveMembers,
-    outsideFolders,
-    exec: seams.exec ?? spawnPreflightExec,
-    osUser: userInfo().username,
-    aptHistoryPath: seams.aptHistoryPath ?? "/var/log/apt/history.log",
-    now: () => Date.now(),
-  });
-  officeMovePreflights = preflight;
-  const version = getVersionInfo();
-  return createOfficeMoveFrontDoor({
-    // Slice 4: the live pass, while paired.
-    pull: createMovePull({
-      stateRoot: STATE_ROOT,
-      home,
-      codeDir: PROJECT_ROOT,
-      backupDir,
-      outside: () => outsideFolders().move,
-      members: () => lastReadyMembers,
-      memberSource: productionMemberHomeSource,
-      now: () => new Date(),
-    }),
-    stateRoot: STATE_ROOT,
-    ours: () => ({
-      release: version.release,
-      commit: version.commit,
-      homePath: home,
-      stateRoot: STATE_ROOT,
-      officeUnit: officeOwnUnit(seams),
-    }),
-    preflight,
-    turnsInFlight,
-    restartPolicy: () => restartPolicy()?.restart ?? null,
-    memberOsUsers: moveMemberOsUsers,
-    moveMembers,
-    stopMemberUnits: (member, units) =>
-      stopRecordedUnits(memberUnitRunner(member), units),
-    outsideFolders,
-    listUnits,
-    lockProcess: () => {
-      lockOfficeNow();
-      closeOfficeSockets();
-    },
-    audit: ({ operation, actor }) =>
-      recordAudit({ actor, operation, targets: ["office"], fields: [] }),
-    requestStop:
-      seams.requestStop ??
-      ((units) =>
-        requestStopForMove({
-          stopApps: () =>
-            stopAppsForLock(STATE_ROOT, lockdownApps(appSupervisor)),
-          stopUnits: () => stopRecordedUnits(runUnits, units),
-        })),
-    allow: (source) => allowMoveRedeemRequest(source.client, Date.now()),
-    now: () => new Date(),
-  });
-}
-
-/** The members with their own OS user, for the move's preflight and lock
- *  (slice 3), read from the disk now. */
-function moveMemberOsUsers(): MovePreflightResult["memberOsUsers"] {
-  return memberOsUsersForMove(
-    STATE_ROOT,
-    (id) => getUserById(id)?.name ?? null,
-  );
-}
-
-/** The first normal boot after a move ended without moving (task 78733adf):
- *  a cancel by code, or a lockdown that won and was unlocked. Audits the
- *  cancel and puts the agent-made units back. The apps come back through the
- *  lock's apps record (restartAppsAfterLock). */
-function finishMoveAtBoot(seams: MoveSeams): void {
-  const cancelled = readMoveCancelled(STATE_ROOT);
-  if (cancelled) {
-    rmSync(join(STATE_ROOT, MOVE_STATE_FILE), { force: true });
-    recordAudit({
-      actor: { ...MOVE_AUDIT_ACTOR, name: "Move code" },
-      operation: "office.cancelMove",
-      targets: ["office"],
-      fields: [],
-    });
-    clearMoveCancelled(STATE_ROOT);
-  }
-  if (readMoveState(STATE_ROOT, new Date()).current?.state === "move") return;
-  sweepMovedHomesAtBoot();
-  const runUnits: UnitRunner =
-    seams.runUnits ?? ((argv) => createSystemdHost().run(argv));
-  // The first boot after a move-in (slice 2c-1): the unit files came with
-  // the old office's home, so systemd reads them before the restore.
-  const movedIn = readMovedIn(STATE_ROOT);
-  if (movedIn && movedIn.report.units === null) {
-    const r = runUnits(["systemctl", "--user", "daemon-reload"]);
-    if (r.code !== 0)
-      console.error(
-        `[move-in] systemctl daemon-reload failed: ${r.stderr.trim() || `exit ${r.code}`}`,
-      );
-  }
-  const { restored, failed } = restoreUnitsAfterMove(STATE_ROOT, runUnits);
-  if (movedIn) finishMoveInAtBoot(movedIn.report, { restored, failed });
-  if (restored.length > 0)
-    console.log(
-      `[move] put back the units the move stopped: ${restored.join(", ")}`,
-    );
-  for (const f of failed)
-    console.error(`[move] could not put back the unit ${f.name}: ${f.reason}`);
-}
-
-/** Slice 5c-2: the moved home of a member who is no longer movedIn goes (a
- *  crash between her go-on's record write and the delete). Not while the
- *  record cannot be read: then no one counts as movedIn. */
-function sweepMovedHomesAtBoot(): void {
-  try {
-    const read = memberOsUserRecordsForMove(STATE_ROOT, () => null);
-    if ("broken" in read) return;
-    const movedIn = new Set(
-      read.members.filter((m) => m.movedIn).map((m) => m.userId),
-    );
-    const removed = sweepMovedHomes(STATE_ROOT, (id) => movedIn.has(id));
-    if (removed.length > 0)
-      console.log(
-        `[move-in] removed the moved homes that were placed already: ${removed.join(", ")}`,
-      );
-  } catch (err) {
-    console.error("[move-in] could not check the moved homes:", err);
-  }
-}
-
-/** Slice 5c-1: a member's units that a move stopped come back at her
- *  runner's first connect after a normal boot (a cancel, a lockdown that
- *  won and was unlocked). Not for a member who came with a move: the
- *  enable command's go-on places her home, then restores her units
- *  (slice 5c-2). */
-function restoreMemberUnitsAtConnect(userId: string): void {
-  try {
-    if (!existsSync(join(STATE_ROOT, MOVE_MEMBER_UNITS_FILE))) return;
-    if (!readMemberUnitsRecord(STATE_ROOT).some((r) => r.userId === userId))
-      return;
-    if (officeLockedNow()) return;
-    if (readMoveState(STATE_ROOT, new Date()).current?.state === "move") return;
-    const state = memberOsUserState(userId);
-    if (state.kind !== "isolated" || state.movedIn) return;
-    const home = passwdEntry(state.osUser.name);
-    if (!home || home.uid !== state.osUser.uid) return;
-    const result = restoreMemberUnits(
-      STATE_ROOT,
-      userId,
-      memberUnitRunner({
-        osUser: state.osUser.name,
-        uid: state.osUser.uid,
-        home: home.home,
-      }),
-    );
-    if (!result) return;
-    if (result.restored.length > 0)
-      console.log(
-        `[move] put back the units of ${userId} the move stopped: ${result.restored.join(", ")}`,
-      );
-    for (const f of result.failed)
-      console.error(
-        `[move] could not put back the unit ${f.name} of ${userId}: ${f.reason}`,
-      );
-  } catch (err) {
-    console.error(`[move] could not put back the units of ${userId}:`, err);
-  }
-}
-
-/** The first normal boot after a move-in: the report gets the units the
- *  boot put back, and the audit row is written once. */
-function finishMoveInAtBoot(
-  report: MoveInReport,
-  units: { restored: string[]; failed: { name: string; reason: string }[] },
-): void {
-  const next: MoveInReport = { ...report, units: report.units ?? units };
-  if (!next.audited) {
-    try {
-      recordAudit({
-        actor: report.by,
-        operation: "office.moveInSwapped",
-        targets: ["office"],
-        fields: [],
-      });
-      next.audited = true;
-    } catch (err) {
-      console.error("[move-in] could not write the audit row:", err);
-    }
-  }
-  if (next.units === report.units && next.audited === report.audited) return;
-  writeMovedInReport(STATE_ROOT, next);
-  // The move-in read the state at its build.
-  currentMoveIn().recoverAtBoot();
-}
-
-// The public webhook route's state (counters, limits, delivery logs). Built
-// per boot in startServer, before the listener.
-let webhookIngress: WebhookIngress | null = null;
-function currentWebhookIngress(): WebhookIngress {
-  if (!webhookIngress) throw new Error("webhook ingress is not built yet");
-  return webhookIngress;
-}
-
-// The office's readers for server/identity/target-reach.ts.
-const targetReachDeps: TargetReachDeps = {
-  userById: (userId) => getUserById(userId) ?? null,
-  agentRoomId: (agentId) => agentManager.getAgent(agentId)?.roomId ?? null,
-  inAccessibleRooms: (user, roomId) => inAccessibleRooms(user, roomId),
-  guardDeps: () => buildLiveGuardDeps(),
-};
-
-// A webhook's agent target: the hook OWNER (not the calling agent) must reach
-// the agent's room, as messageTargetAgentId requires for apps, and an owner
-// with a permission pack must fit the agent (the messaging rule). Checked when
-// the target is set and again on each dispatch, with the live pack.
-function webhookAgentReachable(
-  userId: string | null,
-  agentId: string,
-): "ok" | "invalid_id" | "unavailable" | PolicyFailure {
-  return ownerReachesAgent(userId, agentId, targetReachDeps);
-}
+// The webhook targets' reach (server/office-webhooks.ts).
+const { targetReachDeps, webhookAgentReachable, webhookCronjobRunnable } =
+  createOfficeWebhooks({ inAccessibleRooms, buildLiveGuardDeps });
 
 // A fire of a schedule with an agent target (task a0c26f59): the prompt goes
 // to the agent as a message from the schedule. The job OWNER must still reach
@@ -2473,21 +1823,6 @@ async function deliverCronjobToAgent(
       error: result.error,
     }),
   };
-}
-
-// A webhook's cronjob target: the hook OWNER must still exist and own the
-// cronjob or be an office owner. Checked when the target is set and again on
-// each dispatch. The existence check is the fix for an office that deleted a
-// member before their hooks passed to the heir (task 438900d2): their hook and
-// schedule still name the same deleted id.
-function webhookCronjobRunnable(
-  userId: string | null,
-  cronjobId: string,
-): "ok" | "missing" | "forbidden" | PolicyFailure {
-  return ownerMayRunCronjob(userId, cronjobId, {
-    userById: (id) => getUserById(id) ?? null,
-    listCronjobs: () => cronjobManager.listCronjobs(),
-  });
 }
 
 // Centralized Idempotency-Key cache. Process-global; reset per boot in
@@ -2574,22 +1909,6 @@ const MCP_OAUTH_TICK_MS = 60_000;
 // Watchers close on closeFile (DELETE) or WS disconnect (swept by connectionId).
 const editorWatchers = new Map<string, Map<string, FileWatcher>>();
 
-// Each app's title and icons, for its short-link page and its manifest
-// (task ac70b38c): one cache, so both read the same entry.
-const widgetMetadataCache = createWidgetMetadataCache();
-function appWidgetMetadata(app: AppRecord): Promise<WidgetMetadata> {
-  return widgetMetadataCache.get(
-    {
-      app,
-      host: new URL(appPublicUrl(app.hostLabel, appHostDomain())!).host,
-      apps: appRegistry.list(),
-      supervisor: appSupervisor,
-      proxySecret: () => productionAppProxySecret(app),
-    },
-    appRegistrationGeneration(app),
-  );
-}
-
 // The HTTP and WebSocket front door (server/office-front-door.ts). Created
 // here, right after the last const it reads; startServer calls buildServer.
 const { buildServer } = createFrontDoor({
@@ -2668,71 +1987,13 @@ function emitInvitesList(): void {
   reconcileSignInLinkPages(askStore);
 }
 
-// The removed members, to every owner (task 321e7b8e).
-function emitRemovedMembers(): void {
-  liveEmit("removed_members", {
-    members: listRemovedMembers().map(removedMemberWire),
-  });
-}
-
-// A removed member is deleted for good (Delete now, or 30 days passed): the
-// archive, any live connection file a restore cut short left, and their
-// provider homes with their conversations (task 548d607b).
-function purgeRemovedMember(userId: string): void {
-  dropRemovedMember(userId);
-  if (getUserById(userId)) return;
-  const sources = createMcpServerSources();
-  sources.secrets.removeMember(userId);
-  sources.servers.removeMember(userId);
-  removeManagedUserEnv(userId);
-  removePersonalProviderHomes(userId);
-  // Their copy in their own OS user's agent space goes through their runner.
-  if (hasMemberOsUser(userId))
-    void purgeMemberAgentSpace(userId, hostFor(userId));
-  // Their agents' uploads and screenshots in their share.
-  const share = memberShareOf(userId);
-  if (share)
-    try {
-      removeMemberShareFiles(share);
-    } catch (error) {
-      console.error(
-        `[members] ${userId}: cannot remove the share files: ${(error as Error).message}`,
-      );
-    }
-}
-
-// Boot and the minute sweep: the members removed 30 days ago or more go.
-// How many went.
-function purgeExpiredMembers(): number {
-  const purged = purgeExpiredRemovedMembers(Date.now());
-  for (const id of purged) purgeRemovedMember(id);
-  if (purged.length > 0) emitRemovedMembers();
-  return purged.length;
-}
-
-// Boot: the live record wins (an unfinished removal or a finished restore),
-// then the expired members go. Never blocks the boot.
-function settleRemovedMembers(): void {
-  try {
-    reconcileRemovedMembers(listUsers().map((user) => user.id));
-    purgeExpiredMembers();
-  } catch (err) {
-    console.error("[users] removed members were not settled:", err);
-  }
-  // The provider homes of ids that are neither live nor removed (members
-  // removed before Removed members existed). Never on a users.json that
-  // lists no owner: an unreadable one loads as empty. An unreadable
-  // removed-members.json throws, and nothing goes.
-  try {
-    if (hasOwner())
-      sweepPersonalProviderHomes([
-        ...listUsers().map((user) => user.id),
-        ...listRemovedMembers().map((member) => member.user.id),
-      ]);
-  } catch (err) {
-    console.error("[users] old provider homes were not swept:", err);
-  }
-}
+// The removed members (server/office-removed-members.ts).
+const {
+  emitRemovedMembers,
+  purgeRemovedMember,
+  purgeExpiredMembers,
+  settleRemovedMembers,
+} = createRemovedMembers({ liveEmit });
 
 // Scoped session list for a user: owner sees ALL active sessions; a member sees
 // only their own by stable, rename-safe userId. Same record-role rationale as
@@ -3465,267 +2726,8 @@ function migrateOwnersToRuleBasedAccess(): void {
   }
 }
 
-// The apps of an isolated member whose runner is not connected wait: the
-// reconcile passes skip them, with one line per member, and run for them at
-// their runner's connect (reconcileMemberApps).
-function appOwnerReachable(app: AppRecord): boolean {
-  if (appSupervisor.ownerReady(app.userId)) return true;
-  if (app.userId && !appsWaitLogged.has(app.userId)) {
-    appsWaitLogged.add(app.userId);
-    console.log(
-      `[apps] the apps of ${getUserById(app.userId)?.name ?? app.userId} wait for their runner to connect`,
-    );
-  }
-  return false;
-}
-const appsWaitLogged = new Set<string>();
-let stopMemberAppReconcile: (() => void) | null = null;
 let stopMemberUnitsRestore: (() => void) | null = null;
 let stopMemberOsUserAsks: (() => void) | null = null;
-
-// A member's runner connected: their apps get the boot passes now. The
-// starts come last, after their tokens, URLs and secrets. Nothing while the
-// process is locked (the lockdown route's gap before the stop): no app
-// starts, and the unlock still finds the names it needs.
-function reconcileMemberApps(userId: string): void {
-  if (officeLockedNow()) return;
-  if (appHostingUnsupported() !== null) return;
-  appsWaitLogged.delete(userId);
-  appSupervisor.forget(userId);
-  const theirs = (app: AppRecord) => app.userId === userId;
-  if (!appRegistry.list().some(theirs)) return;
-  const noUnit = appsWithoutUnitAtBoot(theirs);
-  const failedApps = reconcileAppLaunchersAtBoot(theirs);
-  reconcileAppTokensAtBoot(theirs);
-  reconcileAppUrlsAtBoot(theirs);
-  appSecrets.syncNow({ boot: true });
-  stopAppsThatMayNotRun(theirs);
-  restartAppsWithLostLaunchers(failedApps);
-  startWantedAppsAtBoot(noUnit);
-  startAppsAfterLock((name) => appRegistry.get(name)?.userId === userId);
-  seedAppRunIntent(theirs);
-}
-
-// Starts the apps a lock stopped (restartAppsAfterLock) whose owner is
-// `reachable`; the others wait for a later call.
-function startAppsAfterLock(reachable: (name: string) => boolean): void {
-  try {
-    const started = restartAppsAfterLock(
-      STATE_ROOT,
-      lockdownApps(appSupervisor),
-      (name) => {
-        const app = appRegistry.get(name);
-        if (!app) return appsMayRunFor(undefined);
-        // A failure keeps the app waiting; false would drop it for good.
-        const mayRun = appMayRun(app);
-        return typeof mayRun === "boolean" ? mayRun : "unknown";
-      },
-      reachable,
-    );
-    if (started.length > 0)
-      console.log(
-        `[lockdown] started the apps the lock stopped: ${started.join(", ")}`,
-      );
-  } catch (err) {
-    console.error("[lockdown] could not start the apps the lock stopped:", err);
-  }
-}
-
-// Writes every app's launcher and unit again from its record.
-function regenerateAppsAfterMoveIn(): void {
-  for (const app of appRegistry.list().filter(appOwnerReachable)) {
-    try {
-      appSupervisor.regenerate(app);
-    } catch (err) {
-      console.error(
-        `[move-in] could not write the unit of the app ${app.name} again:`,
-        err,
-      );
-    }
-  }
-}
-
-// One-time-per-boot launcher pass (server/app-launcher-reconcile.ts): every
-// app's launcher is written again when it is missing or differs from its
-// record, before the token pass can restart an app onto it. Returns the
-// apps that failed because their launcher was missing;
-// restartAppsWithLostLaunchers starts them after the other passes.
-// ADVISORY: never throws.
-function reconcileAppLaunchersAtBoot(
-  only: (app: AppRecord) => boolean = appOwnerReachable,
-): string[] {
-  try {
-    const report = reconcileAppLaunchers({
-      list: () => appRegistry.list(),
-      skip: (app) => !only(app),
-      ensureLauncher: (record) => appSupervisor.ensureLauncher(record),
-      states: (names) => appSupervisor.states(names),
-    });
-    if (report.written.length + report.failed.length > 0)
-      console.log(
-        `[app-launchers] boot: ${report.written.length} launcher(s) written, ${report.failed.length} failed`,
-      );
-    return report.toRestart;
-  } catch (err) {
-    console.error("[app-launchers] boot reconciliation failed:", err);
-    return [];
-  }
-}
-
-// The second half of the launcher pass, after the token, URL and secrets
-// passes: the apps that failed with no launcher start again, unless the
-// office is locked or the app may not run.
-function restartAppsWithLostLaunchers(names: readonly string[]): void {
-  if (names.length === 0) return;
-  const report = restartFailedApps(names, {
-    locked: () => officeLockedNow(),
-    mayRun: (name) => {
-      const app = appRegistry.get(name);
-      return !!app && !appOwnerGone(app.userId) && appMayRun(app) === true;
-    },
-    restart: (name) => {
-      appSupervisor.restart(name);
-      appProcessStarted(name);
-    },
-  });
-  console.log(
-    `[app-launchers] boot: ${report.restarted.length} app(s) restarted, ${report.skipped.length} skipped, ${report.failed.length} failed`,
-  );
-}
-
-// Before any boot pass writes a unit: the apps with no unit on their host,
-// as after a restore onto a new box (server/app-run-intent.ts). ADVISORY.
-function appsWithoutUnitAtBoot(
-  only: (app: AppRecord) => boolean = appOwnerReachable,
-): string[] {
-  try {
-    return appsWithoutUnit({
-      list: () => appRegistry.list(),
-      skip: (app) => !only(app),
-      readUnitFile: (name) => appSupervisor.readUnitFile(name),
-    });
-  } catch (err) {
-    console.error("[apps] boot: the app units could not be listed:", err);
-    return [];
-  }
-}
-
-// After the launcher, token, URL and secrets passes: the apps that had no
-// unit and whose record says they should run are installed (written,
-// enabled, started), unless the office is locked or the app may not run.
-function startWantedAppsAtBoot(names: readonly string[]): void {
-  if (names.length === 0) return;
-  const report = startWantedApps(names, {
-    locked: () => officeLockedNow(),
-    get: (name) => appRegistry.get(name),
-    mayRun: (app) => !appOwnerGone(app.userId) && appMayRun(app) === true,
-    install: (app) => {
-      appSupervisor.install(app);
-      appProcessStarted(app.name);
-    },
-  });
-  if (report.started.length + report.failed.length > 0)
-    console.log(
-      `[apps] boot: ${report.started.length} app(s) with no unit started, ${report.skipped.length} skipped, ${report.failed.length} failed`,
-    );
-}
-
-// Records written before the run intent existed get one from the app's
-// state. After startAppsAfterLock, so an app a lock stopped reads running.
-// ADVISORY.
-function seedAppRunIntent(
-  only: (app: AppRecord) => boolean = appOwnerReachable,
-): void {
-  try {
-    const report = seedRunIntent({
-      list: () => appRegistry.list(),
-      skip: (app) => !only(app),
-      locked: () => officeLockedNow(),
-      states: (names) => appSupervisor.states(names),
-      setShouldRun: (name, value) => {
-        appRegistry.update(name, { shouldRun: value });
-      },
-    });
-    if (report.seeded.length > 0)
-      console.log(
-        `[apps] boot: run intent recorded for ${report.seeded.length} app(s)`,
-      );
-  } catch (err) {
-    console.error("[apps] boot: the run intent could not be recorded:", err);
-  }
-}
-
-// One-time-per-boot convergence of app tokens (server/app-token-reconcile.ts):
-// every registered app ends up with a token whose hash and environment file
-// agree, and hashes for apps that no longer exist are dropped. Nothing is
-// started, stopped or restarted - a running app picks its token up on its next
-// restart.
-//
-// ADVISORY: a failure here must never stop the office from booting, so the
-// whole pass is caught. It is also the reason an app registered before tokens
-// existed converges without anyone doing anything by hand.
-// `only`: the apps to check (an isolated member's, at their runner's
-// connect); the others stay live.
-function reconcileAppTokensAtBoot(
-  only: (app: AppRecord) => boolean = appOwnerReachable,
-): void {
-  try {
-    const report = reconcileAppTokens({
-      list: () => appRegistry.list(),
-      skip: (app) => !only(app),
-      tokens: appTokens,
-      readToken: (name) => appSupervisor.readToken(name),
-      removeToken: (name) => appSupervisor.removeToken(name),
-      reloadUnits: (names) => appSupervisor.reloadUnits(names),
-      unitInjectsToken: (name) => appSupervisor.unitInjectsToken(name),
-      provisionToken: (name, raw) => appSupervisor.provisionToken(name, raw),
-      regenerate: (record) => appSupervisor.regenerate(record),
-      states: (names) => appSupervisor.states(names),
-      restart: (name) => appSupervisor.restart(name),
-    });
-    const touched =
-      report.provisioned.length + report.rewired.length + report.pruned.length;
-    if (touched > 0) {
-      console.log(
-        `[app-tokens] boot: provisioned ${report.provisioned.length}, rewired ${report.rewired.length}, restarted ${report.restarted.length}, restart failed ${report.restartFailed.length}, pruned ${report.pruned.length}`,
-      );
-    }
-  } catch (err) {
-    console.error("[app-tokens] boot reconciliation failed:", err);
-  }
-}
-
-// One-time-per-boot convergence of app URLs (server/app-url-reconcile.ts):
-// every app's unit declares the address the office would give it today, and
-// apps that were running are restarted once onto it. Runs AFTER the token pass,
-// which may write a unit for an app that had none - a unit that pass creates is
-// already current, so this one has nothing to do for it.
-//
-// ADVISORY, for the same reason as the token pass: a failure here must never
-// stop the office from booting.
-function reconcileAppUrlsAtBoot(
-  only: (app: AppRecord) => boolean = appOwnerReachable,
-): void {
-  try {
-    const report = reconcileAppUrls({
-      list: () => appRegistry.list().filter(only),
-      expectedUrl: (app) => appPublicUrl(app.hostLabel, appHostDomain()),
-      readUnitFile: (name) => appSupervisor.readUnitFile(name),
-      restoreUnitFile: (name, contents) =>
-        appSupervisor.restoreUnitFile(name, contents),
-      regenerate: (record) => appSupervisor.regenerate(record),
-      states: (names) => appSupervisor.states(names),
-      restart: (name) => appSupervisor.restart(name),
-    });
-    if (report.converged.length + report.failed.length > 0) {
-      console.log(
-        `[app-urls] boot: ${report.converged.length} unit(s) updated, ${report.restarted.length} restarted, ${report.failed.length} failed`,
-      );
-    }
-  } catch (err) {
-    console.error("[app-urls] boot reconciliation failed:", err);
-  }
-}
 
 // sessionHasFullRoomAccess / roomAllowedForSession only read session.userId,
 // so a minimal { userId } stands in for the full SessionLookup. The cast is
@@ -4077,56 +3079,6 @@ function enqueueFailure(result: Extract<EnqueueResult, { ok: false }>): {
 // The office's conversation-log tree, read-only. Built once: it holds no state
 // beyond the directory path, so every log read shares it.
 const officeLogSource = fileLogSource(join(STATE_ROOT, "logs"));
-
-// The token and its environment file, written together. A failure to write
-// the file takes the hash back, so an app either has a usable token or has
-// none - never a hash whose plaintext was lost, which is unrepairable (isomux
-// cannot reproduce a token it does not keep). Never throws.
-function provisionAppToken(record: AppRecord): boolean {
-  let minted: string;
-  try {
-    minted = appTokens.mint(record.name, record.userId);
-  } catch (err) {
-    console.error(`[apps] "${record.name}" got no token:`, err);
-    return false;
-  }
-  try {
-    appSupervisor.provisionToken(record.name, minted);
-    return true;
-  } catch (err) {
-    console.error(
-      `[apps] "${record.name}" token could not be delivered, revoking it:`,
-      err,
-    );
-    try {
-      appTokens.revoke(record.name);
-    } catch (revokeErr) {
-      console.error(
-        `[apps] "${record.name}" token could not be revoked either:`,
-        revokeErr,
-      );
-    }
-    return false;
-  }
-}
-
-// A Start or Restart writes a lost or stale launcher first (task 0f82b4eb).
-function ensureAppLauncher(name: string): void {
-  const record = appRegistry.get(name);
-  if (record) appSupervisor.ensureLauncher(record);
-}
-
-// Before a start or restart: an app whose host holds no token that matches
-// its hash (a move whose install failed after the mint, a lost file) gets a
-// new one first, so the process starts with a token that verifies. A host
-// that cannot be read throws, as the start would.
-function ensureAppToken(name: string): void {
-  const record = appRegistry.get(name);
-  if (!record) return;
-  const current = appSupervisor.readToken(name);
-  if (current !== null && appTokens.matches(name, current)) return;
-  provisionAppToken(record);
-}
 
 // Give a live agent a new manager (task 6a9deaba): the agent manager's core
 // mutation, then the apps, schedules and webhooks the agent made that its old
@@ -4579,19 +3531,12 @@ function buildExecutorDeps(
         return pub.source === "config" ? pub.origin : new URL(req.url).origin;
       },
       byName: lockdownByName,
-      clearPreflights: () => {
-        officeMovePreflights?.clear();
-        endOfficeMovePull();
-      },
+      clearPreflights: clearOfficeMovePairing,
       moveIn: currentMoveIn,
       now: () => new Date(),
     }),
   );
-  // Per boot: the harness boots several offices in one process.
-  officeMoveSeams = rescue.move ?? {};
-  officeMoveFrontDoor = null;
-  officeMovePreflights = null;
-  officeMoveIn = null;
+  resetOfficeMove(rescue.move ?? {});
   // A move-in whose job this process lost (a restart): failed, to run again.
   if (existsSync(join(STATE_ROOT, MOVE_IN_STATE_FILE)))
     currentMoveIn().recoverAtBoot();
@@ -7841,7 +6786,7 @@ function runBackgroundBoot(
   // Then records from before the run intent existed get one.
   if (appHostingUnsupported() === null) seedAppRunIntent();
   try {
-    finishMoveAtBoot(officeMoveSeams);
+    finishMoveAtBoot();
   } catch (err) {
     console.error("[move] could not finish the ended move:", err);
   }
@@ -8066,27 +7011,6 @@ export interface RescueSeams {
   spawnExportChild?: OfficeExportJobsDeps["spawnChild"];
   /** The folder exports/ goes in. Default: the backup folder. */
   exportBaseDir?: string;
-}
-
-export interface MoveSeams {
-  /** The office user's home. Production: homedir(). A test office whose
-   *  state root is a temp folder passes the folder that holds it. */
-  home?: string;
-  runUnits?: UnitRunner;
-  exec?: PreflightExec;
-  requestStop?: (units: AgentUnit[]) => void;
-  cgroupText?: string;
-  aptHistoryPath?: string;
-  /** The new office's side (slice 2b): the requests to the old office, the
-   *  free-space read, shorter waits. */
-  moveIn?: {
-    fetch?: MoveInDeps["fetch"];
-    statfs?: MoveInDeps["statfs"];
-    timing?: Partial<MoveInTiming>;
-    limits?: Partial<MoveInLimits>;
-    /** Slice 2c-1: the restart after finish. */
-    requestRestart?: () => void;
-  };
 }
 
 export interface StartServerOpts {
@@ -8479,48 +7403,7 @@ export async function startServer(
   if (appsOff !== null) {
     console.log(`[apps] app hosting is off: ${appsOff}`);
   } else {
-    // First, before any pass below writes a unit: the apps with none (a
-    // restore onto a new box). The ones meant to run start at the end.
-    const noUnit = step("appsWithoutUnitAtBoot", appsWithoutUnitAtBoot);
-    // The first boot after a move-in (slice 2c-1): the app units came with
-    // the old office's home and name its machine (the app's address, PATH).
-    if (
-      step("readMovedIn", () => readMovedIn(STATE_ROOT))?.report.units === null
-    )
-      step("regenerateAppsAfterMoveIn", regenerateAppsAfterMoveIn);
-    // A restore from backup has no launchers (backup-exclusions.ts): they
-    // are written before the token pass restarts anything.
-    const failedApps = step("reconcileAppLaunchersAtBoot", () =>
-      reconcileAppLaunchersAtBoot(),
-    );
-    step("reconcileAppTokensAtBoot", () => reconcileAppTokensAtBoot());
-    // Then their addresses, on the units the pass above may just have written.
-    step("reconcileAppUrlsAtBoot", () => reconcileAppUrlsAtBoot());
-    // Then their vault secrets: a lost file is written again, and a unit
-    // written before app secrets existed gets its line.
-    await step("appSecrets.sync", () => appSecrets.sync({ boot: true }));
-    // Last: the apps that failed with no launcher start with their token,
-    // address and secrets in place.
-    step("restartAppsWithLostLaunchers", () =>
-      restartAppsWithLostLaunchers(failedApps),
-    );
-    // Then the apps that had no unit and were meant to run.
-    step("startWantedAppsAtBoot", () => startWantedAppsAtBoot(noUnit));
-    // A member's apps move with their OS user (member-app-move.ts).
-    step("setMemberAppMoveDeps", () =>
-      setMemberAppMoveDeps({
-        apps: () => appRegistry.list(),
-        supervisor: appSupervisor,
-        provisionToken: provisionAppToken,
-        revokeToken: (name) => appTokens.revoke(name),
-        syncSecrets: () => appSecrets.syncNow(),
-      }),
-    );
-    // One listener per server, also when a test boots several.
-    step("onMemberConnected(reconcileMemberApps)", () => {
-      stopMemberAppReconcile?.();
-      stopMemberAppReconcile = onMemberConnected(reconcileMemberApps);
-    });
+    await bootApps({ step, appSecrets });
   }
   // Slice 5c-1: a member's units that a move stopped (one listener per
   // server, also when a test boots several).
@@ -8538,32 +7421,12 @@ export async function startServer(
   step("webhookRegistry.syncOwnerNames", () =>
     webhookRegistry.syncOwnerNames((userId) => getUserById(userId)?.name),
   );
-  // Before the listener: the delivery logs load (and a crash's `pending` rows
-  // become retryable) before the first delivery can arrive.
-  const ingress = step("createWebhookIngress", () =>
-    createWebhookIngress({
-      registry: webhookRegistry,
-      now: opts.webhookNow,
-      agentReachableByUser: webhookAgentReachable,
-      prepareAgent: (agentId) => agentManager.prepareEnqueue(agentId),
-      // As sendAsApp: no steer, so a delivery never interrupts a turn.
-      enqueueToAgent: (agentId, sender, text) => {
-        const result = agentManager.enqueueMessage(agentId, { sender, text });
-        return result.ok ? { ok: true } : { ok: false, code: result.error };
-      },
-      cronjobRunnableByUser: webhookCronjobRunnable,
-      startCronjobRun: (cronjobId, webhook, block) => {
-        const run = cronjobManager.runCronjobFromWebhook(
-          cronjobId,
-          webhook,
-          block,
-        );
-        return run ? { runId: run.id } : null;
-      },
-    }),
-  );
-  webhookIngress = ingress;
-  step("webhookIngress.recover", () => ingress.recover());
+  startWebhookIngress({
+    step,
+    now: opts.webhookNow,
+    webhookAgentReachable,
+    webhookCronjobRunnable,
+  });
   enterpriseSeats = step("createEnterpriseSeats", () =>
     createEnterpriseSeats({
       stateRoot: STATE_ROOT,
@@ -8651,105 +7514,6 @@ async function startLockedOfficeFromBoot(): Promise<void> {
   keepStoppingLockedMemberApps();
 }
 
-// The swap-failed server binds as this office did when the owner finished
-// (swap.json), never by the state root: it may hold the old office's
-// settings by then.
-function startSwapFailedOfficeFromBoot(failure: {
-  step: string;
-  message: string;
-  loopbackOnly: boolean;
-}): void {
-  startSwapFailedOffice({
-    failure: { step: failure.step, message: failure.message },
-    port: PORT,
-    ...(failure.loopbackOnly ? { hostname: "127.0.0.1" } : {}),
-    // After the answer is out; the swap resumes at the next boot.
-    requestRestart: () => void setTimeout(restartOfficeProcess, 200),
-    now: () => new Date(),
-  });
-}
-
-// The MOVE-locked server binds where the locked office would.
-async function startMoveLockedOfficeFromBoot(): Promise<void> {
-  const cfg = loadServerConfig();
-  const external = cfg.externalAccess ?? cfg.publicOrigin !== null;
-  const loopback = cfg.networkBind === "loopback" || !external;
-  const now = () => new Date();
-  await startMoveLockedOffice({
-    stateRoot: STATE_ROOT,
-    ...movePullForBoot({
-      stateRoot: STATE_ROOT,
-      home: homedir(),
-      codeDir: PROJECT_ROOT,
-      backupDir: currentBackupDir(),
-      memberSource: productionMemberHomeSource,
-      now,
-    }),
-    port: PORT,
-    ...(loopback ? { hostname: "127.0.0.1" } : {}),
-    apps: lockedOfficeApps(),
-    runUnits: (argv) => createSystemdHost().run(argv),
-    // Restart=always starts the office again, now in a normal boot.
-    requestStop: restartOfficeProcess,
-    now,
-  });
-  keepStoppingLockedMemberApps();
-  stopMemberUnitsAgain(now());
-}
-
-/** Slice 5c-1: the MOVE-locked boot stops the members' recorded units again
- *  through their runners (a safety net, as for the office's units). A
- *  runner that does not answer is logged. */
-function stopMemberUnitsAgain(now: Date): void {
-  try {
-    const current = readMoveState(STATE_ROOT, now).current;
-    if (!current || (current.state !== "move" && current.state !== "moved"))
-      return;
-    const members = current.members ?? [];
-    for (const record of readMemberUnitsRecord(STATE_ROOT)) {
-      const member = members.find((m) => m.userId === record.userId);
-      if (member && record.units.length > 0)
-        stopRecordedUnits(memberUnitRunner(member), record.units);
-    }
-  } catch (err) {
-    console.error("[move] could not stop the members' units again:", err);
-  }
-}
-
-// The apps of a locked office: the office's own through its supervisor, an
-// isolated member's through their runner (locked-member-apps.ts).
-let lockedApps: LockdownApps | null = null;
-function lockedOfficeApps(): LockdownApps {
-  lockedApps ??= lockdownApps(
-    lockedAppSupervisor({
-      office: defaultAppSupervisor(process.platform),
-      owners: (names) => {
-        const wanted = new Set(names);
-        return new Map(
-          appRegistry
-            .list()
-            .filter((app) => wanted.has(app.name))
-            .map((app) => [app.name, app.userId]),
-        );
-      },
-      anyIsolated: anyMemberOsUser,
-      memberState: memberOsUserState,
-      socketPath: memberRunnerSocketPath,
-    }),
-  );
-  return lockedApps;
-}
-
-// A member's runner that did not answer at the locked boot is asked again
-// until their apps are stopped.
-function keepStoppingLockedMemberApps(): void {
-  if (!anyMemberOsUser()) return;
-  keepStoppingMemberApps({
-    apps: lockedOfficeApps(),
-    isMemberApp: (name) => hasMemberOsUser(appRegistry.get(name)?.userId),
-  });
-}
-
 /** The lock effects over this office's state, at the lockdown route's stop. */
 function applyOfficeLockEffects(): void {
   applyLockEffects({
@@ -8758,10 +7522,6 @@ function applyOfficeLockEffects(): void {
     exportBaseDir: lockExportBaseDir(),
     now: new Date(),
   });
-}
-
-function lockdownApps(supervisor: AppSupervisor): LockdownApps {
-  return lockdownAppsOver(supervisor, appRegistry);
 }
 
 function lockExportBaseDir(): string | null {

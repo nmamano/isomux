@@ -1,6 +1,7 @@
 // The office while it moves (task 78733adf). The boot gate in
-// server/isomux-office.ts starts this instead of the office when the move
-// state is "move" (server/office-move.ts moveBootMode). Like
+// server/isomux-office.ts starts this instead of the office, through
+// server/office-move-wiring.ts, when the move state is "move"
+// (server/office-move.ts moveBootMode). Like
 // server/locked-office.ts it imports nothing from server/isomux-office.ts or
 // server/office-managers.ts: no auth state, no agent, schedule, bridge or
 // provider key.

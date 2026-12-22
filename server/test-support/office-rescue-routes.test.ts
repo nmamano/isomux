@@ -37,7 +37,7 @@ import {
 } from "../lockdown.ts";
 import { EXPORTS_SUBDIR, type ExportChild } from "../office-export-jobs.ts";
 import type { AgentInfo } from "../../shared/types.ts";
-import type { MoveSeams } from "../isomux-office.ts";
+import type { MoveSeams } from "../office-move-wiring.ts";
 import { FakeBackend } from "./fake-backend.ts";
 import { getAgentTokenRaw } from "../identity/tokens.ts";
 import {

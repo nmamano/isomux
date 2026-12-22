@@ -22,7 +22,7 @@ def Laws.agent_within_ceiling(+i: C.Ident) -> Bool:
       True{}
 
 # W2. The app of a member with a pack runs only while the pack gives apps
-# write (isomux-office.ts appsMayRunFor): saving a pack without it stops
+# write (office-apps.ts appsMayRunFor): saving a pack without it stops
 # the member's apps (stopAppsThatMayNotRun), and a start refuses them.
 def Laws.app_may_run(+i: C.Ident) -> Bool:
   match i:

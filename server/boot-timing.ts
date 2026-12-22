@@ -49,6 +49,10 @@ export function bootStep<T>(
   return value;
 }
 
+// bootStep with its options bound, as startServer gives it to a boot function
+// of another module.
+export type BootStep = <T>(name: string, fn: () => T) => T;
+
 // One line with the time since the process started (performance.now()
 // counts from it), for a point of the boot that is not a step.
 export function bootMark(what: string, options: BootTimingOptions = {}): void {

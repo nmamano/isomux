@@ -15,7 +15,7 @@
 (* and guard.cedar, app-auth.ts (mint, redeem, validateAppSession,        *)
 (* invalidateAppRegistration), app-ws-relay.ts (recheck), the PATCH guard *)
 (* of routes/handlers/apps.ts, office-access-policy.ts canUserAccessApp,  *)
-(* isomux-office.ts appsMayRunFor and the agent and member steps that     *)
+(* office-apps.ts appsMayRunFor and the agent and member steps that       *)
 (* move apps (app-owner-move.ts, office-users-routes.ts delete). Each     *)
 (* action names what it copies.                                            *)
 (*                                                                         *)
@@ -603,7 +603,7 @@ PackOf(u) == IF u = M /\ role = "member" /\ memLive[M] THEN pack ELSE "none"
 RoomReach(u, r) == memLive[u] /\ (RoleOf(u) = "owner" \/ r \in grant[u])
 Priv(x) == x \in Agents /\ stop[x] = "privileged"
 
-\* isomux-office.ts appsMayRunFor: the app of a removed member (an owner id
+\* office-apps.ts appsMayRunFor: the app of a removed member (an owner id
 \* with no record) may not run (task cfcb76f8).
 GoneMayRun == Bug("unknownMayRun")
 MayRunFor(u) ==
@@ -722,7 +722,7 @@ Delete ==
 
 \* start (refuseAppThatMayNotRun) and stop. StartApp also stands for the
 \* boot start of an app whose record says it should run and that has no
-\* unit (startWantedAppsAtBoot, isomux-office.ts): its guard is the same
+\* unit (startWantedAppsAtBoot, office-apps.ts): its guard is the same
 \* appsMayRunFor, plus an owner with a member record.
 StartApp ==
     /\ Step /\ ex /\ ~running /\ MayRunFor(owner)

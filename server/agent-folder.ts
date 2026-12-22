@@ -53,9 +53,9 @@
 //     stateFolderRefusal(resolveCwd(job.cwd)), isomux-office.ts cron
 //     validateCwd dep and folderRefusal.
 //   - slice 3 (apps and units): routes/handlers/apps.ts validateCwd
-//     (register, edit), app-registry.ts cwd check, isomux-office.ts app
-//     stateFolderRefusal, the apps validateCwd dep and the agent units' home,
-//     app-supervisor.ts.
+//     (register, edit), app-registry.ts cwd check, office-apps.ts
+//     stateFolderRefusal, isomux-office.ts apps validateCwd dep and the agent
+//     units' home, app-supervisor.ts.
 //   - 2d (skills, the share and the hooks): skill-catalog.ts project folders
 //     and isomux-office.ts skill catalog home, discoverPluginSkills and
 //     discoverUserSkills at a member's spawn and restore, resolveSkillPrompt's

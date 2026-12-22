@@ -2,7 +2,7 @@
   "sources": [
     {
       "path": "shared/agent-access.ts",
-      "file": "c0d35d45d1d6eccad49b85204285e4625912451bddf2b9da4ae1941ef9dfcccd"
+      "file": "174943bc1a97619153a09f7ff6cf8142bee091358b2894263cb5335f8a88cd45"
     },
     {
       "path": "shared/api-token-limits.ts",
@@ -77,10 +77,20 @@
     {
       "path": "server/isomux-office.ts",
       "symbols": {
-        "afterMemberPackSaved": "4d16a6540d86de893e9c5ee27e5433cb8f33f2a69767bc8445e97d8202b36705",
+        "afterMemberPackSaved": "4d16a6540d86de893e9c5ee27e5433cb8f33f2a69767bc8445e97d8202b36705"
+      }
+    },
+    {
+      "path": "server/office-apps.ts",
+      "symbols": {
         "appsMayRunFor": "b93a579316d291192ed0cfad2d56dca765f9b85fdd92b6af53fdc295254d8314",
-        "stopAppsThatMayNotRun": "83a059ae18c43504f795c8586f66a661336b9f072c1bc33f6882101f4b4eec6a",
-        "webhookAgentReachable": "da54dd7004238035e1583c9610155ddc5f85fb0c25763c6fb685d7ec88ca72b2"
+        "stopAppsThatMayNotRun": "994f7a4c94f88a38bfed81011e28fddc6d18d0b2a7733a829a759b07988c8108"
+      }
+    },
+    {
+      "path": "server/office-webhooks.ts",
+      "symbols": {
+        "createOfficeWebhooks.webhookAgentReachable": "da54dd7004238035e1583c9610155ddc5f85fb0c25763c6fb685d7ec88ca72b2"
       }
     },
     {
@@ -117,7 +127,7 @@
       "path": "server/agent-manager.ts",
       "symbols": {
         "createAgentManager.sendMessage": "5f23867e190df5646c643ee5d6aa7be4d7eb88d28f9b7f6f6975c59cd4b8543a",
-        "createAgentManager.setAccess": "46314721fecf39b007ca6948ded18c36030d862525e24573491901c6417ba970",
+        "createAgentManager.setAccess": "ea9b635878470fbd4765f549b824d3e77c2fd6500dc60d3a1a4d68ac4f742eb2",
         "createAgentManager.setManager": "f6f81af486126998bf7a21608f44d6e44b88be4f24f46546bc74611d3afbf382",
         "createAgentManager.setPrivileged": "aa126b8010cf7c0d1a905fc379ba1308031870c972ca4ac6b3a2ff58043c7da5"
       }

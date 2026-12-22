@@ -1440,7 +1440,7 @@ def Core.may_chat(+i: Ident, +room: Nat) -> Bool:
     && Core.in_reach(i, room)
     && Core.own_room(i, room)
 
-# isomux-office.ts webhookAgentReachable: member m reaches agent t's room
+# office-webhooks.ts webhookAgentReachable: member m reaches agent t's room
 # and, with a pack, fits it.
 def Core.owner_reaches(+m: Member, +t: Target) -> Bool:
   Reach.has(Member.reach(m), Target.room(t)) && Core.fits_agent(User{m}, t)

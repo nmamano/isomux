@@ -276,7 +276,8 @@ describe("at her runner's connect", () => {
   // connect, and a record from before the run intent gets one there.
   // MUTANTS: reconcileMemberApps without the start (dies: no install); the
   // no-unit list read after the token pass (dies the same way); without the
-  // seed (dies: absent).
+  // seed (dies: absent); without the secrets sync (dies: alice-old's unit,
+  // from before app secrets, is not written again).
   it("starts her app meant to run that has no unit, and seeds her record with none", async () => {
     const o = await office();
     for (const name of ["alice-new", "alice-rest", "alice-old"]) {
@@ -302,7 +303,9 @@ describe("at her runner's connect", () => {
       supervisor.unitsInjectingSecrets.delete(name);
       supervisor.setRuntime(name, { state: "unknown", restartCount: 0 });
     }
-    // alice-old keeps its unit and runs; its record is from before.
+    // alice-old keeps its unit and runs; its record is from before, and its
+    // unit does not read the secrets file.
+    supervisor.unitsInjectingSecrets.delete("alice-old");
     const file = join(STATE_ROOT, "apps", "apps.json");
     const raw = JSON.parse(readFileSync(file, "utf8")) as {
       apps: { name: string; shouldRun?: boolean }[];
@@ -321,6 +324,9 @@ describe("at her runner's connect", () => {
     ).toEqual(["install:alice-new"]);
     expect(supervisor.unitFiles.has("alice-rest")).toBe(true);
     expect(appRegistry.get("alice-old")?.shouldRun).toBe(true);
+    expect(supervisor.calls.slice(before)).toContain(
+      "regenerateFiles:alice-old",
+    );
   });
 });
 
