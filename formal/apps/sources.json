@@ -13,7 +13,7 @@
     {
       "path": "server/routes/handlers/apps.ts",
       "symbols": {
-        "appsHandlers": "730b6b9f8568f5b57d37795b0049adb9f664843aa6f19e94682864f9f9f6d187",
+        "appsHandlers": "0810937fad3861de83f3ff8d8b4646c3ade0af60a7b8bc9b5ea302e4f30347ee",
         "appTargetRefusal": "64f865ad4a56cd61f3fa4e4de156cb65091511588ec49bb5810fd9f807b5ae4b"
       }
     },

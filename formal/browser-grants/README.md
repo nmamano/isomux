@@ -20,7 +20,7 @@ The conformance block at the top of the spec copies constants of the code: the g
 
 ## What the model holds
 
-- **World:** members, agents and their managers, which member reaches which agent (rooms), agents that exist, paired credentials per browser, and the member's Agents setting in the popup (My agents, members they pick, All agents; Open their own tabs).
+- **World:** members, agents and their managers, which member reaches which agent (rooms), agents that exist, paired credentials per browser, and the member's Agents setting in the popup (My agents, members they pick, All agents; Open their own tabs). The Apply of an ask changes the same setting from the office (`requestAccess`, `setAccessFromOffice`), only while it is the one the card showed: the same step, `SetAccess`. A change from the popup and one from the office can overlap at the storage write; what follows it (`sendAccess`, `covers`) reads the live setting.
 - **Chrome:** tabs and popups, per tab the grant whose attach holds its debugger, and `onDetach` events (a closed page, or a page whose target swapped: a PDF, an external protocol).
 - **Office:** per connection, its grants (`creating`, `offered`, `attached`, `recovering`, `released`), the last setting the extension sent, and pending commands. Agent clients attach (`assign`), send commands (`dispatch`), and close, retire or lose their agent's access (`cutActor`). A dispatch can wait on one command and then send another (`command()`).
 - **Extension:** per connection, its tabs (`offering`, `on`, `revoking`) with an attach in flight, their popups (set up, then `on`) and leaf, a debugger recovery, its resume list, and the detaches that a close leaves running. `holder()` keeps a tab to one office.
@@ -80,4 +80,4 @@ No finding is open.
 
 ## Not in the model
 
-CDP payloads, the office gate and office pages, the refusal of Chrome Web Store pages, dialogs, frames, draw leases (screencasts), share, mute, files and reload, the metadata check of the extension, the Playwright session's queue and fences (a fence only holds commands back), legacy scopes (`agent`, `all`, `office` from extensions before 0.6.0), and timing values. Expiry is one step with no clock: a grant's deadline can pass at any time. A popup chain is at most 3 popups deep (the code allows 8).
+CDP payloads, the office gate and office pages, the refusal of Chrome Web Store pages, dialogs, frames, draw leases (screencasts), share, mute, files and reload, the scans for password fields, the metadata check of the extension, the Playwright session's queue and fences (a fence only holds commands back), legacy scopes (`agent`, `all`, `office` from extensions before 0.6.0), and timing values. Expiry is one step with no clock: a grant's deadline can pass at any time. A popup chain is at most 3 popups deep (the code allows 8).

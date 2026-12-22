@@ -27,19 +27,20 @@
     {
       "path": "companion/office.ts",
       "symbols": {
-        "connect": "0a6c6caa79308569a2c11d921fed98c30170cb3d04249a4963d51000b310d374"
+        "connect": "a0213af0624299538d2033b36f26dd804809da7612fff51ac0eb9cedaf356b2c"
       }
     },
     {
       "path": "companion/main.ts",
       "symbols": {
-        "main": "4b35090d1be95c4dd4967fb92f479e64c00476a75bb5cbcce86190849f9e7116"
+        "main": "211c98a7a46132f24f8ba6afbe20b940ead2cdc4afbe690d92de17469a968279"
       }
     },
     {
       "path": "companion/core.ts",
       "symbols": {
-        "PROMPT_WAIT_MS": "73c8c432fbc3ffb6e52b68cf330fb3dbee27df2e00217f105c5bfa91e77002b1"
+        "PROMPT_WAIT_MS": "73c8c432fbc3ffb6e52b68cf330fb3dbee27df2e00217f105c5bfa91e77002b1",
+        "createCore": "3dc660b4a6923e5bf7722d93c64af096fb5f75a8f1c5a46a76f1c71141a80a71"
       }
     },
     {
@@ -55,7 +56,7 @@
     {
       "path": "companion/prompt.ts",
       "symbols": {
-        "createPrompt": "9642a7a7b95516d2f07d9e28436f2e35b6559e907d5bb7c396d592aea9311acb"
+        "createPrompt": "4b03d7a49c78ddeefcd2f057f69794c62285f60344222d963fe49a65785014bf"
       }
     },
     {
@@ -64,7 +65,7 @@
     },
     {
       "path": "server/computer-service.ts",
-      "file": "c828676ac4a9d6bbf224d68b5a2cb74991ed0c089f524422a75c57043a452d66"
+      "file": "771c11d4135c671453aec8e54927abf919251bf57c3a2ba47a3fd504c2683d88"
     },
     {
       "path": "server/device-pairing.ts",
@@ -73,6 +74,12 @@
     {
       "path": "server/computer-store.ts",
       "file": "41b5c89fb9ac2fba8ec54b7db4e1a9e11cc6bf37b7a233f090a063789455b950"
+    },
+    {
+      "path": "server/computer-prompts.ts",
+      "symbols": {
+        "createComputerPrompts": "e18928b07958adeabe7b258fbcfa53c01feca85e558d818b7dc68c892414ae29"
+      }
     }
   ]
 }

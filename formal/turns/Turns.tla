@@ -169,7 +169,10 @@ NoticeFor(cause) ==
     IF cause = "release" /\ Bug("memberCutCause") THEN "member" ELSE cause
 
 \* A cut of the running turn by `cause`: records the cut when a tool call
-\* was open, for the notice properties.
+\* was open, for the notice properties. A replacement reads it before the
+\* close (restartCut, ownToolCallOpen) and arms the settings notice
+\* (armSettingsNotice; restartWithNotice for an access change and for the
+\* watchdog's recoverStalled).
 Cut(cause) ==
     IF turn # "none" /\ tool
     THEN /\ notice' = NoticeFor(cause) /\ cutBy' = cause
@@ -722,7 +725,7 @@ ReplaceEnd ==
           /\ LET n == IF fresh THEN CHOOSE x \in FreshSids : TRUE ELSE s
                  q2 == IF drop /\ RequeueFor(s) THEN queue \cup unsaved ELSE queue
                  \* a settings edit takes the agent out of error and flushes
-                 \* (applyEdit); an access change keeps the error
+                 \* (editAgent); an access change keeps the error
                  st2 == IF state = "busy" /\ ~pending THEN "idle"
                         ELSE IF state = "error" /\ swap = "edit" THEN "idle"
                         ELSE state
@@ -754,7 +757,7 @@ ReplaceEnd ==
                    saves, dupWin, gapLost, badRelease, badTell, wrongBlame,
                    sentCancelled>>
 
-\* A member edits the model, effort or permissions ("edit": applyEdit takes
+\* A member edits the model, effort or permissions ("edit": editAgent takes
 \* an errored agent out of error and flushes), or changes the agent's
 \* access ("keep": applyPrivileged and applyAccess keep the error).
 Settings ==

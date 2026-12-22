@@ -2,7 +2,7 @@
   "sources": [
     {
       "path": "shared/agent-access.ts",
-      "file": "c94f8946172c5d8b3634c9a519e33a10f620cc4a6b1cd439a306b50099ffa06c"
+      "file": "c0d35d45d1d6eccad49b85204285e4625912451bddf2b9da4ae1941ef9dfcccd"
     },
     {
       "path": "shared/api-token-limits.ts",
@@ -36,7 +36,7 @@
     {
       "path": "server/identity/agent-fit.ts",
       "symbols": {
-        "AGENT_WRITE_FIT_TABLE": "808ff6ddb087e842512e214e53b173827d0768cdc41a7254632294c96e884b1e",
+        "AGENT_WRITE_FIT_TABLE": "2e515c0a75fc6687347a38c7ac0ba232e04c5f4f4c5eb40a85dfd83b4d99bf02",
         "FILE_FIT": "c31f591a4f45ff50052acb6c581ab43d563cdd9700897efd741e37beb74b85e7",
         "writesAsData": "5e9529ef0a963feec320089141e9776bc8ba5867d4c94839b29f33592eac0b65",
         "runMessageIsData": "126f859dcbc5440ed352c059bcca3b4c837e4aa1d3585c4eba11fcaedb680441",

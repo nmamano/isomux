@@ -4,8 +4,8 @@
       "path": "server/agent-manager.ts",
       "symbols": {
         "createAgentManager.abort": "475de4016ec7883e5a3028c3325018b818e83c34bf50e948925b7d6d242b8d1e",
-        "createAgentManager.applyAccess": "98581e80c882913d3e2e35e468a9b4dd58615ec3d689f45255a5f256c91a672d",
-        "createAgentManager.applyPrivileged": "998c64cf13c2c7ba390fb2073d1be6c8755b665404a0a800550d4b742fc7a71b",
+        "createAgentManager.applyAccess": "cf16724be2199f27b80defd78a451e0e2b4b269efa158d9c69ec2b1568292f9a",
+        "createAgentManager.applyPrivileged": "20912674ca9b7260bfdf2b8d1bd7e8ed37f6f693a7d1e026c8fd8a1d0c173cb0",
         "createAgentManager.beginTurn": "2e712a858b51bb4b3cb4c9e0e7962161ee42699dfb5329aed651b6988c232cbb",
         "createAgentManager.canDemote": "7e1c052beb418e8e8a01748826a70e63cd12582488014665a096498b5b60407a",
         "createAgentManager.canReleaseForEnv": "3974c00b9c84a740314786070ce0b3db4c6b384c00ee29618174a94b65deeac7",
@@ -25,9 +25,14 @@
         "createAgentManager.releaseForEnvNow": "1fd87c1d0b52b91d7cb35166384d96675281489537328bb5903309dd96b1192e",
         "createAgentManager.requestFlush": "a5ef68e495c6b1ef5a53a3180b044d08bcabf2f15c9d233723453d1b5da16190",
         "createAgentManager.resumeIdOrDrop": "1ab3eb33d71330683354a974ba77251a0a4f941b0f450bb62681c92df942353a",
-        "createAgentManager.sweepStuckFlushes": "65b990903c4727fc11aea0d3e11cbfde7de55d358082af303c2463e9114fcb12",
+        "createAgentManager.sweepStuckFlushes": "f54b1c60b34462bbd9124d910f06507cc28564aefa8efa70cf08e0f7d1f3485c",
         "createAgentManager.tryHotAbort": "a229e9d918b29f8b877657d38f0035230a2da96bf1a35c884b2611d8439c2561",
-        "createAgentManager.updateState": "2f2d9f163aff0515f0d0cdd07c49e552a2fa020d080c8e79bbc3b8f63651c203"
+        "createAgentManager.updateState": "2f2d9f163aff0515f0d0cdd07c49e552a2fa020d080c8e79bbc3b8f63651c203",
+        "createAgentManager.armSettingsNotice": "bf770bfde9c30aa2ee587b74f27055559468e40c70bb279cbd83cd4261b523f9",
+        "createAgentManager.editAgent": "a56081c847dd57c57dc56b0ddd819197a737497999103dcf413d6eb89d10368e",
+        "createAgentManager.recoverStalled": "618bd4d33f05d2fc9e30f18e6c4cf90309d09a5aa017544c92caaf17973092b1",
+        "createAgentManager.restartCut": "1e42c4971aa6274c963e7ed2d9a4428e44eec922f222cba8de76bc7578dec0fd",
+        "createAgentManager.restartWithNotice": "75466cdc21c172d77f3f05692db09d016307062ffdb090dd1db6e7b1bdc7d81c"
       }
     },
     {
@@ -59,7 +64,7 @@
     },
     {
       "path": "server/idle-release.ts",
-      "file": "fa1d27a4fcbe2a3e6679b257e8b94dbd0477cd2b0851069ccd0c8ed1275c44a2"
+      "file": "d2579f571ab2b3d38e17a3c1215db0e54fa68643f9658d8c0f922ba232e90fd2"
     },
     {
       "path": "server/restart-wake.ts",

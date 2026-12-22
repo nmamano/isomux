@@ -24,7 +24,7 @@
     },
     {
       "path": "shared/secret-hosts.ts",
-      "file": "76d71f20c1ac84098da924381cfe440ab6a9271795b6321d070c2cfe367a2348"
+      "file": "9ec7aeda0fb46812433e18557fe5521516fe072692fa56051ff76c39af6ace2a"
     },
     {
       "path": "server/routes/handlers/secrets.ts",

@@ -2,7 +2,7 @@
   "sources": [
     {
       "path": "shared/agent-access.ts",
-      "file": "c94f8946172c5d8b3634c9a519e33a10f620cc4a6b1cd439a306b50099ffa06c"
+      "file": "c0d35d45d1d6eccad49b85204285e4625912451bddf2b9da4ae1941ef9dfcccd"
     },
     {
       "path": "shared/api-token-limits.ts",
@@ -37,7 +37,7 @@
     {
       "path": "server/identity/agent-fit.ts",
       "symbols": {
-        "AGENT_WRITE_FIT_TABLE": "808ff6ddb087e842512e214e53b173827d0768cdc41a7254632294c96e884b1e",
+        "AGENT_WRITE_FIT_TABLE": "2e515c0a75fc6687347a38c7ac0ba232e04c5f4f4c5eb40a85dfd83b4d99bf02",
         "FILE_FIT": "c31f591a4f45ff50052acb6c581ab43d563cdd9700897efd741e37beb74b85e7",
         "writesAsData": "5e9529ef0a963feec320089141e9776bc8ba5867d4c94839b29f33592eac0b65",
         "runMessageIsData": "126f859dcbc5440ed352c059bcca3b4c837e4aa1d3585c4eba11fcaedb680441",
@@ -60,7 +60,7 @@
       "path": "server/identity/member-reach.ts",
       "symbols": {
         "MEMBER_REACH": "950320f55b61ca9ac5844623e9823d5ec33364a0dac9a1182f0d4f78352364d7",
-        "REACH_TABLE": "011858382658f44c2dfb3b09541baaa889244c41c7d64ba7857a827facb64dde",
+        "REACH_TABLE": "4d87322252bd2600a6c04da882db2b738b794757423339e28274ce670202c430",
         "WS_REACH": "304d4df3727df99e4daebaf1f32be361bb5fe270484e0afe002982becb26f66c",
         "reachRuleRefusal": "5dce77f1f3c52fc406a736fff0b4fc89e5db7c86a45a771ef3f094077db1d663",
         "memberReachRefusal": "144cd3dff7914dd232ab6a937230dc5897f1d65a09f445eeb1673c46d968c0d3",
@@ -98,7 +98,7 @@
     {
       "path": "server/users.ts",
       "symbols": {
-        "createMember": "a83409df3d37b864e13dc89f1dc27759244ebf863fb30ee9b622ed8a7fd8ce57"
+        "createMember": "99f987c19c606798eb1bac0896cb801ed6c54bebb2e854430e4666b02c9792fe"
       }
     },
     {

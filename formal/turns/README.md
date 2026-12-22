@@ -20,28 +20,28 @@ It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/
 
 Each action copies one function or branch of the server:
 
-| Action                                  | Copies                                                                                                       |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `Arrive`                                | `enqueueMessage`                                                                                             |
-| `Cancel`                                | `cancelQueued`                                                                                               |
-| `FlushWait`                             | `requestFlush`, `flushQueue` up to the batch, `resumeIdOrDrop`, `installSession`, `reconcileUnsavedDelivery` |
-| `FlushSend`                             | `runAgentTurn` before the send, `createTurnDeferred`                                                         |
-| `EngineAccept`                          | `runAgentTurn` when `session.send` resolves                                                                  |
-| `SendThrow`, `SendLost`                 | the catch of `runAgentTurn`, `ownedTurnFailure`                                                              |
-| `OfficeDrain`                           | `onSendAccepted` in `flushQueue`, `recordUnsavedDelivery`                                                    |
-| `FlushAwait`                            | the end of `flushQueue`                                                                                      |
-| `TurnComplete`                          | `clearUnsavedDeliveryOnTurnEnd`, `updateState`                                                               |
-| `TurnError`                             | `recoverQueueAfterFailedTurn` (scheduled)                                                                    |
-| `GoneFail`                              | `recoverGoneSession`, `dropUnresumableSession`                                                               |
-| `StreamEnds`                            | `consume` (the clean end of the stream)                                                                      |
-| `EngineOwnTurn`, `EngineOwnEnd`         | `engineBusy`, `engineTurnHoldsRelease`                                                                       |
-| `Release`                               | `canDemote`, `demoteToLazy`, `canReleaseForEnv`, `releaseForEnvNow`                                          |
-| `ReplaceStart`, `ReplaceEnd`            | `replaceWith`, `closeAndDrainSession`, `recoverRequeueInError`                                               |
-| `WatchIdle`, `WatchForced`, `WatchBusy` | `sweepStuckFlushes`                                                                                          |
-| `Stop`                                  | `abort`, `removeStoppedSend`                                                                                 |
-| `ConvChange`                            | `newConversation`                                                                                            |
-| `Recover`                               | `recoverQueueAfterFailedTurn`, `claimUnsavedRecovery`                                                        |
-| `Restart`                               | `restoreOrReviveAgent`, `requeueUnsavedDelivery`, `planRestartWakes`                                         |
+| Action                                  | Copies                                                                                                                                                                                                                                       |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Arrive`                                | `enqueueMessage`                                                                                                                                                                                                                             |
+| `Cancel`                                | `cancelQueued`                                                                                                                                                                                                                               |
+| `FlushWait`                             | `requestFlush`, `flushQueue` up to the batch, `resumeIdOrDrop`, `installSession`, `reconcileUnsavedDelivery`                                                                                                                                 |
+| `FlushSend`                             | `runAgentTurn` before the send, `createTurnDeferred`                                                                                                                                                                                         |
+| `EngineAccept`                          | `runAgentTurn` when `session.send` resolves                                                                                                                                                                                                  |
+| `SendThrow`, `SendLost`                 | the catch of `runAgentTurn`, `ownedTurnFailure`                                                                                                                                                                                              |
+| `OfficeDrain`                           | `onSendAccepted` in `flushQueue`, `recordUnsavedDelivery`                                                                                                                                                                                    |
+| `FlushAwait`                            | the end of `flushQueue`                                                                                                                                                                                                                      |
+| `TurnComplete`                          | `clearUnsavedDeliveryOnTurnEnd`, `updateState`                                                                                                                                                                                               |
+| `TurnError`                             | `recoverQueueAfterFailedTurn` (scheduled)                                                                                                                                                                                                    |
+| `GoneFail`                              | `recoverGoneSession`, `dropUnresumableSession`                                                                                                                                                                                               |
+| `StreamEnds`                            | `consume` (the clean end of the stream)                                                                                                                                                                                                      |
+| `EngineOwnTurn`, `EngineOwnEnd`         | `engineBusy`, `engineTurnHoldsRelease`                                                                                                                                                                                                       |
+| `Release`                               | `canDemote`, `demoteToLazy`, `canReleaseForEnv`, `releaseForEnvNow`                                                                                                                                                                          |
+| `ReplaceStart`, `ReplaceEnd`            | `replaceWith`, `closeAndDrainSession`, `recoverRequeueInError`; the settings edit is `editAgent`, an access change `applyPrivileged` and `applyAccess`; the cut and its notice are `restartCut`, `armSettingsNotice` and `restartWithNotice` |
+| `WatchIdle`, `WatchForced`, `WatchBusy` | `sweepStuckFlushes`; `WatchForced` and `WatchBusy` replace through `recoverStalled`                                                                                                                                                          |
+| `Stop`                                  | `abort`, `removeStoppedSend`                                                                                                                                                                                                                 |
+| `ConvChange`                            | `newConversation`                                                                                                                                                                                                                            |
+| `Recover`                               | `recoverQueueAfterFailedTurn`, `claimUnsavedRecovery`                                                                                                                                                                                        |
+| `Restart`                               | `restoreOrReviveAgent`, `requeueUnsavedDelivery`, `planRestartWakes`                                                                                                                                                                         |
 
 ### The models
 
@@ -122,6 +122,7 @@ A property that holds because a step is unreachable proves nothing. Each witness
 ## Left out
 
 - Steers (at tool boundaries and pushed), permission and pick flows, the automatic handoff, the last reply a handoff carries into the fresh chat, usage caps, limit resumes, the provider fallback and kill.
+- A hang of a turn the engine runs on its own, and the watchdog's busy arm on it: `Stall` and `WatchBusy` need an owned turn.
 - More than one agent, and the chat lines.
 - Time: the watchdog's ages, the idle and background hold times, the context-sample wait and the engine-turn grace. A step that waits for a timer may happen whenever its guard holds. The idle release's 6 h cap on an open tool call is not modelled: a busy desk state already holds the release.
 - A process that ends before it reports a session id: the model gives each process its id when it starts.

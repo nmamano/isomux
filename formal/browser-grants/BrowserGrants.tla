@@ -428,7 +428,9 @@ DeleteAgent(ag) ==
                    connOf, srv, ext, toExt, toSrv, resumable, cleanup, used, conts, bad>>
 
 \* copies: browser-extension/background.ts#setAccess
-\* The member changes the Agents setting. The extension sends it, and ends
+\* The member changes the Agents setting, in the popup or with the Apply of
+\* an ask (setAccessFromOffice: only while the setting is the one the card
+\* showed, so it takes a subset of these steps). The extension sends it, and ends
 \* the opened tabs it no longer covers (covers: openTabs is off). Ends at
 \* the storage write's await; the revoke of each tab is its own run.
 SetAccess(b, acc) ==

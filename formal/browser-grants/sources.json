@@ -15,8 +15,9 @@
         "requestOffer": "c5eda34a9da5da54c9c45c08661fb18153cbccfc261e4ca95caa97021da37028",
         "resumeOffer": "c350dfefa61f182b7fae99f05567e764dbcef66fedddb64c7a0f5f455737f1e1",
         "retireDebugger": "fec44bba86342bfd6dcfd135c908b608c247ee6125fb98508657258b0548f73e",
-        "setAccess": "c9dc84d4f31c5254d2fd2d3a98f59a577b909dc05f7ecd2ba8494d55669760cf",
-        "uiCommand": "24eb00cb56336a34c74ca5d3a13ad690d91a51060a4c3edbda4cd31be64ee9e7"
+        "setAccess": "b058c4ab77ecdb81fac05a196ac70897589ea893b282a0df9e8416ffa46817cc",
+        "uiCommand": "24eb00cb56336a34c74ca5d3a13ad690d91a51060a4c3edbda4cd31be64ee9e7",
+        "setAccessFromOffice": "ddede7fc4f3a0e4b779ffda55496f4e35e0f161ca4a4cdf360c40e04c658b8ca"
       }
     },
     {
@@ -43,13 +44,14 @@
         "ExtensionConnection.resumeOf": "df40673104f63f04222afeb53b7c7860d1624ee0f46be66ad74755d101c1dc7a",
         "ExtensionConnection.retireClient": "6ac760ed1dcbc45c86f35e718a88df79abccdcc80a7116fe3f74b9679457bcac",
         "ExtensionConnection.scopeAuthorized": "210ae1a8f28f998932cca2149a5d3426b19562bfafe367b9ceea4fd22a6d6c01",
-        "ExtensionConnection.setAccess": "35b88340d5c6be79098e7b80ac8554076fbacbd0f7e8778ffde82a30a1e39e0b"
+        "ExtensionConnection.setAccess": "35b88340d5c6be79098e7b80ac8554076fbacbd0f7e8778ffde82a30a1e39e0b",
+        "ExtensionConnection.requestAccess": "85157359e0a7c4bae70d5c43746702aa22aa83957ca0353c1fbd5546dc381e13"
       }
     },
     {
       "path": "server/browser-extension-session.ts",
       "symbols": {
-        "ExtensionBrowserSessions.extensionAction": "8ec2b518998d99bb928f13e1e15cba47ec1305f3f000b20062aa7785a33056e3"
+        "ExtensionBrowserSessions.extensionAction": "85e3af1bcdefd520cf83bf684301958f3286be3666785a3fffb6eb728b5c6fbd"
       }
     }
   ]
