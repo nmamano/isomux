@@ -547,8 +547,13 @@ async function twoTabs(service: BrowserExtensionService, code: string) {
   service.message(socket.ws, hello({ code }));
   const connection = socket.ws.data.connection!;
   const generation = connection.generation;
-  const send = (message: Fields) =>
-    service.message(socket.ws, JSON.stringify({ generation, ...message }));
+  // Every frame sent, for the tests that count them.
+  const frames: { message: Fields; bytes: number }[] = [];
+  const send = (message: Fields) => {
+    const text = JSON.stringify({ generation, ...message });
+    frames.push({ message, bytes: Buffer.byteLength(text) });
+    service.message(socket.ws, text);
+  };
   const commandFor = async (assignment: string, method: string) => {
     for (let i = 0; i < 50; i++) {
       const sent = socket.messages.find(
@@ -629,7 +634,7 @@ async function twoTabs(service: BrowserExtensionService, code: string) {
   // Precondition: both tabs are attached and the connection is live.
   expect(tabs.every((t) => typeof t.sessionId === "string")).toBe(true);
   expect(socket.closed()).toBe(false);
-  return { socket, connection, send, commandFor, tabs };
+  return { socket, connection, send, frames, commandFor, tabs };
 }
 function serviceFixture(prefix: string) {
   const dir = mkdtempSync(join(tmpdir(), prefix));
@@ -875,6 +880,55 @@ test("a navigation to a data: URL over the size cap reaches its client with the 
     expect(cut.length).toBeLessThanOrEqual(EVENT_STRING_CAP);
     expect(url.startsWith(cut)).toBe(true);
     await commandWorks(h, one, 6);
+  } finally {
+    f.done();
+  }
+});
+
+// Task 42b421d9: how much a page sent, for a grant that ended in trouble.
+test("a grant's end logs the bytes of its own events and answers, a cut event at its full size", async () => {
+  const f = serviceFixture("browser-received-bytes-");
+  try {
+    const h = await twoTabs(f.service, f.store.pair("member").code);
+    const [one, two] = h.tabs;
+    const log = (assignment: string, value: string) =>
+      h.send({
+        kind: "event",
+        assignment,
+        method: "Runtime.consoleAPICalled",
+        params: { type: "log", args: [{ type: "string", value }] },
+      });
+    // Two bytes each on the wire, one in a JavaScript length.
+    log(one.assignment, "é".repeat(1000));
+    log(one.assignment, padding("cut"));
+    log(two.assignment, "other");
+    await commandWorks(h, one, 6);
+    const lines = await logged(() => {
+      for (const tab of h.tabs)
+        h.send({
+          kind: "event",
+          assignment: tab.assignment,
+          method: "detached",
+          params: {},
+        });
+    });
+    for (const tab of h.tabs) {
+      const answers = h.socket.messages
+        .filter((m) => m.kind === "command" && m.assignment === tab.assignment)
+        .map((m) => m.id);
+      const own = h.frames.filter(
+        ({ message: m }) =>
+          (m.kind === "event" && m.assignment === tab.assignment) ||
+          (m.kind === "result" && answers.includes(m.id)),
+      );
+      expect(own.some((frame) => frame.message.kind === "result")).toBe(true);
+      expect(
+        lines.find(
+          (l) =>
+            l.reason === "grant_released" && l.assignment === tab.assignment,
+        )?.receivedBytes,
+      ).toBe(own.reduce((sum, frame) => sum + frame.bytes, 0));
+    }
   } finally {
     f.done();
   }

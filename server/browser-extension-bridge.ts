@@ -191,6 +191,8 @@ type Assignment = {
   pages: Map<string, { url?: string; gated: boolean; refusals: number }>;
   childPages: Map<string, string>;
   officeRefusals: number;
+  // Bytes of the extension's events and answers for this grant, uncompressed.
+  receivedBytes: number;
   // Commands whose answer was too large to relay (receiveOversized).
   answersTooLarge: number;
   state: GrantState;
@@ -1755,6 +1757,7 @@ export class ExtensionConnection {
       pages: new Map(),
       childPages: new Map(),
       officeRefusals: 0,
+      receivedBytes: 0,
       answersTooLarge: 0,
       state: { kind: "creating" },
       autoAttached: new Set(),
@@ -2188,6 +2191,7 @@ export class ExtensionConnection {
               assignment: a.id,
               method: pending.method,
               session: pending.session,
+              receivedBytes: a.receivedBytes,
             }),
         );
         this.clock.schedule(() => {
@@ -2292,7 +2296,11 @@ export class ExtensionConnection {
       clearTimeout(pending.timer);
       pending.settled();
       const owner = this.assignments.get(pending.assignment);
-      if (owner) owner.answersTooLarge++;
+      if (owner) {
+        owner.answersTooLarge++;
+        // An answer the extension reports as too large never came here.
+        if (!source) owner.receivedBytes += bytes;
+      }
       if (!pending.timedOut)
         pending.reject(new Error("Browser answer too large to relay"));
       // After the answer: a listener that throws cannot leave the command
@@ -2317,15 +2325,18 @@ export class ExtensionConnection {
       return;
     }
     if (event) {
-      if (trimmed) return this.receive(trimmed);
+      if (trimmed) return this.receive(trimmed, bytes);
       const a = this.assignments.get(msg.assignment as string);
-      if (a) this.fault(a, "too_large");
+      if (a) {
+        a.receivedBytes += bytes;
+        this.fault(a, "too_large");
+      }
       return;
     }
     this.close("too_large", { bytes, ...envelope(msg) });
   }
 
-  receive(message: unknown): void {
+  receive(message: unknown, bytes = 0): void {
     if (!this.active) return;
     // The grant the message belongs to, once known. A fault after that ends
     // only this grant; one before it ends the connection.
@@ -2418,6 +2429,7 @@ export class ExtensionConnection {
         const pending = this.pending.get(msg.id);
         if (!pending) return;
         const owner = this.assignments.get(pending.assignment);
+        if (owner) owner.receivedBytes += bytes;
         if (!owner) return;
         owned = owner;
         if (!this.authorized(owner) || this.expired(owner)) {
@@ -2447,6 +2459,7 @@ export class ExtensionConnection {
         throw new Error("Invalid event");
       const a = this.assignments.get(msg.assignment);
       if (!a) return;
+      a.receivedBytes += bytes;
       owned = a;
       if (!this.authorized(a) || this.expired(a)) {
         this.release(a, this.refusal(a));
@@ -2890,6 +2903,9 @@ export class ExtensionConnection {
       }
       return result;
     }
+    // No request bodies in Chrome's events: the office reads none, and Chrome
+    // sends each one twice. Chrome reads 0 as its default of 64 KB.
+    if (method === "Network.enable") params = { ...params, maxPostDataSize: 1 };
     if (method !== "Page.captureScreenshot") return cdp(method, params, target);
     if (params.clip !== undefined) {
       const metrics = await cdp("Page.getLayoutMetrics", {}, target);
@@ -2986,6 +3002,7 @@ export class ExtensionConnection {
           assignment: a.id,
           controlSession: a.session,
           pending: this.pendingCount(a.id),
+          receivedBytes: a.receivedBytes,
           cause,
         }),
     );

@@ -3919,6 +3919,35 @@ describe("child frames across clients", () => {
     }
   });
 
+  // Task 42b421d9: Chrome puts a body of up to 64 KB twice in a request
+  // event. It reads maxPostDataSize 0 as that default.
+  test("Chrome is asked for request events without bodies, on the page and in its frames", async () => {
+    const h = await harness();
+    try {
+      const { sessionId } = await create(h);
+      await autoAttach(h, h.agent, sessionId);
+      attachChild(h, "frame", false);
+      for (const [id, session] of [
+        [21, sessionId],
+        [22, "frame"],
+      ]) {
+        const work = h.agent.receive({
+          id,
+          sessionId: session,
+          method: "Network.enable",
+          params: {},
+        });
+        const sent = await lastCdp(h, "Network.enable");
+        expect(fields(sent.params).params).toEqual({ maxPostDataSize: 1 });
+        result(h, sent);
+        await work;
+        expect(h.client.messages.find((m) => m.id === id)?.result).toEqual({});
+      }
+    } finally {
+      h.connection.close();
+    }
+  });
+
   // A command that Chrome never answers fences its grant until a ceiling
   // after its own timeout. Then the office retires the CDP client, as a
   // debugger detach does, and keeps the grant (task f499efba, hold B).
@@ -3952,6 +3981,16 @@ describe("child frames across clients", () => {
         params: { expression: "1" },
       });
       const childCommand = await lastCdp(h, "Runtime.evaluate");
+      h.connection.receive(
+        {
+          kind: "event",
+          generation: h.connection.generation,
+          assignment,
+          method: "Page.loadEventFired",
+          params: {},
+        },
+        1234,
+      );
       await time.advanceTo(30_000);
       await Promise.all([main, child]);
       expect(h.connection.pendingCount(assignment)).toBe(2);
@@ -4019,6 +4058,7 @@ describe("child frames across clients", () => {
             assignment,
             method: "Input.insertText",
             session: "main",
+            receivedBytes: 1234,
           }),
           expect.objectContaining({
             generation,

@@ -184,6 +184,17 @@ export const UI_DIST = join(import.meta.dir, "..", "ui", "dist");
 const uiAssets = createStaticAssets(UI_DIST);
 
 // Escape a string for safe inclusion as text inside an HTML element (e.g. <title>).
+// An upgrade that takes no offer of compression: only the extension's socket
+// compresses (perMessageDeflate in buildServer).
+function upgradeUncompressed(
+  server: Server<WsData>,
+  req: Request,
+  options: Parameters<Server<WsData>["upgrade"]>[1],
+): boolean {
+  req.headers.delete("sec-websocket-extensions");
+  return server.upgrade(req, options);
+}
+
 function escapeHtml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
@@ -457,7 +468,11 @@ export function createFrontDoor(deps: FrontDoorDeps) {
             // own subprotocol selection, which the runtime would otherwise answer
             // for itself.
             upgrade: (request, data, headers) =>
-              server.upgrade(request, headers ? { data, headers } : { data }),
+              upgradeUncompressed(
+                server,
+                request,
+                headers ? { data, headers } : { data },
+              ),
           });
           // `await` can resolve to undefined here, and only on one path: the
           // WebSocket relay upgraded the request, so the socket belongs to the
@@ -477,7 +492,10 @@ export function createFrontDoor(deps: FrontDoorDeps) {
                 return new Response("Computer connection refused", {
                   status: 403,
                 });
-              if (server.upgrade(req, { data: { kind: "computer" } })) return;
+              if (
+                upgradeUncompressed(server, req, { data: { kind: "computer" } })
+              )
+                return;
               return new Response("WebSocket upgrade failed", { status: 400 });
             }
 
@@ -525,7 +543,7 @@ export function createFrontDoor(deps: FrontDoorDeps) {
                   return new Response("unauthenticated", { status: 401 });
                 if (!identity.capabilities.includes("api:drain-inbox"))
                   return new Response("forbidden", { status: 403 });
-                const upgraded = server.upgrade(req, {
+                const upgraded = upgradeUncompressed(server, req, {
                   data: {
                     kind: "api" as const,
                     tokenId: identity.apiTokenId,
@@ -568,7 +586,7 @@ export function createFrontDoor(deps: FrontDoorDeps) {
               const wsHeaders = new Headers();
               for (const line of wsMigration)
                 wsHeaders.append("Set-Cookie", line);
-              const upgraded = server.upgrade(req, {
+              const upgraded = upgradeUncompressed(server, req, {
                 data: {
                   kind: "office" as const,
                   session: wsSession,
@@ -1104,6 +1122,12 @@ export function createFrontDoor(deps: FrontDoorDeps) {
           return withSecurityHeaders(officeHostResponse);
         },
         websocket: {
+          // For the extension's socket only (upgradeUncompressed): a member's
+          // browser can sit behind a slow, long line, and its extension sends
+          // page events in bulk (task 42b421d9). One decompressor per socket
+          // keeps context between messages. maxPayloadLength counts the
+          // inflated size.
+          perMessageDeflate: { compress: "disable", decompress: "dedicated" },
           // The three callbacks below serve two entirely different populations, so
           // each one starts by asking which it has. An app-relay socket is handed
           // straight to its relay object and NOTHING of the office's own machinery

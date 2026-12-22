@@ -390,7 +390,7 @@ export class BrowserExtensionService {
       if (msg.kind !== "unpair") {
         try {
           if (bytes > EXTENSION_MAX_BYTES) live.receiveOversized(msg, bytes);
-          else live.receive(msg);
+          else live.receive(msg, bytes);
         } catch {
           this.end(ws, "receive_error", 1008, { bytes });
         }

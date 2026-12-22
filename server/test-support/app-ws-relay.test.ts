@@ -33,6 +33,10 @@ import type { TestServer } from "./harness.ts";
 import { appRegistry } from "../app-registry.ts";
 import { getUserByName, updateUserById } from "../users.ts";
 import { mintAgentToken } from "../identity/tokens.ts";
+import { mintApiToken } from "../api-tokens.ts";
+import { sessionCookieName } from "../auth.ts";
+import { EXTENSION_SOCKET_PATH } from "../browser-extension-service.ts";
+import { COMPUTER_SOCKET_PATH } from "../../shared/computer-protocol.ts";
 import { APP_COOKIE_NAME } from "../app-auth.ts";
 import {
   APP_STOPPED_BODY,
@@ -736,6 +740,70 @@ describe("app-host websockets: subprotocol negotiation", () => {
       }
     }
     expect(seen).toEqual([]);
+  });
+});
+
+// One Bun.serve answers every socket of the office, so its compression setting
+// is on for all of them, and each other upgrade must turn down the offer that
+// every browser makes (task 42b421d9).
+describe("socket compression", () => {
+  it("is agreed for the extension's socket, with context kept between its messages, and for no other", async () => {
+    const { srv, label, rawSessionId } = await office();
+    app = startWsApp("hello", []);
+    const appCookie = await signIn(srv, label, rawSessionId);
+    const { token } = await mintApiToken({
+      userId: getUserByName("Member")!.id,
+      name: "Stream",
+      expiresInDays: 30,
+    });
+    // The extension line of the 101 for a client that offers what Chrome does.
+    const agreed = async (
+      opts: Partial<Parameters<typeof wsConnect>[1]> & { path: string },
+    ): Promise<string | undefined> => {
+      const result = await wsConnect(srv.port, {
+        host: OFFICE_HOST,
+        ...opts,
+        headers: {
+          "Sec-WebSocket-Extensions":
+            "permessage-deflate; client_max_window_bits",
+          ...opts.headers,
+        },
+      });
+      if (!result.ok)
+        throw new Error(`${opts.path}: ${result.response.status}`);
+      result.client.drop();
+      return result.client.handshakeHeaders["sec-websocket-extensions"];
+    };
+
+    const extension = await agreed({
+      path: EXTENSION_SOCKET_PATH,
+      origin: `chrome-extension://${"a".repeat(32)}`,
+    });
+    expect(extension).toStartWith("permessage-deflate");
+    expect(extension).not.toContain("client_no_context_takeover");
+
+    expect({
+      office: await agreed({
+        path: "/ws",
+        origin: `https://${OFFICE_HOST}`,
+        headers: { Cookie: `${sessionCookieName()}=${rawSessionId}` },
+      }),
+      apiToken: await agreed({
+        path: "/ws",
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+      computer: await agreed({ path: COMPUTER_SOCKET_PATH }),
+      app: await agreed({
+        host: appHost(label),
+        path: "/echo",
+        cookie: appCookie,
+      }),
+    }).toStrictEqual({
+      office: undefined,
+      apiToken: undefined,
+      computer: undefined,
+      app: undefined,
+    });
   });
 });
 
