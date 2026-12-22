@@ -4315,17 +4315,6 @@ const DEMO_MAIL_RELAY: MailSettingsWire = {
 let demoMailSettings: MailSettingsWire = { ...DEMO_MAIL_RELAY };
 let demoEmailSignIn = false;
 let demoNotifyUnknown = true;
-// The chat choices a body carries: true stores the field; false removes it,
-// as server/users.ts does. A key the body leaves out stays as it was.
-function setChatChoices(record: UserRecord, body: unknown): void {
-  const b = (body ?? {}) as Record<string, unknown>;
-  for (const key of ["showToolCalls", "showAgentMessages"] as const) {
-    if (typeof b[key] !== "boolean") continue;
-    if (b[key]) record[key] = true;
-    else delete record[key];
-  }
-}
-
 let sessionContext: SessionContext | null = null;
 
 function seedUsers() {
@@ -4368,10 +4357,8 @@ function seedUsers() {
       // told apart at a glance.
       avatarVariant: DEMO_GHOST_VARIANTS[name] ?? "classic",
       language: presetLanguage,
-      // The viewer sees the agents' messages to each other in full, and has a
-      // few agents pinned and a few recent ones in the sidebar (the embed has
-      // no sidebar).
-      ...(name === DEMO_USERNAME ? { showAgentMessages: true as const } : {}),
+      // The viewer has a few agents pinned and a few recent ones in the
+      // sidebar (the embed has no sidebar).
       ...(name === DEMO_USERNAME && !embedMode
         ? {
             pinnedAgents: ["Dev PM", "Assistant", "Swarm Coordinator"].map(
@@ -5946,7 +5933,6 @@ export async function demoApi(
           ? { recordingWords: b.recordingWords }
           : {}),
       };
-      setChatChoices(updated, b);
       users.set(updated.name.toLowerCase(), updated);
       shimEmit({ type: "user_updated", user: updated });
       return undefined;
@@ -6880,20 +6866,6 @@ export async function demoApi(
     shimEmit({ type: "user_admin_updated", user: updated });
     if (updated.id === sessionContext?.userId)
       shimEmit({ type: "user_self_updated", user: updated });
-    return undefined;
-  }
-  // memberChat.update (PATCH /api/users/:username/chat): the member's
-  // "Show tool calls" and "Show messages between agents", set by an owner on
-  // the member's page.
-  const memberChatMatch = pathname.match(/^\/api\/users\/([^/]+)\/chat$/);
-  if (memberChatMatch && method === "PATCH") {
-    const key = decodeURIComponent(memberChatMatch[1]).toLowerCase();
-    const user = users.get(key);
-    if (!user) throw new ApiError(404, "not_found", "Member not found.");
-    const updated: UserRecord = { ...user };
-    setChatChoices(updated, body);
-    users.set(key, updated);
-    shimEmit({ type: "user_updated", user: updated });
     return undefined;
   }
   // users.{read,set}Instructions - the member profile's text.

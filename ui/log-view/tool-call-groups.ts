@@ -178,24 +178,15 @@ export function findRawToolCallGroups(
 }
 
 /**
- * The runs a member who does not show tool calls sees as one "N steps" line
- * (task e7579473): every tool call, office calls included (task 17fb1a29),
- * except one that sends a message to another agent, every tool_result
- * without attachments, subagent steps, permission denials, background-task
- * breadcrumbs and Codex stderr. Errors and subagent changes do not split a
- * run; anything else does. A run may hold one entry. A result that folds
- * into its call's card joins a run but never starts one, so a card that
- * stays never gets an empty line under it.
+ * The steps a folded line holds besides agent messages (task e7579473): every
+ * tool call, office calls included (task 17fb1a29), every tool_result without
+ * attachments, permission denials, background-task breadcrumbs and Codex
+ * stderr, of subagents too.
  */
-export function findHiddenToolRuns(entries: LogEntry[]): RawToolCallGroup[] {
-  return findHiddenRuns(entries, { tools: true, messages: false });
-}
-
 function isHiddenToolEntry(entry: LogEntry): boolean {
   switch (entry.kind) {
     case "tool_call":
-      // A message to another agent is the agent-message fold's.
-      return messageRecipient(entry) === null;
+      return true;
     case "tool_result":
       return (entry.attachments?.length ?? 0) === 0;
     case "system":
@@ -259,8 +250,8 @@ export function detachedSubagentSteps(
 }
 
 /**
- * Whether the chat folds tool calls (task e7579473): a tool result with
- * images then shows the images alone. False outside ChatTranscript.
+ * Whether the chat folds tool calls: a tool result with images then shows
+ * the images alone. False in the HTML export and outside ChatTranscript.
  */
 export const HideToolCalls = createContext(false);
 
@@ -307,18 +298,20 @@ export function isAgentMessageEntry(entry: LogEntry): boolean {
 }
 
 /**
- * The runs a member sees as one folded line. `tools`: the tool-call fold
- * (findHiddenToolRuns); `messages`: the agent-message fold. With tools false,
- * a run holds only agent messages and the results that fold into them. A run
- * may reach past the turn a message from another agent starts. A reply that
- * is only the no-update keyword (task 51c187f4) folds with either fold or
- * neither: it never shows as a card. A run is cut after its last such reply
+ * The runs a member sees as one folded line: steps (isHiddenToolEntry) and
+ * agent messages. `fold` is false in the HTML export, which shows them all.
+ * Errors and subagent changes do not split a run; anything else does. A run
+ * may hold one entry, and may reach past the turn a message from another
+ * agent starts. A result that folds into its call's card joins a run but
+ * never starts one, so a card that stays never gets an empty line under it.
+ * A reply that is only the no-update keyword (task 51c187f4) folds whatever
+ * `fold` is: it never shows as a card. A run is cut after its last such reply
  * (task c9479484), so the line that says nothing is new never also holds the
  * traffic that leads into the next reply; back-to-back quiet turns stay one.
  */
 export function findHiddenRuns(
   entries: LogEntry[],
-  fold: { tools: boolean; messages: boolean },
+  fold: boolean,
 ): RawToolCallGroup[] {
   const index = buildToolEntryIndex(entries);
   const groups: RawToolCallGroup[] = [];
@@ -347,8 +340,7 @@ export function findHiddenRuns(
       if (run.length > 0) push(entry, true);
     } else if (
       isNoUpdateReply(entry) ||
-      (fold.messages && isAgentMessageEntry(entry)) ||
-      (fold.tools && isHiddenToolEntry(entry))
+      (fold && (isAgentMessageEntry(entry) || isHiddenToolEntry(entry)))
     ) {
       push(entry, false);
     } else {

@@ -431,8 +431,8 @@ it("with HTML file picked, each choice saves a file of the chat as it shows, not
     expect(
       chat.querySelectorAll(`button[title="${copyTitle}"]`).length,
     ).toBeGreaterThan(0);
-    // The viewer's record does not show tool calls (task e7579473): the
-    // chat folds the call into a steps line, and the file still holds it.
+    // The chat folds the call into a steps line (task e7579473), and the
+    // file still holds it.
     expect(chat.textContent).not.toContain("echo one");
     expect(chat.querySelectorAll("button[data-hidden-steps]").length).toBe(3);
     // The member opens the steps and the later message; the export must

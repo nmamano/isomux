@@ -21,9 +21,9 @@ afterEach(() => setApiShim(OK));
 afterAll(() => setApiShim(null));
 
 const SAVE = translationsFor("common.save");
-// The pane is named for its controls (tasks db800fd8, e7579473).
-const TITLE = translationsFor("settings.sidebar.languageAndChat");
-const LANGUAGE = translationsFor("preferences.language");
+// The pane is named for its one control, and the name labels it (task
+// 7c3856ae).
+const TITLE = translationsFor("settings.sidebar.language");
 const INTRO = translationsFor("preferences.intro");
 const LANGUAGE_HINT = translationsFor("preferences.languageHint");
 const SAVING = translationsFor("common.saving");
@@ -32,7 +32,6 @@ const SAVE_FAILED = translationsFor("preferences.saveFailed");
 const pane = (language: "ca" | "es" | null) =>
   onLanguage(language, createElement(PreferencesPane));
 
-// The pane's heading: the label beside the select can read the same word.
 const heading = (view: ReturnType<typeof render>) =>
   view.container.querySelector("h4")?.textContent ?? null;
 
@@ -57,7 +56,11 @@ describe("the preferences pane", () => {
   it("reads Catalan for a user on ca, Spanish on es, and English for one who never chose", () => {
     const view = render(pane("ca"));
     expect(heading(view)).toBe(TITLE.ca);
-    expect(view.queryByText(LANGUAGE.ca)).not.toBeNull();
+    // The word shows once, and it names the select. The pane holds no other
+    // control.
+    expect(view.queryAllByText(TITLE.ca).length).toBe(1);
+    expect(view.queryAllByRole("combobox", { name: TITLE.ca }).length).toBe(1);
+    expect(view.container.querySelectorAll("input").length).toBe(0);
     expect(view.queryByText(INTRO.ca)).not.toBeNull();
     expect(view.queryByText(LANGUAGE_HINT.ca)).not.toBeNull();
     expect(view.queryByText(SAVE.ca)).not.toBeNull();

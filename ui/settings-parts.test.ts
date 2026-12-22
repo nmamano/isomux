@@ -30,15 +30,7 @@ describe("memberParts", () => {
         creating: false,
         targetIsOwner: false,
       },
-      parts: [
-        "general",
-        "access",
-        "rooms",
-        "instructions",
-        "osUser",
-        "signIn",
-        "chat",
-      ],
+      parts: ["general", "access", "rooms", "instructions", "osUser", "signIn"],
     },
     {
       // Task 12c796b2: an owner may have their own OS user too.
@@ -49,15 +41,7 @@ describe("memberParts", () => {
         creating: false,
         targetIsOwner: true,
       },
-      parts: [
-        "general",
-        "access",
-        "rooms",
-        "instructions",
-        "osUser",
-        "signIn",
-        "chat",
-      ],
+      parts: ["general", "access", "rooms", "instructions", "osUser", "signIn"],
     },
     {
       who: "an owner on themself",
@@ -77,7 +61,7 @@ describe("memberParts", () => {
         creating: true,
         targetIsOwner: false,
       },
-      parts: ["general", "access", "rooms", "instructions", "chat"],
+      parts: ["general", "access", "rooms", "instructions"],
     },
     {
       // No rooms table (an owner reaches all) and no pins before the record.
@@ -88,7 +72,7 @@ describe("memberParts", () => {
         creating: true,
         targetIsOwner: true,
       },
-      parts: ["general", "access", "instructions", "chat"],
+      parts: ["general", "access", "instructions"],
     },
     {
       who: "a member on themself",

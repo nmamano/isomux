@@ -391,7 +391,6 @@ it("no Pinned section on the owner's own page or in the New member form", async 
     access: false,
     rooms: false,
     instructions: false,
-    chat: false,
   });
   fresh.unmount();
 });

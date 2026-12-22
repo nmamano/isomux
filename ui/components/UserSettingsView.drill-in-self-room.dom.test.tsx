@@ -44,11 +44,11 @@ beforeEach(resetDrillIn);
 afterAll(() => setApiShim(null));
 
 describe("yourself", () => {
-  it("an owner: your parts are flat rows of the You group, before Language and chat; selecting one is not a drill-in", async () => {
+  it("an owner: your parts are flat rows of the You group, before Language; selecting one is not a drill-in", async () => {
     const view = await mount({
       initialTarget: { kind: "user", id: "u1", part: "rooms" },
     });
-    const prefs = listRow(view, en["settings.sidebar.languageAndChat"]);
+    const prefs = listRow(view, en["settings.sidebar.language"]);
     const lastPart = partRow(view, "instructions");
     expect({
       item: item(view),
@@ -108,7 +108,7 @@ describe("yourself", () => {
     view.unmount();
   });
 
-  it("an edit moves with you between your rows with its dot; Language and chat asks first", async () => {
+  it("an edit moves with you between your rows with its dot; Language asks first", async () => {
     const view = await mount({ initialTarget: { kind: "user", id: "u1" } });
     await type(inputWith(body(view, "general"), "Tester"), "Testy");
     await openPart(view, "instructions");
@@ -118,7 +118,7 @@ describe("yourself", () => {
     }).toEqual({ dirty: ["general"], prompt: false });
     await openPart(view, "general");
     expect(inputWith(body(view, "general"), "Testy")).not.toBeNull();
-    await click(listRow(view, en["settings.sidebar.languageAndChat"]));
+    await click(listRow(view, en["settings.sidebar.language"]));
     expect({
       prompt: discardPrompt(view) !== null,
       current: current(view),
@@ -248,7 +248,7 @@ describe("on a phone", () => {
       parts: parts(view).length,
       bodies: bodies(view),
       back: backRow(view) !== null,
-    }).toEqual({ item: "user:u2", parts: 7, bodies: [], back: true });
+    }).toEqual({ item: "user:u2", parts: 6, bodies: [], back: true });
     await click(partRow(view, "osUser"));
     expect({
       parts: parts(view).length,
@@ -257,7 +257,7 @@ describe("on a phone", () => {
     }).toEqual({ parts: 0, bodies: ["osUser"], phoneBack: true });
     await click(phoneBack(view));
     expect({ parts: parts(view).length, bodies: bodies(view) }).toEqual({
-      parts: 7,
+      parts: 6,
       bodies: [],
     });
     await click(backRow(view));

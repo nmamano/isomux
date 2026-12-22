@@ -1,16 +1,16 @@
-// One folded run, for a member who does not show tool calls (task e7579473,
-// Nil 2026-11-15: "for non-technical folks who would get overwhelmed by
-// anything that looks like terminal commands") or messages between agents
-// (task d5c0f33d). Closed, it is one quiet line in the chat font: "N steps",
-// "N agent messages", or both, led by the avatars of the agents the run
-// talked with. When the run ends a turn, the turn copy button sits beside it
-// and copies the whole turn (Nil, 2026-11-15, task 59aca671). A tap on the
-// line opens the cards the run holds. A reply that is only the no-update
-// keyword (task 51c187f4) adds "nothing new for you" to the line; a run of only
-// such replies is a still line, with nothing to open. A line that ends with
-// such a reply has no copy button: the turn has nothing for the member. The
-// open state lives in useChatTranscript, keyed by the run's first entry, so
-// it stays open while a live run grows and through an HTML export.
+// One folded run of tool calls (task e7579473, Nil 2026-11-15: "for
+// non-technical folks who would get overwhelmed by anything that looks like
+// terminal commands") and messages between agents (task d5c0f33d). Closed, it
+// is one quiet line in the chat font: "N steps", "N agent messages", or both,
+// led by the avatars of the agents the run talked with. When the run ends a
+// turn, the turn copy button sits beside it and copies the whole turn (Nil,
+// 2026-11-15, task 59aca671). A tap on the line opens the cards the run holds.
+// A reply that is only the no-update keyword (task 51c187f4) adds "nothing new
+// for you" to the line; a run of only such replies is a still line, with
+// nothing to open. A line that ends with such a reply has no copy button: the
+// turn has nothing for the member. The open state lives in useChatTranscript,
+// keyed by the run's first entry, so it stays open while a live run grows and
+// through an HTML export.
 
 import type { ComponentProps } from "react";
 import type { LogEntry } from "../../shared/types.ts";
@@ -54,9 +54,13 @@ export function HiddenToolRunCard({
   // A run that holds only no-update replies (task 51c187f4) has nothing to
   // open: it is a still line. A tool result in a run is one that folds into
   // its call's card, which draws outside the run, so it adds nothing to open.
-  const quietOnly = entries.every(
-    (entry) => isNoUpdateReply(entry) || entry.kind === "tool_result",
-  );
+  // A run with no such reply opens: the call of its results can be older than
+  // the loaded part of the chat.
+  const quietOnly =
+    counts.quiet === true &&
+    entries.every(
+      (entry) => isNoUpdateReply(entry) || entry.kind === "tool_result",
+    );
   if (counts.quiet && !quietOnly) parts.push(t("cards.toolCall.hiddenQuiet"));
   const label = quietOnly
     ? t("cards.toolCall.hiddenQuietOnly")

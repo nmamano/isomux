@@ -2,10 +2,10 @@
 // over a fake socket: what loads the rest besides the row and the scroll. The
 // Copy menu's whole-chat choices wait for the whole chat with a reason on
 // screen; an answer's link to an ask card older than the window loads the
-// rest and scrolls there; for a member who shows tool calls, a window that
-// starts on a tool result whose call is older shows it alone, then as a whole
-// chat would. A server that keeps the
-// connect replay shows no row. The levels: ui/App.chat-recent.dom.test.tsx.
+// rest and scrolls there; a window that starts on a tool result whose
+// call is older holds it alone in its folded line, then as a whole chat
+// would. A server that keeps the connect replay shows no row. The levels:
+// ui/App.chat-recent.dom.test.tsx.
 // The Copy menu's reason is [data-chat-rest-note].
 
 import { expect, it } from "bun:test";
@@ -26,7 +26,6 @@ const {
   setUpLazyChatTests,
   settle,
 } = await import("./test-support/lazy-chat-fixture.tsx");
-const { selfUserRecord } = await import("./test-support/language-fixture.tsx");
 type LogEntry = import("../shared/types.ts").LogEntry;
 
 setUpLazyChatTests();
@@ -195,7 +194,7 @@ it("a whole load without the ask card drops the jump: a card that comes later is
   });
 });
 
-it("a window that starts on a tool result whose call is older shows the result alone, and the whole chat shows it as it would have from the start", async () => {
+it("a window that starts on a tool result whose call is older holds the result alone, and the whole chat holds it as it would have from the start", async () => {
   const { view, socket } = await boot(`/agents/${A.id}`, [A]);
   const user: LogEntry = {
     id: "u1",
@@ -225,15 +224,18 @@ it("a window that starts on a tool result whose call is older shows the result a
     (view.container.querySelector(".chat-messages")?.textContent ?? "").split(
       text,
     ).length - 1;
-  // Tool cards show only for a member who shows tool calls (task e7579473);
-  // the default folds them into a steps line.
-  await deliver(socket, {
-    type: "user_self_updated",
-    user: { ...selfUserRecord(null), name: "owner", showToolCalls: true },
-  });
+  // The step sits in the chat's one folded line, a result without its call
+  // too: no "nothing new for you" line. A tap opens it.
+  const openLine = async () => {
+    const lines = view.container.querySelectorAll<HTMLElement>(
+      "button[data-hidden-steps]",
+    );
+    expect(lines.length).toBe(1);
+    await act(async () => fireEvent.click(lines[0]));
+  };
   await finishOpen(socket, ownOpens(socket, A.id)[0], [result, "x1"]);
-  // Enabling condition: no steps line, so the cards below are the shown mode.
-  expect(view.container.querySelectorAll("[data-hidden-steps]").length).toBe(0);
+  expect(view.container.querySelectorAll("[data-hidden-quiet]").length).toBe(0);
+  await openLine();
   expect(count("RESULT-OUTPUT")).toBe(1);
   expect(count("CALL-INPUT")).toBe(0);
 
@@ -247,6 +249,7 @@ it("a window that starts on a tool result whose call is older shows the result a
     "x1",
   ]);
   expect(restLevel(log)).toBeNull();
+  await openLine();
   // As a chat loaded whole shows it: the call's card holds its folded result.
   expect(count("CALL-INPUT")).toBe(1);
   expect(count("RESULT-OUTPUT")).toBe(0);
@@ -254,8 +257,7 @@ it("a window that starts on a tool result whose call is older shows the result a
     [...log.querySelectorAll("[data-log-entry-id]")].map((e) =>
       e.getAttribute("data-log-entry-id"),
     ),
-  ).toEqual(["u1", "c1", "r1", "x1"]);
-  expect(view.container.querySelectorAll("[data-hidden-steps]").length).toBe(0);
+  ).toEqual(["u1", "c1", "x1"]);
 });
 
 it("with a server that keeps the connect replay, a chat shows no row and every Copy choice is ready", async () => {

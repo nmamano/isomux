@@ -150,16 +150,15 @@ const mount = (
       hasReceivedInitialState: true,
       connected: true,
       isMobile,
-      // The viewer shows agent messages (task d5c0f33d): the message card is
-      // the look under test, not the folded line.
-      users: new Map([
-        [
-          "tester",
-          { ...selfUserRecord(language), showAgentMessages: true as const },
-        ],
-      ]),
+      users: new Map([["tester", selfUserRecord(language)]]),
     },
   );
+// A message from another agent sits in a folded line: a tap opens it.
+function openLine(root: ParentNode) {
+  const lines = root.querySelectorAll("button[data-hidden-steps]");
+  expect(lines.length).toBe(1);
+  fireEvent.click(lines[0]);
+}
 function body(button: HTMLElement) {
   return document.getElementById(button.getAttribute("aria-controls")!)!;
 }
@@ -174,6 +173,7 @@ describe("inbound message height", () => {
       message("cron", { sender_cronjob_name: "Nightly" }),
     ];
     const view = render(mount(logs));
+    openLine(view.container);
     const buttons = view.getAllByRole("button", { name: EXPAND });
     expect(buttons).toHaveLength(2);
     // The agent's message is clamped by lines (happy-dom drops the line
@@ -233,6 +233,7 @@ describe("inbound message height", () => {
   it("does not offer expansion for short messages; resize can make wrapped text overflow", () => {
     measuredHeight = 20;
     const view = render(mount([peer, { ...app, content: "OK" }]));
+    openLine(view.container);
     expect(view.queryByRole("button", { name: EXPAND })).toBeNull();
     measuredHeight = 300;
     act(() => {

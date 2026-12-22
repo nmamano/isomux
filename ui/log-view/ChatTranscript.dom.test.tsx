@@ -1,10 +1,10 @@
 import { expect, it } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
 setUpDomTestFile();
-const { renderHook } = await import("@testing-library/react");
+const { act, renderHook } = await import("@testing-library/react");
 const { useChatTranscript } = await import("./ChatTranscript.tsx");
 
-it("groups settled calls, preserves a live tail, and puts turn actions on the last visible entry", () => {
+it("folds a run into one line; the export view groups settled calls, preserves a live tail, and puts turn actions on the last visible entry", () => {
   const logs: import("../../shared/types.ts").LogEntry[] = [
     {
       id: "u",
@@ -49,6 +49,10 @@ it("groups settled calls, preserves a live tail, and puts turn actions on the la
   const view = renderHook(({ busy }) => useChatTranscript(logs, busy), {
     initialProps: { busy: false },
   });
+  expect([...view.result.current.hiddenRunByFirstId.keys()]).toEqual(["c1"]);
+  expect(view.result.current.rawToolGroupByFirstId.size).toBe(0);
+  act(() => view.result.current.setExportView(true));
+  expect(view.result.current.hiddenRunByFirstId.size).toBe(0);
   expect([...view.result.current.rawToolGroupByFirstId.keys()]).toEqual(["c1"]);
   expect([...view.result.current.groupedChildIds]).toEqual(["c2"]);
   expect(view.result.current.turnData.get("c1")?.isLastInTurn).toBe(true);

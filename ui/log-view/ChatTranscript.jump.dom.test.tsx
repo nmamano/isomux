@@ -54,24 +54,15 @@ const later: LogEntry = {
   content: "more",
 } as LogEntry;
 
-function Surface({
-  entries,
-  rest,
-  fold = false,
-}: {
-  entries: LogEntry[];
-  rest: ChatRest;
-  fold?: boolean;
-}) {
-  const view = useChatTranscript(entries, false, fold, fold);
+function Surface({ entries, rest }: { entries: LogEntry[]; rest: ChatRest }) {
+  const view = useChatTranscript(entries, false);
   return (
     <ChatTranscript logs={entries} view={view} isMobile={false} rest={rest} />
   );
 }
 
-// Two surfaces that show the same chat, each with its own loadRest. `fold`
-// folds tool calls and agent messages, as a member's default does.
-function rig(fold = false) {
+// Two surfaces that show the same chat, each with its own loadRest.
+function rig() {
   const loads = { one: 0, two: 0 };
   const rest = (name: "one" | "two", level: ChatLevel | null): ChatRest => ({
     level,
@@ -84,10 +75,10 @@ function rig(fold = false) {
       "en",
       <>
         <div data-surface="one">
-          <Surface entries={entries} rest={rest("one", level)} fold={fold} />
+          <Surface entries={entries} rest={rest("one", level)} />
         </div>
         <div data-surface="two">
-          <Surface entries={entries} rest={rest("two", level)} fold={fold} />
+          <Surface entries={entries} rest={rest("two", level)} />
         </div>
       </>,
     );
@@ -208,7 +199,7 @@ const openLines = (surface: string) =>
 
 it("a card folded into a closed steps line: the jump opens the line, in that surface only, and scrolls to the card", async () => {
   await withScrolls(async (scrolled) => {
-    const { loads, tree } = rig(true);
+    const { loads, tree } = rig();
     const view = render(
       tree([step, stepDone, call, result, reply], "complete"),
     );
@@ -228,7 +219,7 @@ it("a card folded into a closed steps line: the jump opens the line, in that sur
 
 it("a folded card older than the window: after the load, the jump opens its line and scrolls to it", async () => {
   await withScrolls(async (scrolled) => {
-    const { loads, tree } = rig(true);
+    const { loads, tree } = rig();
     const view = render(tree([reply], "recent"));
     await act(async () => fireEvent.click(linkIn("two")!));
     expect(loads).toEqual({ one: 0, two: 1 });
@@ -245,7 +236,7 @@ it("a folded card older than the window: after the load, the jump opens its line
 
 it("a card that is the first step of a closed line: the jump opens the line too", async () => {
   await withScrolls(async (scrolled) => {
-    const { tree } = rig(true);
+    const { tree } = rig();
     const view = render(tree([call, result, reply], "complete"));
     expect(openLines("two")).toBe(0);
     expect(

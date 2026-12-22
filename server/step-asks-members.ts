@@ -65,8 +65,6 @@ function effectivePreferences(m: MemberSettings): Record<string, unknown> {
     voiceInput: m.voiceInput ?? "browser",
     voiceOutput: m.voiceOutput ?? "browser",
     voiceName: m.voiceName ?? DEFAULT_VOICE_NAME,
-    showToolCalls: m.showToolCalls === true,
-    showAgentMessages: m.showAgentMessages === true,
   };
 }
 

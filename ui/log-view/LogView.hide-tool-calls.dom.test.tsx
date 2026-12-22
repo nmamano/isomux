@@ -1,12 +1,10 @@
 // Tool calls in the chat (task e7579473, Nil 2026-11-15: "for non-technical
 // folks who would get overwhelmed by anything that looks like terminal
-// commands"). A member's chat folds every tool step, office actions too
-// (task 17fb1a29), into one "N steps" line, unless their record says
-// showToolCalls. A message to another agent folds with its own setting.
-// The default is folded, so a record that has not arrived yet folds too: a
-// page load never flashes the commands. Which entries a run holds is pinned
-// in tool-call-groups.test.ts; this file pins the chat that LogView draws
-// from the member's record. The export shows everything:
+// commands"). Every chat folds each run of tool steps, office actions too
+// (task 17fb1a29), into one "N steps" line. No setting shows them (task
+// 7c3856ae): a tap opens the line. Which entries a run holds is pinned
+// in tool-call-groups.test.ts; this file pins the chat that LogView draws. The
+// export shows everything:
 // LogView.chat-copy.dom.test.tsx.
 
 import { afterAll, expect, it } from "bun:test";
@@ -17,8 +15,7 @@ setUpDomTestFile();
 const { act, fireEvent, render } = await import("@testing-library/react");
 const { createElement } = await import("react");
 const { LogView } = await import("./LogView.tsx");
-const { onLanguage, selfUserRecord } =
-  await import("../test-support/language-fixture.tsx");
+const { onLanguage } = await import("../test-support/language-fixture.tsx");
 const { setApiShim } = await import("../api.ts");
 const { en } = await import("../../shared/i18n/en.ts");
 
@@ -82,11 +79,6 @@ const logs: LogEntry[] = [
 ];
 const MARKERS = ["HIDE-ONE", "HIDE-TWO"];
 
-const self = selfUserRecord(null);
-const showing = { ...self, showToolCalls: true as const };
-const usersWith = (record: typeof self) =>
-  new Map([[record.name.toLowerCase(), record]]);
-
 function mount(over: Partial<AppState>, props = { agent, logs }) {
   const tree = (p: typeof props, o: Partial<AppState>) =>
     onLanguage(
@@ -146,7 +138,7 @@ const openCards = (run: Element) =>
       .children,
   ).slice(1);
 
-it("folds the tool calls by default: one line per run, office actions too, and replies stay", () => {
+it("folds the tool calls: one line per run, office actions too, and replies stay", () => {
   const { view } = mount({});
   const chat = view.container;
   expect(shown(chat)).toEqual([]);
@@ -170,51 +162,11 @@ it("folds the tool calls by default: one line per run, office actions too, and r
   view.unmount();
 });
 
-// "Show agent messages" on: a message the agent sends to another agent
-// stays a card of its own and splits the run, while the office call next
-// to it folds.
-it("with agent messages shown, a send stays on its own and the office call beside it folds", () => {
-  const SEND = `curl -s -X POST "localhost:4000/api/agents/a2/messages" -H 'Content-Type: text/plain' --data-binary @- <<'EOF'\nHi.\nEOF`;
-  const withSend = [
-    entry("u1", "user_message", "Go.", { username: "Tester" }),
-    shellCall("c1", "echo HIDE-ONE"),
-    done("r1", "c1"),
-    shellCall("m1", SEND),
-    done("m1r", "m1", '{"messageId":"m"}'),
-    shellCall("o1", OFFICE),
-    done("o1r", "o1", "[]"),
-    entry("x1", "text", "Done."),
-  ];
-  const messagesShown = { ...self, showAgentMessages: true as const };
-  const { view } = mount(
-    { users: usersWith(messagesShown) },
-    { agent, logs: withSend },
-  );
-  const chat = view.container;
-  expect(shown(chat)).toEqual([]);
-  expect(runLines(chat).length).toBe(2);
-  expect(drawn(chat, withSend)).toEqual(["u1", "c1", "m1", "o1", "x1"]);
-  expect(
-    chat.querySelector(`[data-log-entry-id="m1"] button[data-hidden-steps]`),
-  ).toBeNull();
-  expect(
-    chat.querySelector(`[data-log-entry-id="o1"] button[data-hidden-steps]`),
-  ).not.toBeNull();
-  view.unmount();
-});
-
 it("a tap on a run's line opens its cards", () => {
   const { view } = mount({});
   const chat = view.container;
   fireEvent.click(runLines(chat)[0]);
   expect(shown(chat)).toEqual(["HIDE-ONE"]);
-  view.unmount();
-});
-
-it("shows every tool call to a member whose record says showToolCalls", () => {
-  const { view } = mount({ users: usersWith(showing) });
-  expect(runLines(view.container).length).toBe(0);
-  expect(shown(view.container)).toEqual(MARKERS);
   view.unmount();
 });
 
@@ -228,15 +180,6 @@ it("folds while the member's record has not arrived, and with no session", () =>
     expect(shown(view.container)).toEqual([]);
     view.unmount();
   }
-});
-
-it("a record that arrives with showToolCalls opens the chat in place", () => {
-  const { view, rerender } = mount({ users: new Map() });
-  expect(runLines(view.container).length).toBe(2);
-  rerender({ agent, logs }, { users: usersWith(showing) });
-  expect(runLines(view.container).length).toBe(0);
-  expect(shown(view.container)).toEqual(MARKERS);
-  view.unmount();
 });
 
 // OpenCode names its shell tool "shell": its office calls fold with its
@@ -303,9 +246,8 @@ it("a live run stays one line past the live tail cap, and stays open as it grows
   expect(runLines(chat)[0].textContent).toContain(String(STEPS));
   expect(chat.textContent).not.toContain("STEP-");
   expect(drawn(chat, live)).toEqual(["u1", "c0"]);
-  // The activity line says the agent works, not that it runs a tool.
+  // The activity line says the agent works.
   expect(chat.textContent).toContain(en["logView.state.working"]);
-  expect(chat.textContent).not.toContain(en["logView.state.toolExecuting"]);
 
   fireEvent.click(runLines(chat)[0]);
   expect(chat.textContent).toContain(`STEP-${STEPS - 1}`);

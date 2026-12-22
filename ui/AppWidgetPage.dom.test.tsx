@@ -467,9 +467,8 @@ it("keeps oversize and failed images removable without sending them", async () =
   }
 });
 
-// The widget's viewer has no record that shows tool calls, so the chat folds
-// them (task e7579473): one steps line, opened on demand, and still one line
-// while the agent works.
+// The widget's chat folds tool calls as the office's does (task e7579473): one
+// steps line, opened on demand, and still one line while the agent works.
 it("folds the tool calls into one steps line, opens it on demand, and updates the office avatar", () => {
   const entries: import("../shared/types.ts").LogEntry[] = [
     {

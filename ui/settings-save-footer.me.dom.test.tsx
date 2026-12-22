@@ -1,6 +1,6 @@
 // One save footer for every Settings part that saves (task f0d50877): the
 // sections of the member's own settings that saved through a Save of their
-// own - Language and chat (blue Save, enabled on open for an English
+// own - Language (blue Save, enabled on open for an English
 // browser), Recording mode (gray Save) and Device label (inline Cancel and
 // Save). Each now uses the footer every part uses
 // (ui/test-support/save-footer-contract.ts), and an exit with an unsaved edit
@@ -15,12 +15,15 @@ const { act, fireEvent } = await import("@testing-library/react");
 const { setApiShim } = await import("./api.ts");
 const { selfUserRecord } = await import("./test-support/language-fixture.tsx");
 const {
+  EDITED,
   expectFooterPlacement,
   expectSaveCycle,
   footer,
+  footerButtons,
   footerState,
   mountSettingsAt,
   OPENED,
+  SAVED,
   settle,
 } = await import("./test-support/save-footer-contract.ts");
 const { translatorFor } = await import("../shared/i18n/translate.ts");
@@ -100,31 +103,59 @@ async function onBrowserLanguage(language: string, body: () => Promise<void>) {
   }
 }
 
-it("Language and chat: opens with nothing to save, and saves, edits and cancels like every part", async () => {
-  const { view, update } = mountSection("prefs");
-  await settle();
-  const box = () =>
-    formBody(view.container).querySelector<HTMLInputElement>(
-      "input[data-show-tool-calls]",
-    )!;
-  expectFooterPlacement(view.container);
-  await expectSaveCycle({
-    root: view.container,
-    value: () => box().checked,
-    edit: async () => {
-      await act(async () => {
-        fireEvent.click(box());
-      });
-    },
-    broadcast: () => update({ users: [{ ...OWNER, showToolCalls: true }] }),
+const languageSelect = (root: ParentNode) =>
+  root.querySelector<HTMLSelectElement>("[data-settings-form-body] select");
+async function pickLanguage(root: ParentNode, code: string) {
+  await act(async () => {
+    fireEvent.change(languageSelect(root)!, { target: { value: code } });
   });
-  expect(writes.map((w) => [w.method, w.path])).toEqual([
-    ["PATCH", "/api/me/preferences"],
+}
+
+// The cycle of expectSaveCycle, by hand: the saved language is the page's
+// own, so the footer reads Spanish from the save on.
+it("Language: opens with nothing to save, and saves, edits and cancels like every part", async () => {
+  const { view, update } = mountSection("prefs");
+  const root = view.container;
+  await settle();
+  const es = translatorFor("es").t;
+  const state = () => ({
+    language: languageSelect(root)!.value,
+    ...footerState(root),
+  });
+  expectFooterPlacement(root);
+  expect(state()).toEqual({ language: "en", ...OPENED });
+
+  await pickLanguage(root, "es");
+  expect(state()).toEqual({ language: "es", ...EDITED });
+  await act(async () => {
+    fireEvent.click(footerButtons(root).save);
+  });
+  await update({ users: [{ ...OWNER, language: "es" }] });
+  await settle();
+  const saved = { language: "es", ...SAVED, label: es("common.saved") };
+  expect(state()).toEqual(saved);
+
+  await pickLanguage(root, "ca");
+  expect(state()).toEqual({
+    language: "ca",
+    ...EDITED,
+    label: es("common.save"),
+  });
+  await act(async () => {
+    fireEvent.click(footerButtons(root).cancel);
+  });
+  expect(state()).toEqual(saved);
+  expect(writes).toEqual([
+    {
+      method: "PATCH",
+      path: "/api/me/preferences",
+      body: { language: "es" },
+    },
   ]);
   view.unmount();
 });
 
-it("Language and chat: a never-chosen language counts as unsaved only when the browser's is one to store", async () => {
+it("Language: a never-chosen language counts as unsaved only when the browser's is one to store", async () => {
   // An English browser: a record with no language already acts as English.
   await onBrowserLanguage("en-US", async () => {
     const { view } = mountSection("prefs");
@@ -147,17 +178,11 @@ it("Language and chat: a never-chosen language counts as unsaved only when the b
   });
 });
 
-it("Language and chat: leaving with an unsaved edit asks first", async () => {
+it("Language: leaving with an unsaved edit asks first", async () => {
   const { view } = mountSection("prefs");
   await settle();
-  const box = () =>
-    view.container.querySelector<HTMLInputElement>(
-      "input[data-show-tool-calls]",
-    );
-  await act(async () => {
-    fireEvent.click(box()!);
-  });
-  await expectLeaveAsks(view.container, box);
+  await pickLanguage(view.container, "es");
+  await expectLeaveAsks(view.container, () => languageSelect(view.container));
   view.unmount();
 });
 

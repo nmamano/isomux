@@ -1491,6 +1491,12 @@ describe("a member-preferences ask at create", () => {
       ["an empty set", prefsStep({})],
       ["not an object", prefsStep("es")],
       ["an unknown key", prefsStep({ langauge: "es" })],
+      // Retired (task 7c3856ae): the chat always folds.
+      ["showToolCalls", prefsStep({ showToolCalls: true })],
+      [
+        "showAgentMessages beside a known key",
+        prefsStep({ language: "es", showAgentMessages: true }),
+      ],
       ["a language it does not know", prefsStep({ language: "xx" })],
       ["a voice input it does not know", prefsStep({ voiceInput: "loud" })],
       ["a voice it does not know", prefsStep({ voiceName: "nobody" })],
@@ -1570,48 +1576,6 @@ describe("a member-preferences ask at create", () => {
       asker.id,
       prefsStep({ voiceInput: "browser", voiceOutput: "openai" }),
     );
-  });
-});
-
-// Tool calls in the chat (task e7579473): absent reads as false, so an ask to
-// fold them is already done for a member who never chose, and an ask to show
-// them opens and closes once the card sets the record.
-describe("a member-preferences ask for showToolCalls", () => {
-  it("showToolCalls: false on a record without it is 409 step_done; true opens, and the card sets it and closes the ask", async () => {
-    const o = await office();
-    const asker = await spawn(o, "Asker");
-    expect("showToolCalls" in getUserById(o.morganId)!).toBe(false);
-    expect(
-      outcome(await ask(o, asker.id, prefsStep({ showToolCalls: false }))),
-    ).toEqual({ status: 409, code: "step_done" });
-    expect(
-      outcome(await ask(o, asker.id, prefsStep({ showToolCalls: "yes" }))),
-    ).toEqual({ status: 400, code: "invalid_request" });
-    const entry = await opened(o, asker.id, prefsStep({ showToolCalls: true }));
-    expect(await run(o, o.morgan, entry.id)).toMatchObject({ status: 204 });
-    expect(getUserById(o.morganId)!.showToolCalls).toBe(true);
-    await closesDone(o, asker.id, entry.id);
-  });
-
-  // Messages between agents (task d5c0f33d): the same shape.
-  it("showAgentMessages: false on a record without it is 409 step_done; true opens, and the card sets it and closes the ask", async () => {
-    const o = await office();
-    const asker = await spawn(o, "Asker");
-    expect("showAgentMessages" in getUserById(o.morganId)!).toBe(false);
-    expect(
-      outcome(await ask(o, asker.id, prefsStep({ showAgentMessages: false }))),
-    ).toEqual({ status: 409, code: "step_done" });
-    expect(
-      outcome(await ask(o, asker.id, prefsStep({ showAgentMessages: "yes" }))),
-    ).toEqual({ status: 400, code: "invalid_request" });
-    const entry = await opened(
-      o,
-      asker.id,
-      prefsStep({ showAgentMessages: true }),
-    );
-    expect(await run(o, o.morgan, entry.id)).toMatchObject({ status: 204 });
-    expect(getUserById(o.morganId)!.showAgentMessages).toBe(true);
-    await closesDone(o, asker.id, entry.id);
   });
 });
 

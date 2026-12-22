@@ -14,8 +14,7 @@ setUpDomTestFile();
 const { act, fireEvent, render } = await import("@testing-library/react");
 const { createElement } = await import("react");
 const { LogView } = await import("./LogView.tsx");
-const { onLanguage, selfUserRecord } =
-  await import("../test-support/language-fixture.tsx");
+const { onLanguage } = await import("../test-support/language-fixture.tsx");
 const { setApiShim } = await import("../api.ts");
 const { en } = await import("../../shared/i18n/en.ts");
 const { translatorFor } = await import("../../shared/i18n/translate.ts");
@@ -85,15 +84,6 @@ const LEGACY_WORDS = "nothing to bring to the members";
 const legacy = (id: string) =>
   entry(id, "text", "_(nothing to bring to the members' attention)_");
 
-const self = selfUserRecord(null);
-const usersWith = (record: typeof self) =>
-  new Map([[record.name.toLowerCase(), record]]);
-const showsBoth = usersWith({
-  ...self,
-  showToolCalls: true as const,
-  showAgentMessages: true as const,
-});
-const showsTools = usersWith({ ...self, showToolCalls: true as const });
 const withPeer = {
   agents: [agent, { ...agent, id: "a2", name: "Helper" } as AgentInfo],
 } as Partial<AppState>;
@@ -298,28 +288,13 @@ it("the open line shows the traffic and still no keyword, and a line that ends w
 
 it("a turn that is only the keyword is a still line: nothing to open, nothing to copy or speak", () => {
   const logs = [member("u1", "Thanks."), quiet("q1")];
-  for (const over of [withPeer, { ...withPeer, users: showsBoth }]) {
-    const view = mount(over, logs);
-    const chat = view.container;
-    expect(drawn(chat, logs)).toEqual(["u1", "q1"]);
-    const wrap = wrapOf(chat, "q1");
-    expect(wrap.querySelectorAll("button").length).toBe(0);
-    expect(QUIET_ONLY).not.toBe("cards.toolCall.hiddenQuietOnly");
-    expect(wrap.textContent).toContain(QUIET_ONLY);
-    expect(keywordShown(chat)).toEqual(HIDDEN);
-    view.unmount();
-  }
-});
-
-it("a member who shows tool calls and agent messages sees them, and the keyword is a line of its own", () => {
-  const logs = traffic.slice(0, 6);
-  const view = mount({ ...withPeer, users: showsBoth }, logs);
+  const view = mount(withPeer, logs);
   const chat = view.container;
-  expect(drawn(chat, logs)).toEqual(["u1", "x1", "p1", "c1", "q1"]);
-  expect(chat.textContent).toContain("PEER-p1");
+  expect(drawn(chat, logs)).toEqual(["u1", "q1"]);
   const wrap = wrapOf(chat, "q1");
+  expect(wrap.querySelectorAll("button").length).toBe(0);
+  expect(QUIET_ONLY).not.toBe("cards.toolCall.hiddenQuietOnly");
   expect(wrap.textContent).toContain(QUIET_ONLY);
-  expect(wrap.querySelectorAll("button[aria-expanded]").length).toBe(0);
   expect(keywordShown(chat)).toEqual(HIDDEN);
   view.unmount();
 });
@@ -345,52 +320,25 @@ it("a reply with other words is a reply card, keyword and all", () => {
   view.unmount();
 });
 
-// The keyword's still line ends a turn that has cards the member sees: the
+// The keyword's still line ends a turn that has a card the member sees: the
 // turn ended with nothing for the member, so it has no copy button. The same
-// chat without the keyword has one on the turn's last card.
-it("a still line after shown cards takes the turn's copy button away", () => {
-  const cases: [string, Partial<AppState>, LogEntry[], string][] = [
-    [
-      "shows both",
-      { ...withPeer, users: showsBoth },
-      [member("u1", "Go."), shellCall("c1", "echo STEP-ONE"), done("r1", "c1")],
-      "c1",
-    ],
-    [
-      "shows tool calls",
-      { ...withPeer, users: showsTools },
-      [
-        member("u1", "Go."),
-        peerMessage("p1"),
-        shellCall("c1", "echo STEP-ONE"),
-        done("r1", "c1"),
-      ],
-      "c1",
-    ],
-  ];
-  for (const [label, over, logs, lastCard] of cases) {
-    const without = mount(over, logs);
-    expect({
-      label,
-      without: copyButtons(wrapOf(without.container, lastCard)).length,
-    }).toEqual({ label, without: 1 });
-    without.unmount();
-    const withQuiet = [...logs, quiet("q1")];
-    const view = mount(over, withQuiet);
-    const chat = view.container;
-    expect({ label, drawn: drawn(chat, withQuiet).at(-1) }).toEqual({
-      label,
-      drawn: "q1",
+// chat without the keyword has one on that card.
+it("a still line after a shown card takes the turn's copy button away", () => {
+  const logs = [member("u1", "Go."), entry("x1", "text", "Started.")];
+  const without = mount(withPeer, logs);
+  expect(copyButtons(wrapOf(without.container, "x1")).length).toBe(1);
+  without.unmount();
+  const withQuiet = [...logs, quiet("q1")];
+  const view = mount(withPeer, withQuiet);
+  const chat = view.container;
+  expect(drawn(chat, withQuiet)).toEqual(["u1", "x1", "q1"]);
+  expect(wrapOf(chat, "q1").textContent).toContain(QUIET_ONLY);
+  for (const id of ["x1", "q1"])
+    expect({ id, copies: copyButtons(wrapOf(chat, id)).length }).toEqual({
+      id,
+      copies: 0,
     });
-    expect(wrapOf(chat, "q1").textContent).toContain(QUIET_ONLY);
-    for (const id of [lastCard, "q1"])
-      expect({
-        label,
-        id,
-        copies: copyButtons(wrapOf(chat, id)).length,
-      }).toEqual({ label, id, copies: 0 });
-    view.unmount();
-  }
+  view.unmount();
 });
 
 // The line the office writes when it resumes an agent after a restart. Nil,
@@ -467,8 +415,8 @@ it("a restart between quiet turns of agent traffic shows between their lines, an
 });
 
 it("a restart between replies that are only the keyword shows between two still lines", () => {
-  // A member who shows everything: each side of the restart line is only
-  // the keyword, so each is a still line, and the restart line shows.
+  // Each side of the restart line is only the keyword, so each is a still
+  // line, and the restart line shows.
   const logs = [
     member("u1", "Watch."),
     entry("x1", "text", "Watching."),
@@ -476,7 +424,7 @@ it("a restart between replies that are only the keyword shows between two still 
     restart("R"),
     quiet("q2"),
   ];
-  const view = mount({ ...withPeer, users: showsBoth }, logs);
+  const view = mount(withPeer, logs);
   const chat = view.container;
   expect(drawn(chat, logs)).toEqual(["u1", "x1", "q1", "R", "q2"]);
   expect(toggles(chat).length).toBe(0);
@@ -502,12 +450,14 @@ it("a run of the keyword and a folded result is still a still line", () => {
   const logs = [
     member("u1", "Go."),
     shellCall("c1", "echo STEP-ONE"),
+    // Keeps the call out of the run.
+    restart("R"),
     quiet("q1"),
     done("r1", "c1"),
   ];
-  const view = mount({ ...withPeer, users: showsBoth }, logs);
+  const view = mount(withPeer, logs);
   const chat = view.container;
-  expect(drawn(chat, logs)).toEqual(["u1", "c1", "q1"]);
+  expect(drawn(chat, logs)).toEqual(["u1", "c1", "R", "q1"]);
   const wrap = wrapOf(chat, "q1");
   expect(wrap.querySelectorAll("[data-hidden-quiet]").length).toBe(1);
   expect(wrap.querySelectorAll("button[aria-expanded]").length).toBe(0);

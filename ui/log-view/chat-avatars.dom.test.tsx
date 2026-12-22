@@ -61,9 +61,12 @@ function entry(
   return { id, agentId: agent.id, timestamp: 1, kind, content, metadata };
 }
 
-// The viewer shows agent messages (task d5c0f33d): these cards are the look
-// under test, not the folded line.
-const viewer = { ...selfUserRecord(null), showAgentMessages: true as const };
+// Messages between agents sit in a folded line: a tap opens it.
+function openLines(root: ParentNode) {
+  const lines = root.querySelectorAll("button[data-hidden-steps]");
+  if (lines.length === 0) throw new Error("no folded line");
+  for (const line of lines) fireEvent.click(line);
+}
 
 function mount(logs: LogEntry[], agents: AgentInfo[], actions: Action[]) {
   const element = onLanguage(
@@ -72,7 +75,7 @@ function mount(logs: LogEntry[], agents: AgentInfo[], actions: Action[]) {
     {
       agents,
       users: new Map([
-        [selfName.toLowerCase(), viewer],
+        [selfName.toLowerCase(), selfUserRecord(null)],
         ["stephen", stephen],
       ]),
       rooms: [
@@ -125,6 +128,7 @@ describe("avatars and agent links in the chat", () => {
     ];
     const actions: Action[] = [];
     const view = render(mount(logs, [agent, peer], actions));
+    openLines(view.container);
     const row = cardOf("Same raccoon.", "[data-peer-message]");
     expect(row.querySelectorAll("[data-chat-avatar]")).toHaveLength(1);
     const link = view.getByRole("link", { name: peer.name });
@@ -152,6 +156,7 @@ describe("avatars and agent links in the chat", () => {
     ];
     const actions: Action[] = [];
     const view = render(mount(logs, [agent, peer], actions));
+    openLines(view.container);
     const text = document.querySelector("[data-message-text]")!;
     expect(text.textContent).toBe("Is it the same raccoon?");
     const card = text.closest("button")!;

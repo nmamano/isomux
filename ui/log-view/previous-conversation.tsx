@@ -7,8 +7,6 @@ import { useEffect, useMemo, useRef } from "react";
 import { sessionResumeLabel } from "../../shared/session-label.ts";
 import { formatDateTime } from "../../shared/i18n/time.ts";
 import type { SessionInfo } from "../../shared/types.ts";
-import { useHideAgentMessages } from "../hooks/useHideAgentMessages.ts";
-import { useHideToolCalls } from "../hooks/useHideToolCalls.ts";
 import { useI18n } from "../i18n.tsx";
 import { send } from "../ws.ts";
 import { newLogRequestId } from "../agent-log.ts";
@@ -175,13 +173,7 @@ export function SessionReadView({
   const { t, language } = useI18n();
   const untitled = t("common.untitledConversation");
   const entries = read.entries;
-  // The member's view settings apply here as in the live chat.
-  const view = useChatTranscript(
-    entries,
-    false,
-    useHideToolCalls(),
-    useHideAgentMessages(),
-  );
+  const view = useChatTranscript(entries, false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const hasCarried = entries.some(
     (e) => e.kind === "system" && e.metadata?.carriedReply === true,

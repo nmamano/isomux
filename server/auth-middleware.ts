@@ -1956,7 +1956,7 @@ function renderAcceptPage(
       <form method="POST" action="/auth/accept">
         <input type="hidden" name="token" value="${safeToken}" />
         ${needsName ? `<label>${t("common.displayName")} <input name="name" type="text"${focus} maxlength="64" required value="${escapeAttr(chosenName ?? invite?.label ?? "")}" /></label>` : ""}
-      ${asksLanguage ? `<label>${t("preferences.language")} <select name="language">${SUPPORTED_LANGUAGES.map((l) => `<option value="${l.code}"${l.code === i18n.language ? " selected" : ""}>${l.label}</option>`).join("")}</select></label>` : ""}
+      ${asksLanguage ? `<label>${t("settings.sidebar.language")} <select name="language">${SUPPORTED_LANGUAGES.map((l) => `<option value="${l.code}"${l.code === i18n.language ? " selected" : ""}>${l.label}</option>`).join("")}</select></label>` : ""}
       ${asksLanguage ? `<p class="muted">${t("preAuth.invite.changeLater")}</p>` : ""}
       ${err}
         ${inApp ? anyway : `<button type="submit"${needsName ? "" : " autofocus"}>${t("preAuth.invite.accept")}</button>`}

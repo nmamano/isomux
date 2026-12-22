@@ -482,16 +482,9 @@ export const zh: Catalog = {
   "common.automations": "自动化",
   "common.apps": "应用",
   "common.changeTheme": "更改主题",
-  "preferences.intro": "你的语言和聊天设置会同步到你登录的所有设备。",
-  "preferences.language": "语言",
+  "preferences.intro": "你的语言设置会同步到你登录的所有设备。",
   "preferences.languageHint":
     "界面、智能体所写内容以及语音输入和播放使用的语言。智能体会在重启或开始新对话时采用此设置。",
-  "preferences.showToolCalls": "显示工具调用",
-  "preferences.showToolCallsHint":
-    "智能体运行的命令、文件读取和搜索。关闭后，每一串这样的步骤显示为一行（例如“4 个步骤”），可以展开查看。",
-  "preferences.showAgentMessages": "显示智能体之间的消息",
-  "preferences.showAgentMessagesHint":
-    "智能体之间互相发送的消息。关闭后，每一串这样的消息显示为一行（例如“2 条智能体消息”），可以展开查看。",
   "preferences.saveFailed": "无法保存",
 
   "recording.intro":
@@ -528,7 +521,6 @@ export const zh: Catalog = {
   "settings.sidebar.usage": "用量",
   "settings.sidebar.storage": "存储",
   "settings.sidebar.language": "语言",
-  "settings.sidebar.languageAndChat": "语言和聊天",
   "settings.sidebar.recording": "录制模式",
   "settings.sidebar.housekeeping": "维护",
   "settings.sidebar.updates": "更新",
@@ -667,7 +659,6 @@ export const zh: Catalog = {
     "（此成员范围内的长期信息；按显示的内容重写文件，每行一条记忆；{size} / {cap}）",
   "settings.profile.memoryTitle": "{user} · 记忆",
   "settings.profile.memoryPlaceholder": "与此成员相关的记忆",
-  "settings.profile.chat": "聊天",
   "settings.profile.appearance": "外观",
   "settings.profile.avatarHint":
     "（办公室场景中代表你的幽灵；其他成员会在你正在查看的智能体旁边看到它）",
@@ -3020,7 +3011,6 @@ export const zh: Catalog = {
   "contextBattery.ariaKnown": "上下文电量剩余 {remaining}%。点击查看详情。",
   "contextBattery.ariaUnknown": "尚未测量上下文用量。点击查看详情。",
   "logView.state.thinking": "正在思考",
-  "logView.state.toolExecuting": "正在运行工具",
   "logView.state.working": "正在工作",
   "logView.background.count.one": "后台运行 {count} 项",
   "logView.background.count.other": "后台运行 {count} 项",
@@ -4890,7 +4880,6 @@ export const zh: Catalog = {
   "apiCall.voice.transcribe": "转写录音",
   "apiCall.voice.speak": "朗读文本",
   "apiCall.memberVoice.read": "读取语音设置",
-  "apiCall.memberChat.save": "保存聊天设置",
   "apiCall.memberVoice.save": "保存语音设置",
   "push.test": "来自 Isomux 的测试通知。",
   "push.turnEnd.title": "{agent} 已完成",

@@ -70,16 +70,9 @@ export type HiddenRunTurn = {
 };
 
 // Both chat surfaces keep the same turn boundaries and expansion state.
-// hideToolCalls (useHideToolCalls; both surfaces pass it) folds each run of
-// tool steps into one "N steps" line; hideAgentMessages (useHideAgentMessages,
-// task d5c0f33d) folds each run of messages between agents the same way, into
-// the same line when both are on. The HTML export shows them all.
-export function useChatTranscript(
-  logs: LogEntry[],
-  isBusy: boolean,
-  hideToolCalls = false,
-  hideAgentMessages = false,
-) {
+// Each run of tool steps and messages between agents folds into one line. The
+// HTML export shows them all.
+export function useChatTranscript(logs: LogEntry[], isBusy: boolean) {
   const [expandedMessages, setExpandedMessages] = useState<Set<string>>(
     () => new Set(),
   );
@@ -111,8 +104,7 @@ export function useChatTranscript(
   // every message expanded, a message in edit shown as sent, and every tool
   // call shown.
   const [exportView, setExportView] = useState(false);
-  const hidden = hideToolCalls && !exportView;
-  const hideMessages = hideAgentMessages && !exportView;
+  const hidden = !exportView;
   // Do not collapse the trailing live tool batch: active tool work stays
   // visible as it arrives, while settled history remains stable even when one
   // agent turn runs for hours.
@@ -121,16 +113,15 @@ export function useChatTranscript(
     () => liveTailEntryIds(logs, isBusy && !hidden),
     [isBusy, hidden, logs],
   );
-  // With tool calls shown, the raw groups are as they were and the message
-  // runs come on top: a raw group never holds an office card or a message,
-  // so the two lists never share an entry.
+  // The export's groups. A raw group never holds an office card or a message,
+  // so it never shares an entry with a run.
   const rawToolGroups = useMemo(
     () => (hidden ? [] : findRawToolCallGroups(logs, liveTailIds)),
     [hidden, liveTailIds, logs],
   );
   const hiddenRuns = useMemo(
-    () => findHiddenRuns(logs, { tools: hidden, messages: hideMessages }),
-    [hidden, hideMessages, logs],
+    () => findHiddenRuns(logs, hidden),
+    [hidden, logs],
   );
   const rawToolGroupByFirstId = useMemo(
     () => new Map(rawToolGroups.map((group) => [group.firstId, group])),
@@ -494,9 +485,7 @@ export function ChatTranscript({
                     );
                   })}
                   {interaction}
-                  {activity && (
-                    <ActivityIndicator {...activity} working={view.hidden} />
-                  )}
+                  {activity && <ActivityIndicator {...activity} />}
                 </HideToolCalls.Provider>
               </DetachedSubagentSteps.Provider>
             </AskOrigins.Provider>

@@ -690,6 +690,34 @@ describe("users.json field normalization (Phase 1.3)", () => {
     expect(getUserById("on")?.pushRooms).toEqual(["r2"]);
   });
 
+  // Task 7c3856ae: the chat always folds, so the two show choices went. A
+  // users.json that holds them loads, and the next write drops them.
+  it("loads a member who had showToolCalls and showAgentMessages on, without them, and the next write drops them", () => {
+    const retired = ["showToolCalls", "showAgentMessages"];
+    const held = (rec: object) => retired.filter((key) => key in rec);
+    seed("users.json", {
+      shows: {
+        id: "shows",
+        name: "Shows",
+        role: "member",
+        allowedRooms: ["r1"],
+        language: "es",
+        showToolCalls: true,
+        showAgentMessages: true,
+      },
+    });
+    _testResetUsers();
+    const loaded = getUserById("shows")!;
+    expect(loaded).toMatchObject({ name: "Shows", language: "es" });
+    expect(held(loaded)).toEqual([]);
+    updateUserById("shows", { language: "ca" });
+    const onDisk = JSON.parse(
+      readFileSync(stateFile("users.json"), "utf-8"),
+    ) as Record<string, Record<string, unknown>>;
+    expect(onDisk.shows.language).toBe("ca");
+    expect(held(onDisk.shows)).toEqual([]);
+  });
+
   // Task 611c968e: the four view boxes became one ordered level. A stored
   // combination off the levels moves to the nearest level that keeps what
   // the member gets: a hidden or tucked room loses its notifications and

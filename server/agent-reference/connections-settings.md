@@ -23,10 +23,9 @@ MCP servers:
 - `PATCH /api/users/:username/mcp-servers/:name` with `{url?,secret?,note?}`, `DELETE /api/users/:username/mcp-servers/:name` and `POST /api/users/:username/mcp-servers/:name/test`.
 - For the office: `GET /api/office/mcp-servers`, `POST /api/office/mcp-servers`, `PATCH /api/office/mcp-servers/:name`, `DELETE /api/office/mcp-servers/:name` and `POST /api/office/mcp-servers/:name/test`.
 
-Voice, chat and pager:
+Voice and pager:
 
 - `GET /api/users/:username/voice` returns `{voiceInput,voiceOutput,voiceName,keySource,keyName}`: what the member's mic and read aloud use, and where their OpenAI key comes from. `PATCH /api/users/:username/voice` with any of `{voiceInput,voiceOutput,voiceName}` changes them; the engines are `browser` or `openai`.
-- `PATCH /api/users/:username/chat` with any of `{showToolCalls,showAgentMessages}` (true or false) sets whether the member's chat shows every tool call and every message between agents. False, the default, folds each run of them into one line: tool calls into "N steps", messages into "N agent messages". A reply of only `NO_UPDATE` folds into such a line whatever the setting.
 - `GET /api/users/:username/pager-settings` returns where the member's pages go, with the webhook URL masked. `PATCH /api/users/:username/pager-settings` with `{webhookUrl?,discordUserId?,repeatMinutes?}` changes it; `POST /api/users/:username/pager-settings/test` sends a test page.
 
 You never read a value. Variable values and a secret's Show stay with members. An MCP server comes back with its `host` in place of its URL. A member signs in to an MCP server that uses OAuth on the Integrations page.

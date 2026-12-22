@@ -55,15 +55,7 @@ describe("a member, drilled in from Members", () => {
       officeRow: listRow(view, en["settings.sidebar.general"]) !== null,
     }).toEqual({
       item: "user:u2",
-      parts: [
-        "general",
-        "access",
-        "rooms",
-        "instructions",
-        "osUser",
-        "signIn",
-        "chat",
-      ],
+      parts: ["general", "access", "rooms", "instructions", "osUser", "signIn"],
       current: ["general"],
       bodies: ["general"],
       back: true,
@@ -99,10 +91,6 @@ describe("a member, drilled in from Members", () => {
       body(view, "rooms")?.querySelector("[data-member-pins]") !== null;
     await openPart(view, "instructions");
     seen.promptInInstructions = textarea(body(view, "instructions")) !== null;
-    await openPart(view, "chat");
-    seen.choicesInChat =
-      (body(view, "chat")?.querySelectorAll('input[type="checkbox"]').length ??
-        0) === 2;
     expect(seen).toEqual({
       nameInGeneral: true,
       accessInAccess: true,
@@ -110,7 +98,6 @@ describe("a member, drilled in from Members", () => {
       tokensInSignIn: true,
       pinsInRooms: true,
       promptInInstructions: true,
-      choicesInChat: true,
     });
     view.unmount();
   });
@@ -125,7 +112,7 @@ describe("a member, drilled in from Members", () => {
     expect(dirty(view)).toEqual(["general", "instructions"]);
     await openPart(view, "general");
     expect(inputWith(body(view, "general"), "Steve")).not.toBeNull();
-    await openPart(view, "chat");
+    await openPart(view, "access");
     await save(view);
     expect(
       writes()
@@ -143,7 +130,7 @@ describe("a member, drilled in from Members", () => {
       )?.name,
       item: item(view),
       current: current(view),
-    }).toEqual({ rename: "Steve", item: "user:u2", current: ["chat"] });
+    }).toEqual({ rename: "Steve", item: "user:u2", current: ["access"] });
     view.unmount();
   });
 
@@ -224,7 +211,7 @@ describe("New member", () => {
     const view = await mount({ initialTarget: { kind: "newMember" } });
     expect({ item: item(view), parts: parts(view) }).toEqual({
       item: "newMember",
-      parts: ["general", "access", "rooms", "instructions", "chat"],
+      parts: ["general", "access", "rooms", "instructions"],
     });
     await type(
       body(view, "general")?.querySelector("input") ?? null,

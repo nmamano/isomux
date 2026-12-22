@@ -511,16 +511,9 @@ Cosas que puedes hacer por él:
   "common.changeTheme": "Cambiar el tema",
 
   "preferences.intro":
-    "Tu idioma y los ajustes del chat te siguen a todos los dispositivos desde los que inicias sesión.",
-  "preferences.language": "Idioma",
+    "Tu idioma te sigue a todos los dispositivos desde los que inicias sesión.",
   "preferences.languageHint":
     "El idioma de la interfaz, de lo que escriben tus agentes y de la entrada de voz y la lectura en voz alta. Los agentes lo aplican cuando se reinician o empiezan una nueva conversación.",
-  "preferences.showToolCalls": "Mostrar las llamadas a herramientas",
-  "preferences.showToolCallsHint":
-    'Comandos, lecturas de archivos y búsquedas que hacen los agentes. Si está desactivado, cada serie se muestra como una línea, por ejemplo "4 pasos", que puedes abrir.',
-  "preferences.showAgentMessages": "Mostrar los mensajes entre agentes",
-  "preferences.showAgentMessagesHint":
-    'Mensajes que los agentes se envían entre sí. Si está desactivado, cada serie se muestra como una línea, por ejemplo "2 mensajes entre agentes", que puedes abrir.',
   "preferences.saveFailed": "No se pudo guardar",
 
   "recording.intro":
@@ -564,7 +557,6 @@ Cosas que puedes hacer por él:
   "settings.sidebar.usage": "Uso",
   "settings.sidebar.storage": "Almacenamiento",
   "settings.sidebar.language": "Idioma",
-  "settings.sidebar.languageAndChat": "Idioma y chat",
   "settings.sidebar.recording": "Modo grabación",
   "settings.sidebar.housekeeping": "Mantenimiento",
   "settings.sidebar.updates": "Actualizaciones",
@@ -732,7 +724,6 @@ Cosas que puedes hacer por él:
   "settings.profile.memoryTitle": "{user} · Memoria",
   "settings.profile.memoryPlaceholder":
     "Alguna memoria relevante para este miembro",
-  "settings.profile.chat": "Chat",
   "settings.profile.appearance": "Apariencia",
   "settings.profile.avatarHint":
     "(tu fantasma en la escena de la oficina; los demás miembros lo ven junto al agente que estás viendo)",
@@ -3404,7 +3395,6 @@ Cosas que puedes hacer por él:
   "contextBattery.ariaUnknown":
     "El uso del contexto todavía no se ha medido. Toca para ver los detalles.",
   "logView.state.thinking": "Pensando",
-  "logView.state.toolExecuting": "Ejecutando una herramienta",
   "logView.state.working": "Trabajando",
   "logView.background.count.one": "{count} en segundo plano",
   "logView.background.count.other": "{count} en segundo plano",
@@ -5499,7 +5489,6 @@ Cosas que puedes hacer por él:
   "apiCall.voice.transcribe": "Transcribir una grabación",
   "apiCall.voice.speak": "Leer un texto en voz alta",
   "apiCall.memberVoice.read": "Leer los ajustes de voz",
-  "apiCall.memberChat.save": "Guardar los ajustes del chat",
   "apiCall.memberVoice.save": "Guardar los ajustes de voz",
   "push.test": "Notificación de prueba de Isomux.",
   "push.turnEnd.title": "{agent} ha terminado",

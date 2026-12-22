@@ -281,7 +281,6 @@ export const REACH_TABLE: Readonly<Record<string, ReachRule>> = {
       "memberVoice.get",
       "memberRecordingWords.get",
       "memberVoice.update",
-      "memberChat.update",
       "userEnv.get",
       "userEnv.replace",
       "userEnv.set",

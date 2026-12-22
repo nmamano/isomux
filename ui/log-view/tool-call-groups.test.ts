@@ -6,7 +6,6 @@ import { logTextFields, msg } from "../../shared/i18n/log-message.ts";
 import {
   detachedSubagentSteps,
   findHiddenRuns,
-  findHiddenToolRuns,
   findRawToolCallGroups,
   hiddenRunCounts,
   hiddenRunPeers,
@@ -335,18 +334,12 @@ describe("detached subagent steps", () => {
   });
 });
 
-// The chat of a member who does not show tool calls (task e7579473): every
-// tool step that is not an office action folds into one "N steps" run.
+// The chat's fold (task e7579473): the tool steps in a row, office calls too,
+// become one "N steps" run.
 describe("hidden tool runs", () => {
   const CURL = "curl -s localhost:4000/api/tasks";
   const officeCall = (id: string, name = "Bash") =>
     call(id, name, { command: CURL });
-  // A message to another agent: the one office card the tool fold leaves on
-  // its own (the agent-message fold has its own setting).
-  const send = (id: string) =>
-    call(id, "Bash", {
-      command: `curl -s -X POST "localhost:4000/api/agents/a2/messages" -H 'Content-Type: text/plain' --data-binary @- <<'EOF'\nHi.\nEOF`,
-    });
   const system = (id: string, metadata: Record<string, unknown> = {}) =>
     entry(id, "system", "line", metadata);
   const sub = (e: LogEntry, parent: string) => {
@@ -376,7 +369,7 @@ describe("hidden tool runs", () => {
       e.kind === "tool_result" &&
       !e.attachments?.length &&
       callIds.has(e.metadata?.toolUseId);
-    const runs = findHiddenToolRuns(entries);
+    const runs = findHiddenRuns(entries, true);
     for (const run of runs) expect(run.firstId).toBe(run.entries[0].id);
     return runs.map((run) =>
       run.entries.filter((e) => !paired(e)).map((e) => e.id),
@@ -413,7 +406,6 @@ describe("hidden tool runs", () => {
     ["a text reply", entry("X", "text", "Here it is.")],
     ["thinking", entry("X", "thinking", "hmm")],
     ["a turn error", entry("X", "error", "The turn failed.")],
-    ["a message to another agent", send("X")],
     ["a notice", system("X", { notice: "settings" })],
     ["a plain system line", system("X")],
     ["a diff", entry("X", "diff", "diff")],
@@ -436,7 +428,7 @@ describe("hidden tool runs", () => {
     ];
     expect(shape(withImage)).toEqual([["a"], ["b"]]);
     expect(
-      findHiddenToolRuns(withImage).some((run) =>
+      findHiddenRuns(withImage, true).some((run) =>
         run.entries.some((e) => e.id === "a-r"),
       ),
     ).toBe(false);
@@ -461,10 +453,12 @@ describe("hidden tool runs", () => {
         name,
         runs: [["a", "o", "b"]],
       });
-      expect(hiddenRunCounts(findHiddenToolRuns(entries)[0].entries)).toEqual({
-        messages: 0,
-        steps: 3,
-      });
+      expect(hiddenRunCounts(findHiddenRuns(entries, true)[0].entries)).toEqual(
+        {
+          messages: 0,
+          steps: 3,
+        },
+      );
     }
     // An office call alone is a run of its own.
     expect(
@@ -482,17 +476,13 @@ describe("hidden tool runs", () => {
   // would draw an empty "1 step" line.
   test("a folded result never makes a run of its own", () => {
     const firstIds = (entries: LogEntry[]) =>
-      findHiddenToolRuns(entries).map((run) => run.firstId);
-    expect(
-      firstIds([send("m"), result("m-r", "m"), entry("x", "text", "Done.")]),
-    ).toEqual([]);
-    // Parallel calls: both results land after the message card.
+      findHiddenRuns(entries, true).map((run) => run.firstId);
+    // The call sits before a member message, its result after it.
     expect(
       firstIds([
         call("a"),
-        send("m"),
+        entry("u", "user_message", "go on"),
         result("a-r", "a"),
-        result("m-r", "m"),
         entry("x", "text", "Done."),
       ]),
     ).toEqual(["a"]);
@@ -510,8 +500,7 @@ describe("hidden tool runs", () => {
     // An unpaired result is hidden on its own.
     expect(
       firstIds([
-        send("m"),
-        result("m-r", "m"),
+        entry("x", "text", "Done."),
         entry("late", "tool_result", "x", { toolUseId: "old-tool" }),
       ]),
     ).toEqual(["late"]);
@@ -533,7 +522,7 @@ describe("hidden tool runs", () => {
       { length: MAX_LIVE_TAIL_ENTRIES + 50 },
       (_, index) => call(`call-${index}`),
     );
-    const runs = findHiddenToolRuns(entries);
+    const runs = findHiddenRuns(entries, true);
     expect(runs).toHaveLength(1);
     expect(runs[0].entries).toHaveLength(MAX_LIVE_TAIL_ENTRIES + 50);
   });
@@ -550,7 +539,7 @@ describe("hidden tool runs", () => {
       entry("u1", "user_message", "go on"),
       sub(call("s1"), "agent"),
     ];
-    const runs = findHiddenToolRuns(entries);
+    const runs = findHiddenRuns(entries, true);
     expect(runs.map((run) => run.firstId)).toEqual(["a", "s1"]);
     expect(detachedSubagentSteps(entries, runs).get("s1")).toEqual({
       target: "a",
@@ -563,10 +552,9 @@ describe("hidden tool runs", () => {
 // like we minimized function calls, we should also have a setting for
 // minimizing agent messages"). An agent message is a message another agent
 // sent (a user_message with sender_agent_*), or a card of this agent's that
-// sends, schedules or steers one (POST /api/agents/:id/messages). With the
-// fold on, a run of them is one line; with the tool fold on too, steps and
+// sends, schedules or steers one (POST /api/agents/:id/messages). Steps and
 // messages share one line. The chat that draws the lines:
-// LogView.hide-tool-calls.dom.test.tsx.
+// LogView.hide-agent-messages.dom.test.tsx.
 describe("agent-message runs", () => {
   const AUTH = `-H "Authorization: Bearer $ISOMUX_AGENT_TOKEN"`;
   // The agent reference's form: the text in a quoted heredoc, options in
@@ -595,10 +583,7 @@ describe("agent-message runs", () => {
 
   // Each run's entries without the results paired to a call in the chat:
   // those fold into their call's card wherever the run holds them.
-  function shape(
-    entries: LogEntry[],
-    fold: { tools: boolean; messages: boolean },
-  ): string[][] {
+  function shape(entries: LogEntry[]): string[][] {
     const callIds = new Set(
       entries
         .filter((e) => e.kind === "tool_call")
@@ -608,14 +593,12 @@ describe("agent-message runs", () => {
       e.kind === "tool_result" &&
       !e.attachments?.length &&
       callIds.has(e.metadata?.toolUseId);
-    const runs = findHiddenRuns(entries, fold);
+    const runs = findHiddenRuns(entries, true);
     for (const run of runs) expect(run.firstId).toBe(run.entries[0].id);
     return runs.map((run) =>
       run.entries.filter((e) => !paired(e)).map((e) => e.id),
     );
   }
-  const MESSAGES = { tools: false, messages: true };
-  const BOTH = { tools: true, messages: true };
 
   test("what counts: messages from agents, and cards that send, steer or schedule one, on every engine", () => {
     const yes: [string, LogEntry][] = [
@@ -699,54 +682,9 @@ describe("agent-message runs", () => {
       });
   });
 
-  // Only messages fold: a step the member sees splits a run, and a run
-  // goes on past the turn a message from another agent starts.
-  test("messages only: a run of messages is one run across turns, and a shown step splits it", () => {
-    const entries = [
-      member("u"),
-      text("x"),
-      send("s1", "a2"),
-      result("s1-r", "s1"),
-      peer("p1", "a2"),
-      peer("p2", "a3"),
-      call("c1", "Bash", { command: "ls" }),
-      result("c1-r", "c1"),
-      send("s2", "a2", "?steer=1"),
-      result("s2-r", "s2"),
-      text("x2"),
-    ];
-    expect(shape(entries, MESSAGES)).toEqual([["s1", "p1", "p2"], ["s2"]]);
-  });
-
-  // The tool fold alone is today's fold, entry for entry.
-  test("tools only: the runs are the tool fold's, and messages split them as before", () => {
-    const entries = [
-      member("u"),
-      call("c1", "Bash", { command: "ls" }),
-      result("c1-r", "c1"),
-      office("o1", "POST", "/api/tasks"),
-      result("o1-r", "o1"),
-      send("s1", "a2"),
-      result("s1-r", "s1"),
-      call("c2"),
-      office("o2", "POST", "/api/agents/a2/abort"),
-      peer("p1"),
-      call("c3"),
-      text("x"),
-    ];
-    expect(findHiddenRuns(entries, { tools: true, messages: false })).toEqual(
-      findHiddenToolRuns(entries),
-    );
-    expect(shape(entries, { tools: true, messages: false })).toEqual([
-      ["c1", "o1"],
-      ["c2", "o2"],
-      ["c3"],
-    ]);
-  });
-
-  // Both folds: a reply chain (send, the answer, the steps it led to, the
+  // A reply chain (send, the answer, the steps it led to, the
   // next send) is one line.
-  test("both: steps and messages share one run, across the turn an agent's message starts", () => {
+  test("steps and messages share one run, across the turn an agent's message starts", () => {
     const entries = [
       member("u"),
       text("x"),
@@ -761,18 +699,16 @@ describe("agent-message runs", () => {
       result("s2-r", "s2"),
       text("x2"),
     ];
-    expect(shape(entries, BOTH)).toEqual([["c1", "s1", "p1", "c2", "s2"]]);
+    expect(shape(entries)).toEqual([["c1", "s1", "p1", "c2", "s2"]]);
   });
 
-  test("no fold: no runs", () => {
+  test("unfolded (the export): no runs", () => {
     const entries = [send("s1", "a2"), peer("p1"), call("c1")];
-    expect(findHiddenRuns(entries, { tools: false, messages: false })).toEqual(
-      [],
-    );
+    expect(findHiddenRuns(entries, false)).toEqual([]);
   });
 
-  // A message that is not from an agent stays in the chat with either fold
-  // on, and splits the run it sits in.
+  // A message that is not from an agent stays in the chat, and splits the run
+  // it sits in.
   test("a member's, API token's, app's, schedule's, webhook's or messaging app's message splits a run", () => {
     const splitters: [string, LogEntry][] = [
       ["member", member("X")],
@@ -808,27 +744,21 @@ describe("agent-message runs", () => {
       ],
     ];
     for (const [label, splitter] of splitters)
-      for (const fold of [MESSAGES, BOTH])
-        expect({
-          label,
-          fold,
-          runs: shape([peer("a"), splitter, send("b", "a2")], fold),
-        }).toEqual({ label, fold, runs: [["a"], ["b"]] });
+      expect({
+        label,
+        runs: shape([peer("a"), splitter, send("b", "a2")]),
+      }).toEqual({ label, runs: [["a"], ["b"]] });
   });
 
-  // An office card that is not a message (a stop, an ask) is a step: with
-  // the tool fold on it joins the run, with only the message fold it stays a
-  // card and splits it.
-  test("an office card that is not a message is a step: it joins a run with the tool fold, and splits one without", () => {
+  test("an office card that is not a message (a stop, an ask) joins the run as a step", () => {
     for (const card of [
       office("X", "POST", "/api/agents/a9/abort"),
       office("X", "POST", "/api/asks"),
       office("X", "GET", "/api/agents/a9/scheduled-messages"),
     ]) {
       const entries = [peer("a"), card, send("b", "a2")];
-      expect(shape(entries, MESSAGES)).toEqual([["a"], ["b"]]);
-      expect(shape(entries, BOTH)).toEqual([["a", "X", "b"]]);
-      const run = findHiddenRuns(entries, BOTH)[0].entries;
+      expect(shape(entries)).toEqual([["a", "X", "b"]]);
+      const run = findHiddenRuns(entries, true)[0].entries;
       expect(hiddenRunCounts(run)).toEqual({ messages: 2, steps: 1 });
       // A stop names an agent, but it is no message: no avatar.
       expect(hiddenRunPeers(run)).toEqual(["a2"]);
@@ -839,8 +769,8 @@ describe("agent-message runs", () => {
   // top-level cards that send one; steps are the other top-level calls. A
   // run with no message still reads as at least one step, as before.
   test("the line counts messages and steps apart", () => {
-    const counts = (entries: LogEntry[], fold = BOTH) => {
-      const runs = findHiddenRuns(entries, fold);
+    const counts = (entries: LogEntry[]) => {
+      const runs = findHiddenRuns(entries, true);
       expect(runs).toHaveLength(1);
       return hiddenRunCounts(runs[0].entries);
     };
@@ -856,7 +786,7 @@ describe("agent-message runs", () => {
         send("s2", "a3", "?steer=1"),
       ]),
     ).toEqual({ messages: 3, steps: 2 });
-    expect(counts([peer("p1"), peer("p2")], MESSAGES)).toEqual({
+    expect(counts([peer("p1"), peer("p2")])).toEqual({
       messages: 2,
       steps: 0,
     });
@@ -883,7 +813,7 @@ describe("agent-message runs", () => {
         send("s3", "a4", "?deliverAt=2026-11-16T10:00:00Z"),
         peer("p4", "a5"),
       ],
-      MESSAGES,
+      true,
     );
     expect(runs).toHaveLength(1);
     expect(hiddenRunPeers(runs[0].entries)).toEqual(["a2", "a3", "a4"]);
@@ -892,7 +822,7 @@ describe("agent-message runs", () => {
 });
 
 // A reply that is only the no-update keyword (task 51c187f4): it shows no
-// card. It folds into the line before it, whatever the member shows, so
+// card. It folds into the line before it, in the export too, so
 // back-to-back turns of agent traffic that end with it read as one line. It
 // ends that line (task c9479484): what comes after it leads into the next
 // reply, so it is a line of its own, without the no-update words.
@@ -915,19 +845,15 @@ describe("no-update replies", () => {
     entry(id, "text", "_(nothing to bring to the members' attention)_");
   const reply = (id: string, content = "Here it is.") =>
     entry(id, "text", content);
-  const FOLDS = [
-    { tools: true, messages: true },
-    { tools: true, messages: false },
-    { tools: false, messages: true },
-    { tools: false, messages: false },
-  ];
-  const ids = (entries: LogEntry[], fold: (typeof FOLDS)[number]) =>
+  // The chat, and the export.
+  const FOLDS = [true, false];
+  const ids = (entries: LogEntry[], fold: boolean) =>
     findHiddenRuns(entries, fold).map((run) => {
       expect(run.firstId).toBe(run.entries[0].id);
       return run.entries.map((e) => e.id);
     });
 
-  test("with both folds on, back-to-back agent-driven turns that end with it are one run", () => {
+  test("back-to-back agent-driven turns that end with it are one run", () => {
     const entries = [
       member("u"),
       reply("x"),
@@ -941,7 +867,7 @@ describe("no-update replies", () => {
       legacy("q2"),
       member("u2"),
     ];
-    expect(ids(entries, FOLDS[0])).toEqual([
+    expect(ids(entries, true)).toEqual([
       ["p1", "c1", "c1-r", "q1", "p2", "s1", "s1-r", "q2"],
     ]);
   });
@@ -951,8 +877,6 @@ describe("no-update replies", () => {
     const entries = [call("c1"), peer("p1"), quiet("q1"), call("c2")];
     expect(FOLDS.map((fold) => ids(entries, fold))).toEqual([
       [["c1", "p1", "q1"], ["c2"]],
-      [["c1"], ["q1"], ["c2"]],
-      [["p1", "q1"]],
       [["q1"]],
     ]);
     // It starts a run after a card the member sees.
@@ -977,7 +901,7 @@ describe("no-update replies", () => {
   });
 
   test("the line says nothing is for the member, and a run of only that counts no step", () => {
-    const counts = (entries: LogEntry[], fold = FOLDS[0]) => {
+    const counts = (entries: LogEntry[], fold = true) => {
       const runs = findHiddenRuns(entries, fold);
       expect(runs.length).toBe(1);
       return hiddenRunCounts(runs[0].entries);
@@ -987,7 +911,7 @@ describe("no-update replies", () => {
       steps: 0,
       quiet: true,
     });
-    expect(counts([legacy("q1"), quiet("q2")], FOLDS[3])).toEqual({
+    expect(counts([legacy("q1"), quiet("q2")], false)).toEqual({
       messages: 0,
       steps: 0,
       quiet: true,
@@ -1009,7 +933,7 @@ describe("no-update replies", () => {
 
   // Task c9479484, Nil 2026-11-16: "why does it say nothing new for you and
   // then your message follows?"
-  const quietMarks = (entries: LogEntry[], fold: (typeof FOLDS)[number]) =>
+  const quietMarks = (entries: LogEntry[], fold: boolean) =>
     findHiddenRuns(entries, fold).map(
       (run) => hiddenRunCounts(run.entries).quiet === true,
     );
@@ -1033,21 +957,14 @@ describe("no-update replies", () => {
         ["p1", "c1", "c1-r", "q1"],
         ["p2", "c2", "c2-r"],
       ],
-      [
-        ["c1", "c1-r", "q1"],
-        ["c2", "c2-r"],
-      ],
-      [["p1"], ["q1"], ["p2"]],
       [["q1"]],
     ]);
     expect(FOLDS.map((fold) => quietMarks(quietThenReply, fold))).toEqual([
       [true, false],
-      [true, false],
-      [false, true, false],
       [true],
     ]);
     // The line above the reply counts its own traffic.
-    const runs = findHiddenRuns(quietThenReply, FOLDS[0]);
+    const runs = findHiddenRuns(quietThenReply, true);
     expect(hiddenRunCounts(runs[1].entries)).toEqual({
       messages: 1,
       steps: 1,
@@ -1065,15 +982,13 @@ describe("no-update replies", () => {
       call("c2"),
       reply("y"),
     ];
-    expect(ids(late, FOLDS[0])).toEqual([
+    expect(ids(late, true)).toEqual([
       ["p1", "c1", "q1", "c1-r"],
       ["p2", "c2"],
     ]);
-    expect(quietMarks(late, FOLDS[0])).toEqual([true, false]);
+    expect(quietMarks(late, true)).toEqual([true, false]);
     // Only results after the keyword: nothing leads past it, so one run.
-    expect(ids(late.slice(0, 4), FOLDS[0])).toEqual([
-      ["p1", "c1", "q1", "c1-r"],
-    ]);
+    expect(ids(late.slice(0, 4), true)).toEqual([["p1", "c1", "q1", "c1-r"]]);
     // The result of c1 comes after the next turn's first entry.
     const later = [
       peer("p1"),
@@ -1084,16 +999,16 @@ describe("no-update replies", () => {
       call("c2"),
       reply("y"),
     ];
-    expect(ids(later, FOLDS[0])).toEqual([
+    expect(ids(later, true)).toEqual([
       ["p1", "c1", "q1"],
       ["p2", "c1-r", "c2"],
     ]);
-    expect(quietMarks(later, FOLDS[0])).toEqual([true, false]);
+    expect(quietMarks(later, true)).toEqual([true, false]);
   });
 
   test("a cut in one run does not cut the next run", () => {
     // The first run is cut after q1; the run after the member's message
-    // holds no keyword and stays whole, on every fold that folds steps.
+    // holds no keyword and stays whole.
     const entries = [
       quiet("q1"),
       call("c1"),
@@ -1102,28 +1017,24 @@ describe("no-update replies", () => {
       call("c3"),
       call("c4"),
     ];
-    for (const fold of FOLDS.slice(0, 2))
-      expect({ fold, runs: ids(entries, fold) }).toEqual({
-        fold,
-        runs: [["q1"], ["c1"], ["c2", "c3", "c4"]],
-      });
+    expect(ids(entries, true)).toEqual([["q1"], ["c1"], ["c2", "c3", "c4"]]);
   });
 
   test("live, the next turn is its own run until it ends: with the keyword it joins the quiet run, with a reply it stays apart", () => {
     const running = quietThenReply.slice(0, 8);
     expect(running.at(-1)!.id).toBe("c2");
-    expect(ids(running, FOLDS[0])).toEqual([
+    expect(ids(running, true)).toEqual([
       ["p1", "c1", "c1-r", "q1"],
       ["p2", "c2"],
     ]);
-    expect(quietMarks(running, FOLDS[0])).toEqual([true, false]);
+    expect(quietMarks(running, true)).toEqual([true, false]);
     const endsQuiet = [...running, result("c2-r", "c2"), quiet("q2")];
-    expect(ids(endsQuiet, FOLDS[0])).toEqual([
+    expect(ids(endsQuiet, true)).toEqual([
       ["p1", "c1", "c1-r", "q1", "p2", "c2", "c2-r", "q2"],
     ]);
-    expect(quietMarks(endsQuiet, FOLDS[0])).toEqual([true]);
+    expect(quietMarks(endsQuiet, true)).toEqual([true]);
     // The same as the finished log: the line stays, without the mark.
-    expect(quietMarks(quietThenReply, FOLDS[0])).toEqual([true, false]);
+    expect(quietMarks(quietThenReply, true)).toEqual([true, false]);
   });
 
   test("a run is marked only when the keyword is its last entry other than folded results, on every fold", () => {
@@ -1172,13 +1083,9 @@ describe("the restart line in a run", () => {
     });
   const quiet = (id: string) => entry(id, "text", NO_UPDATE);
   const reply = (id: string) => entry(id, "text", "Here it is.");
-  const FOLDS = [
-    { tools: true, messages: true },
-    { tools: true, messages: false },
-    { tools: false, messages: true },
-    { tools: false, messages: false },
-  ];
-  const ids = (entries: LogEntry[], fold: (typeof FOLDS)[number]) =>
+  // The chat, and the export.
+  const FOLDS = [true, false];
+  const ids = (entries: LogEntry[], fold: boolean) =>
     findHiddenRuns(entries, fold).map((run) => {
       expect(run.firstId).toBe(run.entries[0].id);
       return run.entries.map((e) => e.id);
@@ -1210,7 +1117,7 @@ describe("the restart line in a run", () => {
     ];
     // The third turn's traffic before the restart did not end quiet, so it
     // is a run of its own (task c9479484).
-    expect(ids(entries, FOLDS[0])).toEqual([
+    expect(ids(entries, true)).toEqual([
       ["p1", "c1", "c1-r", "q1", "p2", "c2", "q2"],
       ["p3", "c3"],
       ["q3"],
@@ -1223,26 +1130,20 @@ describe("the restart line in a run", () => {
       }).toEqual({ fold, runs: [["q1"], ["q2"]] });
     // The resumed turn may take steps before its reply.
     expect(
-      ids([call("c1"), restart("R"), call("c2"), quiet("q1")], FOLDS[1]),
+      ids([call("c1"), restart("R"), call("c2"), quiet("q1")], true),
     ).toEqual([["c1"], ["c2", "q1"]]);
   });
 
   test("live, the next entry does not pull it into the run before it", () => {
     const head = [peer("p1"), call("c1"), restart("R")];
-    expect(ids(head, FOLDS[0])).toEqual([["p1", "c1"]]);
-    expect(ids([...head, quiet("q1")], FOLDS[0])).toEqual([
-      ["p1", "c1"],
-      ["q1"],
-    ]);
+    expect(ids(head, true)).toEqual([["p1", "c1"]]);
+    expect(ids([...head, quiet("q1")], true)).toEqual([["p1", "c1"], ["q1"]]);
   });
 
   test("a folded result written after it does not join a run", () => {
     // The result of a call made before the restart, written after the line.
     expect(
-      ids(
-        [call("c1"), restart("R"), result("c1-r", "c1"), quiet("q1")],
-        FOLDS[0],
-      ),
+      ids([call("c1"), restart("R"), result("c1-r", "c1"), quiet("q1")], true),
     ).toEqual([["c1"], ["q1"]]);
   });
 
@@ -1280,7 +1181,7 @@ describe("the restart line in a run", () => {
     for (const other of others)
       expect({
         id: other.id,
-        runs: ids([quiet("q1"), other, quiet("q2")], FOLDS[0]),
+        runs: ids([quiet("q1"), other, quiet("q2")], true),
       }).toEqual({ id: other.id, runs: [["q1"], ["q2"]] });
   });
 });

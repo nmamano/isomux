@@ -84,7 +84,7 @@ const onInstructions = (view: View) =>
   view.container
     .querySelector('button[data-settings-part="instructions"]')
     ?.getAttribute("aria-current") === "true";
-const LANGUAGE = t("settings.sidebar.languageAndChat");
+const LANGUAGE = t("settings.sidebar.language");
 
 const prompt = (view: View) =>
   view.queryByText(t("common.discardPrompt")) !== null;

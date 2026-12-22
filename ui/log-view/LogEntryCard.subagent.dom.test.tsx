@@ -90,6 +90,13 @@ function Transcript({ entries }: { entries: LogEntry[] }) {
   return <ChatTranscript logs={entries} view={view} isMobile={false} />;
 }
 
+// The steps sit in folded lines: a tap opens each.
+function openLines(root: ParentNode, count: number) {
+  const lines = root.querySelectorAll("button[data-hidden-steps]");
+  expect(lines.length).toBe(count);
+  for (const line of lines) fireEvent.click(line);
+}
+
 // Records which rendered entries were scrolled to; restores the prototype.
 function withScrollSpy(body: (scrolled: string[]) => void) {
   const scrolled: string[] = [];
@@ -119,7 +126,7 @@ it("marks background steps after a member message and jumps to the card that sta
     member("u1"),
     // The incident: the result of a call made before u1 lands after it.
     result("s1-r", "s1", "agent", true),
-    // Two steps that collapse into one group card.
+    // Two steps in one line.
     call("s2", "agent"),
     result("s2-r", "s2", "agent"),
     call("s3", "agent"),
@@ -131,12 +138,13 @@ it("marks background steps after a member message and jumps to the card that sta
       kind: "text",
       content: "Working on it.",
     },
-    // A lone step: an ordinary tool card.
+    // A lone step in its own line.
     call("s4", "agent"),
     result("s4-r", "s4", "agent"),
   ];
   withScrollSpy((scrolled) => {
     const view = render(onLanguage("en", <Transcript entries={entries} />));
+    openLines(view.container, 3);
     const card = (id: string) =>
       view.container.querySelector<HTMLElement>(`[data-log-entry-id="${id}"]`)!;
     const pills = (id: string) => [
@@ -149,9 +157,7 @@ it("marks background steps after a member message and jumps to the card that sta
       expect(card(id).querySelector("[data-jump-target]")).toBe(null);
     }
 
-    // s2 is a collapsed group of s2 and s3.
-    expect(view.container.querySelector('[data-log-entry-id="s3"]')).toBe(null);
-    for (const id of ["s1-r", "s2", "s4"]) {
+    for (const id of ["s1-r", "s3", "s4"]) {
       const [pill] = pills(id);
       expect(pills(id).length).toBe(1);
       expect(pill.dataset.subagentPill).toBe("background");
@@ -176,19 +182,13 @@ it("marks background steps after a member message and jumps to the card that sta
     fireEvent.click(s4Toggle);
     expect(card("s4").textContent).toContain("s4-out");
 
-    // Same for the group card: the pill jumps, the group stays collapsed, and
-    // once expanded each child carries the background pill.
-    fireEvent.click(pills("s2")[0]);
-    expect(scrolled).toEqual(["agent", "agent"]);
-    expect(pills("s2").length).toBe(1);
-    const groupToggle = [...card("s2").querySelectorAll("button")].find(
-      (b) => b !== pills("s2")[0],
-    )!;
-    fireEvent.click(groupToggle);
+    // The first step of a line shares the line's anchor with the next one.
     expect(pills("s2").map((p) => p.dataset.subagentPill)).toEqual([
       "background",
       "background",
     ]);
+    fireEvent.click(pills("s2")[0]);
+    expect(scrolled).toEqual(["agent", "agent"]);
     view.unmount();
   });
 });
@@ -197,6 +197,7 @@ it("marks a foreground job's step after a steer as detached, not background", ()
   const entries = [start("agent", false), member("steer"), call("s1", "agent")];
   withScrollSpy((scrolled) => {
     const view = render(onLanguage("en", <Transcript entries={entries} />));
+    openLines(view.container, 2);
     const pill = view.container.querySelector<HTMLElement>(
       '[data-log-entry-id="s1"] [data-subagent-pill]',
     )!;

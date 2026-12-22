@@ -95,7 +95,7 @@ import { MemberEmailField } from "./MemberEmailField.tsx";
 import { useMemberEmail } from "../hooks/useMemberEmail.ts";
 import { SessionsPane } from "./SessionsPane.tsx";
 import { MyDevicesPane, NewDevicePane } from "./MyDevicesPane.tsx";
-import { ChatChoiceBox, PreferencesPane } from "./PreferencesPane.tsx";
+import { PreferencesPane } from "./PreferencesPane.tsx";
 import {
   RemovedMembersPane,
   useRemovedMembersSeed,
@@ -263,8 +263,6 @@ function memberPartLabel(t: UiTranslator["t"], part: MemberPart): string {
       return t("common.rooms");
     case "instructions":
       return t("common.instructionsAndMemory");
-    case "chat":
-      return t("settings.profile.chat");
   }
 }
 
@@ -694,7 +692,7 @@ export function UserSettingsView({
               // Your own member parts: the same editor as another member's,
               // as flat rows here, so one path leads to your own settings.
               ...selfRows(),
-              sectionRow("prefs", t("settings.sidebar.languageAndChat")),
+              sectionRow("prefs", t("settings.sidebar.language")),
               sectionRow("signInLinks", t("settings.sidebar.signInLinks")),
               {
                 ...sectionRow("newDevice", t("settings.sidebar.newDevice")),
@@ -1739,22 +1737,6 @@ function UserEditPanel({
   const [packSetting, setPackSetting] = useState<MemberPack | null>(
     user.pack ?? null,
   );
-  // "Show tool calls" (task e7579473) and "Show messages between agents"
-  // (task d5c0f33d): an owner sets them for another member and in the New
-  // member form; the member's own are in their Settings pane.
-  const editsShowToolCalls = isOwner && !isMe;
-  const [showToolCalls, setShowToolCalls] = useState(
-    user.showToolCalls === true,
-  );
-  const showToolCallsChanged =
-    editsShowToolCalls && showToolCalls !== (user.showToolCalls === true);
-  const [showAgentMessages, setShowAgentMessages] = useState(
-    user.showAgentMessages === true,
-  );
-  const showAgentMessagesChanged =
-    editsShowToolCalls &&
-    showAgentMessages !== (user.showAgentMessages === true);
-  const chatChanged = showToolCallsChanged || showAgentMessagesChanged;
   // The level the draft left when an edit made it Custom; feeds the legend.
   const [startedFrom, setStartedFrom] = useState<MemberLevel | null>(null);
   // Per-user DISPLAY preference: room ids the user has hidden
@@ -2001,8 +1983,6 @@ function UserEditPanel({
           !sameRoomSet(pushSetting, userPush)))
     )
       fields.push("roomView");
-    if (!creating && showToolCallsChanged) fields.push("showToolCalls");
-    if (!creating && showAgentMessagesChanged) fields.push("showAgentMessages");
     if (pinsChanged) fields.push("pins");
     if (email.dirty) fields.push(emailField);
     return fields;
@@ -2023,8 +2003,6 @@ function UserEditPanel({
     setNotifSetting(user.notifRooms);
     setAllowedSetting(user.allowedRooms);
     setPackSetting(user.pack ?? null);
-    setShowToolCalls(user.showToolCalls === true);
-    setShowAgentMessages(user.showAgentMessages === true);
     setStartedFrom(null);
     setHiddenSetting(user.hidden);
     setTuckedSetting(userTucked);
@@ -2135,19 +2113,6 @@ function UserEditPanel({
         setPromptBaseline(saved.instructions ?? "");
         setPromptVersion(saved.version);
         setPromptConflict(null);
-      }
-      // (1c) The member's chat choices that changed, against the original
-      // name.
-      if (chatChanged) {
-        writing = showToolCallsChanged ? "showToolCalls" : "showAgentMessages";
-        await apiFetch(
-          "PATCH",
-          `/api/users/${encodeURIComponent(origName)}/chat`,
-          {
-            ...(showToolCallsChanged ? { showToolCalls } : {}),
-            ...(showAgentMessagesChanged ? { showAgentMessages } : {}),
-          },
-        );
       }
       // (1d) The member's Pinned list, against the original name.
       if (pinsChanged) {
@@ -2304,9 +2269,6 @@ function UserEditPanel({
           ? { allowedRooms: allowedSetting }
           : {}),
         ...(!officeOwner && packSetting ? { pack: packSetting } : {}),
-        // Unticked is the default, so the body leaves it out.
-        ...(showToolCalls ? { showToolCalls: true } : {}),
-        ...(showAgentMessages ? { showAgentMessages: true } : {}),
       });
       // The email is a second call, owners only: users.create stays free of
       // emails (agents reach it). The member never signed in, so no mail
@@ -2786,27 +2748,6 @@ function UserEditPanel({
                 lineHeight: 1.45,
               }}
             />
-          </>
-        )}
-      </>
-    ),
-    chat: (
-      <>
-        {editsShowToolCalls && (
-          <>
-            <h5 style={sectionTitleStyle}>{t("settings.profile.chat")}</h5>
-            <ChatChoiceBox
-              choice="showToolCalls"
-              checked={showToolCalls}
-              onChange={setShowToolCalls}
-            />
-            <div style={{ marginTop: 12 }}>
-              <ChatChoiceBox
-                choice="showAgentMessages"
-                checked={showAgentMessages}
-                onChange={setShowAgentMessages}
-              />
-            </div>
           </>
         )}
       </>

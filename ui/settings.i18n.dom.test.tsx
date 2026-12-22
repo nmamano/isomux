@@ -107,7 +107,7 @@ const CA = {
   you: translationsFor("common.you").ca,
   self: translationsFor("settings.you").ca,
   general: translationsFor("settings.part.general").ca,
-  language: translationsFor("settings.sidebar.languageAndChat").ca,
+  language: translationsFor("settings.sidebar.language").ca,
   housekeeping: translationsFor("settings.sidebar.housekeeping").ca,
   signInLinks: translationsFor("settings.sidebar.signInLinks").ca,
   device: translationsFor("common.device").ca,

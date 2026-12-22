@@ -42,29 +42,29 @@ const BRU: UserRecord = {
 it("a member's part: opens with nothing to save, and saves, edits and cancels like every part", async () => {
   const writes = shimItemApi();
   const { view, update } = mountSettingsAt(
-    { kind: "user", id: BRU.id, part: "chat" },
+    { kind: "user", id: BRU.id, part: "general" },
     { users: [OWNER, BRU], agents: [] },
   );
   await settle();
-  const box = () =>
-    view.container.querySelector<HTMLInputElement>(
-      "input[data-show-tool-calls]",
-    )!;
+  const name = () =>
+    view
+      .getByTestId("settings-content")
+      .querySelector<HTMLInputElement>("input")!;
+  expect(name().value).toBe(BRU.name);
   expectFooterPlacement(view.container);
   await expectSaveCycle({
     root: view.container,
-    value: () => box().checked,
-    edit: async () => {
+    value: () => name().value,
+    edit: async (step) => {
       await act(async () => {
-        fireEvent.click(box());
+        fireEvent.change(name(), { target: { value: `Bru ${step}` } });
       });
     },
-    broadcast: () =>
-      update({ users: [OWNER, { ...BRU, showToolCalls: true }] }),
+    broadcast: () => update({ users: [OWNER, { ...BRU, name: "Bru 1" }] }),
   });
   // The cycle saved once: the change it made, to the member.
   expect(writes.map((w) => [w.method, w.path, w.body])).toEqual([
-    ["PATCH", "/api/users/Bru/chat", { showToolCalls: true }],
+    ["PATCH", "/api/users/Bru", expect.objectContaining({ name: "Bru 1" })],
   ]);
   view.unmount();
 });

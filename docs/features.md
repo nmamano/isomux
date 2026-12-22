@@ -93,7 +93,7 @@ _The UI makes agent state spatial and glanceable, so you remember who is doing w
 
 - **Input drafts preserved**, attachments included, when switching between agents and across page reloads.
 - **Markdown rendering** for agent output.
-- **Collapsible thinking and tool-call cards** with timing for each step (errors are expanded automatically).
+- **Thinking, tool calls and agent messages are collapsed** until you open them. Calls and messages in a row share one line, such as "4 steps".
 - **Structured API-call cards**: when an agent curls the Isomux API, the tool-call row says what the call does in plain language, plus its key payload fields.
 - **Last user message pinned** at the top of the viewport, so you always see what you asked while the agent is working.
 - **Copy buttons** on code blocks, user messages, full agent turns, and entire conversations.

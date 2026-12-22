@@ -21,13 +21,7 @@ import type { AgentSettingsSection } from "./components/EditAgentDialog.tsx";
 import type { AgentFormSnapshot } from "./components/EditAgentDialog.tsx";
 
 export type MemberPart =
-  | "general"
-  | "access"
-  | "rooms"
-  | "instructions"
-  | "osUser"
-  | "signIn"
-  | "chat";
+  "general" | "access" | "rooms" | "instructions" | "osUser" | "signIn";
 
 // The member form's fields, as the save writes them.
 export type MemberField =
@@ -42,8 +36,6 @@ export type MemberField =
   | "pins"
   | "prompt"
   | "memory"
-  | "showToolCalls"
-  | "showAgentMessages"
   // Another member's sign-in email (their Sign-in part).
   | "email"
   // Your own sign-in email (your General part).
@@ -60,8 +52,6 @@ export const MEMBER_FIELD_PART: Record<MemberField, MemberPart> = {
   pins: "rooms",
   prompt: "instructions",
   memory: "instructions",
-  showToolCalls: "chat",
-  showAgentMessages: "chat",
   email: "signIn",
   ownEmail: "general",
 };
@@ -86,7 +76,6 @@ export function memberParts(v: {
   // Task 12c796b2: an owner may have their own OS user too.
   if (viewerIsOwner && !creating) parts.push("osUser");
   if (viewerIsOwner && !isMe && !creating) parts.push("signIn");
-  if (viewerIsOwner && !isMe) parts.push("chat");
   return parts;
 }
 

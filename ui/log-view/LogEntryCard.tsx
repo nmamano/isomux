@@ -2381,7 +2381,7 @@ function ToolResult({
   bare,
 }: {
   entry: LogEntry;
-  // Only the attachments, for a member who does not show tool calls.
+  // Only the attachments, when the chat folds tool calls.
   bare?: boolean;
   detached?: DetachedSubagentStep;
   isLastInTurn?: boolean;
@@ -2470,8 +2470,8 @@ function ToolResult({
         hasContent={textShown}
       />
     ));
-  // A member who does not show tool calls sees the images alone (task
-  // e7579473): no tool box, no output text.
+  // A folded chat shows the images alone (task e7579473): no tool box, no
+  // output text.
   if (bare)
     return (
       <div style={{ margin: "4px 0", position: "relative" }}>

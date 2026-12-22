@@ -509,16 +509,9 @@ Coses que pots fer per ell:
   "common.changeTheme": "Canvia el tema",
 
   "preferences.intro":
-    "El teu idioma i els ajustos del xat et segueixen a tots els dispositius des dels quals inicies la sessió.",
-  "preferences.language": "Idioma",
+    "El teu idioma et segueix a tots els dispositius des dels quals inicies la sessió.",
   "preferences.languageHint":
     "L'idioma de la interfície, del que escriuen els teus agents i de l'entrada de veu i la lectura en veu alta. Els agents l'apliquen quan es reinicien o comencen una conversa nova.",
-  "preferences.showToolCalls": "Mostra les crides a eines",
-  "preferences.showToolCallsHint":
-    'Ordres, lectures de fitxers i cerques que fan els agents. Si està desactivat, cada sèrie es mostra com una línia, per exemple "4 passos", que pots obrir.',
-  "preferences.showAgentMessages": "Mostra els missatges entre agents",
-  "preferences.showAgentMessagesHint":
-    'Missatges que els agents s\'envien entre ells. Si està desactivat, cada sèrie es mostra com una línia, per exemple "2 missatges entre agents", que pots obrir.',
   "preferences.saveFailed": "No s'ha pogut desar",
 
   "recording.intro":
@@ -562,7 +555,6 @@ Coses que pots fer per ell:
   "settings.sidebar.usage": "Ús",
   "settings.sidebar.storage": "Emmagatzematge",
   "settings.sidebar.language": "Idioma",
-  "settings.sidebar.languageAndChat": "Idioma i xat",
   "settings.sidebar.recording": "Mode d'enregistrament",
   "settings.sidebar.housekeeping": "Manteniment",
   "settings.sidebar.updates": "Actualitzacions",
@@ -730,7 +722,6 @@ Coses que pots fer per ell:
   "settings.profile.memoryTitle": "{user} · Memòria",
   "settings.profile.memoryPlaceholder":
     "Alguna memòria rellevant per a aquest membre",
-  "settings.profile.chat": "Xat",
   "settings.profile.appearance": "Aparença",
   "settings.profile.avatarHint":
     "(el teu fantasma a l'escena de l'oficina; els altres membres el veuen al costat de l'agent que estàs mirant)",
@@ -3399,7 +3390,6 @@ Coses que pots fer per ell:
   "contextBattery.ariaUnknown":
     "L'ús del context encara no s'ha mesurat. Toca per veure'n els detalls.",
   "logView.state.thinking": "Pensant",
-  "logView.state.toolExecuting": "Executant una eina",
   "logView.state.working": "Treballant",
   "logView.background.count.one": "{count} en segon pla",
   "logView.background.count.other": "{count} en segon pla",
@@ -5496,7 +5486,6 @@ Coses que pots fer per ell:
   "apiCall.voice.transcribe": "Transcriure una gravació",
   "apiCall.voice.speak": "Llegir un text en veu alta",
   "apiCall.memberVoice.read": "Llegir els ajustos de veu",
-  "apiCall.memberChat.save": "Desar els ajustos del xat",
   "apiCall.memberVoice.save": "Desar els ajustos de veu",
   "push.test": "Notificació de prova d'Isomux.",
   "push.turnEnd.title": "{agent} ha acabat",

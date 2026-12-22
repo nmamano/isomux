@@ -299,8 +299,6 @@ export interface MemberSettings {
   voiceInput?: VoiceInput;
   voiceOutput?: VoiceOutput;
   voiceName?: VoiceName;
-  showToolCalls?: true;
-  showAgentMessages?: true;
   accessible: readonly string[];
   hidden: readonly string[];
   tucked: readonly string[];
