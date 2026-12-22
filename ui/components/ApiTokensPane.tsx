@@ -26,6 +26,7 @@ import {
   getApiTokensHeldCount,
   setApiTokensHeldCount,
 } from "../device-settings.ts";
+import { Pill } from "../integrations/kit.tsx";
 import { RoomPicker } from "./RoomPicker.tsx";
 import { AREA_LABEL, AreaLevelsGrid, LEVEL_LABEL } from "./AreaLevelsGrid.tsx";
 import { formatDateTime } from "../../shared/i18n/time.ts";
@@ -579,8 +580,21 @@ export function HeldApiTokenCards({ count }: { count: number }): ReactNode {
   ));
 }
 
+// The tokens that no longer work, by the server's rule: a token works while
+// expiresAt is later than now. One clock read for the whole list, outside the
+// component, which stays pure.
+function expiredIds(tokens: readonly ApiTokenWire[]): Set<string> {
+  const now = Date.now();
+  return new Set(
+    tokens
+      .filter((token) => token.expiresAt !== null && token.expiresAt <= now)
+      .map((token) => token.id),
+  );
+}
+
 // One card per token: name, prefix, expiry, last request, access and Revoke. The
-// member's own pane and an owner's view of a member share it.
+// member's own pane and an owner's view of a member share it. An expired token
+// carries an Expired pill and a muted name.
 export function ApiTokenCards({
   tokens,
   onRevoke,
@@ -594,6 +608,7 @@ export function ApiTokenCards({
   const { t, tn, language } = useI18n();
   // A revoked token stops working at once, with no Undo: Revoke asks first.
   const revokeStep = useConfirmStep();
+  const expired = expiredIds(tokens);
   return tokens.map((token) => (
     <div
       key={token.id}
@@ -607,15 +622,37 @@ export function ApiTokenCards({
           gap: 12,
         }}
       >
-        <div>
-          <strong style={{ fontSize: 13 }}>{token.name}</strong>
+        <div style={{ minWidth: 0 }}>
+          <strong
+            style={{
+              fontSize: 13,
+              overflowWrap: "anywhere",
+              ...(expired.has(token.id)
+                ? { color: "var(--text-muted)", marginRight: 8 }
+                : {}),
+            }}
+          >
+            {token.name}
+          </strong>
+          {expired.has(token.id) && (
+            // The negative margin takes the pill's padding out of the line, so
+            // the card is as tall as an active or a held one.
+            <span style={{ display: "inline-block", margin: "-2px 0" }}>
+              <Pill tone="red" data-token-expired="">
+                {t("settings.apiTokens.expired")}
+              </Pill>
+            </span>
+          )}
           <div style={hint}>
             {token.tokenPrefix}… ·{" "}
             {token.expiresAt === null
               ? t("settings.apiTokens.neverExpires")
-              : t("settings.apiTokens.expiresOn", {
-                  date: formatDateTime(language, token.expiresAt, "date"),
-                })}
+              : t(
+                  expired.has(token.id)
+                    ? "settings.apiTokens.expiredOn"
+                    : "settings.apiTokens.expiresOn",
+                  { date: formatDateTime(language, token.expiresAt, "date") },
+                )}
           </div>
           <div style={hint}>
             {t("settings.apiTokens.lastRequest", {

@@ -1325,6 +1325,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.apiTokens.empty": "No API tokens.",
   "settings.apiTokens.neverExpires": "never expires",
   "settings.apiTokens.expiresOn": "expires {date}",
+  "settings.apiTokens.expired": "Expired",
+  "settings.apiTokens.expiredOn": "expired {date}",
   "settings.apiTokens.lastRequest": "Last authenticated request: {when}",
   "settings.apiTokens.about": "about {date}",
   "settings.apiTokens.never": "never",

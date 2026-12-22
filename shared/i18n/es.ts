@@ -1356,6 +1356,8 @@ Cosas que puedes hacer por él:
   "settings.apiTokens.empty": "No hay tokens de API.",
   "settings.apiTokens.neverExpires": "no caduca nunca",
   "settings.apiTokens.expiresOn": "caduca el {date}",
+  "settings.apiTokens.expired": "Caducado",
+  "settings.apiTokens.expiredOn": "caducó el {date}",
   "settings.apiTokens.lastRequest": "Última petición autenticada: {when}",
   "settings.apiTokens.about": "sobre el {date}",
   "settings.apiTokens.never": "nunca",

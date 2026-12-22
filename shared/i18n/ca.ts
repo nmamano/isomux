@@ -1351,6 +1351,8 @@ Coses que pots fer per ell:
   "settings.apiTokens.empty": "No hi ha tokens d'API.",
   "settings.apiTokens.neverExpires": "no caduca mai",
   "settings.apiTokens.expiresOn": "caduca el {date}",
+  "settings.apiTokens.expired": "Caducat",
+  "settings.apiTokens.expiredOn": "va caducar el {date}",
   "settings.apiTokens.lastRequest": "Última petició autenticada: {when}",
   "settings.apiTokens.about": "cap al {date}",
   "settings.apiTokens.never": "mai",

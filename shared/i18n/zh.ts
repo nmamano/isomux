@@ -1206,6 +1206,8 @@ export const zh: Catalog = {
   "settings.apiTokens.empty": "没有 API 令牌。",
   "settings.apiTokens.neverExpires": "永不过期",
   "settings.apiTokens.expiresOn": "{date} 过期",
+  "settings.apiTokens.expired": "已过期",
+  "settings.apiTokens.expiredOn": "已于 {date} 过期",
   "settings.apiTokens.lastRequest": "上次通过身份验证的请求：{when}",
   "settings.apiTokens.about": "约 {date}",
   "settings.apiTokens.never": "从未",

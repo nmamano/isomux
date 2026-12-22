@@ -3,9 +3,18 @@
 // minted token until New token (task c9835622). The server's parse and refusal are pinned in
 // shared/api-token-limits.test.ts and
 // server/test-support/routes-api-tokens-rest.test.ts; this file pins what the
-// form sends and what the cards show.
+// form sends and what the cards show, an expired token's mark (task f4e49533)
+// included.
 
-import { afterAll, beforeEach, describe, expect, it } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  setSystemTime,
+} from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
 
 setUpDomTestFile();
@@ -18,6 +27,7 @@ const { API_TOKEN_AREAS, API_TOKEN_PRESETS, REPLIES_ONLY_READ_AREAS } =
   await import("../../shared/api-token-limits.ts");
 const { onLanguage } = await import("../test-support/language-fixture.tsx");
 const { translatorFor } = await import("../../shared/i18n/translate.ts");
+const { formatDateTime } = await import("../../shared/i18n/time.ts");
 type ApiTokenWire = import("../../shared/contract-shapes.ts").ApiTokenWire;
 type RoomWire = import("../../shared/types.ts").RoomWire;
 
@@ -266,6 +276,97 @@ describe("API token card: revoke", () => {
       fireEvent.click(revoke("one"));
     });
     expect(revoked).toEqual(["/api/me/api-tokens/one"]);
+  });
+});
+
+// Task f4e49533: an expired token looks expired. The server's rule
+// (server/api-tokens.ts): a token works while expiresAt is later than now. Every
+// expiry here is on one day, so a card that compares dates fails.
+describe("API token card: expired", () => {
+  const NOW = new Date(2026, 5, 15, 12).getTime();
+  const MINUTE = 60_000;
+  const expiring = (id: string, expiresAt: number | null): ApiTokenWire => ({
+    ...token(id),
+    expiresAt,
+  });
+  const card = (view: View, id: string) =>
+    el<HTMLElement>(view, `[data-api-token="${id}"]`);
+
+  beforeEach(() => {
+    setSystemTime(new Date(NOW));
+  });
+  afterEach(() => {
+    setSystemTime();
+  });
+
+  it("marks a token from the moment it expires, and stops saying that it expires then", async () => {
+    const past = expiring("past", NOW - MINUTE);
+    const atNow = expiring("atNow", NOW);
+    const nextMs = expiring("nextMs", NOW + 1);
+    const later = expiring("later", NOW + MINUTE);
+    const never = expiring("never", null);
+    listed = [past, atNow, nextMs, later, never];
+    const view = await mount();
+    expect(Date.now()).toBe(NOW);
+
+    const en = translatorFor("en");
+    const shown = listed.map(({ id, expiresAt }) => {
+      const text = card(view, id).textContent!;
+      const mark = card(view, id).querySelector("[data-token-expired]");
+      const date =
+        expiresAt === null ? null : formatDateTime("en", expiresAt, "date");
+      return {
+        id,
+        marked: mark !== null && mark.textContent!.trim() !== "",
+        date: date !== null && text.includes(date),
+        saysExpires:
+          date !== null &&
+          text.includes(en.t("settings.apiTokens.expiresOn", { date })),
+        saysNever: text.includes(en.t("settings.apiTokens.neverExpires")),
+      };
+    });
+    const expired = {
+      marked: true,
+      date: true,
+      saysExpires: false,
+      saysNever: false,
+    };
+    const active = {
+      marked: false,
+      date: true,
+      saysExpires: true,
+      saysNever: false,
+    };
+    expect(shown).toEqual([
+      { id: "past", ...expired },
+      { id: "atNow", ...expired },
+      { id: "nextMs", ...active },
+      { id: "later", ...active },
+      {
+        id: "never",
+        marked: false,
+        date: false,
+        saysExpires: false,
+        saysNever: true,
+      },
+    ]);
+    // An active card carries no trace of the mark, not even an empty one.
+    expect(view.container.querySelectorAll("[data-token-expired]").length).toBe(
+      2,
+    );
+  });
+
+  it("an expired token can still be revoked", async () => {
+    listed = [expiring("past", NOW - MINUTE)];
+    const view = await mount();
+    expect(
+      card(view, "past").querySelector("[data-token-expired]") !== null,
+    ).toBe(true);
+    for (let i = 0; i < 2; i++)
+      await act(async () => {
+        fireEvent.click(card(view, "past").querySelector("button")!);
+      });
+    expect(revoked).toEqual(["/api/me/api-tokens/past"]);
   });
 });
 
