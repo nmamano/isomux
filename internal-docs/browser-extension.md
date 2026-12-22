@@ -626,10 +626,13 @@ minutes after the browser's last connection closed, in RAM only): up to 64
 values and up to 16 field identities, oldest out. The password-field list is
 `input[type=password]`, the autocomplete tokens `current-password` and
 `new-password`, and `input[id=...]` / `input[name=...]` for each field seen as
-type=password. A scan reads the list in every frame, in parallel: before and
-after each `click`, `fill`, `select`, `check`, `press` and `upload` (best
+type=password. One `Runtime.callFunctionOn` per frame (`readPasswordFacts`, in
+the page's main world, open shadow roots included) reads the values, the
+identities and the document's `performance.timeOrigin`; an answer that comes
+late still goes into the memory. A scan reads every frame, in parallel: before
+and after each `click`, `fill`, `select`, `check`, `press` and `upload` (best
 effort, at most 1 s each, within the deadline), and before a screenshot.
-Snapshot reads use the list too. Every result of `run()` is masked with the
+Snapshot reads use the same read. Every result of `run()` is masked with the
 values of the browsers that can reach the agent, also in url-encoded and form
 forms: url, title, text, snapshot, dialogs, tabs, screenshot name and error. A
 screenshot boxes over the list in every frame. A `press` with Control or Meta,
@@ -637,12 +640,54 @@ or Shift+Insert or Shift+Delete, is refused while a field of the list that is
 not type=password holds a value, and when its scan fails; a screenshot whose
 scan fails is refused. A text field with a password autocomplete token counts
 as shown while it holds a value, so a page with a visible new-password field
-refuses Control chords (Control+Enter too) until that field is empty. Still
-open: a field the office never saw as type=password and with no token (a
-member clicked Show before any action, or the page replaces a field that has
-no id and no name), a first click that submits a GET form with a saved
-password Chrome held back (the scan after it reads the new document), and a
-page that copies the value itself.
+refuses Control chords (Control+Enter too) until that field is empty.
+
+**The read in the same step as the input (task 9a36ee35).** The scan before an
+action can end with no answer, and a password field can render while Playwright
+waits for its target. So the transport holds the action's first `Input.*`
+command (`beforeInput`), and those after it, for one more read
+(`readBeforeInput`). `selectOption`, the upload's `setSinkFile` and a `fill`
+that sets the value at once call it directly, because the page can take them
+with no `Input.*` command. The main frame and the action's own frame get 5 s,
+the other frames 1 s, and it ends 500 ms before Playwright's own timeout; a
+child frame whose earlier read has no answer gets no second one. The input then
+goes out in each case. When the action ended in the meantime, the held commands
+are dropped with an error answer. A timed-out action settles only after the
+hold, so that no held input goes out during the next action.
+
+**Unchecked documents.** A document that got an input before that read answered
+is unchecked until another document replaces it: a scan after the input sees a
+shown password as an ordinary text field, so it proves nothing. In an unchecked
+document each text input counts as a password field. Snapshot and `text` mask
+every value and say so in a note, the action's own result is masked with them, a
+screenshot boxes them, and a copy or paste press is refused with its own reason.
+Later results mask these values only in the query and fragment of an address (a
+second list of 64, `addressValues`): in the value memory, a username would stay
+masked everywhere. A goto to another page and back loads a new document, also on
+a page whose address has a fragment.
+
+The state is in the browser's password memory, because a client retire often
+follows a page that does not answer. The key of a document is the tab's Chrome
+target id, main or child frame, and `timeOrigin`. While the key is not known,
+the input leaves a loss for the tab, with the documents that did answer that
+input as exempt; each other document of the same kind that a read meets becomes
+unchecked. A loss ends when its own read answers (that document is unchecked) or
+fails because its frame was detached, when a goto loads a new document in the
+tab's only page, and when a scan reads every frame of the tab's only page. Every
+other failed read keeps the loss: Playwright words each failed command as a
+navigation, also one that the office gave up on. So a silent page that is then
+replaced can leave the next document masked until a goto. The log line
+`password_unchecked` marks an input that left one.
+
+Still open: a field the office never saw as type=password and with no token (a
+member clicked Show before any action, or the page replaces a field that has no
+id and no name); a page that changes in the one trip between the read's answer
+and the input; a first click that submits a GET form with a saved password
+Chrome held back (the scan after it reads the new document); a value of an
+unchecked document in the title or text of a later one; an unchecked document
+that no read ever reached before it navigated with the value in its address; a
+page that a goto left with a loss and that Back restores from Chrome's
+back/forward cache (not tested); and a page that copies the value itself.
 
 ## Several paired browsers (task e9f8d0b8, 2026-10-02)
 

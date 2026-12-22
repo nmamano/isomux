@@ -14,6 +14,8 @@ import {
   fields,
 } from "../../shared/browser-extension-protocol";
 
+export type PasswordLimits = { scan: () => number; input: () => number };
+
 type SocketData = {
   connection?: ExtensionConnection;
   timer?: ReturnType<typeof setTimeout>;
@@ -129,7 +131,11 @@ export function browserExtensionFixture(
     bridge,
     extensionURL: origin.replace("http:", "ws:") + "/extension",
     starts: () => starts,
-    sessions: (deadlineMs: number, pace?: BrowserPace) =>
+    sessions: (
+      deadlineMs: number,
+      pace?: BrowserPace,
+      passwordLimits?: PasswordLimits,
+    ) =>
       new ExtensionBrowserSessions(
         service,
         () => "fixture-member",
@@ -138,6 +144,9 @@ export function browserExtensionFixture(
         undefined,
         undefined,
         pace,
+        undefined,
+        passwordLimits?.scan,
+        passwordLimits?.input,
       ),
     stop: () => {
       bridge.connections("fixture-member")[0]?.close();

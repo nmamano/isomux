@@ -35,6 +35,7 @@ import {
   type PageDownload,
 } from "./browser-download";
 import { BROWSER_UPLOAD_CHUNK_BYTES } from "./browser-upload";
+import { noPasswordFacts } from "./test-support/password-frame-fixture";
 
 const origin = "chrome-extension://" + "a".repeat(32);
 // The sessions here wait 200 ms for work to settle (1 s in the office): ten
@@ -89,8 +90,13 @@ for (const phase of [
       presses = 0,
       closedReads = 0,
       parentTitles = 0;
-    const frame = {};
+    const frame = {
+      isDetached: () => false,
+      childFrames: () => [],
+      evaluate: async () => noPasswordFacts(),
+    };
     const popupClosed = Promise.withResolvers<void>();
+    const inputAnswered = Promise.withResolvers<void>();
     class Page extends EventEmitter {
       closed = false;
       constructor(readonly popup: boolean) {
@@ -154,6 +160,8 @@ for (const phase of [
           sessionId,
           params: { type, x: 1, y: 1, button: "left" },
         });
+        // As Playwright: the page closes only after Chrome took the input.
+        await inputAnswered.promise;
         if (type === "mouseReleased") releases++;
         else if (type === "mouseMoved") moves++;
         else presses++;
@@ -179,9 +187,11 @@ for (const phase of [
         transport = wire as ConnectOverCDPTransport;
         transport.onmessage = (message) => {
           const event = message as {
+            id?: number;
             method?: string;
             params?: { sessionId: string };
           };
+          if (event.id === 2) inputAnswered.resolve();
           if (event.method === "Target.attachedToTarget")
             sessionId = event.params?.sessionId;
         };
@@ -450,15 +460,15 @@ async function gateSession(
         this.navigation = Promise.withResolvers<void>();
         return this.navigation.promise;
       },
-      // The password scans (task 5a6b5acb): a page with no password field.
+      // The password reads (task 5a6b5acb): a page with no password field.
       isDetached: () => false,
       childFrames: () => [],
-      locator: () => ({
-        count: async () => {
-          await this.ready();
-          return 0;
-        },
-      }),
+      evaluate: async () => {
+        await this.ready();
+        return noPasswordFacts();
+      },
+      // The boxes of a screenshot.
+      locator: () => ({}),
     };
     mainFrame() {
       return this.frame;
@@ -2240,6 +2250,7 @@ async function timeoutSessionFixture(
       const mainFrame = {
         childFrames: () => [],
         isDetached: () => false,
+        evaluate: async () => noPasswordFacts(),
         locator: () => ({
           innerText: async () => {
             calls++;

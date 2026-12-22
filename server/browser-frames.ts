@@ -1,9 +1,9 @@
 import type { Frame, Locator } from "playwright-core";
 import {
+  hasUnchecked,
   maskPasswordValues,
   newPasswordMemory,
   readFramePasswords,
-  rememberPasswords,
   type PasswordMemory,
 } from "./browser-passwords";
 
@@ -104,6 +104,10 @@ export async function readBrowserFrames(
   // The browser's password memory: the read masks its values and records
   // what it finds.
   passwords: PasswordMemory = newPasswordMemory(),
+  // The tab's key in the password memory.
+  tab = "",
+  // Gets the text field values of each unchecked document.
+  uncheckedValues: string[] = [],
 ): Promise<string> {
   const entries: { frame: Frame; path: number[] }[] = [];
   let omitted = false;
@@ -176,17 +180,30 @@ export async function readBrowserFrames(
       const options = {
         timeout: path.length ? Math.min(CHILD_READ_MS, remaining) : remaining,
       };
-      append(
-        action === "text"
-          ? maskPasswordValues(await body.innerText(options), passwords.values)
-          : await snapshotWithSupplements(
-              frame,
-              body,
-              options.timeout,
-              limit - output.length,
-              passwords,
-            ),
+      const fields = new FrameFields(
+        frame,
+        frame === root,
+        passwords,
+        tab,
+        Date.now() + options.timeout,
       );
+      let read: string;
+      if (action === "text") {
+        // An ordinary text read needs no answer about the fields.
+        if (hasUnchecked(passwords, tab)) await fields.read();
+        read = fields.mask(await body.innerText(options));
+      } else
+        read = await snapshotWithSupplements(
+          frame,
+          body,
+          options.timeout,
+          limit - output.length,
+          fields,
+        );
+      uncheckedValues.push(...fields.textValues);
+      // Before the content: the character limit cuts the end.
+      if (fields.textValues.length) append(UNCHECKED_NOTE + "\n");
+      append(read);
     } catch (error) {
       if (!path.length) throw error;
       append(unreadFrame(frame, error));
@@ -203,21 +220,16 @@ async function snapshotWithSupplements(
   scope: Locator,
   timeout: number,
   limit: number,
-  memory: PasswordMemory,
+  fields: FrameFields,
 ): Promise<string> {
   const deadline = Date.now() + timeout;
-  const before = await readPasswordValues(frame, deadline, memory);
+  await fields.read();
   const snapshot = await scope.ariaSnapshot({
     timeout: Math.max(1, deadline - Date.now()),
   });
-  const after = await readPasswordValues(frame, deadline, memory);
-  rememberPasswords(memory, {
-    values: [...before.values, ...after.values],
-    fields: [...before.fields, ...after.fields],
-  });
-  const passwords = memory.values;
+  await fields.read();
   if (snapshot.length >= limit || Date.now() >= deadline)
-    return maskPasswordValues(snapshot, passwords);
+    return fields.mask(snapshot);
   // A blank tree has no accessible textbox or select to supplement.
   if (!snapshot.trim())
     return (await hidesTree(scope, deadline)) ? HIDDEN_TREE_MARKER : snapshot;
@@ -234,7 +246,7 @@ async function snapshotWithSupplements(
     deadline,
     limit - snapshot.length - editable.length,
   );
-  return maskPasswordValues(snapshot + editable + grouped, passwords);
+  return fields.mask(snapshot + editable + grouped);
 }
 
 // Playwright omits contenteditable textbox children from the ARIA tree. Add
@@ -348,16 +360,36 @@ async function hidesTree(scope: Locator, deadline: number): Promise<boolean> {
 // frame instead of returning it unmasked. The fields are those of the
 // browser's password-field list; the read records the identity of each field
 // that is type=password, so it stays one after a page shows it as text.
+//
+// In an unchecked document (an input went out before a read of its fields
+// answered) every text field can be a password field, so each value is masked.
 const PASSWORD_READ_FLOOR_MS = 1000;
+const UNCHECKED_NOTE =
+  "[text field values masked: one of them can be a password. To read them, goto another page, then this one]";
 
-function readPasswordValues(
-  frame: Frame,
-  deadline: number,
-  memory: PasswordMemory,
-) {
-  return readFramePasswords(
-    frame,
-    memory,
-    Date.now() + Math.max(deadline - Date.now(), PASSWORD_READ_FLOOR_MS),
-  );
+class FrameFields {
+  readonly textValues: string[] = [];
+  constructor(
+    private frame: Frame,
+    private main: boolean,
+    private memory: PasswordMemory,
+    private tab: string,
+    private deadline: number,
+  ) {}
+  async read(): Promise<void> {
+    const { textValues } = await readFramePasswords(
+      this.frame,
+      this.main,
+      this.memory,
+      this.tab,
+      Math.max(this.deadline, Date.now() + PASSWORD_READ_FLOOR_MS),
+    );
+    this.textValues.push(...(textValues ?? []));
+  }
+  mask(text: string): string {
+    return maskPasswordValues(text, [
+      ...this.memory.values,
+      ...this.textValues,
+    ]);
+  }
 }

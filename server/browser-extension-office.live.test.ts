@@ -308,12 +308,14 @@ async function runOfficeScenario(mode: OfficeScenario) {
       // it was an action_timeout, "outcome may be unknown").
       // When the limit ends during one of Playwright's checks of a hidden or
       // read-only field, the outcome is unknown and action_timeout is right. The
-      // checks repeat about every 500 ms, so the next limit moves by half of that.
+      // checks repeat about every 500 ms, so the limits are a quarter of that
+      // apart: a check would have to take most of its interval to meet them all.
       // Each round fills its own text, so that #out proves that round's click.
+      const FILL_LIMITS = [4500, 4750, 4625, 4875];
       for (const [selector, reason, limits, text] of [
         ["#missing-timeout-fixture", FILL_REASON.missing, [3000], "a1"],
-        ["#hidden-timeout", FILL_REASON.hidden, [4500, 4750, 4625], "b2"],
-        ["#readonly-timeout", FILL_REASON.readOnly, [4500, 4750, 4625], "c3"],
+        ["#hidden-timeout", FILL_REASON.hidden, FILL_LIMITS, "b2"],
+        ["#readonly-timeout", FILL_REASON.readOnly, FILL_LIMITS, "c3"],
       ] as const) {
         for (const [index, limit] of limits.entries()) {
           const failed = await limited(limit, {

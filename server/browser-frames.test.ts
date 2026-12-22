@@ -17,18 +17,7 @@ import {
   PASSWORD_SNAPSHOT,
   PASSWORD_VALUES,
 } from "./test-support/password-snapshot-fixture";
-
-const PASSWORD_FIELDS = "input[type=password]";
-// The password-field list's fields that are not type=password now (task
-// 5a6b5acb): the fakes have none.
-const shownFields = (selector: string) =>
-  selector.includes(":not([type=password])");
-const noPasswordFields = {
-  count: async () => 0,
-  nth: () => {
-    throw new Error("no password field");
-  },
-};
+import { noPasswordFacts } from "./test-support/password-frame-fixture";
 
 // The candidates of the snapshot supplements: the editable textboxes are
 // `boxes`; the fakes have no select with groups (role combobox).
@@ -46,20 +35,16 @@ function frame(text: string, children: Frame[] = [], detached = false): Frame {
     getByRole: (role: string) => ({ role }),
     childFrames: () => children,
     isDetached: () => detached,
-    locator: (selector: string) =>
-      shownFields(selector)
-        ? noPasswordFields
-        : selector === PASSWORD_FIELDS
-          ? noPasswordFields
-          : {
-              first() {
-                return this;
-              },
-              waitFor: async () => {},
-              innerText: async () => text,
-              ariaSnapshot: async () => `- text: ${text}`,
-              locator: () => candidates({ count: async () => 0 }),
-            },
+    evaluate: async () => noPasswordFacts(),
+    locator: () => ({
+      first() {
+        return this;
+      },
+      waitFor: async () => {},
+      innerText: async () => text,
+      ariaSnapshot: async () => `- text: ${text}`,
+      locator: () => candidates({ count: async () => 0 }),
+    }),
   } as unknown as Frame;
 }
 
@@ -124,12 +109,8 @@ test("an unavailable frame names its reason class without exception content", as
     };
     const child = frame("unused");
     child.isDetached = () => detachedBefore || (detachedAfter && failed);
-    child.locator = (selector: string) =>
-      (shownFields(selector)
-        ? noPasswordFields
-        : selector === PASSWORD_FIELDS
-          ? noPasswordFields
-          : { innerText: fail, ariaSnapshot: fail }) as unknown as ReturnType<
+    child.locator = () =>
+      ({ innerText: fail, ariaSnapshot: fail }) as unknown as ReturnType<
         Frame["locator"]
       >;
     return child;
@@ -360,16 +341,12 @@ function editableFrame(
     childFrames: () => [],
     isDetached: () => false,
     getByRole: (role: string) => ({ role }),
-    locator: (selector: string) =>
-      shownFields(selector)
-        ? noPasswordFields
-        : selector === PASSWORD_FIELDS
-          ? noPasswordFields
-          : {
-              ariaSnapshot: async ({ timeout }: { timeout: number }) =>
-                snapshot(timeout),
-              locator: () => candidates(boxes),
-            },
+    evaluate: async () => noPasswordFacts(),
+    locator: () => ({
+      ariaSnapshot: async ({ timeout }: { timeout: number }) =>
+        snapshot(timeout),
+      locator: () => candidates(boxes),
+    }),
   } as unknown as Frame;
 }
 
@@ -478,22 +455,18 @@ test("deadline keeps collected editable text and propagates locator timeouts", a
   }
 });
 
-type PasswordRead = {
-  phase: "before" | "after";
-  index: number;
-  timeout: number;
-};
+type ReadPhase = "before" | "after";
 
-// A frame with password fields. values() is read at each count and each read,
-// so a snapshot can change the fields while it runs.
+// A frame with password fields. values() is read at each read, so a snapshot
+// can change the fields while it runs.
 function passwordFrame(options: {
   snapshot: string | (() => string);
   values: () => string[];
-  read?: (read: PasswordRead) => void;
+  read?: (phase: ReadPhase) => void | Promise<void>;
   editable?: string[];
   children?: Frame[];
 }): Frame {
-  let phase: PasswordRead["phase"] = "before";
+  let phase: ReadPhase = "before";
   const editable = options.editable ?? [];
   const boxes = {
     count: async () => editable.length,
@@ -503,36 +476,26 @@ function passwordFrame(options: {
     childFrames: () => options.children ?? [],
     isDetached: () => false,
     getByRole: (role: string) => ({ role }),
-    locator: (selector: string) =>
-      shownFields(selector)
-        ? noPasswordFields
-        : selector === PASSWORD_FIELDS
-          ? {
-              count: async () => options.values().length,
-              nth: (index: number) => ({
-                inputValue: async ({ timeout }: { timeout: number }) => {
-                  options.read?.({ phase, index, timeout });
-                  return options.values()[index];
-                },
-                getAttribute: async () => null,
-              }),
-            }
-          : {
-              first() {
-                return this;
-              },
-              waitFor: async () => {},
-              innerText: async () => "",
-              ariaSnapshot: async () => {
-                const snapshot =
-                  typeof options.snapshot === "string"
-                    ? options.snapshot
-                    : options.snapshot();
-                phase = "after";
-                return snapshot;
-              },
-              locator: () => candidates(boxes),
-            },
+    evaluate: async () => {
+      await options.read?.(phase);
+      return { ...noPasswordFacts(), values: options.values() };
+    },
+    locator: () => ({
+      first() {
+        return this;
+      },
+      waitFor: async () => {},
+      innerText: async () => "",
+      ariaSnapshot: async () => {
+        const snapshot =
+          typeof options.snapshot === "string"
+            ? options.snapshot
+            : options.snapshot();
+        phase = "after";
+        return snapshot;
+      },
+      locator: () => candidates(boxes),
+    }),
   } as unknown as Frame;
 }
 
@@ -619,34 +582,21 @@ test("a password value that appears or clears while the snapshot runs is still m
   }
 });
 
-test("each password pass gets a 1000 ms floor shared by its reads, after the snapshot used the budget", async () => {
-  let now = 1000;
-  const clock = spyOn(Date, "now").mockImplementation(() => now);
-  try {
-    const reads: PasswordRead[] = [];
-    const frame = passwordFrame({
-      snapshot: () => {
-        now += 10;
-        return '- textbox "A": first-secret\n- textbox "B": second-secret';
-      },
-      values: () => ["first-secret", "second-secret"],
-      read: (read) => {
-        reads.push(read);
-        if (read.phase === "after") now += 300;
-      },
-    });
-    expect(await readBrowserFrames(frame, "snapshot", 20_000, 10)).toBe(
-      `- textbox "A": ${PASSWORD_MASK}\n- textbox "B": ${PASSWORD_MASK}`,
-    );
-    expect(reads).toEqual([
-      { phase: "before", index: 0, timeout: 1000 },
-      { phase: "before", index: 1, timeout: 1000 },
-      { phase: "after", index: 0, timeout: 1000 },
-      { phase: "after", index: 1, timeout: 700 },
-    ]);
-  } finally {
-    clock.mockRestore();
-  }
+test("each password read gets a 1000 ms floor, after the snapshot used the budget", async () => {
+  const reads: ReadPhase[] = [];
+  const frame = passwordFrame({
+    snapshot: '- textbox "A": first-secret\n- textbox "B": second-secret',
+    values: () => ["first-secret", "second-secret"],
+    // Each read alone takes longer than the whole budget.
+    read: async (phase) => {
+      reads.push(phase);
+      await Bun.sleep(100);
+    },
+  });
+  expect(await readBrowserFrames(frame, "snapshot", 20_000, 10)).toBe(
+    `- textbox "A": ${PASSWORD_MASK}\n- textbox "B": ${PASSWORD_MASK}`,
+  );
+  expect(reads).toEqual(["before", "after"]);
 });
 
 test("a failed password read fails the root read and hides a child frame's snapshot", async () => {
@@ -655,8 +605,8 @@ test("a failed password read fails the root read and hides a child frame's snaps
       passwordFrame({
         snapshot: '- textbox "Password": child-secret',
         values: () => ["child-secret"],
-        read: (read) => {
-          if (read.phase === failing)
+        read: (phase) => {
+          if (phase === failing)
             throw new Error("password read failed: child-secret");
         },
       });
@@ -713,26 +663,20 @@ test("the mask covers the editable text section and runs before the output limit
   expect(read).not.toContain("longsecret");
 });
 
-// Locator.count() has no timeout of its own and waits for a frame context that
-// may never come; the read must still end within its budget.
+// An evaluate and Locator.count() have no timeout of their own and wait for a
+// frame context that may never come; the read must still end in its budget.
 function stalledFrame(where: "password" | "editable"): Frame {
-  const never = () => new Promise<number>(() => {});
+  const never = () => new Promise<never>(() => {});
   return {
     getByRole: (role: string) => ({ role }),
     childFrames: () => [],
     isDetached: () => false,
-    locator: (selector: string) =>
-      shownFields(selector)
-        ? noPasswordFields
-        : selector === PASSWORD_FIELDS
-          ? where === "password"
-            ? { count: never }
-            : noPasswordFields
-          : {
-              innerText: async () => "",
-              ariaSnapshot: async () => "- textbox",
-              locator: () => candidates({ count: never }),
-            },
+    evaluate: where === "password" ? never : async () => noPasswordFacts(),
+    locator: () => ({
+      innerText: async () => "",
+      ariaSnapshot: async () => "- textbox",
+      locator: () => candidates({ count: never }),
+    }),
   } as unknown as Frame;
 }
 
@@ -747,7 +691,7 @@ const settledWithin = <T>(work: Promise<T>, ms: number) =>
   ]);
 
 for (const where of ["password", "editable"] as const)
-  test(`the ${where} count that never answers ends the snapshot as a stalled wait`, async () => {
+  test(`the ${where} read that never answers ends the snapshot as a stalled wait`, async () => {
     // The password read keeps its 1 s floor; the editable count has the
     // 50 ms snapshot budget.
     const outcome = await settledWithin(
@@ -848,12 +792,8 @@ function blankFrame(mode: "throws" | "rejects" | "stalls"): Frame {
     {
       childFrames: () => [],
       isDetached: () => false,
-      locator: (selector: string) =>
-        shownFields(selector)
-          ? noPasswordFields
-          : selector === PASSWORD_FIELDS
-            ? noPasswordFields
-            : scope,
+      evaluate: async () => noPasswordFacts(),
+      locator: () => scope,
     },
     {
       get: (target, property) =>
@@ -937,12 +877,8 @@ function groupedFrame(failure: GroupedFailure): Frame {
     childFrames: () => [],
     isDetached: () => false,
     getByRole: (role: string) => chain([`role=${role}`]),
-    locator: (selector: string) =>
-      shownFields(selector)
-        ? noPasswordFields
-        : selector === PASSWORD_FIELDS
-          ? noPasswordFields
-          : chain([selector]),
+    evaluate: async () => noPasswordFacts(),
+    locator: (selector: string) => chain([selector]),
   } as unknown as Frame;
 }
 

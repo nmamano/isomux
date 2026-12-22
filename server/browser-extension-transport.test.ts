@@ -169,3 +169,135 @@ test("Playwright initializes a tab whose main frame id is not its target id, and
     h.connection.close();
   }
 }, 3000);
+
+// Task 9a36ee35: one action's first Input command waits for the read of the
+// page's password fields.
+async function holding() {
+  const h = await offered();
+  const transport = browserExtensionTransport(h.connection, "agent");
+  const browser = await chromium.connectOverCDP(transport, {
+    noDefaults: true,
+    timeout: 1000,
+  });
+  const page = browser.contexts()[0].pages()[0];
+  const gate = Promise.withResolvers<boolean>();
+  let asked = 0;
+  transport.beforeInput = () => {
+    asked++;
+    return gate.promise;
+  };
+  const methods = () =>
+    h.messages
+      .filter((m) => m.method === "cdp")
+      .map((m) => fields(m.params))
+      .map((p) =>
+        String(p.method).startsWith("Input.")
+          ? String(fields(p.params).type)
+          : String(p.method),
+      );
+  return {
+    ...h,
+    transport,
+    browser,
+    page,
+    gate,
+    asked: () => asked,
+    methods,
+    inputs: () =>
+      methods().filter((m) => m.startsWith("mouse") || m.startsWith("key")),
+    stop: async () => {
+      await browser.close();
+      h.connection.close();
+    },
+  };
+}
+
+test("the first Input command and those after it wait for the read, in order, while other commands pass", async () => {
+  const h = await holding();
+  try {
+    const work = Promise.all([
+      h.page.mouse.move(5, 5),
+      h.page.mouse.down(),
+      h.page.mouse.up(),
+    ]);
+    // Goes out and gets its answer during the wait.
+    await h.page.bringToFront();
+    expect(h.methods()).toContain("Page.bringToFront");
+    expect(h.asked()).toBe(1);
+    expect(h.inputs()).toEqual([]);
+    // An input that waits counts as sent; a release only once it goes out.
+    expect(h.transport.inputs).toBe(3);
+    expect(h.transport.mouseReleases).toBe(0);
+    const held = h.transport.held;
+    expect(held).toBeInstanceOf(Promise);
+
+    h.gate.resolve(true);
+    await work;
+    await held;
+    expect(h.inputs()).toEqual(["mouseMoved", "mousePressed", "mouseReleased"]);
+    expect(h.transport.inputs).toBe(3);
+    expect(h.transport.mouseReleases).toBe(1);
+
+    // One-shot: the next input does not wait.
+    await h.page.keyboard.press("A");
+    expect(h.asked()).toBe(1);
+    expect(h.inputs()).toHaveLength(5);
+  } finally {
+    await h.stop();
+  }
+}, 3000);
+
+test.each([
+  [
+    "refuses the input",
+    (gate: PromiseWithResolvers<boolean>) => gate.resolve(false),
+  ],
+  [
+    "throws",
+    (gate: PromiseWithResolvers<boolean>) =>
+      gate.reject(new Error("read failed")),
+  ],
+])(
+  "a read that %s drops every waiting command with an error answer, and none goes out later",
+  async (_name, end) => {
+    const h = await holding();
+    try {
+      const work = Promise.allSettled([
+        h.page.mouse.move(5, 5),
+        h.page.mouse.down(),
+      ]);
+      await h.page.bringToFront();
+      expect(h.transport.inputs).toBe(2);
+      end(h.gate);
+      expect((await work).map((r) => r.status)).toEqual([
+        "rejected",
+        "rejected",
+      ]);
+      await h.transport.held;
+      expect(h.inputs()).toEqual([]);
+      // The next action's input goes out alone.
+      await h.page.keyboard.down("A");
+      expect(h.inputs()).toEqual(["keyDown"]);
+    } finally {
+      await h.stop();
+    }
+  },
+  3000,
+);
+
+test("a client that closes while its input waits sends nothing", async () => {
+  const h = await holding();
+  const work = h.page.mouse.down().then(
+    () => "sent",
+    () => "failed",
+  );
+  await h.page.bringToFront();
+  const { held } = h.transport;
+  expect(h.asked()).toBe(1);
+  h.transport.close();
+  h.gate.resolve(true);
+  expect(await work).toBe("failed");
+  await held;
+  expect(h.inputs()).toEqual([]);
+  h.connection.close();
+}, 3000);

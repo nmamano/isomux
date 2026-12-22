@@ -47,9 +47,11 @@ import {
 } from "./browser-frames";
 import { findOpenChallenge } from "./browser-challenge";
 import {
+  endLosses,
   maskBrowserResult,
   newPasswordMemory,
   passwordFieldSelector,
+  readBeforeInput,
   refusesWhileShown,
   scanPasswordFields,
   type PasswordMemory,
@@ -310,6 +312,12 @@ const TITLE_RESERVE_MS = 500;
 const MAX_DIALOG_MESSAGE = 2000;
 // The time a password scan around an input, or before a screenshot, may take.
 const PASSWORD_SCAN_MS = 1000;
+// The time the read directly before an input may take, in the main frame and
+// in the action's own frame.
+const PASSWORD_INPUT_MS = 5000;
+// An input that waits for that read goes out, or is dropped, this long before
+// Playwright gives up on it.
+const INPUT_HOLD_MARGIN_MS = 500;
 // How long a browser's password memory outlives its last connection.
 const PASSWORD_MEMORY_MS = 10 * 60_000;
 // The actions that send input to the page: a password scan comes before and
@@ -637,6 +645,8 @@ const notPerformed = (action: keyof typeof NOT_PERFORMED, reason: string) =>
 const PASSWORD_SHOWN_REASON = "a password shows on the page. Hide it first";
 const PASSWORD_UNCHECKED_REASON =
   "the page's password fields could not be checked. Try again";
+const PASSWORD_UNKNOWN_REASON =
+  "a text field on the page can hold a password. To use this key, goto another page, then this one";
 const SCREENSHOT_UNCHECKED_ERROR =
   "The screenshot was not taken: the page's password fields could not be checked. Try again.";
 const fillTooLong = (maxLength: number) =>
@@ -729,6 +739,10 @@ export class ExtensionBrowserSessions {
     private pageAnswer: () => number = () => PAGE_ANSWER_MS,
     pace: BrowserPace = {},
     private settlementGrace: () => number = () => SETTLEMENT_GRACE_MS,
+    // A frame's read around an input, or before a screenshot.
+    private passwordScan: () => number = () => PASSWORD_SCAN_MS,
+    // The main frame's and the action's own frame's read before an input.
+    private passwordInput: () => number = () => PASSWORD_INPUT_MS,
   ) {
     this.pace = { ...DEFAULT_PACE, ...pace };
   }
@@ -832,27 +846,42 @@ export class ExtensionBrowserSessions {
   }
   // The values of every browser whose page data can reach the agent: its
   // manager's browsers, and each browser that offers it a tab.
-  private passwordsFor(agent: string): PasswordMemory {
+  private passwordsFor(
+    agent: string,
+  ): Pick<PasswordMemory, "values" | "addressValues"> {
     this.prunePasswordMemories();
     const member = this.owner(agent);
     const values: string[] = [];
+    const addressValues: string[] = [];
     for (const entry of this.passwordMemories.values()) {
       const live = this.service.bridge.forCredentialHash(entry.hash);
       if (
         entry.member === member ||
         (live?.memberId === entry.member && live.targets(agent).length)
-      )
+      ) {
         values.push(...entry.memory.values);
+        addressValues.push(...entry.memory.addressValues);
+      }
     }
-    return { values, fields: [] };
+    return { values, addressValues };
   }
-  // Every answer is masked with the password values the office saw.
+  // Every answer is masked with the password values the office saw, and with
+  // the text field values of the unchecked documents that its action read.
   run(agent: string, body: unknown): Promise<BrowserResult> {
-    return this.runUnmasked(agent, body).then((result) =>
-      maskBrowserResult(result, this.passwordsFor(agent)),
-    );
+    const textValues: string[] = [];
+    return this.runUnmasked(agent, body, textValues).then((result) => {
+      const { values, addressValues } = this.passwordsFor(agent);
+      return maskBrowserResult(result, {
+        values: [...values, ...textValues],
+        addressValues,
+      });
+    });
   }
-  private runUnmasked(agent: string, body: unknown): Promise<BrowserResult> {
+  private runUnmasked(
+    agent: string,
+    body: unknown,
+    textValues: string[],
+  ): Promise<BrowserResult> {
     const params = parseBrowserParams(body);
     if (!params.ok) return Promise.resolve(params);
     // The manager: its browsers come first, and its state answers when no
@@ -939,7 +968,14 @@ export class ExtensionBrowserSessions {
         }
         if (!same(bridge.resolve(member, agent, params.target), queued))
           return ended();
-        return this.extensionAction(member, agent, body, key, queued);
+        return this.extensionAction(
+          member,
+          agent,
+          body,
+          key,
+          queued,
+          textValues,
+        );
       });
     this.queues.set(key, work);
     void work
@@ -1053,6 +1089,8 @@ export class ExtensionBrowserSessions {
     body: unknown,
     key: string,
     bound: Resolved | undefined,
+    // Gets the text field values of the unchecked documents that it reads.
+    textValues: string[],
   ): Promise<BrowserResult> {
     const params = parseBrowserParams(body);
     if (!params.ok) return params;
@@ -1093,6 +1131,7 @@ export class ExtensionBrowserSessions {
     }
     const { connection, grant, target } = bound;
     const passwords = this.passwordMemory(connection);
+    const tab = connection.tabTarget(grant) ?? target;
     let session = this.sessions.get(key);
     if (
       session &&
@@ -1310,6 +1349,7 @@ export class ExtensionBrowserSessions {
     // action, whatever its outcome: each is a page load for the pace.
     const reached = new Set<string>();
     let stopLoadWatch: (() => void) | undefined;
+    let clearBeforeInput: (() => void) | undefined;
     let transport: ReturnType<typeof browserExtensionTransport> | undefined;
     let timedOut = false;
     // The selector probe got no answer with no command in flight: the client
@@ -1587,6 +1627,36 @@ export class ExtensionBrowserSessions {
         if (timedOut) return timedOutResult();
         phase = "start";
       }
+      // The read of the password fields in the same step as the input: the
+      // transport holds the action's first Input command for it, after
+      // Playwright's own waits. False: the action ended, and its input does
+      // not go out.
+      const wire = session.transport;
+      const cancelled = () => operationSettled || timedOut || !valid();
+      const beforeInput = async (): Promise<boolean> => {
+        const budget = Math.max(1, preInputBudget() - INPUT_HOLD_MARGIN_MS);
+        const read = await readBeforeInput({
+          root: page.mainFrame(),
+          own: frame,
+          memory: passwords,
+          tab,
+          inputMs: Math.min(this.passwordInput(), budget),
+          otherMs: Math.min(this.passwordScan(), budget),
+          cancelled,
+        });
+        textValues.push(...read.textValues);
+        if (read.unanswered) diagnostic("password_unchecked");
+        return !cancelled();
+      };
+      clearBeforeInput = () => {
+        if (wire.beforeInput === beforeInput) wire.beforeInput = undefined;
+      };
+      // For an input that the page takes with no Input command.
+      const readBeforeScript = async (): Promise<boolean> => {
+        if (wire.beforeInput !== beforeInput) return !cancelled();
+        wire.beforeInput = undefined;
+        return beforeInput();
+      };
       // Before an input: the identity of each password field, so it stays
       // one after the input shows it (a first click can give Chrome's saved
       // password to the page and show it at once). Best effort, but a key
@@ -1597,23 +1667,29 @@ export class ExtensionBrowserSessions {
         params.action === "press" && refusesWhileShown(params.key!);
       if (sendsInput) {
         phase = "password_scan";
-        const budget = Math.min(PASSWORD_SCAN_MS, preInputBudget());
+        const budget = Math.min(this.passwordScan(), preInputBudget());
         let scan: PasswordScan | undefined;
         try {
           scan = await scanPasswordFields(
             page.mainFrame(),
             passwords,
             Date.now() + budget,
+            tab,
+            session.pages.length === 1,
           );
+          textValues.push(...scan.textValues);
         } catch {
           if (copies) return notPerformed("press", PASSWORD_UNCHECKED_REASON);
           diagnostic("password_scan_failed");
         }
         if (!valid()) return ended();
         if (timedOut) return timedOutResult();
+        if (copies && scan?.textValues.length)
+          return notPerformed("press", PASSWORD_UNKNOWN_REASON);
         if (copies && scan?.shown)
           return notPerformed("press", PASSWORD_SHOWN_REASON);
         phase = "start";
+        session.transport.beforeInput = beforeInput;
       }
       switch (params.action) {
         case "goto":
@@ -1647,6 +1723,10 @@ export class ExtensionBrowserSessions {
             );
           }
           session.opened = true;
+          // Not for a goto that changed the fragment alone: it sends no
+          // request and keeps the document.
+          if (reached.size && session.pages.length === 1)
+            endLosses(passwords, tab);
           break;
         case "click": {
           const options = {
@@ -1741,7 +1821,8 @@ export class ExtensionBrowserSessions {
             !(await option.isEnabled({ timeout: checkBudget() }))
           )
             return notPerformed("select", SELECT_REASON.optionDisabled);
-          if (timedOut) return timedOutResult();
+          if (!(await readBeforeScript()))
+            return valid() ? timedOutResult() : ended();
           // Forced past the visibility check, so that a native select hidden
           // under a styled control works. The disabled check above is a
           // separate round trip.
@@ -1969,6 +2050,8 @@ export class ExtensionBrowserSessions {
                 value = await readBack();
               }
             } else {
+              if (!(await readBeforeScript()))
+                return valid() ? timedOutResult() : ended();
               await field.fill(text, { timeout: preInputBudget() });
               if (expected !== null) value = await readBack();
             }
@@ -2012,8 +2095,8 @@ export class ExtensionBrowserSessions {
               if (timedOut) return timedOutResult();
               await sink.evaluate(addFileChunk, chunk);
             }
-            if (!valid()) return ended();
-            if (timedOut) return timedOutResult();
+            if (!(await readBeforeScript()))
+              return valid() ? timedOutResult() : ended();
             const whole = await sink.evaluate(setSinkFile, {
               name: file.name,
               mimeType: file.mimeType,
@@ -2188,14 +2271,20 @@ export class ExtensionBrowserSessions {
       // the deadline. Not while a navigation still loads: a read of the
       // document in between stays in flight, and fences the next action.
       if (sendsInput && !loading) {
-        const budget = Math.min(PASSWORD_SCAN_MS, deadline - performance.now());
+        const budget = Math.min(
+          this.passwordScan(),
+          deadline - performance.now(),
+        );
         if (budget > 0)
           try {
-            await scanPasswordFields(
+            const scan = await scanPasswordFields(
               current.mainFrame(),
               passwords,
               Date.now() + budget,
+              tab,
+              session.pages.length === 1,
             );
+            textValues.push(...scan.textValues);
           } catch {
             diagnostic("password_scan_failed");
           }
@@ -2223,6 +2312,8 @@ export class ExtensionBrowserSessions {
           timeout,
           params,
           passwords,
+          tab,
+          textValues,
         );
       if (params.action === "snapshot")
         result.snapshot = await readBrowserFrames(
@@ -2232,34 +2323,46 @@ export class ExtensionBrowserSessions {
           timeout,
           params,
           passwords,
+          tab,
+          textValues,
         );
       if (params.action === "screenshot") {
         // A password field is boxed over in every frame, whatever it holds.
         // The scan adds the fields a page shows now; a scan that fails
         // refuses the shot.
+        let scan: PasswordScan;
         try {
-          await scanPasswordFields(
+          scan = await scanPasswordFields(
             current.mainFrame(),
             passwords,
             Date.now() +
               Math.max(
                 1,
-                Math.min(PASSWORD_SCAN_MS, deadline - performance.now()),
+                Math.min(this.passwordScan(), deadline - performance.now()),
               ),
+            tab,
+            session.pages.length === 1,
           );
+          textValues.push(...scan.textValues);
         } catch {
           if (!valid()) return ended();
           if (timedOut) return timedOutResult();
           return failure("action_failed", SCREENSHOT_UNCHECKED_ERROR);
         }
-        const fields = passwordFieldSelector(passwords);
         result.png = await current.screenshot({
           fullPage: params.fullPage === true,
           timeout,
           mask: current
             .frames()
             .filter((frame) => !frame.isDetached())
-            .map((frame) => frame.locator(fields)),
+            .map((frame) =>
+              frame.locator(
+                passwordFieldSelector(
+                  passwords,
+                  scan.uncheckedFrames.has(frame),
+                ),
+              ),
+            ),
         });
         Object.assign(result, describeShot(url));
       }
@@ -2311,6 +2414,7 @@ export class ExtensionBrowserSessions {
     });
     const operation = task().finally(() => {
       operationSettled = true;
+      clearBeforeInput?.();
       void upload?.close().catch(() => {});
     });
     // retire: why the client is stuck (a wait outlived its own timeout or had
@@ -2337,6 +2441,8 @@ export class ExtensionBrowserSessions {
         },
       );
       const settled = Promise.all([operation.catch(() => {}), stop])
+        // An input that still waits is not in the drain's count.
+        .then(() => (session?.transport ?? transport)?.held)
         .then(() => connection.drain(grant))
         .then(() => {
           diagnostic("drain_completed");

@@ -15,6 +15,7 @@ import { BrowserExtensionStore } from "./browser-extension-store";
 import { BrowserExtensionService } from "./browser-extension-service";
 import { ExtensionBrowserSessions } from "./browser-extension-session";
 import { CLICK_REASON } from "./browser-input";
+import { noPasswordFacts } from "./test-support/password-frame-fixture";
 
 const origin = "chrome-extension://" + "a".repeat(32);
 // Each action runs in its own tab, as its own agent, so that they run at once.
@@ -73,9 +74,7 @@ function fakeBrowser(
     press: wait,
     innerText: async () => "fixture",
   });
-  const answer = (selector: string) => async (): Promise<number> => {
-    // The password scan's own counts.
-    if (selector !== "#x") return 0;
+  const answer = async (): Promise<number> => {
     if (count === "held")
       transport.send({
         id: 50,
@@ -88,7 +87,8 @@ function fakeBrowser(
   const child = {
     childFrames: () => [],
     isDetached: () => false,
-    locator: (selector: string) => locator(answer(selector)),
+    evaluate: async () => noPasswordFacts(),
+    locator: () => locator(answer),
   };
   const mainFrame = { ...child, childFrames: () => [child] };
   const page = {
@@ -101,8 +101,8 @@ function fakeBrowser(
     mainFrame: () => mainFrame,
     frames: () => [],
     // The main page has no match for a selector meant for the frame.
-    locator: (selector: string) =>
-      locator(FRAMED.includes(tab as Name) ? async () => 0 : answer(selector)),
+    locator: () =>
+      locator(FRAMED.includes(tab as Name) ? async () => 0 : answer),
     click: wait,
     press: wait,
   };

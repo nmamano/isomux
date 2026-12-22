@@ -2143,6 +2143,11 @@ export class ExtensionConnection {
         leave.end(new Error("The page closed"));
   }
 
+  /** Chrome's target id of the grant's tab. A new offer of the tab keeps it. */
+  tabTarget(grant: string): string | undefined {
+    return this.assignments.get(grant)?.target?.targetId as string | undefined;
+  }
+
   pendingCount(grant: string): number {
     return [...this.pending.values()].filter((p) => p.assignment === grant)
       .length;
