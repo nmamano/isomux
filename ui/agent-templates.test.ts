@@ -120,13 +120,24 @@ describe("resolveTemplateModel", () => {
       "codex",
       { modelFamily: "fallback", effort: "medium" },
       [
-        model("gpt-5.6-sol", ["high", "max"], { hidden: true }),
-        model("gpt-5.6-terra", ["high", "max"]),
+        model("gpt-6.3-astra", ["high", "max"], { hidden: true }),
+        model("gpt-6.2-sol", ["high", "max"]),
         model("fallback", ["medium"]),
       ],
       false,
     );
-    expect(result).toEqual({ modelFamily: "gpt-5.6-terra", effort: "high" });
+    expect(result).toEqual({ modelFamily: "gpt-6.2-sol", effort: "high" });
+  });
+
+  it("prefers Codex's default model for a frontier template", () => {
+    const result = resolveTemplateModel(
+      template,
+      "codex",
+      { modelFamily: "fallback", effort: "medium" },
+      CODEX_MODELS.map(({ value }) => model(value, ["high"])),
+      false,
+    );
+    expect(result.modelFamily).toBe(CODEX_MODELS[0].value);
   });
 
   it("keeps the current live default when no preference is offered", () => {
@@ -325,12 +336,12 @@ describe("template engine switch", () => {
       },
       [
         model("account-default", ["medium"], { isDefault: true }),
-        model("gpt-5.6-terra", ["high", "max"]),
+        model("gpt-6.2-sol", ["high", "max"]),
       ],
       false,
     );
     expect(result).toEqual({
-      modelFamily: "gpt-5.6-terra",
+      modelFamily: "gpt-6.2-sol",
       effort: "high",
       permissionMode: "never",
     });

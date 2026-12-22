@@ -25,7 +25,7 @@ import { removeStateDir } from "../../test-support/temp-state.ts";
 const enabled = process.env.ISOMUX_TEST_LIVE === "1";
 const authHome = process.env.ISOMUX_TEST_CODEX_AUTH_HOME;
 const paidEnabled = process.env.ISOMUX_TEST_CODEX_SAFETY_PAID === "1";
-const model = process.env.ISOMUX_TEST_CODEX_MODEL ?? "gpt-5.6-sol";
+const model = process.env.ISOMUX_TEST_CODEX_MODEL ?? "gpt-6.2-sol";
 
 type Json = Record<string, any>;
 

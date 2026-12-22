@@ -406,16 +406,16 @@ describe("AgentManager DI (temp-state isolated)", () => {
     await mgr.sendMessage(info!.id, "/model", "tester");
     const interaction = mgr.getPendingInteractions()[0];
     expect(interaction.choices.map((choice) => choice.value)).toContain(
-      "gpt-5.6-terra",
+      "gpt-6.1-sol",
     );
     expect(interaction.choices.map((choice) => choice.value)).not.toContain(
       "opus",
     );
-    const terra = interaction.choices.findIndex(
-      (choice) => choice.value === "gpt-5.6-terra",
+    const sol = interaction.choices.findIndex(
+      (choice) => choice.value === "gpt-6.1-sol",
     );
-    await mgr.sendMessage(info!.id, String(terra + 1), "tester");
-    expect(mgr.getAgent(info!.id)?.modelFamily).toBe("gpt-5.6-terra");
+    await mgr.sendMessage(info!.id, String(sol + 1), "tester");
+    expect(mgr.getAgent(info!.id)?.modelFamily).toBe("gpt-6.1-sol");
   });
 
   it("routes OpenCode model changes to the connected-model settings control", async () => {

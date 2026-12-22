@@ -2168,6 +2168,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "common.effort.xhigh": "Extra high",
   "common.effort.max": "Max",
   "common.effort.ultra": "Ultra (Codex only)",
+  "common.effort.persistent": "Persistent (Codex only)",
 
   // The permission options both dialogs offer word-for-word. The ones only the
   // agent dialog or only the schedule dialog shows live under dialogs.*, since

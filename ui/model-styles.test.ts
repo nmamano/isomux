@@ -25,6 +25,13 @@ describe("styleForModel", () => {
     expect(styleForModel("sonnet").deskProp).toBeUndefined();
     expect(styleForModel("gpt-5.5").deskProp).toBeUndefined();
     expect(styleForModel("gpt-5.6-terra").deskProp).toBeUndefined();
+    // A new generation keeps its line's look.
+    for (const [model, older] of [
+      ["gpt-6.3-astra", "gpt-6.2-astra"],
+      ["gpt-6.1-terra", "gpt-5.6-terra"],
+      ["gpt-6-luna", "gpt-5.6-luna"],
+    ])
+      expect(styleForModel(model)).toEqual(styleForModel(older));
   });
 
   test("missing/empty input returns the neutral style, never a hash", () => {

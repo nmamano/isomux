@@ -232,10 +232,14 @@ describe("effortPickerOptions", () => {
   });
 
   it("offers the Codex model's levels, else the static fallback", () => {
-    const models = [model("gpt-x", ["low", "ultra"]), model("gpt-y", [])];
+    const models = [
+      model("gpt-x", ["low", "ultra", "persistent"]),
+      model("gpt-y", []),
+    ];
     expect(levels(effortPickerOptions("codex", "gpt-x", models))).toEqual([
       "low",
       "ultra",
+      "persistent",
     ]);
     const fallback = levels(effortPickerOptions("codex", "gpt-y", models));
     expect(fallback).toEqual(
@@ -244,6 +248,7 @@ describe("effortPickerOptions", () => {
     expect(fallback).toContain("minimal");
     expect(fallback).not.toContain("max");
     expect(fallback).not.toContain("ultra");
+    expect(fallback).not.toContain("persistent");
   });
 });
 

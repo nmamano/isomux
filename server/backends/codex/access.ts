@@ -7,7 +7,8 @@
 // (server/folder-files.ts) and the safety hook confined to the folder
 // (confine-env.ts); web adds Codex's hosted web search. Measured on codex
 // 0.164.0 with gpt-5.5 (tasks e77304b1, 25015e41), again on 0.166.0 (task
-// 19d0dead), 0.170.0 (task 5d6e04da) and 0.172.0 (task ccf09f09); another
+// 19d0dead), 0.170.0 (task 5d6e04da), 0.172.0 (task ccf09f09) and 0.179.0
+// (task f4998b48); another
 // version or model runs these stops only after a new probe
 // (server/backends/codex-access.live.test.ts).
 
@@ -25,13 +26,13 @@ import { makeEmptyFolder } from "../empty-folder-host.ts";
 import { getCodexPinnedVersion } from "../../engine-binaries.ts";
 
 // The Codex version the probe ran on. getCodexPinnedVersion() must equal it.
-export const CODEX_BELOW_STANDARD_PROVEN_VERSION = "0.172.0";
+export const CODEX_BELOW_STANDARD_PROVEN_VERSION = "0.179.0";
 
-// Every feature of Codex 0.172.0 that adds a tool, a tool source or a way
+// Every feature of Codex 0.179.0 that adds a tool, a tool source or a way
 // out. The ones from apps on add a tool only under a ChatGPT sign-in, and
 // agent_message_board_mcp only under a host, which the live test cannot see,
 // so they are named here. Codex 0.168 marks multi_agent deprecated, but on
-// 0.172.0 features.multi_agent=false is still what hides the subagent tools:
+// 0.179.0 features.multi_agent=false is still what hides the subagent tools:
 // agents.enabled=false alone does not beat a member's multi_agent=true.
 const FEATURES_OFF = [
   "shell_tool",
@@ -50,7 +51,6 @@ const FEATURES_OFF = [
   "in_app_browser",
   "image_generation",
   "tool_suggest",
-  "skill_search",
   "skill_mcp_dependency_install",
   "memories",
   "request_permissions_tool",
@@ -58,6 +58,26 @@ const FEATURES_OFF = [
   "code_mode_only",
   "standalone_web_search",
   "agent_message_board_mcp",
+  "config_tools",
+  "current_time_reminder",
+  "deferred_executor",
+  "executor_capability_discovery_v2",
+  "send_message_to_user_async",
+  "token_budget",
+  // Adds no tool: it takes the mcp__ prefix off the tool names, which
+  // codexConfinedTools expects.
+  "non_prefixed_mcp_tool_names",
+];
+
+// Features Codex reads when the App Server starts, so a thread config cannot
+// turn them off: an App Server below standard starts with each one disabled
+// (JsonRpcLiteClientOptions.disableFeatures). guardianv3 adds no tool: it
+// sends the conversation to a second model. plugins is off for the thread
+// too, but only here does it stop the catalog fetch from github.com at start.
+export const CODEX_BELOW_STANDARD_LAUNCH_OFF: readonly string[] = [
+  "multi_env_copy_file",
+  "guardianv3",
+  "plugins",
 ];
 
 // The thread config keys Isomux sets below standard. Each one is set

@@ -100,12 +100,14 @@ const FIXTURE_THREAD_ID = "thread-fixture-1";
 
 // The codexErrorInfo kinds that take the usage-limit path. Codex 0.172
 // reports API spend limits by scope (codex PR #62329); 0.170 sent the
-// project and organization ones as usageLimitExceeded.
+// project and organization ones as usageLimitExceeded. 0.179 adds the
+// gateway's own spend limit.
 const CODEX_LIMIT_KINDS = [
   "usageLimitExceeded",
   "apiKeySpendLimitExceeded",
   "projectSpendLimitExceeded",
   "organizationSpendLimitExceeded",
+  "gatewaySpendLimitExceeded",
 ];
 
 // ---------------------------------------------------------------------------
@@ -1073,7 +1075,6 @@ const FEATURES_OFF = Object.fromEntries(
     "in_app_browser",
     "image_generation",
     "tool_suggest",
-    "skill_search",
     "skill_mcp_dependency_install",
     "memories",
     "request_permissions_tool",
@@ -1081,6 +1082,14 @@ const FEATURES_OFF = Object.fromEntries(
     "code_mode_only",
     "standalone_web_search",
     "agent_message_board_mcp",
+    "current_time_reminder",
+    "deferred_executor",
+    "executor_capability_discovery_v2",
+    "send_message_to_user_async",
+    "token_budget",
+    "config_tools",
+    // It takes the mcp__ prefix off the tool names, which the hook matches.
+    "non_prefixed_mcp_tool_names",
   ].map((key) => [key, false]),
 );
 
@@ -1847,7 +1856,11 @@ describe("Codex one-shot prompt", () => {
     }
   }
 
-  const made: { cwd?: string; env?: unknown }[] = [];
+  const made: {
+    cwd?: string;
+    env?: unknown;
+    disableFeatures?: readonly string[];
+  }[] = [];
   let fake = new OneShotFake();
   function useFake(next = new OneShotFake()): OneShotFake {
     fake = next;
@@ -1878,6 +1891,7 @@ describe("Codex one-shot prompt", () => {
     const f = useFake();
     expect(await codexBackend.oneShotPrompt("hi", opts())).toBe("A topic");
     expect(made.map((m) => m.cwd)).toEqual([AGENT_CWD]);
+    expect(made[0].disableFeatures ?? []).toEqual([]);
     expect(f.requests.map((r) => r.method)).toEqual([
       "thread/start",
       "turn/start",
@@ -1939,6 +1953,13 @@ describe("Codex one-shot prompt", () => {
       // The app-server process and the thread both run in the empty folder.
       expect(cwd.startsWith(`${CODEX_EMPTY_CWD_ROOT}/`)).toBe(true);
       expect(made.map((m) => m.cwd)).toEqual([cwd]);
+      // Codex reads these when the App Server starts: the thread config of
+      // the start below comes too late for them (measured on 0.179.0).
+      expect(made[0].disableFeatures).toEqual([
+        "multi_env_copy_file",
+        "guardianv3",
+        "plugins",
+      ]);
       expect(f.folderEmptyAtStart).toBe(true);
       expect(f.requests[0].params).toMatchObject({ cwd });
       expect(f.requests[1].params).toEqual({ cwds: [cwd], forceReload: true });
@@ -7390,22 +7411,19 @@ describe("CodexSession refused cards", () => {
     });
 
   // Codex's raw line of a refused call (task 0cdfd44b): its tracing record on
-  // stderr, with the hook's reason verbatim. The refused card says the same,
-  // so the record goes out only when no card claims it. stderr and the
-  // hook/completed come on different pipes, so either can come first.
+  // stderr, with the hook's reason less its trailing periods (Codex 0.179),
+  // and the tool's name after it when the tool is not the shell. The refused
+  // card says the same, so the record goes out only when no card claims it.
+  // stderr and the hook/completed come on different pipes, so either can come
+  // first.
   const CONFINED = "Bash reaches only files inside your folder.";
-  const OTHER_COMMAND = "git reset --hard origin/main";
-  const OTHER = REASON.replace(COMMAND, OTHER_COMMAND);
+  const OTHER = REASON.replace(COMMAND, "git reset --hard origin/main");
   const KEEP = "2026-11-15T19:28:24Z WARN codex_core::other: keep me";
   const record = (
     reason = REASON,
-    {
-      phrasing = "Command",
-      time = "2026-11-15T19:28:23Z",
-      command = reason === OTHER ? OTHER_COMMAND : COMMAND,
-    } = {},
+    { phrasing = "Command", time = "2026-11-15T19:28:23Z" } = {},
   ) =>
-    `${time} ERROR codex_core::tools::router: error=${phrasing} blocked by PreToolUse hook: ${reason}. Command: ${command}`;
+    `${time} ERROR codex_core::tools::router: error=${phrasing} blocked by PreToolUse hook: ${reason.replace(/\.+$/, "")}${phrasing === "Tool call" ? ". Tool: view_image" : ""}`;
   const line = (text: string) => ({
     kind: "system_text" as const,
     text: `[codex stderr] ${text}`,
@@ -7442,6 +7460,7 @@ describe("CodexSession refused cards", () => {
   // reason has no "BLOCKED by Isomux" head, and Codex's other phrasing).
   for (const [label, reason, phrasing] of [
     ["a shell refusal", REASON, "Command"],
+    ["a shell refusal that ends in periods", `${REASON}...`, "Command"],
     ["a confinement refusal", CONFINED, "Tool call"],
   ] as const)
     for (const stderrFirst of [true, false])
@@ -7519,25 +7538,29 @@ describe("CodexSession refused cards", () => {
     ]);
   });
 
-  it("claims no raw line with a card whose reason is empty", async () => {
-    const { fake, it } = await inTurn();
-    const before = record();
-    fake.fireStderr(`${before}\n`);
-    // No feedback entry: the card's reason is "".
-    fake.fireNotification(
-      "hook/completed",
-      run([{ kind: "warning", text: report() }]),
-    );
-    fake.fireStderr(`${record(OTHER)}\n`);
-    const seen = await throughTurnEnd(fake, it);
-    // MUTANT: "" claims the held record (record.includes("")). MUTANT: ""
-    // is kept and claims the next record.
-    expect(seen.filter(isRecordLine)).toEqual([
-      line(before),
-      line(record(OTHER)),
-    ]);
-    expect(seen.at(-1)?.kind).toBe("turn_completed");
-  });
+  for (const [label, feedback] of [
+    ["is empty", []],
+    ["is only periods", [{ kind: "feedback", text: "..." }]],
+  ] as const)
+    it(`claims no raw line with a card whose reason ${label}`, async () => {
+      const { fake, it } = await inTurn();
+      const before = record();
+      fake.fireStderr(`${before}\n`);
+      fake.fireNotification(
+        "hook/completed",
+        run([...feedback, { kind: "warning", text: report() }]),
+      );
+      fake.fireStderr(`${record(OTHER)}\n`);
+      const seen = await throughTurnEnd(fake, it);
+      // MUTANT: "" claims the held record (record.includes("")). MUTANT: ""
+      // is kept and claims the next record. MUTANT: the periods are trimmed
+      // after the empty check.
+      expect(seen.filter(isRecordLine)).toEqual([
+        line(before),
+        line(record(OTHER)),
+      ]);
+      expect(seen.at(-1)?.kind).toBe("turn_completed");
+    });
 
   it("drops a raw line that comes after the turn end when its card showed, and shows one no card claims at once", async () => {
     const { fake, it } = await inTurn();

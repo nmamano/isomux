@@ -2231,6 +2231,7 @@ Coses que pots fer per ell:
   "common.effort.xhigh": "Molt alt",
   "common.effort.max": "Màxim",
   "common.effort.ultra": "Ultra (només Codex)",
+  "common.effort.persistent": "Persistent (només Codex)",
 
   "common.permission.claudeBypass":
     "Ometre els permisos (s'aprova tot automàticament)",

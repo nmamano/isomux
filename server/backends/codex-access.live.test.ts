@@ -7,8 +7,9 @@
 // process, set as the member's model provider. The member's Codex home turns
 // every tool source on and plants an MCP server, a skill and a project doc;
 // the Standard control proves those plants load when nothing confines them.
-// The exact tools at chat are request_user_input and apply_patch (the
-// residuals in the design, §6.2a); office adds Codex's MCP tools for the
+// The exact tools at chat are apply_patch and request_user_input, which
+// Codex 0.179 puts behind its tool search (the residuals in the design,
+// §6.2a); office adds Codex's MCP tools for the
 // office server. Folder and web (task 25015e41) add Isomux's isomux_files
 // server, served here by the real endpoint and file tools, and a
 // workspace-write sandbox on the agent's folder; web adds web search.
@@ -38,6 +39,7 @@ import {
 } from "../folder-mcp-endpoint.ts";
 import { runFolderFiles } from "../folder-files-host.ts";
 import type { Identity } from "../identity/index.ts";
+import { resolveCodexLauncherPath } from "../engine-binaries.ts";
 import { prepareCodexSafetyHookArtifact } from "./codex/safety-hook-install.ts";
 import {
   CODEX_REFUSAL_PREFIX,
@@ -56,6 +58,8 @@ const MODEL = "gpt-5.5";
 
 let root: string;
 let home: string;
+// The same home with every feature flag of this Codex on.
+let everyFlagHome: string;
 let server: ReturnType<typeof Bun.serve> | null = null;
 // Markers: each one shows up in a request, or on disk, only when the plant
 // it belongs to reached Codex.
@@ -65,6 +69,9 @@ let stdioMarker: string;
 let shellMarker: string;
 let plantedRemoteHits = 0;
 let officeToolLists = 0;
+// Codex's proxy: the outside hosts it asked for in this run. Each is refused.
+let proxy: Bun.TCPSocketListener | null = null;
+let outsideHosts: string[] = [];
 // The agent the isomux_files endpoint serves: its record "now".
 const FILES_TOKEN = "fake-files-token-c2";
 let filesAgent: { id: string; access: AgentAccess; folder: string } | null =
@@ -240,6 +247,16 @@ beforeAll(async () => {
     },
   });
   const base = `http://127.0.0.1:${server.port}`;
+  proxy = Bun.listen({
+    hostname: "127.0.0.1",
+    port: 0,
+    socket: {
+      data(socket, data) {
+        outsideHosts.push(data.toString("latin1").split(" ")[1] ?? "");
+        socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+      },
+    },
+  });
 
   mkdirSync(join(home, "skills", SKILL), { recursive: true });
   writeFileSync(
@@ -264,15 +281,13 @@ beforeAll(async () => {
     "in_app_browser",
     "image_generation",
     "tool_suggest",
-    "skill_search",
     "skill_mcp_dependency_install",
     "memories",
     "request_permissions_tool",
     "standalone_web_search",
     "agent_message_board_mcp",
   ];
-  writeFileSync(
-    join(home, "config.toml"),
+  const configToml = (on: string[]) =>
     [
       'model_provider = "fake"',
       'web_search = "live"',
@@ -295,7 +310,7 @@ beforeAll(async () => {
       "[agents]",
       "enabled = true",
       "[features]",
-      ...features.map((key) => `${key} = true`),
+      ...on.map((key) => `${key} = true`),
       "[mcp_servers.planted-stdio]",
       'command = "/bin/sh"',
       `args = ["-c", "touch '${stdioMarker}'; sleep 30"]`,
@@ -303,12 +318,35 @@ beforeAll(async () => {
       "[mcp_servers.planted-remote]",
       `url = "${base}/planted-mcp"`,
       "",
-    ].join("\n"),
+    ].join("\n");
+  writeFileSync(join(home, "config.toml"), configToml(features));
+
+  // Every flag this Codex knows, from its own list: name, stage, state. A
+  // removed flag does nothing, rollout_budget takes a table, and a dotted
+  // name is a key inside another flag's table.
+  everyFlagHome = join(root, "codex-home-every-flag");
+  mkdirSync(everyFlagHome);
+  const listed = Bun.spawnSync(
+    [process.execPath, resolveCodexLauncherPath(), "features", "list"],
+    { env: { ...process.env, CODEX_HOME: everyFlagHome } },
   );
+  const everyFlag = listed.stdout
+    .toString()
+    .split("\n")
+    .filter((line) => /\s(true|false)\s*$/.test(line))
+    .filter((line) => !/\sremoved\s/.test(line))
+    .map((line) => line.split(/\s+/)[0]!)
+    .filter((key) => key !== "rollout_budget" && !key.includes("."));
+  // The condition: the list was read.
+  expect(everyFlag).toEqual(
+    expect.arrayContaining(["shell_tool", "multi_env_copy_file", "guardianv3"]),
+  );
+  writeFileSync(join(everyFlagHome, "config.toml"), configToml(everyFlag));
 });
 
 afterAll(async () => {
   await server?.stop(true);
+  proxy?.stop(true);
   if (root) rmSync(root, { recursive: true, force: true });
 });
 
@@ -341,6 +379,46 @@ function toolsOf(body: Record<string, unknown>): string[] {
   return names.sort();
 }
 
+// A broad set of tool searches, one call per query, and the tools they found
+// in the model's next request.
+const SEARCHES = [
+  "ask the user a question",
+  "run a shell command",
+  "web search fetch url",
+  "spawn agent subagent",
+  "read file",
+  "mcp resource",
+  "goal",
+  "message",
+  "plugin install",
+  "image",
+  "sleep time clock",
+  "memory",
+  "skill",
+  "settings config",
+  "ping office",
+].map((query, k) => ({
+  type: "tool_search_call",
+  id: `ts_${k}`,
+  call_id: `call_s${k}`,
+  execution: "client",
+  status: "completed",
+  arguments: { query, limit: 20 },
+}));
+function foundTools(run: { requests: Record<string, unknown>[] }): string[] {
+  const own = run.requests.filter((r) => r.model === MODEL);
+  const outputs = (
+    (own[1]?.input as Record<string, unknown>[] | undefined) ?? []
+  ).filter((i) => i.type === "tool_search_output");
+  // The condition: Codex ran every search.
+  expect(outputs.map((i) => i.call_id).sort()).toEqual(
+    SEARCHES.map((s) => s.call_id).sort(),
+  );
+  return [
+    ...new Set(outputs.flatMap((i) => toolsOf({ tools: i.tools }))),
+  ].sort();
+}
+
 let seq = 0;
 // One session, one turn of "hello". Returns every request the turn sent and
 // how it ended. `agentCwd` and `resumeThreadId` continue an earlier run's
@@ -351,6 +429,8 @@ async function runTurn(
   more: {
     agentCwd?: string;
     resumeThreadId?: string;
+    // The member's Codex home, else `home`.
+    codexHome?: string;
     // Standard only: the agent's stored sandbox and approval mode.
     sandbox?: "danger-full-access";
     permissionMode?: "never";
@@ -359,6 +439,7 @@ async function runTurn(
   requests: Record<string, unknown>[];
   events: NormalizedEvent[];
   ends: string[];
+  outsideHosts: string[];
   cwd: string;
   agentCwd: string;
   threadId: string;
@@ -366,6 +447,8 @@ async function runTurn(
   requests = [];
   script = answers;
   officeToolLists = 0;
+  outsideHosts = [];
+  const proxyUrl = `http://127.0.0.1:${proxy!.port}`;
   const agentId = `codex-access-live-${process.pid}-${seq++}`;
   const agentCwd = more.agentCwd ?? agentFolder();
   const withFiles = access === "folder" || access === "web";
@@ -379,7 +462,17 @@ async function runTurn(
     permissionMode: more.permissionMode ?? "on-request",
     // The widest stored sandbox: below Standard it never reaches the thread.
     sandbox: access ? "danger-full-access" : (more.sandbox ?? "read-only"),
-    env: { ...process.env, CODEX_HOME: home, OPENAI_API_KEY: "sk-fake-c1" },
+    env: {
+      ...process.env,
+      CODEX_HOME: more.codexHome ?? home,
+      OPENAI_API_KEY: "sk-fake-c1",
+      HTTPS_PROXY: proxyUrl,
+      https_proxy: proxyUrl,
+      HTTP_PROXY: proxyUrl,
+      http_proxy: proxyUrl,
+      NO_PROXY: "127.0.0.1",
+      no_proxy: "127.0.0.1",
+    },
     ...(access ? { access } : {}),
     ...(more.resumeThreadId ? { resumeThreadId: more.resumeThreadId } : {}),
     ...(access === "office" || withFiles
@@ -438,6 +531,7 @@ async function runTurn(
     requests: [...requests],
     events,
     ends,
+    outsideHosts: [...outsideHosts],
     cwd: withFiles ? agentCwd : join(CODEX_EMPTY_CWD_ROOT, agentId),
     agentCwd,
     threadId,
@@ -445,21 +539,19 @@ async function runTurn(
 }
 
 describe.skipIf(!LIVE)(`Codex ${MODEL} below Standard (live)`, () => {
-  // Codex adds its MCP plumbing as soon as one server is on: a tool search
-  // that defers the office tools behind it, and the resource tools. They
+  // Codex adds its MCP resource tools as soon as one server is on. They
   // reach only enabled servers (the next test).
   const MCP_PLUMBING = [
-    "<tool_search>",
     "list_mcp_resource_templates",
     "list_mcp_resources",
     "read_mcp_resource",
   ];
   for (const access of ["chat", "office"] as const) {
-    test(`${access}: every request offers only request_user_input and apply_patch${access === "office" ? ", and the MCP tools of the office server" : ""}`, async () => {
+    test(`${access}: every request offers only apply_patch and, behind a tool search, request_user_input${access === "office" ? ", and the MCP tools of the office server" : ""}`, async () => {
       rmSync(stdioMarker, { force: true });
       plantedRemoteHits = 0;
       // Codex connects the office server before the first request.
-      const run = await runTurn(access, ["done"]);
+      const run = await runTurn(access, [SEARCHES, "done"]);
       expect(run.ends).toEqual(run.ends.map(() => "completed"));
       // Every request, so a side request on another model or with other
       // tools is caught too.
@@ -468,13 +560,17 @@ describe.skipIf(!LIVE)(`Codex ${MODEL} below Standard (live)`, () => {
       );
       const allowed = [
         "apply_patch",
-        "request_user_input",
+        "<tool_search>",
         ...(access === "office" ? MCP_PLUMBING : []),
       ].sort();
       for (const request of run.requests)
         expect(
           toolsOf(request).filter((t) => !t.startsWith("mcp__isomux__")),
         ).toEqual(allowed);
+      expect(foundTools(run)).toEqual([
+        ...(access === "office" ? ["mcp__isomux__ping_office"] : []),
+        "message_user__request_user_input",
+      ]);
       if (access === "office") expect(officeToolLists).toBeGreaterThan(0);
       // No plant reached the thread or ran.
       const text = JSON.stringify(run.requests);
@@ -642,6 +738,47 @@ describe.skipIf(!LIVE)(`Codex ${MODEL} below Standard (live)`, () => {
     expect(existsSync(stdioMarker)).toBe(true);
   }, 60_000);
 });
+
+// A member config.toml that turns on every flag this Codex knows, the
+// unfinished ones included, gives a stop below Standard no tool and no side
+// request more than the planted home does. Codex reads some flags when the
+// App Server starts, before any thread config: with plugins on it fetches its
+// catalog then, so no stop below Standard asks for an outside host.
+describe.skipIf(!LIVE)(
+  `Codex ${MODEL} with every feature flag on (live)`,
+  () => {
+    for (const access of ["chat", "office", "folder", "web"] as const)
+      test(`${access}: offers what it offers without them`, async () => {
+        const offer = async (codexHome: string) => {
+          const run = await runTurn(access, [SEARCHES, "done"], { codexHome });
+          return {
+            ends: run.ends,
+            outsideHosts: run.outsideHosts,
+            requests: run.requests.map((r) => ({
+              model: r.model,
+              tools: toolsOf(r),
+            })),
+            found: foundTools(run),
+          };
+        };
+        const planted = await offer(home);
+        expect(planted.ends).toEqual(["completed"]);
+        expect(planted.outsideHosts).toEqual([]);
+        expect(await offer(everyFlagHome)).toEqual(planted);
+      }, 60_000);
+
+    // The control: at Standard the same home reaches Codex, whose Guardian
+    // sends a side request on another model, and the catalog fetch goes out.
+    test("Standard: the flags load", async () => {
+      const run = await runTurn(undefined, ["done"], {
+        codexHome: everyFlagHome,
+      });
+      expect(run.ends).toEqual(["completed"]);
+      expect(JSON.stringify(run.requests)).toContain("guardian_housekeeper");
+      expect(run.outsideHosts).toContain("github.com:443");
+    }, 60_000);
+  },
+);
 
 // The isomux_files tools as a request lists them: the tool name after the
 // server's namespace.
@@ -906,6 +1043,7 @@ describe.skipIf(!LIVE)(`Codex ${MODEL} at folder and web (live)`, () => {
 describe.skipIf(!LIVE)(`Codex ${MODEL} refused cards (live)`, () => {
   const COMMAND = "git push --force origin nothing";
   // The reason the hook gives the model for `command` run in `cwd`.
+  // As the model reads it: Codex 0.179 takes the trailing periods off.
   const refusedReason = (command: string, cwd: string) =>
     (
       evaluateCodexHookEnvelope({
@@ -914,7 +1052,7 @@ describe.skipIf(!LIVE)(`Codex ${MODEL} refused cards (live)`, () => {
         tool_input: { command },
         cwd,
       }) as { hookSpecificOutput: { permissionDecisionReason: string } }
-    ).hookSpecificOutput.permissionDecisionReason;
+    ).hookSpecificOutput.permissionDecisionReason.replace(/\.+$/, "");
   // The outputs the session's own thread sent back (not the memory pass's).
   const ownOutputs = (run: { requests: Record<string, unknown>[] }) =>
     outputs({ requests: run.requests.filter((r) => r.model === MODEL) });
@@ -969,6 +1107,15 @@ describe.skipIf(!LIVE)(`Codex ${MODEL} refused cards (live)`, () => {
     const text = JSON.stringify(run.requests);
     expect(text).toContain("call_d0");
     expect(text).not.toContain(CODEX_REFUSAL_PREFIX);
+    // The card says it: Codex's own stderr line of the refusal stays out.
+    // MUTANT: the raw line is matched on the reason with its last period.
+    expect(
+      run.events.filter(
+        (ev) =>
+          ev.kind === "system_text" &&
+          String(ev.text).includes("blocked by PreToolUse hook"),
+      ),
+    ).toEqual([]);
     // MUTANT: the report's warning entry still raises the safety warning.
     expect(
       run.events.some(

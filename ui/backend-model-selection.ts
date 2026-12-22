@@ -104,10 +104,10 @@ export function effortPickerOptions(
     if (picked && picked.supportedEfforts.length > 0)
       return picked.supportedEfforts.map((o) => ({ level: o.level }));
     // No supportedEfforts reported (or list not yet loaded): the static list
-    // minus "max"/"ultra" (not universal across Codex models - e.g. luna
-    // lacks ultra; the dynamic per-model list is the real source).
+    // minus the levels only some Codex models have (luna lacks ultra); the
+    // dynamic per-model list is the real source.
     return EFFORT_LEVELS.filter(
-      (opt) => opt.level !== "max" && opt.level !== "ultra",
+      (opt) => !["max", "ultra", "persistent"].includes(opt.level),
     ).map((o) => ({ level: o.level }));
   }
   return effortLevelsFor("claude", modelFamily, limited);

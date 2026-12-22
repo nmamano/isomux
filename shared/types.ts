@@ -335,7 +335,14 @@ export function knownModelFamiliesFor(
 // supports. OpenCode variants use the exact matching values from this list;
 // provider-specific names stay hidden. UI filters per backend and model.
 export type EffortLevel =
-  "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+  | "minimal"
+  | "low"
+  | "medium"
+  | "high"
+  | "xhigh"
+  | "max"
+  | "ultra"
+  | "persistent";
 
 // Ids only. The words are in the catalog under common.effort.*, reached
 // through EFFORT_KEYS below, so the server's /effort and the UI's dialogs read
@@ -349,6 +356,7 @@ export const EFFORT_LEVELS: { level: EffortLevel }[] = [
   { level: "xhigh" },
   { level: "max" },
   { level: "ultra" },
+  { level: "persistent" },
 ];
 
 /** The catalog key for each level. The one id-to-key mapping in the codebase. */
@@ -363,6 +371,7 @@ export const EFFORT_KEYS: Record<
   xhigh: "common.effort.xhigh",
   max: "common.effort.max",
   ultra: "common.effort.ultra",
+  persistent: "common.effort.persistent",
 };
 
 // Shared across backends: the spawn default for new agents/cronjobs and the
@@ -421,25 +430,28 @@ export function effortLabelParam(level: string): LogMessage | string {
 
 // Codex model identifiers and their UI labels. Lives here (shared) so both
 // the UI's display helpers and the server can reference the canonical set.
-// Every slug is listed by `codex debug models` on codex-cli 0.172.0
-// (2026-12-05). 0.160.0 dropped gpt-5.4 and gpt-5.4-mini.
-// Default first (CODEX_MODELS[0]): gpt-6.2-sol, the model Codex 0.170.0 marks
-// isDefault for an API-key login (model/list, 2026-11-18). The Codex
+// Every slug is listed by `codex debug models` on codex-cli 0.179.0
+// (2026-12-21). 0.160.0 dropped gpt-5.4 and gpt-5.4-mini.
+// Default first (CODEX_MODELS[0]): gpt-6.3-astra, the model Codex 0.179.0
+// marks isDefault for an API-key login (model/list, 2026-12-21). The Codex
 // adapter's fallback model options are this list. Isomux follows Codex's own default (Nil, 2026-10-02): pickers and
 // no-model spawns take the login's discovered default (codexDefaultModel), and
 // this order is the fallback when discovery is unavailable (boot restore,
-// failed discovery, offline dialogs). A ChatGPT login can lack gpt-6.2-sol.
+// failed discovery, offline dialogs). A ChatGPT login can lack gpt-6.3-astra.
 // From 6.2 on, keep the two newest generations of each model line (the slug
 // after its version: gpt-6.2-sol is the sol line, gpt-5.5 its own line). An
 // upgrade that adds a generation removes the oldest (Nil, 2026-11-19);
-// shared/types.test.ts checks it. A removed slug still works: Codex
+// shared/types.test.ts checks it. gpt-5.6-terra is out although it is the
+// second terra generation: OpenAI moves Codex from it to gpt-6.1-terra on
+// 2026-12-23. A removed slug still works: Codex
 // validation accepts any slug and familyDisplayLabel derives its label.
 export const CODEX_MODELS: { value: string; label: string }[] = [
+  { value: "gpt-6.3-astra", label: "GPT-6.3 Astra" },
   { value: "gpt-6.2-sol", label: "GPT-6.2 Sol" },
   { value: "gpt-6.2-astra", label: "GPT-6.2 Astra" },
+  { value: "gpt-6.1-terra", label: "GPT-6.1 Terra" },
   { value: "gpt-6.1-sol", label: "GPT-6.1 Sol" },
-  { value: "gpt-6-astra", label: "GPT-6 Astra" },
-  { value: "gpt-5.6-terra", label: "GPT-5.6 Terra" },
+  { value: "gpt-6-luna", label: "GPT-6 Luna" },
   { value: "gpt-5.6-luna", label: "GPT-5.6 Luna" },
   { value: "gpt-5.5", label: "GPT-5.5" },
 ];
@@ -590,19 +602,20 @@ export function claudeFamilySupportsEffort(
 
 // Static effort options for slash commands, filtered by backend + model
 // family. Claude applies family-level rules, and a family without effort
-// support gets none. Codex uses the full static list; model/list is the real
-// allow-list. OpenCode exposes its dynamic per-model variants in the dialogs,
+// support gets none. Codex uses the static list without "persistent", which only
+// some models have; model/list is the real allow-list. OpenCode exposes its dynamic per-model variants in the dialogs,
 // so its slash command has no static list.
 export function effortLevelsFor(
   agentType: AgentBackendType,
   modelFamily: string,
   limited: readonly string[] = [],
 ): { level: EffortLevel }[] {
-  if (agentType === "codex") return EFFORT_LEVELS;
+  if (agentType === "codex")
+    return EFFORT_LEVELS.filter((e) => e.level !== "persistent");
   if (agentType === "opencode") return [];
   if (!claudeFamilySupportsEffort(modelFamily, limited)) return [];
   return EFFORT_LEVELS.filter((e) => {
-    if (e.level === "minimal" || e.level === "ultra") return false;
+    if (["minimal", "ultra", "persistent"].includes(e.level)) return false;
     if (e.level === "max")
       return claudeFamilySupportsMaxEffort(modelFamily, limited);
     return true;

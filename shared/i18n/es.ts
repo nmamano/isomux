@@ -2231,6 +2231,7 @@ Cosas que puedes hacer por él:
   "common.effort.xhigh": "Muy alto",
   "common.effort.max": "Máximo",
   "common.effort.ultra": "Ultra (solo Codex)",
+  "common.effort.persistent": "Persistente (solo Codex)",
 
   "common.permission.claudeBypass":
     "Omitir permisos (se aprueba todo automáticamente)",

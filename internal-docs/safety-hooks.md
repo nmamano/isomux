@@ -109,6 +109,8 @@ On 2026-11-18, the trust pin moved to Codex 0.170.0, with an API-key login. The 
 
 On 2026-12-05, the trust pin moved to Codex 0.172.0, with the office ChatGPT sign-in: the live tests take its access token in memory (`server/test-support/live-codex-signin.ts`) and run Codex in a temp home. The trust contract passed. The paid pair passed on gpt-6.2-sol and gpt-5.6-sol. The coverage matrix passed on gpt-6.2-sol with no validation error, and the model issued the tool call in all 34 cells. Every deny cell reported `blocked`.
 
+On 2026-12-21, the trust pin moved to Codex 0.179.0, with an API-key login. The trust contract passed. The paid pair passed on gpt-6.3-astra and gpt-6.2-sol. The coverage matrix, run in three parts, passed on gpt-6.2-sol with no validation error, and the model issued the tool call in all 34 cells. From 0.179, Codex trims the trailing periods of a deny reason before the model and stderr get it.
+
 ## Refused cards
 
 A refused call shows in the chat as a refused card (`permission_denied`) between the call and its result, on every engine (tasks 0faacc4e, fcfffe51). On a shell call, a member who can use the agent's terminal can run the command from the card. A call that ran in another folder (OpenCode's `workdir`, a Codex call whose hook `cwd` is not the thread's) gets no Run, because Run runs in the terminal's folder. The card comes from the hook's own report of the refusal, never from the result's text, which a tool's output can print:

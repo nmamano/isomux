@@ -37,6 +37,7 @@ import {
 import { readFileSync, statSync } from "fs";
 import { basename, join } from "path";
 import {
+  CODEX_BELOW_STANDARD_LAUNCH_OFF,
   codexBelowStandardDiscovery,
   codexBelowStandardRefusal,
   codexEmptyCwd,
@@ -245,12 +246,13 @@ const CODEX_CAPACITY_KINDS: ReadonlySet<unknown> = new Set([
 // Usage-limit errors end the turn and take the usage-limit path (a reset
 // time when the sign-in has one). Codex 0.172 reports API spend limits by
 // scope; 0.170 sent the project and organization ones as
-// usageLimitExceeded (codex PR #62329).
+// usageLimitExceeded (codex PR #62329). 0.179 adds a managed gateway's.
 export const CODEX_USAGE_LIMIT_KINDS: ReadonlySet<unknown> = new Set([
   "usageLimitExceeded",
   "apiKeySpendLimitExceeded",
   "projectSpendLimitExceeded",
   "organizationSpendLimitExceeded",
+  "gatewaySpendLimitExceeded",
 ]);
 
 // The variants that carry the provider's HTTP status.
@@ -293,10 +295,11 @@ const BENIGN_STDERR_LINES = [
 ];
 
 // Codex logs a call a PreToolUse hook blocked as a tracing record on stderr,
-// with the hook's reason verbatim ("Command blocked by ..." or "Tool call
-// blocked by ..."). A refused card says the same, so the record goes out only
-// when no card claims it (task 0cdfd44b). A record starts at a line with a
-// timestamp and a level, and takes the lines after it that start none.
+// with the hook's reason ("Command blocked by ..." or "Tool call blocked by
+// ..."); 0.179 trims the reason's trailing periods. A refused card says the
+// same, so the record goes out only when no card claims it (task 0cdfd44b).
+// A record starts at a line with a timestamp and a level, and takes the lines
+// after it that start none.
 const HOOK_BLOCKED_RECORD = "blocked by PreToolUse hook: ";
 const TRACING_RECORD_START =
   /^\d{4}-\d{2}-\d{2}T\S*\s+(?:ERROR|WARN|INFO|DEBUG|TRACE)\s/;
@@ -829,8 +832,8 @@ export function mergeRateLimitSnapshots(
 }
 
 // Wire plan slugs -> the labels Codex itself shows in /status, copied from
-// openai/codex rust-v0.164.0 codex-rs/tui/src/subscription.rs
-// (SubscriptionDisplay::Status; sci and sci_plus take KnownPlan::display_name
+// openai/codex rust-v0.179.0 codex-rs/tui/src/subscription.rs
+// (SubscriptionDisplay::Status; the plans it does not name take KnownPlan::display_name
 // in codex-rs/protocol/src/auth.rs). Typed over the whole PlanType union, so a
 // schema regen that adds a plan fails the typecheck until it has a label.
 // A slug outside the union passes through verbatim.
@@ -849,6 +852,9 @@ const CODEX_PLAN_DISPLAY_NAMES: Record<PlanType, string> = {
   enterprise_cbp_usage_based: "Enterprise",
   enterprise: "Enterprise",
   ent26: "Enterprise",
+  hc_consumption: "Enterprise",
+  law: "Enterprise",
+  finserv: "Enterprise",
   edu: "Edu",
   edu_plus: "Edu Plus",
   edu_pro: "Edu Pro",
@@ -1516,6 +1522,9 @@ export class CodexSession implements BackendSession {
           }
         : opts.env,
       ...(opts.officeAuth ? { officeAuth: opts.officeAuth } : {}),
+      ...(this.belowStandard
+        ? { disableFeatures: CODEX_BELOW_STANDARD_LAUNCH_OFF }
+        : {}),
     };
     this.client = opts.client ?? new JsonRpcLiteClient(clientOpts);
     this.client.onStderr((chunk) => this.handleStderr(chunk));
@@ -4137,8 +4146,9 @@ export class CodexSession implements BackendSession {
   }
 
   // A refused card claims one record with its reason: a held one, else the
-  // next that comes. An empty reason claims none.
-  private claimRefusalRecord(reason: string): void {
+  // next that comes. A reason with no text but periods claims none.
+  private claimRefusalRecord(hookReason: string): void {
+    const reason = hookReason.replace(/\.+$/, "");
     if (!reason) return;
     const held = this.heldRefusalRecords.findIndex((record) =>
       record.includes(reason),
@@ -4930,6 +4940,7 @@ export const codexBackend: Backend = {
       cwd,
       env: opts.env,
       ...(opts.officeAuth ? { officeAuth: opts.officeAuth } : {}),
+      ...(below ? { disableFeatures: CODEX_BELOW_STANDARD_LAUNCH_OFF } : {}),
     });
     try {
       await client.start();

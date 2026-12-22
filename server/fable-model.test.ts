@@ -40,6 +40,27 @@ describe("Claude model families", () => {
     expect(claudeFamilySupportsAutoPermission("gpt-5.5")).toBe(false);
   });
 
+  // One Codex model lists persistent. /effort reads effortLevelsFor with no
+  // model list, so it offers persistent for no engine.
+  it("keeps persistent out of the static levels, and no Claude family stores it", () => {
+    expect(
+      effortLevelsFor("codex", "gpt-6.3-astra").map((e) => e.level),
+    ).toEqual(["minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
+    for (const { family } of MODEL_FAMILIES) {
+      expect(effortLevelsFor("claude", family).map((e) => e.level)).toEqual([
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+      ]);
+      expect(validateEffort("claude", family, "persistent")).toBe("high");
+    }
+    expect(validateEffort("codex", "gpt-6.3-astra", "persistent")).toBe(
+      "persistent",
+    );
+  });
+
   it("validateEffort keeps every level the picker offers a family", () => {
     for (const { family } of MODEL_FAMILIES)
       for (const { level } of effortLevelsFor("claude", family))

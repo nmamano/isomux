@@ -61,6 +61,10 @@ describe("codexDefaultModel", () => {
 });
 
 describe("CODEX_MODELS", () => {
+  it("lists Codex's own default first: the fallback when discovery fails", () => {
+    expect(CODEX_MODELS[0].value).toBe("gpt-6.3-astra");
+  });
+
   // Nil, 2026-11-19: the fallback list keeps the two newest generations of
   // each model line. A line is the slug after its version (gpt-6.2-sol is the
   // "sol" line; plain gpt-5.5 is its own line), so an upgrade that adds a

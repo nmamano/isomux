@@ -244,14 +244,14 @@ describe("a settings change reaches a resume of the same session (a987d05b)", ()
       "gpt-5.6-sol",
     );
 
-    await pickChoice(server, agent.id, "/model", "gpt-5.6-terra");
-    expect(agentOf(server, agent.id).modelFamily).toBe("gpt-5.6-terra");
+    await pickChoice(server, agent.id, "/model", "gpt-6.1-sol");
+    expect(agentOf(server, agent.id).modelFamily).toBe("gpt-6.1-sol");
 
     await server.agentManager.resume(agent.id, sessionId);
     const resumed = latestSession(server, agent.id);
     expect(resumed.sessionId).toBe(sessionId);
-    expect(resumed.opts.modelFamily).toBe("gpt-5.6-terra");
-    expect(agentOf(server, agent.id).modelFamily).toBe("gpt-5.6-terra");
+    expect(resumed.opts.modelFamily).toBe("gpt-6.1-sol");
+    expect(agentOf(server, agent.id).modelFamily).toBe("gpt-6.1-sol");
   });
 
   it("a manual resume after /effort keeps the picked effort", async () => {

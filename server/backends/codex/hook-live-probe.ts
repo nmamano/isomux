@@ -64,7 +64,7 @@ const authHome = process.env.ISOMUX_TEST_CODEX_AUTH_HOME;
 // The sign-in of the scratch home prepareTrust set up last, for each client
 // on that home.
 let scratchSignIn: { officeAuth?: OfficeAuth } = {};
-const model = process.env.ISOMUX_TEST_CODEX_MODEL ?? "gpt-5.6-sol";
+const model = process.env.ISOMUX_TEST_CODEX_MODEL ?? "gpt-6.2-sol";
 const runCount = Number(process.env.ISOMUX_TEST_CODEX_HOOK_RUNS ?? "1");
 const outerDeadlineMs = Number(
   process.env.ISOMUX_TEST_CODEX_HOOK_DEADLINE_MS ?? "90000",

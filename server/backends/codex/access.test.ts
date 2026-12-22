@@ -31,7 +31,7 @@ import { STATE_ROOT } from "../../config.ts";
 import { effectiveCodexConfig } from "../../test-support/codex-config.ts";
 
 // Every feature flag that adds a tool, a tool source or a way out, in Codex
-// 0.172.0. Each one is set false, so a member config.toml that turns it on
+// 0.179.0. Each one is set false, so a member config.toml that turns it on
 // loses.
 const FEATURES_OFF = [
   "shell_tool",
@@ -50,7 +50,6 @@ const FEATURES_OFF = [
   "in_app_browser",
   "image_generation",
   "tool_suggest",
-  "skill_search",
   "skill_mcp_dependency_install",
   "memories",
   "request_permissions_tool",
@@ -58,6 +57,14 @@ const FEATURES_OFF = [
   "code_mode_only",
   "standalone_web_search",
   "agent_message_board_mcp",
+  "current_time_reminder",
+  "deferred_executor",
+  "executor_capability_discovery_v2",
+  "send_message_to_user_async",
+  "token_budget",
+  "config_tools",
+  // It takes the mcp__ prefix off the tool names, which the hook matches.
+  "non_prefixed_mcp_tool_names",
 ];
 
 // The base config, read the way Codex reads it.

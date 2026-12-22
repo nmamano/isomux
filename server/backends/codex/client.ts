@@ -183,6 +183,10 @@ export interface JsonRpcLiteClientOptions {
   // here. When the office has no ChatGPT sign-in, Codex runs signed out. A
   // card key logs in instead of the office.
   officeAuth?: OfficeAuth;
+  // Codex features this App Server starts without, over the config.toml of
+  // its home: for a feature Codex reads at start, where a thread config
+  // comes too late.
+  disableFeatures?: readonly string[];
 }
 
 // The code of OfficeAuth.refresh's refusal when the office signed in to
@@ -208,7 +212,7 @@ type Pending = {
   reject: (err: Error) => void;
 };
 
-// The host Codex fetches its model list from (Codex 0.172.0).
+// The host Codex fetches its model list from (Codex 0.179.0).
 const CODEX_MODEL_LIST_HOST = "chatgpt.com";
 
 export class JsonRpcLiteClient {
@@ -322,6 +326,10 @@ export class JsonRpcLiteClient {
       ...(this.providerKey || officeAuth
         ? ["-c", 'cli_auth_credentials_store="ephemeral"']
         : []),
+      ...(this.opts.disableFeatures ?? []).flatMap((feature) => [
+        "--disable",
+        feature,
+      ]),
     ];
     let bin: string;
     let spawnArgs: string[];

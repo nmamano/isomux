@@ -14,6 +14,10 @@ expectedTurnId: string,
  */
 allowInProgressTurn?: boolean, prompt: string,
 /**
+ * Send provisional assistant text via `thread/sample/textDelta` before the RPC completes.
+ */
+stream?: boolean,
+/**
  * Override the model for this sample.
  * Omit or pass `null` to inherit the source thread's model.
  */

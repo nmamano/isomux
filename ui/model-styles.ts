@@ -37,6 +37,15 @@ const ASTRA_STYLE: ModelStyle = {
   bg: "rgba(26,201,159,0.40)",
   deskProp: "book",
 };
+const TERRA_STYLE: ModelStyle = {
+  border: "rgba(80,200,140,0.80)",
+  bg: "rgba(80,200,140,0.30)",
+};
+const LUNA_STYLE: ModelStyle = {
+  border: "rgba(80,200,140,0.60)",
+  bg: "rgba(80,200,140,0.20)",
+  deskProp: "crayons",
+};
 
 // Explicit entries for every known model. Colors are seeded verbatim from the
 // former MODEL_TINT tables (previously duplicated in DeskUnit.tsx and
@@ -47,7 +56,7 @@ const ASTRA_STYLE: ModelStyle = {
 // Desk props encode capability TIER, not identity: frontier
 // models get the book (opus, fable, the GPT Astra and Sol models), small/fast
 // models get the
-// crayons (haiku, gpt-5.6-luna), mid models get a bare desk.
+// crayons (haiku, the GPT Luna models), mid models get a bare desk.
 // At-a-glance encoding: color hue ~ provider/family, desk prop ~ tier.
 export const MODEL_STYLES: Record<string, ModelStyle> = {
   opus: {
@@ -72,15 +81,11 @@ export const MODEL_STYLES: Record<string, ModelStyle> = {
   "gpt-6.1-sol": SOL_STYLE,
   "gpt-6.2-sol": SOL_STYLE,
   "gpt-6.2-astra": ASTRA_STYLE,
-  "gpt-5.6-terra": {
-    border: "rgba(80,200,140,0.80)",
-    bg: "rgba(80,200,140,0.30)",
-  },
-  "gpt-5.6-luna": {
-    border: "rgba(80,200,140,0.60)",
-    bg: "rgba(80,200,140,0.20)",
-    deskProp: "crayons",
-  },
+  "gpt-6.3-astra": ASTRA_STYLE,
+  "gpt-6.1-terra": TERRA_STYLE,
+  "gpt-6-luna": LUNA_STYLE,
+  "gpt-5.6-terra": TERRA_STYLE,
+  "gpt-5.6-luna": LUNA_STYLE,
 };
 
 // Missing/empty model identity (e.g. DeskSprite's optional prop): the same

@@ -126,11 +126,12 @@ async function readGrandchildPid(pidFile: string): Promise<number> {
 }
 
 describe("JsonRpcLiteClient.close - real process reaping", () => {
-  for (const args of [
-    undefined,
-    ["app-server", "-c", "analytics.enabled=true"],
-  ]) {
-    it(`pins analytics and the update check off on the subprocess argv (${args ? "custom" : "default"} args)`, async () => {
+  for (const [label, args, disableFeatures] of [
+    ["default args", undefined, undefined],
+    ["custom args", ["app-server", "-c", "analytics.enabled=true"], undefined],
+    ["features off at launch", undefined, ["one_flag", "other_flag"]],
+  ] as const) {
+    it(`pins analytics and the update check off on the subprocess argv (${label})`, async () => {
       const dir = mkdtempSync(join(tmpdir(), "codex-telemetry-test-"));
       tmpDirs.push(dir);
       const argvFile = join(dir, "argv");
@@ -142,7 +143,8 @@ describe("JsonRpcLiteClient.close - real process reaping", () => {
       chmodSync(bin, 0o755);
       const client = new JsonRpcLiteClient({
         codexBin: bin,
-        args,
+        ...(args ? { args: [...args] } : {}),
+        ...(disableFeatures ? { disableFeatures } : {}),
         env: { ...process.env, ARGV_FILE: argvFile },
         skipSafetyPreflightForTestProbe: true,
       });
@@ -165,6 +167,8 @@ describe("JsonRpcLiteClient.close - real process reaping", () => {
           "analytics.enabled=false",
           "-c",
           "check_for_update_on_startup=false",
+          // Not -c: Codex 0.179 deprecates it for features.
+          ...(disableFeatures ?? []).flatMap((key) => ["--disable", key]),
         ]);
       } finally {
         await client.close();

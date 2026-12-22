@@ -1156,7 +1156,7 @@ const OFFICE_CHARACTERS: {
     customInstructions:
       "Work one board task at a time in its own worktree. Run the tests before you hand off to your reviewer.",
     agentType: "codex",
-    modelFamily: "gpt-5.6-sol",
+    modelFamily: "gpt-6.2-sol",
     manager: "Marco",
   },
   {
@@ -1184,7 +1184,7 @@ const OFFICE_CHARACTERS: {
     customInstructions:
       "You are the only agent that merges to main. Merge approved branches one at a time, run CI, and deploy only what Maya signed off.",
     agentType: "codex",
-    modelFamily: "gpt-5.6-luna",
+    modelFamily: "gpt-6-luna",
     manager: "Maya",
   },
   {
@@ -1264,7 +1264,7 @@ const OFFICE_CHARACTERS: {
     customInstructions:
       "Check each QA Tester result yourself before it counts. Confirm on a second device.",
     agentType: "codex",
-    modelFamily: "gpt-5.6-luna",
+    modelFamily: "gpt-6-luna",
     manager: "Kai",
   },
   // Growth: Omar leads it.
@@ -1307,7 +1307,7 @@ const OFFICE_CHARACTERS: {
     customInstructions:
       "Find the pages that lose search traffic and fix their titles, descriptions and links.",
     agentType: "codex",
-    modelFamily: "gpt-5.6-sol",
+    modelFamily: "gpt-6.2-sol",
     manager: "Sofia",
   },
   {
@@ -1349,7 +1349,7 @@ const OFFICE_CHARACTERS: {
     customInstructions:
       "Answer questions about signups, churn and revenue with numbers from the warehouse. Show the query with each answer.",
     agentType: "codex",
-    modelFamily: "gpt-5.6-luna",
+    modelFamily: "gpt-6-luna",
     manager: "Omar",
   },
   // Security: Marco leads it.
@@ -1378,7 +1378,7 @@ const OFFICE_CHARACTERS: {
     customInstructions:
       "Read the security advisories every morning. Update each affected package in its own branch and hand it to Dev.",
     agentType: "codex",
-    modelFamily: "gpt-5.6-sol",
+    modelFamily: "gpt-6.2-sol",
     manager: "Marco",
   },
   {
@@ -1477,7 +1477,7 @@ const OFFICE_CHARACTERS: {
     customInstructions:
       "Keep the help articles true to the current app. Update each article that a release changes.",
     agentType: "codex",
-    modelFamily: "gpt-5.6-sol",
+    modelFamily: "gpt-6.2-sol",
     manager: "Nadia",
   },
   // Personal: Maya's assistants for her own life.
@@ -1548,7 +1548,7 @@ const OFFICE_CHARACTERS: {
     customInstructions:
       "Run the smart-home devices: heating, lights and the robot vacuum. Ask before you change anything that costs money.",
     agentType: "codex",
-    modelFamily: "gpt-5.6-sol",
+    modelFamily: "gpt-6.2-sol",
     manager: "Maya",
   },
   {
@@ -1583,7 +1583,7 @@ const OFFICE_CHARACTERS: {
     customInstructions:
       "Plan trips: compare flights and stays, and keep one itinerary file per trip. Never book or pay.",
     agentType: "codex",
-    modelFamily: "gpt-5.6-luna",
+    modelFamily: "gpt-6-luna",
     manager: "Maya",
   },
   // Family: Maya's dad, mom and sister each have their own agent.
@@ -1669,7 +1669,7 @@ const OFFICE_CHARACTERS: {
     customInstructions:
       "Sort the family photos into albums by event and year, and remove duplicates.",
     agentType: "codex",
-    modelFamily: "gpt-5.6-luna",
+    modelFamily: "gpt-6-luna",
     manager: "Maya",
   },
   // Side Projects: things Maya builds for fun, one agent each.
@@ -1698,7 +1698,7 @@ const OFFICE_CHARACTERS: {
     customInstructions:
       "Build an app that names a bird from its call, with Diego. Keep the model small enough to run on a phone.",
     agentType: "codex",
-    modelFamily: "gpt-5.6-sol",
+    modelFamily: "gpt-6.2-sol",
     manager: "Diego",
   },
   {
@@ -1825,7 +1825,7 @@ function demoResearchers(): typeof OFFICE_CHARACTERS {
   const states = ["tool_executing", "idle", "thinking", "idle"] as const;
   const models = [
     ["claude", "haiku"],
-    ["codex", "gpt-5.6-luna"],
+    ["codex", "gpt-6-luna"],
     ["claude", "sonnet"],
     ["opencode", "opencode/kimi-k3"],
   ] as const;

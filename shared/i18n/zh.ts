@@ -1976,6 +1976,7 @@ export const zh: Catalog = {
   "common.effort.xhigh": "极高",
   "common.effort.max": "最高",
   "common.effort.ultra": "超高（仅限 Codex）",
+  "common.effort.persistent": "持续（仅限 Codex）",
   "common.permission.claudeBypass": "跳过（自动批准所有操作）",
   "common.permission.codexNever": "从不询问（仅使用 sandbox）",
   "common.sandbox.readOnly": "只读（模型可以读取，不能写入）",

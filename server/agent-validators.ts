@@ -281,13 +281,14 @@ export function validateEffort(
   if (!raw || !EFFORT_LEVELS.some((e) => e.level === raw))
     return DEFAULT_EFFORT;
   if (agentType === "opencode") return raw;
-  // Claude family-level rules: "minimal" and "ultra" are unavailable; "max"
+  // Claude family-level rules: "minimal", "ultra" and "persistent" are
+  // unavailable; "max"
   // only where claudeFamilySupportsMaxEffort allows it. A family without
   // effort support (claudeFamilySupportsEffort) offers no levels, but it keeps
   // a stored value under the same rules: boot restore runs this validator, and
   // the CLI ignores effort on such a family, so rewriting it would change
   // nothing but the record.
-  if (raw === "minimal" || raw === "ultra") return DEFAULT_EFFORT;
+  if (["minimal", "ultra", "persistent"].includes(raw)) return DEFAULT_EFFORT;
   if (raw === "max" && !claudeFamilySupportsMaxEffort(modelFamily, limited))
     return DEFAULT_EFFORT;
   return raw;
