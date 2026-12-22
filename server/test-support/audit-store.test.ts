@@ -97,15 +97,15 @@ it("keeps source JSON and rolls back every imported row on a failed transaction"
   expect(readFileSync(join(root, "tasks.json"), "utf8")).toBe(source);
 });
 it("a timed-out or failed snapshot rejects and leaves no file at the destination", async () => {
-  const { root, db } = setup();
-  db.exec(
-    "CREATE TABLE large(value TEXT); INSERT INTO large VALUES (hex(randomblob(1000000)))",
-  );
-  const source = join(root, "office.sqlite");
-  // A 0 ms budget kills the child before VACUUM can finish.
+  const { root } = setup();
+  // Opening a pipe with no writer blocks, so the child can end only when the
+  // parent kills it, on any machine and under any load.
+  const blocked = join(root, "blocked.sqlite");
+  expect(Bun.spawnSync(["mkfifo", blocked]).exitCode).toBe(0);
   const timedOut = join(root, "timed-out.sqlite");
+  writeFileSync(timedOut, "partial snapshot");
   expect(
-    await snapshotOfficeDatabase(source, timedOut, 0).then(
+    await snapshotOfficeDatabase(blocked, timedOut, 0).then(
       () => null,
       (error: Error) => error.message,
     ),
@@ -117,7 +117,7 @@ it("a timed-out or failed snapshot rejects and leaves no file at the destination
   const partial = join(root, "partial.sqlite");
   writeFileSync(partial, "partial snapshot");
   expect(
-    await snapshotOfficeDatabase(source, partial).then(
+    await snapshotOfficeDatabase(join(root, "office.sqlite"), partial).then(
       () => null,
       (error: Error) => error.message,
     ),
