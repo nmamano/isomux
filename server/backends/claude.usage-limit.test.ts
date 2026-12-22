@@ -20,14 +20,6 @@ describe("oneShotResultText", () => {
     // RESULT: the limit turn's result message (the limit fixtures below).
     return { ...RESULT, ...fields } as unknown as SDKResultMessage;
   }
-  function thrownMessage(run: () => unknown): string {
-    try {
-      run();
-    } catch (err) {
-      return err instanceof Error ? err.message : String(err);
-    }
-    throw new Error("expected a throw");
-  }
 
   it("returns the text of a result that is not an error", () => {
     const text = "  Fix the session list topic \n";
@@ -36,48 +28,15 @@ describe("oneShotResultText", () => {
     );
   });
 
-  // The callers' sign-in check reads the thrown message, so the provider's
-  // notice must be in it.
-  it("throws on an is_error result, with the provider's notice in the message", () => {
-    for (const notice of [LIMIT_TEXT, "Not logged in · Please run /login"]) {
-      expect(
-        thrownMessage(() =>
-          oneShotResultText(result({ is_error: true, result: notice })),
-        ),
-      ).toContain(notice);
-    }
-  });
-
-  it("throws on an is_error result with no text, and says why", () => {
-    expect(
-      thrownMessage(() =>
-        oneShotResultText(result({ is_error: true, result: "" })),
-      ),
-    ).toMatch(/success|is_error/);
-  });
-
-  it("throws on an error subtype, naming it", () => {
-    expect(
-      thrownMessage(() =>
-        oneShotResultText(
-          result({
-            subtype: "error_during_execution",
-            is_error: true,
-            errors: [],
-            result: undefined,
-          }),
-        ),
-      ),
-    ).toContain("error_during_execution");
-  });
-
   it("throws when the stream ended without a result", () => {
     expect(() => oneShotResultText(null)).toThrow();
   });
 
   // Task a034e4cc: the topic tells a usage limit from other failures by the
   // error class, never by the text. Only the limit notices are usage limits.
-  it("throws OneShotUsageLimitError for a usage-limit notice, a plain error for others", () => {
+  // The callers' sign-in check reads the message, so the provider's notice
+  // must be in it.
+  it("throws OneShotUsageLimitError for a usage-limit notice, a plain error for others, with the notice or the reason in the message", () => {
     const thrown = (fields: Record<string, unknown>): unknown => {
       try {
         oneShotResultText(result(fields));
@@ -102,20 +61,28 @@ describe("oneShotResultText", () => {
       ]);
       expect((err as Error).message).toContain(notice);
     }
-    const others: Record<string, unknown>[] = [
-      { is_error: true, result: "Not logged in · Please run /login" },
-      { is_error: true, result: "API Error: 500 Internal server error" },
-      // No usage on the plan at all: not a limit that resets.
-      { is_error: true, result: "Your seat type doesn't include usage" },
-      { is_error: true, result: "" },
-      {
-        subtype: "error_during_execution",
-        is_error: true,
-        errors: [],
-        result: undefined,
-      },
+    const notice = (text: string): [Record<string, unknown>, RegExp] => [
+      { is_error: true, result: text },
+      new RegExp(text),
     ];
-    for (const fields of others) {
+    // Each failure, and what its message says.
+    const others: [Record<string, unknown>, RegExp][] = [
+      notice("Not logged in · Please run /login"),
+      notice("API Error: 500 Internal server error"),
+      // No usage on the plan at all: not a limit that resets.
+      notice("Your seat type doesn't include usage"),
+      [{ is_error: true, result: "" }, /success|is_error/],
+      [
+        {
+          subtype: "error_during_execution",
+          is_error: true,
+          errors: [],
+          result: undefined,
+        },
+        /error_during_execution/,
+      ],
+    ];
+    for (const [fields, says] of others) {
       const err = thrown(fields);
       expect([fields.result, err instanceof Error]).toEqual([
         fields.result,
@@ -125,6 +92,7 @@ describe("oneShotResultText", () => {
         fields.result,
         false,
       ]);
+      expect((err as Error).message).toMatch(says);
     }
   });
 });
