@@ -172,36 +172,6 @@ describe("ProviderSignInCard", () => {
     expect(html).toContain("Claude rejected this sign-in.");
   });
 
-  it("shows the shared-machine warning only for an external CLI account", () => {
-    for (const provider of ["claude", "codex"] as const) {
-      const title = provider === "claude" ? "Claude" : "Codex";
-      const account = {
-        provider,
-        scope: "office" as const,
-        accountStatus: "connected" as const,
-        loginStatus: "idle" as const,
-        canBrowserLogin: true,
-      };
-      const warning = en.t("settings.signIn.externalWarning", {
-        provider: title,
-      });
-      const external = renderToStaticMarkup(
-        createElement(ProviderSignInCard, {
-          provider,
-          accounts: [{ ...account, externalCli: true }],
-        }),
-      );
-      const managed = renderToStaticMarkup(
-        createElement(ProviderSignInCard, {
-          provider,
-          accounts: [{ ...account, externalCli: false }],
-        }),
-      );
-      expect(external).toContain(warning);
-      expect(managed).not.toContain(warning);
-    }
-  });
-
   it("labels the slow confirm action while sign-out is pending", () => {
     expect(signOutButtonLabel(en, false)).toBe(
       en.t("settings.signIn.confirmSignOut"),

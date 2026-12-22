@@ -621,6 +621,86 @@ it("does not say signing in while a cancel the push already ended still runs", a
   expect(button().disabled).toBe(false);
 });
 
+// What a sign-out reaches beyond the office belongs to Sign out alone. Beside
+// Test, it read as if Test signs the member out (task edc191be).
+const signOutWarnings = [
+  {
+    name: "a CLI account of the machine",
+    fields: { externalCli: true },
+    warning: (provider: string) =>
+      t("settings.signIn.externalWarning", { provider }),
+  },
+  {
+    name: "an account directory the member chose",
+    fields: { explicitDirectory: true },
+    warning: () => t("settings.signIn.directoryWarning"),
+  },
+  { name: "a managed account", fields: {}, warning: () => null },
+];
+for (const { name, fields, warning } of signOutWarnings)
+  for (const [provider, title] of [
+    ["claude", "Claude"],
+    ["codex", "Codex"],
+  ] as const)
+    for (const pageLook of [true, false]) {
+      const where = pageLook ? "on the page" : "in the chat";
+      const text = warning(title);
+      const card = (canChangeOffice: boolean) =>
+        createElement(ProviderSignInCard, {
+          provider,
+          scopes: ["office"],
+          canChangeOffice,
+          pageLook,
+          accounts: [
+            {
+              provider,
+              scope: "office",
+              accountStatus: "connected",
+              loginStatus: "idle",
+              canBrowserLogin: true,
+              ...fields,
+            },
+          ],
+        });
+
+      it(`${provider} ${where}, ${name}: the sign-out confirm step ${text ? "alone carries the warning" : "has no warning"}`, () => {
+        const view = render(card(true));
+        const signOut = () =>
+          view.container.querySelector("[data-provider-sign-out]");
+        const warned = () =>
+          text !== null && view.container.textContent!.includes(text);
+        const atRest = () => ({ signOut: !!signOut(), warned: warned() });
+        expect(atRest()).toEqual({ signOut: true, warned: false });
+
+        fireEvent.click(signOut()!);
+        const dialog = view.getByRole("dialog");
+        const describedBy = dialog.getAttribute("aria-describedby");
+        if (text === null) expect(describedBy).toBeNull();
+        else {
+          // The id must name a real element inside the step.
+          const description = [...dialog.querySelectorAll("[id]")].find(
+            (element) => element.id === describedBy,
+          );
+          expect(description?.textContent).toBe(text);
+        }
+        expect(view.container.querySelector("[data-sign-in-test]")).toBeNull();
+
+        fireEvent.click(view.getByRole("button", { name: t("common.cancel") }));
+        expect(atRest()).toEqual({ signOut: true, warned: false });
+      });
+
+      if (text !== null)
+        it(`${provider} ${where}, ${name}: a viewer who may not sign out reads no warning`, () => {
+          const view = render(card(false));
+          expect(
+            view.container.querySelector(
+              '[data-provider-account-state="connected"]',
+            ) !== null,
+          ).toBe(true);
+          expect(view.container.textContent).not.toContain(text);
+        });
+    }
+
 it("leaves a member only the status and Test of an office sign-in", () => {
   const account = (
     scope: "office" | "personal",

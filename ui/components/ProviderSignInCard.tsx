@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useId,
   useRef,
   useState,
   type CSSProperties,
@@ -471,7 +472,8 @@ function ProviderScopeConnection({
                       : "settings.signIn.cloudBedrock",
                   )
                 : t("settings.signIn.notConnected");
-  const externalWarning = account?.externalCli
+  const signOutWarningId = useId();
+  const signOutWarning = account?.externalCli
     ? t("settings.signIn.externalWarning", { provider: title })
     : account?.explicitDirectory
       ? t("settings.signIn.directoryWarning")
@@ -536,7 +538,9 @@ function ProviderScopeConnection({
 
   // The row under a signed-in status: Sign out and Test. A viewer who may
   // not change the sign-in gets them disabled on the page, and no Sign out
-  // elsewhere. `live` false: its held space, with nothing to act on.
+  // elsewhere. `live` false: its held space, with nothing to act on. What a
+  // sign-out reaches beyond the office is said in the confirm step, where no
+  // other button stands beside it.
   const connectedRow = (live: boolean) => (
     <div style={connectedRowStyle}>
       {!canAct && !pageLook ? null : !live || !canAct || !confirmingSignOut ? (
@@ -560,28 +564,50 @@ function ProviderScopeConnection({
           aria-label={t("settings.signIn.signOutDialog", {
             provider: title,
           })}
-          style={{ display: "flex", gap: 8, flexShrink: 0 }}
+          aria-describedby={signOutWarning ? signOutWarningId : undefined}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 12,
+            flexWrap: "wrap",
+            flex: 1,
+            minWidth: 0,
+          }}
         >
-          <button
-            autoFocus
-            style={{
-              ...filledSecondaryBtn,
-            }}
-            onClick={() => setConfirmingSignOut(false)}
-            disabled={pending}
-          >
-            {t("common.cancel")}
-          </button>
-          <button
-            style={{
-              ...filledSecondaryBtn,
-              color: "var(--red-text)",
-            }}
-            onClick={() => void disconnect()}
-            disabled={pending}
-          >
-            {signOutButtonLabel(i18n, pending)}
-          </button>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <button
+              autoFocus
+              style={filledSecondaryBtn}
+              onClick={() => setConfirmingSignOut(false)}
+              disabled={pending}
+            >
+              {t("common.cancel")}
+            </button>
+            <button
+              style={{
+                ...filledSecondaryBtn,
+                color: "var(--red-text)",
+              }}
+              onClick={() => void disconnect()}
+              disabled={pending}
+            >
+              {signOutButtonLabel(i18n, pending)}
+            </button>
+          </div>
+          {signOutWarning && (
+            <p
+              id={signOutWarningId}
+              style={{
+                ...hint,
+                color: "var(--red-text)",
+                margin: 0,
+                flex: 1,
+                minWidth: 180,
+              }}
+            >
+              {signOutWarning}
+            </p>
+          )}
         </div>
       )}
       {pageLook && (!live || !canAct || !confirmingSignOut) && (
@@ -595,19 +621,6 @@ function ProviderScopeConnection({
             ? t("settings.connections.test.running")
             : t("settings.connections.test.button")}
         </button>
-      )}
-      {live && externalWarning && (
-        <p
-          style={{
-            ...hint,
-            color: "var(--red-text)",
-            margin: 0,
-            flex: 1,
-            minWidth: 180,
-          }}
-        >
-          {externalWarning}
-        </p>
       )}
     </div>
   );
