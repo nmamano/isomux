@@ -8,12 +8,12 @@
 
 import {
   ASSIGNMENT,
-  commandCandidates,
-  parseCommands,
   type EffectiveCommand,
   type ShellSyntax,
   type ShellWord,
-} from "./safety-policy-shell.ts";
+} from "./safety-policy-words.ts";
+import { parseCommands } from "./safety-policy-shell.ts";
+import { commandCandidates } from "./safety-policy-wrappers.ts";
 import { COMMAND_KEYWORDS } from "./shell-wrappers.ts";
 import { READ_ONLY_PROGRAMS } from "./safety-policy-read-only.ts";
 import {

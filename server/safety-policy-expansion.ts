@@ -17,27 +17,29 @@ import {
   ASSIGNMENT,
   assignsDefault,
   BRACED_REFERENCE,
-  commandCandidates,
   declarationOptions,
   DEFAULT_OPERATOR,
   type EffectiveCommand,
-  expandBraces,
   maskBracedReferences,
   memo,
-  nestedReferences,
-  parseCommands,
-  referenceAt,
   type ShellSyntax,
   type ShellWord,
-  spanSubstitutions,
-  stripHeredocBodies,
-  TooDeep,
   trapPayload,
   type ValueWord,
   type Variable,
   type Variables,
   type VariableValue,
-} from "./safety-policy-shell.ts";
+} from "./safety-policy-words.ts";
+import {
+  expandBraces,
+  nestedReferences,
+  referenceAt,
+  spanSubstitutions,
+  stripHeredocBodies,
+  TooDeep,
+} from "./safety-policy-scan.ts";
+import { parseCommands } from "./safety-policy-shell.ts";
+import { commandCandidates } from "./safety-policy-wrappers.ts";
 import { globMatches } from "./safety-policy-glob.ts";
 
 // A name an arithmetic expression assigns: `x = 1`, `x += 1`, `x <<= 1`,

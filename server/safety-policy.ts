@@ -60,11 +60,10 @@ import {
   searchReachesSecretStore,
 } from "./safety-policy-rules.ts";
 import {
-  checkBashSafety,
   denyMissingCwd,
-  denyUnverifiablePath,
   isProtectedRelativeCandidate,
-} from "./safety-policy-bash.ts";
+} from "./safety-policy-write-flow.ts";
+import { checkBashSafety, denyUnverifiablePath } from "./safety-policy-bash.ts";
 export {
   CHECK_FAILED,
   STATE_PATH_EXCLUSIONS,

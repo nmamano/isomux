@@ -22,16 +22,15 @@ import {
 } from "./safety-policy-payloads.ts";
 import {
   ASSIGNMENT,
-  commandCandidates,
-  lineFunctions,
-  parseCommands,
-  setOperands,
   type EffectiveCommand,
   type Payload,
+  setOperands,
   type ShellSyntax,
   type ShellWord,
   type Variables,
-} from "./safety-policy-shell.ts";
+} from "./safety-policy-words.ts";
+import { lineFunctions, parseCommands } from "./safety-policy-shell.ts";
+import { commandCandidates } from "./safety-policy-wrappers.ts";
 import {
   lineDefinitions,
   type LineDefinition,

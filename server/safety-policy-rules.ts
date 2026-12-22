@@ -32,14 +32,10 @@ import {
   type PolicyDecision,
   resolvePath,
 } from "./safety-policy-core.ts";
-import {
-  commandCandidates,
-  type EffectiveCommand,
-  expandBraces,
-  parseCommands,
-  type ShellWord,
-  stripHeredocBodies,
-} from "./safety-policy-shell.ts";
+import type { EffectiveCommand, ShellWord } from "./safety-policy-words.ts";
+import { expandBraces, stripHeredocBodies } from "./safety-policy-scan.ts";
+import { parseCommands } from "./safety-policy-shell.ts";
+import { commandCandidates } from "./safety-policy-wrappers.ts";
 import { hasGlob, segmentMayBe } from "./safety-policy-expansion.ts";
 import { withoutBrackets } from "./safety-policy-glob.ts";
 import {

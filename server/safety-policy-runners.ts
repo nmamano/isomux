@@ -7,15 +7,14 @@
  * (runnerCode).
  */
 
-import {
-  type EffectiveCommand,
-  parseCommands,
-  type Payload,
-  type PayloadFolder,
-  pipedText,
-  type ShellWord,
-  type Variables,
-} from "./safety-policy-shell.ts";
+import type {
+  EffectiveCommand,
+  Payload,
+  PayloadFolder,
+  ShellWord,
+  Variables,
+} from "./safety-policy-words.ts";
+import { parseCommands, pipedText } from "./safety-policy-shell.ts";
 import { expandVariables, spendPayload } from "./safety-policy-expansion.ts";
 import { readFileSync } from "fs";
 import { SHELL_COMMANDS } from "./shell-wrappers.ts";

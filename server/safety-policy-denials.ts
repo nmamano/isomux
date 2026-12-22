@@ -4,7 +4,7 @@
  */
 
 import { deny, type PolicyDecision } from "./safety-policy-core.ts";
-import type { ShellWord } from "./safety-policy-shell.ts";
+import type { ShellWord } from "./safety-policy-words.ts";
 
 /** The target line's note on the command that writes to the target. */
 export function writtenBy(writer: string | undefined): string {

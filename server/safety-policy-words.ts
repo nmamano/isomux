@@ -1,0 +1,448 @@
+/**
+ * What the Bash check knows of a word and a command: their shapes, the
+ * per-line evaluation memo, and the readings of one word or argument list.
+ */
+
+import type { SedHole } from "./sed-script.ts";
+import type { MountKind } from "./safety-policy-mounts.ts";
+
+/** One shell word, plus whether any of it arrived inside quotes.
+ *
+ *  `redirect` marks the target of an input redirection (`< file`), which is a
+ *  file the command READS but never a positional operand. Only produced when a
+ *  caller opts in (see parseCommands' `keepInputTargets`); the process-kill
+ *  guard has no use for it and keeps the default. */
+export type ShellWord = {
+  text: string;
+  quoted: boolean;
+  /** `string`: a here-string or heredoc body (stdin data, or a shell's
+   *  script), or the literal text piped into the command (parseCommands). */
+  redirect?: "input" | "output" | "string";
+  /** The string word that is the command's stdin: its last fd-0 here-string
+   *  or heredoc, else the piped text when no fd-0 redirect replaces it
+   *  (xargs reads it, task 071e809f). */
+  stdin?: true;
+  dynamic?: boolean;
+  /** The word as written, with its quotes and substitution bodies. */
+  raw?: string;
+  /** Where raw sits in the text the parse read: [start, end) offsets
+   *  (task fbfeac7f). */
+  span?: [number, number];
+  /** A `<dest>/**` target of a tree copy, move or link (the command named)
+   *  that makes the destination the copy only when it is not an existing
+   *  directory: checked unless it is one, and the line cannot remove or
+   *  rename it first (task ef364f13). */
+  newTreeBy?: string;
+  /** With newTreeBy: the command replaces a link to a directory (ln -n), so
+   *  only a real directory counts as existing. */
+  replacesLink?: true;
+  /** A write target the hook made from a word whose name it does not know,
+   *  as a refusal names it: `~/<"$f">` for a copy of "$f" into ~. Or the
+   *  selector as written, for the - it can match (attributeSelector). */
+  shown?: string;
+  /** A write target that may be any path because of one option or mode
+   *  (task 62ca8f2b): the refusal names it and tells how to write below a
+   *  known folder instead. */
+  anyPath?: { option: string; fix: string };
+  /** A word an unlisted program may write (task 024ad5ad): a relative one
+   *  under a folder the check does not know passes unless it names a
+   *  .isomux segment, and an unknown part is read by the known text around
+   *  it (checkTarget). */
+  possible?: "word" | "part";
+  /** With possible: the word comes where its program's options have ended
+   *  for certain. */
+  ended?: true;
+  /** With possible: the value of an option its program writes to (task
+   *  84e05fad), so an unknown start is any path, not a name in the
+   *  folder. */
+  written?: true;
+  /** With possible: the word is a mount option's value (task a28a1539),
+   *  read as these kinds: each host path it names after expansion is a
+   *  write target with the folder rule (mountTargets). */
+  mount?: MountKind[];
+  /**
+   * Each `$` bash expands (in bare text or in "..."), as its offset in text,
+   * and whether it was inside quotes. A `$` from '...', $'...' or \$ is none.
+   * end: for a bare $NAME, the offset where the name ends; a quote or an
+   * escape can end it where the text does not show it ("$C"t, $C\t).
+   */
+  refs?: { at: number; quoted: boolean; end?: number }[];
+  /** The offset in text where each quoted part starts, empty ones too. */
+  quotedAt?: number[];
+  /**
+   * The ranges of text that stand for a value the hook does not know, each
+   * one character long. Only a sed script word has them (sedHoledWord).
+   */
+  holes?: SedHole[];
+  /**
+   * Each command substitution ($(...) or `...`, not $((...))), as its offset
+   * in text, and whether it was inside double quotes.
+   */
+  outputAt?: { at: number; quoted: boolean }[];
+  /** The word is in a backtick body: bash removes a backslash before a
+   *  backslash, a backtick or $ there before it parses the body (task
+   *  974db8ae). */
+  backquoted?: true;
+};
+
+/** Optional control-flow view; other policy checks keep their flat command
+ *  list. `arithmetic` holds the arithmetic bodies on the command
+ *  (spanSubstitutions): they assign names (collectVariables). */
+export type ShellSyntax =
+  | {
+      words: ShellWord[];
+      substitutions: ShellSyntax[][];
+      arithmetic?: string[];
+    }
+  | { operator: string };
+
+/**
+ * A resolved command: the program being run, and the words after it.
+ * `wrapper` marks a wrapper listed for its own payloads and writes (the
+ * command it runs is listed too). `cwd` holds the directory changes its
+ * wrappers make before it runs, in order.
+ */
+export type EffectiveCommand = {
+  name: string;
+  args: ShellWord[];
+  wrapper?: true;
+  cwd?: CwdStep[];
+  /** Run as a coproc. */
+  coproc?: true;
+  /** Run outside this shell: a coproc, or by a wrapper program (env,
+   *  timeout, sudo); builtin and command run the shell's own builtins. */
+  child?: true;
+  /** The words before the name that a wrapper takes for certain as the
+   *  value of an option that takes the next word (WrapperParse.held). */
+  held?: ShellWord[];
+  /** A wrapper before it reads stdin first (sudo -S). */
+  stdinRead?: true;
+  /** The folder of a name word with a `/` (`./cat`, `/usr/bin/cat`), as
+   *  written before its last `/`; the read list holds only a system folder
+   *  (task 024ad5ad). */
+  folder?: string;
+  /** The name word as the parse gave it (task 024ad5ad). */
+  written?: string;
+  /** The name word, when it holds an expansion: a value the hook may not
+   *  know makes the command any command (task 52b95e34). */
+  named?: ShellWord;
+  /** The shell whose data word ($0 or a positional parameter) it starts
+   *  at ("$@"): it runs where the shell's line runs it (task 52b95e34). */
+  dataOf?: { name: string; args: ShellWord[] };
+  /** rsync: each RSYNC_RSH value the line gives it (task 33781106). */
+  remoteShell?: string[];
+  /** A command a function of the line may start at a word after the
+   *  call's name: read for what the check knows of the program, not as a
+   *  program that may write; the call itself is (task d6c358b2). */
+  call?: true;
+};
+
+/** A wrapper's directory change: a directory word, a user's home, or unknown. */
+export type CwdStep = ShellWord | "home" | "unknown";
+
+/**
+ * Results shared by the checks of one checkBashSafety call. Each check parses
+ * and resolves the line itself, so without this one call parses it about 25
+ * times. The memoized functions read only their string and flags: a function
+ * that starts to read another input (cwd, shell, home, env) adds it to the
+ * key or leaves the memo. Callers must not change a cached result.
+ */
+type EvaluationMemo = {
+  /** Indexed by keepInputTargets + 2 * keepOutputTargets. */
+  parses: Map<string, ShellWord[][]>[];
+  lines: Map<string, string[]>;
+  /** Indexed by keepInputTargets. */
+  commands: Map<string, EffectiveCommand[]>[];
+  /** lineVariables, by line. */
+  variables: Map<string, Variables>;
+  /** commandCandidates, by the words of the list: callers pass new arrays of
+   *  the same words. Under each first word, the lists that start with it. */
+  candidates: WeakMap<
+    ShellWord,
+    { words: ShellWord[]; found: EffectiveCommand[] }[]
+  >;
+  /** linePayloads, by line. */
+  linePayloads: Map<string, LinePayloads>;
+  /** Set when a word list's walk passed WRAPPER_STEP_CAP or
+   *  CANDIDATE_WORD_CAP (commandCandidates). */
+  pastWalkCap: boolean;
+  /** The payloads and payload text the line has left (spendPayload). */
+  payloads: FindBudget;
+  /** The words of the line's calls of its own functions and its array
+   *  elements, each to the name it is called by (lineCalls). */
+  calls?: WeakMap<ShellWord, string>;
+  /** The names the line may define as functions (lineFunctions). */
+  functions?: Set<string> | "any";
+};
+export let memo: EvaluationMemo | null = null;
+
+/** Whether a name word, as written, may call a function of the line
+ *  (lineFunctions). */
+export function lineFunction(written: string): boolean {
+  const functions = memo?.functions;
+  return functions === "any" || Boolean(functions?.has(written));
+}
+
+/**
+ * Where set's operands, the positional parameters it gives, start in its
+ * words (task ad6eac41): after `--` or `-`, at the first word that is no
+ * option, or at the first word with an expansion, which can be `--`. Each
+ * o of an option word takes the next word as an option name when that word
+ * exists, has no expansion and starts with neither - nor +. args.length:
+ * no operands.
+ */
+export function setOperands(args: ShellWord[]): number {
+  const known = (word: ShellWord) =>
+    !word.dynamic && !word.refs?.length && !word.outputAt?.length;
+  let names = 0;
+  for (let k = 0; k < args.length; k++) {
+    const word = args[k];
+    if (word.redirect) continue;
+    if (!known(word)) return k;
+    const text = word.text;
+    if (names > 0 && !/^[-+]/.test(text)) {
+      names--;
+      continue;
+    }
+    names = 0;
+    if (text === "--" || text === "-") return k + 1;
+    if (!/^[-+]/.test(text)) return k;
+    names = text.split("o").length - 1;
+  }
+  return args.length;
+}
+
+/** Whether a command is a call of a function the line defines, or an
+ *  array's elements (lineCalls): it runs no program of its own. */
+export function callOnLine(command: EffectiveCommand): boolean {
+  const calls = memo?.calls;
+  return Boolean(
+    calls &&
+    command.args.length &&
+    command.args.every((word) => calls.get(word) === command.name),
+  );
+}
+
+/** checkBashSafety's memo for one call, restored when it returns. */
+export function setEvaluationMemo(next: EvaluationMemo | null): void {
+  memo = next;
+}
+
+export function memoized<T>(
+  map: Map<string, T>,
+  key: string,
+  compute: () => T,
+): T {
+  let value = map.get(key);
+  if (value === undefined) {
+    value = compute();
+    map.set(key, value);
+  }
+  return value;
+}
+
+/** A command line a command runs, and the indices of the args that hold it. */
+export type Payload = {
+  text: string;
+  at: number[];
+  /** A line a runner runs from its words (task 00dfd2b1): tmux, ssh, at
+   *  and their kin. Its words are no code words, so an unknown one stays
+   *  refused as a word of the runner. */
+  runner?: true;
+  /** The folders the line runs in: the shell's, home, a folder word
+   *  (tmux -c DIR) or one the check does not know. Default: the shell's. */
+  folders?: readonly PayloadFolder[];
+  /** The line is the whole text of args[at[0]] as written: a fixed line
+   *  of the line goes back into that word (task 00dfd2b1). */
+  whole?: true;
+};
+
+export type PayloadFolder = "shell" | "home" | "unknown" | ShellWord;
+
+/** `trap LINE SIGNAL…` runs LINE; `trap - SIGNAL` and `trap SIGNAL` reset. */
+export function trapPayload(args: ShellWord[]): Payload[] {
+  const operands: number[] = [];
+  let endOfOptions = false;
+  args.forEach((word, i) => {
+    if (word.redirect) return;
+    if (!endOfOptions && word.text === "--") {
+      endOfOptions = true;
+      return;
+    }
+    if (!endOfOptions && operands.length === 0 && /^-[lp]+$/.test(word.text))
+      return;
+    operands.push(i);
+  });
+  if (operands.length < 2 || args[operands[0]].text === "-") return [];
+  return [{ text: args[operands[0]].text, at: [operands[0]] }];
+}
+
+/**
+ * A builtin's options as getopt reads them: a letter in `values` takes the
+ * rest of its word, or the next word. The first operand or `--` ends them.
+ */
+export function builtinOptions(
+  args: ShellWord[],
+  values: string,
+): {
+  options: { letter: string; at: number; text: string }[];
+  operands: number[];
+} {
+  const options: { letter: string; at: number; text: string }[] = [];
+  const operands: number[] = [];
+  let ended = false;
+  for (let i = 0; i < args.length; i++) {
+    const word = args[i];
+    if (word.redirect) continue;
+    if (ended || !/^-./.test(word.text)) {
+      ended = true;
+      operands.push(i);
+      continue;
+    }
+    if (word.text === "--") {
+      ended = true;
+      continue;
+    }
+    for (let k = 1; k < word.text.length; k++) {
+      const letter = word.text[k];
+      if (!values.includes(letter)) continue;
+      const rest = word.text.slice(k + 1);
+      if (rest) options.push({ letter, at: i, text: rest });
+      else if (args[i + 1]) {
+        i++;
+        options.push({ letter, at: i, text: args[i].text });
+      }
+      break;
+    }
+  }
+  return { options, operands };
+}
+// ${NAME@P}, ${NAME[i]@P}; an indirect or special name is never known.
+export const PROMPT_REFERENCE =
+  /^\$\{(!?)([A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*#?$!-])(?:\[[^\]]*\])?@P\}$/;
+
+/** calls: the lines a call of the line's own function may run from its
+ *  arguments, each after the values the line gives (linePayloads). */
+export type LinePayloads = {
+  texts: string[];
+  unknown: boolean;
+  calls: string[];
+};
+
+/** ${N=w}, ${N:=w}, ${!N=w} and ${!N:=w}: a reference that sets a name. */
+export function assignsDefault(reference: string): boolean {
+  const rest = BRACED_REFERENCE.exec(reference)?.[1] ?? "";
+  return DEFAULT_OPERATOR.exec(rest)?.[1] === "=";
+}
+
+/** A declaration builtin's option words: those before its first operand
+ *  or `--`. */
+export function declarationOptions(args: ShellWord[]): string[] {
+  const options: string[] = [];
+  for (const word of args) {
+    if (word.text === "--" || !/^[-+]./.test(word.text)) break;
+    options.push(word.text);
+  }
+  return options;
+}
+export type FindBudget = { left: number; text: number };
+
+/**
+ * What a shell line may have put in each variable, so a write through `$D`
+ * is checked like the path D holds. Scope is flat and assignments apply to
+ * the whole line, so every value a name gets on the line counts: this fails
+ * closed. `state` marks a name Isomux sets to a state path; `unresolvable`
+ * one whose value the hook cannot follow (printf -v, a chain past the cap).
+ * `unknown` marks a value the line gives that the hook does not compute
+ * (read, command output, a positional parameter the line gives no known
+ * value: linePositional): a write target through it
+ * fails closed, and a quoted reference to it stays one word.
+ * `untrackedUnknown` is set when the line holds a setter the hook does not
+ * follow: then a name the line does not set may hold anything, too. A name
+ * the line never sets otherwise holds what the office gave the shell, and
+ * STATE_PATH_VARIABLES lists which of those are state paths.
+ */
+export type VariableValue = {
+  text: string;
+  raws: string[];
+  /** A glob a for loop walks: the names it matches can start with -
+   *  (leadingGlob). */
+  glob?: true;
+};
+/** A word that gives a value: its text after NAME=, and the references bash
+ *  expands in it (refs, offsets in text). */
+export type ValueWord = {
+  text: string;
+  raw?: string;
+  outputAt?: unknown[];
+  refs?: { at: number; end?: number }[];
+};
+export type Variable = {
+  values: VariableValue[];
+  state: boolean;
+  unresolvable: boolean;
+  unknown?: boolean;
+  /** Unknown only because eval or source may set the name: the values the
+   *  line sets stay possible (withNamesExpanded). */
+  evalMaySet?: boolean;
+  /** A value the line gives is unknown through a reference bash expands
+   *  (not one in '...'), command output or a setter the hook does not
+   *  follow (linePayloads). */
+  opaque?: boolean;
+  /** eval or source may set the name. */
+  evalTouched?: boolean;
+};
+export type Variables = Map<string, Variable> & {
+  untrackedUnknown?: boolean;
+  anyName?: boolean;
+  /** A ${!N:=w} bash expands may set a name the hook cannot read. */
+  unreadNames?: boolean;
+  /** Arithmetic may give any name a number. */
+  numberAny?: boolean;
+  /** The command lines arithmetic on the line may run (arithmeticTargets). */
+  arithmeticPayloads?: Set<string>;
+  /** The shell's home, for a ~ value that lands inside a word. */
+  home?: string;
+  /** Each list of values the positional parameters may hold at a use on
+   *  the line (linePositional, task dc5aeeec). Unset: they are unknown. A
+   *  view of the names (childVariables and the like) does not copy it. */
+  positional?: string[][];
+};
+export const ASSIGNMENT = /^([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?\+?=/;
+
+// The parts of a braced reference: ${!NAME[i]<rest>}.
+export const BRACED_REFERENCE =
+  /^\$\{!?[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?([^]*)\}$/;
+// ${N-w} ${N:-w} ${N=w} ${N:=w} ${N?w} ${N:?w} ${N+w} ${N:+w}.
+export const DEFAULT_OPERATOR = /^:?([-=?+])([^]*)$/;
+
+/**
+ * A word's text with each ${...} reference bash expands masked, nested ones
+ * included. A quote or an escape inside one can hide a } from the text
+ * (${c%\}/}, "${c%"}"/}"), so such a reference runs to the end of the word.
+ */
+export function maskBracedReferences(word: ShellWord): string {
+  const text = word.text;
+  const quotes = word.quotedAt ?? [];
+  let masked = text;
+  for (const ref of word.refs ?? []) {
+    if (text[ref.at + 1] !== "{") continue;
+    let depth = 1;
+    let end = ref.at + 2;
+    for (; end < text.length && depth > 0; end++) {
+      if (text.startsWith("${", end)) {
+        depth++;
+        end++;
+      } else if (text[end] === "}") depth--;
+    }
+    if (
+      depth > 0 ||
+      /[\\"']/.test(text.slice(ref.at, end)) ||
+      quotes.some((at) => at > ref.at && at <= end)
+    )
+      end = text.length;
+    masked =
+      masked.slice(0, ref.at) + "_".repeat(end - ref.at) + masked.slice(end);
+  }
+  return masked;
+}

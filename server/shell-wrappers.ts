@@ -1,6 +1,6 @@
 // The wrappers and shells the safety hook reads through (task e2daebfa):
 // each program's option grammar, and what its options do to the command it
-// runs. server/safety-policy-shell.ts parses with these tables.
+// runs. server/safety-policy-wrappers.ts parses with these tables.
 
 /**
  * Shell keywords that stand in front of the command that runs. `function`

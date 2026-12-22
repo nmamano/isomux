@@ -1,7 +1,7 @@
 // How a word is quoted as written, and the same word quoted so bash makes
 // it one word (task 8a808f7d; per expansion: task 84e05fad).
 
-import type { ShellWord } from "./safety-policy-shell.ts";
+import type { ShellWord } from "./safety-policy-words.ts";
 
 // The offset after the quoted part that opens at k in raw ('...' or "...",
 // with its $(), backticks and escapes), or -1.

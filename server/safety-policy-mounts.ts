@@ -10,7 +10,7 @@ import type {
   EffectiveCommand,
   ShellWord,
   Variables,
-} from "./safety-policy-shell.ts";
+} from "./safety-policy-words.ts";
 import { wordFrom } from "./safety-policy-unlisted.ts";
 
 /** The programs that take docker's mount options. */

@@ -13,11 +13,8 @@
 import { describe, expect, it } from "bun:test";
 import { homedir, userInfo } from "os";
 import { STATE_ROOT } from "./config.ts";
-import {
-  commandCandidates,
-  setEvaluationMemo,
-  type ShellWord,
-} from "./safety-policy-shell.ts";
+import { setEvaluationMemo, type ShellWord } from "./safety-policy-words.ts";
+import { commandCandidates } from "./safety-policy-wrappers.ts";
 import { evaluateProposedAction, type PolicyContext } from "./safety-policy.ts";
 
 const home = homedir();

@@ -30,7 +30,7 @@ import {
   type OptionTable,
   type WriterGrammar,
 } from "./safety-policy-options.ts";
-import type { ShellWord } from "./safety-policy-shell.ts";
+import type { ShellWord } from "./safety-policy-words.ts";
 
 const emptyLayout = (): OptionLayout => ({
   options: [],

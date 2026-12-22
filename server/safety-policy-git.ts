@@ -9,13 +9,13 @@
  */
 
 import { expandVariables } from "./safety-policy-expansion.ts";
-import {
-  parseCommands,
-  type Payload,
-  type ShellWord,
-  type Variable,
-  type Variables,
-} from "./safety-policy-shell.ts";
+import type {
+  Payload,
+  ShellWord,
+  Variable,
+  Variables,
+} from "./safety-policy-words.ts";
+import { parseCommands } from "./safety-policy-shell.ts";
 import { GIT_GLOBAL_VALUE_OPTIONS } from "./safety-policy-unlisted.ts";
 
 /** The config keys whose value git runs as a command, by section and by

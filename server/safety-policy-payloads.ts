@@ -8,30 +8,30 @@ import { AWK_COMMANDS, SHELL_COMMANDS, WRAPPERS } from "./shell-wrappers.ts";
 import {
   ASSIGNMENT,
   builtinOptions,
-  commandCandidates,
-  lineFunction,
-  setOperands,
   declarationOptions,
   type EffectiveCommand,
-  extractSubstitutions,
   type FindBudget,
+  lineFunction,
   type LinePayloads,
   maskBracedReferences,
   memo,
   memoized,
-  nestedReferences,
-  parseCommands,
   type Payload,
-  pipedText,
   PROMPT_REFERENCE,
-  referenceAt,
+  setOperands,
   type ShellSyntax,
   type ShellWord,
-  stripHeredocBodies,
   trapPayload,
   type Variables,
-  wrapperParse,
-} from "./safety-policy-shell.ts";
+} from "./safety-policy-words.ts";
+import {
+  extractSubstitutions,
+  nestedReferences,
+  referenceAt,
+  stripHeredocBodies,
+} from "./safety-policy-scan.ts";
+import { parseCommands, pipedText } from "./safety-policy-shell.ts";
+import { commandCandidates, wrapperParse } from "./safety-policy-wrappers.ts";
 import {
   childVariables,
   collectVariables,

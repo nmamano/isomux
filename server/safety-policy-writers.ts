@@ -13,7 +13,7 @@ import {
 } from "./safety-policy-options.ts";
 import { PACKERS } from "./safety-policy-packers.ts";
 import { SCRIPTED_GRAMMARS } from "./safety-policy-scripted.ts";
-import type { EffectiveCommand, ShellWord } from "./safety-policy-shell.ts";
+import type { EffectiveCommand, ShellWord } from "./safety-policy-words.ts";
 
 for (const name of [...Object.keys(PACKERS), ...Object.keys(SCRIPTED_GRAMMARS)])
   if (

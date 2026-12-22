@@ -21,13 +21,12 @@ import {
 import { denyMessage, type PolicyDecision } from "./safety-policy-core.ts";
 import {
   ASSIGNMENT,
-  commandCandidates,
   callOnLine,
   type EffectiveCommand,
   type Payload,
   type ShellWord,
-  wrapperParse,
-} from "./safety-policy-shell.ts";
+} from "./safety-policy-words.ts";
+import { commandCandidates, wrapperParse } from "./safety-policy-wrappers.ts";
 import { expandWord } from "./safety-policy-expansion.ts";
 import { literalTilde } from "./safety-policy-quoting.ts";
 import {

@@ -10,7 +10,7 @@ import {
   type ReadWord,
   type WriterGrammar,
 } from "./safety-policy-options.ts";
-import type { EffectiveCommand, ShellWord } from "./safety-policy-shell.ts";
+import type { EffectiveCommand, ShellWord } from "./safety-policy-words.ts";
 import { gitCall } from "./safety-policy-unlisted.ts";
 
 /** The string word the line gives a command as its stdin, when the check

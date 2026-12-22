@@ -6,7 +6,7 @@
 // over-block.
 
 import { longReadings } from "./getopt.ts";
-import { type ShellWord } from "./safety-policy-shell.ts";
+import type { ShellWord } from "./safety-policy-words.ts";
 
 export type OptionTable = {
   /** Short and long options that take the next word as their value. */

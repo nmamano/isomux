@@ -6,28 +6,35 @@ These checks reduce accidents by honest agents. They are not complete prevention
 
 `internal-docs/safety-hook-grammars.md` lists every command and shell form the Bash check reads, what each check sees in it, and what it misses (task e2daebfa). A command one check lists gets its full grammar in every check: wrappers, option order and clusters, long-option prefixes, and the files and command lines it names inside its own text.
 
-The policy's one entry point is `server/safety-policy.ts` (`evaluateProposedAction`). Its modules form a chain, each importing only the ones above it in this list:
+The policy's one entry point is `server/safety-policy.ts` (`evaluateProposedAction`). Its modules form a chain, each importing only the ones above it in this list (a type-only import may name a later one):
 
 - `safety-policy-core.ts`: the decision and action types, deny and allow, the state root, path resolution.
-- `safety-policy-shell.ts`: shell words, heredocs, the command parser, wrappers.
+- `safety-policy-words.ts`: the shapes of a word, a command and a variable, the per-line evaluation memo, and the readings of one word.
+- `safety-policy-scan.ts`: the character scans: heredocs, braces, where a quote or a substitution ends.
+- `safety-policy-shell.ts`: the command parser, and the text a command pipes on.
+- `safety-policy-read-only.ts`: the read list.
+- `safety-policy-wrappers.ts`: how each wrapper's words parse, and the commands a word list may run.
 - `safety-policy-quoting.ts`: how a word is quoted as written, and the same word in double quotes as a fix.
 - `safety-policy-glob.ts`: whether a glob segment can match a name, as bash reads it.
 - `safety-policy-expansion.ts`: the values a line gives its names, and their expansion.
 - `safety-policy-options.ts`: the option tables of sort, shuf and wget, the getopt layout of a command's words, and the shape of a program grammar.
 - `safety-policy-archivers.ts`: the grammars of tar (GNU and bsdtar), unzip, the gzip family and the other compressors, split, csplit, uniq, iconv and xxd.
 - `safety-policy-packers.ts`: the grammars of zip and its tools, 7-Zip, cpio, pax, ar, ranlib, gpg, ssh-keygen, uudecode, age, mktemp, dpkg-deb, sdiff, ditto, bsdunzip, unshar, and the programs that write their operands (sponge, shred, chgrp, unlink, link, mkfifo, mknod, fallocate, mkfile).
-- `safety-policy-read-only.ts`: the read list.
+- `safety-policy-runners.ts`: the lines a runner runs from its words (tmux, ssh, at, crontab, parallel, screen -X and their kin), and the runner text the check cannot read (a makefile on the line).
 - `safety-policy-unlisted.ts`: how the check reads a program with no grammar (interpreters, the options of git, gh, ffmpeg, ffprobe and ffplay that take a value, the paths inside a word's text).
 - `safety-policy-mounts.ts`: the host folders a container program (docker, podman, k3d and their kin) mounts or writes through its mount and output options, and the options and socket mounts that give a container power over the host.
 - `safety-policy-remote.ts`: the remote operands of scp and rsync, and the local path one names when its host may be this one.
-- `safety-policy-runners.ts`: the lines a runner runs from its words (tmux, ssh, at, crontab, parallel, screen -X and their kin), and the runner text the check cannot read (a makefile on the line).
 - `safety-policy-scripted.ts`: the grammars of sqlite3, patch and git apply, which write what their text names.
 - `safety-policy-writers.ts`: the one registry of those grammars, by program name, that every check reads.
 - `safety-policy-programs.ts`: what each program reads and writes, by its options.
 - `safety-policy-git.ts`: the command lines git runs from a config value, a variable or an argument (`core.pager`, `GIT_PAGER`, `rebase -x`, a value `git config` writes), and the variables other programs run (`LESSOPEN`, `MANPAGER`).
 - `safety-policy-payloads.ts`: code a line runs from text (`eval`, `trap`, `source`, `-c`, aliases, `find -exec`).
+- `safety-policy-positional.ts`: the values a line's positional parameters (`$1`, `"$@"`) may hold.
 - `safety-policy-rules.ts`: secrets, process environments, tunnels, the admin socket, process kills, systemd units, destructive git and rm.
 - `safety-policy-denials.ts`: the refusals the Bash check builds, with their reasons and the fix each one shows.
+- `safety-policy-line-fixes.ts`: how a refusal rewrites a line.
+- `safety-policy-word-reading.ts`: what a command does with a word whose value the check does not know.
+- `safety-policy-write-flow.ts`: where each command of a line writes, and in which directory.
 - `safety-policy-bash.ts`: the Bash check, which applies the rules to each command of a line.
 
 ## Security boundary

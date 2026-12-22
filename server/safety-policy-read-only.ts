@@ -1,5 +1,5 @@
 // The programs the safety check knows only read (task 024ad5ad), in a
-// module of their own so that the command walk (safety-policy-shell.ts)
+// module of their own so that the command walk (safety-policy-wrappers.ts)
 // can tell them too (task 00dfd2b1).
 
 /**

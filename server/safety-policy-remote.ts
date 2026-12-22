@@ -9,11 +9,8 @@ import { readFileSync } from "fs";
 import { userInfo } from "os";
 import { deny, type PolicyDecision } from "./safety-policy-core.ts";
 import { mayBeThisHost, sshOption } from "./safety-policy-runners.ts";
-import {
-  type EffectiveCommand,
-  parseCommands,
-  type ShellWord,
-} from "./safety-policy-shell.ts";
+import type { EffectiveCommand, ShellWord } from "./safety-policy-words.ts";
+import { parseCommands } from "./safety-policy-shell.ts";
 
 // scp and rsync send an operand to a remote host when it names one: a colon
 // before the first slash, or a bracketed host (`[::1]:/x`, `u@[::1]:x`). The
