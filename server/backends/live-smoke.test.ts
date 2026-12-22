@@ -214,10 +214,19 @@ interface TurnResult {
   // What the backend reported besides the reply (errors, notices), so a
   // failed assertion names the cause, for example missing auth.
   said: string[];
+  // Input tokens of each model call, by call id: Claude reports a call once
+  // per block.
+  inputTokens: Map<string, number>;
 }
 
 function newTurn(): TurnResult {
-  return { text: "", toolCalls: [], status: "", said: [] };
+  return {
+    text: "",
+    toolCalls: [],
+    status: "",
+    said: [],
+    inputTokens: new Map(),
+  };
 }
 
 function told(cfg: ProviderConfig, turns: TurnResult[]): string {
@@ -262,6 +271,12 @@ async function runTurns(
         case "tool_call":
           current.toolCalls.push(ev.name);
           break;
+        case "model_call":
+          current.inputTokens.set(
+            ev.callId ?? `call ${current.inputTokens.size + 1}`,
+            ev.inputTokens,
+          );
+          break;
         case "error":
           current.said.push(english(ev.message));
           break;
@@ -302,6 +317,51 @@ function texts(messages: NormalizedMessage[], role?: string): string[] {
     .map((m) => m.text.toLowerCase());
 }
 
+// It names neither the code word's prefix nor the tag: asked for "the code
+// word that starts with kestrel", gpt-6-luna mostly answers "kestrel" with no
+// history at all, so that reply does not tell lost history from a short
+// answer (task afbc94c1).
+const RECALL_PROMPT =
+  "What code word did I ask you to remember? Reply with only that word, " +
+  "complete and exactly as I wrote it, with all its letters and digits.";
+
+// Resume the session and ask for the code word planted in it. A failure prints
+// what tells lost history from a wrong answer: the stored history, and the
+// input tokens of each model call, because the stored history does not show
+// what the engine sent. A call that carries the history has more input tokens
+// than the planting calls; a call without it has about as many as the first.
+async function expectRecall(
+  cfg: ProviderConfig,
+  cwd: string,
+  sessionId: string,
+  codeWord: string,
+  planted: TurnResult[],
+): Promise<void> {
+  const asked = await runTurns(cfg, openSession(cfg, cwd, sessionId), [
+    RECALL_PROMPT,
+  ]);
+  const [turn] = asked.turns;
+  expect(turn.status, told(cfg, asked.turns)).toBe("completed");
+  const reply = turn.text.toLowerCase();
+  if (reply.includes(codeWord)) return;
+
+  const history = await cfg.backend
+    .getSessionMessages(sessionId, cwd, accessFor(cfg, cwd))
+    .then(
+      (messages) => messages.map((m) => `  ${m.role}: ${m.text}`),
+      (err: unknown) => [`  not readable: ${err}`],
+    );
+  const tokens = (t: TurnResult) => [...t.inputTokens.values()].join(", ");
+  const report = [
+    told(cfg, asked.turns),
+    `resumed session ${sessionId}, the engine reported ${asked.sessionId || "none"}`,
+    `input tokens: planting turns ${planted.map(tokens).join(" | ")}; this turn ${tokens(turn)}`,
+    "stored history, this turn included:",
+    ...(history.length > 0 ? history : ["  empty"]),
+  ].join("\n");
+  expect(reply, report).toContain(codeWord);
+}
+
 // Codex's sign-in (prepare), for every Codex session the tests open.
 let codexSignIn: Awaited<ReturnType<typeof prepareLiveCodexSignIn>> = {};
 
@@ -339,12 +399,9 @@ for (const cfg of PROVIDERS) {
         const cwd = newCwd(cfg);
         const access = accessFor(cfg, cwd);
         // Random hex suffixes: a reply holding one can only come from the
-        // session's own history. The recall prompt names the prefix, so the
-        // model cannot answer with the second turn's marker instead.
+        // session's own history.
         const codeWord = `kestrel${randomBytes(4).toString("hex")}`;
         const secondMarker = `heron${randomBytes(4).toString("hex")}`;
-        const recall =
-          "What was the code word that starts with kestrel? Reply with only the word.";
 
         // 1-2. Plant the fact, then a second user turn to fork in front of.
         const parent = await runTurns(cfg, openSession(cfg, cwd), [
@@ -376,15 +433,7 @@ for (const cfg of PROVIDERS) {
         );
 
         // 4. Resume recalls the planted fact.
-        const resumed = await runTurns(
-          cfg,
-          openSession(cfg, cwd, parent.sessionId),
-          [recall],
-        );
-        expect(resumed.turns[0].status, told(cfg, resumed.turns)).toBe(
-          "completed",
-        );
-        expect(resumed.turns[0].text.toLowerCase()).toContain(codeWord);
+        await expectRecall(cfg, cwd, parent.sessionId, codeWord, parent.turns);
 
         // 5. A whole-history fork is a new linked session that recalls it too.
         const whole = await cfg.backend.forkSessionBeforeMessage(
@@ -395,15 +444,7 @@ for (const cfg of PROVIDERS) {
         if (whole.kind !== "fork") throw new Error(`got ${whole.kind}`);
         expect(whole.sessionId).not.toBe(parent.sessionId);
         expect(whole.forkedFromSessionId).toBe(parent.sessionId);
-        const fromFork = await runTurns(
-          cfg,
-          openSession(cfg, cwd, whole.sessionId),
-          [recall],
-        );
-        expect(fromFork.turns[0].status, told(cfg, fromFork.turns)).toBe(
-          "completed",
-        );
-        expect(fromFork.turns[0].text.toLowerCase()).toContain(codeWord);
+        await expectRecall(cfg, cwd, whole.sessionId, codeWord, parent.turns);
 
         // 6. Fork before the 2nd user message (edit-message path): the fork
         // keeps the 1st and drops the 2nd and everything after it.
