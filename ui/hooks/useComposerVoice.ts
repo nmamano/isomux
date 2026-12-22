@@ -1,8 +1,9 @@
 // The composer mic, for the full chat (LogView) and the widget's chat
 // (WidgetChat, task 4e18b327). The member's choice in Integrations > Voice
 // picks the source: the browser's recognizer writes words as they come, and
-// OpenAI records a clip the office server transcribes on stop. A stand-alone
-// spoken "send" sends the draft. Ctrl+Space holds the mic while pushToTalk is on.
+// OpenAI records a clip the office server transcribes on stop. A spoken
+// "submit" sends the draft: said alone on the browser path, at the end of the
+// clip on OpenAI. Ctrl+Space holds the mic while pushToTalk is on.
 //
 // The composer owns its draft and its send; the hook reads and writes them
 // through the options, which it keeps in a ref, so its handlers always see the
@@ -41,7 +42,7 @@ export interface ComposerVoiceOptions {
   // Writes dictated text to the composer.
   setDraft: (text: string) => void;
   // Sends text; true when the send went ahead. keepListening keeps the
-  // browser recognizer open (a spoken "send" mid-dictation).
+  // browser recognizer open (a spoken "submit" mid-dictation).
   send: (opts: { text: string; keepListening?: boolean }) => boolean;
   // After each dictated write, for the composer's size and scroll.
   onDictated?: () => void;
@@ -124,16 +125,13 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
     keywords: opts.keywords,
     onTranscript(text) {
       const spoken = splitSpokenSubmit(text, speechLocale);
-      const session = advanceDictationSession(
-        startDictationSession(optsRef.current.draft(), speechLocale),
-        spoken.text ? [spoken.text] : [],
-        "",
-      );
+      // OpenAI writes the punctuation itself, so a mark's name in its text is
+      // a word the member said: no spoken marks here.
+      const dictated = joinSpoken(optsRef.current.draft(), spoken.text);
       // A send that cannot go ahead (offline, an upload in flight) keeps the
       // words on the draft.
-      if (spoken.submit && optsRef.current.send({ text: session.display }))
-        return;
-      showDictated(session.display);
+      if (spoken.submit && optsRef.current.send({ text: dictated })) return;
+      showDictated(dictated);
     },
   });
   const listening =

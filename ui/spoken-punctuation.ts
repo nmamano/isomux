@@ -1,5 +1,6 @@
-// Spoken punctuation for voice input: dictating "question mark" should put a
-// "?" in the composer, not the words "question mark".
+// Spoken punctuation for the browser mic: dictating "question mark" should put
+// a "?" in the composer, not the words "question mark". OpenAI writes its own
+// punctuation, so its transcripts use only splitSpokenSubmit and joinSpoken.
 //
 // There are two classes of command, because they collide with ordinary English
 // very differently. Marks like "comma" and "question mark" convert wherever

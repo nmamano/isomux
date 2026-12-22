@@ -177,6 +177,28 @@ it("submits only finalized stand-alone commands and keeps dictation open", () =>
   view.unmount();
 });
 
+// The browser's recognizer writes no marks, so here the member says them (on
+// OpenAI they stay words: LogView.openai-voice.dom.test.tsx).
+it("turns spoken marks into punctuation", () => {
+  const sent: string[] = [];
+  setApiShim(async (method, path, body) => {
+    if (method === "POST" && path.endsWith("/messages")) {
+      sent.push((body as { text: string }).text);
+    }
+    return {};
+  });
+  WorkingRecognition.instances = [];
+  installRecognition(WorkingRecognition);
+  const view = render(page("first"));
+  fireEvent.click(micButton(view.container));
+  const recognition = WorkingRecognition.instances.at(-1)!;
+
+  act(() => recognition.result("yes comma it works period", true));
+  act(() => recognition.result("submit", true));
+  expect(sent).toEqual(["first yes, it works."]);
+  view.unmount();
+});
+
 it("keeps listening when submit arrives on an empty draft", () => {
   const sent: string[] = [];
   setApiShim(async (method, path, body) => {

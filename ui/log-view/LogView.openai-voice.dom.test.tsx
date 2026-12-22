@@ -296,16 +296,34 @@ it("a clip OpenAI refused offers no Retry, and an outage does", async () => {
   }
 });
 
-it("a spoken submit at the end of the clip sends the text before it", async () => {
+// OpenAI writes the marks itself, so a mark's name in its text is a word the
+// member said (task 2226bfa8). The clip ends in "new line" because the matcher
+// has two passes: marks anywhere, and line breaks at the end of the text only.
+it("puts OpenAI's text on the draft as it is: a mark's name stays a word", async () => {
   installBrowser({ speechRecognition: true });
   const view = render(page("openai", "first"));
   const mic = micButton(view.container)!;
-  voice.replies.push(ok("Fix the bug. Submit."));
+  voice.replies.push(ok("Put a comma after the name, then a new line"));
   fireEvent.click(mic);
   await settle();
   fireEvent.click(mic);
   await settle();
-  expect(voice.sent).toEqual(["first Fix the bug."]);
+  expect(draftOf(view.container)).toBe(
+    "first Put a comma after the name, then a new line",
+  );
+  view.unmount();
+});
+
+it("a spoken submit at the end of the clip sends the text before it, as it is", async () => {
+  installBrowser({ speechRecognition: true });
+  const view = render(page("openai", "first"));
+  const mic = micButton(view.container)!;
+  voice.replies.push(ok("Put a comma after the name. Submit."));
+  fireEvent.click(mic);
+  await settle();
+  fireEvent.click(mic);
+  await settle();
+  expect(voice.sent).toEqual(["first Put a comma after the name."]);
   view.unmount();
 });
 
