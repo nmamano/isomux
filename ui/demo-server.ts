@@ -5136,6 +5136,9 @@ function demoSkillRead(path: string): SkillFileRes {
 // The demo's provider sign-ins in progress, by provider and scope. Like the
 // server, each one rides on its account's wire and goes out in a push.
 const demoProviderLogins = new Map<string, ProviderLoginWire>();
+// The office sign-ins the visitor signed out. Both start signed in, with the
+// account the demo's Usage card shows.
+const demoOfficeSignedOut = new Set<ProviderAccountProvider>();
 // A member's own sign-ins, by "<user id>:<provider>", as an owner changed
 // them (task f183fac3): a sign-in in progress, or "signedOut".
 const demoMemberSignIns = new Map<string, ProviderLoginWire | "signedOut">();
@@ -5287,7 +5290,10 @@ function demoProviderAccounts(): ProviderAccountWire[] {
     return {
       provider,
       scope,
-      accountStatus: "not_connected",
+      ...demoOfficeStatus(provider, scope),
+      ...(demoOwnRoute(provider, "personal") === (scope === "personal")
+        ? { effective: true }
+        : {}),
       loginStatus: login ? "waiting_external" : "idle",
       ...(login ? { login } : {}),
       // The personal Claude home is never shared; the others are.
@@ -5301,6 +5307,28 @@ function demoProviderAccounts(): ProviderAccountWire[] {
       canBrowserLogin: true,
     };
   });
+}
+
+// Only the office's sign-ins are signed in.
+function demoOfficeStatus(
+  provider: ProviderAccountProvider,
+  scope: ProviderAccountScope,
+): Pick<ProviderAccountWire, "accountStatus" | "accountLabel"> {
+  return scope === "office" && !demoOfficeSignedOut.has(provider)
+    ? { accountStatus: "connected", accountLabel: "office@example.com" }
+    : { accountStatus: "not_connected" };
+}
+
+// Whether a member's agents leave the office sign-in for a key or a cloud of
+// their own. `member`: "personal" for the visitor, else the member's user id.
+function demoOwnRoute(
+  provider: ProviderAccountProvider,
+  member: string,
+): boolean {
+  return (
+    demoApiKeys.has(`${provider}:${member}`) ||
+    (provider === "claude" && demoClouds.has(member))
+  );
 }
 
 function pushDemoProviderAccounts(): { accounts: ProviderAccountWire[] } {
@@ -6020,8 +6048,8 @@ export async function demoApi(
     case "GET /api/me/integration-changes":
       return { items: [] };
     // The integrations list: names only, office variables for owners only,
-    // as the server builds it. Every demo sign-in is signed out, so there are
-    // no sign-in or connector rows.
+    // as the server builds it. The demo has no claude.ai connectors, so it
+    // lists no sign-in or connector rows.
     case "GET /api/me/connections": {
       const selfId = sessionContext?.userId ?? null;
       const owner = sessionContext?.role === "owner";
@@ -6114,6 +6142,8 @@ export async function demoApi(
     }
     case "POST /api/me/provider-accounts/codex/disconnect":
     case "POST /api/me/provider-accounts/claude/disconnect":
+      if ((body as { scope?: unknown } | undefined)?.scope === "office")
+        demoOfficeSignedOut.add(route.includes("/codex/") ? "codex" : "claude");
       return pushDemoProviderAccounts();
     // The demo has no Claude to verify the code: the sign-in waits on.
     case "POST /api/me/provider-accounts/claude/callback": {
@@ -6757,7 +6787,7 @@ export async function demoApi(
         demoClouds.set(existing.id, cloud);
       }
     }
-    const accounts: ProviderAccountWire[] = (["claude", "codex"] as const).map(
+    const own: ProviderAccountWire[] = (["claude", "codex"] as const).map(
       (provider) => {
         const state = demoMemberSignIns.get(key(provider));
         const base = {
@@ -6788,8 +6818,25 @@ export async function demoApi(
           : { ...base, accountStatus: "not_connected", loginStatus: "idle" };
       },
     );
+    // The office wires too, with `effective` as this member's agents run.
+    const accounts = own.flatMap((wire): ProviderAccountWire[] => {
+      const usesOwn =
+        wire.accountStatus === "connected" ||
+        demoOwnRoute(wire.provider, existing.id);
+      return [
+        { ...wire, ...(usesOwn ? { effective: true } : {}) },
+        {
+          provider: wire.provider,
+          scope: "office",
+          ...demoOfficeStatus(wire.provider, "office"),
+          loginStatus: "idle",
+          canBrowserLogin: true,
+          ...(usesOwn ? {} : { effective: true }),
+        },
+      ];
+    });
     if (action === "login") {
-      const account = accounts.find((entry) => entry.provider === selected);
+      const account = own.find((entry) => entry.provider === selected);
       const login = account?.login;
       return {
         account,

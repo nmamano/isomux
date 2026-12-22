@@ -1939,13 +1939,39 @@ Cosas que puedes hacer por él:
   "integrations.mcp.addHeading.office":
     "Añadir un servidor MCP para toda la oficina",
   "integrations.mcp.signedIn": "Sesión iniciada.",
-  "integrations.signIn.office":
-    "Inicia sesión para cada agente de esta oficina",
-  "integrations.signIn.personal": "Inicia sesión para los agentes que creo",
-  "integrations.signIn.member":
-    "Inicia sesión para los agentes que crea {member}",
-  "integrations.signIn.memberHint":
-    "Inicia sesión con la cuenta de {member}, no con la tuya.",
+  "integrations.providers.tabMember": "Personales: {member}",
+  "integrations.providers.usedOne": "En uso por tus agentes de {engine}",
+  "integrations.providers.usedOneMember":
+    "En uso por los agentes de {engine} de {member}",
+  "integrations.providers.usedBoth": "En uso por tus agentes de Claude y Codex",
+  "integrations.providers.usedBothMember":
+    "En uso por los agentes de Claude y Codex de {member}",
+  "integrations.providers.needsOne":
+    "Tus agentes de {engine} necesitan un inicio de sesión aquí",
+  "integrations.providers.needsOneMember":
+    "Los agentes de {engine} de {member} necesitan un inicio de sesión aquí",
+  "integrations.providers.needsBoth":
+    "Tus agentes de Claude y Codex necesitan un inicio de sesión aquí",
+  "integrations.providers.needsBothMember":
+    "Los agentes de Claude y Codex de {member} necesitan un inicio de sesión aquí",
+  "integrations.providers.mixed":
+    "En uso por tus agentes de {works}; {broken} necesita un inicio de sesión",
+  "integrations.providers.mixedMember":
+    "En uso por los agentes de {works} de {member}; {broken} necesita un inicio de sesión",
+  "integrations.providers.notUsed":
+    "No lo usan tus agentes de Claude ni de Codex",
+  "integrations.providers.notUsedMember":
+    "No lo usan los agentes de Claude ni de Codex de {member}",
+  "integrations.providers.whoOffice":
+    "Para todos los agentes de la oficina, salvo los de un miembro que tenga los suyos.",
+  "integrations.providers.whoOfficeMember":
+    "Para todos los agentes de la oficina, salvo los de un miembro que tenga los suyos. Solo los propietarios pueden cambiarlos.",
+  "integrations.providers.whoSelf":
+    "Para los agentes que inicias. Sustituyen a los de toda la oficina.",
+  "integrations.providers.whoMember":
+    "Para los agentes que inicia {member}. Inicia sesión con la cuenta de {member}, no con la tuya.",
+  "integrations.providers.ownersOnly":
+    "Solo los propietarios pueden cambiar esto.",
   "integrations.providers.opencode.pill.freeLimit": "Límite gratuito alcanzado",
   "integrations.providers.opencode.pill.keySet": "Clave configurada",
   "integrations.providers.opencode.pill.freeOnly": "Solo modelos gratuitos",

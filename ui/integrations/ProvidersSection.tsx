@@ -1,8 +1,8 @@
-// The Model providers tab: the Claude and Codex sign-ins agents run on, and
-// OpenCode. The sign-in cards are the ones the Connections panes had (Nil:
-// that part worked well), laid flat inside the page's cards. An owner who
-// picks another member signs that member in to or out of their own accounts,
-// so IT can set them up (Nil, 2026-11-14).
+// The two panels of the Model providers card (ProviderTabsCard.tsx): the
+// Claude and Codex sign-ins agents run on, and OpenCode. The sign-in cards are
+// the ones the Connections panes had (Nil: that part worked well), laid flat
+// inside the page's card. An owner who picks another member signs that member
+// in to or out of their own accounts, so IT can set them up (Nil, 2026-11-14).
 //
 // OpenCode has no sign-in here: it ships with Isomux, its free models need
 // no key (the default model, OPENCODE_DEFAULT_MODEL, is one), and a key for
@@ -21,7 +21,6 @@ import {
   ProviderSignInCard,
   type MemberSignIns,
 } from "../components/ProviderSignInCard.tsx";
-import { MemberUsageCard } from "../components/MemberUsageCard.tsx";
 import { OpenCodeSection } from "./OpenCodeSection.tsx";
 import { errorText, flatCard } from "./kit.tsx";
 import { useMyConnections } from "./my-connections.tsx";
@@ -33,7 +32,7 @@ import { useAlive } from "./use-alive.ts";
 import { isGone, type Role, type Target } from "./target.ts";
 
 // The provider accounts the cards read, shared with the rest of the office
-// through the store. Both cards of the tab mount this; the read is cheap.
+// through the store.
 // Reads nothing while enabled is false: a pack without environment read.
 export function useProviderAccounts(enabled: boolean) {
   const { providerAccounts } = useAppState();
@@ -121,32 +120,21 @@ export function useProviderAccounts(enabled: boolean) {
 
 const OPENCODE_KEY = "OPENCODE_API_KEY";
 
+// The office's panel, or the viewer's own.
 export function ProvidersSection({
   target,
   role,
   accounts,
-  onGoToOtherCard,
-  onGone,
 }: {
-  target: Target;
+  target: Target & { kind: "office" | "self" };
   role: Role;
   accounts: ReturnType<typeof useProviderAccounts>;
-  onGoToOtherCard?: () => void;
-  // The member left the office while the card showed them.
-  onGone?: () => void;
 }) {
   const list = useMyConnections();
-  if (target.kind === "member")
-    return <MemberProviders target={target} role={role} onGone={onGone} />;
   const scope = target.kind === "office" ? "office" : "personal";
   const scopes = [scope] as const;
   return (
     <>
-      {accounts.error && target.kind === "office" && (
-        <p role="alert" style={errorText}>
-          {accounts.error}
-        </p>
-      )}
       {(["codex", "claude"] as const).map((provider) => (
         <ProviderSignInCard
           key={provider}
@@ -156,7 +144,6 @@ export function ProvidersSection({
           canCancelSharedLogin={role === "owner"}
           canChangeOffice={role === "owner"}
           scopes={scopes}
-          onGoToOtherHalf={onGoToOtherCard}
           style={flatCard}
           pageLook
         />
@@ -174,9 +161,6 @@ export function ProvidersSection({
             : null
         }
       />
-      {target.kind === "office" && (
-        <MemberUsageCard style={flatCard} readOnly={role !== "owner"} />
-      )}
     </>
   );
 }
@@ -184,15 +168,17 @@ export function ProvidersSection({
 // A member's own Claude and Codex sign-ins, for an owner who sets them up
 // (task f183fac3): the same cards as the member's, on the member's routes,
 // and their OpenCode key (OpenCodeSection.tsx), from the owner-only names
-// route. No push reaches the owner, so the cards read again while a sign-in
-// waits for the member's account.
-function MemberProviders({
+// route. Keyed by the member: a key typed for one is gone with the next.
+export function MemberProviders({
   target,
   role,
+  signIns,
   onGone,
 }: {
-  target: Target & { kind: "member" };
+  target: MemberTarget;
   role: Role;
+  signIns: MemberSignInState;
+  // The member left the office while the card showed them.
   onGone?: () => void;
 }) {
   const username = target.username;
@@ -200,7 +186,6 @@ function MemberProviders({
   const alive = useAlive();
   const [names, setNames] = useState<string[] | null>(null);
   const [failed, setFailed] = useState(false);
-  const signIns = useMemberSignIns(target, onGone);
 
   useEffect(() => {
     apiFetch<UserEnvNamesRes>(
@@ -255,46 +240,79 @@ function MemberProviders({
 // member's account.
 const MEMBER_SIGN_IN_POLL_MS = 2000;
 
-// A member's sign-ins, as their owner's card reads them. Every read is
-// numbered and only the latest one started may land, so a read sent before
-// an action never undoes what the action's own read showed.
-function useMemberSignIns(
-  target: Target & { kind: "member" },
+type MemberTarget = Target & { kind: "member" };
+
+export type MemberSignInState = {
+  // Null until the first answer about the member.
+  accounts: ProviderAccountWire[] | null;
+  failed: boolean;
+  // Absent when no member is picked.
+  member?: MemberSignIns;
+};
+
+// A member's sign-ins, as their owner's card reads them; nothing while no
+// member is picked. No push reaches the owner, so it reads again while a
+// sign-in waits for the member's account. The card lives on while the owner
+// picks another member: `picked` is one period of one member, and an answer
+// or a callback from an earlier period does nothing. Inside a period every
+// read is numbered and only the latest one started may land, so a read sent
+// before an action never undoes what the action's own read showed.
+export function useMemberSignIns(
+  target: MemberTarget | null,
   onGone?: () => void,
-) {
-  const username = target.username;
+): MemberSignInState {
+  const username = target?.username ?? null;
   const alive = useAlive();
-  const [accounts, setAccounts] = useState<ProviderAccountWire[] | null>(null);
-  const [failed, setFailed] = useState(false);
-  const latest = useRef(0);
-  // A read that fails after the first one leaves the cards as they were.
-  const loaded = useRef(false);
-  const path = `/api/users/${encodeURIComponent(username)}/provider-accounts`;
+  const [state, setState] = useState<{
+    username: string;
+    accounts: ProviderAccountWire[] | null;
+    failed: boolean;
+  } | null>(null);
+  const picked = useRef<{
+    username: string | null;
+    latest: number;
+    // A read that fails after the first one leaves the cards as they were.
+    loaded: boolean;
+  }>({ username: null, latest: 0, loaded: false });
+  const path = `/api/users/${encodeURIComponent(username ?? "")}/provider-accounts`;
 
   const read = (): Promise<void> => {
-    const mine = ++latest.current;
-    const current = () => alive.current && mine === latest.current;
+    const period = picked.current;
+    if (!target || period.username !== target.username)
+      return Promise.resolve();
+    const { username } = target;
+    const mine = ++period.latest;
+    const current = () =>
+      alive.current && period === picked.current && mine === period.latest;
+    const fail = () => {
+      if (!period.loaded) setState({ username, accounts: null, failed: true });
+    };
     return apiFetch<ProviderAccountsWire>("GET", path)
       .then((result) => {
         if (!current()) return;
-        if (Array.isArray(result?.accounts)) {
-          loaded.current = true;
-          setAccounts(result.accounts);
-        } else if (!loaded.current) setFailed(true);
+        if (!Array.isArray(result?.accounts)) return fail();
+        period.loaded = true;
+        setState({ username, accounts: result.accounts, failed: false });
       })
       .catch((caught: unknown) => {
         if (!current()) return;
-        if (!loaded.current) setFailed(true);
+        fail();
         if (isGone(caught, target)) onGone?.();
       });
   };
 
   useEffect(() => {
+    picked.current = { username, latest: 0, loaded: false };
     void read();
-    // Keyed by the member: a switch mounts a new one.
+    // The state ends with its period: a member picked again starts anew.
+    return () => setState(null);
+    // One period per picked member.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [username]);
 
+  // An answer about the member picked before is not about this one.
+  const shown = state?.username === username ? state : null;
+  const accounts = shown?.accounts ?? null;
   const waiting = (accounts ?? []).some(
     (account) =>
       account.scope === "personal" &&
@@ -306,26 +324,37 @@ function useMemberSignIns(
     const timer = setInterval(() => void read(), MEMBER_SIGN_IN_POLL_MS);
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [waiting]);
+  }, [waiting, username]);
 
-  const member: MemberSignIns = {
-    username,
-    base: path,
-    started: (account) => {
-      // A read sent before the start must not land after it.
-      latest.current++;
-      setAccounts((current) => [
-        ...(current ?? []).filter(
-          (entry) =>
-            !(
-              entry.provider === account.provider &&
-              entry.scope === account.scope
-            ),
-        ),
-        account,
-      ]);
-    },
-    reread: read,
-  };
-  return { accounts, failed, member };
+  const member: MemberSignIns | undefined =
+    username === null
+      ? undefined
+      : {
+          username,
+          base: path,
+          started: (account) => {
+            if (picked.current.username !== username) return;
+            // A read sent before the start must not land after it.
+            picked.current.latest++;
+            setState((current) => ({
+              username,
+              accounts: [
+                ...(current?.username === username
+                  ? (current.accounts ?? [])
+                  : []
+                ).filter(
+                  (entry) =>
+                    !(
+                      entry.provider === account.provider &&
+                      entry.scope === account.scope
+                    ),
+                ),
+                account,
+              ],
+              failed: false,
+            }));
+          },
+          reread: read,
+        };
+  return { accounts, failed: shown?.failed ?? false, member };
 }

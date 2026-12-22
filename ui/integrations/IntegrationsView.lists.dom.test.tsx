@@ -1,7 +1,7 @@
 // What the page reads and when: the caller's connections list (reloaded
 // after a change, and missed out loud when it fails), which variables route
 // each card reads for each role, names from a service or a member rendered as
-// text, and the office card's pointer to the personal one.
+// text.
 
 import { afterAll, beforeEach, describe, expect, it } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
@@ -14,7 +14,7 @@ const { IntegrationsFake, EMPTY_CONNECTIONS } =
 const { notifyConnectionsChanged, notifyManagedEnvSaved } =
   await import("../connections-events.ts");
 const { translatorFor } = await import("../../shared/i18n/translate.ts");
-const { OWNER, card, click, open, tab } =
+const { OWNER, card, open, tab } =
   await import("../test-support/integrations-page-fixture.ts");
 const { act } = await import("@testing-library/react");
 afterAll(() => setApiShim(null));
@@ -92,26 +92,4 @@ describe("which variables route each card reads", () => {
     expect(fake.requests("GET", "/api/users/Ricky/env")).toHaveLength(1);
     expect(fake.requests("GET", "/api/office/env/names")).toHaveLength(0);
   });
-});
-
-it("moves from the office sign-in's pointer to the personal card", async () => {
-  fake.accounts = [
-    {
-      provider: "claude",
-      scope: "office",
-      accountStatus: "not_connected",
-      loginStatus: "idle",
-      shared: true,
-      canBrowserLogin: true,
-    },
-  ] as never;
-  const view = await open();
-  // On the card itself, not on a shared prototype another file reads.
-  const personal = card(view, "personal");
-  let scrolled = 0;
-  personal.scrollIntoView = () => {
-    scrolled++;
-  };
-  await click(card(view, "office").querySelector("[data-settings-link]"));
-  expect(scrolled).toBe(1);
 });

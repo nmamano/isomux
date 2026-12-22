@@ -1,17 +1,18 @@
 // The Integrations page (task 911c9bbb, design A of the mocks): what agents
 // can use, and how the office reaches the viewer. A sidebar like Settings'
 // (task db800fd8) lists the tabs: model providers, MCP servers, secrets,
-// variables, voice, browser, GitHub issues, pager and API tokens. The first four show the
-// office-wide ones, then the personal ones. Browser pairs only the viewer's
-// own Chrome (task f2d5cf9f moved it here from Settings); Pager and API tokens
-// are the viewer's own too (they moved here from Settings in task db800fd8),
-// so they need a session and never follow the member picker. GitHub issues
-// links a room to a repo and shows only to an owner (it moved here from Room
-// settings in task 7ac5ba2e). A member with a permission pack sees only the
-// tabs of its areas (task a1d3fa5f). An owner can
-// pick another member's personal ones; the card then turns orange, takes the
-// member's name and offers a way back, and every form names the member, so an
-// owner cannot forget whose items they are changing (Nil, 2026-10-13).
+// variables, voice, browser, GitHub issues, pager and API tokens. The first
+// four show the office-wide ones, then the personal ones; model providers has
+// them on two tabs of one card (ProviderTabsCard.tsx). Browser pairs only the
+// viewer's own Chrome (task f2d5cf9f moved it here from Settings); Pager and
+// API tokens are the viewer's own too (they moved here from Settings in task
+// db800fd8), so they need a session and never follow the member picker. GitHub
+// issues links a room to a repo and shows only to an owner (it moved here from
+// Room settings in task 7ac5ba2e). A member with a permission pack sees only
+// the tabs of its areas (task a1d3fa5f). An owner can pick another member's
+// personal ones; the card then turns orange, takes the member's name and offers
+// a way back, and every form names the member, so an owner cannot forget whose
+// items they are changing (Nil, 2026-10-13).
 //
 // The member choice lives in this component only. Each open starts on You.
 // The tab is remembered on the device: an open starts on the last one, except
@@ -19,13 +20,7 @@
 // server it signed in to, and a request that names a tab. On a phone the list
 // shows first, like Settings, unless the open names a tab.
 
-import {
-  useEffect,
-  useRef,
-  useState,
-  type MouseEvent,
-  type ReactNode,
-} from "react";
+import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { useAppState } from "../store.tsx";
 import { canUse } from "../hooks/useCan.ts";
 import { useSelfUser } from "../hooks/useSelfUser.ts";
@@ -35,8 +30,11 @@ import {
   MyConnectionsProvider,
   useMyConnectionsFailed,
 } from "./my-connections.tsx";
-import { ProvidersSection, useProviderAccounts } from "./ProvidersSection.tsx";
+import { useProviderAccounts } from "./ProvidersSection.tsx";
+import { ProviderTabsCard } from "./ProviderTabsCard.tsx";
+import { MemberPicker } from "./MemberPicker.tsx";
 import { AccountUsageCard } from "../components/AccountUsageCard.tsx";
+import { MemberUsageCard } from "../components/MemberUsageCard.tsx";
 import { McpSection, SignInNotice } from "./McpSection.tsx";
 import { SecretsSection } from "./SecretsSection.tsx";
 import { VariablesSection } from "./VariablesSection.tsx";
@@ -52,7 +50,7 @@ import {
   MemberClaudeLists,
 } from "./ClaudeLists.tsx";
 import { takeSignIn, type SignInNote } from "./sign-in-return.ts";
-import { Btn, card, hintText, input } from "./kit.tsx";
+import { Btn, card, hintText } from "./kit.tsx";
 import { Data } from "../components/Data.tsx";
 import { targetKey, type Role, type Target } from "./target.ts";
 import { BuildingIcon, PersonIcon } from "../components/NavIcons.tsx";
@@ -70,7 +68,6 @@ import {
   type SidebarGroup,
 } from "../components/SidebarGroups.tsx";
 import { SidebarPage } from "../components/SidebarPage.tsx";
-import { disabledFieldLook } from "../components/dialog-styles.ts";
 import {
   INTEGRATIONS_TABS,
   type IntegrationsTab,
@@ -94,12 +91,7 @@ const SELF_TABS: readonly IntegrationsTab[] = [
 // which an owner can also set for a member (task 7a3b4114).
 const MEMBER_TABS: readonly IntegrationsTab[] = ["voice", "pager"];
 // The tabs that carry the office and personal cards.
-const CARD_TABS: readonly IntegrationsTab[] = [
-  "providers",
-  "mcp",
-  "secrets",
-  "variables",
-];
+const CARD_TABS: readonly IntegrationsTab[] = ["mcp", "secrets", "variables"];
 
 // The area of the routes each tab calls; null for none (API tokens) or for
 // owners only (GitHub issues: an owner has no pack).
@@ -173,8 +165,6 @@ function IntegrationsPage({
   });
   const tabs = listed.filter((id) => role === "owner" || id !== "github");
   const canEnvironment = canUse(selfUser, "environment", "read");
-  // Refresh runs the account check, a change on environment.
-  const environmentWrite = canUse(selfUser, "environment", "write");
 
   // Read once: the request is one-shot, and App clears it below.
   const [initial] = useState(() => request);
@@ -249,8 +239,8 @@ function IntegrationsPage({
     member !== null && others.some((user) => user.name === member);
   const goneMember =
     gone ?? (member !== null && !memberKnown && users.size > 0 ? member : null);
-  const selfTarget: Target = { kind: "self", username: self };
-  const personal: Target =
+  const selfTarget = { kind: "self", username: self } as const;
+  const personal: Target & { kind: "self" | "member" } =
     member !== null && memberKnown
       ? { kind: "member", username: member }
       : selfTarget;
@@ -281,30 +271,10 @@ function IntegrationsPage({
   };
 
   const accounts = useProviderAccounts(canEnvironment);
-  const personalRef = useRef<HTMLElement>(null);
 
   function section(target: Target): ReactNode {
     const key = `${tab}:${targetKey(target)}`;
     switch (tab) {
-      case "providers":
-        return (
-          <ProvidersSection
-            key={key}
-            target={target}
-            role={role}
-            accounts={accounts}
-            onGone={memberGone}
-            onGoToOtherCard={
-              target.kind === "office"
-                ? () =>
-                    personalRef.current?.scrollIntoView({
-                      behavior: "smooth",
-                      block: "start",
-                    })
-                : undefined
-            }
-          />
-        );
       case "mcp":
         return (
           <div key={key}>
@@ -365,8 +335,8 @@ function IntegrationsPage({
             member={target.kind === "member" ? target.username : undefined}
           />
         ) : null;
-      // The Browser Use, GitHub issues, API tokens and Messaging tabs draw
-      // their panes on the page below.
+      // These tabs draw their panes on the page below.
+      case "providers":
       case "browser":
       case "computer":
       case "github":
@@ -378,12 +348,12 @@ function IntegrationsPage({
 
   // The viewer's own card lists what others changed for them on this tab.
   const changes = useIntegrationChanges(!!sessionContext && canEnvironment);
+  const otherNames = others.map((user) => user.name);
   const personalCard = (
     <PersonalCard
-      cardRef={personalRef}
       target={personal}
       role={role}
-      others={others.map((user) => user.name)}
+      others={otherNames}
       onPick={pick}
       gone={goneMember}
       onClickCapture={actOn(personal)}
@@ -421,6 +391,9 @@ function IntegrationsPage({
     })),
   };
   const intro = TAB_INTRO[tab];
+  const applies = (
+    <p style={{ ...hintText, marginTop: 8 }}>{t("integrations.applies")}</p>
+  );
   return (
     <SidebarPage
       rootAttrs={{ "data-integrations-page": "" }}
@@ -506,10 +479,9 @@ function IntegrationsPage({
           // Voice: never another member's, so the card has no picker.
           sessionContext && (
             <PersonalCard
-              cardRef={personalRef}
               target={selfTarget}
               role={role}
-              others={others.map((user) => user.name)}
+              others={otherNames}
               gone={null}
               onClickCapture={actOn(selfTarget)}
               agentScope={false}
@@ -519,16 +491,33 @@ function IntegrationsPage({
               <TelegramSection />
             </PersonalCard>
           )
-        ) : CARD_TABS.includes(tab) ? (
+        ) : tab === "providers" ? (
           <>
             {/* Usage of every account, above the sign-ins (Nil, 2026-11-20):
                 the office's and, for an owner, every member's. */}
-            {tab === "providers" && sessionContext && (
+            {sessionContext && (
               <AccountUsageCard
                 style={{ ...card, marginBottom: 16 }}
                 viewer={{ username: self, owner: role === "owner" }}
               />
             )}
+            <ProviderTabsCard
+              target={personal}
+              role={role}
+              accounts={accounts}
+              others={otherNames}
+              onPick={pick}
+              gone={goneMember}
+              onGone={memberGone}
+              changes={changes}
+            />
+            {/* The office's own switches, whichever tab is open (Nil,
+                2026-12-22). */}
+            <MemberUsageCard style={card} readOnly={role !== "owner"} />
+            {applies}
+          </>
+        ) : CARD_TABS.includes(tab) ? (
+          <>
             <section
               data-integrations-card="office"
               style={card}
@@ -542,29 +531,13 @@ function IntegrationsPage({
                     ? t("integrations.officeWho")
                     : t("integrations.officeWhoMember")
                 }
-                action={
-                  tab === "providers" ? (
-                    <Btn
-                      small
-                      disabled={!environmentWrite || accounts.refreshing}
-                      onClick={accounts.refresh}
-                      data-providers-refresh
-                    >
-                      {accounts.refreshing
-                        ? t("settings.connections.refreshing")
-                        : t("settings.connections.refresh")}
-                    </Btn>
-                  ) : undefined
-                }
               />
               {section(office)}
             </section>
 
             {personalCard}
 
-            <p style={{ ...hintText, marginTop: 8 }}>
-              {t("integrations.applies")}
-            </p>
+            {applies}
           </>
         ) : null}
         {hasRequestSupport(tab) && <RequestSupport tab={tab} />}
@@ -645,7 +618,6 @@ function CardHead({
 // The personal card. An owner picks whose items it shows; another member's
 // turn the card orange, put their name in the title and offer the way back.
 function PersonalCard({
-  cardRef,
   target,
   role,
   others,
@@ -655,7 +627,6 @@ function PersonalCard({
   agentScope,
   children,
 }: {
-  cardRef: React.RefObject<HTMLElement | null>;
   target: Target;
   role: Role;
   others: string[];
@@ -671,44 +642,23 @@ function PersonalCard({
 }) {
   const { t, rich } = useI18n();
   const other = target.kind === "member";
-  // A member gets it disabled on You, with the same options, so the card
-  // head keeps its size.
   const picker =
     onPick && others.length > 0 ? (
-      <select
-        data-integrations-picker
-        aria-label={t("integrations.picker")}
-        disabled={role !== "owner"}
-        value={other ? target.username : ""}
-        onChange={(e) => onPick(e.target.value || null)}
-        style={{
-          ...input,
-          width: "auto",
-          padding: "4px 8px",
-          fontSize: 12,
-          fontWeight: 500,
-          color: "var(--text-primary)",
-          ...(role === "owner" ? null : disabledFieldLook),
-        }}
-      >
-        <option value="">{t("common.you")}</option>
-        {others.map((name) => (
-          <option key={name} value={name}>
-            {name}
-          </option>
-        ))}
-      </select>
+      <MemberPicker
+        target={target}
+        role={role}
+        others={others}
+        onPick={onPick}
+      />
     ) : null;
   return (
     <section
-      ref={cardRef}
       onClickCapture={onClickCapture}
       data-integrations-card="personal"
       data-integrations-member={other ? target.username : undefined}
       style={{
         ...card,
         marginTop: 14,
-        scrollMarginTop: 12,
         ...(other
           ? {
               border: "1.5px solid var(--orange-border)",

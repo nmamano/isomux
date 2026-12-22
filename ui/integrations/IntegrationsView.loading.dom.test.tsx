@@ -41,12 +41,15 @@ it("holds the sign-in buttons until the reads answer", async () => {
     view.container.querySelectorAll('[data-provider-account-state="checking"]'),
   ).toHaveLength(4);
   const yours = card(view, "personal");
-  // Codex and Claude sign-ins, each card's API key button, and the Claude
-  // card's cloud buttons (task e1aabe70).
-  const signIns = [...held(yours)].filter(
-    (node) => !node.closest('[data-provider-block="opencode"]'),
-  );
-  expect(signIns.length).toBe(5);
+  // Each block holds its one row: the sign-in, the API key button, and on
+  // Claude the two cloud buttons (task e1aabe70).
+  const heldButtons = (provider: string) =>
+    [
+      ...yours.querySelectorAll(
+        `[data-provider-card="${provider}"] [data-provider-actions] button`,
+      ),
+    ].filter((button) => button.closest("[data-reserved]")).length;
+  expect([heldButtons("codex"), heldButtons("claude")]).toEqual([2, 4]);
   for (const node of held(yours)) {
     expect(node.getAttribute("aria-hidden")).toBe("true");
     expect(node.hasAttribute("inert")).toBe(true);

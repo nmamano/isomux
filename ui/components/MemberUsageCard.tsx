@@ -27,13 +27,14 @@ import {
 import { useI18n } from "../i18n.tsx";
 
 // The owner's switches for the office sign-ins, on the Integrations page's
-// Model providers tab beside them: the member usage cap, and the fallback to
-// the office sign-in (server/provider-fallback.ts). One Save writes both. The
-// card shares the office settings blob (and its version) with the Office
-// pane's name and the Audit pane's Record terminals, so the PUT omits those,
-// which the server keeps. Owners only; a server from before the usage cap
-// omits it, and then the card does not render. A server from before the
-// fallback omits that, and then its switch does not render.
+// Model providers tab, on a card of their own under the sign-ins: the member
+// usage cap, and the fallback to the office sign-in
+// (server/provider-fallback.ts). One Save writes both. The card shares the
+// office settings blob (and its version) with the Office pane's name and the
+// Audit pane's Record terminals, so the PUT omits those, which the server
+// keeps. Owners only; a server from before the usage cap omits it, and then
+// the card does not render. A server from before the fallback omits that, and
+// then its switch does not render.
 //
 // While the settings load, the switches are neither on nor off, the card says
 // it loads, and it holds the space of the share row and status lines it
@@ -48,7 +49,7 @@ export function MemberUsageCard({
   style,
   readOnly = false,
 }: {
-  // The Integrations page lays the card flat inside its own card.
+  // The Integrations page's card look.
   style?: CSSProperties;
   readOnly?: boolean;
 } = {}) {
@@ -321,10 +322,16 @@ export function MemberUsageCard({
         style={{
           display: "flex",
           justifyContent: "flex-end",
+          alignItems: "center",
           gap: 8,
           marginTop: 12,
         }}
       >
+        {readOnly && (
+          <span style={{ marginRight: "auto", fontSize: 11, color: mutedText }}>
+            {t("integrations.providers.ownersOnly")}
+          </span>
+        )}
         <button
           onClick={() => {
             setUsageCap(baselineCap);

@@ -51,8 +51,6 @@ const OWNER_ONLY_PROVIDERS = [
   "[data-claude-cloud-remove]",
   "[data-opencode-key-edit]",
   "[data-opencode-key-remove]",
-  "[data-member-usage-card] input",
-  "[data-member-usage-card] button",
   "[data-account-usage-refresh]",
 ].join(", ");
 
@@ -110,15 +108,21 @@ const ACCOUNTS = [
   },
 ];
 
+// The office's usage switches are a card of their own on Model providers.
+const nameOf = (card: Element) =>
+  card.getAttribute("data-integrations-card") ?? "usage";
+
 function controlsOf(card: Element, tabId: string): Control[] {
   const ownerOnlyHere =
-    card.getAttribute("data-integrations-card") === "office"
-      ? tabId === "providers"
-        ? OWNER_ONLY_PROVIDERS
-        : tabId === "secrets" || tabId === "variables" || tabId === "mcp"
-          ? "*"
-          : null
-      : "[data-integrations-picker]";
+    nameOf(card) === "usage"
+      ? "*"
+      : nameOf(card) === "office"
+        ? tabId === "providers"
+          ? OWNER_ONLY_PROVIDERS
+          : tabId === "secrets" || tabId === "variables" || tabId === "mcp"
+            ? "*"
+            : null
+        : "[data-integrations-picker]";
   return [...card.querySelectorAll("button, select, input, textarea")].map(
     (el) => {
       const data = [...el.attributes]
@@ -147,9 +151,11 @@ async function walk(owner: boolean): Promise<Pass> {
   for (const id of TABS) {
     await tab(view, id);
     cards[id] = [
-      ...view.container.querySelectorAll("[data-integrations-card]"),
+      ...view.container.querySelectorAll(
+        "[data-integrations-card], [data-member-usage-card]",
+      ),
     ].map((card) => ({
-      name: card.getAttribute("data-integrations-card")!,
+      name: nameOf(card),
       controls: controlsOf(card, id),
     }));
   }
@@ -260,11 +266,15 @@ describe("a member's Integrations page keeps the owner's layout", () => {
           .controls.filter((c) => c.disabled)
           .map((c) => c.key),
       ).toEqual([]);
-    const ownerProviders = card(owner, "providers", "office").controls.filter(
-      (c) => c.ownerOnly,
-    );
+    const ownerOnly = (name: string) =>
+      card(owner, "providers", name).controls.filter((c) => c.ownerOnly);
+    expect(
+      ownerOnly("office")
+        .filter((c) => c.disabled)
+        .map((c) => c.key),
+    ).toEqual([]);
     // Cancel has nothing to undo yet.
-    expect(ownerProviders.filter((c) => c.disabled).length).toBe(1);
+    expect(ownerOnly("usage").filter((c) => c.disabled).length).toBe(1);
     for (const tabId of ["secrets", "voice", "pager"]) {
       const picker = card(owner, tabId, "personal").controls.find(
         (c) => c.ownerOnly,
@@ -284,7 +294,7 @@ describe("a member's Integrations page keeps the owner's layout", () => {
       });
     }
     const switches = (pass: Pass) =>
-      card(pass, "providers", "office").controls.filter(
+      card(pass, "providers", "usage").controls.filter(
         (c) => c.key === "input[]" && c.ownerOnly,
       );
     expect(switches(owner).length).toBe(2);

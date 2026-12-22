@@ -27,7 +27,7 @@ const ANCHOR = {
   tabMcp: translationsFor("integrations.tabs.mcp"),
   ownerIntro: translationsFor("integrations.ownerIntro"),
   office: translationsFor("integrations.office"),
-  status: translationsFor("settings.signIn.status"),
+  status: translationsFor("settings.signIn.unavailable"),
   honesty: translationsFor("integrations.secretsHonesty"),
   addSecret: translationsFor("integrations.secrets.add"),
   // The API tokens pane, which moved here from Settings (task db800fd8).

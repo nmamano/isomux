@@ -1943,13 +1943,39 @@ Coses que pots fer per ell:
   "integrations.mcp.addHeading.office":
     "Afegeix un servidor MCP per a tota l'oficina",
   "integrations.mcp.signedIn": "Sessió iniciada.",
-  "integrations.signIn.office":
-    "Inicia la sessió per a cada agent d'aquesta oficina",
-  "integrations.signIn.personal": "Inicia la sessió per als agents que creo",
-  "integrations.signIn.member":
-    "Inicia la sessió per als agents que crea {member}",
-  "integrations.signIn.memberHint":
-    "Inicia la sessió amb el compte de {member}, no amb el teu.",
+  "integrations.providers.tabMember": "Personals: {member}",
+  "integrations.providers.usedOne": "En ús pels teus agents de {engine}",
+  "integrations.providers.usedOneMember":
+    "En ús pels agents de {engine} de {member}",
+  "integrations.providers.usedBoth": "En ús pels teus agents de Claude i Codex",
+  "integrations.providers.usedBothMember":
+    "En ús pels agents de Claude i Codex de {member}",
+  "integrations.providers.needsOne":
+    "Els teus agents de {engine} necessiten un inici de sessió aquí",
+  "integrations.providers.needsOneMember":
+    "Els agents de {engine} de {member} necessiten un inici de sessió aquí",
+  "integrations.providers.needsBoth":
+    "Els teus agents de Claude i Codex necessiten un inici de sessió aquí",
+  "integrations.providers.needsBothMember":
+    "Els agents de Claude i Codex de {member} necessiten un inici de sessió aquí",
+  "integrations.providers.mixed":
+    "En ús pels teus agents de {works}; {broken} necessita un inici de sessió",
+  "integrations.providers.mixedMember":
+    "En ús pels agents de {works} de {member}; {broken} necessita un inici de sessió",
+  "integrations.providers.notUsed":
+    "No l'utilitzen els teus agents de Claude ni de Codex",
+  "integrations.providers.notUsedMember":
+    "No l'utilitzen els agents de Claude ni de Codex de {member}",
+  "integrations.providers.whoOffice":
+    "Per a tots els agents de l'oficina, tret dels d'un membre que tingui els seus.",
+  "integrations.providers.whoOfficeMember":
+    "Per a tots els agents de l'oficina, tret dels d'un membre que tingui els seus. Només els propietaris els poden canviar.",
+  "integrations.providers.whoSelf":
+    "Per als agents que inicies. Substitueixen els de tota l'oficina.",
+  "integrations.providers.whoMember":
+    "Per als agents que inicia {member}. Inicia la sessió amb el compte de {member}, no amb el teu.",
+  "integrations.providers.ownersOnly":
+    "Només els propietaris poden canviar això.",
   "integrations.providers.opencode.pill.freeLimit": "Límit gratuït assolit",
   "integrations.providers.opencode.pill.keySet": "Clau configurada",
   "integrations.providers.opencode.pill.freeOnly": "Només models gratuïts",

@@ -258,8 +258,8 @@ The pod gets the role when it starts, so restart it:
 kubectl -n isomux rollout restart deployment/isomux
 ```
 
-In **Integrations → Model providers**, on the Office-wide Claude card, select
-**Use Amazon Bedrock**, enter the region, and select **No key**. You can also
+In **Integrations → Model providers**, under Claude on the Office-wide tab,
+select **Use Amazon Bedrock**, enter the region, and select **No key**. You can also
 set `CLAUDE_CODE_USE_BEDROCK=1` and `AWS_REGION` in the Deployment's
 environment instead.
 

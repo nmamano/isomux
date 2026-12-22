@@ -138,15 +138,13 @@ it("offers the owner the member's own sign-ins, and runs a start on the member's
   );
   expect(providerCard(view, "codex")!.textContent).toContain(MEMBER_CODEX);
   expect(theirs.textContent).not.toContain(OWNER_ACCOUNT);
-  // The card says whose account the sign-in takes: the member's name is Data
-  // in the scope line and in the hint under it (AGENTS.md "UI rules", task
-  // ea76bd44).
-  expect(providerCard(view, "claude")!.textContent).toContain("Stephen");
+  // The panel says whose account the sign-in takes, once for both engines:
+  // the member's name is Data there (AGENTS.md "UI rules", task ea76bd44).
   expect(
-    dataChips(providerCard(view, "claude")).filter((v) =>
+    dataChips(theirs, { except: "[data-provider-card]" }).filter((v) =>
       v.endsWith("Stephen"),
-    ),
-  ).toEqual(["Stephen", "Stephen"]);
+    ).length,
+  ).toBeGreaterThan(0);
 
   await click(
     providerCard(view, "claude")!.querySelector("[data-start-provider-login]"),

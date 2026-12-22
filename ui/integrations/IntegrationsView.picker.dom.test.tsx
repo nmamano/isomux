@@ -35,6 +35,8 @@ const personal = (view: Awaited<ReturnType<typeof open>>) =>
 describe("the member picker", () => {
   it("starts on You, and another member's card names them, turns orange and offers the way back", async () => {
     const view = await open();
+    // Model providers has its own card (provider-tabs.dom.test.tsx).
+    await tab(view, "secrets");
     const card = personal(view);
     const picker = card.querySelector<HTMLSelectElement>(
       "[data-integrations-picker]",

@@ -1727,10 +1727,34 @@ export const zh: Catalog = {
   "integrations.mcp.addHeading.member": "为 {member} 添加 MCP 服务器",
   "integrations.mcp.addHeading.office": "添加办公室通用的 MCP 服务器",
   "integrations.mcp.signedIn": "已登录。",
-  "integrations.signIn.office": "为此办公室中的所有智能体登录",
-  "integrations.signIn.personal": "为我创建的智能体登录",
-  "integrations.signIn.member": "为 {member} 创建的智能体登录",
-  "integrations.signIn.memberHint": "用 {member} 的账号登录，不要用你自己的。",
+  "integrations.providers.tabMember": "个人：{member}",
+  "integrations.providers.usedOne": "你的 {engine} 智能体正在使用",
+  "integrations.providers.usedOneMember": "{member} 的 {engine} 智能体正在使用",
+  "integrations.providers.usedBoth": "你的 Claude 和 Codex 智能体正在使用",
+  "integrations.providers.usedBothMember":
+    "{member} 的 Claude 和 Codex 智能体正在使用",
+  "integrations.providers.needsOne": "你的 {engine} 智能体需要在此登录",
+  "integrations.providers.needsOneMember":
+    "{member} 的 {engine} 智能体需要在此登录",
+  "integrations.providers.needsBoth": "你的 Claude 和 Codex 智能体需要在此登录",
+  "integrations.providers.needsBothMember":
+    "{member} 的 Claude 和 Codex 智能体需要在此登录",
+  "integrations.providers.mixed":
+    "你的 {works} 智能体正在使用，{broken} 需要登录",
+  "integrations.providers.mixedMember":
+    "{member} 的 {works} 智能体正在使用，{broken} 需要登录",
+  "integrations.providers.notUsed": "你的 Claude 和 Codex 智能体未使用",
+  "integrations.providers.notUsedMember":
+    "{member} 的 Claude 和 Codex 智能体未使用",
+  "integrations.providers.whoOffice":
+    "用于办公室中的所有智能体，成员有自己的设置时除外。",
+  "integrations.providers.whoOfficeMember":
+    "用于办公室中的所有智能体，成员有自己的设置时除外。只有所有者可以更改。",
+  "integrations.providers.whoSelf":
+    "用于你启动的智能体，会替代办公室通用的设置。",
+  "integrations.providers.whoMember":
+    "用于 {member} 启动的智能体。请用 {member} 的账号登录，不要用你自己的。",
+  "integrations.providers.ownersOnly": "只有所有者可以更改。",
   "integrations.providers.opencode.pill.freeLimit": "已达免费额度上限",
   "integrations.providers.opencode.pill.keySet": "已设置密钥",
   "integrations.providers.opencode.pill.freeOnly": "仅免费模型",

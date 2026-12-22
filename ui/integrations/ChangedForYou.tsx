@@ -52,6 +52,15 @@ const PROVIDER_LABEL: Record<string, string> = {
   codex: "Codex",
 };
 
+// The changes a tab lists.
+export function changesOnTab(
+  tab: IntegrationsTab,
+  items: IntegrationChange[] | null,
+): IntegrationChange[] {
+  const kind = TAB_KIND[tab];
+  return kind ? (items ?? []).filter((item) => item.kind === kind) : [];
+}
+
 export function ChangedForYou({
   tab,
   items,
@@ -60,8 +69,7 @@ export function ChangedForYou({
   items: IntegrationChange[] | null;
 }) {
   const { t, rich, language } = useI18n();
-  const kind = TAB_KIND[tab];
-  const shown = kind ? (items ?? []).filter((item) => item.kind === kind) : [];
+  const shown = changesOnTab(tab, items);
   if (shown.length === 0) return null;
   // The member and the setting it names show as Data; the provider is a
   // product name and stays plain.

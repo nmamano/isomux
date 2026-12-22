@@ -198,9 +198,6 @@ describe("an owner on another member's card", () => {
     expect(
       card(view, "personal").querySelector("[data-provider-card]"),
     ).not.toBeNull();
-    expect(
-      card(view, "office").querySelector("[data-member-usage-card]"),
-    ).not.toBeNull();
     await pick(view, "Stephen");
     const theirs = card(view, "personal");
     expect(theirs.querySelectorAll("[data-provider-card]").length).toBe(2);
@@ -218,8 +215,6 @@ describe("an owner on another member's card", () => {
         .querySelector('[data-provider-card="codex"]')!
         .querySelectorAll("[data-provider-sign-out]").length,
     ).toBe(1);
-    // The office's usage card stays on the office card.
-    expect(theirs.querySelectorAll("[data-member-usage-card]").length).toBe(0);
     expect(fake.requests("GET", "/api/users/Stephen/env/names")).toHaveLength(
       1,
     );

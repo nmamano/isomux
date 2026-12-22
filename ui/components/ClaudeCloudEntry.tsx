@@ -4,9 +4,11 @@
 // route. The typed values live only in the form's own DOM nodes: never in
 // React state, and closing the form (Save, Cancel, the card going) drops
 // them. A set entry shows its cloud with one remove button; a cloud from the
-// server's own environment shows with none. A viewer who may not change it
-// gets the buttons disabled on the page, and none elsewhere.
-import { useRef, useState } from "react";
+// server's own environment shows with none. The page draws `buttons` in the
+// Claude block's row (disabled for a viewer who may not change the entry) and
+// `detail` under it; the chat card draws `block`, which gives such a viewer no
+// button.
+import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { apiFetch, ApiError } from "../api.ts";
 import type {
   ClaudeCloudEntry as Entry,
@@ -36,12 +38,11 @@ const KINDS: Record<ClaudeCloudName, readonly Kind[]> = {
 const fieldStyle = { display: "block", width: "100%", marginTop: 4 } as const;
 const labelStyle = { display: "block", fontSize: 12, marginBottom: 8 } as const;
 
-export function ClaudeCloudEntry({
+export function useClaudeCloudEntry({
   scope,
   cloud,
   cloudVariable,
   canAct,
-  pageLook,
   routes,
   member,
 }: {
@@ -49,10 +50,14 @@ export function ClaudeCloudEntry({
   cloud?: ProviderCloudWire;
   cloudVariable?: string;
   canAct: boolean;
-  pageLook: boolean;
   routes: string;
   member?: MemberSignIns;
-}) {
+}): {
+  // `live` false: held buttons, with nothing to act on.
+  buttons: (live: boolean) => ReactNode;
+  detail: ReactNode;
+  block: ReactNode;
+} {
   const { t, rich } = useI18n();
   const [open, setOpen] = useState<ClaudeCloudName | null>(null);
   const [kind, setKind] = useState<Kind | null>(null);
@@ -182,66 +187,89 @@ export function ClaudeCloudEntry({
                 cloud: name,
                 region: cloud.region,
               });
-    return (
-      <div style={{ margin: "12px 0" }}>
-        <p data-claude-cloud-state={cloud.name} style={{ ...hint, margin: 0 }}>
-          {line}
-        </p>
-        {cloud.from === "entry" && (canAct || pageLook) && (
-          <button
-            data-claude-cloud-remove={canAct ? "" : undefined}
-            style={{
-              ...filledSecondaryBtn,
-              color: "var(--red-text)",
-              marginTop: 8,
-            }}
-            onClick={canAct ? () => void remove() : undefined}
-            disabled={!canAct || busy}
-          >
-            {t(
-              cloud.name === "bedrock"
-                ? "settings.signIn.cloudRemoveBedrock"
-                : "settings.signIn.cloudRemoveVertex",
-            )}
-          </button>
-        )}
-        {variableHint}
-        {errorLine}
-      </div>
+    const stateLine = (margin: CSSProperties["margin"]) => (
+      <p data-claude-cloud-state={cloud.name} style={{ ...hint, margin }}>
+        {line}
+      </p>
     );
-  }
-  if (!canAct && !pageLook) return variableHint || null;
-  if (!open || !canAct)
-    return (
-      <div style={{ margin: "12px 0" }}>
-        {variableHint}
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          {(["bedrock", "vertex"] as const).map((name) => (
-            <button
-              key={name}
-              data-claude-cloud-open={canAct ? name : undefined}
-              style={filledSecondaryBtn}
-              onClick={
-                canAct
-                  ? () => {
-                      setOpen(name);
-                      setKind(null);
-                      setError(null);
-                    }
-                  : undefined
-              }
-              disabled={!canAct}
-            >
-              {t(
-                name === "bedrock"
-                  ? "settings.signIn.cloudUseBedrock"
-                  : "settings.signIn.cloudUseVertex",
-              )}
-            </button>
-          ))}
+    const removeButton = (live: boolean, style?: CSSProperties) =>
+      cloud.from === "entry" && (
+        <button
+          data-claude-cloud-remove={live && canAct ? "" : undefined}
+          style={{ ...filledSecondaryBtn, color: "var(--red-text)", ...style }}
+          onClick={live && canAct ? () => void remove() : undefined}
+          disabled={!canAct || busy}
+        >
+          {t(
+            cloud.name === "bedrock"
+              ? "settings.signIn.cloudRemoveBedrock"
+              : "settings.signIn.cloudRemoveVertex",
+          )}
+        </button>
+      );
+    return {
+      buttons: removeButton,
+      detail: (
+        <>
+          {stateLine("8px 0 0")}
+          {variableHint}
+          {errorLine}
+        </>
+      ),
+      block: (
+        <div style={{ margin: "12px 0" }}>
+          {stateLine(0)}
+          {canAct && removeButton(true, { marginTop: 8 })}
+          {variableHint}
+          {errorLine}
         </div>
-      </div>
-    );
+      ),
+    };
+  }
+
+  const showForm = open !== null && canAct;
+  const buttons = (live: boolean) =>
+    (["bedrock", "vertex"] as const).map((name) => {
+      const usable = live && canAct && !showForm;
+      return (
+        <button
+          key={name}
+          data-claude-cloud-open={usable ? name : undefined}
+          style={filledSecondaryBtn}
+          onClick={
+            usable
+              ? () => {
+                  setOpen(name);
+                  setKind(null);
+                  setError(null);
+                }
+              : undefined
+          }
+          disabled={!canAct || showForm}
+        >
+          {t(
+            name === "bedrock"
+              ? "settings.signIn.cloudUseBedrock"
+              : "settings.signIn.cloudUseVertex",
+          )}
+        </button>
+      );
+    });
+  if (!showForm)
+    return {
+      buttons,
+      detail: variableHint,
+      block: canAct ? (
+        <div style={{ margin: "12px 0" }}>
+          {variableHint}
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {buttons(true)}
+          </div>
+        </div>
+      ) : (
+        variableHint
+      ),
+    };
   const chosen = kind ?? KINDS[open][0];
   const kindLabel: Record<Kind, string> = {
     bedrock_api_key: t("settings.signIn.cloudBedrockApiKey"),
@@ -262,7 +290,7 @@ export function ClaudeCloudEntry({
       style={fieldStyle}
     />
   );
-  return (
+  const formBlock = (
     <div ref={form} data-claude-cloud-form style={{ margin: "12px 0" }}>
       {variableHint}
       {open === "vertex" && (
@@ -363,4 +391,5 @@ export function ClaudeCloudEntry({
       {errorLine}
     </div>
   );
+  return { buttons, detail: formBlock, block: formBlock };
 }

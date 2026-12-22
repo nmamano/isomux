@@ -82,8 +82,13 @@ function shapes(root: Element): Record<string, string> {
   for (const wrapper of [...copy.querySelectorAll("[data-reserved]")].reverse())
     wrapper.replaceWith(...wrapper.childNodes);
   const out: Record<string, string> = {};
-  for (const card of copy.querySelectorAll("[data-integrations-card]"))
-    out[card.getAttribute("data-integrations-card")!] = blockShape(card);
+  for (const card of copy.querySelectorAll(
+    "[data-integrations-card], [data-provider-tabs], [data-member-usage-card]",
+  ))
+    out[
+      card.getAttribute("data-integrations-card") ??
+        (card.hasAttribute("data-provider-tabs") ? "tabs" : "usage")
+    ] = blockShape(card);
   return out;
 }
 

@@ -55,12 +55,11 @@ it("finishes the account check when loading the account rows fails, and says so"
   };
   const view = await open();
   expect(states(view, "checking")).toHaveLength(0);
-  const office = view.container.querySelector(
-    '[data-integrations-card="office"]',
-  )!;
-  expect(office.querySelector('[role="alert"]')!.textContent).toBe(
-    "Could not reach the provider",
-  );
+  expect(
+    [...view.container.querySelectorAll('[role="alert"]')].map(
+      (el) => el.textContent,
+    ),
+  ).toEqual(["Could not reach the provider"]);
 });
 
 it("runs the account check again from Refresh", async () => {

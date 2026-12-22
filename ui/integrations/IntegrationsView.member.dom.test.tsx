@@ -47,6 +47,7 @@ it("goes back to You with a notice when the member's route says they are gone", 
 
 it("goes back to You when the member leaves the roster", async () => {
   const view = await open();
+  await tab(view, "secrets");
   await pick(view, "Lena");
   const without = new Map(USERS);
   without.delete("lena");

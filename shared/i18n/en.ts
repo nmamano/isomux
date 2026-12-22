@@ -1893,11 +1893,35 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.mcp.addHeading.member": "Add an MCP server for {member}",
   "integrations.mcp.addHeading.office": "Add an office-wide MCP server",
   "integrations.mcp.signedIn": "Signed in.",
-  "integrations.signIn.office": "Sign in for every agent in this office",
-  "integrations.signIn.personal": "Sign in for agents I spawn",
-  "integrations.signIn.member": "Sign in for agents {member} spawns",
-  "integrations.signIn.memberHint":
-    "Sign in with {member}'s account, not yours.",
+  "integrations.providers.tabMember": "Personal: {member}",
+  "integrations.providers.usedOne": "Used by your {engine} agents",
+  "integrations.providers.usedOneMember": "Used by {member}'s {engine} agents",
+  "integrations.providers.usedBoth": "Used by your Claude and Codex agents",
+  "integrations.providers.usedBothMember":
+    "Used by {member}'s Claude and Codex agents",
+  "integrations.providers.needsOne": "Your {engine} agents need a sign-in here",
+  "integrations.providers.needsOneMember":
+    "{member}'s {engine} agents need a sign-in here",
+  "integrations.providers.needsBoth":
+    "Your Claude and Codex agents need a sign-in here",
+  "integrations.providers.needsBothMember":
+    "{member}'s Claude and Codex agents need a sign-in here",
+  "integrations.providers.mixed":
+    "Used by your {works} agents; {broken} needs a sign-in",
+  "integrations.providers.mixedMember":
+    "Used by {member}'s {works} agents; {broken} needs a sign-in",
+  "integrations.providers.notUsed": "Not used by your Claude or Codex agents",
+  "integrations.providers.notUsedMember":
+    "Not used by {member}'s Claude or Codex agents",
+  "integrations.providers.whoOffice":
+    "For every agent in the office, except where a member has their own.",
+  "integrations.providers.whoOfficeMember":
+    "For every agent in the office, except where a member has their own. Only owners can change these.",
+  "integrations.providers.whoSelf":
+    "For the agents you start. These replace the office-wide ones.",
+  "integrations.providers.whoMember":
+    "For the agents {member} starts. Sign in with {member}'s account, not yours.",
+  "integrations.providers.ownersOnly": "Only owners can change these.",
   "integrations.providers.opencode.pill.freeLimit": "Free limit reached",
   "integrations.providers.opencode.pill.keySet": "Key set",
   "integrations.providers.opencode.pill.freeOnly": "Free models only",

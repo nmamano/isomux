@@ -16,7 +16,7 @@ import type {
   ProviderLoginQueueWire,
   ProviderLoginStartRes,
 } from "../../shared/types.ts";
-import { cardStyle, hint, SettingsLink } from "./access-shared.tsx";
+import { cardStyle, hint } from "./access-shared.tsx";
 import { dialogSaveBtn, filledSecondaryBtn } from "./dialog-styles.ts";
 import { useI18n, type UiTranslator } from "../i18n.tsx";
 import { useDispatch } from "../store.tsx";
@@ -24,10 +24,9 @@ import { useCan } from "../hooks/useCan.ts";
 import type { Translator } from "../../shared/i18n/translate.ts";
 import { ProviderMark } from "./ProviderMark.tsx";
 import { Reserved } from "./Reserved.tsx";
-import { BuildingIcon, PersonIcon } from "./NavIcons.tsx";
 import { HelpTip } from "../integrations/kit.tsx";
 import { Data } from "./Data.tsx";
-import { ClaudeCloudEntry } from "./ClaudeCloudEntry.tsx";
+import { useClaudeCloudEntry } from "./ClaudeCloudEntry.tsx";
 import {
   drawnProviderRow,
   getProviderLayout,
@@ -74,9 +73,8 @@ export type MemberSignIns = {
 };
 
 // `scopes` picks which of the two sign-in scopes this card shows. The
-// Integrations page renders one scope per card (office sign-ins on the
-// Office-wide card, the viewer's own on the Personal card), while the log
-// view's inline card still shows both, so the default stays the full pair.
+// Integrations page renders one scope per tab, while the log view's inline
+// card still shows both, so the default stays the full pair.
 export function ProviderSignInCard({
   provider,
   accounts,
@@ -86,7 +84,6 @@ export function ProviderSignInCard({
   onStartNewConversation,
   showTitle = true,
   scopes = ["office", "personal"],
-  onGoToOtherHalf,
   style,
   pageLook = false,
   compact = false,
@@ -102,15 +99,12 @@ export function ProviderSignInCard({
   onStartNewConversation?: () => Promise<void>;
   showTitle?: boolean;
   scopes?: readonly ProviderAccountScope[];
-  // Moves the Integrations page to the other scope's card. Absent wherever
-  // the card is mounted outside that page (the log view), where the pointer
-  // stays plain text.
-  onGoToOtherHalf?: () => void;
   // The Integrations page lays the card flat inside its own card.
   style?: CSSProperties;
-  // The Integrations page's look: the provider's mark, an icon per scope,
-  // the account as data, and a Test per sign-in. The log view's card keeps
-  // its plain look.
+  // The Integrations page's short look (task 92c30c31): the provider's mark,
+  // its name and its status on one line, every button in one row (a Test per
+  // sign-in too), and what a button opens under the row. The panel around it
+  // says who the sign-ins are for. The log view's card keeps its plain look.
   pageLook?: boolean;
   // The chat card's look: the scope line names the sign-in, with no hint
   // paragraph under it.
@@ -126,25 +120,15 @@ export function ProviderSignInCard({
       data-provider-card={provider}
       style={{ ...cardStyle, marginTop: 14, ...style }}
     >
-      {showTitle && (
-        <h5
-          style={{
-            margin: "0 0 12px",
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-          }}
-        >
-          {pageLook && <ProviderMark provider={provider} />}
-          {title}
-        </h5>
+      {showTitle && !pageLook && (
+        <h5 style={{ margin: "0 0 12px" }}>{title}</h5>
       )}
       {scopes.map((scope, index) => (
         <ProviderScopeConnection
           key={scope}
           provider={provider}
           scope={scope}
-          hideTopBorder={index === 0 && !showTitle}
+          hideTopBorder={index === 0 && (!showTitle || pageLook)}
           account={accounts.find(
             (candidate) =>
               candidate.provider === provider && candidate.scope === scope,
@@ -153,7 +137,6 @@ export function ProviderSignInCard({
           canCancelSharedLogin={canCancelSharedLogin}
           readOnly={scope === "office" && !canChangeOffice}
           onStartNewConversation={onStartNewConversation}
-          onGoToOtherHalf={onGoToOtherHalf}
           pageLook={pageLook}
           compact={compact}
           member={member}
@@ -174,12 +157,29 @@ const API_KEY_SOURCE_LINE = {
   member_secret: "settings.signIn.envKey.memberSecret",
 } as const satisfies Record<EnvVariableSource, string>;
 
-const scopeLineStyle: CSSProperties = {
-  fontSize: 12,
-  fontWeight: 650,
+const scopeLineStyle: CSSProperties = { fontSize: 12, fontWeight: 650 };
+
+// The page's row of buttons and the confirm step that takes its place, in one
+// grid cell.
+const actionsStyle: CSSProperties = {
+  display: "grid",
+  gridTemplateColumns: "minmax(0, 1fr)",
+  margin: "10px 0 0",
+};
+const actionRowStyle: CSSProperties = {
+  gridArea: "1 / 1",
+  display: "flex",
+  flexWrap: "wrap",
+  alignItems: "center",
+  gap: 8,
+};
+
+const signInRowStyle: CSSProperties = {
+  margin: "12px 0",
   display: "flex",
   alignItems: "center",
-  gap: 6,
+  gap: 12,
+  flexWrap: "wrap",
 };
 
 const connectedRowStyle: CSSProperties = {
@@ -198,7 +198,6 @@ function ProviderScopeConnection({
   canCancelSharedLogin,
   readOnly,
   onStartNewConversation,
-  onGoToOtherHalf,
   hideTopBorder = false,
   pageLook,
   compact,
@@ -212,7 +211,6 @@ function ProviderScopeConnection({
   // Status and Test only: no sign-in, no sign-out.
   readOnly: boolean;
   onStartNewConversation?: () => Promise<void>;
-  onGoToOtherHalf?: () => void;
   hideTopBorder?: boolean;
   pageLook: boolean;
   compact: boolean;
@@ -265,31 +263,14 @@ function ProviderScopeConnection({
   const queueMessage = account?.loginQueue
     ? sharedLoginQueueMessage(i18n, title, account.loginQueue)
     : null;
-  // On the Integrations page the card sits under a header that names the
-  // scope, so the line drops the scope word; the chat card keeps it.
-  const scopeTitle = pageLook
-    ? scope === "office"
-      ? t("integrations.signIn.office")
-      : member
-        ? rich("integrations.signIn.member", {
-            member: <Data>{member.username}</Data>,
-          })
-        : t("integrations.signIn.personal")
-    : scope === "office"
+  const scopeTitle =
+    scope === "office"
       ? t("settings.signIn.scopeOffice")
       : t("settings.signIn.scopePersonal");
-  // The office scope's sentence names the other section, so it carries the
-  // cross-link rather than plain words - one key, the pointer inside it
-  // (ruling 16).
-  const scopeHint = member
-    ? rich("integrations.signIn.memberHint", {
-        member: <Data>{member.username}</Data>,
-      })
-    : scope === "office"
+  const scopeHint =
+    scope === "office"
       ? rich("settings.signIn.officeHint", {
-          link: (chunk) => (
-            <SettingsLink label={chunk} onGo={onGoToOtherHalf} />
-          ),
+          link: (chunk) => <strong>{chunk}</strong>,
         })
       : t("settings.signIn.personalHint");
   const routes = member?.base ?? "/api/me/provider-accounts";
@@ -472,6 +453,10 @@ function ProviderScopeConnection({
                       : "settings.signIn.cloudBedrock",
                   )
                 : t("settings.signIn.notConnected");
+  const statusTitle =
+    statusState === "connected" && account?.accountLabel
+      ? t("settings.signIn.connectedAs", { account: account.accountLabel })
+      : undefined;
   const signOutWarningId = useId();
   const signOutWarning = account?.externalCli
     ? t("settings.signIn.externalWarning", { provider: title })
@@ -479,48 +464,36 @@ function ProviderScopeConnection({
       ? t("settings.signIn.directoryWarning")
       : null;
 
-  // `live` false: the held space of the row, with nothing to act on.
-  // `locked`: the viewer may not sign in here; the page draws the row
-  // disabled, so it keeps its place.
-  const signInRow = (live: boolean, locked = false) => (
-    <div
-      style={{
-        margin: "12px 0",
-        display: "flex",
-        alignItems: "center",
-        gap: 12,
-        flexWrap: "wrap",
-      }}
+  // `live` false: a held button, with nothing to act on. `locked`: the viewer
+  // may not sign in here; the page draws it disabled, so it keeps its place.
+  const signInButton = (live: boolean, locked = false) => (
+    <button
+      data-start-provider-login={live && !locked ? "" : undefined}
+      style={{ ...dialogSaveBtn, flexShrink: 0 }}
+      onClick={
+        live && !locked
+          ? () => void connect(provider === "codex" ? "device" : "browser")
+          : undefined
+      }
+      disabled={locked || pending}
     >
-      <button
-        data-start-provider-login={live && !locked ? "" : undefined}
-        style={{ ...dialogSaveBtn, flexShrink: 0 }}
-        onClick={
-          live && !locked
-            ? () => void connect(provider === "codex" ? "device" : "browser")
-            : undefined
-        }
-        disabled={locked || pending}
-      >
-        {running === "signIn"
-          ? t("settings.signIn.signingIn")
-          : running === "signOut"
-            ? t("settings.signIn.signingOut")
-            : t("settings.signIn.signIn")}
-      </button>
-      <p style={{ ...hint, margin: 0, flex: 1, minWidth: 180 }}>
-        {provider === "codex"
-          ? t("settings.signIn.codexHint")
-          : t("settings.signIn.claudeHint")}
-      </p>
-    </div>
+      {running === "signIn"
+        ? t("settings.signIn.signingIn")
+        : running === "signOut"
+          ? t("settings.signIn.signingOut")
+          : t("settings.signIn.signIn")}
+    </button>
   );
+  const signInHint =
+    provider === "codex"
+      ? t("settings.signIn.codexHint")
+      : t("settings.signIn.claudeHint");
 
   // The row this card draws under its status once it knows the account,
   // remembered on this device so the next load holds its space; null while
-  // a sign-in runs. A member's card, which their owner opens, holds the Sign
-  // in row and remembers nothing. The page draws the row whether or not the
-  // viewer may act (disabled when not), so the layout is the same for both.
+  // a sign-in runs. A member's card, which their owner opens, holds Sign in
+  // and remembers nothing. The page draws the row whether or not the viewer
+  // may act (disabled when not), so the layout is the same for both.
   const canAct = !readOnly && environmentWrite;
   const drawnRow = account ? drawnProviderRow(account) : null;
   const [heldRow] = useState<ProviderRow>(() =>
@@ -536,144 +509,102 @@ function ProviderScopeConnection({
     });
   }, [pageLook, member, drawnRow, scope, provider]);
 
-  // The row under a signed-in status: Sign out and Test. A viewer who may
-  // not change the sign-in gets them disabled on the page, and no Sign out
-  // elsewhere. `live` false: its held space, with nothing to act on. What a
-  // sign-out reaches beyond the office is said in the confirm step, where no
-  // other button stands beside it.
-  const connectedRow = (live: boolean) => (
-    <div style={connectedRowStyle}>
-      {!canAct && !pageLook ? null : !live || !canAct || !confirmingSignOut ? (
+  const signOutButton = (live: boolean) => (
+    <button
+      data-provider-sign-out={live && canAct ? "" : undefined}
+      style={{
+        ...filledSecondaryBtn,
+        color: "var(--red-text)",
+        flexShrink: 0,
+      }}
+      onClick={live && canAct ? () => setConfirmingSignOut(true) : undefined}
+      disabled={!canAct || pending}
+    >
+      {t("common.signOut")}
+    </button>
+  );
+  const testButton = (live: boolean) => (
+    <button
+      style={{ ...filledSecondaryBtn, flexShrink: 0 }}
+      disabled={!environmentWrite || (live && test.state === "running")}
+      onClick={live && environmentWrite ? () => void runTest() : undefined}
+      data-sign-in-test={live && environmentWrite ? "" : undefined}
+    >
+      {live && test.state === "running"
+        ? t("settings.connections.test.running")
+        : t("settings.connections.test.button")}
+    </button>
+  );
+  // The confirm step of a sign-out. What the sign-out reaches beyond the
+  // office is said here, where no other button stands beside it.
+  const confirmSignOut = (style?: CSSProperties) => (
+    <div
+      role="dialog"
+      aria-label={t("settings.signIn.signOutDialog", { provider: title })}
+      aria-describedby={signOutWarning ? signOutWarningId : undefined}
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: 12,
+        flexWrap: "wrap",
+        flex: 1,
+        minWidth: 0,
+        ...style,
+      }}
+    >
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <button
-          data-provider-sign-out={live && canAct ? "" : undefined}
+          autoFocus
+          style={filledSecondaryBtn}
+          onClick={() => setConfirmingSignOut(false)}
+          disabled={pending}
+        >
+          {t("common.cancel")}
+        </button>
+        <button
+          style={{ ...filledSecondaryBtn, color: "var(--red-text)" }}
+          onClick={() => void disconnect()}
+          disabled={pending}
+        >
+          {signOutButtonLabel(i18n, pending)}
+        </button>
+      </div>
+      {signOutWarning && (
+        <p
+          id={signOutWarningId}
           style={{
-            ...filledSecondaryBtn,
+            ...hint,
             color: "var(--red-text)",
-            flexShrink: 0,
-          }}
-          onClick={
-            live && canAct ? () => setConfirmingSignOut(true) : undefined
-          }
-          disabled={!canAct || pending}
-        >
-          {t("common.signOut")}
-        </button>
-      ) : (
-        <div
-          role="dialog"
-          aria-label={t("settings.signIn.signOutDialog", {
-            provider: title,
-          })}
-          aria-describedby={signOutWarning ? signOutWarningId : undefined}
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 12,
-            flexWrap: "wrap",
+            margin: 0,
             flex: 1,
-            minWidth: 0,
+            minWidth: 180,
           }}
         >
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <button
-              autoFocus
-              style={filledSecondaryBtn}
-              onClick={() => setConfirmingSignOut(false)}
-              disabled={pending}
-            >
-              {t("common.cancel")}
-            </button>
-            <button
-              style={{
-                ...filledSecondaryBtn,
-                color: "var(--red-text)",
-              }}
-              onClick={() => void disconnect()}
-              disabled={pending}
-            >
-              {signOutButtonLabel(i18n, pending)}
-            </button>
-          </div>
-          {signOutWarning && (
-            <p
-              id={signOutWarningId}
-              style={{
-                ...hint,
-                color: "var(--red-text)",
-                margin: 0,
-                flex: 1,
-                minWidth: 180,
-              }}
-            >
-              {signOutWarning}
-            </p>
-          )}
-        </div>
-      )}
-      {pageLook && (!live || !canAct || !confirmingSignOut) && (
-        <button
-          style={{ ...filledSecondaryBtn, flexShrink: 0 }}
-          disabled={!environmentWrite || (live && test.state === "running")}
-          onClick={live && environmentWrite ? () => void runTest() : undefined}
-          data-sign-in-test={live && environmentWrite ? "" : undefined}
-        >
-          {live && test.state === "running"
-            ? t("settings.connections.test.running")
-            : t("settings.connections.test.button")}
-        </button>
+          {signOutWarning}
+        </p>
       )}
     </div>
   );
 
-  return (
-    <div
-      style={
-        hideTopBorder
-          ? {}
-          : {
-              borderTop: "1px solid var(--border-subtle)",
-              paddingTop: 14,
-              marginTop: 14,
-            }
-      }
-    >
-      {pageLook ? (
-        // The page puts the hint beside the scope line, under it when it
-        // does not fit.
-        <div
-          data-sign-in-scope={scope}
-          style={{
-            display: "flex",
-            flexWrap: "wrap",
-            alignItems: "center",
-            columnGap: 10,
-            rowGap: 8,
-          }}
-        >
-          <div style={scopeLineStyle}>
-            <span aria-hidden style={{ color: "var(--text-muted)" }}>
-              {scope === "office" ? BuildingIcon : PersonIcon}
-            </span>
-            {scopeTitle}
-          </div>
-          <p style={{ ...hint, margin: 0 }}>{scopeHint}</p>
-        </div>
-      ) : (
-        <>
-          <div data-sign-in-scope={scope} style={scopeLineStyle}>
-            {scopeTitle}
-          </div>
-          {!compact && (
-            <p style={{ ...hint, margin: "8px 0 0" }}>{scopeHint}</p>
-          )}
-        </>
-      )}
-      <p
-        data-provider-account-state={statusState}
-        style={{ ...hint, margin: "8px 0 0" }}
-      >
-        <strong>{t("settings.signIn.status")}</strong> {status}
-      </p>
+  const apiKey = useProviderApiKey({
+    provider,
+    scope,
+    set: account?.apiKey === true,
+    canAct,
+    routes,
+    member,
+  });
+  const cloud = useClaudeCloudEntry({
+    scope,
+    cloud: account?.cloud,
+    cloudVariable: account?.cloudVariable,
+    canAct,
+    routes,
+    member,
+  });
+
+  const notes = (
+    <>
       {/* The source line speaks to the viewer ("your agents"); a member's
           card says only that the key is used. */}
       {!member && apiKeySource && API_KEY_SOURCE_LINE[apiKeySource] && (
@@ -721,66 +652,44 @@ function ProviderScopeConnection({
           )}
         </div>
       )}
-
-      {!canAct ? (
-        // The Integrations page already says only owners change it, and
-        // draws the Sign in row disabled in its place. An owner's sign-in in
-        // progress shows its own status.
-        pageLook ? (
-          !login &&
-          !account?.loginQueue &&
-          account?.loginStatus !== "waiting_external" &&
-          account?.canBrowserLogin &&
-          account.accountStatus !== "connected" &&
-          signInRow(true, true)
-        ) : (
-          readOnly &&
-          !connected &&
-          !account?.loginQueue &&
-          account?.loginStatus !== "waiting_external" && (
-            <p data-ask-office-owner style={{ ...hint, margin: "12px 0 0" }}>
-              {t("settings.signIn.askOfficeOwner")}
-            </p>
-          )
-        )
-      ) : login ? (
-        <div data-own-login-controls style={{ margin: "12px 0" }}>
-          {askCode && (
-            <label style={{ display: "block", fontSize: 12, marginBottom: 8 }}>
-              {t("settings.signIn.pasteCode")}
-              <input
-                value={claudeCode}
-                onChange={(event) => setClaudeCode(event.target.value)}
-                style={{ display: "block", width: "100%", marginTop: 4 }}
-              />
-            </label>
-          )}
-          {askCode && (
-            <button
-              style={{
-                ...dialogSaveBtn,
-                marginRight: 8,
-              }}
-              onClick={() => void submitClaudeCode()}
-              disabled={pending || !claudeCode.trim()}
-            >
-              {t("settings.signIn.submitCode")}
-            </button>
-          )}
-          <button
-            style={filledSecondaryBtn}
-            onClick={() => void cancel()}
-            disabled={pending}
-          >
-            {t("settings.signIn.cancelSignIn")}
-          </button>
-        </div>
-      ) : (
-        !account?.loginQueue &&
-        account?.canBrowserLogin &&
-        account.accountStatus !== "connected" &&
-        signInRow(true)
+    </>
+  );
+  const ownLogin = login && (
+    <div data-own-login-controls style={{ margin: "12px 0" }}>
+      {askCode && (
+        <label style={{ display: "block", fontSize: 12, marginBottom: 8 }}>
+          {t("settings.signIn.pasteCode")}
+          <input
+            value={claudeCode}
+            onChange={(event) => setClaudeCode(event.target.value)}
+            style={{ display: "block", width: "100%", marginTop: 4 }}
+          />
+        </label>
       )}
+      {askCode && (
+        <button
+          style={{
+            ...dialogSaveBtn,
+            marginRight: 8,
+          }}
+          onClick={() => void submitClaudeCode()}
+          disabled={pending || !claudeCode.trim()}
+        >
+          {t("settings.signIn.submitCode")}
+        </button>
+      )}
+      <button
+        style={filledSecondaryBtn}
+        onClick={() => void cancel()}
+        disabled={pending}
+      >
+        {t("settings.signIn.cancelSignIn")}
+      </button>
+    </div>
+  );
+  // The link and the code of a sign-in in progress.
+  const loginSteps = (
+    <>
       {authUrl && !connected && (
         <p style={{ ...hint, margin: "12px 0 0" }}>
           {t("settings.signIn.linkNotOpen")}{" "}
@@ -832,72 +741,170 @@ function ProviderScopeConnection({
           </div>
         </div>
       )}
-      {/* While the status loads, the page holds the row this card drew last
-          on this device (a member's card: the Sign in row). */}
-      {pageLook && statusState === "checking" && heldRow !== "none" && (
-        <Reserved dim>
-          {heldRow === "signOut" ? connectedRow(false) : signInRow(false)}
-        </Reserved>
+    </>
+  );
+
+  if (pageLook) {
+    const checking = statusState === "checking";
+    const row: ProviderRow = checking
+      ? heldRow
+      : connected
+        ? "signOut"
+        : account?.canBrowserLogin &&
+            !login &&
+            !account.loginQueue &&
+            (canAct || account.loginStatus !== "waiting_external")
+          ? "signIn"
+          : "none";
+    const buttons = (live: boolean) => (
+      <>
+        {row === "signIn" && signInButton(live, !checking && !canAct)}
+        {row === "signOut" && signOutButton(live)}
+        {row === "signOut" && testButton(live)}
+        {/* A cloud owns the route: no API key to set beside it. */}
+        {!account?.cloud && apiKey.button(live)}
+        {provider === "claude" && cloud.buttons(live)}
+      </>
+    );
+    const confirming = connected && canAct && confirmingSignOut;
+    // Every button of the block in one row, and under it what they open or
+    // say. The confirm step takes the row's place: the buttons it replaces
+    // keep their space, so nothing under them moves.
+    const body = (
+      <>
+        <div data-provider-actions="" style={actionsStyle}>
+          <div
+            inert={confirming}
+            style={{
+              ...actionRowStyle,
+              visibility: confirming ? "hidden" : undefined,
+            }}
+          >
+            {buttons(!checking && !confirming)}
+          </div>
+          {confirming &&
+            confirmSignOut({
+              gridArea: "1 / 1",
+              alignContent: "start",
+            })}
+        </div>
+        <div data-provider-row-detail="">
+          {row === "signIn" && (
+            <p style={{ ...hint, margin: "8px 0 0" }}>{signInHint}</p>
+          )}
+          {/* A "Works" from before a sign-out no longer holds. */}
+          {(connected || test.state !== "works") && (
+            <SignInTestResult test={test} provider={provider} />
+          )}
+          {account && !account.cloud && apiKey.detail}
+          {account && provider === "claude" && cloud.detail}
+        </div>
+      </>
+    );
+    return (
+      <div style={{ paddingBottom: 8 }}>
+        <div
+          data-sign-in-scope={scope}
+          style={{ display: "flex", alignItems: "center", gap: 8 }}
+        >
+          <h5
+            style={{
+              margin: 0,
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              flexShrink: 0,
+            }}
+          >
+            <ProviderMark provider={provider} />
+            {title}
+          </h5>
+          {/* One line at any width, so an answer keeps the line's height. The
+              key: the answer is a new value on the line, as the loading check
+              reads it. */}
+          <span
+            key={checking ? "checking" : "known"}
+            data-provider-account-state={statusState}
+            title={statusTitle}
+            style={{
+              ...hint,
+              margin: 0,
+              flex: 1,
+              minWidth: 0,
+              whiteSpace: "nowrap",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+            }}
+          >
+            {status}
+          </span>
+        </div>
+        {notes}
+        {canAct && ownLogin}
+        {loginSteps}
+        {checking ? <Reserved dim>{body}</Reserved> : account && body}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      style={
+        hideTopBorder
+          ? {}
+          : {
+              borderTop: "1px solid var(--border-subtle)",
+              paddingTop: 14,
+              marginTop: 14,
+            }
+      }
+    >
+      <div data-sign-in-scope={scope} style={scopeLineStyle}>
+        {scopeTitle}
+      </div>
+      {!compact && <p style={{ ...hint, margin: "8px 0 0" }}>{scopeHint}</p>}
+      <p
+        data-provider-account-state={statusState}
+        style={{ ...hint, margin: "8px 0 0" }}
+      >
+        <strong>{t("settings.signIn.status")}</strong> {status}
+      </p>
+      {notes}
+
+      {!canAct
+        ? readOnly &&
+          !connected &&
+          !account?.loginQueue &&
+          account?.loginStatus !== "waiting_external" && (
+            <p data-ask-office-owner style={{ ...hint, margin: "12px 0 0" }}>
+              {t("settings.signIn.askOfficeOwner")}
+            </p>
+          )
+        : login
+          ? ownLogin
+          : !account?.loginQueue &&
+            account?.canBrowserLogin &&
+            account.accountStatus !== "connected" && (
+              <div style={signInRowStyle}>
+                {signInButton(true)}
+                <p style={{ ...hint, margin: 0, flex: 1, minWidth: 180 }}>
+                  {signInHint}
+                </p>
+              </div>
+            )}
+      {loginSteps}
+      {connected && (
+        <div style={connectedRowStyle}>
+          {canAct &&
+            (confirmingSignOut ? confirmSignOut() : signOutButton(true))}
+        </div>
       )}
-      {account?.accountStatus === "connected" && connectedRow(true)}
-      {/* A "Works" from before a sign-out no longer holds. */}
-      {pageLook && (connected || test.state !== "works") && (
-        <SignInTestResult test={test} provider={provider} />
-      )}
-      {account ? (
+      {account && (
         <>
           {/* A cloud owns the route: no API key to set beside it. */}
-          {!account.cloud && (
-            <ProviderApiKey
-              provider={provider}
-              scope={scope}
-              set={account.apiKey === true}
-              canAct={canAct}
-              pageLook={pageLook}
-              routes={routes}
-              member={member}
-            />
-          )}
-          {provider === "claude" && (
-            <ClaudeCloudEntry
-              scope={scope}
-              cloud={account.cloud}
-              cloudVariable={account.cloudVariable}
-              canAct={canAct}
-              pageLook={pageLook}
-              routes={routes}
-              member={member}
-            />
-          )}
+          {!account.cloud && apiKey.block}
+          {provider === "claude" && cloud.block}
         </>
-      ) : (
-        // While the status loads, the page holds the button's space.
-        pageLook &&
-        statusState === "checking" && (
-          <>
-            <Reserved dim>
-              <div style={{ margin: "12px 0" }}>
-                <button style={filledSecondaryBtn} disabled>
-                  {t("settings.signIn.apiKeyUse")}
-                </button>
-              </div>
-            </Reserved>
-            {provider === "claude" && (
-              <Reserved dim>
-                <div style={{ margin: "12px 0" }}>
-                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                    <button style={filledSecondaryBtn} disabled>
-                      {t("settings.signIn.cloudUseBedrock")}
-                    </button>
-                    <button style={filledSecondaryBtn} disabled>
-                      {t("settings.signIn.cloudUseVertex")}
-                    </button>
-                  </div>
-                </div>
-              </Reserved>
-            )}
-          </>
-        )
       )}
       {onStartNewConversation &&
         (account?.loginStatus === "succeeded" || connected) && (
@@ -918,14 +925,14 @@ function ProviderScopeConnection({
 // The Claude or Codex API key of a scope (tasks 2abdc171, b34bf45c): the
 // engine signs in with it. The typed key lives only in the field's own DOM node: it is never in
 // React state, and closing the field (Save, Cancel, the card going) drops it.
-// A viewer who may not change it gets the buttons disabled on the page, and
-// none elsewhere.
-function ProviderApiKey({
+// The page draws `button` in its row (disabled for a viewer who may not change
+// the key) and `detail` under it; the chat card draws `block`, which gives
+// such a viewer no button.
+function useProviderApiKey({
   provider,
   scope,
   set,
   canAct,
-  pageLook,
   routes,
   member,
 }: {
@@ -933,10 +940,14 @@ function ProviderApiKey({
   scope: ProviderAccountScope;
   set: boolean;
   canAct: boolean;
-  pageLook: boolean;
   routes: string;
   member?: MemberSignIns;
-}) {
+}): {
+  // `live` false: a held button, with nothing to act on.
+  button: (live: boolean) => ReactNode;
+  detail: ReactNode;
+  block: ReactNode;
+} {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -994,48 +1005,39 @@ function ProviderApiKey({
     </p>
   );
 
-  if (set)
-    return (
-      <div style={{ margin: "12px 0" }}>
-        <p data-provider-api-key-state style={{ ...hint, margin: 0 }}>
-          {scope === "office"
-            ? t("settings.signIn.apiKeyOffice")
-            : member
-              ? t("settings.signIn.apiKeyMember", { member: member.username })
-              : t("settings.signIn.apiKeyPersonal")}
-        </p>
-        {(canAct || pageLook) && (
-          <button
-            data-provider-api-key-remove={canAct ? "" : undefined}
-            style={{
-              ...filledSecondaryBtn,
-              color: "var(--red-text)",
-              marginTop: 8,
-            }}
-            onClick={canAct ? () => void remove() : undefined}
-            disabled={!canAct || busy}
-          >
-            {t("settings.signIn.apiKeyRemove")}
-          </button>
-        )}
-        {errorLine}
-      </div>
+  const showForm = open && canAct && !set;
+  const button = (live: boolean, style?: CSSProperties) => {
+    const usable = live && canAct;
+    return set ? (
+      <button
+        data-provider-api-key-remove={usable ? "" : undefined}
+        style={{ ...filledSecondaryBtn, color: "var(--red-text)", ...style }}
+        onClick={usable ? () => void remove() : undefined}
+        disabled={!canAct || busy}
+      >
+        {t("settings.signIn.apiKeyRemove")}
+      </button>
+    ) : (
+      <button
+        data-provider-api-key-open={usable && !showForm ? "" : undefined}
+        style={filledSecondaryBtn}
+        onClick={usable ? () => setOpen(true) : undefined}
+        disabled={!canAct || showForm}
+      >
+        {t("settings.signIn.apiKeyUse")}
+      </button>
     );
-  if (!canAct && !pageLook) return null;
-  if (!open || !canAct)
-    return (
-      <div style={{ margin: "12px 0" }}>
-        <button
-          data-provider-api-key-open={canAct ? "" : undefined}
-          style={filledSecondaryBtn}
-          onClick={canAct ? () => setOpen(true) : undefined}
-          disabled={!canAct}
-        >
-          {t("settings.signIn.apiKeyUse")}
-        </button>
-      </div>
-    );
-  return (
+  };
+  const stateLine = (margin: CSSProperties["margin"]) => (
+    <p data-provider-api-key-state style={{ ...hint, margin }}>
+      {scope === "office"
+        ? t("settings.signIn.apiKeyOffice")
+        : member
+          ? t("settings.signIn.apiKeyMember", { member: member.username })
+          : t("settings.signIn.apiKeyPersonal")}
+    </p>
+  );
+  const form = (
     <div style={{ margin: "12px 0" }}>
       <label style={{ display: "block", fontSize: 12, marginBottom: 8 }}>
         {t("settings.signIn.apiKeyLabel")}
@@ -1073,6 +1075,26 @@ function ProviderApiKey({
       {errorLine}
     </div>
   );
+  const detail = set ? (
+    <>
+      {stateLine("8px 0 0")}
+      {errorLine}
+    </>
+  ) : showForm ? (
+    form
+  ) : null;
+  const block = set ? (
+    <div style={{ margin: "12px 0" }}>
+      {stateLine(0)}
+      {canAct && button(true, { marginTop: 8 })}
+      {errorLine}
+    </div>
+  ) : !canAct ? null : showForm ? (
+    form
+  ) : (
+    <div style={{ margin: "12px 0" }}>{button(true)}</div>
+  );
+  return { button, detail, block };
 }
 
 type SignInRequest = {
