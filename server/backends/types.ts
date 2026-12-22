@@ -515,6 +515,8 @@ export interface SubscriptionUsageWindow {
   // Short tag for the pill ("WK", "5h"), or null when the backend cannot name
   // the window's length. Data, like label.
   shortLabel: string | null;
+  // The window's length in minutes, or null when the backend does not know it.
+  durationMins: number | null;
   usedPercent: number;
   resetsAtMs: number | null;
   // The model family the window limits, in the engine's modelFamily
@@ -527,7 +529,7 @@ export interface SubscriptionUsage {
   // Non-empty by construction: a backend with no usable window reports
   // "unavailable" instead of an empty array. Order is the backend's stable
   // DISPLAY order (most plan-shaped first), NOT a ranking - the orchestrator
-  // picks which window the pill shows.
+  // picks which windows the pill shows.
   windows: SubscriptionUsageWindow[];
 }
 

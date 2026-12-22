@@ -2355,6 +2355,7 @@ describe("the sign-in an agent runs on", () => {
                   {
                     label: "Weekly",
                     shortLabel: "WK",
+                    durationMins: 10080,
                     usedPercent: percent,
                     resetsAtMs: null,
                   },

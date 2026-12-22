@@ -1,7 +1,7 @@
-// The usage pill names the limit its number belongs to (task e96d2cff): the
-// tracked window's shortLabel shows on the pill itself, so a member does not
-// open the popover to learn which window the percent is from. The tag is
-// backend data (shortLabel), so these assertions take it from the fixture.
+// The usage pill shows a row per limit the server picked (task 17ac8da6): its
+// tag, a bar and its number, so a member sees the 5-hour and the weekly limit
+// at once. The popover lists every window. Tags and labels are backend data,
+// so these assertions take them from the fixture.
 import { describe, expect, it } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
 
@@ -9,94 +9,153 @@ setUpDomTestFile();
 
 const { fireEvent, render, within } = await import("@testing-library/react");
 const { createElement } = await import("react");
-const { SubscriptionPill } = await import("./SubscriptionPill.tsx");
-const { setUsagePin } = await import("../device-settings.ts");
+const { SubscriptionPill, windowLine } = await import("./SubscriptionPill.tsx");
+const { bandColor } = await import("./ContextBattery.tsx");
 type SubscriptionUsageWire =
   import("../../shared/types.ts").SubscriptionUsageWire;
 type SignIn = import("../../shared/contract-shapes.ts").SignIn;
 const { translatorFor } = await import("../../shared/i18n/translate.ts");
 
-// Two windows whose tags are not substrings of each other, with the server's
-// pick on the second one.
+const EN = translatorFor("en");
+
+// Display order is not the pill's order, and the headline window (5-hour) is
+// not the first one. Weekly is on the popover only.
 const USAGE: SubscriptionUsageWire = {
   plan: "max",
   windows: [
     { label: "Weekly", shortLabel: "WK", usedPercent: 30, resetsAtMs: null },
     { label: "5-hour", shortLabel: "5h", usedPercent: 80, resetsAtMs: null },
+    {
+      label: "Weekly (Opus)",
+      shortLabel: "WK",
+      usedPercent: 55,
+      resetsAtMs: null,
+      modelFamily: "opus",
+    },
   ],
   primaryIndex: 1,
+  shownIndexes: [1, 2],
   sampledAtMs: 1_785_000_000_000,
   observedAtMs: 1_785_000_000_000,
 };
-const [WEEKLY, FIVE_HOUR] = USAGE.windows;
+const [WEEKLY, FIVE_HOUR, OPUS] = USAGE.windows;
 
-let agents = 0;
-function pill(usage: SubscriptionUsageWire | null, agentId?: string) {
-  const view = render(
-    createElement(SubscriptionPill, {
-      usage,
-      agentId: agentId ?? `pill-agent-${++agents}`,
-      provider: "claude",
-    }),
-  );
+function pill(usage: SubscriptionUsageWire | null) {
+  const view = render(createElement(SubscriptionPill, { usage }));
   return within(view.container).getByTestId("subscription-pill");
 }
 
-function withTag(index: number, shortLabel: string | null | undefined) {
-  const windows = USAGE.windows.map((w, i) => {
-    if (i !== index) return w;
-    const { shortLabel: _drop, ...rest } = w;
-    return shortLabel === undefined ? rest : { ...rest, shortLabel };
-  });
-  return { ...USAGE, windows };
+// What each row shows, top to bottom.
+function rowsOf(button: HTMLElement) {
+  return within(button)
+    .queryAllByTestId("subscription-pill-row")
+    .map((row) => ({
+      text: row.textContent,
+      fill:
+        within(row).queryByTestId("subscription-pill-fill")?.style.width ??
+        null,
+      color: row.style.color,
+    }));
 }
 
-describe("SubscriptionPill window tag", () => {
-  it("shows the tag of the window the server picked, and not the other one", () => {
-    const text = pill(USAGE).textContent ?? "";
-    expect({
-      tracked: text.includes(FIVE_HOUR.shortLabel!),
-      other: text.includes(WEEKLY.shortLabel!),
-    }).toEqual({ tracked: true, other: false });
+function withWindow(
+  index: number,
+  change: Partial<SubscriptionUsageWire["windows"][number]>,
+): SubscriptionUsageWire {
+  return {
+    ...USAGE,
+    windows: USAGE.windows.map((w, i) =>
+      i === index ? { ...w, ...change } : w,
+    ),
+  };
+}
+
+describe("SubscriptionPill rows", () => {
+  it("shows the server's rows in its order, each with its own tag, bar, number and band", () => {
+    // Enabling condition: the two rows are in different bands.
+    expect(bandColor(80)).not.toBe(bandColor(55));
+    expect(rowsOf(pill(USAGE))).toEqual([
+      { text: "5h80%", fill: "80%", color: bandColor(80) },
+      { text: "WK55%", fill: "55%", color: bandColor(55) },
+    ]);
   });
 
-  it("follows a pin to the pinned window's tag", () => {
-    const agentId = "pill-agent-pinned";
-    setUsagePin(agentId, "claude", { label: WEEKLY.label, index: 0 });
-    try {
-      const text = pill(USAGE, agentId).textContent ?? "";
-      expect({
-        tracked: text.includes(WEEKLY.shortLabel!),
-        other: text.includes(FIVE_HOUR.shortLabel!),
-      }).toEqual({ tracked: true, other: false });
-    } finally {
-      setUsagePin(agentId, "claude", null);
+  it("rounds the number only, and keeps an out-of-range reading on the bar", () => {
+    // 49.6 rounds into the next band, so a rounded color would differ.
+    expect(bandColor(49.6)).not.toBe(bandColor(50));
+    expect(rowsOf(pill(withWindow(1, { usedPercent: 49.6 })))[0]).toEqual({
+      text: "5h50%",
+      fill: "49.6%",
+      color: bandColor(49.6),
+    });
+    expect(rowsOf(pill(withWindow(1, { usedPercent: 130 })))[0]).toEqual({
+      text: "5h100%",
+      fill: "100%",
+      color: bandColor(100),
+    });
+  });
+
+  // A server from before the field sends no tag; a window of unknown length
+  // has none.
+  it("shows a row with no tag when the window has none", () => {
+    for (const shortLabel of [null, undefined])
+      expect(
+        rowsOf(pill(withWindow(1, { shortLabel }))).map((r) => r.text),
+      ).toEqual(["80%", "WK55%"]);
+  });
+
+  // The UI build goes live before the restart that sends shownIndexes.
+  it("shows the headline window alone when the server names no rows", () => {
+    const { shownIndexes: _none, ...older } = USAGE;
+    expect(rowsOf(pill(older)).map((r) => r.text)).toEqual(["5h80%"]);
+  });
+
+  it("shows two empty rows with no reading", () => {
+    const rows = rowsOf(pill(null));
+    expect(rows.map((r) => r.text)).toEqual(["5h?", "WK?"]);
+    for (const row of rows) {
+      expect(["0%", "0", "0px", null]).toContain(row.fill);
+      expect(row.color).toBe("var(--text-ghost)");
     }
   });
 
-  // No tag is the pill as it was before tags: the same text minus the tag,
-  // and the same accessible name with or without one.
-  it("shows no tag when the tracked window has a null or missing shortLabel", () => {
-    const tagged = pill(USAGE);
-    const taggedText = tagged.textContent ?? "";
-    const taggedName = tagged.getAttribute("aria-label");
-    const nullTag = pill(withTag(1, null));
-    // A server from before the field sends none (the UI build goes live
-    // before the restart that sends it).
-    const missing = pill(withTag(1, undefined));
+  it("names the shown windows, and no other, to a screen reader", () => {
+    const used = (label: string, percent: number) =>
+      EN.t("subscription.window.used", { label, percent });
+    const name =
+      pill(withWindow(1, { usedPercent: 130 })).getAttribute("aria-label") ??
+      "";
     expect({
-      enabled: taggedText.includes(FIVE_HOUR.shortLabel!),
-      nullText: nullTag.textContent,
-      missingText: missing.textContent,
-      nullName: nullTag.getAttribute("aria-label"),
-      missingName: missing.getAttribute("aria-label"),
-    }).toEqual({
-      enabled: true,
-      nullText: taggedText.replace(FIVE_HOUR.shortLabel!, ""),
-      missingText: taggedText.replace(FIVE_HOUR.shortLabel!, ""),
-      nullName: taggedName,
-      missingName: taggedName,
+      // The number of the row, not the raw reading.
+      fiveHour: name.includes(used(FIVE_HOUR.label, 100)),
+      opus: name.includes(used(OPUS.label, 55)),
+      weekly: name.includes(used(WEEKLY.label, 30)),
+    }).toEqual({ fiveHour: true, opus: true, weekly: false });
+  });
+});
+
+describe("SubscriptionPill popover", () => {
+  it("lists every window with nothing to choose, and dims the ones not on the pill", () => {
+    const button = pill(USAGE);
+    fireEvent.click(button);
+    const popover = document.getElementById(
+      button.getAttribute("aria-controls") ?? "",
+    )!;
+    expect(popover === null).toBe(false);
+    const lines = USAGE.windows.map((w) => {
+      const text = windowLine(EN, w, null);
+      const line = [...popover.querySelectorAll<HTMLElement>("*")].find(
+        (el) => el.textContent === text,
+      );
+      return { text, listed: !!line, color: line?.style.color ?? null };
     });
+    expect(lines.map((l) => l.listed)).toEqual([true, true, true]);
+    const [weekly, fiveHour, opus] = lines.map((l) => l.color);
+    expect(weekly).toBe("var(--text-dim)");
+    expect(fiveHour).not.toBe(weekly);
+    expect(opus).not.toBe(weekly);
+    expect(popover.getAttribute("role")).toBe("tooltip");
+    expect(popover.querySelectorAll("button").length).toBe(0);
   });
 });
 
@@ -104,7 +163,7 @@ describe("SubscriptionPill window tag", () => {
 // the popover and the hover title, and a structural hook for the office
 // shade. No line and no hook while the server has not said.
 describe("SubscriptionPill sign-in", () => {
-  const { t } = translatorFor("en");
+  const { t } = EN;
   const LINES = {
     individual: t("subscription.signIn.individual"),
     office: t("subscription.signIn.office"),
@@ -114,8 +173,6 @@ describe("SubscriptionPill sign-in", () => {
     const view = render(
       createElement(SubscriptionPill, {
         usage,
-        agentId: `pill-agent-${++agents}`,
-        provider: "claude",
         ...(signIn ? { signIn } : {}),
       }),
     );

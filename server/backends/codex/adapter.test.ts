@@ -5504,11 +5504,11 @@ describe("codex subscription usage", () => {
       [null, "Plan allowance", null],
     ] as const) {
       const w = windowOf({ windowDurationMins: minutes });
-      expect({ minutes, label: w.label, shortLabel: w.shortLabel }).toEqual({
-        minutes,
-        label,
-        shortLabel,
-      });
+      expect({
+        durationMins: w.durationMins,
+        label: w.label,
+        shortLabel: w.shortLabel,
+      }).toEqual({ durationMins: minutes, label, shortLabel });
     }
     // Codex sends seconds today (the reference script feeds it straight to
     // datetime.fromtimestamp) but the generated schema only promises a number.
@@ -5540,12 +5540,14 @@ describe("codex subscription usage", () => {
           {
             label: "Weekly",
             shortLabel: "WK",
+            durationMins: 10080,
             usedPercent: 34.5,
             resetsAtMs: null,
           },
           {
             label: "5-hour",
             shortLabel: "5h",
+            durationMins: 300,
             usedPercent: 80,
             resetsAtMs: null,
           },
@@ -5569,12 +5571,14 @@ describe("codex subscription usage", () => {
           {
             label: "Weekly",
             shortLabel: "WK",
+            durationMins: 10080,
             usedPercent: 100,
             resetsAtMs: null,
           },
           {
             label: "5-hour",
             shortLabel: "5h",
+            durationMins: 300,
             usedPercent: 0,
             resetsAtMs: null,
           },
@@ -5630,6 +5634,7 @@ describe("codex subscription usage", () => {
     expect(usage.windows[0]).toEqual({
       label: "Weekly",
       shortLabel: "WK",
+      durationMins: 10080,
       usedPercent: 34.5,
       resetsAtMs: null,
     });
@@ -5720,6 +5725,7 @@ describe("codex subscription usage", () => {
     expect(usage.windows[0]).toEqual({
       label: "Weekly",
       shortLabel: "WK",
+      durationMins: 10080,
       usedPercent: 41,
       resetsAtMs: 1785000000000,
     });
@@ -5866,6 +5872,7 @@ describe("codex subscription usage", () => {
       // Fresher number from the push, metadata from the older read.
       label: "Weekly",
       shortLabel: "WK",
+      durationMins: 10080,
       usedPercent: 55,
       resetsAtMs: 1785000000000,
     });
@@ -5926,6 +5933,7 @@ describe("codex subscription usage", () => {
     expect(usage.windows[0]).toEqual({
       label: "Weekly",
       shortLabel: "WK",
+      durationMins: 10080,
       usedPercent: 47,
       resetsAtMs: 1785000000000,
     });

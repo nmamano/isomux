@@ -40,43 +40,97 @@ import { usageAccountKey, usageKeyOnDirectory } from "./usage-account.ts";
 // gets it every time (task c7917a93).
 export const USAGE_REBROADCAST_MS = 5 * 60_000;
 
-// Which window the pill's NUMBER comes from: the one closest to its limit,
-// among the windows that limit the agent's model (a window with no
-// modelFamily limits every model). The alternative (always the weekly window)
-// can read green while a 5-hour or per-model window sits at 95%, which is
-// precisely the situation the pill exists to surface; another model's window
-// says nothing about this agent. Ties go to the earlier window in the
-// backend's display order, so the choice is stable across samples. When no
-// window applies, the pick is over all of them, so the pill keeps a number.
-// The popover still lists every window, and the pill's accessible name says
-// which one it's showing.
+// The windows that limit the agent's model: a window with no modelFamily
+// limits every model, and another model's window says nothing about this
+// agent. When none applies, all of them, so the pill keeps a number.
+function applicableWindows(
+  windows: SubscriptionWindowWire[],
+  modelFamily: string,
+): number[] {
+  const all = windows.map((_, i) => i);
+  const applies = all.filter((i) => {
+    const family = windows[i].modelFamily;
+    return family === undefined || family === modelFamily;
+  });
+  return applies.length > 0 ? applies : all;
+}
+
+// The most used of `among`. Ties go to the earlier window in the backend's
+// display order, so the choice is stable across samples.
+function mostUsed(
+  windows: SubscriptionWindowWire[],
+  among: number[],
+): number | undefined {
+  return among.reduce<number | undefined>(
+    (best, i) =>
+      best === undefined || windows[i].usedPercent > windows[best].usedPercent
+        ? i
+        : best,
+    undefined,
+  );
+}
+
+// The headline window: the one closest to its limit, among those that limit
+// the agent's model. Agents read it as primaryIndex.
 export function pickPrimaryWindow(
   windows: SubscriptionWindowWire[],
   modelFamily: string,
 ): number {
-  const argmax = (applies: (w: SubscriptionWindowWire) => boolean): number => {
-    let best = -1;
-    windows.forEach((w, i) => {
-      if (!applies(w)) return;
-      if (best < 0 || w.usedPercent > windows[best].usedPercent) best = i;
-    });
-    return best;
-  };
-  const best = argmax(
-    (w) => w.modelFamily === undefined || w.modelFamily === modelFamily,
-  );
-  return best >= 0
-    ? best
-    : Math.max(
-        0,
-        argmax(() => true),
-      );
+  return mostUsed(windows, applicableWindows(windows, modelFamily)) ?? 0;
 }
 
-// An account's reading before it is shown on an agent: the headline window
-// (primaryIndex) depends on the agent's model, so only the agent's copy has
-// one.
-type AccountSubscriptionWire = Omit<SubscriptionUsageWire, "primaryIndex">;
+// The pill's rows, top to bottom: the most used of the shortest windows, then
+// the most used of the longer ones, so a 5-hour window at 95% and a weekly one
+// are both on view. One row when every window that applies has the same length.
+// A window of unknown length counts as the shortest, as in the Codex adapter's
+// display order. The headline window is always one of the rows.
+export function pickShownWindows(
+  windows: SubscriptionWindowWire[],
+  modelFamily: string,
+): number[] {
+  const among = applicableWindows(windows, modelFamily);
+  const mins = (i: number) => windows[i].durationMins ?? 0;
+  const shortest = Math.min(...among.map(mins));
+  return [
+    mostUsed(
+      windows,
+      among.filter((i) => mins(i) === shortest),
+    ),
+    mostUsed(
+      windows,
+      among.filter((i) => mins(i) > shortest),
+    ),
+  ].filter((i) => i !== undefined);
+}
+
+// Both picks, for one agent's model.
+function pickWindows(
+  windows: SubscriptionWindowWire[],
+  modelFamily: string,
+): { primaryIndex: number; shownIndexes: number[] } {
+  return {
+    primaryIndex: pickPrimaryWindow(windows, modelFamily),
+    shownIndexes: pickShownWindows(windows, modelFamily),
+  };
+}
+
+function samePick(
+  a: Pick<SubscriptionUsageWire, "primaryIndex" | "shownIndexes">,
+  b: Pick<SubscriptionUsageWire, "primaryIndex" | "shownIndexes">,
+): boolean {
+  return (
+    a.primaryIndex === b.primaryIndex &&
+    a.shownIndexes?.join() === b.shownIndexes?.join()
+  );
+}
+
+// An account's reading before it is shown on an agent: the headline window and
+// the pill's rows depend on the agent's model, so only the agent's copy has
+// them.
+type AccountSubscriptionWire = Omit<
+  SubscriptionUsageWire,
+  "primaryIndex" | "shownIndexes"
+>;
 
 export interface UsageReadingsDeps {
   agents: Map<string, ManagedAgent>;
@@ -412,7 +466,7 @@ export function createUsageReadings(deps: UsageReadingsDeps) {
   // app-server already pushed, Claude throttles its control RPC internally.
 
   // Whether two readings differ in anything the pill or its popover DISPLAY
-  // (plan, which window leads, labels and tags, rounded percentages, reset times). Used
+  // (plan, which windows it shows, labels and tags, rounded percentages, reset times). Used
   // to skip dead agent_updated events on the high-frequency usage_update path.
   function displayedSubscriptionChanged(
     prev: SubscriptionUsageWire | null | undefined,
@@ -420,7 +474,7 @@ export function createUsageReadings(deps: UsageReadingsDeps) {
   ): boolean {
     if (!prev) return true;
     if (prev.plan !== next.plan) return true;
-    if (prev.primaryIndex !== next.primaryIndex) return true;
+    if (!samePick(prev, next)) return true;
     if (prev.windows.length !== next.windows.length) return true;
     return prev.windows.some((w, i) => {
       const n = next.windows[i];
@@ -592,10 +646,7 @@ export function createUsageReadings(deps: UsageReadingsDeps) {
     }
     const wire: SubscriptionUsageWire = {
       ...reading,
-      primaryIndex: pickPrimaryWindow(
-        reading.windows,
-        managed.info.modelFamily,
-      ),
+      ...pickWindows(reading.windows, managed.info.modelFamily),
     };
     const shouldBroadcast =
       always ||
@@ -605,16 +656,13 @@ export function createUsageReadings(deps: UsageReadingsDeps) {
   }
 
   // The agent's model changed (same engine, so the same account and reading):
-  // pick its headline window again. Broadcasts only when the pick moved.
+  // pick its windows again. Broadcasts only when a pick moved.
   function repickSubscriptionWindow(managed: ManagedAgent): void {
     const current = managed.subscriptionUsage;
     if (!current) return;
-    const primaryIndex = pickPrimaryWindow(
-      current.windows,
-      managed.info.modelFamily,
-    );
-    if (primaryIndex === current.primaryIndex) return;
-    managed.subscriptionUsage = { ...current, primaryIndex };
+    const pick = pickWindows(current.windows, managed.info.modelFamily);
+    if (samePick(pick, current)) return;
+    managed.subscriptionUsage = { ...current, ...pick };
     broadcastSubscriptionUsage(managed);
   }
 
@@ -744,6 +792,7 @@ export function createUsageReadings(deps: UsageReadingsDeps) {
     const windows: SubscriptionWindowWire[] = usage.windows.map((w) => ({
       label: w.label,
       shortLabel: w.shortLabel,
+      durationMins: w.durationMins,
       // Clamp again at the wire boundary: the adapters clamp too, but a
       // malformed reading must never paint a negative or overflowing gauge.
       usedPercent: Math.max(0, Math.min(100, w.usedPercent)),

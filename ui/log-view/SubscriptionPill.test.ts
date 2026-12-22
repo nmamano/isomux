@@ -4,7 +4,7 @@
 import { describe, it, expect } from "bun:test";
 import {
   formatTimeUntil,
-  resolveTrackedWindow,
+  shownWindows,
   windowLine,
 } from "./SubscriptionPill.tsx";
 import { translatorFor } from "../../shared/i18n/translate.ts";
@@ -89,81 +89,37 @@ describe("windowLine", () => {
   });
 });
 
-// Which limit the pill's number tracks: the server's "most constrained" pick
-// unless the viewer pinned one. A pin is a LABEL, so it survives windows being
-// reordered, and it degrades to auto when that window is no longer reported.
-describe("resolveTrackedWindow", () => {
-  const windows = [
-    { label: "Weekly", usedPercent: 30, resetsAtMs: null },
-    { label: "5-hour", usedPercent: 95, resetsAtMs: null },
-    { label: "Weekly (Opus)", usedPercent: 60, resetsAtMs: null },
-  ];
-
-  it("follows the server's pick when nothing is pinned", () => {
-    expect(resolveTrackedWindow(windows, 1, null)).toEqual({
-      index: 1,
-      pinned: false,
-    });
+// The pill's rows are the server's pick, in its order. A server from before
+// the field sends none, and then the headline window is the one row.
+describe("shownWindows", () => {
+  const usage = (primaryIndex: number, shownIndexes?: number[]) => ({
+    plan: null,
+    windows: [
+      { label: "Weekly", usedPercent: 30, resetsAtMs: null },
+      { label: "5-hour", usedPercent: 95, resetsAtMs: null },
+      { label: "Weekly (Opus)", usedPercent: 60, resetsAtMs: null },
+    ],
+    primaryIndex,
+    ...(shownIndexes ? { shownIndexes } : {}),
+    sampledAtMs: 0,
+    observedAtMs: 0,
   });
 
-  it("follows the pin over the server's pick", () => {
-    expect(
-      resolveTrackedWindow(windows, 1, { label: "Weekly", index: 0 }),
-    ).toEqual({ index: 0, pinned: true });
+  it("keeps the server's rows in the server's order", () => {
+    expect(shownWindows(usage(1, [1, 2]))).toEqual([1, 2]);
+    expect(shownWindows(usage(1, [2, 0]))).toEqual([2, 0]);
   });
 
-  it("finds the pinned window by label when the provider reorders them", () => {
-    const reordered = [windows[2], windows[0], windows[1]];
-    expect(
-      resolveTrackedWindow(reordered, 2, { label: "Weekly", index: 0 }),
-    ).toEqual({ index: 1, pinned: true });
+  it("drops a row that names no window", () => {
+    expect(shownWindows(usage(1, [1, 3]))).toEqual([1]);
+    expect(shownWindows(usage(1, [-1, 2]))).toEqual([2]);
   });
 
-  it("tells same-labelled rows apart by the index that was clicked", () => {
-    // Labels are not unique: two Codex windows of equal duration render
-    // identically, and a server-supplied model_scoped name can collide with a
-    // fixed one. A label-only lookup would snap back to the first row.
-    const dupes = [
-      { label: "Weekly", usedPercent: 10, resetsAtMs: null },
-      { label: "Weekly", usedPercent: 90, resetsAtMs: null },
-    ];
-    expect(
-      resolveTrackedWindow(dupes, 1, { label: "Weekly", index: 1 }),
-    ).toEqual({ index: 1, pinned: true });
-    expect(
-      resolveTrackedWindow(dupes, 1, { label: "Weekly", index: 0 }),
-    ).toEqual({ index: 0, pinned: true });
-  });
-
-  it("falls back to auto when duplicate labels make the pin ambiguous", () => {
-    // The stored slot no longer holds that label AND the label appears more
-    // than once, so which row was meant is unknowable. Showing the most
-    // constrained window is always defensible; silently tracking the wrong
-    // limit while reporting "pinned" is not.
-    const dupes = [
-      { label: "Plan allowance", usedPercent: 10, resetsAtMs: null },
-      { label: "Plan allowance", usedPercent: 90, resetsAtMs: null },
-      { label: "5-hour", usedPercent: 50, resetsAtMs: null },
-    ];
-    expect(
-      resolveTrackedWindow(dupes, 1, { label: "Plan allowance", index: 5 }),
-    ).toEqual({ index: 1, pinned: false });
-  });
-
-  it("falls back to auto when the pinned window is gone (e.g. plan change)", () => {
-    expect(
-      resolveTrackedWindow(windows, 1, { label: "Weekly (Sonnet)", index: 3 }),
-    ).toEqual({ index: 1, pinned: false });
-  });
-
-  it("clamps an out-of-range server index instead of pointing at nothing", () => {
-    expect(resolveTrackedWindow(windows, 7, null)).toEqual({
-      index: 0,
-      pinned: false,
-    });
-    expect(resolveTrackedWindow(windows, -1, null)).toEqual({
-      index: 0,
-      pinned: false,
-    });
+  it("falls back to the headline window, then to the first one", () => {
+    expect(shownWindows(usage(1))).toEqual([1]);
+    expect(shownWindows(usage(1, []))).toEqual([1]);
+    expect(shownWindows(usage(1, [7]))).toEqual([1]);
+    expect(shownWindows(usage(7))).toEqual([0]);
+    expect(shownWindows(usage(-1))).toEqual([0]);
   });
 });

@@ -471,6 +471,7 @@ describe("wrapV1Query", () => {
           {
             label: "Weekly",
             shortLabel: "WK",
+            durationMins: 10080,
             usedPercent: 10,
             resetsAtMs: null,
           },
@@ -587,6 +588,7 @@ describe("wrapV1Query", () => {
           {
             label: "Weekly",
             shortLabel: "WK",
+            durationMins: 10080,
             usedPercent: 8,
             resetsAtMs: null,
           },
@@ -673,18 +675,21 @@ describe("normalizeClaudeSubscriptionUsage", () => {
       {
         label: "Weekly",
         shortLabel: "WK",
+        durationMins: 10080,
         usedPercent: 9.75,
         resetsAtMs: null,
       },
       {
         label: "5-hour",
         shortLabel: "5h",
+        durationMins: 300,
         usedPercent: 80,
         resetsAtMs: Date.parse("2026-07-31T20:00:00Z"),
       },
       {
         label: "Weekly (Opus)",
         shortLabel: "WK",
+        durationMins: 10080,
         usedPercent: 51,
         resetsAtMs: null,
         modelFamily: "opus",
@@ -692,9 +697,6 @@ describe("normalizeClaudeSubscriptionUsage", () => {
     ]);
   });
 
-  // These labels are wire identity, not only copy: the pill stores a pin's
-  // label in localStorage and uses it to resolve that pin after reordering.
-  // A label edit silently drops an existing pin back to Auto.
   it("includes the server's per-model weekly windows, which also gate a session", () => {
     const out = usageOf({
       rate_limits_available: true,
@@ -710,10 +712,17 @@ describe("normalizeClaudeSubscriptionUsage", () => {
       },
     });
     expect(out.windows).toEqual([
-      { label: "Weekly", shortLabel: "WK", usedPercent: 20, resetsAtMs: null },
+      {
+        label: "Weekly",
+        shortLabel: "WK",
+        durationMins: 10080,
+        usedPercent: 20,
+        resetsAtMs: null,
+      },
       {
         label: "Weekly (Fable)",
         shortLabel: "WK",
+        durationMins: 10080,
         usedPercent: 88,
         resetsAtMs: null,
         modelFamily: "fable",
@@ -778,13 +787,21 @@ describe("normalizeClaudeSubscriptionUsage", () => {
         {
           label: "Weekly",
           shortLabel: "WK",
+          durationMins: 10080,
           usedPercent: 16,
           resetsAtMs: null,
         },
-        { label: "5-hour", shortLabel: "5h", usedPercent: 8, resetsAtMs: null },
+        {
+          label: "5-hour",
+          shortLabel: "5h",
+          durationMins: 300,
+          usedPercent: 8,
+          resetsAtMs: null,
+        },
         {
           label: "Weekly (Fable)",
           shortLabel: "WK",
+          durationMins: 10080,
           usedPercent: 64,
           resetsAtMs: Date.parse("2026-09-19T19:00:00Z"),
           modelFamily: "fable",
@@ -820,6 +837,7 @@ describe("normalizeClaudeSubscriptionUsage", () => {
       {
         label: "Weekly (Fable)",
         shortLabel: "WK",
+        durationMins: 10080,
         usedPercent: 43,
         resetsAtMs: null,
         modelFamily: "fable",
@@ -827,6 +845,7 @@ describe("normalizeClaudeSubscriptionUsage", () => {
       {
         label: "Weekly (Sonnet)",
         shortLabel: "WK",
+        durationMins: 10080,
         usedPercent: 12,
         resetsAtMs: null,
         modelFamily: "sonnet",
@@ -834,7 +853,7 @@ describe("normalizeClaudeSubscriptionUsage", () => {
     ]);
   });
 
-  // The pill shows shortLabel beside its ring. Nil's call at sign-off: every
+  // The pill shows shortLabel beside its bar. Nil's call at sign-off: every
   // weekly window is tagged WK, with no model letter; the popover label
   // still names the model.
   it("tags a per-model weekly window WK, whatever its source", () => {
@@ -887,6 +906,7 @@ describe("normalizeClaudeSubscriptionUsage", () => {
       {
         label: "Weekly (Fable)",
         shortLabel: "WK",
+        durationMins: 10080,
         usedPercent: 64,
         resetsAtMs: null,
         modelFamily: "fable",
@@ -948,8 +968,20 @@ describe("normalizeClaudeSubscriptionUsage", () => {
       },
     });
     expect(out.windows).toEqual([
-      { label: "Weekly", shortLabel: "WK", usedPercent: 100, resetsAtMs: null },
-      { label: "5-hour", shortLabel: "5h", usedPercent: 0, resetsAtMs: null },
+      {
+        label: "Weekly",
+        shortLabel: "WK",
+        durationMins: 10080,
+        usedPercent: 100,
+        resetsAtMs: null,
+      },
+      {
+        label: "5-hour",
+        shortLabel: "5h",
+        durationMins: 300,
+        usedPercent: 0,
+        resetsAtMs: null,
+      },
     ]);
     // With no seven_day and no plan, whatever is reported stays.
     const partial = usageOf({
@@ -958,7 +990,13 @@ describe("normalizeClaudeSubscriptionUsage", () => {
     });
     expect(partial.plan).toBeNull();
     expect(partial.windows).toEqual([
-      { label: "5-hour", shortLabel: "5h", usedPercent: 40, resetsAtMs: null },
+      {
+        label: "5-hour",
+        shortLabel: "5h",
+        durationMins: 300,
+        usedPercent: 40,
+        resetsAtMs: null,
+      },
     ]);
   });
 });

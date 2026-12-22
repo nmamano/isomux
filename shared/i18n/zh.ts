@@ -3173,14 +3173,10 @@ export const zh: Catalog = {
   "subscription.signIn.office": "使用办公室通用登录。",
   "subscription.apiKey.individual": "使用其成员的 API 密钥。",
   "subscription.apiKey.office": "使用办公室通用的 API 密钥。",
-  "subscription.chooserHint": "数字所跟踪的限额：",
-  "subscription.autoChoice": "自动（最受限制的限额）",
   "subscription.unknown":
     "尚未报告套餐用量。智能体完成一轮回复后会更新；没有套餐限额的会话（API 密钥、Bedrock、Vertex）不会报告此用量。",
   "subscription.readingAge": "读数获取于 {age} 前。",
-  "subscription.ariaTracked": "{label} 套餐额度已用 {used}%。点击查看详情。",
-  "subscription.ariaTrackedPinned":
-    "{label} 套餐额度已用 {used}%，已固定。点击查看详情。",
+  "subscription.ariaWindows": "套餐额度：{windows}。点击查看详情。",
   "subscription.ariaUnknown": "尚未报告套餐用量。点击查看详情。",
   "subscription.window.used": "{label}：已用 {percent}%",
   "subscription.window.usedResets": "{label}：已用 {percent}%，于 {at} 重置",

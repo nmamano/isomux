@@ -3568,15 +3568,11 @@ Cosas que puedes hacer por él:
   "subscription.signIn.office": "Usa la sesión de toda la oficina.",
   "subscription.apiKey.individual": "Usa la clave de API de su miembro.",
   "subscription.apiKey.office": "Usa la clave de API de toda la oficina.",
-  "subscription.chooserHint": "Qué límite sigue el número:",
-  "subscription.autoChoice": "Automático (el más ajustado)",
   "subscription.unknown":
     "El uso del plan todavía no se ha informado. Se actualiza cuando el agente termina un turno - las sesiones sin límites de plan (clave de API, Bedrock, Vertex) no informan de ninguno.",
   "subscription.readingAge": "Lectura tomada hace {age}.",
-  "subscription.ariaTracked":
-    "Cupo del plan {label}: usado un {used}%. Toca para ver los detalles.",
-  "subscription.ariaTrackedPinned":
-    "Cupo del plan {label}: usado un {used}%, fijado. Toca para ver los detalles.",
+  "subscription.ariaWindows":
+    "Cupo del plan - {windows}. Toca para ver los detalles.",
   "subscription.ariaUnknown":
     "El uso del plan todavía no se ha informado. Toca para ver los detalles.",
   "subscription.window.used": "{label}: usado un {percent}%",

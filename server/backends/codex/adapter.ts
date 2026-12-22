@@ -688,7 +688,7 @@ const MINUTES_PER_WEEK = MINUTES_PER_DAY * 7;
 // Human label for a rate-limit window, derived from its duration. Codex names
 // its windows "primary"/"secondary", and which of the two is the weekly one
 // has moved across codex versions - the duration is the stable fact, so the
-// label (and the pick of which window the pill shows) comes from it.
+// label (and the pick of which windows the pill shows) comes from it.
 function codexWindowLabel(minutes: number | null): string {
   if (typeof minutes !== "number" || !Number.isFinite(minutes) || minutes <= 0)
     return "Plan allowance";
@@ -859,10 +859,9 @@ const CODEX_PLAN_DISPLAY_NAMES: Record<PlanType, string> = {
 
 // RateLimitSnapshot -> isomux's backend-agnostic reading. Exported for tests.
 // Windows come back in DISPLAY order, longest first (the plan-shaped one
-// leads); which of them the pill's number comes from is the orchestrator's
-// call, not this function's. Clamping happens here, at the wire boundary.
-// "unavailable" means the app-server answered with a snapshot that has no
-// usable window - authoritative enough to clear the pill.
+// leads); which of them the pill shows is the orchestrator's call. Clamping
+// happens here, at the wire boundary. "unavailable" means the app-server
+// answered with no usable window - authoritative enough to clear the pill.
 export function normalizeCodexSubscriptionUsage(
   snapshot: RateLimitSnapshot | null | undefined,
 ): SubscriptionUsageResult {
@@ -882,6 +881,7 @@ export function normalizeCodexSubscriptionUsage(
       window: {
         label: codexWindowLabel(minutes || null),
         shortLabel: codexWindowShortLabel(minutes || null),
+        durationMins: minutes || null,
         usedPercent: Math.max(0, Math.min(100, w.usedPercent)),
         resetsAtMs: codexResetsAtMs(w.resetsAt),
       },

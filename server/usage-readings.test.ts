@@ -4,7 +4,7 @@
 // that family; a window with no modelFamily limits every model.
 
 import { describe, it, expect } from "bun:test";
-import { pickPrimaryWindow } from "./usage-readings.ts";
+import { pickPrimaryWindow, pickShownWindows } from "./usage-readings.ts";
 import type { SubscriptionWindowWire } from "../shared/types.ts";
 
 function win(
@@ -48,5 +48,105 @@ describe("pickPrimaryWindow", () => {
     // Degenerate: every window is for another model.
     const others = [win(30, "fable"), win(70, "sonnet")];
     expect(pickPrimaryWindow(others, "opus")).toBe(1);
+  });
+});
+
+// pickShownWindows (task 17ac8da6): the pill's rows, top to bottom. The most
+// used window of the shortest length, then the most used of the longer ones,
+// among the windows that limit the agent's model.
+describe("pickShownWindows", () => {
+  const HOURS_5 = 300;
+  const WEEK = 7 * 24 * 60;
+  const MONTH = 30 * 24 * 60;
+  const sized = (
+    durationMins: number | null | undefined,
+    usedPercent: number,
+    modelFamily?: string,
+  ): SubscriptionWindowWire => ({
+    ...win(usedPercent, modelFamily),
+    durationMins,
+  });
+
+  // Claude's display order: the 5-hour window is second.
+  const claude = [
+    sized(WEEK, 20),
+    sized(HOURS_5, 10),
+    sized(WEEK, 88, "fable"),
+    sized(WEEK, 30, "opus"),
+  ];
+  const cases: [string, SubscriptionWindowWire[], string, number[]][] = [
+    ["the agent's own weekly limit when it leads", claude, "opus", [1, 3]],
+    ["another model's own weekly limit", claude, "fable", [1, 2]],
+    [
+      "the account's weekly limit with no model limit",
+      claude,
+      "sonnet",
+      [1, 0],
+    ],
+    [
+      "the account's weekly limit when it beats the model's",
+      [sized(WEEK, 60), sized(HOURS_5, 90), sized(WEEK, 30, "opus")],
+      "opus",
+      [1, 0],
+    ],
+    ["one row for one window", [sized(WEEK, 40)], "gpt-6.1-sol", [0]],
+    [
+      "one row, the most used, when all have one length",
+      [sized(WEEK, 40), sized(WEEK, 60, "opus")],
+      "opus",
+      [1],
+    ],
+    [
+      "one row when the only other length is another model's",
+      [sized(WEEK, 40), sized(HOURS_5, 90, "fable")],
+      "opus",
+      [0],
+    ],
+    [
+      "the most used of several longer lengths",
+      [sized(MONTH, 55), sized(WEEK, 20), sized(HOURS_5, 10)],
+      "gpt-6.1-sol",
+      [2, 0],
+    ],
+    [
+      "the earlier window on a tie, in both rows",
+      [
+        sized(WEEK, 40),
+        sized(WEEK, 40, "opus"),
+        sized(HOURS_5, 40),
+        sized(HOURS_5, 40),
+      ],
+      "opus",
+      [2, 0],
+    ],
+    [
+      "a window of unknown length as the short one",
+      [sized(WEEK, 70), sized(null, 5)],
+      "gpt-6.1-sol",
+      [1, 0],
+    ],
+    [
+      "one row for two windows of unknown length",
+      [sized(null, 5), sized(undefined, 9)],
+      "gpt-6.1-sol",
+      [1],
+    ],
+    [
+      "every window when none limits the model",
+      [sized(WEEK, 30, "fable"), sized(HOURS_5, 70, "sonnet")],
+      "opus",
+      [1, 0],
+    ],
+  ];
+  for (const [name, windows, modelFamily, rows] of cases) {
+    it(`shows ${name}`, () => {
+      expect(pickShownWindows(windows, modelFamily)).toEqual(rows);
+      // The headline window is always on the pill.
+      expect(rows).toContain(pickPrimaryWindow(windows, modelFamily));
+    });
+  }
+
+  it("shows no row without a window", () => {
+    expect(pickShownWindows([], "opus")).toEqual([]);
   });
 });

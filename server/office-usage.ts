@@ -407,6 +407,7 @@ function accountProbe(probe: OfficeUsageProbe): AccountUsageProbe {
                 {
                   label: "Weekly",
                   shortLabel: "WK",
+                  durationMins: 7 * 24 * 60,
                   usedPercent: weekly.usedPercent,
                   resetsAtMs: weekly.resetsAtMs,
                 },

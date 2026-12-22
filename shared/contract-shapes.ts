@@ -525,11 +525,13 @@ export type AgentSubscriptionUsageResp = {
       windows: Array<{
         label: string;
         shortLabel?: string | null;
+        durationMins?: number | null;
         usedPercent: number;
         resetsAtMs: number | null;
         modelFamily?: string;
       }>;
       primaryIndex: number;
+      shownIndexes?: number[];
       sampledAtMs: number;
       observedAtMs: number;
       ageMs: number;
@@ -541,11 +543,13 @@ export type AgentSubscriptionUsageResp = {
       windows: Array<{
         label: string;
         shortLabel?: string | null;
+        durationMins?: number | null;
         usedPercent: number;
         resetsAtMs: number | null;
         modelFamily?: string;
       }>;
       primaryIndex: number;
+      shownIndexes?: number[];
       sampledAtMs: number;
       observedAtMs: number;
       ageMs: number;

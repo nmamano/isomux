@@ -17,28 +17,37 @@ import type {
 // number. seven_day_oauth_apps is one such window; it meters third-party OAuth
 // apps rather than this session.
 // extra_usage (overage credits) is a different currency and stays out too.
-// `short` is the tag the pill shows beside its ring. Every weekly window,
+// `short` is the tag the pill shows beside its bar. Every weekly window,
 // per-model ones included, is "WK": the popover names the model.
 const WEEKLY_SHORT_LABEL = "WK";
+const WEEKLY_MINS = 7 * 24 * 60;
 const CLAUDE_RATE_LIMIT_WINDOWS: {
   key: string;
   label: string;
   short: string;
+  mins: number;
   // The model family the window limits; absent for an account window.
   family?: ModelFamily;
 }[] = [
-  { key: "seven_day", label: "Weekly", short: WEEKLY_SHORT_LABEL },
-  { key: "five_hour", label: "5-hour", short: "5h" },
+  {
+    key: "seven_day",
+    label: "Weekly",
+    short: WEEKLY_SHORT_LABEL,
+    mins: WEEKLY_MINS,
+  },
+  { key: "five_hour", label: "5-hour", short: "5h", mins: 5 * 60 },
   {
     key: "seven_day_opus",
     label: "Weekly (Opus)",
     short: WEEKLY_SHORT_LABEL,
+    mins: WEEKLY_MINS,
     family: "opus",
   },
   {
     key: "seven_day_sonnet",
     label: "Weekly (Sonnet)",
     short: WEEKLY_SHORT_LABEL,
+    mins: WEEKLY_MINS,
     family: "sonnet",
   },
 ];
@@ -78,6 +87,7 @@ function claudeWindow(
   raw: unknown,
   label: string,
   shortLabel: string,
+  durationMins: number,
   modelFamily?: string,
 ): SubscriptionUsageWindow | null {
   if (!raw || typeof raw !== "object") return null;
@@ -90,6 +100,7 @@ function claudeWindow(
   return {
     label,
     shortLabel,
+    durationMins,
     usedPercent: Math.max(0, Math.min(100, utilization)),
     resetsAtMs: parseResetsAt(resets_at),
     ...(modelFamily === undefined ? {} : { modelFamily }),
@@ -131,13 +142,13 @@ export function normalizeClaudeSubscriptionUsage(
   if (!limits || typeof limits !== "object") return { kind: "unavailable" };
   const byKey = limits as Record<string, unknown>;
   const windows: SubscriptionUsageWindow[] = [];
-  for (const { key, label, short, family } of CLAUDE_RATE_LIMIT_WINDOWS) {
-    const win = claudeWindow(byKey[key], label, short, family);
+  for (const { key, label, short, mins, family } of CLAUDE_RATE_LIMIT_WINDOWS) {
+    const win = claudeWindow(byKey[key], label, short, mins, family);
     if (win) windows.push(win);
   }
   // Per-model weekly windows the server sends as a list. Additive and
   // server-labelled ("Fable"). Each limits only its own model, so it carries
-  // that model's family: the pill's number comes from the window closest to
+  // that model's family: the pill's rows come from the windows closest to
   // its limit among those that apply to the agent's model.
   const modelScopedNames = new Set<string>();
   if (Array.isArray(byKey.model_scoped)) {
@@ -148,6 +159,7 @@ export function normalizeClaudeSubscriptionUsage(
         entry,
         `Weekly (${name})`,
         WEEKLY_SHORT_LABEL,
+        WEEKLY_MINS,
         claudeWindowFamily(name),
       );
       if (!win) continue;
@@ -185,6 +197,7 @@ export function normalizeClaudeSubscriptionUsage(
         { utilization: row.percent, resets_at: row.resets_at },
         `Weekly (${name})`,
         WEEKLY_SHORT_LABEL,
+        WEEKLY_MINS,
         claudeWindowFamily(name),
       );
       if (!win) continue;

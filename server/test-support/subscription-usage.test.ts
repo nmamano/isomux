@@ -78,6 +78,7 @@ function reading(
   extraWindows: {
     label: string;
     shortLabel?: string | null;
+    durationMins?: number | null;
     usedPercent: number;
   }[] = [],
   shortLabel: string | null = "WK",
@@ -87,9 +88,16 @@ function reading(
     usage: {
       plan,
       windows: [
-        { label: "Weekly", shortLabel, usedPercent, resetsAtMs: 1785000000000 },
+        {
+          label: "Weekly",
+          shortLabel,
+          durationMins: 10080,
+          usedPercent,
+          resetsAtMs: 1785000000000,
+        },
         ...extraWindows.map((w) => ({
           shortLabel: null,
+          durationMins: null,
           ...w,
           resetsAtMs: null,
         })),
@@ -237,6 +245,7 @@ describe("subscription usage", () => {
       {
         label: "Weekly",
         shortLabel: "WK",
+        durationMins: 10080,
         usedPercent: 100,
         resetsAtMs: 1785000000000,
       },
@@ -252,8 +261,8 @@ describe("subscription usage", () => {
       session: {
         subscriptionUsage: async () =>
           reading(30, "max", [
-            { label: "5-hour", usedPercent: 95 },
-            { label: "Weekly (Opus)", usedPercent: 60 },
+            { label: "5-hour", durationMins: 300, usedPercent: 95 },
+            { label: "Weekly (Opus)", durationMins: 10080, usedPercent: 60 },
           ]),
         onSend: (_t, _a, s) => s.completeTurn({ text: "ok" }),
       },
@@ -273,6 +282,8 @@ describe("subscription usage", () => {
       "Weekly (Opus)",
     ]);
     expect(usage.primaryIndex).toBe(1);
+    // The pill's rows: the short window, then the more used weekly one.
+    expect(usage.shownIndexes).toEqual([1, 2]);
   });
 
   it("keeps the previous reading when a later sample says 'unknown'", async () => {
@@ -1259,7 +1270,8 @@ describe("subscription usage headline window follows the agent's model", () => {
   // Fable agent -> 2. The old account-wide argmax gives 2 to every agent.
   const OPUS = 3;
   const FABLE = 2;
-  function perModelReading(): SubscriptionUsageResult {
+  const FIVE_HOUR = 1;
+  function perModelReading(fiveHourUsed = 10): SubscriptionUsageResult {
     return {
       kind: "usage",
       usage: {
@@ -1268,18 +1280,21 @@ describe("subscription usage headline window follows the agent's model", () => {
           {
             label: "Weekly",
             shortLabel: "WK",
+            durationMins: 10080,
             usedPercent: 20,
             resetsAtMs: null,
           },
           {
             label: "5-hour",
             shortLabel: "5h",
-            usedPercent: 10,
+            durationMins: 300,
+            usedPercent: fiveHourUsed,
             resetsAtMs: null,
           },
           {
             label: "Weekly (Fable)",
             shortLabel: "WK",
+            durationMins: 10080,
             usedPercent: 88,
             resetsAtMs: null,
             modelFamily: "fable",
@@ -1287,6 +1302,7 @@ describe("subscription usage headline window follows the agent's model", () => {
           {
             label: "Weekly (Opus)",
             shortLabel: "WK",
+            durationMins: 10080,
             usedPercent: 30,
             resetsAtMs: null,
             modelFamily: "opus",
@@ -1298,12 +1314,17 @@ describe("subscription usage headline window follows the agent's model", () => {
 
   // The first read answers the reading; every later read learns nothing, so
   // a headline change after it can only come from a re-pick.
-  function oneReadingBackend(): { fake: FakeBackend; reads: () => number } {
+  function oneReadingBackend(fiveHourUsed?: number): {
+    fake: FakeBackend;
+    reads: () => number;
+  } {
     let reads = 0;
     const fake = new FakeBackend({
       session: {
         subscriptionUsage: async () =>
-          ++reads === 1 ? perModelReading() : { kind: "unknown" as const },
+          ++reads === 1
+            ? perModelReading(fiveHourUsed)
+            : { kind: "unknown" as const },
         onSend: (_t, _a, s) => s.completeTurn({ text: "ok" }),
       },
     });
@@ -1323,6 +1344,22 @@ describe("subscription usage headline window follows the agent's model", () => {
       if (usage) index = usage.primaryIndex;
     }
     return index;
+  }
+
+  // The pill's rows in the last subscriptionUsage broadcast for one agent.
+  function lastBroadcastRows(
+    events: Event[],
+    id: string,
+  ): number[] | undefined {
+    let rows: number[] | undefined;
+    for (const e of events) {
+      if (e.type !== "agent_updated" || e.agentId !== id) continue;
+      const usage = (
+        e.changes as { subscriptionUsage?: { shownIndexes?: number[] } }
+      )?.subscriptionUsage;
+      if (usage) rows = usage.shownIndexes;
+    }
+    return rows;
   }
 
   const primary = (
@@ -1361,15 +1398,20 @@ describe("subscription usage headline window follows the agent's model", () => {
     expect(primary(mgr, fable.id)).toBe(FABLE);
     expect(lastBroadcastIndex(events, opus.id)).toBe(OPUS);
     expect(lastBroadcastIndex(events, fable.id)).toBe(FABLE);
+    // So do the pill's rows: 5-hour, then the agent's own weekly limit.
+    expect(lastBroadcastRows(events, opus.id)).toEqual([FIVE_HOUR, OPUS]);
+    expect(lastBroadcastRows(events, fable.id)).toEqual([FIVE_HOUR, FABLE]);
     // The self-check gives each agent its own pick too: cached for the agent
     // with no session, after a (learns-nothing) refresh for the other.
     expect(await mgr.getAgentSubscriptionUsage(fable.id)).toMatchObject({
       available: true,
       primaryIndex: FABLE,
+      shownIndexes: [FIVE_HOUR, FABLE],
     });
     expect(await mgr.getAgentSubscriptionUsage(opus.id)).toMatchObject({
       available: true,
       primaryIndex: OPUS,
+      shownIndexes: [FIVE_HOUR, OPUS],
     });
   });
 
@@ -1398,6 +1440,28 @@ describe("subscription usage headline window follows the agent's model", () => {
         .getAgent(info.id)!
         .subscriptionUsage!.windows.map((w) => w.usedPercent),
     ).toEqual([20, 10, 88, 30]);
+  });
+
+  // The 5-hour window leads for both models, so only the weekly row moves.
+  it("moves the pill's weekly row when the model changes and the headline does not", async () => {
+    const claudeHome = wireClaudeHome();
+    const events: Event[] = [];
+    const b = oneReadingBackend(95);
+    const mgr = makeManager(b.fake, (e) => events.push(e));
+    const info = await spawn(mgr, "claude", "opus");
+    await runTurn(mgr, info.id, "take a reading");
+    await waitUntil(() => primary(mgr, info.id) !== undefined, "reading");
+    expect(primary(mgr, info.id)).toBe(FIVE_HOUR);
+    expect(lastBroadcastRows(events, info.id)).toEqual([FIVE_HOUR, OPUS]);
+
+    seedClaudeFile(
+      claudeHome,
+      mgr.getAgent(info.id)!.cwd,
+      mgr.getCurrentSessionId(info.id)!,
+    );
+    await mgr.editAgent(info.id, { modelFamily: "fable" });
+    expect(primary(mgr, info.id)).toBe(FIVE_HOUR);
+    expect(lastBroadcastRows(events, info.id)).toEqual([FIVE_HOUR, FABLE]);
   });
 
   it("picks again when a same-engine resume takes the session's model", async () => {

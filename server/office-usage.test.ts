@@ -990,6 +990,7 @@ const usageReading = (weeklyUsed: number): AccountReading => ({
     {
       label: "Weekly",
       shortLabel: "WK",
+      durationMins: 10080,
       usedPercent: weeklyUsed,
       resetsAtMs: NOW + 2 * DAY_MS,
     },

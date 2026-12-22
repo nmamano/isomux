@@ -2518,14 +2518,9 @@ export function LogView({
           >
             {showAgentSubscriptionUsageIndicator(agent.agentType) && (
               <SubscriptionPill
-                // Remount on agent/engine change so the pinned-limit state is
-                // re-read for the new identity instead of being synced.
-                key={`${agent.id}:${agent.agentType}`}
                 usage={agent.subscriptionUsage}
                 signIn={agent.signIn}
                 auth={agent.auth}
-                agentId={agent.id}
-                provider={agent.agentType}
               />
             )}
             <ContextBattery usage={agent.contextUsage} />
@@ -2665,12 +2660,9 @@ export function LogView({
                   />
                   {showAgentSubscriptionUsageIndicator(agent.agentType) && (
                     <SubscriptionPill
-                      key={`${agent.id}:${agent.agentType}`}
                       usage={agent.subscriptionUsage}
                       signIn={agent.signIn}
                       auth={agent.auth}
-                      agentId={agent.id}
-                      provider={agent.agentType}
                       isMobile
                     />
                   )}

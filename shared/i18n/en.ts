@@ -3448,15 +3448,10 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "subscription.signIn.office": "Runs on the office sign-in.",
   "subscription.apiKey.individual": "Runs on its member's API key.",
   "subscription.apiKey.office": "Runs on the office API key.",
-  "subscription.chooserHint": "Which limit the number tracks:",
-  "subscription.autoChoice": "Auto (most constrained)",
   "subscription.unknown":
     "Plan usage not reported yet. It updates when the agent finishes a turn - sessions without plan limits (API key, Bedrock, Vertex) never report one.",
   "subscription.readingAge": "Reading taken {age} ago.",
-  "subscription.ariaTracked":
-    "{label} plan allowance {used}% used. Tap for details.",
-  "subscription.ariaTrackedPinned":
-    "{label} plan allowance {used}% used, pinned. Tap for details.",
+  "subscription.ariaWindows": "Plan allowance - {windows}. Tap for details.",
   "subscription.ariaUnknown": "Plan usage not reported yet. Tap for details.",
   "subscription.window.used": "{label}: {percent}% used",
   "subscription.window.usedResets": "{label}: {percent}% used - resets {at}",

@@ -47,11 +47,13 @@ type SubscriptionSelfCheck = {
   windows: {
     label: string;
     shortLabel?: string | null;
+    durationMins?: number | null;
     usedPercent: number;
     resetsAtMs: number | null;
     observedAtMs: number | null;
   }[];
   primaryIndex: number | null;
+  shownIndexes?: number[];
 };
 ```
 
@@ -69,11 +71,13 @@ type SubscriptionSelfCheck = {
 | `windows` | Existing provider normalization, with receipt metadata | All usable windows for the selected allowance, in adapter display order. Empty only when unavailable. No fabricated weekly row. See the scope question below. |
 | `windows[].label` | Claude fixed/model-scoped label; Codex duration-derived label | Same labels as the current adapter. Track retained duration metadata so a sparse update cannot make the label appear newly observed. |
 | `windows[].shortLabel` | Claude fixed/model-scoped tag; Codex duration-derived tag | The pill's tag (`WK`, `5h`). Null for a Codex window of unknown duration; missing from a server older than the field. |
+| `windows[].durationMins` | Claude: fixed per window; Codex: `windowDurationMins` | The window's length in minutes. Null for a Codex window of unknown duration. |
 | `windows[].usedPercent` | Provider percentage | Finite, clamped to 0–100 at the adapter and wire boundary. This is usage, not remaining allowance or a token count. |
 | `windows[].resetsAtMs` | Provider reset time converted to epoch milliseconds | Null if absent or invalid. Do not infer a reset from the window duration or polling time. |
 | `windows[].observedAtMs` | Adapter field provenance | Oldest receipt time among that window's percentage, label metadata and non-null reset. Null if any contributing field lacks provenance. |
 | `windows[].modelFamily` | Claude per-model windows | The model family the window limits (`fable`, `opus`). Absent on a window that limits every model. |
 | `primaryIndex` | Existing `pickPrimaryWindow` | Index of the most-used window among those that apply to the agent's `modelFamily`, not a filter on returned windows; null without a sample. |
+| `shownIndexes` | `pickShownWindows` | The pill's rows, top to bottom: the most-used of the shortest windows that apply to the agent's `modelFamily`, then the most-used of the longer ones. One entry when they all have the same length. |
 
 Without a valid sample, `delivery` is `none`, all sample timestamps, age, plan
 and primary index are null, and windows is empty. Do not return prior-account

@@ -3564,15 +3564,11 @@ Coses que pots fer per ell:
   "subscription.signIn.office": "Fa servir la sessió de tota l'oficina.",
   "subscription.apiKey.individual": "Fa servir la clau d'API del seu membre.",
   "subscription.apiKey.office": "Fa servir la clau d'API de tota l'oficina.",
-  "subscription.chooserHint": "Quin límit segueix el número:",
-  "subscription.autoChoice": "Automàtic (el més ajustat)",
   "subscription.unknown":
     "L'ús del pla encara no s'ha informat. S'actualitza quan l'agent acaba un torn - les sessions sense límits de pla (clau d'API, Bedrock, Vertex) no n'informen de cap.",
   "subscription.readingAge": "Lectura presa fa {age}.",
-  "subscription.ariaTracked":
-    "Quota del pla {label}: usat un {used}%. Toca per veure'n els detalls.",
-  "subscription.ariaTrackedPinned":
-    "Quota del pla {label}: usat un {used}%, fixat. Toca per veure'n els detalls.",
+  "subscription.ariaWindows":
+    "Quota del pla - {windows}. Toca per veure'n els detalls.",
   "subscription.ariaUnknown":
     "L'ús del pla encara no s'ha informat. Toca per veure'n els detalls.",
   "subscription.window.used": "{label}: usat un {percent}%",

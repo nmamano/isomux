@@ -1881,8 +1881,8 @@ function demoSubscriptionUsage(): AgentInfo["subscriptionUsage"] {
         resetsAtMs: now + 4.1 * 86400_000,
       },
     ],
-    // The 5-hour window is the closest to its limit, so it drives the number.
     primaryIndex: 0,
+    shownIndexes: [0, 1],
     sampledAtMs: now,
     observedAtMs: now,
   };
@@ -1957,7 +1957,7 @@ function seedOffice() {
       sessionSwapping: false,
       turnMemberIds: [],
       subscriptionUsage: backend.subscription ? demoSubscriptionUsage() : null,
-      // Both sign-ins, so the demo shows the office tint beside the plain ring.
+      // Both sign-ins, so the demo shows the office tint beside the plain bars.
       signIn: char.desk % 2 === 0 ? "individual" : "office",
       contextUsage: demoContextUsage(char.desk, char.modelFamily),
       backgroundTasks: null,

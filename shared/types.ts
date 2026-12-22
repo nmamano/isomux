@@ -835,10 +835,11 @@ export interface SubscriptionWindowWire {
   // Display label already resolved server-side ("Weekly", "5-hour",
   // "Weekly (Opus)"), so the UI never has to know per-backend window names.
   label: string;
-  // Short tag the pill shows beside its ring ("WK", "5h"), or null.
-  // Optional because a UI build goes live before the server restart that
-  // sends it: a missing field shows no tag.
+  // Short tag the pill shows beside its bar ("WK", "5h"), or null.
+  // A server from before the field sends none.
   shortLabel?: string | null;
+  // The window's length in minutes, or null when the backend does not know it.
+  durationMins?: number | null;
   usedPercent: number;
   resetsAtMs: number | null; // epoch ms, or null when the backend omits it
   // The model family the window limits, in the engine's modelFamily
@@ -859,11 +860,12 @@ export interface SubscriptionUsageWire {
   // At least one entry whenever this object exists, in a stable display order
   // (the plan-shaped window first). Every entry is a popover row.
   windows: SubscriptionWindowWire[];
-  // Index into `windows` of the one the PILL shows: whichever is closest to
-  // its limit, picked server-side. Named explicitly rather than relying on
-  // windows[0], because display order and "the binding window" are different
-  // questions and the UI must not have to guess which it's being handed.
+  // Index into `windows` of the headline one: whichever is closest to its
+  // limit, among those that limit the agent's model, picked server-side.
   primaryIndex: number;
+  // Indexes into `windows` of the pill's rows: the short window, then the long
+  // one. A server from before the field sends none.
+  shownIndexes?: number[];
   // When the manager committed this cache entry.
   sampledAtMs: number;
   // When Isomux asked the provider for the data. A backend cache replay keeps
