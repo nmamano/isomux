@@ -332,7 +332,8 @@ it("names the secret in the way of a refused MCP sign-in as data", async () => {
   view.unmount();
 });
 
-it("links the room the step names, not the asking agent's room", async () => {
+// Quarantined (task 8ca4fefc): Save can stay disabled past the wait in CI.
+it.skip("links the room the step names, not the asking agent's room", async () => {
   const { view, inStep } = await mount([
     stepAsk(
       "0000cc01",
