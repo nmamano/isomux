@@ -12,9 +12,12 @@ import { useContext, useEffect, useState, type ReactNode } from "react";
 import { apiFetch, ApiError } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
 import { Data } from "../components/Data.tsx";
+import { Reserved } from "../components/Reserved.tsx";
+import { getGithubLayout } from "../device-settings.ts";
 import { useAppState } from "../store.tsx";
 import { OfficeLinkOpener } from "../office-link.tsx";
 import { officeLinkFor } from "../../shared/office-links.ts";
+import { DEFAULT_GITHUB_SYNC_SECRET } from "../../shared/github-sync.ts";
 import {
   isActionStep,
   type AskStep,
@@ -126,7 +129,9 @@ export function AskStepBlock({
       );
       break;
     case "github-link":
-      control = <AskGithubLink roomId={view.roomId} />;
+      // Keyed by room: the agent can edit the ask to another room, and what
+      // the member typed for the first one must not be saved to it.
+      control = <AskGithubLink key={view.roomId} roomId={view.roomId} />;
       break;
   }
   return (
@@ -269,9 +274,12 @@ function AskMcpSignIn({
   );
 }
 
-// The GitHub link form of the step's room, as on the Integrations page.
+// The GitHub link form of the step's room, as on the Integrations page. While
+// the reads are out it is held (dimmed, no typing): the form with the answers
+// is a new one, and would drop what the member typed (task 8ca4fefc).
 function AskGithubLink({ roomId }: { roomId: string }) {
   const usable = useGithubSecrets();
+  const [held] = useState(getGithubLayout);
   const openLink = useContext(OfficeLinkOpener);
   const [saved, setSaved] = useState<GithubLinkWire | null | undefined>(
     undefined,
@@ -292,12 +300,11 @@ function AskGithubLink({ roomId }: { roomId: string }) {
     };
   }, [roomId]);
   const ready = saved !== undefined && usable !== null;
-  return (
+  const form = (
     <RoomGithubLink
-      key={ready ? "ready" : "waiting"}
       roomId={roomId}
       saved={saved ?? null}
-      usable={usable ?? []}
+      usable={usable ?? (held.secret ? [DEFAULT_GITHUB_SYNC_SECRET] : [])}
       waiting={!ready}
       onSecrets={() => {
         const secrets = officeLinkFor("/integrations/secrets");
@@ -306,4 +313,5 @@ function AskGithubLink({ roomId }: { roomId: string }) {
       onSaved={() => {}}
     />
   );
+  return ready ? form : <Reserved dim>{form}</Reserved>;
 }

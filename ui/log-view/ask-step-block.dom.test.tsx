@@ -19,6 +19,7 @@ const { oauthSecretNames } = await import("../../shared/mcp-servers.ts");
 const { setShim, connect } = await import("../ws.ts");
 const { AsksStack } = await import("./AsksStack.tsx");
 const { OfficeLinkOpener } = await import("../office-link.tsx");
+const { setGithubLayout } = await import("../device-settings.ts");
 const { GITHUB_HOST } = await import("../../shared/github-sync.ts");
 type AskEntry = import("../../shared/types.ts").AskEntry;
 
@@ -85,7 +86,10 @@ beforeEach(() => {
     return undefined;
   });
 });
-afterEach(() => assign.mockRestore());
+afterEach(() => {
+  assign.mockRestore();
+  window.localStorage.clear();
+});
 afterAll(() => setApiShim(null));
 
 // Morgan (u1) is the viewer and an office owner; Casey (u2) a member.
@@ -143,17 +147,18 @@ function Seed({
 }
 
 async function mount(entries: AskEntry[]) {
-  const view = render(
+  const tree = (shown: AskEntry[]) => (
     // An opener, as App gives one: without it no ask draws its link, and
     // every "no link" check below would pass for want of it.
     <OfficeLinkOpener.Provider value={() => {}}>
       <StoreProvider>
-        <Seed entries={entries}>
+        <Seed entries={shown}>
           <AsksStack agentId="a1" isMobile={false} />
         </Seed>
       </StoreProvider>
-    </OfficeLinkOpener.Provider>,
+    </OfficeLinkOpener.Provider>
   );
+  const view = render(tree(entries));
   await waitFor(() =>
     expect(view.container.querySelectorAll("[data-ask]").length).toBe(
       entries.length,
@@ -168,7 +173,19 @@ async function mount(entries: AskEntry[]) {
     kind: string,
     selector: string,
   ) => card(id).querySelector<E>(`[data-ask-step="${kind}"] ${selector}`);
-  return { view, card, inStep };
+  // The server sends the asks again, as after an agent's edit.
+  const reseed = (next: AskEntry[]) => view.rerender(tree(next));
+  // The repo input of a link form the member can use: null while the form is
+  // held for its reads (inert, which happy-dom does not enforce).
+  const liveRepo = (id: string) => {
+    const repo = inStep<HTMLInputElement>(
+      id,
+      "github-link",
+      "[data-github-link-repo]",
+    );
+    return repo?.closest("[inert]") ? null : repo;
+  };
+  return { view, card, inStep, liveRepo, reseed };
 }
 
 // An ask as the server sends it: the step and its Integrations link, which
@@ -332,33 +349,24 @@ it("names the secret in the way of a refused MCP sign-in as data", async () => {
   view.unmount();
 });
 
-// Quarantined (task 8ca4fefc): Save can stay disabled past the wait in CI.
-it.skip("links the room the step names, not the asking agent's room", async () => {
-  const { view, inStep } = await mount([
+it("links the room the step names, not the asking agent's room", async () => {
+  const { view, inStep, liveRepo } = await mount([
     stepAsk(
       "0000cc01",
       { kind: "github-link", roomId: "r9" },
       "/integrations/github",
     ),
   ]);
-  let repo: HTMLInputElement | null = null;
-  await waitFor(() => {
-    repo = inStep<HTMLInputElement>(
-      "0000cc01",
-      "github-link",
-      "[data-github-link-repo]",
-    );
-    expect(repo).not.toBeNull();
-  });
+  await waitFor(() => expect(liveRepo("0000cc01") !== null).toBe(true));
   await act(async () =>
-    fireEvent.change(repo!, { target: { value: "acme/app" } }),
+    fireEvent.change(liveRepo("0000cc01")!, { target: { value: "acme/app" } }),
   );
   const save = inStep<HTMLButtonElement>(
     "0000cc01",
     "github-link",
     "[data-github-link-save]",
   )!;
-  await waitFor(() => expect(save.disabled).toBe(false));
+  expect(save.disabled).toBe(false);
   await act(async () => fireEvent.click(save));
   await waitFor(() => expect(writes.length).toBe(1));
   expect(writes[0]).toMatchObject({
@@ -366,6 +374,89 @@ it.skip("links the room the step names, not the asking agent's room", async () =
     path: "/api/rooms/r9/github-link",
     body: { repo: "acme/app", secretName: "GH_TOKEN" },
   });
+  view.unmount();
+});
+
+// Task 8ca4fefc: the form mounts again when its reads answer, so a member who
+// could type before that lost the text. Each read is the last one out once.
+it.each(["/api/office/secrets", "/api/rooms/r9/github-link"])(
+  "holds the link form until %s answers, then keeps what the member types",
+  async (last) => {
+    // This device last saw a secret the sync can use, so the held form has
+    // the live form's secret select and the card keeps its height.
+    setGithubLayout({ linked: false, secret: true });
+    const answers: Record<string, () => void> = {};
+    setApiShim(async (method, path) => {
+      if (method !== "GET") return {};
+      if (path === "/api/office/secrets") {
+        await new Promise<void>((done) => (answers[path] = done));
+        return { secrets: [{ name: "GH_TOKEN", hosts: [GITHUB_HOST] }] };
+      }
+      if (path === "/api/rooms/r9/github-link") {
+        await new Promise<void>((done) => (answers[path] = done));
+        return { link: null };
+      }
+      return undefined;
+    });
+    const { view, inStep, liveRepo } = await mount([
+      stepAsk(
+        "0000cc02",
+        { kind: "github-link", roomId: "r9" },
+        "/integrations/github",
+      ),
+    ]);
+    const has = (selector: string) =>
+      inStep("0000cc02", "github-link", selector) !== null;
+    const held = () => {
+      expect(has("[inert] [data-github-link-repo]")).toBe(true);
+      expect(liveRepo("0000cc02") === null).toBe(true);
+      expect(has("[inert] select[data-github-link-secret]")).toBe(true);
+    };
+    await waitFor(() => expect(Object.keys(answers).length).toBe(2));
+    held();
+    const first = Object.keys(answers).find((path) => path !== last)!;
+    await act(async () => answers[first]());
+    held();
+    await act(async () => answers[last]());
+    expect(has("[inert]")).toBe(false);
+    const repo = () => liveRepo("0000cc02")!;
+    expect(repo() !== null).toBe(true);
+    await act(async () =>
+      fireEvent.change(repo(), { target: { value: "acme/app" } }),
+    );
+    expect(repo().value).toBe("acme/app");
+    expect(
+      inStep<HTMLButtonElement>(
+        "0000cc02",
+        "github-link",
+        "[data-github-link-save]",
+      )!.disabled,
+    ).toBe(false);
+    view.unmount();
+  },
+);
+
+// An agent may edit a step ask to another room while its card is open: the
+// text typed for the first room must not be saved to the second.
+it("starts a new link form when the step's room changes", async () => {
+  const ask = (roomId: string) =>
+    stepAsk(
+      "0000cc03",
+      { kind: "github-link", roomId },
+      "/integrations/github",
+    );
+  const { view, liveRepo, reseed } = await mount([ask("r9")]);
+  const repo = () => liveRepo("0000cc03");
+  await waitFor(() => expect(repo() !== null).toBe(true));
+  await act(async () =>
+    fireEvent.change(repo()!, { target: { value: "acme/garage" } }),
+  );
+  expect(repo()!.value).toBe("acme/garage");
+  await act(async () => reseed([ask("r1")]));
+  await waitFor(() =>
+    expect(reads.includes("/api/rooms/r1/github-link")).toBe(true),
+  );
+  await waitFor(() => expect(repo()?.value ?? null).toBe(""));
   view.unmount();
 });
 
