@@ -4567,7 +4567,7 @@ Cosas que puedes hacer por él:
   "commands.effort.unsupported": "{model} no admite niveles de esfuerzo.",
   "commands.effort.header":
     "Cambiar el esfuerzo de razonamiento (actual: **{current}**):",
-  "commands.isomuxAllHands.room": "**=== Sala {number} ===**",
+  "commands.isomuxAllHands.room": "**=== {room} ===**",
   "commands.isomuxAllHands.me": "**(yo)**",
   "commands.isomuxAllHands.desk": "escritorio {number}",
   "commands.isomuxAllHands.topic": "Tema: {topic}",

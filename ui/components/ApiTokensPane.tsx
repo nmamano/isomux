@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { apiFetch, ApiError } from "../api.ts";
 import { useConfirmStep } from "../hooks/useConfirmStep.ts";
 import type {
@@ -21,6 +21,7 @@ import {
 } from "./access-shared.tsx";
 import { useI18n } from "../i18n.tsx";
 import { useAppState } from "../store.tsx";
+import { applyRoomOrder } from "../../shared/room-order.ts";
 import {
   getApiTokensHeldCount,
   setApiTokensHeldCount,
@@ -458,7 +459,8 @@ export interface MemberRoom {
 }
 
 // The ordinary rooms the signed-in member can access (GET /api/me/rooms), for
-// the room picker and to name a token's rooms. Empty until loaded or on error.
+// the room picker and to name a token's rooms, in the member's own room order.
+// Empty until loaded or on error.
 export function useMemberRooms(): MemberRoom[] {
   const [rooms, setRooms] = useState<MemberRoom[]>([]);
   useEffect(() => {
@@ -472,7 +474,15 @@ export function useMemberRooms(): MemberRoom[] {
       live = false;
     };
   }, []);
-  return rooms;
+  const shown = useAppState().rooms;
+  return useMemo(
+    () =>
+      applyRoomOrder(
+        rooms,
+        shown.map((r) => r.id),
+      ),
+    [rooms, shown],
+  );
 }
 
 // The limits a mint sends: none for Full access on every room, else the
@@ -509,10 +519,7 @@ export function roomsSummary(
   const ids = limits?.rooms;
   if (!ids) return t("settings.apiTokens.allRooms");
   if (ids.length === 0) return t("settings.apiTokens.noRooms");
-  const names = ids.flatMap((id) => {
-    const room = rooms.find((r) => r.id === id);
-    return room ? [room.name] : [];
-  });
+  const names = rooms.filter((r) => ids.includes(r.id)).map((r) => r.name);
   const others = ids.length - names.length;
   if (others > 0) names.push(tn("settings.apiTokens.otherRooms", others));
   return new Intl.ListFormat(language, { type: "conjunction" }).format(names);

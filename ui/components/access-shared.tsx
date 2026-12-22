@@ -12,7 +12,7 @@
 // them that is not Intl's comes from the catalog.
 
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
-import { useAppState, useDispatch } from "../store.tsx";
+import { useAppState, useDispatch, useEveryRoom } from "../store.tsx";
 import { apiFetch, ApiError } from "../api.ts";
 import type {
   InviteKind,
@@ -271,16 +271,15 @@ export function InvitesTable({
   invites: InviteWire[];
   extend?: boolean;
 }) {
-  const { rooms, allRooms } = useAppState();
   const i18n = useI18n();
   const { t } = i18n;
-  // Resolve granted room ids to names for display. Owners have allRooms;
-  // members (My devices pane) fall back to their projected rooms - their
-  // self-invites never carry grants, so the fallback rarely matters. A
-  // deleted room's id shows as-is rather than vanishing.
-  const roomList = allRooms.length > 0 ? allRooms : rooms;
-  const roomName = (id: string) =>
-    roomList.find((r) => r.id === id)?.name ?? id;
+  // Granted room ids as names, in the viewer's room order. A deleted room's
+  // id shows as-is, last, rather than vanishing.
+  const roomList = useEveryRoom();
+  const roomNames = (ids: readonly string[]) => [
+    ...roomList.filter((r) => ids.includes(r.id)).map((r) => r.name),
+    ...ids.filter((id) => !roomList.some((r) => r.id === id)),
+  ];
   // A revoked invite link stops working, with no Undo: Revoke asks first.
   const revokeStep = useConfirmStep();
   return (
@@ -314,7 +313,7 @@ export function InvitesTable({
             <td style={td}>{i.role}</td>
             <td style={td}>
               {i.allowedRooms?.length ? (
-                i.allowedRooms.map(roomName).join(", ")
+                roomNames(i.allowedRooms).join(", ")
               ) : (
                 <i> - </i>
               )}

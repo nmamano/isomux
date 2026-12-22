@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { applyRoomOrder } from "./pending-view.ts";
+import { applyRoomOrder } from "./room-order.ts";
 
 const rooms = (...ids: string[]) => ids.map((id) => ({ id }));
 const ids = (list: { id: string }[]) => list.map((r) => r.id);

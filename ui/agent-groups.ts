@@ -1,5 +1,5 @@
 // Every agent selector groups agents by room (AGENTS.md "UI rules", Nil,
-// 2026-11-05). The groups follow `rooms` order, which is the office order;
+// 2026-11-05). The groups follow `rooms` order, the viewer's own room order;
 // inside a room, agents follow desk order, so the front seats come before the
 // back seats. Rooms with no agent are left out. An agent whose room is not in
 // `rooms` goes in one last group with room null, in input order. The caller

@@ -26,6 +26,7 @@ import {
   type KilledAgentSummary,
   type PendingPromptKind,
   type RoomWire,
+  type UserRecord,
 } from "../shared/types.ts";
 import { readdirSync, statSync } from "fs";
 import { join } from "path";
@@ -50,6 +51,7 @@ import {
   type Room,
 } from "./persistence.ts";
 import { storedTopic } from "./stored-session-text.ts";
+import { roomsForMember } from "./room-order.ts";
 import { spawnTreeFields } from "./spawn-agent-limits.ts";
 import { buildUsageReportData, type UsageAudience } from "./usage-report.ts";
 import type { CeilingAgent } from "./member-ceiling.ts";
@@ -209,8 +211,16 @@ export function createOfficePersistence(deps: OfficePersistenceDeps) {
     }));
   }
 
-  function getUsageReportData(audience: UsageAudience) {
-    return buildUsageReportData(agents, officeState.rooms, audience);
+  // `user` is the caller: rooms with equal spend follow their room order.
+  function getUsageReportData(
+    audience: UsageAudience,
+    user: UserRecord | undefined,
+  ) {
+    return buildUsageReportData(
+      agents,
+      roomsForMember(officeState.rooms, user),
+      audience,
+    );
   }
 
   // Shared entry builder for the on-disk manifest (agents-summary.json) and

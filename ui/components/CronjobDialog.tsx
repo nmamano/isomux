@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { DialogSelect } from "./ChevronSelect.tsx";
-import { useAppState } from "../store.tsx";
+import { useAppState, useEveryRoom } from "../store.tsx";
 import { apiFetch, ApiError } from "../api.ts";
 import type {
   CronCreateReq,
@@ -50,7 +50,6 @@ import {
 import { useI18n } from "../i18n.tsx";
 import { effortLabel } from "../effort-label.ts";
 import type { MessageKey } from "../../shared/i18n/translate.ts";
-import { roomFilterOptions } from "../room-filter.ts";
 import { PHONE_TOP } from "../safe-area.ts";
 import { localTimeZone } from "../../shared/time-zone.ts";
 import { sameClock } from "../../shared/schedule-next-fire.ts";
@@ -146,14 +145,13 @@ export function CronjobDialog({
     isMobile,
     unavailableEngines,
     rooms,
-    allRooms,
     sessionContext,
   } = useAppState();
   // Claude families without effort in the member's env (Bedrock or Vertex).
   const limited = sessionContext?.limitedClaudeFamilies;
   // The models Claude families run in that env, for the picker labels.
   const claudeModels = sessionContext?.claudeFamilyModels;
-  const roomOptions = roomFilterOptions(rooms, allRooms);
+  const roomOptions = useEveryRoom();
   // A stored room this viewer cannot name (closed, or no longer theirs) shows
   // as no room. Only a changed room is sent, so an unrelated edit never
   // rewrites it.

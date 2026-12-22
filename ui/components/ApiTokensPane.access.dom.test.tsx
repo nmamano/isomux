@@ -16,7 +16,10 @@ const { setApiShim } = await import("../api.ts");
 const { createElement } = await import("react");
 const { API_TOKEN_AREAS, API_TOKEN_PRESETS, REPLIES_ONLY_READ_AREAS } =
   await import("../../shared/api-token-limits.ts");
+const { onLanguage } = await import("../test-support/language-fixture.tsx");
+const { translatorFor } = await import("../../shared/i18n/translate.ts");
 type ApiTokenWire = import("../../shared/contract-shapes.ts").ApiTokenWire;
+type RoomWire = import("../../shared/types.ts").RoomWire;
 
 function token(id: string, limits?: ApiTokenWire["limits"]): ApiTokenWire {
   return {
@@ -41,8 +44,9 @@ const ROOMS = [
   { id: "room-a", name: "Alpha" },
   { id: "room-b", name: "Beta" },
 ];
+let served = ROOMS;
 setApiShim(async (method, path, body) => {
-  if (path === "/api/me/rooms" && method === "GET") return { rooms: ROOMS };
+  if (path === "/api/me/rooms" && method === "GET") return { rooms: served };
   if (path === "/api/me/api-tokens" && method === "GET")
     return { apiTokens: listed };
   if (path === "/api/me/api-tokens" && method === "POST") {
@@ -63,6 +67,7 @@ setApiShim(async (method, path, body) => {
 afterAll(() => setApiShim(null));
 
 beforeEach(() => {
+  served = ROOMS;
   listed = [];
   minted.length = 0;
   revoked.length = 0;
@@ -361,6 +366,66 @@ describe("API token cards: rooms", () => {
         .querySelector("[data-token-access]")
         ?.getAttribute("data-token-access"),
     ).toBe("readOnly");
+  });
+});
+
+// Task 609eb394: GET /api/me/rooms answers in creation order, hidden rooms
+// included; the store's rooms are the member's visible ones in their order.
+describe("API tokens: the member's room order", () => {
+  const wire = (id: string): RoomWire => ({
+    id,
+    name: id,
+    type: "office",
+    prompt: null,
+    canCloseWhenEmpty: true,
+  });
+  const pane = (...ids: string[]) =>
+    onLanguage("en", createElement(ApiTokensPane), { rooms: ids.map(wire) });
+  const boxIds = (view: View) =>
+    roomBoxes(view).map((box) => box.getAttribute("data-room"));
+
+  beforeEach(() => {
+    served = [
+      { id: "room-a", name: "Alpha" },
+      { id: "room-h", name: "Hidden" },
+      { id: "room-c", name: "Gamma" },
+      { id: "room-b", name: "Beta" },
+    ];
+  });
+
+  it("the picker follows it, with a hidden room last, also after a reorder that keeps the picks", async () => {
+    let view!: View;
+    await act(async () => {
+      view = render(pane("room-c", "room-a", "room-b"));
+    });
+    await change(roomsSelect(view), "some");
+    expect(boxIds(view)).toEqual(["room-c", "room-a", "room-b", "room-h"]);
+    await tick(el<HTMLInputElement>(view, 'input[data-room="room-a"]'));
+
+    await act(async () => {
+      view.rerender(pane("room-b", "room-c", "room-a"));
+    });
+    expect(boxIds(view)).toEqual(["room-b", "room-c", "room-a", "room-h"]);
+    expect(
+      roomBoxes(view)
+        .filter((box) => box.checked)
+        .map((box) => box.getAttribute("data-room")),
+    ).toEqual(["room-a"]);
+  });
+
+  it("a card names its rooms in that order, not in the order the token stores, and counts an unknown one last", async () => {
+    listed = [
+      token("some", { rooms: ["room-gone", "room-h", "room-b", "room-c"] }),
+    ];
+    let view!: View;
+    await act(async () => {
+      view = render(pane("room-c", "room-a", "room-b"));
+    });
+    const text = el<HTMLElement>(view, "[data-token-rooms]").textContent!;
+    const others = translatorFor("en").tn("settings.apiTokens.otherRooms", 1);
+    const at = ["Gamma", "Beta", "Hidden", others].map((s) => text.indexOf(s));
+    expect(at.every((i) => i >= 0)).toBe(true);
+    expect(at).toEqual([...at].sort((x, y) => x - y));
   });
 });
 

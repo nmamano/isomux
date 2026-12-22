@@ -94,8 +94,10 @@ export class BrowserExtensionService {
       // A browser told its access setting (browser-access asks, task
       // 09e2ea81).
       accessChanged?(): void;
-      // The name of the agent's room, for the share picker.
-      agentRoom?(agent: string): string;
+      // The agent's room, for the share picker.
+      agentRoom?(agent: string): { id: string; name: string } | undefined;
+      // Room ids in the member's own order, for the share picker.
+      roomOrder?(member: string): readonly string[];
       // Delivers a shared page to the agent as the member's message.
       share?(
         member: string,
@@ -124,6 +126,9 @@ export class BrowserExtensionService {
       storeUrl: this.storeUrl,
       ...(access.agentRoom
         ? { agentRoom: (agent: string) => access.agentRoom!(agent) }
+        : {}),
+      ...(access.roomOrder
+        ? { roomOrder: (member: string) => access.roomOrder!(member) }
         : {}),
       ...(access.share
         ? {
@@ -315,6 +320,22 @@ export class BrowserExtensionService {
       this.end(ws, cause, terminal ? 4003 : 1000);
     }
   }
+  // The member changed their room order: their browsers get the share picker
+  // in the new order.
+  roomOrderChanged(member: string): void {
+    for (const connection of this.bridge.connections(member)) {
+      // The order is saved by now: a failed send neither fails the member's
+      // request nor stops the resend to their other browsers.
+      try {
+        connection.sendMetadata();
+      } catch (err) {
+        console.warn(
+          `[browser-extension] the resend after a room reorder failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+  }
+
   // revalidate() once, in a microtask: a synchronous burst of agent updates
   // costs one revalidate, and no socket message runs before it (task
   // c7917a93).

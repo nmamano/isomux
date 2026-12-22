@@ -42,7 +42,7 @@ describe("/isomux-all-hands", () => {
     );
     const deps = {
       agents,
-      getRooms: () => [],
+      getRooms: () => [{ id: "r1", name: "Room one" }],
       globalRoomIndexOf: (roomId: string) => (roomId === "r1" ? 0 : 1),
       // The reply is message parts each reader words (task c37a7365); this
       // reads its English render.

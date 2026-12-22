@@ -215,6 +215,7 @@ import type { EmitContext } from "./events/emit.ts";
 import type { EventId, EventPayloads } from "./events/registry.ts";
 import type { StartServerOpts } from "./isomux-office.ts";
 import { msg } from "../shared/i18n/log-message.ts";
+import { roomsForMember } from "./room-order.ts";
 
 // What createManagers calls back into server/isomux-office.ts for.
 // Functions and consts only: createManagers destructures these once, so a let
@@ -611,7 +612,15 @@ export function createManagers(
       agents: () => agentManager.agentIds(),
       memberName: (member) => getUserById(member)?.name ?? "",
       agentName: (agent) => agentManager.getAgent(agent)?.name ?? "",
-      agentRoom: (agent) => agentManager.getAgentDisplay(agent)?.roomName ?? "",
+      agentRoom: (agent) => {
+        const roomId = agentManager.getAgent(agent)?.roomId;
+        const room = agentManager.getRooms().find((r) => r.id === roomId);
+        return room && { id: room.id, name: room.name };
+      },
+      roomOrder: (member) =>
+        roomsForMember(agentManager.getRooms(), getUserById(member)).map(
+          (room) => room.id,
+        ),
       share: shareWithAgent,
       officeOrigins: () => [buildPublicOrigin().origin],
     },

@@ -9,7 +9,10 @@ import { ok, type RouteHandler } from "../executor.ts";
 
 export interface UsageDeps {
   getUserById(id: string | null): UserRecord | undefined;
-  getReport(audience: ReturnType<typeof usageAudienceForUser>): UsageReportWire;
+  getReport(
+    audience: ReturnType<typeof usageAudienceForUser>,
+    user: UserRecord | undefined,
+  ): UsageReportWire;
 }
 
 export function usageHandlers(deps: UsageDeps): Record<string, RouteHandler> {
@@ -17,7 +20,10 @@ export function usageHandlers(deps: UsageDeps): Record<string, RouteHandler> {
     "usage.read": (ctx) => {
       const user = deps.getUserById(ctx.identity.userId);
       return ok(
-        deps.getReport(usageAudienceForToken(user, tokenRooms(ctx.identity))),
+        deps.getReport(
+          usageAudienceForToken(user, tokenRooms(ctx.identity)),
+          user,
+        ),
       );
     },
   };

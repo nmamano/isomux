@@ -9,24 +9,34 @@ import {
 import type { Fields } from "../shared/browser-extension-protocol";
 import { formatSharedPage } from "../shared/browser-share";
 
-// ann reaches the agents of room r1; bob reaches r1 and r2. Room names sort
-// the other way round from their ids.
+// ann reaches the agents of room r1; bob reaches every room. bob's own room
+// order is neither the order of the ids nor of the names.
 const ROOM: Record<string, string> = {
   "ann-agent": "r1",
   "bob-agent": "r1",
   "far-agent": "r2",
   zed: "r1",
+  "gus-agent": "r3",
 };
-const ROOM_NAME: Record<string, string> = { r1: "Beta", r2: "Alpha" };
+const ROOM_NAME: Record<string, string> = {
+  r1: "Beta",
+  r2: "Alpha",
+  r3: "Gamma",
+};
+const ORDER: Record<string, string[]> = {
+  ann: ["r2", "r3", "r1"],
+  bob: ["r3", "r2", "r1"],
+};
 const NAME: Record<string, string> = {
   "ann-agent": "Ann's agent",
   "bob-agent": "Bob's agent",
   "far-agent": "Far agent",
   zed: "Aaron",
+  "gus-agent": "Gus's agent",
 };
 const ROOMS: Record<string, Set<string>> = {
   ann: new Set(["r1"]),
-  bob: new Set(["r1", "r2"]),
+  bob: new Set(["r1", "r2", "r3"]),
 };
 
 type Wire = {
@@ -71,7 +81,11 @@ function office(
     agents: () => Object.keys(ROOM),
     memberDisplay: (member) => ({ id: member, name: member }),
     agentDisplay: (agent) => ({ id: agent, name: NAME[agent] ?? agent }),
-    agentRoom: (agent) => ROOM_NAME[ROOM[agent]],
+    agentRoom: (agent) => ({
+      id: ROOM[agent],
+      name: ROOM_NAME[ROOM[agent]],
+    }),
+    roomOrder: (member) => ORDER[member],
     share: (member, agentId, text) => {
       const d = { member, agentId, text };
       delivered.push(d);
@@ -109,7 +123,7 @@ const PAGE = {
   selection: "Read this",
 };
 
-test("ready offers share, and metadata lists every agent the member reaches, by room name, then name", () => {
+test("ready offers share, and metadata lists every agent the member reaches, in the member's room order, then by name", () => {
   const o = office();
   for (const [credential, expected] of [
     [
@@ -123,6 +137,7 @@ test("ready offers share, and metadata lists every agent the member reaches, by 
     [
       "bob-desk",
       [
+        { id: "gus-agent", name: "Gus's agent", room: "Gamma" },
         { id: "far-agent", name: "Far agent", room: "Alpha" },
         { id: "zed", name: "Aaron", room: "Beta" },
         { id: "ann-agent", name: "Ann's agent", room: "Beta" },

@@ -910,9 +910,9 @@ An agent reads a page; it never needs the sound (Nil, 2026-11-02, after an agent
 The popup's **Send this page to an agent** sends the page of its tab to one agent as
 the member's message. The agent gets no grant of the tab. `ready` carries
 `share: true` (capability flag, no protocol bump), and `metadata.shareAgents`
-lists every agent the member reaches (`mayReach`) as `{id, name, room}`, by
-room name, then agent name. The popup groups them by room and keeps the last
-pick in `chrome.storage.local` (`shareAgent`, with the office origin).
+lists every agent the member reaches (`mayReach`) as `{id, name, room}`, in the
+member's room order, then by agent name; a reorder sends `metadata` again. The
+popup groups them by room and keeps the last pick in `chrome.storage.local` (`shareAgent`, with the office origin).
 
 The popup reads the tab's URL and title (`activeTab`) and its main frame's
 selection with `chrome.scripting.executeScript`; a page that takes no script

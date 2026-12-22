@@ -60,6 +60,7 @@ import {
 import { FakeBackend } from "./fake-backend.ts";
 import { getAgentTokenRaw } from "../identity/tokens.ts";
 import { getUserByName } from "../users.ts";
+import { LOBBY_ROOM_ID } from "../../shared/types.ts";
 import type {
   AgentInfo,
   LogEntry,
@@ -435,6 +436,38 @@ describe("full_state projection - connect-time ACL (Phase 1.2)", () => {
     expect(bag(memberSock).some((m) => m.type === "all_rooms_list")).toBe(
       false,
     );
+  });
+});
+
+// Task 609eb394: ensureLobby adds the lobby after the first room, and the
+// menus that group by room follow full_state.rooms as it is.
+describe("full_state projection - the lobby is the first room", () => {
+  it("for an owner with no room order and nothing hidden, as for a member with some rooms", async () => {
+    server = await boot();
+    const r1 = server.agentManager.getRooms()[0].id;
+    server.agentManager.ensureLobby();
+    const [r2, r3] = makeRoomsBeforeOwner(server, ["R2", "R3"]);
+    const owner = await server.seedOwner("Morgan");
+    const member = await server.seedMember("Mia");
+    const a3 = await spawnIn(server, "A3", r3);
+    // Enabling condition: the office's own list has the lobby in the middle.
+    expect(server.agentManager.getRooms().map((r) => r.id)).toEqual([
+      r1,
+      LOBBY_ROOM_ID,
+      r2,
+      r3,
+    ]);
+
+    const ownerSock = await connectSettled(server, owner.rawSessionId);
+    await setAccess(server, owner.rawSessionId, member.username, [r1, r3]);
+    const memberSock = await connectSettled(server, member.rawSessionId);
+
+    const mfs = latestFullState(memberSock)!;
+    expect(fullStateRoomIds(mfs)).toEqual([LOBBY_ROOM_ID, r1, r3]);
+    expect(agentInFullState(mfs, a3.id)!.roomId).toBe(r3);
+    const ofs = latestFullState(ownerSock)!;
+    expect(fullStateRoomIds(ofs)).toEqual([LOBBY_ROOM_ID, r1, r2, r3]);
+    expect(agentInFullState(ofs, a3.id)!.roomId).toBe(r3);
   });
 });
 

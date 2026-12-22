@@ -25,6 +25,7 @@ import {
   type RoomWire,
   type UserRecord,
 } from "../shared/types.ts";
+import type { AppState } from "./store.tsx";
 
 const calls: { method: string; path: string; body: unknown }[] = [];
 beforeEach(() => {
@@ -88,7 +89,7 @@ const agents = [
   agent("a4", LOBBY_ROOM_ID, 0),
 ];
 
-function settings(pia: UserRecord) {
+function settings(pia: UserRecord, over: Partial<AppState> = {}) {
   return onLanguage(
     "en",
     createElement(UserSettingsView, {
@@ -101,6 +102,7 @@ function settings(pia: UserRecord) {
       users: new Map([self, pia, olaf].map((u) => [u.name.toLowerCase(), u])),
       agents,
       rooms,
+      ...over,
     },
   );
 }
@@ -213,6 +215,42 @@ it("shows the member's list in order and offers, grouped by room, the agents in 
 
   // Nothing drafted yet: Save is off.
   expect(saveButton(detail).disabled).toBe(true);
+  view.unmount();
+});
+
+// Task 609eb394. `rooms` is the owner's own order; `allRooms`, in creation
+// order and without the lobby, also has the room the owner hid.
+it("offers the agents under the owner's own room order: the lobby, their rooms, then a hidden room", async () => {
+  const [lobby, first, second] = rooms;
+  const third = { ...first, id: "r3", name: "Third room" };
+  const hidden = { ...first, id: "r0", name: "A hidden room" };
+  const pia = member("u2", "Pia", {
+    allowedRooms: ["r0", "r1", "r2", "r3"],
+  });
+  const view = render(
+    settings(pia, {
+      agents: [...agents, agent("a5", "r3", 0), agent("a6", "r0", 0)],
+      rooms: [lobby, second, third, first],
+      allRooms: [hidden, first, second, third],
+    }),
+  );
+  await act(async () => {});
+  const groups = [
+    ...picker(view.getByTestId("settings-content")).querySelectorAll(
+      "optgroup",
+    ),
+  ].map((g) => [
+    g.label,
+    ...[...g.querySelectorAll("option")].map((o) => o.value),
+  ]);
+  // The members' group comes after the rooms.
+  expect(groups.slice(0, 5)).toEqual([
+    ["Lobby", "a4"],
+    ["Second room", "a3"],
+    ["Third room", "a5"],
+    ["First room", "a1", "a2"],
+    ["A hidden room", "a6"],
+  ]);
   view.unmount();
 });
 

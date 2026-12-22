@@ -6986,7 +6986,6 @@ export function createAgentManager(deps: ManagerDeps) {
     createCommandHandling({
       agents,
       getRooms: () => officeState.rooms,
-      globalRoomIndexOf,
       roomById,
       canAccessRoom: deps.canAccess ?? (() => false),
       isLobbyRoom: deps.isLobbyRoom ?? (() => false),

@@ -4560,7 +4560,7 @@ Coses que pots fer per ell:
   "commands.effort.unsupported": "{model} no admet nivells d'esforç.",
   "commands.effort.header":
     "Canviar l'esforç de raonament (actual: **{current}**):",
-  "commands.isomuxAllHands.room": "**=== Sala {number} ===**",
+  "commands.isomuxAllHands.room": "**=== {room} ===**",
   "commands.isomuxAllHands.me": "**(jo)**",
   "commands.isomuxAllHands.desk": "escriptori {number}",
   "commands.isomuxAllHands.topic": "Tema: {topic}",

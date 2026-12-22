@@ -63,6 +63,7 @@ import { LOBBY_ROOM_ID, type MembersChatSummary } from "../shared/types.ts";
 import { taskVisibleTo } from "./task-visibility.ts";
 import { isClosedTask } from "../shared/task-board.ts";
 import { getUserById, updateUserById, type UserAccessChange } from "./users.ts";
+import { roomsForMember } from "./room-order.ts";
 import { type WsFrame, type WsPushKind } from "./ws-push-area.ts";
 import { ACCESS_CHANGED_CLOSE_CODE } from "../shared/pack-fit.ts";
 import type { ApiTokenArea } from "../shared/api-token-limits.ts";
@@ -165,15 +166,16 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
     // for callers that derive the dense index from the authoritative roomId.
     const globalRoomIdToIndex = new Map(all.map((r, i) => [r.id, i] as const));
     const user = getUserById(session.userId);
-    // Fast path: a full-access user with NO hidden rooms and NO custom order sees
-    // every room in office order - the identity projection (no per-room
-    // allocations). Hidden/order migrates to [], so this is the common
-    // case and stays byte-identical to the pre-3b full-access fast path.
+    // Fast path: a full-access user with NO hidden rooms and NO custom order
+    // sees every room in office order - the identity projection (no per-room
+    // allocations). Only while the lobby is first: an office can store it
+    // behind its first room, and a member's list starts with it.
     if (
       user &&
       sessionHasFullRoomAccess(session) &&
       user.hidden.length === 0 &&
-      user.order.length === 0
+      user.order.length === 0 &&
+      all.findIndex((r) => r.type === "lobby") <= 0
     ) {
       const identity: number[] = all.map((_, i) => i);
       return {
@@ -186,46 +188,17 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
     // canAccess). `hidden` is an additive VIEW filter ON TOP (effective shown =
     // accessible \ hidden) and is NEVER a security gate - an
     // owner who hides a room still has access; a re-show consults only access.
-    // `order` is a SPARSE per-user preference: rooms listed there come first in
-    // that order, then the remaining visible rooms in office order. With the
-    // migrated defaults (hidden=[], order=[]) this reduces to "accessible rooms
-    // in office order", i.e. today's projection - verified by projection.test.
+    // roomsForMember gives the order.
     const hidden = new Set(user?.hidden ?? []);
-    const orderRank = new Map<string, number>();
-    // First-write-wins on duplicate order ids (applyViewChange dedupes on write;
-    // this guards a hand-edited persisted order array too).
-    if (user) {
-      user.order.forEach((id, i) => {
-        if (!orderRank.has(id)) orderRank.set(id, i);
-      });
-    }
-    const visibleGlobal: number[] = [];
-    for (let i = 0; i < all.length; i++) {
-      if (!roomAllowedForSession(session, all[i].id)) continue; // access gate
-      if (all[i].type !== "lobby" && hidden.has(all[i].id)) continue; // view filter (not security)
-      visibleGlobal.push(i);
-    }
-    // Stable sort: explicit-order rank first (listed rooms, in listed order),
-    // office order (the original global index) as the tiebreak for everything
-    // unlisted. Rank +Infinity for unlisted rooms keeps them in office order.
-    visibleGlobal.sort((a, b) => {
-      const lobbyRank =
-        Number(all[b].type === "lobby") - Number(all[a].type === "lobby");
-      if (lobbyRank) return lobbyRank;
-      const ra = orderRank.has(all[a].id)
-        ? orderRank.get(all[a].id)!
-        : Infinity;
-      const rb = orderRank.has(all[b].id)
-        ? orderRank.get(all[b].id)!
-        : Infinity;
-      return ra !== rb ? ra - rb : a - b;
-    });
-    const rooms: RoomWire[] = [];
+    const rooms = roomsForMember(all, user).filter(
+      (room) =>
+        roomAllowedForSession(session, room.id) && // access gate
+        (room.type === "lobby" || !hidden.has(room.id)), // view filter (not security)
+    );
     const globalToVisible = new Array<number>(all.length).fill(-1);
-    for (const i of visibleGlobal) {
-      globalToVisible[i] = rooms.length;
-      rooms.push(all[i]);
-    }
+    rooms.forEach((room, i) => {
+      globalToVisible[globalRoomIdToIndex.get(room.id)!] = i;
+    });
     return { rooms, globalToVisible, globalRoomIdToIndex };
   }
 
@@ -1419,6 +1392,7 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
     } else if (orderChanged) {
       pushRoomOrderForUserId(targetUserId);
     }
+    if (orderChanged) extensionService?.roomOrderChanged(targetUserId);
     if (hiddenChanged || orderChanged) {
       // Re-push the target's OWN presence list: hiding/reordering changes which
       // rooms are visible to them, so buildPresenceListFor re-filters their ghosts

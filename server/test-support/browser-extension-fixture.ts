@@ -46,7 +46,7 @@ export function browserExtensionFixture(
     agentDisplay: () => ({ id: "fixture-agent", name: "Fixture agent" }),
     mayReach: (member, agent) =>
       member === "fixture-member" && agent === "fixture-agent",
-    agentRoom: () => "Fixture room",
+    agentRoom: () => ({ id: "fixture-room", name: "Fixture room" }),
     ...(opts.share ? { share: opts.share } : {}),
   });
   let starts = 0;

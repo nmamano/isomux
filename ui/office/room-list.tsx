@@ -1,10 +1,7 @@
 import { createContext, useMemo, type ReactNode } from "react";
 import { ordinaryRooms, type RoomWire } from "../../shared/types.ts";
-import {
-  applyRoomOrder,
-  roomsInOrder,
-  usePendingView,
-} from "./pending-view.ts";
+import { applyRoomOrder } from "../../shared/room-order.ts";
+import { roomsInOrder, usePendingView } from "./pending-view.ts";
 import { selfTuckedRooms, tabBarRooms } from "./room-cycle.ts";
 
 // The member's room list, in one place: the tab bar, the wall doors, the

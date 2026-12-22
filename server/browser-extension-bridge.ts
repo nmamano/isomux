@@ -315,8 +315,10 @@ export class BrowserExtensionBridge {
       officeOrigins?(): string[];
       // The extension's store listing, sent in ready when there is one.
       storeUrl?: string | null;
-      // The name of the agent's room, for the share picker.
-      agentRoom?(agent: string): string;
+      // The agent's room, for the share picker.
+      agentRoom?(agent: string): { id: string; name: string } | undefined;
+      // Room ids in the member's own order, for the share picker.
+      roomOrder?(member: string): readonly string[];
       // Delivers a shared page to the agent as the member's message.
       share?(
         member: string,
@@ -378,7 +380,8 @@ export class BrowserExtensionBridge {
         : undefined,
       this.access.share
         ? {
-            room: (agent) => this.access.agentRoom?.(agent) ?? "",
+            room: (agent) => this.access.agentRoom?.(agent),
+            roomOrder: () => this.access.roomOrder?.(member) ?? [],
             deliver: (agent, text) => this.access.share!(member, agent, text),
           }
         : undefined,
@@ -793,10 +796,11 @@ export class ExtensionConnection {
     private managerOf: (agentId: string) => string | undefined = () =>
       undefined,
     private otherMemberDisplay?: (member: string) => BrowserDisplay,
-    // The office takes shares: the agent's room name, and the delivery of
-    // the message as the member's.
+    // The office takes shares: the agent's room, the member's room order, and
+    // the delivery of the message as the member's.
     private shares?: {
-      room(agent: string): string;
+      room(agent: string): { id: string; name: string } | undefined;
+      roomOrder(): readonly string[];
       deliver(
         agent: string,
         text: string,
@@ -1918,18 +1922,21 @@ export class ExtensionConnection {
     });
   }
 
-  // The agents the member can share a page with: every agent they reach, by
-  // room name, then agent name.
+  // The agents the member can share a page with: every agent they reach, in
+  // the member's room order, then by agent name.
   private shareAgents(): ShareAgent[] {
+    const rank = new Map(this.shares!.roomOrder().map((id, i) => [id, i]));
     return this.agents()
       .filter((agent) => this.reach(agent))
-      .map((agent) => ({
-        ...this.agentDisplay!(agent),
-        room: this.shares!.room(agent),
-      }))
-      .sort(
-        (a, b) => a.room.localeCompare(b.room) || a.name.localeCompare(b.name),
-      );
+      .map((agent) => {
+        const room = this.shares!.room(agent);
+        return {
+          at: (room && rank.get(room.id)) ?? rank.size,
+          agent: { ...this.agentDisplay!(agent), room: room?.name ?? "" },
+        };
+      })
+      .sort((a, b) => a.at - b.at || a.agent.name.localeCompare(b.agent.name))
+      .map(({ agent }) => agent);
   }
 
   // Delivers a shared page to an agent the member reaches, and answers the

@@ -6,11 +6,11 @@
 // the sync will send to GitHub (task edcc3e34). While the reads are out, the
 // card holds the form this device last opened on (task eeec205a).
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { apiFetch, ApiError } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
 import { useConfirmStep } from "../hooks/useConfirmStep.ts";
-import { useAppState } from "../store.tsx";
+import { useEveryRoom } from "../store.tsx";
 import { Reserved } from "../components/Reserved.tsx";
 import { getGithubLayout, setGithubLayout } from "../device-settings.ts";
 import { onConnectionsChanged } from "../connections-events.ts";
@@ -25,7 +25,11 @@ import {
 } from "../components/dialog-styles.ts";
 import { Btn, Placeholder, card, hintText, input } from "./kit.tsx";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
-import type { GithubLinkStatus, GithubLinkWire } from "../../shared/types.ts";
+import {
+  ordinaryRooms,
+  type GithubLinkStatus,
+  type GithubLinkWire,
+} from "../../shared/types.ts";
 import type { SecretListRes } from "../../shared/contract-shapes.ts";
 import {
   DEFAULT_GITHUB_SYNC_SECRET,
@@ -109,11 +113,17 @@ export function useGithubSecrets(): string[] | null {
 // onSecrets switches the page to the Secrets tab.
 export function GithubSection({ onSecrets }: { onSecrets: () => void }) {
   const { t } = useI18n();
-  const { rooms, allRooms } = useAppState();
-  const choices = (allRooms.length > 0 ? allRooms : rooms).filter(
-    (room) => room.type !== "lobby",
-  );
-  const ids = choices.map((room) => room.id).join(",");
+  const choices = ordinaryRooms(useEveryRoom());
+  const shownIds = choices.map((room) => room.id).join(",");
+  // The set of rooms, whatever their order: a reorder reads no link again.
+  const ids = choices
+    .map((room) => room.id)
+    .sort()
+    .join(",");
+  const shownIdsRef = useRef(shownIds);
+  useEffect(() => {
+    shownIdsRef.current = shownIds;
+  }, [shownIds]);
   // The saved link of each room, by room id; null until every room answered.
   const [links, setLinks] = useState<Record<string, GithubLinkWire> | null>(
     null,
@@ -150,10 +160,11 @@ export function GithubSection({ onSecrets }: { onSecrets: () => void }) {
       const next: Record<string, GithubLinkWire> = {};
       for (const link of found) if (link) next[link.roomId] = link;
       setLinks(next);
-      // Open on the first linked room, else the first room.
+      // Open on the first linked room of the menu, else its first room.
+      const shown = shownIdsRef.current.split(",").filter(Boolean);
       setPicked(
         (prev) =>
-          prev ?? roomIds.find((roomId) => next[roomId]) ?? roomIds[0] ?? null,
+          prev ?? shown.find((roomId) => next[roomId]) ?? shown[0] ?? null,
       );
     });
     return () => {

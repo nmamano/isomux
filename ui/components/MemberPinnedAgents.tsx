@@ -4,7 +4,7 @@
 // panel's Save writes it through PUT /api/users/:username/pinned.
 
 import { useMemo } from "react";
-import { useAppState } from "../store.tsx";
+import { useAppState, useEveryRoom } from "../store.tsx";
 import { useI18n } from "../i18n.tsx";
 import { noTranslate } from "../no-translate.ts";
 import { movePinned, pinnedRows } from "../chat-sidebar.ts";
@@ -32,8 +32,8 @@ export function MemberPinnedAgents({
   headingStyle: React.CSSProperties;
 }): React.ReactElement {
   const { t } = useI18n();
-  const { agents, users, rooms, allRooms } = useAppState();
-  const roomList = allRooms.length > 0 ? allRooms : rooms;
+  const { agents, users } = useAppState();
+  const roomList = useEveryRoom();
   const roomName = useMemo(
     () => new Map(roomList.map((r) => [r.id, r.name])),
     [roomList],

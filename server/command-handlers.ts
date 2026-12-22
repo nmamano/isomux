@@ -26,6 +26,7 @@ import { isBackSeat } from "../shared/desks.ts";
 import { english } from "./i18n.ts";
 import { errorText } from "./localized-error.ts";
 import { getUserByName, listUsers } from "./users.ts";
+import { roomsForMember } from "./room-order.ts";
 import { allHandsRoomIds } from "./all-hands-rooms.ts";
 import {
   joinLogText,
@@ -254,10 +255,7 @@ interface HandlerDeps {
   // State accessors are live references, read at call time.
   agents: Map<string, ManagedAgent>;
   getRooms: () => RoomWire[];
-  // roomId is the room authority; the global room index / room object
-  // are derived from it via these helpers (AgentInfo no longer carries a dense
-  // room index).
-  globalRoomIndexOf: (roomId: string) => number;
+  // roomId is the room authority; this gives the room object.
   roomById: (roomId: string) => RoomWire | undefined;
   // The office's room access rule (isomux-office.ts canAccess) and lobby test.
   canAccessRoom: (user: UserRecord, roomId: string) => boolean;
@@ -1087,10 +1085,12 @@ export function createCommandHandling(deps: HandlerDeps) {
 
       // The answer stays in this chat: only rooms the sender and every reader
       // of this room may open.
+      const sender = username ? getUserByName(username) : undefined;
+      const rooms = roomsForMember(deps.getRooms(), sender);
       const shown = allHandsRoomIds({
         targetRoomId: deps.agents.get(agentId)!.info.roomId,
-        roomIds: deps.getRooms().map((r) => r.id),
-        sender: username ? getUserByName(username) : undefined,
+        roomIds: rooms.map((r) => r.id),
+        sender,
         senderRooms: limits?.rooms,
         users: listUsers(),
         canAccess: deps.canAccessRoom,
@@ -1099,26 +1099,22 @@ export function createCommandHandling(deps: HandlerDeps) {
       const allAgents = [...deps.agents.values()];
       const leftOut = allAgents.some((a) => !shown.has(a.info.roomId));
 
-      // Group, sort, and label by the roomId-derived global room index;
-      // AgentInfo no longer carries a dense room field.
-      const roomMap = new Map<number, ManagedAgent[]>();
-      for (const a of allAgents.filter((a) => shown.has(a.info.roomId))) {
-        const roomIdx = deps.globalRoomIndexOf(a.info.roomId);
-        if (!roomMap.has(roomIdx)) roomMap.set(roomIdx, []);
-        roomMap.get(roomIdx)!.push(a);
-      }
-
       const lines: LogText[] = [];
-      const sortedRooms = [...roomMap.keys()].sort((a, b) => a - b);
-
-      for (const room of sortedRooms) {
+      // One section per room with agents, in the sender's room order.
+      for (const room of rooms) {
+        if (!shown.has(room.id)) continue;
+        const inRoom = allAgents.filter((a) => a.info.roomId === room.id);
+        if (inRoom.length === 0) continue;
         // A back room shows as one line, not one per agent: it can hold 100.
-        const inRoom = roomMap.get(room)!;
         const backCount = inRoom.filter((a) => isBackSeat(a.info.desk)).length;
         const roomAgents = inRoom
           .filter((a) => !isBackSeat(a.info.desk))
           .sort((a, b) => a.info.desk - b.info.desk);
-        lines.push(msg("commands.isomuxAllHands.room", { number: room + 1 }));
+        lines.push(
+          msg("commands.isomuxAllHands.room", {
+            room: room.type === "lobby" ? msg("common.lobby") : room.name,
+          }),
+        );
         lines.push("");
 
         for (const a of roomAgents) {
@@ -1512,15 +1508,17 @@ export function createCommandHandling(deps: HandlerDeps) {
     async isomuxUsage(agentId, _managed, _args, rawText, username, device) {
       const userMeta = buildMeta(username, device);
       deps.addLogEntry(agentId, "user_message", rawText, userMeta);
+      const user = getUserByName(username);
       deps.addLogEntry(
         agentId,
         "system",
         renderUsageReport(
           deps.agents,
-          deps.getRooms(),
+          // Rooms with equal spend follow the caller's room order.
+          roomsForMember(deps.getRooms(), user),
           // Spend is room-scoped: the report shows the caller only what their
           // room access already lets them see (owners: the whole office).
-          usageAudienceForUser(getUserByName(username)),
+          usageAudienceForUser(user),
         ),
       );
       deps.updateState(agentId, "waiting_for_response");

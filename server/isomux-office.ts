@@ -7337,7 +7337,8 @@ function buildExecutorDeps(
   register(
     usageHandlers({
       getUserById,
-      getReport: (audience) => agentManager.getUsageReportData(audience),
+      getReport: (audience, user) =>
+        agentManager.getUsageReportData(audience, user),
     }),
   );
   // In-UI update trigger (release channel). The conf is read per call so an

@@ -15,7 +15,12 @@
 // replaces the slice; the deltas patch it; both converge.
 
 import { useEffect, useRef, useState } from "react";
-import { useAppState, useDispatch, useFeatures } from "../store.tsx";
+import {
+  useAppState,
+  useDispatch,
+  useEveryRoom,
+  useFeatures,
+} from "../store.tsx";
 import { apiFetch, ApiError } from "../api.ts";
 import {
   getAppFilter,
@@ -28,7 +33,6 @@ import {
   effectiveRoomFilter,
   openingRoomFilter,
   roomFilterMatches,
-  roomFilterOptions,
 } from "../room-filter.ts";
 import { RoomFilterSelect } from "./RoomFilterSelect.tsx";
 import { MenuItem } from "./ContextMenu.tsx";
@@ -901,7 +905,6 @@ export function AppsView({
     unavailableFeatures,
     sessionContext,
     rooms,
-    allRooms,
     currentRoomId,
     lobbyOpen,
   } = useAppState();
@@ -921,7 +924,7 @@ export function AppsView({
   const selfUserId = sessionContext?.userId ?? null;
   // An app's room is its creator agent's live room, the rule that decides who
   // sees it; an app with no visible creator has no room.
-  const roomOptions = roomFilterOptions(rooms, allRooms);
+  const roomOptions = useEveryRoom();
   const [chosenRoomFilter, setChosenRoomFilter] = useState(() =>
     openingRoomFilter(currentRoomId, lobbyOpen, rooms),
   );

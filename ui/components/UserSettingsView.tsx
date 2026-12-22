@@ -22,7 +22,8 @@ import { ordinaryRooms } from "../../shared/types.ts";
 // Non-owner viewers get only the dot and a bare "online".
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useAppState, useDispatch } from "../store.tsx";
+import { useAppState, useDispatch, useEveryRoom } from "../store.tsx";
+import { applyRoomOrder } from "../../shared/room-order.ts";
 import { apiFetch, ApiError } from "../api.ts";
 import { normalizeEmail } from "../../shared/member-email.ts";
 import { setMemberEmailNotice } from "../member-email-notice.ts";
@@ -1518,20 +1519,6 @@ function sameRoomSet(a: string[], b: string[]): boolean {
   return true;
 }
 
-// The tab bar's order: the rooms in `order` first, then every other room in
-// the order it arrived (the office order).
-function roomsInMemberOrder<T extends { id: string }>(
-  rooms: readonly T[],
-  order: readonly string[],
-): T[] {
-  const rank = new Map(order.map((id, i) => [id, i]));
-  const at = (room: T, i: number) => rank.get(room.id) ?? order.length + i;
-  return rooms
-    .map((room, i) => ({ room, key: at(room, i) }))
-    .sort((a, b) => a.key - b.key)
-    .map((x) => x.room);
-}
-
 // One-line roster summary under the user's name. Replaces the
 // old rooms/env/profile line, which truncated into invisibility and answered
 // nothing anyone asked; this one answers "are they here, and if not, when
@@ -1689,7 +1676,7 @@ function UserEditPanel({
   onPart,
   children,
 }: UserEditPanelProps) {
-  const { rooms, allRooms, sessionContext, agents, users } = useAppState();
+  const { rooms, sessionContext, agents, users } = useAppState();
   const { t, rich } = useI18n();
   // Owner-only fields: role and allowedRooms. The server rejects
   // changes to those fields from non-owner sessions even on self-edit,
@@ -1713,7 +1700,7 @@ function UserEditPanel({
   // own view, and so the Notifications list reflects every room the
   // target user might actually see. Members fall back to their
   // projected `rooms` (which already match what they can see).
-  const editorRooms = ordinaryRooms(allRooms.length > 0 ? allRooms : rooms);
+  const editorRooms = ordinaryRooms(useEveryRoom());
   const [name, setName] = useState(user.name);
   // New member form only: the sign-in email (task 3be8a01f).
   const [newEmail, setNewEmail] = useState(cardEmail ?? "");
@@ -1827,7 +1814,7 @@ function UserEditPanel({
   // never from these rows. Owner viewers: the unfiltered global list (they
   // manage access to every room). Member self-edit: the fetched accessible
   // list, falling back to the projected rooms until it lands.
-  const rowsForPrefs: { id: string; name: string }[] = roomsInMemberOrder(
+  const rowsForPrefs: { id: string; name: string }[] = applyRoomOrder(
     !isOwner && isMe ? (meRooms ?? editorRooms) : editorRooms,
     // The viewer's own tab order, also when an owner edits another member.
     rooms.map((r) => r.id),

@@ -36,6 +36,8 @@ import { getAgentTokenRaw } from "../identity/tokens.ts";
 import type { CronjobManager } from "../cronjob-manager.ts";
 import type { ManagedAgent } from "../internal-types.ts";
 import type { RoomWire } from "../../shared/types.ts";
+import type { UsageReportWire } from "../../shared/contract-shapes.ts";
+import { getUserByName, updateUserById } from "../users.ts";
 
 import { LOBBY_ROOM_ID, LOBBY_ROOM } from "../../shared/types.ts";
 
@@ -564,5 +566,75 @@ describe("GET /api/usage caller scoping", () => {
     expect(privilegedBody.cronjobs).toBeUndefined();
 
     expect((await srv.http("/api/usage")).status).toBe(401);
+  });
+});
+
+// Task 609eb394: rooms rank by spend. Rooms with equal spend, such as every
+// room at $0, follow the caller's own room order.
+describe("rooms with equal spend", () => {
+  let server: TestServer | null = null;
+
+  afterEach(async () => {
+    await server?.stop();
+    server = null;
+  });
+
+  it("follow the caller's room order behind the ranked ones, in the view and the command", async () => {
+    const srv = await startTestServer();
+    server = srv;
+    const first = srv.agentManager.getRooms()[0];
+    srv.agentManager.ensureLobby();
+    const cedar = srv.agentManager.createRoom("Cedar");
+    const birch = srv.agentManager.createRoom("Birch");
+    const aspen = srv.agentManager.createRoom("Aspen");
+    const owner = await srv.seedOwner("Morgan");
+    const teller = await srv.agentManager.spawn(
+      "Teller",
+      srv.workDir,
+      "default",
+      0,
+      undefined,
+      first.id,
+    );
+    if (!teller) throw new Error("spawn failed");
+    // The one room with spend: a killed agent's.
+    seedUsage("agent-killed", 5);
+    seedAgentHistory({
+      "agent-killed": { lastRoomId: aspen, lastRoomName: "Aspen" },
+    });
+    expect(
+      updateUserById(getUserByName(owner.username)!.id, {
+        order: [birch, first.id, cedar],
+      }).ok,
+    ).toBe(true);
+
+    const res = await srv.http("/api/usage", {
+      rawSessionId: owner.rawSessionId,
+    });
+    expect(res.status).toBe(200);
+    const report = (await res.json()) as UsageReportWire;
+    expect(report.rooms.map((r) => [r.id, r.lifetime.costUSD])).toEqual([
+      [aspen, 5],
+      [LOBBY_ROOM_ID, 0],
+      [birch, 0],
+      [first.id, 0],
+      [cedar, 0],
+    ]);
+
+    await srv.agentManager.sendMessage(
+      teller.id,
+      "/isomux-usage",
+      owner.username,
+    );
+    const lines = srv.agentManager
+      .getAgentLogs(teller.id)
+      .findLast((e) => e.kind === "system")!
+      .content.split("\n");
+    const names = ["Aspen", LOBBY_ROOM.name, "Birch", first.name, "Cedar"];
+    const at = names.map((name) =>
+      lines.findIndex((l) => l.startsWith(`| ${name} |`)),
+    );
+    expect(at.every((i) => i >= 0)).toBe(true);
+    expect(at).toEqual([...at].sort((x, y) => x - y));
   });
 });

@@ -14,7 +14,8 @@ import {
   extensionSocket,
   origin,
 } from "./browser-extension-route-fixture";
-import { afterEach, test, expect } from "bun:test";
+import { afterEach, test, expect, spyOn } from "bun:test";
+import { extensionService } from "../office-managers";
 import { startTestServer, type TestServer } from "./harness";
 import { getAgentTokenRaw, mintRunToken } from "../identity/tokens";
 import { mintApiToken } from "../api-tokens";
@@ -865,4 +866,85 @@ test("a share from a paired browser reaches the agent as the member's message, a
   for (const value of Object.values(page))
     expect(auditText).not.toContain(value);
   socket.ws.close();
+});
+
+// Task 609eb394: the share picker follows the member's room order while the
+// browser stays connected.
+test("a reorder of the member's rooms sends every browser of theirs the share picker in the new order, also when one send fails", async () => {
+  server = await startTestServer();
+  const srv = server;
+  const owner = await srv.seedOwner();
+  const first = srv.agentManager.getOrdinaryRooms()[0].id;
+  const cedar = srv.agentManager.createRoom("Cedar");
+  const birch = srv.agentManager.createRoom("Birch");
+  const agents: Record<string, string> = {};
+  for (const roomId of [first, cedar, birch]) {
+    const agent = await srv.agentManager.spawn(
+      `Agent ${roomId}`,
+      srv.workDir,
+      "default",
+      undefined,
+      undefined,
+      roomId,
+    );
+    if (!agent) throw new Error("spawn failed");
+    agents[agent.id] = roomId;
+  }
+  const connect = async () => {
+    const { code } = await (
+      await memberRequest(srv, owner, "POST", "/api/me/browser/pair", {})
+    ).json();
+    const socket = await extensionSocket(srv, {
+      kind: "hello",
+      version: 4,
+      code,
+    });
+    await socket.wait("metadata");
+    return socket;
+  };
+  const sockets = [await connect(), await connect()];
+  const setOrder = async (order: string[]) =>
+    (await memberRequest(srv, owner, "PUT", "/api/me/view/order", { order }))
+      .status;
+  // The rooms of the newest picker list a socket got, once it is `want` or
+  // the wait ends.
+  const pickerRooms = async (
+    socket: (typeof sockets)[number],
+    want: string[],
+  ) => {
+    for (let i = 0; ; i++) {
+      const last = socket.messages.findLast((m) => m.kind === "metadata")!;
+      const rooms = (last.shareAgents as { id: string }[]).map(
+        (a) => agents[a.id],
+      );
+      if (rooms.join() === want.join() || i === 200) return rooms;
+      await Bun.sleep(5);
+    }
+  };
+
+  // Neither the creation order nor the order of the names.
+  const one = [cedar, birch, first];
+  expect(await setOrder(one)).toBe(204);
+  for (const socket of sockets)
+    expect(await pickerRooms(socket, one)).toEqual(one);
+
+  // The first connection cannot send: the write stands and the other browser
+  // still gets the list.
+  const connections = extensionService!.bridge.connections(
+    getUserByName(owner.username)!.id,
+  );
+  expect(connections).toHaveLength(2);
+  const broken = spyOn(connections[0], "sendMetadata").mockImplementation(
+    () => {
+      throw new Error("send failed");
+    },
+  );
+  try {
+    const two = [birch, first, cedar];
+    expect(await setOrder(two)).toBe(204);
+    expect(await pickerRooms(sockets[1], two)).toEqual(two);
+    expect(broken).toHaveBeenCalled();
+  } finally {
+    broken.mockRestore();
+  }
 });

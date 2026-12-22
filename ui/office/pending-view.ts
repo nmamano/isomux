@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { applyRoomOrder } from "../../shared/room-order.ts";
 
 // Optimistic overlay for a per-member view write (room order, tucked rooms).
 // The bar shows the written value at once; the server state takes over again
@@ -70,25 +71,6 @@ export function usePendingView<S, V>(
     );
   }, []);
   return [visiblePending(pending, server, matches), write];
-}
-
-// `order` first, in its order, then every room it does not list, in the
-// current order. Ids in `order` with no room are skipped.
-export function applyRoomOrder<R extends { id: string }>(
-  rooms: readonly R[],
-  order: readonly string[],
-): R[] {
-  const byId = new Map(rooms.map((r) => [r.id, r] as const));
-  const listed: R[] = [];
-  const seen = new Set<string>();
-  for (const id of order) {
-    const room = byId.get(id);
-    if (room && !seen.has(id)) {
-      listed.push(room);
-      seen.add(id);
-    }
-  }
-  return [...listed, ...rooms.filter((r) => !seen.has(r.id))];
 }
 
 export function roomsInOrder(

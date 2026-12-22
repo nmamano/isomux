@@ -17,7 +17,7 @@ const { setApiShim } = await import("../api.ts");
 const { IntegrationsFake, secret } =
   await import("../test-support/integrations-fake.ts");
 const { notifyConnectionsChanged } = await import("../connections-events.ts");
-const { MEMBER, OWNER, open, selectedTab } =
+const { MEMBER, OWNER, open, page, selectedTab } =
   await import("../test-support/integrations-page-fixture.ts");
 const { RoomPaneHost } = await import("../test-support/settings-item.tsx");
 const { onLanguage, stateWithSelfUser } =
@@ -201,6 +201,42 @@ it("with no linked room, opens on the first room with an empty form", async () =
   expect(q<HTMLInputElement>(view, "[data-github-link-repo]").value).toBe("");
   expect(secretSelect(view).value).toBe("GITHUB_SYNC_TOKEN");
   expect(view.container.querySelector("[data-github-link-unlink]")).toBeNull();
+});
+
+// Task 609eb394. `rooms` is the viewer's own order; `allRooms`, in creation
+// order, also has the room this owner hid.
+it("lists the rooms in the viewer's order with a hidden one last, and a reorder loads no link again", async () => {
+  const [lobby, alpha, beta] = ROOMS;
+  const gamma = room("r3", "Gamma");
+  const hidden = room("r4", "Delta");
+  const state = (...mine: RoomWire[]) => ({
+    ...OWNER,
+    rooms: [lobby, ...mine],
+    allRooms: [alpha, beta, gamma, hidden],
+  });
+  const values = (view: View) =>
+    [...roomSelect(view).options].map((o) => o.value);
+  const view = await open(state(gamma, alpha, beta), {
+    request: { tab: "github" },
+  });
+  expect(values(view)).toEqual(["r3", "r1", "r2", "r4"]);
+  // With no link saved, the first room of that list opens.
+  expect(roomSelect(view).value).toBe("r3");
+  // One read per room, at the open.
+  const reads = () =>
+    linkCalls("GET")
+      .map((c) => LINK_PATH.exec(c.path)![1])
+      .sort();
+  expect(reads()).toEqual(["r1", "r2", "r3", "r4"]);
+
+  view.rerender(
+    page(state(beta, gamma, alpha), { request: { tab: "github" } }),
+  );
+  await act(async () => {});
+  expect(values(view)).toEqual(["r2", "r3", "r1", "r4"]);
+  // The open form stays on its room.
+  expect(roomSelect(view).value).toBe("r3");
+  expect(reads()).toEqual(["r1", "r2", "r3", "r4"]);
 });
 
 it("the picked room's form saves and unlinks that room's link", async () => {

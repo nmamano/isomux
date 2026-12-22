@@ -28,6 +28,7 @@ import {
   RoomListProvider,
   type RoomList,
 } from "./office/room-list.tsx";
+import { roomFilterOptions } from "./room-filter.ts";
 import { selfTuckedRooms } from "./office/room-cycle.ts";
 import { KILLED_AGENT_CHIP_CAP, ordinaryRooms } from "../shared/types.ts";
 import type { WhatsAppStatus } from "../shared/whatsapp.ts";
@@ -2797,6 +2798,13 @@ export function useRoomList(): RoomList {
     ],
   );
   return provided ?? fallback!;
+}
+
+// Every room this viewer can name: their rooms in their own order, then the
+// rooms an office owner hid from their view.
+export function useEveryRoom(): RoomWire[] {
+  const { rooms, allRooms } = useContext(StateCtx);
+  return useMemo(() => roomFilterOptions(rooms, allRooms), [rooms, allRooms]);
 }
 
 export function useDispatch() {

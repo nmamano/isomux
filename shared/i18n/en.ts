@@ -4432,7 +4432,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "commands.effort.header": "Switch thinking effort (current: **{current}**):",
 
   // /isomux-all-hands
-  "commands.isomuxAllHands.room": "**=== Room {number} ===**",
+  "commands.isomuxAllHands.room": "**=== {room} ===**",
   "commands.isomuxAllHands.me": "**(me)**",
   "commands.isomuxAllHands.desk": "desk {number}",
   "commands.isomuxAllHands.topic": "Topic: {topic}",

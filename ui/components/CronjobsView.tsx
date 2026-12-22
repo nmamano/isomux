@@ -1,7 +1,7 @@
 import { StatusShape } from "./StatusShape.tsx";
 import { localTimeZone } from "../../shared/time-zone.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useAppState, useDispatch } from "../store.tsx";
+import { useAppState, useDispatch, useEveryRoom } from "../store.tsx";
 import { apiFetch, ApiError } from "../api.ts";
 import { sendFailureText } from "../send-failure.ts";
 import { sendFailureNode } from "../send-failure-node.tsx";
@@ -24,7 +24,6 @@ import {
   knownRoomId,
   openingRoomFilter,
   roomFilterMatches,
-  roomFilterOptions,
   ROOM_FILTER_ALL,
   ROOM_FILTER_NONE,
 } from "../room-filter.ts";
@@ -144,7 +143,6 @@ export function CronjobsView({
     cronjobsStateSeq,
     isMobile,
     rooms,
-    allRooms,
     currentRoomId,
     lobbyOpen,
     sessionContext,
@@ -174,7 +172,7 @@ export function CronjobsView({
       webhooks.some((w) => w.id === webhookDialog.webhook!.id));
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<CronjobListWire | null>(null);
-  const roomOptions = roomFilterOptions(rooms, allRooms);
+  const roomOptions = useEveryRoom();
   const [chosenRoomFilter, setChosenRoomFilter] = useState(() =>
     openingRoomFilter(currentRoomId, lobbyOpen, rooms),
   );

@@ -255,6 +255,54 @@ describe("/isomux-all-hands lists only rooms every reader may open", () => {
   });
 });
 
+// Task 609eb394: the sections follow the sender's own room order, and each
+// heading is the room's name.
+describe("/isomux-all-hands follows the sender's room order", () => {
+  // The value of each heading, in the order shown: a room's own name, or the
+  // key of a message (the lobby's name is a word of the reader's language).
+  function headings(value: unknown): string[] {
+    if (Array.isArray(value)) return value.flatMap(headings);
+    if (value === null || typeof value !== "object") return [];
+    const part = value as { key?: string; params?: { room?: unknown } };
+    if (part.key !== "commands.isomuxAllHands.room")
+      return Object.values(value).flatMap(headings);
+    const [nested] = keysOf(part.params?.room);
+    return [nested ?? String(part.params?.room)];
+  }
+
+  it("for two senders in one chat, the lobby first and the rooms outside their order last", async () => {
+    const o = await office();
+    const { a, b, c, e } = o.rooms;
+    expect(
+      updateUserById(o.caseyId, { allowedRooms: [a, b, c, e], order: [b] }).ok,
+    ).toBe(true);
+    expect(updateUserById(o.ownerId, { order: [e, c, a] }).ok).toBe(true);
+    for (const [session, rooms] of [
+      [o.owner, ["Epsilon", "Gamma", "Alpha", "Beta"]],
+      [o.casey, ["Beta", "Alpha", "Gamma", "Epsilon"]],
+    ] as const) {
+      await allHands(o, { session });
+      const entry = systemEntries(o).at(-1)!;
+      expect(headings(entry.message)).toEqual(["common.lobby", ...rooms]);
+      // Each agent stands under its room's heading (E has a back seat only).
+      const agents: Record<string, string> = {
+        Alpha: o.target.name,
+        Beta: o.others.b.name,
+        Gamma: o.others.c.name,
+      };
+      const shownAgents = [
+        o.others.lobby.name,
+        ...rooms.flatMap((room) => agents[room] ?? []),
+      ];
+      const at = shownAgents.map((name) =>
+        entry.content.indexOf(`**${name}**`),
+      );
+      expect(at.every((i) => i >= 0)).toBe(true);
+      expect(at).toEqual([...at].sort((x, y) => x - y));
+    }
+  });
+});
+
 describe("/isomux-cronjob-system-prompt lists only jobs every reader may see", () => {
   it("leaves out the owner's jobs a member who reads the chat cannot see, in the list, the picker and a typed id", async () => {
     const o = await office();
