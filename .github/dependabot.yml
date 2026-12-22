@@ -7,16 +7,21 @@ updates:
       interval: "weekly"
     cooldown:
       default-days: 7
-    # One weekly PR for the version updates, except typescript: it comes in its
-    # own PR, because typescript-eslint supports only typescript below 6.1.
-    # Security updates stay separate (a group applies to version updates unless
-    # it says applies-to).
+    # typescript-eslint supports only typescript below 6.1, so typescript gets
+    # patch updates only. Remove this when typescript-eslint supports a newer
+    # typescript. Ignore by update-types, never by versions: update-types leaves
+    # security updates on, and versions also stops them.
+    ignore:
+      - dependency-name: "typescript"
+        update-types:
+          - "version-update:semver-minor"
+          - "version-update:semver-major"
+    # One weekly PR for the version updates. Security updates stay separate (a
+    # group applies to version updates unless it says applies-to).
     groups:
       bun:
         patterns:
           - "*"
-        exclude-patterns:
-          - "typescript"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
