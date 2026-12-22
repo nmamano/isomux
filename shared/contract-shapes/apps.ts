@@ -2,8 +2,8 @@
 // Defined here rather than in server/app-registry.ts so the route table, the
 // registry, and the handler cannot drift.
 
-// AppState + AppWire's canonical home is shared/types.ts (next to AppRecord and
-// ServerMessage, which carries AppWire on app_upserted). Re-exported here so
+// AppState + AppWire's canonical home is shared/types/apps.ts (next to AppRecord;
+// ServerMessage carries AppWire on app_upserted). Re-exported here so
 // every route-table / handler / registry import site keeps taking its wire
 // shapes from one module (shared/contract-shapes.ts re-exports this file),
 // exactly as UserPublicWire does there.

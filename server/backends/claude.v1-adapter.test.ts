@@ -1014,7 +1014,7 @@ describe("sessionOptsToV1", () => {
   };
 
   // The typed systemPrompt riding into Options untouched is asserted with
-  // the launch shape in claude.session.test.ts (task e6a0387a).
+  // the launch shape in claude.launch-options.test.ts (task e6a0387a).
   it("passes every field through and adds resume only when given", () => {
     const opts = {
       ...base,

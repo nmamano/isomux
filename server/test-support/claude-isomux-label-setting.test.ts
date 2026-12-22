@@ -1,7 +1,7 @@
 // Task 11b5ef0c: the owner's switch that labels Claude agents as Isomux
 // traffic, on GET/PUT /api/office/settings. The route is owner-only as a whole
 // (routes-office-settings-rest.test.ts covers who is refused); what the switch
-// does to a launch is in server/backends/claude.session.test.ts.
+// does to a launch is in server/backends/claude.launch-options.test.ts.
 import { afterEach, describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";

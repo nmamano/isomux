@@ -6,7 +6,7 @@
 // shapes". LEAF over shared/types.ts: type aliases only, zero runtime, no
 // validation (schemas are type-level; runtime validation lands with
 // handler migration). Indexed-access types keep every alias in
-// lockstep with the canonical shapes - a field rename in shared/types.ts
+// lockstep with the canonical shapes - a field rename in shared/types/
 // propagates here at compile time.
 //
 // Some areas live in shared/contract-shapes/, one file each; the end of this
@@ -49,8 +49,8 @@ import type { ComputerAction, ComputerApp } from "./computer-protocol.ts";
 import type { AgentAccess } from "./agent-access.ts";
 import type { MemberPack } from "./pack-fit.ts";
 
-// UserPublicWire's canonical home is shared/types.ts (next to UserRecord +
-// ServerMessage, which references it). Re-exported here so the route-table /
+// UserPublicWire's canonical home is shared/types/users.ts (next to UserRecord;
+// ServerMessage references it). Re-exported here so the route-table /
 // event-registry import sites keep importing every wire shape from one module.
 export type { UserPublicWire } from "./types.ts";
 

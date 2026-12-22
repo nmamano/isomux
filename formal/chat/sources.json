@@ -151,7 +151,7 @@
       }
     },
     {
-      "path": "shared/types.ts",
+      "path": "shared/types/ids.ts",
       "symbols": {
         "generateRoomId": "3959a0e79c2e6c7a92686c833ac833972f07cebf24a83d08d69807439fe43c0d",
         "generateHexId": "54f5fa94de826543942149e4fe37029a5b11a37eef32b0fa27578dc908bcf376"

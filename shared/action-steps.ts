@@ -1,5 +1,5 @@
 // Action steps (task e3d1bc63): the human-only actions a member runs from an
-// ask card. Apart from shared/types.ts, which re-exports them.
+// ask card. Apart from shared/types/asks.ts, which re-exports them.
 
 import type {
   BackupSettingsReq,

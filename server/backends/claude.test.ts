@@ -6,8 +6,8 @@
 // the pure `translateSDKMessage` generator and asserting the emitted events.
 // Zero LLM: plain `bun test` runs it always; refresh the fixtures on
 // claude-agent-sdk bumps. The session-lifecycle seam (ClaudeSession + the
-// injected SdkClient), user messages and session-message flattening are
-// covered in claude.session.test.ts; the live end-to-end smoke is
+// injected SdkClient) and user messages are covered in claude.session.test.ts,
+// session-message flattening in claude.stored-session.test.ts; the live end-to-end smoke is
 // server/backends/live-smoke.test.ts (T3, opt-in). See
 // internal-docs/generic-runtime-refactor.md, Testing strategy -> test tiers.
 import { describe, expect, it } from "bun:test";

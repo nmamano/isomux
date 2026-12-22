@@ -26,9 +26,9 @@
 // starts with it, so Enter sends it. Rewrite asks the agent to rewrite the
 // ask as the field says: the ask stays open, and until the agent changes it
 // the options and the reply area go, and an "Updating" banner on top, with
-// Undo, which withdraws the request, freezes the rest of the card (see
-// updateWait for a rewrite that never lands); then the card keeps the first
-// prompt behind "Show original". An ask with options has a button for
+// Undo, which withdraws the request, freezes the rest of the card
+// (updateWait in ask-update-wait.ts: a rewrite that never lands); then the
+// card keeps the first prompt behind "Show original". An ask with options has a button for
 // each. A tap on the option the reply field holds sends it; a tap on any other
 // option puts it in the field (focused with a mouse; on a touch screen the
 // keyboard would move the buttons), and the button now sends. The button
@@ -94,7 +94,7 @@ import { apiFetch, ApiError } from "../api.ts";
 import { sendFailureText } from "../send-failure.ts";
 import { sendFailureNode } from "../send-failure-node.tsx";
 import { useAsksClosedHere } from "../ask-closed.ts";
-import { useAppState, useDispatch, useFeatures } from "../store.tsx";
+import { useAppState, useDispatch } from "../store.tsx";
 import { useI18n } from "../i18n.tsx";
 import { getDevice } from "../device-settings.ts";
 import { timeSince } from "../../shared/i18n/time.ts";
@@ -102,25 +102,17 @@ import {
   ASK_TAGS,
   automateOffered,
   isActionStep,
-  type AgentState,
-  type AskAutomateAnswer,
   type AskMemberWire,
-  type AskReadFile,
   type AskRuleSave,
   type AskTag,
   type TaskPriority,
 } from "../../shared/types.ts";
 import type {
-  AskDismissReq,
-  AskPostponeReq,
-  AskReplyReq,
   AskRewriteReq,
   AskSetPriorityReq,
   AskSimplifyReq,
 } from "../../shared/contract-shapes.ts";
-import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
 import { AskPrompt } from "./AskPrompt.tsx";
-import { unplacedAskFiles } from "./ask-prompt-diff.ts";
 import { noTranslate } from "../no-translate.ts";
 import { Data } from "../components/Data.tsx";
 import { RecommendedStar } from "./recommended-star.tsx";
@@ -130,11 +122,6 @@ import { SecretAskCard } from "./SecretAskCard.tsx";
 import { askLinkFor, outsideLinkFor } from "../../shared/office-links.ts";
 import { OutsideLinkButton } from "./OutsideLink.tsx";
 import { OfficeLinkOpener, officeLinkLabel } from "../office-link.tsx";
-import { FileViewCard } from "./FileViewCard.tsx";
-import { EditRequestCard } from "./EditRequestCard.tsx";
-import { TerminalCommandCard } from "./TerminalCommandCard.tsx";
-import { agentAccessOf, belowStandard } from "../../shared/agent-access.ts";
-import { isRunnableCommand } from "../../shared/runnable-command.ts";
 import { AskAboutButton } from "./AskAboutButton.tsx";
 import { AskActionBlock } from "./AskActionBlock.tsx";
 import { AskRenewLinkBlock } from "./AskRenewLinkBlock.tsx";
@@ -159,6 +146,35 @@ import { NoticeCloseButton } from "../components/NoticeCloseButton.tsx";
 import { useComposerVoice } from "../hooks/useComposerVoice.ts";
 import { MicIcon } from "../components/MicIcon.tsx";
 import { VoiceInputAlert } from "./VoiceInputAlert.tsx";
+import {
+  TAG_LABEL,
+  tagHue,
+  hasSuggestions,
+  AUTOMATE_LABEL,
+  AUTOMATE_FADED,
+  ReplacedLine,
+  OptionMark,
+  AskSuggestions,
+} from "./AskTags.tsx";
+import { askFileSrc, AskAffordances } from "./AskAffordances.tsx";
+import {
+  afterReplacingTap,
+  sentAnswerOf,
+  tabToReplyField,
+  replyDefault,
+} from "./ask-answer.ts";
+import type {
+  AnswerKind,
+  AnswerBody,
+  Replaced,
+  HeldAnswer,
+} from "./ask-answer.ts";
+import {
+  UPDATE_STALL_MS,
+  updateWait,
+  armBannerFor,
+  takeBannerArm,
+} from "./ask-update-wait.ts";
 
 const PROMPT_LINES = 3;
 
@@ -167,289 +183,9 @@ const PROMPT_LINES = 3;
 // without keepalive.
 const KEEPALIVE_MAX_BYTES = 60_000;
 
-type AnswerKind = "reply" | "dismiss" | "postpone";
-type AnswerBody = AskReplyReq | (AskDismissReq & AskPostponeReq);
-
-// Each tag's name, on its button, its chip and the send button.
-const TAG_LABEL: Record<AskTag, PlainMessageKey> = {
-  dismiss: "asks.tag.dismiss",
-  postpone: "asks.tag.postpone",
-  rewrite: "asks.tag.rewrite",
-};
-// Each tag's own hue (themes.ts): its button, its suggestions, its chip and
-// the send button it names take it, so each group reads as downstream of
-// its tag. `text` is the text strength; `tint` the 14% wash behind it.
-const tagHue = (tag: AskTag) => ({
-  text: `var(--ask-${tag}-text)`,
-  tint: `color-mix(in srgb, var(--ask-${tag}) 14%, transparent)`,
-});
-// The suggestions above the field: a tap puts their words in the field in
-// place of what it held, and a tap on the one the field holds sends it, as
-// an option's does (task 6439c0f5). "File as a task" is words too: the agent
-// files it. An `open` suggestion asks for words after it, so it never sends.
-// They depend on the tag only, never on the ask (Nil, 2026-12-02): every ask
-// that takes a tag shows all of that tag's suggestions. AskSuggestions takes
-// no ask, so it cannot filter them for one kind of ask.
-type SuggestedTag = "postpone" | "rewrite";
-const SUGGESTIONS: Record<
-  SuggestedTag,
-  readonly { name: string; label: PlainMessageKey; open?: true }[]
-> = {
-  postpone: [
-    { name: "file", label: "asks.suggest.file" },
-    { name: "circle-back", label: "asks.suggest.circleBack", open: true },
-  ],
-  rewrite: [
-    { name: "simplify", label: "asks.suggest.simplify" },
-    { name: "context", label: "asks.suggest.context" },
-    { name: "visuals", label: "asks.suggest.visuals" },
-    { name: "answer", label: "asks.suggest.answer", open: true },
-  ],
-};
-const hasSuggestions = (tag: AskTag | null): tag is SuggestedTag =>
-  tag !== null && tag in SUGGESTIONS;
-
-// "... and automate" (task 33891b5b): the opener and the section's send
-// button, named after what the card sends.
-const AUTOMATE_LABEL: Record<AskTag | "reply", PlainMessageKey> = {
-  reply: "asks.automateAs.reply",
-  dismiss: "asks.automateAs.dismiss",
-  postpone: "asks.automateAs.postpone",
-  rewrite: "asks.automateAs.rewrite",
-};
-// While the section is open, the opener and the first send button are
-// disabled and faded. The fade is Nil's sign-off call (task 62b4c430): he
-// asked for this greyed look over disabledLook alone, which did not read as
-// disabled beside the section.
-const AUTOMATE_FADED: React.CSSProperties = { opacity: 0.55 };
-
-// A replacing tap's Undo (task 9d79a544): what the reply field held before
-// the first tap that erased the member's words, and what the taps left. A
-// tap while the line shows keeps the first `before`, so Undo brings back the
-// member's words after a chain of taps.
-type Replaced<B, A> = { before: B; after: A };
-function afterReplacingTap<B, A>(
-  shown: Replaced<B, A> | null,
-  erases: boolean,
-  before: B,
-  after: A,
-): Replaced<B, A> | null {
-  return shown
-    ? { before: shown.before, after }
-    : erases
-      ? { before, after }
-      : null;
-}
-
-// The line under the reply field when a tap replaced its words, with Undo.
-function ReplacedLine({
-  disabled,
-  isMobile,
-  onUndo,
-}: {
-  disabled: boolean;
-  isMobile: boolean;
-  onUndo: () => void;
-}) {
-  const { t } = useI18n();
-  return (
-    <div
-      data-ask-replaced=""
-      style={{
-        display: "flex",
-        alignItems: "center",
-        flexWrap: "wrap",
-        gap: 6,
-        color: "var(--text-dim)",
-        fontSize: isMobile ? 12 : 11,
-      }}
-    >
-      {t("asks.textReplaced")}
-      <button
-        type="button"
-        data-ask-replaced-undo=""
-        disabled={disabled}
-        onClick={onUndo}
-        style={{
-          padding: 0,
-          border: "none",
-          background: "none",
-          color: "var(--accent-text)",
-          fontFamily: "var(--font-ui)",
-          fontSize: "inherit",
-          fontWeight: 600,
-          cursor: "pointer",
-        }}
-      >
-        {t("asks.undo")}
-      </button>
-    </div>
-  );
-}
-
 // Where a held answer's Undo line goes: a toast over the list, or, with no
 // host, the card's own place.
 export const AskUndoHost = createContext<HTMLElement | null>(null);
-
-// An answer the card holds for the undo window. `shown` is the reply, or the
-// note that goes with a dismiss or a filing (null for none); `toRule`,
-// whether it goes to the rule stage (toRuleStage).
-interface HeldAnswer {
-  kind: AnswerKind;
-  shown: string | null;
-  toRule: boolean;
-  body: AnswerBody;
-  timer: ReturnType<typeof setTimeout>;
-}
-
-// An answer with automate as the rule stage shows it, from the tap until the
-// server's comes (askSentAnswers). `shown`: the reply or the note, if any.
-function sentAnswerOf(
-  kind: AnswerKind,
-  shown: string | null,
-): AskAutomateAnswer {
-  return {
-    outcome:
-      kind === "reply"
-        ? "replied"
-        : kind === "dismiss"
-          ? "dismissed"
-          : "postponed",
-    ...(shown !== null ? { text: shown } : {}),
-    at: Date.now(),
-  };
-}
-
-// Tab and Shift+Tab to the next or previous reply field of the list. No move
-// past either end, so focus is never trapped.
-function tabToReplyField(e: KeyboardEvent<HTMLTextAreaElement>) {
-  if (e.key !== "Tab" || e.ctrlKey || e.altKey || e.metaKey) return;
-  if (e.nativeEvent.isComposing) return;
-  const list = e.currentTarget.closest("[data-asks-list]");
-  if (!list) return;
-  const fields = [
-    ...list.querySelectorAll<HTMLTextAreaElement>(
-      "textarea[data-ask-reply-input]",
-    ),
-  ].filter((f) => !f.disabled);
-  const at = fields.indexOf(e.currentTarget);
-  if (at === -1) return;
-  const next = fields[at + (e.shiftKey ? -1 : 1)];
-  if (!next) return;
-  e.preventDefault();
-  next.focus();
-}
-
-// What an option button does: a send arrow on the option the reply field
-// holds, a pencil on the others (a tap puts the option in the field to
-// edit). One size for both, so a fill moves no button. SVG, not a glyph: iOS Safari draws arrows through the
-// emoji font. The button's text says the option; the mark is decoration.
-function OptionMark({ sends, size }: { sends: boolean; size: number }) {
-  return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 24 24"
-      width={size}
-      height={size}
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2.4}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      style={{ flexShrink: 0, display: "block" }}
-    >
-      {sends ? (
-        <path d="M4 12h15M13 6l6 6-6 6" />
-      ) : (
-        <path d="M4 20h4L20 8l-4-4L4 16v4zM14 6l4 4" />
-      )}
-    </svg>
-  );
-}
-
-// The row of a tag's suggestions, in the tag's hue. The one the field holds
-// sends (onSend), filled as the tag that sends; a tap on another gives its
-// words (onWords), with a space after a label that ends with a colon.
-function AskSuggestions({
-  tag,
-  reply,
-  automateOpen,
-  disabled,
-  sendBusy,
-  isMobile,
-  fontSize,
-  onSend,
-  onWords,
-}: {
-  tag: SuggestedTag;
-  reply: string;
-  automateOpen: boolean;
-  disabled: boolean;
-  sendBusy: boolean;
-  isMobile: boolean;
-  fontSize: number;
-  onSend: () => void;
-  onWords: (words: string) => void;
-}) {
-  const { t } = useI18n();
-  const hue = tagHue(tag);
-  return (
-    <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
-      {SUGGESTIONS[tag].map(({ name, label, open }) => {
-        const words = t(label);
-        const sends = !automateOpen && !open && reply.trim() === words.trim();
-        return (
-          <button
-            key={name}
-            type="button"
-            data-ask-suggestion={name}
-            {...(sends ? { "data-ask-suggestion-sends": "" } : {})}
-            disabled={disabled || (sends && sendBusy)}
-            onClick={() =>
-              sends
-                ? onSend()
-                : // A label that ends with a colon asks for words after it.
-                  onWords(words.endsWith(":") ? `${words} ` : words)
-            }
-            style={{
-              // The tag's hue: a suggestion belongs to the tag above it,
-              // not to the options.
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 5,
-              padding: isMobile ? "4px 9px" : "2px 8px",
-              borderRadius: 4,
-              border: `1px solid ${hue.text}`,
-              background: sends ? hue.text : hue.tint,
-              color: sends ? "var(--bg-base)" : hue.text,
-              fontFamily: "var(--font-ui)",
-              fontSize,
-              cursor: "pointer",
-            }}
-          >
-            <span>{words}</span>
-            <OptionMark sends={sends} size={11} />
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-// The reply field's starting value. A mark that names no option is ignored.
-// The only option of a one-option ask ("do this, then tell me") starts there,
-// so one tap sends it. An action ask starts empty: Apply makes the change, and
-// a "done" sent as it stands would close the ask with nothing changed.
-function replyDefault(entry: AskMemberWire, done: string): string {
-  if (!entry.options?.length)
-    return entry.step && isActionStep(entry.step) ? "" : done;
-  if (
-    entry.recommended !== undefined &&
-    entry.options.includes(entry.recommended)
-  )
-    return entry.recommended;
-  return entry.options.length === 1 ? entry.options[0] : "";
-}
 
 // One ask, of either kind. `onFocusAgent` is set where the ask's chat is not
 // on screen (the Inbox): a click on a terminal or editor card opens it.
@@ -504,211 +240,6 @@ export function AskCard({
       undoMs={undoMs}
       promptLines={promptLines}
     />
-  );
-}
-
-// Where an ask's read file is served from: a reference by the ask's own route,
-// a copy from the agent's files dir.
-function askFileSrc(entry: AskMemberWire) {
-  return (att: AskReadFile) =>
-    att.path
-      ? `/api/asks/${entry.id}/files/${att.filename}`
-      : `/api/files/${entry.agentId}/${att.filename}`;
-}
-
-// A path or command with no panel to send it to: the text only.
-function PlainAffordance({ text }: { text: string }) {
-  return (
-    <div
-      style={{
-        margin: "8px 0",
-        fontFamily: "'JetBrains Mono',monospace",
-        fontSize: 13,
-        color: "var(--text-secondary)",
-        wordBreak: "break-all",
-      }}
-    >
-      {text}
-    </div>
-  );
-}
-
-// A refused Run, in the member's words.
-function runErrorText(t: ReturnType<typeof useI18n>["t"], err: unknown) {
-  const code = err instanceof ApiError ? err.code : null;
-  switch (code) {
-    case "command_changed":
-      return t("cards.terminalCommand.runChanged");
-    case "run_in_progress":
-      return t("cards.terminalCommand.runInProgress");
-    case "agent_limited":
-      return t("cards.terminalCommand.runLimited");
-    case "terminal_forbidden":
-      return t("cards.terminalCommand.runForbidden");
-    case "command_not_runnable":
-      return t("cards.terminalCommand.runHidden");
-    case "enterprise_secret_needed":
-      return sendFailureText(t, err as ApiError);
-    default:
-      return t("cards.terminalCommand.runFailed");
-  }
-}
-
-// A card that waits for the agent's edit in place (a rewrite, or the rule at
-// the rule stage) shows "Updating" and is frozen. A minute after the request,
-// while the asking agent is not working, the wait is stalled: the update may
-// never land, so the banner says it has not come and the card is unfrozen;
-// the banner keeps Undo and Don't save, the member's way out. An agent the store
-// does not have counts as not working; nothing is stalled while the store is
-// disconnected.
-const UPDATE_STALL_MS = 60_000;
-type UpdateWait = "none" | "updating" | "stalled";
-function updateWait(
-  waiting: boolean,
-  pastMark: boolean,
-  agentState: AgentState | undefined,
-  connected: boolean,
-): UpdateWait {
-  if (!waiting) return "none";
-  const working = agentState === "thinking" || agentState === "tool_executing";
-  return pastMark && connected && !working ? "stalled" : "updating";
-}
-
-// The member's own Rewrite or answer with automate, sent from the bottom of
-// a long card, brings the banner at its top: the banner is scrolled into view
-// once (task d6f3d315). Not for a banner another device or tab brought. The
-// arm is kept by ask id, not in the card: the card that draws the banner may
-// not be the one that sent (the Inbox's pin closed while its answer was
-// held). An arm older than the stall mark is dropped.
-const bannerArms = new Map<string, number>();
-function armBannerFor(askId: string) {
-  bannerArms.set(askId, Date.now());
-}
-function takeBannerArm(askId: string): boolean {
-  const at = bannerArms.get(askId);
-  if (at === undefined) return false;
-  bannerArms.delete(askId);
-  return Date.now() - at <= UPDATE_STALL_MS;
-}
-
-function AskAffordances({
-  entry,
-  isMobile,
-  onFocusAgent,
-}: {
-  entry: AskMemberWire;
-  isMobile: boolean;
-  onFocusAgent?: (agentId: string) => void;
-}) {
-  const dispatch = useDispatch();
-  const features = useFeatures();
-  const { t } = useI18n();
-  const { agents } = useAppState();
-  // The member's Run (task c3b91695): the taps whose answer is due, and the
-  // refusal of the last tap, per command, with its code.
-  const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
-  const [runErrors, setRunErrors] = useState<
-    ReadonlyMap<string, { code: string | null; text: string }>
-  >(new Map());
-  const { agentId, editFiles, commands } = entry;
-  if (!entry.readFiles && !editFiles && !commands) return null;
-  const agent = agents.find((a) => a.id === agentId);
-  // As the server: terminal panels on, an agent at Standard or above (one
-  // below reads text from strangers), a command that shows as it runs.
-  const canRun = (command: string) =>
-    features.terminal &&
-    !!agent &&
-    !belowStandard(agentAccessOf(agent)) &&
-    isRunnableCommand(command);
-  // The server runs one command of an ask at a time (task 3b648009): while
-  // one runs, or a tap's answer is due, the others' Run waits, and a refusal
-  // for that reason goes once nothing runs.
-  const anyRunning =
-    pending.size > 0 || !!entry.runs?.some((r) => r.state === "running");
-  const runErrorOf = (command: string) => {
-    const err = runErrors.get(command);
-    return !err || (err.code === "run_in_progress" && !anyRunning)
-      ? null
-      : err.text;
-  };
-  const runCommand = async (command: string) => {
-    setPending((prev) => new Set(prev).add(command));
-    setRunErrors((prev) => {
-      const next = new Map(prev);
-      next.delete(command);
-      return next;
-    });
-    try {
-      await apiFetch("POST", `/api/asks/${entry.id}/run`, { command });
-    } catch (err) {
-      setRunErrors((prev) =>
-        new Map(prev).set(command, {
-          code: err instanceof ApiError ? err.code : null,
-          text: runErrorText(t, err),
-        }),
-      );
-    } finally {
-      setPending((prev) => {
-        const next = new Set(prev);
-        next.delete(command);
-        return next;
-      });
-    }
-  };
-  // The prompt shows the files it places.
-  const readFiles = entry.readFiles
-    ? unplacedAskFiles(entry.prompt, entry.readFiles)
-    : [];
-  const openInEditor = (path: string) => {
-    dispatch({ type: "open_in_editor", agentId, path });
-    onFocusAgent?.(agentId);
-  };
-  const copyToTerminal = (command: string) => {
-    dispatch({ type: "copy_to_terminal", agentId, command });
-    onFocusAgent?.(agentId);
-  };
-  return (
-    <div style={{ marginTop: 4 }}>
-      {readFiles.length > 0 && (
-        <FileViewCard
-          attachments={readFiles}
-          agentId={agentId}
-          isMobile={isMobile}
-          srcFor={askFileSrc(entry)}
-        />
-      )}
-      {editFiles?.map((file, i) => (
-        <div key={i} data-ask-edit-file={file.path}>
-          {features.editor ? (
-            <EditRequestCard payload={file} onOpen={openInEditor} />
-          ) : (
-            <PlainAffordance text={file.path} />
-          )}
-        </div>
-      ))}
-      {commands?.map((command, i) => (
-        <div key={i} data-ask-command={command}>
-          {features.terminal ? (
-            <TerminalCommandCard
-              payload={{ command }}
-              onCopy={copyToTerminal}
-              isMobile={isMobile}
-              {...(canRun(command)
-                ? {
-                    onRun: (c: string) => void runCommand(c),
-                    run: entry.runs?.find((r) => r.command === command),
-                    runError: runErrorOf(command),
-                    pending: pending.has(command),
-                    blocked: anyRunning,
-                  }
-                : {})}
-            />
-          ) : (
-            <PlainAffordance text={command} />
-          )}
-        </div>
-      ))}
-    </div>
   );
 }
 
