@@ -283,6 +283,8 @@ describe("an isolated member's agent names a file", () => {
       body: JSON.stringify({
         name: "alice-app",
         command: "bun run serve.ts",
+        memoryMb: 256,
+        cpus: 0.5,
         cwd: o.cwd,
       }),
     });

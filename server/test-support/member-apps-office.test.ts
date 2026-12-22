@@ -117,6 +117,8 @@ describe("an isolated member's app", () => {
     const reg = await o.call("POST", "/api/apps", {
       name: "alice-app",
       command: "bun run serve.ts",
+      memoryMb: 256,
+      cpus: 0.5,
       cwd: "~/app-sub",
     });
     expect(reg.status).toBe(201);
@@ -145,6 +147,8 @@ describe("an isolated member's app", () => {
     const reg = await o.call("POST", "/api/apps", {
       name: "alice-data",
       command: "bun run serve.ts",
+      memoryMb: 256,
+      cpus: 0.5,
       cwd: "~",
     });
     expect(reg.status).toBe(201);
@@ -169,6 +173,8 @@ describe("an isolated member's app", () => {
     const reg = await o.call("POST", "/api/apps", {
       name: "alice-tok",
       command: "bun run serve.ts",
+      memoryMb: 256,
+      cpus: 0.5,
       cwd: "~",
     });
     expect(reg.status).toBe(201);
@@ -196,6 +202,8 @@ describe("at her runner's connect", () => {
     const reg = await o.call("POST", "/api/apps", {
       name: "alice-wait",
       command: "bun run serve.ts",
+      memoryMb: 256,
+      cpus: 0.5,
       cwd: "~",
     });
     expect(reg.status).toBe(201);
@@ -218,6 +226,8 @@ describe("at her runner's connect", () => {
     const reg = await o.call("POST", "/api/apps", {
       name: "alice-locked",
       command: "bun run serve.ts",
+      memoryMb: 256,
+      cpus: 0.5,
       cwd: "~",
     });
     expect(reg.status).toBe(201);
@@ -241,6 +251,8 @@ describe("at her runner's connect", () => {
     const reg = await o.call("POST", "/api/apps", {
       name: "alice-pack",
       command: "bun run serve.ts",
+      memoryMb: 256,
+      cpus: 0.5,
       cwd: "~",
     });
     expect(reg.status).toBe(201);
@@ -271,6 +283,8 @@ describe("at her runner's connect", () => {
       const reg = await o.call("POST", "/api/apps", {
         name,
         command: "bun run serve.ts",
+        memoryMb: 256,
+        cpus: 0.5,
         cwd: "~",
       });
       expect(reg.status).toBe(201);

@@ -380,6 +380,8 @@ describe("a rule the agent suggests (automateText, task 33891b5b)", () => {
         json: {
           name: "triage-bot",
           command: "bun run serve.ts",
+          memoryMb: 256,
+          cpus: 0.5,
           cwd: w.srv.workDir,
         },
       },

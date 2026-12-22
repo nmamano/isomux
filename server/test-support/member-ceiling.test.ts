@@ -958,12 +958,16 @@ describe("apps of a member with a pack", () => {
     const reg = await asBearer(o, tokenOf(maker.id), "POST", "/api/apps", {
       name: "casey-app",
       command: "bun run serve.ts",
+      memoryMb: 256,
+      cpus: 0.5,
       cwd: freshFolder(),
     });
     expect(reg.status).toBe(201);
     const ownReg = await asOwner(o, "POST", "/api/apps", {
       name: "morgan-app",
       command: "bun run serve.ts",
+      memoryMb: 256,
+      cpus: 0.5,
       cwd: freshFolder(),
     });
     expect(ownReg.status).toBe(201);
@@ -999,12 +1003,16 @@ describe("apps of a member with a pack, at boot", () => {
     const reg = await asBearer(o, tokenOf(maker.id), "POST", "/api/apps", {
       name: "casey-app",
       command: "bun run serve.ts",
+      memoryMb: 256,
+      cpus: 0.5,
       cwd: freshFolder(),
     });
     expect(reg.status).toBe(201);
     const ownReg = await asOwner(o, "POST", "/api/apps", {
       name: "morgan-app",
       command: "bun run serve.ts",
+      memoryMb: 256,
+      cpus: 0.5,
       cwd: freshFolder(),
     });
     expect(ownReg.status).toBe(201);
@@ -1414,6 +1422,8 @@ describe("what runs at Standard stops when its owner gets a pack", () => {
       const reg = await asBearer(o, token, "POST", "/api/apps", {
         name: app,
         command: "bun run serve.ts",
+        memoryMb: 256,
+        cpus: 0.5,
         cwd: freshFolder(),
       });
       expect(reg.status).toBe(201);
@@ -1426,6 +1436,8 @@ describe("what runs at Standard stops when its owner gets a pack", () => {
     const own = await asOwner(o, "POST", "/api/apps", {
       name: "morgan-app",
       command: "bun run serve.ts",
+      memoryMb: 256,
+      cpus: 0.5,
       cwd: freshFolder(),
     });
     expect(own.status).toBe(201);

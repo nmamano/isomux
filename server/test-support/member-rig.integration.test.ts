@@ -2279,6 +2279,8 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Page).serve_forever()
       const made = api(name, aliceCookie, "POST", "/api/apps", {
         name: "rig-alice-app",
         command: appCommand,
+        memoryMb: 256,
+        cpus: 0.5,
         cwd: "/tmp",
       }) as { error?: { code?: string } };
       expect([
@@ -2295,6 +2297,8 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Page).serve_forever()
       const made = api(name, cookie, "POST", "/api/apps", {
         name: "rig-office-app",
         command: appCommand,
+        memoryMb: 256,
+        cpus: 0.5,
         cwd: "/tmp",
       }) as { port?: number; name?: string };
       if (!made.port) throw new Error(`register: ${JSON.stringify(made)}`);
@@ -2319,6 +2323,8 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Page).serve_forever()
       const made = api(name, gwenCookie, "POST", "/api/apps", {
         name: "rig-gwen-app",
         command: appCommand,
+        memoryMb: 256,
+        cpus: 0.5,
         cwd: "/tmp",
       }) as { port?: number };
       if (!made.port) throw new Error(`register: ${JSON.stringify(made)}`);

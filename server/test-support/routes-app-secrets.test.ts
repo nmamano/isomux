@@ -103,7 +103,13 @@ async function office() {
   const register = async (session: string, name: string) => {
     const res = await call(srv, "POST", "/api/apps", {
       session,
-      body: { name, command: "true", cwd: srv.workDir },
+      body: {
+        name,
+        command: "true",
+        memoryMb: 256,
+        cpus: 0.5,
+        cwd: srv.workDir,
+      },
     });
     expect([name, res.status]).toEqual([name, 201]);
   };
@@ -417,7 +423,13 @@ describe("app delete", () => {
     expect(await listed(o, o.memberBase, session)).toEqual({ BOT_TOKEN: [] });
     const again = await call(o.srv, "POST", "/api/apps", {
       session,
-      body: { name: "bot", command: "true", cwd: o.srv.workDir },
+      body: {
+        name: "bot",
+        command: "true",
+        memoryMb: 256,
+        cpus: 0.5,
+        cwd: o.srv.workDir,
+      },
     });
     expect(again.status).toBe(201);
     expect(appEnv("bot")).toEqual({});
@@ -473,8 +485,8 @@ describe("boot", () => {
     o.srv.appSupervisor.calls.length = 0;
     server = await o.srv.restart();
     expect(appEnv("bot")).toEqual({ BOT_TOKEN: VALUE });
-    expect(server.appSupervisor.calls).toContain("regenerate:bot");
-    expect(server.appSupervisor.calls).not.toContain("regenerate:helper");
+    expect(server.appSupervisor.calls).toContain("regenerateFiles:bot");
+    expect(server.appSupervisor.calls).not.toContain("regenerateFiles:helper");
   });
 });
 

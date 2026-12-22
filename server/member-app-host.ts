@@ -13,6 +13,7 @@
 import { dirname, join } from "node:path";
 import {
   AppSupervisorError,
+  readCgroupFile,
   type RunResult,
   type SupervisorHost,
 } from "./app-supervisor.ts";
@@ -211,6 +212,8 @@ export function createMemberAppHost(
     removeFile(path) {
       fs({ op: "fs", call: "rm", path });
     },
+    // The office reads it itself: the files are readable by all.
+    readCgroupFile,
     run,
     mkdir(path) {
       fs({ op: "fs", call: "mkdir", path, mode: 0o700 });

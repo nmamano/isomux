@@ -696,7 +696,13 @@ describe("app pages", () => {
     const reg = await api(srv, "/api/apps", {
       method: "POST",
       bearer: agentToken,
-      body: { name, command: "bun run serve.ts", cwd: srv.workDir },
+      body: {
+        name,
+        command: "bun run serve.ts",
+        memoryMb: 256,
+        cpus: 0.5,
+        cwd: srv.workDir,
+      },
     });
     expect(reg.status).toBe(201);
     const token = srv.appSupervisor.tokenFiles.get(name);

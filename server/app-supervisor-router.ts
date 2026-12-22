@@ -249,6 +249,8 @@ export function createAppSupervisorRouter(
       byName(appName).unitInjectsSecrets(appName),
     unitPathHasRuntime: (appName) =>
       byName(appName).unitPathHasRuntime(appName),
+    unitLimitsCurrent: (app) =>
+      supervisorFor(routeOwner(app.userId)).unitLimitsCurrent(app),
     ensureLauncher: (app) =>
       supervisorFor(routeOwner(app.userId)).ensureLauncher(app),
     readUnitFile: (appName) => byName(appName).readUnitFile(appName),
@@ -276,6 +278,8 @@ export function createAppSupervisorRouter(
       return reloaded;
     },
     regenerate: (app) => supervisorFor(routeOwner(app.userId)).regenerate(app),
+    regenerateFiles: (app) =>
+      supervisorFor(routeOwner(app.userId)).regenerateFiles(app),
     reinstall: (app) => supervisorFor(routeOwner(app.userId)).reinstall(app),
     // A member's app: what a failed move left on the office's host goes
     // first (each step is idempotent), then the member's host. A member

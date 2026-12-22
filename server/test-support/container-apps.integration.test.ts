@@ -92,6 +92,8 @@ websocket: {message(ws, message) { ws.send(message); }} });
       name: "generated",
       cwd: root,
       command: `${process.execPath} web.ts`,
+      memoryMb: 256,
+      cpus: 0.5,
     }),
   });
   expect(registered.status).toBe(201);

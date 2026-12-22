@@ -65,6 +65,8 @@ async function seedAppToken(srv: TestServer, agentToken: string) {
     body: JSON.stringify({
       name: "habits",
       command: "bun run serve.ts",
+      memoryMb: 256,
+      cpus: 0.5,
       cwd: srv.workDir,
     }),
   });

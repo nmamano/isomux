@@ -201,6 +201,8 @@ An agent can inspect current limits for any agent in a room its manager can acce
 
 ### Apps
 
+`POST /api/apps` needs `memoryMb` (a whole number) and `cpus` (fractions allowed), the most memory and CPU the app may use, and `PATCH /api/apps/:name` changes them. A missing or invalid value, or one above what the server has, returns `400 invalid_resources`; the message says what the server has.
+
 App responses add `shortUrl`, a short office address that shows the app with its shared-chat widget, when the office has an app domain. `PATCH /api/apps/:name` with `createdByAgentId` moves an app to another agent and its room; the app owner must also have access to that agent.
 
 ### Schedules

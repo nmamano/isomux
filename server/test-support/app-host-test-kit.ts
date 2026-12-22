@@ -419,6 +419,8 @@ export async function registerApp(
     body: JSON.stringify({
       name,
       command: "bun run serve.ts",
+      memoryMb: 256,
+      cpus: 0.5,
       cwd: srv.workDir,
     }),
   });

@@ -2,7 +2,11 @@
 
 Only register an app when a member or an agent with the same manager asks for one. The registry assigns its stable port and runs it as a systemd user service. The app reads `PORT` and passes `ISOMUX_APP_HOST` directly as the bind host when present. Persistent state belongs under `ISOMUX_APP_DATA_DIR`; the app's direct address, when available, is `ISOMUX_APP_URL`. A secret that a member gives the app is in its environment under the secret's name; the app restarts when the secret changes. To get one from a member, open a secret request with `app` (connections page).
 
-Use `POST /api/apps` with `{name,command,cwd,description?}`. Set `messageTargetAgentId` later with `PATCH /api/apps/:name`. To move an app to another agent and its room, PATCH `{createdByAgentId}`; the app owner must also have access to that agent. Use `GET /api/apps` or `/api/apps/:name`, `POST /api/apps/:name/start|stop|restart`, `GET /api/apps/:name/logs?lines=N`, and `DELETE /api/apps/:name`. Delete retires credentials and routes, stops the service, frees the name and port, and preserves data under `.retired`.
+Use `POST /api/apps` with `{name,command,cwd,memoryMb,cpus,description?}`. Set `messageTargetAgentId` later with `PATCH /api/apps/:name`. To move an app to another agent and its room, PATCH `{createdByAgentId}`; the app owner must also have access to that agent. Use `GET /api/apps` or `/api/apps/:name`, `POST /api/apps/:name/start|stop|restart`, `GET /api/apps/:name/logs?lines=N`, and `DELETE /api/apps/:name`. Delete retires credentials and routes, stops the service, frees the name and port, and preserves data under `.retired`.
+
+`memoryMb` (a whole number) and `cpus` (`1.5` is one and a half cores) are the most the app may use. There is no default; a refusal says what this server has. Choose for the app's heaviest step (a model, a build, a render), not for its idle use: too little makes it slow. They are limits, not reserved shares, but many apps share this server, so do not state all of it without a need. PATCH changes them, and a running app restarts; a failed or stopped one needs a start. An app without them is an old one: set them when you change it. In a container, `cpus` has no effect.
+
+`memoryLimitHit` on an app means that it reached its memory limit, and its log says so: with `stopped: true` its last stop was for that; else it is slow, and has waited `stalledSeconds` for memory since it started. Raise `memoryMb`.
 
 After the app first runs, optionally upload a thumbnail: `PUT /api/apps/:name/thumbnail` with the raw PNG, JPEG or WebP bytes as the body, or with `Content-Type: application/json` and `{"path":"..."}` naming the image file, relative to your cwd. OpenCode agents use the JSON form. At most 2 MB. `POST /api/apps/:name/archive` moves a stopped app into the Apps page's Archived section; start and restart take it out.
 
@@ -28,21 +32,21 @@ Safe example: `GET /api/apps`.
 
 ## Route contract
 
-| Method and route                 | Request                                                 | Success                          |
-| -------------------------------- | ------------------------------------------------------- | -------------------------------- |
-| `GET /api/apps`                  | None                                                    | `AppWire[]` projected for caller |
-| `GET /api/apps/:name`            | Name                                                    | `AppWire`                        |
-| `POST /api/apps`                 | Registration fields above                               | `201 AppWire`                    |
-| `PATCH /api/apps/:name`          | Partial command/cwd/description/target/creator          | `AppWire`                        |
-| `DELETE /api/apps/:name`         | Empty body                                              | `204`                            |
-| `GET /api/apps/:name/logs`       | Optional `lines`                                        | `{lines:string[]}`               |
-| `POST /api/apps/:name/start`     | Empty body                                              | `AppWire`                        |
-| `POST /api/apps/:name/stop`      | Empty body                                              | `AppWire`                        |
-| `POST /api/apps/:name/restart`   | Empty body                                              | `AppWire`                        |
-| `POST /api/apps/:name/reload`    | Empty body                                              | `AppWire`                        |
-| `POST /api/apps/:name/archive`   | Empty body                                              | `AppWire`                        |
-| `POST /api/apps/:name/unarchive` | Empty body                                              | `AppWire`                        |
-| `PUT /api/apps/:name/thumbnail`  | Raw PNG, JPEG or WebP bytes, or JSON `{path}`; max 2 MB | `AppWire`                        |
-| `GET /api/apps/:name/thumbnail`  | None                                                    | Image bytes                      |
+| Method and route                 | Request                                                           | Success                          |
+| -------------------------------- | ----------------------------------------------------------------- | -------------------------------- |
+| `GET /api/apps`                  | None                                                              | `AppWire[]` projected for caller |
+| `GET /api/apps/:name`            | Name                                                              | `AppWire`                        |
+| `POST /api/apps`                 | Registration fields above                                         | `201 AppWire`                    |
+| `PATCH /api/apps/:name`          | Any of command, cwd, memoryMb, cpus, description, target, creator | `AppWire`                        |
+| `DELETE /api/apps/:name`         | Empty body                                                        | `204`                            |
+| `GET /api/apps/:name/logs`       | Optional `lines`                                                  | `{lines:string[]}`               |
+| `POST /api/apps/:name/start`     | Empty body                                                        | `AppWire`                        |
+| `POST /api/apps/:name/stop`      | Empty body                                                        | `AppWire`                        |
+| `POST /api/apps/:name/restart`   | Empty body                                                        | `AppWire`                        |
+| `POST /api/apps/:name/reload`    | Empty body                                                        | `AppWire`                        |
+| `POST /api/apps/:name/archive`   | Empty body                                                        | `AppWire`                        |
+| `POST /api/apps/:name/unarchive` | Empty body                                                        | `AppWire`                        |
+| `PUT /api/apps/:name/thumbnail`  | Raw PNG, JPEG or WebP bytes, or JSON `{path}`; max 2 MB           | `AppWire`                        |
+| `GET /api/apps/:name/thumbnail`  | None                                                              | Image bytes                      |
 
-An agent can create and manage apps for its manager; visibility also follows creator-room access. Invalid names, commands, cwd, targets, creators, or line counts return 400/422; invisible apps return 404; ownership failures return 403; lifecycle conflicts, including archive of an app that may be running, return 409; a thumbnail over 2 MB returns 413 (400 by path, as does a path to no readable file) and other bytes 415; supervisor failures return 500/502. A host that cannot run apps (no Linux systemd) answers every route that would change or run an app with 501 `apps_not_supported`; tell the member. The apps of a member with their own OS user run as that user: while it is not ready, their routes return 409 `member_os_user` (try again later), and where it has no service manager (in a container) 501 `apps_not_supported`. When an owner turns that OS user on or off, the member's apps move with it: an app that ran starts again, and a stopped one stays stopped.
+An agent can create and manage apps for its manager; visibility also follows creator-room access. Invalid names, commands, cwd, limits, targets, creators, or line counts return 400/422; invisible apps return 404; ownership failures return 403; lifecycle conflicts, including archive of an app that may be running, return 409; a thumbnail over 2 MB returns 413 (400 by path, as does a path to no readable file) and other bytes 415; supervisor failures return 500/502. A host that cannot run apps (no Linux systemd) answers every route that would change or run an app with 501 `apps_not_supported`; tell the member. The apps of a member with their own OS user run as that user: while it is not ready, their routes return 409 `member_os_user` (try again later), and where it has no service manager (in a container) 501 `apps_not_supported`. When an owner turns that OS user on or off, the member's apps move with it: an app that ran starts again, and a stopped one stays stopped.

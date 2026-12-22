@@ -116,6 +116,8 @@ it("relays the server thumbnail limit refusal for a streamed upload", async () =
     body: JSON.stringify({
       name: "hello",
       command: "bun server.ts",
+      memoryMb: 256,
+      cpus: 0.5,
       cwd: f.srv.workDir,
     }),
   });

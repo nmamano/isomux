@@ -468,6 +468,8 @@ describe("every identity of the member is capped to the pack, read live", () => 
     const reg = await asBearer(o, tokenOf(maker.id), "POST", "/api/apps", {
       name: "casey-app",
       command: "bun run serve.ts",
+      memoryMb: 256,
+      cpus: 0.5,
       cwd: o.srv.workDir,
     });
     expect(reg.status).toBe(201);

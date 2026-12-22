@@ -382,6 +382,7 @@ import { pushDevicesHandlers } from "./routes/handlers/push-devices.ts";
 import { agentReferenceHandlers } from "./routes/handlers/agent-reference.ts";
 import { appsHandlers } from "./routes/handlers/apps.ts";
 import { appRegistry, appRegistrationGeneration } from "./app-registry.ts";
+import { serverResources } from "./app-resources.ts";
 import { warmAppCertificate } from "./app-cert-warm.ts";
 import { appShortUrl } from "./app-short-url.ts";
 import { webhookRegistry } from "./webhooks/registry.ts";
@@ -1053,7 +1054,9 @@ const appSecrets = createAppSecrets({
   supervisor: {
     unitInjectsSecrets: (name) => appSupervisor.unitInjectsSecrets(name),
     unitPathHasRuntime: (name) => appSupervisor.unitPathHasRuntime(name),
-    regenerate: (record) => appSupervisor.regenerate(record),
+    unitLimitsCurrent: (record) => appSupervisor.unitLimitsCurrent(record),
+    regenerateFiles: (record) => appSupervisor.regenerateFiles(record),
+    reloadUnits: (names) => appSupervisor.reloadUnits(names),
     states: (names) => appSupervisor.states(names),
     restart: (name) => {
       appSupervisor.restart(name);
@@ -5060,6 +5063,7 @@ function buildExecutorDeps(
       list: () => appRegistry.list(),
       get: (name) => appRegistry.get(name),
       register: (input) => appRegistry.register(input),
+      serverResources: () => serverResources(),
       // Only where apps have their own hostnames. appHostDomain() is frozen at
       // boot, before this runs.
       warmCertificate: certDomain

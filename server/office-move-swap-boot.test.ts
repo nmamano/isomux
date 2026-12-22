@@ -305,6 +305,8 @@ describe("the swap through the real entry", () => {
       body: JSON.stringify({
         name: "board",
         command: "bun run serve.ts",
+        memoryMb: 256,
+        cpus: 0.5,
         cwd: home,
       }),
     }).catch(() => null);

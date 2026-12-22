@@ -142,6 +142,8 @@ async function seedApp(
   const reg = await post(srv, "/api/apps", agentToken, {
     name: appName,
     command: "bun run serve.ts",
+    memoryMb: 256,
+    cpus: 0.5,
     cwd: srv.workDir,
   });
   expect(reg.status).toBe(201);
@@ -523,6 +525,8 @@ describe("POST /api/app/message: the rate limit", () => {
     const reg = await post(srv, "/api/apps", agentToken, {
       name: "reused-name",
       command: "bun run serve.ts",
+      memoryMb: 256,
+      cpus: 0.5,
       cwd: srv.workDir,
     });
     expect(reg.status).toBe(201);
@@ -558,6 +562,8 @@ describe("POST /api/app/message: nobody to message", () => {
       body: JSON.stringify({
         name: "human-app",
         command: "bun run serve.ts",
+        memoryMb: 256,
+        cpus: 0.5,
         cwd: srv.workDir,
       }),
       rawSessionId: ownerSession.rawSessionId,
@@ -632,6 +638,7 @@ describe("routes/apps: the burst is spent on every attempt, the day only on deli
     get: () => record,
     register: () => record,
     remove: () => record,
+    serverResources: () => ({ memoryMb: 16384, cpus: 8 }),
     update: () => record,
     resolveMessageTarget: () => "ok",
     resolveCreator: () => "unavailable",

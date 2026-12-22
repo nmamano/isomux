@@ -69,21 +69,24 @@ import { unitNameFor, unitPrefixFor } from "./office-units.ts";
 import { AGENT_ROOT, AGENT_ROOT_IS_DEFAULT } from "./split/roots.ts";
 import { atomicWriteFileSync } from "./persistence.ts";
 import { appHostDomain, appPublicUrl } from "./app-domain.ts";
+import { defaultMemoryMb, serverResources } from "./app-resources.ts";
 import { appSecretsDir, appSecretsPath } from "./app-secrets.ts";
 import { timeZoneForUserId } from "./env-loader.ts";
 import { validTimeZone } from "../shared/time-zone.ts";
-import type { AppRecord } from "../shared/types.ts";
+import type { AppMemoryLimitHit, AppRecord } from "../shared/types.ts";
 import type { AppErrorCode, AppState } from "../shared/contract-shapes.ts";
 
-// Resource limits. Plain named constants, not per-deployment configuration:
-// the point is a ceiling low enough that one runaway app cannot take the box
-// (and with it the office) down, which is the failure mode the design doc names
-// for hosted. An app that exceeds MemoryMax is killed and restarted by systemd,
-// so hitting it reads as a restart count climbing rather than as silence.
-// 512M rather than a rounder 1G: on a 2G VPS - the common hosted size - a 1G
-// ceiling lets a single broken app take half the box before its cgroup limit
-// does anything, which is the failure the limit exists to prevent.
-const APP_MEMORY_MAX = "512M";
+// When an app counts as slow at its memory limit. At the limit the kernel
+// mostly swaps and reads files again and again, and kills nothing, so the sign
+// is the time the app waited for memory. That time also grows a little with
+// each large file read, and with a memory shortage of the whole server, hence
+// ten seconds and not one.
+const APP_MEMORY_STALL_US = 10_000_000;
+// The counters live as long as the process, so they survive a raised limit:
+// the peak must also be near the limit the app has now.
+const APP_MEMORY_PEAK_SHARE = 0.95;
+const MIB = 1024 * 1024;
+const CGROUP_ROOT = "/sys/fs/cgroup";
 // The launcher holds agent-authored code, so it is not world-readable.
 const APP_LAUNCHER_MODE = 0o600;
 // The environment file holds the app's token in plaintext (see the token
@@ -101,7 +104,6 @@ const APP_URL_ENV_VAR = "ISOMUX_APP_URL";
 const APP_HOST_ENV_VAR = "ISOMUX_APP_HOST";
 const APP_LOOPBACK_HOST = "127.0.0.1";
 const VITE_ALLOWED_HOST_ENV_VAR = "__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS";
-const APP_CPU_QUOTA = "100%";
 // Only AUTOMATIC restarts wait; an explicit restart through the API does not.
 const APP_RESTART_SEC = 2;
 const APP_STOP_TIMEOUT_SEC = 10;
@@ -182,6 +184,18 @@ export interface SupervisorHost {
   // Is `path` there, as the user the apps run as? For the app's PATH
   // (computeAppPath). Absent: existsSync, as the office user.
   exists?(path: string): boolean;
+  // A file of the cgroup tree (an absolute path under /sys/fs/cgroup), or null
+  // when it cannot be read. Read by the office for every app, a member's too:
+  // the files are readable by all. Absent: no sign of a slow app.
+  readCgroupFile?(path: string): string | null;
+}
+
+export function readCgroupFile(path: string): string | null {
+  try {
+    return readFileSync(path, "utf-8");
+  } catch {
+    return null;
+  }
 }
 
 export function createSystemdHost(): SupervisorHost {
@@ -214,6 +228,7 @@ export function createSystemdHost(): SupervisorHost {
     removeFile(path) {
       rmSync(path, { force: true });
     },
+    readCgroupFile,
     run(argv) {
       // NEVER through a shell: every argument here is a unit name or a flag,
       // and a shell would put an app name (agent-chosen) in front of a parser.
@@ -467,6 +482,47 @@ interface UnitRenderOpts {
   timeZone?: string | null;
 }
 
+// The unit's limits. No stated CPU: no line, so no limit. No stated memory: a
+// limit that follows the server, so one runaway app cannot take it all.
+function limitDirectives(app: AppRecord): string[] {
+  const memoryMb = app.memoryMb ?? defaultMemoryMb(serverResources());
+  return [
+    `MemoryMax=${memoryMb}M`,
+    // A whole percent: 0.07 * 100 is 7.000000000000001, which systemd refuses.
+    ...(app.cpus === undefined
+      ? []
+      : [`CPUQuota=${Math.round(app.cpus * 100)}%`]),
+  ];
+}
+
+const isLimitLine = (line: string): boolean =>
+  /^(MemoryMax|CPUQuota)=/.test(line);
+
+// Where an app's stop hook notes that its last stop was at its memory limit:
+// the limit in MB, beside the launcher.
+const memoryMarkerFor = (launcherPath: string): string =>
+  launcherPath.replace(/\.sh$/, ".oom");
+
+// Runs after each stop of the app, in its cgroup, whose counters are then still
+// there. systemd's own answer is not enough: it gave "signal" for an
+// out-of-memory kill (measured, systemd 255). `oom` counts this limit and
+// `oom_kill` counts kills from any cause, so a kill at this limit has both.
+// It prints nothing: journald names the unit of a line only while the process
+// that wrote it still runs, so a line of this short hook can be missing from
+// the app's log (measured). logs() adds the line instead.
+const MEMORY_STOP_HOOK = [
+  "PATH=/usr/bin:/bin",
+  `d="${CGROUP_ROOT}$(sed -n s/^0:://p /proc/self/cgroup)"`,
+  'if grep -qs "^oom [1-9]" "$d/memory.events" && grep -qs "^oom_kill [1-9]" "$d/memory.events"',
+  `then echo $(($(cat "$d/memory.max") / ${MIB})) > "$1"`,
+  'else rm -f "$1"',
+  "fi",
+].join("; ");
+
+// For an Exec line: systemd replaces $NAME itself, so a literal $ is doubled.
+const unitExecArg = (raw: string, what: string): string =>
+  unitQuoted(raw, what).replace(/\$/g, "$$$$");
+
 export function renderUnit(app: AppRecord, opts: UnitRenderOpts): string {
   const base = opts.unitName.replace(/\.service$/, "");
   // No URL, no line at all - not an empty one. See APP_URL_ENV_VAR.
@@ -521,11 +577,13 @@ Environment=${unitQuoted(`PATH=${opts.path}`, "the app's PATH")}${appUrlLine}${a
 ${secretsEnvDirective(opts.secretsEnvPath)}
 ${tokenEnvDirective(opts.tokenEnvPath)}
 ExecStart=/bin/sh ${unitQuoted(opts.launcherPath, "the app's launcher path")}
+# Notes a stop at the memory limit. The "-" matters: without it a hook that
+# fails makes a clean exit a failure, and the app starts again.
+ExecStopPost=-/bin/sh -c ${unitExecArg(MEMORY_STOP_HOOK, "the app's stop hook")} sh ${unitExecArg(memoryMarkerFor(opts.launcherPath), "the app's memory marker path")}
 Restart=on-failure
 RestartSec=${APP_RESTART_SEC}
 TimeoutStopSec=${APP_STOP_TIMEOUT_SEC}
-MemoryMax=${APP_MEMORY_MAX}
-CPUQuota=${APP_CPU_QUOTA}
+${limitDirectives(app).join("\n")}
 SyslogIdentifier=${base}
 
 [Install]
@@ -554,6 +612,8 @@ export interface AppRuntime {
   // outside the app that holds its port (routes/handlers/apps.ts runtimesOf);
   // the supervisor never writes that part.
   startError?: string;
+  // The app reached its memory limit (shared/types.ts).
+  memoryLimitHit?: AppMemoryLimitHit;
 }
 
 export const UNKNOWN_RUNTIME: AppRuntime = {
@@ -580,15 +640,50 @@ function parseShowBlocks(stdout: string): Map<string, Map<string, string>> {
   return out;
 }
 
+const runtimeFrom = (props: Map<string, string>): AppRuntime => ({
+  state: stateFrom(props.get("LoadState"), props.get("ActiveState")),
+  restartCount: Number.parseInt(props.get("NRestarts") ?? "", 10) || 0,
+});
+
 export function parseSystemctlShow(stdout: string): Map<string, AppRuntime> {
   const out = new Map<string, AppRuntime>();
-  for (const [id, props] of parseShowBlocks(stdout)) {
-    out.set(id, {
-      state: stateFrom(props.get("LoadState"), props.get("ActiveState")),
-      restartCount: Number.parseInt(props.get("NRestarts") ?? "", 10) || 0,
-    });
-  }
+  for (const [id, props] of parseShowBlocks(stdout))
+    out.set(id, runtimeFrom(props));
   return out;
+}
+
+// A whole number above zero, or null. A member's app can write its own marker.
+function positiveInteger(text: string | null | undefined): number | null {
+  const trimmed = text?.trim() ?? "";
+  if (!/^[1-9]\d*$/.test(trimmed)) return null;
+  const value = Number(trimmed);
+  return Number.isSafeInteger(value) ? value : null;
+}
+
+// Is the app in this cgroup slow at its memory limit? See the constants above.
+function slowAtMemoryLimit(
+  controlGroup: string | undefined,
+  read: (path: string) => string | null,
+): AppMemoryLimitHit | null {
+  // A member controls what their systemctl answers: nothing outside the tree.
+  if (!controlGroup?.startsWith("/") || controlGroup.split("/").includes(".."))
+    return null;
+  const file = (name: string) => read(`${CGROUP_ROOT}${controlGroup}/${name}`);
+  // First, and alone for a healthy app: one read per app.
+  if (!/^max [1-9]/m.test(file("memory.events") ?? "")) return null;
+  const limit = positiveInteger(file("memory.max"));
+  const peak = positiveInteger(file("memory.peak"));
+  if (limit === null || peak === null || peak < limit * APP_MEMORY_PEAK_SHARE)
+    return null;
+  const stalled = positiveInteger(
+    /^some .*\btotal=(\d+)$/m.exec(file("memory.pressure") ?? "")?.[1],
+  );
+  if (stalled === null || stalled < APP_MEMORY_STALL_US) return null;
+  return {
+    limitMb: Math.floor(limit / MIB),
+    stopped: false,
+    stalledSeconds: Math.floor(stalled / 1_000_000),
+  };
 }
 
 // Is this systemd answer PROOF that nothing is running? Deliberately separate
@@ -677,6 +772,9 @@ export interface AppSupervisor {
   // entry? True when there is no unit. Boot sync regenerates a unit written
   // with another runtime folder.
   unitPathHasRuntime(appName: string): boolean;
+  // Does the app's installed unit hold the limits its record renders now?
+  // True when there is no unit. Boot sync regenerates a unit with others.
+  unitLimitsCurrent(app: AppRecord): boolean;
   // Compare the app's launcher with the one its record renders, and write it
   // again when it is missing or differs. Only the launcher: no unit write, no
   // daemon-reload, no activation (systemd reads the launcher at each start).
@@ -706,6 +804,9 @@ export interface AppSupervisor {
   // must not change what is running: boot reconciliation, which fixes files
   // under apps that are serving traffic.
   regenerate(app: AppRecord): void;
+  // regenerate without its daemon-reload, for a caller that writes many apps
+  // and then calls reloadUnits once.
+  regenerateFiles(app: AppRecord): void;
   // Regenerate an app's launcher and unit from a CHANGED record while
   // preserving prior activation intent: what was running is restarted into the
   // new command, what was at rest stays at rest, and what had no unit at all is
@@ -808,6 +909,9 @@ export function createAppSupervisor(
   // tarball is a different problem.)
   const tokenEnvPath = (appName: string) =>
     join(host.launcherDir, `${appName}.env`);
+
+  const memoryMarkerPath = (appName: string) =>
+    memoryMarkerFor(launcherPath(appName));
 
   const secretsDir = options.secretsDir ?? appSecretsDir(STATE_ROOT);
   const secretsEnvPath = (appName: string) =>
@@ -1032,6 +1136,32 @@ export function createAppSupervisor(
     return { props };
   };
 
+  // The sign that an app reached its memory limit, or null. Never throws: a
+  // read that fails costs the sign, not the app's state.
+  const memoryLimitHit = (
+    appName: string,
+    props: Map<string, string>,
+    runtime: AppRuntime,
+  ): AppMemoryLimitHit | null => {
+    try {
+      // systemd counts restarts from the last start somebody asked for, so
+      // with none the marker is from before it.
+      if (runtime.restartCount > 0 || runtime.state === "failed") {
+        const limitMb = positiveInteger(
+          host.readFile(memoryMarkerPath(appName)),
+        );
+        if (limitMb !== null) return { limitMb, stopped: true };
+      }
+      return host.readCgroupFile
+        ? slowAtMemoryLimit(props.get("ControlGroup"), (path) =>
+            host.readCgroupFile!(path),
+          )
+        : null;
+    } catch {
+      return null;
+    }
+  };
+
   const readStates = (appNames: readonly string[]): Map<string, AppRuntime> => {
     const result = new Map<string, AppRuntime>();
     if (appNames.length === 0) return result;
@@ -1040,7 +1170,7 @@ export function createAppSupervisor(
       systemctl(
         "show",
         ...units,
-        "--property=Id,LoadState,ActiveState,SubState,NRestarts",
+        "--property=Id,LoadState,ActiveState,SubState,NRestarts,ControlGroup",
       ),
     );
     // A failed read is reported as `unknown`, never as `stopped`: "I could not
@@ -1048,12 +1178,18 @@ export function createAppSupervisor(
     // and only one of them should look like a deliberate state on the Apps tab.
     const byUnit =
       r.code === 0
-        ? parseSystemctlShow(r.stdout)
-        : new Map<string, AppRuntime>();
+        ? parseShowBlocks(r.stdout)
+        : new Map<string, Map<string, string>>();
     for (const appName of appNames) {
-      const runtime = byUnit.get(unitName(appName)) ?? UNKNOWN_RUNTIME;
+      const props = byUnit.get(unitName(appName));
+      const runtime = props ? runtimeFrom(props) : UNKNOWN_RUNTIME;
+      const hit = props ? memoryLimitHit(appName, props, runtime) : null;
       const startError = startErrors.get(appName);
-      result.set(appName, startError ? { ...runtime, startError } : runtime);
+      result.set(appName, {
+        ...runtime,
+        ...(startError ? { startError } : {}),
+        ...(hit ? { memoryLimitHit: hit } : {}),
+      });
     }
     return result;
   };
@@ -1104,6 +1240,13 @@ export function createAppSupervisor(
       const unit = host.readFile(unitPath(appName));
       if (!unit) return true;
       return unitPathEntries(unit).includes(runtimeBinDir);
+    },
+
+    unitLimitsCurrent(app) {
+      const unit = host.readFile(unitPath(app.name));
+      if (!unit) return true;
+      const installed = unit.split("\n").filter(isLimitLine);
+      return installed.join("\n") === limitDirectives(app).join("\n");
     },
 
     // The exact line, as unitInjectsToken checks its own.
@@ -1177,6 +1320,10 @@ export function createAppSupervisor(
         // its state is from before that.
         invalidate();
       }
+    },
+
+    regenerateFiles(app) {
+      writeGeneratedFiles(app);
     },
 
     install(app) {
@@ -1359,6 +1506,7 @@ export function createAppSupervisor(
           // delete handler; removing the file here is what makes the pair
           // disappear together even if that revoke is retried.
           host.removeFile(tokenEnvPath(appName));
+          host.removeFile(memoryMarkerPath(appName));
           if (options.ownsSecretsFile) host.removeFile(secretsEnvPath(appName));
         });
         must(
@@ -1400,6 +1548,7 @@ export function createAppSupervisor(
           );
           host.removeFile(launcherPath(appName));
           host.removeFile(tokenEnvPath(appName));
+          host.removeFile(memoryMarkerPath(appName));
           if (options.ownsSecretsFile) host.removeFile(secretsEnvPath(appName));
         });
         startErrors.delete(appName);
@@ -1484,6 +1633,21 @@ export function createAppSupervisor(
       }
       const out = r.stdout.split("\n");
       while (out.length > 0 && out[out.length - 1] === "") out.pop();
+      let hit: AppRuntime["memoryLimitHit"];
+      try {
+        if (host.readCgroupFile)
+          hit = readStates([appName]).get(appName)?.memoryLimitHit;
+      } catch {
+        // A member's host throws when their runner stops answering. The lines
+        // are already here, so they are returned without the sign.
+      }
+      if (hit)
+        out.push(
+          (hit.stopped
+            ? `Isomux: this app's last stop was at its memory limit of ${hit.limitMb} MB.`
+            : `Isomux: since it started, this app waited ${hit.stalledSeconds} s for memory at its limit of ${hit.limitMb} MB, which makes it slow.`) +
+            ` To raise the limit: PATCH /api/apps/${appName} with memoryMb.`,
+        );
       return out;
     },
 

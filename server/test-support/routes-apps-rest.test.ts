@@ -113,6 +113,8 @@ const body = (
   name,
   command: "bun run serve.ts",
   cwd: srv.workDir,
+  memoryMb: 256,
+  cpus: 0.5,
   ...over,
 });
 
@@ -825,11 +827,11 @@ describe("routes/apps REST: registration validation", () => {
     expect(reserved.status).toBe(400);
     expect(errCode(reserved)).toBe("reserved_name");
 
-    const noCommand = await post({ name: "ok-name", cwd: srv.workDir });
+    const noCommand = await post(body(srv, "ok-name", { command: undefined }));
     expect(noCommand.status).toBe(400);
     expect(errCode(noCommand)).toBe("invalid_command");
 
-    const noCwd = await post({ name: "ok-name", command: "bun run x.ts" });
+    const noCwd = await post(body(srv, "ok-name", { cwd: undefined }));
     expect(noCwd.status).toBe(400);
     expect(errCode(noCwd)).toBe("invalid_cwd");
 
@@ -1933,6 +1935,7 @@ function throwingDeps(over: Partial<AppsDeps> = {}): AppsDeps {
     get: () => record,
     register: () => record,
     remove: () => record,
+    serverResources: () => ({ memoryMb: 16384, cpus: 8 }),
     update: () => record,
     resolveMessageTarget: () => "ok",
     resolveCreator: () => "unavailable",
@@ -2148,7 +2151,16 @@ describe("routes/apps: a failed announcement never rewrites a committed answer",
   it("register still answers 201 with the app when announcing throws", async () => {
     const handlers = appsHandlers(throwingDeps());
     const res = await handlers["apps.register"](
-      unitCtx({ name: "hello", command: "bun run serve.ts", cwd: "/tmp" }, {}),
+      unitCtx(
+        {
+          name: "hello",
+          command: "bun run serve.ts",
+          memoryMb: 256,
+          cpus: 0.5,
+          cwd: "/tmp",
+        },
+        {},
+      ),
     );
     expect(res.kind).toBe("json");
     if (res.kind !== "json") throw new Error("expected json");

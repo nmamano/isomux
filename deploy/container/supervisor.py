@@ -21,7 +21,9 @@ import sys
 import time
 
 MAX_FRAME = 1024 * 1024
-MEMORY_BYTES = 512 * 1024 * 1024
+MIB = 1024 * 1024
+# The memory limit of an app without a stated one never goes below this.
+MIN_DEFAULT_MEMORY_MB = 512
 MAX_PROCESSES = 256
 LOG_BYTES = 2 * 1024 * 1024
 RESTART_DELAY = 2
@@ -56,6 +58,19 @@ def parse_secrets_env(text):
         if match:
             env[match.group(1)] = SECRETS_ESCAPE.sub(r"\1", match.group(2))
     return env
+
+
+def memory_limit_mb(definition):
+    """The app's stated limit, or half of the container's memory. The default
+    lives here too because the apps start before the office does."""
+    if "memoryMb" in definition:
+        return definition["memoryMb"]
+    total = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    try:
+        total = min(total, int(Path("/sys/fs/cgroup/memory.max").read_text()))
+    except (OSError, ValueError):
+        pass  # No file, or "max".
+    return max(MIN_DEFAULT_MEMORY_MB, total // MIB // 2)
 
 
 class SupervisionFatal(Exception):
@@ -171,10 +186,12 @@ def worker(root, name):
         write_json(root / f"{name}.exit.json", {"code": 1})
         return 0
     write_json(root / f"{name}.ready.json", {"ready": True})
+    limit_mb = memory_limit_mb(definition)
     os.set_blocking(child.stdout.fileno(), False)
     log_path = root / f"{name}.log"
     log = open_log(log_path)
     failed = False
+    over_memory = False
     cleanup_at = None
     exit_code = None
     try:
@@ -189,7 +206,15 @@ def worker(root, name):
             if exit_code is None:
                 exit_code = child.poll()
             tree = descendants()
-            if len(tree) > MAX_PROCESSES or sum(row[2] for row in tree.values()) > MEMORY_BYTES:
+            if sum(row[2] for row in tree.values()) > limit_mb * MIB:
+                # An app that is already stopping does not stop for its memory.
+                if not stopping and exit_code is None:
+                    over_memory = True
+                    log.write(f"Isomux: this app reached its memory limit of {limit_mb} MB and was stopped. "
+                              f"To raise the limit: PATCH /api/apps/{name} with memoryMb.\n".encode())
+                failed = True
+                stopping = True
+            if len(tree) > MAX_PROCESSES:
                 failed = True
                 stopping = True
             if stopping or exit_code is not None:
@@ -213,7 +238,8 @@ def worker(root, name):
                         break
             select.select([child.stdout], [], [], 0.05)
         # A receipt distinguishes completed cleanup from unexpected worker loss.
-        write_json(root / f"{name}.exit.json", {"code": 1 if failed else (exit_code or 0)})
+        write_json(root / f"{name}.exit.json", {"code": 1 if failed else (exit_code or 0),
+                                                "memoryLimitMb": limit_mb if over_memory else None})
         return 0
     finally:
         log.close()
@@ -255,6 +281,9 @@ class Supervisor:
             raise ValueError("Invalid app definition")
         if not Path(definition["cwd"]).is_absolute():
             raise ValueError("App working directory must be absolute")
+        memory_mb = definition.get("memoryMb", 1)
+        if type(memory_mb) is not int or memory_mb < 1:
+            raise ValueError("Invalid app memory limit")
 
     def save(self):
         try:
@@ -313,7 +342,12 @@ class Supervisor:
             if proc.returncode != 0 or not receipt.exists():
                 # An unproven cleanup is fatal to the container, never "stopped".
                 raise SupervisionFatal("App monitor exited without proving cleanup")
-            code = json.loads(receipt.read_text())["code"]
+            result = json.loads(receipt.read_text())
+            code = result["code"]
+            # Why the app last stopped, as memoryLimitHit in shared/types.ts.
+            self.runtime[name].pop("memoryLimitHit", None)
+            if result.get("memoryLimitMb"):
+                self.runtime[name]["memoryLimitHit"] = {"limitMb": result["memoryLimitMb"], "stopped": True}
             self.runtime[name]["state"] = "failed" if code else "stopped"
             if code and self.records[name]["wanted"]:
                 self.runtime[name]["restartCount"] += 1
@@ -322,6 +356,14 @@ class Supervisor:
         for name, at in list(self.next_start.items()):
             if time.monotonic() >= at:
                 self.launch(name)
+
+    def start_asked(self, name):
+        """A start somebody asked for: a new start window, and the restart
+        count and the memory sign of the earlier run go."""
+        self.attempts[name] = []
+        self.runtime[name]["restartCount"] = 0
+        self.runtime[name].pop("memoryLimitHit", None)
+        self.launch(name)
 
     def halt(self, name):
         self.next_start.pop(name, None)
@@ -360,8 +402,7 @@ class Supervisor:
             self.runtime.setdefault(name, {"state": "stopped", "restartCount": 0})
             if op == "install" or (op == "reinstall" and (was_active or old is None)):
                 self.halt(name)
-                self.attempts[name] = []
-                self.launch(name)
+                self.start_asked(name)
             return None
         name = self.name(request["name"])
         token_path = self.root / f"{name}.token.json"
@@ -409,8 +450,7 @@ class Supervisor:
             if op != "start":
                 self.halt(name)
             if op in ("start", "restart"):
-                self.attempts[name] = []
-                self.launch(name)
+                self.start_asked(name)
             if op == "delete":
                 del self.records[name]
                 self.save()

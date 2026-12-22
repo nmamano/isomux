@@ -4350,7 +4350,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     tokenArea: { area: "apps", level: "write" },
     emits: ["app_upserted"],
   }),
-  // The only mutable fields are command, cwd and description. Name and port are
+  // The mutable fields are the ones in AppUpdateReq. Name and port are
   // the app's address for as long as it lives, so there is no verb for them
   // anywhere.
   defineRoute<AppUpdateReq, AppWire>({

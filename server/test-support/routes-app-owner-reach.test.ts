@@ -87,6 +87,8 @@ async function register(
   const reg = await call(srv, "POST", "/api/apps", builderToken, {
     name: appName,
     command: "bun run serve.ts",
+    memoryMb: 256,
+    cpus: 0.5,
     cwd: srv.workDir,
   });
   expect(reg.status).toBe(201);

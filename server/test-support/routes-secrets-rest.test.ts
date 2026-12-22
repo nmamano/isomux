@@ -520,7 +520,13 @@ describe("secret field rules", () => {
     // A secret that only an app reads may gain a host.
     const app = await call(srv, "POST", "/api/apps", {
       session,
-      body: { name: "bot", command: "true", cwd: srv.workDir },
+      body: {
+        name: "bot",
+        command: "true",
+        memoryMb: 256,
+        cpus: 0.5,
+        cwd: srv.workDir,
+      },
     });
     expect(app.status).toBe(201);
     const appOnly = await call(srv, "POST", userBase, {

@@ -3550,6 +3550,10 @@ export const zh: Catalog = {
   "apps.meta.createdBy": "创建者",
   "apps.meta.owner": "所有者",
   "apps.openAgent": "打开智能体",
+  "apps.memoryLimit.stopped":
+    "上次停止是因为达到 {limit} MB 的内存上限。它的智能体可以提高上限。",
+  "apps.memoryLimit.slow":
+    "运行缓慢：启动以来，在 {limit} MB 的内存上限下等待内存共 {seconds} 秒。它的智能体可以提高上限。",
   "apps.commandIn": "位于 {cwd}",
   "apps.verbTitle.start": "运行应用",
   "apps.verbTitle.restart": "停止应用并重新启动",

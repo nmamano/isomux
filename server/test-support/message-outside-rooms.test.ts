@@ -333,6 +333,8 @@ describe("an app's message to an agent outside its owner's rooms", () => {
     const reg = await call(o.srv, "/api/apps", asAgent(builder.id), {
       name: "mia-app",
       command: "bun run serve.ts",
+      memoryMb: 256,
+      cpus: 0.5,
       cwd: o.srv.workDir,
     });
     expect(reg.status).toBe(201);

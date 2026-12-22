@@ -158,7 +158,7 @@ for path in ['/var/data/workspaces/preserved.txt','/var/data/home/provider-state
 """)
     print("PASS original image wrote home and project files as UID/GID 1000", flush=True)
     for app in ("counter", "stopped"):
-        check(request("/api/apps", "POST", {"name": app, "command": "bun counter.ts", "cwd": "/var/data/workspaces"}, cookie), 201)
+        check(request("/api/apps", "POST", {"name": app, "command": "bun counter.ts", "cwd": "/var/data/workspaces", "memoryMb": 256, "cpus": 0.5}, cookie), 201)
     check(request("/api/apps/stopped/stop", "POST", {}, cookie), 200)
     # An unknown label gets the live label's no-session bounce, so app names
     # cannot be enumerated; the signed-in mint endpoint refuses it.

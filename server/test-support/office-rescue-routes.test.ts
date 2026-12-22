@@ -220,7 +220,13 @@ async function cast(srv: TestServer): Promise<Cast> {
     "POST",
     "/api/apps",
     { bearer: mintAgentToken(builder.id, builder.userId) },
-    { name: "rescue-app", command: "bun run serve.ts", cwd: srv.workDir },
+    {
+      name: "rescue-app",
+      command: "bun run serve.ts",
+      memoryMb: 256,
+      cpus: 0.5,
+      cwd: srv.workDir,
+    },
   );
   expect(reg.status).toBe(201);
   const appToken = srv.appSupervisor.tokenFiles.get("rescue-app");

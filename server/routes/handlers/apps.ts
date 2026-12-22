@@ -90,6 +90,7 @@ import { noteAuditTarget } from "../../audit-context.ts";
 import { scrubText } from "../../secret-proxy/scrub.ts";
 import { appReloadRequestedAt, requestAppReload } from "../../app-revision.ts";
 import type { AppRecord } from "../../../shared/types.ts";
+import { checkAppResources, type AppResources } from "../../app-resources.ts";
 import {
   MAX_APP_THUMBNAIL_BYTES,
   readCappedBody,
@@ -147,6 +148,8 @@ export interface AppsDeps {
     name: string;
     command: string;
     cwd: string;
+    memoryMb: number;
+    cpus: number;
     description?: string;
     userId: string | null;
     username: string | null;
@@ -166,6 +169,8 @@ export interface AppsDeps {
     patch: {
       command?: string;
       cwd?: string;
+      memoryMb?: number;
+      cpus?: number;
       description?: string | null;
       messageTargetAgentId?: string;
       creator?: { id: string; name: string };
@@ -177,6 +182,8 @@ export interface AppsDeps {
   // (appRegistrationGeneration). A name deleted and registered again gets a
   // new one.
   registrationGeneration(app: AppRecord): number;
+  // What this server has, for the check of the stated limits.
+  serverResources(): AppResources;
   thumbnails: AppThumbnailStore;
   // The JSON form of the thumbnail upload. resolveAgentPath is the path check
   // of the read-file affordance (resolveEditorPath against the agent's cwd),
@@ -389,7 +396,8 @@ function toWire(
   url: string | null,
   shortUrl: string | null,
 ): AppWire {
-  const { state, restartCount, startError } = runtime ?? UNKNOWN_RUNTIME;
+  const { state, restartCount, startError, memoryLimitHit } =
+    runtime ?? UNKNOWN_RUNTIME;
   // The run intent stays in the record: the boot reads it, no client does.
   const { shouldRun: _intent, ...shown } = record;
   return {
@@ -397,6 +405,7 @@ function toWire(
     state,
     restartCount,
     ...(startError ? { startError } : {}),
+    ...(memoryLimitHit ? { memoryLimitHit } : {}),
     // `!== null`, not truthiness: the rule is present-iff-there-is-a-URL, and
     // an empty string would be a URL-shaped answer meaning "none". shortUrl
     // comes first because it is the address agents give members; an agent
@@ -416,6 +425,7 @@ const STATUS_BY_CODE: Record<AppErrorCode, HandlerErrorStatus> = {
   invalid_command: 400,
   invalid_cwd: 400,
   invalid_description: 400,
+  invalid_resources: 400,
   name_taken: 409,
   origin_retired: 409,
   app_limit_reached: 409,
@@ -763,6 +773,10 @@ export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
       ) {
         return fail(400, "invalid_description", "description must be a string");
       }
+      const resourcesErr = checkAppResources(body, deps.serverResources(), {
+        required: true,
+      });
+      if (resourcesErr) return fail(400, "invalid_resources", resourcesErr);
       // Resolved here rather than in the registry so `~/` expands the same way
       // it does for an agent's own cwd, and so the stored path is absolute.
       const cwd = await deps.validateCwd(body.cwd, ctx.identity.userId);
@@ -780,6 +794,8 @@ export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
           name: body.name,
           command: body.command,
           cwd: cwd.resolved,
+          memoryMb: body.memoryMb as number,
+          cpus: body.cpus as number,
           description: body.description,
           userId: ctx.identity.userId,
           username: username ?? null,
@@ -907,6 +923,12 @@ export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
             "description must be a string, or null to remove it",
           );
         }
+        const resourcesErr = checkAppResources(body, deps.serverResources(), {
+          required: false,
+        });
+        if (resourcesErr) return fail(400, "invalid_resources", resourcesErr);
+        const memoryMb = body.memoryMb as number | undefined;
+        const cpus = body.cpus as number | undefined;
         if (
           body.messageTargetAgentId !== undefined &&
           typeof body.messageTargetAgentId !== "string"
@@ -1005,6 +1027,8 @@ export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
         if (
           body.command === undefined &&
           body.cwd === undefined &&
+          memoryMb === undefined &&
+          cpus === undefined &&
           body.description === undefined &&
           body.messageTargetAgentId === undefined &&
           body.createdByAgentId === undefined
@@ -1012,7 +1036,7 @@ export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
           return fail(
             400,
             "invalid_request",
-            "nothing to update: send at least one of command, cwd, description, messageTargetAgentId, createdByAgentId",
+            "nothing to update: send at least one of command, cwd, memoryMb, cpus, description, messageTargetAgentId, createdByAgentId",
           );
         }
 
@@ -1043,6 +1067,8 @@ export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
           ...(creator ? { creator } : {}),
           ...(body.command !== undefined ? { command: body.command } : {}),
           ...(cwd !== undefined ? { cwd } : {}),
+          ...(memoryMb !== undefined ? { memoryMb } : {}),
+          ...(cpus !== undefined ? { cpus } : {}),
           ...(body.description !== undefined
             ? { description: body.description }
             : {}),
@@ -1058,7 +1084,12 @@ export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
         // edit - or a patch that sets a field to what it already held - leaves
         // systemd alone entirely, so editing an app's blurb never bounces a
         // running process.
-        if (after.command !== prior.command || after.cwd !== prior.cwd) {
+        if (
+          after.command !== prior.command ||
+          after.cwd !== prior.cwd ||
+          after.memoryMb !== prior.memoryMb ||
+          after.cpus !== prior.cpus
+        ) {
           try {
             deps.reinstall(after);
           } catch (err) {

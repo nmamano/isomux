@@ -268,6 +268,8 @@ describe("the relay to an isolated member's app", () => {
       body: JSON.stringify({
         name: "alice-app",
         command: "bun run serve.ts",
+        memoryMb: 256,
+        cpus: 0.5,
         cwd,
       }),
     });

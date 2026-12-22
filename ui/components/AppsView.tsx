@@ -1308,6 +1308,21 @@ export function AppsView({
               {app.startError}
             </div>
           )}
+          {app.canManage === true && app.memoryLimitHit && (
+            <div
+              data-app-memory-limit
+              style={{ fontSize: 11, color: "var(--red-text)" }}
+            >
+              {app.memoryLimitHit.stopped
+                ? t("apps.memoryLimit.stopped", {
+                    limit: app.memoryLimitHit.limitMb,
+                  })
+                : t("apps.memoryLimit.slow", {
+                    limit: app.memoryLimitHit.limitMb,
+                    seconds: app.memoryLimitHit.stalledSeconds,
+                  })}
+            </div>
+          )}
         </div>
         {actions.length > 0 && (
           <AppActionsMenu

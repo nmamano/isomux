@@ -15,7 +15,7 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, totalmem } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createContainerAppSupervisor } from "./container-app-supervisor.ts";
@@ -315,6 +315,94 @@ test("an app gets its vault values from the secrets file at each launch", async 
   const third = await appResponse(3, 15_000);
   expect(third.vault).toBeUndefined();
 }, 60_000);
+
+// Task 74638432. The marker file makes only the first start misbehave, so the
+// app that comes back is healthy.
+const once = (bad: string) =>
+  `if [ -e again ]; then exec sleep 600; fi; touch again; ${bad}`;
+// Holds `mb` of touched memory for two seconds: the monitor samples it.
+const hold = (mb: number) =>
+  `python3 -c 'import time; b = b"x" * (${mb} << 20); time.sleep(2)'`;
+const runtime = () => supervisor.states([app.name]).get(app.name)!;
+const restartedOnce = () =>
+  until(
+    () => {
+      const now = runtime();
+      return now.restartCount === 1 && now.state === "running" ? now : null;
+    },
+    "the app did not come back",
+    15_000,
+  );
+
+test("an app over its stated memory limit is stopped, and says so until it is started again", async () => {
+  supervisor.install({
+    ...app,
+    memoryMb: 64,
+    cpus: 1,
+    command: once(hold(150)),
+  });
+  const back = await restartedOnce();
+  expect(back.memoryLimitHit).toEqual({ limitMb: 64, stopped: true });
+  expect(supervisor.logs(app.name, 20).join("\n")).toContain("64");
+  supervisor.restart(app.name);
+  await until(() => runtime().state === "running", "the app did not start");
+  expect(runtime()).toEqual({ state: "running", restartCount: 0 });
+}, 30_000);
+
+// No process of the app is left here, so nothing but the start clears the sign.
+test("an app that gave up at its memory limit loses the sign when it is started", async () => {
+  supervisor.install({
+    ...app,
+    memoryMb: 64,
+    cpus: 1,
+    command: `if [ -e calm ]; then exec sleep 600; fi; ${hold(150)}`,
+  });
+  await until(
+    () => runtime().state === "failed",
+    "the app did not give up",
+    20_000,
+  );
+  expect(runtime().memoryLimitHit).toEqual({ limitMb: 64, stopped: true });
+  writeFileSync(join(root, "calm"), "");
+  supervisor.start(app.name);
+  await until(() => runtime().state === "running", "the app did not start");
+  expect(runtime()).toEqual({ state: "running", restartCount: 0 });
+}, 40_000);
+
+test("an app stopped for its number of processes does not blame its memory", async () => {
+  // Over the 256-process guard, far under the memory limit.
+  supervisor.install({
+    ...app,
+    memoryMb: 100_000,
+    cpus: 1,
+    command: once(
+      "i=0; while [ $i -lt 270 ]; do sleep 30 & i=$((i+1)); done; wait",
+    ),
+  });
+  const back = await restartedOnce();
+  expect(back.memoryLimitHit).toBeUndefined();
+}, 30_000);
+
+// Half of the memory must be clearly more than the app holds.
+test.skipIf(totalmem() / 2 < 1000 * 1024 * 1024)(
+  "an app that never stated a limit may use more than the old 512 MB",
+  async () => {
+    supervisor.install({
+      ...app,
+      command: `${hold(600)} && touch survived; sleep 600`,
+    });
+    await until(
+      () => existsSync(join(root, "survived")) || runtime().restartCount > 0,
+      "the app neither finished nor restarted",
+      15_000,
+    );
+    expect([existsSync(join(root, "survived")), runtime()]).toEqual([
+      true,
+      { state: "running", restartCount: 0 },
+    ]);
+  },
+  30_000,
+);
 
 test("container restart restores running apps, data, credentials, and stopped intent", async () => {
   supervisor.provisionToken(app.name, "synthetic-persistent-token");

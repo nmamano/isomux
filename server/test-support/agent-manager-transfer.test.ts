@@ -570,6 +570,8 @@ describe("agents.setManager: what the agent made moves with it", () => {
       {
         name: "maker-app",
         command: "bun run serve.ts",
+        memoryMb: 256,
+        cpus: 0.5,
         cwd: srv.workDir,
       },
     );
@@ -670,7 +672,13 @@ describe("agents.setManager: what the agent made moves with it", () => {
       "POST",
       "/api/apps",
       { bearer },
-      { name: "maker-app", command: "bun run serve.ts", cwd: srv.workDir },
+      {
+        name: "maker-app",
+        command: "bun run serve.ts",
+        memoryMb: 256,
+        cpus: 0.5,
+        cwd: srv.workDir,
+      },
     );
     expect(app.status).toBe(201);
     const OLD = "fake-old-manager-value-0001";
@@ -839,7 +847,13 @@ describe("agents.setManager: what the agent made moves with it", () => {
       "POST",
       "/api/apps",
       { bearer },
-      { name: "maker-app", command: "bun run serve.ts", cwd: srv.workDir },
+      {
+        name: "maker-app",
+        command: "bun run serve.ts",
+        memoryMb: 256,
+        cpus: 0.5,
+        cwd: srv.workDir,
+      },
     );
     expect(app.status).toBe(201);
     const OLD = "fake-old-manager-value-0002";
@@ -1162,6 +1176,8 @@ describe("deleting a member passes their agents to the oldest office owner", () 
       {
         name: "live-app",
         command: "bun run serve.ts",
+        memoryMb: 256,
+        cpus: 0.5,
         cwd: srv.workDir,
       },
     );

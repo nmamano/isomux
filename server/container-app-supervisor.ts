@@ -83,6 +83,8 @@ export function createContainerAppSupervisor(
       name: app.name,
       command: app.command,
       cwd: app.cwd,
+      // Without it supervisor.py uses its own default. It has no CPU limit.
+      ...(app.memoryMb !== undefined ? { memoryMb: app.memoryMb } : {}),
       env,
       descriptor: descriptor.join("\n") + "\n",
     };
@@ -99,6 +101,8 @@ export function createContainerAppSupervisor(
     unitInjectsSecrets: (name) => rpc("exists", { name }),
     // The worker's PATH is computed at each launch.
     unitPathHasRuntime: () => true,
+    // supervisor.py reads the stated limit, or its own default, at each launch.
+    unitLimitsCurrent: () => true,
     // No launcher file: the worker reads the app's definition (in
     // definitions.json, which the backup keeps) at each launch.
     ensureLauncher: () => "ok",
@@ -110,6 +114,9 @@ export function createContainerAppSupervisor(
       return false;
     },
     regenerate: (app) => rpc("regenerate", { definition: definition(app) }),
+    // The definition is all there is to write; reloadUnits does nothing here.
+    regenerateFiles: (app) =>
+      rpc("regenerate", { definition: definition(app) }),
     reinstall: (app) => rpc("reinstall", { definition: definition(app) }),
     teardown: (name) => rpc("delete", { name }),
     start: (name) => rpc("start", { name }),

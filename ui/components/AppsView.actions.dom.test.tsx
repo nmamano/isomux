@@ -270,3 +270,26 @@ it("Delete in the menu asks first, with the app's name and the data folder as va
   expect(expectValueAsData(dialog, "/fixture/data/.retired")).toBe(line);
   view.unmount();
 });
+
+// Task 74638432. The copy is not pinned: the two signs ask for different
+// things, so each line carries its numbers and the two read differently.
+it("an app at its memory limit says so with the limit, whether it was stopped or is slow", async () => {
+  list = [
+    app("killed", "failed", {
+      memoryLimitHit: { limitMb: 640, stopped: true },
+    }),
+    app("slow", "running", {
+      memoryLimitHit: { limitMb: 640, stopped: false, stalledSeconds: 47 },
+    }),
+    app("calm", "running"),
+  ];
+  const { view, row } = await mount();
+  const line = (name: string) =>
+    row(name)!.querySelector("[data-app-memory-limit]")?.textContent ?? "";
+  expect(line("killed")).toContain("640");
+  expect(line("slow")).toContain("640");
+  expect(line("slow")).toContain("47");
+  expect(line("slow").replace("47", "")).not.toBe(line("killed"));
+  expect(line("calm")).toBe("");
+  view.unmount();
+});

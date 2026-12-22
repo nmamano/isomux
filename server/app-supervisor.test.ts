@@ -56,6 +56,8 @@ const record = (over: Partial<AppRecord> = {}): AppRecord => ({
   username: "Alice",
   createdBy: "AppBot",
   createdAt: 1,
+  memoryMb: 2048,
+  cpus: 1.5,
   ...over,
 });
 
@@ -132,6 +134,13 @@ const directives = (unit: string): string[] =>
     .split("\n")
     .map((l) => l.trim())
     .filter((l) => l.length > 0 && !l.startsWith("#"));
+
+// The stop hook that notes a stop at the memory limit, by its prefix only: what
+// it does is app-supervisor.live.test.ts's to prove. The "-" is load-bearing
+// (measured on systemd 255): without it, a hook that fails turns the clean exit
+// of an app into a failure, and Restart=on-failure starts the app again.
+const hookPrefix = (line: string): string =>
+  line.startsWith("ExecStopPost=-") ? "ExecStopPost=-" : line;
 
 // The domain is injected rather than read from the boot-frozen module: a pure
 // test has no boot, and the real reader throws before one on purpose.
@@ -212,7 +221,7 @@ describe("app-supervisor: unit generation", () => {
       secretsEnvPath: "/secrets/apps/hello.env",
       appUrl: "https://hello.office.example",
     });
-    expect(directives(unit)).toEqual([
+    expect(directives(unit).map(hookPrefix)).toEqual([
       "[Unit]",
       "Description=Isomux app hello",
       "After=network.target",
@@ -240,11 +249,12 @@ describe("app-supervisor: unit generation", () => {
       "EnvironmentFile=-/secrets/apps/hello.env",
       "EnvironmentFile=-/launchers/hello.env",
       'ExecStart=/bin/sh "/launchers/hello.sh"',
+      "ExecStopPost=-",
       "Restart=on-failure",
       "RestartSec=2",
       "TimeoutStopSec=10",
-      "MemoryMax=512M",
-      "CPUQuota=100%",
+      "MemoryMax=2048M",
+      "CPUQuota=150%",
       "SyslogIdentifier=isomux-app-hello",
       "[Install]",
       "WantedBy=default.target",
@@ -260,7 +270,7 @@ describe("app-supervisor: unit generation", () => {
       secretsEnvPath: "/secrets/apps/hello.env",
       appUrl: null,
     });
-    expect(directives(unit)).toEqual([
+    expect(directives(unit).map(hookPrefix)).toEqual([
       "[Unit]",
       "Description=Isomux app hello",
       "After=network.target",
@@ -276,11 +286,12 @@ describe("app-supervisor: unit generation", () => {
       "EnvironmentFile=-/secrets/apps/hello.env",
       "EnvironmentFile=-/launchers/hello.env",
       'ExecStart=/bin/sh "/launchers/hello.sh"',
+      "ExecStopPost=-",
       "Restart=on-failure",
       "RestartSec=2",
       "TimeoutStopSec=10",
-      "MemoryMax=512M",
-      "CPUQuota=100%",
+      "MemoryMax=2048M",
+      "CPUQuota=150%",
       "SyslogIdentifier=isomux-app-hello",
       "[Install]",
       "WantedBy=default.target",

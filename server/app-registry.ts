@@ -439,6 +439,8 @@ function isLegacyPersistedApp(
     port,
     command,
     cwd,
+    memoryMb,
+    cpus,
     description,
     userId,
     username,
@@ -468,6 +470,10 @@ function isLegacyPersistedApp(
     // against whatever directory the server happens to run from.
     typeof cwd === "string" &&
     isAbsolute(cwd) &&
+    // Only the shape: a server that got smaller must still load its apps.
+    (memoryMb === undefined ||
+      (Number.isSafeInteger(memoryMb) && (memoryMb as number) > 0)) &&
+    (cpus === undefined || (isFiniteNumber(cpus) && (cpus as number) > 0)) &&
     isOptionalString(description, MAX_APP_DESCRIPTION_LENGTH) &&
     // Ownership and attribution: absent is not the same as null, so these are
     // required keys even when their value is null.
@@ -827,6 +833,9 @@ export interface RegisterAppInput {
   // runs the same validateCwd the spawn path uses). Re-asserted here so a
   // future caller cannot skip it.
   cwd: string;
+  // The register route requires both and checks them against the server.
+  memoryMb?: number;
+  cpus?: number;
   description?: string;
   userId: string | null;
   username: string | null;
@@ -840,6 +849,8 @@ export interface RegisterAppInput {
 export interface UpdateAppInput {
   command?: string;
   cwd?: string;
+  memoryMb?: number;
+  cpus?: number;
   description?: string | null;
   messageTargetAgentId?: string;
   // Resolved together from a live agent by the route handler.
@@ -1026,6 +1037,8 @@ export function createAppRegistry(
         port,
         command: input.command,
         cwd: input.cwd,
+        ...(input.memoryMb !== undefined ? { memoryMb: input.memoryMb } : {}),
+        ...(input.cpus !== undefined ? { cpus: input.cpus } : {}),
         // `!== undefined`, not truthiness: an empty description is a value the
         // caller sent, and normalizing it away would make the response disagree
         // with the request.
@@ -1118,6 +1131,8 @@ export function createAppRegistry(
           : {}),
         ...(patch.command !== undefined ? { command: patch.command } : {}),
         ...(patch.cwd !== undefined ? { cwd: patch.cwd } : {}),
+        ...(patch.memoryMb !== undefined ? { memoryMb: patch.memoryMb } : {}),
+        ...(patch.cpus !== undefined ? { cpus: patch.cpus } : {}),
         ...(patch.messageTargetAgentId !== undefined
           ? { messageTargetAgentId: patch.messageTargetAgentId }
           : {}),

@@ -603,6 +603,8 @@ describe("members chat", () => {
         body: {
           name: "lobbyapp",
           command: "bun run serve.ts",
+          memoryMb: 256,
+          cpus: 0.5,
           cwd: server.workDir,
         },
         bearer: agentToken,

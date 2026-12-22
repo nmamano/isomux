@@ -288,7 +288,13 @@ describe("the routes answer a failure with a 500 and write nothing", () => {
         "an app",
         "POST",
         "/api/apps",
-        (cwd) => ({ name: "dash", command: "bun run serve.ts", cwd }),
+        (cwd) => ({
+          name: "dash",
+          command: "bun run serve.ts",
+          memoryMb: 256,
+          cpus: 0.5,
+          cwd,
+        }),
       ],
       ["a room folder", "PATCH", `/api/rooms/${o.room}`, (cwd) => ({ cwd })],
     ];
@@ -383,6 +389,8 @@ describe("a failure starts nothing", () => {
         await asOwner(o, "POST", "/api/apps", {
           name: "dash",
           command: "bun run serve.ts",
+          memoryMb: 256,
+          cpus: 0.5,
           cwd,
         })
       ).status,
@@ -573,6 +581,8 @@ describe("the app stop sweep fails closed", () => {
     const reg = await asSession(o, o.casey, "POST", "/api/apps", {
       name: "casey-app",
       command: "bun run serve.ts",
+      memoryMb: 256,
+      cpus: 0.5,
       cwd,
     });
     expect(reg.status).toBe(201);
@@ -619,6 +629,8 @@ describe("the app stop sweep fails closed", () => {
           await asOwner(o, "POST", "/api/apps", {
             name,
             command: "bun run serve.ts",
+            memoryMb: 256,
+            cpus: 0.5,
             cwd,
           })
         ).status,

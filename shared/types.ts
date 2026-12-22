@@ -2275,6 +2275,11 @@ export interface AppRecord {
   command: string;
   cwd: string; // absolute, verified to exist at registration
   description?: string;
+  // The most memory (MiB) and CPU (cores) the app may use, as its agent stated
+  // them. Absent on an app registered before apps stated them: no CPU limit,
+  // and a memory limit that follows the server's size (server/app-resources.ts).
+  memoryMb?: number;
+  cpus?: number;
   // Absolute path isomux created and handed over, so app state lands somewhere
   // known (and inside the backup set) instead of wherever the agent felt like
   // writing. Derived from the name, and always empty at registration: deleting
@@ -2320,6 +2325,13 @@ export interface AppRecord {
 export type AppState =
   "running" | "starting" | "stopped" | "failed" | "unknown";
 
+// The app reached its memory limit. `stopped`: its last stop was for that.
+// Otherwise it runs, and has waited `stalledSeconds` for memory since it
+// started: at its limit an app often gets very slow and is not stopped.
+export type AppMemoryLimitHit =
+  | { limitMb: number; stopped: true }
+  | { limitMb: number; stopped: false; stalledSeconds: number };
+
 // An app as it goes over the wire: the record plus what only the supervisor
 // knows. Its canonical home is here rather than contract-shapes.ts because
 // ServerMessage carries it (app_upserted), and contract-shapes.ts imports from
@@ -2351,6 +2363,8 @@ export interface AppWire extends AppRecord {
   // restart `state` still tells the truth while the next attempt regenerates
   // the reason.
   startError?: string;
+  // Absent: no sign that the app reached its memory limit.
+  memoryLimitHit?: AppMemoryLimitHit;
   // The app's address for members: an office path that shows the app with its
   // shared chat. Absent without an app domain or for reserved names.
   shortUrl?: string;

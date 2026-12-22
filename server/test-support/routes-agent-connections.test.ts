@@ -175,7 +175,13 @@ async function seeded() {
   await expectStatus(srv, 201, "/api/apps", {
     method: "POST",
     session: m,
-    body: { name: "bot", command: "true", cwd: srv.workDir },
+    body: {
+      name: "bot",
+      command: "true",
+      memoryMb: 256,
+      cpus: 0.5,
+      cwd: srv.workDir,
+    },
   });
   await expectStatus(srv, 201, `${mine}/secrets`, {
     method: "POST",

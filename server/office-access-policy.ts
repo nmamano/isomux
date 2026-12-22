@@ -937,6 +937,9 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
       state: current.state,
       restartCount: current.restartCount,
       ...(current.startError ? { startError: current.startError } : {}),
+      ...(current.memoryLimitHit
+        ? { memoryLimitHit: current.memoryLimitHit }
+        : {}),
       // shortUrl before url, as in toWire (server/routes/handlers/apps.ts).
       ...(shortUrl !== null ? { shortUrl } : {}),
       ...(url !== null ? { url } : {}),

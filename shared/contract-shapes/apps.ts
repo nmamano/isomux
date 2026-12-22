@@ -9,6 +9,7 @@
 // exactly as UserPublicWire does there.
 export type {
   AppListWire,
+  AppMemoryLimitHit,
   AppState,
   AppViewerWire,
   AppWire,
@@ -29,6 +30,11 @@ export interface AppRegisterReq {
   name: string;
   command: string;
   cwd: string;
+  // The most memory (MiB, a whole number) and CPU (cores, fractions allowed)
+  // the app may use. Required, with no default: a hidden one makes an app slow
+  // and does not say why.
+  memoryMb: number;
+  cpus: number;
   description?: string;
 }
 
@@ -57,6 +63,8 @@ export interface AppMessageReq {
 export interface AppUpdateReq {
   command?: string;
   cwd?: string;
+  memoryMb?: number;
+  cpus?: number;
   description?: string | null;
   messageTargetAgentId?: string;
   createdByAgentId?: string;
@@ -71,6 +79,8 @@ export type AppErrorCode =
   | "invalid_command"
   | "invalid_cwd"
   | "invalid_description"
+  // memoryMb or cpus is missing, not a valid value, or more than the server has.
+  | "invalid_resources"
   | "name_taken"
   // The requested name is an ORIGIN some other app already held. Not
   // `name_taken`: no live app has the name, and no app ever will - the label

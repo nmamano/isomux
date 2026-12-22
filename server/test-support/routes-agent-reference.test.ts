@@ -118,6 +118,8 @@ describe("agent reference routes", () => {
       body: JSON.stringify({
         name: "reference-app",
         command: "bun run start",
+        memoryMb: 256,
+        cpus: 0.5,
         cwd: srv.workDir,
       }),
     });

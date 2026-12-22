@@ -294,8 +294,16 @@ was never written.
 
 Each app is a systemd user unit isomux writes, starts and enables, with
 `Restart=on-failure`, a start limit so a permanently broken app gives up instead
-of spinning and filling the journal, `MemoryMax=512M` and `CPUQuota=100%`. The
-resource caps are what makes one customer's runaway app survivable on hosted.
+of spinning and filling the journal, and the `MemoryMax` and `CPUQuota` that its
+agent stated (`server/app-resources.ts`). There is no default: a hidden cap made
+apps slow and nothing said why. An app from before that has no `CPUQuota`, and a
+`MemoryMax` of half the server, never below 512 MB. The boot pass in
+`server/app-secrets.ts` brings its unit in line, and the daemon-reload gives the
+running app the new limits with no restart.
+
+At its limit an app mostly swaps and gets slow, and the kernel kills nothing. So
+`memoryLimitHit` has two sources: the unit's stop hook, which notes a kill at the
+limit, and the app's cgroup counters, which show the time it waited for memory.
 
 Environment injected into every app: `PORT`, `ISOMUX_APP_NAME`,
 `ISOMUX_APP_DATA_DIR`, `ISOMUX_APP_TOKEN`, and, when the office has app

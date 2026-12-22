@@ -3451,7 +3451,13 @@ describe("an ask an app opens", () => {
     auth: { bearer?: string; rawSessionId?: string },
   ): Promise<{ token: string; createdAt: number }> {
     const r = await call(w.srv, "POST", "/api/apps", auth, {
-      json: { name, command: "bun run serve.ts", cwd: w.srv.workDir },
+      json: {
+        name,
+        command: "bun run serve.ts",
+        memoryMb: 256,
+        cpus: 0.5,
+        cwd: w.srv.workDir,
+      },
     });
     expect(r.status).toBe(201);
     const token = w.srv.appSupervisor.tokenFiles.get(name);

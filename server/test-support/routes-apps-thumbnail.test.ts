@@ -129,7 +129,13 @@ async function seed() {
   const reg = await api(srv, "/api/apps", {
     method: "POST",
     bearer: token,
-    json: { name: "hello", command: "bun run serve.ts", cwd: srv.workDir },
+    json: {
+      name: "hello",
+      command: "bun run serve.ts",
+      memoryMb: 256,
+      cpus: 0.5,
+      cwd: srv.workDir,
+    },
   });
   expect(reg.status).toBe(201);
   return { srv, owner, viewer, outsider, token };
@@ -403,7 +409,13 @@ describe("routes/apps REST: thumbnails", () => {
     const again = await api(srv, "/api/apps", {
       method: "POST",
       bearer: token,
-      json: { name: "hello", command: "bun run serve.ts", cwd: srv.workDir },
+      json: {
+        name: "hello",
+        command: "bun run serve.ts",
+        memoryMb: 256,
+        cpus: 0.5,
+        cwd: srv.workDir,
+      },
     });
     expect(again.status).toBe(201);
     expect(again.body as AppWire).not.toHaveProperty("thumbnailUpdatedAt");
@@ -545,6 +557,7 @@ function deps(over: Partial<AppsDeps>): AppsDeps {
     list: () => [record()],
     get: () => record(),
     register: unexpected("register"),
+    serverResources: () => ({ memoryMb: 16384, cpus: 8 }),
     remove: () => record(),
     update: unexpected("update"),
     registrationGeneration: (app) => app.hostGen,

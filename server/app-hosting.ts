@@ -40,11 +40,13 @@ export function createUnavailableAppSupervisor(): AppSupervisor {
     // Nothing is installed, so no unit needs its secrets line.
     unitInjectsSecrets: () => true,
     unitPathHasRuntime: () => true,
+    unitLimitsCurrent: () => true,
     ensureLauncher: refuse,
     readUnitFile: () => null,
     restoreUnitFile: refuse,
     reloadUnits: refuse,
     regenerate: refuse,
+    regenerateFiles: refuse,
     reinstall: refuse,
     teardown: () => {},
     start: refuse,

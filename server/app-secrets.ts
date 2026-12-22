@@ -64,7 +64,9 @@ export interface AppSecretsDeps {
     AppSupervisor,
     | "unitInjectsSecrets"
     | "unitPathHasRuntime"
-    | "regenerate"
+    | "unitLimitsCurrent"
+    | "regenerateFiles"
+    | "reloadUnits"
     | "states"
     | "restart"
   >;
@@ -147,10 +149,45 @@ export function createAppSecrets(deps: AppSecretsDeps) {
     return env;
   }
 
+  // The boot half of run. All the files first and then one reload: a reload
+  // takes about half a second, and after an update every app can be stale. The
+  // reload also gives a running app its new limits, with no restart.
+  function rewriteOldUnits(apps: AppRecord[], pathFixed: string[]): void {
+    const written: string[] = [];
+    for (const app of apps) {
+      if (deps.skip?.(app)) continue;
+      try {
+        // A unit written before app secrets existed does not read the
+        // file; a unit without the runtime folder cannot find bun.
+        const pathStale = !deps.supervisor.unitPathHasRuntime(app.name);
+        if (
+          !pathStale &&
+          deps.supervisor.unitInjectsSecrets(app.name) &&
+          deps.supervisor.unitLimitsCurrent(app)
+        )
+          continue;
+        deps.supervisor.regenerateFiles(app);
+        written.push(app.name);
+        if (pathStale) pathFixed.push(app.name);
+      } catch {
+        log(
+          `[app-secrets] the unit of the app "${app.name}" could not be updated`,
+        );
+      }
+    }
+    if (written.length === 0) return;
+    try {
+      deps.supervisor.reloadUnits(written);
+    } catch {
+      log("[app-secrets] systemd could not reload the updated app units");
+    }
+  }
+
   // One pass. Synchronous from start to end, so two passes never overlap.
-  // `boot`: also rewrite two kinds of old unit: one written before app
-  // secrets existed (no secrets line), and one whose PATH misses the
-  // runtime's bin folder (a member's unit that named the office user's bun).
+  // `boot`: also rewrite an old unit: one written before app secrets existed
+  // (no secrets line), one whose PATH misses the runtime's bin folder (a
+  // member's unit that named the office user's bun), and one whose memory or
+  // CPU limits are not the app's (written before apps stated them).
   // Only then: in a container the unit check is a subprocess per app.
   function run(boot: boolean): void {
     let apps: AppRecord[];
@@ -174,22 +211,9 @@ export function createAppSecrets(deps: AppSecretsDeps) {
     const changed: string[] = [];
     // Apps whose unit got the runtime folder in its PATH at this boot.
     const pathFixed: string[] = [];
+    if (boot) rewriteOldUnits(apps, pathFixed);
     for (const app of apps) {
       if (deps.skip?.(app)) continue;
-      if (boot)
-        try {
-          // A unit written before app secrets existed does not read the
-          // file; a unit without the runtime folder cannot find bun.
-          const pathStale = !deps.supervisor.unitPathHasRuntime(app.name);
-          if (pathStale || !deps.supervisor.unitInjectsSecrets(app.name)) {
-            deps.supervisor.regenerate(app);
-            if (pathStale) pathFixed.push(app.name);
-          }
-        } catch {
-          log(
-            `[app-secrets] the unit of the app "${app.name}" could not be updated`,
-          );
-        }
       let proxySecret: string;
       try {
         proxySecret = deps.proxySecret(app);
@@ -307,9 +331,9 @@ export function createAppSecrets(deps: AppSecretsDeps) {
 
   return {
     // Converge the files on the store, restart the running apps whose file
-    // changed, and prune stale grants; at boot, also regenerate a unit that
-    // does not read its file or whose PATH misses the runtime folder, and
-    // restart a failed app whose PATH that fixed. Never throws: a failure for one app is logged and the others
+    // changed, and prune stale grants; at boot, also rewrite an old unit
+    // (rewriteOldUnits), and restart a failed app whose PATH that fixed.
+    // Never throws: a failure for one app is logged and the others
     // go on. Synchronous, so calls never overlap, and a caller that must not
     // yield (the app delete, which holds the name until it answers) can use
     // it.

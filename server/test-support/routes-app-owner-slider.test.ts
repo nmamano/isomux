@@ -264,6 +264,8 @@ async function seed(srv: TestServer, appName: string) {
   const reg = await call(srv, "POST", "/api/apps", agentToken, {
     name: appName,
     command: "bun run serve.ts",
+    memoryMb: 256,
+    cpus: 0.5,
     cwd: srv.workDir,
   });
   expect(reg.status).toBe(201);

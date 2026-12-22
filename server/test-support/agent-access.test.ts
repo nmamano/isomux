@@ -1230,12 +1230,16 @@ describe("the folder rules at Folder and Web", () => {
     const app = await asMember(o, "POST", "/api/apps", {
       name: "inside-app",
       command: "bun run serve.ts",
+      memoryMb: 256,
+      cpus: 0.5,
       cwd: inside,
     });
     expect(outcome(app)).toEqual(FOLDER_REFUSED);
     const okApp = await asMember(o, "POST", "/api/apps", {
       name: "outside-app",
       command: "bun run serve.ts",
+      memoryMb: 256,
+      cpus: 0.5,
       cwd: freshFolder(),
     });
     expect(okApp.status).toBe(201);
@@ -1250,6 +1254,8 @@ describe("the folder rules at Folder and Web", () => {
         await asMember(o, "POST", "/api/apps", {
           name: "kept-app",
           command: "bun run serve.ts",
+          memoryMb: 256,
+          cpus: 0.5,
           cwd: appFolder,
         })
       ).status,

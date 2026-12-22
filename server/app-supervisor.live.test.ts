@@ -41,6 +41,7 @@ import {
 } from "./test-support/live-unit-cleanup.ts";
 import { reconcileAppUrls } from "./app-url-reconcile.ts";
 import { appPublicUrl } from "./app-domain.ts";
+import { defaultMemoryMb, serverResources } from "./app-resources.ts";
 import { appSecretsPath, renderSecretsEnv } from "./app-secrets.ts";
 import type { AppRecord } from "../shared/types.ts";
 
@@ -479,4 +480,126 @@ suite("app-supervisor against real systemd", () => {
     ]);
     expect(files.stdout.trim()).toBe("");
   }, 120_000);
+
+  // Task 74638432. Uses the same unit name as the case above, which is gone by
+  // now, so the janitor in afterAll covers both.
+  it("limits: a boot repairs a running app, and a stop at the memory limit is told from every other stop", async () => {
+    const host = createSystemdHost();
+    const launcherDir = join(tmpRoot, "units 50%");
+    supervisor = createAppSupervisor({
+      host: { ...host, launcherDir },
+      unitPrefix: UNIT_PREFIX,
+      appHostDomain: () => null,
+      secretsDir: join(tmpRoot, "secrets 50%", "apps"),
+      cacheMs: 0,
+    });
+    const cwd = join(tmpRoot, "limits dir");
+    mkdirSync(cwd, { recursive: true });
+    const prop = (name: string) =>
+      host
+        .run([
+          "systemctl",
+          "--user",
+          "show",
+          supervisor!.unitName(APP_NAME),
+          `--property=${name}`,
+          "--value",
+        ])
+        .stdout.trim();
+    const limits = () => {
+      const dir = `/sys/fs/cgroup${prop("ControlGroup")}`;
+      const read = (file: string) =>
+        readFileSync(join(dir, file), "utf8").trim();
+      return { memory: read("memory.max"), cpu: read("cpu.max") };
+    };
+    const runtime = () => supervisor!.states([APP_NAME]).get(APP_NAME)!;
+    const app: AppRecord = {
+      name: APP_NAME,
+      hostLabel: APP_NAME,
+      hostGen: 1,
+      port: APP_PORT_MAX,
+      // Each file in the app's folder makes the next start do one thing.
+      command: [
+        "if [ -e grow ]; then rm grow",
+        // Without swap the kernel kills at the limit instead of swapping.
+        'echo 0 > "/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)/memory.swap.max"',
+        "exec python3 -c 'b = b\"x\" * (300 << 20)'; fi",
+        "if [ -e finish ]; then exit 0; fi",
+        "exec sleep 600",
+      ].join("\n"),
+      cwd,
+      dataDir: cwd,
+      userId: "u-live",
+      username: "live",
+      createdBy: "app-supervisor.live.test",
+      createdAt: 1,
+      memoryMb: 512,
+      cpus: 1,
+    };
+    const { memoryMb: _m, cpus: _c, ...old } = app;
+    const marker = join(launcherDir, `${APP_NAME}.oom`);
+    try {
+      // 1. The limits every released version wrote, on a running app. Then the
+      //    boot pass for a record that states none: raised, and not restarted.
+      supervisor.install(app);
+      expect(limits()).toEqual({
+        memory: String(512 * 1024 * 1024),
+        cpu: "100000 100000",
+      });
+      const pid = prop("MainPID");
+      expect(supervisor.unitLimitsCurrent(old)).toBe(false);
+      supervisor.regenerateFiles(old);
+      // Its answer is not asserted: any other reload of this user manager can
+      // come first. The limits below are the proof.
+      supervisor.reloadUnits([APP_NAME]);
+      const want = defaultMemoryMb(serverResources());
+      await until(
+        "the running app to get its new limits",
+        5_000,
+        limits,
+        (now) => now.cpu.startsWith("max "),
+      );
+      expect(limits().memory).toBe(String(want * 1024 * 1024));
+      expect(prop("MainPID")).toBe(pid);
+      expect(supervisor.unitLimitsCurrent(old)).toBe(true);
+
+      // 2. Killed at its limit: the app comes back and says why.
+      writeFileSync(join(cwd, "grow"), "");
+      supervisor.reinstall({ ...app, memoryMb: 100 });
+      const back = await until(
+        "the app to come back after its memory limit",
+        20_000,
+        runtime,
+        (now) => now.restartCount === 1 && now.state === "running",
+      );
+      expect(back.memoryLimitHit).toEqual({ limitMb: 100, stopped: true });
+      expect(supervisor.logs(APP_NAME, 50).join("\n")).toContain("100");
+
+      // 3. Any other death says nothing about memory.
+      process.kill(Number(prop("MainPID")), "SIGKILL");
+      const crashed = await until(
+        "the app to come back after a crash",
+        20_000,
+        runtime,
+        (now) => now.restartCount === 2 && now.state === "running",
+      );
+      expect(crashed.memoryLimitHit).toBeUndefined();
+      expect(existsSync(marker)).toBe(false);
+
+      // 4. The hook leaves a clean exit clean: at rest, not started again.
+      writeFileSync(join(cwd, "finish"), "");
+      supervisor.restart(APP_NAME);
+      await until(
+        "the app to finish",
+        10_000,
+        runtime,
+        (now) => now.state === "stopped",
+      );
+      // Longer than the restart delay of a failed app.
+      await sleep(2_500);
+      expect(runtime()).toEqual({ state: "stopped", restartCount: 0 });
+    } finally {
+      supervisor.teardown(APP_NAME);
+    }
+  }, 90_000);
 });

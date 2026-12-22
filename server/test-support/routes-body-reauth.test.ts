@@ -668,7 +668,13 @@ describe("a body the handler reads: the credential is read again at its end", ()
         "POST",
         "/api/apps",
         { bearer: token },
-        { name: "hello", command: "bun run serve.ts", cwd: o.srv.workDir },
+        {
+          name: "hello",
+          command: "bun run serve.ts",
+          memoryMb: 256,
+          cpus: 0.5,
+          cwd: o.srv.workDir,
+        },
       );
       expect(reg.status).toBe(201);
       writeFileSync(join(o.srv.workDir, "shot.png"), PNG);

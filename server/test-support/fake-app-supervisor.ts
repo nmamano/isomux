@@ -65,6 +65,10 @@ export interface FakeAppSupervisor extends AppSupervisor {
   // app to model a unit written with the wrong one; every unit write and
   // teardown removes it.
   unitsMissingRuntimePath: Set<string>;
+  // Apps whose installed unit holds other limits than its record renders. A
+  // test adds an app to model a unit from before apps stated them; every unit
+  // write and teardown removes it.
+  unitsWithOldLimits: Set<string>;
   // Apps whose launcher is missing, or differs from its record. A test adds
   // an app to model a lost or stale launcher; ensureLauncher and every write
   // of the generated files remove it. A start or restart of an app whose
@@ -111,6 +115,18 @@ export function createFakeAppSupervisor(
     fake.launchersMissing.delete(name);
     fake.launchersStale.delete(name);
   };
+  const writeFiles = (app: AppRecord): void => {
+    // Files only: activation is deliberately untouched, so an app that was
+    // not running does not become running (the property the real one has and
+    // the reason reconciliation is allowed to call it).
+    fake.installed.set(app.name, app);
+    fake.unitsInjectingToken.add(app.name);
+    fake.unitsInjectingSecrets.add(app.name);
+    fake.unitsMissingRuntimePath.delete(app.name);
+    fake.unitsWithOldLimits.delete(app.name);
+    clearLauncherFault(app.name);
+    fake.unitFiles.set(app.name, unitText(app));
+  };
   const fake: FakeAppSupervisor = {
     calls: [],
     installed: new Map(),
@@ -128,6 +144,7 @@ export function createFakeAppSupervisor(
     unitsInjectingToken: new Set(),
     unitsInjectingSecrets: new Set(),
     unitsMissingRuntimePath: new Set(),
+    unitsWithOldLimits: new Set(),
     launchersMissing: new Set(),
     launchersStale: new Set(),
     failProvisionToken: null,
@@ -158,6 +175,8 @@ export function createFakeAppSupervisor(
     unitInjectsSecrets: (name: string) => fake.unitsInjectingSecrets.has(name),
     unitPathHasRuntime: (name: string) =>
       !fake.unitsMissingRuntimePath.has(name),
+    unitLimitsCurrent: (app: AppRecord) =>
+      !fake.unitsWithOldLimits.has(app.name),
     // Recorded only when it writes, so a healthy boot adds nothing to `calls`.
     ensureLauncher(app: AppRecord) {
       const found = fake.launchersMissing.has(app.name)
@@ -190,17 +209,14 @@ export function createFakeAppSupervisor(
       fake.tokenFiles.delete(name);
     },
 
+    regenerateFiles(app: AppRecord) {
+      fake.calls.push(`regenerateFiles:${app.name}`);
+      writeFiles(app);
+    },
+
     regenerate(app: AppRecord) {
       fake.calls.push(`regenerate:${app.name}`);
-      // Files only: activation is deliberately untouched, so an app that was
-      // not running does not become running (the property the real one has and
-      // the reason reconciliation is allowed to call it).
-      fake.installed.set(app.name, app);
-      fake.unitsInjectingToken.add(app.name);
-      fake.unitsInjectingSecrets.add(app.name);
-      fake.unitsMissingRuntimePath.delete(app.name);
-      clearLauncherFault(app.name);
-      fake.unitFiles.set(app.name, unitText(app));
+      writeFiles(app);
     },
 
     install(app: AppRecord) {
@@ -221,6 +237,7 @@ export function createFakeAppSupervisor(
       fake.unitsInjectingToken.add(app.name);
       fake.unitsInjectingSecrets.add(app.name);
       fake.unitsMissingRuntimePath.delete(app.name);
+      fake.unitsWithOldLimits.delete(app.name);
       clearLauncherFault(app.name);
       fake.unitFiles.set(app.name, unitText(app));
       runtimes.set(app.name, { ...fake.installedState });
@@ -246,6 +263,7 @@ export function createFakeAppSupervisor(
       fake.unitsInjectingToken.add(app.name);
       fake.unitsInjectingSecrets.add(app.name);
       fake.unitsMissingRuntimePath.delete(app.name);
+      fake.unitsWithOldLimits.delete(app.name);
       clearLauncherFault(app.name);
       fake.unitFiles.set(app.name, unitText(app));
       const prior = runtimes.get(app.name);
@@ -281,6 +299,7 @@ export function createFakeAppSupervisor(
       fake.unitsInjectingToken.delete(name);
       fake.unitsInjectingSecrets.delete(name);
       fake.unitsMissingRuntimePath.delete(name);
+      fake.unitsWithOldLimits.delete(name);
       clearLauncherFault(name);
     },
 

@@ -784,6 +784,8 @@ describe("no agent, schedule or app works inside the office state", () => {
         await asOwner(o, "POST", "/api/apps", {
           name: "inside-app",
           command: "bun run serve.ts",
+          memoryMb: 256,
+          cpus: 0.5,
           cwd: inside,
         }),
       ),
@@ -820,6 +822,8 @@ describe("no agent, schedule or app works inside the office state", () => {
         await asOwner(o, "POST", "/api/apps", {
           name: "moved-app",
           command: "bun run serve.ts",
+          memoryMb: 256,
+          cpus: 0.5,
           cwd: before,
         })
       ).status,

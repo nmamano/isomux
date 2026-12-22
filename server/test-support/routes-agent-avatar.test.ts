@@ -198,6 +198,8 @@ describe("GET /api/agents/:id/avatar.svg", () => {
       body: JSON.stringify({
         name: "chips",
         command: "bun run serve.ts",
+        memoryMb: 256,
+        cpus: 0.5,
         cwd: srv.workDir,
       }),
     });

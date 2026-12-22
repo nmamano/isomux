@@ -346,12 +346,12 @@ describe("sync", () => {
     // subprocess per app.
     await t.appSecrets.sync();
     expect(
-      t.supervisor.calls.filter((c) => c.startsWith("regenerate:")),
+      t.supervisor.calls.filter((c) => c.startsWith("regenerate")),
     ).toEqual([]);
     await t.appSecrets.sync({ boot: true });
     expect(
-      t.supervisor.calls.filter((c) => c.startsWith("regenerate:")),
-    ).toEqual(["regenerate:old"]);
+      t.supervisor.calls.filter((c) => c.startsWith("regenerate")),
+    ).toEqual(["regenerateFiles:old"]);
   });
 
   // Task a77cc175: a member's unit written with the office user's bun folder
@@ -368,12 +368,12 @@ describe("sync", () => {
     t.supervisor.calls.length = 0;
     await t.appSecrets.sync();
     expect(
-      t.supervisor.calls.filter((c) => c.startsWith("regenerate:")),
+      t.supervisor.calls.filter((c) => c.startsWith("regenerate")),
     ).toEqual([]);
     await t.appSecrets.sync({ boot: true });
     expect(
-      t.supervisor.calls.filter((c) => c.startsWith("regenerate:")).sort(),
-    ).toEqual(["regenerate:both", "regenerate:stale"]);
+      t.supervisor.calls.filter((c) => c.startsWith("regenerate")).sort(),
+    ).toEqual(["regenerateFiles:both", "regenerateFiles:stale"]);
   });
 
   // Task a77cc175: the wrong PATH makes the app exit 127, so it is failed
@@ -401,14 +401,69 @@ describe("sync", () => {
     expect(t.restarts()).toEqual([]);
     await t.appSecrets.sync({ boot: true });
     expect(
-      t.supervisor.calls.filter((c) => c.startsWith("regenerate:")).sort(),
+      t.supervisor.calls.filter((c) => c.startsWith("regenerate")).sort(),
     ).toEqual([
-      "regenerate:failed",
-      "regenerate:failedSecrets",
-      "regenerate:running",
-      "regenerate:stopped",
+      "regenerateFiles:failed",
+      "regenerateFiles:failedSecrets",
+      "regenerateFiles:running",
+      "regenerateFiles:stopped",
     ]);
     expect(t.restarts()).toEqual(["restart:failed"]);
+  });
+
+  // Task 74638432: after the update that brings stated limits, every old app is
+  // stale at once, and a reload takes about half a second.
+  it("rewrites every unit with old limits at boot under one reload, and restarts none for it", async () => {
+    const reloaded: (readonly string[])[] = [];
+    const fake = fakeSupervisor();
+    const t = setup({
+      supervisor: {
+        ...fake,
+        regenerateFiles: (a) => {
+          if (a.name === "broken") throw new Error(`boom ${HOSTILE}`);
+          fake.regenerateFiles(a);
+        },
+        reloadUnits: (names) => {
+          reloaded.push(names);
+          return fake.reloadUnits(names);
+        },
+      },
+    });
+    for (const [i, name] of [
+      "broken",
+      "old",
+      "older",
+      "path",
+      "fine",
+    ].entries()) {
+      const a = app(name, i + 1);
+      t.apps.push(a);
+      fake.install(a);
+    }
+    await t.appSecrets.sync({ boot: true });
+    // Nothing stale: nothing written, and no reload.
+    expect(reloaded).toEqual([]);
+    for (const name of ["broken", "old", "older"])
+      fake.unitsWithOldLimits.add(name);
+    // A failed app that gets its PATH in the same pass starts on the unit
+    // systemd has read again.
+    fake.unitsMissingRuntimePath.add("path");
+    fake.setRuntime("path", { state: "failed", restartCount: 0 });
+    fake.calls.length = 0;
+    await t.appSecrets.sync();
+    expect(fake.calls).toEqual([]);
+    await t.appSecrets.sync({ boot: true });
+    expect(fake.calls.filter((c) => !c.startsWith("states:"))).toEqual([
+      "regenerateFiles:old",
+      "regenerateFiles:older",
+      "regenerateFiles:path",
+      "reloadUnits",
+      "restart:path",
+    ]);
+    expect(reloaded).toEqual([["old", "older", "path"]]);
+    const logged = t.logs.join("\n");
+    expect(logged).toContain("broken");
+    expect(logged).not.toContain("boom");
   });
 
   it("prunes grants of apps that are gone", async () => {
@@ -425,7 +480,9 @@ describe("sync", () => {
       supervisor: {
         unitInjectsSecrets: (name) => fake.unitInjectsSecrets(name),
         unitPathHasRuntime: (name) => fake.unitPathHasRuntime(name),
-        regenerate: (a) => fake.regenerate(a),
+        unitLimitsCurrent: (a) => fake.unitLimitsCurrent(a),
+        regenerateFiles: (a) => fake.regenerateFiles(a),
+        reloadUnits: (names) => fake.reloadUnits(names),
         states: (names) => fake.states(names),
         restart: (name) => {
           if (name === "broken") throw new Error(`boom ${HOSTILE}`);

@@ -1659,6 +1659,8 @@ describe("routes/tasks REST: a closed room's tasks", () => {
       body: {
         name: "board-app",
         command: "bun run serve.ts",
+        memoryMb: 256,
+        cpus: 0.5,
         cwd: srv.workDir,
       },
     });

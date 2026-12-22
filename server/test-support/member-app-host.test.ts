@@ -64,6 +64,29 @@ const codeOf = (fn: () => unknown): string | null => {
   }
 };
 
+// Task 74638432: the cgroup tree is readable by all, so a slow or hostile
+// runner has no part in it, and the read works while the breaker is open.
+describe("a cgroup file of a member's app", () => {
+  it("is read by the office itself, never through the runner", () => {
+    let calls = 0;
+    const h = host(() => {
+      calls++;
+      return null;
+    });
+    // /proc/self/cgroup names this process's own cgroup on every Linux.
+    const own = readFileSync("/proc/self/cgroup", "utf8")
+      .split("\n")
+      .find((line) => line.startsWith("0::"))!
+      .slice("0::".length);
+    const file = join("/sys/fs/cgroup", own, "cgroup.procs");
+    expect(h.readCgroupFile!(file)).toContain(String(process.pid));
+    expect([h.readCgroupFile!("/sys/fs/cgroup/not-there"), calls]).toEqual([
+      null,
+      0,
+    ]);
+  });
+});
+
 describe("the breaker of a member's host", () => {
   // MUTANT: send() without the openUntil check (dies on the call count).
   it("answers at once for 60 s after a call that got no answer, then asks once", () => {

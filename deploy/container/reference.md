@@ -80,7 +80,9 @@ collects container stdout must meet the same data rules as the data volume.
 When stdout cannot take more output, the supervisor drops it there; `office.log`
 stays complete.
 All members and their code share one OS trust boundary. App memory/process
-guards are sampled, with no per-app CPU quota or hard memory isolation.
+guards are sampled, with no per-app CPU quota or hard memory isolation: an
+app's stated `memoryMb` is the sampled guard, and its `cpus` has no effect. An
+app that states no memory gets half of the container's, never below 512 MB.
 
 ## Installer contract
 

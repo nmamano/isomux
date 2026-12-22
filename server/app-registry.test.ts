@@ -831,6 +831,12 @@ describe("app-registry: corruption fails LOUD, never empty", () => {
     ],
     ["apps.json", "a non-boolean archived", envelope({ archived: "yes" })],
     ["apps.json", "a non-boolean shouldRun", envelope({ shouldRun: "yes" })],
+    // An app's limits go into its unit. Absent is an old record, and fine.
+    ["apps.json", "a memory limit of zero", good({ memoryMb: 0 })],
+    ["apps.json", "a fractional memory limit", good({ memoryMb: 1.5 })],
+    ["apps.json", "a memory limit that is text", good({ memoryMb: "512" })],
+    ["apps.json", "a CPU limit of zero", good({ cpus: 0 })],
+    ["apps.json", "a CPU limit that is null", good({ cpus: null })],
     // Each record is fine on its own; together they describe a world in which a
     // name or a port gets handed out twice.
     [

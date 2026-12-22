@@ -61,6 +61,7 @@ function deps(
     get: (name) => byName.get(name) ?? null,
     register: () => records[0]!,
     remove: unexpected("remove"),
+    serverResources: () => ({ memoryMb: 16384, cpus: 8 }),
     update: (name, patch) => {
       const { description, ...rest } = patch;
       return {
@@ -220,7 +221,13 @@ describe("apps routes: the process that holds a failed app's port", () => {
     { verb: "apps.get" },
     {
       verb: "apps.register",
-      body: { name: "hello", command: "bun run serve.ts", cwd: "/tmp" },
+      body: {
+        name: "hello",
+        command: "bun run serve.ts",
+        memoryMb: 256,
+        cpus: 0.5,
+        cwd: "/tmp",
+      },
     },
     { verb: "apps.update", body: { description: "a new blurb" } },
     { verb: "apps.start" },
