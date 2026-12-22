@@ -1656,6 +1656,9 @@ const SPEC_ROUTE_CONTRACT: Record<
   "browser.revoke": { caps: ["device:manage"], emits: [] },
   "browser.revokeOne": { caps: ["device:manage"], emits: [] },
   "browser.reload": { caps: ["device:manage"], emits: [] },
+  // The Apply of a browser-access ask (task 09e2ea81): user:self in user
+  // scope, a member's browser session only.
+  "browser.setAccess": { caps: ["user:self"], emits: [] },
   "computer.download": { caps: ["device:manage"], emits: [] },
   "computer.downloadMac": { caps: ["device:manage"], emits: [] },
   "computer.get": { caps: ["device:manage"], emits: [] },

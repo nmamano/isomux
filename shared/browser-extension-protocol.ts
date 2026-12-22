@@ -9,11 +9,16 @@ export const BROWSER_EXTENSION_PROTOCOL = 4;
 export const EXTENSION_MIN_PROTOCOL = 4;
 // The first extension package that takes the mute command.
 export const EXTENSION_MUTE_PACKAGE = "0.8.0";
+// The first extension package that takes setAccess (task 09e2ea81): the
+// member's access setting changed from an ask card.
+export const EXTENSION_SET_ACCESS_PACKAGE = "0.11.0";
 export const BROWSER_REATTACH_MS = 3000;
 // How long the extension waits for each command when it attaches to or
 // releases a tab. A tab that shows a JavaScript dialog answers none, and only
 // the debugger session that saw the dialog open can close it.
 export const ATTACH_ANSWER_MS = 5000;
+// How long the office waits for the extension's setAccessResult.
+export const SET_ACCESS_ANSWER_MS = 5000;
 const BROWSER_GRANT_DURATIONS = [0, 15, 60, 240] as const;
 export type BrowserGrantDuration = (typeof BROWSER_GRANT_DURATIONS)[number];
 export function validGrantDuration(
@@ -73,6 +78,18 @@ export function validBrowserAccess(value: unknown): value is BrowserAccess {
     new Set(members).size === members.length
   );
 }
+// Two lists of picked members with the same members, in any order.
+export const samePicks = (a: string[], b: string[]): boolean =>
+  a.length === b.length && a.every((id) => b.includes(id));
+// The same setting. Both the office and the extension compare with this
+// one, so a value the card shows is the value the extension checks.
+export const sameBrowserAccess = (
+  a: BrowserAccess,
+  b: BrowserAccess,
+): boolean =>
+  a.agents === b.agents &&
+  a.openTabs === b.openTabs &&
+  samePicks(a.members, b.members);
 // "all" is every agent the member manages (the name stays for stored and
 // resumed offers); "office" is every agent the member can reach. "shared" is
 // whoever the browser's current access admits. "opened" is a tab that the
@@ -265,6 +282,30 @@ export interface BrowserShareResult {
   id: string;
   error?: BrowserShareError;
 }
+// The office asks the extension to set the member's access setting of this
+// office (task 09e2ea81, a browser-access ask's Apply). The extension sets
+// `access` only while its stored access equals `from`, and answers with
+// setAccessResult: ok, or error "changed" when its access is no longer
+// `from`. It then sends {kind:"access"} as after a popup change.
+export interface BrowserSetAccessMessage {
+  kind: "setAccess";
+  generation: string;
+  id: string;
+  from: BrowserAccess;
+  access: BrowserAccess;
+}
+export interface BrowserSetAccessResult {
+  kind: "setAccessResult";
+  generation: string;
+  id: string;
+  ok: boolean;
+  error?: "changed";
+}
+// The body of PUT /api/me/browser/browsers/:id/access.
+export interface BrowserSetAccessReq {
+  from: BrowserAccess;
+  access: BrowserAccess;
+}
 export interface BrowserMetadata {
   agents: BrowserDisplay[];
   // The agents the member can share a page with, by room. Absent from an
@@ -351,6 +392,9 @@ export interface MemberBrowserStatus {
     agentTabs: "all" | "members" | "office" | null;
     // The picked members, when agentTabs is "members".
     members?: BrowserDisplay[];
+    // The member's access setting, while it is online and has told the
+    // office.
+    access?: BrowserAccess;
   }[];
 }
 export interface ExtensionUIState {

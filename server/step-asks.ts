@@ -59,6 +59,7 @@ import type {
   TelegramRouteProblem,
 } from "../shared/telegram.ts";
 import type { UpdateStatusWire } from "../shared/types.ts";
+import type { BrowserAccess } from "../shared/browser-extension-protocol.ts";
 import type {
   MemberOsUserWire,
   PruneTarget,
@@ -271,6 +272,18 @@ export interface StepRunDeps {
   osUserNames(
     memberId: string,
   ): Promise<{ existing: string[] | null; taken: string[] | null }>;
+  // One of the member's paired browsers (task 09e2ea81): whether it is
+  // online, its access setting now (null while it is offline or has not told
+  // it), and whether its extension takes setAccess. Null when the member has
+  // no browser with this id.
+  browser(
+    userId: string,
+    browserId: string,
+  ): {
+    online: boolean;
+    access: BrowserAccess | null;
+    setAccess: boolean;
+  } | null;
   // Whether the member passes the route's own authorization, as from the
   // page: the refusal, or null. Runs nothing.
   authorizeAs(
@@ -387,6 +400,7 @@ const STEP_KEYS: Record<AskStep["kind"], readonly string[]> = {
   // The server fills targetId (task 33891b5b).
   "instructions-line": ["kind", "scope", "line"],
   "member-os-user": ["kind", "username", "on", "osUser", "existing"],
+  "browser-access": ["kind", "browserId", "set"],
 };
 
 // The longest a create waits for the clock to pass a stored stamp.

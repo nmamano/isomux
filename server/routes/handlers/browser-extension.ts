@@ -3,6 +3,10 @@ import { fail, ok, noContent, file, type RouteHandler } from "../executor";
 import type { BrowserExtensionService } from "../../browser-extension-service";
 import { BROWSER_NAME_MAX, browserName } from "../../browser-extension-store";
 import { callerLive } from "../../auth";
+import {
+  validBrowserAccess,
+  type BrowserSetAccessReq,
+} from "../../../shared/browser-extension-protocol";
 
 export function browserExtensionHandlers(
   service: BrowserExtensionService,
@@ -78,6 +82,63 @@ export function browserExtensionHandlers(
           "The browser has no newer extension files in place",
         );
       return noContent();
+    },
+    // The Apply of a browser-access ask (task 09e2ea81). A missing id and
+    // another member's id get the same 404, as above.
+    "browser.setAccess": async (ctx) => {
+      const { from, access } = (ctx.body ?? {}) as Partial<
+        Record<keyof BrowserSetAccessReq, unknown>
+      >;
+      if (!validBrowserAccess(from) || !validBrowserAccess(access))
+        return fail(
+          422,
+          "invalid_request",
+          "from and access are each {agents, members, openTabs}",
+        );
+      // A pick the browser holds may name a member who is gone since; only a
+      // new one must be in the office.
+      if (
+        access.members.some(
+          (id) => !from.members.includes(id) && !service.memberExists(id),
+        )
+      )
+        return fail(
+          422,
+          "invalid_request",
+          "access.members names a member who is not in the office",
+        );
+      const result = await service.setAccess(
+        ctx.identity.userId!,
+        ctx.params.id,
+        from,
+        access,
+      );
+      switch (result) {
+        case "set":
+          return noContent();
+        case "browser_not_found":
+          return fail(404, "browser_not_found", "No such paired browser");
+        case "browser_offline":
+          return fail(409, "browser_offline", "The browser is not connected");
+        case "extension_outdated":
+          return fail(
+            409,
+            "extension_outdated",
+            "Update the Isomux extension in this browser first",
+          );
+        case "access_changed":
+          return fail(
+            409,
+            "access_changed",
+            "The setting changed in the browser. Check it and apply again.",
+          );
+        case "timeout":
+          return fail(
+            504,
+            "set_access_timeout",
+            "The browser did not answer, so the setting may have changed",
+          );
+      }
     },
   };
 }

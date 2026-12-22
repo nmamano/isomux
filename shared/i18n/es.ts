@@ -2740,6 +2740,15 @@ Cosas que puedes hacer por él:
   "asks.action.routeName": "{app}: {name}",
   "asks.action.routeGone": "Esta ruta ya no existe.",
   "asks.action.routeOtherMember": "Solo {member} puede aplicar.",
+  "asks.action.browserMembers": "Miembros que eliges",
+  "asks.action.browserAgentsNow": "Agentes: {agents}",
+  "asks.action.browserOthers":
+    "Los agentes de otros miembros pueden actuar en tu nombre en este navegador.",
+  "asks.action.browserTabs":
+    "Los agentes abren pestañas con tus sesiones iniciadas, sin preguntarte.",
+  "asks.action.browserOffline":
+    "Este navegador está sin conexión. Ábrelo para aplicar.",
+  "asks.action.browserGone": "Este navegador ya no está vinculado.",
   "asks.action.memberGone": "Este miembro ya no está en la oficina.",
   "asks.action.osUser.noRun":
     "Esta oficina no puede hacer este cambio desde la tarjeta.",
@@ -4703,6 +4712,7 @@ Cosas que puedes hacer por él:
   "systemEntries.stepAsk.mcpSignedIn":
     "Sesión iniciada en el servidor MCP {name}.",
   "systemEntries.stepAsk.browserPaired": "Chrome vinculado.",
+  "systemEntries.stepAsk.browserAccessSet": "Ajuste del navegador cambiado.",
   "systemEntries.stepAsk.githubLinked": "Sala enlazada con GitHub.",
   "systemEntries.stepAsk.agentAccessSet": "Acceso cambiado para {agent}.",
   "systemEntries.stepAsk.memberRoomSet":

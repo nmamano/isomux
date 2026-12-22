@@ -33,7 +33,9 @@ import {
   type BrowserDetachCause,
   type AgentTabsScope,
   type BrowserAccess,
+  type BrowserSetAccessResult,
   validAgentTabsScope,
+  sameBrowserAccess,
   validBrowserAccess,
 } from "../shared/browser-extension-protocol";
 import { confirmPairedCode } from "./pairing-draft";
@@ -455,11 +457,16 @@ function sendAccess(c: Connection): void {
       scope: legacyAgentTabs(c.office),
     });
 }
+// `still`, for the office's setAccess: the change is made only while it
+// holds. It is read right before the change, with no await between them.
+// Answers whether the change was made.
 async function setAccess(
   office: string,
   next: BrowserAccess | null,
-): Promise<void> {
+  still: () => boolean = () => true,
+): Promise<boolean> {
   await settingLoaded;
+  if (!still()) return false;
   if (next === null) settings.delete(office);
   else settings.set(office, next);
   if (next === null) await chrome.storage.local.remove(accessKey(office));
@@ -481,6 +488,34 @@ async function setAccess(
       !c?.tabs.has(r.id)
     )
       forgetResumable(office, r.id);
+  return true;
+}
+// The office sets the member's setting from the Apply of an ask (task
+// 09e2ea81), only while the setting is the one the member saw on the card.
+// An invalid frame, or a setting that could not be stored, gets no answer:
+// the office then says that it does not know.
+async function setAccessFromOffice(c: Connection, msg: Fields): Promise<void> {
+  const { id, from, access } = msg;
+  if (
+    typeof id !== "string" ||
+    !validBrowserAccess(from) ||
+    !validBrowserAccess(access)
+  )
+    return;
+  let live = true;
+  const set = await setAccess(c.office, access, () => {
+    live = !c.closed && connections.get(c.office) === c;
+    return live && sameBrowserAccess(accessOf(c.office), from);
+  });
+  if (!live || c.closed) return;
+  const result: BrowserSetAccessResult = {
+    kind: "setAccessResult",
+    generation: c.generation!,
+    id,
+    ok: set,
+    ...(set ? {} : { error: "changed" }),
+  };
+  send(c, { ...result });
 }
 
 // The scope of the member's offer from the popup: "shared" follows the
@@ -1892,6 +1927,10 @@ async function configure(office: string, reset = true): Promise<void> {
           void newerFiles().then((files) => {
             if (files) chrome.runtime.reload();
           });
+          return;
+        }
+        if (msg.kind === "setAccess") {
+          void setAccessFromOffice(c, msg).catch(() => {});
           return;
         }
         if (msg.kind === "unpaired" && c.unpairResult) {

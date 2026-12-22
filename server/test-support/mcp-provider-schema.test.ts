@@ -175,6 +175,7 @@ const STEP_KINDS = [
   "api-token",
   "api-token-revoke",
   "backup-settings",
+  "browser-access",
   "discord-route",
   "instructions-line",
   "member-avatar",

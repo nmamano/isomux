@@ -88,12 +88,13 @@ export const AGENT_WRITE_FIT_TABLE: Readonly<Record<string, AgentWriteFit>> = {
       "browser.reload",
       "browser.revoke",
       "browser.revokeOne",
+      "browser.setAccess",
     ].map((opId) => [
       opId,
       {
         kind: "exempt",
         reason:
-          "pairs, reloads or revokes a browser of the caller's own user (an agent's manager); each tab offer to an agent checks the fit (mayReachExtension)",
+          "pairs, reloads, revokes or sets the access of a browser of the caller's own user (an agent's manager); each tab offer to an agent checks the fit (mayReachExtension)",
       } as const,
     ]),
   ),

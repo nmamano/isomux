@@ -283,7 +283,7 @@ const NO_TAB_OPEN_OWN =
 const OFFER_A_TAB =
   "Open the Chrome extension popup on an HTTP(S) tab, choose Agents that include this agent, and turn on Use this tab.";
 const AGENT_TABS_OFF =
-  'Your manager\'s browser does not let agents open tabs. Use Chrome on their paired computer (page `computer`). When you cannot, give the member the choice in your ask: turn on "Open their own tabs" in the extension popup, offer you a tab, or do the steps themselves.';
+  'Your manager\'s browser does not let agents open tabs. Use Chrome on their paired computer (page `computer`). When you cannot, give your manager the choice: a `browser-access` ask that turns on "Open their own tabs" (page `action-asks`), offer you a tab, or do the steps themselves.';
 const agentTabsOutdated = (browsers: OutdatedBrowser[]) =>
   `${outdatedNote(browsers)} An updated extension can let agents open tabs.`;
 const muteOutdated = (browsers: OutdatedBrowser[]) =>

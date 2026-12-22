@@ -22,6 +22,8 @@ Open an HTTP(S) tab and turn on **Use this tab** in the extension popup. **Agent
 
 In the extension popup, turn on **Open their own tabs**. The agents that **Agents** chooses then open their own tabs in a separate Agents window when they need one, without asking you to offer a tab. The popup lists the open agent tabs, with **Show tab** and **Close tab**. Agent tabs start muted: to hear one, open the popup on it and click **Unmute tab**. An agent can also mute a tab you offer; it gets its sound back when you stop offering it. When you turn the switch off, agents lose control of their tabs, and the tabs stay open.
 
+Your agent can also ask you to change **Agents** or **Open their own tabs** in your Inbox, so you can do it away from the computer. The browser must be online.
+
 ## Send a page to an agent
 
 In the extension popup, choose an agent under **Send this page to an agent** and click **Send**. The agent gets the page's link, its title and the text you selected, as a message from you. It gets no control of the tab. The popup keeps your last pick.

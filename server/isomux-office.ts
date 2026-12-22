@@ -4780,6 +4780,8 @@ function buildExecutorDeps(
         ]);
         return { existing, taken };
       },
+      browser: (userId, browserId) =>
+        extensionService?.browserAccess(userId, browserId) ?? null,
     }),
   });
   // The terminal panel's gate (terminalAllowed), then the agent's access:

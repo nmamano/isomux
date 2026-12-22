@@ -63,6 +63,7 @@ import {
   runErrorLine,
 } from "../components/MemberOsUserSection.tsx";
 import { nameValues } from "../components/Data.tsx";
+import { LoadingDots } from "../components/LoadingDots.tsx";
 import { MaskedInput } from "../components/MaskedInput.tsx";
 import { dialogInput } from "../components/dialog-styles.ts";
 import type { InviteWire, SessionWire } from "../../shared/types.ts";
@@ -87,10 +88,15 @@ import {
   actionTextStyles,
   memberById as memberOf,
   type ActionView,
+  type Row,
   type Step,
   type Value,
 } from "./ask-action-view.ts";
 import { useRouteAsk } from "./ask-action-routes.tsx";
+import type {
+  BrowserAccess,
+  MemberBrowserStatus,
+} from "../../shared/browser-extension-protocol.ts";
 
 // The button's label: the action the tap runs. A kind that sets values says
 // Apply; a kind that makes or ends something names it (task 29a3cb9c).
@@ -108,6 +114,7 @@ export function actionButtonKey(step: ActionStepRequest): PlainMessageKey {
     case "whatsapp-route":
     case "discord-route":
     case "telegram-route":
+    case "browser-access":
       return "asks.action.apply";
     case "sign-in-link":
       return "asks.action.button.signInLink";
@@ -166,7 +173,8 @@ export function actionButtonKey(step: ActionStepRequest): PlainMessageKey {
 
 // A row whose value now equals the value asked for shows it once, with no
 // arrow.
-const sameValue = (now: Value, asked: Value) => now.value === asked.value;
+const sameValue = (now: Value, asked: Value) =>
+  now.value === asked.value && now.label === asked.label;
 
 // The labels of the settings an office-settings step sets, with the page's
 // hint for each switch that changes what agents or members get.
@@ -232,6 +240,10 @@ function levelAfterView(
   }
 }
 
+// How often a browser-access card reads a browser that has not told its
+// setting: offline, or just connected.
+const BROWSER_POLL_MS = 5000;
+
 export function AskActionBlock({
   askId,
   askingAgentId,
@@ -276,6 +288,12 @@ export function AskActionBlock({
       ? `/api/users/${encodeURIComponent(owner.name)}/api-tokens`
       : null;
   }
+  // A browser-access step reads the viewer's browsers, so only the member
+  // the ask is for reads them.
+  const browserMember =
+    step.kind === "browser-access" &&
+    memberUserId !== undefined &&
+    sessionContext?.userId === memberUserId;
   // The settings the state does not carry, read when the card shows: the
   // office settings (again on each office settings change), the backup
   // settings, the member's rooms, hidden ones included, the access settings,
@@ -297,8 +315,16 @@ export function AskActionBlock({
                   ? "/api/office/update"
                   : step.kind === "storage-retention"
                     ? "/api/storage/retention"
-                    : null;
+                    : browserMember
+                      ? "/api/me/browser"
+                      : null;
   const [fetched, setFetched] = useState<unknown>(undefined);
+  // Counts up to read again: after a refused Apply of a browser-access step,
+  // and while its browser has not told its setting.
+  const [reads, setReads] = useState(0);
+  // A refused Apply of a browser-access step: the value shown may be old, so
+  // Apply waits for the next read.
+  const [stale, setStale] = useState(false);
   const route = useRouteAsk({ step, askId, memberUserId, isMobile });
   useEffect(() => {
     if (!read) return;
@@ -307,11 +333,26 @@ export function AskActionBlock({
       .then((res) => {
         if (live) setFetched(res);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (live) setStale(false);
+      });
     return () => {
       live = false;
     };
-  }, [read, office]);
+  }, [read, office, reads]);
+  const browser = browserMember
+    ? (fetched as MemberBrowserStatus | undefined)?.browsers.find(
+        (b) => b.id === step.browserId,
+      )
+    : undefined;
+  const awaitsBrowser =
+    browserMember && !browser?.access && (!fetched || !!browser);
+  useEffect(() => {
+    if (!awaitsBrowser) return;
+    const timer = setInterval(() => setReads((n) => n + 1), BROWSER_POLL_MS);
+    return () => clearInterval(timer);
+  }, [awaitsBrowser]);
   // A sign-out or a links revoke counts the member's sessions or links from
   // the lists the office keeps live; seeded here when no page has yet. Keyed
   // on sessionContext too: see useAccessListsSeed.
@@ -530,10 +571,14 @@ export function AskActionBlock({
             ? { password: osPassword }
             : undefined
           : (route.body ??
-              (step.kind === "instructions-line"
-                ? // The line as the card shows it: a changed rule is refused.
-                  { scope: step.scope, line: step.line }
-                : undefined)),
+              (step.kind === "browser-access" && browser?.access
+                ? // The setting as the card shows it: the browser refuses the
+                  // change when it has another one.
+                  { from: browser.access }
+                : step.kind === "instructions-line"
+                  ? // The line as the card shows it: a changed rule is refused.
+                    { scope: step.scope, line: step.line }
+                  : undefined)),
       );
       // Through the store, as this card may be gone: the ask closed as the
       // link or token was made.
@@ -549,6 +594,11 @@ export function AskActionBlock({
       running.current = false;
       setPhase("idle");
       setPreview(null);
+      // The setting may have changed since the card read it.
+      if (step.kind === "browser-access") {
+        setStale(true);
+        setReads((n) => n + 1);
+      }
       setError(
         step.kind === "member-os-user"
           ? runErrorLine(err, t)
@@ -969,6 +1019,136 @@ export function AskActionBlock({
       lines: [],
       marks: {},
       gone: null,
+    };
+  }
+
+  // A browser-access step (task 09e2ea81): the browser by name, each key it
+  // sets as now -> asked with the picked members by name, and a line for
+  // what the change newly lets agents do.
+  function browserAccessView(s: Step<"browser-access">): ActionView {
+    if (!browserMember) {
+      const member = memberUserId ? memberById(memberUserId)?.name : undefined;
+      return {
+        name: t("browser.title"),
+        lines: [
+          <div key="other" style={muted}>
+            {member
+              ? rich("asks.action.routeOtherMember", { member })
+              : t("asks.step.othersUnknown")}
+          </div>,
+        ],
+        marks: {},
+        gone: null,
+        noApply: true,
+      };
+    }
+    const now = browser?.access;
+    const to = now && { ...now, ...s.set };
+    const nameOf = (id: string) => memberById(id)?.name ?? id;
+    const names = (ids: string[]) =>
+      new Intl.ListFormat(language, { type: "conjunction" }).format(
+        ids.map(nameOf),
+      );
+    const agentsLabel = (agents: BrowserAccess["agents"], members: string[]) =>
+      agents === "office"
+        ? t("browser.allAgents")
+        : agents === "mine"
+          ? t("browser.myAgents")
+          : members.length
+            ? t("browser.myAgentsAnd", { members: names(members) })
+            : t("browser.pickedAgents");
+    const picks = (members: string[]): Value => ({
+      value: [...members].sort().join(","),
+      label: members.length ? names(members) : t("asks.action.accessNoAddress"),
+    });
+    const rows: Row[] = [];
+    if (s.set.agents)
+      rows.push({
+        key: "agents",
+        label: t("browser.agents"),
+        ...(now
+          ? {
+              current: {
+                value: now.agents,
+                label: agentsLabel(now.agents, now.members),
+              },
+            }
+          : {}),
+        requested: {
+          value: s.set.agents,
+          label: agentsLabel(s.set.agents, to?.members ?? s.set.members ?? []),
+        },
+      });
+    // The agents row names the picks when it sets them.
+    if (s.set.members && s.set.agents !== "members")
+      rows.push({
+        key: "members",
+        label: t("asks.action.browserMembers"),
+        ...(now ? { current: picks(now.members) } : {}),
+        requested: picks(s.set.members),
+      });
+    if (s.set.openTabs !== undefined)
+      rows.push({
+        key: "openTabs",
+        label: t("browser.openTabs"),
+        ...(now ? { current: setting(now.openTabs) } : {}),
+        requested: setting(s.set.openTabs),
+      });
+    // The lines come from the step, so they stand while the setting is read.
+    const othersLine = (shown: boolean) => (
+      <div
+        key="others"
+        style={{ ...muted, ...(shown ? {} : { visibility: "hidden" }) }}
+      >
+        {t("asks.action.browserOthers")}
+      </div>
+    );
+    const blocked =
+      browser && !browser.online ? t("asks.action.browserOffline") : null;
+    const gone = !!fetched && !browser;
+    return {
+      name: browser?.name ?? t("browser.title"),
+      rows,
+      loading: !now && blocked === null && !gone,
+      waiting: !now || stale,
+      blocked: gone ? t("asks.action.browserGone") : blocked,
+      lines: [
+        (s.set.agents === "office" || s.set.agents === "members") &&
+          othersLine(true),
+        s.set.openTabs && (
+          <div key="tabs" style={muted}>
+            {t("asks.action.browserTabs")}
+          </div>
+        ),
+      ],
+      // Who gets the change of the other keys.
+      beforeApply: !s.set.agents && (
+        <>
+          <div style={muted}>
+            {rich("asks.action.browserAgentsNow", {
+              agents: !to ? (
+                <LoadingDots />
+              ) : to.agents === "members" && to.members.length ? (
+                rich("browser.myAgentsAnd", {
+                  members: nameValues(to.members.map(nameOf), language),
+                })
+              ) : (
+                agentsLabel(to.agents, to.members)
+              ),
+            })}
+          </div>
+          {/* Picks alone let their agents in only under the members value:
+              the line keeps its space until that is known. */}
+          {!!s.set.members?.length && othersLine(to?.agents === "members")}
+        </>
+      ),
+      marks: {
+        ...(s.set.agents === "office"
+          ? { "data-ask-action-browser-office": "" }
+          : {}),
+        ...(s.set.openTabs ? { "data-ask-action-browser-tabs": "" } : {}),
+      },
+      gone: gone ? t("asks.action.browserGone") : null,
     };
   }
 
@@ -1858,6 +2038,8 @@ export function AskActionBlock({
         return linkExtendView(step);
       case "member-avatar":
         return memberAvatarView(step);
+      case "browser-access":
+        return browserAccessView(step);
     }
   })();
 
@@ -1880,6 +2062,17 @@ export function AskActionBlock({
       }}
     />
   );
+
+  const applyStyle = {
+    marginTop: 6,
+    padding: isMobile ? "8px 14px" : "5px 14px",
+    borderRadius: 8,
+    border: "none",
+    background: "var(--accent-text)",
+    color: "var(--bg-base)",
+    fontSize: 12,
+    fontWeight: 600,
+  };
 
   return (
     <div
@@ -1988,7 +2181,28 @@ export function AskActionBlock({
         </div>
       ))}
       {view.lines}
-      {view.gone !== null ? (
+      {!view.blocked && view.beforeApply}
+      {view.blocked ? (
+        // In the place of Apply and at its height, so the card keeps its
+        // shape when the browser goes offline or comes back.
+        <div style={{ display: "grid" }}>
+          <div
+            aria-hidden="true"
+            style={{ gridArea: "1 / 1", visibility: "hidden" }}
+          >
+            {view.beforeApply}
+            <button type="button" disabled style={applyStyle}>
+              {t(actionButtonKey(step))}
+            </button>
+          </div>
+          <div
+            data-ask-action-blocker=""
+            style={{ ...blocker, gridArea: "1 / 1" }}
+          >
+            {view.blocked}
+          </div>
+        </div>
+      ) : view.gone !== null ? (
         view.goneDone ? (
           <div style={muted}>{view.gone}</div>
         ) : (
@@ -2022,14 +2236,7 @@ export function AskActionBlock({
           }}
           onClick={() => void apply()}
           style={{
-            marginTop: 6,
-            padding: isMobile ? "8px 14px" : "5px 14px",
-            borderRadius: 8,
-            border: "none",
-            background: "var(--accent-text)",
-            color: "var(--bg-base)",
-            fontSize: 12,
-            fontWeight: 600,
+            ...applyStyle,
             cursor:
               (phase === "idle" || phase === "confirming") && !view.waiting
                 ? "pointer"

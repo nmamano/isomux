@@ -646,6 +646,11 @@ const ASK_STEP = z.discriminatedUnion("kind", [
     kind: z.literal("storage-retention"),
     set: z.record(z.string(), z.unknown()),
   }),
+  z.object({
+    kind: z.literal("browser-access"),
+    browserId: z.string().min(1),
+    set: z.record(z.string(), z.unknown()),
+  }),
   INSTRUCTIONS_LINE_STEP,
 ]);
 const TASK_STATUS = z.enum(["open", "in_progress", "done", "obsolete"]);

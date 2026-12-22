@@ -43,6 +43,10 @@ export interface ActionView {
   noApply?: boolean;
   // Apply waits for a choice on the card.
   waiting?: boolean;
+  // A line right above Apply.
+  beforeApply?: ReactNode;
+  // Why Apply cannot run now: drawn in the space of beforeApply and Apply.
+  blocked?: string | null;
 }
 
 // The card's text sizes, and the muted and blocker line styles.

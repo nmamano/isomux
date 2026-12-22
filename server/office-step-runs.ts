@@ -109,6 +109,7 @@ export function officeStepRuns(deps: {
   memberOsUser: StepRunDeps["memberOsUser"];
   osUserRunMode: StepRunDeps["osUserRunMode"];
   osUserNames: StepRunDeps["osUserNames"];
+  browser: StepRunDeps["browser"];
 }): StepRunDeps {
   // The asking agent's reach, as its token has it: its manager's rooms.
   function agentReachesRoom(askingAgentId: string, roomId: string): boolean {
@@ -273,6 +274,7 @@ export function officeStepRuns(deps: {
     memberOsUser: deps.memberOsUser,
     osUserRunMode: deps.osUserRunMode,
     osUserNames: deps.osUserNames,
+    browser: deps.browser,
     // A verdict at the create; the revoke checks again inside the auth mutex.
     signOutStrandsOffice: wouldRemovingOwnerStrandOffice,
     sessionRevokeStrandsOffice: wouldRevokeMemberSessionStrandOffice,

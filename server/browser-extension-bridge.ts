@@ -4,6 +4,8 @@ import manifest from "../browser-extension/manifest.json";
 import {
   BROWSER_EXTENSION_PROTOCOL,
   BROWSER_REATTACH_MS,
+  SET_ACCESS_ANSWER_MS,
+  type BrowserSetAccessMessage,
   validGrantDuration,
   validGrantExpiry,
   validGrantScope,
@@ -743,6 +745,17 @@ export class ExtensionConnection {
   }[] = [];
   // An offer ended for another reason than the connection loss.
   onOfferEnded?: (handle: string) => void;
+  // The extension told its access setting: at the connect, and after each
+  // change.
+  onAccess?: () => void;
+  // The extension told its access setting on this connection. Until then
+  // browserAccess is only the default.
+  accessKnown = false;
+  // The setAccess frames that wait for their result, by id.
+  private accessSets = new Map<
+    string,
+    (answer: "set" | "access_changed" | "timeout") => void
+  >();
   private active = true;
   private sequence = 0;
   private pending = new Map<number, Pending>();
@@ -891,6 +904,34 @@ export class ExtensionConnection {
     const { agents, openTabs } = this.browserAccess;
     if (!openTabs) return null;
     return agents === "mine" ? "all" : agents;
+  }
+
+  /** Asks the extension to set the member's access setting, which it does
+   * only while its setting equals `from`. "timeout": no answer came in time or
+   * the connection ended first, so the outcome is unknown. */
+  requestAccess(
+    from: BrowserAccess,
+    access: BrowserAccess,
+  ): Promise<"set" | "access_changed" | "timeout"> {
+    if (!this.active) return Promise.resolve("timeout");
+    const id = crypto.randomUUID();
+    return new Promise((resolve) => {
+      const settle = (answer: "set" | "access_changed" | "timeout") => {
+        clearTimeout(timer);
+        this.accessSets.delete(id);
+        resolve(answer);
+      };
+      const timer = setTimeout(() => settle("timeout"), SET_ACCESS_ANSWER_MS);
+      this.accessSets.set(id, settle);
+      const frame: BrowserSetAccessMessage = {
+        kind: "setAccess",
+        generation: this.generation,
+        id,
+        from,
+        access,
+      };
+      this.peer.send({ ...frame });
+    });
   }
 
   /** Asks the extension to reload, so Chrome loads the files on disk. */
@@ -2321,6 +2362,16 @@ export class ExtensionConnection {
         if (!validBrowserAccess(msg.access))
           throw new Error("Invalid access setting");
         this.setAccess(msg.access);
+        this.accessKnown = true;
+        this.onAccess?.();
+        return;
+      }
+      if (msg.kind === "setAccessResult") {
+        // A result that came after its deadline has no wait left.
+        if (typeof msg.id === "string")
+          this.accessSets.get(msg.id)?.(
+            msg.ok === true ? "set" : "access_changed",
+          );
         return;
       }
       if (msg.kind === "share") {
@@ -2980,6 +3031,7 @@ export class ExtensionConnection {
       );
     }
     this.pending.clear();
+    for (const settle of [...this.accessSets.values()]) settle("timeout");
     // An offer still creating has no deadline yet. A lost resume keeps the
     // record of the loss before it.
     this.lostOffers = [...this.assignments.values()]

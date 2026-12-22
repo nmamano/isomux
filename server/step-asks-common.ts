@@ -126,6 +126,7 @@ export const STEP_FAMILY = {
   "provider-sign-in": "links",
   "mcp-sign-in": "links",
   "browser-pairing": "links",
+  "browser-access": "links",
   "github-link": "links",
   "agent-access": "members",
   "member-room": "members",

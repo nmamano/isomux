@@ -1375,6 +1375,8 @@ export type {
   DiscordRouteStepRun,
   MemberOsUserStep,
   MemberOsUserStepRun,
+  BrowserAccessSet,
+  BrowserAccessStepRun,
 } from "./action-steps.ts";
 export { isActionStep } from "./action-steps.ts";
 

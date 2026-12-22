@@ -2668,6 +2668,14 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "asks.action.routeName": "{app}: {name}",
   "asks.action.routeGone": "This route no longer exists.",
   "asks.action.routeOtherMember": "Only {member} can apply.",
+  "asks.action.browserMembers": "Members you pick",
+  "asks.action.browserAgentsNow": "Agents: {agents}",
+  "asks.action.browserOthers":
+    "Agents of other members can act as you in this browser.",
+  "asks.action.browserTabs":
+    "Agents open tabs with your sign-ins, without asking you.",
+  "asks.action.browserOffline": "This browser is offline. Open it to apply.",
+  "asks.action.browserGone": "This browser is no longer paired.",
   "asks.action.memberGone": "This member is no longer in the office.",
   "asks.action.osUser.noRun":
     "This office cannot make this change from the card.",
@@ -4589,6 +4597,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Signed in to the office {provider} account.",
   "systemEntries.stepAsk.mcpSignedIn": "Signed in to the MCP server {name}.",
   "systemEntries.stepAsk.browserPaired": "Chrome paired.",
+  "systemEntries.stepAsk.browserAccessSet": "Browser setting changed.",
   "systemEntries.stepAsk.githubLinked": "Room linked to GitHub.",
   "systemEntries.stepAsk.agentAccessSet": "Access set for {agent}.",
   "systemEntries.stepAsk.memberRoomSet": "Room access set for {member}.",

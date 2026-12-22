@@ -2,14 +2,32 @@
 // on the Integrations tab the ask links to. One family of
 // server/step-asks.ts (STEP_FAMILY in server/step-asks-common.ts).
 
-import type { AskStep } from "../shared/types.ts";
+import type {
+  ActionStepRequest,
+  AskStep,
+  BrowserAccessSet,
+} from "../shared/types.ts";
+import {
+  samePicks,
+  validBrowserAccess,
+  type BrowserAccess,
+  type BrowserSetAccessReq,
+} from "../shared/browser-extension-protocol.ts";
 import { msg, type LogMessage } from "../shared/i18n/log-message.ts";
 import type { SecretScope } from "./secret-store.ts";
-import type { StepAskDeps, StepFailure } from "./step-asks.ts";
+import type {
+  StepAskDeps,
+  StepFailure,
+  StepRun,
+  StepRunDeps,
+} from "./step-asks.ts";
 import {
+  allSet,
   invalid,
+  isObject,
   nameRefusal,
   notAllowed,
+  unknownMember,
   type CompleteInput,
   type FamilyStep,
   type StepFamily,
@@ -45,8 +63,26 @@ function doneLine(step: S, _target: string): LogMessage {
       return msg("systemEntries.stepAsk.browserPaired");
     case "github-link":
       return msg("systemEntries.stepAsk.githubLinked");
+    case "browser-access":
+      return msg("systemEntries.stepAsk.browserAccessSet");
   }
 }
+
+// The keys of a browser-access step's set, with the values of the browser
+// (task 09e2ea81).
+function accessHolds(set: BrowserAccessSet, now: BrowserAccess): boolean {
+  const { members, ...rest } = set;
+  return (
+    allSet(rest, { ...now }) && (!members || samePicks(members, now.members))
+  );
+}
+const ACCESS_KEYS: ReadonlySet<string> = new Set([
+  "agents",
+  "members",
+  "openTabs",
+] satisfies (keyof BrowserAccess)[]);
+const accessPath = (browserId: string) =>
+  `/api/me/browser/browsers/${encodeURIComponent(browserId)}/access`;
 
 export function createLinkSteps(deps: StepAskDeps): StepFamily<S> {
   // Whether the step is done now, for the member the ask is for (isDone in
@@ -67,6 +103,10 @@ export function createLinkSteps(deps: StepAskDeps): StepFamily<S> {
         return deps.browserPaired(memberUserId);
       case "github-link":
         return deps.roomLinked(step.roomId);
+      case "browser-access": {
+        const now = deps.runs?.browser(memberUserId, step.browserId)?.access;
+        return !!now && accessHolds(step.set, now);
+      }
     }
   }
 
@@ -171,6 +211,60 @@ export function createLinkSteps(deps: StepAskDeps): StepFamily<S> {
         if (refused) return refused;
         return { ok: true, step: { kind, roomId: input.roomId } };
       }
+      case "browser-access": {
+        // The rule of browser-pairing: the browser is the manager's.
+        const refused = nameRefusal(
+          {
+            kind: "browser-pairing",
+            memberUserId,
+            managerUserId,
+            isOfficeOwner,
+          },
+          () => invalid("the browser is the manager's: ask your manager"),
+        );
+        if (refused) return refused;
+        const { browserId, set } = body;
+        if (typeof browserId !== "string" || browserId === "")
+          return invalid("step.browserId is the id of a paired browser");
+        if (
+          !isObject(set) ||
+          Object.keys(set).length === 0 ||
+          !Object.keys(set).every((key) => ACCESS_KEYS.has(key)) ||
+          !validBrowserAccess({
+            agents: "mine",
+            members: [],
+            openTabs: false,
+            ...set,
+          })
+        )
+          return invalid(
+            "step.set holds one or more of agents (mine, members or office), members (a list of members) and openTabs (true or false)",
+          );
+        const runs = deps.runs;
+        if (!runs) return invalid("this office runs no action steps");
+        if (!runs.browser(memberUserId, browserId))
+          return {
+            ok: false,
+            status: 422,
+            code: "unknown_browser",
+            message: "your manager has no paired browser with this id",
+          };
+        const asked = set as BrowserAccessSet;
+        if (!asked.members)
+          return { ok: true, step: { kind, browserId, set: asked } };
+        // Each member by username or id, stored by id.
+        const members = new Set<string>();
+        for (const name of asked.members) {
+          const id =
+            runs.memberIdByName(name) ?? (runs.member(name) ? name : null);
+          if (!id) return unknownMember();
+          members.add(id);
+        }
+        return {
+          ok: true,
+          step: { kind, browserId, set: { ...asked, members: [...members] } },
+        };
+      }
     }
   }
 
@@ -198,5 +292,70 @@ export function createLinkSteps(deps: StepAskDeps): StepFamily<S> {
     return null;
   }
 
-  return { doneLine, isDone, complete, afterComplete };
+  // The route a browser-access step runs (task 09e2ea81): PUT
+  // /api/me/browser/browsers/:id/access with the access the card showed
+  // (`pick`, a BrowserAccessStepRun) and that access with `set` applied.
+  function routeOf(
+    step: S,
+    _memberUserId: string,
+    _callerSessionIdHash?: string,
+    pick?: unknown,
+  ): StepRun | null {
+    if (step.kind !== "browser-access") return null;
+    const from = isObject(pick) ? pick.from : undefined;
+    if (!validBrowserAccess(from))
+      return invalid("from is the browser's setting as the card shows it");
+    const body: BrowserSetAccessReq = {
+      from,
+      access: { ...from, ...step.set },
+    };
+    return {
+      ok: true,
+      routes: [{ method: "PUT", path: accessPath(step.browserId), body }],
+    };
+  }
+
+  // Why the member could not run a browser-access step now.
+  function actionRefusal(
+    step: Extract<ActionStepRequest, S>,
+    _askingAgentId: string | undefined,
+    memberUserId: string,
+    runs: StepRunDeps,
+  ): StepFailure | null {
+    const refused = runs.authorizeAs(memberUserId, {
+      method: "PUT",
+      path: accessPath(step.browserId),
+    });
+    if (refused) return notAllowed("this member cannot change this browser");
+    const now = runs.browser(memberUserId, step.browserId);
+    const conflict = (code: string, message: string): StepFailure => ({
+      ok: false,
+      status: 409,
+      code,
+      message,
+    });
+    if (!now?.online)
+      return conflict("browser_offline", "the browser is not connected");
+    if (!now.setAccess)
+      return conflict(
+        "extension_outdated",
+        "the browser's Isomux extension is too old for this: your manager must update it first",
+      );
+    // Just connected: whether the step is done is not known yet.
+    if (!now.access)
+      return conflict(
+        "browser_not_ready",
+        "the browser has not told its setting yet: try again in a moment",
+      );
+    return null;
+  }
+
+  return {
+    doneLine,
+    isDone,
+    complete,
+    afterComplete,
+    routeOf,
+    actionRefusal,
+  };
 }

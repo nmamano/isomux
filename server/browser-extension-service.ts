@@ -23,9 +23,11 @@ import {
 import {
   BROWSER_EXTENSION_PROTOCOL,
   CHROME_WEB_STORE_URL,
+  EXTENSION_SET_ACCESS_PACKAGE,
   extensionOutdated,
   fields,
   validExtensionPackage,
+  type BrowserAccess,
   type Fields,
   type MemberBrowserStatus,
 } from "../shared/browser-extension-protocol";
@@ -89,6 +91,9 @@ export class BrowserExtensionService {
       officeOrigins?(): string[];
       // A member paired a browser (step asks, task c71cb60f).
       paired?(member: string): void;
+      // A browser told its access setting (browser-access asks, task
+      // 09e2ea81).
+      accessChanged?(): void;
       // The name of the agent's room, for the share picker.
       agentRoom?(agent: string): string;
       // Delivers a shared page to the agent as the member's message.
@@ -179,6 +184,9 @@ export class BrowserExtensionService {
         reloadable: this.reloadable(b.hash),
         ...(this.storeInstalls.has(b.hash) ? { store: true } : {}),
         ...this.agentTabs(b.hash),
+        ...(this.knownAccess(b.hash)
+          ? { access: this.knownAccess(b.hash)! }
+          : {}),
       };
     });
     return {
@@ -192,6 +200,40 @@ export class BrowserExtensionService {
       online: browsers.some((b) => b.online),
       browsers,
     };
+  }
+  // The access setting the online browser told; null before it did.
+  private knownAccess(hash: string): BrowserAccess | null {
+    const connection = this.bridge.forCredentialHash(hash);
+    return connection?.accessKnown ? connection.access : null;
+  }
+  // One of the member's browsers, as a browser-access step reads it (task
+  // 09e2ea81); null for no such browser of the member.
+  browserAccess(
+    member: string,
+    browser: string,
+  ): {
+    online: boolean;
+    access: BrowserAccess | null;
+    setAccess: boolean;
+  } | null {
+    const hash = this.store
+      .browsers(member)
+      .find((b) => b.id === browser)?.hash;
+    if (hash === undefined) return null;
+    const connection = this.bridge.forCredentialHash(hash);
+    return {
+      online: !!connection,
+      access: this.knownAccess(hash),
+      setAccess:
+        !!connection &&
+        !extensionOutdated(
+          connection.extensionPackage,
+          EXTENSION_SET_ACCESS_PACKAGE,
+        ),
+    };
+  }
+  memberExists(member: string): boolean {
+    return this.access.memberExists(member);
   }
   // Online, with newer files on disk than the package of its hello.
   private reloadable(hash: string): boolean {
@@ -213,6 +255,32 @@ export class BrowserExtensionService {
     if (!this.reloadable(hash)) return "not_reloadable";
     connection.reload();
     return "reloaded";
+  }
+  // Sets the access setting of the member's browser (task 09e2ea81): the
+  // extension sets `access` only while its access equals `from`. "timeout":
+  // no answer within SET_ACCESS_ANSWER_MS, or the connection ended first, so
+  // the result is unknown.
+  async setAccess(
+    member: string,
+    browser: string,
+    from: BrowserAccess,
+    access: BrowserAccess,
+  ): Promise<
+    | "set"
+    | "browser_not_found"
+    | "browser_offline"
+    | "extension_outdated"
+    | "access_changed"
+    | "timeout"
+  > {
+    const now = this.browserAccess(member, browser);
+    if (!now) return "browser_not_found";
+    if (!now.online) return "browser_offline";
+    if (!now.setAccess) return "extension_outdated";
+    const hash = this.store
+      .browsers(member)
+      .find((b) => b.id === browser)!.hash;
+    return this.bridge.forCredentialHash(hash)!.requestAccess(from, access);
   }
   // The member's paired browsers whose extension is out of date, and whether
   // each is a store install; with online, only the connected ones.
@@ -372,6 +440,7 @@ export class BrowserExtensionService {
           ? msg.package
           : null;
         ws.data.connection.storeInstall = msg.install === "store";
+        ws.data.connection.onAccess = () => this.access.accessChanged?.();
         this.packages.set(
           ws.data.credentialHash,
           ws.data.connection.extensionPackage,

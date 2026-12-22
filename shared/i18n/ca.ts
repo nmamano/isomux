@@ -2737,6 +2737,15 @@ Coses que pots fer per ell:
   "asks.action.routeName": "{app}: {name}",
   "asks.action.routeGone": "Aquesta ruta ja no existeix.",
   "asks.action.routeOtherMember": "Només {member} pot aplicar.",
+  "asks.action.browserMembers": "Membres que tries",
+  "asks.action.browserAgentsNow": "Agents: {agents}",
+  "asks.action.browserOthers":
+    "Els agents d'altres membres poden actuar en nom teu en aquest navegador.",
+  "asks.action.browserTabs":
+    "Els agents obren pestanyes amb les teves sessions iniciades, sense preguntar-te.",
+  "asks.action.browserOffline":
+    "Aquest navegador està sense connexió. Obre'l per aplicar.",
+  "asks.action.browserGone": "Aquest navegador ja no està vinculat.",
   "asks.action.memberGone": "Aquest membre ja no és a l'oficina.",
   "asks.action.osUser.noRun":
     "Aquesta oficina no pot fer aquest canvi des de la targeta.",
@@ -4697,6 +4706,8 @@ Coses que pots fer per ell:
   "systemEntries.stepAsk.mcpSignedIn":
     "Sessió iniciada al servidor MCP {name}.",
   "systemEntries.stepAsk.browserPaired": "Chrome vinculat.",
+  "systemEntries.stepAsk.browserAccessSet":
+    "Configuració del navegador canviada.",
   "systemEntries.stepAsk.githubLinked": "Sala enllaçada amb GitHub.",
   "systemEntries.stepAsk.agentAccessSet": "Accés canviat per a {agent}.",
   "systemEntries.stepAsk.memberRoomSet":

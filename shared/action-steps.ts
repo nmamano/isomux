@@ -13,6 +13,7 @@ import type { GhostVariant } from "./avatar.ts";
 import type { ApiTokenLimits } from "./api-token-limits.ts";
 import type { MemberPack } from "./pack-fit.ts";
 import type { AskStep } from "./types.ts";
+import type { BrowserAccess } from "./browser-extension-protocol.ts";
 import type {
   WhatsAppRouteTrigger,
   WhatsAppRouteUpdateReq,
@@ -174,7 +175,23 @@ export type ActionStepRequest =
   // command with the box account's password the owner types on the card.
   // osUser names the user to make (or, with existing, an account to give
   // them); without it the command makes its default user.
-  | MemberOsUserStep;
+  | MemberOsUserStep
+  // Some keys of a paired browser's access setting (task 09e2ea81): which
+  // agents may use it, the picked members, and whether agents open their
+  // own tabs. The browser is one of the member's own; the extension applies
+  // the change. Only the keys of `set` change.
+  | { kind: "browser-access"; browserId: string; set: BrowserAccessSet };
+
+// What a browser-access step sets. members are user ids (the agent may name
+// members by username; the server stores ids).
+export type BrowserAccessSet = Partial<BrowserAccess>;
+
+// The body of POST /api/asks/:askId/action for a browser-access step: the
+// access the card showed as the value now. The extension applies the change
+// only while its access still equals it (409 access_changed).
+export interface BrowserAccessStepRun {
+  from: BrowserAccess;
+}
 
 // The member-os-user step (task 4088f164).
 export interface MemberOsUserStep {
@@ -296,6 +313,7 @@ const ACTION_STEP_KINDS: ReadonlySet<string> = new Set<
   "storage-retention",
   "instructions-line",
   "member-os-user",
+  "browser-access",
 ]);
 
 // Whether a step is one the member runs from the card.

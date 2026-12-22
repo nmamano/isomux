@@ -5551,3 +5551,90 @@ for (const end of ["the member's Cancel", "a closed popup"] as const) {
     expect((await h.ui({ action: "state" })).assignments).toHaveLength(1);
   });
 }
+
+// Task 09e2ea81: the office sets the access setting from an ask card's Apply
+// (setAccess). The extension sets it only while its stored setting for that
+// office still equals `from`, as the popup does, and answers setAccessResult;
+// a set also tells the office the new value. A setAccess of an older
+// generation, or with an invalid access, changes nothing.
+const setAccessResults = (ws: { sent: Fields[] }) =>
+  ws.sent
+    .filter((m) => m.kind === "setAccessResult")
+    .map(({ id, ok, error }) => ({ id, ok, ...(error ? { error } : {}) }));
+test("the office's setAccess sets the access only while the stored setting equals from, and answers", async () => {
+  const h = await agentTabs(new Map([[ACCESS, MINE_OFF]]));
+  await settle();
+  expect(accessSent(h.socket)).toEqual([MINE_OFF]);
+
+  h.socket.receive({
+    kind: "setAccess",
+    generation: "generation-1",
+    id: "s1",
+    from: MINE_OFF,
+    access: MEMBERS_ON,
+  });
+  await settle();
+  await settle();
+  expect(h.local.get(ACCESS)).toEqual(MEMBERS_ON);
+  expect((await h.ui({ action: "state" })).access).toEqual(MEMBERS_ON);
+  expect(setAccessResults(h.socket)).toEqual([{ id: "s1", ok: true }]);
+  expect(accessSent(h.socket)).toEqual([MINE_OFF, MEMBERS_ON]);
+
+  // The stored setting is no longer `from`: nothing changes.
+  h.socket.receive({
+    kind: "setAccess",
+    generation: "generation-1",
+    id: "s2",
+    from: MINE_OFF,
+    access: OFFICE_ON,
+  });
+  await settle();
+  await settle();
+  expect(h.local.get(ACCESS)).toEqual(MEMBERS_ON);
+  expect(setAccessResults(h.socket)).toEqual([
+    { id: "s1", ok: true },
+    { id: "s2", ok: false, error: "changed" },
+  ]);
+  expect(accessSent(h.socket)).toEqual([MINE_OFF, MEMBERS_ON]);
+
+  // An older generation, and an invalid access, change nothing.
+  for (const frame of [
+    { generation: "old", id: "s3", from: MEMBERS_ON, access: OFFICE_ON },
+    {
+      generation: "generation-1",
+      id: "s4",
+      from: MEMBERS_ON,
+      access: { agents: "everyone", members: [], openTabs: true },
+    },
+  ])
+    h.socket.receive({ kind: "setAccess", ...frame });
+  await settle();
+  await settle();
+  expect(h.local.get(ACCESS)).toEqual(MEMBERS_ON);
+  expect(
+    setAccessResults(h.socket)
+      .filter((r) => r.ok)
+      .map((r) => r.id),
+  ).toEqual(["s1"]);
+  expect(accessSent(h.socket)).toEqual([MINE_OFF, MEMBERS_ON]);
+});
+
+test("a setAccess that narrows the setting ends the grants of the agent tabs it no longer allows and leaves the tabs open, as the popup does", async () => {
+  const h = await agentTabs(new Map([[ACCESS, MINE_ON]]));
+  await settle();
+  const { assignment, tabId } = await opened(h, 7);
+  expect(await tabOf(h, assignment)).toBe(tabId);
+  h.socket.receive({
+    kind: "setAccess",
+    generation: "generation-1",
+    id: "s1",
+    from: MINE_ON,
+    access: MINE_OFF,
+  });
+  for (let i = 0; i < 3; i++) await settle();
+  expect(h.local.get(ACCESS)).toEqual(MINE_OFF);
+  expect(setAccessResults(h.socket)).toEqual([{ id: "s1", ok: true }]);
+  // The grant ends, and the tab stays as the member's plain tab.
+  expect(await tabOf(h, assignment)).toBeUndefined();
+  expect(stillOpen(h, tabId)).toBe(true);
+});

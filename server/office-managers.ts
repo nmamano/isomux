@@ -604,6 +604,7 @@ export function createManagers(
     {
       memberExists: (member) => !!getUserById(member),
       paired: stepsChanged,
+      accessChanged: stepsChanged,
       mayUse: mayUseExtension,
       mayReach: mayReachExtension,
       managerOf: (agent) => agentManager.getAgent(agent)?.userId ?? undefined,

@@ -78,6 +78,7 @@ export const AUDIT_OPERATIONS = [
   "browser.reload",
   "browser.revoke",
   "browser.revokeOne",
+  "browser.setAccess",
   "browserExtension.pair",
   "browserExtension.share",
   "browserExtension.unpair",

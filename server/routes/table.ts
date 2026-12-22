@@ -90,6 +90,7 @@ import type {
   MemberOsUserStepRun,
 } from "../../shared/types.ts";
 import type { GithubLinkInput } from "../github-sync.ts";
+import type { BrowserSetAccessReq } from "../../shared/browser-extension-protocol.ts";
 import type {
   SpawnReq,
   AgentSystemPromptPreviewReq,
@@ -2150,6 +2151,22 @@ export const API_ROUTES: readonly RouteDef[] = [
     method: "POST",
     path: "/api/me/browser/browsers/:id/reload",
     auth: cap("device:manage", "authenticated"),
+    emits: [],
+  }),
+
+  // The member's access setting of one of their browsers (task 09e2ea81),
+  // set by the extension: the Apply of a browser-access ask card, which
+  // dispatches it as the member. user:self in user scope, a member's browser
+  // session only: no agent, app, cron run or API token sets it, and no page
+  // calls it. The extension sets it only while its access equals `from`
+  // (409 access_changed).
+  defineRoute<BrowserSetAccessReq, NoContent>({
+    opId: "browser.setAccess",
+    tokenArea: { area: "agents", level: "write" },
+    audit: { owner: "executor", targets: selectedTargets({ self: true }) },
+    method: "PUT",
+    path: "/api/me/browser/browsers/:id/access",
+    auth: member(cap("user:self", "userScope")),
     emits: [],
   }),
 
