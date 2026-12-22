@@ -5621,7 +5621,6 @@ Coses que pots fer per ell:
   "apiCall.skills.read": "Llegir una habilitat",
   "apiCall.skills.save": "Desar una habilitat",
   "apiCall.skills.create": "Crear una habilitat",
-  "appWidget.launcher": "Xat",
   "appWidget.appChanged": "L'app ha canviat",
   "appWidget.reload": "Recarrega",
   "appWidget.title": "Xat amb {agentName}",

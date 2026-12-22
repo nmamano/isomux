@@ -2031,10 +2031,10 @@ function AssistantText({
   const i18n = useI18n();
   const getText = useCallback(() => content, [content]);
   return (
-    // The agent's words stay out of page translation; the corner controls are
-    // already in the reader's language.
+    // Out of page translation: the corner controls are translated already.
     <div
       {...noTranslate()}
+      data-agent-reply=""
       style={{
         margin: "8px 0",
         padding: "10px 14px",

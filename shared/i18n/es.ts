@@ -5623,7 +5623,6 @@ Cosas que puedes hacer por él:
   "apiCall.skills.read": "Leer una habilidad",
   "apiCall.skills.save": "Guardar una habilidad",
   "apiCall.skills.create": "Crear una habilidad",
-  "appWidget.launcher": "Chat",
   "appWidget.appChanged": "La app cambió",
   "appWidget.reload": "Recargar",
   "appWidget.title": "Chat con {agentName}",

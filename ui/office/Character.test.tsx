@@ -45,10 +45,18 @@ describe("Character costumes", () => {
       "construction",
       "astronaut",
     ] as const;
+    const poses = states.flatMap((state) => [
+      { state, chat: false },
+      { state, chat: true },
+    ]);
     for (const costume of costumes) {
-      for (const state of states) {
+      for (const { state, chat } of poses) {
         const markup = renderToStaticMarkup(
-          <Character state={state} outfit={{ ...OUTFIT, costume }} />,
+          <Character
+            state={state}
+            outfit={{ ...OUTFIT, costume }}
+            chat={chat}
+          />,
         );
         expect(markup).toContain(`data-costume-body="${costume}"`);
         if (costume === "doctor")
@@ -78,14 +86,23 @@ describe("Character costumes", () => {
 });
 
 describe("Character animal heads", () => {
-  // Every pose, the plaque portrait and the chat avatar crop (the avatar SVG
-  // route renders the same crop).
+  // Every pose, the two of a chat, the plaque portrait and the chat avatar
+  // crop (the avatar SVG route renders the same crop).
   const views: [string, (outfit: AgentOutfit) => string][] = [
     ...(["idle", "thinking", "waiting_for_response", "error"] as const).map(
       (state): [string, (outfit: AgentOutfit) => string] => [
         state,
         (outfit) =>
           renderToStaticMarkup(<Character state={state} outfit={outfit} />),
+      ],
+    ),
+    ...(["idle", "thinking"] as const).map(
+      (state): [string, (outfit: AgentOutfit) => string] => [
+        `chat ${state}`,
+        (outfit) =>
+          renderToStaticMarkup(
+            <Character state={state} outfit={outfit} chat />,
+          ),
       ],
     ),
     [
@@ -172,17 +189,84 @@ describe("Character animal heads", () => {
   it("paints the arms with the paw colour", () => {
     for (const animal of ANIMALS) {
       const paw = new RegExp(`<rect[^>]*fill="${ANIMAL_PAW[animal]}"`, "i");
-      for (const state of ["thinking", "waiting_for_response"] as const) {
-        const markup = renderToStaticMarkup(
-          <Character state={state} outfit={{ ...OUTFIT, animal }} />,
-        );
-        expect({ animal, state, paw: paw.test(markup) }).toEqual({
-          animal,
-          state,
-          paw: true,
-        });
-      }
+      for (const state of ["thinking", "waiting_for_response"] as const)
+        for (const chat of [false, true]) {
+          const markup = renderToStaticMarkup(
+            <Character
+              state={state}
+              outfit={{ ...OUTFIT, animal }}
+              chat={chat}
+            />,
+          );
+          expect({ animal, state, chat, paw: paw.test(markup) }).toEqual({
+            animal,
+            state,
+            chat,
+            paw: true,
+          });
+        }
     }
+  });
+});
+
+// The character in a chat's launcher and header. A stylesheet moves it and
+// picks its right arm, so the drawing itself holds no motion: SMIL and an
+// inline animation run on under prefers-reduced-motion.
+describe("Character in a chat", () => {
+  const draw = (
+    state: AgentState,
+    more: Partial<Parameters<typeof Character>[0]> = {},
+  ) =>
+    renderToStaticMarkup(
+      <Character state={state} outfit={OUTFIT} chat {...more} />,
+    );
+  const has = (markup: string) => ({
+    wave: markup.includes("data-wave-arm"),
+    rest: markup.includes("data-rest-arm"),
+    laptop: markup.includes("data-laptop"),
+    motion: /<animate|animation:/.test(markup),
+    // The zZ of the sleeping pose, and the other poses' glyphs.
+    glyph: markup.includes("<text"),
+  });
+
+  it("stands awake between turns, with an arm to wave", () => {
+    for (const state of ["idle", "waiting_for_response", "stopped"] as const)
+      expect({ state, ...has(draw(state)) }).toEqual({
+        state,
+        wave: true,
+        rest: true,
+        laptop: false,
+        motion: false,
+        glyph: false,
+      });
+  });
+
+  it("types on a laptop mid-turn, and sweats on the usual rule", () => {
+    for (const state of ["thinking", "tool_executing"] as const) {
+      expect({ state, ...has(draw(state)) }).toEqual({
+        state,
+        wave: false,
+        rest: false,
+        laptop: true,
+        motion: false,
+        glyph: false,
+      });
+      expect(draw(state)).not.toContain("data-sweat");
+      expect(draw(state, { sweating: true })).toContain("data-sweat");
+    }
+  });
+
+  it("shows background work in both poses", () => {
+    for (const state of ["idle", "thinking"] as const) {
+      expect(draw(state)).not.toContain("data-background-mark");
+      expect(draw(state, { backgroundCount: 2 })).toContain(
+        "data-background-mark",
+      );
+    }
+  });
+
+  it("keeps the office's error pose", () => {
+    expect(draw("error")).toBe(draw("error", { chat: false }));
   });
 });
 

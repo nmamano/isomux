@@ -717,6 +717,34 @@ describe("versioned scripts and styles", () => {
     }
   });
 
+  // The chat's script draws what its style lays out, so a new one with an old
+  // other one from a cache is a broken chat. The case above reads the form the
+  // rewrite reads; this one reads every quoted or bare URL, in markup and in
+  // inline scripts, so a form the rewrite skips cannot ship without a version.
+  it("loads the chat's script and style together, each with its version, on every page that has the chat", () => {
+    const both = ["/chatbot.css", "/chatbot.js"].map(
+      (path) => `${path}?v=${version(path)}`,
+    );
+    const pages = readdirSync(served, { recursive: true, encoding: "utf8" })
+      .filter((path) => path.endsWith(".html"))
+      .map((path) => {
+        const html = readFileSync(join(served, path), "utf8");
+        const loads = html.match(
+          /(?<=["'`=])[^"'`=\s<>]*chatbot\.(?:js|css)[^"'`\s<>]*/g,
+        );
+        const chat = /\bid\s*=\s*["']?chat-widget\b/.test(html);
+        return { path, chat, loads: [...new Set(loads)].sort() };
+      });
+    const having = pages.filter(({ chat, loads }) => chat || loads.length > 0);
+    expect(having).toEqual(
+      having.map(({ path }) => ({ path, chat: true, loads: both })),
+    );
+    expect(pages.map(({ path }) => path)).toContain("demo/index.html");
+    // The site's own pages and the built docs pages.
+    for (const path of ["index.html", "docs/index.html"])
+      expect(having.map((page) => page.path)).toContain(path);
+  });
+
   it("finds the version in any position of the query", async () => {
     const v = version("/chatbot.js");
     for (const query of [`?v=${v}&x=1`, `?x=1&v=${v}`]) {

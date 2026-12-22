@@ -5482,7 +5482,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "apiCall.skills.read": "Read a skill",
   "apiCall.skills.save": "Save a skill",
   "apiCall.skills.create": "Create a skill",
-  "appWidget.launcher": "Chat",
   "appWidget.appChanged": "App changed",
   "appWidget.reload": "Reload",
   "appWidget.title": "Chat with {agentName}",

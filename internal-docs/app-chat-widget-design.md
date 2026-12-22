@@ -18,14 +18,14 @@ These are proposals, not settled policy. PM must take access, shared conversatio
 
 ## What the member sees
 
-Desktop: the app fills the page. A bottom-right chat button opens a compact overlay with the target agent's name, shared-chat notice, transcript, composer, and image previews. The same button closes it (Escape too), which restores space without discarding a draft. New replies mark the closed button as unread. Normal busy, queued, error, and reconnect states use the existing chat behavior.
+Desktop: the app fills the page. A round bottom-right button with the target agent in it (awake, typing while it works, its hand up on hover and for an unread reply) opens a compact overlay with the agent's name, shared-chat notice, transcript, composer, and image previews. The same button closes it (the header's Close and Escape too), which restores space without discarding a draft. New replies mark the closed button as unread. Normal busy, queued, error, and reconnect states use the existing chat behavior.
 
 Paste or drop images into the open widget, or select an image file. Show each image before sending and let the member remove it. The widget never captures the page. On mobile, the file picker accepts an OS screenshot; closing chat lets the member capture the app first. Focus returns to the launcher when chat closes. The member can open the app directly if an app's own login or page behavior requires a top-level tab; that tab has no widget. In the iPhone Home Screen office, the direct link is replaced by a link back to the office page the window came from (or the office home): the window has no Back button, and the direct link would open Safari, which has no session, or leave the window with no way back (task 79beacd9).
 
 Proposed new copy, for review (placeholders in braces):
 
-- Launcher: “Chat”
-- Title: “Chat with {agentName}”; the name links to `/agents/<agentId>`, the agent's office chat, in a new tab (task 680747d8)
+- Launcher (its label and tooltip): “Chat with {agentName}”
+- Title: “{agentName}”; the name links to `/agents/<agentId>`, the agent's office chat, in a new tab (task 680747d8)
 - Notice: “Shared with members of the agent's room.”
 - Windows hint: “To share a screenshot: press Win+Shift+S, then paste it here.”
 - macOS hint: “To share a screenshot: press Shift+Command+4, then drag it here.”

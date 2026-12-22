@@ -103,44 +103,54 @@ export const CHAT_PANEL_WIDTH = 420;
 export const CHAT_PANEL_RIGHT = 20;
 
 export const CHAT_PANEL_CSS = `
-.app-widget-panel { position:fixed; right:${CHAT_PANEL_RIGHT}px; bottom:calc(max(20px,env(safe-area-inset-bottom)) + 76px); z-index:4; width:${CHAT_PANEL_WIDTH}px; max-width:calc(100vw - 24px); height:min(680px,78dvh); border:1px solid var(--border); border-radius:14px; background:var(--bg-surface-solid); box-shadow:0 6px 36px #0005; display:flex; flex-direction:column; overflow:hidden; color:var(--text-primary); font-family:var(--font-ui); text-align:left; }
-.app-widget-panel-phone { left:8px; right:8px; width:auto; max-width:none; height:min(80dvh,calc(100dvh - max(20px,env(safe-area-inset-bottom)) - 84px)); }
+.app-widget-panel { position:fixed; right:${CHAT_PANEL_RIGHT}px; bottom:calc(max(20px,env(safe-area-inset-bottom)) + 84px); z-index:4; width:${CHAT_PANEL_WIDTH}px; max-width:calc(100vw - 24px); height:min(680px,78dvh); border:1px solid var(--border); border-radius:14px; background:var(--bg-surface-solid); box-shadow:0 6px 36px #0005; display:flex; flex-direction:column; overflow:hidden; color:var(--text-primary); font-family:var(--font-ui); text-align:left; }
+.app-widget-panel-phone { left:8px; right:8px; width:auto; max-width:none; height:min(80dvh,calc(100dvh - max(20px,env(safe-area-inset-bottom)) - 92px)); }
 .app-widget-panel button:where(:not(.app-widget-log *)),.app-widget-panel a:where(:not(.app-widget-log *)),.app-widget-panel select { font:inherit; }
-.app-widget-panel button:where(:not(.app-widget-log *)) { cursor:pointer; border:1px solid var(--border); border-radius:9px; padding:9px 14px; background:var(--bg-surface-solid); color:var(--text-primary); }
+.app-widget-panel button:where(:not(.app-widget-log *)) { cursor:pointer; border:1px solid var(--border); border-radius:9px; padding:8px 14px; background:var(--bg-hover); color:var(--text-primary); font-size:0.9rem; }
+.app-widget-panel button:where(:not(.app-widget-log *,[aria-pressed="true"])):hover:enabled { border-color:var(--accent); }
+.app-widget-panel :is(button,a,select):where(:not(.app-widget-log *)):focus-visible,.app-widget .app-widget-launcher:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .app-widget-steps { padding:9px 14px; font-size:13px; border-bottom:1px solid var(--border); }
 .app-widget-steps p { margin:0; display:flex; align-items:center; gap:8px; }
 .app-widget-steps svg { flex-shrink:0; color:var(--accent-text); }
-.app-widget-header-links { display:flex; flex-direction:column; align-items:flex-end; gap:6px; }
+.app-widget-header-links { display:flex; flex-wrap:wrap; gap:2px 14px; }
 .app-widget-panel .app-widget-direct { display:flex; align-items:center; gap:5px; font-size:12px; color:var(--text-secondary); white-space:nowrap; }
 .app-widget-panel button.app-widget-direct { padding:0; border:0; border-radius:0; background:none; text-decoration:underline; }
 .app-widget-direct:hover { color:var(--text-primary); }
-.app-widget-header { padding:14px; display:flex; align-items:center; gap:12px; border-bottom:1px solid var(--border); }
-.app-widget-header h1 { flex:1; min-width:0; font-size:16px; margin:0; }
+.app-widget-header { padding:12px 14px; display:flex; align-items:center; gap:12px; border-bottom:1px solid var(--border); }
+.app-widget-header-text { flex:1; min-width:0; }
+.app-widget-header h1 { font-size:16px; font-weight:600; margin:0; overflow-wrap:anywhere; }
+.app-widget-panel .app-widget-close { display:flex; padding:9px; }
 .app-widget-header h1 a { color:var(--accent-text); text-decoration:none; }
 .app-widget-header h1 a:hover { text-decoration:underline; }
 .app-widget-notice { padding:9px 14px; font-size:12px; color:var(--text-secondary); }
 .app-widget-log { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; padding:0 12px; }
+.app-widget-log [data-agent-reply] { margin:14px 2px !important; padding:0 !important; background:none !important; }
 .app-widget-compose { padding:12px; border-top:1px solid var(--border); }
-.app-widget-compose textarea { display:block; resize:vertical; min-height:70px; max-height:150px; width:100%; font:inherit; font-size:16px; border:1px solid var(--border); border-radius:8px; padding:10px; color:var(--text-primary); background:var(--bg-base); }
+.app-widget-compose textarea { display:block; resize:vertical; min-height:64px; max-height:150px; width:100%; font:inherit; font-size:16px; line-height:1.4; border:1px solid var(--border); border-radius:8px; padding:10px; color:var(--text-primary); background:var(--bg-base); }
+.app-widget-compose textarea:focus-visible { outline:2px solid var(--accent); outline-offset:-1px; }
 .app-widget-actions { display:flex; flex-wrap:wrap; gap:8px 10px; align-items:center; margin-top:8px; }
-.app-widget-attach { flex:1 1 100%; display:flex; gap:10px; align-items:center; min-width:0; }
+.app-widget-attach { display:flex; gap:10px; align-items:center; min-width:0; }
 .app-widget-send { margin-left:auto; display:flex; gap:10px; align-items:center; }
 .app-widget-images:empty { display:none; }
 .app-widget-images { display:flex; gap:8px; overflow:auto; max-height:160px; margin-bottom:8px; }
 .app-widget-image { flex:0 0 112px; margin:0; font-size:12px; overflow-wrap:anywhere; }
 .app-widget-image img { width:104px; height:80px; object-fit:contain; display:block; }
 .app-widget-panel .app-widget-image button { font-size:12px; padding:3px 8px; }
-.app-widget-hint { flex:1; min-width:0; font-size:12px; color:var(--text-secondary); margin:0; }
+.app-widget-hint { font-size:12px; color:var(--text-secondary); margin:8px 0 0; }
 /* On a phone the hint took three lines of a small panel. Without it, Send or
    Queue message fits on the Attach image row from 375px wide; a longer label
    wraps to its own row. */
 .app-widget-panel-phone .app-widget-hint { display:none; }
 .app-widget-panel-phone .app-widget-actions { gap:8px; }
-.app-widget-panel-phone .app-widget-attach { flex:0 1 auto; gap:8px; }
+.app-widget-panel-phone .app-widget-attach { gap:8px; }
 .app-widget-panel-phone .app-widget-send { gap:8px; }
 .app-widget-panel-phone .app-widget-status:empty { display:none; }
 .app-widget-panel-phone .app-widget-actions button { padding:9px 10px; }
 .app-widget-panel-phone .app-widget-actions .app-widget-mic { padding:9px 8px; }
+/* A phone on its side: the messages come first (chatPanelClass). */
+.app-widget-panel-low .app-widget-compose { padding:8px 12px; }
+.app-widget-panel-low .app-widget-compose textarea { min-height:0; height:40px; padding-block:8px; }
+.app-widget-panel-short .app-widget-header,.app-widget-panel-short .app-widget-notice { display:none; }
 .app-widget-queue-row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:8px; }
 .app-widget-queue { display:inline-block; padding:3px 10px; border:1px solid var(--accent); border-radius:999px; color:var(--accent-text); font-size:13px; font-weight:600; }
 .app-widget-status { font-size:12px; color:var(--text-secondary); }
@@ -148,6 +158,23 @@ export const CHAT_PANEL_CSS = `
 .app-widget-panel .app-widget-mic[aria-pressed="true"] { border-color:var(--red); background:rgba(255,50,50,0.15); color:var(--red-text); animation:mic-pulse 1.5s ease-in-out infinite; }
 .app-widget-panel .app-widget-mic[aria-busy="true"] { cursor:progress; }
 .app-widget-voice-error { margin:0 0 8px; font-size:12px; color:var(--red-text); }
+/* The figure's parts (the chat poses in ui/office/Character.tsx). Its motion
+   is here, so reduced motion stops it. */
+.app-widget-avatar { display:block; flex-shrink:0; }
+.app-widget-avatar svg { display:block; }
+.app-widget-avatar [data-eyes] { transform-box:fill-box; transform-origin:center; animation:chat-figure-blink 5s infinite; }
+.app-widget-avatar [data-hand] { animation:chat-figure-type 0.3s ease-in-out infinite alternate; }
+.app-widget-avatar [data-hand] + [data-hand] { animation-direction:alternate-reverse; }
+.app-widget-avatar [data-wave-arm] { display:none; transform-origin:36px 39px; transform:rotate(25deg); }
+@keyframes chat-figure-blink { 0%,94%,100%{transform:scaleY(1)} 97%{transform:scaleY(0.1)} }
+@keyframes chat-figure-type { from{transform:translateY(-1px)} to{transform:translateY(1px)} }
+/* Both waves start and end at the arm's own angle, so it never jumps. */
+@keyframes chat-figure-wave { 0%{transform:rotate(25deg);animation-timing-function:ease-out} 25%{transform:rotate(38deg)} 75%{transform:rotate(12deg);animation-timing-function:ease-in} 100%{transform:rotate(25deg)} }
+@keyframes chat-figure-wave-pause { 0%,40%,100%{transform:rotate(25deg)} 5%,20%{transform:rotate(38deg)} 12.5%,27.5%{transform:rotate(12deg)} 34%{transform:rotate(33deg)} }
+@media (prefers-reduced-motion: reduce) {
+  .app-widget-avatar svg * { animation:none !important; }
+  .app-widget-avatar [data-sweat] { display:none; }
+}
 `;
 
 // The app page around the panel: the frame, the dock and the install popover.
@@ -157,19 +184,33 @@ export const CHAT_PANEL_CSS = `
 const WIDGET_CSS = `
 .app-widget { color:var(--text-primary); font-family:var(--font-ui); }
 .app-widget-frame { position:fixed; inset:0; border:0; width:100%; height:100%; display:block; }
-.app-widget button:where(:not(.app-widget-log *)),.app-widget a:where(:not(.app-widget-log *)) { font:inherit; }
-.app-widget button:where(:not(.app-widget-log *)) { cursor:pointer; border:1px solid var(--border); border-radius:9px; padding:9px 14px; background:var(--bg-surface-solid); color:var(--text-primary); }
-.app-widget-dock { display:flex; gap:8px; position:fixed; right:20px; bottom:max(20px,env(safe-area-inset-bottom)); z-index:3; }
+.app-widget button:where(:not(.app-widget-panel *)),.app-widget a:where(:not(.app-widget-panel *)) { font:inherit; }
+.app-widget button:where(:not(.app-widget-panel *)) { cursor:pointer; border:1px solid var(--border); border-radius:9px; padding:9px 14px; background:var(--bg-surface-solid); color:var(--text-primary); }
+.app-widget-dock { display:flex; align-items:center; gap:8px; position:fixed; right:20px; bottom:max(20px,env(safe-area-inset-bottom)); z-index:3; }
 .app-widget-dock > * { border-radius:9px; box-shadow:0 3px 18px #0004; }
-.app-widget-launcher { display:flex; align-items:center; gap:8px; }
-.app-widget-launcher[aria-expanded="true"] { border-color:var(--accent); color:var(--accent-text); box-shadow:inset 0 0 0 1px var(--accent); }
+.app-widget .app-widget-launcher { position:relative; flex-shrink:0; width:50px; height:50px; padding:0; border:2px solid var(--accent); border-radius:50%; background:color-mix(in srgb, var(--accent) 14%, var(--bg-surface-solid)); }
+/* The agent stands behind the circle's lower edge; the head and a raised hand
+   come out of its top. site/chatbot.css has the same button. */
+.app-widget-launcher .app-widget-avatar { position:absolute; inset:0; clip-path:path("M-28 -43 H74 V23 H46 A23 23 0 0 1 0 23 H-28 Z"); pointer-events:none; }
+.app-widget-launcher .app-widget-avatar svg { position:absolute; left:50%; bottom:-23px; margin-left:-37px; filter:none !important; }
+.app-widget-unread { position:absolute; right:-2px; bottom:0; width:14px; height:14px; border:3px solid var(--bg-surface-solid); border-radius:50%; background:var(--accent); }
+/* The hand goes up for an unread reply, for keyboard focus, and for a mouse:
+   a tap keeps :hover on a touch screen. It waves as long as the mouse is
+   there, and now and then for the other two, which can last. The animation is
+   on these rules only: Chrome does not restart one that ran on the hidden arm. */
+.app-widget-launcher:is([data-unread],:focus-visible) [data-wave-arm] { display:inline; animation:chat-figure-wave-pause 6s ease-in-out infinite; }
+.app-widget-launcher:is([data-unread],:focus-visible) [data-rest-arm] { display:none; }
+@media (hover:hover) {
+  .app-widget-launcher:hover [data-wave-arm] { display:inline; animation:chat-figure-wave 0.9s ease-in-out infinite; }
+  .app-widget-launcher:hover [data-rest-arm] { display:none; }
+}
 .app-widget-dock-direct { display:flex; align-items:center; justify-content:center; min-width:40px; min-height:40px; border:1px solid var(--border); border-radius:9px; background:var(--bg-surface-solid); color:var(--text-secondary); }
 .app-widget-dock-direct:hover { color:var(--text-primary); }
 .app-widget-changed { display:flex; align-items:center; gap:10px; padding:4px 4px 4px 12px; border:1px solid var(--border); background:var(--bg-surface-solid); color:var(--text-secondary); font-size:13px; }
 .app-widget .app-widget-changed button { padding:5px 10px; font-size:13px; }
 .app-widget .app-widget-dock-install { padding:0; }
-.app-widget a.app-widget-launcher { border:1px solid var(--border); border-radius:9px; padding:9px 14px; background:var(--bg-surface-solid); color:var(--text-primary); text-decoration:none; }
 .app-widget-install { position:fixed; right:20px; bottom:calc(max(20px,env(safe-area-inset-bottom)) + 60px); z-index:4; width:300px; max-width:calc(100vw - 40px); padding:12px 14px; border:1px solid var(--border); border-radius:12px; background:var(--bg-surface-solid); box-shadow:0 6px 36px #0005; font-size:14px; display:flex; align-items:flex-start; gap:10px; }
+.app-widget:has(.app-widget-launcher) .app-widget-install { bottom:calc(max(20px,env(safe-area-inset-bottom)) + 84px); }
 .app-widget-install > :first-child { flex:1; }
 .app-widget-install p { margin:0; }
 .app-widget .app-widget-install-close { display:flex; padding:4px; border:0; background:none; color:var(--text-secondary); }
@@ -248,7 +289,7 @@ export function usePhonePanelBox(
         ? parseFloat(getComputedStyle(dock.current).bottom)
         : NaN;
       const dockEdge = layout - (dockBottom >= 20 ? dockBottom : 20);
-      const dockClear = layout - dockEdge + 76;
+      const dockClear = layout - dockEdge + 84;
       const dockShown =
         dock !== null &&
         layout - dockClear >= visibleTop &&
@@ -268,6 +309,22 @@ export function usePhonePanelBox(
     };
   }, [active, open, dock, share]);
   return active ? box : null;
+}
+
+/** The chat panel's classes. A low phone panel (a phone on its side) has a
+ *  one-line text box; a keyboard over that one takes the header too. */
+export function chatPanelClass(
+  isMobile: boolean,
+  box: { height: number } | null,
+): string {
+  return [
+    "app-widget-panel",
+    isMobile && "app-widget-panel-phone",
+    box && box.height < 300 && "app-widget-panel-low",
+    box && box.height < 200 && "app-widget-panel-short",
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 export function AppWidgetPage({ boot }: { boot: AppWidgetBoot }) {
@@ -761,6 +818,9 @@ export function AppWidgetPage({ boot }: { boot: AppWidgetBoot }) {
     appUrl && !homeScreen ? frameStart(appUrl, startPath) : null;
   const backHref = homeScreen ? officeReturn : null;
   const chatReady = !!target && !!agent;
+  const chatTitle = t("appWidget.title", {
+    agentName: target?.agentName ?? "",
+  });
   const phoneBox = usePhonePanelBox(state.isMobile, open, dock);
   // With a chat, only the open panel's header holds the direct link; with no
   // chat, the dock does. The install entry sits beside it.
@@ -888,6 +948,9 @@ export function AppWidgetPage({ boot }: { boot: AppWidgetBoot }) {
             <button
               ref={launcher}
               className="app-widget-launcher"
+              aria-label={chatTitle}
+              title={chatTitle}
+              data-unread={unread ? "" : undefined}
               aria-expanded={open}
               aria-controls="app-widget-chat"
               onClick={() => {
@@ -901,21 +964,10 @@ export function AppWidgetPage({ boot }: { boot: AppWidgetBoot }) {
                 data-agent-id={agent.id}
                 data-agent-state={agent.state}
               >
-                <LiveCharacter agent={agent} height={36} />
+                <LiveCharacter agent={agent} height={97} chat />
               </span>
-              {t("appWidget.launcher")}
               {unread && (
-                <span
-                  aria-hidden="true"
-                  style={{
-                    display: "inline-block",
-                    width: 8,
-                    height: 8,
-                    marginLeft: 8,
-                    borderRadius: "50%",
-                    background: "currentColor",
-                  }}
-                />
+                <span aria-hidden="true" className="app-widget-unread" />
               )}
             </button>
           )}
@@ -924,13 +976,9 @@ export function AppWidgetPage({ boot }: { boot: AppWidgetBoot }) {
       {target && agent && (
         <section
           id="app-widget-chat"
-          className={
-            state.isMobile
-              ? "app-widget-panel app-widget-panel-phone"
-              : "app-widget-panel"
-          }
+          className={chatPanelClass(state.isMobile, phoneBox)}
           role="dialog"
-          aria-label={t("appWidget.title", { agentName: target.agentName })}
+          aria-label={chatTitle}
           style={{
             display: open ? "flex" : "none",
             ...(phoneBox && {
@@ -984,6 +1032,7 @@ export function AppWidgetPage({ boot }: { boot: AppWidgetBoot }) {
               void refresh();
             }}
             currentView={currentView}
+            onClose={close}
           />
         </section>
       )}
@@ -1054,7 +1103,8 @@ export function WidgetChat({
   stateChangedAt,
   currentView,
   title,
-  headerActions,
+  headerLinks,
+  onClose,
   textDraft,
   attachmentsDraft,
   focusRequest,
@@ -1075,10 +1125,12 @@ export function WidgetChat({
   stateChangedAt?: number;
   // What the member sees in the frame, sent with each message.
   currentView?: () => AppView;
-  // The header's title in place of "Chat with <agent link>", and controls
-  // at its end.
+  // The header's title in place of the agent's name.
   title?: ReactNode;
-  headerActions?: ReactNode;
+  // Links under the title, in place of the direct link and install entry.
+  headerLinks?: ReactNode;
+  // The header's Close button.
+  onClose?: () => void;
   // The text draft held outside the widget (the agent's office chat draft):
   // the widget shows it, reports each change, and clears it on a send.
   textDraft?: { text: string; onChange: (text: string) => void };
@@ -1095,7 +1147,7 @@ export function WidgetChat({
   focusRequest?: number;
   onFocusRequestHandled?: () => void;
 }) {
-  const { t, rich } = useI18n();
+  const { t } = useI18n();
   const { agents, isMobile } = useAppState();
   const transcript = useChatTranscript(
     logs,
@@ -1321,7 +1373,7 @@ export function WidgetChat({
   const busy = agent.state === "thinking" || agent.state === "tool_executing";
   const queued = chatVisibleQueue(agent.queue).length;
   // The text leaves the composer when the send starts, as in the full chat,
-  // so words dictated while it is in flight stay. A failed send puts the
+  // so words typed or dictated while it is in flight stay. A failed send puts the
   // text back before them; alone, it keeps its message id, so a retry is the
   // same message. True when the send started. sendNow (Ctrl/Cmd+Enter) asks
   // the server to interrupt a busy agent and deliver the queue; with an empty
@@ -1460,40 +1512,50 @@ export function WidgetChat({
           data-agent-id={agent.id}
           data-agent-state={agent.state}
         >
-          <LiveCharacter agent={agent} height={44} />
+          <LiveCharacter agent={agent} height={44} chat />
         </span>
-        <h1>
-          {title ??
-            rich("appWidget.title", {
+        <div className="app-widget-header-text">
+          <h1>
+            {title ?? (
               // The agent's chat in the office, on the same origin as this page.
-              agentName: (
-                <a
-                  href={`${AGENT_LINK_PREFIX}${agent.id}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  {agent.name}
-                </a>
-              ),
-            })}
-        </h1>
-        {(directHref || installEntry) && (
-          <div className="app-widget-header-links">
-            {directHref && (
               <a
-                className="app-widget-direct"
-                href={directHref}
+                href={`${AGENT_LINK_PREFIX}${agent.id}`}
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                <OpenIcon />
-                {t("appWidget.direct")}
+                {agent.name}
               </a>
             )}
-            {installEntry}
-          </div>
+          </h1>
+          {(headerLinks || directHref || installEntry) && (
+            <div className="app-widget-header-links">
+              {headerLinks}
+              {directHref && (
+                <a
+                  className="app-widget-direct"
+                  href={directHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <OpenIcon />
+                  {t("appWidget.direct")}
+                </a>
+              )}
+              {installEntry}
+            </div>
+          )}
+        </div>
+        {onClose && (
+          <button
+            type="button"
+            className="app-widget-close"
+            aria-label={t("common.close")}
+            title={t("common.close")}
+            onClick={onClose}
+          >
+            <CloseIcon />
+          </button>
         )}
-        {headerActions}
       </header>
       {installSteps}
       <p className="app-widget-notice">{t("appWidget.notice")}</p>
@@ -1583,7 +1645,6 @@ export function WidgetChat({
           aria-label={t("logView.composer.typeShort")}
           placeholder={t("logView.composer.typeShort")}
           value={text}
-          disabled={sending}
           onChange={(event) => {
             update(voice.reconcileEdit(event.target.value));
           }}
@@ -1631,15 +1692,6 @@ export function WidgetChat({
                 <MicIcon />
               </button>
             )}
-            <p className="app-widget-hint">
-              {t(
-                screenshotHint(
-                  navigator.platform,
-                  navigator.userAgent,
-                  navigator.maxTouchPoints,
-                ),
-              )}
-            </p>
           </div>
           <div className="app-widget-send">
             <span className="app-widget-status" role="status">
@@ -1664,6 +1716,15 @@ export function WidgetChat({
             </button>
           </div>
         </div>
+        <p className="app-widget-hint">
+          {t(
+            screenshotHint(
+              navigator.platform,
+              navigator.userAgent,
+              navigator.maxTouchPoints,
+            ),
+          )}
+        </p>
       </form>
     </div>
   );

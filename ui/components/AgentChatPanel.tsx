@@ -17,9 +17,9 @@ import { uploadDraftFiles } from "../log-view/draft-attachments.ts";
 import {
   CHAT_PANEL_CSS,
   WidgetChat,
+  chatPanelClass,
   usePhonePanelBox,
 } from "../AppWidgetPage.tsx";
-import { CloseIcon } from "./install-icons.tsx";
 import { AgentOptions } from "./AgentOptions.tsx";
 import { PHONE_TOP } from "../safe-area.ts";
 
@@ -35,18 +35,10 @@ function phoneTop(windowTop: number): string {
 // On a phone it fills the visible area (task f2e2e953): the whole window with
 // the keyboard down, the part above the keyboard with it up. Over the Inbox's
 // header (zIndex 500) and under the phone sidebar drawer (styles.ts).
-// In the header, "Open full chat" goes under the title, so the select has the
-// title's whole line for the agent's name, and Close stays in the corner.
 const PANEL_CSS = `
 .agent-chat-panel { bottom:max(20px,env(safe-area-inset-bottom)); }
 .agent-chat-panel.app-widget-panel-phone { top:${phoneTop(8)}; height:auto; z-index:600; }
-.agent-chat-panel .app-widget-header { display:grid; grid-template-columns:auto minmax(0,1fr) auto; grid-template-areas:"avatar title close" "avatar links close"; column-gap:12px; row-gap:4px; }
-.agent-chat-panel .app-widget-header .app-widget-avatar { grid-area:avatar; }
-.agent-chat-panel .app-widget-header h1 { grid-area:title; display:flex; align-items:center; gap:6px; white-space:nowrap; }
-.agent-chat-panel .app-widget-header-links { grid-area:links; align-items:flex-start; }
 .agent-chat-panel select { min-width:0; max-width:100%; padding:3px 6px; border:1px solid var(--border); border-radius:7px; background:var(--bg-base); color:var(--accent-text); font-weight:600; text-overflow:ellipsis; cursor:pointer; }
-.agent-chat-panel .agent-chat-close { grid-area:close; align-self:start; display:flex; padding:4px; border:0; background:none; color:var(--text-secondary); }
-.agent-chat-panel .agent-chat-close:hover { color:var(--text-primary); }
 `;
 
 export function AgentChatPanel({
@@ -62,7 +54,7 @@ export function AgentChatPanel({
 }) {
   const state = useAppState();
   const dispatch = useDispatch();
-  const { t, rich } = useI18n();
+  const { t } = useI18n();
   const agent = state.agents.find((item) => item.id === agentId);
   // Loads this chat when the server loads chats on open (task 9ebe887d).
   useAgentLog(agentId);
@@ -114,11 +106,7 @@ export function AgentChatPanel({
   return (
     <section
       data-agent-chat-panel=""
-      className={
-        state.isMobile
-          ? "app-widget-panel app-widget-panel-phone agent-chat-panel"
-          : "app-widget-panel agent-chat-panel"
-      }
+      className={`${chatPanelClass(state.isMobile, phoneBox)} agent-chat-panel`}
       role="dialog"
       aria-label={t("appWidget.title", { agentName: agent.name })}
       // Placed by its top edge, as the app page's panel: in the iPhone Home
@@ -150,30 +138,18 @@ export function AgentChatPanel({
         stateChangedAt={state.stateChangedAt.get(agent.id)}
         connected={state.connected}
         open
-        title={rich("appWidget.title", { agentName: select })}
-        headerActions={
-          <>
-            <div className="app-widget-header-links">
-              <button
-                type="button"
-                className="app-widget-direct"
-                data-agent-chat-full=""
-                onClick={() => onOpenFullChat(agent.id)}
-              >
-                {t("appWidget.openFullChat")}
-              </button>
-            </div>
-            <button
-              type="button"
-              className="agent-chat-close"
-              aria-label={t("common.close")}
-              title={t("common.close")}
-              onClick={onClose}
-            >
-              <CloseIcon />
-            </button>
-          </>
+        title={select}
+        headerLinks={
+          <button
+            type="button"
+            className="app-widget-direct"
+            data-agent-chat-full=""
+            onClick={() => onOpenFullChat(agent.id)}
+          >
+            {t("appWidget.openFullChat")}
+          </button>
         }
+        onClose={onClose}
         textDraft={{
           text: state.drafts.get(agent.id) ?? "",
           onChange: onDraft,

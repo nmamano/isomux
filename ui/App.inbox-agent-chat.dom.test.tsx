@@ -12,7 +12,8 @@ import { setUpDomTestFile } from "./test-support/dom.ts";
 
 setUpDomTestFile();
 
-const { act, fireEvent } = await import("@testing-library/react");
+const { act, fireEvent, within } = await import("@testing-library/react");
+const { en } = await import("../shared/i18n/en.ts");
 const { shimEmit } = await import("./ws.ts");
 const { saveDraft } = await import("./view-persistence.ts");
 const {
@@ -75,6 +76,17 @@ it("opens a chat panel over the Inbox from an agent's name; Escape closes the pa
   // Escape in the panel closes the panel only; the next one the Inbox.
   await act(async () =>
     fireEvent.keyDown(chatComposer(view)!, { key: "Escape" }),
+  );
+  expect(chatPanel(view)).toBeNull();
+  expect(inboxOpen(view)).toBe(true);
+  // So does the panel's Close.
+  await clickName(view, "a1");
+  await act(async () =>
+    fireEvent.click(
+      within(chatPanel(view)!).getByRole("button", {
+        name: en["common.close"],
+      }),
+    ),
   );
   expect(chatPanel(view)).toBeNull();
   expect(inboxOpen(view)).toBe(true);

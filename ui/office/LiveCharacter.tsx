@@ -29,9 +29,12 @@ function useSweating(agent: AgentInfo): boolean {
 export function LiveCharacter({
   agent,
   height,
+  chat,
 }: {
   agent: AgentInfo;
   height?: number;
+  /** The poses of a chat's button and header (Character). */
+  chat?: boolean;
 }) {
   const sweating = useSweating(agent);
   return (
@@ -41,6 +44,7 @@ export function LiveCharacter({
       outfit={agent.outfit}
       height={height}
       sweating={sweating}
+      chat={chat}
       backgroundCount={agent.backgroundTasks?.length ?? 0}
     />
   );
