@@ -90,6 +90,7 @@ import {
   type Variables,
 } from "./safety-policy-shell.ts";
 import {
+  attributeSelector,
   BLOCK_PARTS,
   childVariables,
   collectVariables,
@@ -1321,7 +1322,10 @@ function shellWriteFlow(
         (candidate.wrapper && candidate.name === "screen"
           ? screenCode(candidate.args)
           : null));
-    if (text) decision = denyRunnerText(text, candidate.name);
+    if (text) {
+      const word = candidate.args.find((one) => one.text === text);
+      decision = denyRunnerText(word?.shown ?? text, candidate.name);
+    }
     if (!decision && candidate.name === "sqlite3") {
       const refusal = sqliteRefusal(candidate.args);
       if (refusal?.why === "archive") decision = denySqliteArchive();
@@ -1931,6 +1935,25 @@ function shellWriteFlow(
       return unresolvable || unknownValue;
     };
     const runnerUnknown: { word: ShellWord; name: string }[] = [];
+    // A CSS attribute selector is no option of a program the check has no
+    // grammar of (task 2cdefe82): such a word reaches it from a script's
+    // arguments, read as a line. git and gh take a subcommand there.
+    const selectorOperand = (word: ShellWord) => {
+      const holders = commandCandidates(words).filter((candidate) =>
+        candidate.args.includes(word),
+      );
+      return holders.length &&
+        holders.every(
+          (candidate) =>
+            unlistedWriter(candidate) &&
+            !["git", "gh"].includes(candidate.name),
+        )
+        ? attributeSelector(word.raw ?? word.text)
+        : null;
+    };
+    // A selector that can match the name -: each word list is read with the
+    // - in its place too.
+    const dashWords = new Map<number, ShellWord>();
     const alternatives = words.map((word, index): ShellWord[][] => {
       const runner = runnerWords.get(index);
       if (runner !== undefined && unknownText(word))
@@ -1958,7 +1981,16 @@ function shellWriteFlow(
       // Command output can be any words, quoted or not.
       if (!code && word.outputAt?.length) unknown.push(word);
       // A glob can match a name that starts with - (task fbfeac7f).
-      if (!code && !word.refs && leadingGlob(word)) unknown.push(word);
+      if (!code && !word.refs && leadingGlob(word)) {
+        const selector = selectorOperand(word);
+        if (!selector) unknown.push(word);
+        else if (selector.dash) {
+          const dash = { text: "-", quoted: false, raw: "-", shown: word.raw };
+          origins.set(dash, word);
+          dashWords.set(index, dash);
+          changed = true;
+        }
+      }
       if (!word.refs) return [[word]];
       const all = code ? null : positionalFields(word, variables);
       if (all) {
@@ -2039,6 +2071,11 @@ function shellWriteFlow(
       (count, lists) => count * lists.length,
       1,
     );
+    // Past the cap, a selector that can match - is refused as any glob is.
+    if (combinations * (1 + dashWords.size) > VARIABLE_VALUE_CAP) {
+      unknown.push(...[...dashWords.keys()].map((i) => words[i]));
+      dashWords.clear();
+    }
     let advice = new Map<ShellWord, Advice>();
     if (combinations > VARIABLE_VALUE_CAP) {
       unknown.push(...words.filter((_, i) => alternatives[i].length > 1));
@@ -2056,11 +2093,17 @@ function shellWriteFlow(
     // Each word list bash may make, when there are at most the cap.
     const expandedLists = (): ShellWord[][] | null => {
       if (combinations > VARIABLE_VALUE_CAP) return null;
-      let lists: ShellWord[][] = [[]];
-      for (const options of alternatives)
-        lists = lists.flatMap((list) =>
-          options.map((option) => [...list, ...option]),
+      const listsWith = (dashAt?: number) =>
+        alternatives.reduce<ShellWord[][]>(
+          (lists, options, i) =>
+            lists.flatMap((list) =>
+              i === dashAt
+                ? [[...list, dashWords.get(i)!]]
+                : options.map((option) => [...list, ...option]),
+            ),
+          [[]],
         );
+      const lists = [undefined, ...dashWords.keys()].flatMap(listsWith);
       for (const [i, others] of varying)
         for (const other of others)
           lists.push(

@@ -506,7 +506,8 @@ export type ShellWord = {
    *  only a real directory counts as existing. */
   replacesLink?: true;
   /** A write target the hook made from a word whose name it does not know,
-   *  as a refusal names it: `~/<"$f">` for a copy of "$f" into ~. */
+   *  as a refusal names it: `~/<"$f">` for a copy of "$f" into ~. Or the
+   *  selector as written, for the - it can match (attributeSelector). */
   shown?: string;
   /** A write target that may be any path because of one option or mode
    *  (task 62ca8f2b): the refusal names it and tells how to write below a

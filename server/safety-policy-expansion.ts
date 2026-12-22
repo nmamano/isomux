@@ -521,9 +521,41 @@ export function leadingGlob(word: ShellWord): boolean {
   );
 }
 
+// One [name], [name op value] of a CSS attribute selector: the name, and the
+// quoted value.
+const SELECTOR_BRACKET =
+  /^\[([A-Za-z][A-Za-z0-9_]*(?:-[A-Za-z0-9][A-Za-z0-9_]*)*)(?:[~|^$*]?=(?:"([^"'\\$`[\]]*)"|'([^"'\\$`[\]]*)'|[A-Za-z0-9_]+))?\]/;
+
+/**
+ * A word that is, as a whole, a CSS attribute selector (`[data-ask="a"]`,
+ * `[role="tab"]:hover,`) and that bash cannot match to a name of two or
+ * more characters that starts with - or + (task 2cdefe82). null: any other
+ * word. dash: it can match the name `-`. Only listed shapes count: text
+ * after a bracket could make a key or a subcommand (dd [o]f=x, git [p]ush),
+ * and an empty quote can hide a negation ([""!a]x).
+ */
+export function attributeSelector(raw: string): { dash: boolean } | null {
+  const first = SELECTOR_BRACKET.exec(raw);
+  if (!first) return null;
+  const value = (match: RegExpExecArray) => match[2] ?? match[3];
+  let rest = raw.slice(first[0].length);
+  // A - in the name is a range, or itself after a range (a-b-c). After _ it
+  // counts as itself, to be careful.
+  const sign =
+    /_-|[A-Za-z0-9]-[A-Za-z0-9]-/.test(first[1]) ||
+    /[-+]/.test(value(first) ?? "");
+  if (!rest) return { dash: sign };
+  const second = SELECTOR_BRACKET.exec(rest);
+  if (second) {
+    if (value(first) === undefined || value(second) === undefined) return null;
+    rest = rest.slice(second[0].length);
+  }
+  return !sign && /^(?::[a-z-]+)*,?$/.test(rest) ? { dash: false } : null;
+}
+
 /** Whether text starts with a glob: * ?, a [...] class or an extglob. */
 export function startsWithGlob(text: string): boolean {
-  return /^(?:[*?]|[@!+]\()/.test(text) || /^\[.*\]/.test(text);
+  return /^(?:[*?]|[@!+]\()/.test(text) || /^\[[^]*\]/.test(text);
 }
 
 /**
