@@ -19,6 +19,10 @@ import {
 import { matchRoute } from "../../routes/match.ts";
 import { agentCapabilities } from "../../policy/capabilities.ts";
 
+// Built at load, as the server does at boot: the first call loads the policy
+// rules, and that is not part of the test's time.
+const AGENT_CAPABILITIES = agentCapabilities(true);
+
 // Independent expectation: changing the broker predicate must fail this test.
 function agentStageOne(route: RouteDef): boolean {
   if (route.auth.kind === "authenticated") return true;
@@ -27,8 +31,11 @@ function agentStageOne(route: RouteDef): boolean {
     typeof route.auth.requiredCapability === "string"
       ? [route.auth.requiredCapability]
       : route.auth.requiredCapability;
-  return required.some((cap) => agentCapabilities(true).includes(cap));
+  return required.some((cap) => AGENT_CAPABILITIES.includes(cap));
 }
+
+// The broker admits this many calls per activate(), then answers 429.
+const CALLS_PER_ACTIVATION = 32;
 
 const cleanup: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
@@ -71,7 +78,7 @@ function documentedRoutes(): Occurrence[] {
     agentId: "agent-x",
     userId: "u1",
     role: "owner",
-    capabilities: agentCapabilities(true),
+    capabilities: AGENT_CAPABILITIES,
   } as const;
   const span = /`(GET|HEAD|POST|PUT|PATCH|DELETE) (\/[^`\s?]*)`/g;
   for (const topic of Object.keys(AGENT_REFERENCE_TOPICS)) {
@@ -155,28 +162,50 @@ describe("OpenCode broker allowlist", () => {
     expect(routes).toContain("GET /api/apps/:name");
     expect(routes).toContain("POST /api/apps/:name/start");
     expect(routes).toContain("POST /api/api-token-inboxes/:tokenId/messages");
-    for (const route of [...API_ROUTES, ...PUBLIC_ROUTES]) {
-      const handle = binding.activate(process.pid);
-      expect(
-        await status(socketPath, handle, route.method, route.path),
-        route.opId,
-      ).toBe(agentStageOne(route) ? 200 : 403);
-    }
 
-    for (const occurrence of occurrences) {
-      const [method, path] = occurrence.route.split(" ");
+    // One request per distinct "METHOD path" text: most documented routes are
+    // spelled as in the table. Every source keeps its own expected status.
+    const expectedByRoute = new Map<string, Map<string, number>>();
+    const expectStatus = (route: string, source: string, expected: number) => {
+      const sources = expectedByRoute.get(route) ?? new Map<string, number>();
+      sources.set(source, expected);
+      expectedByRoute.set(route, sources);
+    };
+    for (const route of [...API_ROUTES, ...PUBLIC_ROUTES])
+      expectStatus(
+        `${route.method} ${route.path}`,
+        route.opId,
+        agentStageOne(route) ? 200 : 403,
+      );
+    for (const { route, where } of occurrences) {
+      const [method, path] = route.split(" ");
       const matched = matchRoute(API_ROUTES, method, path);
       // A documented route cannot silently become an unknown-route exception.
       // GET /agents included: it is a table route (task d0d38eb9).
-      expect(matched !== null, occurrence.route).toBe(true);
-      const handle = binding.activate(process.pid);
-      const actual = await status(socketPath, handle, method, path);
-      expect(actual, `${occurrence.where}: ${occurrence.route}`).toBe(
+      expect(matched !== null, `${where}: ${route}`).toBe(true);
+      expectStatus(
+        route,
+        where,
         matched && agentStageOne(matched.route) ? 200 : 403,
       );
     }
+
+    const requests = [...expectedByRoute];
+    for (let at = 0; at < requests.length; at += CALLS_PER_ACTIVATION) {
+      const handle = binding.activate(process.pid);
+      await Promise.all(
+        requests
+          .slice(at, at + CALLS_PER_ACTIVATION)
+          .map(async ([route, sources]) => {
+            const [method, path] = route.split(" ");
+            const actual = await status(socketPath, handle, method, path);
+            for (const [source, expected] of sources)
+              expect(actual, `${source}: ${route}`).toBe(expected);
+          }),
+      );
+    }
     // A specific user-only refusal also guards against replacing the predicate
-    // with true, independently of the route-table loop above.
+    // with true, independently of the route table above.
     expect(
       await status(
         socketPath,
