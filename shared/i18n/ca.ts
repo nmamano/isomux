@@ -2427,6 +2427,8 @@ Coses que pots fer per ell:
   "dialogs.agent.autoHandoffHint":
     "Quan el context s'omple, l'agent escriu un resum i continua en una sessió nova. El xat es buida.",
   "dialogs.agent.autoHandoffTokens": "Traspassar en arribar a {input}k tokens",
+  "dialogs.agent.autoHandoffTokensHint":
+    "Un número més baix consumeix menys del teu pla.",
   "dialogs.agent.autoHandoffTokensError":
     "Introdueix un número de {min} a {max}.",
   "dialogs.agent.permission.ask": "Preguntar",

@@ -81,6 +81,11 @@ describe("edit dialog automatic handoff switch", () => {
       expect(field(view.container)?.value).toBe(
         String(AUTO_HANDOFF_DEFAULT_TOKENS / 1000),
       );
+      // The trade-off line is tied to the field, outside its label.
+      const hintId = field(view.container)!.getAttribute("aria-describedby");
+      const hint = hintId ? document.getElementById(hintId) : null;
+      expect(hint?.textContent?.trim() ?? "").not.toBe("");
+      expect(hint!.closest("label") === null).toBe(true);
       fireEvent.click(box);
       await settle();
       expect(field(view.container)).toBeNull();
@@ -139,9 +144,9 @@ describe("edit dialog automatic handoff threshold", () => {
     try {
       await settle();
       expect(field(view.container)?.value).toBe("300");
-      typeTokens(view.container, "250");
+      typeTokens(view.container, "200");
       await save(view.container);
-      expect(patches).toEqual([{ autoHandoffTokens: 250_000 }]);
+      expect(patches).toEqual([{ autoHandoffTokens: 200_000 }]);
     } finally {
       view.unmount();
     }

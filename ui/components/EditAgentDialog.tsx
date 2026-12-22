@@ -1995,6 +1995,7 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
                       setAutoHandoffTokensError(false);
                     }}
                     aria-invalid={autoHandoffTokensError}
+                    aria-describedby="agent-auto-handoff-tokens-hint"
                     style={{ ...inputStyle, width: 90 }}
                   />
                 ),
@@ -2013,6 +2014,14 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
                 min: AUTO_HANDOFF_TOKENS_MIN / 1000,
                 max: AUTO_HANDOFF_TOKENS_MAX / 1000,
               })}
+            </p>
+          )}
+          {autoHandoff && (
+            <p
+              id="agent-auto-handoff-tokens-hint"
+              style={{ ...dialogHint, margin: "4px 0 0" }}
+            >
+              {t("dialogs.agent.autoHandoffTokensHint")}
             </p>
           )}
         </div>

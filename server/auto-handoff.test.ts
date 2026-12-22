@@ -16,16 +16,16 @@ describe("autoHandoffTrigger", () => {
   // [case, window and compaction point, the agent's own token value, trigger]
   it.each([
     [
-      "is 85% of a window under 588k",
+      "is 85% of a window under 294k",
       { maxTokens: K200 },
       undefined,
       { tokens: 170_000, measure: "percent" },
     ],
     [
-      "is 500k tokens on a larger window",
+      "is 250k tokens on a larger window",
       { maxTokens: M },
       undefined,
-      { tokens: 500_000, measure: "tokens" },
+      { tokens: 250_000, measure: "tokens" },
     ],
     // The compaction guard: compactAt less a margin of 5 points of the
     // window or 40k, whichever is larger, capped at half of compactAt.
@@ -46,9 +46,9 @@ describe("autoHandoffTrigger", () => {
     // 5 points of a 1M window (50k) is larger than 40k.
     [
       "moves 5 points of a large window ahead of the compaction point",
-      { maxTokens: M, compactAtTokens: 300_000 },
+      { maxTokens: M, compactAtTokens: 280_000 },
       undefined,
-      { tokens: 250_000, measure: "compaction" },
+      { tokens: 230_000, measure: "compaction" },
     ],
     // 40k is more than half of 32k: the cap keeps the trigger above zero.
     [
@@ -67,10 +67,10 @@ describe("autoHandoffTrigger", () => {
     // Strict comparisons: on a tie the earlier limit is reported, in the
     // order tokens, then percent, then compaction.
     [
-      "reports tokens when the compaction guard ties 500k",
-      { maxTokens: M, compactAtTokens: 550_000 },
+      "reports tokens when the compaction guard ties the default",
+      { maxTokens: M, compactAtTokens: 300_000 },
       undefined,
-      { tokens: 500_000, measure: "tokens" },
+      { tokens: 250_000, measure: "tokens" },
     ],
     // 900k less 5 points (50k) is 850k, 85% of 1M.
     [
@@ -86,13 +86,13 @@ describe("autoHandoffTrigger", () => {
       { tokens: 170_000, measure: "tokens" },
     ],
     [
-      "takes the agent's own value in place of 500k",
+      "takes the agent's own value below the default",
       { maxTokens: M },
-      300_000,
-      { tokens: 300_000, measure: "tokens" },
+      150_000,
+      { tokens: 150_000, measure: "tokens" },
     ],
     [
-      "takes the agent's own value above 500k, still under 85%",
+      "takes the agent's own value above the default, still under 85%",
       { maxTokens: M },
       700_000,
       { tokens: 700_000, measure: "tokens" },

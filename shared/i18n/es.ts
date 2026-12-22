@@ -2427,6 +2427,8 @@ Cosas que puedes hacer por él:
   "dialogs.agent.autoHandoffHint":
     "Cuando el contexto se llena, el agente escribe un resumen y continúa en una sesión nueva. El chat se vacía.",
   "dialogs.agent.autoHandoffTokens": "Traspasar al llegar a {input}k tokens",
+  "dialogs.agent.autoHandoffTokensHint":
+    "Un número más bajo consume menos de tu plan.",
   "dialogs.agent.autoHandoffTokensError":
     "Introduce un número de {min} a {max}.",
   "dialogs.agent.permission.ask": "Preguntar",

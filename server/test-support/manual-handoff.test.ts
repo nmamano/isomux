@@ -462,14 +462,14 @@ describe("/handoff on a busy agent", () => {
     // when nothing waits (task f2f8488d); here the /handoff waits.
     {
       name: "a token value below the context",
-      change: { autoHandoffTokens: 300_000 },
+      change: { autoHandoffTokens: 150_000 },
     },
   ] as const) {
     it(`${edit.name} does not drop a waiting /handoff`, async () => {
       const h = makeHarness();
       const info = await spawn(h, { autoHandoff: true });
-      // 400k of 1M: under the default 500k, so this turn arms nothing.
-      await finishedTurn(h, info.id, ctx(400_000, 1_000_000));
+      // 200k of 1M: under the default 250k, so this turn arms nothing.
+      await finishedTurn(h, info.id, ctx(200_000, 1_000_000));
       const old = await startTurn(h, info.id);
       void h.mgr.sendMessage(info.id, "/handoff");
       await waitUntil(

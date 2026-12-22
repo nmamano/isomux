@@ -506,21 +506,21 @@ describe("automatic handoff: arming", () => {
     });
   }
 
-  it("500k tokens of a 1M window hands off before 85%, with no 50% notice to either audience", async () => {
+  it("250k tokens of a 500k window hands off before 85%, with no 50% notice to either audience", async () => {
     const h = makeHarness();
     const info = await spawn(h);
-    const old = await turnEndingAt(h, info.id, ctx(510_000, 1_000_000));
+    const old = await turnEndingAt(h, info.id, ctx(260_000, 500_000));
     await nextMessage(h, info.id);
     await freshSession(h, info.id, old);
     expect(systemLines(h)).toContain(
-      en.t("systemEntries.autoHandoff.writingTokens", { thousands: 500 }),
+      en.t("systemEntries.autoHandoff.writingTokens", { thousands: 250 }),
     );
     expect(systemLines(h)).toContain(
-      en.t("systemEntries.autoHandoff.doneTokens", { thousands: 500 }),
+      en.t("systemEntries.autoHandoff.doneTokens", { thousands: 250 }),
     );
     // The arming sample is past the 50 band: neither the member line nor the
     // agent's context check.
-    expect(contextNoticeAt(h, 51)).toBe(false);
+    expect(contextNoticeAt(h, 52)).toBe(false);
     expect(texts(old).join("\n")).not.toContain("context-check");
   });
 
@@ -673,7 +673,7 @@ describe("automatic handoff: the agent's own token value", () => {
     );
   });
 
-  // Armed at 510k of 1M by the default 500k; the edit lands before the brief
+  // Armed at 510k of 1M by the default 250k; the edit lands before the brief
   // turn starts.
   async function armedAt510k(h: Harness): Promise<{
     info: AgentInfo;
@@ -715,13 +715,13 @@ describe("automatic handoff: the agent's own token value", () => {
   // An edit with the context already at or above the new value arms at once
   // (task f2f8488d): the next message starts the handoff.
 
-  // At rest at 471k of 1M, under the default 500k: the turn armed nothing.
-  async function restingAt471k(h: Harness): Promise<{
+  // At rest at 221k of 1M, under the default 250k: the turn armed nothing.
+  async function restingAt221k(h: Harness): Promise<{
     info: AgentInfo;
     old: FakeSession;
   }> {
     const info = await spawn(h);
-    const old = await turnEndingAt(h, info.id, ctx(471_000, 1_000_000));
+    const old = await turnEndingAt(h, info.id, ctx(221_000, 1_000_000));
     await atRestMeasured(h, info.id);
     return { info, old };
   }
@@ -742,11 +742,11 @@ describe("automatic handoff: the agent's own token value", () => {
 
   it("an edit that lowers the value below the context arms it, and one message starts the handoff", async () => {
     const h = makeHarness();
-    const { info, old } = await restingAt471k(h);
-    await h.mgr.editAgent(info.id, { autoHandoffTokens: 300_000 });
+    const { info, old } = await restingAt221k(h);
+    await h.mgr.editAgent(info.id, { autoHandoffTokens: 150_000 });
     await nextMessageHandsOff(h, info.id, old);
     expect(systemLines(h)).toContain(
-      en.t("systemEntries.autoHandoff.writingTokens", { thousands: 300 }),
+      en.t("systemEntries.autoHandoff.writingTokens", { thousands: 150 }),
     );
   });
 
@@ -763,19 +763,19 @@ describe("automatic handoff: the agent's own token value", () => {
     const h = makeHarness({ abortInPlace: true });
     const info = await spawn(h);
     const s = await startTurn(h, info.id);
-    h.measure.now = ctx(471_000, 1_000_000);
+    h.measure.now = ctx(221_000, 1_000_000);
     const aborted = h.mgr.abort(info.id);
     s.completeTurn({ status: "interrupted" });
     expect(await aborted).toMatchObject({ ok: true });
     await atRestMeasured(h, info.id);
-    await h.mgr.editAgent(info.id, { autoHandoffTokens: 300_000 });
+    await h.mgr.editAgent(info.id, { autoHandoffTokens: 150_000 });
     await nextMessageHandsOff(h, info.id, s);
   });
 
   it("an edit that lowers the value, then one that raises it past the context: the next message runs in place", async () => {
     const h = makeHarness();
-    const { info, old } = await restingAt471k(h);
-    await h.mgr.editAgent(info.id, { autoHandoffTokens: 300_000 });
+    const { info, old } = await restingAt221k(h);
+    await h.mgr.editAgent(info.id, { autoHandoffTokens: 150_000 });
     await h.mgr.editAgent(info.id, { autoHandoffTokens: 700_000 });
     await nextMessage(h, info.id);
     await waitUntil(() => sent(old, NEXT), "message runs in the old session");
@@ -805,10 +805,10 @@ describe("automatic handoff: the agent's own token value", () => {
 
   it("one edit that changes the model and lowers the value arms nothing: the old model's sample no longer counts", async () => {
     const h = makeHarness();
-    const { info } = await restingAt471k(h);
+    const { info } = await restingAt221k(h);
     await h.mgr.editAgent(info.id, {
       modelFamily: "haiku",
-      autoHandoffTokens: 300_000,
+      autoHandoffTokens: 150_000,
     });
     // The enabling condition: the edit changed the model and dropped the
     // sample.

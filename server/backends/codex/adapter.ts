@@ -2650,7 +2650,7 @@ export class CodexSession implements BackendSession {
       percentage,
       categories,
       // No compactAtTokens: where Codex compacts is not knowable at runtime,
-      // so the automatic handoff uses its 500k/85% limits alone. With the
+      // so the automatic handoff uses its token and 85% limits alone. With the
       // upstream defaults (codex-rs 0.153.4: openai_models.rs
       // auto_compact_token_limit = min(configured limit, 90% of the raw
       // window); turn_context.rs reports the usable window, 95% of the raw

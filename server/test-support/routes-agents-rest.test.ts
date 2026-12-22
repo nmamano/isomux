@@ -36,6 +36,7 @@ import {
   SPAWN_RATE_WINDOW_MS,
 } from "../spawn-agent-limits.ts";
 import { getUserByName, updateUserById } from "../users.ts";
+import { AUTO_HANDOFF_DEFAULT_TOKENS } from "../../shared/auto-handoff.ts";
 import { DESK_COUNT, isBackSeat } from "../../shared/desks.ts";
 import { CODEX_MODELS, FAMILY_TO_MODEL } from "../../shared/types.ts";
 import type {
@@ -686,8 +687,9 @@ describe("agents.update REST (Phase 3d slice 7b)", () => {
     expect(tokens()).toBe(10_000_000);
 
     // Back at the default: nothing stored.
-    expect((await patch({ autoHandoffTokens: 500_000 })).status).toBe(200);
-    expect(tokens() ?? 500_000).toBe(500_000);
+    const standard = AUTO_HANDOFF_DEFAULT_TOKENS;
+    expect((await patch({ autoHandoffTokens: standard })).status).toBe(200);
+    expect(tokens() ?? standard).toBe(standard);
     expect(persisted()).not.toHaveProperty("autoHandoffTokens");
   });
 

@@ -2553,7 +2553,7 @@ const DEMO_LOGS: { agentName: string; entries: DemoLogEntry[] }[] = [
       },
       {
         kind: "system",
-        content: "Handed off automatically at 500k tokens.",
+        content: "Handed off automatically at 250k tokens.",
       },
       fromAgent(
         "Dev Worker 2",

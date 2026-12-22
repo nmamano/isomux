@@ -10,8 +10,8 @@ import { AUTO_HANDOFF_DEFAULT_TOKENS } from "../shared/auto-handoff.ts";
 import type { BackgroundTask, LogEntry } from "../shared/types.ts";
 import type { ManagedAgent, SettingHandoffRequest } from "./internal-types.ts";
 
-// Nil, 2026-10-13 and 2026-10-14: hand off at the agent's token value (500k
-// by default) or at 85% of the window, whichever comes first.
+// Nil, 2026-10-14: hand off at the agent's token value (250k by default) or at
+// 85% of the window, whichever comes first.
 export const AUTO_HANDOFF_MAX_PERCENT = 85;
 // An engine that compacts on its own before that point would compact first and
 // the handoff would never fire, so the trigger sits a margin ahead of the

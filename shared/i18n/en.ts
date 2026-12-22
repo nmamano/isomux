@@ -2360,6 +2360,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "When the context gets full, the agent writes a brief and continues in a fresh session. The chat clears.",
   "dialogs.agent.autoHandoffTokens":
     "Hand off when the context reaches {input}k tokens",
+  "dialogs.agent.autoHandoffTokensHint":
+    "A lower number uses less of your plan.",
   "dialogs.agent.autoHandoffTokensError": "Enter a number from {min} to {max}.",
   "dialogs.agent.permission.ask": "Ask",
   "dialogs.agent.permission.bypassAll": "Bypass all permissions",

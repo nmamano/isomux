@@ -2148,6 +2148,7 @@ export const zh: Catalog = {
   "dialogs.agent.autoHandoffHint":
     "上下文快满时，智能体会写一份简报并在新会话中继续。聊天记录会清空。",
   "dialogs.agent.autoHandoffTokens": "在上下文达到 {input}k 个 token 时交接",
+  "dialogs.agent.autoHandoffTokensHint": "数字越小，消耗的套餐用量越少。",
   "dialogs.agent.autoHandoffTokensError": "请输入 {min} 到 {max} 之间的数字。",
   "dialogs.agent.permission.ask": "询问",
   "dialogs.agent.permission.bypassAll": "跳过所有权限检查",
