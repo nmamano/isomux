@@ -116,6 +116,7 @@ const NEVER_DOMAINS: readonly string[] = [
 const NEVER_HOSTS: readonly string[] = [
   "generativelanguage.googleapis.com",
   "aiplatform.googleapis.com",
+  "integrate.api.nvidia.com",
   "repo.maven.apache.org",
 ];
 const NEVER_PATTERNS: readonly RegExp[] = [
@@ -240,6 +241,7 @@ export const MODEL_KEY_SECRET_NAMES: readonly string[] = [
   "GEMINI_API_KEY",
   "GOOGLE_GENERATIVE_AI_API_KEY",
   "AZURE_API_KEY",
+  "NVIDIA_API_KEY",
 ];
 
 export function isModelKeySecretName(name: string): boolean {

@@ -27,6 +27,7 @@ describe("isNeverListed", () => {
       "aiplatform.googleapis.com",
       "europe-west4-aiplatform.googleapis.com",
       "generativelanguage.googleapis.com",
+      "integrate.api.nvidia.com",
       "bedrock-runtime.us-east-1.amazonaws.com",
       "bedrock.eu-central-1.amazonaws.com",
       "registry.npmjs.org",
@@ -41,6 +42,9 @@ describe("isNeverListed", () => {
     for (const host of [
       "api.github.com",
       "storage.googleapis.com",
+      // NVIDIA's model endpoint only: nvidia.com carries other APIs.
+      "api.nvidia.com",
+      "developer.nvidia.com",
       "s3.us-east-1.amazonaws.com",
       "notopenai.com",
       "openai.com.example.org",

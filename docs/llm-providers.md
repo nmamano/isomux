@@ -59,6 +59,16 @@ GEMINI_API_KEY=...
 
 Gemini 4 Neon needs a paid key. A free key runs only the free-tier models, and Google can use your prompts to improve its products. Google does not let other apps sign in with a Google AI Pro or Ultra plan.
 
+## NVIDIA models in OpenCode
+
+OpenCode agents can use the models that NVIDIA hosts for free. Create a key at [build.nvidia.com](https://build.nvidia.com/settings/api-keys) and add it on the `Integrations` page, `Variables` tab, Personal or Office-wide card:
+
+```text
+NVIDIA_API_KEY=...
+```
+
+NVIDIA verifies a mobile number before it creates a key. The models show in the model picker under Free. Free use is rate limited and is for prototyping. Some models can be slow or unavailable: if one does not answer, pick another.
+
 ## OpenCode on your own model server
 
 OpenCode agents can use a model server that you run, such as Ollama. Add it as a provider in `opencode.json` in the OpenCode config folder (`OPENCODE_CONFIG_DIR`, else `~/.config/opencode`), with the models to show in the model picker:

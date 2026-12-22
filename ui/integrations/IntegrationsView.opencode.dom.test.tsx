@@ -1,6 +1,6 @@
 // OpenCode on the Model providers tab (task a1e5ea01): a section on a par with
-// Claude and Codex. Four rows that are always drawn (free models, paid models
-// and the key, Google Gemini, your own model server); the office's free limit; the key added,
+// Claude and Codex. Rows that are always drawn (free models, paid models
+// and the key, Google Gemini, NVIDIA, your own model server); the office's free limit; the key added,
 // replaced or removed in place as the OPENCODE_API_KEY variable; an owner on
 // another member's card does the same for that member.
 //
@@ -17,6 +17,8 @@ const { IntegrationsFake, EMPTY_CONNECTIONS } =
   await import("../test-support/integrations-fake.ts");
 const { MEMBER, OWNER, card, click, open, pick, type } =
   await import("../test-support/integrations-page-fixture.ts");
+const { translatorFor } = await import("../../shared/i18n/translate.ts");
+const { t } = translatorFor("en");
 afterAll(() => setApiShim(null));
 
 type View = Awaited<ReturnType<typeof open>>;
@@ -46,7 +48,7 @@ const section = (view: View, which: Which) =>
   card(view, which).querySelector<HTMLElement>(
     '[data-provider-block="opencode"]',
   )!;
-type Row = "free" | "paid" | "google" | "own-server";
+type Row = "free" | "paid" | "google" | "nvidia" | "own-server";
 const row = (root: Element, name: Row) =>
   root.querySelector<HTMLElement>(`[data-opencode-row="${name}"]`)!;
 const held = (root: Element) => root.querySelectorAll("[data-reserved]");
@@ -76,10 +78,13 @@ const MODELS_LISTED = [
   // Google's provider, from a Gemini key in the member's variables: its own
   // row, not your own server (task d0e4679b).
   model("google/gemini-fake", "Gemini Fake"),
+  // NVIDIA's provider, from NVIDIA_API_KEY: free (no cost) but not OpenCode's
+  // own free models, so its own row (task 8d8a0e4e).
+  model("nvidia/vendor/nemotron-fake", "nvidia - Nemotron Fake", true),
 ];
 
 describe("the rows", () => {
-  it("draws the four rows while the reads are out, and fills them in place", async () => {
+  it("draws the rows while the reads are out, and fills them in place", async () => {
     const releases = [
       fake.hold(ME),
       fake.hold(MODELS),
@@ -91,7 +96,13 @@ describe("the rows", () => {
     const view = await open();
     for (const which of ["office", "personal"] as const) {
       const root = section(view, which);
-      for (const name of ["free", "paid", "google", "own-server"] as const)
+      for (const name of [
+        "free",
+        "paid",
+        "google",
+        "nvidia",
+        "own-server",
+      ] as const)
         expect({ which, name, drawn: row(root, name) !== null }).toEqual({
           which,
           name,
@@ -110,7 +121,13 @@ describe("the rows", () => {
     });
     for (const which of ["office", "personal"] as const) {
       const root = section(view, which);
-      for (const name of ["free", "paid", "google", "own-server"] as const)
+      for (const name of [
+        "free",
+        "paid",
+        "google",
+        "nvidia",
+        "own-server",
+      ] as const)
         expect(row(root, name)).not.toBeNull();
       expect({ which, held: held(root).length }).toEqual({ which, held: 0 });
       expect(row(root, "paid").getAttribute("data-opencode-key")).toBe("set");
@@ -136,10 +153,14 @@ describe("the rows", () => {
     const bare = { painted: true, bars: true, text: "" };
     for (const which of ["office", "personal"] as const) {
       const root = section(view, which);
-      const rows = (["free", "paid", "google", "own-server"] as const).filter(
-        // The Google and own-server models show on the viewer's card only.
+      const rows = (
+        ["free", "paid", "google", "nvidia", "own-server"] as const
+      ).filter(
+        // The Google, NVIDIA and own-server models show on the viewer's card
+        // only.
         (name) =>
-          which === "personal" || (name !== "own-server" && name !== "google"),
+          which === "personal" ||
+          (name !== "own-server" && name !== "google" && name !== "nvidia"),
       );
       for (const name of rows)
         expect({ which, name, held: looks(row(root, name)) }).toEqual({
@@ -189,12 +210,46 @@ describe("the rows", () => {
       false,
     );
     expect(row(mine, "google").textContent!.includes("Llama 3")).toBe(false);
-    // The office card lists no models.
+    // Task 8d8a0e4e: NVIDIA's free models on the NVIDIA row only, not among
+    // OpenCode's free ones, and no other provider's models on it.
+    expect(row(mine, "nvidia").textContent).toContain("Nemotron Fake");
     expect(
-      row(section(view, "office"), "google").textContent!.includes(
-        "Gemini Fake",
-      ),
-    ).toBe(false);
+      (["free", "google", "own-server"] as const).map((name) => [
+        name,
+        row(mine, name).textContent!.includes("Nemotron Fake"),
+      ]),
+    ).toEqual([
+      ["free", false],
+      ["google", false],
+      ["own-server", false],
+    ]);
+    expect(
+      ["Big Pickle", "Gemini Fake", "Llama 3"].map((label) => [
+        label,
+        row(mine, "nvidia").textContent!.includes(label),
+      ]),
+    ).toEqual([
+      ["Big Pickle", false],
+      ["Gemini Fake", false],
+      ["Llama 3", false],
+    ]);
+    // The office card lists no models, and has no listed line to show: an
+    // empty one would say the office's agents get none.
+    const office = section(view, "office");
+    expect([
+      row(office, "google").textContent!.includes("Gemini Fake"),
+      row(office, "nvidia").textContent!.includes("Nemotron Fake"),
+    ]).toEqual([false, false]);
+    const none = t("integrations.providers.opencode.listedNone");
+    expect(
+      (["google", "nvidia"] as const).map((name) => [
+        name,
+        row(office, name).textContent!.includes(none),
+      ]),
+    ).toEqual([
+      ["google", false],
+      ["nvidia", false],
+    ]);
   });
 
   // Task ef863241: your own model server is a provider set up in OpenCode
@@ -208,16 +263,29 @@ describe("the rows", () => {
       model("openai/gpt-five", "openai - GPT Five", undefined, false),
       model("anthropic/opus", "anthropic - Opus", undefined, false),
       model("lmstudio/qwen", "lmstudio - Qwen"),
-      // House and Google models keep their rows, whatever the origin says.
+      // House, Google and NVIDIA models keep their rows, whatever the origin
+      // says.
       model("opencode/big-pickle", "Big Pickle", true, true),
       model("google/gemini-fake", "Gemini Fake", undefined, true),
+      model(
+        "nvidia/vendor/nemotron-fake",
+        "nvidia - Nemotron Fake",
+        true,
+        true,
+      ),
     ];
     const view = await open();
     const own = row(section(view, "personal"), "own-server").textContent!;
     expect(
-      ["Llama 3", "GPT Five", "Opus", "Qwen", "Big Pickle", "Gemini Fake"].map(
-        (label) => [label, own.includes(label)],
-      ),
+      [
+        "Llama 3",
+        "GPT Five",
+        "Opus",
+        "Qwen",
+        "Big Pickle",
+        "Gemini Fake",
+        "Nemotron Fake",
+      ].map((label) => [label, own.includes(label)]),
     ).toEqual([
       ["Llama 3", true],
       ["GPT Five", false],
@@ -225,6 +293,7 @@ describe("the rows", () => {
       ["Qwen", false],
       ["Big Pickle", false],
       ["Gemini Fake", false],
+      ["Nemotron Fake", false],
     ]);
   });
 
@@ -264,6 +333,17 @@ describe("the rows", () => {
       expect({ which, href: link?.getAttribute("href") ?? null }).toEqual({
         which,
         href: "https://isomux.com/docs/llm-providers#google-models-in-opencode",
+      });
+    }
+  });
+
+  it("links the NVIDIA row to its docs section on both cards", async () => {
+    const view = await open();
+    for (const which of ["office", "personal"] as const) {
+      const link = row(section(view, which), "nvidia").querySelector("a");
+      expect({ which, href: link?.getAttribute("href") ?? null }).toEqual({
+        which,
+        href: "https://isomux.com/docs/llm-providers#nvidia-models-in-opencode",
       });
     }
   });

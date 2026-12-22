@@ -1,6 +1,7 @@
 // OpenCode on the Model providers tab, laid out like the Claude and Codex
 // cards: rows that are always drawn (free models, paid models and the key,
-// Google Gemini, your own model server), their content held while it loads.
+// Google Gemini, NVIDIA, your own model server), their content held while it
+// loads.
 // On another member's card (an owner) it is one row beside Claude and Codex.
 //
 // `keySet`: whether the card's own OPENCODE_API_KEY variable is set, from the
@@ -64,16 +65,19 @@ const OWN_SERVER_DOCS =
   "https://isomux.com/docs/llm-providers#opencode-on-your-own-model-server";
 const GOOGLE_DOCS =
   "https://isomux.com/docs/llm-providers#google-models-in-opencode";
+const NVIDIA_DOCS =
+  "https://isomux.com/docs/llm-providers#nvidia-models-in-opencode";
 
 // OpenCode's house providers: "opencode" (Zen, pay as you go) and
 // "opencode-go" (the Go subscription). Their free models are the "opencode/"
 // ones: Go refuses its "-free" models without a subscription
-// (shared/opencode-model.ts). Google's models have a row of their own. A
+// (shared/opencode-model.ts). Google's and NVIDIA's models have a row each. A
 // server of your own is a provider set up in OpenCode's config; one OpenCode
 // found from an env key (OpenAI, Anthropic, ...) is in no row.
 const isHouse = (id: string) =>
   id.startsWith("opencode/") || id.startsWith("opencode-go/");
 const isGoogle = (id: string) => id.startsWith("google/");
+const isNvidia = (id: string) => id.startsWith("nvidia/");
 
 // Where the viewer's agents get the key, one sentence per source, so a new
 // source fails tsc.
@@ -206,12 +210,16 @@ function OpenCodeCard({
   const googleLabels = models
     .filter((model) => isGoogle(model.id))
     .map((model) => model.label);
+  const nvidiaLabels = models
+    .filter((model) => isNvidia(model.id))
+    .map((model) => model.label);
   const ownLabels = models
     .filter(
       (model) =>
         model.providerFromConfig === true &&
         !isHouse(model.id) &&
-        !isGoogle(model.id),
+        !isGoogle(model.id) &&
+        !isNvidia(model.id),
     )
     .map((model) => model.label);
 
@@ -388,6 +396,24 @@ function OpenCodeCard({
               })}
             </span>
             {!office && (modelsIn ? listedLine(googleLabels) : heldLine)}
+          </>
+        }
+      />
+      <ItemRow
+        data-opencode-row="nvidia"
+        title={t("integrations.providers.opencode.nvidia.title")}
+        detail={
+          <>
+            <span>
+              {rich("integrations.providers.opencode.nvidia.text", {
+                link: (chunk: ReactNode) => (
+                  <a href={NVIDIA_DOCS} target="_blank" rel="noreferrer">
+                    {chunk}
+                  </a>
+                ),
+              })}
+            </span>
+            {!office && (modelsIn ? listedLine(nvidiaLabels) : heldLine)}
           </>
         }
       />

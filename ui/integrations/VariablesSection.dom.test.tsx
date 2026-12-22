@@ -200,8 +200,9 @@ it("flags a key-like name, except the model API keys that belong here", async ()
   expect(await flagged("GH_TOKEN")).toBe(true);
   expect(await flagged("my_password")).toBe(true);
   expect(await flagged("TZ")).toBe(false);
-  // The names the Secrets tab refuses on a secret with an address
-  // (task f51e4ab9): one list for both tabs.
+  // The model key names of never-listed vendors: a secret would put a
+  // placeholder the proxy never swaps on their hosts (task 8d8a0e4e: NVIDIA).
+  expect(await flagged("NVIDIA_API_KEY")).toBe(false);
   expect(MODEL_KEY_SECRET_NAMES).toContain("GROQ_API_KEY");
   for (const name of MODEL_KEY_SECRET_NAMES)
     expect([name, await flagged(name)]).toEqual([name, false]);

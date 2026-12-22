@@ -1981,6 +1981,9 @@ Cosas que puedes hacer por él:
   "integrations.providers.opencode.google.title": "Google Gemini",
   "integrations.providers.opencode.google.text":
     "Añade tu clave de Gemini como la variable GEMINI_API_KEY. <link>Configúrala</link>",
+  "integrations.providers.opencode.nvidia.title": "NVIDIA",
+  "integrations.providers.opencode.nvidia.text":
+    "Modelos gratuitos, con un límite de uso. Añade tu clave de NVIDIA como la variable NVIDIA_API_KEY. <link>Configúrala</link>",
   "integrations.providers.opencode.ownServer.title":
     "Tu propio servidor de modelos",
   "integrations.providers.opencode.ownServer.text":

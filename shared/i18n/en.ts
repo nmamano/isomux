@@ -1933,6 +1933,9 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.providers.opencode.google.title": "Google Gemini",
   "integrations.providers.opencode.google.text":
     "Add your Gemini key as the GEMINI_API_KEY variable. <link>Set it up</link>",
+  "integrations.providers.opencode.nvidia.title": "NVIDIA",
+  "integrations.providers.opencode.nvidia.text":
+    "Free models, with a rate limit. Add your NVIDIA key as the NVIDIA_API_KEY variable. <link>Set it up</link>",
   "integrations.providers.opencode.ownServer.title": "Your own model server",
   "integrations.providers.opencode.ownServer.text":
     "Run models on a server you host, such as Ollama. <link>Set it up</link>",

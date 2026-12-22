@@ -1765,6 +1765,9 @@ export const zh: Catalog = {
   "integrations.providers.opencode.google.title": "Google Gemini",
   "integrations.providers.opencode.google.text":
     "将你的 Gemini 密钥添加为 GEMINI_API_KEY 变量。<link>设置方法</link>",
+  "integrations.providers.opencode.nvidia.title": "NVIDIA",
+  "integrations.providers.opencode.nvidia.text":
+    "免费模型，有速率限制。将你的 NVIDIA 密钥添加为 NVIDIA_API_KEY 变量。<link>设置方法</link>",
   "integrations.providers.opencode.ownServer.title": "你自己的模型服务器",
   "integrations.providers.opencode.ownServer.text":
     "在你自己托管的服务器上运行模型，例如 Ollama。<link>设置方法</link>",
