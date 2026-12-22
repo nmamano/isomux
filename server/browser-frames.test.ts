@@ -1,12 +1,15 @@
 import { test, expect, spyOn } from "bun:test";
-import { errors, type Frame } from "playwright-core";
+import { errors, type Frame, type Locator } from "playwright-core";
 import {
   MissingSelectorError,
   PASSWORD_MASK,
+  probeSelector,
   readBrowserFrames,
   resolveBrowserFrame,
   SCOPED_READ_ATTACH_MS,
+  SELECTOR_PROBE_MS,
   StalledWaitError,
+  UnansweredSelectorError,
   withinDeadline,
 } from "./browser-frames";
 import {
@@ -229,16 +232,63 @@ test("scoped reads select one frame and one locator without child traversal", as
   ).toBe(true);
 });
 
+const never = () => new Promise<number>(() => {});
+
+test("a selector probe says missing only when the page counted no match", async () => {
+  const probe = (count: () => Promise<number>) =>
+    probeSelector({ count } as unknown as Locator, 50);
+  expect({
+    none: await probe(async () => 0),
+    one: await probe(async () => 1),
+    rejected: await probe(async () => {
+      throw new Error("private probe content");
+    }),
+    silent: await probe(never),
+  }).toEqual({
+    none: "missing",
+    one: "answered",
+    rejected: "answered",
+    silent: "unanswered",
+  });
+});
+
 // Task f63edd81: a selector that matches nothing fails after the short
 // attach wait, not at the action deadline. A wait that the deadline cut short
-// stays a deadline timeout.
-test("a scoped selector that never attaches fails as missing only when the attach bound was the binding one", async () => {
-  for (const [deadline, missing] of [
-    [SCOPED_READ_ATTACH_MS + 5000, true],
-    [SCOPED_READ_ATTACH_MS - 1000, false],
-  ] as const) {
+// stays a deadline timeout. Task dcf57ceb: the wait ends the same way on a
+// page that did not answer it, so only a count of 0 says missing.
+for (const [name, deadline, count, outcome] of [
+  ["matches nothing", 8000, async () => 0, "missing"],
+  // Less time left than a whole probe: a page that answers is still asked.
+  [
+    "matches nothing, shortly before the deadline",
+    SCOPED_READ_ATTACH_MS + 300,
+    async () => 0,
+    "missing",
+  ],
+  ["matches after the wait", 8000, async () => 1, "answered"],
+  ["gets no answer", 8000, never, "stalled"],
+  [
+    "gets no answer, shortly before the deadline",
+    SCOPED_READ_ATTACH_MS + 300,
+    never,
+    "stalled",
+  ],
+  [
+    "has less time than the attach wait",
+    SCOPED_READ_ATTACH_MS - 1000,
+    async () => 0,
+    "timeout",
+  ],
+] as const)
+  test(`a scoped selector that never attaches and ${name} ends as ${outcome}`, async () => {
     const waits: number[] = [];
     let reads = 0;
+    // The attach wait takes its whole timeout, on the clock only.
+    let waited = 0;
+    const realNow = Date.now;
+    const clock = spyOn(Date, "now").mockImplementation(
+      () => realNow() + waited,
+    );
     const root = frame("Root");
     const original = root.locator.bind(root);
     root.locator = (selector: string) => {
@@ -246,36 +296,53 @@ test("a scoped selector that never attaches fails as missing only when the attac
       if (selector !== "#gone") return locator;
       return {
         ...locator,
-        first: () => ({
-          waitFor: async ({ timeout }: { timeout: number }) => {
-            waits.push(timeout);
-            throw new errors.TimeoutError("private locator diagnostic");
-          },
-        }),
+        count,
+        first() {
+          return this;
+        },
+        waitFor: async ({ timeout }: { timeout: number }) => {
+          waits.push(timeout);
+          waited += timeout;
+          throw new errors.TimeoutError("private locator diagnostic");
+        },
         innerText: async () => {
           reads++;
           return "";
         },
       } as unknown as ReturnType<Frame["locator"]>;
     };
-    const error = await readBrowserFrames(root, "text", 20_000, deadline, {
-      selector: "#gone",
-    }).catch((e: unknown) => e);
-    expect({
-      deadline,
-      missing: error instanceof MissingSelectorError,
-    }).toEqual({ deadline, missing });
-    if (!missing) expect((error as Error).name).toBe("TimeoutError");
-    expect(waits).toHaveLength(1);
-    expect(waits[0]).toBeLessThanOrEqual(
-      Math.min(SCOPED_READ_ATTACH_MS, deadline),
-    );
-    expect(waits[0]).toBeGreaterThan(
-      Math.min(SCOPED_READ_ATTACH_MS, deadline) - 500,
-    );
-    expect(reads).toBe(0);
-  }
-});
+    try {
+      const started = performance.now();
+      const error = await readBrowserFrames(root, "text", 20_000, deadline, {
+        selector: "#gone",
+      }).catch((e: unknown) => e);
+      const elapsed = performance.now() - started;
+      expect(
+        error instanceof MissingSelectorError
+          ? "missing"
+          : error instanceof UnansweredSelectorError
+            ? error.stalled
+              ? "stalled"
+              : "answered"
+            : (error as Error).name === "TimeoutError"
+              ? "timeout"
+              : error,
+      ).toBe(outcome);
+      expect(waits).toHaveLength(1);
+      expect(waits[0]).toBeLessThanOrEqual(
+        Math.min(SCOPED_READ_ATTACH_MS, deadline),
+      );
+      expect(waits[0]).toBeGreaterThan(
+        Math.min(SCOPED_READ_ATTACH_MS, deadline) - 500,
+      );
+      expect(reads).toBe(0);
+      // The probe ends inside the read's own time.
+      if (count === never && deadline < SCOPED_READ_ATTACH_MS + 1000)
+        expect(elapsed).toBeLessThan(SELECTOR_PROBE_MS - 200);
+    } finally {
+      clock.mockRestore();
+    }
+  });
 
 function editableFrame(
   snapshot: (timeout: number) => string,

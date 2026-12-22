@@ -1314,6 +1314,56 @@ test.skipIf(process.env.ISOMUX_TEST_BROWSER_EXTENSION !== "1")(
   120_000,
 );
 
+// Task dcf57ceb: Playwright's call log is the same for a page that never
+// answered the selector wait and for one with no such element. The actions'
+// own cases are in browser-selector-probe.test.ts; here a real page and a
+// cross-site frame block their main thread past the action's wait.
+test.skipIf(process.env.ISOMUX_TEST_BROWSER_EXTENSION !== "1")(
+  "an action on a page or frame that is too busy to answer does not call its element missing, and passes once the page is free",
+  async () => {
+    const body = `<button id="go" onclick="this.textContent = 'clicked'">Go</button>`;
+    await withOfferedTab(
+      (url) =>
+        url.pathname === "/frame"
+          ? html(`<!doctype html><title>Frame</title>${body}`)
+          : html(
+              `<!doctype html><title>Busy</title>${body}<iframe src="http://localhost:${url.port}/frame"></iframe>`,
+            ),
+      async ({ act, setupPage }) => {
+        const { ok, failed, read } = expectations(act);
+        await setupPage.frameLocator("iframe").locator("#go").waitFor();
+        expect(await read("#go")).toBe("Go");
+        const [main, child] = setupPage.frames();
+        for (const [frame, action] of [
+          [main, { action: "click", selector: "#go" }],
+          [child, { action: "text", selector: "#go", framePath: [0] }],
+        ] as const) {
+          let free = false;
+          const busy = frame
+            .evaluate((ms) => {
+              const end = performance.now() + ms;
+              while (performance.now() < end);
+            }, DEADLINE_MS + 2000)
+            .then(() => (free = true));
+          // A failed check below closes the page first.
+          busy.catch(() => {});
+          await Bun.sleep(200);
+          const result = failed(await act(action));
+          // The page was still busy when the action ended.
+          expect(free).toBe(false);
+          expect(result.code).toBe("action_failed");
+          expect(result.error).toContain(CLICK_REASON.unanswered);
+          await busy;
+          ok(await act(action));
+        }
+        expect(await read("#go")).toBe("clicked");
+      },
+      DEADLINE_MS,
+    );
+  },
+  90_000,
+);
+
 // Task f63edd81: an extension message over the office's size cap refused the
 // whole browser, which then stayed off until the member paired again. The
 // service routes such a message to receiveOversized (its unit tests prove

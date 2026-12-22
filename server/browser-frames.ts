@@ -37,6 +37,35 @@ const CHILD_READ_MS = 1500;
 export const SCOPED_READ_ATTACH_MS = 3000;
 /** A scoped read whose selector matched no element within SCOPED_READ_ATTACH_MS. */
 export class MissingSelectorError extends Error {}
+/** A scoped read whose selector wait ended with no proof that it matches
+ * nothing. stalled: the probe got no answer at all. */
+export class UnansweredSelectorError extends Error {
+  constructor(readonly stalled: boolean) {
+    super("The page did not answer the selector");
+  }
+}
+
+/** The most time one selector probe takes. */
+export const SELECTOR_PROBE_MS = 1000;
+/** missing: the page answered that nothing matches. answered: something
+ * matches, or the count failed. unanswered: no answer in time. */
+export type SelectorProbe = "missing" | "answered" | "unanswered";
+/** Asks the page once whether the selector matches nothing: the call log of a
+ * wait that timed out is the same for a page that never answered it. Never
+ * rejects. */
+export async function probeSelector(
+  locator: Locator,
+  ms: number,
+): Promise<SelectorProbe> {
+  try {
+    // count() has no timeout of its own.
+    return (await withinDeadline(locator.count(), ms)) === 0
+      ? "missing"
+      : "answered";
+  } catch (error) {
+    return error instanceof StalledWaitError ? "unanswered" : "answered";
+  }
+}
 
 // The marker names the class of failure only: an error message can carry
 // page content.
@@ -131,8 +160,15 @@ export async function readBrowserFrames(
             error instanceof Error &&
             error.name === "TimeoutError" &&
             left > SCOPED_READ_ATTACH_MS
-          )
+          ) {
+            const probe = await probeSelector(
+              body,
+              Math.min(SELECTOR_PROBE_MS, deadline - Date.now()),
+            );
+            if (probe !== "missing")
+              throw new UnansweredSelectorError(probe === "unanswered");
             throw new MissingSelectorError("No element matches the selector");
+          }
           throw error;
         }
       }

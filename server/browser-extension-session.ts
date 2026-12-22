@@ -30,6 +30,7 @@ import type {
   Dialog,
   JSHandle,
   Frame,
+  Locator,
   Page,
   Request,
   Response,
@@ -37,8 +38,11 @@ import type {
 import {
   readBrowserFrames,
   MissingSelectorError,
+  probeSelector,
   resolveBrowserFrame,
+  SELECTOR_PROBE_MS,
   StalledWaitError,
+  UnansweredSelectorError,
   withinDeadline,
 } from "./browser-frames";
 import { findOpenChallenge } from "./browser-challenge";
@@ -55,6 +59,7 @@ import {
   CHECK_REASON,
   CLICK_REASON,
   EMULATED_VIEWPORT,
+  PAGE_UNANSWERED_ADVICE,
   SELECT_REASON,
   checkHitTarget,
   checkNotPerformedReason,
@@ -193,7 +198,7 @@ const FILL_SETTLE_MS = 300;
 // Page.navigate instead: Chrome held the script, or the page cancelled the
 // navigation.
 const IN_PAGE_START_MS = 1000;
-const PAGE_UNANSWERED_ERROR = `The page did not answer within ${PAGE_ANSWER_MS / 1000} s. Control remains on. It may still be loading: try once more. If it fails again, use another tab.`;
+const PAGE_UNANSWERED_ERROR = `The page did not answer within ${PAGE_ANSWER_MS / 1000} s. ${PAGE_UNANSWERED_ADVICE}.`;
 class PageUnansweredError extends Error {}
 // A goto that navigations in the tab replaced on its tries (task 05f10c78).
 const NAVIGATION_REPLACED_ERROR =
@@ -212,6 +217,7 @@ const DOWNLOAD_INCOMPLETE_ERROR =
 const UPLOAD_INCOMPLETE_ERROR =
   "The file did not arrive whole in the browser. The input did not change.";
 export const MISSING_SELECTOR_ERROR = `The page was not read: ${CLICK_REASON.missing}.`;
+const UNANSWERED_SELECTOR_ERROR = `The page was not read: ${CLICK_REASON.unanswered}.`;
 // A command whose answer from Chrome was over EXTENSION_MAX_BYTES.
 export const ANSWER_TOO_LARGE_ERROR = `The page's answer was over ${EXTENSION_MAX_BYTES / 1024 / 1024} MiB, too large to send. Control remains on. Read a smaller part of the page.`;
 // The first line of an error, sorted into a class for the log. The message
@@ -1306,6 +1312,9 @@ export class ExtensionBrowserSessions {
     let stopLoadWatch: (() => void) | undefined;
     let transport: ReturnType<typeof browserExtensionTransport> | undefined;
     let timedOut = false;
+    // The selector probe got no answer with no command in flight: the client
+    // waits for a script context that will not come. respond() retires it.
+    let clientStuck = false;
     let debuggerDetached = false;
     const detachedResult = () =>
       failure(
@@ -1486,6 +1495,19 @@ export class ExtensionBrowserSessions {
         } finally {
           watch.dispose();
         }
+      };
+      // A page that never answered the wait for the selector leaves the same
+      // call log as one with no match: only the page's own count says that
+      // nothing matches.
+      const confirmMissing = async (reason: string, target: Locator) => {
+        if (reason !== CLICK_REASON.missing) return reason;
+        const probe = await probeSelector(
+          target,
+          Math.min(SELECTOR_PROBE_MS, deadline - performance.now()),
+        );
+        if (probe === "missing") return reason;
+        clientStuck = probe === "unanswered" && !connection.pendingCount(grant);
+        return CLICK_REASON.unanswered;
       };
       const inputBudget = () => Math.max(1, deadline - performance.now());
       // Playwright's own timeout for a wait that may not send input, so that
@@ -1671,7 +1693,10 @@ export class ExtensionBrowserSessions {
               diagnostic("click_not_performed");
               return notPerformed(
                 "click",
-                clickNotPerformedReason(error.message),
+                await confirmMissing(
+                  clickNotPerformedReason(error.message),
+                  element ?? page.locator(params.selector!),
+                ),
               );
             }
             throw error;
@@ -1691,7 +1716,10 @@ export class ExtensionBrowserSessions {
             });
           } catch (error) {
             if (error instanceof Error && error.name === "TimeoutError")
-              return notPerformed("select", SELECT_REASON.missing);
+              return notPerformed(
+                "select",
+                await confirmMissing(SELECT_REASON.missing, select),
+              );
             throw error;
           }
           if (!enabled) return notPerformed("select", SELECT_REASON.disabled);
@@ -1738,7 +1766,10 @@ export class ExtensionBrowserSessions {
             enabled = await control.isEnabled({ timeout: checkBudget() });
           } catch (error) {
             if (error instanceof Error && error.name === "TimeoutError")
-              return notChecked(wanted, CHECK_REASON.missing);
+              return notChecked(
+                wanted,
+                await confirmMissing(CHECK_REASON.missing, control),
+              );
             throw error;
           }
           // force skips Playwright's own enabled check.
@@ -1960,7 +1991,7 @@ export class ExtensionBrowserSessions {
                 : undefined;
             if (reason === undefined) throw error;
             diagnostic("fill_not_performed");
-            return notPerformed("fill", reason);
+            return notPerformed("fill", await confirmMissing(reason, field));
           }
           break;
         }
@@ -2072,7 +2103,10 @@ export class ExtensionBrowserSessions {
               diagnostic("press_not_performed");
               return notPerformed(
                 "press",
-                pressNotPerformedReason(error.message),
+                await confirmMissing(
+                  pressNotPerformedReason(error.message),
+                  element ?? page.locator(params.selector!),
+                ),
               );
             }
             throw error;
@@ -2344,6 +2378,8 @@ export class ExtensionBrowserSessions {
         if (debuggerDetached) return valid() ? detachedResult() : ended();
         if (!result.ok && result.code === "action_timeout")
           return await settleTimeout(timeoutWinner);
+        if (clientStuck && valid())
+          this.retire(key, connection, grant, "page_unanswered");
         return result;
       } catch (error) {
         if (!valid()) return ended();
@@ -2356,6 +2392,11 @@ export class ExtensionBrowserSessions {
         }
         if (error instanceof MissingSelectorError)
           return failure("action_failed", MISSING_SELECTOR_ERROR);
+        if (error instanceof UnansweredSelectorError) {
+          if (error.stalled && !connection.pendingCount(grant))
+            this.retire(key, connection, grant, "page_unanswered");
+          return failure("action_failed", UNANSWERED_SELECTOR_ERROR);
+        }
         if (error instanceof NavigationReplacedError) {
           console.info(
             "[browser-extension] " +

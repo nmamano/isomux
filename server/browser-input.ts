@@ -3,6 +3,10 @@ import type { Frame, Locator, Page, Request } from "playwright-core";
 // A navigation that a click starts shows as a request within this window.
 const SETTLE_QUIET_MS = 300;
 
+// What an agent does about a page that did not answer.
+export const PAGE_UNANSWERED_ADVICE =
+  "Control remains on. It may still be loading: try once more. If it fails again, use another tab";
+
 // The call log of a timed-out Playwright click names the last actionability
 // state it saw. Only these fixed strings leave this module; the log never does.
 export const CLICK_REASON = {
@@ -13,6 +17,7 @@ export const CLICK_REASON = {
   outside: "the element is outside the viewport",
   inert: "the element is inert",
   missing: "no element matches the selector",
+  unanswered: `the page did not answer in time. ${PAGE_UNANSWERED_ADVICE}`,
   unknown: "the element did not become clickable before the deadline",
 } as const;
 const CLICK_LOG: [RegExp, string][] = [
