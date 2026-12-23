@@ -431,11 +431,17 @@ export async function readTakenOsUserNames(
 // a restart forgets it, and the page then shows the records only.
 interface Attempt {
   action: "enable" | "disable";
-  stage: "running" | "prepared" | "failed";
+  // warned: a Run whose command succeeded and printed warnings.
+  stage: "running" | "prepared" | "failed" | "warned";
   at: number;
   message?: string;
+  warnings?: string[];
 }
 const attempts = new Map<string, Attempt>();
+// The members whose command runs from the page's Run. The office sees that
+// command end, so its attempt stays "running" until then: the command goes
+// on after its last verb, and the page reads the state only while it runs.
+const runs = new Set<string>();
 
 export function noteMemberUserAttempt(
   userId: string,
@@ -452,6 +458,48 @@ export function noteMemberUserAttempt(
   });
 }
 
+// A Run whose command succeeded, with the warnings it printed.
+export function noteMemberUserWarnings(
+  userId: string,
+  action: Attempt["action"],
+  warnings: string[],
+  now: number = Date.now(),
+): void {
+  attempts.set(userId, { action, stage: "warned", at: now, warnings });
+}
+
+// The start of a Run, and its end: after it, the caller notes or clears the
+// attempt.
+export function beginMemberUserRun(
+  userId: string,
+  action: Attempt["action"],
+  now: number = Date.now(),
+): void {
+  runs.add(userId);
+  noteMemberUserAttempt(userId, action, "running", undefined, now);
+}
+
+export function endMemberUserRun(userId: string): void {
+  runs.delete(userId);
+}
+
+// A verb of the root command that did its part. The end of a command in a
+// terminal is not seen, so there its last verb ends the attempt.
+export function memberUserVerbDone(
+  userId: string,
+  verb: "prepare" | "go-on" | "disable",
+): void {
+  if (runs.has(userId))
+    noteMemberUserAttempt(
+      userId,
+      verb === "disable" ? "disable" : "enable",
+      "running",
+    );
+  else if (verb === "prepare")
+    noteMemberUserAttempt(userId, "enable", "prepared");
+  else attempts.delete(userId);
+}
+
 // The stage of what the root command last did for a member, if anything.
 export function memberUserAttemptStage(
   userId: string,
@@ -466,6 +514,7 @@ export function clearMemberUserAttempt(userId: string): void {
 // Tests.
 export function resetMemberUserAttempts(): void {
   attempts.clear();
+  runs.clear();
 }
 
 function attemptWire(
@@ -480,6 +529,8 @@ function attemptWire(
       status: "failed",
       ...(attempt.message ? { message: attempt.message } : {}),
     };
+  if (attempt.stage === "warned")
+    return { ...base, status: "warned", warnings: attempt.warnings ?? [] };
   if (attempt.stage === "prepared" && now - attempt.at > PREPARED_STALE_MS)
     return { ...base, status: "stopped" };
   return { ...base, status: "running" };

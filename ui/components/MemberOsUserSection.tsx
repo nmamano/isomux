@@ -35,7 +35,8 @@ import { failureCheckId, type CheckId } from "../../shared/trusted-checks.ts";
 // Task 77b253f0: while a command runs or the files move, one status row
 // shows alone: no state line, commands or picker. Otherwise the state line,
 // with a failure row under it after a failed or stopped command; a long
-// failure shows its first reason and folds the rest.
+// failure shows its first reason and folds the rest. A Run that succeeded
+// with warnings (task 1c868335) shows them in the same place.
 //
 // The page reads the state again every 3 s while it can still change: while
 // the command runs, and after a Copy until the state changes. It stops on
@@ -304,6 +305,10 @@ export function MemberOsUserSection({
     (view.attempt?.status === "failed" || view.attempt?.status === "stopped")
       ? view.attempt
       : null;
+  const warnings =
+    !transition && view.attempt?.status === "warned"
+      ? (view.attempt.warnings ?? [])
+      : [];
 
   return (
     <div data-testid="member-os-user">
@@ -331,6 +336,7 @@ export function MemberOsUserSection({
         </p>
       )}
       {failed && <FailureRow attempt={failed} />}
+      {warnings.length > 0 && <WarningRow warnings={warnings} />}
       {rootWarning && (
         <p
           data-testid="member-os-user-root-capable"
@@ -691,17 +697,37 @@ function disableHintFor(
   );
 }
 
+const GOING_ON = {
+  color: "var(--text-muted)",
+  border: "var(--border)",
+  dot: "var(--accent)",
+};
+const STATUS_COLORS = {
+  running: GOING_ON,
+  waiting: GOING_ON,
+  failed: {
+    color: "var(--red-text)",
+    border: "var(--red-text)",
+    dot: "var(--red-text)",
+  },
+  warning: {
+    color: "var(--orange-text)",
+    border: "var(--orange-border)",
+    dot: "var(--orange)",
+  },
+};
+
 // A status row: a dot (pulsing while it runs) and the line.
 function StatusRow({
   kind,
   text,
   children,
 }: {
-  kind: "running" | "waiting" | "failed";
+  kind: "running" | "waiting" | "failed" | "warning";
   text: string;
   children?: ReactNode;
 }) {
-  const color = kind === "failed" ? "var(--red-text)" : "var(--text-muted)";
+  const { color, border, dot } = STATUS_COLORS[kind];
   return (
     <div
       data-testid="member-os-user-status"
@@ -711,7 +737,7 @@ function StatusRow({
         margin: "6px 0",
         padding: "6px 10px",
         borderRadius: 6,
-        border: `1px solid ${kind === "failed" ? "var(--red-text)" : "var(--border)"}`,
+        border: `1px solid ${border}`,
         background: "var(--bg-base)",
         fontSize: 13,
         color,
@@ -721,13 +747,15 @@ function StatusRow({
         <span
           aria-hidden
           className="os-user-status-dot"
-          data-pulse={kind === "failed" ? undefined : "true"}
+          data-pulse={
+            kind === "running" || kind === "waiting" ? "true" : undefined
+          }
           style={{
             flex: "none",
             width: 8,
             height: 8,
             borderRadius: "50%",
-            background: kind === "failed" ? "var(--red-text)" : "var(--accent)",
+            background: dot,
           }}
         />
         <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>{text}</span>
@@ -789,6 +817,40 @@ export function FailureRow({
           </div>
         </details>
       )}
+    </StatusRow>
+  );
+}
+
+// The warnings of a Run that succeeded. All of them in the open, not under
+// Details as a raw error is: the one that says that the member's processes
+// still run can be any of them, and folded it is hidden from the owner.
+function WarningRow({ warnings }: { warnings: string[] }) {
+  const { tn } = useI18n();
+  return (
+    <StatusRow
+      kind="warning"
+      text={tn("settings.osUser.warned", warnings.length)}
+    >
+      <div
+        style={{
+          display: "flex",
+          flexDirection: "column",
+          gap: 6,
+          marginTop: 4,
+          marginLeft: 16,
+          maxHeight: 200,
+          overflow: "auto",
+          overflowWrap: "anywhere",
+          fontSize: 12,
+          color: "var(--text-primary)",
+        }}
+      >
+        {warnings.map((warning, i) => (
+          <div key={i} data-testid="member-os-user-warning">
+            {warning}
+          </div>
+        ))}
+      </div>
     </StatusRow>
   );
 }

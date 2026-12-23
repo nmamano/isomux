@@ -55,9 +55,11 @@ import {
 import { memberSharePath } from "./member-runtime.ts";
 import { createMember, deleteUserById, getUserByName } from "./users.ts";
 import {
+  beginMemberUserRun,
   memberOsUserView,
   memberUserSupport,
   noteMemberUserAttempt,
+  PREPARED_STALE_MS,
   resetMemberUserAttempts,
 } from "./member-os-user-view.ts";
 
@@ -1149,6 +1151,40 @@ describe("what the owner's page hears", () => {
     expect(attemptOf(alice)).toBeUndefined();
   });
 
+  // Task 1c868335: the page reads the state again only while the attempt
+  // runs, and the root command goes on after its last verb.
+  it("a verb that succeeds in the page's Run leaves the attempt running; in a terminal the last verb ends it", async () => {
+    for (const inRun of [true, false]) {
+      resetMemberUserAttempts();
+      const alice = member("Alice");
+      deps();
+      const seen: Record<string, string | undefined> = {};
+      const step = async (verb: string, body: Record<string, unknown>) => {
+        const answer = await call(verb, { member: alice, ...body });
+        expect([verb, answer.body.ok]).toEqual([verb, true]);
+        seen[verb] = memberOsUserView(
+          { id: alice, role: "member" },
+          {
+            support: { ok: false, reason: "no_system_install" },
+            now: Date.now() + 2 * PREPARED_STALE_MS,
+          },
+        ).attempt?.status;
+      };
+      const osUser = { osUser: "isomux-alice", uid: MEMBER_UID };
+      if (inRun) beginMemberUserRun(alice, "enable");
+      await step("prepare", osUser);
+      await step("go-on", osUser);
+      if (inRun) beginMemberUserRun(alice, "disable");
+      await step("disable", { keepFiles: true });
+      expect({ inRun, seen }).toEqual({
+        inRun,
+        seen: inRun
+          ? { prepare: "running", "go-on": "running", disable: "running" }
+          : { prepare: "stopped", "go-on": undefined, disable: undefined },
+      });
+    }
+  });
+
   it("a go-on that fails shows the office's reason", async () => {
     const alice = member("Alice");
     deps({ answers: [false] });
@@ -1437,6 +1473,46 @@ describe("go-on of a member who came with an office move", () => {
     // D2: the outcome answered; nothing ran again for it.
     expect(places.length).toBe(1);
     expect(steps.filter((s) => s === "hold").length).toBe(1);
+  });
+
+  // Task 1c868335: the root command prints its prefix once per warning, and
+  // the page takes the lines that have it.
+  it("answers each warning as one line", async () => {
+    const alice = member("Alice");
+    movedInRecord(alice);
+    movedDeps(alice, {
+      restoreUnits: async () => [
+        "a.service: Job for a.service failed.\n  See systemctl status\r\nfor details.",
+        "b.service: no such unit here",
+      ],
+    });
+    await goOn(alice);
+    await until("the place started", () => places.length === 1);
+    finishPlace();
+    await until("the job ended", () => !memberPlaceRunning(alice));
+    expect((await goOn(alice)).body.warnings).toEqual([
+      "a.service: Job for a.service failed. See systemctl status for details.",
+      "b.service: no such unit here",
+    ]);
+  });
+
+  it("reads running through the place job in the page's Run", async () => {
+    const alice = member("Alice");
+    movedInRecord(alice);
+    movedDeps(alice);
+    beginMemberUserRun(alice, "enable");
+    const status = () =>
+      memberOsUserView(
+        { id: alice, role: "member" },
+        { support: { ok: false, reason: "no_system_install" } },
+      ).attempt?.status;
+    expect((await goOn(alice)).body.running).toBe(true);
+    expect(status()).toBe("running");
+    await until("the place started", () => places.length === 1);
+    expect((await goOn(alice)).body.running).toBe(true);
+    expect(status()).toBe("running");
+    finishPlace();
+    await until("the job ended", () => !memberPlaceRunning(alice));
   });
 
   it("on failure keeps movedIn and the new uid, answers the failure with kept once, and the go-on after that starts a new job", async () => {

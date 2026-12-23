@@ -611,6 +611,8 @@ Cosas que puedes hacer por él:
     "El comando se detuvo antes de terminar. Ejecútalo de nuevo.",
   "settings.osUser.failedWith": "El comando falló: {message}",
   "settings.osUser.failed": "El comando falló.",
+  "settings.osUser.warned.one": "El comando terminó con una advertencia:",
+  "settings.osUser.warned.other": "El comando terminó con advertencias:",
   "settings.osUser.failedDetails": "Detalles",
   "settings.osUser.check.write":
     "El comando falló: su usuario del sistema podría cambiar los archivos de la oficina.",

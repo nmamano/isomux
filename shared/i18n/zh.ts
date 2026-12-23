@@ -568,6 +568,8 @@ export const zh: Catalog = {
   "settings.osUser.stopped": "命令在完成前停止了。请再运行一次。",
   "settings.osUser.failedWith": "命令失败：{message}",
   "settings.osUser.failed": "命令失败。",
+  "settings.osUser.warned.one": "命令已完成，但有警告：",
+  "settings.osUser.warned.other": "命令已完成，但有警告：",
   "settings.osUser.failedDetails": "详细信息",
   "settings.osUser.check.write": "命令失败：其系统用户可以更改办公室的文件。",
   "settings.osUser.check.owner":

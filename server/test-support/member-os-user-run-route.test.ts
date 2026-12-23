@@ -10,6 +10,8 @@
 // - a wrong password answers with sudo's line and the tries left;
 // - the end of a failed run shows the command's own output, never sudo's
 //   prompt (a PAM prompt in place of -p included);
+// - the end of a run that succeeded shows the command's warnings (task
+//   1c868335);
 // - the password is in no answer and no file under the state root.
 // The stand-in sudo runs a script of this file in place of the root command,
 // so no case runs the host's installed command (/usr/local/sbin).
@@ -38,9 +40,11 @@ const sudo = createFakeSudo();
 sudo.setPassword(PASSWORD);
 
 let server: TestServer | null = null;
+const failingCommand = () =>
+  sudo.setCommand(`printf '%s\\n' '${STAND_IN_LINE}' >&2; exit 1`);
 beforeAll(() => {
   setMemberUserAdminDeps({ support: { ok: true, shape: "installer" } });
-  sudo.setCommand(`printf '%s\\n' '${STAND_IN_LINE}' >&2; exit 1`);
+  failingCommand();
 });
 afterEach(async () => {
   await server?.stop();
@@ -48,6 +52,7 @@ afterEach(async () => {
   resetRunModeCache();
   resetMemberUserAttempts();
   sudo.setPamPrompt(null);
+  failingCommand();
 });
 afterAll(() => {
   setMemberUserAdminDeps(null);
@@ -260,6 +265,38 @@ describe("POST /api/users/:username/os-user/run", () => {
           in: false,
         });
     }
+  });
+
+  it("ends a run that succeeded with the command's warnings", async () => {
+    const o = await office();
+    // The warning is the first text after the runner's start marker.
+    sudo.setCommand(
+      "echo 'isomux-member-user: a process is still running' >&2; echo 'Mia is off.'",
+    );
+    const ran = await call(
+      o.srv,
+      "POST",
+      runPath("Mia"),
+      o.callers.ownerSession,
+      { action: "disable", password: PASSWORD },
+    );
+    expect(ran.status).toBe(202);
+    const read = async () =>
+      (
+        (await call(o.srv, "GET", viewPath("Mia"), o.callers.ownerSession))
+          .body as unknown as MemberOsUserWire
+      ).attempt;
+    let attempt = await read();
+    for (let i = 0; i < 60 && attempt?.status === "running"; i++) {
+      await Bun.sleep(50);
+      attempt = await read();
+    }
+    expect(attempt).toEqual({
+      action: "disable",
+      status: "warned",
+      at: expect.any(Number),
+      warnings: ["a process is still running"],
+    });
   });
 
   it("keeps the password out of every answer and every file under the state root", async () => {

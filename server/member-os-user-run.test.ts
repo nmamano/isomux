@@ -13,7 +13,10 @@
 //   held; a run that starts clears the count;
 // - the end: exit 0 clears the attempt; another end fails it with the
 //   output's tail (at most 500 characters), unless the root command's verb
-//   failed it after the start, whose message is more exact.
+//   failed it after the start, whose message is more exact;
+// - exit 0 with warnings (the lines with the command's own prefix) keeps
+//   them for the page, and a verb that succeeds does not end the attempt
+//   while the run goes on (task 1c868335).
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -29,7 +32,9 @@ import {
 import {
   MEMBER_USER_COMMAND_PATH,
   memberOsUserView,
+  memberUserVerbDone,
   noteMemberUserAttempt,
+  PREPARED_STALE_MS,
   resetMemberUserAttempts,
   type MemberUserSupport,
 } from "./member-os-user-view.ts";
@@ -522,6 +527,96 @@ describe("the end of a run", () => {
     await flush();
     expect(attemptOf(MIA)?.status).toBe("failed");
     expect(attemptOf(BO)?.status).toBe("running");
+  });
+
+  it("keeps the warnings of a command that succeeded, all and in order, until the next run", async () => {
+    const run = createMemberOsUserRun(deps());
+    for (const action of ["enable", "disable"] as const) {
+      await run.run(MIA, { ...right, action });
+      starts.at(-1)!.end({
+        exitCode: 0,
+        output: [
+          // The output is a tail: its first line can be cut.
+          "ot add 0a1b2c3d to the list",
+          "isomux-member-user: tunnel.service: no such unit here",
+          "Created symlink /etc/systemd/system/x -> /lib/systemd/system/x.",
+          "isomux-member-user: cannot restore their units: exit 1\r",
+          "isomux-member-user: some processes of isomux-mia are still running",
+          "Mia runs as the office's user again; isomux-mia is locked.",
+          "",
+        ].join("\n"),
+      });
+      await flush();
+      expect(attemptOf(MIA)).toEqual({
+        action,
+        status: "warned",
+        at: clock,
+        warnings: [
+          "tunnel.service: no such unit here",
+          "cannot restore their units: exit 1",
+          "some processes of isomux-mia are still running",
+        ],
+      });
+    }
+    // The next run takes its place, and lines that are no warning leave none.
+    await run.run(MIA, right);
+    expect(attemptOf(MIA)).toEqual({
+      action: "enable",
+      status: "running",
+      at: clock,
+    });
+    starts.at(-1)!.end({
+      exitCode: 0,
+      output: "Created symlink x -> y.\nisomux-member-user: \nMia is on.\n",
+    });
+    await flush();
+    expect(attemptOf(MIA)).toBeUndefined();
+  });
+
+  it("reads running to the end of the command, whatever verb succeeds before, and holds no verb after the end", async () => {
+    const later = (user: typeof MIA) =>
+      memberOsUserView(user, {
+        support: INSTALLER,
+        now: Date.now() + 2 * PREPARED_STALE_MS,
+      }).attempt?.status;
+    const ends: [string, Partial<SudoRunResult>, boolean][] = [
+      ["success", { exitCode: 0 }, false],
+      [
+        "warned",
+        { exitCode: 0, output: "isomux-member-user: a warning\n" },
+        false,
+      ],
+      ["failure", { exitCode: 1 }, false],
+      ["time limit with a place job", { exitCode: null, timedOut: true }, true],
+    ];
+    for (const [end, result, placing] of ends) {
+      resetMemberUserAttempts();
+      const run = createMemberOsUserRun(deps({ placeRunning: () => placing }));
+      await run.run(MIA, right);
+      for (const verb of ["prepare", "go-on", "disable"] as const) {
+        memberUserVerbDone(MIA.id, verb);
+        expect({ end, verb, status: later(MIA) }).toEqual({
+          end,
+          verb,
+          status: "running",
+        });
+      }
+      // Another member's command in a terminal is not held.
+      noteMemberUserAttempt(BO.id, "enable", "running");
+      memberUserVerbDone(BO.id, "go-on");
+      expect({ end, bo: attemptOf(BO) }).toEqual({ end, bo: undefined });
+
+      starts.at(-1)!.end(result);
+      await flush();
+      expect({ end, running: later(MIA) === "running" }).toEqual({
+        end,
+        running: false,
+      });
+      // A command in a terminal after the run: its verbs end the attempt.
+      noteMemberUserAttempt(MIA.id, "disable", "running");
+      memberUserVerbDone(MIA.id, "disable");
+      expect({ end, after: attemptOf(MIA) }).toEqual({ end, after: undefined });
+    }
   });
 });
 

@@ -16,6 +16,9 @@ import {
   MEMBER_USER_COMMAND_PATH,
   memberUserAttemptStage,
   noteMemberUserAttempt,
+  noteMemberUserWarnings,
+  beginMemberUserRun,
+  endMemberUserRun,
   clearMemberUserAttempt,
   type MemberUserSupport,
 } from "./member-os-user-view.ts";
@@ -136,6 +139,18 @@ export function outputTail(output: string): string {
   ).replace(/^\s+/, "");
 }
 
+// The warnings of a command that succeeded: the lines with its own prefix
+// (deploy/isomux-member-user.sh). The output is the sudo runner's tail, so a
+// very long list can lose its first ones.
+const WARNING_PREFIX = "isomux-member-user: ";
+export function outputWarnings(output: string): string[] {
+  return output
+    .split(/\r?\n/)
+    .filter((line) => line.startsWith(WARNING_PREFIX))
+    .map((line) => line.slice(WARNING_PREFIX.length).trim())
+    .filter((warning) => warning !== "");
+}
+
 const refuse = (
   status: 400 | 409 | 422 | 429 | 500,
   code: string,
@@ -188,17 +203,22 @@ export function createMemberOsUserRun(
     return runMode(support, deps.hosted(), await cachedProbe(deps));
   };
 
-  // The end: exit 0 clears what the verbs left; another end fails the
-  // attempt with the output's tail, unless a verb failed it after the start
-  // (the start wrote "running", so a "failed" now is the verb's).
+  // The end: exit 0 clears the attempt, or keeps the command's warnings for
+  // the page; another end fails the attempt with the output's tail, unless a
+  // verb failed it after the start (the start wrote "running", so a "failed"
+  // now is the verb's).
   const settle = (
     id: string,
     action: "enable" | "disable",
     result: SudoRunResult | null,
   ) => {
     busy.delete(id);
+    endMemberUserRun(id);
     if (result && result.exitCode === 0 && !result.timedOut) {
-      clearMemberUserAttempt(id);
+      const warnings = outputWarnings(result.output);
+      if (warnings.length > 0)
+        noteMemberUserWarnings(id, action, warnings, deps.now());
+      else clearMemberUserAttempt(id);
       return;
     }
     // Slice 5c-3: the time limit cut the command while the office still
@@ -295,7 +315,7 @@ export function createMemberOsUserRun(
         }
         started = true;
         wrong.delete(id);
-        noteMemberUserAttempt(id, action, "running", undefined, deps.now());
+        beginMemberUserRun(id, action, deps.now());
         start.done.then(
           (result) => finish(id, action, result),
           () => finish(id, action, null),

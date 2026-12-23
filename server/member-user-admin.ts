@@ -62,7 +62,7 @@ import { readAgentIdentity } from "./split/start.ts";
 import { getUserById, getUserByName } from "./users.ts";
 import type { MemberUserUnsupported } from "../shared/contract-shapes.ts";
 import {
-  clearMemberUserAttempt,
+  memberUserVerbDone,
   MEMBER_USER_COMMAND_PATH,
   freeOsUserName,
   memberOsUserName,
@@ -430,9 +430,7 @@ async function handleAdmin(pathname: string, body: unknown): Promise<Response> {
         "failed",
         answer.message ?? answer.reason,
       );
-    else if (verb === "prepare")
-      noteMemberUserAttempt(user.id, action, "prepared");
-    else clearMemberUserAttempt(user.id);
+    else memberUserVerbDone(user.id, verb as "prepare" | "go-on" | "disable");
   } catch {
     noteMemberUserAttempt(user.id, action, "failed");
   }
@@ -606,7 +604,13 @@ async function handleVerb(pathname: string, body: unknown): Promise<Response> {
   if (outcome) {
     placeOutcomes.delete(user.id);
     if ("ready" in outcome)
-      return json(200, { ok: true, ready: true, warnings: outcome.warnings });
+      return json(200, {
+        ok: true,
+        ready: true,
+        // One line each: the root command prints its prefix once per warning,
+        // and the page's Run takes the lines that have it.
+        warnings: outcome.warnings.map((w) => w.replace(/\s*[\r\n]\s*/g, " ")),
+      });
     if ("failed" in outcome)
       return json(200, {
         ok: false,

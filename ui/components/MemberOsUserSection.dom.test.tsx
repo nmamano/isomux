@@ -18,6 +18,8 @@
 //   command hint or picker (a wait keeps the commands to copy again). A
 //   failure shows under the state line: a short reason, the full message
 //   folded in a closed <details>;
+// - a Run that succeeded with warnings (task 1c868335) shows every warning
+//   under the state line, none folded, and is a final state;
 // - a trusted-check failure (task caa5ca07) shows a plain sentence for the
 //   first reason's check family instead of that raw reason, with every raw
 //   reason folded in a closed <details>, even a single one; a reason that
@@ -1276,6 +1278,40 @@ it("clips one long reason, cuts at the first line, and never splits a character"
         message.split("\n")[1] ?? message,
       ),
     }).toEqual({ name, full: true });
+    m.rendered.unmount();
+  }
+});
+
+it("a run that ends with warnings shows each one under the state line, none folded, and is read no more", async () => {
+  jest.useFakeTimers();
+  const long = `cannot restore their units: ${"x".repeat(600)}`;
+  const last = "some processes of isomux-mia are still running";
+  for (const warnings of [[last], [long, "a; b", last]]) {
+    reads = 0;
+    answers = [
+      view({ attempt: { action: "disable", status: "running", at: 1 } }),
+      view({
+        attempt: { action: "disable", status: "warned", at: 2, warnings },
+      }),
+    ];
+    const m = await mount();
+    expect(statusKinds(m)).toEqual(["running"]);
+    expect(all(m, "member-os-user-warning").length).toBe(0);
+    await advance(OS_USER_POLL_MS);
+    expect(reads).toBe(2);
+    expect(statusKinds(m)).toEqual(["warning"]);
+    expect(m.q("member-os-user-state")?.dataset.state).toBe("off");
+    const lines = all(m, "member-os-user-warning");
+    expect(lines.map((el) => el.textContent)).toEqual(warnings);
+    expect(lines.filter((el) => el.closest("details")).length).toBe(0);
+    // The row says more than the lines alone: its title.
+    expect(m.q("member-os-user-status")!.textContent!.length).toBeGreaterThan(
+      warnings.join("").length,
+    );
+    // The owner can run the next command.
+    expect(commandLines(m)).toEqual([COMMANDS.enable]);
+    await advance(OS_USER_POLL_MS * 5);
+    expect(reads).toBe(2);
     m.rendered.unmount();
   }
 });
