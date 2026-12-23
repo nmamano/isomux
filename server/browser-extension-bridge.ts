@@ -738,6 +738,309 @@ class CommandFailedError extends Error {
   }
 }
 
+// The page key of the grant's leaf: a popup's session, or the tab's own.
+function leafOf(a: Assignment): string {
+  return (
+    [...a.popups].find(([, t]) => t.targetId === a.leafTargetId)?.[0] ??
+    a.session
+  );
+}
+
+function pageIdOf(a: Assignment): string | undefined {
+  return a.pageId ?? (a.target?.targetId as string | undefined);
+}
+
+// A target as the client knows it: the tab by its main frame id, and a
+// popup the tab opened with that id as its opener.
+function clientTarget(a: Assignment, info: Fields): Fields {
+  if (info === a.target) return { ...info, targetId: pageIdOf(a) };
+  if (a.target && info.openerId === a.target.targetId)
+    return { ...info, openerId: pageIdOf(a) };
+  return info;
+}
+
+function announcePage(a: Assignment, sessionId: string, info: Fields): void {
+  a.peer.send({
+    method: "Target.attachedToTarget",
+    params: {
+      sessionId,
+      targetInfo: { ...clientTarget(a, info), attached: true },
+      waitingForDebugger: false,
+    },
+  });
+}
+
+// The frames under a session the client now auto-attaches that it has not
+// seen: earlier frames, and attaches held until now.
+function announceChildren(a: Assignment, parent: string): void {
+  a.autoAttached.add(parent);
+  for (const [sessionId, child] of a.children) {
+    if (child.parent !== parent || child.deliveredTo === a.peer) continue;
+    child.deliveredTo = a.peer;
+    a.peer.send({
+      method: "Target.attachedToTarget",
+      params: {
+        sessionId,
+        targetInfo: { ...child.targetInfo, attached: true },
+        waitingForDebugger: child.waiting,
+      },
+      sessionId: parent,
+    });
+  }
+}
+
+// Dialogs and the main frame's script contexts, from the page's own events.
+function pageEvent(
+  a: Assignment,
+  method: string,
+  params: Fields,
+  key: string,
+): void {
+  if (method === "Page.javascriptDialogOpening") {
+    a.dialogs.set(key, {
+      type: typeof params.type === "string" ? params.type : "alert",
+      message: typeof params.message === "string" ? params.message : "",
+    });
+    return;
+  }
+  if (method === "Page.javascriptDialogClosed") {
+    a.dialogs.delete(key);
+    return;
+  }
+  contextEvent(a, method, params, key);
+  if (key !== a.session) return;
+  const world = a.world;
+  if (method === "Runtime.executionContextsCleared") {
+    world.main = undefined;
+    world.utility = undefined;
+    return;
+  }
+  if (method === "Runtime.executionContextDestroyed") {
+    const id = params.executionContextId;
+    if (id === world.main) world.main = undefined;
+    if (id === world.utility) world.utility = undefined;
+    return;
+  }
+  if (method !== "Runtime.executionContextCreated") return;
+  const context = params.context as Fields | undefined;
+  const aux = context?.auxData as Fields | undefined;
+  if (typeof context?.id !== "number" || aux?.frameId !== pageIdOf(a)) return;
+  if (aux?.isDefault === true) world.main = context.id;
+  else if (world.name !== undefined && context.name === world.name)
+    world.utility = context.id;
+}
+
+// Keeps the session's live default script contexts from Chrome's events,
+// with or without a client.
+function contextEvent(
+  a: Assignment,
+  method: string,
+  params: Fields,
+  key: string,
+): void {
+  if (method === "Runtime.executionContextsCleared") {
+    a.contexts.delete(key);
+    return;
+  }
+  if (method === "Runtime.executionContextDestroyed") {
+    const id = params.executionContextId;
+    if (typeof id === "number") a.contexts.get(key)?.delete(id);
+    return;
+  }
+  if (method !== "Runtime.executionContextCreated") return;
+  const context = params.context as Fields | undefined;
+  const aux = context?.auxData as Fields | undefined;
+  if (typeof context?.id !== "number" || aux?.isDefault !== true) return;
+  let live = a.contexts.get(key);
+  if (!live) a.contexts.set(key, (live = new Map<number, Fields>()));
+  live.set(context.id, params);
+}
+
+// Forgets a CDP session that ended: its contexts went with it.
+function forgetSession(a: Assignment, key: string): void {
+  a.contexts.delete(key);
+  a.announced.delete(key);
+}
+
+// An opened tab comes back only as a resume: no deadline and no pin.
+function openedResume(
+  durationMinutes: BrowserGrantDuration,
+  msg: Fields,
+): Resume | null {
+  return "expiresAt" in msg &&
+    msg.expiresAt === null &&
+    !("offerOrigin" in msg) &&
+    durationMinutes === 0
+    ? { expiresAt: null }
+    : null;
+}
+
+function newAssignment(
+  credentialHash: string,
+  clock: GrantClock,
+  id: string,
+  scope: BrowserGrantScope,
+  durationMinutes: BrowserGrantDuration,
+): Assignment {
+  return {
+    durationMinutes,
+    expiresAt: null,
+    id,
+    scope,
+    handle: offerHandle(credentialHash, id),
+    session: crypto.randomUUID(),
+    browserSession: crypto.randomUUID(),
+    peer: noPeer(),
+    reattaches: 0,
+    draws: new PageDraws(clock),
+    children: new Map(),
+    popups: new Map(),
+    pages: new Map(),
+    childPages: new Map(),
+    officeRefusals: 0,
+    receivedBytes: 0,
+    receivedBy: new Map(),
+    answersTooLarge: 0,
+    state: { kind: "creating" },
+    autoAttached: new Set(),
+    unset: new Set(),
+    dialogs: new Map(),
+    world: { isolated: "none" },
+    contexts: new Map(),
+    announced: new Map(),
+  };
+}
+
+// One leaveOffice wait, keyed by the page session it navigates.
+type Leave = {
+  a: Assignment;
+  key: string;
+  commit(loaderId: string, url: string): void;
+  end(error: Error): void;
+};
+
+// The navigation of leaveOffice, on a grant and a url it may use: from the
+// send to the commit, the failure or the deadline.
+async function leavePage(
+  a: Assignment,
+  url: string,
+  deadline: number,
+  {
+    leaves,
+    refused,
+    navigate,
+  }: {
+    leaves: Set<Leave>;
+    refused: (url: string) => boolean;
+    navigate: (params: Fields) => Promise<Fields>;
+  },
+): Promise<void> {
+  const key = leafOf(a);
+  const done = Promise.withResolvers<void>();
+  // Commits from the send on: the answer and the commit come in any order.
+  const commits = new Map<string, string>();
+  let loaderId: string | undefined;
+  // A network error rejects at its error page's commit.
+  let failed: Error | undefined;
+  const settle = (committed: string) => {
+    if (failed) done.reject(failed);
+    else if (refused(committed)) done.reject(new Error("Office page refused"));
+    else done.resolve();
+  };
+  const leave: Leave = {
+    a,
+    key,
+    commit: (id: string, committed: string) => {
+      commits.set(id, committed);
+      if (id === loaderId) settle(committed);
+    },
+    end: (error: Error) => done.reject(error),
+  };
+  leaves.add(leave);
+  const timer = setTimeout(
+    () => {
+      const error = new Error("The navigation did not commit in time");
+      // The session settles it as an action timeout.
+      error.name = "TimeoutError";
+      done.reject(error);
+    },
+    Math.max(0, deadline - performance.now()),
+  );
+  let bound: ReturnType<typeof setTimeout> | undefined;
+  try {
+    navigate({
+      method: "Page.navigate",
+      params: { url },
+      ...(key === a.session ? {} : { sessionId: key }),
+    })
+      .then((result) => {
+        const text = result.errorText;
+        if (typeof text === "string" && text) {
+          failed = new Error(`The navigation failed: ${text}`);
+          if (!commitsErrorPage(text) || typeof result.loaderId !== "string")
+            throw failed;
+          bound = setTimeout(done.reject, errorPageWaitMs(deadline), failed);
+        } else if (result.isDownload === true)
+          throw new Error("The navigation started a download");
+        if (typeof result.loaderId !== "string")
+          throw new Error("The navigation committed no new document");
+        loaderId = result.loaderId;
+        const committed = commits.get(loaderId);
+        if (committed !== undefined) settle(committed);
+      })
+      .catch(done.reject);
+    await done.promise;
+  } finally {
+    clearTimeout(timer);
+    clearTimeout(bound);
+    leaves.delete(leave);
+  }
+}
+
+// The office's side of a page share.
+type PageShares = {
+  room(agent: string): { id: string; name: string } | undefined;
+  roomOrder(): readonly string[];
+  deliver(
+    agent: string,
+    text: string,
+  ): Promise<{ ok: true } | { ok: false; code: string }>;
+};
+
+// Delivers a page the member shares to an agent they reach. Resolves with why
+// it was not delivered, or with nothing.
+async function sharePage(
+  msg: Fields,
+  reach: (agentId: string) => boolean,
+  shares: Pick<PageShares, "deliver">,
+): Promise<string | undefined> {
+  let error: string | undefined;
+  const url = shareableUrl(msg.url);
+  if (
+    typeof msg.agentId !== "string" ||
+    url === undefined ||
+    typeof msg.title !== "string" ||
+    (msg.selection !== undefined && typeof msg.selection !== "string")
+  )
+    error = "invalid_share";
+  else if (!reach(msg.agentId)) error = "agent_unavailable";
+  else
+    try {
+      const result = await shares.deliver(
+        msg.agentId,
+        formatSharedPage({
+          url,
+          title: msg.title,
+          ...(msg.selection === undefined ? {} : { selection: msg.selection }),
+        }),
+      );
+      if (!result.ok) error = result.code;
+    } catch {
+      error = "share_failed";
+    }
+  return error;
+}
+
 export class ExtensionConnection {
   readonly generation = crypto.randomUUID();
   // The version of the extension files on disk, from the last files report.
@@ -778,12 +1081,7 @@ export class ExtensionConnection {
   private gateListeners = new Map<string, Set<() => void>>();
   private tooLargeListeners = new Map<string, Set<() => void>>();
   // leaveOffice waits, keyed by the page session they navigate.
-  private leaves = new Set<{
-    a: Assignment;
-    key: string;
-    commit(loaderId: string, url: string): void;
-    end(error: Error): void;
-  }>();
+  private leaves = new Set<Leave>();
   constructor(
     readonly memberId: string,
     private peer: BridgePeer,
@@ -805,14 +1103,7 @@ export class ExtensionConnection {
     private otherMemberDisplay?: (member: string) => BrowserDisplay,
     // The office takes shares: the agent's room, the member's room order, and
     // the delivery of the message as the member's.
-    private shares?: {
-      room(agent: string): { id: string; name: string } | undefined;
-      roomOrder(): readonly string[];
-      deliver(
-        agent: string,
-        text: string,
-      ): Promise<{ ok: true } | { ok: false; code: string }>;
-    },
+    private shares?: PageShares,
   ) {
     this.openedAt = clock.now();
     // A new office origin can refuse a page that committed before it was known.
@@ -851,7 +1142,13 @@ export class ExtensionConnection {
   > {
     const scope: BrowserGrantScope = { kind: "opened", agentId: agent, via };
     if (this.openVia(agent) !== via) return { code: "agent_tabs_off" };
-    const a = this.newAssignment(crypto.randomUUID(), scope, 0);
+    const a = newAssignment(
+      this.credentialHash,
+      this.clock,
+      crypto.randomUUID(),
+      scope,
+      0,
+    );
     this.assignments.set(a.id, a);
     const failure = await this.establish(a, "open", {
       agentId: agent,
@@ -970,14 +1267,14 @@ export class ExtensionConnection {
   /** True while the gate of the grant's leaf page is closed. */
   officeGated(grant: string): boolean {
     const a = this.assignments.get(grant);
-    return a ? (a.pages.get(this.leaf(a))?.gated ?? false) : false;
+    return a ? (a.pages.get(leafOf(a))?.gated ?? false) : false;
   }
 
   /** True when the gate refused the current client's setup of the grant's
    * leaf page. */
   leafUnset(grant: string): boolean {
     const a = this.assignments.get(grant);
-    return a ? a.unset.has(this.leaf(a)) : false;
+    return a ? a.unset.has(leafOf(a)) : false;
   }
 
   /** Calls listener after each gate close on the grant; returns the
@@ -990,14 +1287,6 @@ export class ExtensionConnection {
    * relay; returns the unsubscribe. */
   onAnswerTooLarge(grant: string, listener: () => void): () => void {
     return listen(this.tooLargeListeners, grant, listener);
-  }
-
-  // The page key of the grant's leaf: a popup's session, or the tab's own.
-  private leaf(a: Assignment): string {
-    return (
-      [...a.popups].find(([, t]) => t.targetId === a.leafTargetId)?.[0] ??
-      a.session
-    );
   }
 
   private officeRefused(a: Assignment, url: string): boolean {
@@ -1091,30 +1380,6 @@ export class ExtensionConnection {
     }
   }
 
-  private pageId(a: Assignment): string | undefined {
-    return a.pageId ?? (a.target?.targetId as string | undefined);
-  }
-
-  // A target as the client knows it: the tab by its main frame id, and a
-  // popup the tab opened with that id as its opener.
-  private clientTarget(a: Assignment, info: Fields): Fields {
-    if (info === a.target) return { ...info, targetId: this.pageId(a) };
-    if (a.target && info.openerId === a.target.targetId)
-      return { ...info, openerId: this.pageId(a) };
-    return info;
-  }
-
-  private announcePage(a: Assignment, sessionId: string, info: Fields): void {
-    a.peer.send({
-      method: "Target.attachedToTarget",
-      params: {
-        sessionId,
-        targetInfo: { ...this.clientTarget(a, info), attached: true },
-        waitingForDebugger: false,
-      },
-    });
-  }
-
   // The client's first look: the tab under its main frame id, then its
   // popups. The frame tree is the bridge's own command, outside the office
   // gate; a failed one keeps the id known so far.
@@ -1131,28 +1396,9 @@ export class ExtensionConnection {
     const state = a.state;
     if (a.peer !== peer || state.kind !== "attached" || !a.target) return;
     state.announced = true;
-    this.announcePage(a, a.session, a.target);
+    announcePage(a, a.session, a.target);
     for (const [sessionId, target] of a.popups)
-      this.announcePage(a, sessionId, target);
-  }
-
-  // The frames under a session the client now auto-attaches that it has not
-  // seen: earlier frames, and attaches held until now.
-  private announceChildren(a: Assignment, parent: string): void {
-    a.autoAttached.add(parent);
-    for (const [sessionId, child] of a.children) {
-      if (child.parent !== parent || child.deliveredTo === a.peer) continue;
-      child.deliveredTo = a.peer;
-      a.peer.send({
-        method: "Target.attachedToTarget",
-        params: {
-          sessionId,
-          targetInfo: { ...child.targetInfo, attached: true },
-          waitingForDebugger: child.waiting,
-        },
-        sessionId: parent,
-      });
-    }
+      announcePage(a, sessionId, target);
   }
 
   // Events of a page session close or open its gate. An iframe session (key
@@ -1180,7 +1426,7 @@ export class ExtensionConnection {
     const page = a.pages.get(key);
     if (!page) return;
     const targetId =
-      key === a.session ? this.pageId(a) : a.popups.get(key)?.targetId;
+      key === a.session ? pageIdOf(a) : a.popups.get(key)?.targetId;
     const mainDocument =
       params.type === "Document" && params.frameId === targetId;
     if (method === "Network.requestWillBeSent" && mainDocument) {
@@ -1318,7 +1564,7 @@ export class ExtensionConnection {
           isolatedWorld: a.world.isolated,
           utilityContext: a.world.utility !== undefined,
           mainContext: a.world.main !== undefined,
-          mainFrameMoved: this.pageId(a) !== a.target?.targetId,
+          mainFrameMoved: pageIdOf(a) !== a.target?.targetId,
         }),
     );
     this.dropPending(
@@ -1340,74 +1586,6 @@ export class ExtensionConnection {
     return a ? [...a.dialogs.values()].map((dialog) => ({ ...dialog })) : [];
   }
 
-  // Dialogs and the main frame's script contexts, from the page's own events.
-  private pageEvent(
-    a: Assignment,
-    method: string,
-    params: Fields,
-    key: string,
-  ): void {
-    if (method === "Page.javascriptDialogOpening") {
-      a.dialogs.set(key, {
-        type: typeof params.type === "string" ? params.type : "alert",
-        message: typeof params.message === "string" ? params.message : "",
-      });
-      return;
-    }
-    if (method === "Page.javascriptDialogClosed") {
-      a.dialogs.delete(key);
-      return;
-    }
-    this.contextEvent(a, method, params, key);
-    if (key !== a.session) return;
-    const world = a.world;
-    if (method === "Runtime.executionContextsCleared") {
-      world.main = undefined;
-      world.utility = undefined;
-      return;
-    }
-    if (method === "Runtime.executionContextDestroyed") {
-      const id = params.executionContextId;
-      if (id === world.main) world.main = undefined;
-      if (id === world.utility) world.utility = undefined;
-      return;
-    }
-    if (method !== "Runtime.executionContextCreated") return;
-    const context = params.context as Fields | undefined;
-    const aux = context?.auxData as Fields | undefined;
-    if (typeof context?.id !== "number" || aux?.frameId !== this.pageId(a))
-      return;
-    if (aux?.isDefault === true) world.main = context.id;
-    else if (world.name !== undefined && context.name === world.name)
-      world.utility = context.id;
-  }
-
-  // Keeps the session's live default script contexts from Chrome's events,
-  // with or without a client.
-  private contextEvent(
-    a: Assignment,
-    method: string,
-    params: Fields,
-    key: string,
-  ): void {
-    if (method === "Runtime.executionContextsCleared") {
-      a.contexts.delete(key);
-      return;
-    }
-    if (method === "Runtime.executionContextDestroyed") {
-      const id = params.executionContextId;
-      if (typeof id === "number") a.contexts.get(key)?.delete(id);
-      return;
-    }
-    if (method !== "Runtime.executionContextCreated") return;
-    const context = params.context as Fields | undefined;
-    const aux = context?.auxData as Fields | undefined;
-    if (typeof context?.id !== "number" || aux?.isDefault !== true) return;
-    let live = a.contexts.get(key);
-    if (!live) a.contexts.set(key, (live = new Map<number, Fields>()));
-    live.set(context.id, params);
-  }
-
   // Ends a frame or popup session and the frames inside it, whose own
   // detach may never come: the extension forwards no event from a session
   // under an ended one. Chrome answers no command still in flight on an
@@ -1427,7 +1605,7 @@ export class ExtensionConnection {
       a.children.delete(session);
       a.childPages.delete(session);
       a.dialogs.delete(session);
-      this.forgetSession(a, session);
+      forgetSession(a, session);
     }
     const dropped = [...this.pending].filter(
       ([, p]) =>
@@ -1465,12 +1643,6 @@ export class ExtensionConnection {
     }
   }
 
-  // Forgets a CDP session that ended: its contexts went with it.
-  private forgetSession(a: Assignment, key: string): void {
-    a.contexts.delete(key);
-    a.announced.delete(key);
-  }
-
   // Sends the client the session's live default contexts that it did not
   // get, after Chrome answered its Runtime.enable. Chrome sends no Runtime
   // event before the first enable on a debugger session, so its first client
@@ -1480,7 +1652,7 @@ export class ExtensionConnection {
       if (a.announced.get(key)?.has(id)) continue;
       if (key === a.session) {
         const aux = (params.context as Fields).auxData as Fields;
-        if (aux.frameId === this.pageId(a)) a.world.main = id;
+        if (aux.frameId === pageIdOf(a)) a.world.main = id;
       }
       this.deliver(a, {
         method: "Runtime.executionContextCreated",
@@ -1621,7 +1793,7 @@ export class ExtensionConnection {
         continue;
       }
       if (!a.target || !this.accessible(a, agent)) continue;
-      const key = this.leaf(a);
+      const key = leafOf(a);
       const info = (key === a.session ? a.target : a.popups.get(key)) ?? {};
       const page = a.pages.get(key);
       // Nothing read from a refused office page. Chrome's title belongs to
@@ -1728,53 +1900,6 @@ export class ExtensionConnection {
     return { expiresAt, offerOrigin };
   }
 
-  // An opened tab comes back only as a resume: no deadline and no pin.
-  private openedResume(
-    durationMinutes: BrowserGrantDuration,
-    msg: Fields,
-  ): Resume | null {
-    return "expiresAt" in msg &&
-      msg.expiresAt === null &&
-      !("offerOrigin" in msg) &&
-      durationMinutes === 0
-      ? { expiresAt: null }
-      : null;
-  }
-
-  private newAssignment(
-    id: string,
-    scope: BrowserGrantScope,
-    durationMinutes: BrowserGrantDuration,
-  ): Assignment {
-    return {
-      durationMinutes,
-      expiresAt: null,
-      id,
-      scope,
-      handle: offerHandle(this.credentialHash, id),
-      session: crypto.randomUUID(),
-      browserSession: crypto.randomUUID(),
-      peer: noPeer(),
-      reattaches: 0,
-      draws: new PageDraws(this.clock),
-      children: new Map(),
-      popups: new Map(),
-      pages: new Map(),
-      childPages: new Map(),
-      officeRefusals: 0,
-      receivedBytes: 0,
-      receivedBy: new Map(),
-      answersTooLarge: 0,
-      state: { kind: "creating" },
-      autoAttached: new Set(),
-      unset: new Set(),
-      dialogs: new Map(),
-      world: { isolated: "none" },
-      contexts: new Map(),
-      announced: new Map(),
-    };
-  }
-
   private async offer(
     id: string,
     scope: BrowserGrantScope,
@@ -1799,7 +1924,13 @@ export class ExtensionConnection {
       });
       return;
     }
-    const a = this.newAssignment(id, scope, durationMinutes);
+    const a = newAssignment(
+      this.credentialHash,
+      this.clock,
+      id,
+      scope,
+      durationMinutes,
+    );
     this.assignments.set(id, a);
     await this.establish(a, "attach", {}, resume);
   }
@@ -1952,32 +2083,11 @@ export class ExtensionConnection {
   // extension. The agent gets the message only, never the tab.
   private async share(msg: Fields): Promise<void> {
     const id = msg.id as string;
-    let error: string | undefined;
-    const url = shareableUrl(msg.url);
-    if (
-      typeof msg.agentId !== "string" ||
-      url === undefined ||
-      typeof msg.title !== "string" ||
-      (msg.selection !== undefined && typeof msg.selection !== "string")
-    )
-      error = "invalid_share";
-    else if (!this.reach(msg.agentId)) error = "agent_unavailable";
-    else
-      try {
-        const result = await this.shares!.deliver(
-          msg.agentId,
-          formatSharedPage({
-            url,
-            title: msg.title,
-            ...(msg.selection === undefined
-              ? {}
-              : { selection: msg.selection }),
-          }),
-        );
-        if (!result.ok) error = result.code;
-      } catch {
-        error = "share_failed";
-      }
+    const error = await sharePage(
+      msg,
+      (agentId) => this.reach(agentId),
+      this.shares!,
+    );
     if (!this.active) return;
     try {
       this.peer.send({
@@ -2072,67 +2182,11 @@ export class ExtensionConnection {
     // request() skips officeCommand: its rule for a gated page applies here.
     if (httpOrigin(url) === undefined || this.officeRefused(a, url))
       throw new Error("Office page refused");
-    const key = this.leaf(a);
-    const done = Promise.withResolvers<void>();
-    // Commits from the send on: the answer and the commit come in any order.
-    const commits = new Map<string, string>();
-    let loaderId: string | undefined;
-    // A network error rejects at its error page's commit.
-    let failed: Error | undefined;
-    const settle = (committed: string) => {
-      if (failed) done.reject(failed);
-      else if (this.officeRefused(a, committed))
-        done.reject(new Error("Office page refused"));
-      else done.resolve();
-    };
-    const leave = {
-      a,
-      key,
-      commit: (id: string, committed: string) => {
-        commits.set(id, committed);
-        if (id === loaderId) settle(committed);
-      },
-      end: (error: Error) => done.reject(error),
-    };
-    this.leaves.add(leave);
-    const timer = setTimeout(
-      () => {
-        const error = new Error("The navigation did not commit in time");
-        // The session settles it as an action timeout.
-        error.name = "TimeoutError";
-        done.reject(error);
-      },
-      Math.max(0, deadline - performance.now()),
-    );
-    let bound: ReturnType<typeof setTimeout> | undefined;
-    try {
-      this.request(a, "cdp", {
-        method: "Page.navigate",
-        params: { url },
-        ...(key === a.session ? {} : { sessionId: key }),
-      })
-        .then((result) => {
-          const text = result.errorText;
-          if (typeof text === "string" && text) {
-            failed = new Error(`The navigation failed: ${text}`);
-            if (!commitsErrorPage(text) || typeof result.loaderId !== "string")
-              throw failed;
-            bound = setTimeout(done.reject, errorPageWaitMs(deadline), failed);
-          } else if (result.isDownload === true)
-            throw new Error("The navigation started a download");
-          if (typeof result.loaderId !== "string")
-            throw new Error("The navigation committed no new document");
-          loaderId = result.loaderId;
-          const committed = commits.get(loaderId);
-          if (committed !== undefined) settle(committed);
-        })
-        .catch(done.reject);
-      await done.promise;
-    } finally {
-      clearTimeout(timer);
-      clearTimeout(bound);
-      this.leaves.delete(leave);
-    }
+    await leavePage(a, url, deadline, {
+      leaves: this.leaves,
+      refused: (committed) => this.officeRefused(a, committed),
+      navigate: (params) => this.request(a, "cdp", params),
+    });
   }
 
   // Rejects the leaveOffice waits on a page that went away (all its pages
@@ -2368,7 +2422,7 @@ export class ExtensionConnection {
         // extension reconnect and send the same resume again.
         const resume =
           msg.scope.kind === "opened"
-            ? this.openedResume(msg.durationMinutes, msg)
+            ? openedResume(msg.durationMinutes, msg)
             : "expiresAt" in msg || "offerOrigin" in msg
               ? this.resumeOf(
                   msg.durationMinutes,
@@ -2561,7 +2615,7 @@ export class ExtensionConnection {
         // Until the client knows the tab, the announce sends the popup after
         // it.
         if (a.state.kind === "attached" && a.state.announced)
-          this.announcePage(a, params.sessionId, target);
+          announcePage(a, params.sessionId, target);
         return;
       }
       if (msg.method === "popupDetached") {
@@ -2596,7 +2650,7 @@ export class ExtensionConnection {
         typeof msg.sessionId === "string" ? msg.sessionId : undefined;
       if (child && !a.children.has(child) && !a.popups.has(child)) return;
       const params = fields(msg.params);
-      this.pageEvent(a, msg.method, params, child ?? a.session);
+      pageEvent(a, msg.method, params, child ?? a.session);
       // The page this session belongs to: the tab, a popup, or, for an
       // iframe session, the page that holds it.
       const page =
@@ -2829,17 +2883,14 @@ export class ExtensionConnection {
           return {
             targetInfos: a.target
               ? [a.target, ...a.popups.values()].map((info) =>
-                  this.clientTarget(a, info),
+                  clientTarget(a, info),
                 )
               : [],
           };
         case "Target.getTargetInfo":
-          if (
-            params.targetId !== undefined &&
-            params.targetId !== this.pageId(a)
-          )
+          if (params.targetId !== undefined && params.targetId !== pageIdOf(a))
             throw new Error("Unknown target");
-          return a.target ? { targetInfo: this.clientTarget(a, a.target) } : {};
+          return a.target ? { targetInfo: clientTarget(a, a.target) } : {};
         default:
           throw new Error("Unsupported browser command");
       }
@@ -2856,10 +2907,10 @@ export class ExtensionConnection {
       const info = a.popups.get(sessionId) ?? a.target;
       if (
         params.targetId !== undefined &&
-        params.targetId !== this.clientTarget(a, info).targetId
+        params.targetId !== clientTarget(a, info).targetId
       )
         throw new Error("Unknown target");
-      return { targetInfo: this.clientTarget(a, info) };
+      return { targetInfo: clientTarget(a, info) };
     }
     if (!pageCommandAllowed(method, params))
       throw new Error("Unsupported page command");
@@ -2872,7 +2923,7 @@ export class ExtensionConnection {
     if (
       method === "Page.createIsolatedWorld" &&
       sessionId === a.session &&
-      params.frameId === this.pageId(a)
+      params.frameId === pageIdOf(a)
     ) {
       const world = a.world;
       if (typeof params.worldName === "string") world.name = params.worldName;
@@ -2897,7 +2948,7 @@ export class ExtensionConnection {
     if (method === "Target.setAutoAttach") {
       const result = await cdp(method, params, target);
       // In the same step as the result, so no attach falls in between.
-      if (this.clientLive(a, client)) this.announceChildren(a, sessionId);
+      if (this.clientLive(a, client)) announceChildren(a, sessionId);
       return result;
     }
     if (method === "Page.getFrameTree" && !a.children.has(sessionId)) {
