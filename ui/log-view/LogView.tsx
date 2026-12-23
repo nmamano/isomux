@@ -611,9 +611,13 @@ function QueueChips({
 function HeaderTimer({
   state,
   stateChangedAt,
+  phone = false,
 }: {
   state: AgentState;
   stateChangedAt?: number;
+  /** Only the time: the status light says the state, and the agent's name
+   * needs the width. */
+  phone?: boolean;
 }) {
   const { t } = useI18n();
   const labelKey = STATE_LABEL_KEYS[state];
@@ -630,7 +634,7 @@ function HeaderTimer({
   const color = escalationColor(elapsedMs, baseColor);
   return (
     <>
-      <span style={{ color: "var(--text-ghost)" }}>&middot;</span>
+      {!phone && <span style={{ color: "var(--text-ghost)" }}>&middot;</span>}
       <span
         style={{
           color,
@@ -640,12 +644,12 @@ function HeaderTimer({
           flexShrink: 0,
         }}
       >
-        {labelKey && t(labelKey)}
+        {!phone && labelKey && t(labelKey)}
         <span
           {...noTranslate()}
           style={{
-            width: "5ch",
-            marginLeft: "0.35em",
+            width: phone ? undefined : "5ch",
+            marginLeft: phone ? undefined : "0.35em",
             textAlign: "right",
             fontVariantNumeric: "tabular-nums",
           }}
@@ -2641,6 +2645,7 @@ export function LogView({
                     <HeaderTimer
                       state={agent.state}
                       stateChangedAt={stateChangedAt.get(agent.id)}
+                      phone
                     />
                   )}
                   {agent.pendingPrompt && !interaction && (
