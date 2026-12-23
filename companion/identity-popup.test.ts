@@ -101,6 +101,8 @@ test("a popup listed only under its pid resolves to that pid's app, through shor
   expect(found?.pid).toBe(CHROME);
   expect(found?.identity.exePath).toBe("/Applications/Google Chrome.app");
   expect(found?.identity.exeName).toBe("google chrome.app");
+  // A click in it is checked (core-popup-click.test.ts).
+  expect(found?.popup).toBe(true);
   // The layer-0 list first, then per-pid lists of the apps it names.
   expect(t.calls[0].pid).toBeUndefined();
   expect(t.perPidCalls().length).toBeGreaterThan(0);
@@ -116,6 +118,7 @@ test("a layer-0 window resolves from the first list, with no per-pid call", asyn
   const t = setup({ [CHROME]: [chromeMain, popup()] });
   const found = await t.resolver.resolveWindow(CHROME_MAIN);
   expect(found?.pid).toBe(CHROME);
+  expect(found).not.toHaveProperty("popup");
   expect(t.calls.length).toBe(1);
   expect(t.calls[0].pid).toBeUndefined();
 });
@@ -166,6 +169,7 @@ test("the pid a popup was found under is asked first next time, and is only a hi
   t.calls.length = 0;
   const again = await t.resolver.resolveWindow(POPUP);
   expect(again?.pid).toBe(CHROME);
+  expect(again?.popup).toBe(true);
   expect(again?.identity.exePath).toBe("/Applications/Google Chrome.app");
   expect(t.perPidCalls().map((c) => c.pid)).toEqual([CHROME]);
   // The popup closed: the hint pid no longer lists it, the scan runs and

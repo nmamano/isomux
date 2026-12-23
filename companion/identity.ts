@@ -11,7 +11,8 @@ import type { AppIdentity } from "./grants";
 export interface WindowResolver {
   resolveWindow(
     windowId: number,
-  ): Promise<{ pid: number; identity: AppIdentity } | null>;
+    // popup: Mac only, found above the normal window layer.
+  ): Promise<{ pid: number; identity: AppIdentity; popup?: true } | null>;
   // Windows only: brings the window to the front with no activation.
   raiseWindow?(windowId: number): Promise<boolean>;
 }
@@ -162,9 +163,8 @@ function macResolver(
   return {
     async resolveWindow(windowId) {
       const records = (await listWindows?.()) ?? [];
-      const record =
-        records.find((r) => r.window_id === windowId) ??
-        (await findPopup(records, windowId));
+      const ordinary = records.find((r) => r.window_id === windowId);
+      const record = ordinary ?? (await findPopup(records, windowId));
       if (!record || !Number.isSafeInteger(record.pid) || record.pid <= 0)
         return null;
       const exe = pidPath(record.pid);
@@ -175,7 +175,11 @@ function macResolver(
         typeof record.app_name === "string" && record.app_name
           ? record.app_name.slice(0, 200)
           : baseName(path).replace(/\.app$/i, "");
-      return { pid: record.pid, identity: { exePath: path, exeName, name } };
+      return {
+        pid: record.pid,
+        identity: { exePath: path, exeName, name },
+        ...(ordinary ? {} : { popup: true as const }),
+      };
     },
   };
 }

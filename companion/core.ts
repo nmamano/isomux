@@ -106,6 +106,22 @@ const DRAG_DETAIL = {
     "Nothing in the window changed: the app may not take a drag there.",
 };
 
+// After a click in a Mac popup that the driver sent.
+const POPUP_DETAIL = {
+  closed:
+    "The popup closed. Check the app's window: if you picked a login, check that it is in its field.",
+  changed: "The popup is still open and changed. Read it again.",
+  open: "The popup is still open and looks the same. Check the app's window to see what the click did.",
+  picture:
+    "The list is still open and only its picture changed: the click may have done nothing. Check the app's window.",
+  unchecked:
+    "The popup could not be checked after the click. Check the app's window to see what the click did.",
+};
+const CLICK_IGNORED =
+  "The list is still open and nothing in it changed: the click did nothing. Read the list again and try once more.";
+const POINTER_OVER_LIST =
+  "The member's mouse pointer is over the list, so the app may ignore the click: ask the member to move it away.";
+
 const SCROLL_DETAIL = {
   moved: "The view moved.",
   jumped:
@@ -118,6 +134,9 @@ const SCROLL_DETAIL = {
 export const POPUP_READY_MS = 500;
 // How long raise looks for its effect.
 export const RAISE_POLL_MS = 100;
+// Mac: how long a click in a popup looks for the popup to close.
+export const POPUP_CLOSE_MS = 1000;
+const POPUP_POLL_MS = 100;
 const RAISE_LOOK_MS = 20;
 
 export interface CoreDeps {
@@ -132,10 +151,11 @@ export interface CoreDeps {
     ): Promise<ToolResult>;
   };
   // The window's process and app; null when it cannot be resolved (gone,
-  // elevated, no path): such a window is refused.
+  // elevated, no path): such a window is refused. popup: Mac only, a window
+  // above the normal layer (Chrome's saved-login list, a context menu).
   resolveWindow(
     windowId: number,
-  ): Promise<{ pid: number; identity: AppIdentity } | null>;
+  ): Promise<{ pid: number; identity: AppIdentity; popup?: true } | null>;
   // An app id from `apps` (an AUMID or an exe full path) -> the app on this
   // computer; null when it is not an app the companion can find.
   resolveApp?(app: string): Promise<AppIdentity | null>;
@@ -174,6 +194,8 @@ export interface CoreDeps {
   popupReadyMs?: number;
   // Tests only: RAISE_POLL_MS.
   raisePollMs?: number;
+  // Tests only: POPUP_CLOSE_MS. 0 looks once.
+  popupCloseMs?: number;
   // Tests only: PROMPT_WAIT_MS.
   promptWaitMs?: number;
   // Tests only: PROMPT_REMOTE_MS.
@@ -283,6 +305,8 @@ type Snapshot = {
       role: string;
       at?: { x: number; y: number };
       centre?: { x: number; y: number };
+      // The row it is in.
+      parent?: number;
     }
   >;
   // Windows, a Chromium window: the web pages it showed.
@@ -312,7 +336,8 @@ const SELECT_UNCHECKED =
 // The web pages a check read found, and whether it read the whole window.
 type PagesNow = { shown: ShownPage[]; complete: boolean };
 
-// A read of the window for the drag check: its rows and its screenshot.
+// A read of the window for the drag check and the popup click check: its
+// rows and its screenshot.
 type View = { rows: ScrollRow[]; png?: string; pages?: PagesNow };
 
 // The same rows and the same screenshot bytes (or no screenshot in both).
@@ -327,6 +352,45 @@ function viewChanged(before: View, after: View): boolean | undefined {
   if (!sameRows(before.rows, after.rows)) return true;
   if (before.png === undefined || after.png === undefined) return undefined;
   return before.png !== after.png;
+}
+
+// Mac: Chrome makes two rows for each entry of its saved-login list, one in
+// the other, with the same place and maybe other text. Only the outer one
+// takes a click; the inner one ignores it and answers ok.
+const LIST_ROW_ROLE = "AXStaticText";
+
+// The outermost row of a text row that is in other text rows.
+function outerRow(kinds: NonNullable<Snapshot["kinds"]>, row: number): number {
+  if (kinds.get(row)?.role !== LIST_ROW_ROLE) return row;
+  for (;;) {
+    const parent = kinds.get(row)?.parent;
+    // A parent comes before its rows.
+    if (
+      parent === undefined ||
+      parent >= row ||
+      kinds.get(parent)?.role !== LIST_ROW_ROLE
+    )
+      return row;
+    row = parent;
+  }
+}
+
+// Whether a row is the outer row of such a list entry.
+const isListRow = (kinds: NonNullable<Snapshot["kinds"]>, row: number) =>
+  kinds.get(row)?.role === LIST_ROW_ROLE &&
+  [...kinds.values()].some((k) => k.parent === row && k.role === LIST_ROW_ROLE);
+
+// The deepest row at a pixel of the read's screenshot: rows are in tree
+// order.
+function rowAt(
+  rows: Snapshot["rows"],
+  p: { x: number; y: number },
+): number | undefined {
+  let found: number | undefined;
+  for (const [row, r] of rows)
+    if (r && p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h)
+      found = row;
+  return found;
 }
 
 // The rows of a get_window_state read: the indexes of its markdown tree
@@ -353,6 +417,7 @@ function parseKinds(result: ToolResult): NonNullable<Snapshot["kinds"]> {
       ...(f && n(f.x) && n(f.y) && n(f.w) && n(f.h)
         ? { centre: { x: f.x + f.w / 2, y: f.y + f.h / 2 } }
         : {}),
+      ...(typeof e.parent_index === "number" ? { parent: e.parent_index } : {}),
     });
   }
   return kinds;
@@ -678,7 +743,12 @@ export function createCore(given: CoreDeps): Core {
   async function target(
     agent: ComputerCall["agent"],
     window: unknown,
-  ): Promise<{ window: number; pid: number; identity: AppIdentity }> {
+  ): Promise<{
+    window: number;
+    pid: number;
+    identity: AppIdentity;
+    popup?: true;
+  }> {
     if (!isWindow(window))
       refuse("window_required", "Name the window (a number from apps).");
     const w = window as number;
@@ -1144,6 +1214,120 @@ export function createCore(given: CoreDeps): Core {
   // with no rows (a canvas) is a good read: its screenshot decides.
   const viewRead = (base: Base) => checkState(base, true);
 
+  // Mac: the row of a saved-login list that a click in a popup is for, as an
+  // element id; undefined when it is for something else.
+  function listRow(
+    window: number,
+    place: string | { x: number; y: number },
+  ): string | undefined {
+    const [snapshot, index] =
+      typeof place === "string"
+        ? place.split(":")
+        : [lastRead.get(window) ?? ""];
+    const read = snapshots.get(snapshot);
+    if (!read?.kinds) return undefined;
+    const row =
+      typeof place === "string"
+        ? Number(index)
+        : read.screenshot
+          ? rowAt(read.rows, place)
+          : undefined;
+    if (row === undefined) return undefined;
+    const outer = outerRow(read.kinds, row);
+    return isListRow(read.kinds, outer) ? `${snapshot}:${outer}` : undefined;
+  }
+
+  // Mac: a popup's place now, "gone" when it is closed, undefined when the
+  // driver could not list the app's windows.
+  async function popupNow(
+    base: Base,
+  ): Promise<Record<string, unknown> | "gone" | undefined> {
+    const listed = await deps.driver
+      .call(
+        "list_windows",
+        { pid: base.pid, on_screen_only: true },
+        POPUP_LIST_MS,
+      )
+      .catch(() => undefined);
+    const records = listed?.structured?.windows;
+    if (!listed || listed.isError || !Array.isArray(records)) return undefined;
+    return (
+      (records as Record<string, unknown>[]).find(
+        (r) =>
+          r.window_id === base.window_id &&
+          isPopupOf(r as Parameters<typeof isPopupOf>[0], base.pid),
+      ) ?? "gone"
+    );
+  }
+
+  // Mac: whether the member's pointer is over the popup. It only adds a
+  // hint, so a failed read is no.
+  async function pointerOver(popup: Record<string, unknown>) {
+    const b = popup.bounds as Record<string, number> | undefined;
+    const at = (
+      await deps.driver
+        .call("get_cursor_position", {}, POPUP_LIST_MS)
+        .catch(() => undefined)
+    )?.structured as Record<string, number> | undefined;
+    return (
+      !!b &&
+      !!at &&
+      at.x >= b.x &&
+      at.y >= b.y &&
+      at.x < b.x + b.width &&
+      at.y < b.y + b.height
+    );
+  }
+
+  // Mac: a click in a popup, and what it did there. The driver answers ok
+  // also when the app ignored the click. list: the click is for a row of a
+  // saved-login list, which closes or changes when it takes a click. Any
+  // other popup can stay as it is after a good click (a palette).
+  async function popupClick(
+    base: Base,
+    list: boolean,
+    send: () => Promise<ComputerResult>,
+  ): Promise<ComputerResult> {
+    const before = await viewRead(base);
+    const result = await send();
+    if (!result.ok) return result;
+    const tell = (detail: string): ComputerResult => ({
+      ...result,
+      detail: joinReasons([result.detail ?? "", detail]),
+    });
+    const until = performance.now() + (deps.popupCloseMs ?? POPUP_CLOSE_MS);
+    // The last look that worked decides.
+    let popup = await popupNow(base);
+    while (popup !== "gone" && performance.now() < until) {
+      await sleep(POPUP_POLL_MS);
+      popup = (await popupNow(base)) ?? popup;
+    }
+    if (popup === "gone") return tell(POPUP_DETAIL.closed);
+    const after = await viewRead(base);
+    if (!after || !popup)
+      return tell(
+        (await popupNow(base)) === "gone"
+          ? POPUP_DETAIL.closed
+          : POPUP_DETAIL.unchecked,
+      );
+    const changed = before && viewChanged(before, after);
+    if (changed === undefined) return tell(POPUP_DETAIL.unchecked);
+    if (!list) return tell(changed ? POPUP_DETAIL.changed : POPUP_DETAIL.open);
+    // The member's pointer over the list changes its picture too.
+    if (changed)
+      return tell(
+        sameRows(before.rows, after.rows)
+          ? POPUP_DETAIL.picture
+          : POPUP_DETAIL.changed,
+      );
+    return refuse(
+      "click_ignored",
+      (await pointerOver(popup))
+        ? joinReasons([CLICK_IGNORED, POINTER_OVER_LIST])
+        : CLICK_IGNORED,
+    );
+  }
+
   // An input at a place on the screen lands on whatever is there now. Refused
   // when a web page of the read the place comes from has moved, or another
   // one is shown there. A check read that failed does not stop the agent.
@@ -1608,10 +1792,18 @@ export function createCore(given: CoreDeps): Core {
           refuse("bad_field", "button must be left, right or middle.");
         if (args.double !== undefined && typeof args.double !== "boolean")
           refuse("bad_field", "double must be true or false.");
-        const target =
+        // Mac: a left single click in a popup.
+        const inPopup =
+          t.popup === true &&
+          (args.button ?? "left") === "left" &&
+          args.double !== true;
+        const token =
           args.element !== undefined
-            ? { element_token: element(t.window, args.element) }
-            : p!;
+            ? element(t.window, args.element)
+            : undefined;
+        const row = inPopup ? listRow(t.window, token ?? p!) : undefined;
+        const target =
+          (row ?? token) !== undefined ? { element_token: row ?? token } : p!;
         await placeHolds(
           base,
           p ? undefined : (args.element as string).split(":")[0],
@@ -1625,14 +1817,17 @@ export function createCore(given: CoreDeps): Core {
         // Chrome ignores a click on a login that the pointer rests on, and
         // answers ok.
         const pointer = popup && desktop!.cursor();
-        const result = await input("click", {
-          ...base,
-          ...target,
-          ...(args.button && args.button !== "left"
-            ? { button: args.button }
-            : {}),
-          ...(args.double ? { count: 2 } : {}),
-        });
+        const send = () =>
+          input("click", {
+            ...base,
+            ...target,
+            ...(args.button && args.button !== "left"
+              ? { button: args.button }
+              : {}),
+            ...(args.double ? { count: 2 } : {}),
+          });
+        if (inPopup) return popupClick(base, row !== undefined, send);
+        const result = await send();
         if (!result.ok || !pointer || !inRect(popup.rect, pointer))
           return result;
         return {
