@@ -7,11 +7,13 @@ import {
   accountUsageRowShape,
   foldAccountUsageRow,
   weekElapsedPercent,
+  windowElapsedPercent,
 } from "./account-usage.ts";
 import type { AccountUsageRowWire } from "./contract-shapes.ts";
 
 const NOW = Date.parse("2026-11-19T12:00:00Z");
 const DAY = 24 * 60 * 60 * 1000;
+const MIN = 60 * 1000;
 
 describe("weekElapsedPercent", () => {
   it("is the share of the week before the reset that has passed, clamped, and null with no reset", () => {
@@ -26,6 +28,53 @@ describe("weekElapsedPercent", () => {
         null,
       ].map((reset) => weekElapsedPercent(reset, NOW)),
     ).toEqual([0, 50, 90, 100, 100, 0, null]);
+  });
+});
+
+// Task 5589b120: the marker on the usage pill's bars.
+describe("windowElapsedPercent", () => {
+  const elapsed = (
+    durationMins: number | null | undefined,
+    resetsAtMs: number | null,
+  ) => windowElapsedPercent({ durationMins, resetsAtMs }, NOW);
+
+  it("is the share of the window's own length that has passed", () => {
+    expect({
+      start: elapsed(300, NOW + 300 * MIN),
+      quarter: elapsed(300, NOW + 225 * MIN),
+      // The same reset time in a longer window.
+      sameResetInAWeek: elapsed(7 * 24 * 60, NOW + 225 * MIN),
+      // A reset further away than the window is long.
+      tooFar: elapsed(300, NOW + 301 * MIN),
+    }).toEqual({
+      start: 0,
+      quarter: 25,
+      sameResetInAWeek: 100 * (1 - 225 / (7 * 24 * 60)),
+      tooFar: 0,
+    });
+    const last = elapsed(300, NOW + 1);
+    expect(last).toBeGreaterThan(99.99);
+    expect(last).toBeLessThan(100);
+  });
+
+  it("is null when the current period is not known", () => {
+    expect({
+      resetNow: elapsed(300, NOW),
+      resetPast: elapsed(300, NOW - MIN),
+      noReset: elapsed(300, null),
+      nullLength: elapsed(null, NOW + 60 * MIN),
+      absentLength: elapsed(undefined, NOW + 60 * MIN),
+      zeroLength: elapsed(0, NOW + 60 * MIN),
+      negativeLength: elapsed(-300, NOW + 60 * MIN),
+    }).toEqual({
+      resetNow: null,
+      resetPast: null,
+      noReset: null,
+      nullLength: null,
+      absentLength: null,
+      zeroLength: null,
+      negativeLength: null,
+    });
   });
 });
 

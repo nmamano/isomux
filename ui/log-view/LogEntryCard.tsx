@@ -62,6 +62,7 @@ import { formatDateTime } from "../../shared/i18n/time.ts";
 import { noTranslate } from "../no-translate.ts";
 import { useRecordingRedactor } from "../recording-mode.ts";
 import { shorten } from "../shorten.ts";
+import { useMinuteTick } from "./use-minute-tick.ts";
 import { failedEditText } from "../../shared/failed-edit.ts";
 import {
   hasLiveTimeParam,
@@ -743,17 +744,6 @@ export function describeMessageSender(
     ...(device ? { device } : {}),
     fromHuman: senderIsHuman(metadata),
   };
-}
-
-// Re-renders each minute while `on`: a line with a relative moment ("in 3
-// hours") is worded against the clock when shown.
-function useMinuteTick(on: boolean): void {
-  const [, setTick] = useState(0);
-  useEffect(() => {
-    if (!on) return;
-    const id = setInterval(() => setTick((n) => n + 1), 60_000);
-    return () => clearInterval(id);
-  }, [on]);
 }
 
 export const LogEntryCard = memo(function LogEntryCard({

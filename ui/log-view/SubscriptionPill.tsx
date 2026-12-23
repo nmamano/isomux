@@ -1,7 +1,10 @@
 import { useEffect, useId, useRef, useState } from "react";
+import type { CSSProperties } from "react";
 import type { SubscriptionUsageWire } from "../../shared/types.ts";
 import type { AgentAuth, SignIn } from "../../shared/contract-shapes.ts";
+import { windowElapsedPercent } from "../../shared/account-usage.ts";
 import { bandColor } from "./ContextBattery.tsx";
+import { useMinuteTick } from "./use-minute-tick.ts";
 import { formatDateTime } from "../../shared/i18n/time.ts";
 import { useI18n } from "../i18n.tsx";
 import type { Translator } from "../../shared/i18n/translate.ts";
@@ -26,6 +29,9 @@ import type { Translator } from "../../shared/i18n/translate.ts";
 // limits read at a glance, each with its number.
 // The color bands are shared with the battery on purpose (bandColor: < 50 dim,
 // 50-74 orange, >= 75 red), keyed off the used percentage of each row.
+//
+// A marker on each bar is the share of the window's period that has passed, so
+// a fill beyond its marker is use ahead of the time.
 //
 // It also says which sign-in the agent runs on: a line in the popover and the
 // hover title, and on the office sign-in the band color tinted toward the
@@ -109,6 +115,16 @@ export function shownWindows(usage: SubscriptionUsageWire): number[] {
   return [valid(usage.primaryIndex) ? usage.primaryIndex : 0];
 }
 
+// The marker as the popover's explanation draws it.
+const legendTick: CSSProperties = {
+  display: "inline-block",
+  width: 2,
+  height: 10,
+  borderRadius: 1,
+  verticalAlign: -1,
+  background: "var(--text-primary)",
+};
+
 // With no reading the popover shows subscription.unknown instead of the window
 // list. Its second sentence exists so the "?" isn't read as "a number exists
 // and we lost it": an API key / Bedrock / Vertex session has no plan quota to
@@ -185,6 +201,7 @@ export function SubscriptionPill({
     signIn === "office"
       ? `color-mix(in srgb, ${band} 70%, var(--accent-text))`
       : band;
+  const nowMs = Date.now();
   const rows = reading
     ? shown.map((i) => {
         const w = reading.windows[i];
@@ -195,6 +212,7 @@ export function SubscriptionPill({
           // sends none, and a window of unknown length has none.
           tag: w.shortLabel ?? "",
           used,
+          elapsed: windowElapsedPercent(w, nowMs),
           number: `${percent}%`,
           color: rowColor(bandColor(used)),
           name: t("subscription.window.used", { label: w.label, percent }),
@@ -203,12 +221,15 @@ export function SubscriptionPill({
     : PLACEHOLDER_TAGS.map((tag) => ({
         tag,
         used: 0,
+        elapsed: null,
         // Plain ASCII on purpose - no iOS auto-emoji risk (unlike ？/⍰), same
         // rule the battery's unknown label follows.
         number: "?",
         color: rowColor("var(--text-ghost)"),
         name: null,
       }));
+  const showsElapsed = rows.some((row) => row.elapsed !== null);
+  useMinuteTick(showsElapsed);
 
   const planLine = reading?.plan
     ? t("subscription.plan", { plan: reading.plan })
@@ -317,36 +338,55 @@ export function SubscriptionPill({
             style={{ display: "contents", color: row.color }}
           >
             <span>{row.tag}</span>
-            <span
-              style={{
-                position: "relative",
-                height: 4,
-                borderRadius: 2,
-                overflow: "hidden",
-              }}
-            >
-              {/* track. With no reading it is the only mark left, so it
-                carries more weight than the track behind a real fill -
-                matching how the battery's empty shell stays legible. */}
+            <span style={{ position: "relative", height: 4 }}>
+              {/* The clip is on the bar alone: the marker is taller. */}
               <span
                 style={{
                   position: "absolute",
                   inset: 0,
-                  background: "currentColor",
-                  opacity: reading ? 0.3 : 0.55,
+                  borderRadius: 2,
+                  overflow: "hidden",
                 }}
-              />
-              <span
-                data-testid="subscription-pill-fill"
-                style={{
-                  position: "absolute",
-                  top: 0,
-                  bottom: 0,
-                  left: 0,
-                  width: `${row.used}%`,
-                  background: "currentColor",
-                }}
-              />
+              >
+                {/* track. With no reading it is the only mark left, so it
+                  carries more weight than the track behind a real fill -
+                  matching how the battery's empty shell stays legible. */}
+                <span
+                  style={{
+                    position: "absolute",
+                    inset: 0,
+                    background: "currentColor",
+                    opacity: reading ? 0.3 : 0.55,
+                  }}
+                />
+                <span
+                  data-testid="subscription-pill-fill"
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    bottom: 0,
+                    left: 0,
+                    width: `${row.used}%`,
+                    background: "currentColor",
+                  }}
+                />
+              </span>
+              {row.elapsed !== null && (
+                <span
+                  data-testid="subscription-pill-elapsed"
+                  style={{
+                    position: "absolute",
+                    top: -2,
+                    bottom: -2,
+                    left: `${row.elapsed}%`,
+                    // Keeps the marker inside the bar at both ends.
+                    transform: `translateX(-${row.elapsed}%)`,
+                    width: 2,
+                    borderRadius: 1,
+                    background: "var(--text-primary)",
+                  }}
+                />
+              )}
             </span>
             {/* Wide enough for two digits, so the header does not move when
               the first reading replaces the "?". */}
@@ -396,6 +436,16 @@ export function SubscriptionPill({
                   {line}
                 </div>
               ))}
+              {showsElapsed && (
+                <div
+                  data-testid="subscription-pill-elapsed-hint"
+                  style={{ marginTop: 6, color: "var(--text-dim)" }}
+                >
+                  {i18n.rich("subscription.elapsedHint", {
+                    tick: <span style={legendTick} />,
+                  })}
+                </div>
+              )}
               {ageLine && (
                 <div style={{ marginTop: 6, color: "var(--text-dim)" }}>
                   {ageLine}

@@ -1873,12 +1873,14 @@ function demoSubscriptionUsage(): AgentInfo["subscriptionUsage"] {
       {
         label: "5-hour",
         shortLabel: "5h",
+        durationMins: 5 * 60,
         usedPercent: 41,
         resetsAtMs: now + 2.25 * 3600_000,
       },
       {
         label: "Weekly",
         shortLabel: "WK",
+        durationMins: 7 * 24 * 60,
         usedPercent: 27,
         resetsAtMs: now + 4.1 * 86400_000,
       },

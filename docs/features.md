@@ -111,7 +111,7 @@ _The UI makes agent state spatial and glanceable, so you remember who is doing w
 - **Voice settings** in Integrations > Voice: each member picks the browser, Google or OpenAI for the mic, and the browser or Google for read aloud. Google and OpenAI give better accuracy, and a mic in Firefox.
 - **Context check** - agents and humans (`/context`) can see how full a context window is, and a battery meter in the header drains as it fills.
 - **Automatic handoff** - when an agent's context gets full, it writes a brief and continues in a fresh session. On by default; turn it off in Agent settings.
-- **Plan usage at a glance** - for subscriptions, two bars next to the context meter show how much of the 5-hour and the weekly plan allowance the agent's account has burned. Hovering (or tapping) it lists every limit that can gate the agent, with when each resets and how old the reading is.
+- **Plan usage at a glance** - for subscriptions, two bars next to the context meter show how much of the 5-hour and the weekly plan allowance the agent's account has burned, with a marker for how much of each period has passed. Hovering (or tapping) it lists every limit that can gate the agent, with when each resets and how old the reading is.
 - **Resume after a usage limit** - an agent that a usage limit stops continues by itself after the limit resets.
 
 ### Navigation and shortcuts

@@ -3477,6 +3477,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "subscription.apiKey.office": "Runs on the office API key.",
   "subscription.unknown":
     "Plan usage not reported yet. It updates when the agent finishes a turn - sessions without plan limits (API key, Bedrock, Vertex) never report one.",
+  "subscription.elapsedHint": "{tick} marks how much of the period has passed.",
   "subscription.readingAge": "Reading taken {age} ago.",
   "subscription.ariaWindows": "Plan allowance - {windows}. Tap for details.",
   "subscription.ariaUnknown": "Plan usage not reported yet. Tap for details.",

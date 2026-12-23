@@ -3598,6 +3598,7 @@ Coses que pots fer per ell:
   "subscription.apiKey.office": "Fa servir la clau d'API de tota l'oficina.",
   "subscription.unknown":
     "L'ús del pla encara no s'ha informat. S'actualitza quan l'agent acaba un torn - les sessions sense límits de pla (clau d'API, Bedrock, Vertex) no n'informen de cap.",
+  "subscription.elapsedHint": "{tick} marca quina part del període ha passat.",
   "subscription.readingAge": "Lectura presa fa {age}.",
   "subscription.ariaWindows":
     "Quota del pla - {windows}. Toca per veure'n els detalls.",

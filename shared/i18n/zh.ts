@@ -3202,6 +3202,7 @@ export const zh: Catalog = {
   "subscription.apiKey.office": "使用办公室通用的 API 密钥。",
   "subscription.unknown":
     "尚未报告套餐用量。智能体完成一轮回复后会更新；没有套餐限额的会话（API 密钥、Bedrock、Vertex）不会报告此用量。",
+  "subscription.elapsedHint": "{tick} 标出本周期已过去多少。",
   "subscription.readingAge": "读数获取于 {age} 前。",
   "subscription.ariaWindows": "套餐额度：{windows}。点击查看详情。",
   "subscription.ariaUnknown": "尚未报告套餐用量。点击查看详情。",

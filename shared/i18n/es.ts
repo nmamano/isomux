@@ -3602,6 +3602,7 @@ Cosas que puedes hacer por él:
   "subscription.apiKey.office": "Usa la clave de API de toda la oficina.",
   "subscription.unknown":
     "El uso del plan todavía no se ha informado. Se actualiza cuando el agente termina un turno - las sesiones sin límites de plan (clave de API, Bedrock, Vertex) no informan de ninguno.",
+  "subscription.elapsedHint": "{tick} marca qué parte del período ha pasado.",
   "subscription.readingAge": "Lectura tomada hace {age}.",
   "subscription.ariaWindows":
     "Cupo del plan - {windows}. Toca para ver los detalles.",

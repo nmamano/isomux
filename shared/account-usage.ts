@@ -1,8 +1,21 @@
 // Pure helpers of the account usage card (tasks 3e70b6d4, faf036ad).
 
 import type { AccountUsageRowWire } from "./contract-shapes.ts";
+import type { SubscriptionWindowWire } from "./types.ts";
 
-const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+const MINUTE_MS = 60 * 1000;
+const WEEK_MS = 7 * 24 * 60 * MINUTE_MS;
+
+// How much of a period of `lengthMs` that ends at `endsAtMs` has passed at
+// `nowMs`, 0..100.
+function elapsedPercent(
+  endsAtMs: number,
+  lengthMs: number,
+  nowMs: number,
+): number {
+  const passed = 100 * (1 - (endsAtMs - nowMs) / lengthMs);
+  return Math.min(100, Math.max(0, passed));
+}
 
 // How much of the weekly window has passed at `nowMs`, 0..100, from the
 // window's reset time. Null without a reset time.
@@ -11,8 +24,19 @@ export function weekElapsedPercent(
   nowMs: number,
 ): number | null {
   if (resetsAtMs === null) return null;
-  const passed = 100 * (1 - (resetsAtMs - nowMs) / WEEK_MS);
-  return Math.min(100, Math.max(0, passed));
+  return elapsedPercent(resetsAtMs, WEEK_MS, nowMs);
+}
+
+// How much of a usage window's period has passed at `nowMs`, 0..100. Null when
+// the current period is not known: no length, no reset time, or a reset time
+// that is not in the future (the reading is of a period that has ended).
+export function windowElapsedPercent(
+  win: Pick<SubscriptionWindowWire, "durationMins" | "resetsAtMs">,
+  nowMs: number,
+): number | null {
+  if (!win.durationMins || win.durationMins < 0) return null;
+  if (win.resetsAtMs === null || win.resetsAtMs <= nowMs) return null;
+  return elapsedPercent(win.resetsAtMs, win.durationMins * MINUTE_MS, nowMs);
 }
 
 // Weekly headroom of a loaded row: week passed minus used. Null for a row

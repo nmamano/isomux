@@ -2,12 +2,13 @@
 // tag, a bar and its number, so a member sees the 5-hour and the weekly limit
 // at once. The popover lists every window. Tags and labels are backend data,
 // so these assertions take them from the fixture.
-import { describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
 
 setUpDomTestFile();
 
-const { fireEvent, render, within } = await import("@testing-library/react");
+const { act, fireEvent, render, within } =
+  await import("@testing-library/react");
 const { createElement } = await import("react");
 const { SubscriptionPill, windowLine } = await import("./SubscriptionPill.tsx");
 const { bandColor } = await import("./ContextBattery.tsx");
@@ -156,6 +157,114 @@ describe("SubscriptionPill popover", () => {
     expect(opus).not.toBe(weekly);
     expect(popover.getAttribute("role")).toBe("tooltip");
     expect(popover.querySelectorAll("button").length).toBe(0);
+  });
+});
+
+// A marker on each bar shows how much of the window's period has passed (task
+// 5589b120), so a member sees whether the use is ahead of the time.
+describe("SubscriptionPill elapsed marker", () => {
+  const MIN = 60_000;
+  const NOW = USAGE.sampledAtMs;
+  const WEEK_MINS = 7 * 24 * 60;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(NOW);
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  // The rows are 5-hour (75% passed) and Weekly (Opus) (25% passed). Weekly,
+  // not on the pill, is the first window and has its own share (50%).
+  function timed(
+    fiveHour: Partial<SubscriptionUsageWire["windows"][number]> = {},
+    opus: Partial<SubscriptionUsageWire["windows"][number]> = {},
+  ): SubscriptionUsageWire {
+    const left = (durationMins: number, share: number) => ({
+      durationMins,
+      resetsAtMs: NOW + durationMins * share * MIN,
+    });
+    return {
+      ...USAGE,
+      windows: [
+        { ...WEEKLY, ...left(WEEK_MINS, 0.5) },
+        { ...FIVE_HOUR, ...left(300, 0.25), ...fiveHour },
+        { ...OPUS, ...left(WEEK_MINS, 0.75), ...opus },
+      ],
+    };
+  }
+
+  // Each row's marker place in percent, or null with no marker.
+  function markersOf(button: HTMLElement) {
+    return within(button)
+      .getAllByTestId("subscription-pill-row")
+      .map((row) => {
+        const left = within(row).queryByTestId("subscription-pill-elapsed")
+          ?.style.left;
+        if (left === undefined) return null;
+        expect(left).toMatch(/^[\d.]+%$/);
+        return parseFloat(left);
+      });
+  }
+
+  it("is on each row at its own window's share", () => {
+    expect(markersOf(pill(timed()))).toEqual([75, 25]);
+  });
+
+  it("is missing only on a row whose period is not known", () => {
+    const shown = {
+      noReset: markersOf(pill(timed({ resetsAtMs: null }))),
+      noLength: markersOf(pill(timed({}, { durationMins: null }))),
+      // A server from before the field.
+      absentLength: markersOf(pill(timed({}, { durationMins: undefined }))),
+      noReading: markersOf(pill(null)),
+    };
+    expect(shown).toEqual({
+      noReset: [null, 25],
+      noLength: [75, null],
+      absentLength: [75, null],
+      noReading: [null, null],
+    });
+  });
+
+  it("moves with the time while nothing else changes, and goes when the period ends", () => {
+    const button = pill(timed({ resetsAtMs: NOW + 90_000 }));
+    const at = (ms: number) => {
+      act(() => {
+        jest.advanceTimersByTime(ms);
+      });
+      return markersOf(button);
+    };
+    const [start, week] = markersOf(button);
+    expect(start).toBeCloseTo(99.5, 5);
+    const [minute, weekMinute] = at(MIN);
+    expect(minute).toBeCloseTo(100 * (1 - 0.5 / 300), 5);
+    expect(weekMinute).toBeGreaterThan(week!);
+    const [ended, weekLater] = at(MIN);
+    expect(ended).toBeNull();
+    // The other row's marker keeps moving.
+    expect(weekLater).toBeGreaterThan(weekMinute!);
+    expect(at(MIN)[1]).toBeGreaterThan(weekLater!);
+  });
+
+  it("is explained in the popover only while one is shown", () => {
+    const hintWith = (usage: SubscriptionUsageWire | null) => {
+      const button = pill(usage);
+      fireEvent.click(button);
+      const popover = document.getElementById(
+        button.getAttribute("aria-controls") ?? "",
+      )!;
+      return within(popover).queryAllByTestId("subscription-pill-elapsed-hint")
+        .length;
+    };
+    expect({
+      both: hintWith(timed()),
+      one: hintWith(timed({ resetsAtMs: null })),
+      // Weekly has a known period, but it is not on the pill.
+      none: hintWith(timed({ resetsAtMs: null }, { resetsAtMs: null })),
+      noReading: hintWith(null),
+    }).toEqual({ both: 1, one: 1, none: 0, noReading: 0 });
   });
 });
 
