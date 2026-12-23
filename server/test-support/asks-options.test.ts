@@ -111,8 +111,8 @@ describe("options the member can tap", () => {
     const w = await world();
     const base = `/api/agents/${w.asker.id}/asks`;
     const created = await open(w, "Which one?");
-    // The rules' own table is checkOptions' in server/asks.test.ts; these
-    // prove both routes run it, and that null on an edit is not a removal.
+    // The rules' own table is checkOptions' in server/asks-changes.test.ts;
+    // these prove both routes run it, and that null on an edit is not a removal.
     const bad: unknown[] = [["Same", " Same"], "A, B", null];
     for (const options of bad) {
       const label = JSON.stringify(options);

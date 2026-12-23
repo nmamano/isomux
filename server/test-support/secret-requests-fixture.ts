@@ -1,8 +1,10 @@
-// The secret request core's test office (server/secret-requests.test.ts and
-// server/secret-requests-pass-on.test.ts): a real ask store and secret store
-// in a temp folder, members, apps and agents as plain maps the tests change.
+// The secret request core's test office, for the tests of
+// server/secret-requests.ts (server/secret-requests-*.test.ts): a real ask
+// store and secret store in a temp folder, members, apps and agents as plain
+// maps the tests change.
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { expect } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -272,3 +274,40 @@ export const failure = (result: {
 // Each outcome without its line: [agent, request, outcome, answered by].
 export const outcomes = (t: { settled: Settled[] }) =>
   t.settled.map((s) => [s.agentId, s.requestId, s.outcome, s.answeredBy]);
+
+// Everything that leaves the request besides the secret store: the asks
+// file, the ask events, and console output during the call.
+export async function captureConsole<T>(
+  run: () => Promise<T>,
+): Promise<{ result: T; output: string }> {
+  const lines: unknown[][] = [];
+  const saved = {
+    log: console.log,
+    error: console.error,
+    warn: console.warn,
+    info: console.info,
+  };
+  for (const key of ["log", "error", "warn", "info"] as const)
+    console[key] = (...args: unknown[]) => lines.push(args);
+  try {
+    const result = await run();
+    return { result, output: JSON.stringify(lines) };
+  } finally {
+    Object.assign(console, saved);
+  }
+}
+
+// Where the value must not be: the asks file, every ask event, the store's
+// entries, and whatever else the caller collected.
+export function expectNoValue(t: ReturnType<typeof setup>, ...more: unknown[]) {
+  let file = "";
+  try {
+    file = readFileSync(t.asksPath, "utf-8");
+  } catch {
+    // No file yet.
+  }
+  expect(file).not.toContain(VALUE);
+  expect(JSON.stringify(t.events)).not.toContain(VALUE);
+  expect(JSON.stringify(t.asks.listAll())).not.toContain(VALUE);
+  expect(JSON.stringify(more)).not.toContain(VALUE);
+}

@@ -6,8 +6,8 @@
 // ask closes with the member's answer as its closure, plus `rule` only when
 // the line was saved. A "Rewrite and automate" keeps the words until the
 // member answers the rewritten ask. Through the routes and /mcp, FakeBackend
-// only. The store's closure mapping, the agent's removal and the load check
-// are in server/asks.test.ts.
+// only. The store's closure mapping and the agent's removal are in
+// server/asks-changes.test.ts, the load check in server/asks-load.test.ts.
 //
 // The notes come from askReplyNote, so these tests pin which note a message
 // gets (its AskRef), not its words: the words are read at review.

@@ -5,7 +5,7 @@
 // took and did not save. The boot asks once every agent's chat and queue
 // are loaded, before any message moves (restoreAgents' beforeReplay).
 // Seam: the DI manager with a FakeBackend. The store side is in
-// server/asks.test.ts, the handler side in
+// server/asks-answering.test.ts, the handler side in
 // server/routes/handlers/asks-answer-versions.test.ts.
 
 import { describe, it, expect } from "bun:test";
