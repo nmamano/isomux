@@ -31,6 +31,7 @@ import {
   type ShellSyntax,
   type ShellWord,
   type Variables,
+  wholeLineFunctions,
 } from "./safety-policy-words.ts";
 import { lineFunctions, parseCommands } from "./safety-policy-shell.ts";
 import { commandCandidates } from "./safety-policy-wrappers.ts";
@@ -267,7 +268,7 @@ export function linePositional(
   // The function bodies: the nodes after each definition's start, up to
   // its end. A definition the check does not find leaves a body unknown.
   const definitions = lineDefinitions(syntax);
-  const named = lineFunctions(text);
+  const named = wholeLineFunctions(text) ?? lineFunctions(text);
   if (
     definitions === null ||
     named === "any" ||

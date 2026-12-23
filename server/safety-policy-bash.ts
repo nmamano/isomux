@@ -19,6 +19,7 @@ import {
 import {
   ASSIGNMENT,
   type EffectiveCommand,
+  type EvaluationMemo,
   memo,
   setEvaluationMemo,
   type ShellWord,
@@ -29,7 +30,8 @@ import {
   PAYLOAD_TEXT_CAP,
   WORD_READING_CAP,
 } from "./safety-policy-expansion.ts";
-import { lineFunctions, parseCommands } from "./safety-policy-shell.ts";
+import { commandFunctions } from "./safety-policy-functions.ts";
+import { parseCommands } from "./safety-policy-shell.ts";
 import { stripHeredocBodies, TooDeep } from "./safety-policy-scan.ts";
 import {
   collectCommands,
@@ -139,7 +141,9 @@ function checkBashOnce(
   shell: AgentShell,
 ): PolicyDecision {
   const outer = memo;
-  setEvaluationMemo({
+  const line = typeof commandValue === "string" ? commandValue : undefined;
+  const fresh = (): EvaluationMemo => ({
+    command: line,
     parses: [0, 1, 2, 3].map(() => new Map<string, ShellWord[][]>()),
     lines: new Map(),
     commands: [0, 1].map(() => new Map<string, EffectiveCommand[]>()),
@@ -155,10 +159,11 @@ function checkBashOnce(
     wordReadingLeft: WORD_READING_CAP,
     aliasWorkLeft: ALIAS_WORK_CAP,
   });
+  setEvaluationMemo(fresh());
   try {
-    if (typeof commandValue === "string") {
-      memo!.command = commandValue;
-      memo!.functions = lineFunctions(commandValue);
+    if (line !== undefined) {
+      memo!.functions = commandFunctions(line, fresh);
+      memo!.stripped = stripHeredocBodies(line);
     }
     return checkBashCommand(commandValue, cwd, codexHome, shell);
   } catch (error) {

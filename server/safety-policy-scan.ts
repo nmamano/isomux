@@ -318,12 +318,15 @@ export function extractSubstitutions(text: string, prefix = ""): string {
       i = end;
     } else if (text[i] === "$" && text[i + 1] === "{") {
       // A ${NAME@P} reference expands its value as a prompt (linePayloads),
-      // and ${N:=w} sets a name; the scan goes on inside it, for a $( ) or
-      // another reference in an operator word.
+      // ${N:=w} sets a name, and ${ cmd; } runs in this shell (bash 5.3);
+      // the scan goes on inside it, for a $( ) or another reference in an
+      // operator word.
       const reference = referenceAt(text, i);
       if (
         reference &&
-        (PROMPT_REFERENCE.test(reference) || assignsDefault(reference))
+        (PROMPT_REFERENCE.test(reference) ||
+          assignsDefault(reference) ||
+          /^\$\{[\s|]/.test(reference))
       )
         parts.push(reference);
     } else if (text[i] === "`") {

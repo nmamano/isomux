@@ -20,6 +20,7 @@ import {
   maskBracedReferences,
   memo,
   setOperands,
+  type ShellCall,
   type ShellWord,
 } from "./safety-policy-words.ts";
 import { READ_ONLY_PROGRAMS } from "./safety-policy-read-only.ts";
@@ -342,7 +343,7 @@ function uncachedCandidates(words: ShellWord[]): EffectiveCommand[] {
     held: ShellWord[];
     stdinRead: boolean;
     call?: true;
-    dataOf?: { name: string; args: ShellWord[] };
+    dataOf?: ShellCall[];
   };
   const listed = (command: EffectiveCommand, context: Context) => {
     // A command started at a function call's argument costs its own words
@@ -519,14 +520,18 @@ function uncachedCandidates(words: ShellWord[]): EffectiveCommand[] {
       // Its payloads run where its command would (su -l -c).
       if (spec?.report)
         listed({ name, args: words.slice(i + 1), wrapper: true }, next);
+      // A shell's line or script may run its $0 and parameters as a command
+      // ("$@", task 52b95e34), in the folder it is in by then. The first
+      // operand is $0 after a -c line, else the script. Each place is read
+      // once, so what the walk reads from there carries the shell too.
+      if (shell)
+        next.dataOf = [
+          ...(context.dataOf ?? []),
+          { name, args: words.slice(i + 1) },
+        ];
       for (const start of parse.starts) visit(i + 1 + start, next, timed);
-      // A shell's line or script may run its $0 and parameters, the words
-      // after its first operand, as a command ("$@", task 52b95e34).
       if (shell && parse.starts.length)
-        visitLater(i + 2 + Math.min(...parse.starts), {
-          ...next,
-          dataOf: { name, args: words.slice(i + 1) },
-        });
+        visitLater(i + 2 + Math.min(...parse.starts), next);
       return;
     }
   };

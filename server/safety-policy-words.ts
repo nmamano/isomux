@@ -150,9 +150,10 @@ export type EffectiveCommand = {
   /** The name word, when it holds an expansion: a value the hook may not
    *  know makes the command any command (task 52b95e34). */
   named?: ShellWord;
-  /** The shell whose data word ($0 or a positional parameter) it starts
-   *  at ("$@"): it runs where the shell's line runs it (task 52b95e34). */
-  dataOf?: { name: string; args: ShellWord[] };
+  /** The shells whose data word ($0 or a positional parameter) it starts
+   *  at ("$@"), from the outermost: it runs where their lines run it (task
+   *  52b95e34). */
+  dataOf?: ShellCall[];
   /** rsync: each RSYNC_RSH value the line gives it (task 33781106). */
   remoteShell?: string[];
   /** A command a function of the line may start at a word after the
@@ -160,6 +161,9 @@ export type EffectiveCommand = {
    *  program that may write; the call itself is (task d6c358b2). */
   call?: true;
 };
+
+/** A shell as a line calls it: its name and its words. */
+export type ShellCall = { name: string; args: ShellWord[] };
 
 /** A wrapper's directory change: a directory word, a user's home, or unknown. */
 export type CwdStep = ShellWord | "home" | "unknown";
@@ -171,7 +175,7 @@ export type CwdStep = ShellWord | "home" | "unknown";
  * that starts to read another input (cwd, shell, home, env) adds it to the
  * key or leaves the memo. Callers must not change a cached result.
  */
-type EvaluationMemo = {
+export type EvaluationMemo = {
   /** Indexed by keepInputTargets + 2 * keepOutputTargets. */
   parses: Map<string, ShellWord[][]>[];
   lines: Map<string, string[]>;
@@ -199,15 +203,27 @@ type EvaluationMemo = {
   /** The words of the line's calls of its own functions and its array
    *  elements, each to the name it is called by (lineCalls). */
   calls?: WeakMap<ShellWord, string>;
-  /** The names the line may define as functions (lineFunctions). */
+  /** The names the line may define as functions (commandFunctions). */
   functions?: Set<string> | "any";
   /** The whole command, as the check got it. */
   command?: string;
+  /** The whole command with its heredocs as here-strings. */
+  stripped?: string;
 };
 export let memo: EvaluationMemo | null = null;
 
+/** The functions the whole command may define, when the line is that
+ *  command (commandFunctions); undefined for a line it runs. */
+export function wholeLineFunctions(
+  line: string,
+): Set<string> | "any" | undefined {
+  return memo && (line === memo.command || line === memo.stripped)
+    ? memo.functions
+    : undefined;
+}
+
 /** Whether a name word, as written, may call a function of the line
- *  (lineFunctions). */
+ *  (commandFunctions). */
 export function lineFunction(written: string): boolean {
   const functions = memo?.functions;
   return functions === "any" || Boolean(functions?.has(written));

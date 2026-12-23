@@ -150,31 +150,51 @@ function runsNoText(words: ShellWord[], defined: Set<string>): boolean {
   return TEXT_READERS.has(name) && readOnlyCall({ name, args, folder });
 }
 
-/** The names of the functions the line defines (NAME() and function NAME),
- *  in any place: each body is nodes of the line, so runsNoText reads it. An
- *  array (A=()) has the shape of a definition. */
-function definedNames(syntax: ShellSyntax[]): Set<string> {
+// The words that may stand before a definition.
+const BEFORE_DEFINITION = [...RESERVED, "time", "-p"];
+
+/** The names of the functions a list of nodes defines (NAME() and function
+ *  NAME), in any place: each body is nodes of the list, so runsNoText reads
+ *  it. An array (A=()) has the shape of a definition. "any": a name with an
+ *  expansion. Each name is sure, since runsNoText takes a call of it as no
+ *  program. every: also the names only zsh (`a b() …`, `function a b { …`)
+ *  or a coproc's shell defines, for a reader that must miss none. */
+export function definedNames(
+  syntax: ShellSyntax[],
+  every = false,
+): Set<string> | "any" {
   const names = new Set<string>();
+  let any = false;
   const operator = (k: number) => {
     const node = syntax[k];
     return node && "operator" in node ? node.operator : undefined;
   };
   syntax.forEach((node, k) => {
     if (!("words" in node)) return;
+    const words = node.words.filter((word) => !word.redirect);
     let at = 0;
-    while (RESERVED.includes(node.words[at]?.raw ?? "")) at++;
-    const keyword = node.words[at]?.raw === "function";
-    const name = node.words[keyword ? at + 1 : at];
-    if (!name || expands(name) || ASSIGNMENT.test(name.text)) return;
-    if (
-      keyword ||
-      (at === node.words.length - 1 &&
-        operator(k + 1) === "(" &&
-        operator(k + 2) === ")")
+    while (
+      BEFORE_DEFINITION.includes(words[at]?.raw ?? "") ||
+      (every && words[at]?.raw === "coproc")
     )
-      names.add(name.text);
+      at++;
+    const keyword = words[at]?.raw === "function";
+    if (!keyword && !(operator(k + 1) === "(" && operator(k + 2) === ")"))
+      return;
+    if (keyword) at++;
+    const brace = keyword ? words.findIndex((word) => word.raw === "{") : -1;
+    // The words that may be names: up to the { of a body, or the ( ). A
+    // body of another kind (function a if …) starts after the first.
+    const end = brace !== -1 ? brace : keyword ? at + 1 : words.length;
+    const found = words.slice(at, end);
+    if (!every && !keyword && found.length > 1) return;
+    // An array, not a definition.
+    if (!keyword && found.some((word) => ASSIGNMENT.test(word.text))) return;
+    for (const word of every ? found : found.slice(0, 1))
+      if (expands(word)) any = true;
+      else names.add(word.text);
   });
-  return names;
+  return any ? "any" : names;
 }
 
 const NO_CALL = () => false;
@@ -194,6 +214,7 @@ export function callTextNeverRuns(
   const syntax: ShellSyntax[] = [];
   parseCommands(line, true, true, syntax);
   const defined = definedNames(syntax);
+  if (defined === "any") return NO_CALL;
   let joins = false;
   const inert = (nodes: ShellSyntax[]): boolean =>
     nodes.every((node) => {

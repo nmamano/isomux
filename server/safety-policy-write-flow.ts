@@ -62,6 +62,7 @@ import {
   positionalAt,
   lineFunction,
   memo,
+  type ShellCall,
   type ShellSyntax,
   type ShellWord,
   type Variables,
@@ -1304,17 +1305,24 @@ function shellWriteFlow(
   // Where a command runs after its wrappers' directory changes (env -C,
   // sudo -D, su -l, systemd-run). Its redirects still open in the shell's
   // directory.
+  const movingShells = new WeakMap<ShellCall, boolean>();
+  const shellMoves = (call: ShellCall): boolean => {
+    let moves = movingShells.get(call);
+    if (moves === undefined) {
+      moves = shellDataMoves(call.name, call.args, variables);
+      movingShells.set(call, moves);
+    }
+    return moves;
+  };
   const runDirectories = (
     candidate: EffectiveCommand,
     directories: DirectorySet,
   ): DirectorySet => {
     // A command a shell's line may start at a data word ("$@") runs
     // where that line may have moved (task 52b95e34).
-    let current: DirectorySet =
-      candidate.dataOf &&
-      shellDataMoves(candidate.dataOf.name, candidate.dataOf.args, variables)
-        ? new Set([UNKNOWN_DIRECTORY])
-        : directories;
+    let current: DirectorySet = candidate.dataOf?.some(shellMoves)
+      ? new Set([UNKNOWN_DIRECTORY])
+      : directories;
     for (const step of candidate.cwd ?? [])
       current =
         step === "unknown"
@@ -1583,9 +1591,22 @@ function shellWriteFlow(
     // value the check does not know there is code no reading can check,
     // and no rewrite makes it known (task 00dfd2b1).
     const runnerWords = new Map<number, string>();
-    for (const candidate of commandCandidates(words)) {
+    const read = commandCandidates(words);
+    // A command that only may start at an argument of a call (call) makes
+    // its name no code word where a program that can write gets that word:
+    // in `run dd if=F "$X"`, "$X" is a word of dd (task d3ee7d1c). The
+    // line's own function (run) is no such program.
+    const isWriterWord = (at: number) =>
+      read.some(
+        (one) =>
+          at >= words.length - one.args.length &&
+          !one.wrapper &&
+          writesFromWords({ ...one, call: undefined }) &&
+          (memo?.functions === "any" || !lineFunction(one.written ?? "")),
+      );
+    for (const candidate of read) {
       const start = words.length - candidate.args.length;
-      codeWords.add(start - 1);
+      if (!candidate.call || !isWriterWord(start - 1)) codeWords.add(start - 1);
       // A runner's line is no code word: an unknown word there stays
       // refused as a word of the runner (task 00dfd2b1).
       for (const payload of commandPayloads(candidate, variables))

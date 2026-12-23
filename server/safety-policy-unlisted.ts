@@ -11,6 +11,7 @@ import {
   type EffectiveCommand,
   type ShellSyntax,
   type ShellWord,
+  wholeLineFunctions,
 } from "./safety-policy-words.ts";
 import { lineFunctions, parseCommands } from "./safety-policy-shell.ts";
 import { commandCandidates } from "./safety-policy-wrappers.ts";
@@ -1484,7 +1485,7 @@ export function lineCalls(
   const exported = functionExports(nodes);
   if (exported) {
     // An exported function may have a body the check does not find.
-    const named = lineFunctions(line);
+    const named = wholeLineFunctions(line) ?? lineFunctions(line);
     if (
       named === "any" ||
       [...named].some((name) => !defined.some((one) => one.name === name))

@@ -100,6 +100,17 @@ describe("an argument is still read as a line", () => {
     ["a pager option cut short", run('ag --pag "$1" f')],
     ["an unknown git command", run('git foo "$1"')],
     ["a command named by output", run('$(echo "$1")')],
+    // Words before a ( or after `function` that name no function.
+    ["eval with an empty array", `eval A=(); ${run('eval "$1"')}`],
+    ["let with an empty array", `let A=(); ${run('let "$1"', SUBSCRIPT)}`],
+    [
+      "eval in the body of a function with no braces",
+      `function k if eval :; then :; fi; ${run('eval "$1"')}`,
+    ],
+    [
+      "eval before a { that is a word",
+      `function k if eval : {; then :; fi; ${run('eval "$1"')}`,
+    ],
     // The same name, another program.
     ["a script named as a builtin", run('./echo "$1"')],
     ["a script named as git", run('/tmp/t-x/git log "$1"')],
