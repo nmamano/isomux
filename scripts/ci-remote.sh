@@ -49,7 +49,9 @@
 # the caller redirects its output. The first line is the commit's sha and the
 # last is exit=<n>: 0 green, 1 red, 2 refused (nothing was sent), 3 no
 # verdict. A step stopped by a signal or out of memory gives 3, unless another
-# step is red. It never runs here: with no target, or when the remote cannot
+# step is red. A red bun test marked "ran during a box stall"
+# (scripts/gate-bun-test.ts) can be the box's fault or the commit's: run the
+# gate once more, and the second verdict counts. It never runs here: with no target, or when the remote cannot
 # run it, it exits 3. When its ssh session ends with no exit status (a dropped
 # connection), it waits up to CI_RETRY_FOR seconds for the remote to answer
 # and runs the gates there once more, so a run can take that wait plus a
@@ -930,7 +932,7 @@ remote_gate_main() {
         rc=$?
         if ((rc == 0)); then
           echo "→ bun test $*"
-          bun test "$@"
+          bun scripts/gate-bun-test.ts "$@"
           rc=$?
           ((rc == 0)) || stopped "$rc" "bun test" || red=1
         else

@@ -361,6 +361,26 @@ export function watchStalls(
   };
 }
 
+const realClock: StallClock = { mono: () => performance.now(), wall: Date.now };
+
+/** Records the stalls of the box from now until stop(). */
+export function recordStalls(clock: StallClock = realClock): {
+  stalls: Stall[];
+  stop(): void;
+} {
+  const watch = watchStalls(clock);
+  const ticker = setInterval(watch.tick, 100).unref();
+  return {
+    stalls: watch.stalls,
+    stop() {
+      // A stall that ends after the last child exits may not get its overdue
+      // tick before the stop.
+      watch.tick();
+      clearInterval(ticker);
+    },
+  };
+}
+
 /** True when a process window and a stall overlap. */
 export function ranDuringStall(
   window: { startMono: number; endMono: number },
@@ -445,8 +465,7 @@ async function main(): Promise<void> {
 
   const results: FileResult[] = [];
   const windows = new Map<FileResult, { startMono: number; endMono: number }>();
-  const watch = watchStalls({ mono: () => performance.now(), wall: Date.now });
-  const ticker = setInterval(watch.tick, 100).unref();
+  const watch = recordStalls();
   let next = 0;
   try {
     await Promise.all(
@@ -467,10 +486,7 @@ async function main(): Promise<void> {
       }),
     );
   } finally {
-    // A stall that ends after the last child exits may not get its overdue
-    // tick before the stop.
-    watch.tick();
-    clearInterval(ticker);
+    watch.stop();
     rmSync(logs, { recursive: true, force: true });
   }
 

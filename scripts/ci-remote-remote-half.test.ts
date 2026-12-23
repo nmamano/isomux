@@ -4,6 +4,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { spawnSync } from "child_process";
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -23,6 +24,7 @@ import {
   stub,
   read,
 } from "./ci-remote-fixture.ts";
+import { STALL_MARK, stallLines } from "./test-shards.ts";
 
 afterEach(removeDirs);
 
@@ -115,6 +117,11 @@ async function remote(opts: {
   killed?: readonly string[];
   /** This bun call kills its process group: timeout and the gate's shell. */
   killsGroup?: string;
+  /**
+   * The process that waits for the gate's `bun test` stops for 2.5 s while
+   * the tests run, as a paused box stops it. The file "stalled" shows it.
+   */
+  stall?: boolean;
   /** `bun run typecheck` writes this to stderr and exits with this code. */
   tsc?: { stderr: string; exit: number };
   /** Replaces the script's GATE_WAIT (seconds). */
@@ -161,6 +168,10 @@ async function remote(opts: {
   );
   mkdirSync(join(src, "server"));
   writeFileSync(join(src, "server", "a.test.ts"), "// a\n");
+  // The gate runs its tests through the commit's own runner.
+  mkdirSync(join(src, "scripts"));
+  for (const file of ["scripts/gate-bun-test.ts", "scripts/test-shards.ts"])
+    copyFileSync(join(import.meta.dir, "..", file), join(src, file));
   git(src, "add", ".");
   git(src, "commit", "-qm", "commit under test");
   const sha = git(src, "rev-parse", "HEAD");
@@ -241,9 +252,27 @@ case $action in
 esac`;
   stub(join(nodeBin, "docker"), docker);
   stub(join(bin, "docker"), docker);
+  // Blocks the event loop of the process that preloads it, once the tests run:
+  // its timers come late, as after a pause of the box, with no real signal.
+  const testStarted = join(dir, "test-started");
+  const stalled = join(dir, "stalled");
+  const preload = join(dir, "stall.ts");
+  writeFileSync(
+    preload,
+    `import { existsSync, writeFileSync } from "node:fs";
+const poll = setInterval(() => {
+  if (!existsSync(${JSON.stringify(testStarted)})) return;
+  clearInterval(poll);
+  Bun.sleepSync(2_500);
+  writeFileSync(${JSON.stringify(stalled)}, "");
+}, 20).unref();
+`,
+  );
   stub(
     join(bunDir, "bun"),
     `[[ $1 == --version ]] && { echo ${bunVersion}; exit 0; }
+# The gate's test runner is real; the bun test it starts is this stub.
+[[ $1 == scripts/gate-bun-test.ts ]] && exec "${process.execPath}" ${opts.stall ? `--preload "${preload}" ` : ""}"$@"
 echo "$* $(pwd)" >> "${dir}/bun.log"
 date +%s%N >> "${dir}/bun-times"
 # A suite writes temp files; record only a TMPDIR that took one.
@@ -272,6 +301,15 @@ fi
 if [[ $* == "run typecheck" && -e "${dir}/block-tsc" ]]; then
   for _ in $(seq 200); do [[ -e "${dir}/unblock" ]] && break; sleep 0.1; done
 fi
+${
+  opts.stall
+    ? `# The tests outlast the stall (they wait at most 10 s for it).
+if [[ $1 == test ]]; then
+  touch "${testStarted}"
+  for _ in $(seq 100); do [[ -e "${stalled}" ]] && break; sleep 0.1; done
+fi`
+    : ""
+}
 ${(opts.fail ?? []).map((c) => `[[ $* == "${c}" ]] && exit 1`).join("\n")}
 ${(opts.killed ?? []).map((c) => `[[ $* == "${c}" ]] && kill -KILL $$`).join("\n")}
 ${
@@ -779,6 +817,39 @@ describe("ci-remote --remote-gate, the remote half", () => {
     expect(res.status, res.out).toBe(1);
     for (const step of reached) expect(r.bunCalls()).toContain(step);
   });
+
+  // A test limit can end while the whole box is paused, so the log of a red run
+  // names the pause. The verdict stays: the commit can still be at fault.
+  it.each([
+    { stall: true, fail: ["test ./server/a.test.ts"], exit: 1, marked: 1 },
+    { stall: true, fail: [], exit: 0, marked: 0 },
+    { stall: false, fail: ["test ./server/a.test.ts"], exit: 1, marked: 0 },
+  ])(
+    "reports a box stall during the tests (stall $stall, red $fail)",
+    async ({ stall, fail, exit, marked }) => {
+      const r = await remote({ stall, fail });
+      const res = r.gate(runId(), ["server/a.test.ts"]);
+      const marks = res.out
+        .split("\n")
+        .filter((line) => line.startsWith("✗") && line.includes(STALL_MARK));
+      expect(
+        {
+          status: res.status,
+          stalled: existsSync(join(r.dir, "stalled")),
+          marked: marks.length,
+          stallLines: stallLines(res.out).length,
+        },
+        res.out,
+      ).toEqual({
+        status: exit,
+        stalled: stall,
+        marked,
+        stallLines: stall ? 1 : 0,
+      });
+      expect(r.bunCalls()).toContain("test ./server/a.test.ts");
+    },
+    30_000,
+  );
 
   // A step stopped by a signal ran no check: it is no verdict, unless another
   // step is red, which is a verdict about the commit.

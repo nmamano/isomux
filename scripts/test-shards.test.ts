@@ -24,6 +24,7 @@ import {
   parseCounts,
   plan,
   ranDuringStall,
+  recordStalls,
   sharedProcessOf,
   stallLine,
   stallLines,
@@ -304,6 +305,16 @@ it("records a stall when the monotonic gap between two ticks passes 2 s, with th
   u.advance(3_000);
   early.tick();
   expect(early.stalls).toHaveLength(1);
+});
+
+it("records a stall that no timer tick saw before the stop", () => {
+  // The last child can end in the stall, and the stop comes before the overdue
+  // tick: nothing here yields to the event loop.
+  const t = clock();
+  const record = recordStalls(t.clock);
+  t.advance(3_000);
+  record.stop();
+  expect(record.stalls).toMatchObject([{ seconds: 3 }]);
 });
 
 it("tells whether a process window overlaps a stall", () => {
