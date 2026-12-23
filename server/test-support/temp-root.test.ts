@@ -4,9 +4,13 @@
 // runs left behind. Zero LLM.
 //
 // The sweep scans every process of this user on the box. While you change
-// temp-root.ts, run this file in its own PID namespace, so a wrong kill rule
-// cannot reach the office:
-//   bwrap --dev-bind / / --unshare-pid --proc /proc bun test <this file>
+// temp-root.ts, run this file from the repo root in its own PID namespace with
+// its own /tmp, so a wrong rule cannot reach the office or another run:
+//   bwrap --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind /lib64 /lib64 \
+//     --ro-bind ~/.bun ~/.bun --ro-bind . /repo --chdir /repo --tmpfs /tmp \
+//     --dev /dev --proc /proc --unshare-pid \
+//     bun test server/test-support/temp-root.test.ts
+// Name each folder: the safety hook refuses a bind of /.
 
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { spawnSync } from "child_process";
