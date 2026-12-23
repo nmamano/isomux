@@ -24,6 +24,16 @@ import { appHostDomain, appPublicUrl } from "./app-domain.ts";
 import { appTokens } from "./app-tokens.ts";
 import { reconcileAppTokens } from "./app-token-reconcile.ts";
 import {
+  isIsolated,
+  isolationChanging,
+  isolationPrecheck,
+  isolationRefusal,
+  reconcileAppIsolation,
+  setAppIsolated,
+  type SetIsolatedResult,
+} from "./app-isolation.ts";
+import { officeIsolationHost } from "./app-isolation-host.ts";
+import {
   reconcileAppLaunchers,
   restartFailedApps,
 } from "./app-launcher-reconcile.ts";
@@ -187,6 +197,7 @@ function reconcileMemberApps(userId: string, appSecrets: AppSecrets): void {
   const theirs = (app: AppRecord) => app.userId === userId;
   if (!appRegistry.list().some(theirs)) return;
   const noUnit = appsWithoutUnitAtBoot(theirs);
+  reconcileAppIsolationAtBoot(theirs);
   const failedApps = reconcileAppLaunchersAtBoot(theirs);
   reconcileAppTokensAtBoot(theirs);
   reconcileAppUrlsAtBoot(theirs);
@@ -220,6 +231,75 @@ export function startAppsAfterLock(reachable: (name: string) => boolean): void {
       );
   } catch (err) {
     console.error("[lockdown] could not start the apps the lock stopped:", err);
+  }
+}
+
+const NOT_STARTED = "the office has not started yet";
+
+// Why an isolated app could not run with this record, or null. Null for a
+// plain app.
+export function isolatedAppRefusal(app: AppRecord): string | null {
+  if (!isIsolated(app)) return null;
+  const host = officeIsolationHost();
+  return host ? isolationPrecheck(app, host) : NOT_STARTED;
+}
+
+// Moves an app into its sandbox, or out of it. Task 505d8d4f's switch for
+// public apps calls it, and opens the app to strangers only while
+// appSupervisor.isolationActive(name) says yes.
+export async function switchAppIsolation(
+  name: string,
+  on: boolean,
+): Promise<SetIsolatedResult> {
+  const result = await setAppIsolated(
+    {
+      registry: appRegistry,
+      tokens: appTokens,
+      supervisor: appSupervisor,
+      refusal: async (app) => {
+        const host = officeIsolationHost();
+        return host ? await isolationRefusal(app, host) : NOT_STARTED;
+      },
+      sleep: (ms) => Bun.sleep(ms),
+      now: () => Date.now(),
+    },
+    name,
+    on,
+  );
+  appProcessStarted(name);
+  return result;
+}
+
+// Not while the app moves into or out of its sandbox: the owner decides which
+// host runs it. moveApps logs the refusal, and the app stays.
+export function updateAppOwner(
+  name: string,
+  owner: { userId: string; username: string },
+): void {
+  if (isolationChanging(name))
+    throw new Error("the app moves into or out of its sandbox");
+  appRegistry.update(name, { owner });
+}
+
+// Each app's unit is of the kind its record asks for, sandboxed or plain
+// (app-isolation.ts). ADVISORY: never throws.
+function reconcileAppIsolationAtBoot(
+  only: (app: AppRecord) => boolean = appOwnerReachable,
+): void {
+  try {
+    const report = reconcileAppIsolation({
+      list: () => appRegistry.list(),
+      skip: (app) => !only(app),
+      refusal: isolatedAppRefusal,
+      tokens: appTokens,
+      supervisor: appSupervisor,
+    });
+    if (report.fixed.length + report.failed.length > 0)
+      console.log(
+        `[app-isolation] boot: ${report.fixed.length} app(s) brought in line, ${report.failed.length} failed`,
+      );
+  } catch (err) {
+    console.error("[app-isolation] boot reconciliation failed:", err);
   }
 }
 
@@ -431,6 +511,9 @@ export async function bootApps({
   // First, before any pass below writes a unit: the apps with none (a
   // restore onto a new box). The ones meant to run start at the end.
   const noUnit = step("appsWithoutUnitAtBoot", appsWithoutUnitAtBoot);
+  // Before anything can start an app: one that must run in a sandbox and does
+  // not is stopped here.
+  step("reconcileAppIsolationAtBoot", () => reconcileAppIsolationAtBoot());
   // The first boot after a move-in (slice 2c-1): the app units came with
   // the old office's home and name its machine (the app's address, PATH).
   if (step("readMovedIn", () => readMovedIn(STATE_ROOT))?.report.units === null)
@@ -477,6 +560,8 @@ export async function bootApps({
 // none - never a hash whose plaintext was lost, which is unrepairable (isomux
 // cannot reproduce a token it does not keep). Never throws.
 export function provisionAppToken(record: AppRecord): boolean {
+  // It must have none (app-isolation.ts).
+  if (isIsolated(record)) return false;
   let minted: string;
   try {
     minted = appTokens.mint(record.name, record.userId);

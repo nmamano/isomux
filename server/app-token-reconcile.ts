@@ -50,6 +50,7 @@
 // token pair is retried on the next boot; a restart failure leaves a valid new
 // pair for the app's next start. Nothing here may throw into the boot path.
 
+import { isIsolated } from "./app-isolation.ts";
 import type { AppRecord } from "../shared/types.ts";
 import type { AppRuntime } from "./app-supervisor.ts";
 import type { AppTokenStore } from "./app-tokens.ts";
@@ -141,6 +142,22 @@ export function reconcileAppTokens(
   }
 
   for (const app of apps) {
+    // An isolated app has no token (app-isolation.ts): what is left of one
+    // goes, and nothing gives it a new one.
+    if (isIsolated(app)) {
+      try {
+        if (deps.tokens.names().includes(app.name))
+          deps.tokens.revoke(app.name);
+        if (deps.readToken(app.name) !== null) deps.removeToken(app.name);
+      } catch (err) {
+        report.failed.push(app.name);
+        console.error(
+          `[app-tokens] "${app.name}" is isolated and its old token was not removed:`,
+          err,
+        );
+      }
+      continue;
+    }
     // The pair check is an INTEGRITY check, not a presence check: the plaintext
     // the app is actually handed is hashed and compared to the stored hash. Two
     // halves that both exist and disagree is exactly the state a presence check

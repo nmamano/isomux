@@ -997,3 +997,38 @@ except OSError:
     dripper.kill("SIGKILL");
   }
 }, 30_000);
+
+// A container cannot nest the sandbox. The refusal comes before any call: with
+// no supervisor there, every other verb says that it is unavailable.
+test("an isolated app is never written or started in a container", () => {
+  const walled = { ...app, isolated: true };
+  const alone = createContainerAppSupervisor(
+    join(root, "no.sock"),
+    () => null,
+    (name) => (name === walled.name ? walled : null),
+  );
+  const said = (act: () => unknown): string => {
+    try {
+      act();
+      return "no refusal";
+    } catch (error) {
+      return (error as Error).message;
+    }
+  };
+  // The control: a plain app gets as far as the socket.
+  expect(said(() => alone.install({ ...app, name: "plain" }))).toMatch(
+    /unavailable/,
+  );
+  for (const act of [
+    () => alone.install(walled),
+    () => alone.regenerate(walled),
+    () => alone.regenerateFiles(walled),
+    () => alone.reinstall(walled),
+    () => alone.start(walled.name),
+    () => alone.restart(walled.name),
+  ])
+    expect(said(act)).not.toMatch(/unavailable|no refusal/);
+  expect(alone.unitIsolationCurrent(walled)).toBe(false);
+  expect(alone.unitIsolationCurrent(app)).toBe(true);
+  expect(alone.isolationActive(walled.name)).toBe(false);
+});

@@ -5,22 +5,29 @@
 import { statSync } from "node:fs";
 import { join } from "node:path";
 import { STATE_ROOT } from "./config.ts";
-import {
-  appSupervisor as systemdAppSupervisor,
-  type AppSupervisor,
-} from "./app-supervisor.ts";
+import { createAppSupervisor, type AppSupervisor } from "./app-supervisor.ts";
+import { officeIsolation } from "./app-isolation-host.ts";
 import { createContainerAppSupervisor } from "./container-app-supervisor.ts";
 import {
   appHostingUnsupportedReason,
   createUnavailableAppSupervisor,
 } from "./app-hosting.ts";
 
+// One per process. Constructing it touches nothing: no directory is created and
+// no subprocess runs until an app is installed.
+let systemd: AppSupervisor | null = null;
+
 export function defaultAppSupervisor(platform: NodeJS.Platform): AppSupervisor {
   if (process.env.ISOMUX_APP_SUPERVISOR === "container")
-    return createContainerAppSupervisor();
+    return createContainerAppSupervisor(
+      undefined,
+      undefined,
+      officeIsolation.record,
+    );
   if (appHostingUnsupportedReason(platform) !== null)
     return createUnavailableAppSupervisor();
-  return systemdAppSupervisor;
+  systemd ??= createAppSupervisor({ isolation: officeIsolation });
+  return systemd;
 }
 
 // The uid that runs this host's office apps, for the relay's port check

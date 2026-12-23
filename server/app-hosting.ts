@@ -55,6 +55,8 @@ export function createUnavailableAppSupervisor(): AppSupervisor {
     states: () => new Map<string, AppRuntime>(),
     // Nothing is installed, so nothing runs.
     provablyNotRunning: () => true,
+    unitIsolationCurrent: () => true,
+    isolationActive: () => false,
     logs: refuse,
   };
 }

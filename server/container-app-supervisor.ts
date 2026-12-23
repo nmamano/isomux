@@ -16,6 +16,7 @@ import {
   type AppRuntime,
   type AppSupervisor,
 } from "./app-supervisor.ts";
+import { isIsolated } from "./app-isolation.ts";
 import type { AppRecord } from "../shared/types.ts";
 
 const client = fileURLToPath(
@@ -25,6 +26,8 @@ const client = fileURLToPath(
 export function createContainerAppSupervisor(
   socketPath = join(STATE_ROOT, "container-runtime", "control.sock"),
   domain: () => string | null = appHostDomain,
+  // The app as the registry has it: an isolated one is never started here.
+  record: (appName: string) => AppRecord | null = () => null,
 ): AppSupervisor {
   function rpc<T>(op: string, args: Record<string, unknown> = {}): T {
     const reply = spawnSync("python3", [client, "client", socketPath], {
@@ -61,7 +64,16 @@ export function createContainerAppSupervisor(
       );
     return result.value as T;
   }
+  // A container cannot nest the sandbox.
+  function refuseIsolated(app: AppRecord | null): void {
+    if (app && isIsolated(app))
+      throw new AppSupervisorError(
+        "supervisor_failed",
+        "this app runs only in a sandbox, and an office in a container has none",
+      );
+  }
   function definition(app: AppRecord) {
+    refuseIsolated(app);
     const url = appPublicUrl(app.hostLabel, domain());
     const env: Record<string, string> = {
       PORT: String(app.port),
@@ -119,9 +131,15 @@ export function createContainerAppSupervisor(
       rpc("regenerate", { definition: definition(app) }),
     reinstall: (app) => rpc("reinstall", { definition: definition(app) }),
     teardown: (name) => rpc("delete", { name }),
-    start: (name) => rpc("start", { name }),
+    start: (name) => {
+      refuseIsolated(record(name));
+      rpc("start", { name });
+    },
     stop: (name) => rpc("stop", { name }),
-    restart: (name) => rpc("restart", { name }),
+    restart: (name) => {
+      refuseIsolated(record(name));
+      rpc("restart", { name });
+    },
     states: (names) =>
       new Map(
         Object.entries(rpc<Record<string, AppRuntime>>("states", { names })),
@@ -142,6 +160,9 @@ export function createContainerAppSupervisor(
         return false;
       }
     },
+    // No sandbox in a container: an isolated app is refused before any write.
+    unitIsolationCurrent: (app) => !isIsolated(app),
+    isolationActive: () => false,
     logs: (name, lines) => rpc("logs", { name, lines }),
   };
 }

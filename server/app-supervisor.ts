@@ -60,7 +60,7 @@
 // never touches.
 
 import { spawnSync } from "child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from "fs";
 import { homedir } from "os";
 import { dirname, join } from "path";
 import { stableBunPath } from "./stable-bun-path.ts";
@@ -74,6 +74,15 @@ import { appSecretsDir, appSecretsPath } from "./app-secrets.ts";
 import { timeZoneForUserId } from "./env-loader.ts";
 import { validTimeZone } from "../shared/time-zone.ts";
 import type { AppMemoryLimitHit, AppRecord } from "../shared/types.ts";
+import { isIsolated } from "./app-isolation.ts";
+import {
+  readyFilePath,
+  renderSpec,
+  SANDBOX_PROGRAMS,
+  SANDBOX_REFUSED_EXIT,
+  type SandboxProgram,
+  type SandboxSpec,
+} from "./app-sandbox/spec.ts";
 import type { AppErrorCode, AppState } from "../shared/contract-shapes.ts";
 
 // When an app counts as slow at its memory limit. At the limit the kernel
@@ -480,20 +489,52 @@ interface UnitRenderOpts {
   // The TZ the app's owner's agents get (timeZoneForUserId); absent or null:
   // no TZ line (task 2f7ee072).
   timeZone?: string | null;
+  // Set for an isolated app: the unit starts the sandbox runner with this spec
+  // (app-sandbox/spec.ts), in "/", with no EnvironmentFile and tighter limits.
+  sandbox?: { bun: string; runner: string; spec: SandboxSpec };
 }
 
-// The unit's limits. No stated CPU: no line, so no limit. No stated memory: a
+const memoryLimitMb = (app: AppRecord): number =>
+  app.memoryMb ?? defaultMemoryMb(serverResources());
+
+// The unit's limits. No stated CPU: no line, so no limit, but half of the
+// server for an isolated app, which strangers may use. No stated memory: a
 // limit that follows the server, so one runaway app cannot take it all.
 function limitDirectives(app: AppRecord): string[] {
-  const memoryMb = app.memoryMb ?? defaultMemoryMb(serverResources());
+  const cpus =
+    app.cpus ?? (isIsolated(app) ? serverResources().cpus / 2 : undefined);
   return [
-    `MemoryMax=${memoryMb}M`,
+    `MemoryMax=${memoryLimitMb(app)}M`,
     // A whole percent: 0.07 * 100 is 7.000000000000001, which systemd refuses.
-    ...(app.cpus === undefined
+    ...(cpus === undefined
       ? []
-      : [`CPUQuota=${Math.round(app.cpus * 100)}%`]),
+      : [`CPUQuota=${Math.max(1, Math.round(cpus * 100))}%`]),
   ];
 }
+
+// More limits of an isolated app: a flood from strangers must not take the
+// server down. MemorySwapMax: an app at its memory limit ends, and does not
+// swap, which would slow the server and the runner's checks. LimitCORE is 1 and
+// not 0: with 0 the kernel still hands a crash to the core program, which runs
+// as root outside the sandbox. A refusal of the runner does not restart.
+const SANDBOX_DIRECTIVES = [
+  "MemorySwapMax=0",
+  "TasksMax=512",
+  "CPUWeight=20",
+  "OOMScoreAdjust=900",
+  "LimitNOFILE=16384",
+  "LimitFSIZE=2G",
+  "LimitCORE=1",
+  // The runner passes the stop on to the app (app-sandbox/run.ts).
+  "KillMode=mixed",
+  `RestartPreventExitStatus=${SANDBOX_REFUSED_EXIT}`,
+];
+
+const SANDBOX_RUNNER = join(import.meta.dir, "app-sandbox", "run.ts");
+const execStartOf = (unit: string): string | undefined =>
+  unit.split("\n").findLast((line) => line.trim().startsWith("ExecStart="));
+const isSandboxUnit = (unit: string): boolean =>
+  execStartOf(unit)?.includes('/app-sandbox/run.ts" ') ?? false;
 
 const isLimitLine = (line: string): boolean =>
   /^(MemoryMax|CPUQuota)=/.test(line);
@@ -559,12 +600,36 @@ StartLimitBurst=${APP_START_LIMIT_BURST}
 
 [Service]
 Type=simple
-WorkingDirectory=${unitPathValue(app.cwd, "the app's working directory")}
+WorkingDirectory=${opts.sandbox ? "/" : unitPathValue(app.cwd, "the app's working directory")}
 Environment=${unitQuoted(`PORT=${app.port}`, "the app's port")}
 Environment=${unitQuoted(`ISOMUX_APP_NAME=${app.name}`, "the app's name")}
 Environment=${unitQuoted(`ISOMUX_APP_DATA_DIR=${app.dataDir}`, "the app's data directory")}
 Environment=${unitQuoted(`PATH=${opts.path}`, "the app's PATH")}${appUrlLine}${appHostLine}${viteAllowedHostLine}${timeZoneLine}
-# The app's isomux token, by reference. The leading "-" makes the file optional:
+${opts.sandbox ? sandboxExec(opts.sandbox) : plainExec(opts)}
+# Notes a stop at the memory limit. The "-" matters: without it a hook that
+# fails makes a clean exit a failure, and the app starts again.
+ExecStopPost=-/bin/sh -c ${unitExecArg(MEMORY_STOP_HOOK, "the app's stop hook")} sh ${unitExecArg(memoryMarkerFor(opts.launcherPath), "the app's memory marker path")}
+Restart=on-failure
+RestartSec=${APP_RESTART_SEC}
+TimeoutStopSec=${APP_STOP_TIMEOUT_SEC}
+${[...limitDirectives(app), ...(opts.sandbox ? SANDBOX_DIRECTIVES : [])].join("\n")}
+SyslogIdentifier=${base}
+
+[Install]
+WantedBy=default.target
+`;
+}
+
+// An isolated app: the sandbox runner. No EnvironmentFile: systemd would put
+// the app's secrets into the runner, outside the sandbox.
+function sandboxExec(sandbox: NonNullable<UnitRenderOpts["sandbox"]>): string {
+  const args = [sandbox.bun, sandbox.runner, renderSpec(sandbox.spec)];
+  return `# This app runs in a sandbox (server/app-sandbox/run.ts) and has no token.
+ExecStart=${args.map((arg) => unitExecArg(arg, "the app's sandbox")).join(" ")}`;
+}
+
+function plainExec(opts: UnitRenderOpts): string {
+  return `# The app's isomux token, by reference. The leading "-" makes the file optional:
 # an app that has no token (one registered before tokens existed, or one whose
 # token could not be provisioned) starts normally without ISOMUX_APP_TOKEN set,
 # rather than refusing to start over a credential it may never need.
@@ -576,19 +641,7 @@ Environment=${unitQuoted(`PATH=${opts.path}`, "the app's PATH")}${appUrlLine}${a
 # that file), so the token file, read later, wins a name the two share.
 ${secretsEnvDirective(opts.secretsEnvPath)}
 ${tokenEnvDirective(opts.tokenEnvPath)}
-ExecStart=/bin/sh ${unitQuoted(opts.launcherPath, "the app's launcher path")}
-# Notes a stop at the memory limit. The "-" matters: without it a hook that
-# fails makes a clean exit a failure, and the app starts again.
-ExecStopPost=-/bin/sh -c ${unitExecArg(MEMORY_STOP_HOOK, "the app's stop hook")} sh ${unitExecArg(memoryMarkerFor(opts.launcherPath), "the app's memory marker path")}
-Restart=on-failure
-RestartSec=${APP_RESTART_SEC}
-TimeoutStopSec=${APP_STOP_TIMEOUT_SEC}
-${limitDirectives(app).join("\n")}
-SyslogIdentifier=${base}
-
-[Install]
-WantedBy=default.target
-`;
+ExecStart=/bin/sh ${unitQuoted(opts.launcherPath, "the app's launcher path")}`;
 }
 
 // What ensureLauncher found: the launcher matched its record, or it was
@@ -832,6 +885,17 @@ export interface AppSupervisor {
   // runs for this app? The check delete relies on, for a caller that refuses
   // rather than throws: a query that fails is false, never a throw.
   provablyNotRunning(appName: string): boolean;
+  // Is the app's installed unit of the kind its record asks for, sandboxed or
+  // plain? True when there is no unit.
+  unitIsolationCurrent(app: AppRecord): boolean;
+  // Proof that the process running now is sandboxed with its walls up: systemd
+  // says active, and its InvocationID is the one the runner wrote to the ready
+  // file. Never read from the unit text, which can be newer than the process.
+  // Any doubt is false.
+  isolationActive(appName: string): boolean;
+  // The command line of an isolated app's runner: Bun, the runner, the spec.
+  // Throws the reason when the app cannot be isolated now.
+  sandboxCommand?(app: AppRecord): readonly string[];
   logs(appName: string, lines: number): string[];
   // The uid whose listening socket the relays accept for the app
   // (app-port-owner.ts), or null to refuse. The office's router
@@ -848,6 +912,16 @@ export interface AppSupervisor {
 }
 
 interface AppSupervisorOptions {
+  // Sandboxed apps (app-isolation.ts). `record`: the app as the registry has
+  // it. `refusal`: why it cannot be sandboxed now, or null. For an isolated
+  // app every unit write, start and restart throws with that reason, and no
+  // plain unit is ever rendered. Absent: every isolated app is refused.
+  isolation?: {
+    record(appName: string): AppRecord | null;
+    refusal(app: AppRecord): string | null;
+    // The absolute path of a system program, for the spec; null refuses too.
+    program(name: SandboxProgram): string | null;
+  };
   host?: SupervisorHost;
   unitPrefix?: string;
   // The runtime's bin folder in the app's PATH. Default: the folder of the
@@ -1067,8 +1141,80 @@ export function createAppSupervisor(
   const binExists = host.exists
     ? (path: string) => host.exists!(path)
     : existsSync;
+  // The spec of an isolated app. Throws the reason when it may not run now, so
+  // no caller can end up with a plain unit for it.
+  const sandboxFor = (
+    app: AppRecord,
+  ): NonNullable<UnitRenderOpts["sandbox"]> => {
+    refuseUnlessSandboxed(app);
+    const real = (path: string): string => {
+      try {
+        return realpathSync(path);
+      } catch {
+        // The runner refuses a folder that is not there.
+        return path;
+      }
+    };
+    const bun = join(runtimeBinDir, "bun");
+    const launcher = launcherPath(app.name);
+    return {
+      bun,
+      runner: SANDBOX_RUNNER,
+      spec: {
+        name: app.name,
+        port: app.port,
+        cwd: real(app.cwd),
+        dataDir: app.dataDir,
+        launcher,
+        secretsFile: secretsEnvPath(app.name),
+        readyFile: readyFilePath(launcher),
+        home: real(homedir()),
+        stateRoot: real(STATE_ROOT),
+        bun,
+        programs: Object.fromEntries(
+          SANDBOX_PROGRAMS.map((name) => [name, sandboxProgram(name)]),
+        ) as SandboxSpec["programs"],
+        memoryMb: memoryLimitMb(app),
+      },
+    };
+  };
+  const sandboxProgram = (name: SandboxProgram): string => {
+    const path = options.isolation?.program(name) ?? null;
+    if (path === null)
+      throw cannotIsolate(`the program ${name} is not installed`);
+    return path;
+  };
+  const cannotIsolate = (reason: string): AppSupervisorError =>
+    new AppSupervisorError(
+      "supervisor_failed",
+      `this app runs only in a sandbox, and that is not possible now: ${reason}`,
+    );
+  function refuseUnlessSandboxed(app: AppRecord): void {
+    if (!options.isolation)
+      throw cannotIsolate("this server has no sandbox for it");
+    const reason = options.isolation.refusal(app);
+    if (reason !== null) throw cannotIsolate(reason);
+  }
+  // The record of an app that must be isolated, or null.
+  const isolatedRecord = (appName: string): AppRecord | null => {
+    const app = options.isolation?.record(appName) ?? null;
+    return app && isIsolated(app) ? app : null;
+  };
+  // Before a start: an isolated app starts only from a sandboxed unit.
+  const refuseUnsafeStart = (appName: string): void => {
+    const app = isolatedRecord(appName);
+    if (!app) return;
+    refuseUnlessSandboxed(app);
+    if (!isSandboxUnit(host.readFile(unitPath(appName)) ?? ""))
+      throw cannotIsolate(
+        "its unit is not a sandboxed one; restart the office",
+      );
+  };
+
   const writeGeneratedFiles = (app: AppRecord): void => {
     const unit = unitName(app.name);
+    // First: a refused app gets no file at all.
+    const sandbox = isIsolated(app) ? sandboxFor(app) : undefined;
     stage("the app's launcher script could not be written", () =>
       host.writeFile(
         launcherPath(app.name),
@@ -1091,6 +1237,7 @@ export function createAppSupervisor(
           appUrl: appPublicUrl(app.hostLabel, hostDomain()),
           // Only a zone name: a TZ variable can hold any text.
           timeZone: validTimeZone(timeZoneForUserId(app.userId)),
+          ...(sandbox ? { sandbox } : {}),
         }),
       ),
     );
@@ -1253,6 +1400,8 @@ export function createAppSupervisor(
     unitInjectsSecrets(appName) {
       const unit = host.readFile(unitPath(appName));
       if (!unit) return false;
+      // The runner reads the file itself.
+      if (isolatedRecord(appName)) return true;
       const wanted = secretsEnvDirective(secretsEnvPath(appName));
       return unit.split("\n").some((line) => line.trim() === wanted);
     },
@@ -1260,6 +1409,8 @@ export function createAppSupervisor(
     unitInjectsToken(appName) {
       const unit = host.readFile(unitPath(appName));
       if (!unit) return false;
+      // It has none, and must have none.
+      if (isolatedRecord(appName)) return true;
       // Line by line, and EXACT - not `includes`. A substring search says yes
       // to a commented-out `# EnvironmentFile=-...` and to a directive whose
       // path merely starts with this one (`...hello.env.backup`), and both of
@@ -1274,6 +1425,12 @@ export function createAppSupervisor(
     },
 
     restoreUnitFile(appName, contents) {
+      const isolated = isolatedRecord(appName);
+      if (isolated) {
+        refuseUnlessSandboxed(isolated);
+        if (!isSandboxUnit(contents))
+          throw cannotIsolate("the earlier unit is not a sandboxed one");
+      }
       stage("the app's previous unit file could not be restored", () =>
         host.writeFile(unitPath(appName), contents),
       );
@@ -1507,6 +1664,7 @@ export function createAppSupervisor(
           // disappear together even if that revoke is retried.
           host.removeFile(tokenEnvPath(appName));
           host.removeFile(memoryMarkerPath(appName));
+          host.removeFile(readyFilePath(launcherPath(appName)));
           if (options.ownsSecretsFile) host.removeFile(secretsEnvPath(appName));
         });
         must(
@@ -1559,6 +1717,7 @@ export function createAppSupervisor(
 
     start(appName) {
       remember(appName, () => {
+        refuseUnsafeStart(appName);
         try {
           clearStartLimit(appName);
           must(job("start", unitName(appName)), "the app could not be started");
@@ -1584,6 +1743,7 @@ export function createAppSupervisor(
 
     restart(appName) {
       remember(appName, () => {
+        refuseUnsafeStart(appName);
         try {
           clearStartLimit(appName);
           must(
@@ -1614,6 +1774,44 @@ export function createAppSupervisor(
 
     provablyNotRunning(appName) {
       return isProvablyNotRunning(showUnit(appName).props);
+    },
+
+    unitIsolationCurrent(app) {
+      const unit = host.readFile(unitPath(app.name));
+      if (!unit) return true;
+      if (!isIsolated(app)) return !isSandboxUnit(unit);
+      if (!isSandboxUnit(unit)) return false;
+      // The whole line: an update can change what the runner must be told.
+      try {
+        return (
+          execStartOf(unit) === sandboxExec(sandboxFor(app)).split("\n")[1]
+        );
+      } catch {
+        // Refused now: the caller stops the app for that reason.
+        return true;
+      }
+    },
+
+    sandboxCommand(app) {
+      const { bun, runner, spec } = sandboxFor(app);
+      return [bun, runner, renderSpec(spec)];
+    },
+
+    isolationActive(appName) {
+      const r = host.run(
+        systemctl(
+          "show",
+          unitName(appName),
+          "--property=Id,ActiveState,InvocationID",
+        ),
+      );
+      if (r.code !== 0) return false;
+      const props = parseShowBlocks(r.stdout).get(unitName(appName));
+      const id = props?.get("InvocationID") ?? "";
+      if (props?.get("ActiveState") !== "active" || !/^[0-9a-f]{32}$/.test(id))
+        return false;
+      const ready = host.readFile(readyFilePath(launcherPath(appName)));
+      return ready?.trim() === id;
     },
 
     logs(appName, lines) {
@@ -1684,7 +1882,3 @@ export function createAppSupervisor(
     },
   };
 }
-
-// Production singleton. Constructing it touches nothing: no directory is
-// created and no subprocess runs until an app is actually installed.
-export const appSupervisor: AppSupervisor = createAppSupervisor();

@@ -69,6 +69,10 @@ export interface AppRecord {
   // true (server/app-run-intent.ts). Absent on a record from before it
   // existed, until the boot seeds it. Not on the wire.
   shouldRun?: boolean;
+  // The app runs in a sandbox, away from the office's files, sign-ins and
+  // agents, and has no app token (server/app-isolation.ts). Any stored value
+  // but absent and false counts as true. Not on the wire.
+  isolated?: boolean;
 }
 
 // What an app is doing. The registry persists NO state field: a stored

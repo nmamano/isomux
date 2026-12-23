@@ -82,6 +82,7 @@ import { trackUiBuild, type UiBuildTracker } from "./ui-build.ts";
 import { createTurnEndWatch } from "./turn-end-watch.ts";
 import { ProviderAccountManager } from "./provider-account-manager.ts";
 import { appHostingUnsupportedReason } from "./app-hosting.ts";
+import { createIsolationHost, setIsolationHost } from "./app-isolation-host.ts";
 import {
   defaultAppSupervisor,
   defaultOfficeAppUid,
@@ -482,8 +483,17 @@ export function createManagers(
       };
     },
     memberName: (userId) => getUserById(userId)?.name ?? userId,
+    record: (name) => appRegistry.get(name),
     memberSupervisor: startOpts.memberAppSupervisor,
   });
+  setIsolationHost(
+    createIsolationHost({
+      platform: hostPlatform,
+      ownerHasOsUser: hasMemberOsUser,
+      agentCwds: () => agentManager.getAllAgents().map((agent) => agent.cwd),
+      sandboxCommand: (app) => appSupervisor.sandboxCommand!(app),
+    }),
+  );
   // A member's app data is in their agent space, made and set aside as
   // them (app-registry.ts).
   setMemberAppData({

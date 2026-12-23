@@ -6,7 +6,8 @@ import { startTestServer, type TestServer } from "./harness.ts";
 import { readFileSync } from "fs";
 import { join } from "path";
 import { mintAgentToken } from "../identity/tokens.ts";
-import { createAppTokenStore } from "../app-tokens.ts";
+import { appTokens, createAppTokenStore } from "../app-tokens.ts";
+import { appRegistry } from "../app-registry.ts";
 import { STATE_ROOT } from "../config.ts";
 import { getUserByName } from "../users.ts";
 import type { AppWire } from "../../shared/contract-shapes.ts";
@@ -157,6 +158,35 @@ describe("routes/apps REST: app tokens", () => {
     // ...and nothing about it is on the wire, to the caller or to the office.
     expect(JSON.stringify(app)).not.toContain(raw);
     expect(Object.keys(app).some((k) => /token/i.test(k))).toBe(false);
+  });
+
+  // Whatever the store says: a hash that a failed switch or a restored backup
+  // left behind must not give a stranger the owner agent's reach.
+  it("a token of an isolated app reaches nothing", async () => {
+    const srv = await startTestServer();
+    server = srv;
+    const { raw, bearer } = await registerApp(srv);
+    const page = () =>
+      api(srv, "/api/app/message", {
+        method: "POST",
+        bearer: raw,
+        body: { text: "hi" },
+      });
+    expect((await page()).status).not.toBe(401);
+    expect(appRegistry.update("hello", { isolated: true })).not.toBeNull();
+    expect(officeTokens().lookup(raw)?.appName).toBe("hello");
+    expect((await page()).status).toBe(401);
+    // A start gives a plain app that has no token a new one.
+    appTokens.revoke("hello");
+    expect(
+      (await api(srv, "/api/apps/hello/start", { method: "POST", bearer }))
+        .status,
+    ).toBe(200);
+    expect(officeTokens().names()).toEqual([]);
+    // Not a field of the wire: the switch task decides what clients see.
+    const shown = await api(srv, "/api/apps/hello", { bearer });
+    expect(shown.status).toBe(200);
+    expect(shown.body).not.toHaveProperty("isolated");
   });
 
   it("SURVIVES an isomux restart, without rotating or rewriting anything", async () => {

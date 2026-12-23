@@ -737,7 +737,9 @@ import {
   startAppsAfterLock,
   seedAppRunIntent,
   bootApps,
+  isolatedAppRefusal,
   provisionAppToken,
+  updateAppOwner,
   ensureAppLauncher,
   ensureAppToken,
   lockedOfficeApps,
@@ -3238,9 +3240,7 @@ function moveAppsBetween(
   return moveApps(
     {
       listApps: () => appRegistry.list(),
-      updateOwner: (name, owner) => {
-        appRegistry.update(name, { owner });
-      },
+      updateOwner: updateAppOwner,
       releaseApp: (userId, grant) => secretStore.releaseApp(userId, grant),
       noteTarget: noteAuditTarget,
     },
@@ -3270,9 +3270,7 @@ function madeRecordsMove(agentId: string, from: string | null) {
         apps = moveAgentApps(
           {
             listApps: () => appRegistry.list(),
-            updateOwner: (name, owner) => {
-              appRegistry.update(name, { owner });
-            },
+            updateOwner: updateAppOwner,
             releaseApp: (userId, grant) =>
               secretStore.releaseApp(userId, grant),
             noteTarget: noteAuditTarget,
@@ -4057,6 +4055,7 @@ function buildExecutorDeps(
       },
       ownerAppsRefusal: (ownerUserId) =>
         appSupervisor.ownerAppsRefusal(ownerUserId),
+      isolationRefusal: isolatedAppRefusal,
       remove: (name) => appRegistry.remove(name),
       update: (name, patch) => appRegistry.update(name, patch),
       resolveMessageTarget: (ownerUserId, agentId, identity) => {

@@ -117,6 +117,7 @@ const STAGES = [
   "install_browser",
   "configure_codex_sandbox",
   "configure_bwrap_apparmor",
+  "configure_app_sandbox",
   "configure_user_manager",
   // Runs for real (a fixture link path) and shows as its STEP line.
   "unlink_bundled_claude",
@@ -278,6 +279,7 @@ install_member_user_command() { echo "install_member_user_command"; }
 install_browser() { echo "install_browser"; }
 configure_codex_sandbox() { echo "configure_codex_sandbox"; }
 configure_bwrap_apparmor() { echo "configure_bwrap_apparmor"; }
+configure_app_sandbox() { echo "configure_app_sandbox"; }
 configure_user_manager() { echo "configure_user_manager"; }
 backfill_firewall_record() { echo "backfill_firewall_record"; }
 restore_recorded_firewall_rules() { echo "restore_recorded_firewall_rules"; }
@@ -362,6 +364,7 @@ describe("install.sh deps-only mode: Caddy is left as it was found", () => {
       "install_browser",
       "configure_codex_sandbox",
       "configure_bwrap_apparmor",
+      "configure_app_sandbox",
       "configure_user_manager",
       "STEP:unlink-bundled-claude",
       "refresh_hosted_tls_renewal",
@@ -395,6 +398,7 @@ describe("install.sh deps-only mode: Caddy is left as it was found", () => {
       "install_browser",
       "configure_codex_sandbox",
       "configure_bwrap_apparmor",
+      "configure_app_sandbox",
       "configure_user_manager",
       "STEP:unlink-bundled-claude",
       "refresh_hosted_tls_renewal",

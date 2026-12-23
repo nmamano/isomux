@@ -354,6 +354,8 @@ export function createFakeAppSupervisor(
       return state === "stopped" || state === "failed";
     },
 
+    unitIsolationCurrent: () => true,
+    isolationActive: () => false,
     logs(name: string, lines: number) {
       fake.calls.push(`logs:${name}`);
       fake.lastLogRequest = { name, lines };

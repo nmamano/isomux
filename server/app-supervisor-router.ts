@@ -59,6 +59,9 @@ export interface AppSupervisorRouterDeps {
   anyIsolated: () => boolean;
   target: (userId: string) => AppOwnerTarget;
   memberName: (userId: string) => string;
+  // The app as the registry has it: a member's supervisor refuses to start an
+  // isolated one (app-isolation.ts).
+  record?: (appName: string) => AppRecord | null;
   // Tests: build the member's host and supervisor.
   memberSupervisor?: (
     userId: string,
@@ -120,6 +123,7 @@ function defaultMemberSupervisor(
   userId: string,
   target: Extract<AppOwnerTarget, { kind: "member" }>,
   memberName: string,
+  isolatedRecord: (appName: string) => AppRecord | null,
   call: SyncCall | undefined,
 ): { host: MemberAppHost; supervisor: AppSupervisor } {
   const host = createMemberAppHost({
@@ -137,6 +141,11 @@ function defaultMemberSupervisor(
     runtimeBinDir: target.runtimeBinDir,
     noBlock: true,
     ownsSecretsFile: true,
+    isolation: {
+      record: isolatedRecord,
+      refusal: () => `${memberName} has their own OS user on this server`,
+      program: () => null,
+    },
   });
   return { host, supervisor };
 }
@@ -180,6 +189,7 @@ export function createAppSupervisorRouter(
             userId,
             target,
             deps.memberName(userId),
+            deps.record ?? (() => null),
             deps.memberHostCall?.(userId, target),
           );
       entry = { key: target.key, ...made };
@@ -366,6 +376,24 @@ export function createAppSupervisorRouter(
         if (!route.host.userManager(true))
           return route.host.managerFolderAbsent();
         return route.supervisor.provablyNotRunning(appName);
+      } catch {
+        return false;
+      }
+    },
+    unitIsolationCurrent: (app) =>
+      supervisorFor(routeOwner(app.userId)).unitIsolationCurrent(app),
+    sandboxCommand: (app) => {
+      const { supervisor } = routeOwner(app.userId);
+      if (!supervisor.sandboxCommand)
+        throw new AppSupervisorError(
+          "supervisor_failed",
+          "apps cannot run in a sandbox here",
+        );
+      return supervisor.sandboxCommand(app);
+    },
+    isolationActive: (appName) => {
+      try {
+        return byName(appName).isolationActive(appName);
       } catch {
         return false;
       }

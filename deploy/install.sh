@@ -4,7 +4,7 @@
 # Turns a fresh Ubuntu 24.04 server into an HTTPS-served isomux instance:
 # bun + isomux (systemd service) + Caddy with automatic Let's Encrypt +
 # a headless browser for the agents' page-preview cards +
-# a working bubblewrap sandbox for codex agents +
+# a working bubblewrap sandbox for codex agents, and one for public apps +
 # firewall/SSH hardening + out-of-memory protection + unattended security
 # updates (a standard Ubuntu feature - it patches system packages, never
 # isomux itself). Ends by claiming the office owner, minting a single-use
@@ -5714,6 +5714,37 @@ verify_browser() {
   fi
 }
 
+# The sandbox for apps that are open to strangers (server/app-sandbox/run.ts):
+# slirp4netns gives it a network, and nft closes that network to this server.
+# With bubblewrap from configure_codex_sandbox, that is all it needs beyond a
+# base system. The nftables package leaves its own service off, so ufw's rules
+# stay as they are.
+#
+# Non-fatal: without them the office runs, and refuses to open an app to
+# strangers, with the missing program in its error.
+configure_app_sandbox() {
+  step app-sandbox
+  local package program missing=()
+  for package in slirp4netns:slirp4netns nftables:nft; do
+    program=${package#*:}
+    command -v "$program" >/dev/null || missing+=("${package%%:*}")
+  done
+  if ((${#missing[@]} == 0)); then
+    log "app sandbox: slirp4netns and nft are installed"
+    return 0
+  fi
+  if [[ -n $DRY_RUN ]]; then
+    log "DRY-RUN: would install ${missing[*]} for the sandbox of public apps"
+    return 0
+  fi
+  if ! apt_install "${missing[@]}"; then
+    log "warning: could not install ${missing[*]}, so apps cannot be made public. Nothing else is affected. Install later with: apt-get install ${missing[*]}"
+    outcome_add "Apps cannot be made public: ${missing[*]} could not be installed. The next update tries again."
+    return 0
+  fi
+  log "app sandbox: installed ${missing[*]}"
+}
+
 # Agents run in their own process namespace with the same bwrap, and on a box
 # with the bwrap-userns-restrict profile, programs whose own AppArmor profile
 # allows everything (Chrome) lose network access there. deploy/bwrap-apparmor.sh
@@ -10063,6 +10094,7 @@ deps_only() {
   install_browser
   configure_codex_sandbox
   configure_bwrap_apparmor
+  configure_app_sandbox
   configure_user_manager
   # Only on a box that has the in-UI trigger: a sync does not add one.
   if [[ -f $UPDATE_UNIT ]] && ! (set -Ee; write_update_unit); then
@@ -10158,6 +10190,7 @@ main() {
   install_browser
   configure_codex_sandbox
   configure_bwrap_apparmor
+  configure_app_sandbox
   fetch_isomux
   install_bun
   build_isomux

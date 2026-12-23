@@ -36,6 +36,7 @@ import {
   appRegistrationGeneration,
   type AppRegistry,
 } from "./app-registry.ts";
+import { isIsolated } from "./app-isolation.ts";
 import type { AppErrorCode } from "../shared/contract-shapes.ts";
 
 let dir: string;
@@ -637,6 +638,37 @@ describe("app-registry: run intent (task e921f24d)", () => {
     const app = make().get("hello");
     expect(app?.name).toBe("hello");
     expect(app).not.toHaveProperty("shouldRun");
+  });
+});
+
+describe("app-registry: the isolated flag (task 042646ce)", () => {
+  const onDisk = () =>
+    JSON.parse(readFileSync(join(dir, "apps.json"), "utf8")).apps[0];
+
+  it("is set and removed by an update only, and survives other updates", () => {
+    const reg = make();
+    reg.register({ ...registerInput("hello"), isolated: true } as never);
+    expect(onDisk()).not.toHaveProperty("isolated");
+    expect(reg.update("hello", { isolated: true })?.isolated).toBe(true);
+    make().update("hello", { command: "bun run other.ts" });
+    expect(make().get("hello")?.isolated).toBe(true);
+    make().update("hello", { isolated: false });
+    expect(onDisk()).not.toHaveProperty("isolated");
+  });
+
+  // Refusing the file would take every app down; dropping the value would open
+  // the walls of this one.
+  it("keeps a damaged value, which counts as isolated", () => {
+    make().register(registerInput("hello"));
+    const path = join(dir, "apps.json");
+    const file = JSON.parse(readFileSync(path, "utf8"));
+    for (const isolated of ["yes", 1, 0, null]) {
+      file.apps[0].isolated = isolated;
+      writeFileSync(path, JSON.stringify(file));
+      const app = make().get("hello");
+      expect(app?.name).toBe("hello");
+      expect([isolated, isIsolated(app!)]).toEqual([isolated, true]);
+    }
   });
 });
 

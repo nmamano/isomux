@@ -364,6 +364,42 @@ install_browser`,
   });
 });
 
+describe("install.sh configure_app_sandbox: the packages of the sandbox for public apps", () => {
+  function runStep(has: string[], opts: { aptFails?: boolean; dry?: boolean }) {
+    const c = newCase();
+    return runSteps(
+      c,
+      `${opts.dry ? "DRY_RUN=1" : ""}
+command() { [[ " ${has.join(" ")} " == *" $2 "* ]]; }
+apt_install() { echo "apt_install $*" >> "$CALLS"; ${opts.aptFails ? "return 100" : "true"}; }
+outcome_add() { echo "outcome" >> "$CALLS"; }
+${extract("configure_app_sandbox")}
+configure_app_sandbox`,
+    );
+  }
+
+  const ROWS: [string, string[], Parameters<typeof runStep>[1], string[]][] = [
+    ["both missing", [], {}, ["apt_install slirp4netns nftables"]],
+    ["nft missing", ["slirp4netns"], {}, ["apt_install nftables"]],
+    ["none missing", ["slirp4netns", "nft"], {}, []],
+    ["a dry run", [], { dry: true }, []],
+    [
+      "apt fails: the owner is told and the install goes on",
+      [],
+      { aptFails: true },
+      ["apt_install slirp4netns nftables", "outcome"],
+    ],
+  ];
+  for (const [name, has, opts, calls] of ROWS)
+    it(name, () => {
+      const r = runStep(has, opts);
+      expect(r.calls).toEqual(["step app-sandbox", ...calls]);
+      expect(r.reachedEnd).toBe(true);
+      expect(r.errTraps).toEqual([]);
+      expect(r.warnings).toHaveLength(opts.aptFails ? 1 : 0);
+    });
+});
+
 describe("install.sh configure_user_manager: linger, the bus address, a probe that must answer", () => {
   const TIMEOUT_S = 2;
 

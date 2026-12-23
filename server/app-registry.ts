@@ -863,6 +863,9 @@ export interface UpdateAppInput {
   archived?: boolean;
   // Sets the record's run intent (AppRecord.shouldRun).
   shouldRun?: boolean;
+  // true sets the flag; false removes the key. Only setAppIsolated
+  // (app-isolation.ts) passes it.
+  isolated?: boolean;
 }
 
 export interface AppRegistry {
@@ -1155,6 +1158,8 @@ export function createAppRegistry(
       // false is kept, not deleted: absent means "not seeded yet", which the
       // boot would overwrite from the runtime state (app-run-intent.ts).
       if (patch.shouldRun !== undefined) updated.shouldRun = patch.shouldRun;
+      if (patch.isolated === true) updated.isolated = true;
+      else if (patch.isolated === false) delete updated.isolated;
       withRegistrationGeneration(
         updated,
         appRegistrationGeneration(apps[index]),

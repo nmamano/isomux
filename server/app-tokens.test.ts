@@ -426,6 +426,31 @@ describe("app-tokens: boot reconciliation", () => {
   });
 });
 
+describe("app-tokens: an isolated app has no token (task 042646ce)", () => {
+  it("boot gives it none, drops a left-over pair, and still serves the others", () => {
+    const s = store();
+    const old = s.mint("walled", "u-alice");
+    const f = files({
+      wired: new Set(["hello"]),
+      tokens: new Map([["walled", old]]),
+      states: new Map([["walled", "running"]]),
+    });
+    const report = reconcileAppTokens(
+      reconcileDeps(
+        [record({ name: "walled", isolated: true }), record()],
+        s,
+        f,
+      ),
+    );
+    expect(report.provisioned).toEqual(["hello"]);
+    expect(s.names()).toEqual(["hello"]);
+    expect([...f.tokens.keys()]).toEqual(["hello"]);
+    // Its unit reads no token file, and that is right.
+    expect(f.regenerated).toEqual([]);
+    expect(f.restarted).toEqual([]);
+  });
+});
+
 describe("app-tokens: boot reconciliation makes systemd's view current", () => {
   it("does not touch systemd at all in an office with no apps", () => {
     const f = files();

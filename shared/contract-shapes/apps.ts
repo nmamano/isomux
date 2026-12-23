@@ -113,6 +113,9 @@ export type AppErrorCode =
   // The code is for the control routes and delete, where nothing was created
   // and a failure is simply a failure.
   | "supervisor_failed"
+  // The app moves into or out of its sandbox (server/app-isolation.ts). HTTP
+  // 409: try again in a minute.
+  | "app_changing"
   // This host cannot run apps at all (no systemd: macOS). HTTP 501, and every
   // route that would change or run an app answers it before any side effect.
   | "apps_not_supported"

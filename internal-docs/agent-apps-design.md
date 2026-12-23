@@ -330,6 +330,32 @@ An app has no per-feature permission. An app that must act as its member (task 4
 Message limits: 10 per minute as the burst guard, 500 per rolling 24 hours as
 the cost guard, 4000 characters per message.
 
+### Isolated apps (`server/app-isolation.ts`, `server/app-sandbox/`)
+
+Task 042646ce: the container for public apps. `AppRecord.isolated` is set only by `setAppIsolated`; the switch that uses it is task 505d8d4f. The app stays the same systemd user unit, but `ExecStart` is the runner (`app-sandbox/run.ts`), which gets its settings as one JSON argument (`spec.ts`).
+
+Why bubblewrap: the installer sets it up already, and it needs no root at a switch. Docker's group is as strong as root, and a user per app needs root for each app.
+
+| Part | What it does | Why |
+| --- | --- | --- |
+| Start gate | The app's command comes after the word `go` on a pipe | bubblewrap's own `--block-fd` starts the app when the runner dies |
+| Runner in `/` | No app folder, no `EnvironmentFile`, fixed tool paths | Bun reads `bunfig.toml` and `.env` where it starts; a secret can be named `LD_PRELOAD` |
+| Code read-only, `.git` and agent folders covered | The data folder is the one writable place | A planted git hook or agent settings file would run outside later |
+| slirp4netns | The internet and one forwarded port | It has its own root with `/etc` and an empty `/run`, not the user bus |
+| nft filter | Refuses private ranges and the server's addresses | An app can bind to the device and skip blackhole routes; those are the second wall |
+| Filter before the device | The network has its filter before slirp4netns adds `tap0` | A secret named `LD_PRELOAD` runs code inside before the gate opens |
+| Checks each second | New server addresses, free disk space | Both change while the app runs |
+| nice 19 for all inside | The runner keeps nice 0 | A busy app would starve the checks |
+| Ready file | Holds this run's `INVOCATION_ID` | `isolationActive` proves the running process; the unit on disk can be newer than it |
+
+The network's owner is asked of the kernel (`NS_GET_USERNS`): bubblewrap makes two user namespaces, and by pid it is a race which one shows.
+
+**Fail closed.** Any stored `isolated` value but absent and `false` counts. No supervisor writes a plain unit for an isolated app, or starts one; `reconcileAppIsolation` runs first at boot. The order of a switch is in `setAppIsolated`. The token is revoked, and `appIdentityFromToken` refuses one that is left.
+
+**Refused:** a container office, an owner with their own OS user, a missing program, bubblewrap before 0.8, a folder that is not strictly below home or that holds another app's or agent's folder, and a server where the live probe (`run.ts --probe`) gets through.
+
+**What an isolated app cannot do:** write to its own folder, message its agent, page or open asks, reach a private network or another app's port, use programs from the home folder (nvm's node) or packages from a parent folder, read `.git`, open a terminal device, or run a browser's own sandbox.
+
 ### Visibility, as shipped (`server/app-visibility.ts`)
 
 Office owners see every app. A user sees the apps they own. A user also sees apps

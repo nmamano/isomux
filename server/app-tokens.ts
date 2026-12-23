@@ -37,6 +37,7 @@ import { STATE_ROOT } from "./config.ts";
 import { atomicWriteFileSync } from "./persistence.ts";
 import { type Identity } from "./identity/index.ts";
 import { appRegistry } from "./app-registry.ts";
+import { isIsolated } from "./app-isolation.ts";
 import { agentLimitsAt, type AgentAccess } from "../shared/agent-access.ts";
 import { appCapabilities } from "./policy/capabilities.ts";
 
@@ -289,6 +290,9 @@ export function appIdentityFromToken(
     return null;
   }
   if (!app) return null;
+  // An isolated app has no token (app-isolation.ts). A hash that a failed
+  // switch or a restored backup left behind reaches nothing.
+  if (isIsolated(app)) return null;
   const reach =
     owner !== null && app.userId !== null && owner.userId === app.userId
       ? owner
@@ -314,9 +318,11 @@ export function appIdentityFromToken(
 // Look up a registered app's live owner, or null when there is no such app.
 // Injectable so tests state which records exist instead of depending on the
 // production registry.
-export type AppOwnerResolver = (
-  appName: string,
-) => { userId: string | null; createdByAgentId?: string } | null;
+export type AppOwnerResolver = (appName: string) => {
+  userId: string | null;
+  createdByAgentId?: string;
+  isolated?: unknown;
+} | null;
 
 // Look up a LIVE agent (never a killed one) with its manager and its stop on
 // the access slider as they are now, or null. Injectable for the same reason.
@@ -345,6 +351,7 @@ const liveAppOwner: AppOwnerResolver = (appName) => {
         ...(record.createdByAgentId
           ? { createdByAgentId: record.createdByAgentId }
           : {}),
+        isolated: record.isolated,
       }
     : null;
 };

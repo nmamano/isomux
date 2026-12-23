@@ -40,6 +40,7 @@
 // LEAF over the executor + shared types + the registry's error type. No
 // manager/auth imports - only the injected AppsDeps surface.
 
+import { isolationChanging } from "../../app-isolation.ts";
 import type { VisibilityMemo } from "../../policy/visibility.ts";
 import {
   bytes,
@@ -238,6 +239,9 @@ export interface AppsDeps {
     cwd: string,
     ownerUserId: string | null,
   ): FolderAnswer | Promise<FolderAnswer>;
+  // Why an isolated app could not run with this record, or null (also for a
+  // plain app).
+  isolationRefusal?(app: AppRecord): string | null;
   // Asked at register, before any write (app-supervisor-router.ts).
   ownerAppsRefusal?(ownerUserId: string | null): AppOwnerRefusal;
   // memo: the answers of one list (server/policy/visibility.ts).
@@ -399,7 +403,7 @@ function toWire(
   const { state, restartCount, startError, memoryLimitHit } =
     runtime ?? UNKNOWN_RUNTIME;
   // The run intent stays in the record: the boot reads it, no client does.
-  const { shouldRun: _intent, ...shown } = record;
+  const { shouldRun: _intent, isolated: _isolated, ...shown } = record;
   return {
     ...shown,
     state,
@@ -435,6 +439,7 @@ const STATUS_BY_CODE: Record<AppErrorCode, HandlerErrorStatus> = {
   no_port_available: 409,
   registry_corrupt: 500,
   persist_failed: 500,
+  app_changing: 409,
   supervisor_failed: 500,
   apps_not_supported: 501,
   member_os_user: 409,
@@ -445,6 +450,18 @@ const STATUS_BY_CODE: Record<AppErrorCode, HandlerErrorStatus> = {
 function refuseUnsupportedHost(deps: AppsDeps) {
   const reason = deps.appHostingUnsupportedReason();
   return reason === null ? null : fail(501, "apps_not_supported", reason);
+}
+
+// While the app moves into or out of its sandbox, no request changes it: a
+// second hand could start the plain unit under a record that says isolated.
+function refuseChanging(name: string) {
+  return isolationChanging(name)
+    ? fail(
+        409,
+        "app_changing",
+        "the app is moving into or out of its sandbox; try again in a minute",
+      )
+    : null;
 }
 
 // A JSON body names a file; it holds one short path, so 16 KB is generous.
@@ -872,6 +889,8 @@ export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
       try {
         const before = deps.get(ctx.params.name);
         if (!before) return fail(404, "not_found");
+        const changing = refuseChanging(before.name);
+        if (changing) return changing;
 
         // The immutable fields. PRESENCE is what triggers the check, not type:
         // testing `typeof body.name === "string"` first would let `{name: 7}`
@@ -1062,6 +1081,14 @@ export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
         if (!prior) return fail(404, "not_found");
         const refusedPrior = privilegedRefusal(prior);
         if (refusedPrior) return refusedPrior;
+        const changingNow = refuseChanging(prior.name);
+        if (changingNow) return changingNow;
+        // Before the write: the record must not name a folder that the app's
+        // sandbox refuses.
+        if (cwd !== undefined) {
+          const unsafe = deps.isolationRefusal?.({ ...prior, cwd }) ?? null;
+          if (unsafe) return fail(422, FOLDER_NOT_ALLOWED, unsafe);
+        }
 
         const after = deps.update(before.name, {
           ...(creator ? { creator } : {}),
@@ -1121,6 +1148,8 @@ export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
         // never there.
         const record = deps.get(ctx.params.name);
         if (!record) return fail(404, "not_found");
+        const changing = refuseChanging(record.name);
+        if (changing) return changing;
         // Throws if the app survived; the record below is then never removed,
         // its name and port stay spoken for, and a retried DELETE can finish
         // the job.
@@ -1422,6 +1451,9 @@ function actionHandler(
     try {
       let record = deps.get(ctx.params.name);
       if (!record) return fail(404, "not_found");
+      const changing =
+        after.shouldRun === undefined ? null : refuseChanging(record.name);
+      if (changing) return changing;
       // A throw here escapes to renderRegistryError, so nothing is announced -
       // a verb that failed changed nothing to tell anyone about.
       act(record.name);
@@ -1463,6 +1495,8 @@ function archiveHandler(deps: AppsDeps, archived: boolean): RouteHandler {
     try {
       let record = deps.get(ctx.params.name);
       if (!record) return fail(404, "not_found");
+      const changing = refuseChanging(record.name);
+      if (changing) return changing;
       const runtime = runtimeOf(deps, record);
       const state = (runtime ?? UNKNOWN_RUNTIME).state;
       if (archived && (state === "running" || state === "starting")) {

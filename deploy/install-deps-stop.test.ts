@@ -55,6 +55,7 @@ const LATER_STEPS = [
   "install_browser",
   "configure_codex_sandbox",
   "configure_bwrap_apparmor",
+  "configure_app_sandbox",
   "configure_user_manager",
   "unlink_bundled_claude",
   "refresh_hosted_tls_renewal",
