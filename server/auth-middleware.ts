@@ -1113,7 +1113,7 @@ function originValidForAuthPost(req: Request): boolean {
 }
 
 // POST /auth/email-link (task 3be8a01f part 3): origin check, then for every
-// input the same 200 page (it never echoes the address); the rate-limit
+// input the same 303 (it never echoes the address); the rate-limit
 // bookkeeping runs before the answer, the lookup, mint and send after it.
 export async function handleEmailLinkRequest(
   req: Request,

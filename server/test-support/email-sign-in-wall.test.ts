@@ -301,7 +301,12 @@ describe("email sign-in: the answer", () => {
         await postWall(srv, "zed@example.com", { session: pia.session }),
       ),
     ]);
+    // The member's job reads the switch when it starts, after its answer: let
+    // it mail before the switch goes off.
+    await _testEmailSignInIdle();
     await setSwitch(srv, owner, false);
+    // Past the address's minute, so the switch refuses this one, not the limit.
+    _testSetEmailLinkClock(() => Date.now() + 2 * MIN);
     cases.push([
       "switch off",
       await answer(await postWall(srv, "pia@example.com")),
