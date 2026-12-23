@@ -1203,9 +1203,9 @@ export function createMessageQueue(deps: MessageQueueDeps) {
       // the sender's own freshly-reset session. Copied below so the flush prefix
       // marks it as a handoff from the previous session (no reply-to-self).
       handoff?: boolean;
-      // A direct send a swap cut before the backend took it
-      // (requeueSwappedSend). Not marked as queued during a busy turn: it was
-      // sent before that turn. `echoed`: the chat already shows it.
+      // A direct send the backend did not take (requeueDirectSend). Not
+      // marked as queued during a busy turn: it was sent before that turn.
+      // `echoed`: the chat already shows it.
       resend?: { echoed: boolean };
       // QueuedMessage.ask.
       ask?: AskRef;
@@ -1306,7 +1306,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
       !managed.autoHandoffPhase &&
       !queueHeld(managed) &&
       getBackend(managed.info.agentType).toolBoundaryDelivery === true;
-    managed.messageQueue.push({
+    const item: QueuedMessage = {
       id,
       sender: msg.sender,
       text: msg.text,
@@ -1331,7 +1331,13 @@ export function createMessageQueue(deps: MessageQueueDeps) {
       ...(boundarySteer ? { steer: true } : {}),
       attachments: msg.attachments,
       queuedAt: Date.now(),
-    });
+    };
+    // A resend was sent before what queued during its turn, so it goes first.
+    const firstBusy = msg.resend
+      ? managed.messageQueue.findIndex((m) => m.queuedDuringBusyTurn)
+      : -1;
+    if (firstBusy >= 0) managed.messageQueue.splice(firstBusy, 0, item);
+    else managed.messageQueue.push(item);
     // Transactional acceptance: item + dedupe key land in
     // memory, then ONE combined durable write. On failure both are rolled back
     // and the request fails - acking a message the disk never saw would be
@@ -1343,7 +1349,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     try {
       persistQueueStateThrow(agentId, managed);
     } catch (err) {
-      managed.messageQueue.pop();
+      managed.messageQueue.splice(managed.messageQueue.indexOf(item), 1);
       if (msg.clientMessageId) managed.queueDedupe.delete(msg.clientMessageId);
       console.error(
         `Failed to persist queued message for ${agentId}; rejecting the send:`,

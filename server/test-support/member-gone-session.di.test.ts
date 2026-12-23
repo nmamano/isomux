@@ -12,15 +12,20 @@
 // member-host-fixture.ts, so hostFor(member) is a runner host. The engine's
 // report is a failed turn_completed with sessionNotFound (Claude, OpenCode)
 // or a send that throws StoredSessionNotFoundError before the engine takes
-// the message (Codex's thread/resume).
+// the message (Codex's thread/resume). The real Codex session also ends its
+// stream before that send throws (its failed bootstrap), so the office has
+// released it by then (task b4532776).
 //
 // What each test pins, and the mutant it was seen red on, is named above it.
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { mkdirSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
+import { join } from "path";
 import { FakeBackend, type FakeSession } from "./fake-backend.ts";
 import { OfficeState } from "../../shared/office-state.ts";
-import { createAgentManager } from "../agent-manager.ts";
+import { createAgentManager, type LimitResumeClock } from "../agent-manager.ts";
+import { STATE_ROOT } from "../config.ts";
 import { StoredSessionNotFoundError } from "../internal-types.ts";
 import type { PersistedAgent } from "../persistence.ts";
 import { loadMessageQueuesRaw } from "../persistence.ts";
@@ -33,6 +38,7 @@ import {
 } from "../agent-host.ts";
 import { hostFor } from "../member-hosts.ts";
 import { settle } from "./settle.ts";
+import { blockAtomicFileReplacement, removeStateDir } from "./temp-state.ts";
 
 type Manager = ReturnType<typeof createAgentManager>;
 
@@ -74,31 +80,53 @@ afterEach(() => {
 });
 
 // How the engine reports the stored id it cannot find.
-type Report = "turn" | "send";
+type Report = "turn" | "send" | "ended";
 
 // The first session resumes `stored`; the engine reports `reported` as gone,
 // the Claude way (a failed turn, then the process exits) or the Codex way (a
-// send that throws before the engine takes the message). Every later session
+// send that throws before the engine takes the message). "ended" is the real
+// Codex order: the stream ends, the office handles that, then the send
+// throws; `beforeThrow` runs right before the throw. Every later session
 // answers each send.
 function backend(
   stored: string,
   reported: string,
   how: Report,
+  beforeThrow?: () => void,
 ): { fake: FakeBackend; gone: () => FakeSession[] } {
+  const notFound = () =>
+    new StoredSessionNotFoundError(
+      `no rollout found for thread id ${reported} (code -32600)`,
+      reported,
+      true,
+    );
   const fake: FakeBackend = new FakeBackend({
     storedSessionState: "durable",
     session: {
+      // A parked send is the only one that can throw after the stream's end.
+      manualSend: how === "ended",
       onSend: (_t, _a, s) => {
         if (!(s.isResume && s.sessionId === stored)) {
-          s.completeTurn({ text: "ok" });
+          if (how !== "ended") {
+            s.completeTurn({ text: "ok" });
+            return;
+          }
+          setTimeout(() => {
+            s.releaseSends();
+            s.completeTurn({ text: "ok" });
+          }, 0);
           return;
         }
-        if (how === "send")
-          throw new StoredSessionNotFoundError(
-            `no rollout found for thread id ${reported} (code -32600)`,
-            reported,
-            true,
-          );
+        if (how === "send") throw notFound();
+        if (how === "ended") {
+          s.push({ kind: "system_init", sessionId: "", slashCommands: [] });
+          s.endStream();
+          setTimeout(() => {
+            beforeThrow?.();
+            s.failSends(notFound());
+          }, 5);
+          return;
+        }
         s.push({
           kind: "turn_completed",
           status: "failed",
@@ -118,6 +146,7 @@ async function restored(
   fake: FakeBackend,
   userId: string,
   sessionId: string,
+  clock?: LimitResumeClock,
 ): Promise<{ mgr: Manager; id: string }> {
   const persisted = {
     id: `gone-agent-${crypto.randomUUID()}`,
@@ -149,6 +178,7 @@ async function restored(
       rooms: [{ id: ROOM, name: ROOM, prompt: null }],
     }),
     initialRooms: [{ id: ROOM, name: ROOM, prompt: null, agents: [persisted] }],
+    ...(clock ? { restartWakeClock: clock } : {}),
   });
   mgr.configureAgentTurnDeps();
   await mgr.restoreAgents();
@@ -328,4 +358,196 @@ describe("a member's agent whose stored conversation the engine cannot find", ()
       ).toBe(0);
       expect(mgr.getCurrentSessionId(id)).toBe(stored);
     });
+});
+
+// The real Codex order: the office has released the session, and rejected its
+// turn, when the send throws. A state of "thinking" then belongs to no turn.
+describe("a stored conversation gone after the session's stream ended", () => {
+  // Holds what waits RESTART_WAKE_CLEAR_DELAY_MS; `runAll` is that delay over.
+  function heldClock() {
+    const waiting = new Set<() => void>();
+    const clock: LimitResumeClock = {
+      now: () => Date.now(),
+      setTimeout: (fn) => {
+        const entry = () => fn();
+        waiting.add(entry);
+        return entry;
+      },
+      clearTimeout: (handle) => {
+        waiting.delete(handle as () => void);
+      },
+    };
+    const runAll = () => {
+      for (const fn of [...waiting]) {
+        waiting.delete(fn);
+        fn();
+      }
+    };
+    return { clock, runAll };
+  }
+
+  const enqueue = (mgr: Manager, id: string, text: string) =>
+    expect(
+      mgr.enqueueMessage(id, {
+        sender: { kind: "user", username: "tester" },
+        text,
+      }).ok,
+    ).toBe(true);
+
+  // The office's view of the session right before the send throws.
+  type View = { released: boolean | undefined; state: string | undefined };
+  const RELEASED_BUSY: View[] = [{ released: true, state: "thinking" }];
+
+  async function goneAgent(userId: string, beforeThrow?: () => void) {
+    const stored = crypto.randomUUID();
+    const seen: View[] = [];
+    const { clock, runAll } = heldClock();
+    const { fake, gone } = backend(stored, stored, "ended", () => {
+      const info = agent.mgr.getAgent(agent.id);
+      seen.push({ released: info?.dormant, state: info?.state });
+      beforeThrow?.();
+    });
+    const agent = await restored(fake, userId, stored, clock);
+    const fresh = () => fake.sessions.filter((s) => !s.isResume);
+    const answered = async (text: string) => {
+      await waitUntil(
+        () => sendsOf(fresh(), text) > 0,
+        `the new conversation got "${text}"`,
+      );
+      await waitUntil(
+        () => agent.mgr.getAgent(agent.id)?.state === "waiting_for_response",
+        `the turn of "${text}" ended`,
+      );
+      // A loop would make a session per pass: give one the time to start.
+      await settle();
+    };
+    return { ...agent, fake, gone, fresh, seen, answered, runAll };
+  }
+
+  // MUTANTS: startFreshAfterError changes only "error" (the agent stays in
+  // "thinking", nothing is sent); the direct send's requeue not called (the
+  // message is lost); recoverGoneSession keeps the held line (the new chat
+  // says the backend stopped).
+  for (const via of ["queue", "send"] as const)
+    it(`starts a new conversation that gets the message once (${via})`, async () => {
+      const a = await goneAgent(alice);
+      if (via === "queue") enqueue(a.mgr, a.id, "hello");
+      else void a.mgr.sendMessage(a.id, "hello", "tester").catch(() => {});
+      await a.answered("hello");
+
+      expect(a.seen).toEqual(RELEASED_BUSY);
+      expect(sendsOf(a.gone(), "hello")).toBe(1);
+      expect(a.fake.sessions.length).toBe(2);
+      expect(sendsOf(a.fresh(), "hello")).toBe(1);
+      expect(a.mgr.getCurrentSessionId(a.id)).toBe(a.fresh()[0].sessionId);
+      expect(userMessages(a.mgr, a.id, "hello")).toBe(1);
+
+      // The death line waits for a server stop: past that wait, the chat
+      // still has only the line that says why it is new.
+      a.runAll();
+      expect(
+        a.mgr
+          .getAgentLogs(a.id)
+          .filter((e) => e.kind === "error" || e.metadata?.backendFailureRaw),
+      ).toHaveLength(0);
+      expect(restartNotes(a.mgr, a.id)).toBe(1);
+
+      // The agent works on: the next message goes to the same conversation.
+      enqueue(a.mgr, a.id, "second");
+      await a.answered("second");
+      expect(a.fake.sessions.length).toBe(2);
+      expect(sendsOf(a.fresh(), "second")).toBe(1);
+      expect(sendsOf(a.fresh(), "hello")).toBe(1);
+    });
+
+  // MUTANTS: the requeue after the new conversation starts, or at the end of
+  // the queue (the later message reaches the engine first).
+  it("sends a refused direct message ahead of one that came during its turn", async () => {
+    const a = await goneAgent(alice, () => enqueue(a.mgr, a.id, "later"));
+    void a.mgr.sendMessage(a.id, "hello", "tester").catch(() => {});
+    await a.answered("hello");
+    await a.answered("later");
+
+    expect(a.seen).toEqual(RELEASED_BUSY);
+    expect(a.fresh().length).toBe(1);
+    expect(sendsOf(a.fresh(), "hello")).toBe(1);
+    expect(sendsOf(a.fresh(), "later")).toBe(1);
+    const all = a
+      .fresh()[0]
+      .sent.map((m) => m.text)
+      .join("\n");
+    expect(all.indexOf("hello")).toBeLessThan(all.indexOf("later"));
+    expect(userMessages(a.mgr, a.id, "hello")).toBe(1);
+    expect(userMessages(a.mgr, a.id, "later")).toBe(1);
+  });
+
+  // MUTANT: the rollback takes the queue's last item (the later message is
+  // lost with the refused one).
+  it("keeps the later message when the refused one cannot be stored", async () => {
+    const store = join(STATE_ROOT, "message-queues.json");
+    const a = await goneAgent(alice, () => {
+      enqueue(a.mgr, a.id, "later");
+      blockAtomicFileReplacement(store);
+    });
+    try {
+      void a.mgr.sendMessage(a.id, "hello", "tester").catch(() => {});
+      await a.answered("later");
+
+      expect(a.seen).toEqual(RELEASED_BUSY);
+      expect(sendsOf(a.fresh(), "later")).toBe(1);
+      expect(sendsOf(a.fresh(), "hello")).toBe(0);
+      // The member is told that the refused one did not go back.
+      expect(
+        a.mgr
+          .getAgentLogs(a.id)
+          .flatMap((e) => e.message ?? [])
+          .filter(
+            (part) =>
+              typeof part !== "string" &&
+              part.key === "systemEntries.queueFailed",
+          ),
+      ).toHaveLength(1);
+    } finally {
+      removeStateDir(store);
+    }
+  });
+
+  // An office agent: the office reads an isolated member's skills through
+  // their runner, which this file does not have.
+  // MUTANT: executeSkill passes no requeue (the command goes with the chat).
+  it("sends a refused skill to the new conversation once", async () => {
+    const name = "gone-session-skill";
+    const dir = join(STATE_ROOT, "skills", name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "SKILL.md"), "Skill body of the gone session.");
+    try {
+      const a = await goneAgent(bob);
+      void a.mgr.sendMessage(a.id, `/${name}`, "tester").catch(() => {});
+      await a.answered("Skill body of the gone session.");
+
+      expect(a.seen).toEqual(RELEASED_BUSY);
+      expect(sendsOf(a.gone(), "Skill body of the gone session.")).toBe(1);
+      expect(a.fresh().length).toBe(1);
+      expect(sendsOf(a.fresh(), "Skill body of the gone session.")).toBe(1);
+      expect(userMessages(a.mgr, a.id, `/${name}`)).toBe(1);
+    } finally {
+      removeStateDir(dir);
+    }
+  });
+
+  // The brief needs the old conversation, so the handoff fails; the agent
+  // must not stay busy with it.
+  // MUTANT: startFreshAfterError changes only "error".
+  it("answers the next message after a refused handoff brief", async () => {
+    const a = await goneAgent(alice);
+    void a.mgr.sendMessage(a.id, "/handoff", "tester").catch(() => {});
+    await waitUntil(() => a.seen.length === 1, "the brief was refused");
+    await settle();
+    enqueue(a.mgr, a.id, "hello");
+    await a.answered("hello");
+
+    expect(a.seen).toEqual(RELEASED_BUSY);
+    expect(a.fresh().length).toBe(1);
+    expect(sendsOf(a.fresh(), "hello")).toBe(1);
+  });
 });

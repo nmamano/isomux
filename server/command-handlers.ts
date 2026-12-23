@@ -214,6 +214,15 @@ export type CommandSender = Extract<
   { kind: "user" } | { kind: "agent" }
 >;
 
+// A command turn the engine never took, as it goes back in the queue.
+type RequeuedCommand = {
+  text: string;
+  sdkText?: string;
+  native?: boolean;
+  attachments?: Attachment[];
+  sender: CommandSender;
+};
+
 // What `/<cmd>` is on one agent, with no side effects. handleSlashCommand
 // dispatches on it for a member's typed command; runCommand for the route.
 export type SlashResolution =
@@ -324,14 +333,15 @@ interface HandlerDeps {
   requeueSwappedSend: (
     agentId: string,
     err: unknown,
-    msg: {
-      text: string;
-      sdkText?: string;
-      native?: boolean;
-      attachments?: Attachment[];
-      sender: CommandSender;
-    },
+    msg: RequeuedCommand,
   ) => boolean;
+  // Puts back a skill turn the engine refused before it took it
+  // (agent-manager requeueDirectSend).
+  requeueDirectSend: (
+    agentId: string,
+    msg: RequeuedCommand,
+    resend: { echoed: boolean },
+  ) => void;
   // The chat metadata of an agent sender (message-queue senderMeta).
   senderMeta: (
     sender: QueuedMessage["sender"],
@@ -382,6 +392,7 @@ interface HandlerDeps {
       username?: string;
       label: string;
       frame: (error: LogMessage | string) => LogText;
+      requeue?: () => void;
     },
   ) => void;
   // The office's disk-usage measurement, FULL (per-agent detail included) -
@@ -1749,20 +1760,20 @@ export function createCommandHandling(deps: HandlerDeps) {
       // runAgentTurn re-throws whatever the underlying turn threw and has
       // already cleaned up the pendingTurn deferred if session.send fell
       // before await turn. Per-site error semantics remain here.
-      if (
-        deps.requeueSwappedSend(agentId, err, {
-          text: rawText,
-          ...(native ? { native: true } : { sdkText: fullPrompt }),
-          ...(files ? { attachments: files } : {}),
-          sender,
-        })
-      )
-        return { kind: "ran" };
+      const send: RequeuedCommand = {
+        text: rawText,
+        ...(native ? { native: true } : { sdkText: fullPrompt }),
+        ...(files ? { attachments: files } : {}),
+        sender,
+      };
+      if (deps.requeueSwappedSend(agentId, err, send)) return { kind: "ran" };
       if (err instanceof SessionSwappedError) return { kind: "ran" };
       deps.turnFailure(agentId, managed, err, {
         username,
         label: "command",
         frame: (error) => msg(errorKey, { error }),
+        // The drop cleared the chat, so the command is shown again.
+        requeue: () => deps.requeueDirectSend(agentId, send, { echoed: false }),
       });
     }
     return { kind: "ran" };

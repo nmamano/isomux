@@ -1503,6 +1503,12 @@ export function createAgentManager(deps: ManagerDeps) {
     }, RESTART_WAKE_CLEAR_DELAY_MS);
     heldDeathLines.set(agentId, { writes, timer });
   }
+  function dropHeldDeathLines(agentId: string): void {
+    const held = heldDeathLines.get(agentId);
+    if (!held) return;
+    deathClock.clearTimeout(held.timer);
+    heldDeathLines.delete(agentId);
+  }
   function backgroundSetChanged(
     agentId: string,
     changes: Partial<AgentInfo>,
@@ -3277,8 +3283,11 @@ export function createAgentManager(deps: ManagerDeps) {
       console.log(
         `[resume] agent ${agentId}: ${managed.info.agentType} has no stored session ${err.sessionId}: ${errMessage(err)}`,
       );
-      recoverGoneSession(agentId, managed);
-      if (err.beforeSend) opts.requeue?.();
+      recoverGoneSession(
+        agentId,
+        managed,
+        err.beforeSend ? opts.requeue : undefined,
+      );
       return;
     }
     if (err instanceof BackendNotConfiguredError) {
@@ -6372,8 +6381,18 @@ export function createAgentManager(deps: ManagerDeps) {
   // new conversation resumes no id, so it cannot fail this way again: one
   // retry, no loop. Proved by the member rig case "recovers a member's agent
   // whose stored conversation is gone or empty".
-  function recoverGoneSession(agentId: string, managed: ManagedAgent): void {
+  // `requeue` puts the refused send back: after the drop, which clears the
+  // chat, and before the start, which can send the queue at once.
+  function recoverGoneSession(
+    agentId: string,
+    managed: ManagedAgent,
+    requeue?: () => void,
+  ): void {
     dropUnresumableSession(agentId, managed, "missing");
+    // A held line is about the dropped conversation's process; the drop's
+    // note explains the new chat.
+    dropHeldDeathLines(agentId);
+    requeue?.();
     claimAutoResume(agentId, managed, null);
   }
 
@@ -7025,6 +7044,7 @@ export function createAgentManager(deps: ManagerDeps) {
       requestHandoff,
       persistAll,
       requeueSwappedSend,
+      requeueDirectSend,
       alignAccount,
       modelUnset,
       fillUnsetModel,
@@ -8908,23 +8928,19 @@ export function createAgentManager(deps: ManagerDeps) {
         username,
         label: "send",
         frame: (raw) => msg("systemEntries.genericError", { error: raw }),
-        // The drop cleared the chat, so the message is shown again.
-        requeue: () => {
-          const result = enqueueMessage(agentId, {
-            sender: userSender,
-            text,
-            ...(nativeCommand ? { native: true } : {}),
-            ...(ask ? { ask } : {}),
-            attachments,
-            resend: { echoed: false },
-          });
-          if (!result.ok)
-            addLogEntry(
-              agentId,
-              "system",
-              msg("systemEntries.queueFailed", { error: result.error }),
-            );
-        },
+        requeue: () =>
+          requeueDirectSend(
+            agentId,
+            {
+              sender: userSender,
+              text,
+              native: nativeCommand,
+              ask,
+              attachments,
+            },
+            // The drop cleared the chat, so the message is shown again.
+            { echoed: false },
+          ),
       });
     }
   }
@@ -10311,20 +10327,34 @@ export function createAgentManager(deps: ManagerDeps) {
   function requeueSwappedSend(
     agentId: string,
     err: unknown,
-    send: {
-      text: string;
-      sdkText?: string;
-      native?: boolean;
-      attachments?: Attachment[];
-      username?: string;
-      device?: string;
-      ask?: AskRef;
-      // Who sent it, when not the member named above (an agent's command).
-      sender?: QueuedMessage["sender"];
-    },
+    send: DirectSend,
   ): boolean {
     if (!(err instanceof SwappedBeforeSendError)) return false;
     if (!agents.has(agentId)) return true;
+    requeueDirectSend(agentId, send, { echoed: err.reason !== "carry" });
+    return true;
+  }
+
+  type DirectSend = {
+    text: string;
+    sdkText?: string;
+    native?: boolean;
+    attachments?: Attachment[];
+    username?: string;
+    device?: string;
+    ask?: AskRef;
+    // Who sent it, when not the member named above (an agent's command).
+    sender?: QueuedMessage["sender"];
+  };
+
+  // A direct send the backend did not take goes back in the queue, ahead of
+  // what came during its turn (message-queue enqueueMessage). `echoed`: the
+  // chat still shows it.
+  function requeueDirectSend(
+    agentId: string,
+    send: DirectSend,
+    resend: { echoed: boolean },
+  ): void {
     const result = enqueueMessage(agentId, {
       sender: send.sender ?? {
         kind: "user",
@@ -10336,7 +10366,7 @@ export function createAgentManager(deps: ManagerDeps) {
       ...(send.native ? { native: true } : {}),
       ...(send.ask ? { ask: send.ask } : {}),
       attachments: send.attachments,
-      resend: { echoed: err.reason !== "carry" },
+      resend,
     });
     if (!result.ok) {
       addLogEntry(
@@ -10347,7 +10377,6 @@ export function createAgentManager(deps: ManagerDeps) {
         }),
       );
     }
-    return true;
   }
 
   // Self-handoff: put `text` at the head of the agent's queue as a
@@ -10720,9 +10749,11 @@ export function createAgentManager(deps: ManagerDeps) {
     });
   }
 
-  // An errored agent whose session was dropped: a fresh session, then the
-  // move out of error, which flushes the queue. With no session installed,
-  // the flush's wake starts the fresh one.
+  // An agent whose session was dropped: a fresh session, then the move out of
+  // error, which flushes the queue. With no session installed, the flush's
+  // wake starts the fresh one. A stream that ended in its turn leaves a busy
+  // state to the turn's caller (session-manager consume): with no live turn,
+  // that state ends here too.
   async function startFreshAfterError(
     agentId: string,
     managed: ManagedAgent,
@@ -10731,7 +10762,12 @@ export function createAgentManager(deps: ManagerDeps) {
       if (managed.sessionManager.session)
         await managed.sessionManager.replaceWith(managed, null);
       if (agents.get(agentId) !== managed) return;
-      if (managed.info.state === "error")
+      const { state } = managed.info;
+      const busyWithNoTurn =
+        (state === "thinking" || state === "tool_executing") &&
+        !managed.sessionManager.pendingTurn &&
+        !managed.sessionManager.turnIsLive(managed);
+      if (state === "error" || busyWithNoTurn)
         updateState(agentId, "waiting_for_response");
     } catch (err) {
       addLogEntry(

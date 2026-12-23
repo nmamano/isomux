@@ -1092,7 +1092,6 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Page).serve_forever()
   // conversation, and the next message one more, with no loop. A signed-out
   // Codex ends its turn with the sign-in card an office agent gets, and
   // answers once signed in again.
-  let codexGone: { outcome: string; quiet: boolean } | undefined;
   it("recovers a member's agent whose stored conversation is gone or empty, and treats a signed-out member Codex as an office one", async () => {
     const home = `${MEMBERS}/home/${ALICE}`;
     const codexHome = `${home}/.isomux-agent/codex-home`;
@@ -1243,7 +1242,7 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Page).serve_forever()
     // The signed-out Codex: no answer, and the sign-out adds to its lines
     // what it adds to the office agent's; signed in again, the same agent
     // answers. The sign-out is the member's whole Codex home, so it starts
-    // after codexGone had its turn. A turn before it gives each agent's lines
+    // after codexGone recovered. A turn before it gives each agent's lines
     // that do not come from the sign-out (the resume note; a member's Codex
     // safety check, part 2d). The lines are compared as a set.
     const signedIn = await Promise.all([
@@ -1321,28 +1320,23 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Page).serve_forever()
                 ? "recovered"
                 : "no answer once signed in";
 
-    // The next case judges codexGone.
-    codexGone = { outcome: outcome.codexGone, quiet: quiet.codexGone };
-    delete outcome.codexGone;
-    delete quiet.codexGone;
     expect({ outcome, quiet }).toEqual({
       outcome: {
         claudeGone: "recovered",
         claudeEmpty: "recovered",
+        codexGone: "recovered",
         codexOut: "recovered",
       },
-      quiet: { claudeGone: true, claudeEmpty: true, codexOut: true },
+      quiet: {
+        claudeGone: true,
+        claudeEmpty: true,
+        codexGone: true,
+        codexOut: true,
+      },
     });
     // A red run waits out each missing answer (90 s each), so it may take
     // minutes; a green run takes about one.
   }, 900_000);
-
-  it.failing(
-    "recovers a member's Codex agent whose stored conversation is gone (open: task b4532776)",
-    () => {
-      expect(codexGone).toEqual({ outcome: "recovered", quiet: true });
-    },
-  );
 
   openCodeCases();
   folderCases();
