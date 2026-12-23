@@ -13,7 +13,7 @@ The model copies these parts of the code:
 - the live check, `checkAgent` and the dead mark of `server/whatsapp/routes.ts`, `server/discord/routes.ts` and `server/telegram/routes.ts`;
 - the burst and the flush of `server/whatsapp/inbound.ts` and `server/discord/inbound.ts` (with the Discord catch-up), and the two route lookups of `server/telegram/inbound.ts` with the supervisor's `routeOf` and `send` in `server/telegram/supervisor.ts`;
 - the bridge's send map in `server/whatsapp/bridge/bridge.ts`;
-- in `server/routes/handlers/asks.ts`: `draftAnswerer`, `answerDraft`, `sendAnswer`, the delivering lock in `answerable`, and the withdraw (`agents.deleteAsk`), which waits for the lock;
+- in `server/routes/handlers/asks-answer.ts`: `draftAnswerer`, `answerDraft`, `sendAnswer` and the check of the delivering lock in `answerable`; the lock itself is in `asks-context.ts`; in `asks.ts`, the withdraw (`agents.deleteAsk`), which waits for the lock;
 - the member removal and restore in `server/office-users-routes.ts`, with what they call: `unlink` of the WhatsApp supervisor, `removeRecord` of the Discord supervisor, `disconnect` of the Telegram supervisor, `removeMemberDir`, `removeDiscordMember`, `removeBot` and `restoreArchivedFiles`.
 
 `sources.json` lists them. A handler that is an entry of a returned object has no name that the manifest can hash, so the manifest lists the function around it (`askHandlers`, `createUsersRoutes`, `createTelegramSupervisor`). Any change in those functions starts a drift task.

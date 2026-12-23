@@ -84,7 +84,22 @@
     {
       "path": "server/routes/handlers/asks.ts",
       "symbols": {
-        "askHandlers": "67027a52fa958dbdc95462d1689f7e96348ab0fcdbb353d507399056e2747c94"
+        "askHandlers": "e5e3f55fba84ae9443aab7addc10207f540ad9eead58ef063d46a6a96a994225"
+      }
+    },
+    {
+      "path": "server/routes/handlers/asks-context.ts",
+      "symbols": {
+        "askHandlerContext.delivering": "6c13138a7ca9e913bb58c6c0bcc633447f7e1a61f99ca10159994cc84730f4e4"
+      }
+    },
+    {
+      "path": "server/routes/handlers/asks-answer.ts",
+      "symbols": {
+        "askAnswers.answerable": "28bf9a10b6b9981254d058bd7f33c18589a00e156233a187253b823623deb79a",
+        "askAnswers.draftAnswerer": "3810d606f4cc3e236cf0d839b90ca87dc58f1660cba87099e86f758b63f0980a",
+        "askAnswers.sendAnswer": "91bd6f2fbcf06e7dac7150e95cd3be1cc082df2d7f17921ed861e5a68cb16d48",
+        "askAnswers.answerDraft": "0aa81fc5e6ac02951580a7ccf5a452cebb93d74408bbc2ac8e13f42fd393c887"
       }
     },
     {

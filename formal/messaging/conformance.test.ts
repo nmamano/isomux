@@ -27,7 +27,7 @@
 // onAgentFitChanged hook does (server/office-managers.ts).
 //
 // Who may answer a draft (only the route's member, signed in) is a handler
-// predicate (server/routes/handlers/asks.ts draftAnswerer), pinned in
+// predicate (server/routes/handlers/asks-answer.ts draftAnswerer), pinned in
 // server/routes/handlers/asks.test.ts "a WhatsApp reply draft". The block
 // builders' handling of hostile outside text and sender names is pinned in
 // server/whatsapp/block.test.ts and server/discord/block.test.ts.
