@@ -178,7 +178,7 @@ export function parsePreferenceChange(
     if (!isVoiceInput(body.voiceInput)) {
       return refuse(
         "invalid_voice_input",
-        "voiceInput must be browser or openai",
+        "voiceInput must be browser, google or openai",
       );
     }
     change.voiceInput = body.voiceInput;

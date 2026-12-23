@@ -1,9 +1,9 @@
 // The composer mic, for the full chat (LogView) and the widget's chat
 // (WidgetChat, task 4e18b327). The member's choice in Integrations > Voice
-// picks the source: the browser's recognizer writes words as they come, and
-// OpenAI records a clip the office server transcribes on stop. A spoken
-// "submit" sends the draft: said alone on the browser path, at the end of the
-// clip on OpenAI. Ctrl+Space holds the mic while pushToTalk is on.
+// picks the source: the browser's recognizer writes words as they come; with
+// Google or OpenAI, a clip records and the office server gets its text on stop.
+// A spoken "submit" sends the draft: said alone on the browser path, at the end
+// of the clip on the others. Ctrl+Space holds the mic while pushToTalk is on.
 //
 // The composer owns its draft and its send; the hook reads and writes them
 // through the options, which it keeps in a ref, so its handlers always see the
@@ -26,7 +26,7 @@ import {
 import { micAvailable, pickRecorderMimeType } from "../voice-input.ts";
 import { voiceInputErrorMessage } from "../voice-input-error.ts";
 import { useI18n } from "../i18n.tsx";
-import type { VoiceInput } from "../../shared/voice.ts";
+import { recordingProvider, type VoiceInput } from "../../shared/voice.ts";
 import {
   useRecordedDictation,
   type RecordedDictation,
@@ -35,7 +35,7 @@ import { useSelfUser } from "./useSelfUser.ts";
 import { useSpeechLocale } from "./useSpeechLocale.ts";
 
 export interface ComposerVoiceOptions {
-  // Words the OpenAI transcriber should expect (the agents' names).
+  // Words the transcriber should expect (the agents' names).
   keywords: string[];
   // The composer's text now.
   draft: () => string;
@@ -57,7 +57,7 @@ export interface ComposerVoice {
   micNeedsHttps: boolean;
   listening: boolean;
   transcribing: boolean;
-  // The OpenAI path, for VoiceInputAlert.
+  // The recorded path, for VoiceInputAlert.
   recorded: RecordedDictation;
   // The browser path's error line.
   error: string | null;
@@ -90,14 +90,15 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
 
   const SpeechRecognition =
     window.SpeechRecognition ?? window.webkitSpeechRecognition;
-  // OpenAI never falls back to the browser's recognizer, which would send the
-  // audio to the browser vendor. Until the member's own record arrives the
-  // choice is unknown, so there is no mic.
+  // A recorded engine never falls back to the browser's recognizer, which would
+  // send the audio to the browser vendor. Until the member's own record arrives
+  // the choice is unknown, so there is no mic.
   const voiceInput = self?.voiceInput ?? "browser";
   const recorderMimeType =
     typeof MediaRecorder !== "undefined" && navigator.mediaDevices
       ? pickRecorderMimeType((type) => MediaRecorder.isTypeSupported(type))
       : null;
+  const recording = recordingProvider(voiceInput) !== null;
   const micShown =
     self !== null &&
     micAvailable({
@@ -109,9 +110,7 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
   const micNeedsHttps =
     self !== null &&
     !window.isSecureContext &&
-    (voiceInput === "openai"
-      ? recorderMimeType !== null
-      : Boolean(SpeechRecognition));
+    (recording ? recorderMimeType !== null : Boolean(SpeechRecognition));
   const micShownRef = useRef(micShown);
 
   function showDictated(text: string) {
@@ -121,12 +120,13 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
   }
 
   const recorded = useRecordedDictation({
+    voiceInput,
     locale: speechLocale,
     keywords: opts.keywords,
     onTranscript(text) {
       const spoken = splitSpokenSubmit(text, speechLocale);
-      // OpenAI writes the punctuation itself, so a mark's name in its text is
-      // a word the member said: no spoken marks here.
+      // Google and OpenAI write the punctuation themselves, so a mark's name in
+      // their text is a word the member said: no spoken marks here.
       const dictated = joinSpoken(optsRef.current.draft(), spoken.text);
       // A send that cannot go ahead (offline, an upload in flight) keeps the
       // words on the draft.
@@ -134,8 +134,7 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
       showDictated(dictated);
     },
   });
-  const listening =
-    voiceInput === "openai" ? recorded.state === "recording" : isListening;
+  const listening = recording ? recorded.state === "recording" : isListening;
 
   // The latest start and stop, for Ctrl+Space and for another mic's start.
   const startRef = useRef(start);
@@ -150,7 +149,7 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
   }
 
   function start() {
-    if (voiceInput === "openai") {
+    if (recording) {
       if (recorded.state !== "recording" && recorded.state !== "transcribing")
         claimMic();
       recorded.start();
@@ -240,7 +239,7 @@ export function useComposerVoice(opts: ComposerVoiceOptions): ComposerVoice {
   }
 
   function toggle() {
-    if (voiceInput === "openai") {
+    if (recording) {
       if (recorded.state === "recording") recorded.stop();
       else if (recorded.state !== "transcribing") start();
     } else if (isListeningRef.current) stop();

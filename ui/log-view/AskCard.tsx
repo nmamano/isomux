@@ -120,6 +120,7 @@ import { SudoAskCard } from "./SudoAskCard.tsx";
 import { ComputerAskCard } from "./ComputerAskCard.tsx";
 import { SecretAskCard } from "./SecretAskCard.tsx";
 import { askLinkFor, outsideLinkFor } from "../../shared/office-links.ts";
+import { recordingProvider } from "../../shared/voice.ts";
 import { OutsideLinkButton } from "./OutsideLink.tsx";
 import { OfficeLinkOpener, officeLinkLabel } from "../office-link.tsx";
 import { AskAboutButton } from "./AskAboutButton.tsx";
@@ -465,7 +466,8 @@ function ReplyAskCard({
     pushToTalk: false,
   });
   const voiceHolds =
-    voice.voiceInput === "openai" && (voice.listening || voice.transcribing);
+    recordingProvider(voice.voiceInput) !== null &&
+    (voice.listening || voice.transcribing);
   const answerOff = busy || voiceHolds;
 
   // On a touch screen the focus opens the keyboard, which moves the option
@@ -782,15 +784,15 @@ function ReplyAskCard({
   }
 
   // `text` is a reply other than the field's, as the option a tap sends.
-  // While an OpenAI clip records or transcribes, the card does not answer:
+  // While a clip records or transcribes, the card does not answer:
   // the spoken words are not in the field yet.
   function answer(kind: AnswerKind, text: string = reply) {
     if (voiceHolds) return;
     commit(kind, text);
   }
 
-  // The field with its tag: the answer the send button names. Not while an
-  // OpenAI clip records or transcribes, as answer.
+  // The field with its tag: the answer the send button names. Not while a
+  // clip records or transcribes, as answer.
   // `automate`: the automate box's words, with "... and automate".
   // `rule`: the agent's suggested rule, saved with the answer (task
   // 4898c572).
@@ -2007,7 +2009,7 @@ function ReplyAskCard({
               marginTop: 7,
             }}
           >
-            {voice.voiceInput === "openai" ? (
+            {recordingProvider(voice.voiceInput) ? (
               <VoiceInputAlert dictation={voice.recorded} isMobile={isMobile} />
             ) : (
               voice.error && (

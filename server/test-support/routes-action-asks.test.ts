@@ -1463,7 +1463,12 @@ describe("a member-preferences ask at create", () => {
     const o = await office();
     const asker = await spawn(o, "Asker");
     const before = prefsOf(o.morganId);
-    const set = { language: "es", voiceOutput: "google", theme: "nord" };
+    const set = {
+      language: "es",
+      voiceInput: "google",
+      voiceOutput: "google",
+      theme: "nord",
+    };
     expect(before.language).not.toBe("es");
     const entry = await opened(o, asker.id, prefsStep(set));
     expect([entry.step as unknown, entry.link, entry.memberUserId]).toEqual([

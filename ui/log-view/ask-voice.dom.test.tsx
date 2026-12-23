@@ -23,6 +23,7 @@ const { stateWithSelfUser, selfUserRecord } =
   await import("../test-support/language-fixture.tsx");
 const {
   FakeRecorder,
+  failure,
   installBrowser,
   resetOpenAIVoice,
   voice,
@@ -492,6 +493,35 @@ it("does not answer while an OpenAI clip records or transcribes, then sends the 
   await advance(ASK_UNDO_MS);
   expect(posts.map((p) => p.path)).toEqual(["/api/asks/q1/reply"]);
   expect((posts[0].body as { text: string }).text).toBe("Yes on Friday");
+  view.unmount();
+});
+
+// The card's own two checks of the engine: what holds its answer, and which
+// error line it shows. The rest of the path has no engine in it.
+it("on Google, does not answer while a clip records, and shows a failed one with Retry", async () => {
+  installBrowser({ speechRecognition: false });
+  const view = inbox([ask("q1", "a1", 5)], "google");
+  fireEvent.change(fieldOf(view, "q1"), { target: { value: "Yes" } });
+  expect(replyOf(view, "q1").disabled).toBe(false);
+  fireEvent.click(micOf(card(view, "q1"))!);
+  await settle();
+  expect(FakeRecorder.instances[0].state).toBe("recording");
+  expect(replyOf(view, "q1").disabled).toBe(true);
+
+  voice.replies.push(
+    failure(502, "voice_provider_failed", { quotaReached: true }),
+    () => Promise.resolve(Response.json({ text: "on Friday" })),
+  );
+  fireEvent.click(micOf(card(view, "q1"))!);
+  await settle();
+  expect(replyOf(view, "q1").disabled).toBe(false);
+  const retry = card(view, "q1")!.querySelector(
+    '[role="alert"] [data-voice-action="retry"]',
+  );
+  fireEvent.click(retry!);
+  await settle();
+  expect(voice.uploads.map((u) => u.provider)).toEqual(["google", "google"]);
+  expect(fieldOf(view, "q1").value).toBe("Yes on Friday");
   view.unmount();
 });
 

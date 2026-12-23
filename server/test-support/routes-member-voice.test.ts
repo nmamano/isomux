@@ -146,14 +146,14 @@ describe("member voice: who sets it", () => {
   it("the member and their own privileged agent set their own", async () => {
     const o = await office();
     for (const [who, auth, body] of [
-      ["cookie", { session: o.member.rawSessionId }, { voiceInput: "openai" }],
+      ["cookie", { session: o.member.rawSessionId }, { voiceInput: "google" }],
       ["api token", { bearer: o.memberApi }, { voiceOutput: "google" }],
       ["own agent", { bearer: o.memberAgent }, { voiceName: "Leda" }],
     ] as const) {
       const r = await call(o.srv, "PATCH", o.path, { ...auth, body });
       expect({ who, status: r.status }).toEqual({ who, status: 204 });
     }
-    expect(voiceOf(o.member.username)).toEqual(["openai", "google", "Leda"]);
+    expect(voiceOf(o.member.username)).toEqual(["google", "google", "Leda"]);
   });
 
   it("refuses an ordinary agent, another member and their proxies, and changes nothing", async () => {
@@ -296,7 +296,7 @@ describe("member voice: a bad body", () => {
   it("answers each bad body as prefs.update does, and writes nothing", async () => {
     const o = await office();
     for (const body of [
-      { voiceInput: "google" },
+      { voiceInput: "Google" },
       { voiceInput: null },
       { voiceOutput: "openai" },
       { voiceOutput: "Google" },

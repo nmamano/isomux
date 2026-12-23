@@ -1,4 +1,5 @@
-// The OpenAI mic through LogView, for DOM tests (tasks 4481e64b, 69a9b325):
+// The recorded mic (OpenAI or Google) through LogView, for DOM tests (tasks
+// 4481e64b, 69a9b325, 29f0c0b1):
 // a fake MediaRecorder and getUserMedia, GET /api/voice and
 // POST /api/voice/transcribe answered from queues, and a live store so the
 // draft the mic writes reaches the textarea. It imports ui/store.tsx, which
@@ -7,7 +8,7 @@
 
 import { afterAll, afterEach, beforeEach } from "bun:test";
 import { act } from "@testing-library/react";
-import { createElement, useReducer } from "react";
+import { createElement, useEffect, useReducer, type Dispatch } from "react";
 import { LogView } from "../log-view/LogView.tsx";
 import {
   asMember,
@@ -22,6 +23,7 @@ import { resetBetweenTestFiles } from "../test-file-resets.ts";
 
 type AgentInfo = import("../../shared/types.ts").AgentInfo;
 type VoiceInput = import("../../shared/voice.ts").VoiceInput;
+type VoiceProvider = import("../../shared/voice.ts").VoiceProvider;
 
 const agent = {
   id: "voice-agent",
@@ -128,6 +130,7 @@ export class FakeRecorder extends EventTarget {
 interface Upload {
   url: string;
   audio: File;
+  provider: FormDataEntryValue | null;
   language: FormDataEntryValue | null;
   keywords: FormDataEntryValue[];
 }
@@ -152,14 +155,23 @@ function freshVoice() {
 
 export const voice = freshVoice();
 
+const VOICE_KEY: Record<VoiceProvider, string> = {
+  openai: "OPENAI_VOICE_API_KEY",
+  google: "GEMINI_VOICE_API_KEY",
+};
+// GET /api/voice with a member variable for each of these providers only.
+export const keysFor = (...providers: VoiceProvider[]) => {
+  const of = (provider: VoiceProvider) =>
+    providers.includes(provider)
+      ? { source: "member_variable", name: VOICE_KEY[provider] }
+      : null;
+  return { keys: { openai: of("openai"), google: of("google") } };
+};
 // GET /api/voice with this OpenAI key (null: none), and no Google key.
-export const openAIKey = (
-  source: string | null,
-  name = "OPENAI_VOICE_API_KEY",
-) => ({
+export const openAIKey = (source: string | null, name = VOICE_KEY.openai) => ({
   keys: { openai: source && { source, name }, google: null },
 });
-export const usableKey = openAIKey("member_variable");
+export const usableKey = keysFor("openai", "google");
 export const status = (body: object) => () =>
   Promise.resolve(Response.json(body));
 export function heldStatus(body: object) {
@@ -196,6 +208,7 @@ async function fakeFetch(input: unknown, init?: RequestInit) {
   voice.uploads.push({
     url,
     audio: form.get("audio") as File,
+    provider: form.get("provider"),
     language: form.get("language"),
     keywords: form.getAll("keywords"),
   });
@@ -283,6 +296,7 @@ export function setUpOpenAIVoice(): void {
 
 // A live store (the real reducer), so the draft the mic writes reaches the
 // textarea as it does in the app.
+let liveDispatch: Dispatch<Parameters<typeof reducer>[1]> = () => {};
 function LiveStore({
   initial,
   children,
@@ -291,6 +305,9 @@ function LiveStore({
   children?: import("react").ReactNode;
 }) {
   const [state, dispatch] = useReducer(reducer, initial);
+  useEffect(() => {
+    liveDispatch = dispatch;
+  }, [dispatch]);
   return createElement(
     StateCtx.Provider,
     { value: state },
@@ -326,6 +343,17 @@ export function page(
       logs: [],
       onBack() {},
       onEditAgent() {},
+    }),
+  );
+}
+
+// The member picks another mic in Integrations > Voice, on this page or on
+// another device: their record comes over the socket.
+export async function pickMic(voiceInput: VoiceInput) {
+  await act(async () =>
+    liveDispatch({
+      type: "user_self_updated",
+      user: { ...selfUserRecord(null), voiceInput },
     }),
   );
 }

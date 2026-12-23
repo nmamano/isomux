@@ -1820,12 +1820,14 @@ Coses que pots fer per ell:
   "integrations.voice.google": "Google",
   "integrations.voice.free": "gratis",
   "integrations.voice.price": "{cents} ¢ per minut",
-  "integrations.voice.googleNote":
-    "Una clau de pagament nova llegeix unes 100 respostes al dia. Amb una clau gratuïta, Google pot llegir i fer servir el text.",
+  "integrations.voice.googleLimit":
+    "Una clau de Google de pagament nova llegeix unes 100 respostes al dia.",
+  "integrations.voice.googleFree":
+    "Amb una clau gratuïta, Google pot llegir i fer servir el que rep.",
   "integrations.voice.where":
-    "Si els tries, el servidor de l'oficina envia les teves gravacions a OpenAI i les respostes que llegeixes en veu alta a Google.",
+    "Si tries Google o OpenAI, el servidor de l'oficina li envia les teves gravacions o les respostes que llegeixes en veu alta.",
   "integrations.voice.whereTheirs":
-    "Si estan triats, el servidor de l'oficina envia les gravacions de {member} a OpenAI i les respostes que llegeix en veu alta a Google.",
+    "Si es tria Google o OpenAI, el servidor de l'oficina li envia les gravacions de {member} o les respostes que llegeix en veu alta.",
   "integrations.voice.key.member":
     "{engine} fa servir {name} de les teves variables.",
   "integrations.voice.key.office":
@@ -3524,16 +3526,18 @@ Coses que pots fer per ell:
   "logView.voice.httpsStep2":
     "Visita l'URL HTTPS que imprimeix Tailscale (p. ex. <url>{example}</url>).",
   "voice.openVariables": "Obre Variables",
-  "voice.keyRejected": "OpenAI ha rebutjat la clau.",
+  "voice.keyRejected": "{engine} ha rebutjat la clau.",
+  "voice.googleQuotaReached":
+    "Aquesta clau de Google ha arribat al límit o s'ha quedat sense saldo.",
   "voice.retry": "Torna-ho a provar",
   "voice.useBrowser": "Fes servir les veus del navegador",
   "voice.useGoogle": "Fes servir les veus de Google",
   "voice.keyMissing.askOwner":
     "Demana a un propietari de l'oficina que afegeixi {name} per fer servir {engine}.",
   "voice.mic.keyMissing":
-    "Afegeix <code>OPENAI_VOICE_API_KEY</code> per fer servir el micròfon d'OpenAI.",
+    "Afegeix {name} per fer servir el micròfon amb {engine}.",
   "voice.mic.tooLarge": "La gravació supera els 25 MB.",
-  "voice.mic.rejected": "OpenAI no ha pogut transcriure la gravació.",
+  "voice.mic.rejected": "{engine} no ha pogut transcriure la gravació.",
   "voice.mic.failed": "La transcripció ha fallat.",
   "voice.mic.limitReached": "La gravació s'ha aturat als {minutes} minuts.",
   "voice.mic.kept": "La gravació es conserva en aquesta pàgina.",
@@ -3543,9 +3547,6 @@ Coses que pots fer per ell:
   "voice.speak.keyMissing": "Afegeix {name} per llegir en veu alta amb Google.",
   "voice.speak.rejected": "Google no ha pogut llegir aquesta resposta.",
   "voice.speak.failed": "La lectura en veu alta ha fallat.",
-  "voice.speak.keyRejected": "Google ha rebutjat la clau.",
-  "voice.speak.quotaReached":
-    "Aquesta clau de Google ha arribat al límit o s'ha quedat sense saldo.",
   "voice.speak.openaiEnded": "Les veus d'OpenAI ja no estan disponibles.",
   "panels.resizer.label": "Canvia l'amplada del plafó lateral",
   "panels.terminal.ready": "Llesta",

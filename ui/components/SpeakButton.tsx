@@ -178,13 +178,12 @@ function useVoices(): SpeechSynthesisVoice[] {
   return voices;
 }
 
-// keyMissing names the variable as Data, so it reads through rich().
+// keyMissing and keyRejected name something, so they are not in the table.
 const SPEAK_ERROR: Record<
-  Exclude<SpeechError["kind"], "keyMissing">,
+  Exclude<SpeechError["kind"], "keyMissing" | "keyRejected">,
   PlainMessageKey
 > = {
-  keyRejected: "voice.speak.keyRejected",
-  quotaReached: "voice.speak.quotaReached",
+  quotaReached: "voice.googleQuotaReached",
   rejected: "voice.speak.rejected",
   failed: "voice.speak.failed",
 };
@@ -329,14 +328,16 @@ function StreamedSpeakButton({
         error && (
           <>
             <span>
-              {error.kind !== "keyMissing"
-                ? i18n.t(SPEAK_ERROR[error.kind])
-                : canAddKey
-                  ? i18n.rich("voice.speak.keyMissing", { name: keyName })
-                  : i18n.rich("voice.keyMissing.askOwner", {
-                      name: keyName,
-                      engine: "Google",
-                    })}
+              {error.kind === "keyRejected"
+                ? i18n.t("voice.keyRejected", { engine: "Google" })
+                : error.kind !== "keyMissing"
+                  ? i18n.t(SPEAK_ERROR[error.kind])
+                  : canAddKey
+                    ? i18n.rich("voice.speak.keyMissing", { name: keyName })
+                    : i18n.rich("voice.keyMissing.askOwner", {
+                        name: keyName,
+                        engine: "Google",
+                      })}
             </span>
             {(error.kind === "keyMissing" || error.kind === "keyRejected") && (
               <VoiceVariablesLink />

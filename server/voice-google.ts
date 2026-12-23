@@ -1,12 +1,20 @@
-// Read aloud through Google (task 29f0c0b1): one streamed request reads one
-// text, and its audio comes out as raw PCM (SPEECH_CONTENT_TYPE).
+// Read aloud and the mic through Google (task 29f0c0b1). One streamed request
+// reads one text, and its audio comes out as raw PCM (SPEECH_CONTENT_TYPE).
+// One request writes down one clip.
 
-import { VOICE_SPEAK_MODEL, type VoiceName } from "../shared/voice.ts";
+import {
+  GOOGLE_TRANSCRIBE_MODEL,
+  VOICE_SPEAK_MODEL,
+  type VoiceAudioExtension,
+  type VoiceName,
+} from "../shared/voice.ts";
 
 const GOOGLE_INTERACTIONS =
   "https://generativelanguage.googleapis.com/v1beta/interactions";
 const FIRST_AUDIO_MS = 20_000;
 const STALL_MS = 15_000;
+// A 20-minute clip is the longest the recorder makes; 16 minutes took 9 s.
+const TRANSCRIBE_MS = 120_000;
 
 // keyRejected: the member fixes the key. quotaReached: the key's request
 // limit or its prepaid credit is used up. rejected: a request that Retry cannot
@@ -247,4 +255,111 @@ async function refusalOf(res: Response): Promise<SpeechError> {
   if (status === 429) return new SpeechError("quotaReached", status);
   if (status >= 400 && status < 500) return new SpeechError("rejected", status);
   return new SpeechError("failed", status, true);
+}
+
+export interface TranscribeGoogleRequest {
+  key: string;
+  audio: Blob;
+  // The clip's file type, which gives Google the MIME type.
+  extension: VoiceAudioExtension;
+  // The language the member speaks (BCP 47), when known.
+  language?: string;
+  // Names to expect in the clip.
+  keywords: readonly string[];
+  // Ends the call to Google.
+  signal: AbortSignal;
+}
+
+export interface TranscribeGoogleDeps {
+  fetch(url: string, init: RequestInit): Promise<Response>;
+  // How long the whole call may take.
+  timeoutMs?: number;
+}
+
+// A clip with no words gives "".
+export type TranscribeGoogleResult =
+  | { ok: true; text: string }
+  | { ok: false; failure: SpeechFailure; status?: number };
+
+// The names of Google's list (its transcription guide, 2026-12-23). An mp4
+// clip holds the same audio as an m4a file.
+const AUDIO_MIME_TYPES: Record<VoiceAudioExtension, string> = {
+  mp3: "audio/mp3",
+  mp4: "audio/m4a",
+  mpeg: "audio/mpeg",
+  mpga: "audio/mpeg",
+  m4a: "audio/m4a",
+  wav: "audio/wav",
+  webm: "audio/webm",
+};
+
+// One request, and no second one: the page keeps the clip for Retry. Google's
+// default mode writes the words as they were said; its "smart" mode rewrites
+// them and follows spoken instructions.
+export async function transcribeGoogle(
+  request: TranscribeGoogleRequest,
+  deps: TranscribeGoogleDeps,
+): Promise<TranscribeGoogleResult> {
+  const { key, audio, extension, language, keywords } = request;
+  const signal = AbortSignal.any([
+    request.signal,
+    AbortSignal.timeout(deps.timeoutMs ?? TRANSCRIBE_MS),
+  ]);
+  try {
+    const data = Buffer.from(await audio.arrayBuffer()).toString("base64");
+    const res = await deps.fetch(GOOGLE_INTERACTIONS, {
+      method: "POST",
+      headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: GOOGLE_TRANSCRIBE_MODEL,
+        store: false,
+        input: [
+          { type: "audio", data, mime_type: AUDIO_MIME_TYPES[extension] },
+        ],
+        generation_config: {
+          transcription_config: {
+            ...(language ? { language_codes: [language] } : {}),
+            custom_vocabulary: keywords,
+          },
+        },
+      }),
+      signal,
+    });
+    if (!res.ok) throw await refusalOf(res);
+    const text = transcriptOf(await res.json());
+    if (text === null) throw new SpeechError("failed", res.status);
+    return { ok: true, text };
+  } catch (caught) {
+    const { failure, status } =
+      caught instanceof SpeechError ? caught : new SpeechError("failed");
+    if (!request.signal.aborted)
+      console.error(
+        `[voice] Google transcription failed: ${failure}` +
+          (status === undefined ? "" : ` (HTTP ${status})`),
+      );
+    return { ok: false, failure, ...(status === undefined ? {} : { status }) };
+  }
+}
+
+interface GoogleTranscript {
+  status?: string;
+  steps?: { type?: string; content?: { type?: string; text?: unknown }[] }[];
+  usage?: { total_output_tokens?: number };
+}
+
+// The text, or null for an answer that does not hold one. A silent clip has no
+// steps and no output: anything else without a text would lose words.
+function transcriptOf(answer: unknown): string | null {
+  const { status, steps, usage } = (answer ?? {}) as GoogleTranscript;
+  if (status !== "completed") return null;
+  const text = (steps ?? [])
+    .flatMap((step) =>
+      step.type === "model_output" ? (step.content ?? []) : [],
+    )
+    .map(({ type, text }) =>
+      type === "text" && typeof text === "string" ? text : "",
+    )
+    .join("");
+  if (text) return text;
+  return !steps && !usage?.total_output_tokens ? "" : null;
 }

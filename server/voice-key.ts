@@ -1,5 +1,5 @@
-// The keys that voice input (OpenAI, task 4481e64b) and read aloud (Google,
-// task 29f0c0b1) spend. The provider's voice key first, then its general key
+// The keys that the mic (Google or OpenAI, tasks 4481e64b and 29f0c0b1) and
+// read aloud (Google) spend. The provider's voice key first, then its general key
 // (VOICE_KEY_NAMES in shared/voice.ts), each read from the merged
 // env the caller's agents get (buildEnvForUserId: member over office over the
 // server's own env). The first name that is set decides. An unowned caller

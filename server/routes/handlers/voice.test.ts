@@ -1,5 +1,6 @@
 // voice.* handlers (tasks 4481e64b, 29f0c0b1): the transcribe route sends the
-// clip to OpenAI and the speak route sends the text to Google, each with the
+// clip to the provider the form names (OpenAI when it names none) and the
+// speak route sends the text to Google, each with the
 // caller's user's key for that provider. Both refuse before any call when it
 // cannot succeed, and neither lets the key or the provider's error body reach
 // a response or a log line. The providers are the injected fetch.
@@ -11,6 +12,7 @@ import { type Identity } from "../../identity/index.ts";
 import type { VoiceKey } from "../../voice-key.ts";
 import {
   DEFAULT_VOICE_NAME,
+  GOOGLE_TRANSCRIBE_MODEL,
   MAX_SPEAK_WEIGHT,
   MAX_VOICE_AUDIO_BYTES,
   SPEECH_CONTENT_TYPE,
@@ -48,18 +50,24 @@ function ctx(
   };
 }
 
-function transcribeReq(fields: {
-  audio?: File;
-  language?: string;
-  keywords?: string[];
-}): Request {
+function transcribeReq(
+  fields: {
+    provider?: string | File;
+    audio?: File;
+    language?: string;
+    keywords?: string[];
+  },
+  signal?: AbortSignal,
+): Request {
   const form = new FormData();
+  if (fields.provider !== undefined) form.append("provider", fields.provider);
   if (fields.audio) form.append("audio", fields.audio);
   if (fields.language !== undefined) form.append("language", fields.language);
   for (const k of fields.keywords ?? []) form.append("keywords", k);
   return new Request("http://localhost/api/voice/transcribe", {
     method: "POST",
     body: form,
+    signal,
   });
 }
 
@@ -276,6 +284,17 @@ describe("voice.transcribe: the OpenAI call", () => {
     expect(sent).not.toContain("");
   });
 
+  // A client from before the field sends none (the tests above).
+  it("takes the provider openai by name", async () => {
+    const { handlers, calls, keyCalls } = setup({});
+    const res = await handlers["voice.transcribe"](
+      ctx(member, transcribeReq({ provider: "openai", audio: clip() })),
+    );
+    expect(res).toMatchObject({ kind: "json", body: { text: "Hello there." } });
+    expect(keyCalls).toEqual([["u-member", "openai"]]);
+    expect(calls.map((c) => c.url)).toEqual([OPENAI_URL]);
+  });
+
   // An agent's call spends its manager's key: identity.userId is the manager.
   it("spends the agent's manager's key", async () => {
     const { handlers, keyCalls, calls } = setup({});
@@ -350,6 +369,180 @@ describe("voice.transcribe: OpenAI failures", () => {
       code: "voice_provider_failed",
     });
     expect(JSON.stringify(res) + lines.join("\n")).not.toContain(KEY);
+  });
+});
+
+// The mic on Google. The request itself, its limits and every answer are
+// server/voice-google.test.ts; here, what the route adds: who gets the clip,
+// whose key, the refusals before Google, and the wire shape of a failure.
+describe("voice.transcribe: provider google", () => {
+  const googleKey: VoiceKey = {
+    name: "GEMINI_VOICE_API_KEY",
+    source: "member_variable",
+    key: KEY,
+  };
+  const written = () =>
+    Promise.resolve(
+      Response.json({
+        status: "completed",
+        steps: [
+          {
+            type: "model_output",
+            content: [{ type: "text", text: "Hello there." }],
+          },
+        ],
+        usage: { total_output_tokens: 3 },
+      }),
+    );
+  const onGoogle = (
+    handlers: ReturnType<typeof voiceHandlers>,
+    fields: Parameters<typeof transcribeReq>[0],
+    signal?: AbortSignal,
+  ) =>
+    handlers["voice.transcribe"](
+      ctx(member, transcribeReq({ provider: "google", ...fields }, signal)),
+    );
+
+  it("sends the clip to Google only, with the caller's Google key, the language as given and the cleaned keywords", async () => {
+    const { handlers, calls, keyCalls } = setup({
+      key: googleKey,
+      reply: written,
+    });
+    const bytes = new Uint8Array([0, 255, 128, 7, 10]);
+    const res = await onGoogle(handlers, {
+      audio: clip("dictation.MP4", bytes),
+      language: "es-ES",
+      keywords: [" Isomux Main ", "  ", "x".repeat(101), "Reviewer 2"],
+    });
+    expect(res).toMatchObject({ kind: "json", body: { text: "Hello there." } });
+    expect(keyCalls).toEqual([["u-member", "google"]]);
+    expect(calls).toHaveLength(1);
+    expect(new URL(calls[0].url).hostname).toBe(
+      "generativelanguage.googleapis.com",
+    );
+    expect(new Headers(calls[0].init.headers).get("x-goog-api-key")).toBe(KEY);
+    expect(JSON.parse(calls[0].init.body as string)).toMatchObject({
+      model: GOOGLE_TRANSCRIBE_MODEL,
+      input: [
+        {
+          type: "audio",
+          data: Buffer.from(bytes).toString("base64"),
+          mime_type: "audio/m4a",
+        },
+      ],
+      generation_config: {
+        transcription_config: {
+          language_codes: ["es-ES"],
+          custom_vocabulary: ["Isomux Main", "Reviewer 2"],
+        },
+      },
+    });
+  });
+
+  // The page reads invalid_request as a clip that Retry cannot help.
+  it("answers 422 for a provider it does not know, and asks for no key", async () => {
+    for (const [name, provider] of [
+      ["another case", "Google"],
+      ["empty", ""],
+      ["the browser", "browser"],
+      ["a file", new File(["google"], "google")],
+    ] as const) {
+      const { handlers, calls, keyCalls } = setup({ reply: written });
+      const res = await handlers["voice.transcribe"](
+        ctx(member, transcribeReq({ provider, audio: clip() })),
+      );
+      expect({ name, res }).toMatchObject({
+        name,
+        res: { kind: "error", status: 422, code: "invalid_request" },
+      });
+      expect({ name, keyCalls, calls }).toEqual({
+        name,
+        keyCalls: [],
+        calls: [],
+      });
+    }
+  });
+
+  // An agent reads the message, so it names the variable to set.
+  it("refuses before Google: no key, a secret, a clip over the limit, a format it does not take", async () => {
+    const long = clip("long.webm", new Uint8Array(MAX_VOICE_AUDIO_BYTES + 1));
+    for (const [name, key, audio, status, code] of [
+      ["no key", null, clip(), 409, "voice_key_missing"],
+      [
+        "a secret",
+        { ...googleKey, source: "member_secret", key: null },
+        clip(),
+        409,
+        "voice_key_missing",
+      ],
+      ["too large", googleKey, long, 413, "audio_too_large"],
+      ["ogg", googleKey, clip("a.ogg"), 422, "unsupported_audio_format"],
+    ] as const) {
+      const { handlers, calls } = setup({ key, reply: written });
+      const res = await onGoogle(handlers, { audio });
+      expect({ name, res }).toMatchObject({
+        name,
+        res: { kind: "error", status, code },
+      });
+      if (status === 409)
+        expect((res as { message: string }).message).toContain(
+          "GEMINI_VOICE_API_KEY",
+        );
+      expect(calls).toHaveLength(0);
+    }
+  });
+
+  it("answers each failure with its kind, and nothing Google said", async () => {
+    const echo = `API key not valid: ${KEY}`;
+    for (const [status, code, flags] of [
+      [403, "voice_provider_failed", { keyRejected: true }],
+      [429, "voice_provider_failed", { quotaReached: true }],
+      [503, "voice_provider_failed", {}],
+      [400, "voice_provider_rejected", {}],
+    ] as const) {
+      const lines = captureConsole();
+      const { handlers, calls } = setup({
+        key: googleKey,
+        reply: () =>
+          Promise.resolve(
+            Response.json({ error: { message: echo } }, { status }),
+          ),
+      });
+      const res = await onGoogle(handlers, { audio: clip() });
+      restoreConsole?.();
+      expect({ status, res }).toMatchObject({
+        status,
+        res: { kind: "error", status: 502, code },
+      });
+      expect((res as { detail?: unknown }).detail).toEqual({
+        status,
+        ...flags,
+      });
+      expect(calls).toHaveLength(1);
+      const everything = JSON.stringify(res) + lines.join("\n");
+      expect(everything).not.toContain(KEY);
+      expect(everything).not.toContain("not valid");
+    }
+  });
+
+  it("a caller that leaves ends the call to Google", async () => {
+    const leave = new AbortController();
+    const { handlers, calls } = setup({
+      key: googleKey,
+      reply: (init) =>
+        new Promise((_, reject) =>
+          init.signal?.addEventListener("abort", () =>
+            reject(new DOMException("aborted", "AbortError")),
+          ),
+        ),
+    });
+    const res = onGoogle(handlers, { audio: clip() }, leave.signal);
+    for (let i = 0; calls.length === 0 && i < 500; i++) await Bun.sleep(1);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].init.signal?.aborted).toBe(false);
+    leave.abort();
+    expect(calls[0].init.signal?.aborted).toBe(true);
+    expect(await res).toMatchObject({ kind: "error" });
   });
 });
 

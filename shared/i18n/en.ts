@@ -1774,12 +1774,14 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.voice.google": "Google",
   "integrations.voice.free": "free",
   "integrations.voice.price": "{cents}¢ a minute",
-  "integrations.voice.googleNote":
-    "A new paid key reads about 100 replies a day. With a free key, Google may read and use the text.",
+  "integrations.voice.googleLimit":
+    "A new paid Google key reads about 100 replies a day.",
+  "integrations.voice.googleFree":
+    "With a free key, Google may read and use what it gets.",
   "integrations.voice.where":
-    "If you pick them, the office server sends your recordings to OpenAI and the replies you read aloud to Google.",
+    "When you pick Google or OpenAI, the office server sends it your recordings or the replies you read aloud.",
   "integrations.voice.whereTheirs":
-    "If they are picked, the office server sends {member}'s recordings to OpenAI and the replies they read aloud to Google.",
+    "When Google or OpenAI is picked, the office server sends it {member}'s recordings or the replies they read aloud.",
   "integrations.voice.key.member": "{engine} uses {name} from your variables.",
   "integrations.voice.key.office":
     "{engine} uses {name} from the office variables.",
@@ -3406,16 +3408,17 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "logView.voice.httpsStep2":
     "Visit the HTTPS URL Tailscale prints (e.g. <url>{example}</url>).",
   "voice.openVariables": "Open Variables",
-  "voice.keyRejected": "OpenAI refused the key.",
+  "voice.keyRejected": "{engine} refused the key.",
+  "voice.googleQuotaReached":
+    "This Google key has reached its limit or has no credit left.",
   "voice.retry": "Retry",
   "voice.useBrowser": "Use browser voices",
   "voice.useGoogle": "Use Google voices",
   "voice.keyMissing.askOwner":
     "Ask an office owner to add {name} to use {engine}.",
-  "voice.mic.keyMissing":
-    "Add <code>OPENAI_VOICE_API_KEY</code> to use the OpenAI mic.",
+  "voice.mic.keyMissing": "Add {name} to use the {engine} mic.",
   "voice.mic.tooLarge": "The recording is over 25 MB.",
-  "voice.mic.rejected": "OpenAI could not transcribe the recording.",
+  "voice.mic.rejected": "{engine} could not transcribe the recording.",
   "voice.mic.failed": "Transcription failed.",
   "voice.mic.limitReached": "Recording stopped at {minutes} minutes.",
   "voice.mic.kept": "The recording is kept on this page.",
@@ -3425,9 +3428,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "voice.speak.keyMissing": "Add {name} to read aloud with Google.",
   "voice.speak.rejected": "Google could not read this reply.",
   "voice.speak.failed": "Read aloud failed.",
-  "voice.speak.keyRejected": "Google refused the key.",
-  "voice.speak.quotaReached":
-    "This Google key has reached its limit or has no credit left.",
   "voice.speak.openaiEnded": "OpenAI voices are no longer available.",
   "panels.resizer.label": "Resize side panel",
   "panels.terminal.ready": "Ready",

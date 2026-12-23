@@ -1819,12 +1819,14 @@ Cosas que puedes hacer por él:
   "integrations.voice.google": "Google",
   "integrations.voice.free": "gratis",
   "integrations.voice.price": "{cents} ¢ por minuto",
-  "integrations.voice.googleNote":
-    "Una clave de pago nueva lee unas 100 respuestas al día. Con una clave gratuita, Google puede leer y usar el texto.",
+  "integrations.voice.googleLimit":
+    "Una clave de Google de pago nueva lee unas 100 respuestas al día.",
+  "integrations.voice.googleFree":
+    "Con una clave gratuita, Google puede leer y usar lo que recibe.",
   "integrations.voice.where":
-    "Si los eliges, el servidor de la oficina envía tus grabaciones a OpenAI y las respuestas que lees en voz alta a Google.",
+    "Si eliges Google u OpenAI, el servidor de la oficina le envía tus grabaciones o las respuestas que lees en voz alta.",
   "integrations.voice.whereTheirs":
-    "Si están elegidos, el servidor de la oficina envía las grabaciones de {member} a OpenAI y las respuestas que lee en voz alta a Google.",
+    "Si se elige Google u OpenAI, el servidor de la oficina le envía las grabaciones de {member} o las respuestas que lee en voz alta.",
   "integrations.voice.key.member": "{engine} usa {name} de tus variables.",
   "integrations.voice.key.office":
     "{engine} usa {name} de las variables de la oficina.",
@@ -3530,16 +3532,17 @@ Cosas que puedes hacer por él:
   "logView.voice.httpsStep2":
     "Visita la URL HTTPS que imprime Tailscale (p. ej. <url>{example}</url>).",
   "voice.openVariables": "Abrir Variables",
-  "voice.keyRejected": "OpenAI rechazó la clave.",
+  "voice.keyRejected": "{engine} rechazó la clave.",
+  "voice.googleQuotaReached":
+    "Esta clave de Google ha llegado a su límite o se ha quedado sin saldo.",
   "voice.retry": "Reintentar",
   "voice.useBrowser": "Usar las voces del navegador",
   "voice.useGoogle": "Usar las voces de Google",
   "voice.keyMissing.askOwner":
     "Pide a un propietario de la oficina que añada {name} para usar {engine}.",
-  "voice.mic.keyMissing":
-    "Añade <code>OPENAI_VOICE_API_KEY</code> para usar el micrófono de OpenAI.",
+  "voice.mic.keyMissing": "Añade {name} para usar el micrófono con {engine}.",
   "voice.mic.tooLarge": "La grabación supera los 25 MB.",
-  "voice.mic.rejected": "OpenAI no pudo transcribir la grabación.",
+  "voice.mic.rejected": "{engine} no pudo transcribir la grabación.",
   "voice.mic.failed": "La transcripción falló.",
   "voice.mic.limitReached": "La grabación se detuvo a los {minutes} minutos.",
   "voice.mic.kept": "La grabación se guarda en esta página.",
@@ -3549,9 +3552,6 @@ Cosas que puedes hacer por él:
   "voice.speak.keyMissing": "Añade {name} para leer en voz alta con Google.",
   "voice.speak.rejected": "Google no pudo leer esta respuesta.",
   "voice.speak.failed": "La lectura en voz alta falló.",
-  "voice.speak.keyRejected": "Google rechazó la clave.",
-  "voice.speak.quotaReached":
-    "Esta clave de Google ha llegado a su límite o se ha quedado sin saldo.",
   "voice.speak.openaiEnded": "Las voces de OpenAI ya no están disponibles.",
   "panels.resizer.label": "Cambiar el ancho del panel lateral",
   "panels.terminal.ready": "Lista",

@@ -1617,12 +1617,14 @@ export const zh: Catalog = {
   "integrations.voice.google": "Google",
   "integrations.voice.free": "免费",
   "integrations.voice.price": "每分钟 {cents} 美分",
-  "integrations.voice.googleNote":
-    "新的付费密钥每天大约可以朗读 100 条回复。使用免费密钥时，Google 可能会读取并使用这些文本。",
+  "integrations.voice.googleLimit":
+    "新的 Google 付费密钥每天大约可以朗读 100 条回复。",
+  "integrations.voice.googleFree":
+    "使用免费密钥时，Google 可能会读取并使用收到的内容。",
   "integrations.voice.where":
-    "如果选择了它们，办公室服务器会把你的录音发送给 OpenAI，把你朗读的回复发送给 Google。",
+    "选择 Google 或 OpenAI 后，办公室服务器会把你的录音或你朗读的回复发送给它。",
   "integrations.voice.whereTheirs":
-    "如果选择了它们，办公室服务器会把 {member} 的录音发送给 OpenAI，把 {member} 朗读的回复发送给 Google。",
+    "选择 Google 或 OpenAI 后，办公室服务器会把 {member} 的录音或朗读的回复发送给它。",
   "integrations.voice.key.member": "{engine} 使用你的变量中的 {name}。",
   "integrations.voice.key.office": "{engine} 使用办公室变量中的 {name}。",
   "integrations.voice.key.server": "{engine} 使用服务器环境中的 {name}。",
@@ -3136,16 +3138,16 @@ export const zh: Catalog = {
   "logView.voice.httpsStep2":
     "访问 Tailscale 显示的 HTTPS URL（例如 <url>{example}</url>）。",
   "voice.openVariables": "打开变量",
-  "voice.keyRejected": "OpenAI 拒绝了该密钥。",
+  "voice.keyRejected": "{engine} 拒绝了该密钥。",
+  "voice.googleQuotaReached": "这个 Google 密钥已达到限额或余额已用完。",
   "voice.retry": "重试",
   "voice.useBrowser": "使用浏览器语音",
   "voice.useGoogle": "使用 Google 语音",
   "voice.keyMissing.askOwner":
     "请让办公室所有者添加 {name}，以便使用 {engine}。",
-  "voice.mic.keyMissing":
-    "添加 <code>OPENAI_VOICE_API_KEY</code> 后才能使用 OpenAI 麦克风。",
+  "voice.mic.keyMissing": "添加 {name} 后才能使用 {engine} 麦克风。",
   "voice.mic.tooLarge": "录音超过 25 MB。",
-  "voice.mic.rejected": "OpenAI 无法转写这段录音。",
+  "voice.mic.rejected": "{engine} 无法转写这段录音。",
   "voice.mic.failed": "转写失败。",
   "voice.mic.limitReached": "录音在 {minutes} 分钟时停止。",
   "voice.mic.kept": "录音保留在此页面上。",
@@ -3155,8 +3157,6 @@ export const zh: Catalog = {
   "voice.speak.keyMissing": "添加 {name} 后才能用 Google 朗读。",
   "voice.speak.rejected": "Google 无法朗读这条回复。",
   "voice.speak.failed": "朗读失败。",
-  "voice.speak.keyRejected": "Google 拒绝了该密钥。",
-  "voice.speak.quotaReached": "这个 Google 密钥已达到限额或余额已用完。",
   "voice.speak.openaiEnded": "OpenAI 语音已不再提供。",
   "panels.resizer.label": "调整侧面板大小",
   "panels.terminal.ready": "就绪",

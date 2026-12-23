@@ -1,16 +1,24 @@
 // speakGoogle (task 29f0c0b1): one streamed request to Google's Interactions
 // API becomes a stream of PCM. The first audio decides: a failure before it is
 // a plain result with its kind, a later one errors the stream, and a stream
-// that Google ends without status "completed" is never a success. Google is
-// the injected fetch; the event shapes are those of its streaming guide.
+// that Google ends without status "completed" is never a success.
+// transcribeGoogle: one plain request turns a clip into its text. Google is
+// the injected fetch; the shapes are those of its guides and of its real
+// answers (2026-12-23).
 
 import { afterEach, describe, expect, it } from "bun:test";
 import {
   speakGoogle,
+  transcribeGoogle,
   type SpeakGoogleDeps,
   type SpeakGoogleResult,
+  type TranscribeGoogleRequest,
 } from "./voice-google.ts";
-import { VOICE_SPEAK_MODEL } from "../shared/voice.ts";
+import {
+  GOOGLE_TRANSCRIBE_MODEL,
+  VOICE_SPEAK_MODEL,
+  type VoiceAudioExtension,
+} from "../shared/voice.ts";
 
 const KEY = "AIzaVoIcEtEsTkEy29f0c0b1";
 // What Google's error text can hold: the key and the project.
@@ -523,6 +531,307 @@ describe("Stop ends the call to Google", () => {
       else await audio.cancel();
       await Bun.sleep(5);
       expect({ how, ended: g.calls[0].ended() }).toEqual({ how, ended: true });
+    }
+  });
+});
+
+// --- the mic ------------------------------------------------------------------
+
+describe("transcribeGoogle", () => {
+  const write = (
+    deps: SpeakGoogleDeps,
+    over: Partial<TranscribeGoogleRequest> = {},
+  ) =>
+    transcribeGoogle(
+      {
+        key: KEY,
+        audio: new Blob([new Uint8Array([1, 2, 3])]),
+        extension: "webm",
+        keywords: [],
+        signal: new AbortController().signal,
+        ...over,
+      },
+      deps,
+    );
+  // A fetch that records each request and gives `answer`.
+  function recording(answer: () => Response) {
+    const calls: { url: string; init: RequestInit }[] = [];
+    const deps: SpeakGoogleDeps = {
+      fetch: (url, init) => {
+        calls.push({ url, init });
+        return Promise.resolve(answer());
+      },
+    };
+    return { deps, calls };
+  }
+  const said = (text: unknown) => ({
+    type: "model_output",
+    content: [{ type: "text", text }],
+  });
+  const answered = (
+    steps: unknown[] | undefined,
+    { status = "completed", tokens }: { status?: string; tokens?: number } = {},
+  ) => ({
+    status,
+    object: "interaction",
+    model: GOOGLE_TRANSCRIBE_MODEL,
+    ...(steps ? { steps } : {}),
+    ...(tokens === undefined
+      ? {}
+      : { usage: { total_input_tokens: 100, total_output_tokens: tokens } }),
+    ...(status === "completed" ? {} : { error: { message: SAID } }),
+  });
+  interface Sent {
+    input: { type: string; data: string; mime_type: string }[];
+    generation_config?: {
+      transcription_config?: {
+        language_codes?: string[];
+        custom_vocabulary?: string[];
+      };
+    };
+  }
+  // The clip is read before the request goes out.
+  async function called(g: ReturnType<typeof google>) {
+    for (let i = 0; g.asked() === 0; i++) {
+      if (i > 500) throw new Error("Google was not asked");
+      await Bun.sleep(1);
+    }
+  }
+  const sentIn = (call: { init: RequestInit }) =>
+    JSON.parse(call.init.body as string) as Sent;
+
+  // The clip is the size of a real one, and holds every byte value.
+  it("asks for one unstored transcript of the clip's bytes, with the key in the header only", async () => {
+    const bytes = new Uint8Array(300_000).map((_, i) => (i * 7) % 256);
+    const { deps, calls } = recording(() =>
+      Response.json(answered([said("Hola.")], { tokens: 2 })),
+    );
+    expect(
+      await write(deps, {
+        audio: new Blob([bytes], { type: "audio/webm" }),
+        language: "es-ES",
+        keywords: ["Isomux Main", "Juniper"],
+      }),
+    ).toEqual({ ok: true, text: "Hola." });
+    expect(calls).toHaveLength(1);
+    const [{ url, init }] = calls;
+    expect(url).toBe(
+      "https://generativelanguage.googleapis.com/v1beta/interactions",
+    );
+    expect(init.method).toBe("POST");
+    const headers = new Headers(init.headers);
+    expect(headers.get("x-goog-api-key")).toBe(KEY);
+    expect(headers.get("content-type")).toBe("application/json");
+    expect(init.body as string).not.toContain(KEY);
+    const body = sentIn(calls[0]);
+    const { data, ...input } = body.input[0];
+    expect(Buffer.from(data, "base64").equals(Buffer.from(bytes))).toBe(true);
+    // Exact: a "mode" of "smart" would rewrite the member's words and obey
+    // what they say, and "stream" has another answer.
+    expect({ ...body, input: [input] } as object).toEqual({
+      model: GOOGLE_TRANSCRIBE_MODEL,
+      store: false,
+      input: [{ type: "audio", mime_type: "audio/webm" }],
+      generation_config: {
+        transcription_config: {
+          language_codes: ["es-ES"],
+          custom_vocabulary: ["Isomux Main", "Juniper"],
+        },
+      },
+    });
+  });
+
+  // Google's list of formats has no audio/mp4. The recorder's own type can
+  // carry the codec, which is not in that list either.
+  it("names each file type as Google lists it, and sends no language it was not given", async () => {
+    const mimeTypes: Record<VoiceAudioExtension, string> = {
+      mp3: "audio/mp3",
+      mp4: "audio/m4a",
+      m4a: "audio/m4a",
+      mpeg: "audio/mpeg",
+      mpga: "audio/mpeg",
+      wav: "audio/wav",
+      webm: "audio/webm",
+    };
+    for (const extension of Object.keys(mimeTypes) as VoiceAudioExtension[]) {
+      const { deps, calls } = recording(() =>
+        Response.json(answered([said("Hi.")])),
+      );
+      await write(deps, {
+        extension,
+        audio: new Blob([new Uint8Array([1])], {
+          type: "audio/webm;codecs=opus",
+        }),
+      });
+      const sent = sentIn(calls[0]);
+      const config = sent.generation_config?.transcription_config;
+      expect({
+        extension,
+        mimeType: sent.input[0].mime_type,
+        languages: config?.language_codes ?? [],
+        vocabulary: config?.custom_vocabulary ?? [],
+      }).toEqual({
+        extension,
+        mimeType: mimeTypes[extension],
+        languages: [],
+        vocabulary: [],
+      });
+    }
+  });
+
+  // "" drops the clip without a word to the member, so only a clip with no
+  // words may give it: an answer this code cannot read is a failure.
+  it("gives the text, gives an empty one only for silence, and fails on any other answer", async () => {
+    const text = (value: string) => ({ ok: true, text: value });
+    const failed = { ok: false, failure: "failed" };
+    const rows: [string, () => Response, object][] = (
+      [
+        [
+          "one text",
+          answered([said("Yes, go.")], { tokens: 3 }),
+          text("Yes, go."),
+        ],
+        [
+          "texts in two steps",
+          answered([said("Yes, "), said("go.")], { tokens: 3 }),
+          text("Yes, go."),
+        ],
+        [
+          "a step that is not the transcript",
+          answered(
+            [
+              {
+                type: "user_input",
+                content: [{ type: "text", text: "a hint" }],
+              },
+              said("Yes, go."),
+            ],
+            { tokens: 3 },
+          ),
+          text("Yes, go."),
+        ],
+        // Google's answer to silence, as it came.
+        ["silence", answered(undefined, { tokens: 0 }), text("")],
+        ["silence without a count", answered(undefined), text("")],
+        [
+          "words counted but not there",
+          answered(undefined, { tokens: 7 }),
+          failed,
+        ],
+        [
+          "a step with no content",
+          answered([{ type: "model_output", content: [] }], { tokens: 0 }),
+          failed,
+        ],
+        [
+          "words under another name",
+          answered([
+            {
+              type: "model_output",
+              content: [{ type: "transcript", transcript: "Yes, go." }],
+            },
+          ]),
+          failed,
+        ],
+        ["a text that is not one", answered([said(7)]), failed],
+        [
+          "stopped half-way",
+          answered([said("Yes,")], { status: "incomplete", tokens: 2 }),
+          failed,
+        ],
+        ["failed", answered(undefined, { status: "failed" }), failed],
+        ["another object", {}, failed],
+        ["null", null, failed],
+      ] as [string, unknown, object][]
+    ).map(([name, body, result]) => [name, () => Response.json(body), result]);
+    rows.push(["not JSON", () => new Response(`<p>${SAID}</p>`), failed]);
+    for (const [name, answer, result] of rows) {
+      const lines = captureConsole();
+      const { deps, calls } = recording(answer);
+      const got = await write(deps);
+      restoreConsole?.();
+      expect({ name, got, asked: calls.length }).toMatchObject({
+        name,
+        got: result,
+        asked: 1,
+      });
+      const told = JSON.stringify(got) + lines.join("\n");
+      expect({ name, leak: told.includes("isomux-private") }).toEqual({
+        name,
+        leak: false,
+      });
+    }
+  });
+
+  // Unlike a reading: a second upload of minutes of audio is the member's
+  // choice, and the clip is kept for Retry.
+  it("names each refusal, asks once only, and logs nothing Google said", async () => {
+    for (const [name, answer, failure] of [
+      ["bad key", http(400, errorBody(400, "API_KEY_INVALID")), "keyRejected"],
+      ["403", http(403), "keyRejected"],
+      ["429", http(429), "quotaReached"],
+      ["not audio", http(400), "rejected"],
+      ["503", http(503), "failed"],
+      ["500, not JSON", new Response(SAID, { status: 500 }), "failed"],
+      ["unreachable", "unreachable", "failed"],
+    ] as const) {
+      const lines = captureConsole();
+      const g = google([answer]);
+      const result = await write(g.deps);
+      restoreConsole?.();
+      const status = answer instanceof Response ? answer.status : undefined;
+      expect({ name, asked: g.asked(), result }).toEqual({
+        name,
+        asked: 1,
+        result: {
+          ok: false,
+          failure,
+          ...(status === undefined ? {} : { status }),
+        },
+      });
+      const told = JSON.stringify(result) + lines.join("\n");
+      expect({
+        name,
+        leak: told.includes("isomux-private") || told.includes(KEY),
+      }).toEqual({ name, leak: false });
+    }
+  });
+
+  // The limit is for the whole answer: headers alone do not end the wait.
+  it("no whole answer in time is a failure that ends the call", async () => {
+    for (const answer of ["silence", "stream"] as const) {
+      const g = google([answer], { timeoutMs: 60 });
+      const result = write(g.deps);
+      await called(g);
+      g.calls[0]?.push('{"status":');
+      expect({ answer, result: await result }).toMatchObject({
+        answer,
+        result: { ok: false, failure: "failed" },
+      });
+      expect({ answer, asked: g.asked() }).toEqual({ answer, asked: 1 });
+      if (answer === "stream") expect(g.calls[0].ended()).toBe(true);
+    }
+  });
+
+  it("a caller that leaves ends the call to Google", async () => {
+    for (const when of ["before the answer", "during it"] as const) {
+      const leave = new AbortController();
+      let signal: AbortSignal | null | undefined;
+      const g = google([when === "during it" ? "stream" : "silence"]);
+      const deps: SpeakGoogleDeps = {
+        fetch: (url, init) => {
+          signal = init.signal;
+          return g.deps.fetch(url, init);
+        },
+      };
+      const result = write(deps, { signal: leave.signal });
+      await called(g);
+      await Bun.sleep(5);
+      expect({ when, over: signal?.aborted }).toEqual({ when, over: false });
+      leave.abort();
+      expect({ when, over: signal?.aborted }).toEqual({ when, over: true });
+      expect({ when, ok: (await result).ok }).toEqual({ when, ok: false });
+      expect(g.asked()).toBe(1);
     }
   });
 });

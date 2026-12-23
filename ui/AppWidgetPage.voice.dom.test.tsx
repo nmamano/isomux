@@ -20,6 +20,7 @@ const { selfUserRecord, stateWithSelfUser } =
 const {
   FakeRecorder,
   draftOf,
+  failure,
   installBrowser,
   micButton,
   ok,
@@ -412,6 +413,29 @@ it("on OpenAI, the transcript fills the office draft in the Inbox panel", async 
   expect(voice.uploads[0].keywords).toContain("One");
   expect(draftOf(view.container)).toBe("hello world");
   expect(officeDraft.at(-1)).toBe("hello world");
+  view.unmount();
+});
+
+it("on Google, a failed clip shows its line with Retry, which fills the composer", async () => {
+  sessionStorage.clear();
+  installBrowser({ speechRecognition: false });
+  routes();
+  const view = render(appPage("google"));
+  voice.replies.push(
+    failure(502, "voice_provider_failed", { quotaReached: true }),
+    ok("hello world"),
+  );
+  fireEvent.click(mic(view.container));
+  await settle();
+  fireEvent.click(mic(view.container));
+  await settle();
+  const retry = view
+    .getByRole("alert")
+    .querySelector('[data-voice-action="retry"]');
+  fireEvent.click(retry!);
+  await settle();
+  expect(voice.uploads.map((u) => u.provider)).toEqual(["google", "google"]);
+  expect(draftOf(view.container)).toBe("hello world");
   view.unmount();
 });
 

@@ -5972,9 +5972,9 @@ export async function demoApi(
     // The Computer Use tab: the demo has no paired computer.
     case "GET /api/me/computer":
       return { computers: [] };
-    // The Voice tab: the demo has no OpenAI key.
+    // The Voice tab: the demo has no voice key.
     case "GET /api/voice":
-      return { keySource: null, keyName: null };
+      return { keys: { openai: null, google: null } };
     // The WhatsApp card of the Messaging tab: the demo has no phone to link.
     case "GET /api/whatsapp":
       return { state: "unlinked" };

@@ -55,7 +55,7 @@ describe("prefs.update - persistence", () => {
     const session = owner.rawSessionId;
     for (const body of [
       { language: "es" },
-      { voiceInput: "openai" },
+      { voiceInput: "google" },
       { voiceOutput: "google", voiceName: "Puck" },
       { theme: "nord" },
     ])
@@ -73,7 +73,7 @@ describe("prefs.update - persistence", () => {
       reloaded.voiceOutput,
       reloaded.voiceName,
       reloaded.theme,
-    ]).toEqual(["es", "openai", "google", "Puck", "nord"]);
+    ]).toEqual(["es", "google", "google", "Puck", "nord"]);
 
     expect(await putPrefs(server, session, { voiceInput: "browser" })).toBe(
       204,
@@ -251,7 +251,7 @@ describe("prefs.update - value validation", () => {
     server = await startTestServer();
     const owner = await server.seedOwner("Morgan");
     for (const body of [
-      { voiceInput: "google" },
+      { voiceInput: "Google" },
       { voiceInput: "OpenAI" },
       { voiceInput: null },
       { voiceInput: 1 },
@@ -264,7 +264,7 @@ describe("prefs.update - value validation", () => {
       { voiceName: "cedar" },
       { voiceName: null },
       // A bad field refuses the whole write.
-      { language: "es", voiceInput: "google" },
+      { language: "es", voiceInput: "gemini" },
       { voiceOutput: "google", voiceName: "robot" },
     ]) {
       expect({

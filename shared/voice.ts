@@ -1,19 +1,25 @@
-// Voice input through OpenAI (task 4481e64b): what the mic uses, the limits
-// the recorder and the transcribe route share, and the route wire shapes.
-// Browser stays the default. With "openai", the browser records a clip and the
-// office server sends it to OpenAI with the member's OPENAI_VOICE_API_KEY,
-// falling back as server/voice-key.ts says (server/routes/handlers/voice.ts).
+// The mic and read aloud (tasks 4481e64b, 29f0c0b1): what each uses, the
+// limits the recorder and the transcribe route share, and the route wire
+// shapes. Browser stays the default. With Google or OpenAI, the browser
+// records a clip and the office server sends it on with the member's key for
+// that provider (server/voice-key.ts, server/routes/handlers/voice.ts).
 
 import type { EnvVariableSource } from "./types.ts";
 
-export const VOICE_INPUTS = ["browser", "openai"] as const;
+export const VOICE_INPUTS = ["browser", "google", "openai"] as const;
 export type VoiceInput = (typeof VOICE_INPUTS)[number];
 
 export function isVoiceInput(value: unknown): value is VoiceInput {
   return (VOICE_INPUTS as readonly unknown[]).includes(value);
 }
 
-// OpenAI's file limit for /v1/audio/transcriptions.
+// The provider that writes down what this mic records; null for the browser's
+// own recognizer, which records no clip.
+export function recordingProvider(input: VoiceInput): VoiceProvider | null {
+  return input === "browser" ? null : input;
+}
+
+// OpenAI's file limit for /v1/audio/transcriptions. Google takes more.
 export const MAX_VOICE_AUDIO_BYTES = 25 * 1024 * 1024;
 
 // The recorder stops itself here and transcribes what it has. OpenAI's docs
@@ -32,8 +38,10 @@ export const VOICE_AUDIO_EXTENSIONS = [
   "wav",
   "webm",
 ] as const;
+export type VoiceAudioExtension = (typeof VOICE_AUDIO_EXTENSIONS)[number];
 
 export const VOICE_TRANSCRIBE_MODEL = "gpt-transcribe";
+export const GOOGLE_TRANSCRIBE_MODEL = "gemini-transcribe-1";
 
 // The variable the voice routes spend. OPENAI_API_KEY counts only when it is
 // set anyway: setting it makes Codex agents sign in with it (Nil,
@@ -41,13 +49,17 @@ export const VOICE_TRANSCRIBE_MODEL = "gpt-transcribe";
 export const VOICE_KEY_NAME = "OPENAI_VOICE_API_KEY";
 export const FALLBACK_VOICE_KEY_NAME = "OPENAI_API_KEY";
 
-// Google's key for read aloud (task 29f0c0b1), in the same way: a member who
+// Google's key (task 29f0c0b1), in the same way: a member who
 // sets GEMINI_API_KEY for an agent needs no second key.
 export const GOOGLE_VOICE_KEY_NAME = "GEMINI_VOICE_API_KEY";
 export const FALLBACK_GOOGLE_VOICE_KEY_NAME = "GEMINI_API_KEY";
 
-export const VOICE_PROVIDERS = ["openai", "google"] as const;
+export const VOICE_PROVIDERS = ["google", "openai"] as const;
 export type VoiceProvider = (typeof VOICE_PROVIDERS)[number];
+
+export function isVoiceProvider(value: unknown): value is VoiceProvider {
+  return (VOICE_PROVIDERS as readonly unknown[]).includes(value);
+}
 
 // The names each provider's key is read from, in order.
 export const VOICE_KEY_NAMES = {
@@ -77,7 +89,9 @@ export interface VoiceStatusRes {
   keys: Record<VoiceProvider, VoiceKeyStatus | null>;
 }
 
-// POST /api/voice/transcribe (voice.transcribe).
+// POST /api/voice/transcribe (voice.transcribe): form data with `audio`, and
+// optionally `provider` (a VoiceProvider, "openai" when absent), `language`
+// and any number of `keywords`.
 export interface VoiceTranscribeRes {
   text: string;
 }
@@ -147,11 +161,11 @@ export const VOICE_SPEAK_MODEL = "gemini-3.8-flash-lite-tts";
 
 // Cents (US) for a minute of speech, shown beside each engine on
 // Integrations > Voice. Google: $12 for a million audio tokens at 25 a second,
-// from 2027-01-01 (half until then); OpenAI: gpt-transcribe. Both from the
-// providers' pricing pages, read 2026-12-22.
+// from 2027-01-01 (half until then), and gemini-transcribe-1; OpenAI:
+// gpt-transcribe. From the providers' pricing pages, read 2026-12-22.
 export const VOICE_CENTS_PER_MINUTE = {
   readAloud: { google: 1.8 },
-  mic: { openai: 0.45 },
+  mic: { google: 0.32, openai: 0.45 },
 } as const;
 
 // The most one speech request may weigh (speechWeight). Google stops a request

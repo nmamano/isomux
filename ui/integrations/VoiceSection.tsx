@@ -186,11 +186,11 @@ export function VoiceSection({
   }
 
   const memberName = member ? <Data>{member.username}</Data> : null;
-  // The keys of the engines in use. A stored read-aloud "openai" uses none.
-  const engines = VOICE_PROVIDERS.filter((provider) =>
-    provider === "openai"
-      ? prefs.voiceInput === "openai"
-      : prefs.voiceOutput === "google",
+  // The providers in use, each once. A stored read-aloud "openai" uses none.
+  const engines = VOICE_PROVIDERS.filter(
+    (provider) =>
+      prefs.voiceInput === provider ||
+      (provider === "google" && prefs.voiceOutput === "google"),
   );
   const keyLine = (provider: VoiceProvider) => {
     if (status === "unknown") return null;
@@ -306,9 +306,20 @@ export function VoiceSection({
           )}
         </p>
       ))}
+      {prefs.voiceOutput === "google" && (
+        <p
+          data-voice-note="google-limit"
+          style={{ ...hintText, margin: "6px 0 0" }}
+        >
+          {t("integrations.voice.googleLimit")}
+        </p>
+      )}
       {engines.includes("google") && (
-        <p style={{ ...hintText, margin: "6px 0 0" }}>
-          {t("integrations.voice.googleNote")}
+        <p
+          data-voice-note="google-free"
+          style={{ ...hintText, margin: "6px 0 0" }}
+        >
+          {t("integrations.voice.googleFree")}
         </p>
       )}
       <p style={{ ...hintText, margin: "14px 0 0" }}>
@@ -329,6 +340,10 @@ function Row({
   mark: SavedMarkState;
   children: ReactNode;
 }) {
+  const { isMobile } = useAppState();
+  // At phone width the choices take their own rows, and the mark's kept space
+  // under them would be an empty one.
+  const savedMark = <SavedMark state={mark} />;
   return (
     <div
       role="group"
@@ -344,8 +359,9 @@ function Row({
       <span style={{ fontSize: 12, fontWeight: 600, minWidth: 90 }}>
         {label}
       </span>
+      {isMobile && savedMark}
       {children}
-      <SavedMark state={mark} />
+      {!isMobile && savedMark}
     </div>
   );
 }

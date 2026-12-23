@@ -1,4 +1,5 @@
-// The OpenAI mic's lines above the composer (task 4481e64b). The status line
+// The lines of the mic on Google or OpenAI, above the composer (tasks
+// 4481e64b, 29f0c0b1). The status line
 // shows while it records or transcribes: this path writes no words until the
 // end, so the button alone was the only sign (task 69a9b325). The error line
 // says what went wrong, links to Variables when the key is the problem, and
@@ -6,7 +7,8 @@
 
 import { useI18n } from "../i18n.tsx";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
-import { VOICE_KEY_NAME, VOICE_MAX_RECORDING_MS } from "../../shared/voice.ts";
+import { VOICE_KEY_NAMES, VOICE_MAX_RECORDING_MS } from "../../shared/voice.ts";
+import { VOICE_ENGINE_LABEL } from "../voice-engines.ts";
 import type { RecordedDictation } from "../hooks/useRecordedDictation.ts";
 import { VoiceVariablesLink } from "../components/VoiceVariablesLink.tsx";
 import { useCan } from "../hooks/useCan.ts";
@@ -21,14 +23,13 @@ import { Data } from "../components/Data.tsx";
 const MESSAGE: Record<
   Exclude<
     NonNullable<RecordedDictation["error"]>["kind"],
-    "limitReached" | "keySecret" | "keyMissing"
+    "limitReached" | "keySecret" | "keyMissing" | "keyRejected" | "rejected"
   >,
   PlainMessageKey
 > = {
-  keyRejected: "voice.keyRejected",
-  quotaReached: "voice.mic.failed",
+  // Only Google's answer says so.
+  quotaReached: "voice.googleQuotaReached",
   tooLarge: "voice.mic.tooLarge",
-  rejected: "voice.mic.rejected",
   failed: "voice.mic.failed",
   micDenied: "logView.voice.blocked",
 };
@@ -122,12 +123,15 @@ function ErrorLine({
   const canAddKey = useCan("environment", "write");
   if (!error) return null;
   const kind = error.kind;
+  const engine =
+    "provider" in error ? i18n.t(VOICE_ENGINE_LABEL[error.provider]) : "";
   const keyProblem =
     kind === "keyMissing" || kind === "keySecret" || kind === "keyRejected";
   const failedUpload = dictation.state === "failed";
-  // Retry cannot fix a clip OpenAI refused or one over the limit.
-  const canRetry =
-    failedUpload && hasClip && kind !== "rejected" && kind !== "tooLarge";
+  // Retry cannot fix a clip over the limit, nor one the provider refused. After
+  // a refusal, the member can pick another provider and send it there.
+  const refused = kind === "rejected" && dictation.provider === error.provider;
+  const canRetry = failedUpload && hasClip && !refused && kind !== "tooLarge";
   return (
     <div
       role="alert"
@@ -148,18 +152,23 @@ function ErrorLine({
           : kind === "keySecret"
             ? i18n.rich("integrations.voice.key.secret", {
                 name: <Data>{error.name}</Data>,
-                engine: "OpenAI",
+                engine,
               })
             : kind === "keyMissing"
-              ? canAddKey
-                ? i18n.rich("voice.mic.keyMissing", {
-                    code: (chunk) => <Data>{chunk}</Data>,
-                  })
-                : i18n.rich("voice.keyMissing.askOwner", {
-                    name: <Data>{VOICE_KEY_NAME}</Data>,
-                    engine: "OpenAI",
-                  })
-              : i18n.t(MESSAGE[kind])}
+              ? i18n.rich(
+                  canAddKey
+                    ? "voice.mic.keyMissing"
+                    : "voice.keyMissing.askOwner",
+                  {
+                    name: <Data>{VOICE_KEY_NAMES[error.provider][0]}</Data>,
+                    engine,
+                  },
+                )
+              : kind === "keyRejected"
+                ? i18n.t("voice.keyRejected", { engine })
+                : kind === "rejected"
+                  ? i18n.t("voice.mic.rejected", { engine })
+                  : i18n.t(MESSAGE[kind])}
         {failedUpload && hasClip ? ` ${i18n.t("voice.mic.kept")}` : ""}
       </span>
       {keyProblem && <VoiceVariablesLink />}

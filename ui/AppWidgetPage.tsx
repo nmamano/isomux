@@ -19,6 +19,7 @@ import {
   uploadedOnly,
 } from "./log-view/draft-attachments.ts";
 import { AGENT_LINK_PREFIX } from "../shared/office-links.ts";
+import { recordingProvider } from "../shared/voice.ts";
 import { ApiError, apiFetch } from "./api.ts";
 import { isEnterpriseLocked, sendFailureText } from "./send-failure.ts";
 import { sendFailureNode } from "./send-failure-node.tsx";
@@ -1604,7 +1605,7 @@ export function WidgetChat({
             </button>
           </div>
         ) : null}
-        {voice.voiceInput === "openai" ? (
+        {recordingProvider(voice.voiceInput) ? (
           <VoiceInputAlert dictation={voice.recorded} isMobile={isMobile} />
         ) : (
           voice.error && (

@@ -1,14 +1,18 @@
-// The OpenAI mic path (task 4481e64b): record while the mic is on, upload the
-// clip on stop, hand the text to the composer. A failed upload keeps the clip
-// until the member retries or discards it, or leaves the page. The recorder
-// stops itself at VOICE_MAX_RECORDING_MS and says so at once.
+// The mic on Google or OpenAI (tasks 4481e64b, 29f0c0b1): record while the mic
+// is on, upload the clip on stop, hand the text to the composer. A failed
+// upload keeps the clip until the member retries or discards it, or leaves the
+// page. The recorder stops itself at VOICE_MAX_RECORDING_MS and says so at
+// once.
 //
-// Each press also asks GET /api/voice whether the member has a key OpenAI can
-// use, in parallel with the mic, so recording starts no later (task
-// 69a9b325). Without one, the press ends at once with no clip, instead of
-// after the member has talked. The answer is never cached: a key added in
+// Each press also asks GET /api/voice whether the member has a key that the
+// provider can use, in parallel with the mic, so recording starts no later
+// (task 69a9b325). Without one, the press ends at once with no clip, instead
+// of after the member has talked. The answer is never cached: a key added in
 // Variables counts at the next press. A failed check lets the recording run,
 // and the upload reports as before.
+//
+// The member can pick another provider meanwhile. The key check stays about
+// the one of the press; an upload, a Retry too, goes to the one picked then.
 
 import {
   useCallback,
@@ -18,9 +22,12 @@ import {
   useState,
 } from "react";
 import {
+  recordingProvider,
   VOICE_MAX_RECORDING_MS,
   voiceKeySourceUsable,
+  type VoiceInput,
   type VoiceKeyName,
+  type VoiceProvider,
   type VoiceStatusRes,
 } from "../../shared/voice.ts";
 import { apiFetch } from "../api.ts";
@@ -31,14 +38,17 @@ export type RecordedDictationState =
   "idle" | "recording" | "transcribing" | "failed";
 
 // What went wrong, for the error line. keyMissing, keySecret and keyRejected
-// link to the Variables tab; rejected means Retry cannot help.
+// link to the Variables tab; rejected means Retry on that provider cannot help.
+// `provider` is the one that failed, also after the member picks another.
 export type RecordedDictationError =
-  | { kind: VoiceFailureKind }
-  | { kind: "keySecret"; name: VoiceKeyName }
+  | { kind: VoiceFailureKind; provider: VoiceProvider }
+  | { kind: "keySecret"; provider: VoiceProvider; name: VoiceKeyName }
   | { kind: "micDenied" }
   | { kind: "limitReached" };
 
 export interface RecordedDictation {
+  // Where a clip goes now, a Retry too; null with the browser's recognizer.
+  provider: VoiceProvider | null;
   state: RecordedDictationState;
   error: RecordedDictationError | null;
   // Whether a clip is kept for Retry.
@@ -50,11 +60,15 @@ export interface RecordedDictation {
 }
 
 interface Clip {
+  // The provider picked at the press, for a member who has gone back to the
+  // browser's recognizer since.
+  provider: VoiceProvider;
   blob: Blob;
   name: string;
 }
 
 export function useRecordedDictation(opts: {
+  voiceInput: VoiceInput;
   locale: string;
   keywords: readonly string[];
   onTranscript(text: string): void;
@@ -100,7 +114,10 @@ export function useRecordedDictation(opts: {
     const clip = clipRef.current;
     if (!clip) return;
     move("transcribing");
+    const provider =
+      recordingProvider(optsRef.current.voiceInput) ?? clip.provider;
     const form = new FormData();
+    form.append("provider", provider);
     form.append(
       "audio",
       new File([clip.blob], clip.name, { type: clip.blob.type }),
@@ -124,7 +141,7 @@ export function useRecordedDictation(opts: {
     }
     if (!mountedRef.current) return;
     if (failure) {
-      setError({ kind: failure });
+      setError({ kind: failure, provider });
       move("failed");
       return;
     }
@@ -137,7 +154,7 @@ export function useRecordedDictation(opts: {
   }, [move]);
 
   const checkKey = useCallback(
-    async (attempt: number) => {
+    async (attempt: number, provider: VoiceProvider) => {
       let status: VoiceStatusRes | undefined;
       try {
         status = await apiFetch<VoiceStatusRes | undefined>(
@@ -149,7 +166,7 @@ export function useRecordedDictation(opts: {
       }
       // A page that is not JSON (a sign-in proxy) gives no status: fail open.
       if (!status?.keys) return;
-      const key = status.keys.openai;
+      const key = status.keys[provider];
       if (voiceKeySourceUsable(key?.source ?? null)) return;
       if (!mountedRef.current || liveAttemptRef.current !== attempt) return;
       liveAttemptRef.current = null;
@@ -160,7 +177,9 @@ export function useRecordedDictation(opts: {
       recorder?.stop();
       releaseMic();
       setError(
-        key ? { kind: "keySecret", name: key.name } : { kind: "keyMissing" },
+        key
+          ? { kind: "keySecret", provider, name: key.name }
+          : { kind: "keyMissing", provider },
       );
       move("idle");
     },
@@ -177,19 +196,21 @@ export function useRecordedDictation(opts: {
     // A clip kept from a failed upload waits for Retry or Discard: a new
     // recording would drop it with no undo.
     if (clipRef.current) return;
+    const provider = recordingProvider(optsRef.current.voiceInput);
+    if (!provider) return;
     setError(null);
     const mimeType = pickRecorderMimeType((type) =>
       MediaRecorder.isTypeSupported(type),
     );
     if (!mimeType) {
-      setError({ kind: "failed" });
+      setError({ kind: "failed", provider });
       return;
     }
     startingRef.current = true;
     stopSoonRef.current = false;
     const attempt = ++attemptRef.current;
     liveAttemptRef.current = attempt;
-    void checkKey(attempt);
+    void checkKey(attempt, provider);
     navigator.mediaDevices
       .getUserMedia({ audio: true })
       .then((stream) => {
@@ -213,6 +234,7 @@ export function useRecordedDictation(opts: {
           releaseMic();
           const type = recorder.mimeType || mimeType;
           clipRef.current = {
+            provider,
             blob: new Blob(parts, { type }),
             name: `dictation.${audioExtensionFor(type)}`,
           };
@@ -270,5 +292,14 @@ export function useRecordedDictation(opts: {
     };
   }, [releaseMic]);
 
-  return { state, error, hasClip, start, stop, retry, discard };
+  return {
+    provider: recordingProvider(opts.voiceInput),
+    state,
+    error,
+    hasClip,
+    start,
+    stop,
+    retry,
+    discard,
+  };
 }

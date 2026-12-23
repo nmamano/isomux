@@ -1,6 +1,6 @@
 // Voice handlers (opIds voice.status, voice.transcribe, voice.speak), tasks
-// 4481e64b and 29f0c0b1. voice.transcribe sends a recorded clip to OpenAI and
-// returns the text; voice.speak sends reply text to Google and streams its
+// 4481e64b and 29f0c0b1. voice.transcribe sends a recorded clip to Google or
+// OpenAI and returns the text; voice.speak sends reply text to Google and streams its
 // audio (server/voice-google.ts). Each spends the caller's key for that
 // provider (server/voice-key.ts). The key never leaves the server, and no
 // response or log line carries a provider's error body (it can quote the key).
@@ -11,18 +11,25 @@
 
 import { fail, ok, type RouteHandler } from "../executor.ts";
 import type { VoiceKey } from "../../voice-key.ts";
-import { speakGoogle, type SpeakGoogleResult } from "../../voice-google.ts";
+import {
+  speakGoogle,
+  transcribeGoogle,
+  type SpeakGoogleResult,
+} from "../../voice-google.ts";
 import {
   DEFAULT_VOICE_NAME,
   GOOGLE_VOICE_KEY_NAME,
   isVoiceName,
+  isVoiceProvider,
   MAX_SPEAK_WEIGHT,
   MAX_VOICE_AUDIO_BYTES,
   VOICE_AUDIO_EXTENSIONS,
+  VOICE_KEY_NAMES,
+  VOICE_PROVIDERS,
   VOICE_TRANSCRIBE_MODEL,
   SPEECH_CONTENT_TYPE,
   speechWeight,
-  VOICE_KEY_NAME,
+  type VoiceAudioExtension,
   type VoiceKeyName,
   type VoiceProvider,
   type VoiceStatusRes,
@@ -60,7 +67,7 @@ const keyMissing = (name: VoiceKeyName) =>
   );
 
 // Google's failure on the wire, in the shape of callOpenAI's.
-function speechFailed({
+function googleFailed({
   failure,
   status,
 }: Extract<SpeakGoogleResult, { ok: false }>) {
@@ -141,9 +148,10 @@ async function callOpenAI(
   });
 }
 
-function extensionOf(name: string): string {
+function extensionOf(name: string): VoiceAudioExtension | undefined {
   const dot = name.lastIndexOf(".");
-  return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+  const extension = dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+  return VOICE_AUDIO_EXTENSIONS.find((known) => known === extension);
 }
 
 function keywordsOf(form: FormData): string[] {
@@ -174,25 +182,49 @@ export function voiceHandlers(deps: VoiceDeps): Record<string, RouteHandler> {
         return fail(413, "audio_too_large", "audio is over 25 MB");
       }
       const extension = extensionOf(audio.name);
-      if (!(VOICE_AUDIO_EXTENSIONS as readonly string[]).includes(extension)) {
+      if (!extension) {
         return fail(
           422,
           "unsupported_audio_format",
           `audio must be one of: ${VOICE_AUDIO_EXTENSIONS.join(", ")}`,
         );
       }
-      const key = usableKey(deps, ctx, "openai");
-      if (!key) return keyMissing(VOICE_KEY_NAME);
+      const provider = form.get("provider") ?? "openai";
+      if (!isVoiceProvider(provider)) {
+        return fail(
+          422,
+          "invalid_request",
+          `provider must be one of: ${VOICE_PROVIDERS.join(", ")}`,
+        );
+      }
+      const key = usableKey(deps, ctx, provider);
+      if (!key) return keyMissing(VOICE_KEY_NAMES[provider][0]);
+      const language = form.get("language");
+      const locale = typeof language === "string" ? language.trim() : "";
+      const keywords = keywordsOf(form);
+
+      if (provider === "google") {
+        const result = await transcribeGoogle(
+          {
+            key,
+            audio,
+            extension,
+            ...(locale ? { language: locale } : {}),
+            keywords,
+            signal: ctx.req.signal,
+          },
+          deps,
+        );
+        if (!result.ok) return googleFailed(result);
+        return ok({ text: result.text } satisfies VoiceTranscribeRes);
+      }
 
       const outbound = new FormData();
       outbound.append("model", VOICE_TRANSCRIBE_MODEL);
       outbound.append("file", audio, audio.name);
-      const language = form.get("language");
-      if (typeof language === "string" && language.trim()) {
-        const base = (language.trim().split(/[-_]/)[0] ?? "").toLowerCase();
-        if (base) outbound.append("languages[]", base);
-      }
-      for (const keyword of keywordsOf(form)) {
+      const base = (locale.split(/[-_]/)[0] ?? "").toLowerCase();
+      if (base) outbound.append("languages[]", base);
+      for (const keyword of keywords) {
         outbound.append("keywords[]", keyword);
       }
       const res = await callOpenAI(deps, "/audio/transcriptions", key, {
@@ -237,7 +269,7 @@ export function voiceHandlers(deps: VoiceDeps): Record<string, RouteHandler> {
         { key, text, voice, signal: ctx.req.signal },
         deps,
       );
-      if (!reading.ok) return speechFailed(reading);
+      if (!reading.ok) return googleFailed(reading);
       return {
         kind: "response",
         response: new Response(reading.audio, {

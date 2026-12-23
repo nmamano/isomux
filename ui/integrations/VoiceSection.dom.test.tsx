@@ -149,11 +149,13 @@ it("names the variable it found, and only the voice key when none is set", async
   }
 });
 
-it("shows a key line for each engine in use, and none on the browser", async () => {
+it("shows one key line for each engine in use, in the order of the choices, and none on the browser", async () => {
   for (const [prefs, engines] of [
     [{}, []],
     [ON.openai, ["openai"]],
     [ON.google, ["google"]],
+    [{ voiceInput: "google" }, ["google"]],
+    [{ voiceInput: "google", voiceOutput: "google" }, ["google"]],
     [{ ...ON.openai, ...ON.google }, ["google", "openai"]],
     // Its voices are gone, so its key is of no use to read aloud.
     [{ voiceOutput: "openai" }, []],
@@ -163,25 +165,59 @@ it("shows a key line for each engine in use, and none on the browser", async () 
     const shown = [...view.container.querySelectorAll("[data-key-engine]")].map(
       (el) => el.getAttribute("data-key-engine"),
     );
-    expect({ prefs, shown: shown.sort() }).toEqual({
+    expect({ prefs, shown }).toEqual({ prefs, shown: [...engines] });
+    const choices = [
+      ...view.container.querySelectorAll<HTMLInputElement>(
+        'input[name="voiceInput"]',
+      ),
+    ].map((el) => el.value);
+    expect(shown).toEqual(choices.filter((c) => shown.includes(c)));
+    view.unmount();
+  }
+});
+
+// The limit is on readings only. What a free key costs in privacy is about
+// the recordings and the replies alike.
+it("says what a Google key brings only for the rows on Google", async () => {
+  for (const [prefs, notes] of [
+    [{}, []],
+    [ON.openai, []],
+    [{ voiceInput: "google" }, ["google-free"]],
+    [ON.google, ["google-free", "google-limit"]],
+    [
+      { voiceInput: "google", voiceOutput: "google" },
+      ["google-free", "google-limit"],
+    ],
+  ] as const) {
+    const view = render(page(prefs));
+    await settle();
+    const shown = [...view.container.querySelectorAll("[data-voice-note]")];
+    expect({
       prefs,
-      shown: [...engines],
-    });
+      notes: shown.map((el) => el.getAttribute("data-voice-note")).sort(),
+    }).toEqual({ prefs, notes: [...notes] });
+    for (const note of shown) expect(note.textContent.trim()).toBeTruthy();
     view.unmount();
   }
 });
 
 // Nil, 2026-12-22: "Include price comparison in the integration menu". The
 // price is beside the choice, before the member picks.
+const priceIn = (c: HTMLElement, name: string, value: string) =>
+  radio(c, name, value)
+    .closest("label")!
+    .querySelector(`[data-voice-price="${value}"]`)!.textContent;
+
 it("shows what each engine costs beside its radio", async () => {
   const view = render(page());
   await settle();
   const price = (name: string, value: string) =>
-    radio(view.container, name, value)
-      .closest("label")!
-      .querySelector(`[data-voice-price="${value}"]`)!.textContent;
+    priceIn(view.container, name, value);
   expect(price("voiceOutput", "google")).toContain(
     String(VOICE_CENTS_PER_MINUTE.readAloud.google),
+  );
+  expect(price("voiceInput", "google")).toContain(
+    String(VOICE_CENTS_PER_MINUTE.mic.google),
   );
   expect(price("voiceInput", "openai")).toContain(
     String(VOICE_CENTS_PER_MINUTE.mic.openai),
@@ -195,13 +231,12 @@ it("writes a price with the decimal mark of the reader's language", async () => 
   for (const language of ["es", "ca"] as const) {
     const view = render(page({}, {}, language));
     await settle();
-    const price = view.container.querySelector('[data-voice-price="google"]')!;
     const cents = formatNumber(
       language,
       VOICE_CENTS_PER_MINUTE.readAloud.google,
     );
     expect(cents).toContain(",");
-    expect(price.textContent).toContain(cents);
+    expect(priceIn(view.container, "voiceOutput", "google")).toContain(cents);
     view.unmount();
   }
 });
