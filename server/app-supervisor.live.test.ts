@@ -510,7 +510,16 @@ suite("app-supervisor against real systemd", () => {
       const dir = `/sys/fs/cgroup${prop("ControlGroup")}`;
       const read = (file: string) =>
         readFileSync(join(dir, file), "utf8").trim();
-      return { memory: read("memory.max"), cpu: read("cpu.max") };
+      const memory = read("memory.max");
+      // systemd turns the cpu controller off when no unit beside this one has
+      // a CPU limit, and the file goes with it: no file is no limit.
+      let cpu = "max";
+      try {
+        cpu = read("cpu.max");
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+      }
+      return { memory, cpu };
     };
     const runtime = () => supervisor!.states([APP_NAME]).get(APP_NAME)!;
     const app: AppRecord = {
@@ -552,14 +561,14 @@ suite("app-supervisor against real systemd", () => {
       // Its answer is not asserted: any other reload of this user manager can
       // come first. The limits below are the proof.
       supervisor.reloadUnits([APP_NAME]);
-      const want = defaultMemoryMb(serverResources());
+      const want = String(defaultMemoryMb(serverResources()) * 1024 * 1024);
       await until(
         "the running app to get its new limits",
         5_000,
         limits,
-        (now) => now.cpu.startsWith("max "),
+        // Both at once: the cpu file can go before the new memory limit is in.
+        (now) => now.memory === want && now.cpu.startsWith("max"),
       );
-      expect(limits().memory).toBe(String(want * 1024 * 1024));
       expect(prop("MainPID")).toBe(pid);
       expect(supervisor.unitLimitsCurrent(old)).toBe(true);
 
