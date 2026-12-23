@@ -51,6 +51,7 @@ import {
   sameRect,
   sightOf,
   type DesktopCalls,
+  type KeyStroke,
   type ScreenRect,
   type TopWindow,
 } from "./windows-desktop";
@@ -138,6 +139,22 @@ export const RAISE_POLL_MS = 100;
 export const POPUP_CLOSE_MS = 1000;
 const POPUP_POLL_MS = 100;
 const RAISE_LOOK_MS = 20;
+
+// Windows, real key presses: for an app that takes none in the background
+// (Chrome). They go to the window that has the focus, so they are sent in
+// pieces of at most KEY_PIECE strokes, each after its own check, with a pause
+// after it so that the app reads it.
+export const KEY_PIECE = 8;
+export const REAL_KEYS = {
+  pauseMs: 15,
+  // From the start of the call: no key goes out after it. Below the office's
+  // COMPUTER_CALL_MS, so the agent never hears computer_timeout while keys
+  // still go out.
+  callMs: 75_000,
+  // How long a raise by the agent allows its real keys, from the raise or its
+  // last real key.
+  raisedMs: 10 * 60_000,
+};
 
 export interface CoreDeps {
   // The computer's platform: key rules and how an app starts differ on the
@@ -280,6 +297,26 @@ export const plainLine = (line: string) =>
   // eslint-disable-next-line no-control-regex -- control characters are what it removes
   line.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");
 
+// Windows. A posted key stays in the app, but a real one reaches Windows and
+// other programs first: these switch the window, open a menu of Windows or
+// start another program's shortcut.
+const isSystemChord = ({
+  key,
+  modifiers,
+}: {
+  key: string;
+  modifiers: string[];
+}) =>
+  (modifiers.includes("alt") && ["tab", "escape", "space"].includes(key)) ||
+  (modifiers.includes("ctrl") &&
+    (key === "escape" || modifiers.includes("alt")));
+
+// The text as key presses: a line break is Enter, a tab is Tab.
+const textStrokes = (text: string): KeyStroke[] =>
+  Array.from(text.replace(/\r\n?/g, "\n"), (c) =>
+    c === "\n" ? { key: "return" } : c === "\t" ? { key: "tab" } : { text: c },
+  );
+
 const TEXT_MAX = 10_000;
 const DRIVER_TEXT_MAX = 2000;
 const SNAPSHOTS_KEPT = 64;
@@ -307,6 +344,13 @@ type Snapshot = {
       centre?: { x: number; y: number };
       // The row it is in.
       parent?: number;
+      // A field's text, and whether it is a password field (the driver gives
+      // no text for those).
+      value?: string;
+      password?: boolean;
+      // Other rows or texts are in it: Chrome shows those of a rich editor
+      // and hides those of an input or a textarea.
+      inside?: boolean;
     }
   >;
   // Windows, a Chromium window: the web pages it showed.
@@ -333,12 +377,32 @@ const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
 const SELECT_UNCHECKED =
   "The option was sent, but the dropdown could not be read back. Read the window to check it.";
 
+// A click on a field out of view does nothing, and the keys would then empty
+// another field. Type at x,y clicks there first, which takes a selection
+// away: so delete.
+const REPLACE_WITH_KEYS =
+  "scroll the field into view, click in it, press ctrl+a, press delete, then type at its x and y.";
+const FIELD_DETAIL = {
+  shows: "The field shows the text.",
+  replaced: "The field shows the text. It replaced the old text.",
+  unchecked:
+    "The text was sent and replaces what the field had, but the field could not be read back. Check it with a screenshot.",
+  editor: `The text is in, but this is a rich editor and the page may not have noticed it. Check that the page reacted. If not, raise the window, ${REPLACE_WITH_KEYS}`,
+};
+const KEYS_SENT =
+  "The keys were sent, but nothing checked them. Read the window to see what they did.";
+
 // The web pages a check read found, and whether it read the whole window.
 type PagesNow = { shown: ShownPage[]; complete: boolean };
 
 // A read of the window for the drag check and the popup click check: its
 // rows and its screenshot.
-type View = { rows: ScrollRow[]; png?: string; pages?: PagesNow };
+type View = {
+  rows: ScrollRow[];
+  kinds: NonNullable<Snapshot["kinds"]>;
+  png?: string;
+  pages?: PagesNow;
+};
 
 // The same rows and the same screenshot bytes (or no screenshot in both).
 const sameView = (a: View, b: View) =>
@@ -398,8 +462,8 @@ function rowAt(
 // structured elements (tree_format "both"). That frame is in pixels of the
 // delivered screenshot, so the Retina scale and any downsizing are already
 // in it; `frame` is in screen points and is not used.
-// Each row's role and place in screen points (`frame`), from the structured
-// elements of a read.
+// Each row's role, its place in screen points (`frame`) and its text, from
+// the structured elements of a read.
 function parseKinds(result: ToolResult): NonNullable<Snapshot["kinds"]> {
   const kinds: NonNullable<Snapshot["kinds"]> = new Map();
   const elements = result.structured?.elements;
@@ -418,7 +482,19 @@ function parseKinds(result: ToolResult): NonNullable<Snapshot["kinds"]> {
         ? { centre: { x: f.x + f.w / 2, y: f.y + f.h / 2 } }
         : {}),
       ...(typeof e.parent_index === "number" ? { parent: e.parent_index } : {}),
+      ...(typeof e.value === "string" ? { value: e.value } : {}),
+      ...(e.is_password === true ? { password: true } : {}),
     });
+  }
+  const texts = result.structured?.observations;
+  for (const parent of [
+    ...[...kinds.values()].map((k) => k.parent),
+    ...(Array.isArray(texts) ? (texts as Record<string, unknown>[]) : []).map(
+      (o) => o?.parent_index,
+    ),
+  ]) {
+    const kind = kinds.get(parent as number);
+    if (kind) kind.inside = true;
   }
   return kinds;
 }
@@ -567,6 +643,12 @@ export function createCore(given: CoreDeps): Core {
     (deps.platform ?? "win32") === "win32" ? deps.desktop : undefined;
   // When the companion first saw each open popup.
   const popupSeen = new Map<number, number>();
+  // Windows: the last raise of each window, by whom, and when (or when its
+  // last real key went out).
+  const raises = new Map<number, { agent: string; pid: number; at: number }>();
+  // Windows: the end of the last call that types or presses keys in each
+  // window.
+  const typing = new Map<number, Promise<unknown>>();
   // The member hears once per run why screenshots do not work.
   let screenshotFailureLogged = false;
 
@@ -912,11 +994,247 @@ export function createCore(given: CoreDeps): Core {
     tool: string,
     args: Record<string, unknown>,
   ): Promise<ComputerResult> {
-    const result = await deps.driver.call(tool, {
-      ...args,
-      delivery_mode: "background",
+    return driverAnswer(await send(tool, args), args.pid as number);
+  }
+
+  const send = (tool: string, args: Record<string, unknown>) =>
+    deps.driver.call(tool, { ...args, delivery_mode: "background" });
+
+  // Windows: the driver refused this kind of input for the app and sent
+  // nothing. Its refusal of the click before a type at a point names another
+  // kind.
+  const takesNone = (result: ToolResult, kinds: string[]) =>
+    desktop !== undefined &&
+    result.isError &&
+    result.structured?.code === "background_unavailable" &&
+    kinds.includes(result.structured.event_kind as string);
+
+  // Windows: one call at a time types or presses keys in a window, with its
+  // click, so that two texts do not mix. Every call ends by its own time
+  // limit, so the wait ends too.
+  async function alone(
+    window: number,
+    started: number,
+    run: () => Promise<ComputerResult>,
+  ): Promise<ComputerResult> {
+    if (!desktop) return run();
+    const before = typing.get(window);
+    const mine = (async () => {
+      await before?.catch(() => {});
+      if (performance.now() - started >= REAL_KEYS.callMs)
+        refuse(
+          "keys_timeout",
+          "The time of this call is over. No key was sent. Try again.",
+        );
+      return run();
+    })();
+    typing.set(window, mine);
+    try {
+      return await mine;
+    } finally {
+      if (typing.get(window) === mine) typing.delete(window);
+    }
+  }
+
+  // Windows: real key presses, for an app that takes none in the background.
+  // They go to the window that has the focus, so only while that is the
+  // window this agent raised. started: of the call. mayMove: a key can close
+  // the window or open another one of the app, and so move the focus.
+  async function realKeys(
+    agent: ComputerCall["agent"],
+    t: { window: number; pid: number; identity: AppIdentity },
+    strokes: KeyStroke[],
+    started: number,
+    mayMove = false,
+  ): Promise<ComputerResult> {
+    let sent = 0;
+    const stop = (code: string, why: string, next: string) =>
+      refuse(
+        code,
+        `${why} ${sent ? `${sent} of ${strokes.length} key presses were sent.` : "No key was sent."} ${next}`,
+      );
+    // Another agent's raise of the window stays that agent's.
+    const forget = () => {
+      if (raises.get(t.window)?.agent === agent.id) raises.delete(t.window);
+    };
+    const lost = () => {
+      forget();
+      stop(
+        "focus_lost",
+        "The window lost the keyboard focus.",
+        "The last ones may have gone to another window. Read this window, raise it again, then send only what is missing.",
+      );
+    };
+    // Every reason to send nothing now. The focus is the last look.
+    const look = () => {
+      const now = performance.now();
+      const resume = sent
+        ? "Read the window, then send only what is missing."
+        : "Then try again.";
+      if (now - started >= REAL_KEYS.callMs)
+        stop("keys_timeout", "The time of this call is over.", resume);
+      if (prompts.size)
+        stop(
+          "prompt_open",
+          "The member must first answer the open prompt for an app, on this computer or in their Inbox.",
+          resume,
+        );
+      if (decide(t.identity, deps.grants.grants(), never) !== "allowed")
+        stop(
+          "app_denied",
+          `The member no longer allows ${t.identity.name || t.identity.exeName} on this computer.`,
+          "",
+        );
+      const raise = raises.get(t.window);
+      const raised =
+        raise?.agent === agent.id &&
+        raise.pid === t.pid &&
+        now - raise.at < REAL_KEYS.raisedMs;
+      if (!raised) {
+        if (sent) lost();
+        stop(
+          "focus_needed",
+          "This app takes keys only in the window with the keyboard focus, and you did not raise this window.",
+          "To fill a field, use type with its element. Instead of return, click the page's button. For other keys, raise the window, then try again.",
+        );
+      }
+      if (desktop!.modifierHeld())
+        stop(
+          "keys_held",
+          "Ctrl, Alt, Shift or the Windows key is held down on the computer.",
+          resume,
+        );
+      if (desktop!.foreground() !== t.window) {
+        if (sent) lost();
+        stop(
+          "focus_needed",
+          "This app takes keys only in the window with the keyboard focus, and this window does not have it.",
+          "To fill a field, use type with its element. Instead of return, click the page's button. For other keys, raise the window again, or ask the member to click in it, then try again.",
+        );
+      }
+      raise!.at = now;
+    };
+    while (sent < strokes.length) {
+      const piece = strokes.slice(sent, sent + KEY_PIECE);
+      // No await between the look and the keys.
+      look();
+      if (!desktop!.sendKeys(piece))
+        stop(
+          "keys_blocked",
+          "Windows did not take all of the next keys.",
+          "Read the window to see what arrived.",
+        );
+      sent += piece.length;
+      await sleep(REAL_KEYS.pauseMs);
+    }
+    const front = desktop!.foreground();
+    if (!strokes.length || front === t.window)
+      return { kind: "result", id: "", ok: true, detail: KEYS_SENT };
+    const windows = openWindows();
+    const closed = !windows.find((w) => w.window === t.window)?.visible;
+    const inApp = windows.find((w) => w.window === front)?.pid === t.pid;
+    if (!mayMove || !(closed || inApp)) lost();
+    if (closed) forget();
+    return {
+      kind: "result",
+      id: "",
+      ok: true,
+      detail: closed
+        ? "The key was sent, and this window is closed now. Find the app's other windows with apps."
+        : "The key was sent, and another window of this app has the keyboard focus now. Find it with apps.",
+    };
+  }
+
+  // The one field with the role and the place of an earlier read; undefined
+  // when that cannot be told.
+  function fieldAt(
+    view: View | undefined,
+    { role, at }: { role: string; at?: { x: number; y: number } },
+  ) {
+    const found = [...(view?.kinds.values() ?? [])].filter(
+      (k) =>
+        at &&
+        k.at &&
+        k.role === role &&
+        Math.abs(k.at.x - at.x) <= SELECT_TOLERANCE &&
+        Math.abs(k.at.y - at.y) <= SELECT_TOLERANCE,
+    );
+    return found.length === 1 ? found[0] : undefined;
+  }
+
+  // Windows: writes a field through accessibility, for an app that takes no
+  // typing in the background. No key and no focus; the text replaces what the
+  // field has.
+  async function writeField(
+    base: Base,
+    token: string,
+    text: string,
+  ): Promise<ComputerResult> {
+    const notEntered = (
+      why: string,
+      next = `To add the text with real keys, raise the window, then type at the field's x and y. To replace the old text, raise it, ${REPLACE_WITH_KEYS}`,
+    ) =>
+      refuse(
+        "text_not_entered",
+        `The text is not in the field: ${why} ${next}`,
+      );
+    const [snapshot, row] = token.split(":");
+    const read = snapshots.get(snapshot)?.kinds?.get(Number(row));
+    const before =
+      (read && fieldAt(await checkState(base, false), read)) ?? read;
+    if (read?.inside || before?.inside)
+      notEntered(
+        "it is a rich editor with content, and a write would replace all of it.",
+      );
+    // Measured on Windows (windows-focus-check.ts): the refused type, a read,
+    // the write and a read, one after the other, took the focus away from the
+    // window in 3 of 3 tries; a write alone in 0 of 7. Which call does it is
+    // not known. What the member types would go to another program. No await
+    // between this look and the write.
+    if (desktop!.foreground() === base.window_id)
+      notEntered(
+        "the window has the keyboard focus, and this write would take it away.",
+        `If the member uses the window, wait or ask them. If not, raise it, ${REPLACE_WITH_KEYS}`,
+      );
+    const result = await send("set_value", {
+      ...base,
+      element_token: token,
+      value: text,
     });
-    return driverAnswer(result, args.pid as number);
+    const answer = driverAnswer(result, base.pid);
+    if (!answer.ok) {
+      if (answer.code !== "driver_refused") return answer;
+      notEntered(answer.error);
+    }
+    const now =
+      read &&
+      fieldAt(
+        await settledRead(
+          () => checkState(base, false),
+          (a, b) => sameRows(a.rows, b.rows),
+        ),
+        read,
+      );
+    const wrote = (detail: string): ComputerResult => ({
+      kind: "result",
+      id: "",
+      ok: true,
+      detail,
+    });
+    if (!now || now.password) return wrote(FIELD_DETAIL.unchecked);
+    if (now.inside) return wrote(FIELD_DETAIL.editor);
+    // The driver gives no value for a text of spaces only.
+    const plain = (value = "") =>
+      value.trim() ? value.replaceAll("\r\n", "\n") : "";
+    const shows = plain(now.value);
+    const old = plain(before?.value);
+    if (shows === plain(text))
+      return wrote(old ? FIELD_DETAIL.replaced : FIELD_DETAIL.shows);
+    if (!shows) notEntered("it shows nothing.");
+    if (shows === old) notEntered("it still shows its old text.");
+    return wrote(
+      `The page changed the text: the field shows "${shows.slice(0, 200)}".`,
+    );
   }
 
   // pid: the target window's process, for a refusal under its own popup.
@@ -1094,10 +1412,10 @@ export function createCore(given: CoreDeps): Core {
   // Windows: the window in front of the others, then the keyboard focus. The
   // answer says what Windows did: it can refuse the focus, and it can leave
   // the window where nobody sees it.
-  async function raiseWithFocus(t: {
-    window: number;
-    pid: number;
-  }): Promise<ComputerResult> {
+  async function raiseWithFocus(
+    agent: ComputerCall["agent"],
+    t: { window: number; pid: number },
+  ): Promise<ComputerResult> {
     // The member's next key would go to the raised window, not to the prompt.
     const refusePrompt = () => {
       if (prompts.size)
@@ -1139,6 +1457,8 @@ export function createCore(given: CoreDeps): Core {
         "raise_failed",
         "Windows does not show the window. Ask the member to bring it to the front.",
       );
+    // Without the focus too: a click by the member can still give it.
+    raises.set(window, { agent: agent.id, pid: t.pid, at: performance.now() });
     return {
       kind: "result",
       id: "",
@@ -1188,6 +1508,7 @@ export function createCore(given: CoreDeps): Core {
       const png = result.images.find((i) => i.mimeType === "image/png")?.data;
       return {
         rows: scrollRows(result) ?? [],
+        kinds: parseKinds(result),
         ...(png ? { png } : {}),
         ...(pages
           ? {
@@ -1584,7 +1905,11 @@ export function createCore(given: CoreDeps): Core {
     return [...byKey.values()];
   }
 
-  async function handle(call: ComputerCall): Promise<ComputerResult> {
+  // started: performance.now() at the start of the call.
+  async function handle(
+    call: ComputerCall,
+    started: number,
+  ): Promise<ComputerResult> {
     const { action, agent } = call;
     if (!COMPUTER_ACTIONS.includes(action))
       refuse("unknown_action", "Unknown action.");
@@ -1850,19 +2175,27 @@ export function createCore(given: CoreDeps): Core {
         const p = point(args);
         if ((args.element === undefined) === (p === undefined))
           refuse("bad_target", "Give either element or x and y.");
-        const target =
-          args.element !== undefined
-            ? { element_token: element(t.window, args.element) }
-            : p!;
-        if (p) {
+        const text = args.text as string;
+        if (!p) {
+          const token = element(t.window, args.element);
+          deps.log(`${agent.name} types in ${name}`);
+          const result = await send("type_text", {
+            ...base,
+            element_token: token,
+            text,
+          });
+          return takesNone(result, ["text_input"])
+            ? writeField(base, token, text)
+            : driverAnswer(result, t.pid);
+        }
+        return alone(t.window, started, async () => {
           await placeHolds(base);
           refuseCovered(t.window, [p]);
-        }
-        deps.log(`${agent.name} types in ${name}`);
-        return input("type_text", {
-          ...base,
-          ...target,
-          text: args.text,
+          deps.log(`${agent.name} types in ${name}`);
+          const result = await send("type_text", { ...base, ...p, text });
+          return takesNone(result, ["text_input"])
+            ? realKeys(agent, t, textStrokes(text), started)
+            : driverAnswer(result, t.pid);
         });
       }
       case "key": {
@@ -1879,12 +2212,28 @@ export function createCore(given: CoreDeps): Core {
           args.element !== undefined
             ? element(t.window, args.element)
             : undefined;
-        deps.log(`${agent.name} presses ${String(args.keys)} in ${name}`);
-        return input("press_key", {
-          ...base,
-          key: parsed!.key,
-          ...(parsed!.modifiers.length ? { modifiers: parsed!.modifiers } : {}),
-          ...(token ? { element_token: token } : {}),
+        const { key, modifiers } = parsed!;
+        const stroke = { key, ...(modifiers.length ? { modifiers } : {}) };
+        return alone(t.window, started, async () => {
+          deps.log(`${agent.name} presses ${String(args.keys)} in ${name}`);
+          const result = await send("press_key", {
+            ...base,
+            ...stroke,
+            ...(token ? { element_token: token } : {}),
+          });
+          if (!takesNone(result, ["keystroke", "key_combo"]))
+            return driverAnswer(result, t.pid);
+          if (isSystemChord(parsed!))
+            refuse(
+              "bad_keys",
+              "In this app agents cannot press alt with tab, escape or space, ctrl with escape, or ctrl with alt: Windows or another program would take them.",
+            );
+          if (token)
+            refuse(
+              "bad_target",
+              "In this app a key goes to what has the focus in the window: click the element, then send the key without element.",
+            );
+          return realKeys(agent, t, [stroke], started, true);
         });
       }
       case "scroll": {
@@ -2041,7 +2390,7 @@ export function createCore(given: CoreDeps): Core {
               "The window is in front and has the keyboard focus: what the member types now goes to it.",
           };
         }
-        if (desktop) return raiseWithFocus(t);
+        if (desktop) return raiseWithFocus(agent, t);
         if (!deps.raiseWindow || !(await deps.raiseWindow(t.window)))
           refuse(
             "raise_failed",
@@ -2061,7 +2410,7 @@ export function createCore(given: CoreDeps): Core {
   return {
     async handleCall(call) {
       try {
-        const result = await handle(call);
+        const result = await handle(call, performance.now());
         return { ...result, id: call.id };
       } catch (error) {
         if (error instanceof Refusal)

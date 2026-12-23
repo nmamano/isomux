@@ -269,6 +269,10 @@ function setup(options: {
     cursor: () => t.pointer,
     rootOwner: (window) =>
       find(window) ? (options.owners?.[window] ?? window) : 0,
+    modifierHeld: () => false,
+    sendKeys() {
+      throw new Error("a real key press");
+    },
   };
   const store = new GrantStore(join(dir, `grants-${++seq}.json`));
   for (const a of options.allowed ?? [chrome]) store.allowAlways(appKey(a));

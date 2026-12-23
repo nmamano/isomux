@@ -26,6 +26,19 @@ export interface TopWindow {
   rect: ScreenRect;
 }
 
+// One key press: a character, or a named key of parseKeys (core.ts) with its
+// modifiers (ctrl, alt, shift), pressed in their order and released in the
+// other one.
+export type KeyStroke =
+  { text: string } | { key: string; modifiers?: string[] };
+
+// One KEYBDINPUT. A character has vk 0 and one UTF-16 unit in scan.
+export interface KeyEvent {
+  vk: number;
+  scan: number;
+  flags: number;
+}
+
 export interface DesktopCalls {
   // Every top-level window, front to back.
   topWindows(): TopWindow[];
@@ -47,6 +60,109 @@ export interface DesktopCalls {
   // GetAncestor(GA_ROOTOWNER): the window that a popup belongs to. The window
   // itself when it has no owner, 0 when it is gone.
   rootOwner(window: number): number;
+  // Whether Ctrl, Alt, Shift or a Windows key is down now: it would join the
+  // keys sent.
+  modifierHeld(): boolean;
+  // Real key presses, in one SendInput call: they go to the window that has
+  // the keyboard focus, whatever it is. False when Windows took only a part
+  // of them or none; the keys that were still down are then released.
+  sendKeys(strokes: KeyStroke[]): boolean;
+}
+
+const KEYEVENTF_EXTENDEDKEY = 0x1;
+const KEYEVENTF_KEYUP = 0x2;
+const KEYEVENTF_UNICODE = 0x4;
+
+const VK_SHIFT = 0x10;
+const VK_CONTROL = 0x11;
+const VK_MENU = 0x12;
+const VK_LWIN = 0x5b;
+const VK_RWIN = 0x5c;
+
+const VIRTUAL_KEYS: Record<string, number> = {
+  shift: VK_SHIFT,
+  ctrl: VK_CONTROL,
+  alt: VK_MENU,
+  tab: 0x09,
+  return: 0x0d,
+  escape: 0x1b,
+  space: 0x20,
+  pageup: 0x21,
+  pagedown: 0x22,
+  end: 0x23,
+  home: 0x24,
+  left: 0x25,
+  up: 0x26,
+  right: 0x27,
+  down: 0x28,
+  delete: 0x2e,
+  ...Object.fromEntries(
+    Array.from({ length: 12 }, (_, i) => [`f${i + 1}`, 0x70 + i]),
+  ),
+};
+// Without the flag these are keys of the number pad, and with Num Lock on
+// Windows drops a Shift that is held with them.
+const EXTENDED_KEYS = new Set([
+  "pageup",
+  "pagedown",
+  "end",
+  "home",
+  "left",
+  "up",
+  "right",
+  "down",
+  "delete",
+]);
+
+// The key events of the strokes, in order. scanOf: the scan code of a virtual
+// key.
+export function keyEvents(
+  strokes: KeyStroke[],
+  scanOf: (vk: number) => number,
+): KeyEvent[] {
+  const event = (key: string, up: boolean): KeyEvent => {
+    // A letter or a digit is its own virtual key.
+    const vk = VIRTUAL_KEYS[key] ?? key.toUpperCase().charCodeAt(0);
+    return {
+      vk,
+      scan: scanOf(vk),
+      flags:
+        (EXTENDED_KEYS.has(key) ? KEYEVENTF_EXTENDEDKEY : 0) |
+        (up ? KEYEVENTF_KEYUP : 0),
+    };
+  };
+  return strokes.flatMap((stroke) => {
+    if ("text" in stroke)
+      return stroke.text.split("").flatMap((unit) => {
+        const scan = unit.charCodeAt(0);
+        return [
+          { vk: 0, scan, flags: KEYEVENTF_UNICODE },
+          { vk: 0, scan, flags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP },
+        ];
+      });
+    const keys = [...(stroke.modifiers ?? []), stroke.key];
+    return [
+      ...keys.map((key) => event(key, false)),
+      ...keys.reverse().map((key) => event(key, true)),
+    ];
+  });
+}
+
+// The key-ups of the keys that are down after the first `sent` events, last
+// pressed first.
+export function releaseEvents(events: KeyEvent[], sent: number): KeyEvent[] {
+  const down: KeyEvent[] = [];
+  for (const event of events.slice(0, sent)) {
+    if ((event.flags & KEYEVENTF_KEYUP) === 0) down.push(event);
+    else
+      down.splice(
+        down.findLastIndex((d) => d.vk === event.vk && d.scan === event.scan),
+        1,
+      );
+  }
+  return down
+    .reverse()
+    .map((event) => ({ ...event, flags: event.flags | KEYEVENTF_KEYUP }));
 }
 
 const WS_EX_TRANSPARENT = 0x20;
@@ -136,6 +252,10 @@ const CHILDID_SELF = 0;
 // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: every rectangle and the
 // pointer in physical pixels, as Cua Driver gives them.
 const PER_MONITOR_AWARE_V2 = -4n;
+const MAPVK_VK_TO_VSC = 0;
+const INPUT_KEYBOARD = 1;
+// sizeof(INPUT) in a 64-bit program.
+const INPUT_BYTES = 40;
 
 export function loadDesktop(): DesktopCalls {
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- bun:ffi only on Windows
@@ -192,6 +312,15 @@ export function loadDesktop(): DesktopCalls {
       returns: FFIType.void,
     },
     GetCursorPos: { args: [FFIType.ptr], returns: FFIType.i32 },
+    GetAsyncKeyState: { args: [FFIType.i32], returns: FFIType.i16 },
+    MapVirtualKeyW: {
+      args: [FFIType.u32, FFIType.u32],
+      returns: FFIType.u32,
+    },
+    SendInput: {
+      args: [FFIType.u32, FFIType.ptr, FFIType.i32],
+      returns: FFIType.u32,
+    },
     SetThreadDpiAwarenessContext: {
       args: [FFIType.i64],
       returns: FFIType.i64,
@@ -233,6 +362,20 @@ export function loadDesktop(): DesktopCalls {
     )
       user32.GetWindowRect(hwnd, ptr(r));
     return { left: r[0], top: r[1], right: r[2], bottom: r[3] };
+  };
+  // How many of the events Windows took.
+  const sendInput = (events: KeyEvent[]): number => {
+    if (!events.length) return 0;
+    const inputs = new DataView(new ArrayBuffer(events.length * INPUT_BYTES));
+    events.forEach(({ vk, scan, flags }, i) => {
+      const at = i * INPUT_BYTES;
+      inputs.setUint32(at, INPUT_KEYBOARD, true);
+      // The KEYBDINPUT.
+      inputs.setUint16(at + 8, vk, true);
+      inputs.setUint16(at + 10, scan, true);
+      inputs.setUint32(at + 12, flags, true);
+    });
+    return user32.SendInput(events.length, ptr(inputs), INPUT_BYTES);
   };
 
   return {
@@ -302,5 +445,19 @@ export function loadDesktop(): DesktopCalls {
     },
     rootOwner: (window) =>
       Number(user32.GetAncestor(BigInt(window), GA_ROOTOWNER)),
+    // The high bit: the key is down now.
+    modifierHeld: () =>
+      [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN].some(
+        (vk) => (user32.GetAsyncKeyState(vk) & 0x8000) !== 0,
+      ),
+    sendKeys(strokes) {
+      const events = keyEvents(strokes, (vk) =>
+        user32.MapVirtualKeyW(vk, MAPVK_VK_TO_VSC),
+      );
+      const sent = sendInput(events);
+      if (sent === events.length) return true;
+      sendInput(releaseEvents(events, sent));
+      return false;
+    },
   };
 }
