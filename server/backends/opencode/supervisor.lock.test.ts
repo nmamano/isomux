@@ -16,7 +16,7 @@ import { OPENCODE_CLI_VERSION } from "./runtime.ts";
 
 // The record lock and process lifecycle on this host: flock(1) on Linux, the
 // helper's own flock(2) on macOS. Linux-only details (/proc environ, cmdline)
-// are covered in supervisor.test.ts.
+// are covered in supervisor*.test.ts.
 
 const supervisors: OpenCodeSupervisor[] = [];
 const scratch: string[] = [];

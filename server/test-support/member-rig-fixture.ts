@@ -172,6 +172,14 @@ export function setAliceCookie(value: string): void {
 export async function bootRig(): Promise<void> {
   name = start("main");
   cookie = await claim(name);
+  // The office's Codex sign-in: a key in Variables signs no Codex agent in.
+  // It holds no tokens, so a member's Codex gets no office login from it.
+  const signIn = sh(
+    name,
+    String(OFFICE_UID),
+    `mkdir -p ${STATE}/codex-home && printf '{}' > ${STATE}/codex-home/auth.json`,
+  );
+  if (signIn.status !== 0) throw new Error(`Codex sign-in: ${signIn.err}`);
   roomId = (
     api(name, cookie, "POST", "/api/rooms", { name: "Rig" }).room as {
       id: string;

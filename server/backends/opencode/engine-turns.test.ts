@@ -13,7 +13,7 @@
 // the child's own session, does.
 //
 // Seam: the BackendSession of createOpenCodeBackend over the fake OpenCode 2
-// server (fake-opencode-v2.ts). The live case is in adapter.test.ts.
+// server (fake-opencode-v2.ts). The live case is in adapter.live.test.ts.
 
 import { afterEach, describe, expect, it } from "bun:test";
 import { createOpenCodeBackend } from "./adapter.ts";

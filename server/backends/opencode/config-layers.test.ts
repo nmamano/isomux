@@ -344,7 +344,7 @@ describe("openCodeConfigOverride: the google key order", () => {
 // Task d0e4679b: a GOOGLE_API_KEY secret's placeholder never reaches Google's
 // model hosts. With no Gemini name set, OpenCode would list google models
 // that fail every turn, so the top layer disables the provider. The live
-// proof that 2.2.5 hides them is in supervisor.test.ts.
+// proof that 2.2.5 hides them is in supervisor-keys.test.ts.
 describe("openCodeConfigOverride: google behind a GOOGLE_API_KEY secret", () => {
   const plugin = "/profile/isomux-safety-plugin";
   const placeholderKeys = JSON.stringify(["GOOGLE_API_KEY"]);

@@ -136,7 +136,13 @@ export const SHARED_EXCLUDED: Record<string, string> = {
   "server/backends/codex/launch-gate.test.ts": "slow: 6 s (2026-12-22)",
   "server/backends/codex/safety-hook-install.test.ts": "slow: 7 s (2026-12-22)",
   "server/backends/opencode/nested-subagents.test.ts": "slow: 7 s (2026-12-22)",
-  "server/backends/opencode/supervisor.test.ts": "slow: 40 s (2026-12-22)",
+  "server/backends/opencode/supervisor-load.test.ts": "slow: 6 s (2026-12-22)",
+  "server/backends/opencode/supervisor-migration.test.ts":
+    "slow: 5 s (2026-12-22)",
+  "server/backends/opencode/supervisor-replacement.test.ts":
+    "slow: 7 s (2026-12-22)",
+  "server/backends/opencode/supervisor-safety.test.ts":
+    "slow: 5 s (2026-12-22)",
   "server/policy/route-guard.test.ts": "slow: 8 s (2026-12-22)",
   "formal/authority-bend/conformance.test.ts": "slow: 5 s (2026-12-22)",
 };

@@ -7,7 +7,7 @@
 // settings files do not enable. Driven through AgentManager.sendMessage, so
 // the registry entry, the handler and the manager's wiring are all in the
 // path. What the reload does to the OpenCode server is in
-// supervisor.test.ts; the disk rules are in skills.test.ts.
+// supervisor-replacement.test.ts; the disk rules are in skills.test.ts.
 
 import { afterEach, describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";

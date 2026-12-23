@@ -1,7 +1,7 @@
 // OpenCode's office-wide free usage limit record (server/opencode-free-limit.ts,
 // task a1e5ea01). Seam: the record's own API with a clock the test moves. The
 // sites that record a refusal are pinned where they run: agent turns and the
-// topic in server/test-support/provider-fallback.test.ts, the boot check in
+// topic in server/test-support/provider-fallback-opencode.test.ts, the boot check in
 // server/test-support/receptionist.test.ts.
 
 import { expect, it } from "bun:test";

@@ -156,10 +156,9 @@ ws.onmessage = (ev) => {
 // once as the office (cwd /tmp: both users reach it).
 const officeMember = async (who: string, engines: string[]) => {
   const id = member(name, cookie, who, [roomId]);
-  for (const key of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"])
-    api(name, cookie, "PUT", `/api/users/${who}/env/${key}`, {
-      value: "rig-key",
-    });
+  api(name, cookie, "PUT", `/api/users/${who}/env/ANTHROPIC_API_KEY`, {
+    value: "rig-key",
+  });
   const theirCookie = cookieOf(id, who);
   const agents: Record<string, string> = {};
   engines.forEach((agentType) => {
@@ -1091,9 +1090,8 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Page).serve_forever()
   // from the engine's own error. Each conversation is broken in the member's
   // space, the office restarts, and a message must get an answer in a new
   // conversation, and the next message one more, with no loop. A signed-out
-  // Codex ends its turn as an office agent's does (the stub's 401 gives no
-  // sign-in card in this rig, for the office either), and answers once
-  // signed in again.
+  // Codex ends its turn with the sign-in card an office agent gets, and
+  // answers once signed in again.
   it("recovers a member's agent whose stored conversation is gone or empty, and treats a signed-out member Codex as an office one", async () => {
     const home = `${MEMBERS}/home/${ALICE}`;
     const codexHome = `${home}/.isomux-agent/codex-home`;
@@ -1117,12 +1115,11 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Page).serve_forever()
       codexGone: spawn("codex gone", "codex", null),
       codexOut: spawn("codex out", "codex", null),
     };
-    // The control for the stub's sign-out: an office agent of the owner,
-    // whose Codex home is the office's.
-    api(name, cookie, "PUT", "/api/users/Owner/env/OPENAI_API_KEY", {
-      value: "rig-key",
-    });
-    const officeMade = api(name, cookie, "POST", "/api/agents", {
+    // The control for the stub's sign-out: an office agent, whose Codex home
+    // is the office's. Its member is no owner, as Alice is not: an owner is
+    // told to sign in, a member to ask an owner.
+    const noraCookie = cookieOf(member(name, cookie, "Nora", [roomId]), "Nora");
+    const officeMade = api(name, noraCookie, "POST", "/api/agents", {
       name: "Rig office codex out",
       cwd: "/tmp",
       roomId,
@@ -1142,7 +1139,7 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Page).serve_forever()
         `cat ${STATE}/logs/${id}/*.jsonl 2>/dev/null | wc -l`,
       ).out.trim();
     for (const id of Object.values(agents)) send(id, "one");
-    api(name, cookie, "POST", `/api/agents/${officeOut}/messages`, {
+    api(name, noraCookie, "POST", `/api/agents/${officeOut}/messages`, {
       text: "one",
     });
     expect((await reportsOf(officeOut, 1)).length).toBe(1);
@@ -1152,8 +1149,15 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Page).serve_forever()
       expect([key, first[key]?.uid]).toEqual([key, aliceUid]);
     }
 
-    // Break each conversation in the member's space, as the member.
+    // Break each conversation in the member's space, as the member. Isomux
+    // puts a lost transcript back from its own copy
+    // (server/engine-session-store.ts), so a gone one has no copy either.
     const goneTranscript = String(first.claudeGone.transcript);
+    const goneStore = `${home}/.isomux-agent/engine-sessions/${agents.claudeGone}`;
+    const goneCopy = root(
+      name,
+      `find ${goneStore} -name '${sessionOf(goneTranscript)}.jsonl'`,
+    ).out.trim();
     const emptyTranscript = String(first.claudeEmpty.transcript);
     const goneRollout = root(
       name,
@@ -1161,15 +1165,15 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Page).serve_forever()
     ).out.trim();
     // The condition: each stored conversation exists before it is broken.
     expect(
-      [goneTranscript, emptyTranscript, goneRollout].map((p) =>
+      [goneTranscript, goneCopy, emptyTranscript, goneRollout].map((p) =>
         p.startsWith(home),
       ),
-    ).toEqual([true, true, true]);
+    ).toEqual([true, true, true, true]);
     expect(
       sh(
         name,
         ALICE,
-        `rm ${goneTranscript} ${goneRollout} && printf '{"type":"summary","summary":"rig"}\\n' > ${emptyTranscript}`,
+        `rm ${goneTranscript} ${goneRollout} && rm -r ${goneStore} && printf '{"type":"summary","summary":"rig"}\\n' > ${emptyTranscript}`,
       ).status,
     ).toBe(0);
 
@@ -1184,7 +1188,7 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Page).serve_forever()
       );
     });
     for (const id of Object.values(agents)) send(id, "two");
-    api(name, cookie, "POST", `/api/agents/${officeOut}/messages`, {
+    api(name, noraCookie, "POST", `/api/agents/${officeOut}/messages`, {
       text: "two",
     });
     // The last error or system lines of an agent, for a red outcome.
@@ -1240,8 +1244,7 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Page).serve_forever()
     // answers. The sign-out is the member's whole Codex home, so it starts
     // after codexGone recovered. A turn before it gives each agent's lines
     // that do not come from the sign-out (the resume note; a member's Codex
-    // safety check, part 2d). The lines are compared as a set: the sign-in
-    // notice is written async, so its place among the 401 lines differs.
+    // safety check, part 2d). The lines are compared as a set.
     const signedIn = await Promise.all([
       reportsOf(agents.codexOut, 2),
       reportsOf(officeOut, 2),
@@ -1257,26 +1260,26 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Page).serve_forever()
         .status,
     ).toBe(0);
     send(agents.codexOut, "three");
-    api(name, cookie, "POST", `/api/agents/${officeOut}/messages`, {
+    api(name, noraCookie, "POST", `/api/agents/${officeOut}/messages`, {
       text: "three",
     });
-    // Each signed-out turn reaches its 401; the lines it ends with are read
-    // once the logs are quiet (below), so a later line is not missed.
-    const reached401 = (id: string) =>
+    // Each signed-out turn gets its sign-in card; the lines it ends with are
+    // read once the logs are quiet (below), so a later line is not missed.
+    const reachedCard = (id: string) =>
       waitFor(
         "the signed-out turn",
         () =>
           root(
             name,
-            `grep -c 401 ${STATE}/logs/${id}/*.jsonl 2>/dev/null | awk -F: '{s+=$NF} END {print s+0}'`,
+            `grep -c '"providerLogin":"codex"' ${STATE}/logs/${id}/*.jsonl 2>/dev/null | awk -F: '{s+=$NF} END {print s+0}'`,
           ).out.trim() !== "0",
         30_000,
       ).then(
         () => true,
         () => false,
       );
-    const member401 = await reached401(agents.codexOut);
-    const office401 = await reached401(officeOut);
+    const memberCard = await reachedCard(agents.codexOut);
+    const officeCard = await reachedCard(officeOut);
     const answeredOut = (await reportsOf(agents.codexOut, 2)).length === 2;
     // No loop: no agent writes more to its log once its turn has ended.
     const settled = Object.fromEntries(
@@ -1305,8 +1308,8 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Page).serve_forever()
     send(agents.codexOut, "four");
     const signedInAgain = (await reportsOf(agents.codexOut, 3)).length === 3;
     outcome.codexOut =
-      !member401 || !office401
-        ? `no 401 (member ${member401}, office ${office401})`
+      !memberCard || !officeCard
+        ? `no sign-in card (member ${memberCard}, office ${officeCard})`
         : memberOut === "[]"
           ? "no line from the sign-out"
           : memberOut !== officeOutLine
@@ -1637,10 +1640,12 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Page).serve_forever()
     ).toBe(true);
   }, 600_000);
 
-  it("disable --delete-user deletes nothing of a user this command did not make for the member", () => {
+  // The mark is the user's, whoever's id it holds: only a user with no mark
+  // is one the command did not make.
+  it("disable --delete-user deletes nothing of a user this command did not make", () => {
     const mark = `${MEMBERS}/etc/${BOB}.made`;
-    const original = root(name, `cat ${mark}`).out;
-    root(name, `printf 'u-someone-else\\n' > ${mark}`);
+    const away = "/var/data/rig-bob.made";
+    expect(root(name, `mv ${mark} ${away}`).status).toBe(0);
     try {
       const r = command(name, "disable", "Bob", "--delete-user");
       expect(r.status).toBe(1);
@@ -1657,7 +1662,7 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Page).serve_forever()
       expect(admin(name, "info", { member: bob }).state).toBe("isolated");
       expect(runnerPid(name, BOB)).not.toBe("");
     } finally {
-      root(name, `printf '%s' '${original}' > ${mark}`);
+      root(name, `mv ${away} ${mark}`);
     }
   });
 

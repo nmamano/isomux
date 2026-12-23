@@ -6,7 +6,7 @@
 //
 // Seam: BackendSession over the fake server, with a session tree behind it
 // that plays OpenCode's wake and interrupt rules (fake-subagent-tree.ts). The
-// live case is in adapter.test.ts.
+// live case is in adapter.live.test.ts.
 import { afterEach, describe, expect, it } from "bun:test";
 import { createOpenCodeBackend } from "./adapter.ts";
 import {

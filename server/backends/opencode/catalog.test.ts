@@ -3,7 +3,7 @@
 //
 // Seam: discoverOpenCodeModels and readProviderActivations over the fake
 // OpenCode 2 server (fake-opencode-v2.ts). The live tier checks the real
-// server's answer in adapter.test.ts.
+// server's answer in adapter.live.test.ts.
 
 import { afterEach, describe, expect, it } from "bun:test";
 import {
