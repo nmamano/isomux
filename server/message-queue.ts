@@ -1262,9 +1262,13 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     // An errored agent resumes its session; one the engine never saved is
     // dropped (its accepted messages go back to the queue first), and a fresh
     // session starts. After every refusal, so a refused send changes
-    // nothing; before the push, because a drop clears the chat.
+    // nothing; before the push, because a drop clears the chat, a direct
+    // send's own entry included.
+    const genBeforeResume = managed.contextGen;
     const autoResumeSessionId =
       state === "error" ? resumeIdOrDrop(agentId, managed) : null;
+    const echoed =
+      msg.resend?.echoed === true && managed.contextGen === genBeforeResume;
     // A continue of a conversation that is gone (a resume after a usage limit
     // or a restart, a continue on the office sign-in) does not go to the
     // fresh session, as the requeue leaves such items out. The fresh session
@@ -1327,7 +1331,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
         : {}),
       ...(msg.ask ? { ask: msg.ask } : {}),
       ...(msg.memberAttemptId ? { clientMessageId: msg.memberAttemptId } : {}),
-      ...(msg.resend?.echoed ? { echoed: true } : {}),
+      ...(echoed ? { echoed: true } : {}),
       ...(boundarySteer ? { steer: true } : {}),
       attachments: msg.attachments,
       queuedAt: Date.now(),

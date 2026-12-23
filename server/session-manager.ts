@@ -301,7 +301,7 @@ export class SessionManager<H extends SessionHost = SessionHost> {
   turnCancelToken = 0;
   // The turnCancelToken value stamped by abort()'s bump - i.e.
   // `abortCancelToken === turnCancelToken` holds exactly when the LATEST
-  // cancellation was user-initiated (Stop / Send-now). flushQueue's
+  // cancellation came from abort() (Stop, Send-now, a move). flushQueue's
   // SessionSwappedError handler uses this to keep quiet on an intentional
   // interrupt (a retry always follows) while still surfacing the
   // "will retry" system message for unexpected swaps (idle demotion,
@@ -311,6 +311,14 @@ export class SessionManager<H extends SessionHost = SessionHost> {
   // before ever setting aborting=true. Init -1 so a never-aborted agent
   // can't accidentally equal token 0.
   abortCancelToken = -1;
+  // The turnCancelToken value of the latest cancel of each kind, for
+  // cancelSince. "stop" is a Stop only: an abort() for Send-now or a move is
+  // not one.
+  private lastCancel: Record<"stop" | SwapReason, number> = {
+    stop: -1,
+    settings: -1,
+    carry: -1,
+  };
   aborting = false;
   // Set while abort() is mid-flight (between session.close() and installSession of the
   // replacement). sendMessage awaits this so a follow-up message arriving in the gap
@@ -430,6 +438,29 @@ export class SessionManager<H extends SessionHost = SessionHost> {
   // between the resolve and the caller's next step.
   async swapSettled(): Promise<void> {
     while (this.current.kind === "swapping") await this.current.settled;
+  }
+
+  // abort()'s cancel. `stop`: a member or an agent stopped the turn.
+  cancelForAbort(stop: boolean): void {
+    this.turnCancelToken++;
+    this.abortCancelToken = this.turnCancelToken;
+    if (stop) this.lastCancel.stop = this.turnCancelToken;
+  }
+
+  // What cancelled a turn that started at token value `since`, or null when
+  // nothing did. It covers every cancel since then, not only the latest: a
+  // Stop holds through a later swap, and so does a conversation change.
+  cancelSince(since: number): { stopped: boolean; reason?: SwapReason } | null {
+    if (this.turnCancelToken === since) return null;
+    return {
+      stopped: this.lastCancel.stop > since,
+      reason:
+        this.lastCancel.carry > since
+          ? "carry"
+          : this.lastCancel.settings > since
+            ? "settings"
+            : undefined,
+    };
   }
 
   // The plain sessionId writes (system_init, a dropped conversation, a new
@@ -915,6 +946,7 @@ export class SessionManager<H extends SessionHost = SessionHost> {
     this.stopForSwap = null;
     this.clearLiveTurn(host);
     this.turnCancelToken++;
+    if (swapReason) this.lastCancel[swapReason] = this.turnCancelToken;
     const turn = this.pendingTurn;
     this.pendingTurn = null;
     if (turn) {

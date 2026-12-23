@@ -264,6 +264,38 @@ describe("Codex: a message right after new-conversation", () => {
     ).toHaveLength(1);
   });
 
+  it("a Send now while the woken session boots sends the direct message too, each once", async () => {
+    const { fake, mgr, logs, id } = await setup();
+    await mgr.newConversation(id);
+    void mgr.sendMessage(id, "DIRECT", "nil");
+    const woken = (await waitForSession(fake, 2)) as CodexLikeSession;
+    await waitUntil(() => woken.sendEntered === 1, "send waits for the boot");
+    expect(
+      mgr.enqueueMessage(id, { sender: SENDER, text: "LATER" }),
+    ).toMatchObject({ ok: true, queued: true });
+    mgr.sendNow(id, "member_send_now");
+    const replacement = (await waitForSession(fake, 3)) as CodexLikeSession;
+    replacement.finishBoot();
+    await waitUntil(
+      () => replacement.sent.some((m) => m.text.includes("LATER")),
+      "later message delivered",
+    );
+    await waitUntil(
+      () => mgr.getAgent(id)?.state === "thinking",
+      "its turn runs",
+    );
+    replacement.completeTurn({ text: "ok" });
+    await waitUntil(
+      () => replacement.sent.some((m) => m.text.includes("DIRECT")),
+      "direct message delivered",
+    );
+    const all = replacement.sent.map((m) => m.text).join("\n");
+    expect(all.split("DIRECT")).toHaveLength(2);
+    expect(all.split("LATER")).toHaveLength(2);
+    expect(woken.sent).toHaveLength(0);
+    expect(logs.some((e) => e.kind === "error")).toBe(false);
+  });
+
   it("a member's Stop while the woken session boots ends the message: no session gets it", async () => {
     const { fake, mgr, id } = await setup();
     await mgr.newConversation(id);

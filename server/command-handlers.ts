@@ -327,9 +327,9 @@ interface HandlerDeps {
     request: ManualHandoffRequest,
   ) => void;
   persistAll: () => void;
-  // A skill turn a session swap cut before the backend took it goes back in
-  // the queue for the next session (agent-manager requeueSwappedSend).
-  // Returns whether `err` was that case.
+  // A skill turn whose session ended or changed before the backend took it
+  // goes back in the queue for the next session (agent-manager
+  // requeueSwappedSend). Returns whether `err` was that case.
   requeueSwappedSend: (
     agentId: string,
     err: unknown,

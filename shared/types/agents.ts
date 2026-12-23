@@ -249,10 +249,10 @@ export interface QueuedMessage {
   // session. The flush then tells the receiver it was written for the
   // context before the change.
   carried?: boolean;
-  // Set when a direct send was queued again because a session swap cut it
-  // before the backend took it, and the chat already shows it: its delivery
-  // writes no second chat entry. A conversation change clears it, because it
-  // rewrites the chat.
+  // Set when a direct send was queued again because its session ended or
+  // changed before the backend took it, and the chat already shows it: its
+  // delivery writes no second chat entry. A conversation change or a dropped
+  // conversation clears it, because it empties the chat.
   echoed?: boolean;
   // The resume isomux sends itself after a usage limit reset
   // (server/limit-resume.ts). The sender is the receiver; `text` is the whole

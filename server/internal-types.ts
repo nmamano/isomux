@@ -698,14 +698,21 @@ export class TurnSupersededError extends Error {
   }
 }
 
-// A swap closed the session while its send() waited, so the backend never
-// took the message (task 8c15e93e: a woken Codex session still booting). Not
-// thrown for a member's Stop. A direct send queues its message again, and the
-// post-swap flush delivers it to the next session.
+// The session ended or changed before the backend took the message: while the
+// turn waited ahead of its send (task 694ad993), or while send() itself waited
+// (task 8c15e93e: a woken Codex session still booting). Not thrown after a
+// Stop. A direct send queues its message again, and the next flush delivers it
+// to the next session. `chatKept`: the chat still shows the message.
 export class SwappedBeforeSendError extends SessionSwappedError {
-  constructor(message: string, reason?: SwapReason) {
+  readonly chatKept: boolean;
+  constructor(
+    message: string,
+    reason: SwapReason | undefined,
+    chatKept: boolean,
+  ) {
     super(message, reason);
     this.name = "SwappedBeforeSendError";
+    this.chatKept = chatKept;
   }
 }
 

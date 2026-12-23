@@ -5751,7 +5751,7 @@ export function createAgentManager(deps: ManagerDeps) {
       managed.sessionManager.pendingTurn ||
       !isQueueIdleState(managed.info.state)
     )
-      await abort(agentId);
+      await abort(agentId, { stop: false });
     if (!managed.sessionManager.session) return;
     const reason = prepareRelease(managed, "env");
     await managed.sessionManager.closeAndDrainSession(managed, { reason });
@@ -6199,6 +6199,13 @@ export function createAgentManager(deps: ManagerDeps) {
     // the blank conversation that follows.
     resetContextUsage(managed);
     resetChat(agentId, []);
+    // The chat no longer shows the messages that wait to be sent again: their
+    // delivery writes the entry.
+    const hidden = managed.messageQueue.filter((m) => m.echoed);
+    if (hidden.length > 0) {
+      for (const m of hidden) delete m.echoed;
+      persistQueueState(agentId, managed);
+    }
     return true;
   }
 
@@ -7262,8 +7269,15 @@ export function createAgentManager(deps: ManagerDeps) {
           // with the SDK's lazy synthetic placeholder injected at this moment.
           // Only a resumed session has a gap: with no session id the chat
           // tail is a pre-session line, and its message is sent again.
+          // So is a message in this queue that the chat shows already: no
+          // response to it had started.
           const tail = (logCache.get(agentId) ?? []).at(-1);
-          if (sessionId && !restartWake && needsInterruptionMarker(tail)) {
+          if (
+            sessionId &&
+            !restartWake &&
+            needsInterruptionMarker(tail) &&
+            !managed.messageQueue.some((m) => m.echoed)
+          ) {
             addLogEntry(
               agentId,
               "system",
@@ -7504,8 +7518,8 @@ export function createAgentManager(deps: ManagerDeps) {
           // and the message would be misleading noise. A handoff's reset
           // keeps the queue for the fresh session: nothing to report either.
           //
-          // Also stay quiet when the cancellation was user-initiated (Stop /
-          // Send-now): abort() already logged "Agent interrupted." and the
+          // Also stay quiet when the cancellation came from abort() (Stop,
+          // Send-now, a move): it already logged "Agent interrupted." and the
           // retry is automatic, so "will retry" is redundant noise there.
           // Two signals, covering the two windows a flush turn can be
           // cancelled in:
@@ -7703,7 +7717,7 @@ export function createAgentManager(deps: ManagerDeps) {
         return { m, prev };
       });
       persistQueueState(agentId, managed);
-      void abort(agentId)
+      void abort(agentId, { stop: false })
         .then((r) => {
           if (r.ok) return;
           for (const { m, prev } of stamped) {
@@ -8917,11 +8931,10 @@ export function createAgentManager(deps: ManagerDeps) {
       // remains responsible for the distinct error semantics each path needs.
       if (
         requeueSwappedSend(agentId, err, {
+          sender: userSender,
           text,
           native: nativeCommand,
           attachments,
-          username,
-          device,
           ask,
         })
       )
@@ -9197,7 +9210,13 @@ export function createAgentManager(deps: ManagerDeps) {
     return failed ? "failed" : "denied";
   }
 
-  async function abort(agentId: string): Promise<AbortResult> {
+  // `stop: false`: the turn is cut to deliver something else (Send-now) or to
+  // move the agent, so a direct send the backend has not taken yet goes back
+  // in the queue. After a Stop it stays unsent.
+  async function abort(
+    agentId: string,
+    { stop = true }: { stop?: boolean } = {},
+  ): Promise<AbortResult> {
     const managed = agents.get(agentId);
     if (!managed)
       return {
@@ -9213,14 +9232,13 @@ export function createAgentManager(deps: ManagerDeps) {
     // tells runAgentTurn to bail before session.send if it hasn't run yet.
     // For the post-send path the existing pendingTurn rejection (below) is
     // still the cancellation mechanism; the token bump is harmless there.
-    managed.sessionManager.turnCancelToken++;
-    // Stamp this bump as user-initiated so a flush turn it cancels stays
+    //
+    // The bump is stamped as abort()'s own so a flush turn it cancels stays
     // quiet (see the SessionSwappedError handler in flushQueue). Must be
     // stamped HERE, not with `aborting = true` below: in the pre-send
     // window pendingTurn is null and abort() returns early, so `aborting`
     // never covers exactly the case where the stamp matters most.
-    managed.sessionManager.abortCancelToken =
-      managed.sessionManager.turnCancelToken;
+    managed.sessionManager.cancelForAbort(stop);
     // A member's /handoff that waits for this turn does not happen: the
     // member wants attention. Before any await, so the stopped turn's end
     // does not start the brief. A setting handoff that waits fails instead.
@@ -10322,11 +10340,11 @@ export function createAgentManager(deps: ManagerDeps) {
     addLogEntry(agentId, "system", msgN("systemEntries.queueCarried", count));
   }
 
-  // A direct send (member message, skill, edit) that a session swap cut
-  // before the backend took it goes back in the queue, and the post-swap flush
-  // (or enqueue's own idle flush) delivers it to the next session. Returns
-  // whether `err` was that case. A swap that rewrote the chat ("carry") left
-  // no entry for it, so the delivery writes one.
+  // A direct send (member message, skill, edit) whose session ended or
+  // changed before the backend took it goes back in the queue, and the
+  // post-swap flush (or enqueue's own idle flush) delivers it to the next
+  // session. Returns whether `err` was that case. When the chat was emptied
+  // meanwhile, the delivery writes its entry.
   function requeueSwappedSend(
     agentId: string,
     err: unknown,
@@ -10334,7 +10352,7 @@ export function createAgentManager(deps: ManagerDeps) {
   ): boolean {
     if (!(err instanceof SwappedBeforeSendError)) return false;
     if (!agents.has(agentId)) return true;
-    requeueDirectSend(agentId, send, { echoed: err.reason !== "carry" });
+    requeueDirectSend(agentId, send, { echoed: err.chatKept });
     return true;
   }
 
@@ -11253,7 +11271,7 @@ export function createAgentManager(deps: ManagerDeps) {
       await managed.sessionManager.replaceWith(
         managed,
         isFreshSession ? null : newSessionId,
-        undefined,
+        "carry",
         {
           adopt: true,
           after: () => {

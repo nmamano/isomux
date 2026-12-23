@@ -150,29 +150,44 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
   // Snapshot the cancel token immediately after beginTurn. Built-in notice
   // assembly can await a context sample before pendingTurn is installed.
   const cancelTokenAtEntry = managed.sessionManager.turnCancelToken;
+  const contextGenAtEntry = managed.contextGen;
+  // The error of a cancel before the backend took the message, or null when
+  // nothing cancelled this turn. After a Stop it is a plain swap: the message
+  // stays unsent. After any other cancel the caller keeps the message for the
+  // next session. A conversation change ("carry") empties the chat, maybe
+  // only after this; a dropped conversation has emptied it already.
+  const cancelError = (message: string): SessionSwappedError | null => {
+    const cancel = managed.sessionManager.cancelSince(cancelTokenAtEntry);
+    if (!cancel) return null;
+    if (cancel.stopped) return new SessionSwappedError(message, cancel.reason);
+    return new SwappedBeforeSendError(
+      message,
+      cancel.reason,
+      cancel.reason !== "carry" && managed.contextGen === contextGenAtEntry,
+    );
+  };
   const checkCancelled = () => {
-    if (managed.sessionManager.turnCancelToken !== cancelTokenAtEntry) {
-      throw new SessionSwappedError("Turn cancelled before send.");
-    }
+    const cancelled = cancelError("Turn cancelled before send.");
+    if (cancelled) throw cancelled;
   };
 
-  // Member usage cap. The session and the account it bills are captured with
-  // the token above, before the await, so a Stop or swap during the provider
-  // read fails the recheck instead of passing on the replacement session.
-  const sessionAtEntry = managed.sessionManager.session;
+  // Member usage cap. The account it bills is captured with the token above,
+  // before the await, so a Stop or swap during the provider read fails the
+  // recheck instead of passing on the replacement session.
   // The context notice waits for an in-flight sample until this deadline,
   // taken before the admission so the wait runs during it.
   const sampleDeadline =
     opts.contextSampleDeadline ?? Date.now() + deps.contextNoticeSampleWaitMs;
   let usageHeadsUp: { dayStartMs: number } | undefined;
-  if (opts.usageCapped && sessionAtEntry && memberUsageCap().isEnabled()) {
+  if (
+    opts.usageCapped &&
+    managed.sessionManager.session &&
+    memberUsageCap().isEnabled()
+  ) {
     const admission = await memberUsageCap().admit(
       managed.billingAccount ?? null,
     );
     checkCancelled();
-    if (managed.sessionManager.session !== sessionAtEntry) {
-      throw new SessionSwappedError("Session replaced before send.");
-    }
     if (admission.kind === "refused") {
       throw new UsageCapError(admission.retryAtMs);
     }
@@ -420,17 +435,15 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
         // Already-rejected deferred - fine.
       }
     }
-    // SessionSwappedError = user-initiated swap (abort, /resume, /model,
-    // /effort, /clear, editMessage fork install) OR a pre-send cancel
-    // detected by checkCancelled above.
+    // SessionSwappedError = a swap (abort, /resume, /model, /effort, /clear,
+    // editMessage fork install) after the backend took the message. A cancel
+    // before the send was thrown by checkCancelled above.
     //
     // A swap while session.send waits closes the session it sends to, and
     // the send then throws its own error (Codex: "session is closed" while a
     // woken session still boots, task 8c15e93e). The swap already rejected
-    // this turn: throw a swap error that also says the backend never took the
-    // message, so the caller keeps it for the next session instead of putting
-    // the agent in error. A member's Stop stays a plain swap: the member
-    // asked for the turn to end.
+    // this turn: throw what a cancel before the send throws, instead of
+    // putting the agent in error.
     if (
       !(err instanceof SessionSwappedError) &&
       ownPending &&
@@ -441,13 +454,8 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
         () => undefined,
         (e: unknown) => e,
       );
-      const sm = managed.sessionManager;
-      const userStop =
-        sm.aborting || sm.turnCancelToken === sm.abortCancelToken;
       if (settled instanceof SessionSwappedError)
-        thrown = userStop
-          ? settled
-          : new SwappedBeforeSendError(settled.message, settled.reason);
+        thrown = cancelError(settled.message) ?? settled;
     }
   }
 

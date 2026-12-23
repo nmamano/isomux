@@ -461,3 +461,20 @@ touched files.
   15s drain-timeout path the .jsonl overlap risk between the wedged old
   subprocess and its replacement is accepted and documented (permanent wedge
   is worse than a rare corrupted resume).
+
+## Task 694ad993 - a direct send cut before the engine takes it
+
+A direct send (message, command, edited message) waits in `runAgentTurn`
+before its send, for the member usage cap or a context sample. When the session
+ends or changes in that wait, or while `send()` itself waits,
+`SessionManager.cancelSince` says what cancelled it:
+
+- A Stop since the turn began: `SessionSwappedError`. The message stays unsent,
+  also when another cancel follows the Stop. Send-now and a move call `abort()`
+  too, but are not a Stop.
+- Any other cancel: `SwappedBeforeSendError`. The caller queues the message
+  again (`requeueSwappedSend`), and the next flush sends it. From then on it is
+  a normal queued item.
+
+The chat shows the message once: `echoed` marks an item the chat already shows,
+and every path that empties the chat clears the mark or never sets it.
