@@ -24,6 +24,9 @@ const RELEASE_SH = new URL("./release.sh", import.meta.url).pathname;
 const UPDATE_CHECKER = new URL("../server/update-checker.ts", import.meta.url)
   .pathname;
 
+// The title the workflow gives a release-set run (checked below).
+const SMOKE_TITLE = "Install smoke (release set)";
+
 let base: string;
 let repo: string;
 
@@ -98,15 +101,26 @@ fi
 if [[ $1 == api ]]; then
   jqexpr=""
   while (($#)); do [[ $1 == --jq ]] && jqexpr=$2; shift; done
+  run() { # FILE NUMBER CONCLUSION [TITLE] [EVENT]
+    printf '{"path":".github/workflows/%s","run_number":%s,"status":"completed","conclusion":"%s","display_title":"%s","event":"%s"}\n' "$1" "$2" "$3" "\${4:-}" "\${5:-push}"
+  }
+  build=$(run build.yml 1 success)
+  smoke=$(run install-smoke.yml 1 success "${SMOKE_TITLE}")
+  rig=$(run member-rig.yml 1 success "Member rig" schedule)
   case \${GH_STUB_MODE:-green} in
-    green|release-fail) body='{"workflow_runs":[{"run_number":1,"status":"completed","conclusion":"success","path":".github/workflows/build.yml"},{"run_number":1,"status":"completed","conclusion":"success","display_title":"Install smoke (release set)","path":".github/workflows/install-smoke.yml"}]}' ;;
-    unrelated) body='{"workflow_runs":[{"run_number":1,"status":"completed","conclusion":"success","path":".github/workflows/other.yml"}]}' ;;
-    failed) body='{"workflow_runs":[{"run_number":2,"status":"completed","conclusion":"failure","path":".github/workflows/build.yml"}]}' ;;
-    smoke-missing) body='{"workflow_runs":[{"run_number":1,"status":"completed","conclusion":"success","path":".github/workflows/build.yml"}]}' ;;
-    smoke-scheduled) body='{"workflow_runs":[{"run_number":1,"status":"completed","conclusion":"success","path":".github/workflows/build.yml"},{"run_number":4,"status":"completed","conclusion":"success","event":"schedule","display_title":"Install smoke (weekly set)","path":".github/workflows/install-smoke.yml"}]}' ;;
-    smoke-weekly-dispatched) body='{"workflow_runs":[{"run_number":1,"status":"completed","conclusion":"success","path":".github/workflows/build.yml"},{"run_number":5,"status":"completed","conclusion":"failure","event":"workflow_dispatch","display_title":"Install smoke (weekly set)","path":".github/workflows/install-smoke.yml"}]}' ;;
-    smoke-failed) body='{"workflow_runs":[{"run_number":1,"status":"completed","conclusion":"success","path":".github/workflows/build.yml"},{"run_number":3,"status":"completed","conclusion":"failure","display_title":"Install smoke (release set)","path":".github/workflows/install-smoke.yml"},{"run_number":2,"status":"completed","conclusion":"success","display_title":"Install smoke (release set)","path":".github/workflows/install-smoke.yml"}]}' ;;
+    green|release-fail) ;;
+    unrelated) build=$(run other.yml 1 success) smoke="" rig="" ;;
+    failed) build=$(run build.yml 2 failure) ;;
+    smoke-missing) smoke="" ;;
+    smoke-scheduled) smoke=$(run install-smoke.yml 4 success "Install smoke (weekly set)" schedule) ;;
+    smoke-weekly-dispatched) smoke=$(run install-smoke.yml 5 failure "Install smoke (weekly set)" workflow_dispatch) ;;
+    smoke-failed) smoke=$(run install-smoke.yml 3 failure "${SMOKE_TITLE}"; run install-smoke.yml 2 success "${SMOKE_TITLE}") ;;
+    rig-missing) rig="" ;;
+    rig-failed) rig=$(run member-rig.yml 3 failure "Member rig" workflow_dispatch; run member-rig.yml 2 success "Member rig" schedule) ;;
+    both-missing) smoke="" rig="" ;;
+    smoke-missing-rig-failed) smoke="" rig=$(run member-rig.yml 1 failure "Member rig" schedule) ;;
   esac
+  body=$(jq -sc '{workflow_runs: .}' <<<"$build$smoke$rig")
   if [[ -n $jqexpr ]]; then jq -c "$jqexpr" <<<"$body"; else printf '%s' "$body"; fi
   exit 0
 fi
@@ -131,6 +145,15 @@ function runWithCiStub(
 
 const SMOKE_DISPATCH =
   "workflow run install-smoke.yml --repo fake/fake --ref main";
+const RIG_DISPATCH = "workflow run member-rig.yml --repo fake/fake --ref main";
+
+// The runs release.sh started, in order.
+function dispatches(ghLog: string): string[] {
+  return readFileSync(ghLog, "utf8")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith("workflow run "));
+}
 
 afterEach(() => {
   rmSync(base, { recursive: true, force: true });
@@ -236,17 +259,14 @@ describe("release.sh", () => {
     expect(sh(base, "git -C origin.git tag -l")).toBe("");
   });
 
-  it("smoke gate: the title suffix it counts is the one the workflow gives a release-set run", () => {
+  it("smoke gate: the release-set title it counts is the one the workflow gives", () => {
     const workflow = readFileSync(
       join(import.meta.dir, "../.github/workflows/install-smoke.yml"),
       "utf8",
     );
     const runName = workflow.match(/^run-name: >-\n {2}(.+)$/m)?.[1];
-    expect(runName).toContain("Install smoke (${{");
-    expect(runName).toContain("'release set' }})");
-    expect(readFileSync(RELEASE_SH, "utf8")).toContain(
-      'latest_run .github/workflows/install-smoke.yml "(release set)"',
-    );
+    const otherwise = runName?.match(/\|\| '([^']+)' \}\}/)?.[1];
+    expect(runName?.replace(/\$\{\{.*\}\}/, otherwise ?? "")).toBe(SMOKE_TITLE);
   });
 
   it("smoke gate: a red weekly set started by hand does not count either", () => {
@@ -265,16 +285,54 @@ describe("release.sh", () => {
     expect(sh(base, "git -C origin.git tag -l")).toBe("");
   });
 
-  it("smoke gate: a commit behind the tip of main is not dispatched", () => {
-    writeFileSync(join(repo, "f.txt"), "two\n");
-    sh(repo, "git add . && git commit -qm two && git push -q origin main");
-    sh(repo, "git checkout -q --detach HEAD~1");
+  it("rig gate: a commit with no Member rig run starts one and is not tagged", () => {
     const log = join(base, "gh.log");
-    const r = runWithCiStub("smoke-missing", [], log);
+    const r = runWithCiStub("rig-missing", [], log);
     expect(r.code).not.toBe(0);
-    expect(readFileSync(log, "utf8")).not.toContain("workflow run");
+    expect(dispatches(log)).toEqual([RIG_DISPATCH]);
     expect(sh(base, "git -C origin.git tag -l")).toBe("");
   });
+
+  it("rig gate: the latest Member rig run decides, and a red one refuses", () => {
+    const log = join(base, "gh.log");
+    const r = runWithCiStub("rig-failed", [], log);
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain("completed/failure");
+    expect(dispatches(log)).toEqual([]);
+    expect(sh(base, "git -C origin.git tag -l")).toBe("");
+  });
+
+  it("starts both missing runs in one call, so the release waits once", () => {
+    const log = join(base, "gh.log");
+    const r = runWithCiStub("both-missing", [], log);
+    expect(r.code).not.toBe(0);
+    expect(dispatches(log)).toEqual([SMOKE_DISPATCH, RIG_DISPATCH]);
+    expect(sh(base, "git -C origin.git tag -l")).toBe("");
+  });
+
+  it("says which run it started when a later gate refuses", () => {
+    const log = join(base, "gh.log");
+    const r = runWithCiStub("smoke-missing-rig-failed", [], log);
+    expect(r.code).not.toBe(0);
+    expect(dispatches(log)).toEqual([SMOKE_DISPATCH]);
+    expect(r.out).toContain("completed/failure");
+    expect(r.out).toContain("/actions/workflows/install-smoke.yml");
+  });
+
+  it.each(["smoke-missing", "rig-missing"])(
+    "%s: a commit behind the tip of main is not dispatched",
+    (mode) => {
+      writeFileSync(join(repo, "f.txt"), "two\n");
+      sh(repo, "git add . && git commit -qm two && git push -q origin main");
+      sh(repo, "git checkout -q --detach HEAD~1");
+      const log = join(base, "gh.log");
+      const r = runWithCiStub(mode, [], log);
+      expect(r.code).not.toBe(0);
+      expect(r.out).toContain("only the tip of main");
+      expect(dispatches(log)).toEqual([]);
+      expect(sh(base, "git -C origin.git tag -l")).toBe("");
+    },
+  );
 
   it("--security creates the release with the exact machine-readable marker", () => {
     const log = join(base, "gh.log");

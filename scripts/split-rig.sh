@@ -207,9 +207,15 @@ write_stubs() {
   local dir=$1
   cat > "$dir/install.ts" <<'EOF'
 // Copy each stub over the binary the office would start.
-import { chmodSync, copyFileSync } from "fs";
+import { chmodSync, copyFileSync, readFileSync, writeFileSync } from "fs";
 import { CLAUDE_NATIVE_BIN, resolveCodexLauncherPath } from "/opt/isomux/server/engine-binaries.ts";
-import { resolveOpenCodeBinary } from "/opt/isomux/server/backends/opencode/runtime.ts";
+import { OPENCODE_CLI_VERSION, resolveOpenCodeBinary } from "/opt/isomux/server/backends/opencode/runtime.ts";
+
+const opencodeStub = "/opt/split-rig/stubs/opencode";
+writeFileSync(
+  opencodeStub,
+  readFileSync(opencodeStub, "utf8").replace("__OPENCODE_CLI_VERSION__", OPENCODE_CLI_VERSION),
+);
 
 for (const [stub, target] of [
   ["claude", CLAUDE_NATIVE_BIN],
@@ -553,23 +559,35 @@ for await (const chunk of Bun.stdin.stream()) {
 EOF
   cat > "$dir/opencode" <<'EOF'
 #!/usr/bin/env bun
-// Rig stub for `opencode serve`. On a prompt it starts a child process that
-// sends one office request through the authority socket named in the system
-// prompt, and reports the answer as the assistant's text.
+// Rig stub for `opencode2 serve`: the routes of the OpenCode 2 API that a
+// turn of the office uses, with the shapes of
+// server/backends/opencode/fake-opencode-v2.ts. On a prompt it starts a child
+// process that sends one office request through the authority socket named in
+// the instructions, and reports the answer as the assistant's text. Sessions
+// live in memory. A route it does not know answers 404 with a line on stderr.
 const args = process.argv.slice(2);
 const port = Number(args[args.indexOf("--port") + 1]);
+// install.ts writes the pinned version here: the office accepts no other.
+const VERSION = "__OPENCODE_CLI_VERSION__";
+const AUTH = `Basic ${btoa(`opencode:${process.env.OPENCODE_SERVER_PASSWORD}`)}`;
 const SERVER_ONLY = ["SPLIT_RIG_SERVER_SENTINEL", "ISOMUX_HOME", "ISOMUX_AGENT_RUNNER"];
+const config = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT ?? "{}");
+// session id -> { agent, directory, instructions }
+const sessions = new Map();
+const mcp = new Set();
 const streams = new Set();
 const encoder = new TextEncoder();
-const emit = (type, properties) => {
-  const frame = encoder.encode(`data: ${JSON.stringify({ type, properties })}\n\n`);
+const emit = (type, data) => {
+  const frame = encoder.encode(
+    `data: ${JSON.stringify({ id: `evt_${crypto.randomUUID()}`, created: Date.now(), type, data })}\n\n`,
+  );
   for (const controller of streams) controller.enqueue(frame);
 };
 
-async function authorityCall(system) {
-  const socket = /--unix-socket (\S+)/.exec(system)?.[1];
-  const handle = /X-Isomux-Turn: ([^"\s]+)/.exec(system)?.[1];
-  if (!socket || !handle) return { error: "no authority binding in the prompt" };
+async function authorityCall(instructions) {
+  const socket = /--unix-socket (\S+)/.exec(instructions)?.[1];
+  const handle = /X-Isomux-Turn: ([^"\s]+)/.exec(instructions)?.[1];
+  if (!socket || !handle) return { error: "no authority binding in the instructions" };
   // A child of this process, as an OpenCode tool call would be.
   const child = Bun.spawn(
     ["curl", "-s", "--max-time", "20", "-o", "/dev/null", "-w", "%{http_code}", "--unix-socket", socket,
@@ -580,34 +598,174 @@ async function authorityCall(system) {
   return { socket, status, pid: child.pid };
 }
 
-async function prompt(sessionID, body) {
+async function run(sessionID, inboxID) {
+  const session = sessions.get(sessionID);
+  emit("session.execution.started", { sessionID });
+  emit("session.inbox.delivered", { sessionID, inboxID });
   const uid = Bun.spawnSync(["id", "-u"]).stdout.toString().trim();
-  const authority = await authorityCall(body.system ?? "");
+  const authority = await authorityCall(session.instructions);
   const text = `RIG_REPORT ${JSON.stringify({
     backend: "opencode",
     uid,
+    home: process.env.HOME,
+    cwd: session.directory,
     servePid: process.pid,
     serverEnv: SERVER_ONLY.filter((name) => name in process.env),
     authority,
   })}`;
-  const messageID = `msg_${crypto.randomUUID()}`;
-  emit("message.updated", { sessionID, info: { id: messageID, role: "assistant", sessionID } });
-  emit("message.part.updated", {
-    sessionID,
-    part: { type: "text", id: `prt_${crypto.randomUUID()}`, messageID, sessionID, text },
+  const assistantMessageID = `msg_${crypto.randomUUID()}`;
+  const step = { sessionID, assistantMessageID };
+  emit("session.step.started", {
+    ...step,
+    agent: session.agent,
+    model: { id: "stub", providerID: "rig", variant: "default" },
+    started: Date.now(),
   });
-  emit("message.part.updated", {
-    sessionID,
-    part: {
-      type: "step-finish",
-      id: `prt_${crypto.randomUUID()}`,
-      messageID,
-      sessionID,
-      tokens: { input: 1, output: 1, reasoning: 0, total: 2, cache: { read: 0, write: 0 } },
-      cost: 0,
-    },
+  emit("session.text.started", { ...step, ordinal: 0 });
+  emit("session.text.delta", { ...step, ordinal: 0, delta: text });
+  emit("session.text.ended", { ...step, ordinal: 0, text });
+  emit("session.step.ended", {
+    ...step,
+    finish: "stop",
+    rawFinish: "stop",
+    cost: 0,
+    tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
+    files: [],
   });
-  emit("session.idle", { sessionID });
+  emit("session.execution.succeeded", { sessionID });
+}
+
+const pluginRow = (id, source) => ({
+  id,
+  source,
+  features: { server: true },
+  state: { status: "active" },
+});
+
+function events() {
+  let own;
+  return new Response(
+    new ReadableStream({
+      start(controller) {
+        own = controller;
+        streams.add(controller);
+        // As OpenCode does: the first event sends the headers.
+        controller.enqueue(
+          encoder.encode(`data: ${JSON.stringify({ id: "evt_connected", type: "server.connected", data: {} })}\n\n`),
+        );
+      },
+      cancel() {
+        streams.delete(own);
+      },
+    }),
+    { headers: { "content-type": "text/event-stream" } },
+  );
+}
+
+const none = () => new Response(null, { status: 204 });
+
+// The answer for a session's own route, or undefined for one it lacks.
+function sessionRoute(method, id, rest, body) {
+  const session = sessions.get(id);
+  if (!session) return Response.json({ _tag: "SessionNotFoundError" }, { status: 404 });
+  switch (`${method} ${rest}`) {
+    case "GET ":
+      return Response.json({
+        data: { id, agent: session.agent, time: { created: 1, updated: 1 }, location: { directory: session.directory } },
+      });
+    case "PATCH ":
+    case "PUT environment":
+    case "POST model":
+      return none();
+    case "POST agent":
+      session.agent = body.agent;
+      return none();
+    case "GET message":
+      return Response.json({ data: [], cursor: {} });
+    case "GET inbox":
+    case "GET permission":
+      return Response.json({ data: [] });
+    case "POST interrupt":
+      return Response.json({ interrupted: true });
+    case "POST prompt": {
+      const inboxID = body.id;
+      const delivery = body.delivery ?? "steer";
+      emit("session.inbox.enqueued", {
+        sessionID: id,
+        inboxID,
+        item: { type: "user", payload: { text: body.text }, delivery },
+      });
+      setTimeout(() => void run(id, inboxID), 50);
+      return Response.json({
+        data: { id: inboxID, sessionID: id, time: { created: 1 }, type: "user", payload: { text: body.text }, delivery },
+      });
+    }
+  }
+}
+
+function route(method, url, body) {
+  const path = url.pathname;
+  const directory = url.searchParams.get("location[directory]");
+  const list = (data) => Response.json({ location: { directory }, data });
+  switch (`${method} ${path}`) {
+    case "GET /api/info":
+      return Response.json({ version: VERSION, pid: process.pid, urls: [`http://127.0.0.1:${port}`] });
+    case "GET /api/experimental/migration/v1":
+      return Response.json({ status: "completed" });
+    case "GET /api/event":
+      return events();
+    case "GET /api/model":
+      return list([
+        { id: "stub", modelID: "stub", providerID: "rig", name: "Stub", variants: [], cost: [], status: "active", enabled: true, limit: { context: 1000 } },
+      ]);
+    case "GET /api/provider":
+      return list([{ id: "rig", name: "Rig", activation: "enabled" }]);
+    case "GET /api/plugin":
+      return list([
+        pluginRow("opencode.agent", { type: "builtin" }),
+        // The one plugin the office's own layer names is its safety plugin.
+        ...(config.plugins ?? []).map((dir) => pluginRow("isomux.safety", { type: "local", path: dir })),
+      ]);
+    // A bare array: this route has no location wrapper.
+    case "GET /api/config":
+      return Response.json([
+        { type: "document", path: process.env.OPENCODE_CONFIG, info: config },
+        { type: "document", info: config },
+      ]);
+    case "GET /api/mcp":
+      return list([...mcp].map((name) => ({ name, status: { status: "connected" } })));
+    case "GET /api/permission/request":
+    case "GET /api/shell":
+    case "GET /api/experimental/job":
+      return list([]);
+    case "GET /api/session/active":
+      return Response.json({ data: {} });
+    case "POST /api/session": {
+      const id = `ses_${crypto.randomUUID().replaceAll("-", "")}`;
+      const session = { agent: body.agent ?? "build", directory: body.location?.directory, instructions: "" };
+      sessions.set(id, session);
+      return Response.json({
+        data: { id, agent: session.agent, time: { created: 1, updated: 1 }, location: { directory: session.directory } },
+      });
+    }
+  }
+  const server = /^\/api\/experimental\/mcp\/([^/]+)$/.exec(path);
+  if (server && method === "PUT") {
+    mcp.add(decodeURIComponent(server[1]));
+    return none();
+  }
+  if (server && method === "DELETE") {
+    mcp.delete(decodeURIComponent(server[1]));
+    return none();
+  }
+  const instructions = /^\/api\/experimental\/session\/([^/]+)\/instructions\/entries\/[^/]+$/.exec(path);
+  if (instructions && method === "PUT") {
+    const session = sessions.get(decodeURIComponent(instructions[1]));
+    if (session) session.instructions = String(body.value);
+    return none();
+  }
+  const own = /^\/api\/session\/([^/]+)(?:\/([^/]+))?$/.exec(path);
+  return own ? sessionRoute(method, decodeURIComponent(own[1]), own[2] ?? "", body) : undefined;
 }
 
 Bun.serve({
@@ -615,44 +773,13 @@ Bun.serve({
   port,
   idleTimeout: 0,
   async fetch(request) {
+    if (request.headers.get("authorization") !== AUTH) return new Response(null, { status: 401 });
+    const text = await request.text();
     const url = new URL(request.url);
-    const path = url.pathname;
-    if (path === "/global/health") return Response.json({ healthy: true, version: "1.18.35" });
-    if (path === "/provider")
-      return Response.json({
-        all: [{ id: "rig", name: "Rig", models: { stub: { name: "Stub", limit: { context: 1000 }, variants: {} } } }],
-        connected: ["rig"],
-        default: { rig: "stub" },
-      });
-    if (path === "/event") {
-      let own;
-      return new Response(
-        new ReadableStream({
-          start(controller) {
-            own = controller;
-            streams.add(controller);
-            // As OpenCode does: the first event sends the headers.
-            controller.enqueue(
-              encoder.encode(`data: ${JSON.stringify({ type: "server.connected", properties: {} })}\n\n`),
-            );
-          },
-          cancel() {
-            streams.delete(own);
-          },
-        }),
-        { headers: { "content-type": "text/event-stream" } },
-      );
-    }
-    if (path === "/session" && request.method === "POST")
-      return Response.json({ id: `ses_${crypto.randomUUID().replaceAll("-", "")}`, title: "rig" });
-    const promptMatch = /^\/session\/([^/]+)\/prompt_async$/.exec(path);
-    if (promptMatch) {
-      const body = await request.json();
-      setTimeout(() => void prompt(decodeURIComponent(promptMatch[1]), body), 50);
-      return new Response(null, { status: 204 });
-    }
-    if (/^\/session\/[^/]+\/message$/.test(path)) return Response.json([]);
-    return Response.json({});
+    const answer = route(request.method, url, text ? JSON.parse(text) : {});
+    if (answer) return answer;
+    console.error(`rig stub: no route ${request.method} ${url.pathname}`);
+    return Response.json({ _tag: "NotFound" }, { status: 404 });
   },
 });
 EOF

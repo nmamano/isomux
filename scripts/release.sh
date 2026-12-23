@@ -22,11 +22,15 @@
 # Build workflow (.github/workflows/build.yml) completed green for HEAD - 
 # specifically that workflow, so an unrelated green check can never stand in
 # for CI; the Install smoke workflow (.github/workflows/install-smoke.yml)
-# completed green for HEAD, started here when it has no run yet; tag free both
-# locally and on origin. A Bun pin change needs no gate: updaters install the
-# release's pinned Bun beside the old one and roll back to it.
+# completed green for HEAD; the Member rig workflow
+# (.github/workflows/member-rig.yml) completed green for HEAD, each started
+# here when it has no run yet; tag free both locally and on origin. Only the
+# tip of main can be started, and the Member rig has no push trigger, so an
+# older commit can be tagged only if it got a rig run as the tip. A Bun pin
+# change needs no gate: updaters install the release's pinned Bun beside the
+# old one and roll back to it.
 #
-# RELEASE_SKIP_CI=1 skips both workflow gates AND the GitHub Release step so the
+# RELEASE_SKIP_CI=1 skips the workflow gates AND the GitHub Release step so the
 # script can run against a local bare origin (sandbox testing). Never set it
 # for a real release. RELEASE_GH_REPO=owner/repo overrides the origin-URL
 # GitHub detection (SSH-alias remotes, testing with a stubbed gh).
@@ -169,22 +173,37 @@ else
   [[ $latest != none ]] || die "no Build workflow run (.github/workflows/build.yml) found for $HEAD_SHA; has CI started?"
   [[ $latest == "completed/success" ]] || die "the Build workflow for $HEAD_SHA is not green: $latest"
   log "CI green for $HEAD_SHA (Build workflow completed/success)"
-  # The clean-install smoke run installs this commit along each hosting path.
-  # It is not part of regular CI, so the first release attempt on a commit
-  # starts it. A dispatch runs the tip of main, so only the tip can be started
-  # from here. Only release-set runs count (the workflow's run-name says the
-  # set): the weekly set, scheduled or started by hand, adds a check on an
-  # outside service, and a red there must not hold a release.
-  latest=$(latest_run .github/workflows/install-smoke.yml "(release set)")
-  if [[ $latest == none ]]; then
-    [[ $HEAD_SHA == $(git rev-parse origin/main) ]] ||
-      die "no Install smoke run (.github/workflows/install-smoke.yml) for $HEAD_SHA, and only the tip of main can be dispatched"
-    gh workflow run install-smoke.yml --repo "$OWNER_REPO" --ref main ||
-      die "no Install smoke run for $HEAD_SHA, and starting one failed"
-    die "no Install smoke run for $HEAD_SHA; started one. Re-run this script when it is green: https://github.com/$OWNER_REPO/actions/workflows/install-smoke.yml"
+  # Two slower runs are not part of regular CI: the clean-install smoke run
+  # installs this commit along each hosting path, and the member rig runs its
+  # members' agents as their own OS users. The first release attempt on a
+  # commit starts each one that has no run yet, all in one go. A dispatch runs
+  # the tip of main, so only the tip can be started from here. Only release-set
+  # smoke runs count (the workflow's run-name says the set): the weekly set,
+  # scheduled or started by hand, adds a check on an outside service, and a red
+  # there must not hold a release.
+  started=()
+  # gate_run NAME FILE [TITLE_SUFFIX]: refuse unless the newest run of FILE for
+  # HEAD is green; start one, and go on to the next gate, when there is none.
+  gate_run() {
+    local name=$1 file=$2 latest
+    latest=$(latest_run ".github/workflows/$file" "${3:-}")
+    if [[ $latest == none ]]; then
+      [[ $HEAD_SHA == $(git rev-parse origin/main) ]] ||
+        die "no $name run (.github/workflows/$file) for $HEAD_SHA, and only the tip of main can be dispatched"
+      gh workflow run "$file" --repo "$OWNER_REPO" --ref main ||
+        die "no $name run for $HEAD_SHA, and starting one failed"
+      log "started $name: https://github.com/$OWNER_REPO/actions/workflows/$file"
+      started+=("$name")
+      return
+    fi
+    [[ $latest == "completed/success" ]] || die "the $name workflow for $HEAD_SHA is not green: $latest"
+    log "$name green for $HEAD_SHA (completed/success)"
+  }
+  gate_run "Install smoke" install-smoke.yml "(release set)"
+  gate_run "Member rig" member-rig.yml
+  if ((${#started[@]})); then
+    die "$HEAD_SHA had no run of: $(printf '%s; ' "${started[@]}")re-run this script when the started runs are green"
   fi
-  [[ $latest == "completed/success" ]] || die "the Install smoke workflow for $HEAD_SHA is not green: $latest"
-  log "install smoke green for $HEAD_SHA (Install smoke workflow completed/success)"
 fi
 
 git tag -a "$TAG" -m "Isomux $TAG"

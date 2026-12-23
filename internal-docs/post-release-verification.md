@@ -65,7 +65,9 @@ run for the commit (`scripts/install-smoke`, see
 container image and a local Kubernetes cluster, each fresh, then the claim, a
 terminal and the signed-out Claude and Codex notices. It runs no real VPS,
 DNS, TLS certificate, provider sign-in or update, and checks the free
-OpenCode agent only weekly, so this playbook still runs in full.
+OpenCode agent only weekly, so this playbook still runs in full. It also
+required a green Member rig run: members with their own OS user in the
+container image, with stub engines.
 
 ## Stage A - fresh install on a clean box
 

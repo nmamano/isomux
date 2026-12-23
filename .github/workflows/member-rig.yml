@@ -1,0 +1,74 @@
+name: Member rig
+
+# The member OS users in the real container image (scripts/split-rig.sh,
+# member mode): the office runs as one user, its members' agents as their own
+# users, and stub engines stand in for Claude, Codex and OpenCode, so the run
+# needs no credentials. Slower than the Build workflow and kept apart from it.
+# scripts/release.sh requires a green run for the commit it tags and starts
+# one when there is none.
+on:
+  schedule:
+    # Every day, 08:23 UTC.
+    - cron: "23 8 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rig:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build the rig image
+        run: bash scripts/split-rig.sh build-member isomux-member-rig HEAD
+
+      # The file skips every case without ISOMUX_TEST_MEMBER_RIG, and bun then
+      # exits 0: a run with no passed case is no verdict, so it fails too.
+      # Its own limit, below the job's: a job that times out is cancelled, and
+      # the log steps would not run.
+      - name: Run the member cases
+        timeout-minutes: 40
+        env:
+          ISOMUX_TEST_MEMBER_RIG: "1"
+          MEMBER_RIG_TAG: isomux-member-rig
+          # The containers stay, for their logs below.
+          MEMBER_RIG_KEEP: "1"
+          RIG_LOG: ${{ runner.temp }}/member-rig.log
+        run: |
+          set -o pipefail
+          bun test server/test-support/member-rig.integration.test.ts 2>&1 | tee "$RIG_LOG"
+          grep -qE '^ *[1-9][0-9]* pass$' "$RIG_LOG"
+
+      - name: Collect the office logs
+        if: failure()
+        run: |
+          mkdir -p "$RUNNER_TEMP/rig-logs"
+          cp "$RUNNER_TEMP/member-rig.log" "$RUNNER_TEMP/rig-logs/" || true
+          docker ps -a --filter label=isomux.split-rig=1 --format '{{.Names}}' |
+            while read -r name; do
+              docker logs "$name" > "$RUNNER_TEMP/rig-logs/$name.log" 2>&1 || true
+            done
+
+      - name: Keep the logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: member-rig
+          path: ${{ runner.temp }}/rig-logs
+          if-no-files-found: ignore
+          retention-days: 14

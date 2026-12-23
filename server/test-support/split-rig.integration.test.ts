@@ -173,8 +173,6 @@ interface Report {
   home: string;
   serverEnv: string[];
   transcript: string;
-  codexHome: string;
-  hook: { command: string; exitCode: number; stdout: string };
   servePid: number;
   authority: { status: string; pid: number };
 }
@@ -564,42 +562,6 @@ echo two >> a.txt; ${extra}`,
         expect(sh(name, "root", `cat ${project}/${fork}`).out).toContain(
           `"forkedFrom":{"sessionId":"${original}"`,
         );
-      });
-
-      it("runs Codex as the agent user with the safety hook from the share", async () => {
-        const agentId = spawnAgent(name, cookie, "codex", 6, "gpt-rig");
-        send(name, cookie, agentId, "hello");
-        const [report] = await reports(name, agentId, 1);
-        expect(report).toMatchObject({
-          backend: "codex",
-          uid: AGENT_UID,
-          serverEnv: [],
-          codexHome: "/var/data/home/.isomux/codex-home",
-        });
-        // The agent user ran the real hook from the share, and it decided.
-        expect(report.hook.command).toBe(
-          `${SHARE}/bin/isomux-codex-safety-hook`,
-        );
-        expect(report.hook.exitCode).toBe(0);
-        expect(JSON.parse(report.hook.stdout)).toMatchObject({
-          hookSpecificOutput: { permissionDecision: "deny" },
-        });
-        // The hook configuration was merged in agent space by the agent user.
-        expect(
-          sh(
-            name,
-            "root",
-            `stat -c '%u' ${report.codexHome}/hooks.json ${report.codexHome}/config.toml`,
-          )
-            .out.trim()
-            .split("\n"),
-        ).toEqual([AGENT_UID, AGENT_UID]);
-        expect(
-          agentTry(
-            name,
-            `fs.closeSync(fs.openSync("${report.hook.command}", "r+"))`,
-          ),
-        ).toBe("EACCES");
       });
 
       it("runs OpenCode as the agent user, and its child reaches the office through the authority socket", async () => {

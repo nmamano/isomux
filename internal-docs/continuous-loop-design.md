@@ -99,6 +99,8 @@ Isomux Main runs `ci:remote` on Nil's desktop for every merge, about 5 minutes p
 
 The cronjob "Isomux nightly live tests" runs `test:live`, `test:opencode`, `test:systemd` and `test:conformance` on main every night at 03:00 PT, and `formal/nightly.ts`: the drift check and the re-run of the formal models on the desktop (formal/README.md). An environment variable turns these suites on. CI runs only `test:opencode:ci`, the part of `test:opencode` that takes about 30 s.
 
+The GitHub workflow "Member rig" runs the member OS users in the container image on pushed main every night, and `scripts/release.sh` requires it green for the commit it tags. At each tick Isomux Main files a task when its newest run is not green or is older than 36 hours.
+
 ## Restarts
 
 When merged server changes wait to go live, Isomux Main tells the PM. The PM pauses dispatch in the app, restarts once the office is idle, and resumes dispatch. The tick catches any agent the restart stopped short.

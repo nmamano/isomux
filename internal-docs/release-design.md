@@ -104,8 +104,8 @@ adds two manual conditions:
    no scripted check would).
 2. Nil or a delegated agent runs a small `scripts/release.sh` that verifies
    the Build workflow itself is green for the commit (not merely "some
-   check"), that the Install smoke workflow is green for it too (and starts
-   that run when the commit has none), refuses to reuse an existing tag, tags (annotated),
+   check"), that the Install smoke and Member rig workflows are green for it
+   too (and starts each one the commit has no run of), refuses to reuse an existing tag, tags (annotated),
    and pushes the tag. The script prints the path of a timestamped log and
    tees its complete release and pre-push output there.
 
@@ -115,7 +115,8 @@ tag to whatever `origin` is set, so run it only in a scratch clone whose
 GitHub Release, and refuses `--security` and `--notes-file`. To exercise those,
 set `RELEASE_GH_REPO=owner/repo` instead and put a stub `gh` first on `PATH`
 that records its arguments and answers `gh api .../actions/runs` with green
-Build and Install smoke (release set) runs, since the CI gates then run.
+Build, Install smoke (release set) and Member rig runs, since the CI gates
+then run.
 `scripts/release-sh.test.ts` builds this sandbox.
 
 **Bun invariant.** A box runs the Bun its release pins. Each version lives in
@@ -523,7 +524,7 @@ Shipped (the shell-drivable slice):
   `GET /api/version`.
 - Unauth `GET /readyz` with the per-IP limiter (`server/ready-limiter.ts`),
   loopback exempt.
-- `scripts/release.sh` (CI-green gate via check-runs, the install-smoke gate, tag pushed with --no-verify since that gate already covers the tagged commit, tag-reuse refusal,
+- `scripts/release.sh` (CI-green gate via check-runs, the install-smoke and member-rig gates, tag pushed with --no-verify since that gate already covers the tagged commit, tag-reuse refusal,
   annotated CalVer tag, push, GitHub Release with an optional hand-written
   note from `--notes-file`) and `scripts/update.sh`
   (everything above; no state snapshot since 2026-10).
