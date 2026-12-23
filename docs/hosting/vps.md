@@ -8,6 +8,8 @@ access to its DNS settings, and an AI provider account.
 
 1. In your VPS provider's console, create a fresh Ubuntu 24.04 server. Add your
    laptop's SSH public key. Keep the private key on your laptop.
+   Server size: 4 vCPU, 8 GB RAM, 100 GB SSD for a personal office or small
+   team; 8 vCPU, 24 GB RAM, 300 GB SSD for memory-hungry workloads.
 2. Note the server's public IPv4 address. If the provider has a firewall, allow
    inbound TCP ports 80 and 443, and SSH port 22 from your administration device.
 3. In your domain provider's DNS settings, add an A record for `office` pointing
@@ -18,6 +20,8 @@ access to its DNS settings, and an AI provider account.
    connect as that user and run `sudo -i` for the installer.
 
 ## Run the installer
+
+Before you install, run `nslookup office.example.com`. It must show the server IP, or the office does not open.
 
 As root on the server:
 
@@ -90,3 +94,5 @@ Then open `http://localhost:5173`.
 As root: `journalctl -u isomux -n 50 --no-pager`.
 
 <!-- include: backup -->
+
+To copy the backups to your computer, run there: `rsync -aH root@SERVER_IP:/home/isomux/isomux-backups/ isomux-backups/`
