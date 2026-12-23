@@ -13,7 +13,7 @@
 //
 // The extension here is a stand-in on a real socket that keeps its access
 // and answers setAccess as background.ts does (browser-extension/
-// background.test.ts covers the real one). The timeout is covered in
+// background-agent-tabs.test.ts covers the real one). The timeout is covered in
 // server/browser-extension-set-access.test.ts.
 import { afterEach, describe, expect, it } from "bun:test";
 import { startTestServer, type TestServer } from "./harness";

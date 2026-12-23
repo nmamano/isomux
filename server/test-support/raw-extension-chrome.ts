@@ -80,7 +80,7 @@ export async function launchRawExtensionChrome(dir: string) {
 // Pairs the extension with an office by writing its connection record from
 // an extension page. The key is the format background.ts reads since 0.10.0:
 // CONNECTION_PREFIX plus the office origin from officeOf (pinned against the
-// real worker by CONNECTION in browser-extension/background.test.ts). The
+// real worker by CONNECTION in browser-extension/background-fixture.ts). The
 // worker moves the pre-0.10.0 "connection" key only at its start, so a write
 // under that key after the start never connects.
 export async function storeExtensionPairing(

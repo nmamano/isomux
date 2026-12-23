@@ -333,10 +333,10 @@ unchanged.
 
 ### Chrome extension bridge
 
-`server/browser-extension-bridge.test.ts`,
+`server/browser-extension-bridge*.test.ts`,
 `server/browser-extension-transport.test.ts`, and
-`browser-extension/background.test.ts` cover assignment isolation, the public
-Playwright transport, and disconnect races without a browser. The worker test
+`browser-extension/background*.test.ts` cover assignment isolation, the public
+Playwright transport, and disconnect races without a browser. Each worker test file
 builds and executes the extension bundle against a fake Chrome API.
 `bun run build:extension` builds the package; CI builds it through `build:ui`.
 `scripts/build-browser-extension.test.ts` fails when the build differs from
