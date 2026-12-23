@@ -59,12 +59,19 @@ The change: `resolveBearerIdentity` (`server/auth-middleware.ts`) gets
 `onBox`. When it is false, the server ignores agent, cron-run and app tokens,
 as it ignores an invalid token today: the caller gets the plain 401, or the
 cookie path. It logs one line per refusal, without the token. Personal API
-tokens do not change: they are for remote use. `authenticate()` takes `onBox`
-as a required argument, and `server/isomux-office.ts` classifies each request
-once. `/ws` accepts only API tokens, so it does not change. The tokenless
-first-owner claim (`handleClaim`) uses `onBox` in place of
+tokens do not change: they are for remote use. `authenticate()` takes the
+request's source as a required argument, and `server/office-front-door.ts`
+classifies each request once. `/ws` accepts only API tokens, so it does not
+change. The tokenless first-owner claim (`handleClaim`) uses `onBox` in place of
 `requestIsLoopback`. This closes the "claim over a same-host proxy" gap that
 the comment at `handleClaim` calls inherent.
+
+When the caller closed its connection, the peer can have no address
+(`requestIP` gives null). Without a forwarding header, such a request is
+`callerClosed`: it is refused like an off-box one, but the log says that the
+caller closed its connection. That line does not prove that the caller was on
+this machine: a remote caller that closes gets it too. The off-box line means a
+non-loopback peer or a forwarding header.
 
 ## The certificate gate: unproxied requests (task 1fa3c1de, 2026-10-25)
 

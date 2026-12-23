@@ -76,6 +76,7 @@ import { ADMIN_SOCKET_PATH } from "./config.ts";
 import type { EnterpriseOutcome } from "./enterprise-seats.ts";
 import { apiCapabilities } from "./policy/capabilities.ts";
 import { identityFromSession } from "./identity/session.ts";
+import type { RequestSource } from "./proxy-trust.ts";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
@@ -336,8 +337,8 @@ function authPageTitle(officeName: string | null, suffix: string): string {
 // Gating function. Called at the top of every fetch handler.
 //
 // Every caller needs an identity: a bearer token (agent / cron-run / app /
-// personal API) or a session cookie. `onBox` comes from the request's one
-// classification in isomux-office.ts (server/proxy-trust.ts): agent, cron-run
+// personal API) or a session cookie. `source` is the request's one
+// classification in office-front-door.ts (server/proxy-trust.ts): agent, cron-run
 // and app tokens count only on-box. There is no loopback bypass - the last three
 // loopback-trusted prefixes (/tasks, the /cronjobs reads, /backup/status) were
 // retired in favour of their bearer-gated /api equivalents, so a same-box agent
@@ -347,7 +348,7 @@ function authPageTitle(officeName: string | null, suffix: string): string {
 
 export function authenticate(
   req: Request,
-  onBox: boolean,
+  source: Pick<RequestSource, "onBox" | "callerClosed">,
   opts?: { officeName?: string | null },
 ): AuthResult {
   // Origin check runs regardless of the cookie path. A user's browser
@@ -380,10 +381,16 @@ export function authenticate(
   //
   // Off-box, an agent, cron-run or app token is ignored like an invalid one,
   // and the refusal is logged.
-  const bearer = resolveBearerIdentity(req, onBox, logOffBoxToken);
+  const bearer = resolveBearerIdentity(req, source.onBox, (identity) =>
+    logRefusedToken(identity, source.callerClosed),
+  );
   if ("identity" in bearer) {
     return { kind: "ok", identity: bearer.identity };
   }
+  const refusal: BearerRefusal =
+    bearer.refusal.state === "off_box" && source.callerClosed
+      ? { state: "caller_closed" }
+      : bearer.refusal;
   const cookies = readSessionCookies(req);
   const session = validateSession(cookies.selected || null);
   const diagnostic = browserSessionDiagnostic(cookies, session, "http");
@@ -391,17 +398,17 @@ export function authenticate(
   // call explains itself in the log.
   emitBrowserSessionDiagnostic(
     diagnostic && diagnostic.outcome !== "session_matched"
-      ? { ...diagnostic, bearer: bearer.refusal }
+      ? { ...diagnostic, bearer: refusal }
       : diagnostic,
     req,
   );
   if (!session) {
     const missing =
       diagnostic?.outcome === "cookie_absent" &&
-      SENT_NO_BEARER.has(bearer.refusal.state);
+      SENT_NO_BEARER.has(refusal.state);
     return {
       kind: "rejected",
-      response: unauthorized(req, opts?.officeName ?? null, onBox),
+      response: unauthorized(req, opts?.officeName ?? null, source.onBox),
       ...(missing ? { missingCredentials: true as const } : {}),
     };
   }
@@ -526,11 +533,13 @@ function resolveBearerIdentityUncapped(
 }
 
 // One line per refused request, naming the holder and never the token.
-function logOffBoxToken(identity: Identity): void {
+function logRefusedToken(identity: Identity, callerClosed: boolean): void {
   const holder =
     identity.agentId ?? identity.runId ?? identity.appName ?? "unknown";
   console.warn(
-    `[auth] refused an off-box ${identity.scope} token (${holder}); agent, cron-run and app tokens work only from this machine`,
+    callerClosed
+      ? `[auth] refused the ${identity.scope} token (${holder}): the caller closed its connection before the office could check its address`
+      : `[auth] refused an off-box ${identity.scope} token (${holder}); agent, cron-run and app tokens work only from this machine`,
   );
 }
 

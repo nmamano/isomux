@@ -842,6 +842,7 @@ describe("bearer refusal on the HTTP gate", () => {
       "malformed",
       "unknown",
       "off_box",
+      "caller_closed",
     ] as const) {
       const line = fields({ state });
       expect(line).toContain(`bearer=${state}`);
@@ -937,7 +938,7 @@ describe("bearer refusal on the HTTP gate", () => {
           new Request("https://office.example/api/tasks", {
             headers: { Authorization: `Bearer ${agentRaw}` },
           }),
-          false,
+          { onBox: false, callerClosed: false },
         );
       } finally {
         console.warn = warn;
@@ -951,7 +952,7 @@ describe("bearer refusal on the HTTP gate", () => {
       ).toContain("bearer=off_box");
       const missing = authenticate(
         new Request("https://office.example/api/tasks"),
-        true,
+        { onBox: true, callerClosed: false },
       );
       expect(missing.kind === "rejected" && missing.missingCredentials).toBe(
         true,

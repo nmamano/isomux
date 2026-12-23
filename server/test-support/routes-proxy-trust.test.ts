@@ -9,6 +9,9 @@
 //     X-Forwarded-For, Forwarded or X-Real-IP, with one log line that names
 //     the holder and not the token. A personal API token is not affected, and
 //     a valid cookie still passes alongside a refused token.
+//   - A caller that closed its connection before the office read the request
+//     has no address: its machine token is refused, and the log says that and
+//     not "off-box".
 //   - F8: /readyz answers with no identity, before and after the claim,
 //     exempts on-box callers only and, with trustedProxy "same-host", limits
 //     each forwarded client on its own budget.
@@ -23,6 +26,7 @@ import { mintAgentToken, mintRunToken } from "../identity/tokens.ts";
 import { mintApiToken } from "../api-tokens.ts";
 import { getUserByName } from "../users.ts";
 import { _resetReadyLimiterForTests } from "../ready-limiter.ts";
+import { _testResetBrowserSessionDiagnostics } from "../auth.ts";
 
 let server: TestServer | null = null;
 afterEach(async () => {
@@ -36,6 +40,29 @@ const FORWARDING: [string, string][] = [
   ["X-Real-IP", "203.0.113.9"],
 ];
 const FORWARDING_HEADER = { [FORWARDING[0][0]]: FORWARDING[0][1] };
+
+// Connects, writes the whole request and resets the connection.
+const RESET_CLIENT = `
+const { connect } = require("node:net");
+const socket = connect(Number(process.argv[1]), "127.0.0.1", () =>
+  socket.write(process.argv[2], () => socket.resetAndDestroy()),
+);
+socket.on("error", (err) => { console.error(err); process.exit(1); });
+socket.on("close", () => process.exit(0));
+`;
+
+// Runs RESET_CLIENT to its end in another process. spawnSync blocks this
+// process's event loop, so the server reads the request only after the reset.
+function sendAndReset(srv: TestServer, request: string): void {
+  const run = Bun.spawnSync(
+    [process.execPath, "-e", RESET_CLIENT, new URL(srv.baseUrl).port, request],
+    { timeout: 10_000 },
+  );
+  expect({
+    exitCode: run.exitCode,
+    stderr: run.stderr.toString(),
+  }).toEqual({ exitCode: 0, stderr: "" });
+}
 
 function captureWarnings(): { lines: string[]; restore: () => void } {
   const lines: string[] = [];
@@ -142,6 +169,75 @@ describe("F7: agent, cron-run and app tokens work only on-box", () => {
       warnings.restore();
     }
     expect(res.status).toBe(200);
+  });
+});
+
+describe("a caller that closed its connection before the office read the request", () => {
+  it("is refused with a log line that names the holder and does not call the token off-box", async () => {
+    const srv = await startTestServer();
+    server = srv;
+    const token = mintAgentToken("agent-gone-away", null);
+    const createTask = (title: string, extra: Record<string, string> = {}) =>
+      srv.http("/api/tasks", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          ...extra,
+        },
+        body: JSON.stringify({ title }),
+      });
+    // On an open connection the same request works.
+    expect((await createTask("open")).status).toBe(201);
+
+    const body = JSON.stringify({ title: "closed" });
+    const request = [
+      "POST /api/tasks HTTP/1.1",
+      `Host: ${new URL(srv.baseUrl).host}`,
+      `Authorization: Bearer ${token}`,
+      "Content-Type: application/json",
+      `Content-Length: ${body.length}`,
+      "",
+      body,
+    ].join("\r\n");
+
+    const warnings = captureWarnings();
+    const logs: string[] = [];
+    const originalLog = console.log;
+    console.log = (...args: unknown[]) => logs.push(args.join(" "));
+    let closedLines: string[];
+    let closedState: string[];
+    let offBoxLines: string[];
+    try {
+      _testResetBrowserSessionDiagnostics();
+      sendAndReset(srv, request);
+      const deadline = performance.now() + 2_000;
+      while (warnings.lines.length === 0 && performance.now() < deadline)
+        await Bun.sleep(5);
+      closedLines = warnings.lines.splice(0);
+      closedState = logs.flatMap((l) => l.match(/bearer=\w+/g) ?? []);
+      expect((await createTask("proxied", FORWARDING_HEADER)).status).toBe(401);
+      offBoxLines = warnings.lines.splice(0);
+    } finally {
+      warnings.restore();
+      console.log = originalLog;
+    }
+
+    expect(closedLines).toHaveLength(1);
+    expect(closedLines[0]).toContain("agent-gone-away");
+    expect(closedLines[0]).not.toContain(token);
+    expect(closedState).toEqual(["bearer=caller_closed"]);
+    // "off-box" is the word an owner searches the log for: it stays on a real
+    // use from elsewhere, and only there.
+    expect(offBoxLines).toHaveLength(1);
+    expect(offBoxLines[0]).toContain("off-box");
+    expect(closedLines[0]).not.toContain("off-box");
+
+    // The refused requests did nothing.
+    const list = (await (await tasks(srv, token)).json()) as {
+      title: string;
+    }[];
+    expect(list.map((t) => t.title)).toEqual(["open"]);
   });
 });
 

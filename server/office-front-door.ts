@@ -833,7 +833,7 @@ export function createFrontDoor(deps: FrontDoorDeps) {
                 apiMatch &&
                 executorDeps().handlers.has(apiMatch.route.opId)
               ) {
-                const apiAuth = authenticate(req, source().onBox, {
+                const apiAuth = authenticate(req, source(), {
                   officeName,
                 });
                 if (apiAuth.kind !== "ok") {
@@ -922,7 +922,7 @@ export function createFrontDoor(deps: FrontDoorDeps) {
             // agent-built web apps: an SSRF or open-proxy bug in any of them reaches
             // a loopback listener in two hops, and the final socket cannot tell who
             // the original caller was.
-            const auth = authenticate(req, source().onBox, { officeName });
+            const auth = authenticate(req, source(), { officeName });
             if (auth.kind === "rejected") return auth.response;
 
             // App and API tokens stop here. Everything below gates on "is there

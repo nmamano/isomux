@@ -49,6 +49,43 @@ describe("classifyRequest: on-box", () => {
   });
 });
 
+// A closed connection has no peer address (Bun's requestIP gives null). The
+// request stays off-box; this flag only says that the address is what is
+// missing, so the log does not blame another machine (task 938e435d).
+describe("classifyRequest: caller closed", () => {
+  it("is true only for an unknown peer with no forwarding header, in every mode", () => {
+    const closed = (
+      peer: string | null,
+      mode: TrustedProxy,
+      headers: [string, string][] = [],
+    ) => classifyRequest(req(headers), peer, mode).callerClosed;
+    for (const mode of MODES) {
+      expect({ mode, closed: closed(null, mode) }).toEqual({
+        mode,
+        closed: true,
+      });
+      for (const peer of ["127.0.0.1", "::1", "10.0.0.8", "203.0.113.9"]) {
+        expect({ mode, peer, closed: closed(peer, mode) }).toEqual({
+          mode,
+          peer,
+          closed: false,
+        });
+      }
+      // A request with the header is off-box whatever its peer was.
+      for (const name of ["X-Forwarded-For", "Forwarded", "X-Real-IP"]) {
+        for (const value of ["203.0.113.9", ""]) {
+          expect({
+            mode,
+            name,
+            value,
+            closed: closed(null, mode, [[name, value]]),
+          }).toEqual({ mode, name, value, closed: false });
+        }
+      }
+    }
+  });
+});
+
 describe("classifyRequest: client", () => {
   const xff = (value: string) => req([["X-Forwarded-For", value]]);
 

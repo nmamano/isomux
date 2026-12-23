@@ -11,6 +11,10 @@
 //            client cannot remove the one the proxy adds, so a header can only
 //            make a request off-box. Agent, cron-run and app tokens work only
 //            on-box.
+//   callerClosed - the peer has no address, because the caller closed its
+//            connection, and no forwarding header is there. The address is the
+//            only thing missing for an on-box answer, so the request is not
+//            on-box, and nobody can say that it came from another machine.
 //   unproxied - no forwarding header of any kind, and the peer is loopback or,
 //            under load-balancer, any known peer. The request did not come
 //            through the proxy that relays public traffic: the TLS
@@ -50,6 +54,7 @@ function hasAnyProxyHeader(req: Request): boolean {
 
 export interface RequestSource {
   onBox: boolean;
+  callerClosed: boolean;
   client: string;
   unproxied: boolean;
 }
@@ -78,8 +83,10 @@ export function classifyRequest(
   mode: TrustedProxy,
 ): RequestSource {
   const loopback = isLoopbackAddress(peer);
-  const onBox =
-    loopback && !FORWARDING_HEADERS.some((name) => req.headers.has(name));
+  const forwardingHeader = FORWARDING_HEADERS.some((name) =>
+    req.headers.has(name),
+  );
+  const onBox = loopback && !forwardingHeader;
   const viaProxy =
     (mode === "same-host" && loopback) ||
     (mode === "load-balancer" && peer !== null && !loopback);
@@ -87,7 +94,12 @@ export function classifyRequest(
   const unproxied =
     (loopback || (mode === "load-balancer" && peer !== null)) &&
     !hasAnyProxyHeader(req);
-  return { onBox, client: forwarded ?? peer ?? "unknown", unproxied };
+  return {
+    onBox,
+    callerClosed: peer === null && !forwardingHeader,
+    client: forwarded ?? peer ?? "unknown",
+    unproxied,
+  };
 }
 
 let bootTrustedProxy: TrustedProxy = "none";

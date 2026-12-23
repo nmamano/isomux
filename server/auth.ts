@@ -2550,10 +2550,19 @@ export function readSessionCookie(req: Request): string | null {
 
 // Why the bearer path of the HTTP gate gave no identity. `empty` is
 // "Authorization: Bearer" with no token, which curl sends when the variable
-// it names is unset. `revoked` names the agent or run that held the token,
-// never the token.
+// it names is unset. `caller_closed` is a machine token whose caller closed
+// its connection, so the office could not check its address.
+// `revoked` names the agent or run that held the token, never the token.
 export type BearerRefusal =
-  | { state: "none" | "empty" | "malformed" | "unknown" | "off_box" }
+  | {
+      state:
+        | "none"
+        | "empty"
+        | "malformed"
+        | "unknown"
+        | "off_box"
+        | "caller_closed";
+    }
   | { state: "revoked"; holder: string };
 
 export type BrowserSessionDiagnostic =
