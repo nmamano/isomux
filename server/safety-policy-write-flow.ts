@@ -94,9 +94,11 @@ import {
   mayBeDotSegment,
   mayNameIsomuxSegment,
   namesIsomuxSegment,
+  pwdIsBashs,
   seededVariables,
   splitFields,
   VARIABLE_VALUE_CAP,
+  withVariable,
 } from "./safety-policy-expansion.ts";
 import {
   linePositional,
@@ -196,6 +198,10 @@ type DirectoryFlow = { success: DirectorySet; failure: DirectorySet };
  *  doubles them. Past it the folder is unknown. */
 const DIRECTORY_CAP = 256;
 
+/** The most checks of a command with $PWD, one per folder it may be in, for
+ *  all commands of a line. Past it the folder is unknown there. */
+const FOLDER_CHECK_CAP = 1024;
+
 function directorySet(directories: ShellDirectory[]): DirectorySet {
   const set = new Set(directories);
   return set.size > DIRECTORY_CAP ? new Set([UNKNOWN_DIRECTORY]) : set;
@@ -258,6 +264,8 @@ type WriteShell = AgentShell & {
   reads: ReadCheck;
   /** One ReadFolder per path, so that sets dedupe. */
   readFolders: Map<string, ReadFolder>;
+  /** How many more times a command with $PWD is checked for one folder. */
+  folderChecks: { left: number };
 };
 
 export function shellWriteDecision(
@@ -270,7 +278,13 @@ export function shellWriteDecision(
   return shellWriteFlow(
     command,
     initialCwd,
-    { ...shell, removals, reads, readFolders: new Map() },
+    {
+      ...shell,
+      removals,
+      reads,
+      readFolders: new Map(),
+      folderChecks: { left: FOLDER_CHECK_CAP },
+    },
     0,
   ).decision;
 }
@@ -300,6 +314,9 @@ function shellWriteFlow(
   fixable = false,
   // A -c line's positional parameters (shellLinePositional).
   inheritedPositional?: string[] | null,
+  // The second read of the line: the folders $PWD is at each command, by its
+  // place in commandNodes.
+  pwdAt?: PwdFolders[],
 ): { decision: PolicyDecision | null; flow: DirectoryFlow } {
   // CDPATH and cdable_vars can send a relative cd anywhere, so with either
   // named on the line such a cd leaves the directory unresolved.
@@ -325,6 +342,10 @@ function shellWriteFlow(
       home: seed.home,
       positional: linePositional(stripped, syntax, inheritedPositional),
     }),
+    0,
+    undefined,
+    false,
+    pwdAt && new Map(commandNodes(syntax).map((node, k) => [node, pwdAt[k]])),
   );
   // A shell's words here are all it gets (shellLinePositional), except in
   // a find or xargs run (runDepth > 0).
@@ -335,21 +356,20 @@ function shellWriteFlow(
   // Whether PWD holds the shell folder: the line does not set it. Then
   // $PWD in a word of a command is its folder, where the check knows that
   // (inShellFolder, task 024ad5ad).
-  const seededPwd = variables.get("PWD");
-  const pwdIsFolder =
-    seededPwd !== undefined &&
-    !seededPwd.unknown &&
-    !seededPwd.unresolvable &&
-    seededPwd.values.length === 1 &&
-    seededPwd.values[0].text === policyCwd(initialCwd);
+  const pwdIsFolder = pwdIsBashs(variables);
   // bash sets PWD at each directory change: after one, it is unknown.
-  if (lineMayMove(syntax))
+  const lineMoves = lineMayMove(syntax);
+  if (lineMoves)
     variables.set("PWD", {
       values: [],
       state: false,
       unresolvable: false,
       unknown: true,
+      lineSet: !pwdIsFolder,
     });
+  // The folders in which each command that gives a name a value with $PWD in
+  // it may run.
+  const pwdFolders = new Map<ShellSyntax, Set<string>>();
   let decision: PolicyDecision | null = null;
   let systemdDenial: PolicyDecision | null = null;
   const unchanged = (directories: DirectorySet): DirectoryFlow => ({
@@ -1058,10 +1078,41 @@ function shellWriteFlow(
   const simple = (
     written: Extract<ShellSyntax, { words: ShellWord[] }>,
     directories: DirectorySet,
+    split = false,
   ): DirectoryFlow => {
+    // Substitutions run in a child shell; their cd cannot move the parent.
+    // They are walked once: a walk per folder grows with each nested level.
+    if (!split)
+      for (const substitution of written.substitutions)
+        walk(substitution, directories);
+    // In more than one folder, $PWD is each in turn, with the command run
+    // there.
+    const namesFolder =
+      pwdIsFolder &&
+      !runDepth &&
+      [...written.words, ...(inputs.get(written) ?? [])].some(
+        (word) => inShellFolder(word, "/", true) !== word,
+      );
+    if (directories.size > 1 && namesFolder) {
+      const left = (shell.folderChecks.left -= directories.size);
+      const each: ShellDirectory[] =
+        left < 0 ? [UNKNOWN_DIRECTORY] : [...directories];
+      const flows = each.map((one) => simple(written, new Set([one]), true));
+      return {
+        success: unionDirectories(...flows.map((flow) => flow.success)),
+        failure: unionDirectories(...flows.map((flow) => flow.failure)),
+      };
+    }
     const [folder] = directories;
+    const readable = directories.size === 1 ? readFolderOf(folder) : null;
+    if (namesFolder && readable !== null && written.words.some(givesValue)) {
+      const folders = pwdFolders.get(written) ?? new Set();
+      pwdFolders.set(written, folders.add(readable));
+    }
+    // The words of a find or xargs run are as the shell expanded them, in
+    // its own folder.
     const node =
-      directories.size === 1 && typeof folder === "string"
+      directories.size === 1 && typeof folder === "string" && !runDepth
         ? {
             ...written,
             words: written.words.map((word) => {
@@ -1073,11 +1124,12 @@ function shellWriteFlow(
             }),
           }
         : written;
-    for (const substitution of node.substitutions) {
-      // Substitutions run in a child shell; their cd cannot move the parent.
-      walk(substitution, directories);
-    }
-    const input = inputs.get(written);
+    // Where the write rules do not know the folder, $PWD is for the read
+    // rules the one they take for a relative path there.
+    const readIn = readable ?? policyCwd(initialCwd);
+    const inRead = (word: ShellWord) =>
+      readIn === null ? word : inShellFolder(word, readIn, pwdIsFolder);
+    const input = inputs.get(written)?.map(inRead);
     if (input && !decision) {
       checkInputs(input, directories);
       if (decision) return unchanged(directories);
@@ -1086,7 +1138,20 @@ function shellWriteFlow(
     const commandWords = node.words.filter(
       (word) => word.redirect !== "output",
     );
+    // Its own value: a payload, a find run or an xargs run below reads
+    // another input. A redirect replaces the pipe.
+    const { stdin } = written;
+    const inputHere = !stdin
+      ? pipedNodes.has(written)
+      : stdin !== "other" &&
+        (stdin.redirect !== "input" || !opensDevice(stdin));
     const candidates = commandCandidates(commandWords);
+    if (node === written && namesFolder) {
+      hasInput = inputHere;
+      for (const candidate of commandCandidates(commandWords.map(inRead)))
+        checkReads(candidate, directories);
+      if (decision) return unchanged(directories);
+    }
     if (candidates.length === 0) {
       for (const target of redirects) checkTarget(target, directories);
       // A program no candidate stands for: gdb with no --args.
@@ -1106,13 +1171,6 @@ function shellWriteFlow(
       commandWords.length - candidate.args.length - 1;
     const activeList = activeCandidates(commandWords);
     const active = activeList.map(nameAt);
-    // Its own value: a payload, a find run or an xargs run below reads
-    // another input. A redirect replaces the pipe.
-    const { stdin } = written;
-    const inputHere = !stdin
-      ? pipedNodes.has(written)
-      : stdin !== "other" &&
-        (stdin.redirect !== "input" || !opensDevice(stdin));
     for (const candidate of candidates) {
       if (!decision) {
         hasInput = inputHere;
@@ -1198,6 +1256,26 @@ function shellWriteFlow(
     // A failed cd leaves the old directory in place. && takes only success;
     // || takes only failure; ; and newline must preserve both possibilities.
     return { success, failure };
+  };
+
+  // The values for a line that may run in another folder than its $PWD
+  // names: there the check does not know $PWD, and it may be an option.
+  const elsewhere = (values: Variables): Variables =>
+    lineMoves && pwdIsFolder
+      ? withVariable(values, "PWD", { ...variables.get("PWD")!, lineSet: true })
+      : values;
+
+  // The values for a line that runs in these folders: where the check knows
+  // them all, $PWD is each of them.
+  const inFolders = (values: Variables, folders: DirectorySet): Variables => {
+    const texts = [...folders].filter((one) => typeof one === "string");
+    return pwdIsFolder && texts.length === folders.size
+      ? withVariable(values, "PWD", {
+          values: texts.map((text) => ({ text, raws: [] })),
+          state: false,
+          unresolvable: false,
+        })
+      : values;
   };
 
   // The writes of one command: its write targets, its find runs and the
@@ -1415,6 +1493,22 @@ function shellWriteFlow(
                 : folder === "home"
                   ? new Set(resolveDirectory("~", directories))
                   : wordFolders(folder, directories);
+          // $PWD in the line is the folder it runs in, where bash runs the
+          // words as written and at once. Else it may be the folder of the
+          // shell that made the words or, for a trap, of a later command.
+          const ownFolder =
+            (!sameShell || candidate.name === "eval") &&
+            payload.at.length > 0 &&
+            payload.at.every((k) => {
+              const word: ShellWord | undefined = candidate.args[k];
+              return (
+                word !== undefined &&
+                !word.refs?.length &&
+                !word.outputAt?.length &&
+                word.open === undefined
+              );
+            });
+          const values = sameShell ? variables : childVariables(variables);
           const nested = shellWriteFlow(
             payload.text,
             initialCwd,
@@ -1422,7 +1516,7 @@ function shellWriteFlow(
             depth + 1,
             runIn,
             cdSearch,
-            sameShell ? variables : childVariables(variables),
+            ownFolder ? inFolders(values, runIn) : elsewhere(values),
             runBudget,
             Boolean(payload.whole),
             shellLinePositional(
@@ -2047,6 +2141,32 @@ function shellWriteFlow(
   const start: DirectorySet =
     inheritedDirectories ?? new Set([policyCwd(initialCwd)]);
   const flow = walk(syntax, start);
+  // The names were read with $PWD as the folders the line starts in. Where
+  // the line gives one a value from it elsewhere, read the line once more,
+  // with $PWD as the folders of each such command. pwdAt stops a third read.
+  const seeded = new Set(seed.get("PWD")?.values.map((value) => value.text));
+  if (
+    !decision &&
+    !pwdAt &&
+    [...pwdFolders.values()].some((folders) =>
+      [...folders, ...seeded].some(
+        (one) => !folders.has(one) || !seeded.has(one),
+      ),
+    )
+  )
+    return shellWriteFlow(
+      command,
+      initialCwd,
+      shell,
+      depth,
+      inheritedDirectories,
+      inheritedCdSearch,
+      inheritedVariables,
+      runBudget,
+      fixable,
+      inheritedPositional,
+      commandNodes(syntax).map((node) => pwdFolders.get(node)),
+    );
   // A prompt runs at each command and an alias anywhere on the line: after
   // a directory change, in a directory the hook does not know.
   if (!decision && depth < 4) {
@@ -2065,12 +2185,12 @@ function shellWriteFlow(
     const payloads = [
       ...fromLine.texts.map((text) => ({
         text,
-        values: variables,
+        values: elsewhere(variables),
         directories,
       })),
       ...fromLine.calls.map((text) => ({
         text,
-        values: callVariables(variables),
+        values: elsewhere(callVariables(variables)),
         directories: calls,
       })),
     ];
@@ -2099,6 +2219,25 @@ function shellWriteFlow(
 const READ_LIST_CAP = 256;
 
 const DEVICE = /^\/dev\/+(?!shm\/|fd\/|stdin$|tcp\/|udp\/)/;
+
+type PwdFolders = ReadonlySet<string> | undefined;
+
+/** Each command of the line, in one order for each parse of it. */
+function commandNodes(syntax: ShellSyntax[]): ShellSyntax[] {
+  return syntax.flatMap((node) =>
+    "words" in node ? [node, ...node.substitutions.flatMap(commandNodes)] : [],
+  );
+}
+
+/** True for a word that may give a name a value: NAME=w (also of export and
+ *  its kin), ${NAME:=w}, for and select. */
+function givesValue(word: ShellWord): boolean {
+  return (
+    ASSIGNMENT.test(word.text) ||
+    /\$\{[^}]*=/.test(word.text) ||
+    ["for", "select"].includes(word.text)
+  );
+}
 
 /** The folder of a cd with no operand. */
 const HOME_WORD: ShellWord = {

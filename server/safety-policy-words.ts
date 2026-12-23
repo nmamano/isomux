@@ -25,6 +25,9 @@ export type ShellWord = {
   dynamic?: boolean;
   /** The word as written, with its quotes and substitution bodies. */
   raw?: string;
+  /** The text before the shell folder replaced $PWD or $(pwd) in it
+   *  (inShellFolder). */
+  beforeFolder?: string;
   /** Where raw sits in the text the parse read: [start, end) offsets
    *  (task fbfeac7f). */
   span?: [number, number];
@@ -414,6 +417,8 @@ export type Variable = {
   opaque?: boolean;
   /** eval or source may set the name. */
   evalTouched?: boolean;
+  /** The line gives the name a value, or keeps bash from doing so. */
+  lineSet?: boolean;
 };
 export type Variables = Map<string, Variable> & {
   untrackedUnknown?: boolean;

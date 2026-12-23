@@ -64,6 +64,11 @@ export function commandStart(words: ShellWord[]): number {
   return first;
 }
 
+/** Programs whose long options take their values only as separate words, one
+ *  or more, and that run the word after -- as a command: for an unknown
+ *  value there, neither --opt=value nor -- is a fix. */
+const SEPARATE_VALUES = ["bwrap"];
+
 /** How a command reads its words, with the values the line gives its names. */
 export function wordReadings(variables: Variables) {
   // A command name with an expansion runs whatever it expands to: a variable,
@@ -126,7 +131,12 @@ export function wordReadings(variables: Variables) {
   // where the command's options have not ended: curl "$f" with f=-K-.
   // A glob a for loop walks counts as unknown where it comes first: a name
   // it matches can start with - (task fbfeac7f).
-  type Piece = { text: string; hole?: unknown; glob?: true; split?: boolean };
+  type Piece = {
+    text: string;
+    hole?: { absolute?: true };
+    glob?: true;
+    split?: boolean;
+  };
   const leadingText = (pieces: Piece[]) => {
     let text = "";
     for (const piece of pieces) {
@@ -165,7 +175,8 @@ export function wordReadings(variables: Variables) {
     (Boolean(word.refs) && expandWord(word, variables).results.some(globFirst));
   const leadingUnknown = (pieces: Piece[]) => {
     const { text, hole } = leadingText(pieces);
-    return hole && !text;
+    const first = pieces.find((piece) => piece.text || piece.hole);
+    return hole && !text && !first?.hole?.absolute;
   };
   // Whether a word may be an option: it starts with -, or with a value the
   // hook does not know.
@@ -283,7 +294,12 @@ export function wordReadings(variables: Variables) {
           const marker = unlisted
             ? unlistedEndMarker(candidate.name, args)
             : "--";
-          const before = args[args.indexOf(word) - 1];
+          const separate = SEPARATE_VALUES.includes(candidate.name);
+          const before: ShellWord | undefined = separate
+            ? args
+                .slice(0, args.indexOf(word))
+                .findLast((one) => /^--./.test(one.text))
+            : args[args.indexOf(word) - 1];
           const flag =
             unlisted &&
             before !== undefined &&
@@ -293,7 +309,7 @@ export function wordReadings(variables: Variables) {
             : unlisted &&
                 before &&
                 !before.dynamic &&
-                /^-[^-]/.test(before.text)
+                (separate || /^-[^-]/.test(before.text))
               ? "value"
               : unlisted &&
                   before &&
@@ -302,7 +318,7 @@ export function wordReadings(variables: Variables) {
                   before.text !== "--end-of-options"
                 ? "join"
                 : null;
-          if (owner) owners.set(word, before);
+          if (owner && before) owners.set(word, before);
           if (unlisted && candidate.name === "git")
             gitEnds.set(word, gitEnd(args));
           // The operand form of a joined word puts the marker before it,

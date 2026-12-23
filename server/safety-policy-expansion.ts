@@ -1017,6 +1017,24 @@ function unknownOperand(operand: string, atStart: boolean): boolean {
 }
 const DEFAULT_IFS = " \t\n";
 
+/** A value the hook does not know, as written: a reference or `$()`.
+ *  absolute: it starts with /, so it is no option (isShellFolder). */
+type Hole = { quoted: boolean; absolute?: true };
+
+/** True when only bash sets PWD on the line: then it holds the shell
+ *  folder, an absolute path, also where the hook does not know which. */
+export function pwdIsBashs(variables: Variables): boolean {
+  const pwd = variables.get("PWD");
+  return Boolean(
+    pwd && !pwd.lineSet && !pwd.evalTouched && !pwd.unresolvable && !pwd.state,
+  );
+}
+
+/** $PWD or ${PWD}, with no operator, where only bash sets it. */
+function isShellFolder(reference: string, variables: Variables): boolean {
+  return /^\$(?:PWD|\{PWD\})$/.test(reference) && pwdIsBashs(variables);
+}
+
 /**
  * Text bash expanded from a word. A piece with split set came from an
  * unquoted expansion, so bash splits it on IFS; a quote piece marks where a
@@ -1027,7 +1045,7 @@ type ExpansionPiece = {
   split: boolean;
   quote?: true;
   /** A value the hook does not know, as written: a reference or `$()`. */
-  hole?: { quoted: boolean };
+  hole?: Hole;
   /** A glob a for loop walks: a name it matches can start with -. */
   glob?: true;
 };
@@ -1083,7 +1101,7 @@ export function expandWord(
       last.text += piece.text;
     else pieces.push({ ...piece });
   };
-  const literal = (value: string, hole?: { quoted: boolean }) => {
+  const literal = (value: string, hole?: Hole) => {
     for (const pieces of results)
       push(pieces, { text: value, split: false, ...(hole ? { hole } : {}) });
   };
@@ -1147,7 +1165,10 @@ export function expandWord(
         continue;
       }
       // "$@" and "${A[@]}" make a word per value, even quoted.
-      literal(match[0], { quoted: !split && !match[0].includes("@") });
+      literal(match[0], {
+        quoted: !split && !match[0].includes("@"),
+        ...(isShellFolder(match[0], variables) ? { absolute: true } : {}),
+      });
       continue;
     }
     const positional = positionalVariable(match, variables);
@@ -1514,13 +1535,16 @@ function mayDeclareInteger(syntax: ShellSyntax[], depth = 0): boolean {
  *  function is read again until no name gains a value or a flag: a body can
  *  run after a later command of the line. The whole line is read again, not
  *  only the bodies, so a name derived from itself (d=$d/x) on such a line
- *  grows to VARIABLE_VALUE_CAP and is unresolvable. */
+ *  grows to VARIABLE_VALUE_CAP and is unresolvable.
+ *  pwdAt: the folders $PWD is at a command, where they are not inherited's.
+ *  Only for a line where only bash sets PWD. */
 export function collectVariables(
   syntax: ShellSyntax[],
   inherited: Variables,
   depth = 0,
   outer?: Variables,
   outerInteger = false,
+  pwdAt?: ReadonlyMap<ShellSyntax, ReadonlySet<string> | undefined>,
 ): Variables {
   const variables: Variables = new Map();
   let anyName = false;
@@ -1547,12 +1571,14 @@ export function collectVariables(
     numberAny = false;
   };
   reset([]);
+  let sweeping = false;
   const entry = (name: string): Variable => {
     let variable = variables.get(name);
     if (!variable) {
       variable = { values: [], state: false, unresolvable: false };
       variables.set(name, variable);
     }
+    if (!sweeping) variable.lineSet = true;
     return variable;
   };
   const push = (variable: Variable, value: VariableValue) => {
@@ -1734,7 +1760,9 @@ export function collectVariables(
   };
   const numberEverything = () => {
     numberAny = true;
+    sweeping = true;
     for (const name of [...variables.keys()]) assign(name, { text: "$()" });
+    sweeping = false;
   };
   const lookup = () => (outer ? withOuter(variables, outer) : variables);
   // Bash expands a subscript in arithmetic text also when the text was
@@ -1912,12 +1940,23 @@ export function collectVariables(
     if (inner.anyName) anyName = true;
     if (inner.unreadNames) unreadNames = true;
   };
+  // PWD is the folders a command runs in (pwdAt), else what it was.
+  const pwd = inherited.get("PWD");
+  const setPwd = (folders?: ReadonlySet<string>) => {
+    if (!pwdAt || !pwd) return;
+    const values = [...(folders ?? [])].map((text) => ({ text, raws: [] }));
+    variables.set("PWD", {
+      ...pwd,
+      ...(folders ? { values, unknown: false } : {}),
+    });
+  };
   // NAME=( ... ) arrives as `NAME=`, then a ( operator, then the elements.
   const visit = (nodes: ShellSyntax[]) => {
     for (let n = 0; n < nodes.length; n++) {
       const node = nodes[n];
       if (!("words" in node)) continue;
       for (const substitution of node.substitutions) visit(substitution);
+      setPwd(pwdAt?.get(node));
       const uses = nameOperands(node.words);
       // A value an integer name gets is arithmetic as a whole: the command
       // lines in its subscripts run. The names it may assign are covered:
@@ -2020,6 +2059,9 @@ export function collectVariables(
               anyName = true;
               continue;
             }
+            // cd cannot set a readonly PWD: it keeps the old folder.
+            if (candidate.name === "readonly" && variables.has(operand[1]))
+              entry(operand[1]);
             if (nameref) entry(operand[1]).unresolvable = true;
             else if (!assignWord(word) && empties)
               assign(operand[1], { text: "" });
@@ -2172,6 +2214,7 @@ export function collectVariables(
         )
           variable.unresolvable = true;
   }
+  setPwd();
   if (numberAny) numberEverything();
   variables.numberAny = numberAny;
   variables.arithmeticPayloads = arithmeticPayloads;
@@ -2241,6 +2284,17 @@ export function childVariables(variables: Variables): Variables {
   view.numberAny = variables.numberAny;
   view.home = variables.home;
   return view;
+}
+
+/** The same names, with one variable replaced. */
+export function withVariable(
+  variables: Variables,
+  name: string,
+  variable: Variable,
+): Variables {
+  const view: Variables = new Map(variables).set(name, variable);
+  const { untrackedUnknown, anyName, numberAny, home } = variables;
+  return Object.assign(view, { untrackedUnknown, anyName, numberAny, home });
 }
 
 /** The names of an eval payload's line, under the payload's own. */

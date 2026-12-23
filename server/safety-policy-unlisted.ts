@@ -1220,8 +1220,9 @@ export function unlistedParts(word: ShellWord, ended: boolean): ShellWord[] {
  * A word with each $(pwd) and `pwd` in it replaced by the shell folder,
  * which the caller knows (task 024ad5ad), and each $PWD and ${PWD} when
  * `pwd` is set: the line leaves PWD as bash sets it. Else the word as it
- * is, as for a redirect, a word with other command output, and a folder
- * that is not plain text. pwd prints the folder whatever PWD holds.
+ * is, as for a here-string, a word with other command output, and a
+ * folder whose text would change in the quotes the word gives it. pwd
+ * prints the folder whatever PWD holds.
  */
 export function inShellFolder(
   word: ShellWord,
@@ -1231,11 +1232,12 @@ export function inShellFolder(
   const raw = word.raw;
   if (
     raw === undefined ||
-    word.redirect ||
+    word.redirect === "string" ||
     !(word.refs?.length || word.outputAt?.length) ||
-    !/^\/[\w/.,+@%:-]*$/.test(folder)
+    !/^\/[^"$`\\]*$/.test(folder)
   )
     return word;
+  const plain = /^[\w/.,+@%:-]*$/.test(folder);
   let text = "";
   let changed = false;
   let single = false;
@@ -1257,6 +1259,8 @@ export function inShellFolder(
           : /^(?:\$\(pwd\)|`pwd`)/
       ).exec(raw.slice(k));
       if (found) {
+        // bash splits an unquoted folder, and expands a glob in it.
+        if (!double && !plain) return word;
         text += folder;
         k += found[0].length;
         changed = true;
@@ -1269,7 +1273,12 @@ export function inShellFolder(
   }
   if (!changed) return word;
   const words = parseCommands(`: ${text}`, false, true)[0];
-  return words?.length === 2 ? words[1] : word;
+  if (words?.length !== 2) return word;
+  return {
+    ...words[1],
+    ...(word.redirect ? { redirect: word.redirect } : {}),
+    beforeFolder: word.text,
+  };
 }
 
 type WordsNode = Extract<ShellSyntax, { words: ShellWord[] }>;

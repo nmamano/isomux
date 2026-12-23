@@ -47,11 +47,13 @@ export type ReadCheck = {
  *  folder is unknown. */
 const JUDGEMENT_CAP = 4096;
 
-/** A command by its text, the same in every parse of the line. */
+/** A command by its text as written, the same in every parse of the line. */
 const commandKey = (command: EffectiveCommand): string =>
   JSON.stringify([
     command.name,
-    ...command.args.filter((word) => !word.redirect).map((word) => word.text),
+    ...command.args
+      .filter((word) => !word.redirect)
+      .map((word) => word.beforeFolder ?? word.text),
   ]);
 
 const isRelative = (path: string): boolean => !/^[/~]/.test(path);

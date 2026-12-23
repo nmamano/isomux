@@ -571,12 +571,10 @@ describe("a name bash sets by itself", () => {
     expect(decide('touch "$PWD/x"', { cwd: "/tmp" }).decision).toBe("allow");
   });
 
-  it("fails closed on $PWD after a directory change", () => {
-    expect(reason('cd /tmp; touch "$PWD/x"')).toBe(nonLiteral);
+  // Where the folder is known: safety-policy-pwd.test.ts.
+  it("fails closed on $PWD in a folder the hook does not know", () => {
+    expect(reason('cd "$X"; touch "$PWD/x"')).toBe(nonLiteral);
     expect(reason('pushd /tmp; touch "$PWD/x"')).toBe(nonLiteral);
-    expect([nonLiteral, stateRoot]).toContain(
-      reason('cd ~/.isomux && touch "$PWD/x"'),
-    );
   });
 });
 
