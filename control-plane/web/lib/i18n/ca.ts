@@ -331,7 +331,7 @@ export const ca: Catalog = {
   "office.action.restartServer": "reiniciar el teu servidor",
   "office.mailRelay.heading": "Clau del relé de correu",
   "office.mailRelay.lead":
-    "La teva oficina pot enviar el correu d'inici de sessió a través de Hosted Isomux. Crea una clau i enganxa-la a la teva oficina, a Configuració → Oficina → Correu. Una clau nova atura l'anterior.",
+    "Les oficines noves ja tenen clau: crea'n una només per a oficines antigues o per canviar-la. Una de nova atura el correu d'inici de sessió fins que l'enganxis a l'oficina: Configuració → Oficina → Correu.",
   "office.mailRelay.make": "Crea una clau",
   "office.mailRelay.once": "Copia-la ara: només es mostra una vegada.",
   "office.mailRelay.failed": "No s'ha pogut crear la clau. Torna-ho a provar.",

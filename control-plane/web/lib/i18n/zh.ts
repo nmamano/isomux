@@ -258,7 +258,7 @@ export const zh: Catalog = {
   "office.action.restartServer": "重启服务器",
   "office.mailRelay.heading": "邮件中继密钥",
   "office.mailRelay.lead":
-    "你的办公室可以通过 Hosted Isomux 发送登录邮件。请生成密钥，并在办公室的 设置 → 办公室 → 邮件 中粘贴。新密钥会使之前的密钥失效。",
+    "新办公室已有密钥，仅较早的办公室或更换密钥时才需生成。生成新密钥后，登录邮件会停发，直到你在办公室的 设置 → 办公室 → 邮件 中粘贴它。",
   "office.mailRelay.make": "生成密钥",
   "office.mailRelay.once": "请立即复制：它只显示一次。",
   "office.mailRelay.failed": "无法生成密钥，请重试。",

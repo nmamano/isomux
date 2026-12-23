@@ -331,7 +331,7 @@ export const es: Catalog = {
   "office.action.restartServer": "reiniciar tu servidor",
   "office.mailRelay.heading": "Clave del relé de correo",
   "office.mailRelay.lead":
-    "Tu oficina puede enviar el correo de inicio de sesión a través de Hosted Isomux. Crea una clave y pégala en tu oficina, en Ajustes → Oficina → Correo. Una clave nueva detiene la anterior.",
+    "Las oficinas nuevas ya tienen clave: crea una solo para oficinas antiguas o para cambiarla. Una nueva detiene el correo de inicio de sesión hasta pegarla en tu oficina: Ajustes → Oficina → Correo.",
   "office.mailRelay.make": "Crear una clave",
   "office.mailRelay.once": "Cópiala ahora: solo se muestra una vez.",
   "office.mailRelay.failed": "No se pudo crear la clave. Inténtalo de nuevo.",
