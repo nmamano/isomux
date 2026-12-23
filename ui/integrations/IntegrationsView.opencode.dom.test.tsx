@@ -77,7 +77,7 @@ const MODELS_LISTED = [
   model("ollama/llama3", "ollama - Llama 3", undefined, true),
   // Google's provider, from a Gemini key in the member's variables: its own
   // row, not your own server (task d0e4679b).
-  model("google/gemini-fake", "Gemini Fake"),
+  model("google/gemini-fake", "google - Gemini Fake"),
   // NVIDIA's provider, from NVIDIA_API_KEY: free (no cost) but not OpenCode's
   // own free models, so its own row (task 8d8a0e4e).
   model("nvidia/vendor/nemotron-fake", "nvidia - Nemotron Fake", true),
@@ -252,6 +252,43 @@ describe("the rows", () => {
     ]);
   });
 
+  // Task b496ff9b: the server puts "<provider> - " before a name for the model
+  // picker; the rows here show the name alone. Only that prefix goes: a " - "
+  // of the name's own stays.
+  it("lists the models by name, without the provider the server puts before it", async () => {
+    fake.openCode = { freeLimitAt: null, keySource: "member_variable" };
+    fake.openCodeModels = [
+      model("opencode/big-pickle", "Big - Pickle", true),
+      model("google/gemini-fake", "google - Gemini Fake"),
+      model("google/gemini-tts", "google - Gemini - Speech"),
+      model("nvidia/vendor/nemotron-fake", "nvidia - Nemotron Fake", true),
+      model("nvidia/vendor/nemotron-vl", "nvidia - Nemotron - Vision", true),
+      // Two servers of the member's own, each with its own prefix.
+      model("lmstudio/qwen", "lmstudio - Qwen", undefined, true),
+      model("ollama/llama3", "ollama - Llama 3", undefined, true),
+    ];
+    const view = await open();
+    const mine = section(view, "personal");
+    // A line keeps its whole text in its title.
+    const lines = (name: Row) =>
+      [...row(mine, name).querySelectorAll("span[title]")].map((line) =>
+        line.getAttribute("title"),
+      );
+    const listed = (models: string) =>
+      t("integrations.providers.opencode.listed", { models });
+    expect({
+      free: lines("free"),
+      google: lines("google"),
+      nvidia: lines("nvidia"),
+      own: lines("own-server"),
+    }).toEqual({
+      free: ["Big - Pickle"],
+      google: [listed("Gemini Fake, Gemini - Speech")],
+      nvidia: [listed("Nemotron Fake, Nemotron - Vision")],
+      own: [listed("Qwen, Llama 3")],
+    });
+  });
+
   // Task ef863241: your own model server is a provider set up in OpenCode
   // config. A provider OpenCode found from an env key (OPENAI_API_KEY) is a
   // cloud provider, and a model whose origin the listing did not give is in
@@ -266,7 +303,7 @@ describe("the rows", () => {
       // House, Google and NVIDIA models keep their rows, whatever the origin
       // says.
       model("opencode/big-pickle", "Big Pickle", true, true),
-      model("google/gemini-fake", "Gemini Fake", undefined, true),
+      model("google/gemini-fake", "google - Gemini Fake", undefined, true),
       model(
         "nvidia/vendor/nemotron-fake",
         "nvidia - Nemotron Fake",

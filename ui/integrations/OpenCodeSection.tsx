@@ -79,6 +79,14 @@ const isHouse = (id: string) =>
 const isGoogle = (id: string) => id.startsWith("google/");
 const isNvidia = (id: string) => id.startsWith("nvidia/");
 
+// A model's name for the lists on this card. The server puts "<provider> - "
+// before the name for the model picker (server/backends/opencode/catalog.ts);
+// the rows here show the name alone, also for two servers of your own.
+function modelName({ id, label }: { id: string; label: string }): string {
+  const prefix = `${id.slice(0, id.indexOf("/"))} - `;
+  return label.startsWith(prefix) ? label.slice(prefix.length) : label;
+}
+
 // Where the viewer's agents get the key, one sentence per source, so a new
 // source fails tsc.
 const KEY_SOURCE_LINE = {
@@ -203,16 +211,16 @@ function OpenCodeCard({
 
   const freeLabels = models
     .filter((model) => model.isFree && model.id.startsWith("opencode/"))
-    .map((model) => model.label);
+    .map(modelName);
   const paidCount = models.filter(
     (model) => isHouse(model.id) && !model.isFree,
   ).length;
   const googleLabels = models
     .filter((model) => isGoogle(model.id))
-    .map((model) => model.label);
+    .map(modelName);
   const nvidiaLabels = models
     .filter((model) => isNvidia(model.id))
-    .map((model) => model.label);
+    .map(modelName);
   const ownLabels = models
     .filter(
       (model) =>
@@ -221,7 +229,7 @@ function OpenCodeCard({
         !isGoogle(model.id) &&
         !isNvidia(model.id),
     )
-    .map((model) => model.label);
+    .map(modelName);
 
   const since = freeLimitAt === null ? null : timeSince(language, freeLimitAt);
   const ago =
