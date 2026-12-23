@@ -192,6 +192,10 @@ type EvaluationMemo = {
   pastWalkCap: boolean;
   /** The payloads and payload text the line has left (spendPayload). */
   payloads: FindBudget;
+  /** What is left of WORD_READING_CAP (spendWordReading). */
+  wordReadingLeft: number;
+  /** What is left of ALIAS_WORK_CAP (spendAliasWork). */
+  aliasWorkLeft: number;
   /** The words of the line's calls of its own functions and its array
    *  elements, each to the name it is called by (lineCalls). */
   calls?: WeakMap<ShellWord, string>;

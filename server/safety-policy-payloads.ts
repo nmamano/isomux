@@ -36,6 +36,7 @@ import { commandCandidates, wrapperParse } from "./safety-policy-wrappers.ts";
 import {
   DECLARATION_BUILTINS,
   expandVariables,
+  spendAliasWork,
   spendPayload,
   unreadName,
   VARIABLE_VALUE_CAP,
@@ -1021,9 +1022,9 @@ function expandAliasValue(
       );
     results = results.flatMap((r) => options.map((o) => r + before + o));
     last = start + name.length;
-    if (results.length > VARIABLE_VALUE_CAP) return results;
+    if (results.length > VARIABLE_VALUE_CAP) return spendAliasWork(results);
   }
-  return results.map((r) => r + value.slice(last));
+  return spendAliasWork(results.map((r) => r + value.slice(last)));
 }
 
 /**

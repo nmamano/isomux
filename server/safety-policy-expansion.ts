@@ -281,6 +281,41 @@ export function spendPayload(text: string): void {
   budget.text -= text.length;
   if (budget.left < 0 || budget.text < 0) throw new TooDeep();
 }
+
+/**
+ * The steps dropReadWords may take for one tool call: each word it reads
+ * costs the words of each command that holds it. Past the cap the line is
+ * refused, as past the payload budget (task 96c5274e).
+ */
+export const WORD_READING_CAP = 131072;
+
+/** Takes steps of WORD_READING_CAP; past it, TooDeep. */
+export function spendWordReading(steps: number): void {
+  if (memo && (memo.wordReadingLeft -= steps) < 0) throw new TooDeep();
+}
+
+/**
+ * The aliases expandAliasValue may read for one tool call, and the text it
+ * may build, in one count: aliases of aliases double both (task 96c5274e).
+ */
+export const ALIAS_WORK_CAP = 262144;
+
+/** Takes one alias value and the texts it gave of ALIAS_WORK_CAP; past it,
+ *  TooDeep. Returns the texts. */
+export function spendAliasWork(texts: string[]): string[] {
+  if (!memo) return texts;
+  memo.aliasWorkLeft -= texts.reduce((sum, text) => sum + text.length, 1);
+  if (memo.aliasWorkLeft < 0) throw new TooDeep();
+  return texts;
+}
+
+/** Refuses the line (TooDeep) where a text the check builds from known
+ *  values is longer than the payload text of the line may be: V="$V$V"
+ *  doubles it at each step (task 96c5274e). */
+export function limitText(text: string): void {
+  if (memo && text.length > PAYLOAD_TEXT_CAP + 4 * (memo.command?.length ?? 0))
+    throw new TooDeep();
+}
 export const DECLARATION_BUILTINS = [
   "export",
   "declare",
@@ -651,9 +686,11 @@ export function joinValues(first: VariableValue, second: VariableValue) {
   const open =
     first.open ??
     (second.open === undefined ? undefined : first.text.length + second.open);
+  const text = first.text + second.text;
+  limitText(text);
   return {
-    text: first.text + second.text,
-    raws: [...first.raws, ...second.raws],
+    text,
+    raws: [...new Set([...first.raws, ...second.raws])],
     ...(open === undefined ? {} : { open }),
   };
 }

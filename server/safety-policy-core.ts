@@ -120,9 +120,9 @@ export function allow(): PolicyDecision {
   return ALLOW;
 }
 
-/** A line past a cap of the check (the find, xargs or walk budget, the
- *  payload budget or the nesting depth): no check sees every command it
- *  may run. Each cap is per tool call, so the fix is separate calls. */
+/** A line past a cap of the check, such as the payload budget or the nesting
+ *  depth: no check sees every command it may run. Each cap is per tool call,
+ *  so the fix is separate calls. */
 export function denyPastCap(): PolicyDecision {
   return deny(
     `BLOCKED by Isomux safety hooks\n\n` +

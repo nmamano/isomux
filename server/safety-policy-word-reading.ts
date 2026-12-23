@@ -16,6 +16,7 @@ import {
   expandWord,
   ifsCandidates,
   leadingGlob,
+  spendWordReading,
   unreadName,
 } from "./safety-policy-expansion.ts";
 import { BLOCK_PARTS } from "./safety-policy-variables.ts";
@@ -227,8 +228,17 @@ export function wordReadings(variables: Variables) {
     // "read": the word adds no write. "quote": it would in double quotes.
     // "dash": it would after -- (and in quotes). "lead": with known text
     // first, where a later word can be an option and -- would make it an
-    // operand.
+    // operand. Each word is read once: a word reads each word before it, so
+    // without readings the time doubles with each word (task 96c5274e).
+    const readings = new Map<ShellWord, Reading | false>();
     const reading = (word: ShellWord): Reading | false => {
+      const known = readings.get(word);
+      if (known !== undefined) return known;
+      const read = readWord(word);
+      readings.set(word, read);
+      return read;
+    };
+    const readWord = (word: ShellWord): Reading | false => {
       const at = words.indexOf(word);
       let held = false;
       let result: "read" | "quote" = "read";
@@ -245,6 +255,7 @@ export function wordReadings(variables: Variables) {
         if (candidate.wrapper && at - start >= wrapperOwnEnd(candidate))
           continue;
         held = true;
+        spendWordReading(candidate.args.length);
         // An unknown part of a filter graph may add a filter that writes.
         if (unlistedGraph(candidate, word)) return false;
         let entry = readOnlyWords(candidate).get(word);

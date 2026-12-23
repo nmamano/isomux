@@ -22,7 +22,7 @@ import {
   type PolicyDecision,
   STATE_PATH_VARIABLES,
 } from "./safety-policy-core.ts";
-import { DECLARATION_BUILTINS } from "./safety-policy-expansion.ts";
+import { DECLARATION_BUILTINS, limitText } from "./safety-policy-expansion.ts";
 import { GIT_OPTIONS } from "./safety-policy-git-options.ts";
 import { tmuxOptionValues } from "./safety-policy-runners.ts";
 import { basename } from "path";
@@ -1263,6 +1263,7 @@ export function inShellFolder(
         // bash splits an unquoted folder, and expands a glob in it.
         if (!double && !plain) return word;
         text += folder;
+        limitText(text);
         k += found[0].length;
         changed = true;
         continue;

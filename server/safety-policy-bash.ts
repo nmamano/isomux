@@ -24,8 +24,10 @@ import {
   type ShellWord,
 } from "./safety-policy-words.ts";
 import {
+  ALIAS_WORK_CAP,
   PAYLOAD_READ_CAP,
   PAYLOAD_TEXT_CAP,
+  WORD_READING_CAP,
 } from "./safety-policy-expansion.ts";
 import { lineFunctions, parseCommands } from "./safety-policy-shell.ts";
 import { stripHeredocBodies, TooDeep } from "./safety-policy-scan.ts";
@@ -150,6 +152,8 @@ function checkBashOnce(
       left: PAYLOAD_READ_CAP,
       text: PAYLOAD_TEXT_CAP + 4 * String(commandValue).length,
     },
+    wordReadingLeft: WORD_READING_CAP,
+    aliasWorkLeft: ALIAS_WORK_CAP,
   });
   try {
     if (typeof commandValue === "string") {
@@ -158,7 +162,7 @@ function checkBashOnce(
     }
     return checkBashCommand(commandValue, cwd, codexHome, shell);
   } catch (error) {
-    // Nested past NESTING_CAP, or past the payload budget: no check sees
+    // Nested past NESTING_CAP, or past a budget of the line: no check sees
     // every command the line may run.
     if (error instanceof TooDeep) return denyPastCap();
     throw error;

@@ -489,6 +489,8 @@ describe("the commands of a word list within one evaluation", () => {
       linePayloads: new Map(),
       pastWalkCap: false,
       payloads: { left: 1, text: 1 },
+      wordReadingLeft: 0,
+      aliasWorkLeft: 0,
     });
     try {
       return run();
