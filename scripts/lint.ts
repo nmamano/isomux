@@ -2,6 +2,7 @@ import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { crashMarker, heapEnv, readHeapReport, runMarker } from "./heap-report";
+import { installedPackagesProblem } from "./installed-packages.mjs";
 
 const ESLINT_HEAP_MB = 4_096;
 
@@ -258,6 +259,13 @@ function fileReport(path: string, self: boolean): LintReport {
 }
 
 if (import.meta.main) {
+  // The ESLint configs check this too, but runLint would take their error for
+  // an internal one and run ESLint again.
+  const problem = installedPackagesProblem();
+  if (problem !== undefined) {
+    console.error(problem);
+    process.exit(1);
+  }
   const { fix, target, quiet } = parseLintArgs(process.argv);
   // CI (scripts/ci.ts) sets the report and loads the preload; otherwise, as
   // on GitHub, lint.ts loads it itself into a report of its own.

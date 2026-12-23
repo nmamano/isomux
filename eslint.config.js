@@ -2,6 +2,10 @@ import js from "@eslint/js";
 import tseslint from "typescript-eslint";
 import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";
+import { requireInstalledPackages } from "./scripts/installed-packages.mjs";
+
+// Here, not only in scripts/lint.ts: `bunx eslint <file>` skips that script.
+requireInstalledPackages();
 
 export default tseslint.config(
   {

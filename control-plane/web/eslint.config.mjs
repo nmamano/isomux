@@ -10,6 +10,10 @@ import js from "@eslint/js";
 import tseslint from "typescript-eslint";
 import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";
+import { requireInstalledPackages } from "../../scripts/installed-packages.mjs";
+
+// As in the root config: this lint uses the root's packages too.
+requireInstalledPackages();
 
 export default tseslint.config(
   // Globstars, not bare directory names: ESLint resolves ignore patterns
