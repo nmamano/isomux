@@ -756,9 +756,9 @@ export const GIT_DASH_END: readonly string[] = [
 ];
 
 /** The git subcommands that only read the paths they get, on top of
- *  GIT_READ_OPERANDS. Their words keep the office state check, since git
- *  grep --no-index reads any file, and git grep reads --end-of-options as an
- *  operand (gitEnd). */
+ *  GIT_READ_OPERANDS. Their words keep the office state check, but the words
+ *  of a git grep that the read checks judge (gitGrepWords). git grep reads
+ *  --end-of-options as an operand (gitEnd). */
 const GIT_PATH_READERS = ["grep", "ls-files", "status", "blame"];
 
 /** Whether the word at k of a git call (its args) names only paths git
@@ -792,7 +792,7 @@ function mayBeGrepPager(word: ShellWord): boolean {
 }
 
 /** Whether bash may give the word another text than it shows. */
-const expands = (word: ShellWord): boolean =>
+export const expands = (word: ShellWord): boolean =>
   Boolean(
     word.dynamic ||
     word.refs?.length ||

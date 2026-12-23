@@ -59,6 +59,11 @@ export type ShellWord = {
   /** With possible: the program only reads the paths this word names, so a
    *  systemd unit there is no write (gitReadsPath). */
   onlyRead?: true;
+  /** With possible: a word of a git search, and the exclusions of the call.
+   *  In a folder where the search reaches the secret store, they decide.
+   *  path: the word names what git searches; else git searches the folder
+   *  itself. */
+  search?: { exclusions: Pathspec[]; path: boolean };
   /** With possible: the word is a mount option's value (task a28a1539),
    *  read as these kinds: each host path it names after expansion is a
    *  write target with the folder rule (mountTargets). */
@@ -90,6 +95,9 @@ export type ShellWord = {
    *  974db8ae). */
   backquoted?: true;
 };
+
+/** A git pathspec: its magic words and the pattern after them. */
+export type Pathspec = { magic: string[]; pattern: string };
 
 /** Optional control-flow view; other policy checks keep their flat command
  *  list. `arithmetic` holds the arithmetic bodies on the command

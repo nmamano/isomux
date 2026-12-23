@@ -103,6 +103,7 @@ import {
   positionalFields,
   shellLinePositional,
 } from "./safety-policy-positional.ts";
+import { gitSearchDecision } from "./safety-policy-store-search.ts";
 import { literalTilde } from "./safety-policy-quoting.ts";
 import {
   containerRefusal,
@@ -655,6 +656,17 @@ function shellWriteFlow(
     for (const directory of directories) {
       const resolved = resolvePath(text, directory, shell.home);
       if (resolved === null && knownOnly) continue;
+      if (target.search) {
+        const search = gitSearchDecision(target.search, text, directory);
+        if (search?.decision === "deny") {
+          decision = search;
+          return true;
+        }
+        // An exclusion is judged in each folder, so one the check does not
+        // know leaves the word a write target.
+        if (search && [...directories].every((at) => resolvePath(".", at)))
+          continue;
+      }
       // A copy into a directory that is there, and that no command on the
       // line can remove or rename first, writes only below the names
       // namesInDirectory checks. The copy's own mv does not count.

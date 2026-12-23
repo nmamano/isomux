@@ -47,16 +47,18 @@ import {
   bashPrintsEnvironments,
   bashProcSearchRoot,
   bashSensitiveReadTarget,
-  bashStoreSearchRoot,
   checkOutboundTunnel,
   checkProcessKill,
   denyProcSearch,
-  denyStoreSearch,
   destructiveReason,
   ENVIRON_REASON,
   systemctlReason,
   usesAdminSocket,
 } from "./safety-policy-rules.ts";
+import {
+  bashStoreSearchRoot,
+  denyStoreSearch,
+} from "./safety-policy-store-search.ts";
 import { denyUnreadValue } from "./safety-policy-programs.ts";
 
 export function denyUnverifiablePath(
@@ -260,6 +262,40 @@ function environmentDecision(command: string): PolicyDecision | null {
   return null;
 }
 
+/** The refusal of a line that reads a secret or another process's
+ *  environment, or null. */
+function readDecision(
+  command: string,
+  cwd: unknown,
+  codexHome: string | null | undefined,
+): PolicyDecision | null {
+  // Check sensitive file reads via shell commands (cat .env, grep KEY .env,
+  // sed -n 1p id_rsa, ...). Runs on the RAW command, not quote-blanked text: the
+  // reader grammar needs the words themselves, quotes resolved rather than
+  // blanked, and a wrapper or `bash -c` payload hides the reader entirely.
+  const storeSearch = bashStoreSearchRoot(command, cwd);
+  if (storeSearch !== null) return denyStoreSearch(storeSearch, "Bash");
+
+  const environWord = bashForeignEnvironWord(command, cwd);
+  if (environWord !== null || bashPrintsEnvironments(command))
+    return denyMessage(ENVIRON_REASON, command, "none");
+
+  const procSearch = bashProcSearchRoot(command, cwd);
+  if (procSearch !== null) return denyProcSearch(procSearch, "Bash");
+
+  const secretTarget = bashSensitiveReadTarget(command, cwd, codexHome);
+  if (secretTarget) {
+    return denyMessage(
+      `"${basename(secretTarget)}" may contain secrets. Agents are not allowed ` +
+        `to read sensitive files (.env, private keys, credentials, etc.). ` +
+        `If you need a value from this file, ask the member to provide it.`,
+      command,
+      "none",
+    );
+  }
+  return null;
+}
+
 function checkBashCommand(
   commandValue: unknown,
   cwd: unknown,
@@ -274,6 +310,11 @@ function checkBashCommand(
   // Past the wrapper or candidate budget no check sees every command the
   // line may run.
   if (memo?.pastWalkCap) return denyPastCap();
+
+  // Before the write check: a git call that reads a secret also names it as
+  // a word the write check refuses, with the wrong reason.
+  const read = readDecision(command, cwd, codexHome);
+  if (read) return read;
 
   const protectedWrite = shellWriteDecision(command, cwd, shell);
   if (protectedWrite) return protectedWrite;
@@ -304,31 +345,6 @@ function checkBashCommand(
         `This text check covers recognized command forms only; a renamed binary ` +
         `or interpreter can bypass it.`,
       command,
-    );
-  }
-
-  // Check sensitive file reads via shell commands (cat .env, grep KEY .env,
-  // sed -n 1p id_rsa, ...). Runs on the RAW command, not quote-blanked text: the
-  // reader grammar needs the words themselves, quotes resolved rather than
-  // blanked, and a wrapper or `bash -c` payload hides the reader entirely.
-  const storeSearch = bashStoreSearchRoot(command, cwd);
-  if (storeSearch !== null) return denyStoreSearch(storeSearch, "Bash");
-
-  const environWord = bashForeignEnvironWord(command, cwd);
-  if (environWord !== null || bashPrintsEnvironments(command))
-    return denyMessage(ENVIRON_REASON, command, "none");
-
-  const procSearch = bashProcSearchRoot(command, cwd);
-  if (procSearch !== null) return denyProcSearch(procSearch, "Bash");
-
-  const secretTarget = bashSensitiveReadTarget(command, cwd, codexHome);
-  if (secretTarget) {
-    return denyMessage(
-      `"${basename(secretTarget)}" may contain secrets. Agents are not allowed ` +
-        `to read sensitive files (.env, private keys, credentials, etc.). ` +
-        `If you need a value from this file, ask the member to provide it.`,
-      command,
-      "none",
     );
   }
 

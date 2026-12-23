@@ -50,9 +50,14 @@ The checks: **write** (protected writes: the state root, office systemd units), 
 
 ## Readers and writers
 
+A search of a tree that holds the secret store (`server/safety-policy-store-search.ts`) is refused unless an exclusion covers every file in it, whatever its name: `--exclude-dir` and `--ignore-dir` (grep, ag) and `-x` (diff) by a folder's own name, an rg glob from rg's folder (the last glob that matches a path decides, so an include after `!**/secrets/**` may bring back a file, but after `!secrets` it does not), a git grep exclusion from git's folder. A git grep exclusion covers nothing when git's folder does not hold the store, when it counts from the top of the repo (`:(top)`, `:/`), or with a `--*-pathspecs` option. A search with no path on the line, whatever its options, searches the folder.
+
 | Command | Read | Write | Misses |
 | --- | --- | --- | --- |
-| cat, head, tail, less, more, bat, strings, hexdump, od, base64, nl, tac, cut, sqlite3 | every operand | | |
+| cat, head, tail, less, more, bat, strings, hexdump, od, base64, nl, tac, cut, cmp, comm, sqlite3 | every operand | | |
+| diff (`server/safety-policy-diff-grep.ts`) | every operand; `-X`, `--from-file` and `--to-file` values. With `-r`, each is a tree. | | |
+| git diff `--no-index` | Every operand, as a tree, from the folder git's `-C` options give | `--output` | Plain git diff, show and log, which print what the repo holds; a git diff that git runs as `--no-index` by itself, outside a repo. |
+| git grep | The pathspecs after the pattern, without their magic (`:(top)`, `:/`), and the `-f` file, from the folder git's `-C` options give. An exclusion (`:!`, `:^`, `:(exclude)`) is no read. With `--no-index` or `--untracked`, each pathspec is a tree, and with no pathspec the folder is. | None for the subcommand, the pattern, an exclusion, and a path written out from `/` or `~/`, which the read check judges. Such a path to a tree that holds the store, and a word that counts from the folder, are judged with the exclusions in each folder the line may be in. The other words keep the write check, and with a word that may be `-O` all do. | |
 | grep family, rg, ag | The operands after the pattern; `-f`, `--include`, `--exclude-from`, `-g`, `--ignore-file` values | | |
 | sed | The operands after the script; `-f`; the files of `r` and `R` in the script (`server/sed-script.ts`) | `-i` operands; `w`, `W`, `s///w` files; `e` refuses | A `-f` script file. |
 | awk, gawk, mawk, nawk | The operands after the program; `-f`, `-E`/`--exec`, `-i`, `--include`; `getline < "f"` and `@include "f"` with a literal file (`server/awk-script.ts`) | `print`/`printf` `> "f"` and `>> "f"`; operands with `-i inplace` or `@include "inplace"`; the literal lines of `system()`, `print \| "…"`, `print \|& "…"`, `"…" \| getline` and `"…" \|& getline` as payloads. A literal is one string, strings side by side, or either in parentheses. | Computed: a target or a line awk builds (`print > $1`, `system("rm " f)`). The text of a `-f` program file. |

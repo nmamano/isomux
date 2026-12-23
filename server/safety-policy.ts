@@ -45,20 +45,23 @@ import {
   type PolicyDecision,
   type ProposedAction,
   resolvePath,
+  searchReachesSecretStore,
 } from "./safety-policy-core.ts";
 import { extractApplyPatchPaths } from "./safety-policy-programs.ts";
 import {
   denyEnvironRead,
   denyProcSearch,
   denySecretRead,
-  denyStoreSearch,
   isSensitiveFile,
   namesForeignEnviron,
   protectedSystemdReason,
   protectedSystemdWrite,
   searchReachesProc,
-  searchReachesSecretStore,
 } from "./safety-policy-rules.ts";
+import {
+  denyStoreSearch,
+  globsExcludeStore,
+} from "./safety-policy-store-search.ts";
 import {
   denyMissingCwd,
   isProtectedRelativeCandidate,
@@ -450,7 +453,8 @@ function checkSensitiveFileRead(
     const root =
       typeof record.path === "string" && record.path ? record.path : ".";
     const glob = typeof record.glob === "string" ? record.glob : "";
-    const excluded = glob.startsWith("!") && glob.includes("secrets");
+    // Its glob counts from the folder it searches.
+    const excluded = globsExcludeStore([glob], ".", resolvePath(root, cwd));
     if (!excluded && searchReachesSecretStore(root, cwd))
       return denyStoreSearch(root, toolName);
     if (searchReachesProc(root, cwd)) return denyProcSearch(root, toolName);

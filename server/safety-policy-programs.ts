@@ -60,6 +60,7 @@ import {
   removesSources,
 } from "./safety-policy-remote.ts";
 import { mountWrites } from "./safety-policy-mounts.ts";
+import { gitGrepWords } from "./safety-policy-diff-grep.ts";
 import { gitApplyWrites } from "./safety-policy-scripted.ts";
 import {
   belowDirectory,
@@ -470,6 +471,8 @@ const FILE_READ_COMMANDS = [
   "nl",
   "tac",
   "cut",
+  "cmp",
+  "comm",
   // Every operand counts, SQL included: a statement is never a sensitive name.
   "sqlite3",
 ];
@@ -1862,14 +1865,21 @@ function unlistedTargets(command: EffectiveCommand): ShellWord[] {
   const out: ShellWord[] = [];
   // The words a runner runs as a whole line: the check reads the line.
   const lines = runnerLineWords(command);
+  const grepWord = gitGrepWords(command, args);
   args.forEach((word, k) => {
     if (k === end || data(k) || reads.has(k)) return;
     // A revision or a path a git command that only reads takes, ffprobe's
     // input.
     if (readOperand(command.name, args, k)) return;
+    const search = grepWord(k);
+    if (search === true) return;
     const onlyRead = gitReadsPath(command, args, k);
     const add = (target: ShellWord) =>
-      out.push(onlyRead ? { ...target, onlyRead } : target);
+      out.push({
+        ...target,
+        ...(onlyRead ? { onlyRead } : {}),
+        ...(search ? { search } : {}),
+      });
     // A path inside the word's text, which the program may give a shell
     // (task 00dfd2b1).
     if (!lines.has(command.args.indexOf(word)))

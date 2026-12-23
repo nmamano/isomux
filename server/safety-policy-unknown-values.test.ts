@@ -351,9 +351,9 @@ describe("a glob in a systemd unit path", () => {
     ).toBe(unit);
   });
 
-  // The other checks of the words stay: git grep --no-index reads any file.
+  // The office state check of the words stays.
   it("denies office state in a git command that only reads", () => {
-    expect(reason("git grep --no-index x ~/.isomux/secrets/x")).toBe(stateRoot);
+    expect(reason("git ls-files ~/.isomux/secrets/x")).toBe(stateRoot);
   });
 
   it("reads XDG_CONFIG_HOME as a directory the user manager reads", () => {

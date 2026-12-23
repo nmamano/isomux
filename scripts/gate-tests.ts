@@ -172,6 +172,10 @@ export const NOT_WHOLE_TREE: Record<string, string> = {
   "server/backends/opencode/transport-failure.test.ts":
     "globs the logs of a temp state root",
   "server/folder-files.test.ts": "folder-files.ts globs in a temp folder",
+  "server/safety-policy-diff-git-grep.test.ts":
+    "names `git grep` only as a command the safety hook classifies",
+  "server/safety-policy-store-search.test.ts":
+    "names `git grep` only as a command the safety hook classifies",
   "server/safety-policy-git-end.test.ts":
     "runs git ls-files in copies of a scratch repo",
   "server/safety-policy-git.test.ts":

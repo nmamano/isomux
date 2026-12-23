@@ -20,6 +20,9 @@ import { CLAUDE_ENV_DIR } from "./backends/claude/engine-env.ts";
 // typed, not resolved app state. Do not replace those literals with STATE_ROOT.
 export const ISOMUX_DIR = STATE_ROOT;
 
+/** The office's secret store. */
+export const SECRET_STORE_DIR = join(ISOMUX_DIR, "secrets");
+
 // Variables Isomux sets to paths at or below the state root. A shell write
 // target that names one is a write to office state, whatever its value.
 export const STATE_PATH_VARIABLES: readonly string[] = [
@@ -195,6 +198,12 @@ export function resolvePath(
 
 export function isAtOrBelow(filePath: string, root: string): boolean {
   return filePath === root || filePath.startsWith(root + "/");
+}
+
+/** Whether a tree holds the secret store. */
+export function searchReachesSecretStore(root: string, cwd: unknown): boolean {
+  const resolved = resolvePath(root, cwd);
+  return resolved !== null && isAtOrBelow(SECRET_STORE_DIR, resolved);
 }
 
 // The Claude env files of the agents' sessions (task 2abdc171): the CLI

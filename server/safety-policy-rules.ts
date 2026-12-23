@@ -1,5 +1,5 @@
 /**
- * The safety rules by area: secrets, the secret store, process environments,
+ * The safety rules by area: secrets, process environments,
  * outbound tunnels, the admin socket, process kills, systemd units, and
  * destructive git and rm.
  */
@@ -27,7 +27,6 @@ import { COMMAND_KEYWORDS, programName, WRAPPERS } from "./shell-wrappers.ts";
 import {
   deny,
   isAtOrBelow,
-  ISOMUX_DIR,
   type OfficeUnits,
   type PolicyDecision,
   resolvePath,
@@ -52,6 +51,8 @@ import {
   withNamesExpanded,
 } from "./safety-policy-payloads.ts";
 import { GIT_GLOBAL_VALUE_OPTIONS } from "./safety-policy-unlisted.ts";
+import { namedRead } from "./safety-policy-diff-grep.ts";
+import { recursiveSearches } from "./safety-policy-store-search.ts";
 
 // The root-or-home rm pattern. destructiveReason skips it when no operand is
 // a root or home path, so a mixed temp line gets the generic rm reason.
@@ -194,6 +195,12 @@ export function bashSensitiveReadTarget(
     }
     for (const path of commandReads(cmd))
       if (isSensitiveFile(path, cwd, codexHome)) return path;
+    const read = namedRead(cmd, cwd);
+    if (read) {
+      for (const path of read.paths)
+        if (isSensitiveFile(path, read.cwd, codexHome)) return path;
+      continue;
+    }
     const grammar = READER_GRAMMAR[cmd.name];
     if (!grammar) continue;
     for (const path of readerPathOperands(cmd.args, grammar)) {
@@ -203,123 +210,15 @@ export function bashSensitiveReadTarget(
   return null;
 }
 
-// A recursive search rooted at the secret store or above it (the state root,
-// the home directory, /) reads the store. Accident protection, as for the
-// direct reads above: the search is refused unless it excludes secrets/.
-const SECRET_STORE_DIR = join(ISOMUX_DIR, "secrets");
-
-export function searchReachesSecretStore(root: string, cwd: unknown): boolean {
-  const resolved = resolvePath(root, cwd);
-  return resolved !== null && isAtOrBelow(SECRET_STORE_DIR, resolved);
-}
-
-const GREP_FAMILY = new Set(["grep", "egrep", "fgrep"]);
-// Recursive with no flag.
-const RECURSIVE_SEARCHERS = new Set(["rgrep", "rg", "ag"]);
-
-function isRecursiveGrep(args: ShellWord[]): boolean {
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (arg.quoted) continue;
-    const tok = arg.text;
-    if (tok === "--") return false;
-    if (
-      tok === "--recursive" ||
-      tok === "--dereference-recursive" ||
-      tok === "--directories=recurse" ||
-      ((tok === "-d" || tok === "--directories") &&
-        args[i + 1]?.text === "recurse")
-    )
-      return true;
-    if (/^-[A-Za-z]+$/.test(tok) && /[rR]/.test(tok.slice(1))) {
-      // A cluster's value-taking letter ends it: `-e`, `-f`, `-m` and the
-      // context flags take the rest, so an `r` after one is not the flag.
-      const cut = tok.slice(1).search(/[efmABCdD]/);
-      const flags = cut === -1 ? tok.slice(1) : tok.slice(1, cut + 1);
-      if (/[rR]/.test(flags)) return true;
-    }
-  }
-  return false;
-}
-
-// True when the command names secrets/ in an exclusion: grep's
-// --exclude-dir, or an rg or ag glob or ignore that starts with "!".
-function excludesSecretStore(args: ShellWord[]): boolean {
-  for (let i = 0; i < args.length; i++) {
-    const tok = args[i].text;
-    const next = args[i + 1]?.text ?? "";
-    const eq = tok.indexOf("=");
-    const name = tok.startsWith("--") && eq !== -1 ? tok.slice(0, eq) : tok;
-    const value = tok.startsWith("--") && eq !== -1 ? tok.slice(eq + 1) : next;
-    if (
-      (name === "--exclude-dir" || name === "--ignore-dir") &&
-      value.includes("secrets")
-    )
-      return true;
-    if (
-      (name === "-g" || name === "--glob" || name === "--iglob") &&
-      value.startsWith("!") &&
-      value.includes("secrets")
-    )
-      return true;
-    if (/^-g!/.test(tok) && tok.includes("secrets")) return true;
-  }
-  return false;
-}
-
-/** Each recursive search a bash line runs, with its roots. */
-function recursiveSearches(
-  command: string,
-): { args: ShellWord[]; roots: string[] }[] {
-  const searches: { args: ShellWord[]; roots: string[] }[] = [];
-  for (const cmd of collectCommands(command, true)) {
-    const grammar = READER_GRAMMAR[cmd.name];
-    if (!grammar) continue;
-    const recursive =
-      RECURSIVE_SEARCHERS.has(cmd.name) ||
-      (GREP_FAMILY.has(cmd.name) && isRecursiveGrep(cmd.args));
-    if (!recursive) continue;
-    const roots = readerPathOperands(cmd.args, grammar).filter(
-      (path) => !path.startsWith("!"),
-    );
-    searches.push({ args: cmd.args, roots: roots.length > 0 ? roots : ["."] });
-  }
-  return searches;
-}
-
-/** The root of the first recursive search that would read the secret store,
- *  or null. */
-export function bashStoreSearchRoot(
-  command: string,
-  cwd: unknown,
-): string | null {
-  for (const { args, roots } of recursiveSearches(command)) {
-    if (excludesSecretStore(args)) continue;
-    for (const root of roots)
-      if (searchReachesSecretStore(root, cwd)) return root;
-  }
-  return null;
-}
-
 /** The root of the first recursive search under /proc or at /, or null. */
 export function bashProcSearchRoot(
   command: string,
   cwd: unknown,
 ): string | null {
-  for (const { roots } of recursiveSearches(command))
-    for (const root of roots) if (searchReachesProc(root, cwd)) return root;
+  for (const search of recursiveSearches(command, cwd))
+    for (const root of search.roots)
+      if (searchReachesProc(root, search.cwd)) return root;
   return null;
-}
-
-export function denyStoreSearch(target: string, tool: string): PolicyDecision {
-  return deny(
-    `BLOCKED by Isomux safety hooks\n\n` +
-      `Reason: this search would read the office's secret store ` +
-      `(${SECRET_STORE_DIR}). Agents are not allowed to read it.\n\n` +
-      `${tool} target: ${target}\n\n` +
-      `Exclude the store and run it again: grep --exclude-dir=secrets, ` +
-      `rg -g '!secrets/**', or Grep with glob "!**/secrets/**".`,
-  );
 }
 
 // Another process's environment. All agents run as one OS user, so another
