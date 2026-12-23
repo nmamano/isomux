@@ -8,26 +8,21 @@ export const ACTIVE_MS = 120_000;
 export interface Activity {
   // An allowed action of this agent in this app (CoreDeps.used).
   used(agent: { id: string; name: string }, app: string): void;
-  // One entry per agent active in the last ACTIVE_MS, its last app.
+  // The agent that used an app last, when that was in the last ACTIVE_MS:
+  // one at a time has the computer (hold.ts).
   current(): { agent: string; app: string }[];
 }
 
 export function createActivity(now: () => number = Date.now): Activity {
-  const last = new Map<string, { agent: string; app: string; at: number }>();
+  let last: { agent: string; app: string; at: number } | undefined;
   return {
     used(agent, app) {
-      // Deleted first, so the map keeps agents in the order they last acted.
-      last.delete(agent.id);
-      last.set(agent.id, { agent: agent.name, app, at: now() });
+      last = { agent: agent.name, app, at: now() };
     },
     current() {
-      const t = now();
-      const active: { agent: string; app: string }[] = [];
-      for (const [id, entry] of last) {
-        if (t - entry.at > ACTIVE_MS) last.delete(id);
-        else active.push({ agent: entry.agent, app: entry.app });
-      }
-      return active;
+      return last && now() - last.at <= ACTIVE_MS
+        ? [{ agent: last.agent, app: last.app }]
+        : [];
     },
   };
 }

@@ -19,6 +19,7 @@ import {
   type PromptAnswer,
 } from "./core";
 import { GrantStore, appKey, type AppIdentity } from "./grants";
+import { HOLD_IDLE_MS } from "./hold";
 import type { ToolResult } from "./mcp";
 import {
   keyEvents,
@@ -411,16 +412,14 @@ test("keys that Windows took only in part end the call", async () => {
 test.each<[string, boolean, (t: Setup) => Promise<unknown> | void]>([
   ["no raise: the member uses the window", false, () => {}],
   [
-    "a raise by another agent only",
-    false,
-    (t) => t.call("raise", {}, "agent-2"),
-  ],
-  [
-    "a raise of another agent after its own",
+    "a raise by another agent that had the computer after its own raise",
     false,
     async (t) => {
       ok(await t.call("raise"));
+      skew += HOLD_IDLE_MS;
       ok(await t.call("raise", {}, "agent-2"));
+      skew += HOLD_IDLE_MS;
+      ok(await t.call("state"));
     },
   ],
   [
@@ -493,16 +492,16 @@ test.each<[string, boolean, (t: Setup) => Promise<unknown> | void]>([
   expect(typed(t.presses())).toBe(goes ? "\n" : "");
 });
 
-// Another agent's raise ends the typing, and that agent keeps its raise.
-test("a raise by another agent while keys go out stops them, and the other agent can type then", async () => {
+test("another agent cannot raise a window while keys go out: all of them arrive", async () => {
   const t = await raised();
-  t.pressed = (count) => void (count === 1 && t.call("raise", {}, "agent-2"));
-  expect(failed(await typeAt(t, LONG)).code).toBe("focus_lost");
-  expect(typed(t.presses())).toBe(LONG.slice(0, KEY_PIECE));
-  t.pressed = undefined;
-  t.steps = [];
-  ok(await typeAt(t, "hello", "agent-2"));
-  expect(typed(t.presses())).toBe("hello");
+  let other: Promise<ComputerResult> | undefined;
+  t.pressed = (count) => {
+    if (count === 1) other = t.call("raise", {}, "agent-2");
+  };
+  ok(await typeAt(t, LONG));
+  expect(typed(t.presses())).toBe(LONG);
+  expect(failed(await other!).code).toBe("computer_busy");
+  expect(t.focused).toEqual([MAIN]);
 });
 
 // ctrl+n opens a window, return can close a dialog, ctrl+w closes the window.

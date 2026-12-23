@@ -26,6 +26,7 @@ import {
   type GrantStore,
   type AppList,
 } from "./grants";
+import { createHold } from "./hold";
 import { isPopupOf, POPUP_LIST_MS, POPUP_SCAN_MS } from "./identity";
 import type { ToolResult } from "./mcp";
 import { cropPng, pngSize, type PixelRect } from "./png-crop";
@@ -151,8 +152,7 @@ export const REAL_KEYS = {
   // COMPUTER_CALL_MS, so the agent never hears computer_timeout while keys
   // still go out.
   callMs: 75_000,
-  // How long a raise by the agent allows its real keys, from the raise or its
-  // last real key.
+  // How long a raise allows real keys, from the raise or the last real key.
   raisedMs: 10 * 60_000,
 };
 
@@ -643,9 +643,13 @@ export function createCore(given: CoreDeps): Core {
     (deps.platform ?? "win32") === "win32" ? deps.desktop : undefined;
   // When the companion first saw each open popup.
   const popupSeen = new Map<number, number>();
-  // Windows: the last raise of each window, by whom, and when (or when its
-  // last real key went out).
-  const raises = new Map<number, { agent: string; pid: number; at: number }>();
+  // Windows: the last raise of each window, and when (or when its last real
+  // key went out).
+  const raises = new Map<number, { pid: number; at: number }>();
+  const hold = createHold();
+  // The windows read since the last change of agent; undefined before the
+  // first change.
+  let readSince: Set<number> | undefined;
   // Windows: the end of the last call that types or presses keys in each
   // window.
   const typing = new Map<number, Promise<unknown>>();
@@ -670,6 +674,37 @@ export function createCore(given: CoreDeps): Core {
       images.delete(images.keys().next().value!);
   };
 
+  // Another agent has the computer: this one waits.
+  const refuseBusy = (agent: ComputerCall["agent"]) => {
+    const other = hold.busy(agent);
+    if (other)
+      refuse(
+        "computer_busy",
+        `${plainLine(other.name)} is using this computer, and only one agent at a time can. Try again in ${Math.ceil(other.freeInMs / 1000)} seconds. Each action of that agent makes the wait longer.`,
+      );
+  };
+
+  // The computer goes to this call's agent. What the companion kept of the
+  // work of another agent goes: that agent, back later, reads again.
+  const take = (call: ComputerCall) => {
+    if (!hold.take(call)) return;
+    snapshots.clear();
+    lastRead.clear();
+    images.clear();
+    raises.clear();
+    readSince = new Set();
+  };
+
+  // An old place, an old element or the focus in a window that another agent
+  // may have changed.
+  const refuseUnread = (window: number) => {
+    if (readSince && !readSince.has(window))
+      refuse(
+        "read_again",
+        "Another agent used this computer, and you have not read this window since. Read it with state, then go on from what it shows.",
+      );
+  };
+
   // An allowed action: the tray shows who uses which app now. Its trouble
   // never fails the action.
   const used = (agent: ComputerCall["agent"], identity: AppIdentity) => {
@@ -682,6 +717,18 @@ export function createCore(given: CoreDeps): Core {
       // ignored
     }
   };
+
+  // Every action in an app comes through here. A call that waits at the
+  // prompt does not have the computer, and an agent that must wait for the
+  // computer opens no prompt: so no await between the first check and
+  // authorize, and none between the second check and take.
+  async function enter(call: ComputerCall, identity: AppIdentity) {
+    refuseBusy(call.agent);
+    await authorize(call.agent, identity);
+    refuseBusy(call.agent);
+    take(call);
+    used(call.agent, identity);
+  }
 
   // The decision for this app, asking the member when it has no grant yet.
   // Concurrent calls for one app share one prompt, also a call that comes
@@ -821,9 +868,10 @@ export function createCore(given: CoreDeps): Core {
     return open;
   }
 
-  // The window's app, resolved now, and the grant for it.
+  // The window's app, resolved now, the grant for it, and the computer for
+  // this call.
   async function target(
-    agent: ComputerCall["agent"],
+    call: ComputerCall,
     window: unknown,
   ): Promise<{
     window: number;
@@ -853,8 +901,7 @@ export function createCore(given: CoreDeps): Core {
         "app_never_allowed",
         "Agents can never use this window: it belongs to the Isomux companion.",
       );
-    await authorize(agent, resolved!.identity);
-    used(agent, resolved!.identity);
+    await enter(call, resolved!.identity);
     return { window: w, ...resolved! };
   }
 
@@ -1041,7 +1088,6 @@ export function createCore(given: CoreDeps): Core {
   // window this agent raised. started: of the call. mayMove: a key can close
   // the window or open another one of the app, and so move the focus.
   async function realKeys(
-    agent: ComputerCall["agent"],
     t: { window: number; pid: number; identity: AppIdentity },
     strokes: KeyStroke[],
     started: number,
@@ -1053,12 +1099,8 @@ export function createCore(given: CoreDeps): Core {
         code,
         `${why} ${sent ? `${sent} of ${strokes.length} key presses were sent.` : "No key was sent."} ${next}`,
       );
-    // Another agent's raise of the window stays that agent's.
-    const forget = () => {
-      if (raises.get(t.window)?.agent === agent.id) raises.delete(t.window);
-    };
     const lost = () => {
-      forget();
+      raises.delete(t.window);
       stop(
         "focus_lost",
         "The window lost the keyboard focus.",
@@ -1086,11 +1128,7 @@ export function createCore(given: CoreDeps): Core {
           "",
         );
       const raise = raises.get(t.window);
-      const raised =
-        raise?.agent === agent.id &&
-        raise.pid === t.pid &&
-        now - raise.at < REAL_KEYS.raisedMs;
-      if (!raised) {
+      if (raise?.pid !== t.pid || now - raise.at >= REAL_KEYS.raisedMs) {
         if (sent) lost();
         stop(
           "focus_needed",
@@ -1134,7 +1172,7 @@ export function createCore(given: CoreDeps): Core {
     const closed = !windows.find((w) => w.window === t.window)?.visible;
     const inApp = windows.find((w) => w.window === front)?.pid === t.pid;
     if (!mayMove || !(closed || inApp)) lost();
-    if (closed) forget();
+    if (closed) raises.delete(t.window);
     return {
       kind: "result",
       id: "",
@@ -1412,10 +1450,10 @@ export function createCore(given: CoreDeps): Core {
   // Windows: the window in front of the others, then the keyboard focus. The
   // answer says what Windows did: it can refuse the focus, and it can leave
   // the window where nobody sees it.
-  async function raiseWithFocus(
-    agent: ComputerCall["agent"],
-    t: { window: number; pid: number },
-  ): Promise<ComputerResult> {
+  async function raiseWithFocus(t: {
+    window: number;
+    pid: number;
+  }): Promise<ComputerResult> {
     // The member's next key would go to the raised window, not to the prompt.
     const refusePrompt = () => {
       if (prompts.size)
@@ -1458,7 +1496,7 @@ export function createCore(given: CoreDeps): Core {
         "Windows does not show the window. Ask the member to bring it to the front.",
       );
     // Without the focus too: a click by the member can still give it.
-    raises.set(window, { agent: agent.id, pid: t.pid, at: performance.now() });
+    raises.set(window, { pid: t.pid, at: performance.now() });
     return {
       kind: "result",
       id: "",
@@ -1936,8 +1974,7 @@ export function createCore(given: CoreDeps): Core {
           "app_unknown",
           "No such app on this computer. Use an app id from apps.",
         );
-      await authorize(agent, identity!);
-      used(agent, identity!);
+      await enter(call, identity!);
       deps.log(`${agent.name} opens ${identity!.name || identity!.exeName}`);
       const launched = await deps.driver.call(
         "launch_app",
@@ -1972,7 +2009,8 @@ export function createCore(given: CoreDeps): Core {
     // checked before the grant and before any read.
     const shot = action === "state" ? screenshotOf(args) : undefined;
 
-    const t = await target(agent, args.window);
+    const t = await target(call, args.window);
+    if (action !== "state" && action !== "raise") refuseUnread(t.window);
     const name = t.identity.name || t.identity.exeName;
     const base = { pid: t.pid, window_id: t.window };
 
@@ -2057,6 +2095,7 @@ export function createCore(given: CoreDeps): Core {
           });
           keepRead(t.window, snapshot, captured);
         }
+        readSince?.add(t.window);
         // Frames only with a screenshot: with none, they point to pixels
         // that do not exist.
         const tree = captured ? withFrames(result.text, rows) : result.text;
@@ -2194,7 +2233,7 @@ export function createCore(given: CoreDeps): Core {
           deps.log(`${agent.name} types in ${name}`);
           const result = await send("type_text", { ...base, ...p, text });
           return takesNone(result, ["text_input"])
-            ? realKeys(agent, t, textStrokes(text), started)
+            ? realKeys(t, textStrokes(text), started)
             : driverAnswer(result, t.pid);
         });
       }
@@ -2233,7 +2272,7 @@ export function createCore(given: CoreDeps): Core {
               "bad_target",
               "In this app a key goes to what has the focus in the window: click the element, then send the key without element.",
             );
-          return realKeys(agent, t, [stroke], started, true);
+          return realKeys(t, [stroke], started, true);
         });
       }
       case "scroll": {
@@ -2390,7 +2429,7 @@ export function createCore(given: CoreDeps): Core {
               "The window is in front and has the keyboard focus: what the member types now goes to it.",
           };
         }
-        if (desktop) return raiseWithFocus(agent, t);
+        if (desktop) return raiseWithFocus(t);
         if (!deps.raiseWindow || !(await deps.raiseWindow(t.window)))
           refuse(
             "raise_failed",
@@ -2431,6 +2470,8 @@ export function createCore(given: CoreDeps): Core {
             DRIVER_TEXT_MAX,
           ),
         };
+      } finally {
+        hold.end(call);
       }
     },
     answerPrompt(id, answer) {

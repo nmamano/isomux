@@ -34,19 +34,16 @@ test("an agent counts as using its last app until ACTIVE_MS after its last actio
   expect(activity.current()).toEqual([]);
 });
 
-test("agents are told apart by id, and show their latest name", () => {
+test("only the last agent counts, by its latest name", () => {
+  // One agent at a time has the computer (hold.ts).
   let now = 0;
   const activity = createActivity(() => now);
   activity.used({ id: "a1", name: "Helper" }, "Paint");
-  activity.used({ id: "a2", name: "Helper" }, "Notepad");
-  activity.used({ id: "a1", name: "Helper 2" }, "Paint");
-  const current = activity.current();
-  expect(current).toHaveLength(2);
-  expect(current).toContainEqual({ agent: "Helper 2", app: "Paint" });
-  expect(current).toContainEqual({ agent: "Helper", app: "Notepad" });
-  now += ACTIVE_MS + 1;
-  activity.used({ id: "a2", name: "Helper" }, "Notepad");
-  expect(activity.current()).toEqual([{ agent: "Helper", app: "Notepad" }]);
+  now += 1;
+  activity.used({ id: "a2", name: "Scout" }, "Notepad");
+  expect(activity.current()).toEqual([{ agent: "Scout", app: "Notepad" }]);
+  activity.used({ id: "a2", name: "Scout 2" }, "Notepad");
+  expect(activity.current()).toEqual([{ agent: "Scout 2", app: "Notepad" }]);
 });
 
 test("the log appends whole lines and keeps one older file past the size limit", () => {

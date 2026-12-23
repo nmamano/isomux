@@ -133,4 +133,4 @@ Distinct states and wall time on task d6bc1f48's `Companion.tla` (sha256 `18e3fb
 
 ## What it leaves out
 
-Window identity and handle reuse (the accepted race), the driver's internals, the scroll check, the checks of a popup, a moved page and a raise (they only refuse a call), screenshots, the key rules, the office's agent access rule (`mayUseExtension`), protocol changes (`outdated`), the Mac Terminal hand-over, sign-out, timing values, a second computer, and other members.
+Window identity and handle reuse (the accepted race), the driver's internals, the scroll check, the checks of a popup, a moved page and a raise, and the one agent at a time (they only refuse a call), screenshots, the key rules, the office's agent access rule (`mayUseExtension`), protocol changes (`outdated`), the Mac Terminal hand-over, sign-out, timing values, a second computer, and other members.
