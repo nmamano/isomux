@@ -31,7 +31,7 @@
     },
     {
       "path": "server/policy/rules/capability.cedar",
-      "file": "394291bda0dd43b90530860616ab44df405efb9f3ae02a732e562217df551715"
+      "file": "e1c54bc34e67e407ba5440004016982765d31f532f701a27d0eebc321875f6b0"
     },
     {
       "path": "server/identity/agent-fit.ts",
@@ -96,7 +96,7 @@
     {
       "path": "server/app-tokens.ts",
       "symbols": {
-        "appIdentityFromToken": "8cc37411ba6cb700c00cf51f4da06388788647af30f4148730fd3d6a788cbcdb"
+        "appIdentityFromToken": "e5183c072f89b792f2d7dcfcceaf43a915758fdb480b73569f5c5f6b8f100429"
       }
     },
     {

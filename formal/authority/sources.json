@@ -32,7 +32,7 @@
     },
     {
       "path": "server/policy/rules/capability.cedar",
-      "file": "394291bda0dd43b90530860616ab44df405efb9f3ae02a732e562217df551715"
+      "file": "e1c54bc34e67e407ba5440004016982765d31f532f701a27d0eebc321875f6b0"
     },
     {
       "path": "server/identity/agent-fit.ts",
@@ -79,7 +79,7 @@
       "path": "server/isomux-office.ts",
       "symbols": {
         "afterMemberPackSaved": "4d16a6540d86de893e9c5ee27e5433cb8f33f2a69767bc8445e97d8202b36705",
-        "madeRecordsMove": "b65220e08ba261a4837d52b53bf864a8655acea22931efb5a1a9cb46c0292324"
+        "madeRecordsMove": "27ac6d9917966a0d9cd89113b6859ee474270f87e00d981b35d8538f2f385976"
       }
     },
     {
@@ -91,7 +91,7 @@
     {
       "path": "server/app-tokens.ts",
       "symbols": {
-        "appIdentityFromToken": "8cc37411ba6cb700c00cf51f4da06388788647af30f4148730fd3d6a788cbcdb"
+        "appIdentityFromToken": "e5183c072f89b792f2d7dcfcceaf43a915758fdb480b73569f5c5f6b8f100429"
       }
     },
     {

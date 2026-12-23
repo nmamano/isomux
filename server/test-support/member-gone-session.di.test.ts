@@ -80,14 +80,15 @@ afterEach(() => {
 });
 
 // How the engine reports the stored id it cannot find.
-type Report = "turn" | "send" | "ended";
+type Report = "turn" | "send" | "ended" | "dead";
 
 // The first session resumes `stored`; the engine reports `reported` as gone,
 // the Claude way (a failed turn, then the process exits) or the Codex way (a
 // send that throws before the engine takes the message). "ended" is the real
 // Codex order: the stream ends, the office handles that, then the send
-// throws; `beforeThrow` runs right before the throw. Every later session
-// answers each send.
+// throws; `beforeThrow` runs right before the throw. "dead" is that order for
+// a process that dies during the first send, with its conversation intact.
+// Every later session answers each send.
 function backend(
   stored: string,
   reported: string,
@@ -100,14 +101,16 @@ function backend(
       reported,
       true,
     );
+  // A parked send is the only one that can throw after the stream's end.
+  const parked = how === "ended" || how === "dead";
+  let died = false;
   const fake: FakeBackend = new FakeBackend({
     storedSessionState: "durable",
     session: {
-      // A parked send is the only one that can throw after the stream's end.
-      manualSend: how === "ended",
+      manualSend: parked,
       onSend: (_t, _a, s) => {
-        if (!(s.isResume && s.sessionId === stored)) {
-          if (how !== "ended") {
+        if (!(s.isResume && s.sessionId === stored) || died) {
+          if (!parked) {
             s.completeTurn({ text: "ok" });
             return;
           }
@@ -118,12 +121,14 @@ function backend(
           return;
         }
         if (how === "send") throw notFound();
-        if (how === "ended") {
-          s.push({ kind: "system_init", sessionId: "", slashCommands: [] });
+        if (parked) {
+          died = how === "dead";
+          if (!died)
+            s.push({ kind: "system_init", sessionId: "", slashCommands: [] });
           s.endStream();
           setTimeout(() => {
             beforeThrow?.();
-            s.failSends(notFound());
+            s.failSends(died ? new Error("session is closed") : notFound());
           }, 5);
           return;
         }
@@ -398,11 +403,15 @@ describe("a stored conversation gone after the session's stream ended", () => {
   type View = { released: boolean | undefined; state: string | undefined };
   const RELEASED_BUSY: View[] = [{ released: true, state: "thinking" }];
 
-  async function goneAgent(userId: string, beforeThrow?: () => void) {
+  async function goneAgent(
+    userId: string,
+    beforeThrow?: () => void,
+    how: "ended" | "dead" = "ended",
+  ) {
     const stored = crypto.randomUUID();
     const seen: View[] = [];
     const { clock, runAll } = heldClock();
-    const { fake, gone } = backend(stored, stored, "ended", () => {
+    const { fake, gone } = backend(stored, stored, how, () => {
       const info = agent.mgr.getAgent(agent.id);
       seen.push({ released: info?.dormant, state: info?.state });
       beforeThrow?.();
@@ -549,5 +558,95 @@ describe("a stored conversation gone after the session's stream ended", () => {
     expect(a.seen).toEqual(RELEASED_BUSY);
     expect(a.fresh().length).toBe(1);
     expect(sendsOf(a.fresh(), "hello")).toBe(1);
+  });
+
+  // A cancel between the stream's end and the send's throw. The stream's end
+  // already rejected the turn, so the cancel shows only in the cancel token.
+  type Cancel = "new conversation" | "stop" | "send now";
+  async function cancelledInGap(how: "ended" | "dead", cancel: Cancel) {
+    let cancels = 0;
+    const a = await goneAgent(
+      alice,
+      () => {
+        // The first throw only: a cancel at each retry would never end.
+        if (cancels++ > 0) return;
+        if (cancel === "new conversation") void a.mgr.newConversation(a.id);
+        else if (cancel === "stop") void a.mgr.abort(a.id);
+        else expect(a.mgr.sendNow(a.id, "member_send_now").ok).toBe(true);
+      },
+      how,
+    );
+    return a;
+  }
+  const state = (a: { mgr: Manager; id: string }) =>
+    a.mgr.getAgent(a.id)?.state;
+
+  // The delay of the failed-turn recovery never ends here (heldClock), so
+  // only the cancel's own flush can deliver the message.
+  // MUTANT: runAgentTurn's catch reads the cancel only from the turn's
+  // rejection (gone: the queue is held; dead: the agent stays in error).
+  for (const c of [
+    { how: "ended", cancel: "new conversation", to: "fresh" },
+    { how: "dead", cancel: "new conversation", to: "fresh" },
+    { how: "dead", cancel: "stop", to: "resumed" },
+    { how: "dead", cancel: "send now", to: "resumed" },
+  ] as const)
+    it(`delivers the queued message after a ${c.cancel} before the send throws (${c.how === "ended" ? "gone conversation" : "dead process"})`, async () => {
+      const a = await cancelledInGap(c.how, c.cancel);
+      enqueue(a.mgr, a.id, "hello");
+      await waitUntil(
+        () => sendsOf(a.fake.sessions.slice(1), "hello") > 0,
+        "a later session got the message",
+      );
+      await waitUntil(
+        () => state(a) === "waiting_for_response",
+        "its turn ended",
+      );
+      await settle();
+
+      expect(a.seen).toEqual(RELEASED_BUSY);
+      expect(a.fake.sessions.map((s) => s.isResume)).toEqual([
+        true,
+        c.to === "resumed",
+      ]);
+      expect(sendsOf(a.fake.sessions.slice(1), "hello")).toBe(1);
+      expect(state(a)).toBe("waiting_for_response");
+    });
+
+  // A Stop ends a direct send for good, also when the process was already
+  // gone. MUTANT: the same as above (gone: the stopped message is sent to a
+  // new conversation; dead: the stopped agent shows an error).
+  for (const how of ["ended", "dead"] as const)
+    it(`does not send a direct message that a stop ended before the send throws (${how === "ended" ? "gone conversation" : "dead process"})`, async () => {
+      const a = await cancelledInGap(how, "stop");
+      await a.mgr.sendMessage(a.id, "hello", "tester").catch(() => {});
+      await settle();
+      expect(a.seen).toEqual(RELEASED_BUSY);
+      expect(state(a)).toBe("waiting_for_response");
+
+      enqueue(a.mgr, a.id, "second");
+      await waitUntil(
+        () => sendsOf(a.fake.sessions.slice(1), "second") > 0,
+        "a later session got the next message",
+      );
+      await settle();
+      expect(sendsOf(a.fake.sessions.slice(1), "hello")).toBe(0);
+    });
+
+  // MUTANT: the stream end's own token bump counts as a cancel (the death
+  // reads as a swap: no error, and the queue is sent again at once).
+  it("still fails the turn when the process died and nothing cancelled it", async () => {
+    const a = await goneAgent(alice, undefined, "dead");
+    enqueue(a.mgr, a.id, "hello");
+    await waitUntil(() => a.seen.length === 1, "the send was refused");
+    await settle();
+    expect(state(a)).toBe("error");
+    expect(a.fake.sessions.length).toBe(1);
+
+    a.runAll();
+    await waitUntil(
+      () => sendsOf(a.fake.sessions.slice(1), "hello") === 1,
+      "the recovery delivered the message",
+    );
   });
 });

@@ -103,7 +103,7 @@
     {
       "path": "server/agent-manager.ts",
       "symbols": {
-        "createAgentManager.endAgentForMove": "f216f2801f5c2173b1738907d5ca2501e1fde26a65beaea2baa088149b97e962",
+        "createAgentManager.endAgentForMove": "0d3b838b5563254e5986287a5d39e703dbf3484cd1429767895ea51e95b6b7f7",
         "createAgentManager.setManager": "f6f81af486126998bf7a21608f44d6e44b88be4f24f46546bc74611d3afbf382"
       }
     },

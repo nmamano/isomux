@@ -7,7 +7,7 @@
         "createAgentManager.revive": "7b41b657db96a83726735f9027d2f04206afdaf884f3127189dfa93cf85dfbe8",
         "createAgentManager.setManager": "f6f81af486126998bf7a21608f44d6e44b88be4f24f46546bc74611d3afbf382",
         "createAgentManager.reassignKilledAgents": "817ac3f9a4887a4fef33b3534eaffe7fdea96671a7af450d0ef1140cca83fed1",
-        "createAgentManager.setAccess": "46314721fecf39b007ca6948ded18c36030d862525e24573491901c6417ba970"
+        "createAgentManager.setAccess": "ea9b635878470fbd4765f549b824d3e77c2fd6500dc60d3a1a4d68ac4f742eb2"
       }
     },
     {
@@ -115,7 +115,7 @@
       "path": "server/isomux-office.ts",
       "symbols": {
         "transferAgentManager": "8d92598dbe483f901083de1a6081e30f2f694d7f02c3db80441680c6243876f0",
-        "madeRecordsMove": "b65220e08ba261a4837d52b53bf864a8655acea22931efb5a1a9cb46c0292324",
+        "madeRecordsMove": "27ac6d9917966a0d9cd89113b6859ee474270f87e00d981b35d8538f2f385976",
         "registerBootHooks": "e792c1cb22731fb82b5a94e07537c78d34c77177168546e65a78272c6d362eb9"
       }
     },

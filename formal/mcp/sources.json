@@ -28,7 +28,7 @@
     {
       "path": "server/agent-manager.ts",
       "symbols": {
-        "createAgentManager.setAccess": "46314721fecf39b007ca6948ded18c36030d862525e24573491901c6417ba970",
+        "createAgentManager.setAccess": "ea9b635878470fbd4765f549b824d3e77c2fd6500dc60d3a1a4d68ac4f742eb2",
         "createAgentManager.setManager": "f6f81af486126998bf7a21608f44d6e44b88be4f24f46546bc74611d3afbf382"
       }
     }

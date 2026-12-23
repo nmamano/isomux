@@ -156,8 +156,11 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
   // stays unsent. After any other cancel the caller keeps the message for the
   // next session. A conversation change ("carry") empties the chat, maybe
   // only after this; a dropped conversation has emptied it already.
-  const cancelError = (message: string): SessionSwappedError | null => {
-    const cancel = managed.sessionManager.cancelSince(cancelTokenAtEntry);
+  const cancelError = (
+    message: string,
+    since = cancelTokenAtEntry,
+  ): SessionSwappedError | null => {
+    const cancel = managed.sessionManager.cancelSince(since);
     if (!cancel) return null;
     if (cancel.stopped) return new SessionSwappedError(message, cancel.reason);
     return new SwappedBeforeSendError(
@@ -444,6 +447,11 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
     // woken session still boots, task 8c15e93e). The swap already rejected
     // this turn: throw what a cancel before the send throws, instead of
     // putting the agent in error.
+    //
+    // The process can also end on its own while session.send waits, which
+    // rejects this turn as a death. A cancel after that, before the send
+    // throws, still decides what happens to the message. `settled !== err`:
+    // the backend did not take it.
     if (
       !(err instanceof SessionSwappedError) &&
       ownPending &&
@@ -456,6 +464,12 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
       );
       if (settled instanceof SessionSwappedError)
         thrown = cancelError(settled.message) ?? settled;
+      else {
+        const { streamEndToken } = managed.sessionManager;
+        if (settled !== err && streamEndToken > cancelTokenAtEntry)
+          thrown =
+            cancelError("Turn cancelled before send.", streamEndToken) ?? err;
+      }
     }
   }
 

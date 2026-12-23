@@ -17,7 +17,7 @@
         "go_on": "4e1f14a49b378dba9ec18dca37aa863e97b24a789ce72c143425970f7cd13cae",
         "make_share": "c53723c3f25e4592c57e760c76641641636cc604c9fb3c4cd2fd7d97332245d3",
         "enable_systemd": "59a53af2f4b12c45f1c5c7943ceeae05b0b84baf8902d5a86805c1265a52ebb4",
-        "disable": "7e36133058c75d9f69e33a225cf0cdc3888efea732fd7943cad0288a9acf01f2",
+        "disable": "a952a1be0ec486f5a9220e7317dcd6c9a5abd730bacd1722b940557061ed0e1a",
         "made_by_command": "d00d7df2336875bc89065a13b84679564928f5b982c0b6070121aaf8e1aaf1b9",
         "ran_on": "2cedb9288d100d5484f475425c60efa5cf73ef22851586b461cc7c7fef2ef8a0",
         "ran_add": "a75851ab0cbbcf9b85120be827a2d677e2b1276d4306b68e39fad88847200a88",
@@ -67,11 +67,11 @@
     },
     {
       "path": "server/agent-host-move.ts",
-      "file": "4f7742583bbf02b62d2215914008cb38db18a2747667e45c9f461378d1d50333"
+      "file": "17ab67badf21a495a6392df974a99d41ff7a68508e8fa11fed6b21f9aa2753fd"
     },
     {
       "path": "server/member-move-out.ts",
-      "file": "7f22cd4b747f1ded5039fb65a36ab3396ef39b655dd1b33484685a43924de650"
+      "file": "109e2bcdceebd1759b2733249f18ab1349ebd5dc5656ab73d68090c8b67f8dc1"
     },
     {
       "path": "server/identity/member-reach.ts",

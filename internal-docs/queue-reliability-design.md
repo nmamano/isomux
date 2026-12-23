@@ -476,5 +476,10 @@ ends or changes in that wait, or while `send()` itself waits,
   again (`requeueSwappedSend`), and the next flush sends it. From then on it is
   a normal queued item.
 
+A stream that ends on its own while `send()` waits also moves the cancel token
+(`streamEndToken`), but it is a death, not a cancel. The turn fails, unless a
+cancel comes after it and before `send()` throws: that cancel decides as above,
+for a queued message too.
+
 The chat shows the message once: `echoed` marks an item the chat already shows,
 and every path that empties the chat clears the mark or never sets it.

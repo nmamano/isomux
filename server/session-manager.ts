@@ -319,6 +319,10 @@ export class SessionManager<H extends SessionHost = SessionHost> {
     settings: -1,
     carry: -1,
   };
+  // The turnCancelToken value of the latest bump by a stream that ended on its
+  // own: a death, not a cancel. A turn that stream ended counts its cancels
+  // from here.
+  streamEndToken = -1;
   aborting = false;
   // Set while abort() is mid-flight (between session.close() and installSession of the
   // replacement). sendMessage awaits this so a follow-up message arriving in the gap
@@ -719,6 +723,7 @@ export class SessionManager<H extends SessionHost = SessionHost> {
         // closeAndDrainSession uses. Harmless when a post-send turn existed
         // (it is settled via the rejection below).
         this.turnCancelToken++;
+        this.streamEndToken = this.turnCancelToken;
         // The background work died with the process.
         keepEndedBackground(host);
         this.emitChanges({

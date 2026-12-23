@@ -55,6 +55,7 @@ VARIABLES
                   \* tool_executing), "error"
     proc,         \* the session bound to a live process, or NoSid
     gone,         \* proc resumed a session the engine has no conversation for
+                  \* (it stays TRUE after GoneEnds, until the send refuses)
     swap,         \* replaceWith runs: the old process is closed, the new one not
                   \* installed yet (sessionManager.swapping): "none", or the
                   \* swap's kind: "edit" (a settings edit, which also takes
@@ -377,9 +378,10 @@ EngineAccept ==
 
 \* session.send rejects: the process could not take the input. runAgentTurn
 \* rejects its own deferred - but before da065287 only when no waiter had
-\* wrapped it, so a wrapped one was never settled.
+\* wrapped it, so a wrapped one was never settled. A send whose process is
+\* gone or whose turn was cancelled ends in SendLost or SendRefused.
 SendThrow ==
-    /\ fl = "send" /\ fails < MaxFail
+    /\ fl = "send" /\ proc # NoSid /\ ~flCancel /\ fails < MaxFail
     /\ fails' = fails + 1
     /\ pending' = (Bug("wrapWake") /\ waiter)
     /\ state' = "error" /\ recoverDue' = TRUE
@@ -393,10 +395,11 @@ SendThrow ==
 
 \* The send goes to a process that is gone or a token that moved: it
 \* rejects. A cancel (SessionSwappedError) asks a rerun; a dead process
-\* is a failed turn (ownedTurnFailure). Not counted as a failure: the
-\* step that ended the process was.
+\* is a failed turn (ownedTurnFailure). A cancel after the process died
+\* wins too (streamEndToken). Not counted as a failure: the step that ended
+\* the process was.
 SendLost ==
-    /\ fl = "send" /\ (proc = NoSid \/ flCancel)
+    /\ fl = "send" /\ (flCancel \/ (proc = NoSid /\ ~gone))
     /\ IF flCancel
        THEN /\ Finish(state, queue, wakeQ, TRUE)
             /\ pending' = FALSE
@@ -405,10 +408,12 @@ SendLost ==
             /\ pending' = (Bug("wrapWake") /\ waiter)
             /\ state' = "error" /\ recoverDue' = TRUE
     /\ flCancel' = FALSE
+    /\ gone' = (gone /\ proc # NoSid)
     /\ UNCHANGED <<queue, wakeQ, unsaved, unsavedSid, resumeId, turnRec,
                    turnRecWake, swap, waiter, batch, envStale, released, notice,
                    failUsed>>
-    /\ UNCHANGED engine
+    /\ UNCHANGED <<conv, file, used, proc, turn, tool, toolDone, stalled,
+                   tbatch, tsaved, retried>>
     /\ UNCHANGED ghost
 
 \* onSendAccepted (drainQueueItems) and recordUnsavedDelivery, one store
@@ -566,11 +571,57 @@ GoneFail ==
     /\ UNCHANGED <<conv, file, used>>
     /\ UNCHANGED ghost
 
-\* The process ends with no event. The consumer's clean end settles an
-\* open deferred, drops the dead process and moves a busy agent to idle,
-\* which requests a flush (da065287 layer 1). The next wake marks the gap.
-\* A process with no conversation for its session answers that first
-\* (GoneFail).
+\* Codex: the resumed process has no conversation for its session, so its
+\* stream ends while session.send is in flight (consume, the mid-turn
+\* branch). The send's own refusal follows (SendRefused).
+GoneEnds ==
+    /\ fl = "send" /\ proc # NoSid /\ gone /\ pending
+    /\ proc' = NoSid
+    /\ pending' = FALSE /\ waiter' = FALSE
+    /\ UNCHANGED <<queue, wakeQ, unsaved, unsavedSid, resumeId, turnRec,
+                   turnRecWake, state, swap, fl, batch, rerun, flCancel,
+                   envStale, released, notice, failUsed, recoverDue>>
+    /\ UNCHANGED <<conv, file, used, gone, turn, tool, toolDone, stalled,
+                   tbatch, tsaved, retried>>
+    /\ UNCHANGED ghost
+
+\* session.send refuses before the engine took the input: it has no
+\* conversation for the resumed session (StoredSessionNotFoundError with
+\* beforeSend). recoverGoneSession, as in GoneFail; the batch never left
+\* the queue. A cancel wins over the refusal (SendLost). Before b4532776 a
+\* refusal after the stream's end left the agent busy with no turn.
+SendRefused ==
+    /\ fl = "send" /\ gone /\ ~flCancel
+    /\ pending' = (Bug("wrapWake") /\ waiter)
+    /\ IF Bug("noDropEmpty")
+       THEN /\ state' = "error" /\ recoverDue' = TRUE
+            /\ gone' = (proc # NoSid)
+            /\ Finish("error", queue, wakeQ, FALSE)
+            /\ UNCHANGED <<queue, unsaved, unsavedSid, resumeId, proc, turnRec>>
+       ELSE LET s == resumeId
+                q2 == IF RequeueFor(s) THEN queue \cup unsaved ELSE queue
+                st == IF Bug("goneStaysBusy") /\ proc = NoSid THEN state
+                      ELSE "idle"
+            IN /\ state' = st /\ recoverDue' = FALSE
+               /\ turnRec' = (st = "busy" /\ turnRec)
+               /\ proc' = NoSid /\ gone' = FALSE /\ resumeId' = NoSid
+               /\ queue' = q2
+               /\ IF RequeueFor(s) THEN unsaved' = {} /\ unsavedSid' = NoSid
+                  ELSE UNCHANGED <<unsaved, unsavedSid>>
+               /\ Finish(st, q2, wakeQ, TRUE)
+    /\ UNCHANGED <<wakeQ, turnRecWake, swap, waiter, batch, flCancel, envStale,
+                   released, notice, failUsed>>
+    /\ UNCHANGED <<conv, file, used, turn, tool, toolDone, stalled, tbatch,
+                   tsaved, retried>>
+    /\ UNCHANGED ghost
+
+\* The process ends with no event (consume, the clean end). An open deferred
+\* is rejected with no state change: its caller's catch goes to error, and
+\* the failed-turn recovery follows. During the send, that catch waits for
+\* the send (SendLost). With no deferred open, a busy agent goes to idle,
+\* which requests a flush, and a flush before its send is cancelled
+\* (da065287 layer 1). The next wake marks the gap. A process with no
+\* conversation for its session answers that first (GoneFail, GoneEnds).
 StreamEnds ==
     /\ Atomic /\ proc # NoSid /\ ~gone /\ fails < MaxFail
     /\ fails' = fails + 1
@@ -578,14 +629,20 @@ StreamEnds ==
     /\ KillTurn
     /\ Cut("died")
     /\ IF Bug("noCleanEndSettle")
-       THEN UNCHANGED <<pending, waiter, state, fl, rerun>>
+       THEN UNCHANGED <<pending, waiter, state, fl, rerun, flCancel, turnRec,
+                        recoverDue>>
        ELSE /\ pending' = FALSE /\ waiter' = FALSE
-            /\ state' = IF state = "busy" THEN "idle" ELSE state
-            /\ IF state = "busy" THEN Request("idle", queue, wakeQ)
-               ELSE UNCHANGED <<fl, rerun>>
-    /\ UNCHANGED <<queue, wakeQ, unsaved, unsavedSid, resumeId, turnRec,
-                   turnRecWake, swap, batch, flCancel, envStale, released,
-                   failUsed, recoverDue>>
+            /\ flCancel' = (flCancel \/ fl = "prep")
+            /\ IF pending /\ fl = "await"
+               THEN /\ state' = "error" /\ recoverDue' = TRUE
+                    /\ turnRec' = FALSE
+                    /\ UNCHANGED <<fl, rerun>>
+               ELSE /\ UNCHANGED <<recoverDue, turnRec>>
+                    /\ IF (pending /\ fl = "send") \/ state # "busy"
+                       THEN UNCHANGED <<state, fl, rerun>>
+                       ELSE state' = "idle" /\ Request("idle", queue, wakeQ)
+    /\ UNCHANGED <<queue, wakeQ, unsaved, unsavedSid, resumeId, turnRecWake,
+                   swap, batch, envStale, released, failUsed>>
     /\ UNCHANGED <<conv, file, used>>
     /\ UNCHANGED <<crashes, cancels, forced, memberActs, bgTurns, status, saves, dupWin, gapLost,
                    badRelease, badTell, wrongBlame, sentCancelled, reqErr>>
@@ -698,7 +755,9 @@ EnvChange ==
 (* Session replacement in place (replaceWith: a model, effort or access  *)
 (* change, abort's slow path, both watchdog arms). The close bumps the   *)
 (* cancel token, rejects the open deferred and ends the process; the     *)
-(* install resumes the same session unless it is dropped.                *)
+(* install resumes the same session unless it is dropped. An access move *)
+(* down first stops the turn in place; its end is held until the swap    *)
+(* (abortForSwap), so the two are one step.                              *)
 
 ReplaceStart(cause, kind) ==
     /\ Atomic /\ proc # NoSid /\ swap = "none"
@@ -948,13 +1007,13 @@ Restart ==
 
 -----------------------------------------------------------------------------
 OfficeStep ==
-    \/ FlushWait \/ FlushSend \/ SendLost \/ OfficeDrain \/ FlushAwait \/ Attach
+    \/ FlushWait \/ FlushSend \/ SendLost \/ SendRefused \/ OfficeDrain \/ FlushAwait \/ Attach
     \/ Release("idle") \/ Release("env") \/ ReplaceEnd \/ Recover
     \/ WatchForced \/ WatchBusy \/ WatchIdle
 
 EngineStep ==
     \/ EngineAccept \/ SendThrow \/ ToolStart \/ ToolEnd \/ EngineSave
-    \/ EngineMakeFile \/ TurnComplete \/ TurnError \/ GoneFail \/ StreamEnds
+    \/ EngineMakeFile \/ TurnComplete \/ TurnError \/ GoneFail \/ GoneEnds \/ StreamEnds
     \/ Stall \/ ServerLost \/ EngineOwnTurn \/ EngineOwnEnd
 
 OutsideStep ==
@@ -969,6 +1028,7 @@ Next == OfficeStep \/ EngineStep \/ OutsideStep
 \* own turns.
 Fairness ==
     /\ WF_vars(FlushWait) /\ WF_vars(FlushSend) /\ WF_vars(SendLost)
+    /\ WF_vars(SendRefused)
     /\ WF_vars(OfficeDrain)
     /\ WF_vars(FlushAwait) /\ WF_vars(ReplaceEnd) /\ WF_vars(Recover)
     /\ WF_vars(WatchForced) /\ WF_vars(WatchBusy) /\ WF_vars(WatchIdle)
@@ -989,6 +1049,8 @@ TypeOK ==
     /\ turn \in {"none", "owned", "engine"}
     /\ fl \in {"none", "wait", "prep", "send", "accepted", "await"}
     /\ proc \in Sids \cup {NoSid} /\ resumeId \in Sids \cup {NoSid}
+    \* only a send in flight outlives the process of a gone session
+    /\ (gone /\ proc = NoSid) => fl = "send"
 
 \* Every message the office accepted is still somewhere it can reach the
 \* agent from, or the agent has it, or its sender took it back.
@@ -1058,12 +1120,21 @@ W_ServerRetry == ~(retried /\ tsaved)
 W_RestartWake == [][~(wakeQ /\ fl = "accepted" /\ fl' = "await")]_vars
 W_Requeue == [][~(unsaved # {} /\ unsaved' = {} /\ unsaved \subseteq queue'
                   /\ ~(unsaved \subseteq queue))]_vars
-W_GoneRecovered == [][~(gone /\ ~gone' /\ resumeId' = NoSid)]_vars
+\* A member step (ConvChange) drops a gone session's id too: not these.
+W_GoneRecovered == [][~(gone /\ turn = "owned" /\ ~gone' /\ resumeId' = NoSid
+                        /\ memberActs' = memberActs)]_vars
+\* The send's refusal recovers a gone session whose process ended first.
+W_GoneRefused == [][~(gone /\ proc = NoSid /\ fl = "send" /\ ~gone'
+                      /\ resumeId' = NoSid /\ memberActs' = memberActs
+                      /\ crashes' = crashes)]_vars
 W_DropEmpty == [][~(resumeId # NoSid /\ file[resumeId] = "empty"
                     /\ resumeId' # resumeId /\ proc' # NoSid)]_vars
 W_Normalized == [][~(swap # "none" /\ swap' = "none" /\ state = "busy" /\ state' = "idle")]_vars
 W_CleanEnd == [][~(pending /\ proc # NoSid /\ proc' = NoSid /\ ~pending'
                    /\ swap' = "none" /\ fails' > fails)]_vars
+\* A process that dies in an awaited turn fails that turn.
+W_DiedInTurn == [][~(pending /\ fl = "await" /\ proc # NoSid /\ proc' = NoSid
+                     /\ fails' > fails /\ state' = "error")]_vars
 W_BusyArm == [][~(stalled /\ swap' # "none")]_vars
 W_ForcedArm == [][~(forced' > forced)]_vars
 W_FailRecovered == [][~(state = "error" /\ failUsed' /\ ~failUsed)]_vars

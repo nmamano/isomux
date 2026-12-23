@@ -27,6 +27,17 @@ declare -A limit=(
   [sign-in]=7200 [secret-proxy]=5400 [os-users]=5400 [messaging]=10800
 )
 
+# The checks run with the bun that package.json pins, from the toolchain that
+# scripts/ci-remote.sh keeps on the box: another bun can build other bytes
+# (authority-bend compares core.mjs byte for byte).
+version=$(sed -n 's/.*"packageManager": "bun@\([^"]*\)".*/\1/p' "$root/package.json")
+bun_dir=$HOME/.cache/isomux-ci-remote/toolchain/bun-$version
+if [ -n "$version" ] && [ -x "$bun_dir/bun" ]; then
+  export PATH="$bun_dir:$PATH"
+else
+  echo "nightly-run: no bun ${version:-version} in the CI toolchain; the checks use $(command -v bun)"
+fi
+
 mkdir -p results
 for model in "$@"; do
   if [ ! -x "$here/$model/check.sh" ] && [ ! -f "$here/$model/check.sh" ]; then

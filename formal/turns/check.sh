@@ -123,7 +123,8 @@ witnesses=(
   MCQueue:W_IdleRelease MCQueue:W_EnvRelease MCQueue:W_PreSendCancel
   MCQueue:W_EngineTurnHoldsQueue MCQueue:W_CancelOutsideBatch
   MCQueue:W_Requeue MCQueue:W_Reconcile MCLive:W_UnsavedRecovered
-  MCQueue:W_GoneRecovered MCQueue:W_Normalized MCQueue:W_CleanEnd
+  MCQueue:W_GoneRecovered MCQueue:W_GoneRefused MCQueue:W_DiedInTurn
+  MCQueue:W_Normalized MCQueue:W_CleanEnd
   MCQueue:W_BusyArm MCQueue:W_ForcedArm
   MCQueue:W_FailRecovered MCQueue:W_CutTold
   MCCrash:W_AtLeastOnce MCCrash:W_RestartWake MCCrash:W_DropEmpty
@@ -141,6 +142,7 @@ mutants=(
   'noPostSwapKickIdle:"noPostSwapKick":MCQueue:NoIdleStall'
   'noCleanEndSettle:"noCleanEndSettle":MCLiveTriggers:EveryQueuedGetsTurn'
   'noBusyArm::MCLiveTriggers:EveryQueuedGetsTurn'
+  'goneStaysBusy:"goneStaysBusy":MCLiveTriggers:EveryQueuedGetsTurn'
   'noDropEmpty:"noDropEmpty":MCLive:EveryQueuedGetsTurn'
   'noFailedTurnRecovery:"noFailedTurnRecovery":MCLiveTriggers:EveryQueuedGetsTurn'
   'noRequeueUnsaved:"noRequeueUnsaved":MCCrash:NoLoss'
