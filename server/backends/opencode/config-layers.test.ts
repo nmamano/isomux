@@ -444,6 +444,7 @@ describe("the machines flag", () => {
     configPath: "/profiles/p/opencode.json",
     configContent: "{}",
     password: "pw",
+    userConfigDir: null,
   };
   it("is off in the server's environment, whatever OPENCODE_FLAGS the member sets", () => {
     for (const flags of [undefined, "machines", "all", "todo,machines"]) {

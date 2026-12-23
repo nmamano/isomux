@@ -136,7 +136,9 @@ function stageHarness(stage: Stage) {
   cleanups.push(fake.restore);
   const supervisor = {
     profileDir: FAKE_PROFILE,
-    toolEnvironment: fakeToolEnvironment,
+    toolEnvironment: async (
+      env: Record<string, string | undefined> | undefined,
+    ) => fakeToolEnvironment(env),
     acquire: async () => {
       if (stage === "acquire") throw secretFailure;
       let held = true;
@@ -208,7 +210,7 @@ for (const [stage, context, name, statusCode, step] of stages) {
       cwd: FAKE_CWD,
       model: "provider/model",
       systemPrompt: "system",
-      toolEnvironment: { PATH: "/usr/bin:/bin" },
+      toolEnvironment: async () => ({ PATH: "/usr/bin:/bin" }),
       safeErrorSink: (error, context) => {
         errors.push(error);
         steps.push(context?.step);

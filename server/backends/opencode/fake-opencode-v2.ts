@@ -1096,8 +1096,9 @@ export interface FakeLeaseOptions {
   // The supervisor's current Isomux MCP servers.
   mcpServers?: () => AgentMcpServer[];
   // The server's OPENCODE_CONFIG_DIR (task e77304b1): the only config layer
-  // besides Isomux's a limited server may load. Default: none.
-  configDir?: string | null;
+  // besides Isomux's a limited server may load. Default: none. A function
+  // answers each ask, as a member's host does.
+  configDir?: string | null | (() => Promise<string | null>);
   serverStopped?: () => boolean;
   recoveryBlocked?: boolean;
   onBeginTurn?: () => void;
@@ -1130,7 +1131,9 @@ export function fakeSupervisor(options: FakeLeaseOptions = {}) {
   let turnsEnded = 0;
   const supervisor = {
     profileDir: FAKE_PROFILE,
-    toolEnvironment: fakeToolEnvironment,
+    toolEnvironment: async (
+      env: Record<string, string | undefined> | undefined,
+    ) => fakeToolEnvironment(env),
     acquire: async () => {
       acquires++;
       // A harness may assign a pid of its own over the getter.
@@ -1152,7 +1155,10 @@ export function fakeSupervisor(options: FakeLeaseOptions = {}) {
         get mcpServers() {
           return options.mcpServers?.() ?? [];
         },
-        configDir: options.configDir ?? null,
+        configDir: async () =>
+          typeof options.configDir === "function"
+            ? options.configDir()
+            : (options.configDir ?? null),
         hasLaunchVariable: (name: string) =>
           (options.launchVariables ?? []).includes(name),
         settle: () => {},

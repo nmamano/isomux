@@ -332,7 +332,7 @@ describe("OpenCode 2 session settings", () => {
       transport: {
         sessionId: FAKE_SESSION,
         agent: "isomux-cron",
-        toolEnvironment: environment,
+        toolEnvironment: async () => environment,
       },
     });
     // The kept catalog loads first, so its own plugin read (catalog.ts) is
@@ -420,9 +420,12 @@ describe("OpenCode 2 session settings", () => {
     const child = recorded.find(
       (f) => f.type === "session.created" && f.data.parentID,
     )!.data.sessionID as string;
+    let asked = 0;
     const h = setup({
       fake: { turns: [fixtureTurn("probe-subagent-permission")] },
-      transport: { toolEnvironment: environment },
+      transport: {
+        toolEnvironment: async () => ({ ...environment, ASK: `${++asked}` }),
+      },
     });
     const { end } = await h.turn([{ type: "text", text: "go" }], (event) => {
       if (event.kind === "approval_request")
@@ -430,12 +433,60 @@ describe("OpenCode 2 session settings", () => {
     });
     expect(end?.status).toBe("completed");
     // A child does not inherit its parent's environment (probe p10).
-    // MUTANT: the agent's session only.
+    // The turn's own, not asked again: the child's first shell commands do
+    // not wait on a member's host.
+    // MUTANT: the agent's session only, or a second ask for the child.
     expect(
       h.fake
         .calls("PUT", new RegExp(`^/api/session/${child}/environment$`))
         .map((r) => r.body),
-    ).toEqual([{ variables: environment }]);
+    ).toEqual([{ variables: { ...environment, ASK: "1" } }]);
+  });
+
+  // Task e7e9308b: a member's host answers whether their config folder is
+  // there, and it can be gone or slow at one turn.
+  it("fails a turn whose environment the member's host does not answer, and asks again at the next", async () => {
+    const steps: unknown[] = [];
+    let asked = 0;
+    const h = setup({
+      fake: { turns: [fixtureTurn("text-reasoning")] },
+      transport: {
+        toolEnvironment: async () => {
+          if (++asked === 1) throw new Error("runner gone");
+          return environment;
+        },
+        safeErrorSink: (_error, context) => steps.push(context?.step),
+      },
+    });
+    const refused = await h.turn();
+    expect({
+      status: refused.end?.status,
+      steps,
+      prompts: h.fake.prompts(),
+    }).toEqual({ status: "failed", steps: ["environment"], prompts: 0 });
+    // MUTANT: one ask per conversation, whose rejection stays.
+    expect((await h.turn()).end?.status).toBe("completed");
+    expect(h.fake.calls("PUT", /\/environment$/).map((r) => r.body)).toEqual([
+      { variables: environment },
+    ]);
+  });
+
+  it("ends a turn the member stops while the host has not answered, with no prompt", async () => {
+    let asked = false;
+    const h = setup({
+      transport: {
+        toolEnvironment: () => {
+          asked = true;
+          return new Promise(() => {});
+        },
+      },
+    });
+    const turn = h.turn();
+    await until(() => asked);
+    void h.transport.abort();
+    // MUTANT: the bare ask, which no stop ends.
+    expect((await turn).end?.status).toBe("interrupted");
+    expect(h.fake.prompts()).toBe(0);
   });
 
   const docs = {

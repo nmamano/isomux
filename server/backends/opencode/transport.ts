@@ -35,10 +35,7 @@ import {
   type OpenCodeAuthorityBinding,
   type OpenCodeAuthorityBroker,
 } from "./authority-broker.ts";
-import {
-  OPENCODE_TURN_HANDLE_PLACEHOLDER,
-  openCodeAuthoritySocketPath,
-} from "./office-proxy-shared.ts";
+import { OPENCODE_TURN_HANDLE_PLACEHOLDER } from "./office-proxy-shared.ts";
 
 import {
   openCodeConfigFilePath,
@@ -90,6 +87,7 @@ import {
   parseSseChunk,
   stringField,
 } from "./records.ts";
+import { fillAuthority, toolText, untilAborted } from "./transport-helpers.ts";
 import { allowTokens, stepModelCall } from "./step-tokens.ts";
 import { releaseFollowedStops, StoppedSubagents } from "./stopped-subagents.ts";
 import {
@@ -298,8 +296,9 @@ export interface OpenCodeTransportOptions {
   supervisor?: OpenCodeSupervisor;
   sessionId?: string;
   // The environment of the session's shell commands, from the env the
-  // agent's conversation started with (supervisor.toolEnvironment).
-  toolEnvironment?: Record<string, string>;
+  // agent's conversation started with (supervisor.toolEnvironment). Asked at
+  // each turn, since a member's host answers it; a rejection fails that turn.
+  toolEnvironment?: () => Promise<Record<string, string>>;
   contractShapeSink?: (shape: string) => void;
   safeErrorSink?: OpenCodeSafeErrorSink;
   streamSilenceSink?: OpenCodeStreamSilenceSink;
@@ -471,24 +470,6 @@ export interface TurnInput {
   onId?: () => void;
 }
 
-// The office calls of a text with this binding: the turn handle in its
-// place, and a member's socket in place of the office's (system-prompt.ts
-// writes the office's), so a member's agent never names the office socket.
-// The office's text stays as it is, apart from the handle.
-function fillAuthority(
-  text: string,
-  binding: { handle: string; socketPath: string },
-): string {
-  const filled = text.replaceAll(
-    OPENCODE_TURN_HANDLE_PLACEHOLDER,
-    binding.handle,
-  );
-  const office = openCodeAuthoritySocketPath();
-  return binding.socketPath === office
-    ? filled
-    : filled.replaceAll(office, binding.socketPath);
-}
-
 export class OpenCodeTransport {
   private readonly supervisor: OpenCodeSupervisor;
   private readonly cwd: string;
@@ -500,7 +481,9 @@ export class OpenCodeTransport {
   private readonly authorityBroker: OpenCodeAuthorityBroker;
   private readonly agent: string | undefined;
   private readonly resumedSessionId?: string;
-  private readonly toolEnvironment?: Record<string, string>;
+  private readonly toolEnvironment?: () => Promise<Record<string, string>>;
+  // What the last turn's "environment" step sent, for its subagents.
+  private turnEnvironment: Record<string, string> | null = null;
   private readonly contractShapeSink?: (shape: string) => void;
   private readonly safeErrorSink?: OpenCodeSafeErrorSink;
   private readonly streamSilenceSink?: OpenCodeStreamSilenceSink;
@@ -1304,10 +1287,16 @@ export class OpenCodeTransport {
         // is in memory, so a replaced server needs it again: every turn.
         if (this.toolEnvironment) {
           step = "environment";
+          const variables = await this.withinDeadline(
+            (bounded) => untilAborted(this.toolEnvironment!(), bounded),
+            { signal: controller.signal, notice: emitHere },
+          );
+          this.turnEnvironment = variables;
+          if (stale()) return;
           await this.request(`/api/session/${session}/environment`, {
             method: "PUT",
             signal: controller.signal,
-            body: JSON.stringify({ variables: this.toolEnvironment }),
+            body: JSON.stringify({ variables }),
           });
         }
         if (stale()) return;
@@ -3875,12 +3864,14 @@ export class OpenCodeTransport {
   private adoptSubagent(sessionId: string): void {
     if (this.subagentSessions.has(sessionId)) return;
     this.subagentSessions.add(sessionId);
-    if (!this.toolEnvironment) return;
+    // Kept, not asked again: a wait here would give the child's first shell
+    // commands the server's environment.
+    if (!this.turnEnvironment) return;
     void this.request(
       `/api/session/${encodeURIComponent(sessionId)}/environment`,
       {
         method: "PUT",
-        body: JSON.stringify({ variables: this.toolEnvironment }),
+        body: JSON.stringify({ variables: this.turnEnvironment }),
       },
     ).catch(() => undefined);
   }
@@ -4159,10 +4150,14 @@ export class OpenCodeTransport {
         { signal, notice },
       );
     const config = await read("/api/config");
+    const configDir = await this.withinDeadline(
+      (bounded) => untilAborted(this.lease!.configDir(), bounded),
+      { signal, notice },
+    );
     const refusal =
       openCodeConfigLayersRefusal(
         config,
-        this.lease!.configDir,
+        configDir,
         openCodeConfigFilePath(this.lease!.profileDir),
       ) ??
       openCodeMcpCollisionRefusal(
@@ -4431,14 +4426,6 @@ interface OpenedEventStream {
 interface EngineTurnInput {
   id: string | null;
   at?: number;
-}
-
-// A tool result's text items, one per line.
-function toolText(content: unknown): string {
-  return (Array.isArray(content) ? content.map(asRecord) : [])
-    .filter((item) => item.type === "text")
-    .map((item) => stringField(item, "text") ?? "")
-    .join("\n");
 }
 
 export function splitModel(model: string): [string, string] {

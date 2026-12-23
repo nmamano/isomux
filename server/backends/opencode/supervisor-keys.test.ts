@@ -52,7 +52,7 @@ describe("an agent with secrets in scope (secrets design, section 2.3)", () => {
       expect(environ).not.toContain(SECRET_VALUE);
       // 1010dd4b: the session's shell commands get the same, from the
       // session environment.
-      const tools = supervisor.toolEnvironment(secretAgentEnvironment());
+      const tools = await supervisor.toolEnvironment(secretAgentEnvironment());
       for (const [name, value] of Object.entries(EXPECTED))
         expect(tools[name] === value, `tool environment: ${name}`).toBe(true);
       expect(JSON.stringify(tools).includes(SECRET_VALUE)).toBe(false);

@@ -313,7 +313,7 @@ describe("OpenCode shared server supervisor", () => {
       expected.set(name, value);
     // The member's env as a session start passes it: the agent token is
     // never part of a shared environment.
-    const tools = supervisor.toolEnvironment({
+    const tools = await supervisor.toolEnvironment({
       ...NO_GEMINI,
       ...launchEnv,
       OPENCODE_CONFIG_DIR: join(path, "member-opencode"),
@@ -334,8 +334,12 @@ describe("OpenCode shared server supervisor", () => {
     // A later session start with a changed variable gets it, while the
     // server keeps the env it started with.
     expect(
-      supervisor.toolEnvironment({ ...launchEnv, MEMBER_VARIABLE: "changed" })
-        .MEMBER_VARIABLE === "changed",
+      (
+        await supervisor.toolEnvironment({
+          ...launchEnv,
+          MEMBER_VARIABLE: "changed",
+        })
+      ).MEMBER_VARIABLE === "changed",
     ).toBe(true);
     lease.release();
   }, 20_000);

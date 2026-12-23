@@ -34,6 +34,7 @@ import {
   OPENCODE_V2_DATABASE,
   openCodeConfigOverride,
   openCodeServerEnvironment,
+  openCodeUserConfigDir,
   openCodeShellProfileValues,
   openCodeServerTmpDir,
   openCodeShellUserValues,
@@ -579,6 +580,7 @@ for (let attempt = 0; attempt < 40; attempt++) {
   const argv = isolate
     ? isolatedArgv(serve, { dieWithParent: false, statusFd: 3 })
     : serve;
+  const userConfigDir = openCodeUserConfigDir(process.env);
   const child = spawn(argv[0], argv.slice(1), {
     cwd: serverCwd,
     detached: true,
@@ -596,6 +598,7 @@ for (let attempt = 0; attempt < 40; attempt++) {
       configPath,
       configContent: configOverride,
       password,
+      userConfigDir: existsSync(userConfigDir) ? userConfigDir : null,
       modelsPath,
     }),
   });

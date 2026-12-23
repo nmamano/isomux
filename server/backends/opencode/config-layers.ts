@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { AgentMcpServer } from "../../mcp-servers.ts";
@@ -156,6 +155,10 @@ export interface OpenCodeServerVariables {
   configPath: string;
   configContent: string;
   password: string;
+  // openCodeUserConfigDir of the same env when that folder exists, else null:
+  // the caller asks the host that owns the folder, since the office cannot
+  // see into a member's home.
+  userConfigDir: string | null;
   // OpenCodeSupervisorOptions.modelsCatalog.
   modelsPath?: string;
 }
@@ -176,9 +179,6 @@ export function openCodeServerEnvironment(
   env: Record<string, string | undefined>,
   server: OpenCodeServerVariables,
 ): Record<string, string> {
-  // E1: in 2.1.4 OPENCODE_CONFIG_DIR replaces the global config folder, so
-  // a missing member folder is left out.
-  const userConfigDir = openCodeUserConfigDir(env);
   const variables: Record<string, string | undefined> = {
     ...Object.fromEntries(
       Object.entries(env).filter(
@@ -203,7 +203,9 @@ export function openCodeServerEnvironment(
     ...openCodeShellProfileValues(server.profileDir, env),
     OPENCODE_CONFIG: server.configPath,
     OPENCODE_CONFIG_CONTENT: server.configContent,
-    OPENCODE_CONFIG_DIR: existsSync(userConfigDir) ? userConfigDir : undefined,
+    // E1: in 2.1.4 OPENCODE_CONFIG_DIR replaces the global config folder, so
+    // a missing member folder is left out.
+    OPENCODE_CONFIG_DIR: server.userConfigDir ?? undefined,
     // Read by the 2.1.4 updater; serve itself makes no update request (S10).
     OPENCODE_DISABLE_AUTOUPDATE: "1",
     // The limited server's (task e77304b1, access.ts): project config off.
@@ -230,9 +232,12 @@ export function openCodeServerEnvironment(
 export function openCodeToolEnvironment(
   env: Record<string, string | undefined>,
   profileDir: string,
+  // As OpenCodeServerVariables.userConfigDir.
+  userConfigDir: string | null,
 ): Record<string, string> {
   const variables = openCodeServerEnvironment(env, {
     profileDir,
+    userConfigDir,
     configPath: "",
     configContent: "",
     password: "",

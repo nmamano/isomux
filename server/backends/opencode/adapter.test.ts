@@ -834,11 +834,13 @@ describe("OpenCode pinned transport", () => {
     const backend = createOpenCodeBackend({
       supervisor: fakeSupervisor().supervisor,
     });
+    const firstEnv = { MEMBER_VARIABLE: "first" };
     const first = backend.createSession({
       ...opts,
       modelFamily: "alpha/model-one",
-      env: { MEMBER_VARIABLE: "first" },
+      env: firstEnv,
     });
+    firstEnv.MEMBER_VARIABLE = "changed after the start";
     const second = backend.createSession({
       ...opts,
       modelFamily: "beta/model-two",

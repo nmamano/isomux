@@ -243,6 +243,7 @@ class OpenCodeServerSession implements BackendSession {
   ) {
     this.agentId = opts.agentId;
     this.delivery = setup.delivery;
+    const startEnv = opts.env && { ...opts.env };
     this.transport = new OpenCodeTransport({
       cwd: setup.cwd,
       model,
@@ -262,7 +263,7 @@ class OpenCodeServerSession implements BackendSession {
       prepare: setup.prepare,
       // 1010dd4b: this conversation's shell commands get the member's env
       // as it was when the conversation started, as for Claude and Codex.
-      toolEnvironment: supervisor.toolEnvironment(opts.env),
+      toolEnvironment: () => supervisor.toolEnvironment(startEnv),
       contractShapeSink,
       safeErrorSink,
       streamSilenceSink: logOpenCodeStreamSilence,

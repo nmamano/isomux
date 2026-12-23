@@ -21,6 +21,7 @@ import {
   openCodeUnsupportedReason,
   resolveOpenCodeBinary,
 } from "./backends/opencode/runtime.ts";
+import { bundleOpenCodeSafetyPlugin } from "./backends/opencode/safety-plugin-build.ts";
 import {
   checkMemberShare,
   RUNTIME_HASH_PATTERN,
@@ -232,11 +233,16 @@ export interface CodexHookArtifact {
 }
 
 export async function buildRunnerBundle(): Promise<Uint8Array> {
+  const safetyPlugin = await bundleOpenCodeSafetyPlugin();
   const result = await Bun.build({
     entrypoints: [MEMBER_MAIN],
     target: "bun",
-    // runtime-root.ts: engine packages next to the bundle.
-    define: { ISOMUX_MEMBER_BUNDLE: "true" },
+    define: {
+      // runtime-root.ts: engine packages next to the bundle.
+      ISOMUX_MEMBER_BUNDLE: "true",
+      // safety-plugin-build.ts: the OpenCode helper starts servers with it.
+      ISOMUX_OPENCODE_SAFETY_PLUGIN: JSON.stringify(safetyPlugin),
+    },
   });
   const entries = result.outputs.filter((o) => o.kind === "entry-point");
   if (!result.success || entries.length !== 1 || result.outputs.length !== 1)

@@ -59,14 +59,11 @@ export function openCodeCases(): void {
       );
     });
 
-    it.failing(
-      "runs a member's as the member (open: task e7e9308b)",
-      async () => {
-        const home = `${MEMBERS}/home/${ALICE}`;
-        expect(await turn(cookieOf(alice, "Alice"), "Alice", home)).toEqual(
-          answered(String(uidOf(name, ALICE))),
-        );
-      },
-    );
+    it("runs a member's as the member", async () => {
+      const home = `${MEMBERS}/home/${ALICE}`;
+      expect(await turn(cookieOf(alice, "Alice"), "Alice", home)).toEqual(
+        answered(String(uidOf(name, ALICE))),
+      );
+    });
   });
 }

@@ -168,7 +168,8 @@ checks the arguments after any user or project plugin changed them. The hook
 also sees each call that Code Mode's `execute` makes, by the called tool's
 name, and the calls of a subagent's session. Config cannot remove it: plugin
 lists from all layers are joined, and a duplicate entry keeps its last
-position. `start-server.ts` bundles the plugin at each server start into a
+position. `start-server.ts` writes the plugin at each server start (built
+then, or taken from a member's runner bundle, which holds it built) into a
 folder in the profile (2.1.4 skips a plugin entry that names a file), with the
 Isomux server's home, state root and admin socket baked in, and each shell
 variable's profile and user value (the policy resolves `~` and `$TMPDIR` from

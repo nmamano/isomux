@@ -325,6 +325,7 @@ describe("Isomux's own state-path variables", () => {
     const openCode = openCodeToolEnvironment(
       env,
       join(STATE_ROOT, "opencode", "profiles", "k"),
+      null,
     );
     // The condition this test depends on: the session builder sets state
     // paths, and the tools carry the env's values, not the profile's.

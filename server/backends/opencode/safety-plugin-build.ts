@@ -24,32 +24,22 @@ export interface OpenCodeSafetyShell {
   profile: Record<OpenCodeShellVariable, string>;
 }
 
-// safety-plugin.ts as one self-contained module with the roots baked in: no
-// read of the OpenCode server's HOME or environment is left, and it imports
-// only Bun built-ins, so no config layer can change what it resolves. Its one
-// use of the server's environment is a write: at setup it deletes the
+// bundleOpenCodeSafetyPlugin()'s text in a member's runner bundle, where
+// member-runtime.ts defines it: the member's runtime has no sources to build
+// from.
+declare const ISOMUX_OPENCODE_SAFETY_PLUGIN: string;
+
+// safety-plugin.ts and its imports as one self-contained module that imports
+// only Bun built-ins. It reads no home or environment of the OpenCode server,
+// so no config layer can change what it resolves: the ISOMUX_SAFETY_* names
+// stand in for them, left free for openCodeSafetyPluginText to declare. Its
+// one use of the server's environment is a write: at setup it deletes the
 // server-only variables (OPENCODE_SERVER_ONLY_VARIABLES) from it.
-export async function buildOpenCodeSafetyPlugin(
-  roots: OpenCodeSafetyRoots,
-  shell: OpenCodeSafetyShell,
-): Promise<string> {
+export async function bundleOpenCodeSafetyPlugin(): Promise<string> {
   const result = await Bun.build({
     entrypoints: [entry],
     target: "bun",
     format: "esm",
-    define: {
-      ISOMUX_SAFETY_HOME: JSON.stringify(roots.home),
-      ISOMUX_SAFETY_USER: JSON.stringify(roots.user ?? null),
-      ISOMUX_SAFETY_ENV: JSON.stringify(roots.env),
-      ISOMUX_SAFETY_SHELL: JSON.stringify(shell),
-      // The box's name and addresses: an ssh line to this host is read.
-      ISOMUX_SAFETY_HOST: JSON.stringify({
-        name: hostname(),
-        addresses: Object.values(networkInterfaces()).flatMap((list) =>
-          (list ?? []).map(({ family, address }) => ({ family, address })),
-        ),
-      }),
-    },
     plugins: [
       {
         // Bun resolves built-ins before onResolve, so the shim goes in by
@@ -80,4 +70,42 @@ export async function buildOpenCodeSafetyPlugin(
       `The OpenCode safety plugin did not build: ${result.logs.map(String).join("; ")}`,
     );
   return result.outputs[0].text();
+}
+
+// That bundle with the values of one server start declared before it.
+export function openCodeSafetyPluginText(
+  bundle: string,
+  roots: OpenCodeSafetyRoots,
+  shell: OpenCodeSafetyShell,
+): string {
+  const values = {
+    ISOMUX_SAFETY_HOME: roots.home,
+    ISOMUX_SAFETY_USER: roots.user ?? null,
+    ISOMUX_SAFETY_ENV: roots.env,
+    ISOMUX_SAFETY_SHELL: shell,
+    // The box's name and addresses: an ssh line to this host is read.
+    ISOMUX_SAFETY_HOST: {
+      name: hostname(),
+      addresses: Object.values(networkInterfaces()).flatMap((list) =>
+        (list ?? []).map(({ family, address }) => ({ family, address })),
+      ),
+    },
+  };
+  const declared = Object.entries(values)
+    .map(([name, value]) => `const ${name} = ${JSON.stringify(value)};\n`)
+    .join("");
+  // Bun's own mark for a built file, which must be the first line.
+  return `// @bun\n${declared}${bundle}`;
+}
+
+// The safety plugin of one server start.
+export async function buildOpenCodeSafetyPlugin(
+  roots: OpenCodeSafetyRoots,
+  shell: OpenCodeSafetyShell,
+): Promise<string> {
+  const bundle =
+    typeof ISOMUX_OPENCODE_SAFETY_PLUGIN === "string"
+      ? ISOMUX_OPENCODE_SAFETY_PLUGIN
+      : await bundleOpenCodeSafetyPlugin();
+  return openCodeSafetyPluginText(bundle, roots, shell);
 }

@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { homedir, userInfo } from "node:os";
 import { createHash, randomBytes } from "node:crypto";
@@ -221,8 +220,10 @@ export interface OpenCodeLease {
   // The supervisor's current Isomux MCP servers, read at each turn: a change
   // needs no new server (the transport adds them at run time).
   readonly mcpServers: AgentMcpServer[];
-  // The member's config dir the server loads (OPENCODE_CONFIG_DIR), or null.
-  readonly configDir: string | null;
+  // The member's config dir the server loads (OPENCODE_CONFIG_DIR), or null
+  // when it does not exist. Asked on the member's host; rejects when that host
+  // does not answer.
+  configDir(): Promise<string | null>;
   // Ends the hold acquire() takes. Until then, or until beginTurn counts the
   // turn, or release(), a pending replacement does not stop this server.
   settle(): void;
@@ -335,7 +336,7 @@ export class OpenCodeSupervisor {
   private readonly platform: NodeJS.Platform;
   private config: Record<string, unknown>;
   private configRevision: string;
-  private readonly serverCwd: string;
+  private readonly serverCwdOption: string | undefined;
   private readonly idleShutdownMs: number;
   private readonly stopGraceMsForTests: number | undefined;
   private launchEnv: Record<string, string | undefined>;
@@ -345,6 +346,11 @@ export class OpenCodeSupervisor {
   // them (launchEnvFor keeps the tag), and the profile is theirs alone.
   private get host(): AgentHost {
     return hostForEnv(this.launchEnv);
+  }
+  // The folder the server and its helper start in: the agent space of the
+  // host. A member's user cannot enter the office's.
+  private get serverCwd(): string {
+    return this.serverCwdOption ?? this.host.agentRoot();
   }
   // Callers of waitUntilCurrent, woken after each replacement try.
   private currentWaiters = new Set<() => void>();
@@ -373,7 +379,7 @@ export class OpenCodeSupervisor {
       update: "disable",
     };
     this.configRevision = this.computeConfigRevision(this.config);
-    this.serverCwd = options.serverCwd ?? AGENT_ROOT;
+    this.serverCwdOption = options.serverCwd;
     this.idleShutdownMs = options.idleShutdownMs ?? OPENCODE_IDLE_SHUTDOWN_MS;
     this.stopGraceMsForTests = options.stopGraceMsForTests;
     this.launchEnv = options.launchEnv ?? {};
@@ -425,11 +431,6 @@ export class OpenCodeSupervisor {
     const currentRecord = () => this.record ?? initialRecord;
     const replacementPending = () => this.recordStale();
     const currentMcpServers = () => this.currentMcpServers;
-    // As openCodeServerEnvironment sets it from the launch env.
-    const configDir = (): string | null => {
-      const dir = openCodeUserConfigDir(this.launchEnv);
-      return existsSync(dir) ? dir : null;
-    };
     const lease: OpenCodeLease = {
       get baseUrl() {
         return `http://127.0.0.1:${currentRecord().port}`;
@@ -453,9 +454,8 @@ export class OpenCodeSupervisor {
       get mcpServers() {
         return currentMcpServers();
       },
-      get configDir() {
-        return configDir();
-      },
+      // From the env the helper gets, as the server's OPENCODE_CONFIG_DIR.
+      configDir: () => this.userConfigDir(this.serverLaunchEnv(this.launchEnv)),
       settle: () => {
         entry?.();
         entry = null;
@@ -563,13 +563,24 @@ export class OpenCodeSupervisor {
   // with from this env, without the server's secrets (1010dd4b): the
   // member's variables reach an agent at its next conversation, while the
   // server keeps the env it started with.
-  toolEnvironment(
+  async toolEnvironment(
     env: Record<string, string | undefined> | undefined,
-  ): Record<string, string> {
+  ): Promise<Record<string, string>> {
+    const launchEnv = this.serverLaunchEnv(launchEnvFor(env));
     return openCodeToolEnvironment(
-      this.serverLaunchEnv(launchEnvFor(env)),
+      launchEnv,
       this.profileDir,
+      await this.userConfigDir(launchEnv),
     );
+  }
+
+  // The OpenCode config dir of `env`, or null when it does not exist. The
+  // host answers: the office cannot see into a member's home.
+  private async userConfigDir(
+    env: Record<string, string | undefined>,
+  ): Promise<string | null> {
+    const dir = openCodeUserConfigDir(env);
+    return (await this.host.fs.exists(dir)) ? dir : null;
   }
 
   // The env the helper starts a server from: the agent user's own and the
@@ -914,8 +925,9 @@ export class OpenCodeSupervisor {
     await host.fs.chmod(configPath, 0o600);
     const password = randomBytes(32).toString("base64url");
     const launchEnv = this.serverLaunchEnv(this.launchEnv);
+    const cwd = this.serverCwd;
     const { stdout, stderr, exitCode } = await host.run(this.helperCommand(), {
-      cwd: this.serverCwd,
+      cwd,
       env: {
         ...launchEnv,
         ...this.helperLockEnvironment(),
@@ -926,7 +938,7 @@ export class OpenCodeSupervisor {
         OPENCODE_SERVER_RECORD: this.recordPath,
         OPENCODE_BINARY: binary,
         OPENCODE_SERVER_PASSWORD: password,
-        OPENCODE_SERVER_CWD: this.serverCwd,
+        OPENCODE_SERVER_CWD: cwd,
         OPENCODE_CONFIG: configPath,
         // Set even when unset: a member's variable of this name never
         // reaches the helper.
