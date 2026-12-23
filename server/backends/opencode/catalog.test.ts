@@ -347,7 +347,7 @@ describe("OpenCode 2 model list: the folder's plugins", () => {
   // The log must tell a folder whose plugins never finish from a server
   // that lists no model. Once the activation ended, 2.4.4's list is final
   // (core/src/plugin.ts), so an empty one fails at once and is not kept
-  // (transport.test.ts: "keeps no empty or failed load"): a turn does not
+  // (transport-catalog.test.ts: "keeps no empty or failed load"): a turn does not
   // wait the whole cap for a list that will stay empty.
   it("names the cause: plugins that never finish, or an empty list after they did", async () => {
     const plugins = await capped(Number.POSITIVE_INFINITY);

@@ -7,7 +7,8 @@
 // Seam: the DI manager (createAgentManager + FakeBackend), as in
 // agent-sender-trust.test.ts. Each test reads what the backend received and
 // runs Claude Code's mention rule over it (claudeFileMentions). Zero LLM calls.
-// Schedule runs: cronjob-manager.di.test.ts and routes-cronjobs-runs.test.ts.
+// Schedule runs: cronjob-file-mentions.test.ts and
+// routes-cronjobs-runs.test.ts.
 // The settings notice: settings-notice.test.ts.
 
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";

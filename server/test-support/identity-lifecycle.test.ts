@@ -1,5 +1,5 @@
 // Phase 2.1 - Identity & capabilities: agent token lifecycle + redaction.
-// (The cron RUN-token lifecycle lives in cronjob-manager.di.test.ts.)
+// (The cron RUN-token lifecycle lives in cronjob-manager-resume.di.test.ts.)
 //
 // TDD red-green for NEW code. Drives the REAL AgentManager through the
 // in-process harness + FakeBackend (zero LLM): spawn mints a bearer token and

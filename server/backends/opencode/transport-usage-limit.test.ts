@@ -6,7 +6,8 @@
 // a plan limit is a usage limit stop that carries the reset when OpenCode
 // gives one: the body's "resetsAt", else retryAfterMs, as OpenCode's own TUI
 // reads it, bounded to 45 days. A free or quota refusal of 2.1.4 (429) is one
-// too, with no reset. Other failures: transport.test.ts (T10).
+// too, with no reset. Other failures:
+// transport-provider-failure.test.ts.
 import { afterEach, describe, expect, it } from "bun:test";
 import { OpenCodeTransport } from "./transport.ts";
 import { FAKE_CWD, fakeOpenCode, fakeSupervisor } from "./fake-opencode-v2.ts";

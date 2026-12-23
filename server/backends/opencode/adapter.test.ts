@@ -946,7 +946,7 @@ describe("OpenCode pinned transport", () => {
 
 // Agent steers reach a busy OpenCode session through its inbox, without an
 // abort (internal-docs/steer-delivery-design.md §3.5). The transport owns the
-// wire behavior (transport.test.ts, "OpenCode 2 native steer"); the live tier
+// wire behavior (transport-steer.test.ts); the live tier
 // owns the path through the orchestrator
 // (agent-manager.opencode.live.test.ts).
 describe("OpenCode session steer", () => {

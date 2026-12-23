@@ -71,7 +71,7 @@ None open. Each gap was a model that had to break its property (`check.sh`), so 
 
 - **The trace check** (`check.sh Trace`). `trace.ts` runs random sequences of reports, rolls and forks through the server's real functions (`ledger-ops.ts`) and writes each step as one line of `TraceLines.tla`: the ledgers before and after it, its arguments and the report's lifetime. `Trace.tla` checks that the operators of `Ledger.tla` give the same ledgers and the same lifetime. The run fails when a branch of the code is not reached.
 - **Parity** (`conformance.test.ts`). The same sequences through the agent functions and the schedule run functions give the same ledgers and the same lifetime, so one model covers both.
-- **The manifest** (`sources.json`) fingerprints the code the model copies, the engine code included (formal/README.md). It leaves out the two `processNormalizedEvent` functions, which change often: the tests cover their accumulate call sites (`fork-usage.test.ts` B2 for an agent, `cronjob-manager.di.test.ts` for a schedule run).
+- **The manifest** (`sources.json`) fingerprints the code the model copies, the engine code included (formal/README.md). It leaves out the two `processNormalizedEvent` functions, which change often: the tests cover their accumulate call sites (`fork-usage.test.ts` B2 for an agent, `cronjob-manager-resume.di.test.ts` for a schedule run).
 
 ## Assumptions
 

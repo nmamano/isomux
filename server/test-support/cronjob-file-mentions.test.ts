@@ -7,7 +7,7 @@
 // An isolated member's run: cronjob-member-runs.test.ts.
 //
 // Seam: the DI cron manager with a FakeBackend, as in
-// cronjob-manager.di.test.ts. Zero LLM calls.
+// cronjob-manager-runs.di.test.ts. Zero LLM calls.
 
 import { describe, it, expect, afterEach } from "bun:test";
 import { mkdirSync, writeFileSync } from "fs";

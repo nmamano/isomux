@@ -1177,7 +1177,7 @@ describe("the safety plugin below Standard", () => {
 
 // A refusal's report (task fcfffe51): the plugin registers an RPC and emits
 // its denied event, with the refused call and the reason, before it throws.
-// The transport shows the refused card from it (transport.test.ts); the
+// The transport shows the refused card from it (transport-refused.test.ts); the
 // real server's frame and its order: opencode-access.live.test.ts.
 describe("the safety plugin's refusal report", () => {
   type Emit = (name: string, data: unknown) => Promise<void>;

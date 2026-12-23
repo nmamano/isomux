@@ -356,7 +356,7 @@ note and the sender prefix, and `editMessage` already excludes `tool_boundary` e
   recorded the text at a poll boundary; the chat showed it before the Bash card, which the adapter reported only
   when the command ended until task 9f8d6942); the Receiver did steps 2 and 3 and replied with the line count. It asked nobody anything and did
   not treat the steer as injected text.
-- Unit, OpenCode push (§3.5; `transport.test.ts` "OpenCode 2 native steer", `adapter.test.ts` "OpenCode session
+- Unit, OpenCode push (§3.5; `transport-steer.test.ts`, `adapter.test.ts` "OpenCode session
   steer"): an admitted steer folds into the running turn - `steer_delivered` before `turn_completed`, a foreign
   inbox row's delivery reports nothing, no cancel owed; false with no request when no turn runs; a refused admit
   answers false and leaves nothing pending; a parked steer is cancelled before the completion is emitted; a row

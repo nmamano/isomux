@@ -1888,7 +1888,8 @@ describe("renaming the manager", () => {
       [orphan.id]: "Cleo",
     });
     // The schedules heal in the cron load, which the harness does not start
-    // (skipSchedulers): cronjob-manager.di.test.ts owns that heal.
+    // (skipSchedulers): cronjob-manager-schedules.di.test.ts
+    // owns that heal.
     expect(
       (await api(booted, "GET", `/api/webhooks/${hookId}`, asMorgan)).body,
     ).toMatchObject({ userId: aliceId, username: "Alicia" });

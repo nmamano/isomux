@@ -181,7 +181,7 @@ describe("OpenCode 2 refused cards", () => {
 
 // The other way in: OpenCode asks permission for a call, and the policy
 // refuses it at the ask (handleOpenCodePermission). The agent's own call
-// gets its card (transport.test.ts, "rejects a policy denial"). A
+// gets its card (transport-permissions.test.ts, "rejects a policy denial"). A
 // subagent's call has no card in the chat, so its refusal stays a system
 // line.
 describe("OpenCode 2 refusals at the ask", () => {

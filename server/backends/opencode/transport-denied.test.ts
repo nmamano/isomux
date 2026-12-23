@@ -3,7 +3,8 @@
 // interrupted with the reason "shutdown", 2.4.5 and later with "user"
 // (core/src/session/runner/step.ts, stopReason), the reason a stop has too.
 // The member denied one action, so the turn ends as completed. The recorded
-// 2.1.4 turn (fixtures shell-deny) is in transport.test.ts.
+// 2.1.4 turn (fixtures shell-deny) is in
+// transport-permissions.test.ts.
 import { afterEach, describe, expect, it } from "bun:test";
 import {
   FAKE_SESSION,

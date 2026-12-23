@@ -7,7 +7,8 @@
 // (readBearerToken, identityFromSession). Zero LLM, no server, no FS.
 //
 // Rotation and revocation through the agent lifecycle are owned by
-// identity-lifecycle.test.ts, and run tokens by cronjob-manager.di.test.ts.
+// identity-lifecycle.test.ts, and run tokens by
+// cronjob-manager-resume.di.test.ts.
 
 import { describe, it, expect, afterEach } from "bun:test";
 import {

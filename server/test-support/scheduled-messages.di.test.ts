@@ -39,7 +39,7 @@ import type { EnqueueResult } from "../internal-types.ts";
 const FIXED_NOW = 1_000_000_000; // fake epoch; proves no real clock is read
 const HOUR = 60 * 60 * 1000;
 
-// Recording fake scheduler (cronjob-manager.di pattern): never auto-fires;
+// Recording fake scheduler (as in cronjob-manager-fixture.ts): never auto-fires;
 // tests drive captured callbacks by hand.
 function fakeScheduler() {
   const timeouts: { fn: () => void; ms?: number }[] = [];

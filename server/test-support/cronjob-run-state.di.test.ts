@@ -2,7 +2,7 @@
 // is owned while it runs (a session turn, or a send to an agent), ends once,
 // and a row that has ended refuses a second end whoever writes it. Driven
 // through the manager with a fake backend and an in-memory store, as in
-// cronjob-manager.di.test.ts (which is at its line limit).
+// cronjob-manager-runs.di.test.ts.
 
 import { describe, it, expect, afterEach } from "bun:test";
 import { FakeBackend } from "./fake-backend.ts";
