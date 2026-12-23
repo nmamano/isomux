@@ -181,6 +181,43 @@ it("sends an emptied label as a blank topic, and nothing for an untouched placeh
   await empty.done();
 });
 
+// Enter and Escape close the field, and the browser then blurs it: that blur
+// saves nothing, and the next edit's blur saves again.
+it("saves a topic edit once on Enter or blur, and drops it on Escape", async () => {
+  for (const [how, saves] of [
+    ["Enter", 1],
+    ["blur", 1],
+    ["Escape", 0],
+  ] as const) {
+    const { view, text, done } = await show(agentWith({ topic: "Old label" }), [
+      userMessage,
+    ]);
+    const edit = (topic: string, close: typeof how) => {
+      calls.length = 0;
+      fireEvent.click(text()!);
+      const input = view.container.querySelector("input")!;
+      expect(input.value).toBe("Old label");
+      fireEvent.change(input, { target: { value: topic } });
+      // One batch, so the field is still mounted for the blur.
+      act(() => {
+        if (close !== "blur") fireEvent.keyDown(input, { key: close });
+        fireEvent.blur(input);
+      });
+      expect(text()?.textContent).toBe("Old label");
+      return topicCalls().map((c) => c.body);
+    };
+    expect([how, edit("New label", how)]).toEqual([
+      how,
+      saves ? [{ topic: "New label" }] : [],
+    ]);
+    expect([how, edit("Newer label", "blur")]).toEqual([
+      how,
+      [{ topic: "Newer label" }],
+    ]);
+    await done();
+  }
+});
+
 // Task a034e4cc: with no label, the placeholder says why the last generation
 // gave none (a usage limit, another failure), and the refresh stays usable.
 // A label hides the reason.
