@@ -273,6 +273,55 @@ describe("POST /api/app/message: an app messages the agent that built it", () =>
   });
 });
 
+// What the apps-server reference tells an app to do after a timeout. The key's
+// own rules (a repeat during the first call, a changed body, a failed call) are
+// pinned in route-executor.test.ts.
+describe("POST /api/app/message: an app sends a message again", () => {
+  it("queues the message once per Idempotency-Key", async () => {
+    const srv = await startTestServer({ fakeBackend: parkingBackend() });
+    server = srv;
+    const { agent, appToken, ownerSessionId } = await seedApp(srv, "retrier");
+    // A busy receiver keeps each message in its queue.
+    const seeded = await srv.http(`/api/agents/${agent.id}/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "kickoff" }),
+      rawSessionId: ownerSessionId,
+    });
+    expect(seeded.status).toBeLessThan(400);
+    await waitUntil(() => stateOf(srv, agent.id) === "thinking", 3000, "busy");
+
+    const send = async (key: string) => {
+      const res = await srv.http("/api/app/message", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${appToken}`,
+          "Content-Type": "application/json",
+          "Idempotency-Key": key,
+        },
+        body: JSON.stringify({ text: "backup failed" }),
+      });
+      expect(res.status).toBe(200);
+      const { messageId } = (await res.json()) as { messageId: string };
+      return { messageId, replayed: res.headers.get("Idempotency-Replayed") };
+    };
+    const first = await send("alert-1");
+    const repeat = await send("alert-1");
+    const next = await send("alert-2");
+
+    // The later message is in the queue, so a second copy of the first one
+    // would be there too.
+    const queuedIds = () => queueOf(srv, agent.id).map((m) => m.id);
+    await waitUntil(
+      () => queuedIds().includes(next.messageId),
+      3000,
+      "the message with the new key",
+    );
+    expect(queuedIds()).toEqual([first.messageId, next.messageId]);
+    expect(repeat).toEqual({ messageId: first.messageId, replayed: "true" });
+  });
+});
+
 describe("POST /api/app/message: an app messages its configured target", () => {
   it("delivers to the reassigned agent instead of the creator", async () => {
     const srv = await startTestServer({ fakeBackend: parkingBackend() });
