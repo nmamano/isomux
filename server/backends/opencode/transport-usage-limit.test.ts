@@ -5,17 +5,13 @@
 // the ChatGPT limits. The member reads OpenCode's own sentence for each, and
 // a plan limit is a usage limit stop that carries the reset when OpenCode
 // gives one: the body's "resetsAt", else retryAfterMs, as OpenCode's own TUI
-// reads it, bounded to 45 days. Other failures: transport.test.ts (T10).
+// reads it, bounded to 45 days. A free or quota refusal of 2.1.4 (429) is one
+// too, with no reset. Other failures: transport.test.ts (T10).
 import { afterEach, describe, expect, it } from "bun:test";
 import { OpenCodeTransport } from "./transport.ts";
-import {
-  FAKE_CWD,
-  fakeOpenCode,
-  fakeSupervisor,
-  fixtureTurn,
-  type FakeTurn,
-} from "./fake-opencode-v2.ts";
+import { FAKE_CWD, fakeOpenCode, fakeSupervisor } from "./fake-opencode-v2.ts";
 import type { NormalizedEvent } from "../types.ts";
+import { failingTurn } from "../../test-support/opencode-turn-edits.ts";
 import { providerRefusal } from "../provider-text.ts";
 import { translatorFor } from "../../../shared/i18n/translate.ts";
 import {
@@ -36,39 +32,22 @@ const DAY = 24 * HOUR;
 // member, not what they say.
 const GO_LIMIT = "OpenCode Go weekly usage limit reached.";
 
-// A recorded turn that ends with this failure, as 2.4.4 sends a 402:
-// session.execution.failed with {type, message, status, response, ...}.
-function failingTurn(error: Record<string, unknown>): FakeTurn {
-  const recorded = fixtureTurn("text-reasoning");
-  const frames = recorded.frames;
-  const session = frames.find((f) => f.type === "session.inbox.enqueued")!.data
-    .sessionID;
-  const delivered = frames.findIndex(
-    (frame) => frame.type === "session.inbox.delivered",
-  );
-  return {
-    ...recorded,
-    frames: [
-      ...frames.slice(0, delivered + 1),
-      {
-        type: "session.execution.failed",
-        created: frames[delivered].created! + 10,
-        data: { sessionID: session, error },
-      },
-    ],
-  };
-}
-
 // One turn on a fresh transport for `model` that fails with `error`: its
 // events, and the wall clock around it (the transport reads Date.now()).
 async function failedTurn(
   model: string,
   error: Record<string, unknown>,
-  safeErrorSink?: (error: unknown) => void,
+  {
+    safeErrorSink,
+    launchVariables = [],
+  }: {
+    safeErrorSink?: (error: unknown) => void;
+    launchVariables?: string[];
+  } = {},
 ) {
   const fake = fakeOpenCode({ turns: [failingTurn(error)] });
   cleanups.push(fake.restore);
-  const lease = fakeSupervisor();
+  const lease = fakeSupervisor({ launchVariables });
   const transport = new OpenCodeTransport({
     cwd: FAKE_CWD,
     model,
@@ -115,17 +94,23 @@ const body = (fields: Record<string, unknown>) => ({
 });
 
 describe("OpenCode plan usage limits", () => {
-  // [model, error type, a usage limit stop]. A plan limit stops only on the
-  // providers OPENCODE_API_KEY signs in to; one model's budget leaves the
-  // other models, so it is a refusal only.
-  for (const [model, type, stops] of [
-    ["opencode-go/kimi-k2", "provider.go-limit", true],
-    ["opencode/big-pickle", "provider.budget-limit", true],
-    ["opencode-go/kimi-k2", "provider.budget-limit", true],
-    ["opencode/big-pickle", "provider.model-budget-limit", false],
-    ["provider/model", "provider.go-limit", false],
-    ["openai/gpt-5", "provider.chatgpt-limit", false],
-    ["openai/gpt-5", "provider.chatgpt-workspace-limit", false],
+  // [model, error type, HTTP status, a usage limit stop]. A plan limit stops
+  // only on the providers OPENCODE_API_KEY signs in to; one model's budget
+  // leaves the other models, so it is a refusal only, as a rate limit is
+  // (task 2008c993).
+  for (const [model, type, status, stops] of [
+    ["opencode-go/kimi-k2", "provider.go-limit", 402, true],
+    ["opencode/big-pickle", "provider.budget-limit", 402, true],
+    ["opencode-go/kimi-k2", "provider.budget-limit", 402, true],
+    ["opencode/big-pickle", "provider.model-budget-limit", 402, false],
+    ["provider/model", "provider.go-limit", 402, false],
+    ["openai/gpt-5", "provider.chatgpt-limit", 402, false],
+    ["openai/gpt-5", "provider.chatgpt-workspace-limit", 402, false],
+    ["opencode/big-pickle", "provider.quota", 429, true],
+    ["opencode-go/kimi-k2", "provider.free-limit", 429, true],
+    ["opencode/big-pickle", "provider.rate-limit", 429, false],
+    ["provider/model", "provider.quota", 429, false],
+    ["provider/model", "provider.free-limit", 429, false],
   ] as const) {
     it(`${type} on ${model}: the provider's words${stops ? ", and a usage limit stop" : ", and no stop"}`, async () => {
       const {
@@ -135,7 +120,7 @@ describe("OpenCode plan usage limits", () => {
       } = await failedTurn(model, {
         type,
         message: GO_LIMIT,
-        status: 402,
+        status,
       });
       expect(end?.status).toBe("failed");
       // The member reads the refusal line with OpenCode's sentence, not
@@ -143,7 +128,10 @@ describe("OpenCode plan usage limits", () => {
       expect(english(end!.error!)).toContain(
         english(providerRefusal(model.split("/")[0], GO_LIMIT)),
       );
-      expect(seen).toHaveLength(stops ? 1 : 0);
+      // No reset time: the refusal names none.
+      expect(seen.map((s) => s.resetsAtMs)).toStrictEqual(
+        stops ? [undefined] : [],
+      );
       if (stops)
         expect(events.map((e) => e.kind).slice(-2)).toEqual([
           "usage_limit_stop",
@@ -151,6 +139,28 @@ describe("OpenCode plan usage limits", () => {
         ]);
     });
   }
+
+  // Task a5c551e4: the free usage limit is marked apart from a plan quota,
+  // with whether the server launched with OPENCODE_API_KEY (the office's
+  // notice is for agents without one). The key can come from the service's
+  // own env, which only the lease knows.
+  it("marks a free usage limit, and whether the server has a key, on the stop", async () => {
+    const stop = async (type: string, launchVariables: string[]) => {
+      const { stops } = await failedTurn(
+        "opencode/free-model",
+        { type, status: 429, message: "Limit." },
+        { launchVariables },
+      );
+      return stops.map((s) => s.freeLimit);
+    };
+    expect(await stop("provider.free-limit", [])).toStrictEqual([
+      { keyless: true },
+    ]);
+    expect(
+      await stop("provider.free-limit", ["OPENCODE_API_KEY"]),
+    ).toStrictEqual([{ keyless: false }]);
+    expect(await stop("provider.quota", [])).toStrictEqual([undefined]);
+  });
 
   it("takes the reset from the body's resetsAt, before retryAfterMs", async () => {
     const resetsAt = new Date(Date.now() + 3 * DAY + 18 * HOUR).toISOString();
@@ -227,7 +237,7 @@ describe("OpenCode plan usage limits", () => {
       goLimit({
         response: body({ resetsAt, workspace: "BODY_SECRET_CANARY" }),
       }),
-      (error) => sunk.push(JSON.stringify(error)),
+      { safeErrorSink: (error) => sunk.push(JSON.stringify(error)) },
     );
     // The enabling condition: the body was read for its reset.
     expect(stops.map((s) => s.resetsAtMs)).toEqual([Date.parse(resetsAt)]);

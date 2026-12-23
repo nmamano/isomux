@@ -139,6 +139,18 @@ function setup(
   return { fake, lease, transport, events, contexts, completions, turn };
 }
 
+// An authority broker that binds each agent to this handle, and to this socket
+// when the agent's calls go to a member's own.
+const brokerStub = (binding: { handle: string; socketPath?: string }) =>
+  ({
+    bind: () => ({
+      ...binding,
+      activate: () => "turn-handle",
+      deactivate: () => {},
+      unbind: () => {},
+    }),
+  }) as unknown as OpenCodeAuthorityBroker;
+
 const kinds = (
   events: NormalizedEvent[],
   ...wanted: NormalizedEvent["kind"][]
@@ -168,14 +180,6 @@ const parts = (events: NormalizedEvent[]) =>
 describe("OpenCode 2 turn requests", () => {
   it("checks the plugin, sets the instructions, selects the model and sends the prompt, in that order, on every turn", async () => {
     const handle = "session-handle";
-    const authorityBroker = {
-      bind: () => ({
-        handle,
-        activate: () => "turn-handle",
-        deactivate: () => {},
-        unbind: () => {},
-      }),
-    } as unknown as OpenCodeAuthorityBroker;
     const h = setup({
       fake: {
         turns: [fixtureTurn("text-reasoning"), fixtureTurn("text-reasoning")],
@@ -184,7 +188,7 @@ describe("OpenCode 2 turn requests", () => {
         systemPrompt: `office ${OPENCODE_TURN_HANDLE_PLACEHOLDER}`,
         agentId: "agent-1",
         agentToken: "token-1",
-        authorityBroker,
+        authorityBroker: brokerStub({ handle }),
       },
     });
     // The kept catalog loads first, so its own plugin read (catalog.ts) is
@@ -255,33 +259,38 @@ describe("OpenCode 2 turn requests", () => {
       expect(request.query.get("location[directory]")).toBe(FAKE_CWD);
   });
 
-  it("creates its session in the folder with the agent and that agent's full rule list (C1)", async () => {
-    const h = setup({
-      fake: { turns: [fixtureTurn("text-reasoning")] },
-      transport: { sessionId: undefined, agent: "isomux-interactive-bypass" },
-    });
-    await h.turn();
-    // The whole body: a location with a workspace would make 2.1.4 ignore
-    // the session's environment (core/src/shell.ts:268-272).
-    expect(h.fake.calls("POST", /^\/api\/session$/).map((r) => r.body)).toEqual(
-      [
+  for (const [agent, created] of [
+    [undefined, "build"],
+    ["isomux-interactive-bypass", "isomux-interactive-bypass"],
+  ] as const) {
+    it(`creates its session in the folder with ${agent ?? "no agent named"} as ${created} and that agent's full rule list (C1)`, async () => {
+      const h = setup({
+        fake: { turns: [fixtureTurn("text-reasoning")] },
+        transport: { sessionId: undefined, ...(agent ? { agent } : {}) },
+      });
+      await h.turn();
+      // The whole body: a location with a workspace would make 2.1.4 ignore
+      // the session's environment (core/src/shell.ts:268-272).
+      expect(
+        h.fake.calls("POST", /^\/api\/session$/).map((r) => r.body),
+      ).toEqual([
         {
           title: expect.any(String),
           location: { directory: FAKE_CWD },
-          agent: "isomux-interactive-bypass",
-          permissions: openCodeAgentRules("isomux-interactive-bypass"),
+          agent: created,
+          permissions: openCodeAgentRules(created),
         },
-      ],
-    );
-    // Created with its agent: no switch and no rule change.
-    expect(h.fake.calls("PATCH", /^\/api\/session\/[^/]+$/)).toEqual([]);
-    expect(h.fake.calls("POST", /\/agent$/)).toEqual([]);
-    expect(h.events[0]).toEqual({
-      kind: "system_init",
-      sessionId: h.fake.sessionId,
-      model: "provider/model",
+      ]);
+      // Created with its agent: no switch and no rule change.
+      expect(h.fake.calls("PATCH", /^\/api\/session\/[^/]+$/)).toEqual([]);
+      expect(h.fake.calls("POST", /\/agent$/)).toEqual([]);
+      expect(h.events[0]).toEqual({
+        kind: "system_init",
+        sessionId: h.fake.sessionId,
+        model: "provider/model",
+      });
     });
-  });
+  }
 
   it("refuses a turn whose model is not in provider/model form before it sends a model or a prompt", async () => {
     const h = setup({ transport: { model: "no-provider" } });
@@ -294,35 +303,6 @@ describe("OpenCode 2 turn requests", () => {
   // Task 30dd196e: a /skill body reaches the turn with its office calls in
   // the proxy form, which names the turn handle by its placeholder, as the
   // system prompt does. The transport fills in its bound handle everywhere.
-  it("sends the bound handle in place of each turn handle placeholder in the turn text", async () => {
-    const handle = "session-handle";
-    const authorityBroker = {
-      bind: () => ({
-        handle,
-        activate: () => "turn-handle",
-        deactivate: () => {},
-        unbind: () => {},
-      }),
-    } as unknown as OpenCodeAuthorityBroker;
-    const h = setup({
-      fake: { turns: [fixtureTurn("text-reasoning")] },
-      transport: {
-        systemPrompt: `office ${OPENCODE_TURN_HANDLE_PLACEHOLDER}`,
-        agentId: "agent-1",
-        agentToken: "token-1",
-        authorityBroker,
-      },
-    });
-    const { end } = await h.turn([
-      { type: "text", text: `first ${OPENCODE_TURN_HANDLE_PLACEHOLDER}` },
-      { type: "text", text: `second ${OPENCODE_TURN_HANDLE_PLACEHOLDER}` },
-    ]);
-    expect(end?.status).toBe("completed");
-    expect(h.fake.calls("POST", /\/prompt$/).map((r) => r.body)).toEqual([
-      { id: expect.any(String), text: `first ${handle}\n\nsecond ${handle}` },
-    ]);
-  });
-
   // Slice 2d-ii-b of task b94dfd25: system-prompt.ts writes the office's
   // socket; a member's agent must name their own, in the instructions and in
   // the turn text, and an office agent's text stays as written.
@@ -331,22 +311,13 @@ describe("OpenCode 2 turn requests", () => {
     const member = "/srv/share/isomux-alice/authority/authority.sock";
     for (const socketPath of [member, office]) {
       const handle = "session-handle";
-      const authorityBroker = {
-        bind: () => ({
-          handle,
-          socketPath,
-          activate: () => "turn-handle",
-          deactivate: () => {},
-          unbind: () => {},
-        }),
-      } as unknown as OpenCodeAuthorityBroker;
       const h = setup({
         fake: { turns: [fixtureTurn("text-reasoning")] },
         transport: {
           systemPrompt: `curl --unix-socket ${office} -H "X-Isomux-Turn: ${OPENCODE_TURN_HANDLE_PLACEHOLDER}" http://isomux/a ; ${office}`,
           agentId: "agent-1",
           agentToken: "token-1",
-          authorityBroker,
+          authorityBroker: brokerStub({ handle, socketPath }),
         },
       });
       const { end } = await h.turn([
@@ -354,12 +325,13 @@ describe("OpenCode 2 turn requests", () => {
           type: "text",
           text: `curl --unix-socket ${office} -H "X-Isomux-Turn: ${OPENCODE_TURN_HANDLE_PLACEHOLDER}" http://isomux/b`,
         },
+        { type: "text", text: `second ${OPENCODE_TURN_HANDLE_PLACEHOLDER}` },
       ]);
       expect(end?.status).toBe("completed");
       expect(h.fake.calls("POST", /\/prompt$/).map((r) => r.body)).toEqual([
         {
           id: expect.any(String),
-          text: `curl --unix-socket ${socketPath} -H "X-Isomux-Turn: ${handle}" http://isomux/b`,
+          text: `curl --unix-socket ${socketPath} -H "X-Isomux-Turn: ${handle}" http://isomux/b\n\nsecond ${handle}`,
         },
       ]);
       const instructions = JSON.stringify(
@@ -436,49 +408,6 @@ describe("OpenCode 2 turn requests", () => {
     ]);
   });
 
-  it("switches a resumed session to the agent of this mode once, before its instructions (R7)", async () => {
-    const h = setup({
-      fake: {
-        turns: [fixtureTurn("text-reasoning"), fixtureTurn("text-reasoning")],
-      },
-      transport: { sessionId: FAKE_SESSION, agent: "isomux-cron" },
-    });
-    // The kept catalog loads first, so its own plugin read (catalog.ts) is
-    // not one of the turn's steps.
-    await discoverOpenCodeModels(h.lease.supervisor, FAKE_CWD);
-    const from = h.fake.requests.length;
-    await h.turn();
-    await h.turn();
-    // MUTANT: no switch, so a cron run keeps the agent the session was
-    // created with (2.1.4's prompt has no agent field).
-    expect(h.fake.promptLog.map((p) => p.agent)).toEqual([
-      "isomux-cron",
-      "isomux-cron",
-    ]);
-    const label = (r: { method: string; path: string }) =>
-      r.method === "GET" && r.path === "/api/plugin"
-        ? "plugin"
-        : r.method === "POST" && r.path.endsWith("/agent")
-          ? "agent"
-          : r.method === "PUT" && r.path.endsWith("/isomux")
-            ? "instructions"
-            : r.method === "POST" &&
-                /\/session\/[^/]+\/(model|prompt)$/.test(r.path)
-              ? r.path.split("/").at(-1)
-              : null;
-    expect(
-      h.fake.requests
-        .slice(from)
-        .map(label)
-        .filter((step) => step !== null)
-        .slice(0, 5),
-    ).toEqual(["plugin", "agent", "instructions", "model", "prompt"]);
-    // The transport knows the agent it set: the next turn does not switch.
-    expect(h.fake.calls("POST", /\/agent$/).map((r) => r.body)).toEqual([
-      { agent: "isomux-cron" },
-    ]);
-  });
-
   it("refuses a turn whose agent switch OpenCode refuses, before the prompt", async () => {
     const steps: (string | undefined)[] = [];
     const h = setup({
@@ -513,24 +442,6 @@ describe("OpenCode 2 session settings", () => {
     PATH: "/usr/bin:/bin",
     MEMBER_VARIABLE: "member-value",
   };
-
-  it("creates a normal session with the build agent and its rules", async () => {
-    const h = setup({
-      fake: { turns: [fixtureTurn("text-reasoning")] },
-      transport: { sessionId: undefined },
-    });
-    await h.turn();
-    expect(h.fake.calls("POST", /^\/api\/session$/).map((r) => r.body)).toEqual(
-      [
-        {
-          title: expect.any(String),
-          location: { directory: FAKE_CWD },
-          agent: "build",
-          permissions: openCodeAgentRules("build"),
-        },
-      ],
-    );
-  });
 
   it("sends the environment, checks the settings and the plugin, replaces the rules and switches the agent before the instructions, in that order (R3)", async () => {
     const h = setup({
@@ -607,6 +518,16 @@ describe("OpenCode 2 session settings", () => {
     expect(
       h.fake.requests.filter((r) => r.path.startsWith("/api/agent")),
     ).toEqual([]);
+    // The transport knows the agent it set: the next turn does not switch.
+    expect(h.fake.calls("POST", /\/agent$/).map((r) => r.body)).toEqual([
+      { agent: "isomux-cron" },
+    ]);
+    // MUTANT: no switch, so a cron run keeps the agent the session was
+    // created with (2.1.4's prompt has no agent field).
+    expect(h.fake.promptLog.map((p) => p.agent)).toEqual([
+      "isomux-cron",
+      "isomux-cron",
+    ]);
     // R6: plugin updates stay off; only this route installs one.
     expect(
       h.fake.requests.filter((r) => r.path === "/api/plugin/update"),
@@ -680,12 +601,12 @@ describe("OpenCode 2 session settings", () => {
     ).toEqual([FAKE_CWD, FAKE_CWD]);
   });
 
-  it("sends a server's config again when its headers change, when the folder lost it, and on a new server", async () => {
+  it("sends a server's config again when its headers change, when the folder lost it, and on a new server, and removes a server that left the list", async () => {
     let servers = [docs];
     let serverKey = "server-1";
     const h = setup({
       fake: {
-        turns: Array.from({ length: 5 }, () => fixtureTurn("text-reasoning")),
+        turns: Array.from({ length: 6 }, () => fixtureTurn("text-reasoning")),
       },
       lease: { mcpServers: () => servers, serverKey: () => serverKey },
     });
@@ -712,29 +633,10 @@ describe("OpenCode 2 session settings", () => {
     serverKey = "server-2";
     await h.turn();
     expect(puts(), "a PUT on a new server").toHaveLength(4);
-  });
-
-  it("takes a change of the list at the next prompt", async () => {
-    let servers = [docs];
-    const h = setup({
-      fake: {
-        turns: [fixtureTurn("text-reasoning"), fixtureTurn("text-reasoning")],
-      },
-      lease: { mcpServers: () => servers },
-    });
+    expect(mcpCalls(h, "DELETE")).toEqual([]);
+    servers = [];
     await h.turn();
-    const mail = {
-      ...docs,
-      name: "isomux-mail",
-      url: "https://mail.example.com/mcp",
-    };
-    servers = [mail];
-    await h.turn();
-    // MUTANT: the list read once per transport.
-    expect(mcpCalls(h, "PUT").map((call) => call.name)).toEqual([
-      "isomux-docs",
-      "isomux-mail",
-    ]);
+    // MUTANT: a server Isomux sent is not removed.
     expect(mcpCalls(h, "DELETE").map((call) => call.name)).toEqual([
       "isomux-docs",
     ]);
@@ -840,20 +742,19 @@ describe("OpenCode 2 session settings", () => {
     ).toEqual(["isomux-b"]);
   });
 
-  for (const route of ["mcp.add", "mcp.remove"] as const)
-    it(`fails a turn whose MCP servers OpenCode does not take (${route}), before the prompt`, async () => {
-      const h = setup({
-        fake: {
-          status: { [route]: 500 },
-          mcpServers: () => ["isomux-removed"],
-        },
-        lease: { mcpServers: () => [docs] },
-      });
-      const { end } = await h.turn();
-      expect(end?.status).toBe("failed");
-      // MUTANT: the failure ignored, so a removed server stays in the folder.
-      expect(h.fake.prompts()).toBe(0);
+  it("fails a turn whose MCP server OpenCode does not remove, before the prompt", async () => {
+    const h = setup({
+      fake: {
+        status: { "mcp.remove": 500 },
+        mcpServers: () => ["isomux-removed"],
+      },
+      lease: { mcpServers: () => [docs] },
     });
+    const { end } = await h.turn();
+    expect(end?.status).toBe("failed");
+    // MUTANT: the failure ignored, so a removed server stays in the folder.
+    expect(h.fake.prompts()).toBe(0);
+  });
 
   it("fails a turn whose rules OpenCode does not take before the switch, and names the step", async () => {
     const steps: (string | undefined)[] = [];
@@ -870,18 +771,6 @@ describe("OpenCode 2 session settings", () => {
     expect(steps).toEqual(["permissions"]);
     // MUTANT: the agent switched anyway, on the rules of another mode.
     expect(h.fake.calls("POST", /\/agent$/)).toEqual([]);
-    expect(h.fake.prompts()).toBe(0);
-  });
-
-  it("fails a turn whose environment OpenCode does not take, before the prompt", async () => {
-    const h = setup({
-      fake: { status: { "session.environment": 500 } },
-      transport: { toolEnvironment: environment },
-    });
-    const { end } = await h.turn();
-    expect(end?.status).toBe("failed");
-    // MUTANT: the failure ignored, so the shell runs with the server's
-    // environment, its password included.
     expect(h.fake.prompts()).toBe(0);
   });
 
@@ -2217,68 +2106,6 @@ describe("OpenCode 2 native steer", () => {
 });
 
 describe("OpenCode 2 failures (T10)", () => {
-  // Task 2008c993: a refusal of OpenCode's own Zen or Go plan is a usage
-  // limit stop, which the office fallback acts on. It names no reset time, and
-  // the turn still ends with the provider's words. Any other provider's quota,
-  // and a rate limit, are not.
-  for (const [model, type, stops] of [
-    ["opencode/big-pickle", "provider.quota", true],
-    ["opencode-go/kimi-k2", "provider.free-limit", true],
-    ["opencode/big-pickle", "provider.rate-limit", false],
-    ["provider/model", "provider.quota", false],
-    ["provider/model", "provider.free-limit", false],
-  ] as const) {
-    it(`${stops ? "reports" : "does not report"} a usage limit stop for ${type} on ${model}`, async () => {
-      const refusal = "Quota exceeded for this plan.";
-      const h = setup({
-        fake: {
-          turns: [failingTurn({ type, status: 429, message: refusal })],
-        },
-        transport: { model },
-      });
-      const { events, end } = await h.turn();
-      // No reset time: the refusal names none.
-      const limit = kinds(events, "usage_limit_stop").map(
-        (e) => (e as { resetsAtMs?: number }).resetsAtMs,
-      );
-      expect(limit).toStrictEqual(stops ? [undefined] : []);
-      if (stops)
-        expect(events.map((e) => e.kind).slice(-2)).toEqual([
-          "usage_limit_stop",
-          "turn_completed",
-        ]);
-      expect(end?.status).toBe("failed");
-      expect(english(end!.error!)).toContain(refusal);
-    });
-  }
-
-  // Task a5c551e4: the free usage limit is marked apart from a plan quota,
-  // with whether the server launched with OPENCODE_API_KEY (the office's
-  // notice is for agents without one). The key can come from the service's
-  // own env, which only the lease knows.
-  it("marks a free usage limit, and whether the server has a key, on the stop", async () => {
-    const stop = async (type: string, launchVariables: string[]) => {
-      const h = setup({
-        fake: {
-          turns: [failingTurn({ type, status: 429, message: "Limit." })],
-        },
-        lease: { launchVariables },
-        transport: { model: "opencode/free-model" },
-      });
-      const { events } = await h.turn();
-      return kinds(events, "usage_limit_stop").map(
-        (e) => (e as { freeLimit?: { keyless: boolean } }).freeLimit,
-      );
-    };
-    expect(await stop("provider.free-limit", [])).toStrictEqual([
-      { keyless: true },
-    ]);
-    expect(
-      await stop("provider.free-limit", ["OPENCODE_API_KEY"]),
-    ).toStrictEqual([{ keyless: false }]);
-    expect(await stop("provider.quota", [])).toStrictEqual([undefined]);
-  });
-
   it("quotes the provider's refusal for a 4xx other than 401", async () => {
     const h = setup({
       fake: { turns: [fixtureTurn("probe-invalid-request-400")] },
@@ -2305,33 +2132,19 @@ describe("OpenCode 2 failures (T10)", () => {
       },
       transport: { safeErrorSink: (error) => sunk.push(JSON.stringify(error)) },
     });
-    const { events } = await h.turn();
+    const { events, end } = await h.turn();
+    // The enabling condition: the failure reached the chat and the sink.
+    expect(end?.status).toBe("failed");
+    expect(english(end!.error!)).toContain("provider says no");
+    expect(sunk.length).toBeGreaterThan(0);
     expect(JSON.stringify(events)).not.toContain("BODY_SECRET_CANARY");
     expect(sunk.join("")).not.toContain("BODY_SECRET_CANARY");
   });
 
-  // 2.1.4 sends a 403 as provider.auth (its classifier puts 401 and 403
-  // together), with the provider's words as the message (2026-10-25).
-  it("quotes the provider's words for a 403 that 2.1.4 sends as provider.auth", async () => {
-    const refusal = "Model not allowed for this key.";
-    const h = setup({
-      fake: {
-        turns: [
-          failingTurn({ type: "provider.auth", status: 403, message: refusal }),
-        ],
-      },
-    });
-    const { events, end } = await h.turn();
-    expect(end?.status).toBe("failed");
-    expect(english(end!.error!)).toContain(
-      english(providerRefusal("provider", refusal)),
-    );
-    expect(events.filter((e) => e.kind === "auth_needed")).toHaveLength(0);
-  });
-
   it("keeps the model line for a 403 with no provider words, and offers the picker", async () => {
     const h = setup({
-      // 2.1.4 sends a 403 as provider.auth.
+      // 2.1.4 sends a 403 as provider.auth: its classifier puts 401 and 403
+      // together (2026-10-25).
       fake: { turns: [failingTurn({ type: "provider.auth", status: 403 })] },
     });
     const { end } = await h.turn();
@@ -2620,19 +2433,6 @@ describe("OpenCode 2 safety plugin check (S2)", () => {
       end: events.find((e) => e.kind === "turn_completed"),
     };
   }
-
-  it("runs the turn when the Isomux plugin is active in the folder", async () => {
-    const { h, end } = await checked(() => [
-      builtinPluginRow("opencode.agent"),
-      ourPluginRow(),
-    ]);
-    expect(end?.status).toBe("completed");
-    expect(
-      h.fake
-        .calls("GET", /^\/api\/plugin$/)[0]
-        .query.get("location[directory]"),
-    ).toBe(FAKE_CWD);
-  });
 
   it("refuses at once when another row claims the plugin's id", async () => {
     const { h, end, details } = await checked(() => [

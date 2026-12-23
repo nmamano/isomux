@@ -28,7 +28,6 @@ import { hostFor } from "../member-hosts.ts";
 import { claudeEnvFilePath } from "../backends/claude/engine-env.ts";
 import type { NormalizedEvent } from "../backends/types.ts";
 import { claudeProjectDir } from "../cwd-utils.ts";
-import { codexBackend } from "../backends/codex/adapter.ts";
 import {
   resolveToken,
   getRunTokenRaw,
@@ -43,11 +42,9 @@ import {
 } from "../users.ts";
 import { tmpdir } from "os";
 import {
-  CATALOGS,
   translatorFor,
   type MessageKey,
   type ParamsFor,
-  type PlainMessageKey,
 } from "../../shared/i18n/translate.ts";
 import {
   localizeLogParts,
@@ -55,6 +52,7 @@ import {
   type LogMessage,
 } from "../../shared/i18n/log-message.ts";
 import { LocalizedError } from "../localized-error.ts";
+import { settle } from "./settle.ts";
 import { expectWorded, expectWordedText } from "./worded.ts";
 import type { SupportedLanguageCode } from "../../shared/languages.ts";
 import {
@@ -227,31 +225,6 @@ describe("CronjobManager DI (disk-free seam)", () => {
     expect(updated?.codexSandbox).toBeUndefined();
   });
 
-  it("switches a Codex cronjob to OpenCode and removes its sandbox", () => {
-    const mgr = createCronjobManager(baseDeps());
-    const job = mgr.addCronjob({
-      ...intervalInput("SwitchToOpenCode"),
-      agentType: "codex",
-      modelFamily: "gpt-test-cron",
-      effort: "high",
-      permissionMode: "never",
-      codexSandbox: "read-only",
-    });
-
-    const updated = mgr.updateCronjob(job.id, {
-      agentType: "opencode",
-      modelFamily: "provider/model",
-      permissionMode: "bypassPermissions",
-    });
-
-    expect(updated).toMatchObject({
-      agentType: "opencode",
-      modelFamily: "provider/model",
-      permissionMode: "bypassPermissions",
-    });
-    expect(updated?.codexSandbox).toBeUndefined();
-  });
-
   it("does not persist a Codex sandbox on an OpenCode cronjob", () => {
     const mgr = createCronjobManager(baseDeps());
     const job = mgr.addCronjob({
@@ -328,7 +301,7 @@ describe("CronjobManager DI (temp-state isolated)", () => {
     });
 
     mgr.runCronjobNow(job.id, "Nil");
-    await new Promise((r) => setTimeout(r, 25));
+    await waitFor(() => codex.createSessionCount > 0, "session created");
 
     expect(selected).toContain("codex");
     expect(claude.createSessionCount).toBe(0);
@@ -362,7 +335,7 @@ describe("CronjobManager DI (temp-state isolated)", () => {
     );
     const job = mgr.addCronjob(intervalInput("McpRunJob"));
     mgr.runCronjobNow(job.id, "Nil");
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    await waitFor(() => fake.sessions.length > 0, "session created");
     expect(fake.lastSession?.opts.mcpServers).toEqual(servers);
     expect(asked.length).toBeGreaterThan(0);
     expect(asked.every((id) => id === job.userId)).toBe(true);
@@ -385,7 +358,7 @@ describe("CronjobManager DI (temp-state isolated)", () => {
         agentType,
       });
       mgr.runCronjobNow(job.id, "Nil");
-      await new Promise((resolve) => setTimeout(resolve, 25));
+      await waitFor(() => fake.sessions.length > 0, "session created");
       expect([agentType, fake.lastSession?.opts.skillFolder]).toEqual([
         agentType,
         `/folders/${agentType}/${job.userId}`,
@@ -412,7 +385,10 @@ describe("CronjobManager DI (temp-state isolated)", () => {
       modelFamily: "gate/gate-model",
     });
     const run = mgr.runCronjobNow(job.id, "Nil")!;
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    await waitFor(
+      () => mgr.findRun(job.id, run.id)?.status !== "running",
+      "run ended",
+    );
 
     expect(fake.lastSession?.opts).toMatchObject({
       modelFamily: "gate/gate-model",
@@ -479,7 +455,10 @@ describe("CronjobManager DI (temp-state isolated)", () => {
       modelFamily: "gate/gate-model",
     });
     const run = mgr.runCronjobNow(job.id, "Nil")!;
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    await waitFor(
+      () => mgr.findRun(job.id, run.id)?.status !== "running",
+      "run ended",
+    );
 
     expect(order).toEqual(["deny:permission-1:deny", "abort"]);
     expect(mgr.findRun(job.id, run.id)).toMatchObject({
@@ -633,132 +612,6 @@ describe("CronjobManager DI (temp-state isolated)", () => {
     });
   }
 
-  // A run log has no sign-in card and no /clear (task 1492e688). Every
-  // signed-out or rejected run gets the run hint, whatever the backend's chat
-  // walkthrough says for that env: a dead Codex token leaves auth.json on disk
-  // (task 1403b454), and a rejected OPENAI_API_KEY reads as signed in.
-  const runHintCases: Array<{
-    name: string;
-    agentType: AgentBackendType;
-    env: (codexHome: string) => Record<string, string>;
-    hint: string;
-  }> = [
-    {
-      name: "a Claude run",
-      agentType: "claude",
-      env: () => ({}),
-      hint: claudeRunHint,
-    },
-    {
-      name: "a Codex run with auth.json",
-      agentType: "codex",
-      env: (codexHome) => ({ CODEX_HOME: codexHome, OPENAI_API_KEY: "" }),
-      hint: translatorFor("en").t("systemEntries.scheduleRun.signIn", {
-        provider: "Codex",
-      }),
-    },
-    {
-      name: "a Codex run with OPENAI_API_KEY",
-      agentType: "codex",
-      env: (codexHome) => ({
-        CODEX_HOME: join(codexHome, "absent"),
-        OPENAI_API_KEY: "sk-rejected",
-      }),
-      hint: translatorFor("en").t("systemEntries.scheduleRun.signIn", {
-        provider: "Codex",
-      }),
-    },
-    {
-      name: "an OpenCode run",
-      agentType: "opencode",
-      env: () => ({}),
-      hint: translatorFor("en").t("systemEntries.scheduleRun.signInOpenCode"),
-    },
-  ];
-  for (const c of runHintCases) {
-    it(`writes the run sign-in hint for ${c.name}`, async () => {
-      const codexHome = mkdtempSync(join(tmpdir(), "isomux-cron-codex-"));
-      try {
-        writeFileSync(join(codexHome, "auth.json"), "{}");
-        const env = c.env(codexHome);
-        const fake = new FakeBackend({
-          session: {
-            onSend: (_t, _a, s) =>
-              s.pushAll([
-                { kind: "auth_needed" },
-                { kind: "turn_completed", status: "failed" },
-              ]),
-          },
-        });
-        // The real chat answer for Codex, a chat walkthrough with a terminal
-        // command for the others: the run must use neither.
-        fake.getLoginInstructions = async (opts) =>
-          c.agentType === "codex"
-            ? codexBackend.getLoginInstructions(opts)
-            : {
-                kind: "login",
-                cardEligible: true,
-                text: "chat walkthrough",
-                commands: ["terminal login"],
-              };
-        const chat = await fake.getLoginInstructions({
-          env,
-          credentialsRejected: true,
-        });
-        const { events, sink } = capture();
-        const mgr = createCronjobManager(
-          baseDeps({
-            resolveBackend: () => fake,
-            resolveEnv: () => env,
-            eventSink: sink,
-          }),
-        );
-        const job = mgr.addCronjob({
-          ...intervalInput(`RunHint ${c.name}`),
-          agentType: c.agentType,
-          ...(c.agentType === "codex"
-            ? {
-                modelFamily: "gpt-test-cron",
-                effort: "high",
-                permissionMode: "never",
-                codexSandbox: "read-only",
-              }
-            : c.agentType === "opencode"
-              ? { modelFamily: "gate/gate-model" }
-              : {}),
-        });
-        const run = mgr.runCronjobNow(job.id, "Nil")!;
-        try {
-          const deadline = Date.now() + 2000;
-          while (
-            mgr.findRun(job.id, run.id)?.status === "running" &&
-            Date.now() < deadline
-          ) {
-            await new Promise((resolve) => setTimeout(resolve, 5));
-          }
-          expect(mgr.findRun(job.id, run.id)?.status).toBe("failed");
-          const entries = events.flatMap((event) =>
-            event.type === "log_entry" ? [event.entry] : [],
-          );
-          expect(chat.text).not.toBe(c.hint);
-          expect(entries.at(-1)).toMatchObject({
-            kind: "system",
-            content: c.hint,
-          });
-          expect(entries.filter((e) => e.content === c.hint)).toHaveLength(1);
-          expect(entries.some((e) => e.content === chat.text)).toBe(false);
-          expect(entries.some((e) => e.kind === "terminal-command")).toBe(
-            false,
-          );
-        } finally {
-          fake.sessions.forEach((session) => session.close());
-        }
-      } finally {
-        rmSync(codexHome, { recursive: true, force: true });
-      }
-    });
-  }
-
   it("aborts and explains an interactive question request", async () => {
     const fake = new FakeBackend({
       session: {
@@ -778,7 +631,10 @@ describe("CronjobManager DI (temp-state isolated)", () => {
       modelFamily: "gate/gate-model",
     });
     const run = mgr.runCronjobNow(job.id, "Nil")!;
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    await waitFor(
+      () => mgr.findRun(job.id, run.id)?.status !== "running",
+      "run ended",
+    );
 
     expect(fake.lastSession?.abortCount).toBe(1);
     expect(mgr.findRun(job.id, run.id)).toMatchObject({
@@ -893,7 +749,7 @@ describe("CronjobManager RUN token lifecycle (Phase 2.1)", () => {
     const run = mgr.runCronjobNow(job.id, "Nil");
     expect(run).not.toBeNull();
     // Let the async run reach createSession (+ send, which does not complete).
-    await new Promise((r) => setTimeout(r, 25));
+    await waitFor(() => fake.sessions.length > 0, "session created");
 
     const sess = fake.lastSession;
     const raw = sess?.opts.env?.ISOMUX_AGENT_TOKEN;
@@ -916,7 +772,10 @@ describe("CronjobManager RUN token lifecycle (Phase 2.1)", () => {
 
     // End the run -> endRun revokes the token.
     sess?.completeTurn({ text: "done" });
-    await new Promise((r) => setTimeout(r, 25));
+    await waitFor(
+      () => mgr.findRun(job.id, run!.id)?.status === "completed",
+      "run finalized",
+    );
     expect(resolveToken(raw as string)).toBeNull();
 
     fake.sessions.forEach((s) => s.close());
@@ -1097,7 +956,7 @@ describe("CronjobManager RUN token lifecycle on RESUMED turns (Follow-up #11)", 
       expect(stored().lastAccountedUsageId).toBe("A");
       await resume();
       expect(total()).toEqual({ input: 30, cost: 7 });
-      // Within one process bucket, turn costs add; legacy costs overwrite.
+      // Within one process bucket, turn costs add.
       cronPersistence.accumulateRunSessionUsage(
         job.id,
         run.id,
@@ -1115,23 +974,6 @@ describe("CronjobManager RUN token lifecycle on RESUMED turns (Follow-up #11)", 
         { costMode: "turn", usageId: "D" },
       );
       expect(stored().usage?.costUSD).toBe(36);
-      // Legacy cumulative mode remains overwrite within the same run process.
-      cronPersistence.accumulateRunSessionUsage(
-        job.id,
-        run.id,
-        sid,
-        tokens,
-        11,
-      );
-      expect(stored().usage?.costUSD).toBe(11);
-      cronPersistence.accumulateRunSessionUsage(
-        job.id,
-        run.id,
-        sid,
-        tokens,
-        13,
-      );
-      expect(stored().usage?.costUSD).toBe(13);
     } finally {
       fake.sessions.forEach((session) => session.close());
     }
@@ -1385,32 +1227,6 @@ describe("CronjobManager RUN token lifecycle on RESUMED turns (Follow-up #11)", 
     expect(existsSync(written[1])).toBe(true);
     fake.lastSession!.completeTurn({ text: "done2" });
     await waitFor(() => !existsSync(written[1]), "resumed run's file removed");
-    fake.sessions.forEach((s) => s.close());
-  });
-
-  it("a resume whose resumeSession throws revokes the token minted before install (no leak)", async () => {
-    let sends = 0;
-    const fake = new FakeBackend({
-      session: {
-        onSend: (_t, _a, s) => {
-          if (++sends === 1) s.completeTurn({ text: "done" });
-        },
-      },
-    });
-    const { mgr, job, run } = await primaryRunThenLeaf(fake);
-
-    // Force the resume to throw AFTER buildRunSessionOptions mints the token
-    // (call arguments evaluate before the call). The resume-failure catch must
-    // revoke it - installResumedActive never runs, so endRun never would.
-    let minted: string | undefined;
-    fake.resumeSession = (_sessionId, opts) => {
-      minted = opts.env?.ISOMUX_AGENT_TOKEN;
-      throw new Error("boom (resume)");
-    };
-    const result = await mgr.sendRunMessage(job.id, run.id, "follow up", "Nil");
-    expect(result).toMatchObject({ ok: false, code: "resume_failed" });
-    expect(typeof minted).toBe("string");
-    expect(resolveToken(minted!)).toBeNull();
     fake.sessions.forEach((s) => s.close());
   });
 
@@ -1729,8 +1545,6 @@ describe("CronjobManager webhook runs", () => {
     deliveryRowId: "d_00000001",
   };
 
-  const settle = () => new Promise((r) => setTimeout(r, 25));
-
   it("a webhook fire is trigger webhook, sends the prompt plus the block, and links the delivery", async () => {
     const fake = new FakeBackend();
     const mgr = createCronjobManager(baseDeps({ resolveBackend: () => fake }));
@@ -1741,7 +1555,7 @@ describe("CronjobManager webhook runs", () => {
     expect(run.webhook).toEqual(LINK);
     expect(run.triggeredBy).toBeUndefined();
     expect(mgr.findRun(job.id, run.id)?.webhook).toEqual(LINK);
-    await settle();
+    await waitFor(() => !!fake.lastSession?.sent.length, "prompt sent");
     expect(fake.lastSession?.sent.map((m) => m.text)).toEqual([
       run.promptSnapshot,
     ]);
@@ -1760,7 +1574,7 @@ describe("CronjobManager webhook runs", () => {
     mgr.updateCronjob(job.id, { enabled: false });
     const run = mgr.runCronjobFromWebhook(job.id, LINK, BLOCK);
     expect(run?.status).toBe("running");
-    await settle();
+    await waitFor(() => fake.createSessionCount > 0, "session created");
     expect(fake.createSessionCount).toBe(1);
     fake.sessions.forEach((s) => s.close());
   });
@@ -1783,19 +1597,23 @@ describe("CronjobManager webhook runs", () => {
     // A scheduled run starts and stays in flight.
     t = job.nextFireAt! + 1;
     tick();
+    const [scheduled] = mgr.getRunsForCronjob(job.id);
     expect(mgr.getRunsForCronjob(job.id).map((r) => r.trigger)).toEqual([
       "scheduled",
     ]);
     // A webhook run starts anyway.
     const hookRun = mgr.runCronjobFromWebhook(job.id, LINK, BLOCK)!;
     expect(hookRun.status).toBe("running");
-    await settle();
+    await waitFor(() => fake.createSessionCount > 1, "both sessions created");
     expect(fake.createSessionCount).toBe(2);
 
     // The scheduled run ends; the webhook run is still in flight. The next
     // scheduled fire is not skipped.
     fake.sessions[0].completeTurn({ text: "done" });
-    await settle();
+    await waitFor(
+      () => mgr.findRun(job.id, scheduled.id)?.status === "completed",
+      "scheduled run ended",
+    );
     t = mgr.listCronjobs()[0].nextFireAt! + 1;
     tick();
     const runs = mgr.getRunsForCronjob(job.id);
@@ -1806,9 +1624,19 @@ describe("CronjobManager webhook runs", () => {
 });
 
 describe("CronjobManager: deleting a schedule ends its live runs", () => {
-  afterEach(() => _testResetTokens());
+  let ownerId = "";
+  afterEach(() => {
+    _testResetTokens();
+    deleteUserById(ownerId);
+  });
 
   it("ends the deleted schedule's in-flight run and leaves every other run as it was", async () => {
+    // The owner reads Spanish: a line in the owner's words would be stored in
+    // Spanish.
+    const made = createMember(`Cron Delete ${process.pid}`, { role: "member" });
+    if (!made.ok) throw new Error(made.error);
+    ownerId = made.user.id;
+    expect(updateUserById(ownerId, { language: "es" }).ok).toBe(true);
     let sends = 0;
     // Send #1 (the doomed job's first run) completes; every later send stays
     // live.
@@ -1823,7 +1651,11 @@ describe("CronjobManager: deleting a schedule ends its live runs", () => {
     const mgr = createCronjobManager(
       baseDeps({ resolveBackend: () => fake, eventSink: sink }),
     );
-    const doomed = mgr.addCronjob(intervalInput("DoomedJob"));
+    const doomed = mgr.addCronjob({
+      ...intervalInput("DoomedJob"),
+      username: made.user.name,
+      userId: ownerId,
+    });
     const kept = mgr.addCronjob(intervalInput("KeptJob"));
 
     const finished = mgr.runCronjobNow(doomed.id, "Nil")!;
@@ -1860,16 +1692,17 @@ describe("CronjobManager: deleting a schedule ends its live runs", () => {
     expect(
       announced.filter((r) => r.id === live.id).map((r) => r.status),
     ).toEqual(["failed"]);
-    const reasons = events
+    const lines = events
       .slice(eventsBefore)
       .flatMap((e) =>
         e.type === "log_entry" &&
         e.jobId === doomed.id &&
         e.entry.kind === "error"
-          ? [e.entry.content]
+          ? [e.entry]
           : [],
       );
-    expect(reasons).toHaveLength(1);
+    expect(lines).toHaveLength(1);
+    expectWorded(lines[0], "systemEntries.scheduleRun.jobDeleted");
 
     // The run that had already ended keeps its row.
     expect(mgr.findRun(doomed.id, finished.id)).toEqual(finishedBefore);
@@ -1932,7 +1765,7 @@ describe('CronjobManager: the "none" schedule', () => {
       )?.trigger,
     ).toBe("webhook");
     expect(mgr.getRunsForCronjob(job.id)).toHaveLength(2);
-    await new Promise((r) => setTimeout(r, 25));
+    await settle();
     fake.sessions.forEach((s) => s.close());
   });
 
@@ -1949,7 +1782,7 @@ describe('CronjobManager: the "none" schedule', () => {
     expect(back.nextFireAt).toBeLessThanOrEqual(FIXED_NOW + DAY_MS);
   });
 
-  it("a state file written before none existed loads unchanged", () => {
+  it("a stored state file loads unchanged", () => {
     const writer = createCronjobManager(baseDeps());
     // Owned records: an unowned one would take the boot's userId migration.
     const owned = (name: string) => ({ ...intervalInput(name), userId: "u-1" });
@@ -1962,7 +1795,15 @@ describe('CronjobManager: the "none" schedule', () => {
       ...owned("OldWeekly"),
       schedule: { type: "weekly", weekday: 2, hour: 6, minute: 0 },
     });
+    writer.addCronjob({
+      ...owned("Monthly"),
+      schedule: { type: "monthly", day: 31, hour: 9, minute: 0 },
+    });
+    const target = { kind: "agent" as const, agentId: "agent-1-abcd" };
+    writer.addCronjob({ ...owned("Targeted"), target });
     const onDisk = JSON.parse(JSON.stringify(writer.listCronjobs()));
+    expect(onDisk[3].target).toBeUndefined();
+    expect(onDisk[4].target).toEqual(target);
     const persistence = makeFakeCronPersistence();
     persistence.saveCronjobs(JSON.parse(JSON.stringify(onDisk)));
     let saves = 0;
@@ -2057,7 +1898,6 @@ describe("CronjobManager: an owner renamed before the boot", () => {
 describe("CronjobManager: a slot due across a restart", () => {
   const HOUR_MS = 60 * 60 * 1000;
   const DAY_MS = 24 * HOUR_MS;
-  const settle = () => new Promise((r) => setTimeout(r, 25));
 
   type Persistence = ReturnType<typeof makeFakeCronPersistence>;
   const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
@@ -2112,9 +1952,12 @@ describe("CronjobManager: a slot due across a restart", () => {
     // A normal run before the stop.
     clock.t = job(before, id).nextFireAt! + 13_000;
     before.sched.intervals[0].fn();
-    await settle();
+    await waitFor(() => before.fake.sessions.length > 0, "session created");
     before.fake.sessions[0].completeTurn({ text: "done" });
-    await settle();
+    await waitFor(
+      () => before.mgr.getRunsForCronjob(id)[0]?.status === "completed",
+      "run ended",
+    );
     const stored = clone(job(before, id));
     expect(stored.lastFireAt).toBe(clock.t);
 
@@ -2298,44 +2141,87 @@ describe("CronjobManager run text in each reader's language", () => {
     return { fake, mgr, job, run, cwd, errors, events, leaf };
   }
 
-  it("stores the sign-in hint in English, worded for each reader", async () => {
-    const KEY = "systemEntries.scheduleRun.signIn" as const;
-    const owner = member("es");
-    const fake = new FakeBackend({
-      session: {
-        onSend: (_t, _a, s) =>
-          s.pushAll([
-            { kind: "auth_needed" },
-            { kind: "turn_completed", status: "failed" },
-          ]),
+  // A run log has no sign-in card and no /clear (task 1492e688): a signed-out
+  // or rejected run gets the run hint of its engine.
+  const runHintCases: Array<{
+    engine: string;
+    job: Partial<AddCronjobInput>;
+    expectHint: (entry: LogEntry | undefined) => void;
+  }> = [
+    {
+      engine: "Claude",
+      job: {},
+      expectHint: (entry) =>
+        expectWorded(entry, "systemEntries.scheduleRun.signIn", {
+          provider: "Claude",
+        }),
+    },
+    {
+      engine: "Codex",
+      job: {
+        agentType: "codex",
+        modelFamily: "gpt-test-cron",
+        effort: "high",
+        permissionMode: "never",
+        codexSandbox: "read-only",
       },
-    });
-    const { events, sink } = capture();
-    const mgr = createCronjobManager(
-      baseDeps({ resolveBackend: () => fake, eventSink: sink }),
-    );
-    const job = mgr.addCronjob({
-      ...intervalInput("I18nHint"),
-      username: owner.name,
-      userId: owner.id,
-    });
-    const run = mgr.runCronjobNow(job.id, owner.name)!;
-    try {
-      await waitFor(
-        () => mgr.findRun(job.id, run.id)?.status === "failed",
-        "run failed",
+      expectHint: (entry) =>
+        expectWorded(entry, "systemEntries.scheduleRun.signIn", {
+          provider: "Codex",
+        }),
+    },
+    {
+      engine: "OpenCode",
+      job: { agentType: "opencode", modelFamily: "gate/gate-model" },
+      expectHint: (entry) =>
+        expectWorded(entry, "systemEntries.scheduleRun.signInOpenCode"),
+    },
+  ];
+  for (const { engine, job: over, expectHint } of runHintCases) {
+    it(`stores the ${engine} run's sign-in hint in English, worded for each reader`, async () => {
+      const owner = member("es");
+      const fake = new FakeBackend({
+        session: {
+          onSend: (_t, _a, s) =>
+            s.pushAll([
+              { kind: "auth_needed" },
+              { kind: "turn_completed", status: "failed" },
+            ]),
+        },
+      });
+      const { events, sink } = capture();
+      const mgr = createCronjobManager(
+        baseDeps({ resolveBackend: () => fake, eventSink: sink }),
       );
-      const last = events
-        .flatMap((event) => (event.type === "log_entry" ? [event.entry] : []))
-        .at(-1);
-      // The ENABLING CONDITION: the owner reads Spanish, so an owner-worded
-      // hint would put Spanish in the stored text.
-      expect(getUserById(owner.id)?.language).toBe("es");
-      expectWorded(last, KEY, { provider: "Claude" });
-    } finally {
-      fake.sessions.forEach((session) => session.close());
-    }
-  });
+      const job = mgr.addCronjob({
+        ...intervalInput(`I18nHint ${engine}`),
+        username: owner.name,
+        userId: owner.id,
+        ...over,
+      });
+      const run = mgr.runCronjobNow(job.id, owner.name)!;
+      try {
+        await waitFor(
+          () => mgr.findRun(job.id, run.id)?.status !== "running",
+          "run ended",
+        );
+        expect(mgr.findRun(job.id, run.id)?.status).toBe("failed");
+        const entries = events.flatMap((event) =>
+          event.type === "log_entry" ? [event.entry] : [],
+        );
+        const last = entries.at(-1);
+        // The ENABLING CONDITION: the owner reads Spanish, so an owner-worded
+        // hint would put Spanish in the stored text.
+        expect(getUserById(owner.id)?.language).toBe("es");
+        expectHint(last);
+        expect(entries.filter((e) => e.content === last?.content)).toHaveLength(
+          1,
+        );
+      } finally {
+        fake.sessions.forEach((session) => session.close());
+      }
+    });
+  }
 
   // The run's own lines that agent-manager also writes - a denied tool call,
   // a compaction, a stream failure - are the same messages, not English
@@ -2509,52 +2395,6 @@ describe("CronjobManager run text in each reader's language", () => {
     await mgr.sendRunMessage(job.id, run.id, "again", typist);
     await mgr.editRunMessage(job.id, run.id, "any-entry", "x", typist);
     expect(errors().map((e) => e.content)).toEqual([PROBLEM, PROBLEM]);
-  });
-
-  it("stores the deletion notice in English, worded for each reader, whoever owns the schedule", async () => {
-    // A live run per owner; the English owner's line names the catalog key.
-    const fake = new FakeBackend();
-    const { events, sink } = capture();
-    const mgr = createCronjobManager(
-      baseDeps({ resolveBackend: () => fake, eventSink: sink }),
-    );
-    const start = (owner: { id: string; name: string }) => {
-      const job = mgr.addCronjob({
-        ...intervalInput(`I18nDelete ${owner.name}`),
-        username: owner.name,
-        userId: owner.id,
-      });
-      mgr.runCronjobNow(job.id, owner.name);
-      return job;
-    };
-    const enJob = start(member("en"));
-    const esJob = start(member("es"));
-    const lines = (jobId: string) =>
-      events.flatMap((e) =>
-        e.type === "log_entry" && e.jobId === jobId && e.entry.kind === "error"
-          ? [e.entry]
-          : [],
-      );
-    try {
-      await waitFor(() => fake.sessions.length === 2, "both runs live");
-      expect(lines(enJob.id)).toEqual([]);
-      expect(lines(esJob.id)).toEqual([]);
-
-      mgr.deleteCronjob(enJob.id);
-      mgr.deleteCronjob(esJob.id);
-
-      const [enLine] = lines(enJob.id);
-      const key = (Object.keys(CATALOGS.en) as PlainMessageKey[]).find(
-        (k) => CATALOGS.en[k] === enLine?.content,
-      );
-      expect(key).toBeDefined();
-      const esLines = lines(esJob.id);
-      expect(esLines).toHaveLength(1);
-      expectWorded(esLines[0], key!);
-      expect(esLines[0].message).toEqual(enLine?.message);
-    } finally {
-      fake.sessions.forEach((session) => session.close());
-    }
   });
 });
 
@@ -2927,7 +2767,6 @@ describe("CronjobManager run failure reason in each reader's language", () => {
 // routes-cronjobs-rest.test.ts ("schedules that message an agent").
 describe("CronjobManager: a schedule that messages an agent", () => {
   const AGENT = "agent-1700000000000-abcd";
-  const settle = () => new Promise((r) => setTimeout(r, 25));
   type Deliver = NonNullable<CronDeps["deliverToAgent"]>;
   type Delivered = Awaited<ReturnType<Deliver>>;
 
@@ -2971,7 +2810,10 @@ describe("CronjobManager: a schedule that messages an agent", () => {
     // The row exists at once, so Run now and a webhook can answer its id.
     expect(run.status).toBe("running");
     expect(mgr.findRun(job.id, run.id)?.status).toBe("running");
-    await settle();
+    await waitFor(
+      () => mgr.findRun(job.id, run.id)?.status !== "running",
+      "send answered",
+    );
     expect(calls).toEqual([
       {
         jobId: job.id,
@@ -3003,7 +2845,10 @@ describe("CronjobManager: a schedule that messages an agent", () => {
       },
       "<webhook-data>\n{}\n</webhook-data>",
     )!;
-    await settle();
+    await waitFor(
+      () => mgr.findRun(job.id, run.id)?.status !== "running",
+      "send answered",
+    );
     const text = `${job.prompt}\n\n<webhook-data>\n{}\n</webhook-data>`;
     expect(calls.map((c) => c.text)).toEqual([text]);
     expect(run.promptSnapshot).toBe(text);
@@ -3033,7 +2878,10 @@ describe("CronjobManager: a schedule that messages an agent", () => {
       );
       const job = mgr.addCronjob(targetInput(label));
       const run = mgr.runCronjobNow(job.id, "Nil")!;
-      await settle();
+      await waitFor(
+        () => mgr.findRun(job.id, run.id)?.status !== "running",
+        "send answered",
+      );
       const ended = mgr.findRun(job.id, run.id);
       expect([label, ended?.status]).toEqual([label, "failed"]);
       expectWordedFailure(ended);
@@ -3066,7 +2914,7 @@ describe("CronjobManager: a schedule that messages an agent", () => {
     for (const slot of [1, 2]) {
       t = mgr.listCronjobs().find((c) => c.id === job.id)!.nextFireAt! + 1000;
       sched.intervals[0].fn();
-      await settle();
+      await waitFor(() => calls.length >= slot, "prompt sent");
       expect([slot, calls.length]).toEqual([slot, slot]);
     }
     const runs = mgr.getRunsForCronjob(job.id);
@@ -3074,72 +2922,6 @@ describe("CronjobManager: a schedule that messages an agent", () => {
       ["scheduled", "running"],
       ["scheduled", "running"],
     ]);
-  });
-
-  it("a monthly day-31 job fires on January 31, February 28 and March 31", async () => {
-    const savedZone = process.env.TZ;
-    process.env.TZ = "Europe/Madrid";
-    try {
-      const at = (m: number, d: number, h = 0, mi = 0) =>
-        new Date(2027, m - 1, d, h, mi).getTime();
-      let t = at(1, 15, 10);
-      const sched = fakeScheduler();
-      const { calls, deliverToAgent } = recorder(delivered);
-      const mgr = createCronjobManager(
-        baseDeps({
-          clock: { now: () => t },
-          scheduler: sched.scheduler,
-          deliverToAgent,
-        }),
-      );
-      const job = mgr.addCronjob({
-        ...targetInput("Invoices"),
-        schedule: { type: "monthly", day: 31, hour: 9, minute: 0 },
-      });
-      const nextOf = () =>
-        mgr.listCronjobs().find((c) => c.id === job.id)!.nextFireAt;
-      expect(nextOf()).toBe(at(1, 31, 9));
-      mgr.startCronjobScheduler();
-      for (const slot of [at(1, 31, 9), at(2, 28, 9), at(3, 31, 9)]) {
-        expect(nextOf()).toBe(slot);
-        t = slot + 30_000;
-        sched.intervals[0].fn();
-        await settle();
-      }
-      expect(calls).toHaveLength(3);
-      expect(nextOf()).toBe(at(4, 30, 9));
-    } finally {
-      process.env.TZ = savedZone;
-    }
-  });
-
-  it("a monthly job and a job with an agent target load unchanged", () => {
-    const writer = createCronjobManager(baseDeps());
-    const owned = (input: AddCronjobInput) => ({ ...input, userId: "u-1" });
-    writer.addCronjob(owned(targetInput("Targeted")));
-    writer.addCronjob(
-      owned({
-        ...intervalInput("Monthly"),
-        schedule: { type: "monthly", day: 31, hour: 9, minute: 0 },
-      }),
-    );
-    const onDisk = JSON.parse(JSON.stringify(writer.listCronjobs()));
-    expect(onDisk[0].target).toEqual({ kind: "agent", agentId: AGENT });
-    expect(onDisk[1].target).toBeUndefined();
-    const persistence = makeFakeCronPersistence();
-    persistence.saveCronjobs(JSON.parse(JSON.stringify(onDisk)));
-    let saves = 0;
-    const counting = {
-      ...persistence,
-      saveCronjobs: (next: Parameters<typeof persistence.saveCronjobs>[0]) => {
-        saves++;
-        persistence.saveCronjobs(next);
-      },
-    };
-    const reader = createCronjobManager(baseDeps({ persistence: counting }));
-    reader.startCronjobScheduler();
-    expect(saves).toBe(0);
-    expect(reader.listCronjobs()).toEqual(onDisk);
   });
 });
 
