@@ -5,7 +5,7 @@
       "symbols": {
         "root_only_dir": "c75f28808e146709c7e1fb160a9731ad66fdc911bb477f3535b9ee88551a9734",
         "can_become_root": "6e51a65b8e81281967aae8f90ad08d9ad276878d0bd25093c0eec23513d6037a",
-        "kill_all_of": "80e29f420bb07c89fa31969caf7fc4c009164cbd6cd172f113754fe9f60b4c1d",
+        "kill_all_of": "ea5073d53e6dae1090820024a07792bd78a03622e79908aee3046707fa90ff68",
         "wait_until_gone": "fe0dff523e11b6713a0f61f83721cd65209c295a42af2edd71840b3920f59071",
         "close_reopened": "2bf71accebb90551723090ba2111339cb49f0c5355d0b75063346dfb813fdec3",
         "check_existing_user": "97a9d8798fb16a311de40d078c5810af98435b67c26fbe3c75aec2ec106d53e7",
@@ -39,7 +39,7 @@
     },
     {
       "path": "deploy/container/member-users.py",
-      "file": "4183fbb5d896d720a21a263bbf09e22fab4e078f6bee9ff4f3bf0c8e7ddd8e42"
+      "file": "4496e852776ae0ded0711ca4f19852666d189b03d098cb10dd41e46413c4c5c7"
     },
     {
       "path": "server/member-hosts.ts",

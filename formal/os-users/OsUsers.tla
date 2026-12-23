@@ -1074,7 +1074,7 @@ RootStep ==
                                   unitUp, linkSrc, fake, planted, homeData,
                                   killScan, scanning, rcStart, seen>>
          [] Step = "kill-all" ->
-              \* kill_all_of: kill -KILL -1 as the user: the kernel
+              \* kill_all_of: kill -KILL -- -1 as the user: the kernel
               \* signals every process of the uid with no fork in between
               \* (K12).
               /\ KillAllOf

@@ -280,7 +280,7 @@ def stop_uid(uid):
     gid = lookup(pwd.getpwuid, uid)
     gid = gid.pw_gid if gid is not None else uid
     subprocess.run(
-        [SETPRIV, f"--reuid={uid}", f"--regid={gid}", "--clear-groups", "kill", "-s", "KILL", "--", "-1"],
+        [SETPRIV, f"--reuid={uid}", f"--regid={gid}", "--clear-groups", "kill", "-KILL", "--", "-1"],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,

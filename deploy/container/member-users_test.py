@@ -106,20 +106,21 @@ def kills_all_as(call, uid):
     """Task 41ecf13c: a call that ends every process of the uid at once, from
     a process of that uid: setpriv with the real and effective uid both set
     (--reuid; with --euid alone the real uid stays root's, and kill -1
-    reaches root's processes), then kill with SIGKILL and -1 last."""
+    reaches root's processes), then kill with SIGKILL and -1. Only the form
+    that procps runs (task 993e357e): it answers `-s KILL -- -1` with its
+    usage text and signals nothing."""
     if not call or os.path.basename(call[0]) != "setpriv":
         return False
     names = [os.path.basename(a) for a in call]
     if "kill" not in names:
         return False
     k = names.index("kill")
-    opts, signal = call[1:k], " ".join(call[k + 1:-1])
+    opts, words = call[1:k], " ".join(call[k + 1:])
     reuid = f"--reuid={uid}" in opts or any(
         opts[i] == "--reuid" and opts[i + 1] == str(uid) for i in range(len(opts) - 1)
     )
     split = any(o.startswith(("--ruid", "--euid")) for o in opts)
-    sigkill = re.search(r"(^| )(-KILL|-9|-SIGKILL|-s (KILL|9|SIGKILL))( |$)", signal)
-    return reuid and not split and bool(sigkill) and call[-1] == "-1"
+    return reuid and not split and re.fullmatch(r"-(KILL|SIGKILL|9) -- -1", words) is not None
 
 
 def snapshot(top):

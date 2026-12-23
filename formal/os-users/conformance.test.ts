@@ -219,11 +219,12 @@ describe("OsUsers.tla copies the steps of the root command in order", () => {
 
   // The model's kill-all ends every process of the uid in one step: kill -1
   // from a process of that uid (setpriv --reuid, real and effective), which
-  // the kernel delivers with no fork in between.
+  // the kernel delivers with no fork in between. procps signals nothing for
+  // `-s KILL -- -1`, so that form is not a kill.
   it("kill-all: one kill -1 as the user, with no loop", () => {
     const lines = body(SCRIPT, "kill_all_of");
     const kills = lines.filter((l) =>
-      /\bsetpriv\b.*--reuid[= ]"?\$\w+"?.*\bkill\b.*(-KILL|-9|-s KILL|-s 9).*\s-1\b/.test(
+      /\bsetpriv\b.*--reuid[= ]"?\$\w+"?.*\bkill -(KILL|SIGKILL|9) -- -1\b/.test(
         l,
       ),
     );

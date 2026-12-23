@@ -285,19 +285,18 @@ const etc = (name: string) => join(root, "etc", name);
 // Task 41ecf13c: a logged call that ends every process of the uid at once,
 // from a process of that uid: setpriv with the real and effective uid both
 // set (--reuid; with --euid alone the real uid stays root's, and kill -1
-// reaches root's processes), then kill with SIGKILL and -1 as its last
-// argument.
+// reaches root's processes), then kill with SIGKILL and -1. Only the form
+// that procps runs (task 993e357e): it answers `-s KILL -- -1` with its
+// usage text and signals nothing.
 function isKillAllAs(line: string, uid: number): boolean {
   const argv = line.split(" ");
   const k = argv.indexOf("kill");
   if (argv[0] !== "setpriv" || k < 0) return false;
   const opts = argv.slice(1, k).join(" ");
-  const signal = argv.slice(k + 1, -1).join(" ");
   return (
     new RegExp(`(^| )--reuid(=| )${uid}( |$)`).test(opts) &&
     !/--(ruid|euid)\b/.test(opts) &&
-    /(^| )(-KILL|-9|-SIGKILL|-s (KILL|9|SIGKILL))( |$)/.test(signal) &&
-    argv[argv.length - 1] === "-1"
+    /^-(KILL|SIGKILL|9) -- -1$/.test(argv.slice(k + 1).join(" "))
   );
 }
 const killAllAt = (uid: number) =>

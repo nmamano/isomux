@@ -1383,7 +1383,7 @@ kill_all_of() {
     echo "isomux-member-user: $os_user has no uid, or the uid of root or of $SERVICE_USER: its processes are not ended." >&2
     return 0
   fi
-  setpriv --reuid="$uid" --regid="$gid" --clear-groups kill -s KILL -- -1 2>/dev/null || true
+  setpriv --reuid="$uid" --regid="$gid" --clear-groups kill -KILL -- -1 2>/dev/null || true
   wait_until_gone "$os_user"
 }
 
