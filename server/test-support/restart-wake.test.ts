@@ -4,9 +4,8 @@
 // second manager on the same state root, built from agents.json the way the
 // office boots (loadAgents()); the first one is left as it was, as a crash
 // leaves it. The record is read from disk, where the next boot reads it.
-// The record is a file only this test file uses (turnsInFlightFile): managers
-// that an earlier test file in the same bun process left behind run their
-// clear timers on the real clock and rewrite the default record file.
+// The record is a file only this test file uses (turnsInFlightFile): every
+// manager that runs in the process rewrites the default record file.
 
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";

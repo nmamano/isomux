@@ -1,12 +1,14 @@
 // What a stopped agent manager still writes (task 7a54c6a3). stop() is for a
 // server stopped in a process that boots another (the test harness, the next
 // test file): the stopped manager's late events must not write transcripts
-// over the next office's state. Seam: the DI manager (createAgentManager +
-// FakeBackend) with an injected clock for the death-line hold
-// (RESTART_WAKE_CLEAR_DELAY_MS). Transcripts are read from disk with loadLog.
+// or the turns-in-flight record (task 38ac860e) over the next office's state.
+// Seam: the DI manager (createAgentManager + FakeBackend) with an injected
+// clock for the death-line hold and the record's clear
+// (RESTART_WAKE_CLEAR_DELAY_MS). Transcripts are read from disk with loadLog,
+// the record from its file.
 
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
-import { mkdirSync } from "fs";
+import { mkdirSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
 import { STATE_ROOT } from "../config.ts";
 import { removeStateDir } from "./temp-state.ts";
@@ -75,6 +77,8 @@ function fakeClock() {
   return clock;
 }
 
+const RECORD_FILE = join(STATE_ROOT, "agent-manager-stop-turns.json");
+
 function makeHarness() {
   const fake = new FakeBackend();
   const clock = fakeClock();
@@ -89,7 +93,7 @@ function makeHarness() {
     initialRooms: [],
     eventSink: sink,
     restartWakeClock: clock,
-    turnsInFlightFile: join(STATE_ROOT, "agent-manager-stop-turns.json"),
+    turnsInFlightFile: RECORD_FILE,
     serverStopping: () => false,
   });
   mgr.configureAgentTurnDeps();
@@ -268,5 +272,53 @@ describe("a log entry after the manager stops", () => {
       ).length;
     expect(shown(h.events)).toBe(1);
     expect(shown(onDisk(info.id, sessionId))).toBe(0);
+  });
+});
+
+// The next office shares the record file: a write of the stopped manager's
+// own map erases the next office's entries, and a turn cut there gets no wake.
+describe("the turns-in-flight record after the manager stops", () => {
+  const record = () =>
+    JSON.parse(readFileSync(RECORD_FILE, "utf-8")) as Record<string, unknown>;
+  const NEXT_OFFICE = { "agent-next-office": { since: 1 } };
+  const nextOfficeWrites = () =>
+    writeFileSync(RECORD_FILE, JSON.stringify(NEXT_OFFICE));
+
+  it("keeps the next office's entries when the stop comes between a turn's end and its clear", async () => {
+    const h = makeHarness();
+    const info = await spawn(h);
+    const session = await runningTurn(h, info.id);
+    session.completeTurn({ text: "done" });
+    await waitUntil(() => !busy(h, info.id), "turn ended");
+    // The clear is pending.
+    expect(Object.keys(record())).toEqual([info.id]);
+    h.mgr.stop();
+    nextOfficeWrites();
+    await h.clock.advance(RESTART_WAKE_CLEAR_DELAY_MS);
+    await sleep(50);
+    expect(record()).toEqual(NEXT_OFFICE);
+  });
+
+  it("keeps them when a turn that ran at the stop ends later", async () => {
+    const h = makeHarness();
+    const info = await spawn(h);
+    const session = await runningTurn(h, info.id);
+    expect(Object.keys(record())).toEqual([info.id]);
+    h.mgr.stop();
+    nextOfficeWrites();
+    session.close();
+    await waitUntil(() => !busy(h, info.id), "turn cut");
+    await h.clock.advance(RESTART_WAKE_CLEAR_DELAY_MS);
+    await sleep(50);
+    expect(record()).toEqual(NEXT_OFFICE);
+  });
+
+  it("keeps them when a turn starts after the stop", async () => {
+    const h = makeHarness();
+    const info = await spawn(h);
+    h.mgr.stop();
+    nextOfficeWrites();
+    await runningTurn(h, info.id);
+    expect(record()).toEqual(NEXT_OFFICE);
   });
 });

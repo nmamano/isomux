@@ -202,6 +202,8 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
       clearTimeout(handle as ReturnType<typeof setTimeout>),
   };
   const isServerStopping = deps.serverStopping ?? serverStopping;
+  // Set by stopTurnRecordWrites().
+  let turnRecordWritesStopped = false;
 
   // A member's typed /handoff (command-handlers): arms the phase with
   // `manual`, so the brief turn and the switch run as the automatic ones do.
@@ -612,6 +614,7 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
   // Wake after a server restart (server/restart-wake.ts). The record is
   // written at once when a turn starts, so a crash a moment later finds it.
   function writeTurnsInFlight(): void {
+    if (turnRecordWritesStopped) return;
     const store: Record<string, TurnInFlightRecord> = {};
     for (const [id, r] of wakesOwed) store[id] = r;
     for (const [id, r] of turnsInFlight) store[id] = r;
@@ -623,6 +626,13 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
         errMessage(err),
       );
     }
+  }
+
+  // The manager stopped (agent-manager's stop()): the file stays as it is, as
+  // after a crash. A clear still pending would write this manager's own map
+  // over the next office's records.
+  function stopTurnRecordWrites(): void {
+    turnRecordWritesStopped = true;
   }
 
   // A new turn (beginTurn). It replaces the entry of the turn before, so the
@@ -1081,6 +1091,7 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
     dropAllLimitResumes,
     restoreLimitResume,
     stopLimitResumeRetries,
+    stopTurnRecordWrites,
     recordTurnStart,
     scheduleTurnRecordClear,
     forgetTurnRecord,

@@ -582,8 +582,8 @@ export interface ManagerDeps {
   // (server/restart-wake.ts). Defaults to the real ones; tests move time.
   restartWakeClock?: LimitResumeClock;
   // Where the record of turns in flight lives (default
-  // ~/.isomux/turns-in-flight.json). Tests give their offices a file of their
-  // own, so a manager that another test file left behind cannot overwrite it.
+  // ~/.isomux/turns-in-flight.json). A test that checks the record gives its
+  // offices a file of their own, so no other manager that runs writes it.
   turnsInFlightFile?: string;
   // How long a flush waits for the turn the engine starts after background
   // work ended (default ENGINE_TURN_GRACE_MS). Tests shorten it.
@@ -1168,6 +1168,7 @@ export function createAgentManager(deps: ManagerDeps) {
     dropLimitResume,
     dropAllLimitResumes,
     stopLimitResumeRetries,
+    stopTurnRecordWrites,
     restoreLimitResume,
     recordTurnStart,
     scheduleTurnRecordClear,
@@ -11624,9 +11625,10 @@ export function createAgentManager(deps: ManagerDeps) {
 
   // For a server stopped in a process that boots another (the test harness,
   // the next test): this manager's late events must not write over the next
-  // office's state. It ends persistAll, the message queue's writes, every
-  // transcript write and the death lines it holds. It closes no session, and
-  // the session-map writers (topic, usage, cwd and the others) still write.
+  // office's state. It ends persistAll, the message queue's writes, the
+  // turns-in-flight record's writes, every transcript write and the death
+  // lines it holds. It closes no session, and the session-map writers (topic,
+  // usage, cwd and the others) still write.
   function stop(): void {
     managerStopped = true;
     stopPersisting();
@@ -11638,6 +11640,7 @@ export function createAgentManager(deps: ManagerDeps) {
       deathClock.clearTimeout(timer);
     failedTurnRecoveryTimers.clear();
     stopLimitResumeRetries();
+    stopTurnRecordWrites();
   }
 
   function resolveEditorPathForAgent(
