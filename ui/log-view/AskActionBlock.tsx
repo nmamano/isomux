@@ -58,12 +58,14 @@ import { categoryLabel, sizeText } from "../components/StoragePane.tsx";
 import { formatSince } from "../components/access-shared.tsx";
 import {
   FailureRow,
+  OsUserPublicApps,
   OS_USER_POLL_CAP_MS,
   OS_USER_POLL_MS,
   WarningRow,
   runErrorLine,
 } from "../components/MemberOsUserSection.tsx";
 import { nameValues } from "../components/Data.tsx";
+import { AppPublicWarning } from "../components/AppPublicWarning.tsx";
 import { LoadingDots } from "../components/LoadingDots.tsx";
 import { MaskedInput } from "../components/MaskedInput.tsx";
 import { dialogInput } from "../components/dialog-styles.ts";
@@ -148,6 +150,8 @@ export function actionButtonKey(step: ActionStepRequest): PlainMessageKey {
       return "asks.action.button.memberPurge";
     case "instructions-line":
       return "asks.action.button.instructionsLine";
+    case "app-public":
+      return "apps.public.confirm";
     // The settings pages' own labels for the same action.
     case "office-update":
       return "settings.update.updateNow";
@@ -390,7 +394,7 @@ export function AskActionBlock({
   // Nil's UI rule (AGENTS.md, 2026-11-05): a destructive Apply asks again
   // before it runs, as the card has no Undo: a removal, a delete for good, a
   // prune, a sign-out, a revoke, a room access taken away, an owner made a
-  // member, and an update (its restart cuts every turn, with no way back). A
+  // member, an app opened to everyone, and an update (its restart cuts every turn, with no way back). A
   // prune's first click is its preview. The others run on the first click:
   // the card already shows what they change.
   const confirms =
@@ -402,6 +406,7 @@ export function AskActionBlock({
     step.kind === "sign-in-links-revoke" ||
     step.kind === "api-token-revoke" ||
     step.kind === "office-update" ||
+    step.kind === "app-public" ||
     (step.kind === "member-room" && !step.grant) ||
     (step.kind === "member-role" && step.role === "member");
   const [error, setError] = useState<string | null>(null);
@@ -1813,6 +1818,9 @@ export function AskActionBlock({
                 })}
           </div>
         ),
+        s.on && now?.publicApps && (
+          <OsUserPublicApps key="publicApps" apps={now.publicApps} />
+        ),
         failed && <FailureRow key="failed" attempt={failed} />,
         osWarned && !ownRun && (
           <WarningRow key="warned" warnings={osWarned.warnings ?? []} />
@@ -1991,6 +1999,23 @@ export function AskActionBlock({
     };
   }
 
+  function appPublicView(s: Step<"app-public">): ActionView {
+    return {
+      name: s.name,
+      requested: { value: "public", label: t("apps.public.mark") },
+      lines: [
+        <AppPublicWarning key="warning" />,
+        phase === "running" && (
+          <div key="moving" role="status" style={muted}>
+            {t("apps.public.moving")}
+          </div>
+        ),
+      ],
+      marks: {},
+      gone: null,
+    };
+  }
+
   function storageCompressView(s: Step<"storage-compress">): ActionView {
     return {
       name: t("settings.storage.compressSection"),
@@ -2112,6 +2137,8 @@ export function AskActionBlock({
         return memberAvatarView(step);
       case "browser-access":
         return browserAccessView(step);
+      case "app-public":
+        return appPublicView(step);
     }
   })();
 

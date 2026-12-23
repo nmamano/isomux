@@ -16,6 +16,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
 import { userInfo } from "node:os";
 
 import { startTestServer, type TestServer } from "./harness.ts";
+import { appRegistry } from "../app-registry.ts";
 import { mintApiToken } from "../api-tokens.ts";
 import { mintAgentToken } from "../identity/tokens.ts";
 import { getUserByName } from "../users.ts";
@@ -235,5 +236,30 @@ describe("GET /api/users/:username/os-user", () => {
           in: false,
         });
     }
+  });
+
+  // Task 505d8d4f: turning it on stops them, so the owner reads which.
+  it("names the member's own public apps, and none for a member without one", async () => {
+    const o = await office();
+    const add = (name: string, userId: string, isPublic: boolean) => {
+      appRegistry.register({
+        name,
+        command: "bun run serve.ts",
+        cwd: o.srv.workDir,
+        userId,
+        username: "x",
+        createdBy: "x",
+      });
+      if (isPublic) appRegistry.update(name, { public: true, isolated: true });
+    };
+    add("habits", o.ids.mia, true);
+    add("notes", o.ids.mia, false);
+    add("others", o.ids.eve, true);
+    const read = async (name: string) =>
+      (await get(o.srv, name, o.callers.ownerSession)).body as MemberOsUserWire;
+    expect((await read("Mia")).publicApps).toEqual(["habits"]);
+    expect((await read(o.eveName)).publicApps).toEqual(["others"]);
+    appRegistry.update("habits", { public: false });
+    expect(await read("Mia")).not.toHaveProperty("publicApps");
   });
 });

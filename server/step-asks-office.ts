@@ -134,6 +134,8 @@ function doneLine(step: S, _target: string): LogMessage {
       return msg("systemEntries.stepAsk.storageRetentionSet");
     case "instructions-line":
       return msg("systemEntries.stepAsk.instructionsLineAdded");
+    case "app-public":
+      return msg("systemEntries.stepAsk.appPublic", { app: step.name });
   }
 }
 
@@ -229,6 +231,10 @@ export function createOfficeSteps(deps: StepAskDeps): StepFamily<S> {
       case "storage-retention": {
         const now = deps.runs?.logRetention();
         return !!now && allSet(step.set, now);
+      }
+      case "app-public": {
+        const app = deps.runs?.app(undefined, step.name);
+        return !!app?.public && app.createdAt === step.appCreatedAt;
       }
       case "instructions-line":
         return holdsLine(
@@ -371,6 +377,24 @@ export function createOfficeSteps(deps: StepAskDeps): StepFamily<S> {
         if (bad) return invalid(`step.set: ${bad}`);
         return { ok: true, step: { kind, set } };
       }
+      // The registration is fixed here: an app registered again under the
+      // name is not the one the member reads about.
+      case "app-public": {
+        const { name } = body;
+        if (typeof name !== "string" || name === "")
+          return invalid("step.name is the name of an app");
+        if (!deps.runs) return invalid("this office runs no action steps");
+        const app = deps.runs.app(input.agentId, name);
+        // An app that the agent cannot see answers as a missing one.
+        if (!app?.seen)
+          return {
+            ok: false,
+            status: 422,
+            code: "unknown_app",
+            message: `no app named "${name}" that you can see`,
+          };
+        return { ok: true, step: { kind, name, appCreatedAt: app.createdAt } };
+      }
       // The target is the asking agent's own: itself, its room or its
       // manager, fixed here (task 33891b5b).
       case "instructions-line": {
@@ -496,6 +520,17 @@ export function createOfficeSteps(deps: StepAskDeps): StepFamily<S> {
             { method: "PUT", path: "/api/storage/retention", body: step.set },
           ],
         };
+      case "app-public":
+        return {
+          ok: true,
+          routes: [
+            {
+              method: "POST",
+              path: `/api/apps/${encodeURIComponent(step.name)}/publish`,
+              body: { createdAt: step.appCreatedAt },
+            },
+          ],
+        };
       // The scope and the line the card showed (InstructionsLineStepRun): an
       // agent's edit since then refuses the Apply, so only the line the
       // member saw is written.
@@ -579,6 +614,10 @@ export function createOfficeSteps(deps: StepAskDeps): StepFamily<S> {
               "only an office owner can change the automatic cleanup settings",
             )
           : null;
+      case "app-public":
+        return runs.authorizeAs(memberUserId, runRoute(step, memberUserId))
+          ? notAllowed("only an office owner can make an app public")
+          : null;
       case "instructions-line": {
         const route = instructionsRoute(step);
         if (!route.ok) return route;
@@ -587,6 +626,14 @@ export function createOfficeSteps(deps: StepAskDeps): StepFamily<S> {
           : null;
       }
     }
+  }
+
+  // An app that could not be made public now: the agent repairs it before it
+  // asks.
+  async function afterDone(step: S): Promise<StepFailure | null> {
+    if (step.kind !== "app-public") return null;
+    const refused = deps.runs?.app(undefined, step.name)?.refusal();
+    return refused ? { ok: false, status: 409, ...refused } : null;
   }
 
   // When each link, session or token a step's predicate reads by the
@@ -612,5 +659,13 @@ export function createOfficeSteps(deps: StepAskDeps): StepFamily<S> {
     memberUserId: string,
   ): StepRoute => firstRoute(routeOf, step, memberUserId);
 
-  return { doneLine, isDone, complete, routeOf, actionRefusal, stateTimes };
+  return {
+    doneLine,
+    isDone,
+    complete,
+    routeOf,
+    actionRefusal,
+    afterDone,
+    stateTimes,
+  };
 }

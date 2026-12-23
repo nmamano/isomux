@@ -363,6 +363,7 @@ export function MemberOsUserSection({
           })}
         </p>
       )}
+      {view.publicApps && <OsUserPublicApps apps={view.publicApps} />}
       {picking && !running && (
         <div style={{ marginTop: 8 }}>
           <label style={hintStyle}>
@@ -762,6 +763,23 @@ function StatusRow({
       </div>
       {children}
     </div>
+  );
+}
+
+// The member's public apps that turning this on would stop: an app of a member
+// with their own OS user has no sandbox. On the page and on the ask card.
+export function OsUserPublicApps({ apps }: { apps: string[] }) {
+  const { rich, language } = useI18n();
+  return (
+    <p
+      data-testid="member-os-user-public-apps"
+      role="note"
+      style={{ fontSize: 12, margin: "4px 0", color: "var(--red-text)" }}
+    >
+      {rich("settings.osUser.publicApps", {
+        apps: nameValues(apps, language),
+      })}
+    </p>
   );
 }
 

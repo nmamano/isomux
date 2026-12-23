@@ -13,7 +13,7 @@
 // NOT handed (the office's cookies, a client's X-Forwarded-*), and the socket
 // that is NOT opened when an app is not running.
 
-import { describe, it, expect, afterEach } from "bun:test";
+import { describe, it, expect, afterEach, spyOn } from "bun:test";
 import { createServer, type Server as NetServer } from "net";
 import {
   gzipSync,
@@ -29,6 +29,7 @@ import {
   APP_RELAY_MAX_CONCURRENT_PER_APP,
 } from "../app-proxy.ts";
 import {
+  APP_BODY_TOO_LARGE_BODY,
   APP_BUSY_BODY,
   APP_STOPPED_BODY,
   APP_UNREACHABLE_BODY,
@@ -41,8 +42,16 @@ import { buildPublicOrigin, officeSessionCookieNames } from "../auth.ts";
 import { appViewScript } from "../app-view-script.ts";
 import {
   _testResetAppLifecycles,
+  appRegistrationKey,
+  closeStrangers,
   retireAppRegistration,
 } from "../app-lifecycle.ts";
+import {
+  STRANGER_HTTP_PER_APP,
+  _testResetStrangerLimits,
+  _testStrangersInFlight,
+  takeStrangerPlace,
+} from "../stranger-limits.ts";
 import { exclusiveTestPort } from "./test-port.ts";
 
 const APP_HOST = "hello.office.example";
@@ -236,7 +245,11 @@ function relay(
     maxTotal?: number;
     proxySecret?: () => string;
     member?: AppMember | null;
+    stranger?: boolean;
+    maxStrangerBody?: number;
     fetch?: typeof fetch;
+    // The uid that runs the app; no socket on the box is then the app's.
+    appUid?: number;
   },
 ): Promise<Response> {
   const fake = createFakeAppSupervisor();
@@ -254,17 +267,24 @@ function relay(
         },
       }
     : fake;
+  const { appUid } = opts;
   return relayToApp(req, {
     app: opts.app,
     host: APP_HOST,
     apps: [opts.app],
-    supervisor,
+    supervisor:
+      appUid === undefined
+        ? supervisor
+        : { ...supervisor, appUid: () => appUid },
+    readSocketTable: () => "header\n",
     peer: opts.peer,
     ttfbMs: opts.ttfbMs,
     stallMs: opts.stallMs,
     maxPerApp: opts.maxPerApp,
     maxTotal: opts.maxTotal,
     member: opts.member,
+    stranger: opts.stranger,
+    maxStrangerBody: opts.maxStrangerBody,
     proxySecret: opts.proxySecret ?? (() => `proxy-secret-${opts.app.name}`),
     fetch: opts.fetch,
   });
@@ -296,6 +316,7 @@ afterEach(async () => {
   up = null;
   _testResetRelay();
   _testResetAppLifecycles();
+  _testResetStrangerLimits();
 });
 
 describe("relay: the app's bytes", () => {
@@ -1074,6 +1095,223 @@ describe("relay: concurrency permits", () => {
     );
     expect(ended).toBe("AbortError");
     await settlesTo(() => up!.aborted.includes("/sse"), true);
+  });
+});
+
+// Someone let in by the door of a public app (task 505d8d4f): a smaller share
+// of the relay, and an end when the app is made private.
+describe("relay: a stranger", () => {
+  const NO_STRANGERS = { total: 0, apps: 0 };
+  const strangers = () => _testStrangersInFlight("http");
+
+  it("is refused past the strangers' places while a member still gets in, and gives the place back", async () => {
+    up = startUpstream();
+    const app = appRecord(up.port);
+    const places = Array.from({ length: STRANGER_HTTP_PER_APP - 1 }, () =>
+      takeStrangerPlace("http", appRegistrationKey(app)),
+    );
+    expect(places.every((p) => p !== null)).toBe(true);
+    const last = await relay(get("/sse"), { app, stranger: true });
+    expect(last.status).toBe(200);
+    const refused = await relay(get("/plain"), { app, stranger: true });
+    expect([refused.status, await refused.text()]).toEqual([
+      429,
+      APP_BUSY_BODY,
+    ]);
+    expect(up.seen.map((r) => r.path)).toEqual(["/sse"]);
+    const member = { id: "m1", name: "Casey" };
+    const admitted = await relay(get("/plain"), { app, member });
+    expect([admitted.status, await admitted.text()]).toEqual([200, "ok"]);
+
+    await last.body!.cancel();
+    await settlesTo(() => strangers().total, STRANGER_HTTP_PER_APP - 1);
+    const next = await relay(get("/plain"), { app, stranger: true });
+    expect([next.status, await next.text()]).toEqual([200, "ok"]);
+    for (const place of places) place!.release();
+    await settlesTo(strangers, NO_STRANGERS);
+    await settlesTo(_testRelayInFlight, NO_PERMITS);
+  });
+
+  it("gives the place back on every refusal", async () => {
+    up = startUpstream();
+    const app = appRecord(up.port);
+    const answers = [
+      await relay(get("/plain"), { app, stranger: true, state: "stopped" }),
+      await relay(get("/plain"), { app, stranger: true, maxPerApp: 0 }),
+      await relay(get("/plain"), {
+        app,
+        stranger: true,
+        proxySecret: () => {
+          throw new Error("no key");
+        },
+      }),
+      await relay(get("/plain"), {
+        app: appRecord(exclusiveTestPort()),
+        stranger: true,
+      }),
+    ];
+    expect(answers.map((r) => r.status)).toEqual([503, 429, 502, 502]);
+    expect(strangers()).toEqual(NO_STRANGERS);
+    expect(_testRelayInFlight()).toEqual(NO_PERMITS);
+  });
+
+  it("sends a body up to the limit; a longer one is a 413, with a length or without", async () => {
+    up = startUpstream();
+    const app = appRecord(up.port);
+    const send = (body: BodyInit, over: { stranger: boolean }) =>
+      relay(get("/echo", { method: "POST", body }), {
+        app,
+        maxStrangerBody: 10,
+        ...over,
+      });
+    const chunked = (...parts: string[]) =>
+      new ReadableStream<Uint8Array>({
+        async start(c) {
+          for (const part of parts) {
+            c.enqueue(new TextEncoder().encode(part));
+            await Bun.sleep(5);
+          }
+          c.close();
+        },
+      });
+    const stranger = { stranger: true };
+    for (const body of ["0123456789", chunked("01234", "56789")]) {
+      const res = await send(body, stranger);
+      expect([res.status, await res.text()]).toEqual([200, "0123456789"]);
+    }
+    expect(up.seen).toHaveLength(2);
+    for (const body of ["0123456789a", chunked("01234", "56789", "a")]) {
+      const res = await send(body, stranger);
+      expect([res.status, await res.text()]).toEqual([
+        413,
+        APP_BODY_TOO_LARGE_BODY,
+      ]);
+    }
+    // No app saw a cut body as a whole one.
+    expect(up.seen).toHaveLength(2);
+    expect((await send("0123456789a", { stranger: false })).status).toBe(200);
+    await settlesTo(strangers, NO_STRANGERS);
+  });
+
+  it("is cut off when the app is made private, at the app too; a member's stream goes on", async () => {
+    up = startUpstream();
+    const app = appRecord(up.port);
+    const open = async (stranger: boolean) => {
+      const res = await relay(get("/sse"), { app, stranger });
+      const reader = res.body!.getReader();
+      expect((await reader.read()).done).toBe(false);
+      return reader;
+    };
+    const stranger = await open(true);
+    const member = await open(false);
+    closeStrangers(app);
+    expect(strangers()).toEqual(NO_STRANGERS);
+    const ended = await stranger.read().then(
+      (r) => r.done,
+      () => true,
+    );
+    expect(ended).toBe(true);
+    await settlesTo(() => up!.aborted.includes("/sse"), true);
+    expect((await member.read()).done).toBe(false);
+    await member.cancel();
+    await settlesTo(_testRelayInFlight, NO_PERMITS);
+  });
+
+  it("is cut off before the app answers, too", async () => {
+    up = startUpstream();
+    const app = appRecord(up.port);
+    const waiting = relay(get("/slow-headers"), { app, stranger: true });
+    await settlesTo(() => up!.seen.length, 1);
+    const started = Date.now();
+    closeStrangers(app);
+    expect((await waiting).status).toBe(502);
+    // The app answers after 2 s.
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(strangers()).toEqual(NO_STRANGERS);
+  });
+
+  // The system journal drops an office's lines past about 300 a second, so a
+  // stranger who fails on purpose must not write one per request.
+  it("writes no log line when they hang up, send too much or lose the app, and one for an app that does not answer", async () => {
+    up = startUpstream();
+    const app = appRecord(up.port);
+    const lines: unknown[][] = [];
+    const log = spyOn(console, "error").mockImplementation(
+      (...args: unknown[]) => void lines.push(args),
+    );
+    try {
+      const statuses: number[] = [];
+      for (let i = 0; i < 3; i++) {
+        const gone = new AbortController();
+        const hangUp = relay(get("/slow-headers", { signal: gone.signal }), {
+          app,
+          stranger: true,
+        });
+        await settlesTo(() => up!.seen.length, i + 1);
+        gone.abort();
+        statuses.push((await hangUp).status);
+        const body = new Blob(["0123456789a"]).stream();
+        statuses.push(
+          (
+            await relay(get("/echo", { method: "POST", body }), {
+              app,
+              stranger: true,
+              maxStrangerBody: 10,
+            })
+          ).status,
+        );
+      }
+      expect(statuses).toEqual([502, 413, 502, 413, 502, 413]);
+      const waiting = relay(get("/slow-headers"), { app, stranger: true });
+      await settlesTo(() => up!.seen.length, 4);
+      closeStrangers(app);
+      expect((await waiting).status).toBe(502);
+      expect(lines).toHaveLength(0);
+
+      const dead = appRecord(exclusiveTestPort());
+      const ask = async (stranger: boolean) =>
+        (await relay(get("/plain"), { app: dead, stranger })).status;
+      expect([await ask(true), await ask(true), await ask(true)]).toEqual([
+        502, 502, 502,
+      ]);
+      expect(lines).toHaveLength(1);
+      // One line of text: an error object prints about 30.
+      expect(lines[0].map((part) => typeof part)).toEqual(["string"]);
+      expect(String(lines[0][0])).not.toContain("\n");
+      // A member's failure is still in the log.
+      expect(await ask(false)).toBe(502);
+      expect(lines).toHaveLength(2);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("writes one log line for an app whatever the office finds wrong with it", async () => {
+    const app = appRecord(exclusiveTestPort());
+    const log = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const fails = async (stranger: boolean) => {
+        const base = { app, stranger };
+        const answers = [
+          await relay(get("/plain"), { ...base, supervisorThrows: true }),
+          await relay(get("/plain"), {
+            ...base,
+            proxySecret: () => {
+              throw new Error("no key");
+            },
+          }),
+          await relay(get("/plain"), { ...base, appUid: 1000 }),
+        ];
+        return answers.map((r) => r.status);
+      };
+      expect(await fails(true)).toEqual([503, 502, 502]);
+      expect(log.mock.calls).toHaveLength(1);
+      // Each of the three writes its line for a member.
+      expect(await fails(false)).toEqual([503, 502, 502]);
+      expect(log.mock.calls).toHaveLength(4);
+    } finally {
+      log.mockRestore();
+    }
   });
 });
 

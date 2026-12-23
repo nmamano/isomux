@@ -15,6 +15,7 @@
 import { expect } from "bun:test";
 import { connect } from "net";
 import { readFileSync } from "fs";
+import { dirname } from "path";
 import {
   startTestServer,
   type StartTestServerOpts,
@@ -22,6 +23,7 @@ import {
 } from "./harness.ts";
 import { STATE_ROOT } from "../config.ts";
 import { appRegistry } from "../app-registry.ts";
+import { setIsolationHost } from "../app-isolation-host.ts";
 import { appSecretsDir, appSecretsPath } from "../app-secrets.ts";
 import { APP_COOKIE_NAME } from "../app-auth.ts";
 import {
@@ -30,9 +32,9 @@ import {
   encodeCloseFrame,
   encodeTextFrame,
 } from "../ws-frames.ts";
-import { buildPublicOrigin } from "../auth.ts";
+import { acceptInvite, buildPublicOrigin, mintInvite } from "../auth.ts";
 import { mintAgentToken } from "../identity/tokens.ts";
-import { getUserByName, updateUserById } from "../users.ts";
+import { createMember, getUserByName, updateUserById } from "../users.ts";
 import type { AgentInfo } from "../../shared/types.ts";
 
 // The office's public host in the HTTPS-shaped tests, and therefore - the flat
@@ -496,6 +498,53 @@ export function grantMemberAppRoom(srv: TestServer, username: string): void {
     allowedRooms: [creatorRoomId],
   });
   if (!granted.ok) throw new Error(`grant member app room: ${granted.error}`);
+}
+
+// A second office owner, signed in: startFlatOffice keeps the first owner's
+// session to itself.
+export async function secondOwner(name = "Olive"): Promise<{
+  username: string;
+  userId: string;
+  rawSessionId: string;
+}> {
+  const made = createMember(name, { role: "owner" });
+  if (!made.ok) throw new Error(made.error);
+  const minted = await mintInvite({
+    userId: made.user.id,
+    createdBy: null,
+    kind: "owner",
+    ttlMs: 60_000,
+    callerSessionIdHash: null,
+  });
+  if (!minted.ok) throw new Error(minted.error);
+  const signedIn = await acceptInvite(minted.rawToken, { userAgent: "test" });
+  if (!signedIn.ok) throw new Error(signedIn.error);
+  return {
+    username: signedIn.username,
+    userId: made.user.id,
+    rawSessionId: signedIn.rawSessionId,
+  };
+}
+
+// Every check of an app's sandbox (app-isolation.ts) passes, and the fake
+// supervisor proves it. No sandbox is made.
+export function anySandbox(srv: TestServer): void {
+  setIsolationHost({
+    platform: "linux",
+    inContainer: false,
+    ownerHasOsUser: () => false,
+    program: (name) => `/usr/bin/${name}`,
+    bwrapVersion: () => "0.9.0",
+    office: () => ({
+      home: dirname(srv.workDir),
+      stateRoot: "/office-state",
+      agentFolders: [],
+      apps: [],
+    }),
+    realPath: (path) => path,
+    probe: () => Promise.resolve(null),
+  });
+  srv.appSupervisor.isolationActive = () => true;
 }
 
 // The office's mint endpoint, without following the redirect.

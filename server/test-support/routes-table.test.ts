@@ -1002,6 +1002,8 @@ const SPEC_ROUTE_CONTRACT: Record<
   "apps.reload": { caps: ["app:write"], emits: ["app_upserted"] },
   "apps.archive": { caps: ["app:write"], emits: ["app_upserted"] },
   "apps.unarchive": { caps: ["app:write"], emits: ["app_upserted"] },
+  "apps.publish": { caps: ["user:admin"], emits: ["app_upserted"] },
+  "apps.unpublish": { caps: ["app:write"], emits: ["app_upserted"] },
   // The app-SELF route. app:message is held by APP scope alone, so this is the
   // one line in this table whose capability no human and no agent carries.
   "apps.sendMessage": { caps: ["app:message"], emits: ["log_entry"] },

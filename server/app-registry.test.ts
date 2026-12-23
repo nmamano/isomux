@@ -672,6 +672,26 @@ describe("app-registry: the isolated flag (task 042646ce)", () => {
   });
 });
 
+describe("app-registry: the public flag (task 505d8d4f)", () => {
+  it("is set and removed by an update only, and is not carried to the next app of the name", () => {
+    const onDisk = () =>
+      JSON.parse(readFileSync(join(dir, "apps.json"), "utf8")).apps[0];
+    const reg = make();
+    reg.register({ ...registerInput("hello"), public: true } as never);
+    expect(onDisk()).not.toHaveProperty("public");
+    reg.update("hello", { public: true });
+    make().update("hello", { command: "bun run other.ts" });
+    expect(make().get("hello")?.public).toBe(true);
+    make().update("hello", { public: false });
+    expect(onDisk()).not.toHaveProperty("public");
+    make().update("hello", { public: true });
+    make().remove("hello");
+    make().register(registerInput("hello"));
+    expect(onDisk()).toMatchObject({ name: "hello" });
+    expect(onDisk()).not.toHaveProperty("public");
+  });
+});
+
 describe("app-registry: corruption fails LOUD, never empty", () => {
   // A well-formed record, as a base for the per-field damage cases below.
   // Each argument is one record's overrides.

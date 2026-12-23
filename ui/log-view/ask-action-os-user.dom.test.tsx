@@ -745,3 +745,19 @@ it("an Apply refused because another device made the change, and a Close of a re
   expect(posts.map((p) => p.body)).toEqual([{ seen: 9 }]);
   c.view.unmount();
 });
+
+// Task 505d8d4f: as on the page, before the owner types the password.
+it("an on names the member's public apps that it would stop, and nothing when there are none", async () => {
+  const line = (c: Awaited<ReturnType<typeof mount>>) =>
+    c.block().querySelector('[data-testid="member-os-user-public-apps"]');
+  views = [osView({ publicApps: ["habits"] })];
+  const some = await mount({ on: true });
+  expect(line(some)?.textContent).toContain("habits");
+  expect(some.apply()).not.toBeNull();
+  some.view.unmount();
+  views = [osView()];
+  const none = await mount({ on: true });
+  expect(none.apply()).not.toBeNull();
+  expect(line(none)).toBeNull();
+  none.view.unmount();
+});

@@ -53,6 +53,7 @@ import {
   discordSupervisor,
   telegramSupervisor,
 } from "./office-managers.ts";
+import { publicAppsOf } from "./office-apps.ts";
 import type { createSessionProjection } from "./office-session-projection.ts";
 import type { ProviderAccountManager } from "./provider-account-manager.ts";
 import { refreshPresenceForUser } from "./presence.ts";
@@ -525,7 +526,13 @@ export function createUsersRoutes(
       // The member may be gone during the probe.
       const now = getUserById(user.id);
       return now
-        ? memberOsUserView(now, { support, run, candidates, osUserNames })
+        ? memberOsUserView(now, {
+            support,
+            run,
+            candidates,
+            osUserNames,
+            publicApps: publicAppsOf(user.id),
+          })
         : null;
     },
     runMemberOsUser: async (username, body) => {

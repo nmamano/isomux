@@ -662,6 +662,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.osUser.existingName": "Existing user name",
   "settings.osUser.shared":
     "The agents of {members} also run as {name}. Members on one OS user can read each other's sign-ins, variables and secrets, and act as each other's agents.",
+  "settings.osUser.publicApps":
+    "Turning this on stops these public apps: {apps}. Make them private first to keep them running.",
   "settings.osUser.pickShared": "{name} (also {members})",
   "settings.osUser.disableHintShared":
     "{name} stays as it is for {members}. To run their agents as the office's OS user again and move their agent chats and sign-ins back, run this on the office's machine:",
@@ -3068,6 +3070,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "apiCall.apps.reload": "Reload app",
   "apiCall.apps.archive": "Archive app",
   "apiCall.apps.unarchive": "Unarchive app",
+  "apiCall.apps.publish": "Make app public",
+  "apiCall.apps.unpublish": "Make app private",
   "apiCall.webhooks.list": "List webhooks",
   "apiCall.webhooks.create": "Create webhook",
   "apiCall.messaging.reply": "Reply in a messaging app",
@@ -3971,12 +3975,44 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "apps.menu.log": "View Log",
   "apps.menu.archive": "Archive",
   "apps.menu.unarchive": "Unarchive",
+  "apps.menu.publish": "Make public...",
+  "apps.menu.unpublish": "Make private",
+  "apps.menu.copyPublicLink": "Copy public link",
   "apps.menu.delete": "Delete...",
   "apps.installInBrowser":
     "To install {appName}, open it in a browser where you are signed in.",
   "apps.menu.install": "Install as app",
   "apps.actionFailed.archive": "Could not archive.",
   "apps.actionFailed.unarchive": "Could not unarchive.",
+  "apps.actionFailed.publish": "Could not make public.",
+  "apps.actionFailed.unpublish": "Could not make private.",
+  "apps.actionFailed.copyPublicLink": "Could not copy the link.",
+  "apps.public.mark": "Public",
+  "apps.public.title": "Make {name} public?",
+  "apps.public.anyone": "Anyone on the internet can use it without signing in.",
+  "apps.public.warning":
+    "Do NOT turn this on unless you have checked the security of all its code. You do this at your own risk. One mistake in the code can let a stranger:",
+  "apps.public.risk.data": "read, change or delete everything this app stores",
+  "apps.public.risk.secrets":
+    "use the secrets you gave this app and run up your bills",
+  "apps.public.risk.traffic": "send spam or attacks from your server",
+  "apps.public.risk.slow": "slow down your whole office",
+  "apps.public.sandbox":
+    "The app runs in a sandbox, away from the office's files and logins, but no sandbox is a perfect wall. Safer: put a page on a static host such as Cloudflare Pages, and an app that needs a server on a separate server with no office logins.",
+  "apps.public.cannot": "While it is public, the app cannot:",
+  "apps.public.cannot.write": "write files outside its data folder",
+  "apps.public.cannot.office": "message its agent, page you or open asks",
+  "apps.public.cannot.network":
+    "reach your private network, this server or another app",
+  "apps.public.cannot.programs":
+    "use programs from the home folder or packages from a parent folder, read .git, open a terminal or run a browser",
+  "apps.public.stops":
+    "If it does not start this way, it stays private. It stops when the server's disk is nearly full.",
+  "apps.public.members":
+    "The app knows who a member is only when they open it from the office.",
+  "apps.public.confirm": "Make public",
+  "apps.public.moving":
+    "Moving the app into its sandbox. This can take a minute.",
   "apps.notFound.title": "app not found",
   "apps.notFound.heading": "App not found",
   "apps.notFound.body":
@@ -4642,6 +4678,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Signed in to the office {provider} account.",
   "systemEntries.stepAsk.mcpSignedIn": "Signed in to the MCP server {name}.",
   "systemEntries.stepAsk.browserPaired": "Chrome paired.",
+  "systemEntries.stepAsk.appPublic": "{app} is public.",
   "systemEntries.stepAsk.browserAccessSet": "Browser setting changed.",
   "systemEntries.stepAsk.githubLinked": "Room linked to GitHub.",
   "systemEntries.stepAsk.agentAccessSet": "Access set for {agent}.",

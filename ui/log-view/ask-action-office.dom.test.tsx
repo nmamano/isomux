@@ -20,6 +20,8 @@ const { act, render, fireEvent, createEvent, waitFor } =
 const { useEffect } = await import("react");
 const { StoreProvider, useDispatch } = await import("../store.tsx");
 const { setApiShim, ApiError } = await import("../api.ts");
+const { missingWarningLines } =
+  await import("../test-support/app-public-warning.ts");
 const { setShim, connect } = await import("../ws.ts");
 const { AsksStack } = await import("./AsksStack.tsx");
 const { en } = await import("../../shared/i18n/en.ts");
@@ -226,6 +228,8 @@ const ASKS_AGAIN = [
     "con00010",
     { kind: "session-revoke", userId: "u2", sessionPrefix: "7Tqn6nKy" },
   ],
+  // An app that strangers may open (task 505d8d4f).
+  ["con00011", { kind: "app-public", name: "habits", appCreatedAt: 1 }],
 ] as const;
 // The other side of the same kinds: a grant and a promote take nothing away.
 const ONE_CLICK = [
@@ -260,6 +264,20 @@ it("an Apply that destroys something asks again: the first click runs nothing, t
     });
     expect(posts, `${id} second click`).toEqual([`/api/asks/${id}/action`]);
   }
+  view.unmount();
+});
+
+// Nil's demand (task 505d8d4f): the owner reads the same warning on the card
+// as in the dialog of the Apps page (AppsView.public.dom.test.tsx).
+it("an app-public card names the app and shows the whole warning before the first click", async () => {
+  const { view, block } = await mountSteps([
+    ["pub00001", { kind: "app-public", name: "habits", appCreatedAt: 1 }],
+  ]);
+  const warning = block("pub00001")!.querySelector<HTMLElement>(
+    "[data-app-public-warning]",
+  )!;
+  expect(block("pub00001")!.textContent).toContain("habits");
+  expect(missingWarningLines(warning)).toEqual([]);
   view.unmount();
 });
 

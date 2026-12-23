@@ -10,6 +10,7 @@ import {
   type AgentInfo,
   type InstructionsScope,
   type UserRecord,
+  type AppRecord,
 } from "../shared/types.ts";
 import type { SpawnAccessRefusal } from "./agent-manager.ts";
 import {
@@ -23,6 +24,8 @@ import {
 import { listApiTokens, liveApiTokenOwner } from "./api-tokens.ts";
 import { hasOfficeOwnerReach, type GuardDeps } from "./identity/guards.ts";
 import { type Identity } from "./identity/index.ts";
+import { appRegistry } from "./app-registry.ts";
+import { appPublicRefusal } from "./office-apps.ts";
 import { withMemberPack } from "./identity/member-pack.ts";
 import {
   agentManager,
@@ -94,6 +97,13 @@ export function createInProcessDispatch(executorDeps: () => ExecutorDeps) {
   };
 }
 
+// The agent as its token has it now, or null when it has none.
+function agentIdentityNow(agentId: string): Identity | null {
+  const raw = getAgentTokenRaw(agentId);
+  const identity = raw ? resolveToken(raw) : null;
+  return identity ? withMemberPack(identity, getUserById) : null;
+}
+
 export function officeStepRuns(deps: {
   guardDeps: () => GuardDeps;
   officeSettings: StepRunDeps["officeSettings"];
@@ -112,6 +122,8 @@ export function officeStepRuns(deps: {
   osUserRunning: StepRunDeps["osUserRunning"];
   osUserNames: StepRunDeps["osUserNames"];
   browser: StepRunDeps["browser"];
+  // Whether the app is in the list that this identity gets.
+  appSeenBy: (identity: Identity, app: AppRecord) => boolean;
 }): StepRunDeps {
   // The asking agent's reach, as its token has it: its manager's rooms.
   function agentReachesRoom(askingAgentId: string, roomId: string): boolean {
@@ -274,18 +286,22 @@ export function officeStepRuns(deps: {
     osUserRunMode: deps.osUserRunMode,
     osUserRunning: deps.osUserRunning,
     agentHasOwnerReach: (agentId) => {
-      const raw = getAgentTokenRaw(agentId);
-      const identity = raw ? resolveToken(raw) : null;
-      return (
-        !!identity &&
-        hasOfficeOwnerReach(
-          withMemberPack(identity, getUserById),
-          deps.guardDeps(),
-        )
-      );
+      const identity = agentIdentityNow(agentId);
+      return !!identity && hasOfficeOwnerReach(identity, deps.guardDeps());
     },
     osUserNames: deps.osUserNames,
     browser: deps.browser,
+    app: (askingAgentId, name) => {
+      const app = appRegistry.get(name);
+      if (!app) return null;
+      const identity = askingAgentId ? agentIdentityNow(askingAgentId) : null;
+      return {
+        createdAt: app.createdAt,
+        public: app.public === true,
+        seen: identity !== null && deps.appSeenBy(identity, app),
+        refusal: () => appPublicRefusal(app),
+      };
+    },
     // A verdict at the create; the revoke checks again inside the auth mutex.
     signOutStrandsOffice: wouldRemovingOwnerStrandOffice,
     sessionRevokeStrandsOffice: wouldRevokeMemberSessionStrandOffice,

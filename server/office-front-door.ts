@@ -98,6 +98,7 @@ import {
   RESERVED_APP_NAMES,
 } from "./app-registry.ts";
 import { appShortUrl } from "./app-short-url.ts";
+import { publicApps } from "./office-apps.ts";
 import {
   matchWebhookIngressPath,
   type WebhookIngress,
@@ -456,6 +457,7 @@ export function createFrontDoor(deps: FrontDoorDeps) {
           const appHostResponse = handleAppHostRequest(req, {
             supervisor: appSupervisor,
             canAccess: canUserAccessApp,
+            door: (app) => publicApps.door(app),
             memberName: (userId) => getUserById(userId)?.name ?? null,
             proxySecretFor: productionAppProxySecret,
             // A thunk, not a value: reading the peer is only worth doing for a

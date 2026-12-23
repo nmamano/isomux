@@ -52,6 +52,7 @@ import {
 import { appHostDomain, appPublicUrl } from "./app-domain.ts";
 import { appRegistry } from "./app-registry.ts";
 import { appShortUrl } from "./app-short-url.ts";
+import { shownRecord } from "./app-public.ts";
 import { type AppRuntime, UNKNOWN_RUNTIME } from "./app-supervisor.ts";
 import {
   type AppViewerFacts,
@@ -920,6 +921,7 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
         ? { thumbnailUpdatedAt: app.thumbnailUpdatedAt }
         : {}),
       ...(app.archived === true ? { archived: true } : {}),
+      ...(app.public === true ? { public: true as const } : {}),
       ...(app.reloadRequestedAt !== undefined
         ? { reloadRequestedAt: app.reloadRequestedAt }
         : {}),
@@ -935,7 +937,7 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
     const url = appPublicUrl(app.hostLabel, appHostDomain());
     const shortUrl = appShortUrl(app, url, buildPublicOrigin().origin);
     return {
-      ...app,
+      ...shownRecord(app),
       state: current.state,
       restartCount: current.restartCount,
       ...(current.startError ? { startError: current.startError } : {}),

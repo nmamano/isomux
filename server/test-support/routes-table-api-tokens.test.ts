@@ -229,6 +229,7 @@ const API_REACHABLE_OPIDS = [
   "apps.reload",
   "apps.archive",
   "apps.unarchive",
+  "apps.unpublish",
   "webhooks.list",
   "webhooks.get",
   "webhooks.create",

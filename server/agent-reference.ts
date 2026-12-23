@@ -39,6 +39,8 @@ export const AGENT_REFERENCE_TOPICS = {
     "You change a member's or the office's variables, secrets, MCP servers, voice or pager settings",
   "apps-server":
     "You write app code that messages agents, pages, opens asks, or acts for the member behind a request",
+  "public-apps":
+    "An app that anyone can open without signing in: ask for it, write for it, or make it private",
   "browser-failures":
     "A browser action fails or times out, an office page is refused, or a tab or browser goes away",
   "sudo-requests": "You need to run a command as root",
@@ -91,6 +93,7 @@ export const AGENT_REFERENCE_SUBPAGES: Readonly<
   "asks-history": "asks",
   "connections-settings": "connections",
   "apps-server": "apps",
+  "public-apps": "apps",
   "browser-failures": "browser",
   "sudo-requests": "asks",
   "action-asks": "asks",
@@ -302,6 +305,7 @@ export const AGENT_ROUTE_REFERENCE_TOPICS: Readonly<
   "apps.reload": "apps",
   "apps.archive": "apps",
   "apps.unarchive": "apps",
+  "apps.unpublish": "public-apps",
   "webhooks.list": "webhooks",
   "webhooks.get": "webhooks",
   "webhooks.create": "webhooks",

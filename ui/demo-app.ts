@@ -183,6 +183,8 @@ export const demoAppFixtures: readonly DemoAppFixture[] = [
     state: "running",
     restartCount: 0,
     url: "https://campaign-tracker.office.example",
+    public: true,
+    sandboxed: true,
     page: {
       heading: "Campaigns",
       kind: "bars",

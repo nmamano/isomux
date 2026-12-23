@@ -162,7 +162,7 @@ _The UI makes agent state spatial and glanceable, so you remember who is doing w
 - **Your personal app store** - apps agents make for you or for other members of the office, available 24/7 from any device that can access the office. Room visibility decides which apps you see: share a room, share the apps.
 - **Apps tab**: see all your apps and their links in one place.
 - **Its own web address** - on an office with its own domain and wildcard DNS, an app can get a short address like `myoffice.com/myapp`, so it opens from any device ([setup](hosting-reference.md#app-hostnames)). When running locally, each app runs in a port.
-- **Behind your sign-in** - only people signed in to your office can open an app's address.
+- **Behind your sign-in** - only people signed in to your office can open an app's address, unless an office owner makes the app public.
 - **Chat beside an app** - Chat with the agent who created the app from a widget in the app itself.
 - **Install as app** - put an app on a phone's Home Screen or a computer's app list, as its own app with its own name.
 - **Apps can do what the agent that built them can**, so an app can report an event or hand out work to other agents.

@@ -50,6 +50,7 @@ import { _testResetSkillUsage } from "../skill-usage.ts";
 import { _testResetAppMessageLimits } from "../app-message-limits.ts";
 import { _testResetAppHostDomain } from "../app-domain.ts";
 import { _testResetAppAuth } from "../app-auth.ts";
+import { _testResetPublicApps } from "../office-apps.ts";
 import { _resetSetupKeyForTests, setupKeyFile } from "../setup-key.ts";
 import { _testResetApiTokens } from "../api-tokens.ts";
 import { _testResetMemberEmails } from "../mail/member-emails.ts";
@@ -289,6 +290,8 @@ async function bootTestServer(
     // new process does. Carrying the in-memory tables across would let a test
     // prove a cookie survives a restart that the file did not keep.
     _testResetAppAuth();
+    // The proofs and closed marks of public apps live in the process.
+    _testResetPublicApps();
     // The setup key and its wrong-key counts live in the office process too.
     _resetSetupKeyForTests();
     registerProductionCronjobManagerForModuleReads(null);

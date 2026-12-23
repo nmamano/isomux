@@ -655,6 +655,8 @@ Coses que pots fer per ell:
   "settings.osUser.existingName": "Nom de l'usuari existent",
   "settings.osUser.shared":
     "Els agents de {members} també s'executen com a {name}. Els membres d'un mateix usuari del sistema poden llegir els inicis de sessió, les variables i els secrets dels altres, i actuar com els seus agents.",
+  "settings.osUser.publicApps":
+    "En activar-ho s'aturen aquestes apps públiques: {apps}. Fes-les privades abans perquè continuïn funcionant.",
   "settings.osUser.pickShared": "{name} (també {members})",
   "settings.osUser.disableHintShared":
     "{name} es queda tal com és per a {members}. Per tornar a executar els seus agents com l'usuari del sistema de l'oficina i tornar-hi els seus xats d'agents i inicis de sessió, executa això a la màquina de l'oficina:",
@@ -3176,6 +3178,8 @@ Coses que pots fer per ell:
   "apiCall.apps.reload": "Recarregar l'app",
   "apiCall.apps.archive": "Arxivar l'app",
   "apiCall.apps.unarchive": "Desarxivar l'app",
+  "apiCall.apps.publish": "Fer pública l'app",
+  "apiCall.apps.unpublish": "Fer privada l'app",
   "apiCall.webhooks.list": "Llistar els webhooks",
   "apiCall.webhooks.create": "Crear un webhook",
   "apiCall.messaging.reply": "Respondre en una app de missatgeria",
@@ -4105,12 +4109,49 @@ Coses que pots fer per ell:
   "apps.menu.log": "Mostra el registre",
   "apps.menu.archive": "Arxiva",
   "apps.menu.unarchive": "Desarxiva",
+  "apps.menu.publish": "Fes-la pública...",
+  "apps.menu.unpublish": "Fes-la privada",
+  "apps.menu.copyPublicLink": "Copia l'enllaç públic",
   "apps.menu.delete": "Elimina...",
   "apps.installInBrowser":
     "Per instal·lar {appName}, obre-la en un navegador on tinguis la sessió iniciada.",
   "apps.menu.install": "Instal·la com a app",
   "apps.actionFailed.archive": "No s'ha pogut arxivar.",
   "apps.actionFailed.unarchive": "No s'ha pogut desarxivar.",
+  "apps.actionFailed.publish": "No s'ha pogut fer pública.",
+  "apps.actionFailed.unpublish": "No s'ha pogut fer privada.",
+  "apps.actionFailed.copyPublicLink": "No s'ha pogut copiar l'enllaç.",
+  "apps.public.mark": "Pública",
+  "apps.public.title": "Vols fer pública {name}?",
+  "apps.public.anyone":
+    "Qualsevol persona d'internet la podrà fer servir sense iniciar sessió.",
+  "apps.public.warning":
+    "NO ho activis si no has revisat la seguretat de tot el seu codi. Ho fas sota la teva responsabilitat. Un sol error al codi pot permetre que un desconegut:",
+  "apps.public.risk.data":
+    "llegeixi, canviï o esborri tot el que desa aquesta app",
+  "apps.public.risk.secrets":
+    "faci servir els secrets que has donat a aquesta app i dispari les teves factures",
+  "apps.public.risk.traffic":
+    "enviï correu brossa o atacs des del teu servidor",
+  "apps.public.risk.slow": "alenteixi tota l'oficina",
+  "apps.public.sandbox":
+    "L'app s'executa en un sandbox, lluny dels fitxers i les sessions de l'oficina, però cap sandbox és un mur perfecte. Més segur: posa una pàgina en un allotjament estàtic com Cloudflare Pages, i una app que necessiti servidor en un servidor a part sense sessions de l'oficina.",
+  "apps.public.cannot": "Mentre és pública, l'app no pot:",
+  "apps.public.cannot.write":
+    "escriure fitxers fora de la seva carpeta de dades",
+  "apps.public.cannot.office":
+    "enviar missatges al seu agent, avisar-te ni obrir peticions",
+  "apps.public.cannot.network":
+    "accedir a la teva xarxa privada, a aquest servidor ni a una altra app",
+  "apps.public.cannot.programs":
+    "fer servir programes de la carpeta d'inici ni paquets d'una carpeta superior, llegir .git, obrir un terminal ni executar un navegador",
+  "apps.public.stops":
+    "Si no s'engega així, continua privada. S'atura quan el disc del servidor és gairebé ple.",
+  "apps.public.members":
+    "L'app només sap qui és un membre quan l'obre des de l'oficina.",
+  "apps.public.confirm": "Fes-la pública",
+  "apps.public.moving":
+    "S'està movent l'app al seu sandbox. Pot trigar un minut.",
   "apps.notFound.title": "app no trobada",
   "apps.notFound.heading": "App no trobada",
   "apps.notFound.body":
@@ -4760,6 +4801,7 @@ Coses que pots fer per ell:
   "systemEntries.stepAsk.mcpSignedIn":
     "Sessió iniciada al servidor MCP {name}.",
   "systemEntries.stepAsk.browserPaired": "Chrome vinculat.",
+  "systemEntries.stepAsk.appPublic": "{app} és pública.",
   "systemEntries.stepAsk.browserAccessSet":
     "Configuració del navegador canviada.",
   "systemEntries.stepAsk.githubLinked": "Sala enllaçada amb GitHub.",

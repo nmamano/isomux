@@ -70,6 +70,12 @@ export interface AppUpdateReq {
   createdByAgentId?: string;
 }
 
+// POST /api/apps/:name/publish. `createdAt` is the app the member saw: a name
+// deleted and registered again since is another app (409 app_changed).
+export interface AppPublishReq {
+  createdAt: number;
+}
+
 // The `error.code` values the app routes answer with, as a closed union so the
 // registry (which raises them) and the handler (which maps them to statuses)
 // cannot drift.
@@ -116,6 +122,15 @@ export type AppErrorCode =
   // The app moves into or out of its sandbox (server/app-isolation.ts). HTTP
   // 409: try again in a minute.
   | "app_changing"
+  // The refusals of publish and unpublish (server/app-public.ts), all HTTP
+  // 409. The name is now another app; the office has no address that anyone
+  // can open; the app does not run; the sandbox refused the app, or the app
+  // could not leave it; a member made the app private while it was made public.
+  | "app_changed"
+  | "no_public_address"
+  | "app_not_running"
+  | "sandbox_failed"
+  | "made_private"
   // This host cannot run apps at all (no systemd: macOS). HTTP 501, and every
   // route that would change or run an app answers it before any side effect.
   | "apps_not_supported"

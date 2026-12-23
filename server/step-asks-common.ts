@@ -154,6 +154,7 @@ export const STEP_FAMILY = {
   "storage-prune": "office",
   "storage-compress": "office",
   "storage-retention": "office",
+  "app-public": "office",
   "instructions-line": "office",
   "discord-route": "messaging",
   "telegram-route": "messaging",

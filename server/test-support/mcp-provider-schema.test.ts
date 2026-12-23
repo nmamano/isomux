@@ -174,6 +174,7 @@ const STEP_KINDS = [
   "agent-access",
   "api-token",
   "api-token-revoke",
+  "app-public",
   "backup-settings",
   "browser-access",
   "discord-route",

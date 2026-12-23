@@ -139,6 +139,9 @@ export interface MemberOsUserWire {
   owner?: true;
   // Task 12c796b2: the other members recorded on the member's OS user.
   sharedWith?: MemberOsUserMemberWire[];
+  // The member's public apps, while the state is off: turning it on stops
+  // them, because the apps of a member with their own OS user have no sandbox.
+  publicApps?: string[];
 }
 
 // A member who runs as an OS user, for the Members page's notes.

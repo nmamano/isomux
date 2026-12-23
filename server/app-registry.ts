@@ -866,6 +866,8 @@ export interface UpdateAppInput {
   // true sets the flag; false removes the key. Only setAppIsolated
   // (app-isolation.ts) passes it.
   isolated?: boolean;
+  // As isolated. Only app-public.ts passes it.
+  public?: boolean;
 }
 
 export interface AppRegistry {
@@ -1160,6 +1162,8 @@ export function createAppRegistry(
       if (patch.shouldRun !== undefined) updated.shouldRun = patch.shouldRun;
       if (patch.isolated === true) updated.isolated = true;
       else if (patch.isolated === false) delete updated.isolated;
+      if (patch.public === true) updated.public = true;
+      else if (patch.public === false) delete updated.public;
       withRegistrationGeneration(
         updated,
         appRegistrationGeneration(apps[index]),

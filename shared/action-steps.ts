@@ -180,7 +180,11 @@ export type ActionStepRequest =
   // agents may use it, the picked members, and whether agents open their
   // own tabs. The browser is one of the member's own; the extension applies
   // the change. Only the keys of `set` change.
-  | { kind: "browser-access"; browserId: string; set: BrowserAccessSet };
+  | { kind: "browser-access"; browserId: string; set: BrowserAccessSet }
+  // An app opened to anyone with its address (server/app-public.ts), as
+  // POST /api/apps/:name/publish does it. The agent names the app; the server
+  // stores its createdAt, so an app registered again under the name is not it.
+  | { kind: "app-public"; name: string; appCreatedAt: number };
 
 // What a browser-access step sets. members are user ids (the agent may name
 // members by username; the server stores ids).
@@ -317,6 +321,7 @@ const ACTION_STEP_KINDS: ReadonlySet<string> = new Set<
   "instructions-line",
   "member-os-user",
   "browser-access",
+  "app-public",
 ]);
 
 // Whether a step is one the member runs from the card.

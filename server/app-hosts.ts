@@ -38,6 +38,8 @@ import { appRegistry as productionRegistry } from "./app-registry.ts";
 import type { AppRegistry } from "./app-registry.ts";
 import type { AppSupervisor } from "./app-supervisor.ts";
 import { relayToApp } from "./app-proxy.ts";
+import { appRegistrationKey } from "./app-lifecycle.ts";
+import { countStrangerRequest } from "./stranger-limits.ts";
 import { withAppFraming } from "./app-framing.ts";
 import {
   APP_AUTH_PATH,
@@ -52,6 +54,8 @@ import {
 import { relayWsToApp, type AppRelayWsData } from "./app-ws-relay.ts";
 import {
   APP_BAD_ORIGIN_BODY,
+  APP_BUSY_BODY,
+  APP_STOPPED_BODY,
   SIGN_IN_FAILED_BODY,
   handshake,
   neutral,
@@ -62,6 +66,7 @@ import {
 // its unit, and this module imports the supervisor.
 import { appHostDomain, isHostname } from "./app-domain.ts";
 import type { AppRecord } from "../shared/types.ts";
+import type { PublicDoor } from "./app-public.ts";
 import { APP_FAVICON_PATH, appFavicon } from "./app-favicon.ts";
 
 // Every code point a hostname may carry before any structural check. Anything
@@ -202,6 +207,9 @@ export interface AppHostDeps {
   // The app's proxy secret (app-proxy-secret.ts). Throws when it cannot be
   // computed.
   proxySecretFor: (app: AppRecord) => string;
+  // Whether a person who is not signed in may open the app
+  // (app-public.ts). Absent: every app is private.
+  door?: (app: AppRecord) => PublicDoor;
 }
 
 // The office's request entry point calls this FIRST, before the URL is parsed
@@ -236,6 +244,9 @@ export interface AppHostDeps {
 //      refused (mayInitiateHandshake). Runs AFTER the label
 //      and reserved checks so an anonymous caller cannot learn anything about
 //      a label from the shape of the auth response.
+//      A public app (app-public.ts) lets this caller in instead, as a
+//      stranger: no member headers, and a smaller share of the relay. The gate
+//      runs first, so a member stays a member.
 //   7. an unsafe method from another page -> 403 (appHttpRequestAllowed).
 //      Runs AFTER the gate, as the WebSocket relay checks Origin after its
 //      auth: before it, a live label would answer 403 where a dead one answers
@@ -291,6 +302,33 @@ function appHostDivert(req: Request): AppHostDivert | null {
 // (server/event-loop-stall.ts).
 export function isAppHostRequest(req: Request): boolean {
   return appHostDivert(req) !== null;
+}
+
+// What a caller whom the gate refused gets: null, the app as a stranger; else
+// an answer. `refused` is the gate's answer, which a private app always gives.
+function strangerAnswer(
+  req: Request,
+  deps: AppHostDeps,
+  app: AppRecord,
+  refused: Response,
+  upgrade: boolean,
+): Response | null {
+  const door = deps.door?.(app) ?? "closed";
+  if (door === "closed") return refused;
+  // The office's frame signs the member in again when it gets this answer.
+  // The app instead would leave them a stranger, and they would not know. A
+  // frame of the app's own page is not the office's.
+  if (
+    !upgrade &&
+    req.method === "GET" &&
+    req.headers.get("Sec-Fetch-Dest") === "iframe" &&
+    req.headers.get("Sec-Fetch-Site") !== "same-origin"
+  )
+    return refused;
+  if (door === "down") return neutral(503, APP_STOPPED_BODY);
+  return countStrangerRequest(appRegistrationKey(app), Date.now())
+    ? null
+    : neutral(429, APP_BUSY_BODY);
 }
 
 function dispatchAppHostRequest(
@@ -370,8 +408,14 @@ function dispatchAppHostRequest(
       app,
       canAccess: deps.canAccess,
     });
-    if (wsGate !== null) return wsGate;
+    let stranger: { door: (app: AppRecord) => PublicDoor } | undefined;
+    if (wsGate !== null) {
+      const answer = strangerAnswer(req, deps, app, wsGate, true);
+      if (answer !== null) return answer;
+      stranger = { door: (now) => deps.door?.(now) ?? "closed" };
+    }
     return relayWsToApp(req, {
+      stranger,
       app,
       host,
       apps,
@@ -397,7 +441,10 @@ function dispatchAppHostRequest(
     canAccess: deps.canAccess,
     memberName: deps.memberName,
   });
-  if (!gate.ok) return gate.response;
+  if (!gate.ok) {
+    const answer = strangerAnswer(req, deps, app, gate.response, false);
+    if (answer !== null) return answer;
+  }
   if (!appHttpRequestAllowed(req, host)) {
     return neutral(403, APP_BAD_ORIGIN_BODY);
   }
@@ -417,7 +464,8 @@ function dispatchAppHostRequest(
     apps,
     supervisor: deps.supervisor,
     peer: deps.peer,
-    member: gate.member,
+    member: gate.ok ? gate.member : null,
+    stranger: !gate.ok,
     proxySecret: () => deps.proxySecretFor(app),
   });
 }

@@ -657,6 +657,8 @@ Cosas que puedes hacer por él:
   "settings.osUser.existingName": "Nombre del usuario existente",
   "settings.osUser.shared":
     "Los agentes de {members} también se ejecutan como {name}. Los miembros de un mismo usuario del sistema pueden leer los inicios de sesión, las variables y los secretos de los demás, y actuar como sus agentes.",
+  "settings.osUser.publicApps":
+    "Al activarlo se detienen estas apps públicas: {apps}. Hazlas privadas antes para que sigan funcionando.",
   "settings.osUser.pickShared": "{name} (también {members})",
   "settings.osUser.disableHintShared":
     "{name} se queda como está para {members}. Para volver a ejecutar sus agentes como el usuario del sistema de la oficina y devolver sus chats de agentes e inicios de sesión, ejecuta esto en la máquina de la oficina:",
@@ -3183,6 +3185,8 @@ Cosas que puedes hacer por él:
   "apiCall.apps.reload": "Recargar la app",
   "apiCall.apps.archive": "Archivar la app",
   "apiCall.apps.unarchive": "Desarchivar la app",
+  "apiCall.apps.publish": "Hacer pública la app",
+  "apiCall.apps.unpublish": "Hacer privada la app",
   "apiCall.webhooks.list": "Listar los webhooks",
   "apiCall.webhooks.create": "Crear un webhook",
   "apiCall.messaging.reply": "Responder en una app de mensajería",
@@ -4107,12 +4111,45 @@ Cosas que puedes hacer por él:
   "apps.menu.log": "Ver el registro",
   "apps.menu.archive": "Archivar",
   "apps.menu.unarchive": "Desarchivar",
+  "apps.menu.publish": "Hacer pública...",
+  "apps.menu.unpublish": "Hacer privada",
+  "apps.menu.copyPublicLink": "Copiar enlace público",
   "apps.menu.delete": "Eliminar...",
   "apps.installInBrowser":
     "Para instalar {appName}, ábrela en un navegador donde tengas la sesión iniciada.",
   "apps.menu.install": "Instalar como app",
   "apps.actionFailed.archive": "No se pudo archivar.",
   "apps.actionFailed.unarchive": "No se pudo desarchivar.",
+  "apps.actionFailed.publish": "No se pudo hacer pública.",
+  "apps.actionFailed.unpublish": "No se pudo hacer privada.",
+  "apps.actionFailed.copyPublicLink": "No se pudo copiar el enlace.",
+  "apps.public.mark": "Pública",
+  "apps.public.title": "¿Hacer pública {name}?",
+  "apps.public.anyone":
+    "Cualquier persona de internet podrá usarla sin iniciar sesión.",
+  "apps.public.warning":
+    "NO lo actives si no has revisado la seguridad de todo su código. Lo haces bajo tu responsabilidad. Un solo error en el código puede permitir que un desconocido:",
+  "apps.public.risk.data": "lea, cambie o borre todo lo que guarda esta app",
+  "apps.public.risk.secrets":
+    "use los secretos que diste a esta app y dispare tus facturas",
+  "apps.public.risk.traffic": "envíe spam o ataques desde tu servidor",
+  "apps.public.risk.slow": "ralentice toda la oficina",
+  "apps.public.sandbox":
+    "La app se ejecuta en un sandbox, lejos de los archivos y las sesiones de la oficina, pero ningún sandbox es un muro perfecto. Más seguro: pon una página en un alojamiento estático como Cloudflare Pages, y una app que necesite servidor en un servidor aparte sin sesiones de la oficina.",
+  "apps.public.cannot": "Mientras es pública, la app no puede:",
+  "apps.public.cannot.write": "escribir archivos fuera de su carpeta de datos",
+  "apps.public.cannot.office":
+    "enviar mensajes a su agente, avisarte ni abrir peticiones",
+  "apps.public.cannot.network":
+    "acceder a tu red privada, a este servidor ni a otra app",
+  "apps.public.cannot.programs":
+    "usar programas de la carpeta de inicio ni paquetes de una carpeta superior, leer .git, abrir una terminal ni ejecutar un navegador",
+  "apps.public.stops":
+    "Si no arranca así, sigue siendo privada. Se detiene cuando el disco del servidor está casi lleno.",
+  "apps.public.members":
+    "La app solo sabe quién es un miembro cuando la abre desde la oficina.",
+  "apps.public.confirm": "Hacer pública",
+  "apps.public.moving": "Moviendo la app a su sandbox. Puede tardar un minuto.",
   "apps.notFound.title": "app no encontrada",
   "apps.notFound.heading": "App no encontrada",
   "apps.notFound.body":
@@ -4766,6 +4803,7 @@ Cosas que puedes hacer por él:
   "systemEntries.stepAsk.mcpSignedIn":
     "Sesión iniciada en el servidor MCP {name}.",
   "systemEntries.stepAsk.browserPaired": "Chrome vinculado.",
+  "systemEntries.stepAsk.appPublic": "{app} es pública.",
   "systemEntries.stepAsk.browserAccessSet": "Ajuste del navegador cambiado.",
   "systemEntries.stepAsk.githubLinked": "Sala enlazada con GitHub.",
   "systemEntries.stepAsk.agentAccessSet": "Acceso cambiado para {agent}.",

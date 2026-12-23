@@ -27,7 +27,17 @@
 
 import type { AppRecord } from "../shared/types.ts";
 import { APP_PROXY_SECRET_HEADER } from "./app-proxy-secret.ts";
-import { appRegistrationKey, watchAppRetirement } from "./app-lifecycle.ts";
+import {
+  appRegistrationKey,
+  watchAppRetirement,
+  watchStrangers,
+} from "./app-lifecycle.ts";
+import {
+  STRANGER_BODY_MAX_BYTES,
+  limitedBody,
+  logRelayFailure,
+  takeStrangerPlace,
+} from "./stranger-limits.ts";
 import type { AppRuntime, AppSupervisor } from "./app-supervisor.ts";
 import { createAppPortCheck } from "./app-port-owner.ts";
 import { anyMemberOsUser } from "./member-os-users.ts";
@@ -37,6 +47,7 @@ import { isEmailCodeCookieName } from "./email-code-cookie.ts";
 import { setAppFramingPolicy } from "./app-framing.ts";
 import { framedDocumentRequest, injectAppView } from "./app-view-script.ts";
 import {
+  APP_BODY_TOO_LARGE_BODY,
   APP_BUSY_BODY,
   APP_STOPPED_BODY,
   APP_UNREACHABLE_BODY,
@@ -64,7 +75,8 @@ export const APP_RELAY_STALL_MS = 300_000;
 export const APP_RELAY_MAX_CONCURRENT_PER_APP = 128;
 export const APP_RELAY_MAX_CONCURRENT_TOTAL = 512;
 
-// Request-body size is NOT capped here. The listener's own maxRequestBodySize
+// A member's request-body size is NOT capped here (a stranger's is:
+// stranger-limits.ts). The listener's own maxRequestBodySize
 // already applies - the app-host arm is the same Bun.serve as the office - so a
 // second number here would be one more thing to keep consistent with the
 // office's own story, buying no behavior it does not already have.
@@ -333,6 +345,10 @@ export interface RelayContext {
   peer?: () => string | null | undefined;
   // The member the gate admitted. Absent or null: no member headers.
   member?: AppMember | null;
+  // A person who is not signed in, let in by the door of a public app
+  // (app-public.ts). Never inferred from a missing member: the office's own
+  // requests and a screenshot capture have none either.
+  stranger?: boolean;
   // The app's proxy secret (app-proxy-secret.ts). Throws when it cannot be
   // computed; the relay then answers 502 rather than relay without it.
   proxySecret: () => string;
@@ -343,6 +359,7 @@ export interface RelayContext {
   ttfbMs?: number;
   maxPerApp?: number;
   maxTotal?: number;
+  maxStrangerBody?: number;
   fetch?: typeof fetch;
   // Tests: the text of /proc/net/tcp and /proc/net/tcp6.
   readSocketTable?: (path: string) => string;
@@ -370,6 +387,7 @@ function peerAddress(ctx: RelayContext): string | null {
 // wording or the ordering drift apart; a shared decision cannot.
 export function proveAppRunning(ctx: {
   app: AppRecord;
+  stranger?: unknown;
   apps: readonly AppRecord[];
   supervisor: AppSupervisor;
 }): { ok: true } | { ok: false; response: Response } {
@@ -379,7 +397,11 @@ export function proveAppRunning(ctx: {
       .states(ctx.apps.map((app) => app.name))
       .get(ctx.app.name);
   } catch (err) {
-    console.error("[app-proxy] supervisor unreadable; refusing app:", err);
+    logRelayFailure(
+      { key: permitKey(ctx.app), stranger: !!ctx.stranger },
+      "[app-proxy] supervisor unreadable; refusing app:",
+      err,
+    );
     return { ok: false, response: neutral(503, APP_STOPPED_BODY) };
   }
   if (runtime?.state !== "running") {
@@ -393,12 +415,14 @@ export function proveAppRunning(ctx: {
 // permit or a socket.
 export function readProxySecret(ctx: {
   app: AppRecord;
+  stranger?: unknown;
   proxySecret: () => string;
 }): { ok: true; secret: string } | { ok: false; response: Response } {
   try {
     return { ok: true, secret: ctx.proxySecret() };
   } catch {
-    console.error(
+    logRelayFailure(
+      { key: permitKey(ctx.app), stranger: !!ctx.stranger },
       `[apps] "${ctx.app.name}": the proxy secret could not be computed; the request was not relayed`,
     );
     return { ok: false, response: neutral(502, APP_NOT_RELAYED_BODY) };
@@ -410,6 +434,7 @@ export function readProxySecret(ctx: {
 // upgrade, with no cache, in the same synchronous turn as the connect.
 export function proveAppPortOwner(ctx: {
   app: AppRecord;
+  stranger?: unknown;
   supervisor: AppSupervisor;
   readSocketTable?: (path: string) => string;
 }): { ok: true } | { ok: false; response: Response } {
@@ -420,6 +445,11 @@ export function proveAppPortOwner(ctx: {
     platform: process.platform,
     anyIsolated: anyMemberOsUser,
     read: ctx.readSocketTable,
+    log: (line) =>
+      logRelayFailure(
+        { key: permitKey(ctx.app), stranger: !!ctx.stranger },
+        line,
+      ),
   })(ctx.app);
   if (verdict.ok) return { ok: true };
   // Nothing listens: the answer of a connect that fails.
@@ -433,33 +463,73 @@ export async function relayToApp(
   ctx: RelayContext,
 ): Promise<Response> {
   const ac = new AbortController();
-  let terminateStartedResponse = (): void => {};
-  const stopWatchingRetirement = watchAppRetirement(ctx.app, () => {
+  let terminateStartedResponse = (_reason: string): void => {};
+  const cutOff = (reason: string): void => {
     ac.abort();
-    terminateStartedResponse();
-  });
+    terminateStartedResponse(reason);
+  };
+  const stopWatchingRetirement = watchAppRetirement(ctx.app, () =>
+    cutOff("app registration retired"),
+  );
+  let madePrivate = false;
+  const stopWatchingStrangers = ctx.stranger
+    ? watchStrangers(ctx.app, () => {
+        madePrivate = true;
+        cutOff("app is private");
+      })
+    : null;
+  const stopWatching = (): void => {
+    stopWatchingRetirement();
+    stopWatchingStrangers?.();
+  };
   const running = proveAppRunning(ctx);
   if (!running.ok) {
-    stopWatchingRetirement();
+    stopWatching();
     return running.response;
   }
   const proxySecret = readProxySecret(ctx);
   if (!proxySecret.ok) {
-    stopWatchingRetirement();
+    stopWatching();
     return proxySecret.response;
   }
   const portOwner = proveAppPortOwner(ctx);
   if (!portOwner.ok) {
-    stopWatchingRetirement();
+    stopWatching();
     return portOwner.response;
   }
 
-  const permit = acquirePermit(permitKey(ctx.app), {
-    perApp: ctx.maxPerApp ?? APP_RELAY_MAX_CONCURRENT_PER_APP,
-    total: ctx.maxTotal ?? APP_RELAY_MAX_CONCURRENT_TOTAL,
-  });
+  const hasRequestBody = req.method !== "GET" && req.method !== "HEAD";
+  let requestBody = hasRequestBody ? req.body : undefined;
+  let bodyTooLarge = false;
+  if (ctx.stranger && hasRequestBody) {
+    const limited = limitedBody(
+      req,
+      ctx.maxStrangerBody ?? STRANGER_BODY_MAX_BYTES,
+      () => {
+        bodyTooLarge = true;
+        cutOff("request body too large");
+      },
+    );
+    if (limited.refused) {
+      stopWatching();
+      return neutral(413, APP_BODY_TOO_LARGE_BODY);
+    }
+    requestBody = limited.body;
+  }
+
+  const place = ctx.stranger
+    ? takeStrangerPlace("http", permitKey(ctx.app))
+    : null;
+  const permit =
+    ctx.stranger && place === null
+      ? null
+      : acquirePermit(permitKey(ctx.app), {
+          perApp: ctx.maxPerApp ?? APP_RELAY_MAX_CONCURRENT_PER_APP,
+          total: ctx.maxTotal ?? APP_RELAY_MAX_CONCURRENT_TOTAL,
+        });
   if (permit === null) {
-    stopWatchingRetirement();
+    place?.release();
+    stopWatching();
     return neutral(429, APP_BUSY_BODY);
   }
 
@@ -488,16 +558,30 @@ export async function relayToApp(
     disarmStall?.();
     disarmStall = null;
     req.signal.removeEventListener("abort", onClientGone);
-    stopWatchingRetirement();
+    stopWatching();
     permit.release();
+    place?.release();
   };
+  // No line for an end that the stranger or the switch caused.
+  const logFailure = (text: string, error: unknown): void => {
+    if (ctx.stranger && (req.signal.aborted || bodyTooLarge || madePrivate))
+      return;
+    logRelayFailure(
+      { key: permitKey(ctx.app), stranger: !!ctx.stranger },
+      `[app-proxy] ${ctx.app.hostLabel}: ${text}`,
+      error,
+    );
+  };
+  const failed = (): Response =>
+    bodyTooLarge
+      ? neutral(413, APP_BODY_TOO_LARGE_BODY)
+      : neutral(502, APP_UNREACHABLE_BODY);
 
   try {
     const url = new URL(req.url);
     // Loopback and the registry's own port, always. Nothing from the request
     // decides where this connects.
     const target = `http://127.0.0.1:${ctx.app.port}${url.pathname}${url.search}`;
-    const hasRequestBody = req.method !== "GET" && req.method !== "HEAD";
 
     ttfbTimer = setTimeout(() => ac.abort(), ctx.ttfbMs ?? APP_RELAY_TTFB_MS);
     let upstream: Response;
@@ -520,7 +604,7 @@ export async function relayToApp(
         // first. A `Content-Length` the client sent is preserved above, so the
         // app sees the same framing its caller used; `Transfer-Encoding` is
         // hop-by-hop and was dropped, so there is no ambiguity between them.
-        body: hasRequestBody ? req.body : undefined,
+        body: requestBody,
         // A 3xx belongs to the browser: following it here would mean the relay
         // deciding where the user goes, and would silently turn one app's
         // redirect into a request the user never made.
@@ -534,12 +618,9 @@ export async function relayToApp(
     } catch (err) {
       // Nothing has been written downstream yet, so the relay can still report
       // this failure honestly as a status.
-      console.error(
-        `[app-proxy] ${ctx.app.hostLabel}: upstream request failed:`,
-        err,
-      );
+      logFailure("upstream request failed:", err);
       release();
-      return neutral(502, APP_UNREACHABLE_BODY);
+      return failed();
     } finally {
       // Headers are in (or will never come). Whatever happens to the body from
       // here is the stall guard's business, not this timer's.
@@ -552,13 +633,10 @@ export async function relayToApp(
     // already resolved, and its body is dead. Answer as for an abort a moment
     // earlier, not with a 200 that carries nothing.
     if (ac.signal.aborted) {
-      console.error(
-        `[app-proxy] ${ctx.app.hostLabel}: upstream request aborted after headers:`,
-        ac.signal.reason,
-      );
+      logFailure("upstream request aborted after headers:", ac.signal.reason);
       upstream.body?.cancel().catch(() => {});
       release();
-      return neutral(502, APP_UNREACHABLE_BODY);
+      return failed();
     }
 
     const bodyless =
@@ -597,7 +675,7 @@ export async function relayToApp(
     // building the Response. But if one of them does, the upstream request may
     // already be live, and releasing the permit while leaving it running would
     // be accounting that has lost track of a real connection. Abort first.
-    console.error(`[app-proxy] ${ctx.app.hostLabel}: relay failed:`, err);
+    logFailure("relay failed:", err);
     ac.abort();
     release();
     return neutral(502, APP_UNREACHABLE_BODY);
@@ -617,7 +695,7 @@ function guardBody(
 ): {
   body: ReadableStream<Uint8Array>;
   disarm: () => void;
-  terminate: () => void;
+  terminate: (reason: string) => void;
 } {
   const reader = upstream.getReader();
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -639,14 +717,12 @@ function guardBody(
     disarm();
     opts.onDone();
   };
-  const terminate = (): void => {
+  const terminate = (reason: string): void => {
     if (finished) return;
     // Retirement aborts fetch first, so this reader can already be errored.
-    reader.cancel("app registration retired").catch(() => {});
+    reader.cancel(reason).catch(() => {});
     finish();
-    controllerRef?.error(
-      new DOMException("app registration retired", "AbortError"),
-    );
+    controllerRef?.error(new DOMException(reason, "AbortError"));
   };
   const body = new ReadableStream<Uint8Array>({
     start(controller) {

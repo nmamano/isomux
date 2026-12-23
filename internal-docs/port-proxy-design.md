@@ -355,7 +355,8 @@ reach for it casually.
 Only the agent's manager or an office owner may enable a pending share. Room
 visibility alone is not enough - a member who can watch an agent should not be
 able to publish its output. Once enabled, the share is reachable by the office
-members who can see the agent's room. There is no anonymous access.
+members who can see the agent's room. There is no anonymous access to a share
+(a registered app can be public: agent-apps-design.md, Public apps).
 
 Wildcard DNS resolves every hostname under `apps.<office>`, approved or not, so
 enablement must be enforced by isomux and never inferred from a working

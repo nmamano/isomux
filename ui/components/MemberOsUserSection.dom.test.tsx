@@ -1586,3 +1586,20 @@ it("names the other members on a shared OS user, and on a picked candidate, as v
   await pick(m, "existing:bob");
   expect(m.q("member-os-user-shared")).toBeNull();
 });
+
+// Task 505d8d4f: a member with their own OS user has no sandbox for their
+// apps, so turning it on stops their public apps. The owner reads it first.
+it("names the member's public apps that turning it on would stop, only when there are some", async () => {
+  answers = [view({ publicApps: ["habits", "dashboard"] })];
+  const some = await mount();
+  expect(valuesIn(some.q("member-os-user-public-apps"))?.values).toEqual([
+    "dashboard",
+    "habits",
+  ]);
+  some.rendered.unmount();
+  answers = [view()];
+  const none = await mount();
+  expect(none.q("member-os-user-state")).not.toBeNull();
+  expect(none.q("member-os-user-public-apps")).toBeNull();
+  none.rendered.unmount();
+});

@@ -564,6 +564,8 @@ export function memberOsUserView(
     // The names a new user cannot take (readTakenOsUserNames); null or
     // omitted: not read.
     osUserNames?: string[] | null;
+    // The member's public apps, which stop when this is turned on.
+    publicApps?: string[];
   },
 ): MemberOsUserWire {
   const now = opts.now ?? Date.now();
@@ -604,6 +606,7 @@ export function memberOsUserView(
     return {
       state: "off",
       ...common,
+      ...(opts.publicApps?.length ? { publicApps: opts.publicApps } : {}),
       // Task e15a82e7: the owner picks the office's user, an existing user
       // or a new one. The list only where Run can take it (the installer's
       // install): the root command refuses --existing-user in a container.

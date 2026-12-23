@@ -738,6 +738,8 @@ import {
   seedAppRunIntent,
   bootApps,
   isolatedAppRefusal,
+  publicAppsRoutes,
+  publicAppsOf,
   provisionAppToken,
   updateAppOwner,
   ensureAppLauncher,
@@ -3741,7 +3743,10 @@ function buildExecutorDeps(
       memberOsUser: (userId) => {
         const user = getUserById(userId);
         return user
-          ? memberOsUserView(user, { support: memberUsersSupport() })
+          ? memberOsUserView(user, {
+              support: memberUsersSupport(),
+              publicApps: publicAppsOf(userId),
+            })
           : null;
       },
       osUserRunMode: () => memberOsUserRun.mode(),
@@ -3755,6 +3760,10 @@ function buildExecutorDeps(
       },
       browser: (userId, browserId) =>
         extensionService?.browserAccess(userId, browserId) ?? null,
+      appSeenBy: (identity, app) => {
+        const facts = appVisibilityFacts(app);
+        return appListForm(facts, appViewerFacts(identity, facts)) !== null;
+      },
     }),
   });
   // The terminal panel's gate (terminalAllowed), then the agent's access:
@@ -4056,6 +4065,7 @@ function buildExecutorDeps(
       ownerAppsRefusal: (ownerUserId) =>
         appSupervisor.ownerAppsRefusal(ownerUserId),
       isolationRefusal: isolatedAppRefusal,
+      publicApps: publicAppsRoutes(stepsChanged),
       remove: (name) => appRegistry.remove(name),
       update: (name, patch) => appRegistry.update(name, patch),
       resolveMessageTarget: (ownerUserId, agentId, identity) => {

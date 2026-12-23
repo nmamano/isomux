@@ -11,6 +11,7 @@ import type {
   AskAgentWire,
   AppLogsRes,
   AppMessageReq,
+  AppPublishReq,
   AppRegisterReq,
   AppUpdateReq,
   AppListWire,
@@ -198,6 +199,28 @@ export const APP_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: resourceTargets },
     method: "POST",
     path: "/api/apps/:name/unarchive",
+    auth: cap("app:write", "appOwnerOrOfficeOwner(name)"),
+    tokenArea: { area: "apps", level: "write" },
+    emits: ["app_upserted"],
+  }),
+
+  // Opens the app to anyone with its address, after its move into the sandbox
+  // (server/app-public.ts). user:admin admits browser sessions only: an agent
+  // asks for it with an app-public ask. Unpublish is for all who manage it.
+  defineRoute<AppPublishReq, AppWire>({
+    opId: "apps.publish",
+    audit: { owner: "executor", targets: resourceTargets },
+    method: "POST",
+    path: "/api/apps/:name/publish",
+    auth: cap("user:admin", "officeOwner"),
+    tokenArea: { area: "apps", level: "write" },
+    emits: ["app_upserted"],
+  }),
+  defineRoute<void, AppWire>({
+    opId: "apps.unpublish",
+    audit: { owner: "executor", targets: resourceTargets },
+    method: "POST",
+    path: "/api/apps/:name/unpublish",
     auth: cap("app:write", "appOwnerOrOfficeOwner(name)"),
     tokenArea: { area: "apps", level: "write" },
     emits: ["app_upserted"],

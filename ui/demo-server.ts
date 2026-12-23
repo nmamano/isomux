@@ -6305,7 +6305,7 @@ export async function demoApi(
       ),
     };
   }
-  // apps.logs / apps.{start,stop,restart,archive,unarchive} / apps.delete - the name is a path
+  // apps.logs / apps.{start,stop,restart,archive,unarchive,publish,unpublish} / apps.delete - the name is a path
   // param, so these match by pattern like the cronjob run routes below.
   const appLogsMatch = pathname.match(/^\/api\/apps\/([^/]+)\/logs$/);
   if (appLogsMatch && method === "GET") {
@@ -6318,13 +6318,17 @@ export async function demoApi(
     };
   }
   const appVerbMatch = pathname.match(
-    /^\/api\/apps\/([^/]+)\/(start|stop|restart|archive|unarchive)$/,
+    /^\/api\/apps\/([^/]+)\/(start|stop|restart|archive|unarchive|publish|unpublish)$/,
   );
   if (appVerbMatch && method === "POST") {
     const name = decodeURIComponent(appVerbMatch[1]);
     const verb = appVerbMatch[2];
     if (verb === "archive" || verb === "unarchive") {
       return demoAppSet(name, { archived: verb === "archive" || undefined });
+    }
+    if (verb === "publish" || verb === "unpublish") {
+      const on = verb === "publish" || undefined;
+      return demoAppSet(name, { public: on, sandboxed: on });
     }
     // Starting an app takes it out of the archive, as on the real server.
     return demoAppSet(name, {

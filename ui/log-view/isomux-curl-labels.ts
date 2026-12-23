@@ -306,6 +306,8 @@ const ROUTE_LABELS: Array<[string, string, RouteLabelKey]> = [
   ["POST", "/api/apps/*/reload", "apiCall.apps.reload"],
   ["POST", "/api/apps/*/archive", "apiCall.apps.archive"],
   ["POST", "/api/apps/*/unarchive", "apiCall.apps.unarchive"],
+  ["POST", "/api/apps/*/publish", "apiCall.apps.publish"],
+  ["POST", "/api/apps/*/unpublish", "apiCall.apps.unpublish"],
   ["GET", "/api/webhooks", "apiCall.webhooks.list"],
   ["POST", "/api/webhooks", "apiCall.webhooks.create"],
   ["GET", "/api/webhooks/*", "apiCall.webhooks.read"],

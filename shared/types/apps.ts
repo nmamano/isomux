@@ -73,6 +73,10 @@ export interface AppRecord {
   // agents, and has no app token (server/app-isolation.ts). Any stored value
   // but absent and false counts as true. Not on the wire.
   isolated?: boolean;
+  // Anyone may open the app without signing in (server/app-public.ts). Only a
+  // stored true counts, and only while the app's sandbox is proved. On the
+  // wire it is true or absent.
+  public?: boolean;
 }
 
 // What an app is doing. The registry persists NO state field: a stored
@@ -126,6 +130,9 @@ export interface AppWire extends AppRecord {
   startError?: string;
   // Absent: no sign that the app reached its memory limit.
   memoryLimitHit?: AppMemoryLimitHit;
+  // The app runs in its sandbox. With no `public`: a private app that could
+  // not leave it, and unpublish tries again.
+  sandboxed?: true;
   // The app's address for members: an office path that shows the app with its
   // shared chat. Absent without an app domain or for reserved names.
   shortUrl?: string;
@@ -159,6 +166,7 @@ export interface AppViewerWire {
   url?: string;
   thumbnailUpdatedAt?: number;
   archived?: boolean;
+  public?: true;
   reloadRequestedAt?: number;
   canManage: false;
 }

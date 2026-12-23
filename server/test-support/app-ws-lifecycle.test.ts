@@ -12,7 +12,7 @@
 // a test can play the part Bun would play. The alternative was faking the
 // upstream, which would have tested the fake.
 
-import { describe, it, expect, afterEach } from "bun:test";
+import { describe, it, expect, afterEach, spyOn } from "bun:test";
 import type { ServerWebSocket } from "bun";
 import {
   anOfficeWithAnApp,
@@ -30,7 +30,18 @@ import {
   APP_UNREACHABLE_BODY,
   APP_WS_UPGRADE_FAILED_BODY,
 } from "../app-host-responses.ts";
-import { retireAppRegistration } from "../app-lifecycle.ts";
+import {
+  appRegistrationKey,
+  closeStrangers,
+  retireAppRegistration,
+} from "../app-lifecycle.ts";
+import type { PublicDoor } from "../app-public.ts";
+import {
+  STRANGER_WS_PER_APP,
+  _testResetStrangerLimits,
+  _testStrangersInFlight,
+  takeStrangerPlace,
+} from "../stranger-limits.ts";
 import { dialAppUpstream } from "../app-ws-upstream.ts";
 import {
   AppWsRelay,
@@ -56,6 +67,7 @@ afterEach(async () => {
   // this one's teardown being wrong.
   await Bun.sleep(50);
   _testResetWsRelay();
+  _testResetStrangerLimits();
 });
 
 // A stand-in for Bun's server socket, which is what the office would supply.
@@ -871,6 +883,115 @@ describe("app-ws relay: the pure rules", () => {
         ok: false,
       });
     }
+  });
+});
+
+// Someone let in by the door of a public app (task 505d8d4f). There is no
+// session to ask again: the door is asked instead.
+describe("app-ws relay: a stranger", () => {
+  const strangers = () => _testStrangersInFlight("ws");
+  const NONE = { total: 0, apps: 0 };
+  const closedByOffice = [{ code: 1008, reason: expect.any(String) }];
+
+  for (const now of ["closed", "down"] as const)
+    it(`stays while the door is open and is closed when it is ${now}`, async () => {
+      const { srv } = await office();
+      let answer: PublicDoor = "open";
+      const result = await open(srv, "hello", "", {
+        stranger: { door: () => answer },
+        recheckMs: 60_000,
+        // No session is asked: these would refuse one.
+        canAccess: () => false,
+        memberName: () => null,
+      });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      const { relay, browser } = result.opened;
+      recheckOpenAppSockets();
+      relay.onUpstreamMessage({ kind: "text", text: "still here" });
+      expect([browser.closes, browser.sent]).toEqual([[], ["still here"]]);
+      answer = now;
+      recheckOpenAppSockets();
+      expect(browser.closes).toEqual(closedByOffice);
+    });
+
+  it("is closed at once when the app is made private, and a member is not", async () => {
+    const { srv, cookie } = await office();
+    const stranger = await open(srv, "hello", "", {
+      stranger: { door: () => "open" },
+    });
+    const member = await open(srv, "hello", cookie);
+    if (!stranger.ok || !member.ok) throw new Error("a socket was refused");
+    expect(strangers()).toEqual({ total: 1, apps: 1 });
+    closeStrangers(appRegistry.get("hello")!);
+    expect(stranger.opened.browser.closes).toEqual(closedByOffice);
+    expect(member.opened.browser.closes).toEqual([]);
+    // The place follows the sockets, as the permit does.
+    stranger.opened.relay.browserClosed(1008, "");
+    await until(() => strangers().total === 0);
+    expect(_testWsSocketsOpen().total).toBe(1);
+  });
+
+  // The door said open before the dial, and nobody asks it again before the
+  // first recheck.
+  for (const when of ["before", "after"] as const)
+    it(`is refused when the app is made private during the dial (${when} it settles)`, async () => {
+      const { srv, app } = await office();
+      const record = appRegistry.get("hello")!;
+      let dialled = false;
+      const result = await open(srv, "hello", "", {
+        stranger: { door: () => "open" },
+        dial: async (opts) => {
+          if (when === "before") closeStrangers(record);
+          const dial = await dialAppUpstream(opts);
+          dialled = dial.ok;
+          if (when === "after") closeStrangers(record);
+          return dial;
+        },
+      });
+      expect(result.ok ? "opened" : result.response.status).toBe(502);
+      if (when === "after") expect(dialled).toBe(true);
+      if (dialled) await until(() => app.closes.length > 0);
+      await until(() => _testWsSocketsOpen().total === 0);
+      expect(strangers()).toEqual(NONE);
+    });
+
+  // As in the HTTP relay (app-proxy.test.ts).
+  it("writes one log line for an app that does not answer, whatever they try", async () => {
+    const rig = await anOfficeWithAnApp((srv) => {
+      server = srv;
+    }, "hello");
+    const log = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const seams = { stranger: { door: () => "open" as const } };
+      for (let i = 0; i < 3; i++) {
+        const refused = await open(rig.srv, "hello", "", seams);
+        expect(refused.ok ? "opened" : refused.response.status).toBe(502);
+      }
+      expect(log.mock.calls).toHaveLength(1);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("is refused past the strangers' places while a member still gets in", async () => {
+    const { srv, cookie } = await office();
+    const key = appRegistrationKey(appRegistry.get("hello")!);
+    const places = Array.from({ length: STRANGER_WS_PER_APP }, () =>
+      takeStrangerPlace("ws", key),
+    );
+    expect(places.every((p) => p !== null)).toBe(true);
+    const seams = { stranger: { door: () => "open" as const } };
+    const refused = await open(srv, "hello", "", seams);
+    expect(refused.ok).toBe(false);
+    if (!refused.ok)
+      expect([refused.response.status, await refused.response.text()]).toEqual([
+        429,
+        APP_BUSY_BODY,
+      ]);
+    expect((await open(srv, "hello", cookie)).ok).toBe(true);
+    places[0]!.release();
+    expect((await open(srv, "hello", "", seams)).ok).toBe(true);
   });
 });
 

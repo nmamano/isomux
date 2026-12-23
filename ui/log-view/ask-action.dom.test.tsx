@@ -467,6 +467,7 @@ const BUTTON_CASES: Record<
     steps: [step({ kind: "instructions-line" })],
   },
   "office-update": { sets: false, steps: [step({ kind: "office-update" })] },
+  "app-public": { sets: false, steps: [step({ kind: "app-public" })] },
   "storage-prune": { sets: false, steps: [step({ kind: "storage-prune" })] },
   "storage-compress": {
     sets: false,
@@ -489,7 +490,7 @@ it("a step that sets values keeps Apply; each step that makes or ends something 
   const setters = cases.filter((c) => c.sets).flatMap((c) => c.steps);
   const actions = cases.filter((c) => !c.sets).flatMap((c) => c.steps);
   // The enabling condition: both sides hold steps.
-  expect([setters.length, actions.length]).toEqual([14, 22]);
+  expect([setters.length, actions.length]).toEqual([14, 23]);
   expect(
     setters
       .filter((s) => actionButtonKey(s) !== "asks.action.apply")

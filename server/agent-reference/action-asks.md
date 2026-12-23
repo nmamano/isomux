@@ -42,4 +42,6 @@ Routing one of the member's WhatsApp chats or Discord places to an agent, or cha
 
 Turning a member's own OS user on or off: fetch the `os-user-asks` page.
 
+Making an app public: fetch the `public-apps` page.
+
 There is an action step for each setting that no agent can change. For a setting a privileged agent can change, ask for the privileged level with `agent-access` instead.

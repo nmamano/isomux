@@ -41,6 +41,11 @@
 // manager/auth imports - only the injected AppsDeps surface.
 
 import { isolationChanging } from "../../app-isolation.ts";
+import {
+  shownRecord,
+  type AppPublic,
+  type SetPublicResult,
+} from "../../app-public.ts";
 import type { VisibilityMemo } from "../../policy/visibility.ts";
 import {
   bytes,
@@ -101,6 +106,7 @@ import {
 import type {
   AffordanceReadFileReq,
   AppErrorCode,
+  AppPublishReq,
   AppListWire,
   AppLogsRes,
   AppRegisterReq,
@@ -242,6 +248,8 @@ export interface AppsDeps {
   // Why an isolated app could not run with this record, or null (also for a
   // plain app).
   isolationRefusal?(app: AppRecord): string | null;
+  // The switch of public apps (server/app-public.ts).
+  publicApps?: Pick<AppPublic, "publish" | "unpublish">;
   // Asked at register, before any write (app-supervisor-router.ts).
   ownerAppsRefusal?(ownerUserId: string | null): AppOwnerRefusal;
   // memo: the answers of one list (server/policy/visibility.ts).
@@ -402,10 +410,8 @@ function toWire(
 ): AppWire {
   const { state, restartCount, startError, memoryLimitHit } =
     runtime ?? UNKNOWN_RUNTIME;
-  // The run intent stays in the record: the boot reads it, no client does.
-  const { shouldRun: _intent, isolated: _isolated, ...shown } = record;
   return {
-    ...shown,
+    ...shownRecord(record),
     state,
     restartCount,
     ...(startError ? { startError } : {}),
@@ -440,6 +446,11 @@ const STATUS_BY_CODE: Record<AppErrorCode, HandlerErrorStatus> = {
   registry_corrupt: 500,
   persist_failed: 500,
   app_changing: 409,
+  app_changed: 409,
+  no_public_address: 409,
+  app_not_running: 409,
+  sandbox_failed: 409,
+  made_private: 409,
   supervisor_failed: 500,
   apps_not_supported: 501,
   member_os_user: 409,
@@ -630,6 +641,35 @@ export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
     runtime: AppRuntime | undefined,
   ): AppWire =>
     toWire(record, runtime, deps.publicUrl(record), deps.shortUrl(record));
+
+  function announceNow(record: AppRecord): AppWire {
+    const wire = wireOf(record, runtimeOf(deps, record));
+    announced(record.name, () => deps.announce(wire));
+    return wire;
+  }
+
+  // Runs the switch of a public app and tells who sees the app how it stands,
+  // also after a refusal: the move into the sandbox restarts it.
+  async function switchPublic(
+    name: string,
+    act: (
+      apps: NonNullable<AppsDeps["publicApps"]>,
+    ) => Promise<SetPublicResult>,
+  ): Promise<HandlerResult> {
+    if (!deps.publicApps)
+      return fail(501, "apps_not_supported", "this office has no public apps");
+    try {
+      const result = await act(deps.publicApps);
+      if (result.ok) return ok(announceNow(result.app));
+      const now = deps.get(name);
+      if (now) announceNow(now);
+      return result.code === null
+        ? fail(404, "not_found")
+        : fail(STATUS_BY_CODE[result.code], result.code, result.error);
+    } catch (err) {
+      return renderRegistryError(err);
+    }
+  }
 
   // Every handler wraps its registry access, so a corrupt registry answers with
   // its own code on a READ as well as a write - a list that silently returned
@@ -1232,6 +1272,22 @@ export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
     // running app.
     "apps.archive": archiveHandler(deps, true),
     "apps.unarchive": archiveHandler(deps, false),
+
+    "apps.publish": async (ctx) => {
+      const { createdAt } = (ctx.body ?? {}) as Partial<AppPublishReq>;
+      if (typeof createdAt !== "number")
+        return fail(400, "invalid_request", "createdAt is the app's createdAt");
+      const refused = refuseUnsupportedHost(deps);
+      if (refused) return refused;
+      return await switchPublic(ctx.params.name, (apps) =>
+        apps.publish(ctx.params.name, createdAt),
+      );
+    },
+    // No refusal comes before the switch: nothing may keep an app public.
+    "apps.unpublish": (ctx) =>
+      switchPublic(ctx.params.name, (apps) =>
+        apps.unpublish(ctx.params.name, announceNow),
+      ),
 
     // The loop closed: an app messaging its configured agent. The only route
     // an app token reaches, and the only handler here whose caller is the app

@@ -299,6 +299,17 @@ export interface StepRunDeps {
     setAccess: boolean;
     store: boolean;
   } | null;
+  // The app of this name, whether the asking agent sees it, and why it could
+  // not be made public now; null when there is none.
+  app(
+    askingAgentId: string | undefined,
+    name: string,
+  ): {
+    createdAt: number;
+    public: boolean;
+    seen: boolean;
+    refusal(): { code: string; message: string } | null;
+  } | null;
   // Whether the member passes the route's own authorization, as from the
   // page: the refusal, or null. Runs nothing.
   authorizeAs(
@@ -415,6 +426,7 @@ const STEP_KEYS: Record<AskStep["kind"], readonly string[]> = {
   "instructions-line": ["kind", "scope", "line"],
   "member-os-user": ["kind", "username", "on", "osUser", "existing"],
   "browser-access": ["kind", "browserId", "set"],
+  "app-public": ["kind", "name"],
 };
 
 // The longest a create waits for the clock to pass a stored stamp.

@@ -70,6 +70,10 @@ export const APP_UNREACHABLE_BODY = "this app did not respond\n";
 // 6b): the pools are separate, the sentence is the same one.
 export const APP_BUSY_BODY = "this app is busy; try again\n";
 
+// A request body of a person who is not signed in, past the limit of a public
+// app (stranger-limits.ts).
+export const APP_BODY_TOO_LARGE_BODY = "request body too large\n";
+
 // The office could not compute the app's proxy secret (app-proxy-secret.ts),
 // so it sends the app nothing: a request without it would look forged.
 export const APP_NOT_RELAYED_BODY =

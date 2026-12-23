@@ -50,6 +50,8 @@ import {
   readInstallEnv,
 } from "../app-install.ts";
 import { BrowserInstall } from "./BrowserInstall.tsx";
+import { AppPublicWarning } from "./AppPublicWarning.tsx";
+import { writeClipboardText } from "./CopyButton.tsx";
 import { Data } from "./Data.tsx";
 import {
   filledSecondaryBtn,
@@ -585,19 +587,30 @@ type MenuAction =
   | "stop"
   | "restart"
   | "log"
+  | "publish"
+  | "unpublish"
+  | "copyPublicLink"
   | "archive"
   | "unarchive"
   | "delete";
 
 /** The actions a manager's ⋯ menu offers for an app in this state. */
 export function appMenuActions(
-  app: Pick<AppListWire, "state" | "archived">,
+  app: Pick<AppListWire, "state" | "archived" | "public" | "url"> & {
+    sandboxed?: true;
+  },
+  isOfficeOwner = false,
 ): MenuAction[] {
   const actions: MenuAction[] = [];
   for (const verb of ["start", "stop", "restart"] as const) {
     if (!verbInert(verb, app.state)) actions.push(verb);
   }
   actions.push("log");
+  // Only a running app can move into its sandbox. A private app that is still
+  // in its sandbox gets the way out again.
+  if (app.public === true || app.sandboxed === true) actions.push("unpublish");
+  else if (isOfficeOwner && app.state === "running") actions.push("publish");
+  if (app.public === true && app.url) actions.push("copyPublicLink");
   const section = appSection(app);
   // The server archives only an app it can prove is not running, and says
   // why when it cannot.
@@ -869,7 +882,8 @@ function pageError(err: unknown, key: ErrorKey): PageError {
     : { kind: "key", key };
 }
 
-type AppVerb = "start" | "stop" | "restart" | "archive" | "unarchive";
+type AppVerb =
+  "start" | "stop" | "restart" | "archive" | "unarchive" | "unpublish";
 
 const ACTION_FAILED: Record<AppVerb, ErrorKey> = {
   start: "apps.actionFailed.start",
@@ -877,6 +891,7 @@ const ACTION_FAILED: Record<AppVerb, ErrorKey> = {
   restart: "apps.actionFailed.restart",
   archive: "apps.actionFailed.archive",
   unarchive: "apps.actionFailed.unarchive",
+  unpublish: "apps.actionFailed.unpublish",
 };
 
 // Where a deleted app's data directory ends up: the registry moves it under
@@ -914,6 +929,10 @@ export function AppsView({
   const [error, setError] = useState<PageError | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<AppWire | null>(null);
+  // The app whose warning is open, before it becomes public. The error stays
+  // in the dialog: the page's own line goes with the next poll.
+  const [confirmPublic, setConfirmPublic] = useState<AppWire | null>(null);
+  const [publicError, setPublicError] = useState<PageError | null>(null);
   // The install steps of an installed office's window (Nil, 2026-10-30).
   const [installSheet, setInstallSheet] = useState<{
     name: string;
@@ -1029,6 +1048,29 @@ export function AppsView({
     }
   }
 
+  async function doPublish(app: AppWire) {
+    setBusy(`${app.name}:publish`);
+    setPublicError(null);
+    try {
+      const wire = await apiFetch<AppWire>(
+        "POST",
+        `/api/apps/${encodeURIComponent(app.name)}/publish`,
+        { createdAt: app.createdAt },
+      );
+      dispatch({ type: "app_upserted", app: { ...wire, canManage: true } });
+      setConfirmPublic(null);
+    } catch (err) {
+      setPublicError(pageError(err, "apps.actionFailed.publish"));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function copyPublicLink(url: string) {
+    if (!(await writeClipboardText(url)))
+      setError({ kind: "key", key: "apps.actionFailed.copyPublicLink" });
+  }
+
   async function doDelete(app: AppWire) {
     setBusy(`${app.name}:delete`);
     setError(null);
@@ -1074,12 +1116,18 @@ export function AppsView({
     }
   }
 
+  // The move takes many seconds; the dialog stays until the answer.
+  const publishing =
+    confirmPublic !== null && busy === `${confirmPublic.name}:publish`;
   useEffect(() => {
     function handleKey(e: KeyboardEvent) {
       if (e.key !== "Escape") return;
       if (confirmDelete) {
         e.stopPropagation();
         setConfirmDelete(null);
+      } else if (confirmPublic) {
+        e.stopPropagation();
+        if (!publishing) setConfirmPublic(null);
       } else if (openLogs) {
         e.stopPropagation();
         closeLogs();
@@ -1087,7 +1135,7 @@ export function AppsView({
     }
     window.addEventListener("keydown", handleKey, true);
     return () => window.removeEventListener("keydown", handleKey, true);
-  }, [confirmDelete, openLogs]);
+  }, [confirmDelete, confirmPublic, publishing, openLogs]);
 
   const sorted = [...apps].sort((a, b) => a.name.localeCompare(b.name));
   const shown = filterApps(sorted, onlyMine, selfUserId).filter((app) =>
@@ -1146,7 +1194,9 @@ export function AppsView({
     const installInPlace = installHref !== null && readInstallEnv().standalone;
     const actions: MenuAction[] = [
       ...(installHref ? (["install"] as const) : []),
-      ...(app.canManage === true ? appMenuActions(app) : []),
+      ...(app.canManage === true
+        ? appMenuActions(app, sessionContext?.role === "owner")
+        : []),
     ];
     const creatorAgentId = resolveCreatorAgentId(app, agents);
     const creatorName = creatorAgentId
@@ -1211,6 +1261,23 @@ export function AppsView({
             >
               {app.name}
             </a>
+            {app.public === true && (
+              <span
+                data-app-public=""
+                style={{
+                  flexShrink: 0,
+                  padding: "1px 6px",
+                  borderRadius: 4,
+                  border: "1px solid var(--orange-text)",
+                  color: "var(--orange-text)",
+                  fontSize: 10,
+                  fontWeight: 600,
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {t("apps.public.mark")}
+              </span>
+            )}
             {stateShown && (
               <span
                 style={{
@@ -1341,6 +1408,11 @@ export function AppsView({
               if (app.canManage !== true) return;
               if (action === "log") void showLogs(app);
               else if (action === "delete") setConfirmDelete(app);
+              else if (action === "publish") {
+                setPublicError(null);
+                setConfirmPublic(app);
+              } else if (action === "copyPublicLink")
+                void copyPublicLink(app.url ?? "");
               else void act(app.name, action);
             }}
           />
@@ -1767,6 +1839,96 @@ export function AppsView({
         </div>
       )}
 
+      {confirmPublic && (
+        <div
+          onClick={() => !publishing && setConfirmPublic(null)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(0,0,0,0.5)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 16,
+            zIndex: 1000,
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="app-public-title"
+            data-app-public-dialog=""
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: "var(--bg-surface-solid)",
+              border: "1px solid var(--border)",
+              borderRadius: 10,
+              padding: 18,
+              maxWidth: 480,
+              width: "100%",
+              maxHeight: "100%",
+              overflowY: "auto",
+              boxSizing: "border-box",
+              fontSize: 13,
+              lineHeight: 1.5,
+            }}
+          >
+            <div
+              id="app-public-title"
+              style={{ fontSize: 15, fontWeight: 700 }}
+            >
+              {rich("apps.public.title", {
+                name: <Data>{confirmPublic.name}</Data>,
+              })}
+            </div>
+            <AppPublicWarning />
+            {publicError && (
+              <div
+                role="alert"
+                style={{ marginTop: 12, color: "var(--red-text)" }}
+              >
+                {errorText(publicError)}
+              </div>
+            )}
+            {publishing && (
+              <div
+                role="status"
+                data-app-public-moving=""
+                style={{ marginTop: 12, color: "var(--text-muted)" }}
+              >
+                {t("apps.public.moving")}
+              </div>
+            )}
+            <div
+              style={{
+                marginTop: 16,
+                display: "flex",
+                gap: 8,
+                justifyContent: "flex-end",
+              }}
+            >
+              <button
+                type="button"
+                disabled={publishing}
+                onClick={() => setConfirmPublic(null)}
+                style={{ ...filledSecondaryBtn, fontFamily: "inherit" }}
+              >
+                {t("common.cancel")}
+              </button>
+              <button
+                type="button"
+                data-app-public-confirm=""
+                disabled={busy !== null}
+                onClick={() => void doPublish(confirmPublic)}
+                style={{ ...filledDangerBtn, fontFamily: "inherit" }}
+              >
+                {t("apps.public.confirm")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {installSheet && (
         <div
           onClick={() => setInstallSheet(null)}
@@ -1845,6 +2007,9 @@ const MENU_LABELS: Record<
   log: "apps.menu.log",
   archive: "apps.menu.archive",
   unarchive: "apps.menu.unarchive",
+  publish: "apps.menu.publish",
+  unpublish: "apps.menu.unpublish",
+  copyPublicLink: "apps.menu.copyPublicLink",
   delete: "apps.menu.delete",
 };
 

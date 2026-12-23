@@ -127,9 +127,9 @@ storage. The office session cookie is host-only and never reaches either.
 
 Access is the existing office login through the same handshake. Logged into
 isomux on your phone, apps just work; no per-app password, no tailnet
-requirement, no anonymous access. That is also the honest limit of the privacy
-question: apps are private to the office members who can already see the agent's
-room, and there is no public-app story in this direction.
+requirement. That is also the honest limit of the privacy question: apps are
+private to the office members who can already see the agent's room, except an app
+that an office owner made public ("Public apps" below).
 
 **Second contradiction with `port-proxy-design.md`**: it forbids recycling
 hostnames, because origin state can survive deletion. Nil accepted that state as
@@ -332,7 +332,7 @@ the cost guard, 4000 characters per message.
 
 ### Isolated apps (`server/app-isolation.ts`, `server/app-sandbox/`)
 
-Task 042646ce: the container for public apps. `AppRecord.isolated` is set only by `setAppIsolated`; the switch that uses it is task 505d8d4f. The app stays the same systemd user unit, but `ExecStart` is the runner (`app-sandbox/run.ts`), which gets its settings as one JSON argument (`spec.ts`).
+The container for public apps (task 042646ce). `AppRecord.isolated` is set only by `setAppIsolated`, which only the switch of public apps calls. The app stays the same systemd user unit, but `ExecStart` is the runner (`app-sandbox/run.ts`), which gets its settings as one JSON argument (`spec.ts`).
 
 Why bubblewrap: the installer sets it up already, and it needs no root at a switch. Docker's group is as strong as root, and a user per app needs root for each app.
 
@@ -355,6 +355,17 @@ The network's owner is asked of the kernel (`NS_GET_USERNS`): bubblewrap makes t
 **Refused:** a container office, an owner with their own OS user, a missing program, bubblewrap before 0.8, a folder that is not strictly below home or that holds another app's or agent's folder, and a server where the live probe (`run.ts --probe`) gets through.
 
 **What an isolated app cannot do:** write to its own folder, message its agent, page or open asks, reach a private network or another app's port, use programs from the home folder (nvm's node) or packages from a parent folder, read `.git`, open a terminal device, or run a browser's own sandbox.
+
+### Public apps (`server/app-public.ts`, `server/stranger-limits.ts`)
+
+Task 505d8d4f. An office owner makes an app public from the Apps page or an `app-public` ask. Two records: `public` opens the door, `isolated` is the sandbox.
+
+- **The door** answers `open`, `down` or `closed` for each request that the app-host gate refused. It reads the record each time and asks systemd at most each 1.5 s (`DOOR_PROOF_MS`). That is safe because only an off takes an app out of its sandbox, and it closes the door first. Only a stored `true` counts as public, the reverse of `isolated`: damage closes.
+- **On:** sandbox first, then everything is read again in one synchronous turn, then `public: true`. The name can belong to a new registration after the wait, so its key is compared.
+- **Off:** a mark in memory, strangers cut, `public: false`, then the move out. The mark holds the door shut when the write fails, and then the app stays in its sandbox, because a record that says public must not leave it. An off during an on wins: the on sees the count and moves the app out itself. No check may refuse an off, also on a server that cannot run apps.
+- **`stranger` is an explicit flag** in both relays, never "no member": a screenshot capture and the office's own requests have none either. A stranger's request registers with `watchStrangers` in the same turn as the door's yes. A stranger's socket asks the door again at each recheck.
+- **The office's frame** (`Sec-Fetch-Dest: iframe`, not same-origin) still gets the sign-in answer, or a member whose app session ended would go on as a stranger.
+- **No limit per visitor:** behind an undeclared proxy each visitor has the proxy's address.
 
 ### Visibility, as shipped (`server/app-visibility.ts`)
 

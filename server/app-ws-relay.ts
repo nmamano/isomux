@@ -38,8 +38,10 @@ import {
   appRegistrationGeneration,
 } from "./app-registry.ts";
 import type { AppRegistry } from "./app-registry.ts";
+import type { PublicDoor } from "./app-public.ts";
 import {
   buildUpstreamHeaders,
+  type AppMember,
   proveAppPortOwner,
   proveAppRunning,
   readProxySecret,
@@ -67,7 +69,12 @@ import {
   type UpstreamCloseEvent,
 } from "./app-ws-upstream.ts";
 import { isTransmittableCloseCode, truncateCloseReason } from "./ws-frames.ts";
-import { appRegistrationKey, watchAppRetirement } from "./app-lifecycle.ts";
+import {
+  appRegistrationKey,
+  watchAppRetirement,
+  watchStrangers,
+} from "./app-lifecycle.ts";
+import { logRelayFailure, takeStrangerPlace } from "./stranger-limits.ts";
 
 // The socket caps: 64 concurrent relayed sockets
 // office-wide, 32 for any one app. Their own pool, deliberately separate from
@@ -255,6 +262,9 @@ export interface AppWsRelayContext {
   // silently replaced by a guess.
   upgrade: (req: Request, data: AppRelayWsData, headers?: Headers) => boolean;
   registry?: AppRegistry;
+  // Present for a person who is not signed in, let in by the door of a public
+  // app (app-public.ts). The recheck asks it again.
+  stranger?: { door: (app: AppRecord) => PublicDoor };
   canAccess: (app: AppRecord, userId: string) => boolean;
   // The member's display name, or null when the user record is gone.
   memberName: (userId: string) => string | null;
@@ -385,18 +395,14 @@ export class AppWsRelay {
     private readonly upstream: AppUpstream,
     private readonly permit: SocketPermit,
     private readonly session: {
-      // Held for the life of the socket so the revalidation timer can ask the
-      // same question the gate asked. The browser holds this value too, and the
-      // office already holds its hash; nothing new is exposed by keeping it.
-      token: string | null;
+      // Whether the person behind the socket may still use the app: the
+      // question the gate asked, asked again by the revalidation timer.
+      allowed: (app: AppRecord) => boolean;
       label: string;
       hostGen: number;
       registrationGen: number;
       createdAt: number;
       registry: AppRegistry;
-      canAccess: (app: AppRecord, userId: string) => boolean;
-      userId: string;
-      officeSessionHash: string;
     },
     private readonly bufferMaxBytes: number,
     private readonly recheckMs: number,
@@ -631,7 +637,8 @@ export class AppWsRelay {
 
   // Is this socket still allowed to exist? Asked of the same two authorities the
   // handshake asked: the app session (which fails the moment the office session
-  // behind it is revoked, expires, or its user is deleted) and the registry
+  // behind it is revoked, expires, or its user is deleted; for a stranger, the
+  // public app's door) and the registry
   // (which fails when the app is deleted or its name re-registered into a new
   // generation). Fail-closed on a registry that cannot be read.
   recheck(): void {
@@ -652,20 +659,10 @@ export class AppWsRelay {
       console.error("[app-ws-relay] registry unreadable; closing socket:", err);
       liveApp = null;
     }
-    const stillSignedIn = validateAppSession(this.session.token, {
-      label: this.session.label,
-      hostGen: this.session.hostGen,
-      registrationGen: this.session.registrationGen,
-      createdAt: this.session.createdAt,
-    });
-    const stillAllowed =
-      liveApp !== null &&
-      stillSignedIn !== null &&
-      this.session.canAccess(liveApp, stillSignedIn.userId);
-    if (stillAllowed) return;
+    if (liveApp !== null && this.session.allowed(liveApp)) return;
     this.finish(
       fault(CLOSE_REVOKED, "session ended"),
-      liveApp ? "app session is no longer valid" : "app is gone",
+      liveApp ? "no longer allowed to use the app" : "app is gone",
     );
   }
 
@@ -752,6 +749,43 @@ function endingFor(event: UpstreamCloseEvent): BrowserEnding {
   };
 }
 
+// The signed-in member behind an upgrade, or the refusal.
+function memberOfUpgrade(
+  req: Request,
+  ctx: AppWsRelayContext,
+):
+  | {
+      member: AppMember;
+      relayKey: string;
+      allowed: (app: AppRecord) => boolean;
+    }
+  | Response {
+  const rawCookie = readAppCookie(req);
+  const binding = {
+    label: ctx.app.hostLabel,
+    hostGen: ctx.app.hostGen,
+    registrationGen: appRegistrationGeneration(ctx.app),
+    createdAt: ctx.app.createdAt,
+  };
+  const authenticated = validateAppSession(rawCookie, binding);
+  if (authenticated === null || !ctx.canAccess(ctx.app, authenticated.userId))
+    return neutral(401, AUTH_REQUIRED_BODY);
+  // The member is fixed for the socket's life; the revalidation timer closes
+  // it on lost access. No name, no relay, as in the HTTP gate.
+  const name = ctx.memberName(authenticated.userId);
+  if (name === null) return neutral(401, AUTH_REQUIRED_BODY);
+  return {
+    member: { id: authenticated.userId, name },
+    relayKey: `${authenticated.userId}:${authenticated.officeSessionHash}`,
+    // The raw cookie is held for the life of the socket. The browser holds it
+    // too, and the office already holds its hash; nothing new is exposed.
+    allowed: (app) => {
+      const still = validateAppSession(rawCookie, binding);
+      return still !== null && ctx.canAccess(app, still.userId);
+    },
+  };
+}
+
 // An upgrade on an app host. Returns a Response for every refusal, and
 // `undefined` exactly when the socket was handed to the runtime - which is what
 // Bun's fetch handler wants back from an upgraded request.
@@ -767,24 +801,17 @@ export async function relayWsToApp(
   // 1. Auth has already happened: the arm runs appHostWsAuthGate ahead of this,
   // in the same position the HTTP path runs its gate, and nothing reaches here
   // without a live app session. The cookie is read again for one reason - the
-  // revalidation timer has to ask the same question every thirty seconds.
-  const rawCookie = readAppCookie(req);
-  const authenticated = validateAppSession(rawCookie, {
-    label: ctx.app.hostLabel,
-    hostGen: ctx.app.hostGen,
-    registrationGen: appRegistrationGeneration(ctx.app),
-    createdAt: ctx.app.createdAt,
-  });
-  if (authenticated === null) {
-    return neutral(401, AUTH_REQUIRED_BODY);
-  }
-  if (!ctx.canAccess(ctx.app, authenticated.userId)) {
-    return neutral(401, AUTH_REQUIRED_BODY);
-  }
-  // The member is fixed for the socket's life; the revalidation timer closes
-  // it on lost access. No name, no relay, as in the HTTP gate.
-  const memberName = ctx.memberName(authenticated.userId);
-  if (memberName === null) return neutral(401, AUTH_REQUIRED_BODY);
+  // revalidation timer has to ask the same question every thirty seconds. A
+  // stranger has no session: the door let them in, and is asked again instead.
+  const { stranger } = ctx;
+  const caller = stranger
+    ? {
+        member: null,
+        relayKey: "stranger",
+        allowed: (app: AppRecord) => stranger.door(app) === "open",
+      }
+    : memberOfUpgrade(req, ctx);
+  if (caller instanceof Response) return caller;
 
   // 2. Origin. Cheap, and it fails a cross-origin attempt before the app hears
   // about it at all.
@@ -801,44 +828,69 @@ export async function relayWsToApp(
 
   let relay: AppWsRelay | null = null;
   const retirement = new AbortController();
-  const stopWatchingRetirement = watchAppRetirement(ctx.app, () => {
+  const cutOff = (reason: string): void => {
     retirement.abort();
-    relay?.finish(
-      fault(CLOSE_REVOKED, "app registration retired"),
-      "app registration retired",
-    );
-  });
+    relay?.finish(fault(CLOSE_REVOKED, reason), reason);
+  };
+  const stopWatchingRetirement = watchAppRetirement(ctx.app, () =>
+    cutOff("app registration retired"),
+  );
+  let madePrivate = false;
+  const stopWatchingStrangers = stranger
+    ? watchStrangers(ctx.app, () => {
+        madePrivate = true;
+        cutOff("app is private");
+      })
+    : null;
+  const failedBy = { key: permitKey(ctx.app), stranger: !!stranger };
+  const stopWatching = (): void => {
+    stopWatchingRetirement();
+    stopWatchingStrangers?.();
+  };
 
   // 4. The app is running, proven the same way and in the same position as the
   // HTTP relay proves it - one helper, so the two cannot drift. No socket is
   // opened to a port whose app is not running, because that port is just a port.
   const running = proveAppRunning(ctx);
   if (!running.ok) {
-    stopWatchingRetirement();
+    stopWatching();
     return running.response;
   }
   // The app never gets a socket without its proxy secret.
   const proxySecret = readProxySecret(ctx);
   if (!proxySecret.ok) {
-    stopWatchingRetirement();
+    stopWatching();
     return proxySecret.response;
   }
   // Nor a socket of another OS user on its port.
   const portOwner = proveAppPortOwner(ctx);
   if (!portOwner.ok) {
-    stopWatchingRetirement();
+    stopWatching();
     return portOwner.response;
   }
 
   // 5. A permit from the WebSocket pool, taken in this synchronous turn.
-  const permit = acquireSocketPermit(permitKey(ctx.app), {
-    perApp: ctx.maxPerApp ?? APP_WS_MAX_SOCKETS_PER_APP,
-    total: ctx.maxTotal ?? APP_WS_MAX_SOCKETS_TOTAL,
-  });
-  if (permit === null) {
-    stopWatchingRetirement();
+  // A stranger's socket also takes one of the strangers' places, and holds
+  // both as long as it lives.
+  const place = stranger ? takeStrangerPlace("ws", permitKey(ctx.app)) : null;
+  const socket =
+    stranger && place === null
+      ? null
+      : acquireSocketPermit(permitKey(ctx.app), {
+          perApp: ctx.maxPerApp ?? APP_WS_MAX_SOCKETS_PER_APP,
+          total: ctx.maxTotal ?? APP_WS_MAX_SOCKETS_TOTAL,
+        });
+  if (socket === null) {
+    place?.release();
+    stopWatching();
     return neutral(429, APP_BUSY_BODY);
   }
+  const permit: SocketPermit = {
+    release() {
+      socket.release();
+      place?.release();
+    },
+  };
 
   // 6. Dial the app. Everything below is `await`ed, which is exactly why the
   // permit is already held: the slot is occupied from the moment the dial starts
@@ -856,7 +908,7 @@ export async function relayWsToApp(
     req,
     ctx.host,
     peerAddress(ctx),
-    { id: authenticated.userId, name: memberName },
+    caller.member,
     proxySecret.secret,
   )) {
     headers[name] = value;
@@ -907,11 +959,13 @@ export async function relayWsToApp(
     },
   });
   if (!dial.ok) {
-    console.error(
-      `[app-ws-relay] ${ctx.app.hostLabel}: upstream dial failed (${dial.failure}): ${dial.detail}`,
-    );
+    if (!madePrivate)
+      logRelayFailure(
+        failedBy,
+        `[app-ws-relay] ${ctx.app.hostLabel}: upstream dial failed (${dial.failure}): ${dial.detail}`,
+      );
     permit.release();
-    stopWatchingRetirement();
+    stopWatching();
     // One answer for every way an app can fail to be reached - refused the
     // connection, took too long, answered a page instead of an upgrade, got the
     // handshake wrong. The caller cannot act differently on the difference, and
@@ -932,7 +986,7 @@ export async function relayWsToApp(
   if (retirement.signal.aborted) {
     dial.connection.terminate("app registration retired");
     permit.release();
-    stopWatchingRetirement();
+    stopWatching();
     return neutral(502, APP_UNREACHABLE_BODY);
   }
 
@@ -956,30 +1010,27 @@ export async function relayWsToApp(
     // finalizer, because no relay object exists yet to own it.
     dial.connection.terminate("no subprotocol agreed");
     permit.release();
-    stopWatchingRetirement();
+    stopWatching();
     return neutral(502, APP_WS_PROTOCOL_MISMATCH_BODY);
   }
 
-  const relayKey = `${appRegistrationKey(ctx.app)}:${authenticated.userId}:${authenticated.officeSessionHash}`;
+  const relayKey = `${appRegistrationKey(ctx.app)}:${caller.relayKey}`;
   relay = new AppWsRelay(
     dial.connection,
     permit,
     {
-      token: rawCookie,
+      allowed: caller.allowed,
       label: ctx.app.hostLabel,
       hostGen: ctx.app.hostGen,
       registrationGen: appRegistrationGeneration(ctx.app),
       createdAt: ctx.app.createdAt,
       registry: ctx.registry ?? productionRegistry,
-      canAccess: ctx.canAccess,
-      userId: authenticated.userId,
-      officeSessionHash: authenticated.officeSessionHash,
     },
     bufferMaxBytes,
     ctx.recheckMs ?? APP_WS_SESSION_RECHECK_MS,
     () => {
       if (relay) untrackRelay(relayKey, relay);
-      stopWatchingRetirement();
+      stopWatching();
     },
   );
   trackRelay(relayKey, relay);
@@ -1037,7 +1088,11 @@ export async function relayWsToApp(
     // An exceptional runtime seam is the one path where a permit and a live
     // upstream socket could leak silently, so it is handled exactly like a
     // refusal rather than propagated.
-    console.error(`[app-ws-relay] ${ctx.app.hostLabel}: upgrade threw:`, err);
+    logRelayFailure(
+      failedBy,
+      `[app-ws-relay] ${ctx.app.hostLabel}: upgrade threw:`,
+      err,
+    );
     relay.upgradeRejected();
     relay.finish(
       goingAway("office closed the socket"),

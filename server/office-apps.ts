@@ -33,6 +33,8 @@ import {
   type SetIsolatedResult,
 } from "./app-isolation.ts";
 import { officeIsolationHost } from "./app-isolation-host.ts";
+import { createAppPublic, type AppPublic } from "./app-public.ts";
+import { appRegistrationKey, closeStrangers } from "./app-lifecycle.ts";
 import {
   reconcileAppLaunchers,
   restartFailedApps,
@@ -244,9 +246,8 @@ export function isolatedAppRefusal(app: AppRecord): string | null {
   return host ? isolationPrecheck(app, host) : NOT_STARTED;
 }
 
-// Moves an app into its sandbox, or out of it. Task 505d8d4f's switch for
-// public apps calls it, and opens the app to strangers only while
-// appSupervisor.isolationActive(name) says yes.
+// Moves an app into its sandbox, or out of it. Only the switch of public apps
+// (publicApps) calls it.
 export async function switchAppIsolation(
   name: string,
   on: boolean,
@@ -268,6 +269,69 @@ export async function switchAppIsolation(
   );
   appProcessStarted(name);
   return result;
+}
+
+// Apps that anyone can open without signing in: the switch, and the door that
+// the app hosts ask.
+const makePublicApps = () =>
+  createAppPublic({
+    registry: appRegistry,
+    registrationKey: appRegistrationKey,
+    publicUrl: (app) => appPublicUrl(app.hostLabel, appHostDomain()),
+    running: (name) =>
+      appSupervisor.states([name]).get(name)?.state === "running",
+    isolationActive: (name) => appSupervisor.isolationActive(name),
+    changing: isolationChanging,
+    switchIsolation: switchAppIsolation,
+    closeStrangers,
+    now: () => Date.now(),
+  });
+export let publicApps = makePublicApps();
+
+// The next office of a test process has its own apps under the same names.
+export function _testResetPublicApps(): void {
+  publicApps = makePublicApps();
+}
+
+// The switch as the routes run it. `published`: an app became public, so an
+// ask for it may be done.
+export function publicAppsRoutes(
+  published: () => void,
+): Pick<AppPublic, "publish" | "unpublish"> {
+  return {
+    publish: async (name, createdAt) => {
+      const result = await publicApps.publish(name, createdAt);
+      if (result.ok) published();
+      return result;
+    },
+    unpublish: (name, closed) => publicApps.unpublish(name, closed),
+  };
+}
+
+// Why the app could not be made public now, by the checks that take no time.
+export function appPublicRefusal(
+  app: AppRecord,
+): { code: string; message: string } | null {
+  const refused = publicApps.refusal(app);
+  if (refused)
+    return { code: refused.code ?? "not_found", message: refused.error };
+  const noSandbox = isolatedAppRefusal({ ...app, isolated: true });
+  return noSandbox === null
+    ? null
+    : { code: "sandbox_failed", message: noSandbox };
+}
+
+// The names of a member's public apps.
+export function publicAppsOf(userId: string): string[] {
+  try {
+    return appRegistry
+      .list()
+      .filter((app) => app.public === true && app.userId === userId)
+      .map((app) => app.name);
+  } catch (err) {
+    console.error("[app-public] could not read the apps:", err);
+    return [];
+  }
 }
 
 // Not while the app moves into or out of its sandbox: the owner decides which
