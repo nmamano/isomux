@@ -244,6 +244,7 @@ async function run(cmd: string[], extra: Record<string, string>, ms: number) {
     stdout: "pipe",
     stderr: "pipe",
   });
+  const started = Date.now();
   const timer = setTimeout(() => child.kill(), ms);
   const [out, err] = await Promise.all([
     new Response(child.stdout).text(),
@@ -251,7 +252,9 @@ async function run(cmd: string[], extra: Record<string, string>, ms: number) {
   ]);
   await child.exited;
   clearTimeout(timer);
-  return out + err;
+  // A tool that ends without a word must still say how it ended.
+  const end = child.signalCode ?? `exit ${child.exitCode}`;
+  return `${out}${err}\n[${end} after ${Date.now() - started} ms]`;
 }
 
 function header(seen: { headers: [string, string][] }, name: string) {
