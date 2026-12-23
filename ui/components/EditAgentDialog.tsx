@@ -5,8 +5,11 @@ import {
   useId,
   useRef,
   useState,
+  type Dispatch,
   type MutableRefObject,
   type ReactNode,
+  type RefObject,
+  type SetStateAction,
 } from "react";
 import {
   AUTO_HANDOFF_DEFAULT_TOKENS,
@@ -440,7 +443,6 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
     agents,
     rooms,
     sessionContext,
-    killedAgents,
     unavailableEngines,
     users,
   } = useAppState();
@@ -512,9 +514,6 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
   // Name field stays in view (task 4098131b).
   const [templateListOpen, setTemplateListOpen] = useState(false);
   const templatePickerRef = useRef<HTMLDivElement>(null);
-  const chosenTemplate =
-    AGENT_TEMPLATES.find((template) => template.key === selectedTemplateKey) ??
-    null;
   const templateTriggerRef = useRef<HTMLButtonElement>(null);
   // Agent memory (edit mode only) - edited via the unified /api/memory verbs
   // (load + version-guarded save), saved separately from the agent PATCH.
@@ -587,12 +586,6 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
       ? "office"
       : spawnStop;
   const [access, setAccess] = useState<AgentAccess>(savedAccess);
-  // Below Standard a Codex model that is not proven cannot be picked
-  // (engineRunsAccess).
-  const codexModelBlocked = (model: string) =>
-    isCodex &&
-    belowStandard(access) &&
-    !CODEX_BELOW_STANDARD_MODELS.includes(model);
   const privileged = access === "privileged";
   // The stop alone: it sets the agent's token limits.
   const accessChanged = access !== savedAccess;
@@ -1449,361 +1442,6 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
     }
   }
 
-  const engineSettingsBlock = (
-    <div className="agent-engine-settings agent-settings-fields">
-      <div>
-        <label style={{ ...labelStyle, marginTop: 12 }}>
-          {t("common.field.model")}
-        </label>
-        {(() => {
-          // Codex model options come from the server (auth-aware via
-          // model/list). On fetch failure OR an empty list we fall back to the
-          // hardcoded CODEX_MODELS list so the dialog is still usable (an empty
-          // fetched list would otherwise render a zero-option select). Claude
-          // uses the static MODEL_FAMILIES list either way.
-          const backendFetched =
-            usesBackendModels && backendModels && backendModels.length > 0;
-          const backendVisible = backendFetched
-            ? backendModels.filter((m) => !m.hidden)
-            : null;
-          const pickerModels = backendVisible
-            ? partitionBackendModelsForPicker(backendVisible, isOpenCode)
-            : null;
-          // Pin the stored model as an extra option whenever the rendered
-          // list (the fetched list OR the CODEX_MODELS fallback) lacks it, so
-          // editing never silently drops a value not offered on this login.
-          const renderedModelIds = backendVisible
-            ? backendVisible.map((m) => m.id)
-            : CODEX_MODELS.map((m) => m.value);
-          const storedNotInList =
-            !isSpawn &&
-            usesBackendModels &&
-            !renderedModelIds.includes(modelFamily);
-          return (
-            <>
-              <DialogSelect
-                {...noTranslate()}
-                value={modelFamily}
-                onChange={(e) => {
-                  cancelPendingTemplateModelResolution();
-                  const next = e.target.value;
-                  setModelFamily(next);
-                  if (!isCodex)
-                    setPermissionMode(
-                      claudePermissionModeFor(next, permissionMode, limited),
-                    );
-                  if (
-                    !isCodex &&
-                    !claudeFamilySupportsMaxEffort(next, limited) &&
-                    effort === "max"
-                  )
-                    // Same coercion target the server's validateEffort uses
-                    // for an invalid Claude "max".
-                    setEffort(DEFAULT_EFFORT);
-                  // Dynamic backends keep only an effort the selected
-                  // model lists (the server's rule for a model change).
-                  if ((isCodex || isOpenCode) && backendVisible) {
-                    const picked = backendVisible.find((m) => m.id === next);
-                    if (picked) {
-                      const nextEffort = selectSupportedEffort(
-                        effort,
-                        picked.supportedEfforts,
-                        picked.defaultEffort,
-                      );
-                      if (nextEffort && nextEffort !== effort)
-                        setEffort(nextEffort);
-                    }
-                  }
-                }}
-                style={{
-                  ...inputStyle,
-                  cursor: modelSelectCursor(usesBackendModels, modelsLoading),
-                }}
-                disabled={usesBackendModels && modelsLoading}
-              >
-                {usesBackendModels ? (
-                  <>
-                    {/* OpenCode picker order: Free, then
-                                Pay-as-you-go, then Subscription. */}
-                    {pickerModels && pickerModels.free.length > 0 && (
-                      <optgroup label={t("dialogs.agent.modelTier.free")}>
-                        {pickerModels.free.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.label}
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                    {pickerModels ? (
-                      isOpenCode ? (
-                        <>
-                          {pickerModels.available.length > 0 && (
-                            <optgroup label={t("dialogs.agent.modelTier.payg")}>
-                              {pickerModels.available.map((m) => (
-                                <option key={m.id} value={m.id}>
-                                  {m.label}
-                                </option>
-                              ))}
-                            </optgroup>
-                          )}
-                          {pickerModels.subscription.length > 0 && (
-                            <optgroup
-                              label={t("dialogs.agent.modelTier.subscription")}
-                            >
-                              {pickerModels.subscription.map((m) => (
-                                <option key={m.id} value={m.id}>
-                                  {m.label}
-                                </option>
-                              ))}
-                            </optgroup>
-                          )}
-                        </>
-                      ) : (
-                        pickerModels.available.map((m) => (
-                          <option
-                            key={m.id}
-                            value={m.id}
-                            disabled={codexModelBlocked(m.id)}
-                          >
-                            {m.label}
-                          </option>
-                        ))
-                      )
-                    ) : isCodex ? (
-                      CODEX_MODELS.map((m) => (
-                        <option
-                          key={m.value}
-                          value={m.value}
-                          disabled={codexModelBlocked(m.value)}
-                        >
-                          {m.label}
-                        </option>
-                      ))
-                    ) : null}
-                    {storedNotInList && (
-                      <option
-                        key={modelFamily}
-                        value={modelFamily}
-                        disabled={codexModelBlocked(modelFamily)}
-                      >
-                        {t("common.model.currentOption")}
-                      </option>
-                    )}
-                  </>
-                ) : (
-                  MODEL_FAMILIES.map((m) => (
-                    <option key={m.family} value={m.family}>
-                      {familyPickerLabel(m.family, claudeModels)}
-                    </option>
-                  ))
-                )}
-              </DialogSelect>
-              {/* Only claim the login lacks the model once the check
-                          has settled - while the list loads, the fallback
-                          list is wrong for backend-model logins and the
-                          message flashes on every open. */}
-              {!isSpawn &&
-                usesBackendModels &&
-                storedNotInList &&
-                !modelsLoading &&
-                (backendVisible !== null || modelsError !== null) && (
-                  <p
-                    style={{
-                      fontSize: 12,
-                      color: "var(--red-text)",
-                      margin: "3px 0 0",
-                    }}
-                  >
-                    {t("common.model.currentIs", {
-                      model: familyDisplayLabel(modelFamily),
-                    })}{" "}
-                    {modelsError
-                      ? t("common.model.checkFailed")
-                      : t("common.model.notOffered")}
-                  </p>
-                )}
-            </>
-          );
-        })()}
-        {codexChoiceBlocked && (
-          <CodexBelowStandardNote models={codexModelNames} error />
-        )}
-        {usesBackendModels && modelsLoading && (
-          <p
-            style={{
-              fontSize: 12,
-              fontWeight: 600,
-              color: "var(--orange-text)",
-              margin: "3px 0 0",
-            }}
-          >
-            {modelsStarting && isOpenCode
-              ? t("common.model.startingOpenCode")
-              : t("common.model.loading")}
-          </p>
-        )}
-        {usesBackendModels && modelsError && !modelsLoading && (
-          <p
-            style={{
-              fontSize: 12,
-              color: "var(--red-text)",
-              margin: "3px 0 0",
-            }}
-          >
-            {engineUnavailable
-              ? t("dialogs.agent.engineNeedsLinux")
-              : modelListErrorMessage(i18n, isOpenCode, modelsError)}
-          </p>
-        )}
-        {isOpenCode &&
-          !modelsLoading &&
-          !modelsError &&
-          backendModels?.filter((model) => !model.hidden).length === 0 && (
-            <p
-              style={{
-                fontSize: 12,
-                color: "var(--red-text)",
-                margin: "3px 0 0",
-              }}
-            >
-              {t("common.model.noneConnected")}
-            </p>
-          )}
-        {openCodeCatalogRejectsSelection && (
-          <p
-            style={{
-              fontSize: 12,
-              color: "var(--red-text)",
-              margin: "3px 0 0",
-            }}
-          >
-            {t("common.model.selectConnected")}
-          </p>
-        )}
-      </div>
-      {effortOptions.length > 0 && (
-        <div>
-          <label style={{ ...labelStyle, marginTop: 12 }}>
-            {t("common.field.effort")}
-          </label>
-          {/* The words come from the catalog (effortLabel), including for a
-              level the table does not carry, which renders as its own id. */}
-          <DialogSelect
-            value={effort}
-            onChange={(e) => {
-              cancelPendingTemplateModelResolution();
-              setEffort(e.target.value as EffortLevel);
-            }}
-            style={{
-              ...inputStyle,
-              cursor: "pointer",
-            }}
-          >
-            {effortOptions.map((opt) => (
-              <option key={opt.level} value={opt.level}>
-                {effortLabel(i18n, opt.level)}
-              </option>
-            ))}
-          </DialogSelect>
-        </div>
-      )}
-      <div>
-        <label style={{ ...labelStyle, marginTop: 12 }}>
-          {isCodex
-            ? t("common.field.approvalPolicy")
-            : t("common.field.permissionMode")}
-        </label>
-        <DialogSelect
-          value={permissionMode}
-          onChange={(e) => {
-            cancelPendingTemplateModelResolution();
-            setPermissionMode(e.target.value as AgentInfo["permissionMode"]);
-          }}
-          style={{
-            ...inputStyle,
-            cursor: "pointer",
-          }}
-        >
-          {isOpenCode ? (
-            <>
-              <option value="default">
-                {t("dialogs.agent.permission.ask")}
-              </option>
-              <option value="bypassPermissions">
-                {t("dialogs.agent.permission.bypassAll")}
-              </option>
-            </>
-          ) : isCodex ? (
-            <>
-              <option value="untrusted">
-                {t("dialogs.agent.permission.codexUntrusted")}
-              </option>
-              <option value="on-request">
-                {t("dialogs.agent.permission.codexOnRequest")}
-              </option>
-              <option value="never">{t("common.permission.codexNever")}</option>
-            </>
-          ) : (
-            <>
-              {claudeFamilySupportsAutoPermission(modelFamily, limited) && (
-                <option value="auto">
-                  {t("dialogs.agent.permission.claudeAuto")}
-                </option>
-              )}
-              <option value="default">
-                {t("dialogs.agent.permission.claudeDefault")}
-              </option>
-              <option value="acceptEdits">
-                {t("dialogs.agent.permission.claudeAcceptEdits")}
-              </option>
-              <option value="bypassPermissions">
-                {t("common.permission.claudeBypass")}
-              </option>
-            </>
-          )}
-        </DialogSelect>
-        {!isCodex && permissionMode === "bypassPermissions" && (
-          <p
-            style={{
-              ...dialogHint,
-              color: "var(--text-ghost)",
-              margin: "3px 0 0",
-            }}
-          >
-            {t("dialogs.agent.permission.bypassHint")}
-          </p>
-        )}
-      </div>
-      {isCodex && (
-        <div>
-          <label style={{ ...labelStyle, marginTop: 12 }}>
-            {t("common.field.sandbox")}
-          </label>
-          <DialogSelect
-            value={codexSandbox}
-            onChange={(e) =>
-              setCodexSandbox(e.target.value as CodexSandboxMode)
-            }
-            style={{
-              ...inputStyle,
-              cursor: "pointer",
-            }}
-          >
-            <option value="read-only">{t("common.sandbox.readOnly")}</option>
-            <option value="workspace-write">
-              {t("common.sandbox.workspaceWrite")}
-            </option>
-            <option value="danger-full-access">
-              {t("common.sandbox.dangerFullAccess")}
-            </option>
-          </DialogSelect>
-        </div>
-      )}
-    </div>
-  );
-
-  // Each room offers its front and, outside the lobby, its back room (tasks
-  // f0af4677, e2fb9fa0). The agent's own room offers the area it is not in.
   const moveTo = (targetRoomId: string, desk?: number | null) =>
     requestClose(() => {
       apiFetch("POST", `/api/agents/${agent!.id}/move`, {
@@ -1812,82 +1450,6 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
       } satisfies MoveAgentReq).catch(() => {});
       props.onClosePage?.();
     });
-  const moveButtonStyle = (
-    disabled: boolean,
-    side: "only" | "left" | "right",
-  ): React.CSSProperties => ({
-    padding: "5px 12px",
-    borderRadius:
-      side === "only" ? 6 : side === "left" ? "6px 0 0 6px" : "0 6px 6px 0",
-    border: "1px solid var(--border)",
-    marginLeft: side === "right" ? -1 : 0,
-    background: disabled ? "var(--bg-input)" : "var(--btn-surface)",
-    color: disabled ? "var(--text-hint)" : "var(--text-dim)",
-    fontSize: 12,
-    cursor: "pointer",
-    fontFamily: "var(--font-ui)",
-  });
-  const moveToRoomBlock = !isSpawn &&
-    (roomCount > 1 || hasBackRoom(rooms[agentRoomIndex])) && (
-      <>
-        <label style={{ ...labelStyle, marginTop: 14 }}>
-          {t("dialogs.agent.moveToRoom")}
-        </label>
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-          {rooms.map((target, i) => {
-            const own = target.id === agent!.roomId;
-            const lobby = target.type === "lobby";
-            const back = hasBackRoom(target);
-            if (own && !back) return null;
-            const inRoom = agents.filter(
-              (candidate) => candidate.roomId === target.id,
-            );
-            const taken = new Set(inRoom.map((a) => a.desk));
-            const freeDesk =
-              Array.from({ length: roomSlotCount(target) }, (_, d) => d).find(
-                (d) => !taken.has(d),
-              ) ?? null;
-            const backFull =
-              inRoom.filter((a) => isBackSeat(a.desk)).length >=
-              BACK_ROOM_SEATS;
-            const inBack = isBackSeat(agent!.desk);
-            const frontOff = freeDesk === null || (own && !inBack);
-            const backOff = backFull || (own && inBack);
-            const roomName =
-              target.name ?? t("common.roomFallback", { number: i + 1 });
-            const backLabel = t("dialogs.agent.moveToBackOf", {
-              room: roomName,
-            });
-            return (
-              <div key={target.id} style={{ display: "inline-flex" }}>
-                <button
-                  disabled={frontOff}
-                  // The lobby's one desk needs no number.
-                  onClick={() =>
-                    moveTo(target.id, lobby ? undefined : freeDesk)
-                  }
-                  style={moveButtonStyle(frontOff, back ? "left" : "only")}
-                >
-                  {roomName}
-                </button>
-                {back && (
-                  <button
-                    disabled={backOff}
-                    onClick={() => moveTo(target.id, null)}
-                    aria-label={backLabel}
-                    title={backLabel}
-                    style={moveButtonStyle(backOff, "right")}
-                  >
-                    {t("dialogs.agent.backRoom")}
-                  </button>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </>
-    );
-
   const memoryBlock = isSpawn ? (
     <div className="agent-memory-field">
       <label style={labelStyle}>{t("common.memory")}</label>
@@ -1987,7 +1549,33 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
           </p>
         )}
       </div>
-      {engineSettingsBlock}
+      <AgentModelSettings
+        isSpawn={isSpawn}
+        targetEngine={targetEngine}
+        modelFamily={modelFamily}
+        setModelFamily={setModelFamily}
+        effort={effort}
+        setEffort={setEffort}
+        permissionMode={permissionMode}
+        setPermissionMode={setPermissionMode}
+        codexSandbox={codexSandbox}
+        setCodexSandbox={setCodexSandbox}
+        limited={limited}
+        claudeModels={claudeModels}
+        access={access}
+        backendModels={backendModels}
+        modelsLoading={modelsLoading}
+        modelsStarting={modelsStarting}
+        modelsError={modelsError}
+        engineUnavailable={engineUnavailable}
+        codexChoiceBlocked={codexChoiceBlocked}
+        codexModelNames={codexModelNames}
+        openCodeCatalogRejectsSelection={openCodeCatalogRejectsSelection}
+        effortOptions={effortOptions}
+        cancelPendingTemplateModelResolution={
+          cancelPendingTemplateModelResolution
+        }
+      />
       {showAutoHandoff && (
         <div className="agent-auto-handoff-field">
           <label
@@ -2210,7 +1798,7 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
           ? rooms.find((room) => room.id === props.roomId)?.name
           : agentRoomName}
       </p>
-      {moveToRoomBlock}
+      {!isSpawn && <MoveToRoom agent={agent!} moveTo={moveTo} />}
     </div>
   );
   // Who controls the agent and what it may do.
@@ -2547,163 +2135,15 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
           </div>
 
           <div className="agent-dialog-grid">
-            <section className="agent-settings-group spawn-template-section">
-              <label id="spawn-template-label" style={labelStyle}>
-                {t("dialogs.agent.group.template")}
-              </label>
-              <div ref={templatePickerRef} style={{ position: "relative" }}>
-                <button
-                  ref={templateTriggerRef}
-                  type="button"
-                  data-profile-trigger
-                  aria-haspopup="listbox"
-                  aria-expanded={templateListOpen}
-                  aria-labelledby="spawn-template-label spawn-template-value"
-                  autoFocus={isSpawn}
-                  onClick={() => setTemplateListOpen((open) => !open)}
-                  style={{
-                    ...templateCardStyle(false, chosenTemplate?.group),
-                    width: "100%",
-                    // One height with or without an avatar.
-                    minHeight: 46,
-                    padding: "6px 10px",
-                  }}
-                >
-                  {chosenTemplate && (
-                    <span
-                      style={{ ...templateAvatarStyle, height: 32 }}
-                      aria-hidden="true"
-                    >
-                      <Character
-                        state="idle"
-                        outfit={chosenTemplate.outfit}
-                        portrait
-                        height={30}
-                      />
-                    </span>
-                  )}
-                  <span
-                    id="spawn-template-value"
-                    style={{
-                      ...templateCardTextStyle,
-                      flex: 1,
-                      flexDirection: "row",
-                      alignItems: "baseline",
-                      gap: 8,
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    <span style={templateCardTitleStyle}>
-                      {chosenTemplate
-                        ? t(chosenTemplate.labelKey)
-                        : t("dialogs.agent.blank")}
-                    </span>
-                    <span
-                      style={{
-                        ...templateCardDescriptionStyle,
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                      }}
-                    >
-                      {chosenTemplate
-                        ? t(chosenTemplate.descriptionKey)
-                        : t("dialogs.agent.blankHint")}
-                    </span>
-                  </span>
-                  <FilterChevron />
-                </button>
-                {templateListOpen && (
-                  <>
-                    {isMobile && (
-                      <div
-                        aria-hidden="true"
-                        onClick={closeTemplateList}
-                        style={templateSheetBackdropStyle}
-                      />
-                    )}
-                    <div
-                      data-profile-list
-                      role="listbox"
-                      aria-labelledby="spawn-template-label"
-                      style={
-                        isMobile ? templateSheetStyle : templatePopoverStyle
-                      }
-                    >
-                      <p style={{ ...dialogHint, margin: "0 0 8px" }}>
-                        {t("dialogs.agent.templateHint")}
-                      </p>
-                      <div
-                        style={{
-                          display: "grid",
-                          gridTemplateColumns: isMobile
-                            ? "minmax(0, 1fr)"
-                            : "repeat(auto-fill, minmax(260px, 1fr))",
-                          gap: 6,
-                        }}
-                      >
-                        <button
-                          type="button"
-                          data-profile-option
-                          role="option"
-                          aria-selected={selectedTemplateKey === null}
-                          onClick={() => pickTemplate(null)}
-                          style={{
-                            ...templateCardStyle(selectedTemplateKey === null),
-                            gridColumn: "1 / -1",
-                          }}
-                        >
-                          <span style={templateCardTextStyle}>
-                            <span style={templateCardTitleStyle}>
-                              {t("dialogs.agent.blank")}
-                            </span>
-                            <span style={templateCardDescriptionStyle}>
-                              {t("dialogs.agent.blankHint")}
-                            </span>
-                          </span>
-                        </button>
-                        {AGENT_TEMPLATES.map((template) => {
-                          const selected = selectedTemplateKey === template.key;
-                          return (
-                            <button
-                              key={template.key}
-                              type="button"
-                              data-profile-option
-                              role="option"
-                              aria-selected={selected}
-                              onClick={() => pickTemplate(template)}
-                              style={templateCardStyle(
-                                selected,
-                                template.group,
-                              )}
-                            >
-                              <span
-                                style={templateAvatarStyle}
-                                aria-hidden="true"
-                              >
-                                <Character
-                                  state="idle"
-                                  outfit={template.outfit}
-                                  portrait
-                                  height={44}
-                                />
-                              </span>
-                              <span style={templateCardTextStyle}>
-                                <span style={templateCardTitleStyle}>
-                                  {t(template.labelKey)}
-                                </span>
-                                <span style={templateCardDescriptionStyle}>
-                                  {t(template.descriptionKey)}
-                                </span>
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </>
-                )}
-              </div>
-            </section>
+            <TemplatePicker
+              pickerRef={templatePickerRef}
+              triggerRef={templateTriggerRef}
+              open={templateListOpen}
+              setOpen={setTemplateListOpen}
+              closeList={closeTemplateList}
+              selectedKey={selectedTemplateKey}
+              onPick={pickTemplate}
+            />
             {identitySection}
             {engineSection}
             {instructionsSection}
@@ -2711,88 +2151,11 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
             {looksSection}
           </div>
 
-          {killedAgents.length > 0 && (
-            <section
-              className="agent-settings-group agent-restore-section"
-              style={{
-                paddingTop: 16,
-                paddingBottom: 14,
-                borderTop: "1px solid var(--border)",
-              }}
-            >
-              <h4 className="agent-settings-group-title">
-                {t("dialogs.agent.group.restore")}
-              </h4>
-              <label style={labelStyle}>{t("dialogs.agent.revive")}</label>
-              {/* Grouped by room (AGENTS.md "UI rules"): one row per room,
-                  its name first, as the task assignee chips do. */}
-              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                {groupKilledAgentsByRoom(killedAgents, rooms).map((group) => (
-                  <div
-                    key={group.roomId}
-                    data-revive-group={group.roomId}
-                    style={{
-                      display: "flex",
-                      flexWrap: "wrap",
-                      alignItems: "center",
-                      gap: 6,
-                    }}
-                  >
-                    <span
-                      {...noTranslate()}
-                      style={{
-                        fontSize: 11,
-                        color: "var(--text-hint)",
-                        fontFamily: "var(--font-ui)",
-                        marginRight: 2,
-                      }}
-                    >
-                      {group.roomName}
-                    </span>
-                    {group.agents.map((killedAgent) => {
-                      const isThisReviving = reviving === killedAgent.id;
-                      return (
-                        <button
-                          key={killedAgent.id}
-                          {...noTranslate()}
-                          type="button"
-                          disabled={reviving !== null}
-                          title={killedAgent.topic ?? undefined}
-                          onClick={() => handleRevive(killedAgent)}
-                          style={{
-                            // A tint of the engine color, so the chip shows
-                            // against the dialog's own surface.
-                            background: `color-mix(in srgb, ${ENGINE_ACCENT[killedAgent.agentType]} 22%, transparent)`,
-                            border: `1.5px solid ${ENGINE_ACCENT[killedAgent.agentType]}`,
-                            borderRadius: 999,
-                            padding: "5px 10px",
-                            fontSize: 12,
-                            color: "var(--text-primary)",
-                            cursor: "pointer",
-                          }}
-                        >
-                          {isThisReviving
-                            ? t("dialogs.agent.reviving")
-                            : killedAgent.name}
-                        </button>
-                      );
-                    })}
-                  </div>
-                ))}
-              </div>
-              {reviveError && (
-                <p
-                  style={{
-                    margin: "8px 0 0",
-                    fontSize: 12,
-                    color: "var(--red-text)",
-                  }}
-                >
-                  {reviveError}
-                </p>
-              )}
-            </section>
-          )}
+          <RestoreAgents
+            reviving={reviving}
+            error={reviveError}
+            onRevive={handleRevive}
+          />
         </div>
         {/* Action footer. The discard prompt lives here rather than over the
             form so it sits next to the buttons that trigger it, and so it can't
@@ -2895,6 +2258,792 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
         </div>
       </div>
     </div>
+  );
+}
+
+// The model, effort, permission mode and sandbox of the selected engine. The
+// form holds every value: this draws them and reports a pick.
+function AgentModelSettings({
+  isSpawn,
+  targetEngine,
+  modelFamily,
+  setModelFamily,
+  effort,
+  setEffort,
+  permissionMode,
+  setPermissionMode,
+  codexSandbox,
+  setCodexSandbox,
+  limited,
+  claudeModels,
+  access,
+  backendModels,
+  modelsLoading,
+  modelsStarting,
+  modelsError,
+  engineUnavailable,
+  codexChoiceBlocked,
+  codexModelNames,
+  openCodeCatalogRejectsSelection,
+  effortOptions,
+  cancelPendingTemplateModelResolution,
+}: {
+  isSpawn: boolean;
+  targetEngine: AgentBackendType;
+  modelFamily: string;
+  setModelFamily: (modelFamily: string) => void;
+  effort: EffortLevel;
+  setEffort: (effort: EffortLevel) => void;
+  permissionMode: AgentInfo["permissionMode"];
+  setPermissionMode: (mode: AgentInfo["permissionMode"]) => void;
+  codexSandbox: CodexSandboxMode;
+  setCodexSandbox: (sandbox: CodexSandboxMode) => void;
+  limited: readonly string[];
+  claudeModels: AgentInfo["claudeFamilyModels"];
+  access: AgentAccess;
+  // The engine's fetched list: null until it is read.
+  backendModels: BackendModelWire[] | null;
+  modelsLoading: boolean;
+  modelsStarting: boolean;
+  modelsError: { message: string; authError: boolean } | null;
+  engineUnavailable: boolean;
+  codexChoiceBlocked: boolean;
+  codexModelNames: string[];
+  openCodeCatalogRejectsSelection: boolean;
+  effortOptions: ReturnType<typeof effortPickerOptions>;
+  // A pick by hand wins over the template's model, which may still wait for
+  // the list.
+  cancelPendingTemplateModelResolution: () => void;
+}) {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const isCodex = targetEngine === "codex";
+  const isOpenCode = targetEngine === "opencode";
+  const usesBackendModels = isCodex || isOpenCode;
+  // Below Standard a Codex model that is not proven cannot be picked
+  // (engineRunsAccess).
+  const codexModelBlocked = (model: string) =>
+    isCodex &&
+    belowStandard(access) &&
+    !CODEX_BELOW_STANDARD_MODELS.includes(model);
+  return (
+    <div className="agent-engine-settings agent-settings-fields">
+      <div>
+        <label style={{ ...dialogLabel, marginTop: 12 }}>
+          {t("common.field.model")}
+        </label>
+        {(() => {
+          // Codex model options come from the server (auth-aware via
+          // model/list). On fetch failure OR an empty list we fall back to the
+          // hardcoded CODEX_MODELS list so the dialog is still usable (an empty
+          // fetched list would otherwise render a zero-option select). Claude
+          // uses the static MODEL_FAMILIES list either way.
+          const backendFetched =
+            usesBackendModels && backendModels && backendModels.length > 0;
+          const backendVisible = backendFetched
+            ? backendModels.filter((m) => !m.hidden)
+            : null;
+          const pickerModels = backendVisible
+            ? partitionBackendModelsForPicker(backendVisible, isOpenCode)
+            : null;
+          // Pin the stored model as an extra option whenever the rendered
+          // list (the fetched list OR the CODEX_MODELS fallback) lacks it, so
+          // editing never silently drops a value not offered on this login.
+          const renderedModelIds = backendVisible
+            ? backendVisible.map((m) => m.id)
+            : CODEX_MODELS.map((m) => m.value);
+          const storedNotInList =
+            !isSpawn &&
+            usesBackendModels &&
+            !renderedModelIds.includes(modelFamily);
+          return (
+            <>
+              <DialogSelect
+                {...noTranslate()}
+                value={modelFamily}
+                onChange={(e) => {
+                  cancelPendingTemplateModelResolution();
+                  const next = e.target.value;
+                  setModelFamily(next);
+                  if (!isCodex)
+                    setPermissionMode(
+                      claudePermissionModeFor(next, permissionMode, limited),
+                    );
+                  if (
+                    !isCodex &&
+                    !claudeFamilySupportsMaxEffort(next, limited) &&
+                    effort === "max"
+                  )
+                    // Same coercion target the server's validateEffort uses
+                    // for an invalid Claude "max".
+                    setEffort(DEFAULT_EFFORT);
+                  // Dynamic backends keep only an effort the selected
+                  // model lists (the server's rule for a model change).
+                  if ((isCodex || isOpenCode) && backendVisible) {
+                    const picked = backendVisible.find((m) => m.id === next);
+                    if (picked) {
+                      const nextEffort = selectSupportedEffort(
+                        effort,
+                        picked.supportedEfforts,
+                        picked.defaultEffort,
+                      );
+                      if (nextEffort && nextEffort !== effort)
+                        setEffort(nextEffort);
+                    }
+                  }
+                }}
+                style={{
+                  ...dialogInput,
+                  cursor: modelSelectCursor(usesBackendModels, modelsLoading),
+                }}
+                disabled={usesBackendModels && modelsLoading}
+              >
+                {usesBackendModels ? (
+                  <>
+                    {/* OpenCode picker order: Free, then
+                                Pay-as-you-go, then Subscription. */}
+                    {pickerModels && pickerModels.free.length > 0 && (
+                      <optgroup label={t("dialogs.agent.modelTier.free")}>
+                        {pickerModels.free.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {pickerModels ? (
+                      isOpenCode ? (
+                        <>
+                          {pickerModels.available.length > 0 && (
+                            <optgroup label={t("dialogs.agent.modelTier.payg")}>
+                              {pickerModels.available.map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  {m.label}
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                          {pickerModels.subscription.length > 0 && (
+                            <optgroup
+                              label={t("dialogs.agent.modelTier.subscription")}
+                            >
+                              {pickerModels.subscription.map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  {m.label}
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                        </>
+                      ) : (
+                        pickerModels.available.map((m) => (
+                          <option
+                            key={m.id}
+                            value={m.id}
+                            disabled={codexModelBlocked(m.id)}
+                          >
+                            {m.label}
+                          </option>
+                        ))
+                      )
+                    ) : isCodex ? (
+                      CODEX_MODELS.map((m) => (
+                        <option
+                          key={m.value}
+                          value={m.value}
+                          disabled={codexModelBlocked(m.value)}
+                        >
+                          {m.label}
+                        </option>
+                      ))
+                    ) : null}
+                    {storedNotInList && (
+                      <option
+                        key={modelFamily}
+                        value={modelFamily}
+                        disabled={codexModelBlocked(modelFamily)}
+                      >
+                        {t("common.model.currentOption")}
+                      </option>
+                    )}
+                  </>
+                ) : (
+                  MODEL_FAMILIES.map((m) => (
+                    <option key={m.family} value={m.family}>
+                      {familyPickerLabel(m.family, claudeModels)}
+                    </option>
+                  ))
+                )}
+              </DialogSelect>
+              {/* Only claim the login lacks the model once the check
+                          has settled - while the list loads, the fallback
+                          list is wrong for backend-model logins and the
+                          message flashes on every open. */}
+              {!isSpawn &&
+                usesBackendModels &&
+                storedNotInList &&
+                !modelsLoading &&
+                (backendVisible !== null || modelsError !== null) && (
+                  <p
+                    style={{
+                      fontSize: 12,
+                      color: "var(--red-text)",
+                      margin: "3px 0 0",
+                    }}
+                  >
+                    {t("common.model.currentIs", {
+                      model: familyDisplayLabel(modelFamily),
+                    })}{" "}
+                    {modelsError
+                      ? t("common.model.checkFailed")
+                      : t("common.model.notOffered")}
+                  </p>
+                )}
+            </>
+          );
+        })()}
+        {codexChoiceBlocked && (
+          <CodexBelowStandardNote models={codexModelNames} error />
+        )}
+        {usesBackendModels && modelsLoading && (
+          <p
+            style={{
+              fontSize: 12,
+              fontWeight: 600,
+              color: "var(--orange-text)",
+              margin: "3px 0 0",
+            }}
+          >
+            {modelsStarting && isOpenCode
+              ? t("common.model.startingOpenCode")
+              : t("common.model.loading")}
+          </p>
+        )}
+        {usesBackendModels && modelsError && !modelsLoading && (
+          <p
+            style={{
+              fontSize: 12,
+              color: "var(--red-text)",
+              margin: "3px 0 0",
+            }}
+          >
+            {engineUnavailable
+              ? t("dialogs.agent.engineNeedsLinux")
+              : modelListErrorMessage(i18n, isOpenCode, modelsError)}
+          </p>
+        )}
+        {isOpenCode &&
+          !modelsLoading &&
+          !modelsError &&
+          backendModels?.filter((model) => !model.hidden).length === 0 && (
+            <p
+              style={{
+                fontSize: 12,
+                color: "var(--red-text)",
+                margin: "3px 0 0",
+              }}
+            >
+              {t("common.model.noneConnected")}
+            </p>
+          )}
+        {openCodeCatalogRejectsSelection && (
+          <p
+            style={{
+              fontSize: 12,
+              color: "var(--red-text)",
+              margin: "3px 0 0",
+            }}
+          >
+            {t("common.model.selectConnected")}
+          </p>
+        )}
+      </div>
+      {effortOptions.length > 0 && (
+        <div>
+          <label style={{ ...dialogLabel, marginTop: 12 }}>
+            {t("common.field.effort")}
+          </label>
+          {/* The words come from the catalog (effortLabel), including for a
+              level the table does not carry, which renders as its own id. */}
+          <DialogSelect
+            value={effort}
+            onChange={(e) => {
+              cancelPendingTemplateModelResolution();
+              setEffort(e.target.value as EffortLevel);
+            }}
+            style={{
+              ...dialogInput,
+              cursor: "pointer",
+            }}
+          >
+            {effortOptions.map((opt) => (
+              <option key={opt.level} value={opt.level}>
+                {effortLabel(i18n, opt.level)}
+              </option>
+            ))}
+          </DialogSelect>
+        </div>
+      )}
+      <div>
+        <label style={{ ...dialogLabel, marginTop: 12 }}>
+          {isCodex
+            ? t("common.field.approvalPolicy")
+            : t("common.field.permissionMode")}
+        </label>
+        <DialogSelect
+          value={permissionMode}
+          onChange={(e) => {
+            cancelPendingTemplateModelResolution();
+            setPermissionMode(e.target.value as AgentInfo["permissionMode"]);
+          }}
+          style={{
+            ...dialogInput,
+            cursor: "pointer",
+          }}
+        >
+          {isOpenCode ? (
+            <>
+              <option value="default">
+                {t("dialogs.agent.permission.ask")}
+              </option>
+              <option value="bypassPermissions">
+                {t("dialogs.agent.permission.bypassAll")}
+              </option>
+            </>
+          ) : isCodex ? (
+            <>
+              <option value="untrusted">
+                {t("dialogs.agent.permission.codexUntrusted")}
+              </option>
+              <option value="on-request">
+                {t("dialogs.agent.permission.codexOnRequest")}
+              </option>
+              <option value="never">{t("common.permission.codexNever")}</option>
+            </>
+          ) : (
+            <>
+              {claudeFamilySupportsAutoPermission(modelFamily, limited) && (
+                <option value="auto">
+                  {t("dialogs.agent.permission.claudeAuto")}
+                </option>
+              )}
+              <option value="default">
+                {t("dialogs.agent.permission.claudeDefault")}
+              </option>
+              <option value="acceptEdits">
+                {t("dialogs.agent.permission.claudeAcceptEdits")}
+              </option>
+              <option value="bypassPermissions">
+                {t("common.permission.claudeBypass")}
+              </option>
+            </>
+          )}
+        </DialogSelect>
+        {!isCodex && permissionMode === "bypassPermissions" && (
+          <p
+            style={{
+              ...dialogHint,
+              color: "var(--text-ghost)",
+              margin: "3px 0 0",
+            }}
+          >
+            {t("dialogs.agent.permission.bypassHint")}
+          </p>
+        )}
+      </div>
+      {isCodex && (
+        <div>
+          <label style={{ ...dialogLabel, marginTop: 12 }}>
+            {t("common.field.sandbox")}
+          </label>
+          <DialogSelect
+            value={codexSandbox}
+            onChange={(e) =>
+              setCodexSandbox(e.target.value as CodexSandboxMode)
+            }
+            style={{
+              ...dialogInput,
+              cursor: "pointer",
+            }}
+          >
+            <option value="read-only">{t("common.sandbox.readOnly")}</option>
+            <option value="workspace-write">
+              {t("common.sandbox.workspaceWrite")}
+            </option>
+            <option value="danger-full-access">
+              {t("common.sandbox.dangerFullAccess")}
+            </option>
+          </DialogSelect>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Each room offers its front and, outside the lobby, its back room (tasks
+// f0af4677, e2fb9fa0). The agent's own room offers the area it is not in.
+function MoveToRoom({
+  agent,
+  moveTo,
+}: {
+  agent: AgentInfo;
+  // No desk: the server picks one. Null: a back seat.
+  moveTo: (targetRoomId: string, desk?: number | null) => void;
+}) {
+  const { t } = useI18n();
+  const { agents, rooms } = useAppState();
+  if (
+    rooms.length <= 1 &&
+    !hasBackRoom(rooms.find((r) => r.id === agent.roomId))
+  )
+    return null;
+  return (
+    <>
+      <label style={{ ...dialogLabel, marginTop: 14 }}>
+        {t("dialogs.agent.moveToRoom")}
+      </label>
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+        {rooms.map((target, i) => {
+          const own = target.id === agent.roomId;
+          const lobby = target.type === "lobby";
+          const back = hasBackRoom(target);
+          if (own && !back) return null;
+          const inRoom = agents.filter(
+            (candidate) => candidate.roomId === target.id,
+          );
+          const taken = new Set(inRoom.map((a) => a.desk));
+          const freeDesk =
+            Array.from({ length: roomSlotCount(target) }, (_, d) => d).find(
+              (d) => !taken.has(d),
+            ) ?? null;
+          const backFull =
+            inRoom.filter((a) => isBackSeat(a.desk)).length >= BACK_ROOM_SEATS;
+          const inBack = isBackSeat(agent.desk);
+          const frontOff = freeDesk === null || (own && !inBack);
+          const backOff = backFull || (own && inBack);
+          const roomName =
+            target.name ?? t("common.roomFallback", { number: i + 1 });
+          const backLabel = t("dialogs.agent.moveToBackOf", {
+            room: roomName,
+          });
+          return (
+            <div key={target.id} style={{ display: "inline-flex" }}>
+              <button
+                disabled={frontOff}
+                // The lobby's one desk needs no number.
+                onClick={() => moveTo(target.id, lobby ? undefined : freeDesk)}
+                style={moveButtonStyle(frontOff, back ? "left" : "only")}
+              >
+                {roomName}
+              </button>
+              {back && (
+                <button
+                  disabled={backOff}
+                  onClick={() => moveTo(target.id, null)}
+                  aria-label={backLabel}
+                  title={backLabel}
+                  style={moveButtonStyle(backOff, "right")}
+                >
+                  {t("dialogs.agent.backRoom")}
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+const moveButtonStyle = (
+  disabled: boolean,
+  side: "only" | "left" | "right",
+): React.CSSProperties => ({
+  padding: "5px 12px",
+  borderRadius:
+    side === "only" ? 6 : side === "left" ? "6px 0 0 6px" : "0 6px 6px 0",
+  border: "1px solid var(--border)",
+  marginLeft: side === "right" ? -1 : 0,
+  background: disabled ? "var(--bg-input)" : "var(--btn-surface)",
+  color: disabled ? "var(--text-hint)" : "var(--text-dim)",
+  fontSize: 12,
+  cursor: "pointer",
+  fontFamily: "var(--font-ui)",
+});
+
+// The spawn dialog's template row and the list it opens: a popover, or a
+// sheet on a phone. The form holds the open state, for its Escape key.
+function TemplatePicker({
+  pickerRef,
+  triggerRef,
+  open,
+  setOpen,
+  closeList,
+  selectedKey,
+  onPick,
+}: {
+  pickerRef: RefObject<HTMLDivElement | null>;
+  triggerRef: RefObject<HTMLButtonElement | null>;
+  open: boolean;
+  setOpen: Dispatch<SetStateAction<boolean>>;
+  // Closes the list and focuses the row.
+  closeList: () => void;
+  // Null: Blank.
+  selectedKey: string | null;
+  onPick: (template: AgentTemplate | null) => void;
+}) {
+  const { t } = useI18n();
+  const { isMobile } = useAppState();
+  const chosenTemplate =
+    AGENT_TEMPLATES.find((template) => template.key === selectedKey) ?? null;
+  return (
+    <section className="agent-settings-group spawn-template-section">
+      <label id="spawn-template-label" style={dialogLabel}>
+        {t("dialogs.agent.group.template")}
+      </label>
+      <div ref={pickerRef} style={{ position: "relative" }}>
+        <button
+          ref={triggerRef}
+          type="button"
+          data-profile-trigger
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          aria-labelledby="spawn-template-label spawn-template-value"
+          autoFocus
+          onClick={() => setOpen((shown) => !shown)}
+          style={{
+            ...templateCardStyle(false, chosenTemplate?.group),
+            width: "100%",
+            // One height with or without an avatar.
+            minHeight: 46,
+            padding: "6px 10px",
+          }}
+        >
+          {chosenTemplate && (
+            <span
+              style={{ ...templateAvatarStyle, height: 32 }}
+              aria-hidden="true"
+            >
+              <Character
+                state="idle"
+                outfit={chosenTemplate.outfit}
+                portrait
+                height={30}
+              />
+            </span>
+          )}
+          <span
+            id="spawn-template-value"
+            style={{
+              ...templateCardTextStyle,
+              flex: 1,
+              flexDirection: "row",
+              alignItems: "baseline",
+              gap: 8,
+              whiteSpace: "nowrap",
+            }}
+          >
+            <span style={templateCardTitleStyle}>
+              {chosenTemplate
+                ? t(chosenTemplate.labelKey)
+                : t("dialogs.agent.blank")}
+            </span>
+            <span
+              style={{
+                ...templateCardDescriptionStyle,
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+              }}
+            >
+              {chosenTemplate
+                ? t(chosenTemplate.descriptionKey)
+                : t("dialogs.agent.blankHint")}
+            </span>
+          </span>
+          <FilterChevron />
+        </button>
+        {open && (
+          <>
+            {isMobile && (
+              <div
+                aria-hidden="true"
+                onClick={closeList}
+                style={templateSheetBackdropStyle}
+              />
+            )}
+            <div
+              data-profile-list
+              role="listbox"
+              aria-labelledby="spawn-template-label"
+              style={isMobile ? templateSheetStyle : templatePopoverStyle}
+            >
+              <p style={{ ...dialogHint, margin: "0 0 8px" }}>
+                {t("dialogs.agent.templateHint")}
+              </p>
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: isMobile
+                    ? "minmax(0, 1fr)"
+                    : "repeat(auto-fill, minmax(260px, 1fr))",
+                  gap: 6,
+                }}
+              >
+                <button
+                  type="button"
+                  data-profile-option
+                  role="option"
+                  aria-selected={selectedKey === null}
+                  onClick={() => onPick(null)}
+                  style={{
+                    ...templateCardStyle(selectedKey === null),
+                    gridColumn: "1 / -1",
+                  }}
+                >
+                  <span style={templateCardTextStyle}>
+                    <span style={templateCardTitleStyle}>
+                      {t("dialogs.agent.blank")}
+                    </span>
+                    <span style={templateCardDescriptionStyle}>
+                      {t("dialogs.agent.blankHint")}
+                    </span>
+                  </span>
+                </button>
+                {AGENT_TEMPLATES.map((template) => {
+                  const selected = selectedKey === template.key;
+                  return (
+                    <button
+                      key={template.key}
+                      type="button"
+                      data-profile-option
+                      role="option"
+                      aria-selected={selected}
+                      onClick={() => onPick(template)}
+                      style={templateCardStyle(selected, template.group)}
+                    >
+                      <span style={templateAvatarStyle} aria-hidden="true">
+                        <Character
+                          state="idle"
+                          outfit={template.outfit}
+                          portrait
+                          height={44}
+                        />
+                      </span>
+                      <span style={templateCardTextStyle}>
+                        <span style={templateCardTitleStyle}>
+                          {t(template.labelKey)}
+                        </span>
+                        <span style={templateCardDescriptionStyle}>
+                          {t(template.descriptionKey)}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+    </section>
+  );
+}
+
+// The agents that left, to revive at this desk.
+function RestoreAgents({
+  reviving,
+  error,
+  onRevive,
+}: {
+  // The agent whose revive runs.
+  reviving: string | null;
+  error: string | null;
+  onRevive: (agent: KilledAgentSummary) => void;
+}) {
+  const { t } = useI18n();
+  const { killedAgents, rooms } = useAppState();
+  if (killedAgents.length === 0) return null;
+  return (
+    <section
+      className="agent-settings-group agent-restore-section"
+      style={{
+        paddingTop: 16,
+        paddingBottom: 14,
+        borderTop: "1px solid var(--border)",
+      }}
+    >
+      <h4 className="agent-settings-group-title">
+        {t("dialogs.agent.group.restore")}
+      </h4>
+      <label style={dialogLabel}>{t("dialogs.agent.revive")}</label>
+      {/* Grouped by room (AGENTS.md "UI rules"): one row per room,
+          its name first, as the task assignee chips do. */}
+      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+        {groupKilledAgentsByRoom(killedAgents, rooms).map((group) => (
+          <div
+            key={group.roomId}
+            data-revive-group={group.roomId}
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              gap: 6,
+            }}
+          >
+            <span
+              {...noTranslate()}
+              style={{
+                fontSize: 11,
+                color: "var(--text-hint)",
+                fontFamily: "var(--font-ui)",
+                marginRight: 2,
+              }}
+            >
+              {group.roomName}
+            </span>
+            {group.agents.map((killedAgent) => {
+              const isThisReviving = reviving === killedAgent.id;
+              return (
+                <button
+                  key={killedAgent.id}
+                  {...noTranslate()}
+                  type="button"
+                  disabled={reviving !== null}
+                  title={killedAgent.topic ?? undefined}
+                  onClick={() => onRevive(killedAgent)}
+                  style={{
+                    // A tint of the engine color, so the chip shows
+                    // against the dialog's own surface.
+                    background: `color-mix(in srgb, ${ENGINE_ACCENT[killedAgent.agentType]} 22%, transparent)`,
+                    border: `1.5px solid ${ENGINE_ACCENT[killedAgent.agentType]}`,
+                    borderRadius: 999,
+                    padding: "5px 10px",
+                    fontSize: 12,
+                    color: "var(--text-primary)",
+                    cursor: "pointer",
+                  }}
+                >
+                  {isThisReviving
+                    ? t("dialogs.agent.reviving")
+                    : killedAgent.name}
+                </button>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+      {error && (
+        <p
+          style={{
+            margin: "8px 0 0",
+            fontSize: 12,
+            color: "var(--red-text)",
+          }}
+        >
+          {error}
+        </p>
+      )}
+    </section>
   );
 }
 
