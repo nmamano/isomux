@@ -59,6 +59,7 @@ import {
   ASSIGNMENT,
   type EffectiveCommand,
   type FindBudget,
+  positionalAt,
   lineFunction,
   memo,
   type ShellSyntax,
@@ -340,12 +341,14 @@ function shellWriteFlow(
   );
   // The positional parameters' values reach every value the line reads.
   const seed = inheritedVariables ?? seededVariables(shell, initialCwd);
+  const parameters = linePositional(stripped, syntax, inheritedPositional);
   const variables = collectVariables(
     syntax,
     Object.assign(new Map(seed), {
       untrackedUnknown: seed.untrackedUnknown,
       home: seed.home,
-      positional: linePositional(stripped, syntax, inheritedPositional),
+      positional: parameters?.all,
+      linePositional: parameters,
     }),
     0,
     undefined,
@@ -1080,10 +1083,23 @@ function shellWriteFlow(
     );
   };
 
+  // Each command reads the positional parameters of its own place.
   const simple = (
     written: Extract<ShellSyntax, { words: ShellWord[] }>,
     directories: DirectorySet,
     split = false,
+  ): DirectoryFlow => {
+    const { positional } = variables;
+    variables.positional = positionalAt(variables, written);
+    const flow = simpleHere(written, directories, split);
+    variables.positional = positional;
+    return flow;
+  };
+
+  const simpleHere = (
+    written: Extract<ShellSyntax, { words: ShellWord[] }>,
+    directories: DirectorySet,
+    split: boolean,
   ): DirectoryFlow => {
     // Substitutions run in a child shell; their cd cannot move the parent.
     // They are walked once: a walk per folder grows with each nested level.

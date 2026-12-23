@@ -1,14 +1,19 @@
 /**
  * The values the positional parameters ($1, "$@") may hold on one line
  * level of the write check (task dc5aeeec). The values come from the
- * literal operands of a set, the literal arguments of every call of a
- * function of the line, and a -c line's literal data words. Every value
- * a use may see must come from one of them; where a use may see another
- * (the parameters the line starts with, a caller the check does not see),
- * the parameters stay unknown.
+ * literal operands of a set, the arguments of every call of a function of
+ * the line, and a -c line's literal data words. An argument is literal, or
+ * made of the caller's own parameters: then it has a value for each list of
+ * the caller (task 2e62149a). Every value a use may see must come from one
+ * of them; where a use may see another (the parameters the line starts
+ * with, a caller the check does not see), the parameters stay unknown.
  */
 
-import { VARIABLE_VALUE_CAP } from "./safety-policy-expansion.ts";
+import {
+  NAME_WORD_CAP,
+  PAYLOAD_TEXT_CAP,
+  VARIABLE_VALUE_CAP,
+} from "./safety-policy-expansion.ts";
 import { literalTilde } from "./safety-policy-quoting.ts";
 import {
   CHECKED_SHELLS,
@@ -20,6 +25,7 @@ import {
 import {
   ASSIGNMENT,
   type EffectiveCommand,
+  type LinePositional,
   type Payload,
   setOperands,
   type ShellSyntax,
@@ -96,6 +102,60 @@ function wordValues(words: ShellWord[]): string[] | null {
   return values;
 }
 
+// A reference to one positional parameter in "...": $1 or ${1}. bash reads
+// $10 as ${1}0.
+const PARAMETER = /\$(?:([1-9])|\{([1-9])\})/g;
+const WHOLE_LIST = /^"\$(?:@|\{@\})"$/;
+// A word of quoted parameters and literal text, with nothing bash splits,
+// globs or expands in another way: "$1", "${1}/x", ~/"$1"/x.
+const PASSED_WORD =
+  /^(?:~(?=\/))?(?:"(?:[^"\\$`]|\$[1-9]|\$\{[1-9]\})*"|[\w./:=@%+,-])*$/;
+
+/** True for a word passedValues can compute. */
+function passes(word: ShellWord): boolean {
+  if (wordValue(word) !== null) return true;
+  const raw = word.raw ?? "";
+  return WHOLE_LIST.test(raw) || PASSED_WORD.test(raw);
+}
+
+/**
+ * The list a call gives its function when it stands where the parameters
+ * hold `from`: each word is one that passes. null: more words
+ * (NAME_WORD_CAP) or text (PAYLOAD_TEXT_CAP) than the check keeps, as when
+ * a function calls itself with "$@" "$@".
+ */
+function passedValues(args: ShellWord[], from: string[]): string[] | null {
+  const values: string[] = [];
+  let left = PAYLOAD_TEXT_CAP;
+  const push = (value: string): boolean => {
+    left -= value.length;
+    return left >= 0 && values.push(value) <= NAME_WORD_CAP;
+  };
+  for (const word of args) {
+    if (word.redirect) continue;
+    const raw = word.raw ?? "";
+    const known = wordValue(word);
+    if (known !== null) {
+      if (!push(known)) return null;
+    } else if (WHOLE_LIST.test(raw)) {
+      for (const value of from) if (!push(value)) return null;
+    } else {
+      let size = raw.length;
+      for (const [, bare, braced] of raw.matchAll(PARAMETER))
+        size += (from[Number(bare ?? braced) - 1] ?? "").length;
+      if (size > left) return null;
+      const text = raw
+        .replaceAll('"', "")
+        .replace(
+          PARAMETER,
+          (_, bare, braced) => from[Number(bare ?? braced) - 1] ?? "",
+        );
+      if (!push(literalTilde(word) ? `./${text}` : text)) return null;
+    }
+  }
+  return values;
+}
+
 /**
  * The list a set gives the positional parameters: its operands (setOperands),
  * or no values after a bare `--`. undefined: the set keeps them (`set -e`,
@@ -143,10 +203,13 @@ function certainSet(node: WordsNode): boolean {
  * (Variables.positional), or undefined when a use may see a value the check
  * does not know. inherited: the list a -c line's data words give it.
  *
- * The lists are the union of the inherited list (where the level uses
- * the parameters outside a function), the operands of every set that gives
- * a list, and the arguments of every call of a function of the line. They
- * hold only when:
+ * Each command reads the lists of its place (at). For the top level they are
+ * the inherited list and the operands of each set there; for a function's
+ * body, the operands of each set in it and the arguments of every call of
+ * its name. A call that passes on the parameters of its own place gives a
+ * list for each list of that place (passedValues), through any number of
+ * functions, up to VARIABLE_VALUE_CAP lists. all: the lists of every place,
+ * for a body no call reaches. They hold only when:
  * - no command on the level may change the parameters where the check
  *   cannot see (shift, eval, source, trap, mapfile, a set with an operand
  *   that is not literal, a command named by an expansion), and the line
@@ -157,15 +220,15 @@ function certainSet(node: WordsNode): boolean {
  *   command or function, and one that cannot fail (certainSet);
  * - a use in a function's body sees only calls the check reads: the line's
  *   definitions are all ones lineDefinitions finds, the function is not
- *   command_not_found_handle, no call has an argument that is not literal,
- *   and nothing may export a function to a child shell (export -f, set -a)
+ *   command_not_found_handle, each argument of a call is literal or passes
+ *   parameters on, and nothing may export a function to a child shell (export -f, set -a)
  *   or run one as a coproc.
  */
 export function linePositional(
   text: string,
   syntax: ShellSyntax[],
   inherited?: string[] | null,
-): string[][] | undefined {
+): LinePositional | undefined {
   const lists = new Map<string, string[]>();
   const add = (list: string[]) => lists.set(JSON.stringify(list), list);
   const every = (list: ShellSyntax[]): WordsNode[] =>
@@ -239,10 +302,19 @@ export function linePositional(
   const withInputs: ShellSyntax[] = [];
   parseCommands(text, true, true, withInputs);
   if (withInputs.length !== syntax.length) return undefined;
+  // `function NAME { cmd` holds the body's first command in the node that
+  // starts the definition.
+  const inlineBody = (one: LineDefinition): boolean =>
+    (syntax[one.at] as WordsNode).words.length > 3;
   const bodyOf = (k: number) =>
-    definitions.find((one) => one.at < k && k <= one.end);
-  // The definitions whose body uses the parameters.
+    definitions.find(
+      (one) =>
+        k <= one.end && (one.at < k || (one.at === k && inlineBody(one))),
+    );
+  // The definitions whose body uses the parameters, and those that use them
+  // only in an input redirect, which the write check's parse leaves out.
   const used = new Set<LineDefinition>();
+  const usedAsInput = new Set<LineDefinition>();
 
   // Where the parameters are used outside every body, and the first set at
   // the top level that always runs and gives a list.
@@ -280,6 +352,7 @@ export function linePositional(
     }
     if (body) {
       if (mentions(node)) used.add(body);
+      else if (mentions(withInputs[k] as WordsNode)) usedAsInput.add(body);
       return;
     }
     if (mentions(node)) firstUse = Math.min(firstUse, k);
@@ -304,25 +377,91 @@ export function linePositional(
     else if (anchor >= firstUse) return undefined;
   }
 
-  // The calls of each function whose body uses the parameters.
-  const definitionNodes = new Set(
-    definitions.map((one) => syntax[one.at] as WordsNode),
-  );
-  for (const definition of definitions) {
-    if (!used.has(definition)) continue;
-    if (exports || definition.name === NOT_FOUND_HANDLER) return undefined;
-    for (const node of every(syntax)) {
-      if (definitionNodes.has(node)) continue;
-      for (const candidate of candidatesOf(node)) {
-        if (candidate.name !== definition.name) continue;
-        const list = wordValues(candidate.args);
-        if (list === null) return undefined;
-        add(list);
+  // The lists of each place: a body, or the top level (null). A node reads
+  // those of its own place.
+  type Place = LineDefinition | null;
+  const own = new Map<Place, Map<string, string[]>>();
+  // The places with a list their calls have not passed on yet.
+  const fresh: { place: Place; list: string[] }[] = [];
+  const give = (place: Place, list: string[]): void => {
+    const known = own.get(place) ?? new Map<string, string[]>();
+    own.set(place, known);
+    const key = JSON.stringify(list);
+    if (known.has(key)) return;
+    known.set(key, list);
+    fresh.push({ place, list });
+  };
+  if (inherited) give(null, inherited);
+  syntax.forEach((node, k) => {
+    for (const one of every([node]))
+      for (const candidate of candidatesOf(one)) {
+        const list = candidate.name === "set" && setList(candidate.args);
+        if (list) give(bodyOf(k) ?? null, list);
       }
+  });
+
+  // The calls of each function whose body uses the parameters. A call in a
+  // place whose lists change gives its function a list for each of them.
+  const calls = new Map<Place, { to: LineDefinition; args: ShellWord[] }[]>();
+  const unread = new Set<LineDefinition>();
+  const targets = new Map<string, LineDefinition[]>();
+  for (const one of definitions) {
+    if (!used.has(one) && !usedAsInput.has(one)) continue;
+    if (exports || one.name === NOT_FOUND_HANDLER) {
+      if (used.has(one)) return undefined;
+      continue;
     }
+    targets.set(one.name, [...(targets.get(one.name) ?? []), one]);
   }
-  if (!lists.size || lists.size > VARIABLE_VALUE_CAP) return undefined;
-  return [...lists.values()];
+  const starts = new Map(definitions.map((one) => [one.at, one]));
+  for (const [k, node] of targets.size ? syntax.entries() : []) {
+    if (!("words" in node)) continue;
+    const start = starts.get(k);
+    if (start && !inlineBody(start)) continue;
+    const place = bodyOf(k) ?? null;
+    for (const one of every([
+      start ? { ...node, words: node.words.slice(3) } : node,
+    ]))
+      for (const candidate of candidatesOf(one))
+        for (const to of targets.get(candidate.name) ?? []) {
+          const list = wordValues(candidate.args);
+          if (list) give(to, list);
+          else if (
+            candidate.args.every((word) => word.redirect || passes(word))
+          )
+            calls.set(place, [
+              ...(calls.get(place) ?? []),
+              { to, args: candidate.args },
+            ]);
+          else if (used.has(to)) return undefined;
+          else unread.add(to);
+        }
+  }
+  // Each list goes once through each call of its place, so recursion ends
+  // where it gives no new list, or at the cap.
+  for (let next = fresh.pop(); next; next = fresh.pop())
+    for (const { to, args } of calls.get(next.place) ?? []) {
+      const list = passedValues(args, next.list);
+      if (list) give(to, list);
+      if (list && own.get(to)!.size <= VARIABLE_VALUE_CAP) continue;
+      if (used.has(to)) return undefined;
+      // It passes nothing on: that is a use outside a redirect.
+      unread.add(to);
+    }
+  for (const [place, known] of own)
+    if (place && used.has(place)) known.forEach(add);
+  if (lists.size > VARIABLE_VALUE_CAP) return undefined;
+  const all = lists.size ? [...lists.values()] : undefined;
+  // A body no call reaches, and one with a call the check cannot read, keep
+  // what any place of the line may hold.
+  const at = new Map<ShellSyntax, string[][] | undefined>();
+  syntax.forEach((node, k) => {
+    const place = bodyOf(k) ?? null;
+    const known = place && unread.has(place) ? undefined : own.get(place);
+    const values = known ? [...known.values()] : all;
+    for (const one of every([node])) at.set(one, values);
+  });
+  return { all, at };
 }
 
 /**
@@ -369,8 +508,7 @@ export function positionalFields(
   word: ShellWord,
   variables: Variables,
 ): ShellWord[][] | null {
-  if (!variables.positional || !/^"\$(?:@|\{@\})"$/.test(word.raw ?? ""))
-    return null;
+  if (!variables.positional || !WHOLE_LIST.test(word.raw ?? "")) return null;
   return variables.positional.map((list) =>
     list.map((text) => ({
       text,

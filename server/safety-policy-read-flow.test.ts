@@ -293,3 +293,56 @@ describe("a line with many relative cd steps", () => {
     expect(performance.now() - start).toBeLessThan(2500);
   }, 20_000);
 });
+
+// The read check follows "$1" through the functions of the line (task
+// 2e62149a). A .env in any folder is sensitive.
+describe("a secret file passed through functions of the line", () => {
+  const ENV = verdict("cat .env");
+
+  it("compares against a refusal", () => {
+    expect(ENV).not.toBe("allow");
+  });
+
+  describe("refuses the read", () => {
+    rows(OUTSIDE, ENV, [
+      // Both orders of the two definitions.
+      'b(){ cat "$1"; }; a(){ b "$1"; }; a .env',
+      'a(){ b "$1"; }; b(){ cat "$1"; }; a .env',
+      'a(){ b "$1"; }; b(){ grep KEY "$1"; }; a .env',
+      'a(){ b "$1"; }; b(){ c "$1"; }; c(){ cat "$1"; }; a .env',
+      // The value at another place, and with text around it.
+      'b(){ cat "$1"; }; a(){ b "$2"; }; a x .env',
+      'b(){ cat "$2"; }; a(){ b x "${1}"; }; a .env',
+      'b(){ cat "$2"; }; a(){ b "$@"; }; a x .env',
+      'b(){ cat "$1"; }; a(){ b "$1/.env"; }; a app',
+      'b(){ cat "$1"; }; a(){ b "$1"/.env; }; a app',
+      // The call inside a substitution of the body.
+      'b(){ cat "$1"; }; a(){ x=$(b "$1"); }; a .env',
+      // The values a set or a -c line gives.
+      'b(){ cat "$1"; }; set -- .env; b "$1"',
+      'b(){ cat "$1"; }; a(){ set -- .env; b "$1"; }; a README',
+      `bash -c 'b(){ cat "$1"; }; b "$1"' _ .env`,
+      `bash -c 'b(){ cat "$1"; }; a(){ b "$1"; }; a .env'`,
+      'f(){ cat "$1"; f "$1"; }; f .env',
+      // The only use is an input redirect.
+      'f(){ cat < "$1"; }; f .env',
+      'f(){ while read -r l; do echo "$l"; done < "$1"; }; f .env',
+      `bash -c 'cat < "$1"' _ .env`,
+      'function g { cat "$1"; }; g .env',
+    ]);
+  });
+
+  describe("allows a line where no read gets the file", () => {
+    rows(OUTSIDE, "allow", [
+      'b(){ cat "$1"; }; a(){ b "$1"; }; a README',
+      'b(){ cat "$1"; }; a(){ b "$1"; }; a .env.example',
+      'b(){ cat "$1"; }; a(){ b "$2"; }; a .env README',
+      // Another function gets it.
+      'show(){ hdr "$1"; body "$2"; }; hdr(){ echo "$1"; }; body(){ head "$1"; }; show .env README',
+      'f(){ cat "$1"; }; log(){ echo "$1"; }; log .env; f README',
+      'f(){ cat < "$1"; }; log(){ echo "$1"; }; log .env; f README',
+      'f(){ x=$(cat "$1"); }; log(){ echo "$1"; }; log .env; f README',
+      'f(){ local p="$1"; cat "$p"; }; log(){ echo "$1"; }; log .env; f README',
+    ]);
+  });
+});

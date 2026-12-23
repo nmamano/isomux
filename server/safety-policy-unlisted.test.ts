@@ -492,14 +492,14 @@ describe("a function the line defines after the call's text", () => {
     `${early}; b(){ :; } & wait; a`,
     `${early}; if false; then\nb(){ :; }\nfi; a`,
     `${early}; for i in 1 2; do a; b(){ :; }; done`,
+    // The call that gives b its values stands before the definition of b.
+    `a(){ b "$1" "$2"; }; a ~/.isomux/x '*.ts'; b(){ grep "$1" "$2"; }`,
   ])("refuses %s", (command) => {
     expect(decide(command).decision).toBe("deny");
     expect(decide(`b(){ :; }; ${command}`).decision).toBe("allow");
   });
 
   it.each([
-    // The outer call stands before the definition of b.
-    `a(){ b "$1" "$2"; }; a 'ab' '*.ts'; b(){ grep "$1" "$2"; }`,
     // The line removes b before the call.
     `${early}; b(){ :; }; unset -f b; a`,
     `${early}; b(){ :; }; eval 'unset -f b'; a`,

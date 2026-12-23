@@ -9,6 +9,7 @@ import {
   declarationOptions,
   DEFAULT_OPERATOR,
   type EffectiveCommand,
+  positionalAt,
   maskBracedReferences,
   type ShellSyntax,
   type ShellWord,
@@ -360,6 +361,7 @@ export function collectVariables(
     variables.untrackedUnknown = inherited.untrackedUnknown;
     variables.home = inherited.home;
     variables.positional = inherited.positional;
+    variables.linePositional = inherited.linePositional;
     anyName = false;
     unreadNames = false;
     numberAny = false;
@@ -751,6 +753,7 @@ export function collectVariables(
       if (!("words" in node)) continue;
       for (const substitution of node.substitutions) visit(substitution);
       setPwd(pwdAt?.get(node));
+      variables.positional = positionalAt(variables, node);
       const uses = nameOperands(node.words);
       // A value an integer name gets is arithmetic as a whole: the command
       // lines in its subscripts run. The names it may assign are covered:
@@ -1009,6 +1012,7 @@ export function collectVariables(
           variable.unresolvable = true;
   }
   setPwd();
+  variables.positional = inherited.positional;
   if (numberAny) numberEverything();
   variables.numberAny = numberAny;
   variables.arithmeticPayloads = arithmeticPayloads;

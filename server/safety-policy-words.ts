@@ -437,11 +437,30 @@ export type Variables = Map<string, Variable> & {
   arithmeticPayloads?: Set<string>;
   /** The shell's home, for a ~ value that lands inside a word. */
   home?: string;
-  /** Each list of values the positional parameters may hold at a use on
-   *  the line (linePositional, task dc5aeeec). Unset: they are unknown. A
-   *  view of the names (childVariables and the like) does not copy it. */
+  /** Each list of values the positional parameters may hold at the command
+   *  the check reads (linePositional, task dc5aeeec). Unset: they are
+   *  unknown. A view of the names (childVariables and the like) does not
+   *  copy it, nor linePositional. */
   positional?: string[][];
+  /** The lists of each command: who reads one sets positional to its own
+   *  (positionalAt). */
+  linePositional?: LinePositional;
 };
+/** The lists of values the positional parameters may hold on a line level:
+ *  at each command, also those in substitutions, and anywhere (all). */
+export type LinePositional = {
+  all?: string[][];
+  at: ReadonlyMap<ShellSyntax, string[][] | undefined>;
+};
+/** The lists at one command. One the walk made from another (a find or
+ *  xargs run) is not in the line: it reads those of the other. */
+export function positionalAt(
+  variables: Variables,
+  node: ShellSyntax,
+): string[][] | undefined {
+  const at = variables.linePositional?.at;
+  return at?.has(node) ? at.get(node) : variables.positional;
+}
 export const ASSIGNMENT = /^([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?\+?=/;
 
 // The parts of a braced reference: ${!NAME[i]<rest>}.

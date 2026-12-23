@@ -678,6 +678,7 @@ describe("a command the line may define as a function", () => {
   it.each([
     ["b", "read v; b $v; ", '(){ grep "$1" x.ts; }'],
     ["b", "read v; a(){ b $v; }; a; ", '(){ grep "$1" x.ts; }'],
+    ["b", 'read v; a(){ b "$1"; }; a "$v"; ', '(){ grep "$1" x.ts; }'],
     ["b", "read v; b --o $v; ", "(){ :; }"],
   ])("shows no fixed line for %s in %s", (name, line, body) => {
     expect(fixOf(`${line}other${body}`)).toBeDefined();
@@ -687,13 +688,12 @@ describe("a command the line may define as a function", () => {
     expect(advice(command)).not.toMatch(/(^|[\s`])--(?=[\s`]|$)/);
   });
 
-  it.each([
-    'a(){ b "$1"; }; a ab; b(){ grep "$1" x.ts; }',
-    'read v; "b" $v; b(){ :; }',
-    "read v; \\b $v; b(){ :; }",
-  ])("shows no fixed line for %s", (command) => {
-    expect(fixOf(command)).toBeUndefined();
-  });
+  it.each(['read v; "b" $v; b(){ :; }', "read v; \\b $v; b(){ :; }"])(
+    "shows no fixed line for %s",
+    (command) => {
+      expect(fixOf(command)).toBeUndefined();
+    },
+  );
 
   it("still shows the quoted word, which stays the same call", () => {
     expect(fixOf("read v; b a'x'$v; b(){ :; }")).toBeDefined();
