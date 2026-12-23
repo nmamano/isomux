@@ -289,7 +289,7 @@ decision 11 answers the token question.
 
 Doc surfaces per `internal-docs/documentation.md`, once anything ships: `server/system-prompt.ts` (every slice -
 note the privileged-operator section already lists `send-now` and the queue cancel, so those entries get amended
-rather than added), `ui/log-view/isomux-curl.ts` (curl-card labels, which already know the scheduled-message
+rather than added), `ui/log-view/isomux-curl-labels.ts` (curl-card labels, which already know the scheduled-message
 routes), README and landing only if steering becomes a headline capability.
 
 ## 4. Board tasks

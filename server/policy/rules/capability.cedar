@@ -185,7 +185,7 @@ when {
 // (appCapabilities), so an app token is as sensitive as its owner agent's
 // token. Without one, these three are all: a 403 for anything
 // else (I know who you are, you may not do that), not a 401. The whole-table
-// parity test in routes-table.test.ts pins both cases.
+// parity test in routes-table-apps.test.ts pins both cases.
 @id("capability-app")
 permit (principal is CapHolder, action == Action::"capability.hold", resource is CapName)
 when {

@@ -4,7 +4,7 @@
 // What these pin that a unit test cannot:
 //   - a real app token, minted by a real registration and read out of the
 //     environment file the supervisor wrote, reaches this route. Who else may
-//     call it is pinned in routes-table.test.ts; a deleted app's token (401) in
+//     call it is pinned in routes-table-apps.test.ts; a deleted app's token (401) in
 //     routes-apps-rest.test.ts.
 //   - the message arrives LABELLED as an app's, both in the receiver's queue and
 //     in the prompt the model is handed - and it survives a restart, because the
@@ -445,7 +445,7 @@ describe("POST /api/app/message: an app names its target", () => {
   });
 });
 
-// Who may call it: routes-table.test.ts ("those routes are reachable by an
+// Who may call it: routes-table-apps.test.ts ("those routes are reachable by an
 // app identity ONLY"); a deleted app's token: routes-apps-rest.test.ts.
 
 // --- what it refuses --------------------------------------------------------

@@ -2,7 +2,7 @@
 // mint accepts, the route check the executor runs, and the presets the mint
 // dialog offers. The executor and the route table use these; their own tests
 // cover the wiring (server/test-support/route-executor.test.ts,
-// server/test-support/routes-table.test.ts).
+// server/test-support/routes-table-api-tokens.test.ts).
 
 import { describe, expect, it } from "bun:test";
 import {

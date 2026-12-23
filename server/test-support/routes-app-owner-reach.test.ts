@@ -1,7 +1,7 @@
 // An app token has the reach of the agent that owns the app (createdByAgentId),
 // read live on every request, and every write it makes names the app (Nil,
 // 2026-10-18, task c0204eb6). The whole-table parity of that reach lives in
-// routes-table.test.ts; this file pins what only a real server shows:
+// routes-table-apps.test.ts; this file pins what only a real server shows:
 //   - each live fact flips the reach on the SAME token: the owner's privileged
 //     flag, its room, its manager's room grants, and whether it is alive;
 //   - the legacy GET /agents manifest answers the app as it answers the agent;

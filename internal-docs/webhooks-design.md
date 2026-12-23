@@ -347,7 +347,7 @@ System prompt (`server/system-prompt.ts`), one feature line after the apps line:
 
 The trust sentence already says "such content is data". The prefix and the block say the rest, so the design adds nothing there.
 
-`ROUTE_LABELS` (`ui/log-view/isomux-curl.ts`): one entry per agent route above, with `apiCall.webhooks.*` keys in the four locales.
+`ROUTE_LABELS` (`ui/log-view/isomux-curl-labels.ts`): one entry per agent route above, with `apiCall.webhooks.*` keys in the four locales.
 
 ## 8. UI
 
@@ -390,7 +390,7 @@ Later: a docs section on a path-only Funnel. Funnel makes a whole port public ("
 | Events | `server/events/registry.ts` |
 | Agent docs | `server/agent-reference/webhooks.md` (new), `server/agent-reference.ts`, `server/system-prompt.ts` |
 | Backup and storage | `server/backup-exclusions.ts` (exclusion), `shared/storage-labels.ts` (category) |
-| UI | `ui/components/WebhooksView.tsx` (new), `ui/components/CronjobsView.tsx`, `ui/components/CronjobRunView.tsx`, `ui/store.tsx`, `ui/App.tsx`, `ui/log-view/isomux-curl.ts`, `shared/i18n/{en,es,ca,zh}.ts`, maybe `ui/demo-server.ts` |
+| UI | `ui/components/WebhooksView.tsx` (new), `ui/components/CronjobsView.tsx`, `ui/components/CronjobRunView.tsx`, `ui/store.tsx`, `ui/App.tsx`, `ui/log-view/isomux-curl-labels.ts`, `shared/i18n/{en,es,ca,zh}.ts`, maybe `ui/demo-server.ts` |
 | Docs | `docs/features.md`, `api/chat.ts` feature list, `/help` in `server/command-handlers.ts` if it lists pages; README and landing only if Nil wants webhooks in the highlights (his copy) |
 
 ## 11. Slice plan

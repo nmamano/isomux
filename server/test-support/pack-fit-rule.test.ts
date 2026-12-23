@@ -5,7 +5,7 @@
 // it spawns or revives must fit it too. Every refusal carries the rule's code.
 // Every agent below Standard holds one fixed grant (task 82da687b): agents,
 // tasks and asks write, with no room limit.
-// The fit table's coverage is routes-table.test.ts, the drop at a scheduled
+// The fit table's coverage is routes-table-api-tokens.test.ts, the drop at a scheduled
 // fire scheduled-messages.di.test.ts, the label of a fitting agent sender
 // agent-sender-trust.test.ts.
 

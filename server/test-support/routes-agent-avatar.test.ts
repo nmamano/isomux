@@ -12,7 +12,7 @@
 //   - an ETag over the picture: 304 while the outfit holds, a new picture when
 //     it changes.
 // The route's capability arms (an API token without api:discover-agents) are
-// in routes-table.test.ts. The last case keeps the server's UI imports to the
+// in routes-table-reach.test.ts. The last case keeps the server's UI imports to the
 // react-only face modules: the server renders them at request time.
 //
 // Seam: startTestServer() + fetch. Zero LLM.

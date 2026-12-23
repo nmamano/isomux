@@ -1,7 +1,7 @@
 // A route whose policy decision fails (task 00d83732, slice 2): the executor
 // answers 500 with the failure's code, for every caller, a member's own
 // session too. An ordinary refusal stays 403 (routes-api-token-replies.test.ts,
-// routes-table.test.ts). The decision itself: core.test.ts.
+// routes-table-apps.test.ts). The decision itself: core.test.ts.
 
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { startTestServer, type TestServer } from "../test-support/harness.ts";

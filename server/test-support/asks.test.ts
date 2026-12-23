@@ -3438,7 +3438,7 @@ describe("chat affordances on an ask", () => {
 // unless the app names a member, and the answer goes to that agent. The app
 // reaches only the asks its own registration opened, wherever its target has
 // moved since. Which identities reach /api/app/asks at all is pinned in
-// routes-table.test.ts.
+// routes-table-apps.test.ts.
 describe("an ask an app opens", () => {
   const APP = "triage-bot";
   type World = Awaited<ReturnType<typeof world>>;

@@ -68,7 +68,7 @@ and keep "page" for user-facing copy.
   token gives the source; the caller cannot set the source or the target.
 - Apps: a new app route next to `apps.sendMessage` (`POST /api/app/message`,
   `server/routes/table.ts`). Today that is the only route an app identity
-  authorizes, and `server/test-support/routes-table.test.ts` pins it, so the test changes with it.
+  authorizes, and `server/test-support/routes-table-apps.test.ts` pins it, so the test changes with it.
   Apps need their own path because the normal chain (app messages agent, agent
   decides to page) fails silently when the agent is down.
 - Dedupe: if an open or acked page from the same source has the same `key`, the
@@ -79,7 +79,7 @@ and keep "page" for user-facing copy.
 - Resolve: the source can resolve its own page (for example, the health check
   passes again), and the target member can resolve it from the UI.
 
-Both routes go in `ROUTE_LABELS` in `ui/log-view/isomux-curl.ts`, and get an
+Both routes go in `ROUTE_LABELS` in `ui/log-view/isomux-curl-labels.ts`, and get an
 agent-reference page and a pointer in `server/system-prompt.ts`.
 
 ## Pages as asks

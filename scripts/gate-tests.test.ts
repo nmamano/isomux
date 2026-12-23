@@ -89,8 +89,8 @@ describe("selectGateTests, imports", () => {
       ["server/lib.test.ts"],
     ],
     [
-      // Task 995fc76a: routes-table.test.ts reaches plain-text-form.ts only
-      // through the route table.
+      // Task 995fc76a: a test that reaches plain-text-form.ts only through the
+      // route table.
       "two hops through a module few files import",
       {
         "shared/plain-text-form.ts": "export const form = 1;\n",

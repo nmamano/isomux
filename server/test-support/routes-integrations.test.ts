@@ -904,7 +904,7 @@ describe("privileged agents", () => {
   // host added to a saved secret (the agent holds the placeholder), or an MCP
   // server's URL path (Lead, 2026-10-14). The route sets come from the table,
   // so a route that moves between them turns a test red. Each route's guard,
-  // identity by identity, is walked in routes-table.test.ts; here the sets are
+  // identity by identity, is walked in routes-table-env.test.ts; here the sets are
   // driven over the wire.
 
   const FAKE = "fake-agent-integrations-value";

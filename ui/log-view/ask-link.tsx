@@ -17,7 +17,7 @@ import {
 } from "../../shared/types.ts";
 import { useI18n } from "../i18n.tsx";
 import type { Translator } from "../../shared/i18n/translate.ts";
-import { describeIsomuxRoute } from "./isomux-curl.ts";
+import { describeIsomuxRoute } from "./isomux-curl-labels.ts";
 import { isomuxRequestForToolCall } from "./tool-call-groups.ts";
 import { ChatJump, ChatLevelContext } from "./load-rest.ts";
 import { jumpToLogEntry } from "./jump-to-entry.ts";

@@ -205,7 +205,7 @@ file is proposed.
 
 Docs: `server/system-prompt.ts` (own-token recipe and cached-age meaning),
 `docs/developer-api.md` (auth and response), `docs/features.md` (self-check),
-`api/chat.ts` (feature inventory), `ui/log-view/isomux-curl.ts` `ROUTE_LABELS`
+`api/chat.ts` (feature inventory), `ui/log-view/isomux-curl-labels.ts` `ROUTE_LABELS`
 and translated label if needed. Check `internal-docs/documentation.md`; no
 headline, marketing site, personal site or resume change is needed.
 

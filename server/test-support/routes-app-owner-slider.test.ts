@@ -134,7 +134,7 @@ describe("the route table: an app reaches no more than its owner agent at the ag
       expect(app.ownerAgentId).toBe("a-owner");
       expect(agentAt(stop).agentAccess).toBe(stop);
       // The app with an unlimited owner of the same set (what the app gets
-      // from the owner at all, pinned in routes-table.test.ts), cut to what
+      // from the owner at all, pinned in routes-table-apps.test.ts), cut to what
       // the owner agent reaches at this stop, plus its own routes.
       const top: AgentAccess =
         stop === "privileged" ? "privileged" : "standard";

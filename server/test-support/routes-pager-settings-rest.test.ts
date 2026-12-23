@@ -5,7 +5,7 @@
 // an office owner, the owner's API token and privileged agent change any
 // member's, and a member's privileged agent its member's (task 7a3b4114, the
 // secrets gate); no ordinary agent token does (the guard, identity by
-// identity, is walked in routes-table.test.ts); only Discord webhook URLs save;
+// identity, is walked in routes-table-env.test.ts); only Discord webhook URLs save;
 // the URL leaves the server only in its masked form (responses, socket
 // events, the agent's env); a raised page reaches the webhook with the
 // mention and a link to the page; ack stops it.

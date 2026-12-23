@@ -1872,7 +1872,7 @@ describe("routes/apps REST: app tokens", () => {
   });
 });
 
-// What an app token reaches on the route table: routes-table.test.ts and
+// What an app token reaches on the route table: routes-table-apps.test.ts and
 // routes-app-owner-reach.test.ts.
 describe("routes/apps REST: an app token off the route table", () => {
   async function appToken(srv: TestServer): Promise<string> {

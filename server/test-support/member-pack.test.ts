@@ -6,7 +6,7 @@
 // messaging rule of part 1 (pack-fit-rule.test.ts), opens the file panel only
 // on agents that fit, offers browser tabs only to agents that fit, and has no
 // terminal. The route-table side (every member route has an area, FILE_FIT
-// covers the file panel) is routes-table.test.ts; the cut itself is
+// covers the file panel) is routes-table-api-tokens.test.ts; the cut itself is
 // server/identity/member-pack.test.ts.
 
 import { afterEach, describe, expect, it, spyOn } from "bun:test";

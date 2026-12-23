@@ -1,5 +1,6 @@
 import type { IsomuxCurlRequest } from "./isomux-curl.ts";
-import { humanizeIsomuxRequest, pipeTailForDisplay } from "./isomux-curl.ts";
+import { humanizeIsomuxRequest } from "./isomux-curl-humanize.ts";
+import { pipeTailForDisplay } from "./isomux-curl-shell.ts";
 import { useAppState } from "../store.tsx";
 import { useI18n } from "../i18n.tsx";
 import { noTranslate } from "../no-translate.ts";

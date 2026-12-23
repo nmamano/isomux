@@ -39,7 +39,7 @@ import {
 } from "./attachment-download.tsx";
 import { TerminalCommandCard } from "./TerminalCommandCard.tsx";
 import { SecretRequestCard } from "./SecretRequestCard.tsx";
-import { BASH_RAW_SUMMARY_CHARS } from "./isomux-curl.ts";
+import { BASH_RAW_SUMMARY_CHARS } from "./isomux-curl-shell.ts";
 import { IsomuxCurlHeader, IsomuxCurlFields } from "./IsomuxCurlSummary.tsx";
 import { AgentAvatar, AgentLink, MemberAvatar } from "./chat-avatars.tsx";
 import { ChatJump } from "./load-rest.ts";
@@ -3125,7 +3125,7 @@ function extractToolSummary(
     case "Bash":
       // Isomux curl cards are bounded against this budget so a card never
       // conceals more of a command than this row would - see MAX_TAIL_DISPLAY
-      // in isomux-curl.ts before changing it.
+      // in isomux-curl-shell.ts before changing it.
       return typeof obj.command === "string"
         ? shorten(obj.command, BASH_RAW_SUMMARY_CHARS, { mark: "" })
         : "";

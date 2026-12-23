@@ -4,7 +4,7 @@
 // Its messages reach the agent as data: the label carries the marker, the body
 // is defused, and no line acts as a command or answers a pending prompt. The
 // parse is shared/api-token-limits.test.ts, the replied set's persistence
-// server/api-tokens.test.ts, the reply route list routes-table.test.ts. All
+// server/api-tokens.test.ts, the reply route list routes-table-api-tokens.test.ts. All
 // requests drive the real HTTP server.
 
 import { afterEach, describe, expect, it } from "bun:test";

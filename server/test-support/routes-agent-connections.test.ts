@@ -203,7 +203,7 @@ function connections(text: string): AgentConnectionsRes["connections"] {
 }
 
 describe("GET /api/agent-connections", () => {
-  // Who may call it (agent tokens only): routes-table.test.ts.
+  // Who may call it (agent tokens only): routes-table-env.test.ts.
   it("gives an agent its member's and the office's connections, as the spawn gives them; with no member, the office's only", async () => {
     const { srv, memberId } = await seeded();
     const result = await call(srv, "/api/agent-connections", {

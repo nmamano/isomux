@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { parseIsomuxCurl } from "./isomux-curl.ts";
+import { describeIsomuxRoute } from "./isomux-curl-labels.ts";
+import { humanizeIsomuxRequest } from "./isomux-curl-humanize.ts";
 import {
-  parseIsomuxCurl,
-  describeIsomuxRoute,
-  humanizeIsomuxRequest,
-  pipeTailForDisplay,
   BASH_RAW_SUMMARY_CHARS,
-} from "./isomux-curl.ts";
+  pipeTailForDisplay,
+} from "./isomux-curl-shell.ts";
 import { translatorFor } from "../../shared/i18n/translate.ts";
 import { compileRedactor } from "../../shared/recording-redact.ts";
 import { setShownRedactor } from "../shorten.ts";
