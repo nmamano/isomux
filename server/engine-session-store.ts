@@ -13,7 +13,7 @@
 // engine-session-prepare, and the runner's spawn handler).
 
 import * as nodeFs from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 
 // The folder under an agent root that holds every agent's store.
 export const ENGINE_SESSIONS_DIR = "engine-sessions";
@@ -230,6 +230,183 @@ export function prepareResume(
     } catch {}
   }
   return result;
+}
+
+// One name of a file in an agent's store: `rel` is its path under the
+// session folder.
+export interface StoreName {
+  path: string;
+  agentId: string;
+  sessionId: string;
+  rel: string;
+  dev: number;
+  ino: number;
+}
+
+// Every name the stores of these agents hold, by an lstat walk that enters
+// no folder through a link.
+export function readStoreNames(
+  agentRoot: string,
+  agentIds: readonly string[],
+): StoreName[] {
+  const names: StoreName[] = [];
+  if (!isRealFolder(engineSessionsRoot(agentRoot))) return names;
+  for (const agentId of new Set(agentIds)) {
+    const agentStore = agentStoreDir(agentRoot, agentId);
+    if (!isRealFolder(agentStore)) continue;
+    const files: string[] = [];
+    walk(agentStore, "", nodeFs, files);
+    for (const file of files) {
+      const cut = file.indexOf(sep);
+      const path = join(agentStore, file);
+      const stats = statOrNull(path, nodeFs);
+      if (cut < 0 || !stats?.isFile()) continue;
+      names.push({
+        path,
+        agentId,
+        sessionId: file.slice(0, cut),
+        rel: file.slice(cut + 1),
+        dev: stats.dev,
+        ino: stats.ino,
+      });
+    }
+  }
+  return names;
+}
+
+function isRealFolder(path: string): boolean {
+  return !!statOrNull(path, nodeFs)?.isDirectory();
+}
+
+// Where the engine keeps a session of an agent: `dir` is the project folder.
+export interface StoredSession {
+  agentId: string;
+  sessionId: string;
+  dir: string;
+}
+
+// The names of readStoreNames, to look up the ones of an engine file.
+export class StoreIndex {
+  private readonly byInode = new Map<string, StoreName[]>();
+  private readonly byRel = new Map<string, StoreName[]>();
+  private readonly places = new Set<string>();
+
+  constructor(names: readonly StoreName[]) {
+    const add = (
+      map: Map<string, StoreName[]>,
+      key: string,
+      name: StoreName,
+    ) => {
+      const list = map.get(key);
+      if (list) list.push(name);
+      else map.set(key, [name]);
+    };
+    for (const name of names) {
+      add(this.byInode, `${name.dev}:${name.ino}`, name);
+      // A store path starts with its session's id; another one says nothing
+      // about an engine file.
+      if (
+        name.rel === `${name.sessionId}.jsonl` ||
+        name.rel.startsWith(`${name.sessionId}/`)
+      )
+        add(this.byRel, name.rel, name);
+    }
+  }
+
+  // Whether an agent's store holds the transcript of the session.
+  hasTranscript(agentId: string, sessionId: string): boolean {
+    return (this.byRel.get(`${sessionId}.jsonl`) ?? []).some(
+      (name) => name.agentId === agentId && name.sessionId === sessionId,
+    );
+  }
+
+  // The second names (hard links) of the file with this inode.
+  linksOf(stats: { dev: number; ino: number }): StoreName[] {
+    return this.byInode.get(`${stats.dev}:${stats.ino}`) ?? [];
+  }
+
+  // The store's copies of this session are copies of the files in `dir`.
+  addPlace({ agentId, sessionId, dir }: StoredSession): void {
+    this.places.add(JSON.stringify([agentId, sessionId, dir]));
+  }
+
+  // Everything the stores hold of the engine file at `path`: its second
+  // names, and the copies made of it across file systems. A copy has another
+  // inode, so only addPlace tells it from the copy of a file with the same
+  // name in another project folder.
+  heldOf(path: string, stats: { dev: number; ino: number }): StoreName[] {
+    const held = new Set(this.linksOf(stats));
+    for (let at = path.indexOf(sep); at >= 0; at = path.indexOf(sep, at + 1))
+      for (const name of this.byRel.get(path.slice(at + 1)) ?? [])
+        if (
+          this.places.has(
+            JSON.stringify([name.agentId, name.sessionId, path.slice(0, at)]),
+          )
+        )
+          held.add(name);
+    return [...held];
+  }
+}
+
+// How many of `names` still are a name of the file `stats` describes.
+export function namesStillOf(
+  names: readonly StoreName[],
+  stats: { dev: number; ino: number },
+): number {
+  return names.filter((name) => {
+    const now = statOrNull(name.path, nodeFs);
+    return now?.isFile() && now.dev === stats.dev && now.ino === stats.ino;
+  }).length;
+}
+
+// Remove one name of a store while it is the file readStoreNames saw,
+// reached through real folders, then the folders of the agent's store that
+// are now empty.
+export function removeStoreName(
+  agentRoot: string,
+  name: Pick<StoreName, "path" | "dev" | "ino">,
+): void {
+  const top = engineSessionsRoot(agentRoot);
+  const folders: string[] = [];
+  for (let dir = dirname(name.path); dir !== top; dir = dirname(dir)) {
+    if (!dir.startsWith(`${top}${sep}`)) return;
+    folders.push(dir);
+  }
+  if (![top, ...folders].every(isRealFolder)) return;
+  const stats = statOrNull(name.path, nodeFs);
+  if (!stats?.isFile() || stats.dev !== name.dev || stats.ino !== name.ino)
+    return;
+  nodeFs.unlinkSync(name.path);
+  for (const folder of folders) {
+    try {
+      nodeFs.rmdirSync(folder);
+    } catch {
+      return;
+    }
+  }
+}
+
+// Before a file move: a session whose transcript the engine side lost comes
+// back from the agent's store into `dir`, its project folder. False: only
+// the store has it still. Never through a link or a file below `root`.
+export function putBackSession(
+  store: string,
+  sessionId: string,
+  root: string,
+  dir: string,
+): boolean {
+  let at = root;
+  for (const part of relative(root, dir).split(sep).filter(Boolean)) {
+    at = join(at, part);
+    const stats = statOrNull(at, nodeFs);
+    if (stats && !stats.isDirectory()) return false;
+  }
+  prepareResume({
+    store,
+    root: dir,
+    entries: [`${sessionId}.jsonl`, `${sessionId}/`],
+  });
+  return isRegularFile(join(dir, `${sessionId}.jsonl`), nodeFs);
 }
 
 // Remove one session's store folder (a prune of that session).

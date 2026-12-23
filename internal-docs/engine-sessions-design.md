@@ -20,7 +20,7 @@ Isomux runs no missing-file preflight for Claude. When the engine answers that i
 
 ## Backup, move, export
 
-The backup leaves `engine-sessions/` out (it would store each linked file twice where the engine home is in the state root), so a conversation only the store kept is not in a copy. The office move carries it; on the new box the links arrive as copies, and the first keep after the engine file changes links the store to it again. The office export copies an allowlist, which does not name it.
+The backup leaves `engine-sessions/` out (it would store each linked file twice where the engine home is in the state root), so a conversation only the store kept is not in a copy. The office move carries it; on the new box the links arrive as copies, and the first keep after the engine file changes links the store to it again. The office export copies an allowlist, which does not name it. A move of files between the office and a member's own OS user (`server/member-move.ts`, `server/member-move-out.ts`) carries the engine's files, not the store: it takes the store's names as the office's own, puts back what only the store has, and removes them with the copies it leaves (`member-os-user-design.md` 2.2, 2.3). The next turn end links the conversation in the new host's store.
 
 ## Left out
 

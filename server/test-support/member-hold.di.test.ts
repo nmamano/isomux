@@ -3,8 +3,12 @@
 // task b94dfd25). The properties: the hold cuts the member's running turn and
 // resolves only after its process has ended; while held, a message to the
 // member's agent queues and starts no session; another member's agent runs;
-// the release flushes the queue.
-import { afterEach, describe, expect, it } from "bun:test";
+// the release flushes the queue. Task 0410d3d9: the hold also waits for a
+// keep of the conversation that is in flight (engine-sessions), so the move
+// does not run beside it.
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { claudeBackend } from "../backends/claude.ts";
+import * as sessionHost from "../engine-session-host.ts";
 import { FakeBackend, type FakeSession } from "./fake-backend.ts";
 import { OfficeState } from "../../shared/office-state.ts";
 import { STATE_ROOT } from "../config.ts";
@@ -122,4 +126,74 @@ describe("a held member", () => {
       s.endStream();
     }
   });
+
+  // A keep that runs beside the move makes a new second name after the
+  // store was read. MUTANTS: no wait for the keep; a failed keep fails the
+  // hold (then no member with a full disk can be moved).
+  for (const end of ["ends", "fails"] as const)
+    it(`waits for its agents' keep in flight, and is held once that keep ${end}`, async () => {
+      const alice = member(`KeepAlice${created.length}`);
+      const fake = Object.assign(
+        new FakeBackend({
+          session: { onSend: (_t, _a, s) => s.completeTurn({ text: "ok" }) },
+        }),
+        { sessionFiles: claudeBackend.sessionFiles },
+      );
+      let finish!: () => void;
+      let keeps = 0;
+      const keep = spyOn(sessionHost, "keepOnHost").mockImplementation(() => {
+        keeps++;
+        return new Promise<unknown>((resolve, reject) => {
+          finish = () =>
+            end === "ends" ? resolve(null) : reject(new Error("no space"));
+        });
+      });
+      try {
+        const roomId = `room-keep-${crypto.randomUUID()}`;
+        const mgr = createAgentManager({
+          resolveBackend: () => fake,
+          officeState: new OfficeState({
+            rooms: [{ id: roomId, name: roomId, prompt: null }],
+          }),
+          initialRooms: [],
+        });
+        mgr.configureAgentTurnDeps();
+        const info = (await mgr.spawn(
+          "KeptAgent",
+          STATE_ROOT,
+          "default",
+          undefined,
+          undefined,
+          roomId,
+          undefined,
+          "sonnet",
+          "high",
+          "KeptAgent",
+          "claude",
+          undefined,
+          alice,
+        ))!;
+        mgr.enqueueMessage(info.id, {
+          sender: { kind: "user", username: "tester" },
+          text: "first",
+        });
+        await waitFor(() => keeps === 1, "the keep of the first turn");
+        let held = false;
+        const hold = mgr.holdMember(alice).then(() => (held = true));
+        // The condition: the session has ended, only the keep is out.
+        await waitFor(
+          () => fake.sessions.every((s) => s.closed),
+          "the end of the session",
+        );
+        await Bun.sleep(50);
+        expect(held).toBe(false);
+        finish();
+        await waitFor(() => held, "the hold");
+        await hold;
+        mgr.releaseMember(alice);
+        await mgr.kill(info.id);
+      } finally {
+        keep.mockRestore();
+      }
+    });
 });

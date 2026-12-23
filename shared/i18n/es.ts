@@ -4685,6 +4685,10 @@ Cosas que puedes hacer por él:
     "Estas aplicaciones se quedan con el responsable anterior, porque sus carpetas no se pueden usar con el nuevo responsable: {apps}.",
   "systemEntries.hostMove.failed":
     "El cambio de responsable falló, y no cambió nada: {reason}",
+  "systemEntries.hostMove.left.one":
+    "{count} conversación no se movió con el agente: {reason}.",
+  "systemEntries.hostMove.left.other":
+    "{count} conversaciones no se movieron con el agente: {reason}.",
   "systemEntries.managerMove.released":
     "{app} pasó a {member} y ya no recibe estos secretos de {previous}: {names}.",
   "systemEntries.managerMove.reopened": "Se pidió a {member}: {names}.",

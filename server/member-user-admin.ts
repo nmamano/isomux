@@ -31,6 +31,7 @@ import {
   type MemberMovePlan,
   type StagedMove,
 } from "./member-move.ts";
+import { conversationsLeft, moveLeftWarnings } from "./member-move-left.ts";
 import {
   planMemberMoveOut,
   transferMemberFilesOut,
@@ -422,6 +423,7 @@ async function handleAdmin(pathname: string, body: unknown): Promise<Response> {
       ok?: boolean;
       message?: string;
       reason?: string;
+      warnings?: string[];
     };
     if (!answer.ok)
       noteMemberUserAttempt(
@@ -430,7 +432,12 @@ async function handleAdmin(pathname: string, body: unknown): Promise<Response> {
         "failed",
         answer.message ?? answer.reason,
       );
-    else memberUserVerbDone(user.id, verb as "prepare" | "go-on" | "disable");
+    else
+      memberUserVerbDone(
+        user.id,
+        verb as "prepare" | "go-on" | "disable",
+        answer.warnings,
+      );
   } catch {
     noteMemberUserAttempt(user.id, action, "failed");
   }
@@ -745,7 +752,8 @@ function memberNamesOnOsUser(name: string, except: string): string[] {
 // disable (design 2.3): hold the member's agents, tear their apps down on
 // their host, mark moving, read their files back through their runner and
 // write them into the office, write the pins, remove the member's copies,
-// forget the record, install the apps on the office's host and release. A failure before the pins undoes the office's side and keeps the
+// forget the record, install the apps on the office's host and release. The
+// answer names what stayed in the member's home. A failure before the pins undoes the office's side and keeps the
 // record and the member's copy.
 async function disableMove(userId: string): Promise<Response> {
   try {
@@ -804,7 +812,15 @@ async function disableMove(userId: string): Promise<Response> {
   deps.appsArrive(userId, left);
   deps.releaseMember(userId);
   moved.done();
-  return json(200, { ok: true });
+  const behind = moved.left ?? [];
+  return json(200, {
+    ok: true,
+    ...(behind.length > 0
+      ? { warnings: moveLeftWarnings(behind, "member") }
+      : {}),
+    // The root command then keeps the OS user, whose home has them.
+    ...(conversationsLeft(behind) ? { conversationsStay: true } : {}),
+  });
 }
 
 // A go-on that did not take the OS user. `kept`: the office still holds
@@ -1004,6 +1020,7 @@ async function runPlace(
         deps.applyPins(staged.pins);
         await staged.done();
         staged.deleteOfficeCopies();
+        warnings.push(...moveLeftWarnings(staged.left ?? [], "office"));
       }
     } catch (error) {
       warnings.push(
@@ -1169,5 +1186,10 @@ async function goOn(
       "the files moved, but the record still says they move; run enable again",
     );
   staged?.deleteOfficeCopies();
-  return json(200, { ok: true, ready: true });
+  const warnings = moveLeftWarnings(staged?.left ?? [], "office");
+  return json(200, {
+    ok: true,
+    ready: true,
+    ...(warnings.length > 0 ? { warnings } : {}),
+  });
 }

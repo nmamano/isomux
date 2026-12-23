@@ -15,10 +15,13 @@
 // request would pass a runner frame is asked for in requests that each fit
 // one, read one stream at a time, with every bound (totals of the request's
 // own sources, the move's total, the free space) held across them, and
-// placed only after the last.
+// placed only after the last. Task 0410d3d9: the second names of a
+// conversation in the member's own engine-sessions do not stop its move, any
+// other name does, and what stayed in their home is in `left`.
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import {
   appendFileSync,
+  chmodSync,
   existsSync,
   linkSync,
   lstatSync,
@@ -28,7 +31,9 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from "fs";
 import { tmpdir } from "os";
@@ -41,6 +46,7 @@ import {
   planMemberMoveOut,
   purgeMemberAgentSpace,
   setMemberMoveOutDeps,
+  transferMemberFilesOut,
   undoMoveOut,
   writeMoveOut,
   type MemberMoveOutPlan,
@@ -51,6 +57,11 @@ import {
   spaceNeeded,
   type MoveOutInput,
 } from "../member-move-receive.ts";
+import {
+  agentStoreDir,
+  keepSessionFiles,
+  sessionStoreDir,
+} from "../engine-session-store.ts";
 import { MOVE_FILE_MAX, type MemberMoveAgent } from "../member-move.ts";
 import { hostFor } from "../member-hosts.ts";
 import { officePersonalProviderHome } from "../provider-homes.ts";
@@ -60,7 +71,11 @@ import { claudeProjectDirIn } from "../claude-session-files.ts";
 import { ISOMUX_CODEX_HOME } from "../backends/codex/native-bin.ts";
 import { STATE_ROOT } from "../config.ts";
 import { AGENT_ROOT } from "../split/roots.ts";
-import { setSessionClaudeConfigDir } from "../persistence.ts";
+import {
+  loadAgentHistory,
+  saveAgentHistory,
+  setSessionClaudeConfigDir,
+} from "../persistence.ts";
 import { createMember, deleteUserById } from "../users.ts";
 import { removeManagedUserEnv, writeManagedUserEnv } from "../user-env.ts";
 import { isolateMember, type IsolatedMember } from "./member-host-fixture.ts";
@@ -849,6 +864,8 @@ describe("a move whose request would pass a runner frame", () => {
       asked(["claude-file"]).map((s) => ({
         index: s.index,
         path: (s as { path: string }).path,
+        // The agent whose store may have it (task 0410d3d9).
+        agentId: (s as { session: { agentId: string } }).session.agentId,
       })),
     );
     expect(byIndex(requests.flatMap((r) => r.codex))).toEqual(
@@ -874,8 +891,33 @@ describe("a move whose request would pass a runner frame", () => {
         trees: [],
         files: [],
         codex: [],
+        agents: [],
       },
     ]);
+  });
+
+  // Task 0410d3d9: the personal home is walked once, so what goes back into
+  // it goes first. MUTANT: the put-back requests last, or in one request
+  // (dies on the order, or on encodeJson).
+  it("asks for the put-back of stored sessions before any tree, in requests that fit, each with the agents", () => {
+    const stored = Array.from({ length: 9000 }, (_, i) => ({
+      agentId,
+      sessionId: `session-${i}`,
+      dir: claudeProjectDirIn(memberHome(), CWD),
+    }));
+    const requests = moveOutRequests(
+      { ...bigPlan(3, ""), storeAgents: [agentId], stored },
+      NONCE,
+      agentRoot(),
+    );
+    for (const input of requests) {
+      encodeJson({ op: "entry", name: "files-out", input });
+      expect(input.agents).toEqual([agentId]);
+    }
+    expect(requests.flatMap((r) => r.stored ?? [])).toEqual(stored);
+    const puts = requests.filter((r) => r.stored?.length).length;
+    expect(puts).toBeGreaterThan(1);
+    expect(requests.findIndex((r) => r.trees.length > 0)).toBe(puts);
   });
 
   // MUTANT: sendFiles clears all of .move-out on each request (dies on the
@@ -1049,5 +1091,428 @@ describe("a move whose request would pass a runner frame", () => {
     expect(r.inputs).toHaveLength(2);
     expect(officeFiles()).toEqual([]);
     expectNoStaging();
+  });
+});
+
+// Task 0410d3d9: the member's runner keeps a second name of each agent's
+// current conversation in their engine-sessions, made here by the store's own
+// keep.
+describe("a conversation that the member's engine-sessions links", () => {
+  const OTHER_SESSION = "5e551011-eeee-4ccc-8ddd-0123456789ab";
+  const NAME = "Scout";
+  const file = (root: string, session = SESSION) =>
+    join(claudeProjectDirIn(root, CWD), `${session}.jsonl`);
+  const kept = (id = agentId, session = SESSION) =>
+    join(sessionStoreDir(agentRoot(), id, session), `${session}.jsonl`);
+  const keep = (root: string, id = agentId, session = SESSION) =>
+    keepSessionFiles({
+      root: claudeProjectDirIn(root, CWD),
+      entries: [`${session}.jsonl`, `${session}/`],
+      agentStore: agentStoreDir(agentRoot(), id),
+      sessionId: session,
+    });
+  const outPlan = () =>
+    planMemberMoveOut(
+      alice,
+      [{ id: agentId, name: NAME, agentType: "claude", cwd: CWD }],
+      hostFor(alice),
+    );
+  // The connected host with the runner's entries in process; `stream` stands
+  // in for files-out.
+  const transfer = (
+    p = outPlan(),
+    stream: (input: MoveOutInput) => Buffer[] | Promise<Buffer[]> = sent,
+  ) => {
+    for (const session of [SESSION, OTHER_SESSION])
+      scratch.push(
+        file(officeClaude(), session),
+        join(claudeProjectDirIn(officeClaude(), CWD), session),
+      );
+    return transferMemberFilesOut(p, {
+      agentRoot: () => agentRoot(),
+      runEntry: async (_name: string, input: unknown) =>
+        removeSent(input as { nonce: string; agentRoot: string }),
+      runEntryOut: (_name: string, input: unknown) =>
+        runner(stream).open(input as MoveOutInput),
+    } as unknown as AgentHost);
+  };
+  const rows = [
+    {
+      where: "Claude root",
+      member: () => memberClaude(),
+      office: () => officeClaude(),
+    },
+    {
+      where: "personal home",
+      member: () => memberHome(),
+      office: () => resolve(officePersonalProviderHome(alice, "claude")),
+    },
+  ];
+
+  for (const { where, member, office } of rows) {
+    // MUTANTS: the walk, or the open, takes a file with one link only (dies
+    // on the text in the office); the store names not in the journal (dies
+    // on the store folder).
+    it(`comes back from the member's ${where} with its folder, and its second names go with the member's copy`, async () => {
+      const result = (root: string) =>
+        join(claudeProjectDirIn(root, CWD), SESSION, "r.txt");
+      put(file(member()), "TRANSCRIPT");
+      put(result(member()), "RESULT");
+      keep(member());
+      setSessionClaudeConfigDir(agentId, SESSION, member());
+      expect(statSync(file(member())).nlink).toBe(2);
+      const moved = await transfer();
+      expect(readFileSync(file(office()), "utf8")).toBe("TRANSCRIPT");
+      expect(readFileSync(result(office()), "utf8")).toBe("RESULT");
+      expect(moved.pins).toEqual([
+        { agentId, sessionId: SESSION, root: office() },
+      ]);
+      expect(moved.left).toEqual([]);
+      expect(readFileSync(kept(), "utf8")).toBe("TRANSCRIPT");
+      await moved.removeMemberCopy();
+      moved.done();
+      expect(existsSync(file(member()))).toBe(false);
+      expect(existsSync(agentStoreDir(agentRoot(), agentId))).toBe(false);
+    });
+
+    // Across file systems the store holds a copy, here an older one. The tree
+    // of the personal home comes in a later request than its sessions.
+    // MUTANTS: the session's place not kept for the names (dies on the store
+    // in both rows), or not read from the journal by the later request (dies
+    // in the personal home).
+    it(`comes back from the member's ${where}, and the store's older copy of it goes with the member's copy`, async () => {
+      put(file(member()), "ONE-TWO");
+      put(kept(), "ONE");
+      setSessionClaudeConfigDir(agentId, SESSION, member());
+      const moved = await transfer();
+      expect(readFileSync(file(office()), "utf8")).toBe("ONE-TWO");
+      expect(readFileSync(kept(), "utf8")).toBe("ONE");
+      await moved.removeMemberCopy();
+      moved.done();
+      expect(existsSync(file(member()))).toBe(false);
+      expect(existsSync(kept())).toBe(false);
+    });
+
+    // MUTANT: any file with a name in the store sent, whatever its other
+    // names (dies on the office's file).
+    it(`stays in the member's ${where} when another name is there too, keeps every name, and is reported once`, async () => {
+      put(file(member()), "TRANSCRIPT");
+      keep(member());
+      linkSync(file(member()), join(outside, "foreign"));
+      setSessionClaudeConfigDir(agentId, SESSION, member());
+      const moved = await transfer();
+      expect(existsSync(file(office()))).toBe(false);
+      expect(moved.pins).toEqual([]);
+      expect(moved.left).toMatchObject([
+        { kind: "conversation", agent: NAME, reason: "links" },
+      ]);
+      await moved.removeMemberCopy();
+      moved.done();
+      for (const name of [file(member()), kept(), join(outside, "foreign")])
+        expect([name, readFileSync(name, "utf8")]).toEqual([
+          name,
+          "TRANSCRIPT",
+        ]);
+    });
+
+    // MUTANT: no put-back on the member's side (dies on the office's file);
+    // for the personal home, the put-back after the tree's request (same).
+    it(`comes back from the store when the engine dropped it from the member's ${where}`, async () => {
+      put(file(member()), "SWEPT");
+      keep(member());
+      unlinkSync(file(member()));
+      setSessionClaudeConfigDir(agentId, SESSION, member());
+      const moved = await transfer();
+      expect(readFileSync(file(office()), "utf8")).toBe("SWEPT");
+      expect(moved.pins).toEqual([
+        { agentId, sessionId: SESSION, root: office() },
+      ]);
+      expect(moved.left).toEqual([]);
+      await moved.removeMemberCopy();
+      moved.done();
+      expect(existsSync(kept())).toBe(false);
+    });
+
+    it(`is reported when only the store has it and it cannot be put back in the member's ${where}, and stays in the store`, async () => {
+      put(file(member()), "SWEPT");
+      keep(member());
+      rmSync(claudeProjectDirIn(member(), CWD), { recursive: true });
+      // A file where the project folder goes.
+      writeFileSync(claudeProjectDirIn(member(), CWD), "x");
+      setSessionClaudeConfigDir(agentId, SESSION, member());
+      const moved = await transfer();
+      expect(moved.left).toMatchObject([
+        { kind: "conversation", agent: NAME, reason: "store_only" },
+      ]);
+      await moved.removeMemberCopy();
+      moved.done();
+      expect(readFileSync(kept(), "utf8")).toBe("SWEPT");
+    });
+
+    // It fails at the open every time, and the head is sent before. MUTANT:
+    // only the walk's refusals reported (dies on left).
+    it(`is reported when the runner cannot read it in the member's ${where}, and the other files come back`, async () => {
+      put(file(member()), "SHUT");
+      put(join(memberHome(), "settings.json"), "HOME");
+      setSessionClaudeConfigDir(agentId, SESSION, member());
+      chmodSync(file(member()), 0o000);
+      // The enabling condition: this test does not run as root.
+      expect(() => readFileSync(file(member()))).toThrow();
+      const moved = await transfer();
+      expect(moved.left).toMatchObject([
+        { kind: "conversation", agent: NAME, reason: "unreadable" },
+      ]);
+      expect(
+        readFileSync(
+          join(officePersonalProviderHome(alice, "claude"), "settings.json"),
+          "utf8",
+        ),
+      ).toBe("HOME");
+      moved.done();
+    });
+  }
+
+  // Two conversations with one id: the current one is only in the store, an
+  // older copy is in another project folder of the personal home. MUTANT:
+  // the store names of a sent file taken by their path alone (dies on the
+  // store: the last copy of a conversation reported as still there).
+  it("keeps the store of a conversation that stays when an older copy of it elsewhere moves", async () => {
+    put(file(memberHome()), "CURRENT");
+    keep(memberHome());
+    rmSync(claudeProjectDirIn(memberHome(), CWD), { recursive: true });
+    writeFileSync(claudeProjectDirIn(memberHome(), CWD), "x");
+    const older = join("projects", "-older", `${SESSION}.jsonl`);
+    put(join(memberHome(), older), "OLDER");
+    setSessionClaudeConfigDir(agentId, SESSION, memberHome());
+    const moved = await transfer();
+    expect(moved.left).toMatchObject([
+      { kind: "conversation", agent: NAME, reason: "store_only" },
+    ]);
+    await moved.removeMemberCopy();
+    moved.done();
+    // The condition: the older copy moved.
+    expect(existsSync(join(memberHome(), older))).toBe(false);
+    expect(readFileSync(kept(), "utf8")).toBe("CURRENT");
+  });
+
+  // MUTANT: the names of every store in the member's agent space taken as
+  // own (several members can share one): dies on the office's file.
+  it("stays while an agent that does not move holds it too", async () => {
+    const other = `agent-${crypto.randomUUID()}`;
+    put(file(memberClaude()), "SHARED");
+    keep(memberClaude());
+    keep(memberClaude(), other);
+    setSessionClaudeConfigDir(agentId, SESSION, memberClaude());
+    const moved = await transfer();
+    expect(existsSync(file(officeClaude()))).toBe(false);
+    expect(moved.left).toMatchObject([
+      { kind: "conversation", agent: NAME, reason: "links" },
+    ]);
+    moved.done();
+  });
+
+  it("keeps its second name when the member's copy changed after it was sent", async () => {
+    put(file(memberClaude()), "TRANSCRIPT");
+    keep(memberClaude());
+    setSessionClaudeConfigDir(agentId, SESSION, memberClaude());
+    const moved = await transfer();
+    expect(readFileSync(file(officeClaude()), "utf8")).toBe("TRANSCRIPT");
+    writeFileSync(`${file(memberClaude())}.new`, "NEWER");
+    renameSync(`${file(memberClaude())}.new`, file(memberClaude()));
+    await moved.removeMemberCopy();
+    moved.done();
+    expect(readFileSync(file(memberClaude()), "utf8")).toBe("NEWER");
+    expect(readFileSync(kept(), "utf8")).toBe("TRANSCRIPT");
+  });
+
+  // --delete-user removes the home: a conversation of a killed agent in the
+  // personal folder counts too, with no agent's name; another file is a
+  // count, and a link is neither.
+  it("reports a conversation of no live agent that stays, and counts the other files that stay", async () => {
+    put(file(memberHome(), OTHER_SESSION), "OLD");
+    linkSync(file(memberHome(), OTHER_SESSION), join(outside, "foreign"));
+    linkSync(join(outside, "secret"), join(memberHome(), "hard"));
+    symlinkSync(join(outside, "secret"), join(memberHome(), "link"));
+    const moved = await transfer();
+    expect(moved.left).toHaveLength(2);
+    expect(moved.left).toMatchObject([
+      { kind: "conversation", agent: null, reason: "links" },
+      { kind: "files", count: 1 },
+    ]);
+    moved.done();
+  });
+
+  // MUTANTS: only the live agents asked for (dies on the office's file: with
+  // --delete-user the conversation goes with the home); every killed agent
+  // asked for (dies on the other member's).
+  it("brings back a killed agent's conversation from the member's own Claude root, and not another member's", async () => {
+    const other = `agent-${crypto.randomUUID()}`;
+    const killed = (userId: string) => ({
+      name: NAME,
+      lastRoomId: "r",
+      lastRoomName: "r",
+      killedAt: 1,
+      agentType: "claude" as const,
+      cwd: CWD,
+      userId,
+    });
+    const before = loadAgentHistory();
+    saveAgentHistory({
+      ...before,
+      [agentId]: killed(alice),
+      [other]: killed("ffffffff"),
+    });
+    try {
+      put(file(memberClaude()), "KILLED-HERS");
+      keep(memberClaude());
+      put(file(memberClaude(), OTHER_SESSION), "KILLED-THEIRS");
+      setSessionClaudeConfigDir(agentId, SESSION, memberClaude());
+      setSessionClaudeConfigDir(other, OTHER_SESSION, memberClaude());
+      const moved = await transfer(
+        planMemberMoveOut(alice, [], hostFor(alice)),
+      );
+      expect(readFileSync(file(officeClaude()), "utf8")).toBe("KILLED-HERS");
+      expect(existsSync(file(officeClaude(), OTHER_SESSION))).toBe(false);
+      expect(moved.pins).toEqual([
+        { agentId, sessionId: SESSION, root: officeClaude() },
+      ]);
+      moved.done();
+    } finally {
+      saveAgentHistory(before);
+    }
+  });
+
+  it("reports nothing for a session with no transcript anywhere", async () => {
+    setSessionClaudeConfigDir(agentId, SESSION, memberClaude());
+    const moved = await transfer();
+    expect(moved.left).toEqual([]);
+    moved.done();
+  });
+
+  // The office reads the first line with a limit of 1 MiB and refuses the
+  // move past it. MUTANTS: `skipped` with no byte bound (dies on the line's
+  // length); the agents' own sessions after the tree's (dies on the index).
+  it("holds the first line under the office's limit, counts what has no room, and names the agents' own sessions first", async () => {
+    const COUNT = 6000;
+    const folder = claudeProjectDirIn(memberHome(), CWD);
+    mkdirSync(folder, { recursive: true });
+    for (let i = 0; i < COUNT; i++)
+      linkSync(
+        join(outside, "secret"),
+        join(folder, `${String(i).padStart(240, "s")}.jsonl`),
+      );
+    put(file(memberClaude()), "TRANSCRIPT");
+    linkSync(file(memberClaude()), join(outside, "foreign"));
+    setSessionClaudeConfigDir(agentId, SESSION, memberClaude());
+    const p = outPlan();
+    const own = p.sources.find((s) => s.kind === "claude-file")!.index;
+    const inputs = moveOutRequests(p, NONCE, agentRoot());
+    expect(inputs).toHaveLength(1);
+    const [head] = await sent(inputs[0]!);
+    expect(head!.length).toBeLessThan(1024 * 1024);
+    const line = JSON.parse(head!.toString()) as {
+      skipped?: { index?: number }[];
+      more?: number;
+    };
+    const skipped = line.skipped ?? [];
+    expect(skipped.length + (line.more ?? 0)).toBe(COUNT + 1);
+    expect(skipped.some((s) => s.index === own)).toBe(true);
+    const moved = await transfer(p);
+    expect(moved.left).toContainEqual(
+      expect.objectContaining({ kind: "conversation", agent: NAME }),
+    );
+    moved.done();
+  }, 20_000);
+
+  // The first line comes from a process the member controls.
+  describe("the runner's first line", () => {
+    const headed = (
+      head: object,
+      input: MoveOutInput,
+      p: MemberMoveOutPlan,
+    ) => {
+      // One small file of the personal home comes in every case.
+      const tree = p.sources.find((s) => s.kind === "tree")!.index;
+      const [, ...records] = forged({}, [
+        { index: tree, rel: "claude/settings.json", data: "HOME" },
+      ]);
+      expect(input.trees.map((t) => t.index)).toContain(tree);
+      return [
+        Buffer.from(`${JSON.stringify({ totals: { [tree]: 4 }, ...head })}\n`),
+        ...records,
+      ];
+    };
+    const came = () =>
+      readFileSync(
+        join(officePersonalProviderHome(alice, "claude"), "settings.json"),
+        "utf8",
+      );
+
+    it("may come from an older runner, with totals only", async () => {
+      const p = outPlan();
+      const moved = await transfer(p, (input) => headed({}, input, p));
+      expect(came()).toBe("HOME");
+      expect(moved.left).toEqual([]);
+      moved.done();
+    });
+
+    // MUTANT: the runner's text carried into `left` (dies on EVIL).
+    it("never puts its text in what the owner reads, and a field of a wrong shape does not stop the move", async () => {
+      setSessionClaudeConfigDir(agentId, SESSION, memberClaude());
+      const p = outPlan();
+      const own = p.sources.find((s) => s.kind === "claude-file")!.index;
+      for (const head of [
+        {
+          skipped: [
+            { index: own, reason: "EVIL\u001b[2J" },
+            { session: "EVIL", reason: "links" },
+          ],
+        },
+        { skipped: [null, 7, "EVIL", { index: "EVIL" }, { index: 9999 }] },
+        { skipped: "EVIL", more: "EVIL", others: { EVIL: 1 } },
+        { more: -5, others: 1.5 },
+      ]) {
+        const moved = await transfer(p, (input) => headed(head, input, p));
+        expect([head, came()]).toEqual([head, "HOME"]);
+        expect(JSON.stringify(moved.left)).not.toContain("EVIL");
+        for (const l of moved.left!)
+          if (l.kind !== "conversation")
+            expect([
+              head,
+              Number.isSafeInteger(l.count) && l.count > 0,
+            ]).toEqual([head, true]);
+        moved.undo();
+      }
+    });
+
+    it("gives an unknown reason as other, for the agent the office asked about", async () => {
+      setSessionClaudeConfigDir(agentId, SESSION, memberClaude());
+      const p = outPlan();
+      const own = p.sources.find((s) => s.kind === "claude-file")!.index;
+      const moved = await transfer(p, (input) =>
+        headed({ skipped: [{ index: own, reason: "nonsense" }] }, input, p),
+      );
+      expect(moved.left).toMatchObject([
+        { kind: "conversation", agent: NAME, reason: "other" },
+      ]);
+      moved.done();
+    });
+
+    // MUTANT: only `skipped` read (dies on left): the root command would
+    // then delete the home with the conversation in it.
+    it("a transcript that the totals name and that does not come is reported", async () => {
+      setSessionClaudeConfigDir(agentId, SESSION, memberClaude());
+      const p = outPlan();
+      const own = p.sources.find((s) => s.kind === "claude-file")!.index;
+      const tree = p.sources.find((s) => s.kind === "tree")!.index;
+      const moved = await transfer(p, (input) =>
+        headed({ totals: { [own]: 10, [tree]: 4 } }, input, p),
+      );
+      expect(moved.pins).toEqual([]);
+      expect(moved.left).toMatchObject([
+        { kind: "conversation", agent: NAME, reason: "changed" },
+      ]);
+      moved.done();
+    });
   });
 });

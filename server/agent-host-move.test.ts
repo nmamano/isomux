@@ -31,6 +31,7 @@ import type { CeilingClamp } from "./member-ceiling.ts";
 import type { CwdProblem } from "./cwd-utils.ts";
 import type { MemberMovePlan, PinChange, StagedMove } from "./member-move.ts";
 import type { MoveOutResult } from "./member-move-out.ts";
+import type { MoveLeft } from "./member-move-left.ts";
 import { createMember, deleteUserById } from "./users.ts";
 import type { AgentInfo, AppRecord } from "../shared/types.ts";
 
@@ -82,6 +83,9 @@ interface Options {
   fail?: Partial<
     Record<"stageIn" | "transferOut" | "setAccess" | "pins" | "vanish", boolean>
   >;
+  // What stageIn and transferOut leave behind (task 0410d3d9).
+  leftIn?: MoveLeft[];
+  leftOut?: MoveLeft[];
   // Runs inside stageIn or transferOut, before it answers.
   during?: () => Promise<void>;
 }
@@ -95,6 +99,7 @@ function world(o: Options) {
   const apps = o.apps ? o.apps() : [];
   const events: string[] = [];
   const lines: string[] = [];
+  const leftLines: MoveLeft[][] = [];
   const changes: AgentHostChange[] = [];
   const claims: string[][] = [];
   const planInTrees: string[][] = [];
@@ -159,6 +164,10 @@ function world(o: Options) {
     systemLine: (_id, text) => {
       lines.push(text);
     },
+    leftLine: (_id, left) => {
+      events.push("left line");
+      leftLines.push([...left]);
+    },
   });
   setAgentHostMoveDeps({
     hasOsUser: (userId) => !!userId && isolated.has(userId),
@@ -215,6 +224,7 @@ function world(o: Options) {
       if (fail.stageIn) throw new Error("stand-in runner refused files-in");
       return {
         pins: pin(`/home/os-${to.member}/.claude`),
+        left: o.leftIn ?? [],
         undo: async () => {
           events.push("stage undo");
         },
@@ -238,6 +248,7 @@ function world(o: Options) {
         throw new Error("stand-in runner refused files-out");
       outGiven = {
         pins: pin("/office/claude"),
+        left: o.leftOut ?? [],
         undo: () => {
           events.push("out undo");
         },
@@ -285,6 +296,7 @@ function world(o: Options) {
     agent,
     events,
     lines,
+    leftLines,
     changes,
     claims,
     busy,
@@ -607,6 +619,70 @@ describe("member -> member", () => {
       ["fields", `share files removed ${alice}`],
       ["member copies removed", "release"],
     ]);
+  });
+});
+
+// Task 0410d3d9: a conversation that did not move is told in the agent's
+// chat, once, whichever stage left it. MUTANTS: only the stage into the new
+// host read (dies on the two rows with leftOut); a line for other files, or
+// for a move that failed.
+describe("a conversation that did not move", () => {
+  const stayed = (path: string): MoveLeft => ({
+    kind: "conversation",
+    agent: "Mover",
+    reason: "links",
+    path,
+  });
+  for (const { label, options, told } of [
+    {
+      label: "office -> member",
+      options: { from: () => zoe, to: () => alice, leftIn: [stayed("/in")] },
+      told: [stayed("/in")],
+    },
+    {
+      label: "member -> office",
+      options: { from: () => alice, to: () => zoe, leftOut: [stayed("/out")] },
+      told: [stayed("/out")],
+    },
+    {
+      label: "member -> member",
+      options: {
+        from: () => alice,
+        to: () => bob,
+        leftOut: [stayed("/out")],
+        leftIn: [stayed("/in")],
+      },
+      told: [stayed("/out"), stayed("/in")],
+    },
+  ])
+    it(`is told once in the agent's chat: ${label}`, async () => {
+      const w = world(options);
+      expect((await w.move()).ok).toBe(true);
+      expect(w.leftLines).toHaveLength(1);
+      expect(w.leftLines[0]).toHaveLength(told.length);
+      for (const one of told) expect(w.leftLines[0]).toContainEqual(one);
+      expect(at(w.events, "fields")).toBeLessThan(at(w.events, "left line"));
+      expect(w.lines).toEqual([]);
+    });
+
+  it("gives no line for other files only, nor for a move that failed", async () => {
+    const files = world({
+      from: () => zoe,
+      to: () => alice,
+      leftIn: [{ kind: "files", count: 2 }],
+    });
+    expect((await files.move()).ok).toBe(true);
+    expect(files.leftLines).toEqual([]);
+    const failed = world({
+      from: () => zoe,
+      to: () => alice,
+      leftIn: [stayed("/in")],
+      fail: { setAccess: true },
+      clamp: { kind: "move", grant: "office" as never },
+    });
+    expect((await failed.move()).ok).toBe(false);
+    expect(failed.events).toContain(`stageIn ${alice}`);
+    expect(failed.leftLines).toEqual([]);
   });
 });
 

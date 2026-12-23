@@ -1915,6 +1915,13 @@ disable() {
   [[ $ADMIN_STATUS == 200 ]] || die "the office refused: $(field .message "$answer")"
   [[ $(field .ok "$answer") == true ]] ||
     die "the office could not move the files back: $(field .reason "$answer")"
+  jq -r '.warnings[]? | "isomux-member-user: \(.)"' <<<"$answer" >&2
+  # Task 0410d3d9: a conversation that did not move back is in the home of
+  # the user, so --delete-user keeps the user, locked.
+  if [[ -n $delete_user && $(field .conversationsStay "$answer") == true ]]; then
+    echo "isomux-member-user: $os_user is not deleted: its home still has conversations that did not move. Copy what you need as root before you delete it." >&2
+    delete_user=
+  fi
   # Task 12c796b2: other members still run as the user; nothing on it
   # changes (its unit, processes, share, linger and account are theirs).
   if [[ $(field .userStays "$answer") == true ]]; then

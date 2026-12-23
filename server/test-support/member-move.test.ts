@@ -11,9 +11,13 @@
 // with that tree; a Codex rollout lands at the same path in the member's
 // Codex home, and one whose dest is outside the member's home is skipped;
 // the office copies of what moved are deleted, and nothing that did not move
-// is deleted; a connect while an office copy is left names it.
+// is deleted; a connect while an office copy is left names it. Task 0410d3d9:
+// the office's own second names of a conversation (engine-sessions) do not
+// stop its move, any other name does; what stayed is in `left`.
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import * as nodeFs from "node:fs";
 import {
+  appendFileSync,
   existsSync,
   linkSync,
   mkdirSync,
@@ -24,6 +28,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from "fs";
 import { tmpdir } from "os";
@@ -32,6 +37,13 @@ import { OFFICE_APP_DATA_ROOT } from "../member-app-move.ts";
 import type { MoveOutResult } from "../member-move-out.ts";
 import type { AgentHost } from "../agent-host.ts";
 import {
+  agentStoreDir,
+  keepSessionFiles,
+  sessionStoreDir,
+  type StoreFs,
+} from "../engine-session-store.ts";
+import {
+  memberMovePlanIsEmpty,
   planAgentMoveIn,
   planAgentMoveInFromOut,
   planMemberMove,
@@ -61,7 +73,12 @@ import { claudeConfigRoot } from "../claude-session-root.ts";
 import { buildOfficeEnv } from "../env-loader.ts";
 import { claudeProjectDir } from "../cwd-utils.ts";
 import { ISOMUX_CODEX_HOME } from "../backends/codex/native-bin.ts";
-import { setSessionClaudeConfigDir } from "../persistence.ts";
+import {
+  loadAgentHistory,
+  saveAgentHistory,
+  setSessionClaudeConfigDir,
+} from "../persistence.ts";
+import { AGENT_ROOT } from "../split/roots.ts";
 import { createMember, deleteUserById } from "../users.ts";
 import { removeManagedUserEnv, writeManagedUserEnv } from "../user-env.ts";
 import { isolateMember, type IsolatedMember } from "./member-host-fixture.ts";
@@ -182,7 +199,7 @@ describe("the M1 read side, over the member's personal home", () => {
     mkdirSync(join(outside, "dir"));
     writeFileSync(join(outside, "dir", "inner"), "OFFICE-ONLY");
     symlinkSync(join(outside, "dir"), join(officeHome(), "dirlink"));
-    await move();
+    const staged = await move();
     const got = landed();
     expect([...got.values()].filter((v) => v === "OFFICE-ONLY")).toEqual([]);
     expect(got.get(landedHome("sub/kept.txt"))).toBe("MINE");
@@ -191,6 +208,15 @@ describe("the M1 read side, over the member's personal home", () => {
         name,
         1,
       ]);
+    // Task 0410d3d9: the owner hears of the regular file that stayed, and
+    // the delete leaves its name. MUTANT: a file with more links counted as
+    // one with no content of its own (dies on the name).
+    expect(staged.left).toEqual([{ kind: "files", count: 1 }]);
+    staged.deleteOfficeCopies();
+    expect(readFileSync(join(officeHome(), "hard"), "utf8")).toBe(
+      "OFFICE-ONLY",
+    );
+    expect(existsSync(join(officeHome(), "sub", "kept.txt"))).toBe(false);
   });
 
   it("skips a FIFO without blocking on it", async () => {
@@ -390,6 +416,394 @@ describe("a Claude session of the member", () => {
     expect(existsSync(folder(officeRoot()))).toBe(false);
     expect(existsSync(join(officeHome(), "kept.txt"))).toBe(false);
     expect(readFileSync(join(outside, "secret"), "utf8")).toBe("OFFICE-ONLY");
+  });
+});
+
+// Task 0410d3d9: the office keeps a second name of each agent's current
+// conversation in engine-sessions (server/engine-session-store.ts). The names
+// are made here by the store's own keep.
+describe("a conversation that engine-sessions links", () => {
+  const KILLED = "5e551011-eeee-4bbb-8ccc-0123456789ab";
+  let agentId = "";
+  let other = "";
+  const historyIds: string[] = [];
+  beforeEach(() => {
+    agentId = `agent-${crypto.randomUUID()}`;
+    other = `agent-${crypto.randomUUID()}`;
+    setSessionClaudeConfigDir(agentId, SESSION, null);
+    scratch.push(
+      agentStoreDir(AGENT_ROOT, agentId),
+      agentStoreDir(AGENT_ROOT, other),
+    );
+  });
+  afterEach(() => {
+    const history = loadAgentHistory();
+    for (const id of historyIds.splice(0)) delete history[id];
+    saveAgentHistory(history);
+  });
+  const agent = (id = agentId): MemberMoveAgent => ({
+    id,
+    name: `Name of ${id}`,
+    agentType: "claude",
+    cwd: CWD,
+  });
+  const officeRoot = () => resolve(claudeConfigRoot(buildOfficeEnv()));
+  const projectDir = (root: string) =>
+    claudeProjectDir(CWD, { CLAUDE_CONFIG_DIR: root });
+  const file = (root: string, session = SESSION) =>
+    join(projectDir(root), `${session}.jsonl`);
+  const result = (root: string) => join(projectDir(root), SESSION, "r.txt");
+  const store = (id = agentId, session = SESSION) =>
+    sessionStoreDir(AGENT_ROOT, id, session);
+  const kept = (id = agentId, session = SESSION) =>
+    join(store(id, session), `${session}.jsonl`);
+  const put = (root: string, text: string, session = SESSION) => {
+    mkdirSync(projectDir(root), { recursive: true });
+    writeFileSync(file(root, session), text);
+    scratch.push(file(root, session), join(projectDir(root), session));
+  };
+  const keep = (root: string, id = agentId, session = SESSION, fs?: StoreFs) =>
+    keepSessionFiles(
+      {
+        root: projectDir(root),
+        entries: [`${session}.jsonl`, `${session}/`],
+        agentStore: agentStoreDir(AGENT_ROOT, id),
+        sessionId: session,
+      },
+      fs,
+    );
+  const links = (path: string) => statSync(path).nlink;
+  const conversation = (reason: string, path: string, id = agentId) => ({
+    kind: "conversation",
+    agent: `Name of ${id}`,
+    reason,
+    path,
+  });
+  const landedRoot = (where: string) =>
+    where === "personal"
+      ? join(agentRoot(), "provider-homes", alice, "claude")
+      : join(home(), ".claude");
+  const rootOf = (where: string) =>
+    where === "personal" ? resolve(officeHome()) : officeRoot();
+
+  for (const where of ["office", "personal"]) {
+    // MUTANTS: the walk takes a file with one link only, the open takes one
+    // with one link only (each dies on the landed text); the store names left
+    // after the delete (dies on the agent's store folder).
+    it(`moves with its <id>/ folder from the ${where} root, and its second names go with the office copy`, async () => {
+      const root = rootOf(where);
+      put(root, "TRANSCRIPT");
+      mkdirSync(join(result(root), ".."), { recursive: true });
+      writeFileSync(result(root), "RESULT");
+      keep(root);
+      // The enabling condition.
+      expect([links(file(root)), links(result(root))]).toEqual([2, 2]);
+      const staged = await move([agent()]);
+      expect(readFileSync(file(landedRoot(where)), "utf8")).toBe("TRANSCRIPT");
+      expect(readFileSync(result(landedRoot(where)), "utf8")).toBe("RESULT");
+      expect(staged.pins).toEqual([
+        { agentId, sessionId: SESSION, root: landedRoot(where) },
+      ]);
+      expect(staged.left).toEqual([]);
+      // Nothing of the office goes before the delete.
+      expect(readFileSync(kept(), "utf8")).toBe("TRANSCRIPT");
+      staged.deleteOfficeCopies();
+      expect(existsSync(file(root))).toBe(false);
+      expect(existsSync(result(root))).toBe(false);
+      expect(existsSync(agentStoreDir(AGENT_ROOT, agentId))).toBe(false);
+    });
+
+    // MUTANTS: any file with a name in the store moves, whatever its other
+    // names (dies on the landed text); the delete takes a file that did not
+    // move (dies on the name in the office root, the loss of the task).
+    it(`stays in the ${where} root when a name that is not the office's own is there too, keeps every name, and is reported`, async () => {
+      const root = rootOf(where);
+      put(root, "TRANSCRIPT");
+      keep(root);
+      linkSync(file(root), join(outside, "foreign"));
+      const staged = await move([agent()]);
+      expect([...landed().values()]).not.toContain("TRANSCRIPT");
+      expect(staged.pins).toEqual([]);
+      expect(staged.left).toEqual([
+        conversation("links", file(root)),
+      ] as typeof staged.left);
+      staged.deleteOfficeCopies();
+      for (const name of [file(root), kept(), join(outside, "foreign")])
+        expect([name, readFileSync(name, "utf8")]).toEqual([
+          name,
+          "TRANSCRIPT",
+        ]);
+    });
+
+    // The engine deleted the transcript of an idle agent; the store has it.
+    // MUTANTS: no put-back (dies on the landed text); a plan of only such
+    // sessions counted as empty, so that go-on moves nothing.
+    it(`moves from the store when only the store has it, for a session pinned in the ${where} root`, async () => {
+      const root = rootOf(where);
+      put(root, "SWEPT");
+      keep(root);
+      unlinkSync(file(root));
+      setSessionClaudeConfigDir(agentId, SESSION, root);
+      expect(memberMovePlanIsEmpty(planMemberMove(alice, [agent()]))).toBe(
+        false,
+      );
+      // The plan only reads.
+      expect(existsSync(file(root))).toBe(false);
+      const staged = await move([agent()]);
+      expect(readFileSync(file(landedRoot(where)), "utf8")).toBe("SWEPT");
+      expect(staged.pins).toEqual([
+        { agentId, sessionId: SESSION, root: landedRoot(where) },
+      ]);
+      expect(staged.left).toEqual([]);
+      staged.deleteOfficeCopies();
+      expect(existsSync(file(root))).toBe(false);
+      expect(existsSync(kept())).toBe(false);
+    });
+  }
+
+  // MUTANT: the put-back in the first searched root, not the pinned one
+  // (dies on the roots that had it during the move).
+  it("is put back in its pinned root, not in the current one", async () => {
+    const pinned = mkdtempSync(join(tmpdir(), "member-move-pin-"));
+    scratch.push(pinned);
+    put(pinned, "SWEPT");
+    keep(pinned);
+    unlinkSync(file(pinned));
+    setSessionClaudeConfigDir(agentId, SESSION, pinned);
+    let putBack: string[] = [];
+    setMemberMoveDeps({
+      log: (line) => logs.push(line),
+      afterWalkBeforeOpen: () => {
+        putBack = [pinned, officeRoot()].filter((r) => existsSync(file(r)));
+      },
+    });
+    await move([agent()]);
+    expect(putBack).toEqual([pinned]);
+    expect(readFileSync(file(landedRoot("office")), "utf8")).toBe("SWEPT");
+  });
+
+  // A stop between the delete of the office copy and of its store name. What
+  // the office's store has is then old: put back, the next enable would meet
+  // the member's newer file and fail each time. MUTANT: the pin in the
+  // member's home not looked at (dies on the plan).
+  it("is not put back from the office's store when its pin says it moved", async () => {
+    put(officeRoot(), "OLD");
+    keep(officeRoot());
+    unlinkSync(file(officeRoot()));
+    iso = await isolateMember(alice);
+    // The condition: with no pin in their home, the plan takes it.
+    expect(planMemberMove(alice, [agent()]).stored).toHaveLength(1);
+    setSessionClaudeConfigDir(agentId, SESSION, join(home(), ".claude"));
+    expect(planMemberMove(alice, [agent()]).stored ?? []).toEqual([]);
+  });
+
+  // MUTANT: a failed put-back only logged (dies on left).
+  it("is reported when only the store has it and it cannot be put back, and stays in the store", async () => {
+    const pinned = mkdtempSync(join(tmpdir(), "member-move-pin-"));
+    scratch.push(pinned);
+    put(pinned, "SWEPT");
+    keep(pinned);
+    rmSync(projectDir(pinned), { recursive: true });
+    // A file where the project folder goes.
+    writeFileSync(projectDir(pinned), "x");
+    setSessionClaudeConfigDir(agentId, SESSION, pinned);
+    const staged = await move([agent()]);
+    expect(staged.left).toMatchObject([
+      { kind: "conversation", agent: agent().name, reason: "store_only" },
+    ]);
+    staged.deleteOfficeCopies();
+    expect(readFileSync(kept(), "utf8")).toBe("SWEPT");
+  });
+
+  // Two conversations with one id: the current one is only in the store, an
+  // older copy is in another project folder of the personal home. MUTANT:
+  // the store names of a sent file taken by their path alone (dies on the
+  // store: the last copy of a conversation reported as still there).
+  it("keeps the store of a conversation that stays when an older copy of it elsewhere moves", async () => {
+    const root = resolve(officeHome());
+    put(root, "CURRENT");
+    keep(root);
+    rmSync(projectDir(root), { recursive: true });
+    writeFileSync(projectDir(root), "x");
+    const older = join(root, "projects", "-older", `${SESSION}.jsonl`);
+    mkdirSync(join(older, ".."));
+    writeFileSync(older, "OLDER");
+    setSessionClaudeConfigDir(agentId, SESSION, root);
+    const staged = await move([agent()]);
+    expect(staged.left).toMatchObject([
+      { kind: "conversation", agent: agent().name, reason: "store_only" },
+    ]);
+    staged.deleteOfficeCopies();
+    // The condition: the older copy moved.
+    expect(existsSync(older)).toBe(false);
+    expect(readFileSync(kept(), "utf8")).toBe("CURRENT");
+  });
+
+  // Two agents on one conversation: each store has its own name.
+  // MUTANT: at most one own name allowed (dies on the first move); the names
+  // of every agent of the office taken as own (dies on the second).
+  it("moves when each other name is of a moving agent's store, and stays while an agent that does not move holds it", async () => {
+    put(officeRoot(), "SHARED");
+    keep(officeRoot());
+    keep(officeRoot(), other);
+    setSessionClaudeConfigDir(other, SESSION, null);
+    expect(links(file(officeRoot()))).toBe(3);
+    const alone = planAgentMoveIn(agent(), null, alice, []);
+    iso = await isolateMember(alice);
+    const stays = await stageMemberMove(alone, runnerHost());
+    expect(landed().size).toBe(0);
+    expect(stays.left).toEqual([
+      conversation("links", file(officeRoot())),
+    ] as typeof stays.left);
+    stays.deleteOfficeCopies();
+    expect(links(file(officeRoot()))).toBe(3);
+    iso.dispose();
+
+    const staged = await move([agent(), agent(other)]);
+    expect(readFileSync(file(landedRoot("office")), "utf8")).toBe("SHARED");
+    staged.deleteOfficeCopies();
+    for (const gone of [file(officeRoot()), kept(), kept(other)])
+      expect([gone, existsSync(gone)]).toEqual([gone, false]);
+  });
+
+  // An agent's code puts its own name on another member's conversation. The
+  // engine has since dropped that member's file, so the link count is the
+  // one of a conversation of its own. MUTANT: any name in engine-sessions
+  // taken as own (dies on the landed text).
+  it("never carries another member's stored conversation that is linked in its place", async () => {
+    const theirs = join(outside, "theirs");
+    put(theirs, "BOB-ONLY");
+    keep(theirs, other);
+    mkdirSync(projectDir(officeRoot()), { recursive: true });
+    linkSync(kept(other), file(officeRoot()));
+    scratch.push(file(officeRoot()));
+    rmSync(theirs, { recursive: true });
+    expect(links(file(officeRoot()))).toBe(2);
+    const staged = await move([agent()]);
+    expect([...landed().values()]).not.toContain("BOB-ONLY");
+    staged.deleteOfficeCopies();
+    expect(readFileSync(kept(other), "utf8")).toBe("BOB-ONLY");
+  });
+
+  // MUTANT: the open counts the names the walk saw, without a new look at
+  // them (dies on the landed text).
+  it("stays when its own second name was exchanged for another between the walk and the open", async () => {
+    put(officeRoot(), "TRANSCRIPT");
+    keep(officeRoot());
+    let swapped = 0;
+    setMemberMoveDeps({
+      log: (line) => logs.push(line),
+      afterWalkBeforeOpen: (path) => {
+        if (path !== file(officeRoot())) return;
+        swapped++;
+        linkSync(path, join(outside, "foreign"));
+        unlinkSync(kept());
+      },
+    });
+    const staged = await move([agent()]);
+    expect([swapped, links(file(officeRoot()))]).toEqual([1, 2]);
+    expect(landed().size).toBe(0);
+    expect(staged.left).toHaveLength(1);
+    staged.deleteOfficeCopies();
+    expect(readFileSync(file(officeRoot()), "utf8")).toBe("TRANSCRIPT");
+  });
+
+  // Across file systems the store holds a copy, here an older one: what
+  // moved is the conversation, and a later resume must not put back the old
+  // one. The store of a conversation that did not move is not touched.
+  // MUTANTS: store names removed by inode only (dies on the copy); the
+  // agent's whole store removed (dies on the other session).
+  it("takes the store's older copy of a moved conversation, and leaves the other sessions of the store", async () => {
+    put(officeRoot(), "ONE");
+    keep(officeRoot(), agentId, SESSION, {
+      ...nodeFs,
+      linkSync: () => {
+        throw Object.assign(new Error("EXDEV"), { code: "EXDEV" });
+      },
+    });
+    appendFileSync(file(officeRoot()), "-TWO");
+    mkdirSync(store(agentId, KILLED), { recursive: true });
+    writeFileSync(kept(agentId, KILLED), "OTHER");
+    expect(readFileSync(kept(), "utf8")).toBe("ONE");
+    const staged = await move([agent()]);
+    expect(readFileSync(file(landedRoot("office")), "utf8")).toBe("ONE-TWO");
+    staged.deleteOfficeCopies();
+    expect(existsSync(store())).toBe(false);
+    expect(readFileSync(kept(agentId, KILLED), "utf8")).toBe("OTHER");
+  });
+
+  // MUTANT: the store names removed whatever became of the office copy
+  // (dies on the store name).
+  it("keeps its second name when the office copy changed after it was sent", async () => {
+    put(officeRoot(), "TRANSCRIPT");
+    keep(officeRoot());
+    const staged = await move([agent()]);
+    expect(readFileSync(file(landedRoot("office")), "utf8")).toBe("TRANSCRIPT");
+    writeFileSync(`${file(officeRoot())}.new`, "NEWER");
+    renameSync(`${file(officeRoot())}.new`, file(officeRoot()));
+    staged.deleteOfficeCopies();
+    expect(readFileSync(file(officeRoot()), "utf8")).toBe("NEWER");
+    expect(readFileSync(kept(), "utf8")).toBe("TRANSCRIPT");
+  });
+
+  // The member's personal folder moves whole, with the conversations of
+  // their killed agents, whose stores stay for a revive. MUTANTS: the stores
+  // of the live agents only (dies on the killed one); the stores of every
+  // killed agent (dies on the other member's).
+  it("moves the conversation of a killed agent of the member with the personal folder, and not one of another member's agent", async () => {
+    const history = loadAgentHistory();
+    for (const [id, userId] of [
+      [agentId, alice],
+      [other, "ffffffff"],
+    ]) {
+      history[id] = {
+        name: id,
+        lastRoomId: "r",
+        lastRoomName: "r",
+        killedAt: 1,
+        userId,
+      };
+      historyIds.push(id);
+    }
+    saveAgentHistory(history);
+    const root = resolve(officeHome());
+    put(root, "KILLED-HERS");
+    put(root, "KILLED-THEIRS", KILLED);
+    keep(root);
+    keep(root, other, KILLED);
+    const staged = await move([]);
+    const personal = landedRoot("personal");
+    expect(readFileSync(file(personal), "utf8")).toBe("KILLED-HERS");
+    expect(existsSync(file(personal, KILLED))).toBe(false);
+    expect(staged.left).toMatchObject([
+      { kind: "conversation", agent: null, reason: "links" },
+    ]);
+    staged.deleteOfficeCopies();
+    expect(existsSync(kept())).toBe(false);
+    expect(readFileSync(file(root, KILLED), "utf8")).toBe("KILLED-THEIRS");
+  });
+
+  // MUTANT: every link of a walked folder removed (dies on the link: the
+  // conversation is then lost to the office).
+  it("keeps a link above a conversation that did not move, and reports it once", async () => {
+    mkdirSync(join(outside, "projects"), { recursive: true });
+    mkdirSync(officeHome(), { recursive: true });
+    symlinkSync(join(outside, "projects"), join(officeHome(), "projects"));
+    symlinkSync(outside, join(officeHome(), "elsewhere"));
+    put(resolve(officeHome()), "BEHIND-LINK");
+    setSessionClaudeConfigDir(agentId, SESSION, resolve(officeHome()));
+    const staged = await move([agent()]);
+    expect([...landed().values()]).not.toContain("BEHIND-LINK");
+    expect(staged.left).toMatchObject([
+      { kind: "conversation", agent: agent().name },
+    ]);
+    expect(staged.left).toHaveLength(1);
+    staged.deleteOfficeCopies();
+    expect(readFileSync(file(resolve(officeHome())), "utf8")).toBe(
+      "BEHIND-LINK",
+    );
+    // A link that leads to no conversation goes, as before.
+    expect(existsSync(join(officeHome(), "elsewhere"))).toBe(false);
   });
 });
 
@@ -668,7 +1082,9 @@ describe("one agent's files on a manager change", () => {
   // The second stage of a member->member move: what the first stage put in
   // the office goes on to Alice. MUTANT: keep never set (dies on the file
   // that was there before and on the swapped one: their office copies are
-  // deleted); the pin dropped from a transcript (dies on the pins). The
+  // deleted); the pin dropped from a transcript (dies on the pins); the
+  // place of a pinned transcript not kept for the names of the store (dies on
+  // the store's copy). The
   // arrived file outside every office root is checked three times (the
   // kind, the root, collectPlan's destination): dropping the first two
   // still leaves it skipped.
@@ -694,7 +1110,13 @@ describe("one agent's files on a manager change", () => {
     renameSync(`${swapped}.new`, swapped);
     put(roll, "ROLL");
     put(appFile, "APP");
-    scratch.push(folder, appDir);
+    // The store's copy of it, made across file systems.
+    const kept = join(
+      sessionStoreDir(AGENT_ROOT, a, SESSION),
+      `${SESSION}.jsonl`,
+    );
+    put(kept, "T-OLD");
+    scratch.push(folder, appDir, agentStoreDir(AGENT_ROOT, a));
     const ino = (path: string) => statSync(path).ino;
     const claudeDir = {
       index: 1,
@@ -792,7 +1214,7 @@ describe("one agent's files on a manager change", () => {
       { agentId: a, sessionId: SESSION, root: memberRoot() },
     ]);
     staged.deleteOfficeCopies();
-    for (const gone of [transcript, result, roll, appFile])
+    for (const gone of [transcript, result, roll, appFile, kept])
       expect([gone, existsSync(gone)]).toEqual([gone, false]);
     expect(readFileSync(before, "utf8")).toBe("OLD");
     expect(readFileSync(swapped, "utf8")).toBe("S-TWO");

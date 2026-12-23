@@ -27,6 +27,11 @@ import { setMemberShareRoot } from "../member-runtime.ts";
 import { memberOsUserState } from "../member-os-users.ts";
 import { officeAgentHost, type AgentHost } from "../agent-host.ts";
 import type { MemberMoveOutPlan, MoveOutResult } from "../member-move-out.ts";
+import {
+  conversationsLeft,
+  moveLeftWarnings,
+  type MoveLeft,
+} from "../member-move-left.ts";
 import { createMember, deleteUserById } from "../users.ts";
 import { isolateMember, type IsolatedMember } from "./member-host-fixture.ts";
 
@@ -59,7 +64,7 @@ const PLAN = { userId: "", sources: [], personal: [] } as MemberMoveOutPlan;
 
 // Every step recorded with the record state it saw; `fail` throws there.
 // `waitHold` keeps the hold pending until releaseHolds().
-function moveDeps(fail?: string, waitHold = false) {
+function moveDeps(fail?: string, waitHold = false, left: MoveLeft[] = []) {
   const step = (name: string) => {
     steps.push(name);
     seen[name] = memberOsUserState(alice).kind;
@@ -80,6 +85,7 @@ function moveDeps(fail?: string, waitHold = false) {
       step("transfer");
       return {
         pins: [],
+        left,
         undo: () => void steps.push("undo"),
         removeMemberCopy: async () => step("remove"),
         done: () => void steps.push("done"),
@@ -122,6 +128,32 @@ describe("disable", () => {
     expect(memberOsUserState(alice).kind).toBe("none");
     expect(hostFor(alice) === officeAgentHost()).toBe(true);
   });
+
+  // Task 0410d3d9: conversationsStay makes the root command keep the OS user
+  // and its home (--delete-user). MUTANTS: the field left out (the home goes,
+  // with the conversation in it); set for other files too (no --delete-user
+  // of a member with a hard link in a plugin folder ever works).
+  for (const { stays, left } of [
+    {
+      stays: "a conversation",
+      left: [
+        { kind: "conversation", agent: "Scout", reason: "links", path: "/p" },
+      ] satisfies MoveLeft[],
+    },
+    {
+      stays: "another file",
+      left: [{ kind: "files", count: 2 }] satisfies MoveLeft[],
+    },
+  ])
+    it(`answers what stayed in the member's home as warnings, and conversationsStay for a conversation only: ${stays}`, async () => {
+      moveDeps(undefined, false, left);
+      const { body } = await disable();
+      const lines = moveLeftWarnings(left, "member");
+      expect(lines).toHaveLength(1);
+      expect(body).toMatchObject({ ok: true, warnings: lines });
+      expect(body.conversationsStay ?? false).toBe(stays === "a conversation");
+      expect(conversationsLeft(left)).toBe(stays === "a conversation");
+    });
 
   for (const fail of ["plan", "transfer", "pins"])
     it(`keeps the record and the member's copy after a failure at ${fail}, and releases`, async () => {

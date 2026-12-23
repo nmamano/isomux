@@ -87,7 +87,7 @@ export type UserAdminWire = UserRecord;
 // enable and did not come back).
 export interface MemberOsUserAttemptWire {
   action: "enable" | "disable";
-  // warned: the page's Run succeeded, and its command printed warnings.
+  // warned: the command succeeded, with warnings.
   status: "running" | "failed" | "stopped" | "warned";
   at: number;
   message?: string;

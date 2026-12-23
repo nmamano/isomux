@@ -431,7 +431,7 @@ export async function readTakenOsUserNames(
 // a restart forgets it, and the page then shows the records only.
 interface Attempt {
   action: "enable" | "disable";
-  // warned: a Run whose command succeeded and printed warnings.
+  // warned: a command that succeeded with warnings.
   stage: "running" | "prepared" | "failed" | "warned";
   at: number;
   message?: string;
@@ -458,7 +458,7 @@ export function noteMemberUserAttempt(
   });
 }
 
-// A Run whose command succeeded, with the warnings it printed.
+// A command that succeeded, with its warnings.
 export function noteMemberUserWarnings(
   userId: string,
   action: Attempt["action"],
@@ -492,6 +492,8 @@ export function memberUserRunning(userId: string): boolean {
 export function memberUserVerbDone(
   userId: string,
   verb: "prepare" | "go-on" | "disable",
+  // What the verb answered: a command in a terminal keeps them for the page.
+  warnings: string[] = [],
 ): void {
   if (runs.has(userId))
     noteMemberUserAttempt(
@@ -501,6 +503,12 @@ export function memberUserVerbDone(
     );
   else if (verb === "prepare")
     noteMemberUserAttempt(userId, "enable", "prepared");
+  else if (warnings.length > 0)
+    noteMemberUserWarnings(
+      userId,
+      verb === "disable" ? "disable" : "enable",
+      warnings,
+    );
   else attempts.delete(userId);
 }
 

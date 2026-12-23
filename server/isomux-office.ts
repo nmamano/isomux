@@ -63,6 +63,7 @@ import { english, translatorForUserId } from "./i18n.ts";
 import {
   joinLogText,
   msg,
+  msgN,
   renderLogText,
   type LogText,
 } from "../shared/i18n/log-message.ts";
@@ -782,6 +783,7 @@ import {
   setAgentHostMoveWiring,
   type ManagerTransferResult,
 } from "./agent-host-move.ts";
+import { moveLeftReason } from "./member-move-left.ts";
 import { identityFromSession } from "./identity/session.ts";
 
 // Wired when this module loads, not in startServer: runOfficeMain connects the
@@ -3203,6 +3205,23 @@ function wireAgentHostMove(): void {
         agentId,
         msg("systemEntries.hostMove.failed", { reason }),
       ),
+    leftLine: (agentId, left) => {
+      const reasons = new Set(
+        left.flatMap((one) =>
+          one.kind === "conversation" ? [moveLeftReason(one.reason)] : [],
+        ),
+      );
+      const count = left.reduce(
+        (sum, one) => sum + ("count" in one ? one.count : 1),
+        0,
+      );
+      agentManager.addSystemNote(
+        agentId,
+        msgN("systemEntries.hostMove.left", count, {
+          reason: [...reasons].join("; ") || moveLeftReason("other"),
+        }),
+      );
+    },
     // Both directions: the office's folder and menu, then a member's lists.
     refreshSkills: (agentId) => agentManager.refreshSkillMenu(agentId),
   });

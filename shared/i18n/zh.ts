@@ -4176,6 +4176,10 @@ export const zh: Catalog = {
   "systemEntries.hostMove.appsStayed":
     "这些应用留给之前的负责人，因为在新负责人下无法使用它们的文件夹：{apps}。",
   "systemEntries.hostMove.failed": "更换负责人失败，没有任何更改：{reason}",
+  "systemEntries.hostMove.left.one":
+    "{count} 个对话未随智能体一起移动：{reason}。",
+  "systemEntries.hostMove.left.other":
+    "{count} 个对话未随智能体一起移动：{reason}。",
   "systemEntries.managerMove.released":
     "{app} 已转给 {member}，不再获得 {previous} 的这些密钥：{names}。",
   "systemEntries.managerMove.reopened": "已向 {member} 请求：{names}。",

@@ -28,6 +28,7 @@ import { dirname, join } from "node:path";
 import {
   keepSessionFiles,
   prepareResume,
+  readStoreNames,
   removeSessionStore,
   type StoreFs,
 } from "./engine-session-store.ts";
@@ -390,4 +391,57 @@ describe("removeSessionStore", () => {
     // The engine's own files are not touched.
     expect(existsSync(join(t.root, `${SID}.jsonl`))).toBe(true);
   });
+});
+
+// Task 0410d3d9: the names a file move may take as the office's own.
+describe("readStoreNames", () => {
+  // MUTANTS: the stores of every agent read; `rel` with the session folder
+  // in it.
+  it("gives each file of the named agents' stores, with its path under the session folder and its inode", () => {
+    const t = tree();
+    engineFiles(t.root);
+    keep(t);
+    put(join(t.agentRoot, "engine-sessions", "agent-not-asked", SID, "x"), "x");
+    const names = readStoreNames(t.agentRoot, [AGENT, "agent-with-no-store"]);
+    expect(names.map((n) => n.rel).sort()).toEqual([...FILES].sort());
+    for (const n of names)
+      expect(n).toEqual({
+        path: join(t.store, n.rel),
+        agentId: AGENT,
+        sessionId: SID,
+        rel: n.rel,
+        dev: statSync(t.root).dev,
+        ino: ino(join(t.root, n.rel)),
+      });
+  });
+
+  // The agent's code can write in its store: a link there must not make a
+  // file elsewhere one of the office's names. MUTANT, one per level: a stat
+  // in place of the lstat.
+  for (const level of ["root", "agent", "session", "folder", "file"])
+    it(`gives nothing through a link at the ${level} level`, () => {
+      const t = tree();
+      const real = join(t.base, "real");
+      const at = {
+        root: join(t.agentRoot, "engine-sessions"),
+        agent: t.agentStore,
+        session: t.store,
+        folder: join(t.store, "sub"),
+        file: join(t.store, "f"),
+      }[level]!;
+      const inner = join(AGENT, SID, "sub", "f").split("/");
+      const depth = { root: 0, agent: 1, session: 2, folder: 3, file: 4 }[
+        level
+      ]!;
+      // The same layout below the link, so that following it finds a file.
+      put(level === "file" ? real : join(real, ...inner.slice(depth)), "x");
+      mkdirSync(dirname(at), { recursive: true });
+      symlinkSync(real, at);
+      // The condition: a real file beside it is found.
+      const beside = join(t.agentRoot, "engine-sessions", "agent-b", SID, "f");
+      if (level !== "root") put(beside, "y");
+      expect(
+        readStoreNames(t.agentRoot, [AGENT, "agent-b"]).map((n) => n.path),
+      ).toEqual(level === "root" ? [] : [beside]);
+    });
 });

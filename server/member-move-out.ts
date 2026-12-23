@@ -55,13 +55,20 @@ import {
   OFFICE_APP_DATA_ROOT,
 } from "./member-app-move.ts";
 import {
+  killedAgentsOf,
   MOVE_FILE_MAX,
   MOVE_IN_TIMEOUT_MS,
   MOVE_STEP_TIMEOUT_MS,
   MOVE_TOTAL_MAX,
+  storeAgentsOf,
   type MemberMoveAgent,
   type PinChange,
 } from "./member-move.ts";
+import {
+  MOVE_LEFT_REASONS,
+  type MoveLeft,
+  type MoveLeftReason,
+} from "./member-move-left.ts";
 import { spaceNeeded, type MoveOutInput } from "./member-move-receive.ts";
 import { profileKeyForOwner } from "./opencode-profile-keys.ts";
 import { readSessionsMapOf } from "./persistence.ts";
@@ -109,6 +116,7 @@ export type MoveOutSource =
       home: string;
       threadId: string;
       destRoot: string;
+      agentName?: string;
     }
   // A Claude transcript (rel ""), to dest.
   | {
@@ -117,6 +125,7 @@ export type MoveOutSource =
       path: string;
       dest: string;
       session: { agentId: string; sessionId: string; root: string };
+      agentName?: string;
     }
   // A Claude session folder <id>/: any normalised rel under destRoot.
   | { index: number; kind: "claude-dir"; path: string; destRoot: string };
@@ -130,10 +139,16 @@ type SourceWithoutIndex = MoveOutSource extends infer S
 export interface MemberMoveOutPlan {
   userId: string;
   sources: MoveOutSource[];
+  // The sources from this index on are of killed agents.
+  killedFrom?: number;
+  // MoveOutInput.agents and MoveOutInput.stored.
+  storeAgents?: string[];
+  stored?: NonNullable<MoveOutInput["stored"]>;
   // Sessions in the member's personal home, carried by its tree: their pin
   // changes when the transcript (rel under the tree) arrives.
   personal: {
     agentId: string;
+    agentName?: string;
     sessionId: string;
     // The transcript's rel under the provider-homes tree (index 0).
     rel: string;
@@ -186,10 +201,19 @@ export function planMemberMoveOut(
   const officeClaude = resolve(claudeConfigRoot(buildOfficeEnv()));
   const officePersonal = resolve(officePersonalProviderHome(userId, "claude"));
   const seen = new Set<string>();
-  for (const agent of agents) {
-    for (const [sessionId, session] of Object.entries(
-      readSessionsMapOf(agent),
-    )) {
+  const stored: NonNullable<MemberMoveOutPlan["stored"]> = [];
+  // The killed agents' conversations come back too: `--delete-user` deletes
+  // the home they would stay in.
+  const live = agents.map(
+    (agent) => [agent, readSessionsMapOf(agent)] as const,
+  );
+  let killedFrom: number | undefined;
+  for (const [at, [agent, sessions]] of [
+    ...live,
+    ...killedSessions(userId),
+  ].entries()) {
+    if (at === live.length) killedFrom = sources.length;
+    for (const [sessionId, session] of Object.entries(sessions)) {
       if (seen.has(sessionId)) continue;
       seen.add(sessionId);
       const agentType = session.agentType ?? agent.agentType;
@@ -201,6 +225,7 @@ export function planMemberMoveOut(
           home: codexHome,
           threadId: sessionId,
           destRoot: ISOMUX_CODEX_HOME,
+          agentName: agent.name,
         });
       } else if (agentType === "claude") {
         const cwd = session.cwd || agent.cwd;
@@ -211,8 +236,10 @@ export function planMemberMoveOut(
             : resolve(claudeConfigRoot(memberEnv));
         const projectDir = claudeProjectDirIn(root, cwd);
         if (within(root, personalClaude)) {
+          stored.push({ agentId: agent.id, sessionId, dir: projectDir });
           personal.push({
             agentId: agent.id,
+            agentName: agent.name,
             sessionId,
             rel: relative(memberHomes, join(projectDir, `${sessionId}.jsonl`)),
             root: officePersonal,
@@ -225,6 +252,7 @@ export function planMemberMoveOut(
           path: join(projectDir, `${sessionId}.jsonl`),
           dest: join(officeDir, `${sessionId}.jsonl`),
           session: { agentId: agent.id, sessionId, root: officeClaude },
+          agentName: agent.name,
         });
         add({
           kind: "claude-dir",
@@ -234,7 +262,31 @@ export function planMemberMoveOut(
       }
     }
   }
-  return { userId, sources, personal };
+  return {
+    userId,
+    sources,
+    killedFrom,
+    personal,
+    storeAgents: storeAgentsOf(userId, agents),
+    stored,
+  };
+}
+
+// The sessions of the member's killed agents. An unreadable list of one does
+// not stop the move of the others.
+function killedSessions(
+  userId: string,
+): (readonly [MemberMoveAgent, ReturnType<typeof readSessionsMapOf>])[] {
+  return killedAgentsOf(userId).flatMap((agent) => {
+    try {
+      return [[agent, readSessionsMapOf(agent)] as const];
+    } catch (error) {
+      deps.log(
+        `[member-move] ${userId}: the conversations of the killed agent ${agent.id} are not known: ${(error as Error).message}`,
+      );
+      return [];
+    }
+  });
 }
 
 // The files of one agent that leaves the member `fromUserId` (a manager
@@ -272,10 +324,12 @@ export function planAgentMoveOut(
         home: codexHome,
         threadId: sessionId,
         destRoot: ISOMUX_CODEX_HOME,
+        agentName: agent.name,
       });
     else if (agentType === "claude")
       addClaudeSession(add, {
         agentId: agent.id,
+        agentName: agent.name,
         sessionId,
         cwd: session.cwd || agent.cwd,
         pin: session.claudeConfigDir,
@@ -284,7 +338,12 @@ export function planAgentMoveOut(
         officeClaude,
       });
   }
-  return { userId: fromUserId, sources, personal: [] };
+  return {
+    userId: fromUserId,
+    sources,
+    personal: [],
+    storeAgents: [agent.id],
+  };
 }
 
 // A Claude session of the member as its transcript and its <id>/ folder,
@@ -294,6 +353,7 @@ function addClaudeSession(
   add: (source: SourceWithoutIndex) => void,
   session: {
     agentId: string;
+    agentName: string;
     sessionId: string;
     cwd: string;
     // The session's pinned root, from the plan's read of the map.
@@ -315,6 +375,7 @@ function addClaudeSession(
     path: join(projectDir, `${sessionId}.jsonl`),
     dest: join(officeDir, `${sessionId}.jsonl`),
     session: { agentId, sessionId, root: officeClaude },
+    agentName: session.agentName,
   });
   add({
     kind: "claude-dir",
@@ -330,7 +391,9 @@ export const MOVE_OUT_REQUEST_MAX = 512 * 1024;
 
 // What files-out gets: the sources by kind, with no destination, in
 // requests whose entries take at most MOVE_OUT_REQUEST_MAX bytes. Every
-// source is in exactly one request; an empty plan still gives one.
+// source is in exactly one request; an empty plan still gives one. The
+// sessions to put back in the personal home go first: its tree is walked
+// once.
 export function moveOutRequests(
   plan: MemberMoveOutPlan,
   nonce: string,
@@ -343,19 +406,40 @@ export function moveOutRequests(
     trees: [],
     files: [],
     codex: [],
+    agents,
   });
+  const agents = plan.storeAgents ?? [];
+  // Every request carries the agents.
+  const base = Buffer.byteLength(JSON.stringify(agents));
+  const puts: MoveOutInput[] = [];
+  let bytes = base;
+  for (const session of plan.stored ?? []) {
+    const size = Buffer.byteLength(JSON.stringify(session)) + 1;
+    if (puts.length === 0 || bytes + size > MOVE_OUT_REQUEST_MAX) {
+      puts.push({ ...fresh(), stored: [] });
+      bytes = base;
+    }
+    puts[puts.length - 1].stored!.push(session);
+    bytes += size;
+  }
   const requests = [fresh()];
-  let bytes = 0;
+  bytes = base;
   let entries = 0;
   for (const source of plan.sources) {
     const entry =
       source.kind === "codex"
         ? { index: source.index, home: source.home, threadId: source.threadId }
-        : { index: source.index, path: source.path };
+        : {
+            index: source.index,
+            path: source.path,
+            ...(source.kind === "claude-file"
+              ? { agentId: source.session.agentId }
+              : {}),
+          };
     const size = Buffer.byteLength(JSON.stringify(entry)) + 1;
     if (entries > 0 && bytes + size > MOVE_OUT_REQUEST_MAX) {
       requests.push(fresh());
-      bytes = 0;
+      bytes = base;
       entries = 0;
     }
     const request = requests[requests.length - 1];
@@ -367,7 +451,7 @@ export function moveOutRequests(
     bytes += size;
     entries++;
   }
-  return requests;
+  return [...puts, ...requests];
 }
 
 function escapeRegExp(text: string): string {
@@ -564,6 +648,8 @@ export interface WrittenOut {
   pins: PinChange[];
   // The requested sources the runner sent nothing for.
   missing: number[];
+  // What stayed in the member's home.
+  left: MoveLeft[];
   // Every file that arrived, placed now or there with the same bytes.
   arrived: { source: MoveOutSource; dest: string }[];
   staging: Staging;
@@ -615,6 +701,93 @@ function destRootOf(source: MoveOutSource): string {
   return source.kind === "claude-file" ? dirname(source.dest) : source.destRoot;
 }
 
+// What the runner says stays, from the first lines of its streams. They come
+// from a process the member controls: a field of another shape is ignored,
+// an index counts only for the stream that was asked for it, and no text of
+// theirs goes on - a session id is only looked up in the plan.
+class LeftBehind {
+  private readonly named = new Map<number | string, MoveLeft>();
+  private readonly unnamed: MoveLeft[] = [];
+  private more = 0;
+  private files = 0;
+  constructor(private readonly plan: MemberMoveOutPlan) {}
+
+  private source(source: MoveOutSource, reason: MoveLeftReason): void {
+    if (source.kind !== "claude-file" && source.kind !== "codex") return;
+    if (this.named.has(source.index)) return;
+    this.named.set(source.index, {
+      kind: "conversation",
+      agent: source.agentName ?? null,
+      reason,
+      ...(source.kind === "claude-file" ? { path: source.path } : {}),
+    });
+  }
+
+  private session(id: string, reason: MoveLeftReason): void {
+    const session = this.plan.personal.find((one) => one.sessionId === id);
+    if (!session) {
+      this.unnamed.push({ kind: "conversation", agent: null, reason });
+      return;
+    }
+    if (this.named.has(id)) return;
+    const tree = this.plan.sources[0];
+    this.named.set(id, {
+      kind: "conversation",
+      agent: session.agentName ?? null,
+      reason,
+      ...(tree?.kind === "tree" ? { path: join(tree.path, session.rel) } : {}),
+    });
+  }
+
+  head(head: unknown, asked: ReadonlyMap<number, MoveOutSource>): void {
+    const { skipped, more, others } = (head ?? {}) as Record<string, unknown>;
+    const count = (value: unknown) =>
+      Number.isSafeInteger(value) && (value as number) > 0
+        ? (value as number)
+        : 0;
+    this.more = Math.min(this.more + count(more), Number.MAX_SAFE_INTEGER);
+    this.files = Math.min(this.files + count(others), Number.MAX_SAFE_INTEGER);
+    for (const one of Array.isArray(skipped) ? skipped : []) {
+      if (typeof one !== "object" || one === null) continue;
+      const { index, session, reason: code } = one as Record<string, unknown>;
+      const reason =
+        MOVE_LEFT_REASONS.find((known) => known === code) ?? "other";
+      if (index !== undefined) {
+        const source = asked.get(index as number);
+        if (source) this.source(source, reason);
+      } else if (typeof session === "string") this.session(session, reason);
+      else this.unnamed.push({ kind: "conversation", agent: null, reason });
+    }
+  }
+
+  // A source whose files did not all come: they changed after the first
+  // line. In the personal home (source 0) that can be a conversation.
+  short(source: MoveOutSource): void {
+    if (source.kind === "claude-file" || source.kind === "codex")
+      this.source(source, "changed");
+    else if (source.index === 0 && source.kind === "tree")
+      this.unnamed.push({
+        kind: "conversation",
+        agent: null,
+        reason: "changed",
+      });
+    else this.files++;
+  }
+
+  list(): MoveLeft[] {
+    return [
+      ...this.named.values(),
+      ...this.unnamed,
+      ...(this.more > 0
+        ? [{ kind: "more_conversations" as const, count: this.more }]
+        : []),
+      ...(this.files > 0
+        ? [{ kind: "files" as const, count: this.files }]
+        : []),
+    ];
+  }
+}
+
 // Write the runner's streams into the office: one files-out stream per
 // request of moveOutRequests, opened by `open` one at a time, each read to
 // its end before the next opens. Every file is staged, and placed only
@@ -634,6 +807,7 @@ export async function writeMoveOut(
     madeDirs: [],
     pins: [],
     missing: [],
+    left: [],
     arrived: [],
     staging,
   };
@@ -644,6 +818,7 @@ export async function writeMoveOut(
   // The runner is held to the totals it declares: the space check counts
   // only them, so a record may not add bytes past its index's total.
   const declared = new Map<number, number>();
+  const left = new LeftBehind(plan);
   let planned = 0;
   let total = 0;
   // The stream being read, ended on a refusal so that the runner lets go.
@@ -662,6 +837,7 @@ export async function writeMoveOut(
       const first = JSON.parse(await reader.line(1024 * 1024)) as {
         totals?: Record<string, unknown>;
       };
+      left.head(first, byIndex);
       // The space check per file system, before a byte of this stream is
       // written: the free space now, after the earlier streams' files.
       const perDev = new Map<number, { path: string; total: number }>();
@@ -787,6 +963,13 @@ export async function writeMoveOut(
     throw error;
   }
   for (const source of plan.sources) {
+    const single = source.kind === "claude-file" || source.kind === "codex";
+    if (
+      single
+        ? declared.has(source.index) && !arrived.has(source.index)
+        : (declared.get(source.index) ?? 0) > 0
+    )
+      left.short(source);
     if (!arrived.has(source.index)) written.missing.push(source.index);
     if (source.kind === "claude-file" && arrived.has(source.index))
       written.pins.push({ ...source.session });
@@ -798,6 +981,7 @@ export async function writeMoveOut(
         sessionId: session.sessionId,
         root: session.root,
       });
+  written.left = left.list();
   return written;
 }
 
@@ -822,6 +1006,8 @@ export function undoMoveOut(written: WrittenOut): void {
 
 export interface MoveOutResult {
   pins: PinChange[];
+  // What stayed in the member's home, for the owner.
+  left?: MoveLeft[];
   // What came into the office: each file that arrived (a host move's second
   // stage sends exactly these on), the ones this move placed, and the
   // folders it made.
@@ -862,7 +1048,12 @@ export async function transferMemberFilesOut(
     nonce,
     agentRoot,
   );
+  let killed = 0;
   for (const index of written.missing) {
+    if (index >= (plan.killedFrom ?? Infinity)) {
+      killed++;
+      continue;
+    }
     const source = plan.sources[index];
     const path =
       source.kind === "codex"
@@ -870,8 +1061,13 @@ export async function transferMemberFilesOut(
         : source.path;
     deps.log(`[member-move] ${userId}: nothing came back from ${path}`);
   }
+  if (killed > 0)
+    deps.log(
+      `[member-move] ${userId}: nothing came back from ${killed} paths of killed agents`,
+    );
   return {
     pins: written.pins,
+    left: written.left,
     arrived: written.arrived,
     placed: written.placed,
     madeDirs: written.madeDirs,

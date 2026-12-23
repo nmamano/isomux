@@ -5794,7 +5794,8 @@ export function createAgentManager(deps: ManagerDeps) {
 
   // What a move ends of one agent: its turn, its processes and background
   // work, and its terminal, a shell of the host it leaves (the panel would
-  // join it after the move).
+  // join it after the move). A keep of its conversation in flight ends too:
+  // it would add a second name while the files move.
   async function endAgentForMove(
     agentId: string,
     managed: ManagedAgent,
@@ -5807,6 +5808,8 @@ export function createAgentManager(deps: ManagerDeps) {
       } catch {}
     }
     await endProcessForMove(agentId, managed);
+    // Never rejects; a runner that does not answer ends it by its time bound.
+    await engineSessionKeeps.get(agentId);
   }
 
   function memberAgents(userId: string): MemberMoveAgent[] {

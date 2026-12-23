@@ -976,6 +976,62 @@ describe("disable", () => {
     expect(called("pkill")).toBe(false);
   });
 
+  // Task 0410d3d9: the page's Run takes the lines with the command's prefix.
+  const warned = (result: { stderr: string }, text: string) =>
+    result.stderr
+      .split("\n")
+      .some((l) => l.startsWith("isomux-member-user: ") && l.includes(text));
+
+  it("prints each warning of the office's answer as its own line, and goes on", () => {
+    isolated(USER_ID);
+    answer("disable", 200, { ok: true, warnings: ["stays one", "stays two"] });
+    const result = run("disable", "Alice", "--delete-user");
+    expect(result.code).toBe(0);
+    for (const text of ["stays one", "stays two"])
+      expect([text, warned(result, text)]).toEqual([text, true]);
+    // Other files do not keep the user.
+    expect(called(`userdel --remove ${OS_USER}`)).toBe(true);
+  });
+
+  it("prints them also when other members stay on the user", () => {
+    isolated(USER_ID);
+    answer("disable", 200, {
+      ok: true,
+      userStays: true,
+      warnings: ["stays one"],
+      conversationsStay: true,
+    });
+    const result = run("disable", "Alice");
+    expect(result.code).toBe(0);
+    expect(warned(result, "stays one")).toBe(true);
+    expect(called("usermod")).toBe(false);
+  });
+
+  // MUTANT: --delete-user followed whatever the office answered (dies on
+  // userdel): the conversation goes with the home.
+  it("keeps the user and its home, locked, with --delete-user when a conversation stays in it, and says so", () => {
+    isolated(USER_ID);
+    answer("disable", 200, {
+      ok: true,
+      warnings: ["stays one"],
+      conversationsStay: true,
+    });
+    const result = run("disable", "Alice", "--delete-user");
+    expect(result.code).toBe(0);
+    expect(called(`usermod --lock --expiredate 1 ${OS_USER}`)).toBe(true);
+    expect(called(`systemctl disable --now ${UNIT}`)).toBe(true);
+    expect(called("userdel")).toBe(false);
+    expect(existsSync(join(root, "users", OS_USER))).toBe(true);
+    // The mark stays, so a later disable can still delete the user.
+    expect(existsSync(etc(`${OS_USER}.made`))).toBe(true);
+    // One warning more than the office's: that the user is not deleted.
+    const lines = result.stderr
+      .split("\n")
+      .filter((l) => l.startsWith("isomux-member-user: "));
+    expect(lines).toHaveLength(2);
+    expect(lines.some((l) => l.includes(OS_USER))).toBe(true);
+  });
+
   // kill -1 as root ends every process of the box, and as the office's uid
   // the office: a user database that gives the user one of those uids gets
   // no signal at all.
@@ -1806,6 +1862,25 @@ describe("in the container", () => {
       `${HELPER_CALL} delete ${OS_USER} ${USER_ID}`,
       `userdel ${OS_USER}`,
       `groupdel ${OS_USER}`,
+    ]);
+  });
+
+  // Task 0410d3d9, as on a host install.
+  it("disable --delete-user keeps the record, locked, when a conversation stays in the home", () => {
+    isolatedHere();
+    answer("disable", 200, {
+      ok: true,
+      warnings: ["stays one"],
+      conversationsStay: true,
+    });
+    expect(run("disable", "Alice", "--delete-user").code).toBe(0);
+    expect(withoutRanAdd()).toEqual([
+      curl("info"),
+      `${HELPER_CALL} made-id ${OS_USER}`,
+      curl("disable"),
+      `usermod --lock --expiredate 1 ${OS_USER}`,
+      `${HELPER_CALL} stop ${OS_USER}`,
+      `${HELPER_CALL} lock ${OS_USER}`,
     ]);
   });
 

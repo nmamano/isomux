@@ -32,6 +32,7 @@ import {
   type PinChange,
   type StagedMove,
 } from "./member-move.ts";
+import type { MoveLeft } from "./member-move-left.ts";
 import {
   planAgentMoveOut,
   transferMemberFilesOut,
@@ -102,6 +103,8 @@ export interface AgentHostMoveWiring {
   // The chat line of a failed move, with its reason (the request may have
   // been cut, so the chat tells it too).
   systemLine: (agentId: string, text: string) => void;
+  // The chat line of a move that left conversations of the agent behind.
+  leftLine?: (agentId: string, left: MoveLeft[]) => void;
   // The agent's Skill menu and skill folder, for its new host.
   refreshSkills?: (agentId: string) => void;
 }
@@ -516,6 +519,18 @@ async function move(
   }
 
   // The agent runs on the new host now.
+  const behind = [...(out?.left ?? []), ...(staged?.left ?? [])].filter(
+    (one) => one.kind !== "files",
+  );
+  if (behind.length > 0) {
+    try {
+      w.leftLine?.(agentId, behind);
+    } catch (error) {
+      deps.log(
+        `[agent-move] ${agentId}: its chat was not told what did not move: ${(error as Error).message}`,
+      );
+    }
+  }
   try {
     w.transferMade(agentId, from, to.id, new Set(stayed));
   } catch (error) {

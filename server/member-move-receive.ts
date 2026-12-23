@@ -32,12 +32,30 @@ import {
   readdirSync,
   type Stats,
 } from "node:fs";
-import { dirname, isAbsolute, join, normalize, relative } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  normalize,
+  relative,
+} from "node:path";
 import {
   claudeProjectDirIn,
   moveSessionFilesBetween,
   type SessionFilesMove,
 } from "./claude-session-files.ts";
+import {
+  namesStillOf,
+  putBackSession,
+  readStoreNames,
+  removeStoreName,
+  sessionStoreDir,
+  StoreIndex,
+  type StoredSession,
+  type StoreName,
+} from "./engine-session-store.ts";
+import { conversationAt, type MoveLeftReason } from "./member-move-left.ts";
 
 const MOVE_IN_DIR = ".move-in";
 const NONCE = /^[0-9a-f]{16,64}$/;
@@ -406,9 +424,29 @@ export interface MoveOutInput {
   fileMax: number;
   // Trees sent whole; a single file has rel "".
   trees: { index: number; path: string }[];
-  files: { index: number; path: string }[];
+  // agentId (a Claude transcript): the agent whose store may have it.
+  files: { index: number; path: string; agentId?: string }[];
   // A rollout found by thread id under `home`; rel is its path under home.
   codex: { index: number; home: string; threadId: string }[];
+  // The agents whose engine-sessions names may be the second names of what
+  // is sent.
+  agents?: string[];
+  // Claude sessions in the member's personal home, which a tree of a later
+  // request carries: put back in `dir` when only the agent's store has them.
+  stored?: StoredSession[];
+}
+
+// The first line of files-out. A runner of an older office sends only
+// `totals`.
+export interface MoveOutHead {
+  totals: Record<number, number>;
+  // Conversations that stay: by the index of their source, or by their id
+  // when a tree holds them (neither: a folder of conversations).
+  skipped?: { index?: number; session?: string; reason: MoveLeftReason }[];
+  // Conversations that `skipped` has no room for.
+  more?: number;
+  // Other regular files that stay.
+  others?: number;
 }
 
 interface OutFile {
@@ -419,6 +457,19 @@ interface OutFile {
   mode: number;
   dev: number;
   ino: number;
+  // Its second names in the member's engine-sessions.
+  names: StoreName[];
+}
+
+// What a files-out collects besides its files: what stays, for its first
+// line.
+interface OutWalk {
+  max: number;
+  stores: StoreIndex;
+  files: OutFile[];
+  folders: string[];
+  skipped: NonNullable<MoveOutHead["skipped"]>;
+  others: number;
 }
 
 function lstatOrNull(path: string): Stats | null {
@@ -429,29 +480,85 @@ function lstatOrNull(path: string): Stats | null {
   }
 }
 
-// A regular file with one link on `dev`, within `max`.
-function sendable(stats: Stats, dev: number, max: number): boolean {
-  return (
-    stats.isFile() &&
-    stats.nlink === 1 &&
-    stats.dev === dev &&
-    stats.size <= max
+// Why a file is not sent: only a regular file on `dev`, within `max`, with
+// no name but its own and `own` second names in engine-sessions goes.
+function sendRefusal(
+  stats: Stats,
+  dev: number,
+  max: number,
+  own: number,
+): MoveLeftReason | null {
+  if (!stats.isFile()) return "not_file";
+  if (stats.nlink !== 1 + own) return "links";
+  if (stats.dev !== dev) return "other_fs";
+  return stats.size > max ? "size" : null;
+}
+
+function openToSend(path: string): number {
+  return openSync(
+    path,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
   );
+}
+
+// Whether the member can read the file: known before the first line, which
+// names what stays.
+function readable(path: string): boolean {
+  try {
+    closeSync(openToSend(path));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// The file for the stream, or why it stays.
+function takeFile(
+  walk: OutWalk,
+  index: number,
+  rel: string,
+  path: string,
+  stats: Stats,
+  dev: number,
+): MoveLeftReason | null {
+  const names = walk.stores.linksOf(stats);
+  const refusal =
+    sendRefusal(stats, dev, walk.max, names.length) ??
+    (readable(path) ? null : "unreadable");
+  if (refusal) return refusal;
+  walk.files.push({
+    index,
+    rel,
+    path,
+    size: stats.size,
+    mode: stats.mode & 0o777,
+    dev,
+    ino: stats.ino,
+    names,
+  });
+  return null;
+}
+
+// An entry of a tree stays: a conversation by its id, another regular file
+// as one more.
+function stays(
+  walk: OutWalk,
+  path: string,
+  file: boolean,
+  reason: MoveLeftReason,
+): void {
+  const conversation = conversationAt(path, !file);
+  if (conversation) walk.skipped.push({ ...conversation, reason });
+  else if (file) walk.others++;
 }
 
 // The files of a tree, with an lstat walk that enters only real folders
 // on the tree's file system. `folders` gets each folder walked.
-function walkOut(
-  index: number,
-  top: string,
-  max: number,
-  out: OutFile[],
-  folders: string[],
-): void {
+function walkOut(index: number, top: string, walk: OutWalk): void {
   const topStats = lstatOrNull(top);
   if (!topStats?.isDirectory()) return;
   const dev = topStats.dev;
-  folders.push(top);
+  walk.folders.push(top);
   const stack = [""];
   while (stack.length > 0) {
     const rel = stack.pop()!;
@@ -459,6 +566,7 @@ function walkOut(
     try {
       names = readdirSync(join(top, rel));
     } catch {
+      stays(walk, join(top, rel), false, "unreadable");
       continue;
     }
     for (const name of names) {
@@ -469,20 +577,12 @@ function walkOut(
       if (stats.isDirectory()) {
         if (stats.dev === dev) {
           stack.push(childRel);
-          folders.push(path);
-        }
+          walk.folders.push(path);
+        } else stays(walk, path, false, "other_fs");
         continue;
       }
-      if (sendable(stats, dev, max))
-        out.push({
-          index,
-          rel: childRel,
-          path,
-          size: stats.size,
-          mode: stats.mode & 0o777,
-          dev,
-          ino: stats.ino,
-        });
+      const refusal = takeFile(walk, index, childRel, path, stats, dev);
+      if (refusal) stays(walk, path, stats.isFile(), refusal);
     }
   }
 }
@@ -491,22 +591,91 @@ function singleOut(
   index: number,
   path: string,
   rel: string,
-  max: number,
-  out: OutFile[],
+  walk: OutWalk,
 ): void {
   const stats = lstatOrNull(path);
   const parent = lstatOrNull(dirname(path));
-  if (!stats || !parent?.isDirectory()) return;
-  if (sendable(stats, parent.dev, max))
-    out.push({
-      index,
-      rel,
-      path,
-      size: stats.size,
-      mode: stats.mode & 0o777,
-      dev: parent.dev,
-      ino: stats.ino,
-    });
+  if (!stats || !parent) return;
+  const refusal = parent.isDirectory()
+    ? takeFile(walk, index, rel, path, stats, parent.dev)
+    : "not_file";
+  if (refusal) walk.skipped.push({ index, reason: refusal });
+}
+
+// The bytes `skipped` may take in the first line, which the office reads
+// with a limit of 1 MiB; the totals of one request take less than the rest.
+const SKIPPED_MAX = 512 * 1024;
+
+// The first line: the conversations of the requested files first, and a
+// count of those that have no room.
+function outHead(walk: OutWalk): MoveOutHead {
+  const totals: Record<number, number> = {};
+  for (const file of walk.files)
+    totals[file.index] = (totals[file.index] ?? 0) + file.size;
+  const skipped: OutWalk["skipped"] = [];
+  let bytes = 0;
+  for (const one of [
+    ...walk.skipped.filter((s) => s.index !== undefined),
+    ...walk.skipped.filter((s) => s.index === undefined),
+  ]) {
+    bytes += Buffer.byteLength(JSON.stringify(one)) + 1;
+    if (bytes > SKIPPED_MAX) break;
+    skipped.push(one);
+  }
+  return {
+    totals,
+    skipped,
+    more: walk.skipped.length - skipped.length,
+    others: walk.others,
+  };
+}
+
+// Put a session back that only its agent's store has; false when it stays
+// there. Else its place goes to `places`, for the copies in the store. The
+// home of the member is the member's own: no link check above `dir`.
+function putBackOut(
+  agentRoot: string,
+  stores: StoreIndex,
+  session: StoredSession,
+  places: StoredSession[],
+): boolean {
+  const { agentId, sessionId, dir } = session;
+  if (
+    !lstatOrNull(join(dir, `${sessionId}.jsonl`)) &&
+    stores.hasTranscript(agentId, sessionId) &&
+    !putBackSession(
+      sessionStoreDir(agentRoot, agentId, sessionId),
+      sessionId,
+      dir,
+      dir,
+    )
+  )
+    return false;
+  stores.addPlace(session);
+  places.push(session);
+  return true;
+}
+
+// A line of sent.jsonl: a file sent with what the stores hold of it, a
+// folder walked, or the place of a session (StoreIndex.addPlace).
+interface JournalLine {
+  path?: string;
+  ino?: number;
+  names?: StoreName[];
+  dir?: string;
+  place?: StoredSession;
+}
+
+function readJournal(journal: string): JournalLine[] {
+  if (!existsSync(journal)) return [];
+  return readFileSync(journal, "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as JournalLine);
+}
+
+function addToJournal(journal: string, line: JournalLine): void {
+  appendFileSync(journal, `${JSON.stringify(line)}\n`, { mode: 0o600 });
 }
 
 const THREAD_ID = /^[0-9a-zA-Z-]{8,64}$/;
@@ -551,9 +720,9 @@ function moveOutDir(input: { nonce: string; agentRoot: string }): string {
 }
 
 // files-out: the requested files as a stream. First one JSON line
-// {totals: {<index>: bytes}}, then for each file u32 BE length, header JSON
+// (MoveOutHead: the totals, and what stays), then for each file u32 BE length, header JSON
 // {index, rel, size, mode} and the bytes, then a zero length. What was sent
-// (path and inode) and the folders walked are kept in
+// (path and inode), the folders walked and the sessions' places are kept in
 // <agentRoot>/.move-out/<nonce>/sent.jsonl for files-remove; the requests
 // of one move (one nonce) add to it.
 export async function sendFiles(
@@ -575,40 +744,68 @@ export async function sendFiles(
     if (name !== input.nonce)
       rmSync(join(outRoot, name), { recursive: true, force: true });
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const max = input.fileMax;
-  const files: OutFile[] = [];
-  const folders: string[] = [];
+  const agentRoot = input.agentRoot;
+  const walk: OutWalk = {
+    max: input.fileMax,
+    stores: new StoreIndex(readStoreNames(agentRoot, input.agents ?? [])),
+    files: [],
+    folders: [],
+    skipped: [],
+    others: 0,
+  };
+  const { files, folders } = walk;
+  const journal = join(dir, "sent.jsonl");
+  // The tree that holds a session can be in a later request than the session.
+  for (const { place } of readJournal(journal))
+    if (place) walk.stores.addPlace(place);
+  const places: StoredSession[] = [];
+  for (const session of input.stored ?? []) {
+    absolute(session.dir, "a project folder");
+    if (!putBackOut(agentRoot, walk.stores, session, places))
+      walk.skipped.push({ session: session.sessionId, reason: "store_only" });
+  }
   for (const tree of input.trees ?? [])
-    walkOut(tree.index, absolute(tree.path, "a tree"), max, files, folders);
-  for (const file of input.files ?? [])
-    singleOut(file.index, absolute(file.path, "a file"), "", max, files);
+    walkOut(tree.index, absolute(tree.path, "a tree"), walk);
+  for (const file of input.files ?? []) {
+    const path = absolute(file.path, "a file");
+    if (
+      file.agentId !== undefined &&
+      !putBackOut(
+        agentRoot,
+        walk.stores,
+        {
+          agentId: file.agentId,
+          sessionId: basename(path, ".jsonl"),
+          dir: dirname(path),
+        },
+        places,
+      )
+    )
+      walk.skipped.push({ index: file.index, reason: "store_only" });
+    else singleOut(file.index, path, "", walk);
+  }
   for (const rollout of input.codex ?? []) {
     const home = absolute(rollout.home, "a Codex home");
     const path = findRolloutOut(home, rollout.threadId);
-    if (path) singleOut(rollout.index, path, relative(home, path), max, files);
+    if (path) singleOut(rollout.index, path, relative(home, path), walk);
   }
-  const totals: Record<number, number> = {};
-  for (const file of files)
-    totals[file.index] = (totals[file.index] ?? 0) + file.size;
-  await write(Buffer.from(`${JSON.stringify({ totals })}\n`));
-  const journal = join(dir, "sent.jsonl");
-  for (const folder of folders)
-    appendFileSync(journal, `${JSON.stringify({ dir: folder })}\n`, {
-      mode: 0o600,
-    });
+  await write(Buffer.from(`${JSON.stringify(outHead(walk))}\n`));
+  for (const place of places) addToJournal(journal, { place });
+  for (const folder of folders) addToJournal(journal, { dir: folder });
   for (const file of files) {
     let fd: number;
     try {
-      fd = openSync(
-        file.path,
-        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-      );
+      fd = openToSend(file.path);
     } catch {
       continue;
     }
     try {
       const stats = fstatSync(fd);
-      if (stats.ino !== file.ino || !sendable(stats, file.dev, max)) continue;
+      if (
+        stats.ino !== file.ino ||
+        sendRefusal(stats, file.dev, walk.max, namesStillOf(file.names, stats))
+      )
+        continue;
       // The office refuses bytes past the totals sent first.
       if (stats.size > file.size)
         throw new Error(`${file.path} grew while the files were sent`);
@@ -632,11 +829,11 @@ export async function sendFiles(
         await write(Buffer.from(buffer.subarray(0, n)));
         left -= n;
       }
-      appendFileSync(
-        journal,
-        `${JSON.stringify({ path: file.path, ino: file.ino })}\n`,
-        { mode: 0o600 },
-      );
+      addToJournal(journal, {
+        path: file.path,
+        ino: file.ino,
+        names: walk.stores.heldOf(file.path, file),
+      });
     } finally {
       closeSync(fd);
     }
@@ -645,7 +842,8 @@ export async function sendFiles(
 }
 
 // files-remove after a move back: each file sent, when its inode is still
-// the one sent, then the folders walked that are now empty, deepest first.
+// the one sent, with what the member's engine-sessions holds of it, then the
+// folders walked that are now empty, deepest first.
 // Answers the files it kept. With `trees` (the purge of a removed member):
 // each tree whole, never through a link.
 export function removeSent(
@@ -666,16 +864,7 @@ export function removeSent(
   const dir = moveOutDir(input);
   const kept: string[] = [];
   const folders: string[] = [];
-  const journal = join(dir, "sent.jsonl");
-  const lines = existsSync(journal)
-    ? readFileSync(journal, "utf8").split("\n").filter(Boolean)
-    : [];
-  for (const line of lines) {
-    const entry = JSON.parse(line) as {
-      path?: string;
-      ino?: number;
-      dir?: string;
-    };
+  for (const entry of readJournal(join(dir, "sent.jsonl"))) {
     if (entry.dir) {
       folders.push(entry.dir);
       continue;
@@ -691,6 +880,14 @@ export function removeSent(
       unlinkSync(entry.path);
     } catch {
       kept.push(entry.path);
+      continue;
+    }
+    for (const name of entry.names ?? []) {
+      try {
+        removeStoreName(agentRoot, name);
+      } catch {
+        kept.push(name.path);
+      }
     }
   }
   folders.sort((a, b) => b.split("/").length - a.split("/").length);

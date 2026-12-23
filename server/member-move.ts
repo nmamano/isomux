@@ -5,9 +5,13 @@
 //
 // The office reads files that the member's agents wrote while they ran as
 // the office user, so it trusts no name in them: a walk with lstat that
-// never enters a link or another file system, only regular files with one
-// link and a size bound, each opened O_NOFOLLOW and checked by fstat
-// against the walk. Anything else is skipped and logged.
+// never enters a link or another file system, only regular files with a size
+// bound and no name but the one walked and the office's own second names in
+// the moving agents' engine-sessions (server/engine-session-store.ts), each
+// opened O_NOFOLLOW and checked by fstat against the walk. Anything else is
+// skipped, logged and, for a regular file or a conversation, told to the
+// owner (StagedMove.left). The delete takes no regular file that did not
+// move.
 
 import { randomBytes } from "node:crypto";
 import {
@@ -28,6 +32,20 @@ import { claudeConfigRoot } from "./claude-session-root.ts";
 import { claudeProjectDir, findCodexRolloutPath } from "./cwd-utils.ts";
 import { buildEnvForUserId, buildOfficeEnv } from "./env-loader.ts";
 import { memberAppDataTrees, OFFICE_APP_DATA_ROOT } from "./member-app-move.ts";
+import {
+  putBackSession,
+  readStoreNames,
+  removeStoreName,
+  sessionStoreDir,
+  StoreIndex,
+  namesStillOf,
+  type StoreName,
+} from "./engine-session-store.ts";
+import {
+  conversationAt,
+  type MoveLeft,
+  type MoveLeftReason,
+} from "./member-move-left.ts";
 import type { MoveOutResult } from "./member-move-out.ts";
 import { hostFor } from "./member-hosts.ts";
 import { hasMemberOsUser } from "./member-os-users.ts";
@@ -35,6 +53,7 @@ import { officeUsageTarget } from "./member-usage-cap.ts";
 import { profileKeyForOwner } from "./opencode-profile-keys.ts";
 import {
   getSessionClaudeConfigDir,
+  loadAgentHistory,
   readSessionsMapOf,
   setSessionClaudeConfigDir,
 } from "./persistence.ts";
@@ -88,12 +107,13 @@ export interface MemberMovePlan {
   trees: { src: string; destParts: string[] }[];
   // Codex rollouts found under `home`: the destination is
   // <member CODEX_HOME>/<rel>.
-  codex: { src: string; home: string; rel: string }[];
+  codex: { src: string; home: string; rel: string; agentName?: string }[];
   // Claude sessions: the transcript <projectDir>/<id>.jsonl and the folder
   // <projectDir>/<id>/ under `root`. personal: under the member's provider
   // home, which a tree carries.
   claude: {
     agentId: string;
+    agentName?: string;
     sessionId: string;
     cwd: string;
     root: string;
@@ -109,8 +129,14 @@ export interface MemberMovePlan {
     to: "agent" | "codex" | "claude";
     rel: string;
     placed: number | null;
-    pin?: { agentId: string; sessionId: string };
+    pin?: { agentId: string; agentName?: string; sessionId: string };
   }[];
+  // The agents whose engine-sessions names may be the second names of what
+  // moves.
+  storeAgents?: string[];
+  // Claude sessions that only engine-sessions has: put back in `root`
+  // before the walk.
+  stored?: MemberMovePlan["claude"];
   // Folders that the first stage made, removed when empty at the end.
   folders?: string[];
 }
@@ -173,15 +199,52 @@ export function planMemberMove(
     claudeConfigRoot(buildOfficeEnv()),
     personalClaude,
   ];
-  const officePin = (pin: string | undefined) =>
-    pin && (!memberHome || !within(resolve(pin), memberHome)) ? pin : undefined;
+  const inMemberHome = (pin: string) =>
+    !!memberHome && within(resolve(pin), memberHome);
+  // The personal folder moves whole, with the conversations of the member's
+  // killed agents.
+  plan.storeAgents = storeAgentsOf(userId, agents);
   addSessions(plan, agents, {
     claudeRoots,
     codexHomes: officeCodexHomes(),
-    officePin,
+    officePin: (pin) => (pin && !inMemberHome(pin) ? pin : undefined),
+    // Already moved: what an office store still has is an old copy.
+    moved: (pin) => !!pin && inMemberHome(pin),
     carriedBy: providerHomes,
   });
+  // A session put back there makes the folder.
+  if (
+    plan.stored?.some((session) => session.personal) &&
+    !plan.trees.some((tree) => tree.src === providerHomes)
+  )
+    plan.trees.push({
+      src: providerHomes,
+      destParts: ["provider-homes", userId],
+    });
   return plan;
+}
+
+// The agents of a member that ended by a kill, from their last snapshot.
+export function killedAgentsOf(userId: string): MemberMoveAgent[] {
+  return Object.entries(loadAgentHistory())
+    .filter(([, entry]) => entry.killedAt && entry.userId === userId)
+    .map(([id, entry]) => ({
+      id,
+      name: entry.name,
+      agentType: entry.agentType ?? "claude",
+      cwd: entry.cwd ?? "",
+    }));
+}
+
+// The agents whose engine-sessions names are the member's: the live ones
+// and the killed ones.
+export function storeAgentsOf(
+  userId: string,
+  agents: readonly MemberMoveAgent[],
+): string[] {
+  return [
+    ...new Set([...agents, ...killedAgentsOf(userId)].map((agent) => agent.id)),
+  ];
 }
 
 // The office's Codex homes: its own and the usage target's.
@@ -198,6 +261,8 @@ function officeCodexHomes(): string[] {
 // the first of `claudeRoots` that has it. `carriedBy`: a tree of the plan
 // that carries what is under it (a rollout there is not listed again, a
 // transcript there is `personal`); null lists every session as its own file.
+// A session that no root has and its agent's store does goes to `stored`,
+// for the pinned root, else the first one.
 function addSessions(
   plan: MemberMovePlan,
   agents: MemberMoveAgent[],
@@ -205,6 +270,7 @@ function addSessions(
     claudeRoots: string[];
     codexHomes: string[];
     officePin: (pin: string | undefined) => string | undefined;
+    moved?: (pin: string | undefined) => boolean;
     carriedBy: string | null;
   },
 ): void {
@@ -212,6 +278,12 @@ function addSessions(
   const carried = (path: string) =>
     where.carriedBy !== null && within(path, where.carriedBy);
   const seenCodex = new Set<string>();
+  const stores = new StoreIndex(
+    readStoreNames(
+      AGENT_ROOT,
+      agents.map((agent) => agent.id),
+    ),
+  );
   for (const agent of agents) {
     const sessions = readSessionsMapOf(agent);
     for (const [sessionId, session] of Object.entries(sessions)) {
@@ -228,7 +300,12 @@ function addSessions(
           if (!path || seenCodex.has(path)) continue;
           seenCodex.add(path);
           if (carried(resolve(path))) break;
-          plan.codex.push({ src: path, home, rel: relative(home, path) });
+          plan.codex.push({
+            src: path,
+            home,
+            rel: relative(home, path),
+            agentName: agent.name,
+          });
           break;
         }
       } else if (agentType === "claude") {
@@ -240,21 +317,32 @@ function addSessions(
               .map((r) => resolve(r)),
           ),
         ];
+        const at = (root: string) => ({
+          agentId: agent.id,
+          agentName: agent.name,
+          sessionId,
+          cwd,
+          root,
+          personal: carried(root),
+        });
+        let found = false;
         for (const root of roots) {
           const file = join(
             claudeProjectDir(cwd, { CLAUDE_CONFIG_DIR: root }),
             `${sessionId}.jsonl`,
           );
           if (!lstatOrNull(file)) continue;
-          plan.claude.push({
-            agentId: agent.id,
-            sessionId,
-            cwd,
-            root,
-            personal: carried(root),
-          });
+          plan.claude.push(at(root));
+          found = true;
           break;
         }
+        if (
+          !found &&
+          roots.length > 0 &&
+          !where.moved?.(session.claudeConfigDir) &&
+          stores.hasTranscript(agent.id, sessionId)
+        )
+          (plan.stored ??= []).push(at(roots[0]));
       }
     }
   }
@@ -277,6 +365,7 @@ export function planAgentMoveIn(
     trees: appTrees.filter((tree) => realFolder(tree.src)),
     codex: [],
     claude: [],
+    storeAgents: [agent.id],
   };
   const fromEnv =
     (fromUserId && buildEnvForUserId(fromUserId)) || buildOfficeEnv();
@@ -301,7 +390,7 @@ export function planAgentMoveIn(
 // The second stage of a member->member move: exactly what the first stage
 // placed in the office (`out`), never a new root search.
 export function planAgentMoveInFromOut(
-  _agent: MemberMoveAgent,
+  agent: MemberMoveAgent,
   out: MoveOutResult,
   toUserId: string,
 ): MemberMovePlan {
@@ -329,6 +418,7 @@ export function planAgentMoveInFromOut(
           ? {
               pin: {
                 agentId: source.session.agentId,
+                agentName: agent.name,
                 sessionId: source.session.sessionId,
               },
             }
@@ -357,6 +447,7 @@ export function planAgentMoveInFromOut(
     codex: [],
     claude: [],
     files,
+    storeAgents: [agent.id],
     folders: [...(out.madeDirs ?? [])],
   };
 }
@@ -366,6 +457,7 @@ export function memberMovePlanIsEmpty(plan: MemberMovePlan): boolean {
     plan.trees.length === 0 &&
     plan.codex.length === 0 &&
     plan.claude.length === 0 &&
+    (plan.stored ?? []).length === 0 &&
     (plan.files ?? []).length === 0
   );
 }
@@ -384,47 +476,86 @@ interface MoveFile extends Seen {
   dest: string;
   size: number;
   mode: number;
+  // Its second names in engine-sessions, as the walk saw them.
+  names: StoreName[];
   // Every byte went into the stream (moveRecords).
   sent: boolean;
   // The office copy stays after the move (a file the plan did not place).
   keep?: boolean;
 }
 
-// What a walk collects. `removable`: entries that hold no content of their
-// own (links, FIFOs, sockets, extra names of a file with more links), which
-// the delete removes with the files that moved. `folders`: the real folders
-// walked, removed when empty.
+// What a walk collects. `removable`: entries that are no regular file
+// (links, FIFOs, sockets), which the delete removes with the files that
+// moved. `refused`: what stays, with why. `folders`: the real folders walked,
+// removed when empty.
 interface Collected {
   files: MoveFile[];
+  refused: Map<string, { reason: MoveLeftReason; file: boolean }>;
+  stores: StoreIndex;
   removable: Seen[];
   folders: Seen[];
   // No log lines (the check at connect, warnUnfinishedMemberMove).
   quiet: boolean;
 }
 
-function collected(quiet = false): Collected {
-  return { files: [], removable: [], folders: [], quiet };
+function collected(plan: MemberMovePlan, quiet = false): Collected {
+  return {
+    files: [],
+    refused: new Map(),
+    stores: new StoreIndex(readStoreNames(AGENT_ROOT, plan.storeAgents ?? [])),
+    removable: [],
+    folders: [],
+    quiet,
+  };
 }
 
-function note(c: Collected, userId: string, path: string, reason: string) {
-  if (!c.quiet) skip(userId, path, reason);
+interface Refusal {
+  reason: MoveLeftReason;
+  // For the log.
+  text: string;
 }
 
-// A regular file with one link on `dev`, within the size bound; else why
-// not.
-function fileRefusal(stats: Stats, dev: number): string | null {
-  if (stats.isSymbolicLink()) return "a link";
-  if (!stats.isFile()) return "not a regular file";
-  if (stats.nlink !== 1) return `${stats.nlink} links`;
-  if (stats.dev !== dev) return "another file system";
-  if (stats.size > deps.fileMax) return `larger than ${deps.fileMax} bytes`;
+// An entry stays. `file`: a regular file, which the owner hears of also when
+// it is no conversation.
+function note(
+  c: Collected,
+  userId: string,
+  path: string,
+  refusal: Refusal,
+  file = false,
+) {
+  c.refused.set(path, { reason: refusal.reason, file });
+  if (!c.quiet) skip(userId, path, refusal.text);
+}
+
+const LINK_ABOVE: Refusal = {
+  reason: "not_file",
+  text: "a folder above it is a link or on another file system",
+};
+const OTHER_FS: Refusal = { reason: "other_fs", text: "another file system" };
+
+function outsideHome(dest: string): Refusal {
+  return {
+    reason: "outside_home",
+    text: `its destination ${dest} is outside the member's home`,
+  };
+}
+
+// A regular file on `dev`, within the size bound, with no name but its own
+// and `own` second names of the office; else why not.
+function fileRefusal(stats: Stats, dev: number, own: number): Refusal | null {
+  if (stats.isSymbolicLink()) return { reason: "not_file", text: "a link" };
+  if (!stats.isFile())
+    return { reason: "not_file", text: "not a regular file" };
+  if (stats.nlink !== 1 + own)
+    return {
+      reason: "links",
+      text: `${stats.nlink} links, ${own} of them in engine-sessions`,
+    };
+  if (stats.dev !== dev) return OTHER_FS;
+  if (stats.size > deps.fileMax)
+    return { reason: "size", text: `larger than ${deps.fileMax} bytes` };
   return null;
-}
-
-// A skipped entry with no content of its own: the delete may remove it.
-function holdsNoContent(stats: Stats, dev: number): boolean {
-  if (stats.dev !== dev) return false;
-  return !stats.isFile() || stats.nlink > 1;
 }
 
 // Each folder from `root` down to the parent of `path` is a real folder on
@@ -454,7 +585,7 @@ function walkTree(
   const topStats = lstatOrNull(top);
   if (!topStats) return;
   if (!topStats.isDirectory()) {
-    note(c, userId, top, "not a folder");
+    note(c, userId, top, { reason: "not_file", text: "not a folder" });
     return;
   }
   const dev = topStats.dev;
@@ -467,7 +598,10 @@ function walkTree(
     try {
       names = readdirSync(dir);
     } catch (error) {
-      note(c, userId, dir, (error as Error).message);
+      note(c, userId, dir, {
+        reason: "unreadable",
+        text: (error as Error).message,
+      });
       continue;
     }
     for (const name of names) {
@@ -475,17 +609,18 @@ function walkTree(
       const stats = lstatOrNull(path);
       if (!stats) continue;
       if (stats.isDirectory()) {
-        if (stats.dev !== dev) note(c, userId, path, "another file system");
+        if (stats.dev !== dev) note(c, userId, path, OTHER_FS);
         else {
           stack.push(join(rel, name));
           c.folders.push({ path, root: checkRoot, dev, ino: stats.ino });
         }
         continue;
       }
-      const refusal = fileRefusal(stats, dev);
+      const names = c.stores.linksOf(stats);
+      const refusal = fileRefusal(stats, dev, names.length);
       if (refusal) {
-        note(c, userId, path, refusal);
-        if (holdsNoContent(stats, dev))
+        note(c, userId, path, refusal, stats.isFile());
+        if (stats.dev === dev && !stats.isFile())
           c.removable.push({ path, root: checkRoot, dev, ino: stats.ino });
         continue;
       }
@@ -497,6 +632,7 @@ function walkTree(
         mode: stats.mode & 0o777,
         dev,
         ino: stats.ino,
+        names,
         sent: false,
       });
     }
@@ -515,23 +651,22 @@ function singleFile(
   const top = lstatOrNull(root);
   if (!top) return;
   if (!top.isDirectory()) {
-    note(c, userId, path, `${root} is not a folder`);
+    note(c, userId, path, {
+      reason: "not_file",
+      text: `${root} is not a folder`,
+    });
     return;
   }
   if (!parentsReal(root, path, top.dev)) {
-    note(
-      c,
-      userId,
-      path,
-      "a folder above it is a link or on another file system",
-    );
+    note(c, userId, path, LINK_ABOVE);
     return;
   }
   const stats = lstatOrNull(path);
   if (!stats) return;
-  const refusal = fileRefusal(stats, top.dev);
+  const names = c.stores.linksOf(stats);
+  const refusal = fileRefusal(stats, top.dev, names.length);
   if (refusal) {
-    note(c, userId, path, refusal);
+    note(c, userId, path, refusal, stats.isFile());
     return;
   }
   c.files.push({
@@ -542,6 +677,7 @@ function singleFile(
     mode: stats.mode & 0o777,
     dev: top.dev,
     ino: stats.ino,
+    names,
     sent: false,
   });
 }
@@ -558,12 +694,7 @@ function subtree(
   const rootStats = lstatOrNull(root);
   if (!rootStats?.isDirectory() || !lstatOrNull(top)) return;
   if (!parentsReal(root, top, rootStats.dev)) {
-    note(
-      c,
-      userId,
-      top,
-      "a folder above it is a link or on another file system",
-    );
+    note(c, userId, top, LINK_ABOVE);
     return;
   }
   walkTree(userId, top, destTop, c, root);
@@ -576,13 +707,13 @@ function u32(n: number): Buffer {
 }
 
 // The records of files-in. A file that changed since the walk (another
-// inode, type, link count or size) is skipped. Each file sent in full is
+// inode, type, names or size) is skipped. Each file sent in full is
 // marked `sent`.
 async function* moveRecords(
   userId: string,
-  files: MoveFile[],
+  c: Collected,
 ): AsyncGenerator<Uint8Array> {
-  for (const file of files) {
+  for (const file of c.files) {
     deps.afterWalkBeforeOpen?.(file.path);
     let handle;
     try {
@@ -591,18 +722,26 @@ async function* moveRecords(
         constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
       );
     } catch (error) {
-      skip(userId, file.path, (error as Error).message);
+      note(
+        c,
+        userId,
+        file.path,
+        { reason: "unreadable", text: (error as Error).message },
+        true,
+      );
       continue;
     }
     try {
       const stats = await handle.stat();
       const refusal =
         stats.dev !== file.dev || stats.ino !== file.ino
-          ? "it changed during the move"
-          : (fileRefusal(stats, file.dev) ??
-            (stats.size !== file.size ? "its size changed" : null));
+          ? { reason: "changed" as const, text: "it changed during the move" }
+          : (fileRefusal(stats, file.dev, namesStillOf(file.names, stats)) ??
+            (stats.size !== file.size
+              ? { reason: "changed" as const, text: "its size changed" }
+              : null));
       if (refusal) {
-        skip(userId, file.path, refusal);
+        note(c, userId, file.path, refusal, true);
         continue;
       }
       const header = Buffer.from(
@@ -637,6 +776,9 @@ export interface StagedMove {
   // The Claude pins to write once the files are placed: the sessions whose
   // transcript moved.
   pins: PinChange[];
+  // What stayed in the office, for the owner: each conversation, and the
+  // number of other regular files.
+  left?: MoveLeft[];
   // Remove what the runner placed (as the member) and its staging.
   undo(): Promise<void>;
   // Remove the staging of a kept move.
@@ -646,31 +788,56 @@ export interface StagedMove {
 }
 
 // Remove `seen` when an lstat still shows what the walk saw, reached
-// through real folders. A folder goes only when empty.
-function removeSeen(userId: string, seen: Seen, folder: boolean): void {
+// through real folders; true when it is gone. A folder goes only when empty.
+function removeSeen(userId: string, seen: Seen, folder: boolean): boolean {
   if (!parentsReal(seen.root, seen.path, seen.dev) && seen.path !== seen.root)
-    return;
+    return false;
   const stats = lstatOrNull(seen.path);
-  if (!stats || stats.dev !== seen.dev || stats.ino !== seen.ino) return;
+  if (!stats || stats.dev !== seen.dev || stats.ino !== seen.ino) return false;
   try {
     if (folder) rmdirSync(seen.path);
     else unlinkSync(seen.path);
+    return true;
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOTEMPTY" || code === "EEXIST" || code === "ENOENT") return;
+    if (code === "ENOTEMPTY" || code === "EEXIST" || code === "ENOENT")
+      return false;
     deps.log(
       `[member-move] ${userId}: cannot delete the office copy ${seen.path}: ${(error as Error).message}`,
     );
+    return false;
   }
 }
 
-// The office's copies of what moved: each file sent, the entries with no
-// content of their own, then the folders that are now empty, deepest
-// first. A skipped file stays, and so does its folder.
-function deleteMoved(userId: string, c: Collected): void {
-  for (const file of c.files)
-    if (file.sent && !file.keep) removeSeen(userId, file, false);
-  for (const entry of c.removable) removeSeen(userId, entry, false);
+// The office's copies of what moved: each file sent with what the moving
+// agents' stores hold of it (else a later resume in the office could put
+// back an old conversation), the entries that are no regular file, then the
+// folders that are now empty, deepest first. A skipped file stays, and so
+// does its folder; a link that leads to a conversation (`stays`: the
+// transcripts that did not move) stays too.
+function deleteMoved(
+  userId: string,
+  c: Collected,
+  stays: readonly string[],
+): void {
+  for (const file of c.files) {
+    if (!file.sent || file.keep || !removeSeen(userId, file, false)) continue;
+    for (const name of c.stores.heldOf(file.path, file)) {
+      try {
+        removeStoreName(AGENT_ROOT, name);
+      } catch (error) {
+        deps.log(
+          `[member-move] ${userId}: cannot delete the office copy ${name.path}: ${(error as Error).message}`,
+        );
+      }
+    }
+  }
+  for (const entry of c.removable)
+    if (
+      !conversationAt(entry.path, true) &&
+      !stays.some((path) => within(path, entry.path))
+    )
+      removeSeen(userId, entry, false);
   const folders = [...c.folders].sort(
     (a, b) => b.path.split(sep).length - a.path.split(sep).length,
   );
@@ -708,12 +875,7 @@ function collectPlan(
   for (const rollout of plan.codex) {
     const dest = join(to.codexHome, rollout.rel);
     if (!inHome(dest)) {
-      note(
-        c,
-        userId,
-        rollout.src,
-        `its destination ${dest} is outside the member's home`,
-      );
+      note(c, userId, rollout.src, outsideHome(dest), true);
       continue;
     }
     singleFile(userId, rollout.home, rollout.src, dest, c);
@@ -723,19 +885,16 @@ function collectPlan(
       CLAUDE_CONFIG_DIR: session.root,
     });
     const transcript = join(projectDir, `${session.sessionId}.jsonl`);
+    c.stores.addPlace({ ...session, dir: projectDir });
     if (session.personal) {
       // The tree of the provider homes carries it.
       sessions.push({ session, transcript, root: to.personalClaude });
       continue;
     }
     const destDir = join(to.claudeRoot, relative(session.root, projectDir));
+    sessions.push({ session, transcript, root: to.claudeRoot });
     if (!inHome(destDir)) {
-      note(
-        c,
-        userId,
-        transcript,
-        `its destination ${destDir} is outside the member's home`,
-      );
+      note(c, userId, transcript, outsideHome(destDir), true);
       continue;
     }
     singleFile(
@@ -752,7 +911,6 @@ function collectPlan(
       join(destDir, session.sessionId),
       c,
     );
-    sessions.push({ session, transcript, root: to.claudeRoot });
   }
   for (const file of plan.files ?? []) {
     const base =
@@ -763,20 +921,11 @@ function collectPlan(
           : to.claudeRoot;
     const dest = join(base, file.rel);
     if (!inHome(dest) || !within(dest, base) || dest === base) {
-      note(
-        c,
-        userId,
-        file.src,
-        `its destination ${dest} is outside the member's home`,
-      );
+      note(c, userId, file.src, outsideHome(dest), true);
       continue;
     }
-    const before = c.files.length;
-    singleFile(userId, file.root, file.src, dest, c);
-    const added = c.files[before];
-    if (!added) continue;
-    added.keep = file.placed === null || added.ino !== file.placed;
-    if (file.pin)
+    if (file.pin) {
+      c.stores.addPlace({ ...file.pin, dir: dirname(file.src) });
       sessions.push({
         session: {
           ...file.pin,
@@ -787,6 +936,11 @@ function collectPlan(
         transcript: file.src,
         root: to.claudeRoot,
       });
+    }
+    const before = c.files.length;
+    singleFile(userId, file.root, file.src, dest, c);
+    const added = c.files[before];
+    if (added) added.keep = file.placed === null || added.ino !== file.placed;
   }
   for (const folder of plan.folders ?? []) {
     const stats = lstatOrNull(folder);
@@ -816,17 +970,84 @@ function destinationsOn(userId: string, host: AgentHost): Destinations {
   };
 }
 
+// What stayed in the office: each conversation once, by its agent when the
+// plan has one, and the number of the other regular files. `unsent`: the
+// transcripts and rollouts of the plan that did not go into the stream.
+function leftInOffice(
+  c: Collected,
+  unsent: { path: string; agent: string | null }[],
+  storeOnly: { path: string; agent: string | null }[],
+): MoveLeft[] {
+  const left: MoveLeft[] = storeOnly.map(({ path, agent }) => ({
+    kind: "conversation",
+    agent,
+    reason: "store_only",
+    path,
+  }));
+  const seen = new Set<string>();
+  const told = new Set<string>();
+  for (const { path, agent } of unsent) {
+    if (seen.has(path)) continue;
+    seen.add(path);
+    // Refused itself, or a link or folder above it was.
+    let at = path;
+    while (!c.refused.has(at) && dirname(at) !== at) at = dirname(at);
+    const refused = c.refused.get(at);
+    if (refused) told.add(at);
+    // The session list can name a conversation that is long gone.
+    else if (!lstatOrNull(path)) continue;
+    left.push({
+      kind: "conversation",
+      agent,
+      reason: refused?.reason ?? "other",
+      path,
+    });
+  }
+  let files = 0;
+  for (const [path, { reason, file }] of c.refused) {
+    if (told.has(path)) continue;
+    if (conversationAt(path, !file))
+      left.push({ kind: "conversation", agent: null, reason, path });
+    else if (file) files++;
+  }
+  if (files > 0) left.push({ kind: "files", count: files });
+  return left;
+}
+
+// Put back each session that only its agent's store has, so the walk finds
+// it; the plan with those, and the ones that stay in the store.
+function putBackStored(plan: MemberMovePlan): {
+  plan: MemberMovePlan;
+  storeOnly: { path: string; agent: string | null }[];
+} {
+  const claude = [...plan.claude];
+  const storeOnly: { path: string; agent: string | null }[] = [];
+  for (const session of plan.stored ?? []) {
+    const { agentId, sessionId, root } = session;
+    const store = sessionStoreDir(AGENT_ROOT, agentId, sessionId);
+    const dir = claudeProjectDir(session.cwd, { CLAUDE_CONFIG_DIR: root });
+    if (putBackSession(store, sessionId, root, dir)) claude.push(session);
+    else {
+      const path = join(store, `${sessionId}.jsonl`);
+      skip(plan.userId, path, "it could not be put back in its folder");
+      storeOnly.push({ path, agent: session.agentName ?? null });
+    }
+  }
+  return { plan: { ...plan, claude }, storeOnly };
+}
+
 // The destinations of a plan on the connected member host, then files-in
 // and files-place. Throws on a failure; the runner side is undone first.
 export async function stageMemberMove(
-  plan: MemberMovePlan,
+  planned: MemberMovePlan,
   host: AgentHost,
 ): Promise<StagedMove> {
-  const { userId } = plan;
+  const { userId } = planned;
   if (!host.runEntryStream) throw new Error("the member host has no runner");
   const to = destinationsOn(userId, host);
   const { home, agentRoot } = to;
-  const c = collected();
+  const { plan, storeOnly } = putBackStored(planned);
+  const c = collected(plan);
   const sessions = collectPlan(plan, to, c);
   const total = c.files.reduce((sum, file) => sum + file.size, 0);
   if (total > deps.totalMax)
@@ -842,7 +1063,7 @@ export async function stageMemberMove(
     await host.runEntryStream(
       "files-in",
       { ...step, home, total },
-      moveRecords(userId, c.files),
+      moveRecords(userId, c),
       MOVE_IN_TIMEOUT_MS,
     );
     await host.runEntry("files-place", step, MOVE_STEP_TIMEOUT_MS);
@@ -862,13 +1083,29 @@ export async function stageMemberMove(
       sessionId: session.sessionId,
       root,
     }));
+  const unsent = [
+    ...sessions.map(({ session, transcript }) => ({
+      path: transcript,
+      agent: session.agentName ?? null,
+    })),
+    ...plan.codex.map((rollout) => ({
+      path: rollout.src,
+      agent: rollout.agentName ?? null,
+    })),
+  ].filter(({ path }) => !sent.has(path));
   return {
     pins,
+    left: leftInOffice(c, unsent, storeOnly),
     undo,
     done: async () => {
       await host.runEntry("files-done", step, MOVE_STEP_TIMEOUT_MS);
     },
-    deleteOfficeCopies: () => deleteMoved(userId, c),
+    deleteOfficeCopies: () =>
+      deleteMoved(
+        userId,
+        c,
+        unsent.map(({ path }) => path),
+      ),
   };
 }
 
@@ -903,7 +1140,7 @@ export function warnUnfinishedMemberMove(
 ): void {
   const plan = planMemberMove(userId, agents);
   if (memberMovePlanIsEmpty(plan)) return;
-  const c = collected(true);
+  const c = collected(plan, true);
   collectPlan(plan, destinationsOn(userId, hostFor(userId)), c);
   if (c.files.length > 0)
     deps.log(

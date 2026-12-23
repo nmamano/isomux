@@ -53,6 +53,7 @@ import {
   type AgentHost,
 } from "./agent-host.ts";
 import { memberSharePath } from "./member-runtime.ts";
+import { moveLeftWarnings, type MoveLeft } from "./member-move-left.ts";
 import { createMember, deleteUserById, getUserByName } from "./users.ts";
 import {
   beginMemberUserRun,
@@ -841,6 +842,54 @@ describe("go-on moves the member's files", () => {
     expect(memberOsUserState(alice).kind).toBe("isolated");
   });
 
+  // Task 0410d3d9: what stayed in the office is a warning of the answer, and
+  // a command in a terminal leaves it on the page. MUTANTS: the warnings only
+  // logged; the attempt of a terminal command dropped with its warnings; the
+  // warnings of a page's Run put on the page while its command goes on.
+  it("answers what stayed as warnings, on the page too after a command in a terminal, until the next one with none", async () => {
+    const left: MoveLeft[] = [
+      { kind: "conversation", agent: "Scout", reason: "links", path: "/p" },
+      { kind: "files", count: 3 },
+    ];
+    const lines = moveLeftWarnings(left, "office");
+    expect(lines).toHaveLength(2);
+    for (const inRun of [true, false]) {
+      resetMemberUserAttempts();
+      const alice = member("Alice");
+      const attempt = () =>
+        memberOsUserView(
+          { id: alice, role: "member" },
+          { support: { ok: false, reason: "no_system_install" } },
+        ).attempt;
+      let stays = left;
+      moveDeps(alice, undefined, [true], {
+        stageMove: async () => ({
+          pins: [],
+          left: stays,
+          undo: async () => {},
+          done: async () => {},
+          deleteOfficeCopies: () => {},
+        }),
+      });
+      if (inRun) beginMemberUserRun(alice, "enable");
+      expect((await goOnHeld(alice)).body).toMatchObject({
+        ok: true,
+        ready: true,
+        warnings: lines,
+      });
+      expect(attempt()).toMatchObject(
+        inRun
+          ? { action: "enable", status: "running" }
+          : { action: "enable", status: "warned", warnings: lines },
+      );
+      if (inRun) continue;
+      stays = [];
+      steps = [];
+      expect((await goOnHeld(alice)).body).toMatchObject({ ready: true });
+      expect(attempt()).toBeUndefined();
+    }
+  });
+
   for (const fail of ["plan", "connect", "noHost", "stage", "pins"]) {
     it(`undoes everything after a failure at ${fail}, and keeps the office copy`, async () => {
       const alice = member("Alice");
@@ -1296,6 +1345,7 @@ describe("go-on of a member who came with an office move", () => {
     alice: string,
     over: Partial<MovedInDeps> = {},
     connectError?: Error,
+    extra: Partial<MemberUserAdminDeps> = {},
   ) {
     steps = [];
     places = [];
@@ -1340,6 +1390,7 @@ describe("go-on of a member who came with an office move", () => {
         restoreUnits: async () => (step("restoreUnits"), warnings),
         ...over,
       },
+      ...extra,
     });
   }
 
@@ -1494,6 +1545,37 @@ describe("go-on of a member who came with an office move", () => {
       "a.service: Job for a.service failed. See systemctl status for details.",
       "b.service: no such unit here",
     ]);
+  });
+
+  // Task 0410d3d9. MUTANT: the job drops what its stage left.
+  it("answers what stayed in the office with the job's other warnings", async () => {
+    const alice = member("Alice");
+    movedInRecord(alice);
+    const left: MoveLeft[] = [
+      { kind: "conversation", agent: "Scout", reason: "links", path: "/p" },
+    ];
+    movedDeps(alice, {}, undefined, {
+      planMove: (userId) => ({
+        userId,
+        trees: [{ src: "/x", destParts: ["x"] }],
+        codex: [],
+        claude: [],
+      }),
+      stageMove: async () => ({
+        pins: [],
+        left,
+        undo: async () => {},
+        done: async () => {},
+        deleteOfficeCopies: () => {},
+      }),
+    });
+    await goOn(alice);
+    await until("the place started", () => places.length === 1);
+    finishPlace();
+    await until("the job ended", () => !memberPlaceRunning(alice));
+    const [line] = moveLeftWarnings(left, "office");
+    expect(line).toBeDefined();
+    expect((await goOn(alice)).body.warnings).toEqual([...warnings, line]);
   });
 
   it("reads running through the place job in the page's Run", async () => {
