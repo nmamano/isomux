@@ -27,11 +27,11 @@ import type { Translator } from "../../shared/i18n/translate.ts";
 // The bars fill UP as usage grows, where the battery beside them drains DOWN.
 // Nil chose the bars over rings with that cost stated (task 17ac8da6): both
 // limits read at a glance, each with its number.
-// The color bands are shared with the battery on purpose (bandColor: < 50 dim,
-// 50-74 orange, >= 75 red), keyed off the used percentage of each row.
 //
 // A marker on each bar is the share of the window's period that has passed, so
-// a fill beyond its marker is use ahead of the time.
+// a fill beyond its marker is use ahead of the time. The color follows that
+// pace (paceColor). With no marker there is no pace, and the row has the
+// battery's bands (bandColor).
 //
 // It also says which sign-in the agent runs on: a line in the popover and the
 // hover title, and on the office sign-in the band color tinted toward the
@@ -115,6 +115,20 @@ export function shownWindows(usage: SubscriptionUsageWire): number[] {
   return [valid(usage.primaryIndex) ? usage.primaryIndex : 0];
 }
 
+// This many points beyond the marker is way ahead. Points, not a ratio: early
+// in a period a few percent of use is already a high ratio.
+const WAY_AHEAD_POINTS = 25;
+
+// A row's color, from the unrounded used and elapsed percentages. A limit that
+// is used up is red however late in the period.
+function paceColor(used: number, elapsed: number | null): string {
+  if (elapsed === null) return bandColor(used);
+  if (used >= 100 || used - elapsed >= WAY_AHEAD_POINTS)
+    return "var(--red-text)";
+  if (used > elapsed) return "var(--orange-text)";
+  return "var(--text-primary)";
+}
+
 // The marker as the popover's explanation draws it.
 const legendTick: CSSProperties = {
   display: "inline-block",
@@ -195,8 +209,7 @@ export function SubscriptionPill({
 
   // Color and fill come from the RAW clamped percentage, the number is only
   // rounded for the label - same contract as the context battery, whose bands
-  // key off the raw float. Rounding first would paint 49.6% orange, i.e. a
-  // different threshold than the one the two indicators are supposed to share.
+  // key off the raw float. Rounding first would move the color's thresholds.
   const rowColor = (band: string) =>
     signIn === "office"
       ? `color-mix(in srgb, ${band} 70%, var(--accent-text))`
@@ -207,14 +220,15 @@ export function SubscriptionPill({
         const w = reading.windows[i];
         const used = Math.max(0, Math.min(100, w.usedPercent));
         const percent = Math.round(used);
+        const elapsed = windowElapsedPercent(w, nowMs);
         return {
           // Backend data, shown as delivered. A server from before the field
           // sends none, and a window of unknown length has none.
           tag: w.shortLabel ?? "",
           used,
-          elapsed: windowElapsedPercent(w, nowMs),
+          elapsed,
           number: `${percent}%`,
-          color: rowColor(bandColor(used)),
+          color: rowColor(paceColor(used, elapsed)),
           name: t("subscription.window.used", { label: w.label, percent }),
         };
       })
@@ -228,6 +242,14 @@ export function SubscriptionPill({
         color: rowColor("var(--text-ghost)"),
         name: null,
       }));
+  // A popover line has its row's color. With no marker it keeps the popover's
+  // own, and a window that is not on the pill is dim, so a "WK" row that is
+  // Weekly (Opus) can be told from Weekly.
+  const lineColor = (windowIndex: number) => {
+    const row = rows[shown.indexOf(windowIndex)];
+    if (!row) return "var(--text-dim)";
+    return row.elapsed === null ? undefined : row.color;
+  };
   const showsElapsed = rows.some((row) => row.elapsed !== null);
   useMinuteTick(showsElapsed);
 
@@ -423,14 +445,12 @@ export function SubscriptionPill({
             <>
               {planLine && <div>{planLine}</div>}
               {signInLine && <div>{signInLine}</div>}
-              {/* The windows that are not on the pill are dim, so a "WK" row
-                that is Weekly (Opus) can be told from Weekly. */}
               {popoverLines.map((line, i) => (
                 <div
                   key={i}
                   style={{
                     marginTop: i === 0 ? 4 : 0,
-                    color: shown.includes(i) ? undefined : "var(--text-dim)",
+                    color: lineColor(i),
                   }}
                 >
                   {line}

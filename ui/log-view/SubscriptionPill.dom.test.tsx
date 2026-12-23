@@ -266,6 +266,95 @@ describe("SubscriptionPill elapsed marker", () => {
       noReading: hintWith(null),
     }).toEqual({ both: 1, one: 1, none: 0, noReading: 0 });
   });
+
+  // The color of a row says how its use compares with its marker (task
+  // bf24c7e2), not how much is used.
+  const NEUTRAL = "var(--text-primary)";
+  const AHEAD = "var(--orange-text)";
+  const WAY_AHEAD = "var(--red-text)";
+
+  // The 5-hour window with this much used when this much of it has passed.
+  const pace = (usedPercent: number, passed: number) => ({
+    usedPercent,
+    resetsAtMs: NOW + ((100 - passed) / 100) * 300 * MIN,
+  });
+
+  // Each window's popover line color, in display order. Opens the popover at
+  // NOW when it is closed.
+  function lineColors(button: HTMLElement, usage: SubscriptionUsageWire) {
+    if (button.getAttribute("aria-expanded") !== "true")
+      fireEvent.click(button);
+    const popover = document.getElementById(
+      button.getAttribute("aria-controls") ?? "",
+    )!;
+    return usage.windows.map((w) => {
+      const text = windowLine(EN, w, NOW);
+      const line = [...popover.querySelectorAll<HTMLElement>("*")].find(
+        (el) => el.textContent === text,
+      );
+      return line ? line.style.color : "no such line";
+    });
+  }
+
+  for (const [used, passed, color] of [
+    // Not ahead, however much is used.
+    [40, 50, NEUTRAL],
+    [50, 50, NEUTRAL],
+    [80, 90, NEUTRAL],
+    // Ahead by less than 25 points. The last three round to a number of
+    // another color, and the color does not follow the number.
+    [30, 25, AHEAD],
+    [98, 80, AHEAD],
+    [50.4, 50, AHEAD],
+    [74.6, 50, AHEAD],
+    [99.6, 90, AHEAD],
+    // Ahead by 25 points or more, however little is used.
+    [75, 50, WAY_AHEAD],
+    [40, 5, WAY_AHEAD],
+    // Used up.
+    [100, 90, WAY_AHEAD],
+    [130, 90, WAY_AHEAD],
+  ] as const)
+    it(`colors ${used}% used with ${passed}% passed by pace: ${color}`, () => {
+      const button = pill(timed(pace(used, passed)));
+      expect(markersOf(button)[0]).toBeCloseTo(passed, 5);
+      expect(rowsOf(button)[0].color).toBe(color);
+    });
+
+  it("gives a window's popover line the color of its row", () => {
+    // Weekly is way ahead too, but it is not on the pill.
+    const usage = timed(pace(40, 50));
+    usage.windows[0] = { ...usage.windows[0], usedPercent: 90 };
+    const button = pill(usage);
+    // Each row goes by its own marker: 55% used is way ahead of 25%.
+    expect(rowsOf(button).map((r) => r.color)).toEqual([NEUTRAL, WAY_AHEAD]);
+    expect(lineColors(button, usage)).toEqual([
+      "var(--text-dim)",
+      NEUTRAL,
+      WAY_AHEAD,
+    ]);
+  });
+
+  it("changes color as the marker passes the use, and goes back to the used share when the period ends", () => {
+    const usage = timed(pace(80, 79.9));
+    const button = pill(usage);
+    const colors = () => ({
+      row: rowsOf(button)[0].color,
+      line: lineColors(button, usage)[1],
+    });
+    const after = (minutes: number) => {
+      act(() => {
+        jest.advanceTimersByTime(minutes * MIN);
+      });
+      return colors();
+    };
+    expect(colors()).toEqual({ row: AHEAD, line: AHEAD });
+    expect(after(1)).toEqual({ row: NEUTRAL, line: NEUTRAL });
+    // With no marker the line has the panel's own text color.
+    const ended = after(60);
+    expect(markersOf(button)[0]).toBeNull();
+    expect(ended).toEqual({ row: bandColor(80), line: "" });
+  });
 });
 
 // The pill says which sign-in the agent runs on (task a715382d): a line in
