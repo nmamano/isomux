@@ -14,8 +14,8 @@ import {
   BrowserExtensionBridge,
   EXTENSION_MAX_BYTES,
   browserCredentialHash,
-  type ExtensionConnection,
 } from "./browser-extension-bridge";
+import type { ExtensionConnection } from "./browser-extension-connection";
 import {
   BrowserExtensionStore,
   PAIRING_REFUSED,

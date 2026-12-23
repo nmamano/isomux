@@ -1,4 +1,4 @@
-// The draw leases of one grant (browser-extension-bridge.ts). Chrome on
+// The draw leases of one grant (browser-extension-grant.ts). Chrome on
 // Windows draws a background tab about once a second, so an agent's work on
 // a tab that is not the active tab of the Agents window would crawl (task
 // 9db104c5). A 16 px screencast makes Chrome draw the page. A page session

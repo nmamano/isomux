@@ -1,6 +1,6 @@
 import { writeFileSync } from "node:fs";
 import type { Page } from "playwright-core";
-import { CAPTURE_KICK_MS } from "../browser-extension-bridge";
+import { CAPTURE_KICK_MS } from "../browser-extension-connection";
 import { SCREENCAST_KICK_PARAMS } from "../../shared/browser-extension-protocol";
 
 // An evidence screenshot of a background tab over the test's own CDP session.

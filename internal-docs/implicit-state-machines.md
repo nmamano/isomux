@@ -21,7 +21,7 @@ The sweep cannot find a phase held only in a closure's local variables or in the
 | 1 | Agent busy state | `AgentInfo.state` + `SessionManager.pendingTurn` | make explicit | 28cab29a |
 | 2 | Queue flush | `ManagedAgent.flushInProgress` and holds | make explicit | e7cd6259 |
 | 3 | Session slot and dormancy | `SessionManager.session`, `dormant`, `sessionSwapping` | make explicit | 082ab039 |
-| 4 | Browser grant and action fence | `browser-extension-bridge.ts` `Assignment`, `browser-extension-session.ts` `recovering` | make explicit | 701607e8 |
+| 4 | Browser grant and action fence | `browser-extension-grant.ts` `Assignment`, `browser-extension-session.ts` `recovering` | make explicit | 701607e8 |
 | 5 | WebSocket connection (UI) | `ui/ws.ts`, store `connected` | make explicit | d249cd25 |
 | 6 | Cron run | `CronjobRun.status` + `ActiveRun` | make explicit | abc438ee |
 | 7 | Editor tab save (UI) | `EditorPanel.tsx` tab `dirty`/`banner` | make explicit | b49c07fe |

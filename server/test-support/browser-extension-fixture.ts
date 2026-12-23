@@ -2,8 +2,8 @@
 import {
   BrowserExtensionBridge,
   browserCredentialHash,
-  type ExtensionConnection,
 } from "../browser-extension-bridge";
+import type { ExtensionConnection } from "../browser-extension-connection";
 import {
   ExtensionBrowserSessions,
   type BrowserPace,

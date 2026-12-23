@@ -1,7 +1,7 @@
 // Agents' actions and dialogs through the extension in a real Chrome.
 
 import { test, expect, spyOn } from "bun:test";
-import { ExtensionConnection } from "./browser-extension-bridge";
+import { ExtensionConnection } from "./browser-extension-connection";
 import { join } from "node:path";
 import { type BrowserResult } from "./browser-actions";
 import { CHECK_REASON, CLICK_REASON, SELECT_REASON } from "./browser-input";

@@ -57,7 +57,7 @@ export async function harness(
   };
 }
 export async function offer(
-  connection: import("../browser-extension-bridge").ExtensionConnection,
+  connection: import("../browser-extension-connection").ExtensionConnection,
   messages: Fields[],
   agent: string,
   targetId: string,
@@ -86,7 +86,7 @@ export async function offer(
 
 // Chrome's frame tree of the tab: its main frame id, or an error.
 export function answerFrameTree(
-  connection: import("../browser-extension-bridge").ExtensionConnection,
+  connection: import("../browser-extension-connection").ExtensionConnection,
   command: Fields,
   mainFrame: string | { error: string },
   url = "https://example.com/",
@@ -117,7 +117,7 @@ export function answerFrameTree(
 // main frame id of a tab Chrome did not activate from a prerender is its
 // target id.
 export async function autoAttachBrowser(
-  connection: import("../browser-extension-bridge").ExtensionConnection,
+  connection: import("../browser-extension-connection").ExtensionConnection,
   extension: Fields[],
   agent: { receive(message: unknown): Promise<void> },
   mainFrame: string | { error: string },

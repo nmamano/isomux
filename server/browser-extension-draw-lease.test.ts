@@ -7,10 +7,12 @@ import { expect, spyOn, test } from "bun:test";
 import {
   BrowserExtensionBridge,
   browserCredentialHash,
-  EXTENSION_KICK_PACKAGE,
   LIFT_LINGER_MS,
-  type ExtensionConnection,
 } from "./browser-extension-bridge";
+import {
+  EXTENSION_KICK_PACKAGE,
+  type ExtensionConnection,
+} from "./browser-extension-connection";
 import {
   fields,
   SCREENCAST_KICK_PARAMS,

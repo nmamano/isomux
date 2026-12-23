@@ -223,7 +223,7 @@ export function pageCommandAllowed(method: string, params: Fields): boolean {
   );
 }
 
-// The office's kick for a stuck capture (server/browser-extension-bridge.ts).
+// The office's kick for a stuck capture (server/browser-extension-connection.ts).
 // Only the office sends these, on a tab or popup session: a client cannot, as
 // they are not page commands. Chrome sends one frame at most without an ack.
 export const SCREENCAST_KICK_PARAMS = {

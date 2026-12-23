@@ -3,7 +3,7 @@ import { launchRawExtensionChrome } from "./test-support/raw-extension-chrome";
 import { BROWSER_ACTION_DEADLINE_MS } from "./browser-actions";
 import { FILL_REASON, PRESS_REASON } from "./browser-input";
 import { test, expect, spyOn } from "bun:test";
-import { ExtensionConnection } from "./browser-extension-bridge";
+import { ExtensionConnection } from "./browser-extension-connection";
 import {
   EXTENSION_MAX_BYTES,
   fields,

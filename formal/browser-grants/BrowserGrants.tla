@@ -20,7 +20,7 @@ EXTENDS Naturals, Sequences, FiniteSets, TLC
 (* Copies of the code's constants. conformance.test.ts compares each with  *)
 (* the code; a change there fails the test until the spec decides.         *)
 \* BEGIN CONFORMANCE
-\* Every this.enter(a, [from...], {kind: to}) in server/browser-extension-bridge.ts.
+\* Every this.enter(a, [from...], {kind: to}) in server/browser-extension-connection.ts.
 GRANT_TRANSITIONS == {
     <<"creating", "offered">>,
     <<"offered", "attached">>,
@@ -38,7 +38,7 @@ GRANT_TRANSITIONS == {
 GRANT_SCOPES == {"agent", "all", "office", "shared", "opened"}
 \* OwnedTab.phase (browser-extension/offices.ts).
 EXT_TAB_PHASES == {"offering", "on", "revoking"}
-\* ReleaseCause (server/browser-extension-bridge.ts).
+\* ReleaseCause (server/browser-extension-connection.ts).
 RELEASE_CAUSES == {
     "agent_tabs_changed", "attach_timeout", "bad_client_message",
     "check_failed", "client_closed", "connection_closed", "expired",
@@ -643,7 +643,7 @@ ExtOffer(k, i, t) ==
     /\ UNCHANGED <<detEv, wasOn, store, extCred, blocked, reach, alive, extAccess, open, dbg,
                    nconn, connOf, srv, toExt, resumable, cleanup, conts, bad>>
 
-\* copies: server/browser-extension-bridge.ts#offer
+\* copies: server/browser-extension-connection.ts#offer
 \* An offer, or an opened tab's resume: refused when the owner changed, the
 \* id is taken, or an opened tab's setting does not cover it; else a new
 \* grant and the attach command (establish, ends at request's await).
@@ -668,7 +668,7 @@ SrvOffer(k) ==
     /\ UNCHANGED <<detEv, wasOn, store, extCred, blocked, reach, alive, extAccess, open, dbg,
                    nconn, connOf, ext, resumable, cleanup, used, conts, bad, seen>>
 
-\* copies: server/browser-extension-bridge.ts#openTab
+\* copies: server/browser-extension-connection.ts#openTab
 \* An agent opens a tab (open action): the browser's setting lets it
 \* (openVia), a new grant, and the open command. Ends at request's await.
 SrvOpen(k, i, ag) ==
@@ -778,7 +778,7 @@ ExtAttachFail(k, i) ==
     /\ UNCHANGED <<detEv, wasOn, store, extCred, blocked, reach, alive, extAccess, nconn,
                    connOf, srv, toExt, resumable, cleanup, used, conts, seen>>
 
-\* copies: server/browser-extension-bridge.ts#establish
+\* copies: server/browser-extension-connection.ts#establish
 \* The attach or open answered: a grant still live and authorized becomes
 \* offered and the office sends offered; a failure releases it.
 SrvAttachResult(k) ==
@@ -845,7 +845,7 @@ ExtOffered(k) ==
 
 NoPend(k, i) == ~\E p \in srv[k].pend : p.id = i
 
-\* copies: server/browser-extension-bridge.ts#assign
+\* copies: server/browser-extension-connection.ts#assign
 \* An agent's action attaches a client (the session's connectOverCDP): the
 \* grant is offered, the agent may use it, and nothing is pending.
 Assign(k, i, ag) ==
@@ -865,7 +865,7 @@ Assign(k, i, ag) ==
 SendChecks(k, i, ag) ==
     /\ IF WorldAudience(k, i, ag) THEN UNCHANGED bad ELSE Flag("DriveAuthorized")
 
-\* copies: server/browser-extension-bridge.ts#dispatch
+\* copies: server/browser-extension-connection.ts#dispatch
 \* A CDP command of the client: check(a), its own peer, and accessible for
 \* its actor, then request(). With later: the command is the first of a
 \* dispatch that awaits it and then sends another (command(): the capture
@@ -890,7 +890,7 @@ Dispatch(k, i, later) ==
     /\ UNCHANGED <<detEv, wasOn, store, extCred, blocked, reach, alive, extAccess, open, dbg,
                    nconn, connOf, ext, toSrv, resumable, cleanup, used>>
 
-\* copies: server/browser-extension-bridge.ts#command
+\* copies: server/browser-extension-connection.ts#command
 \* The rest of a dispatch after its first command answered: it sends only
 \* while the grant is live and authorized and the client that sent it is
 \* still attached and its actor admitted (clientLive).
@@ -915,7 +915,7 @@ Continue(c) ==
     /\ UNCHANGED <<detEv, wasOn, store, extCred, blocked, reach, alive, extAccess, open, dbg,
                    nconn, connOf, ext, toSrv, resumable, cleanup, used>>
 
-\* copies: server/browser-extension-bridge.ts#assign
+\* copies: server/browser-extension-connection.ts#assign
 \* The client's retained close (the session ends, or another agent's
 \* action takes the grant): attached -> offered. Pending commands stay.
 ClientClose(k, i) ==
@@ -927,7 +927,7 @@ ClientClose(k, i) ==
     /\ UNCHANGED <<detEv, wasOn, store, extCred, blocked, reach, alive, extAccess, open, dbg,
                    nconn, connOf, ext, toExt, toSrv, resumable, cleanup, used, conts, bad>>
 
-\* copies: server/browser-extension-bridge.ts#retireClient
+\* copies: server/browser-extension-connection.ts#retireClient
 \* The office retires the client (a fence ceiling, an unanswered page, a
 \* held dialog): its pending commands are dropped and reach nobody.
 Retire(k, i) ==
@@ -997,7 +997,7 @@ DetachMsgs(k, rel, cause, order) ==
           [t |-> "cmd", n |-> 0, id |-> order[x], m |-> "detach",
            agent |-> None, ep |-> 0, close |-> cause \in CLOSE_CAUSES]]
 
-\* copies: server/browser-extension-bridge.ts#setAccess
+\* copies: server/browser-extension-connection.ts#setAccess
 \* The access message: the opened grants it no longer authorizes end, and
 \* the clients of agents it no longer admits retire.
 SrvAccess(k) ==
@@ -1022,7 +1022,7 @@ SrvAccess(k) ==
     /\ UNCHANGED <<detEv, wasOn, store, extCred, blocked, reach, alive, extAccess, open, dbg,
                    nconn, connOf, ext, resumable, cleanup, used, bad>>
 
-\* copies: server/browser-extension-bridge.ts#revalidate
+\* copies: server/browser-extension-connection.ts#revalidate
 \* A mutation hook or the heartbeat: grants no longer authorized end, and
 \* clients whose agent lost access retire.
 Revalidate(k) ==
@@ -1146,7 +1146,7 @@ ExtReleaseDone(k, i) ==
     /\ UNCHANGED <<detEv, wasOn, store, extCred, blocked, reach, alive, extAccess, nconn,
                    connOf, srv, toExt, toSrv, resumable, cleanup, used, conts>>
 
-\* copies: server/browser-extension-bridge.ts#receive
+\* copies: server/browser-extension-connection.ts#receive
 \* A command's answer: a grant no longer authorized ends; otherwise the
 \* pending entry goes, which lets a waiting dispatch go on (Continue).
 SrvResult(k) ==
@@ -1174,7 +1174,7 @@ SrvResult(k) ==
     /\ UNCHANGED <<detEv, wasOn, store, extCred, blocked, reach, alive, extAccess, open, dbg,
                    nconn, connOf, ext, resumable, cleanup, used, bad, seen>>
 
-\* copies: server/browser-extension-bridge.ts#receive
+\* copies: server/browser-extension-connection.ts#receive
 \* The extension's detached event: the grant ends (extension_detached).
 SrvDetached(k) ==
     /\ UNCHANGED budget
@@ -1487,7 +1487,7 @@ SrvReleaseStep(k, i, cause) ==
     /\ toExt' = [toExt EXCEPT ![k] = @ \o ReleaseMsgs(k, i, cause)]
     /\ conts' = {c \in conts : ~(c.k = k /\ c.id = i)}
 
-\* copies: server/browser-extension-bridge.ts#receive
+\* copies: server/browser-extension-connection.ts#receive
 \* The popup event: a popup of the leaf, not known yet, with room in the
 \* chain, becomes the leaf. Any other popup event is a fault that ends the
 \* grant (receive_error).
@@ -1512,7 +1512,7 @@ SrvPopup(k) ==
     /\ UNCHANGED <<store, extCred, blocked, reach, alive, extAccess, open, dbg,
                    nconn, connOf, ext, resumable, cleanup, used, bad, detEv, wasOn>>
 
-\* copies: server/browser-extension-bridge.ts#receive
+\* copies: server/browser-extension-connection.ts#receive
 \* popupDetached: the popup leaves; the leaf goes back to its opener.
 SrvPopupDetached(k) ==
     /\ UNCHANGED budget
@@ -1530,7 +1530,7 @@ SrvPopupDetached(k) ==
                    nconn, connOf, ext, toExt, resumable, cleanup, used, conts,
                    bad, seen, detEv, wasOn>>
 
-\* copies: server/browser-extension-bridge.ts#receive
+\* copies: server/browser-extension-connection.ts#receive
 \* recovering: the whole grant waits for the debugger; its client and its
 \* pending commands go. A second recovering ends the grant.
 SrvRecovering(k) ==
@@ -1553,7 +1553,7 @@ SrvRecovering(k) ==
                    nconn, connOf, ext, resumable, cleanup, used, bad, seen,
                    detEv, wasOn>>
 
-\* copies: server/browser-extension-bridge.ts#receive
+\* copies: server/browser-extension-connection.ts#receive
 \* recovered: back to offered; out of a recovery it ends the grant.
 SrvRecovered(k) ==
     /\ UNCHANGED budget
@@ -1573,7 +1573,7 @@ SrvRecovered(k) ==
                    nconn, connOf, ext, resumable, cleanup, used, bad,
                    detEv, wasOn>>
 
-\* copies: server/browser-extension-bridge.ts#establish
+\* copies: server/browser-extension-connection.ts#establish
 \* A grant's deadline passes: its expiry timer, or check() at any later
 \* use, releases it (expired). Offers from the popup carry duration 0 since
 \* extension 0.6.0, but the office still takes a duration, and a resume
@@ -1589,7 +1589,7 @@ Expire(k, i) ==
                    nconn, connOf, ext, toSrv, resumable, cleanup, used, bad,
                    detEv, wasOn>>
 
-\* copies: server/browser-extension-bridge.ts#receive
+\* copies: server/browser-extension-connection.ts#receive
 \* A resumed offer whose deadline passed while the office was away:
 \* resumeOf refuses it, and the office answers offered with an error.
 SrvOfferExpired(k) ==
@@ -1607,7 +1607,7 @@ SrvOfferExpired(k) ==
                    nconn, connOf, srv, ext, resumable, cleanup, used, conts, bad,
                    detEv, wasOn>>
 
-\* copies: server/browser-extension-bridge.ts#receive
+\* copies: server/browser-extension-connection.ts#receive
 \* The office's BROWSER_REATTACH_MS timer of a recovery ends the grant
 \* (recovery_timeout). The office leaves a popup's recovery to the
 \* extension's own timer, which always ends it with recovered: the office's

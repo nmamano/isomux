@@ -34,15 +34,15 @@
       }
     },
     {
-      "path": "server/browser-extension-bridge.ts",
+      "path": "server/browser-extension-connection.ts",
       "symbols": {
         "ExtensionConnection.clientLive": "1553210cacb28165b9ff876e17022b634b2f1575a6007dce6202273593f72ee1",
         "ExtensionConnection.closeGate": "dad5dce676a1e2588038c11c846d19e24841ff2137adb3f2bbe877b3237cce0f",
         "ExtensionConnection.cutActor": "a05fee40484433a6277d5c1cc5ac8c0caf3cbda5eefe4b149f3df04b4ad0cbbd",
-        "ExtensionConnection.openTab": "c41685a8c0057ae18e22a8eff83dbfaf1b40fb83e460944f4fe01349b8bd20ee",
+        "ExtensionConnection.openTab": "89c9749a33cec3c8cf96bd804ee2cf253b71efb7681e2a6b36194557c80d0c36",
         "ExtensionConnection.openVia": "cde0db70bdada37cbf219220c62e70af445b8a3d9208b2a331904d3a0552f76d",
         "ExtensionConnection.resumeOf": "df40673104f63f04222afeb53b7c7860d1624ee0f46be66ad74755d101c1dc7a",
-        "ExtensionConnection.retireClient": "6ac760ed1dcbc45c86f35e718a88df79abccdcc80a7116fe3f74b9679457bcac",
+        "ExtensionConnection.retireClient": "5696dbe59e000f9851d6668e236e155e1d004bbe70b3398b18ae3c68ea979298",
         "ExtensionConnection.scopeAuthorized": "210ae1a8f28f998932cca2149a5d3426b19562bfafe367b9ceea4fd22a6d6c01",
         "ExtensionConnection.setAccess": "35b88340d5c6be79098e7b80ac8554076fbacbd0f7e8778ffde82a30a1e39e0b",
         "ExtensionConnection.requestAccess": "85157359e0a7c4bae70d5c43746702aa22aa83957ca0353c1fbd5546dc381e13"

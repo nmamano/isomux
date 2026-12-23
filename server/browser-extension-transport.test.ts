@@ -1,9 +1,7 @@
 import { test, expect } from "bun:test";
 import { chromium } from "playwright-core";
-import {
-  BrowserExtensionBridge,
-  type ExtensionConnection,
-} from "./browser-extension-bridge";
+import { BrowserExtensionBridge } from "./browser-extension-bridge";
+import type { ExtensionConnection } from "./browser-extension-connection";
 import { browserExtensionTransport } from "./browser-extension-transport";
 import { fields, type Fields } from "../shared/browser-extension-protocol";
 

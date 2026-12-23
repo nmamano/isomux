@@ -74,7 +74,7 @@ import { browserExtensionTransport } from "./browser-extension-transport";
 import {
   FENCE_CEILING_MS,
   type ExtensionConnection,
-} from "./browser-extension-bridge";
+} from "./browser-extension-connection";
 import {
   chromeStorePage,
   httpOrigin,

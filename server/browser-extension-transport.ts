@@ -1,5 +1,5 @@
 import type { ConnectOverCDPTransport } from "playwright-core";
-import type { ExtensionConnection } from "./browser-extension-bridge";
+import type { ExtensionConnection } from "./browser-extension-connection";
 
 type Message = {
   id?: unknown;

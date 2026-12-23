@@ -112,7 +112,7 @@ function functionNamed(path: string, name: string): ts.FunctionLikeDeclaration {
   return found[0]!;
 }
 
-const BRIDGE = "server/browser-extension-bridge.ts";
+const BRIDGE = "server/browser-extension-connection.ts";
 const PROTOCOL = "shared/browser-extension-protocol.ts";
 const OFFICES = "browser-extension/offices.ts";
 

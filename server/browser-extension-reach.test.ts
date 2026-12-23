@@ -8,9 +8,11 @@ import { tmpdir } from "node:os";
 import {
   BrowserExtensionBridge,
   browserCredentialHash,
+} from "./browser-extension-bridge";
+import {
   RESUME_GRACE_MS,
   type ExtensionConnection,
-} from "./browser-extension-bridge";
+} from "./browser-extension-connection";
 import { BrowserExtensionService } from "./browser-extension-service";
 import { BrowserExtensionStore } from "./browser-extension-store";
 import { ExtensionBrowserSessions } from "./browser-extension-session";

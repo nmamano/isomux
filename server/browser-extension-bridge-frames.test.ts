@@ -2,7 +2,7 @@
 // commands of a frame or popup that ends.
 
 import { describe, test, expect, spyOn } from "bun:test";
-import { FENCE_CEILING_MS } from "./browser-extension-bridge";
+import { FENCE_CEILING_MS } from "./browser-extension-connection";
 import { fields, type Fields } from "../shared/browser-extension-protocol";
 import {
   autoAttachBrowser,
