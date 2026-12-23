@@ -389,7 +389,7 @@ An agent's access is one stop on a slider: Chat, Office, Folder, Web, Standard a
 
 ### 6.3 Safety hooks
 
-Isomux checks each recognized tool call before it runs. The check blocks, for example: destructive git commands, `rm -rf` outside `/tmp` and `/var/tmp`, writes into the state directory, reads of files that usually hold secrets, edits of the office's or an app's systemd units, process kills by name, reads of another process's environment, and outbound tunnels. One blocked command in a shell line blocks the line. A member who can use the agent's terminal can run a refused command after a confirm.
+Isomux checks each recognized tool call before it runs. The check blocks, for example: destructive git commands, `rm -rf` outside `/tmp` and `/var/tmp`, writes into the state directory, reads of files that usually hold secrets, edits of the office's or an app's systemd units, process kills by name, a `kill` of every process, reads of another process's environment, and outbound tunnels. One blocked command in a shell line blocks the line. A member who can use the agent's terminal can run a refused command after a confirm.
 
 The safety hooks are a guardrail against mistakes by honest agents, not a security boundary:
 

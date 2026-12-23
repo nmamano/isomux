@@ -769,7 +769,32 @@ const cases: Case[] = [
     reason: protectedWrite,
   },
   // A wrapper program runs cd in a child; the shell's builtin cd moves it.
-  ...["env cd /tmp", "timeout 5 cd /tmp", "nice cd /tmp"].map((cd): Case => ({
+  // A bare time is a keyword of bash, so its cd moves the shell too
+  // (task 078d2ae8).
+  ...[
+    "time cd ~/.isomux",
+    "time -p cd ~/.isomux",
+    "! time cd ~/.isomux",
+    "time time cd ~/.isomux",
+    // The redirect belongs to the command before.
+    ">/tmp/out true; time cd ~/.isomux",
+  ].map((cd): Case => ({
+    name: `the keyword time runs cd in the shell: ${cd}`,
+    command: `${cd}; touch x`,
+    denied: true,
+    reason: protectedWrite,
+  })),
+  ...[
+    "env cd /tmp",
+    "timeout 5 cd /tmp",
+    "nice cd /tmp",
+    "/usr/bin/time cd /tmp",
+    "\\time cd /tmp",
+    '"time" cd /tmp',
+    "A=1 time cd /tmp",
+    ">/tmp/out time cd /tmp",
+    "command time cd /tmp",
+  ].map((cd): Case => ({
     name: `a wrapper's cd stays in its child: ${cd}`,
     command: `${cd} && touch .isomux/x`,
     cwd: home,

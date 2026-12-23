@@ -786,7 +786,8 @@ export function denySecretRead(target: string, tool: string): PolicyDecision {
 // whatever they are searching for, so it protects offices booted under the old
 // `server/index.ts` command line and the current `server/isomux-office.ts` one
 // alike, with no list to keep in sync. Kills that name a PID or a port are left
-// alone; only the name-matching forms are blocked.
+// alone; the name-matching forms are blocked, and so are the kills that reach
+// every process of the user (checkKillTargets).
 /** Commands that select their victims by name/pattern rather than by PID */
 const PATTERN_KILL_COMMANDS = ["pkill", "killall", "killall5"];
 
@@ -892,8 +893,23 @@ const PATTERN_KILL_REASON =
   "Killing processes by name pattern also hits processes you don't own. " +
   "Target what you started instead: by port or PID.";
 
+const KILL_EVERY_PROCESS_REASON =
+  "The target -1 is every process of this user, the office and all agents " +
+  "included. Target what you started instead: by port or PID.";
+const KILL_GROUP_REASON =
+  "Without `--` before it, `kill` can read a process group as -1: every " +
+  "process of this user, the office and all agents included. " +
+  "Use `kill -KILL -- -<pid>`.";
+
 /** A literal PID, a `%1` job spec, or `$$`/`$!` - a target already in hand. */
 const LITERAL_PID = /^(?:\d+|%\d*|\$\$|\$!)$/;
+/** The same, or the process group of a literal PID. */
+const LITERAL_TARGET = /^-?(?:\d+|%\d*|\$\$|\$!)$/;
+/** -1 as a target, in the spellings strtol reads as -1. */
+const EVERY_PROCESS = /^\s*-0*1\s*$/;
+const KNOWN_GROUP = /^-\d+$/;
+/** Linux signal numbers end at 64; a larger number is a process group. */
+const LAST_SIGNAL = 64;
 
 /**
  * `pkill -P <pid>` and `pgrep -P <pid>` select the children of one process the
@@ -926,28 +942,109 @@ function isParentScoped(
   return sawParent;
 }
 
+/** A target of a kill. `ended`: a `--` comes before it. */
+type KillTarget = { text: string; ended: boolean };
+
 /**
- * A kill whose every operand is a literal PID or job spec already names its
- * target, so an unrelated process lookup elsewhere in the line does not make it
- * a name match. `kill` with no operands (`… | xargs kill`, `kill $(pgrep …)`)
- * is taking its targets from somewhere else and does not qualify.
+ * The targets in a kill's words, over the grammars of the shells' own kill,
+ * procps, util-linux and busybox. Until a signal is given, a dash word is the
+ * signal, also after a PID (procps); later ones are process groups. -1 after
+ * a PID is a target: only procps reads it as a signal. A dash and an unknown
+ * value with no signal before it reads as the signal, so `env kill -$pid`
+ * is not seen: `xargs kill -$SIG` has the same shape.
  */
-function killsOnlyLiteralPids(cmd: EffectiveCommand): boolean {
-  const operands: string[] = [];
-  for (let i = 0; i < cmd.args.length; i++) {
-    const arg = cmd.args[i].text;
-    if (arg.startsWith("-")) {
-      if (arg === "-s" || arg === "-n") i++; // the signal is not a target
+function killTargets(args: ShellWord[]): KillTarget[] {
+  const targets: KillTarget[] = [];
+  let signalled = false;
+  let ended = false;
+  for (let i = 0; i < args.length; i++) {
+    const { text, raw, redirect } = args[i];
+    if (redirect) continue;
+    if ((raw ?? text).startsWith("#")) break; // a comment
+    if (ended || !text.startsWith("-")) {
+      targets.push({ text, ended });
       continue;
     }
-    operands.push(arg);
+    if (text === "--") {
+      ended = true;
+      continue;
+    }
+    if (/^(?:-[lL]|--list(?:=.*)?|--table)$/.test(text)) {
+      if (targets.length === 0) return []; // names signals, sends none
+      continue;
+    }
+    if (text === "-s" || text === "-n" || text === "--signal") {
+      signalled = true;
+      i++;
+      continue;
+    }
+    if (text.startsWith("--")) {
+      if (text.startsWith("--signal=")) signalled = true;
+      continue;
+    }
+    if (/^-[A-Za-z]$/.test(text)) continue; // another option
+    const number = KNOWN_GROUP.test(text) ? Number(text.slice(1)) : null;
+    const mayBeSignal =
+      number === null ||
+      (number <= LAST_SIGNAL && !(number === 1 && targets.length > 0));
+    if (mayBeSignal && !signalled) signalled = true;
+    else targets.push({ text, ended });
   }
-  return operands.length > 0 && operands.every((a) => LITERAL_PID.test(a));
+  return targets;
 }
 
-/** Returns a denial reason, or null if the command kills nothing by name. */
+/**
+ * A kill whose every target is a literal PID, process group or job spec
+ * already names it, so an unrelated process lookup elsewhere in the line does
+ * not make it a name match. `kill` with no targets (`… | xargs kill`,
+ * `kill $(pgrep …)`) is taking them from somewhere else and does not qualify.
+ */
+function killsOnlyLiteralPids(cmd: EffectiveCommand): boolean {
+  const targets = killTargets(cmd.args);
+  return (
+    targets.length > 0 && targets.every(({ text }) => LITERAL_TARGET.test(text))
+  );
+}
+
+/**
+ * A kill that reaches every process of the user (task 078d2ae8): the target
+ * -1, or a process group with no `--` before it. procps /usr/bin/kill reads
+ * only the first digit of such a group, so -1234 becomes -1. The shell's own
+ * kill reads it right, so it passes there.
+ */
+function checkKillTargets(commands: EffectiveCommand[]): string | null {
+  const kills = commands
+    .filter((cmd) => cmd.name === "kill")
+    .map((cmd) => ({
+      targets: killTargets(cmd.args),
+      external: cmd.child === true || cmd.folder !== undefined,
+    }));
+  if (
+    kills.some(({ targets }) =>
+      targets.some(({ text }) => EVERY_PROCESS.test(text)),
+    )
+  )
+    return KILL_EVERY_PROCESS_REASON;
+  const groups = kills
+    .filter(({ external }) => external)
+    .flatMap(({ targets }) =>
+      targets.filter(({ text, ended }) => !ended && text.startsWith("-")),
+    );
+  if (groups.some(({ text }) => KNOWN_GROUP.test(text)))
+    return KILL_GROUP_REASON;
+  // The number is unknown (a reference, a command's output, the replace
+  // string of xargs); the missing `--` is not.
+  if (groups.some(({ text }) => !KNOWN_GROUP.test(text)))
+    return KILL_GROUP_REASON;
+  return null;
+}
+
+/** Returns a denial reason, or null if the command kills nothing by name and
+ *  no kill in it reaches every process of the user. */
 export function checkProcessKill(command: string): string | null {
   const commands = collectCommands(command);
+  const targets = checkKillTargets(commands);
+  if (targets) return targets;
 
   for (const cmd of commands) {
     if (

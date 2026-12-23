@@ -8,7 +8,8 @@
  *   3. Isomux config protection - block all writes to ~/.isomux/
  *   4. Secrets protection - block reads of .env, private keys, credentials, etc.
  *   5. Network safety - block recognized outbound tunnel launch commands
- *   6. Process safety - block killing processes by name pattern (pkill/killall)
+ *   6. Process safety - block killing processes by name pattern (pkill/killall),
+ *      and a kill that reaches every process of the user (kill -1)
  *   7. Admin socket - block using admin.sock, which mints owner sign-in links
  *   8. Process environments - block reads of another process's environment
  *

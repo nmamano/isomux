@@ -15,6 +15,9 @@ import type { MountKind } from "./safety-policy-mounts.ts";
 export type ShellWord = {
   text: string;
   quoted: boolean;
+  /** The word `time` after a redirect of its command: bash reads the program
+   *  there, not its keyword. */
+  afterRedirect?: true;
   /** `string`: a here-string or heredoc body (stdin data, or a shell's
    *  script), or the literal text piped into the command (parseCommands). */
   redirect?: "input" | "output" | "string";
@@ -130,7 +133,8 @@ export type EffectiveCommand = {
   /** Run as a coproc. */
   coproc?: true;
   /** Run outside this shell: a coproc, or by a wrapper program (env,
-   *  timeout, sudo); builtin and command run the shell's own builtins. */
+   *  timeout, sudo), find or xargs; builtin, command and the keyword time
+   *  run the shell's own builtins. */
   child?: true;
   /** The words before the name that a wrapper takes for certain as the
    *  value of an option that takes the next word (WrapperParse.held). */

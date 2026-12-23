@@ -1391,7 +1391,8 @@ function withFindRuns(
       ...(takeXargsRuns(command, budget, variables) ?? []),
     ].flatMap((words) =>
       commandCandidates(words).flatMap((nested) =>
-        withFindRuns(nested, budget, variables),
+        // find and xargs run a program, never the shell's own builtin.
+        withFindRuns({ ...nested, child: true }, budget, variables),
       ),
     ),
   ];

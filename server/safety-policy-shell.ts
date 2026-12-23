@@ -146,6 +146,7 @@ function parseUncached(
   let substitutions: ShellSyntax[][] = [];
   let arithmetic: string[] = [];
   let dropWord = false; // set after a redirection operator: its target is noise
+  let redirected = false; // a redirect of this command came before
   let keepAsRedirect: false | "input" | "output" | "string" | "dup" = false;
   // The text the previous command of a pipeline writes (pipedText).
   let pipeInto: ShellWord | null = null;
@@ -196,6 +197,7 @@ function parseUncached(
         dynamic: curDynamic,
         raw,
         ...(span ? { span } : {}),
+        ...(redirected && cur === "time" ? { afterRedirect: true } : {}),
         ...expansion,
       });
     else if (
@@ -217,6 +219,7 @@ function parseUncached(
       if (stdinPending && keepAsRedirect === "string") stdinSource = word;
     }
     stdinPending = false;
+    if (dropWord) redirected = true;
     dropWord = false;
     keepAsRedirect = false;
     cur = "";
@@ -273,6 +276,7 @@ function parseUncached(
       });
     stdinRedirect = undefined;
     words = [];
+    redirected = false;
     substitutions = [];
     arithmetic = [];
   };

@@ -6,7 +6,7 @@ The rule for what is in scope: a command is understood when at least one check l
 
 A command name reads as the program it runs (`programName` in `server/shell-wrappers.ts`), so every check of that program applies: a version and arch suffix on perl, sed, openssl, the awk family and the shells (`perl5.38.2`, `perl5.38-x86_64-linux-gnu`, `gawk-5.1.0`, `zsh-5.9`, `openssl3`); the `g` prefix macOS Homebrew gives GNU coreutils, findutils, grep, sed, tar, patch, time and which (`gsed`, `gcp`, `gtimeout`); and the distro names `original-awk`, `ssed`, `nc.openbsd`, `nc.traditional`, `nodejs`, `bash-static`, `zsh-static`, `mksh-static`, `sudo-rs` and `su-rs`. Any other name is a program of its own (`killall5`, `run0`, `gzip`).
 
-The checks: **write** (protected writes: the state root, office systemd units), **read** (files that usually hold secrets), **kill** (process kills by name), **destructive** (git and rm), **other** (tunnels, the admin socket, `systemctl`, another process's environment).
+The checks: **write** (protected writes: the state root, office systemd units), **read** (files that usually hold secrets), **kill** (process kills by name, and a `kill` whose target is -1 or, for the external program, a process group without `--`: procps can read it as -1), **destructive** (git and rm), **other** (tunnels, the admin socket, `systemctl`, another process's environment).
 
 ## Wrappers and shells
 

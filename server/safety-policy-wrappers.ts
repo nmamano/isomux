@@ -411,7 +411,9 @@ function uncachedCandidates(words: ShellWord[]): EffectiveCommand[] {
       visit(j, { ...context, call: true });
     }
   };
-  const visit = (from: number, context: Context) => {
+  // keyword: bash reads a keyword at `from`. It does at the start of a
+  // command and after another keyword, not after a redirect or an assignment.
+  const visit = (from: number, context: Context, keyword = false) => {
     for (let i = from; i < words.length; i++) {
       if (cut) return;
       if (visited.has(i)) return;
@@ -419,8 +421,14 @@ function uncachedCandidates(words: ShellWord[]): EffectiveCommand[] {
       const word = words[i];
       if (word.redirect) continue;
       const raw = word.text;
-      if (raw === "--" || (raw.startsWith("-") && raw !== "-")) continue;
-      if (ASSIGNMENT.test(raw)) continue; // VAR=value, VAR+=value, VAR[i]=value
+      if (
+        raw === "--" ||
+        (raw.startsWith("-") && raw !== "-") ||
+        ASSIGNMENT.test(raw) // VAR=value, VAR+=value, VAR[i]=value
+      ) {
+        keyword = false;
+        continue;
+      }
       // The text after the last / outside a ${...} reference: ${c%/} is a
       // name, not a path.
       const slash = maskBracedReferences(word).lastIndexOf("/");
@@ -486,6 +494,9 @@ function uncachedCandidates(words: ShellWord[]): EffectiveCommand[] {
       }
       if (shell) listed({ name, args: words.slice(i + 1) }, context);
       if (cut) return;
+      // A bare `time` is a keyword: what it times runs in this shell.
+      const timed =
+        keyword && !word.afterRedirect && (word.raw ?? raw) === "time";
       const parse = wrapperParse(name, words, budget, i + 1);
       if (budget.left < 0) {
         cut = true;
@@ -495,7 +506,8 @@ function uncachedCandidates(words: ShellWord[]): EffectiveCommand[] {
       const next: Context = {
         ...context,
         cwd: [...context.cwd, ...wrapperCwd(name, parse)],
-        child: context.child || (name !== "builtin" && name !== "command"),
+        child:
+          context.child || (name !== "builtin" && name !== "command" && !timed),
         held: [...context.held, ...parse.held],
         stdinRead:
           context.stdinRead ||
@@ -507,7 +519,7 @@ function uncachedCandidates(words: ShellWord[]): EffectiveCommand[] {
       // Its payloads run where its command would (su -l -c).
       if (spec?.report)
         listed({ name, args: words.slice(i + 1), wrapper: true }, next);
-      for (const start of parse.starts) visit(i + 1 + start, next);
+      for (const start of parse.starts) visit(i + 1 + start, next, timed);
       // A shell's line or script may run its $0 and parameters, the words
       // after its first operand, as a command ("$@", task 52b95e34).
       if (shell && parse.starts.length)
@@ -518,12 +530,16 @@ function uncachedCandidates(words: ShellWord[]): EffectiveCommand[] {
       return;
     }
   };
-  visit(0, {
-    cwd: [],
-    coproc: false,
-    child: false,
-    held: [],
-    stdinRead: false,
-  });
+  visit(
+    0,
+    {
+      cwd: [],
+      coproc: false,
+      child: false,
+      held: [],
+      stdinRead: false,
+    },
+    true,
+  );
   return found;
 }
