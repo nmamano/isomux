@@ -103,6 +103,7 @@ import {
   positionalFields,
   shellLinePositional,
 } from "./safety-policy-positional.ts";
+import type { ReadCheck } from "./safety-policy-read-flow.ts";
 import { gitSearchDecision } from "./safety-policy-store-search.ts";
 import { literalTilde } from "./safety-policy-quoting.ts";
 import {
@@ -182,13 +183,36 @@ export function denyMissingCwd(
 // for the denial message.
 const UNKNOWN_DIRECTORY = Symbol("unknown shell directory");
 type NamedMove = { movedBy: string };
-type ShellDirectory = string | null | typeof UNKNOWN_DIRECTORY | NamedMove;
+// A folder a cd or a wrapper names through a value ($HOME, a name of the
+// line): unknown to the write rules, which refuse a relative write there,
+// and known to the read rules (task ea403755).
+type ReadFolder = { reads: string };
+type ShellDirectory =
+  string | null | typeof UNKNOWN_DIRECTORY | NamedMove | ReadFolder;
 type DirectorySet = Set<ShellDirectory>;
 type DirectoryFlow = { success: DirectorySet; failure: DirectorySet };
 
-function unionDirectories(...sets: DirectorySet[]): DirectorySet {
-  return new Set(sets.flatMap((set) => [...set]));
+/** The most folders one command may be in: each relative cd before a ;
+ *  doubles them. Past it the folder is unknown. */
+const DIRECTORY_CAP = 256;
+
+function directorySet(directories: ShellDirectory[]): DirectorySet {
+  const set = new Set(directories);
+  return set.size > DIRECTORY_CAP ? new Set([UNKNOWN_DIRECTORY]) : set;
 }
+
+function unionDirectories(...sets: DirectorySet[]): DirectorySet {
+  return directorySet(sets.flatMap((set) => [...set]));
+}
+
+const readFolderOf = (directory: ShellDirectory): string | null =>
+  typeof directory === "string"
+    ? directory
+    : directory !== null &&
+        typeof directory === "object" &&
+        "reads" in directory
+      ? directory.reads
+      : null;
 
 /** Commands whose words are code: an unknown word there may run anything.
  *  The commands whose writes the hook reads from their words are
@@ -229,16 +253,26 @@ function lineRemovals(command: string): LineRemovals {
   return { other, moves };
 }
 
-type WriteShell = AgentShell & { removals: LineRemovals };
+type WriteShell = AgentShell & {
+  removals: LineRemovals;
+  reads: ReadCheck;
+  /** One ReadFolder per path, so that sets dedupe. */
+  readFolders: Map<string, ReadFolder>;
+};
 
 export function shellWriteDecision(
   command: string,
   initialCwd: unknown,
   shell: AgentShell,
+  reads: ReadCheck,
 ): PolicyDecision | null {
   const removals = lineRemovals(command);
-  return shellWriteFlow(command, initialCwd, { ...shell, removals }, 0)
-    .decision;
+  return shellWriteFlow(
+    command,
+    initialCwd,
+    { ...shell, removals, reads, readFolders: new Map() },
+    0,
+  ).decision;
 }
 
 /** True when a directory exists at path now: after symlinks, or with
@@ -273,7 +307,8 @@ function shellWriteFlow(
     inheritedCdSearch || /\b(?:CDPATH|cdable_vars)\b/.test(command);
   const syntax: ShellSyntax[] = [];
   const stripped = stripHeredocBodies(command);
-  parseCommands(stripped, false, true, syntax);
+  parseCommands(stripped, true, true, syntax);
+  const inputs = takeInputs(syntax);
   if (memo?.calls) lineCalls(syntax, memo.calls);
   const { rewrite, outerFix, moveRewrite } = lineRewrites(
     command,
@@ -295,6 +330,8 @@ function shellWriteFlow(
   // a find or xargs run (runDepth > 0).
   const exactLevel = depth === 0 || inheritedPositional !== undefined;
   let runDepth = 0;
+  // The commands that read a pipe.
+  const pipedNodes = new WeakSet<ShellSyntax>();
   // Whether PWD holds the shell folder: the line does not set it. Then
   // $PWD in a word of a command is its folder, where the check knows that
   // (inShellFolder, task 024ad5ad).
@@ -709,6 +746,7 @@ function shellWriteFlow(
                 target.text,
                 Boolean(target.dynamic),
                 typeof directory === "object" &&
+                  "movedBy" in directory &&
                   !directories.has(UNKNOWN_DIRECTORY)
                   ? directory.movedBy
                   : undefined,
@@ -852,7 +890,12 @@ function shellWriteFlow(
   // word so sets dedupe. An unknown directory already in place stays.
   const namedMoves = new Map<string, NamedMove>();
   const namedMove = (word: string, from: DirectorySet): ShellDirectory => {
-    if (from.has(UNKNOWN_DIRECTORY)) return UNKNOWN_DIRECTORY;
+    for (const one of from)
+      if (
+        one === UNKNOWN_DIRECTORY ||
+        (typeof one === "object" && one !== null && "reads" in one)
+      )
+        return UNKNOWN_DIRECTORY;
     let move = namedMoves.get(word);
     if (!move) namedMoves.set(word, (move = { movedBy: word }));
     return move;
@@ -875,9 +918,98 @@ function shellWriteFlow(
     return [...directories].flatMap((directory) =>
       tilde.results.map(
         (result) =>
-          resolvePath(result.text, directory, shell.home) ?? UNKNOWN_DIRECTORY,
+          resolvePath(result.text, directory, shell.home) ??
+          readFolder(resolvePath(result.text, readFolderOf(directory))),
       ),
     );
+  };
+  const readFolder = (path: string | null): ShellDirectory => {
+    if (path === null) return UNKNOWN_DIRECTORY;
+    let folder = shell.readFolders.get(path);
+    if (!folder) shell.readFolders.set(path, (folder = { reads: path }));
+    return folder;
+  };
+  // The folders a word names. One with an expansion is unknown to the write
+  // rules; where each value is known, the read rules get it.
+  const wordFolders = (
+    word: ShellWord,
+    directories: DirectorySet,
+  ): DirectorySet => {
+    if (!dynamicDirectoryTarget(word))
+      return directorySet(resolveDirectory(word.text, directories, word));
+    const { unresolvable, unknownValue, results } = expandWord(word, variables);
+    const tilde = expandTilde(
+      results.map((pieces) => ({
+        text: pieces.map((piece) => piece.text).join(""),
+        raws: [],
+      })),
+      variables,
+    );
+    if (unresolvable) return new Set([UNKNOWN_DIRECTORY]);
+    // A name set under a condition keeps its known values, beside the
+    // unknown one.
+    const known = tilde.results.filter(
+      ({ text }) => text && !/[\s$`*?[\]{}]/.test(text),
+    );
+    const complete =
+      !unknownValue &&
+      !tilde.state &&
+      !tilde.unresolvable &&
+      known.length === tilde.results.length;
+    const folders = [...directories].flatMap((directory) =>
+      known.map(({ text }) =>
+        readFolder(resolvePath(text, readFolderOf(directory), shell.home)),
+      ),
+    );
+    return directorySet(complete ? folders : [UNKNOWN_DIRECTORY, ...folders]);
+  };
+
+  // What a command reads, before what it writes (task ea403755). hasInput:
+  // its stdin is a file or a pipe.
+  let hasInput = false;
+  const checkReads = (command: EffectiveCommand, directories: DirectorySet) => {
+    decision ??= shell.reads.command(
+      command,
+      [...runDirectories(command, directories)].map(readFolderOf),
+      hasInput,
+    );
+  };
+  // A device is no input: rg < /dev/null searches the folder.
+  const opensDevice = (word: ShellWord) =>
+    expandWord(word, variables).results.some((pieces) =>
+      DEVICE.test(pieces.map((piece) => piece.text).join("")),
+    );
+  const checkInputs = (words: ShellWord[], directories: DirectorySet) => {
+    const folders = [...directories].map(readFolderOf);
+    for (const word of words)
+      for (const pieces of word.refs?.length
+        ? expandWord(word, variables).results
+        : [[word]])
+        decision ??= shell.reads.input(
+          pieces.map((piece) => piece.text).join(""),
+          folders,
+        );
+  };
+  // The words of a command with the values the line gives them: each at its
+  // first value, then each other value in turn. Not every combination, so
+  // that a long line stays cheap.
+  const checkExpandedReads = (
+    alternatives: ShellWord[][][],
+    directories: DirectorySet,
+  ) => {
+    const first = alternatives.map((lists) => lists[0] ?? []);
+    const check = (list: ShellWord[]) => {
+      for (const command of commandCandidates(list))
+        if (!decision) checkReads(command, directories);
+    };
+    check(first.flat());
+    let left = READ_LIST_CAP;
+    alternatives.forEach((lists, i) => {
+      for (const other of lists.slice(1)) {
+        if (decision || left-- <= 0) return;
+        check(first.flatMap((words, k) => (k === i ? other : words)));
+      }
+    });
   };
   const {
     expandedNameMayMove,
@@ -945,6 +1077,11 @@ function shellWriteFlow(
       // Substitutions run in a child shell; their cd cannot move the parent.
       walk(substitution, directories);
     }
+    const input = inputs.get(written);
+    if (input && !decision) {
+      checkInputs(input, directories);
+      if (decision) return unchanged(directories);
+    }
     const redirects = node.words.filter((word) => word.redirect === "output");
     const commandWords = node.words.filter(
       (word) => word.redirect !== "output",
@@ -969,7 +1106,20 @@ function shellWriteFlow(
       commandWords.length - candidate.args.length - 1;
     const activeList = activeCandidates(commandWords);
     const active = activeList.map(nameAt);
+    // Its own value: a payload, a find run or an xargs run below reads
+    // another input. A redirect replaces the pipe.
+    const { stdin } = written;
+    const inputHere = !stdin
+      ? pipedNodes.has(written)
+      : stdin !== "other" &&
+        (stdin.redirect !== "input" || !opensDevice(stdin));
     for (const candidate of candidates) {
+      if (!decision) {
+        hasInput = inputHere;
+        checkReads(candidate, directories);
+        // Its write check would give its own reason.
+        if (decision) return unchanged(directories);
+      }
       const nestedFlows = checkCandidateWrites(
         candidate,
         redirects,
@@ -1000,17 +1150,15 @@ function shellWriteFlow(
         const target = candidate.args.find(
           (word) => !word.text.startsWith("-"),
         );
-        if (
-          dynamicDirectoryTarget(target) ||
-          (cdSearch && cdMaySearch(target!.text))
-        ) {
+        if (!target)
+          // cd with no folder goes home, cd - back.
+          success = candidate.args.some((word) => word.text === "-")
+            ? new Set([UNKNOWN_DIRECTORY])
+            : wordFolders(HOME_WORD, directories);
+        else if (cdSearch && cdMaySearch(target.text))
           success = new Set([UNKNOWN_DIRECTORY]);
-        } else {
-          // cd ~ goes where a write to ~ does.
-          success = new Set(
-            resolveDirectory(target!.text, directories, target),
-          );
-        }
+        // cd ~ goes where a write to ~ does.
+        else success = wordFolders(target, directories);
       }
       // eval runs its payload in this shell, so the payload's directory flow
       // becomes this command's; bash -c runs it in a child. An expansion in the
@@ -1045,6 +1193,7 @@ function shellWriteFlow(
       }
     }
     if (!decision) checkMovingWord(commandWords, activeList, directories);
+    hasInput = inputHere;
     if (!decision) checkExpandedWords(commandWords, redirects, directories);
     // A failed cd leaves the old directory in place. && takes only success;
     // || takes only failure; ; and newline must preserve both possibilities.
@@ -1073,9 +1222,7 @@ function shellWriteFlow(
           ? new Set([UNKNOWN_DIRECTORY])
           : step === "home"
             ? new Set(resolveDirectory("~", current))
-            : dynamicDirectoryTarget(step)
-              ? new Set([UNKNOWN_DIRECTORY])
-              : new Set(resolveDirectory(step.text, current, step));
+            : wordFolders(step, current);
     return current;
   };
   const checkCandidateWrites = (
@@ -1137,13 +1284,7 @@ function shellWriteFlow(
       );
     if (candidate.name === "rsync")
       for (const { target, directory } of rsyncDestinationWrites(candidate))
-        checkTarget(
-          target,
-          dynamicDirectoryTarget(directory)
-            ? new Set([UNKNOWN_DIRECTORY])
-            : new Set(resolveDirectory(directory.text, directories, directory)),
-          "rsync",
-        );
+        checkTarget(target, wordFolders(directory, directories), "rsync");
     const code = decision ? null : codeOption(candidate);
     if (code) decision = denyCodeOption(code, candidate.name);
     const text = decision
@@ -1269,14 +1410,11 @@ function shellWriteFlow(
           const runIn: DirectorySet =
             folder === "shell"
               ? directories
-              : folder === "unknown" ||
-                  (folder !== "home" && dynamicDirectoryTarget(folder))
+              : folder === "unknown"
                 ? new Set([UNKNOWN_DIRECTORY])
-                : new Set(
-                    folder === "home"
-                      ? resolveDirectory("~", directories)
-                      : resolveDirectory(folder.text, directories, folder),
-                  );
+                : folder === "home"
+                  ? new Set(resolveDirectory("~", directories))
+                  : wordFolders(folder, directories);
           const nested = shellWriteFlow(
             payload.text,
             initialCwd,
@@ -1478,6 +1616,10 @@ function shellWriteFlow(
       }
       return [...lists.values()];
     });
+    if (changed) {
+      checkExpandedReads(alternatives, directories);
+      if (decision) return;
+    }
     // A word a command only reads whatever its value (an option's read
     // value, an operand it only reads) gives one word list where each
     // known value is one field that cannot start with - (task 84e05fad).
@@ -1882,6 +2024,8 @@ function shellWriteFlow(
               break;
             case "|":
             case "|&":
+              if (node.right.kind === "simple")
+                pipedNodes.add(node.right.command);
               schedule(node.right, input, () => finish(unchanged(input)));
               break;
             default: {
@@ -1948,6 +2092,38 @@ function shellWriteFlow(
     }
   }
   return { decision, flow };
+}
+
+/** How many word lists of one command the read rules check
+ *  (checkExpandedReads). */
+const READ_LIST_CAP = 256;
+
+const DEVICE = /^\/dev\/+(?!shm\/|fd\/|stdin$|tcp\/|udp\/)/;
+
+/** The folder of a cd with no operand. */
+const HOME_WORD: ShellWord = {
+  text: "$HOME",
+  quoted: true,
+  dynamic: true,
+  refs: [{ at: 0, quoted: true }],
+};
+
+/** The input redirects of each command, taken out of its words: the read
+ *  rules judge them, and no write rule sees them. */
+function takeInputs(syntax: ShellSyntax[]): Map<ShellSyntax, ShellWord[]> {
+  const inputs = new Map<ShellSyntax, ShellWord[]>();
+  const visit = (nodes: ShellSyntax[]) => {
+    for (const node of nodes) {
+      if (!("words" in node)) continue;
+      node.substitutions.forEach(visit);
+      const input = node.words.filter((word) => word.redirect === "input");
+      if (!input.length) continue;
+      inputs.set(node, input);
+      node.words = node.words.filter((word) => word.redirect !== "input");
+    }
+  };
+  visit(syntax);
+  return inputs;
 }
 
 /** How many values one word a command only reads may expand to (task

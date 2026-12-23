@@ -31,9 +31,13 @@ import {
   type OptionTable,
 } from "./safety-policy-options.ts";
 import { collectCommands } from "./safety-policy-payloads.ts";
-import { READER_GRAMMAR } from "./safety-policy-programs.ts";
+import { READER_GRAMMAR } from "./safety-policy-readers.ts";
 import { expandBraces } from "./safety-policy-scan.ts";
-import type { Pathspec, ShellWord } from "./safety-policy-words.ts";
+import type {
+  EffectiveCommand,
+  Pathspec,
+  ShellWord,
+} from "./safety-policy-words.ts";
 
 // A recursive search rooted at the secret store or above it (the state root,
 // the home directory, /) reads the store. Accident protection, as for the
@@ -49,6 +53,7 @@ const STORE_FILES = ["abc", "defg/hijkl"].map((file) =>
 const GREP_FAMILY = new Set(["grep", "egrep", "fgrep"]);
 // Recursive with no flag.
 const RECURSIVE_SEARCHERS = new Set(["rgrep", "rg", "ag"]);
+const STDIN_SEARCHERS = new Set(["rg", "ag"]);
 
 // Options that take a value, on top of READER_GRAMMAR's: the direct read
 // check reads such a value as a path, but a search with only these has no
@@ -212,7 +217,7 @@ export function gitSearchDecision(
     : null;
 }
 
-type Search = {
+export type Search = {
   roots: string[];
   /** The folder its relative roots start in. */
   cwd: unknown;
@@ -220,76 +225,96 @@ type Search = {
   excludes: (root: string) => boolean;
 };
 
-/** Each recursive search a bash line runs. */
-export function recursiveSearches(command: string, cwd: unknown): Search[] {
-  const searches: Search[] = [];
-  for (const cmd of collectCommands(command, true)) {
-    const read = namedRead(cmd, cwd);
-    if (read) {
-      const folder = resolvePath(".", read.cwd);
-      searches.push({
-        roots: read.roots,
-        cwd: read.cwd,
-        excludes: (root) => {
-          const start = resolvePath(root, read.cwd);
-          if (start !== null && namesExclude(read.excludedNames, start))
-            return true;
-          return (
-            folder !== null &&
-            pathspecsExcludeStore(read.excludedPathspecs, folder)
-          );
-        },
-      });
-      continue;
-    }
-    const table = SEARCH_TABLES[cmd.name];
-    if (!table) continue;
-    const layout = layoutWith(table, programArgs(cmd.args));
-    if (!RECURSIVE_SEARCHERS.has(cmd.name) && !isRecursiveGrep(layout))
-      continue;
-    const operands = layout.operands.map((word) => word.text);
-    const { patternFlags } = READER_GRAMMAR[cmd.name];
-    const roots = optionIs(layout, ...patternFlags)
-      ? operands
-      : operands.slice(1);
-    // grep and ag drop a last slash.
-    const names = optionTexts(layout, ["--exclude-dir", "--ignore-dir"]).map(
-      (name) => name.replace(/\/+$/, ""),
-    );
-    // rg reads each --iglob after every --glob.
-    const globs =
-      cmd.name === "rg"
-        ? [
-            ...optionTexts(layout, ["-g", "--glob"]),
-            ...optionTexts(layout, ["--iglob"]),
-          ].map((glob) => glob.replace(/^=/, ""))
-        : [];
-    searches.push({
-      roots: roots.length > 0 ? roots : ["."],
-      cwd,
+/** The recursive search one command runs in a folder, or null. hasInput: its
+ *  stdin is a file or a pipe. */
+export function commandSearch(
+  cmd: EffectiveCommand,
+  cwd: unknown,
+  hasInput = false,
+): Search | null {
+  const read = namedRead(cmd, cwd);
+  if (read) {
+    const folder = resolvePath(".", read.cwd);
+    return {
+      roots: read.roots,
+      cwd: read.cwd,
       excludes: (root) => {
-        const start = resolvePath(root, cwd);
+        const start = resolvePath(root, read.cwd);
+        if (start !== null && namesExclude(read.excludedNames, start))
+          return true;
         return (
-          (start !== null && namesExclude(names, start)) ||
-          globsExcludeStore(globs, root, cwd)
+          folder !== null &&
+          pathspecsExcludeStore(read.excludedPathspecs, folder)
         );
       },
-    });
+    };
   }
-  return searches;
+  const table = SEARCH_TABLES[cmd.name];
+  if (!table) return null;
+  const layout = layoutWith(table, programArgs(cmd.args));
+  if (!RECURSIVE_SEARCHERS.has(cmd.name) && !isRecursiveGrep(layout))
+    return null;
+  const operands = layout.operands.map((word) => word.text);
+  const { patternFlags } = READER_GRAMMAR[cmd.name];
+  const roots = optionIs(layout, ...patternFlags)
+    ? operands
+    : operands.slice(1);
+  // With no path and an input, rg and ag read the input.
+  if (!roots.length && hasInput && STDIN_SEARCHERS.has(cmd.name))
+    roots.push("-");
+  // grep and ag drop a last slash.
+  const names = optionTexts(layout, ["--exclude-dir", "--ignore-dir"]).map(
+    (name) => name.replace(/\/+$/, ""),
+  );
+  // rg reads each --iglob after every --glob.
+  const globs =
+    cmd.name === "rg"
+      ? [
+          ...optionTexts(layout, ["-g", "--glob"]),
+          ...optionTexts(layout, ["--iglob"]),
+        ].map((glob) => glob.replace(/^=/, ""))
+      : [];
+  return {
+    roots: roots.length > 0 ? roots : ["."],
+    cwd,
+    excludes: (root) => {
+      const start = resolvePath(root, cwd);
+      return (
+        (start !== null && namesExclude(names, start)) ||
+        globsExcludeStore(globs, root, cwd)
+      );
+    },
+  };
 }
 
-/** The root of the first recursive search that would read the secret store,
- *  or null. */
-export function bashStoreSearchRoot(
-  command: string,
+/** Each recursive search a bash line runs, in the agent's folder. */
+export function recursiveSearches(command: string, cwd: unknown): Search[] {
+  return collectCommands(command, true).flatMap(
+    (cmd) => commandSearch(cmd, cwd) ?? [],
+  );
+}
+
+/** The first root of a search that reads the secret store, or null. */
+export function storeSearchRoot(search: Search): string | null {
+  return (
+    search.roots.find(
+      (root) =>
+        searchReachesSecretStore(root, search.cwd) && !search.excludes(root),
+    ) ?? null
+  );
+}
+
+/** Each command of a line whose search reads the secret store from the
+ *  agent's folder, and the root it does so from. */
+export function bashStoreSearches(
+  line: string,
   cwd: unknown,
-): string | null {
-  for (const search of recursiveSearches(command, cwd))
-    for (const root of search.roots)
-      if (searchReachesSecretStore(root, search.cwd) && !search.excludes(root))
-        return root;
-  return null;
+): { command: EffectiveCommand; root: string }[] {
+  return collectCommands(line, true).flatMap((command) => {
+    const search = commandSearch(command, cwd);
+    const root = search && storeSearchRoot(search);
+    return root === null ? [] : { command, root };
+  });
 }
 
 export function denyStoreSearch(target: string, tool: string): PolicyDecision {

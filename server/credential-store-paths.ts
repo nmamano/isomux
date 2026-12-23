@@ -71,9 +71,11 @@ export function isCredentialStorePath(path: string): boolean {
   return [literal, real].some((candidate) =>
     roots.some(
       (root) =>
-        STORE_DIRS.some((dir) => isAtOrBelow(candidate, join(root, dir))) ||
-        (dirname(candidate) === join(root, APP_TOKEN_DIR) &&
-          candidate.endsWith(".env")),
+        // Most paths are outside the state root: they end here.
+        isAtOrBelow(candidate, root) &&
+        (STORE_DIRS.some((dir) => isAtOrBelow(candidate, join(root, dir))) ||
+          (dirname(candidate) === join(root, APP_TOKEN_DIR) &&
+            candidate.endsWith(".env"))),
     ),
   );
 }

@@ -153,6 +153,8 @@ function parseUncached(
   // "other" for a file, a descriptor or a heredoc not read, or null.
   let stdinSource: ShellWord | "other" | null = null;
   let stdinPending = false;
+  // The same for the syntax node, with the word of a file.
+  let stdinRedirect: ShellWord | "other" | undefined;
   let lastWords: ShellWord[] = [];
   // The output of each open { } or ( ) group (groupOutput): what each
   // command whose output is the group's own writes, where the check reads
@@ -211,6 +213,7 @@ function parseUncached(
         ...expansion,
       };
       words.push(word);
+      if (stdinPending) stdinRedirect = word;
       if (stdinPending && keepAsRedirect === "string") stdinSource = word;
     }
     stdinPending = false;
@@ -240,7 +243,11 @@ function parseUncached(
     stdinSource = null;
     stdinPending = false;
     pipeInto = null;
-    lastWords = words;
+    // The command after `{`, `then` or `do` writes into the pipe.
+    const start = words.findIndex(
+      (word) => word.quoted || !COMMAND_KEYWORDS.includes(word.text),
+    );
+    lastWords = start === -1 ? [] : words.slice(start);
     recorded = false;
     if (words.length) {
       const opens = !words[0].quoted && words[0].text === "{";
@@ -262,7 +269,9 @@ function parseUncached(
         words,
         substitutions,
         ...(arithmetic.length ? { arithmetic } : {}),
+        ...(stdinRedirect ? { stdin: stdinRedirect } : {}),
       });
+    stdinRedirect = undefined;
     words = [];
     substitutions = [];
     arithmetic = [];
@@ -480,9 +489,9 @@ function parseUncached(
       // The command's stdin (ShellWord.stdin): a here-string on fd 0 is the
       // next word; any other redirect of fd 0 is not text the hook reads.
       if (/^0+$/.test(descriptor)) {
-        if (ch === "<" && run === 3 && !readWrite && !toDescriptor)
-          stdinPending = true;
-        else stdinSource = "other";
+        stdinPending = ch === "<" && !readWrite && !toDescriptor;
+        stdinRedirect = "other";
+        if (!stdinPending || run !== 3) stdinSource = "other";
       }
       dropWord = true;
       keepAsRedirect = readWrite

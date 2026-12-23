@@ -31,6 +31,7 @@ import {
   stripHeredocBodies,
 } from "./safety-policy-scan.ts";
 import { parseCommands, pipedText } from "./safety-policy-shell.ts";
+import { READER_GRAMMAR, readerPathOperands } from "./safety-policy-readers.ts";
 import { commandCandidates, wrapperParse } from "./safety-policy-wrappers.ts";
 import {
   childVariables,
@@ -45,8 +46,6 @@ import {
   awkPayloads,
   findExpression,
   perlOpens,
-  READER_GRAMMAR,
-  readerPathOperands,
   rsyncPayloads,
 } from "./safety-policy-programs.ts";
 import { quotedThroughout } from "./safety-policy-quoting.ts";

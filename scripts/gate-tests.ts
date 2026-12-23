@@ -174,6 +174,7 @@ export const NOT_WHOLE_TREE: Record<string, string> = {
   "server/folder-files.test.ts": "folder-files.ts globs in a temp folder",
   "server/safety-policy-diff-git-grep.test.ts":
     "names `git grep` only as a command the safety hook classifies",
+  "server/safety-policy-readers.test.ts": "names `git grep` only in a comment",
   "server/safety-policy-store-search.test.ts":
     "names `git grep` only as a command the safety hook classifies",
   "server/safety-policy-git-end.test.ts":

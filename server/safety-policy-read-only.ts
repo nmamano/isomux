@@ -3,6 +3,49 @@
 // can tell them too (task 00dfd2b1).
 
 /**
+ * The programs of READ_ONLY_PROGRAMS that print the content of a file they
+ * name: the sensitive-read check reads their operands as paths
+ * (READER_GRAMMAR, task ea403755). A program that prints no content (wc, ls,
+ * stat, a checksum) or reads only its input (tr) is in the list below only.
+ */
+export const CONTENT_READERS: readonly string[] = [
+  "cat",
+  "head",
+  "tail",
+  "tac",
+  "nl",
+  "cut",
+  "od",
+  "hexdump",
+  "strings",
+  "grep",
+  "egrep",
+  "fgrep",
+  "rgrep",
+  "zgrep",
+  "zegrep",
+  "zfgrep",
+  "zcat",
+  "gzcat",
+  "bzcat",
+  "xzcat",
+  "lzcat",
+  "zstdcat",
+  "rg",
+  "ag",
+  "jq",
+  "diff",
+  "cmp",
+  "comm",
+  "column",
+  "paste",
+  "fold",
+  "expand",
+  "unexpand",
+  "rev",
+];
+
+/**
  * Programs that write no file and run no other program through their words,
  * on GNU, BSD (macOS) and busybox, so a word the check cannot read adds no
  * write there. Left out on purpose: less (-o, --log-file), bat (--pager,
@@ -12,6 +55,7 @@
  * without the options that run a program (readerRuns).
  */
 export const READ_ONLY_PROGRAMS: ReadonlySet<string> = new Set([
+  ...CONTENT_READERS,
   // Builtins that write no file. eval, trap, source, command, builtin,
   // exec, mapfile -C, compgen -C and complete -C keep their own checks of
   // the lines they run.
@@ -72,52 +116,18 @@ export const READ_ONLY_PROGRAMS: ReadonlySet<string> = new Set([
   "case",
   "function",
   "coproc",
-  // Readers.
-  "cat",
-  "head",
-  "tail",
-  "tac",
-  "nl",
-  "cut",
-  "od",
-  "hexdump",
-  "strings",
-  "grep",
-  "egrep",
-  "fgrep",
-  "rgrep",
-  "zgrep",
-  "zegrep",
-  "zfgrep",
-  "zcat",
-  "gzcat",
-  "bzcat",
-  "xzcat",
-  "lzcat",
-  "zstdcat",
-  "rg",
-  "ag",
+  // Programs that print no content of a file they name.
   "ls",
   "wc",
-  "jq",
   "stat",
   "du",
   "df",
-  "diff",
-  "cmp",
-  "comm",
   "basename",
   "dirname",
   "realpath",
   "readlink",
   "pwd",
   "tr",
-  "column",
-  "paste",
-  "fold",
-  "expand",
-  "unexpand",
-  "rev",
   "seq",
   "sleep",
   "date",

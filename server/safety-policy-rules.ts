@@ -26,12 +26,17 @@ import { longReadings } from "./getopt.ts";
 import { COMMAND_KEYWORDS, programName, WRAPPERS } from "./shell-wrappers.ts";
 import {
   deny,
+  denyMessage,
   isAtOrBelow,
   type OfficeUnits,
   type PolicyDecision,
   resolvePath,
 } from "./safety-policy-core.ts";
-import type { EffectiveCommand, ShellWord } from "./safety-policy-words.ts";
+import {
+  type EffectiveCommand,
+  memoized,
+  type ShellWord,
+} from "./safety-policy-words.ts";
 import { expandBraces, stripHeredocBodies } from "./safety-policy-scan.ts";
 import { parseCommands } from "./safety-policy-shell.ts";
 import { commandCandidates } from "./safety-policy-wrappers.ts";
@@ -42,8 +47,6 @@ import {
   COPY_VALUE_FLAGS,
   copyOperands,
   curlValues,
-  READER_GRAMMAR,
-  readerPathOperands,
 } from "./safety-policy-programs.ts";
 import {
   collectCommands,
@@ -52,6 +55,7 @@ import {
 } from "./safety-policy-payloads.ts";
 import { GIT_GLOBAL_VALUE_OPTIONS } from "./safety-policy-unlisted.ts";
 import { namedRead } from "./safety-policy-diff-grep.ts";
+import { READER_GRAMMAR, readerPathOperands } from "./safety-policy-readers.ts";
 import { recursiveSearches } from "./safety-policy-store-search.ts";
 
 // The root-or-home rm pattern. destructiveReason skips it when no operand is
@@ -176,38 +180,55 @@ const SENSITIVE_PATTERNS: RegExp[] = [
 export function bashSensitiveReadTarget(
   command: string,
   cwd: unknown,
-  codexHome: string | null | undefined,
+  isSensitive: SensitiveFiles,
 ): string | null {
   for (const line of commandLines(command))
     for (const words of parseCommands(stripHeredocBodies(line), true))
       for (const word of words)
-        if (
-          word.redirect === "input" &&
-          isSensitiveFile(word.text, cwd, codexHome)
-        )
+        if (word.redirect === "input" && isSensitive(word.text, cwd))
           return word.text;
   for (const cmd of collectCommands(command, true)) {
-    if (Object.hasOwn(COPY_VALUE_FLAGS, cmd.name)) {
-      for (const source of copyOperands(cmd).sources) {
-        if (isSensitiveFile(source.text, cwd, codexHome)) return source.text;
-      }
-      continue;
-    }
-    for (const path of commandReads(cmd))
-      if (isSensitiveFile(path, cwd, codexHome)) return path;
-    const read = namedRead(cmd, cwd);
-    if (read) {
-      for (const path of read.paths)
-        if (isSensitiveFile(path, read.cwd, codexHome)) return path;
-      continue;
-    }
-    const grammar = READER_GRAMMAR[cmd.name];
-    if (!grammar) continue;
-    for (const path of readerPathOperands(cmd.args, grammar)) {
-      if (isSensitiveFile(path, cwd, codexHome)) return path;
-    }
+    const read = commandReadFiles(cmd, cwd);
+    for (const path of read.paths) if (isSensitive(path, read.cwd)) return path;
   }
   return null;
+}
+
+/** The files one command reads by its words, and the folder their relative
+ *  names start in: cwd, or the one git -C gives. */
+export function commandReadFiles(
+  cmd: EffectiveCommand,
+  cwd: unknown,
+): { paths: string[]; cwd: unknown } {
+  if (Object.hasOwn(COPY_VALUE_FLAGS, cmd.name))
+    return { paths: copyOperands(cmd).sources.map((word) => word.text), cwd };
+  // namedRead reads no program that commandReads does.
+  const read = namedRead(cmd, cwd);
+  if (read) return { paths: read.paths, cwd: read.cwd };
+  const grammar = Object.hasOwn(READER_GRAMMAR, cmd.name)
+    ? READER_GRAMMAR[cmd.name]
+    : null;
+  return {
+    paths: [
+      ...commandReads(cmd),
+      ...(grammar ? readerPathOperands(cmd.args, grammar) : []),
+    ],
+    cwd,
+  };
+}
+
+/** The refusal of a bash line that reads a sensitive file. */
+export function denyBashSecretRead(
+  target: string,
+  command: string,
+): PolicyDecision {
+  return denyMessage(
+    `"${basename(target)}" may contain secrets. Agents are not allowed ` +
+      `to read sensitive files (.env, private keys, credentials, etc.). ` +
+      `If you need a value from this file, ask the member to provide it.`,
+    command,
+    "none",
+  );
 }
 
 /** The root of the first recursive search under /proc or at /, or null. */
@@ -717,6 +738,23 @@ export function isSensitiveFile(
   )
     return true;
   return SENSITIVE_PATTERNS.some((p) => p.test(name));
+}
+
+/** isSensitiveFile for one line, which looks at each path once per folder:
+ *  the raw pass and the walk (safety-policy-read-flow.ts) judge the same
+ *  paths, and each look asks the disk for symlinks. */
+export type SensitiveFiles = (path: string, folder: unknown) => boolean;
+
+export function sensitiveFiles(
+  codexHome: string | null | undefined,
+): SensitiveFiles {
+  const known = new Map<string, boolean>();
+  return (path, folder) =>
+    memoized(
+      known,
+      `${/^[/~]/.test(path) ? "" : String(folder)}\0${path}`,
+      () => isSensitiveFile(path, folder, codexHome),
+    );
 }
 
 export function denySecretRead(target: string, tool: string): PolicyDecision {

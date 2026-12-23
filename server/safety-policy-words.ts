@@ -107,6 +107,9 @@ export type ShellSyntax =
       words: ShellWord[];
       substitutions: ShellSyntax[][];
       arithmetic?: string[];
+      /** What the last fd-0 redirect gives: the here-string, heredoc or
+       *  file word, or other (a descriptor, a file open to write too). */
+      stdin?: ShellWord | "other";
     }
   | { operator: string };
 

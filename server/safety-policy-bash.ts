@@ -3,7 +3,6 @@
  * shows.
  */
 
-import { basename } from "path";
 import {
   type AgentShell,
   allow,
@@ -49,16 +48,16 @@ import {
   bashSensitiveReadTarget,
   checkOutboundTunnel,
   checkProcessKill,
+  denyBashSecretRead,
   denyProcSearch,
   destructiveReason,
   ENVIRON_REASON,
+  type SensitiveFiles,
+  sensitiveFiles,
   systemctlReason,
   usesAdminSocket,
 } from "./safety-policy-rules.ts";
-import {
-  bashStoreSearchRoot,
-  denyStoreSearch,
-} from "./safety-policy-store-search.ts";
+import { readCheck } from "./safety-policy-read-flow.ts";
 import { denyUnreadValue } from "./safety-policy-programs.ts";
 
 export function denyUnverifiablePath(
@@ -267,15 +266,12 @@ function environmentDecision(command: string): PolicyDecision | null {
 function readDecision(
   command: string,
   cwd: unknown,
-  codexHome: string | null | undefined,
+  isSensitive: SensitiveFiles,
 ): PolicyDecision | null {
   // Check sensitive file reads via shell commands (cat .env, grep KEY .env,
   // sed -n 1p id_rsa, ...). Runs on the RAW command, not quote-blanked text: the
   // reader grammar needs the words themselves, quotes resolved rather than
   // blanked, and a wrapper or `bash -c` payload hides the reader entirely.
-  const storeSearch = bashStoreSearchRoot(command, cwd);
-  if (storeSearch !== null) return denyStoreSearch(storeSearch, "Bash");
-
   const environWord = bashForeignEnvironWord(command, cwd);
   if (environWord !== null || bashPrintsEnvironments(command))
     return denyMessage(ENVIRON_REASON, command, "none");
@@ -283,17 +279,8 @@ function readDecision(
   const procSearch = bashProcSearchRoot(command, cwd);
   if (procSearch !== null) return denyProcSearch(procSearch, "Bash");
 
-  const secretTarget = bashSensitiveReadTarget(command, cwd, codexHome);
-  if (secretTarget) {
-    return denyMessage(
-      `"${basename(secretTarget)}" may contain secrets. Agents are not allowed ` +
-        `to read sensitive files (.env, private keys, credentials, etc.). ` +
-        `If you need a value from this file, ask the member to provide it.`,
-      command,
-      "none",
-    );
-  }
-  return null;
+  const secretTarget = bashSensitiveReadTarget(command, cwd, isSensitive);
+  return secretTarget ? denyBashSecretRead(secretTarget, command) : null;
 }
 
 function checkBashCommand(
@@ -313,11 +300,17 @@ function checkBashCommand(
 
   // Before the write check: a git call that reads a secret also names it as
   // a word the write check refuses, with the wrong reason.
-  const read = readDecision(command, cwd, codexHome);
+  const isSensitive = sensitiveFiles(codexHome);
+  const read = readDecision(command, cwd, isSensitive);
   if (read) return read;
 
-  const protectedWrite = shellWriteDecision(command, cwd, shell);
-  if (protectedWrite) return protectedWrite;
+  // The walk of the write check judges each command's reads too, in the
+  // folders and with the values it knows, and before the command's writes.
+  const reads = readCheck(command, cwd, isSensitive, shell.home);
+  const walked = shellWriteDecision(command, cwd, shell, reads);
+  if (walked) return walked;
+  const search = reads.unjudged();
+  if (search) return search;
 
   const systemctl = systemctlReason(command, shell.units);
   if (systemctl) return denyMessage(systemctl, command);
