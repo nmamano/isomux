@@ -2651,14 +2651,7 @@ Coses que pots fer per ell:
   "asks.rule.declined": "Regla no desada",
   "asks.rule.declinedReason": "Regla no desada: {reason}",
   "asks.rule.saved": "Regla desada: {rule}",
-  "asks.ruleOffer.reply": "Respon {answer} i desa aquesta regla a {where}:",
-  "asks.ruleOffer.replyBare": "Respon i desa aquesta regla a {where}:",
-  "asks.ruleOffer.dismiss":
-    "Descarta amb {answer} i desa aquesta regla a {where}:",
-  "asks.ruleOffer.dismissBare": "Descarta i desa aquesta regla a {where}:",
-  "asks.ruleOffer.postpone":
-    "Ajorna amb {answer} i desa aquesta regla a {where}:",
-  "asks.ruleOffer.postponeBare": "Ajorna i desa aquesta regla a {where}:",
+  "asks.ruleOffer": "Regla suggerida per a {where}:",
   "asks.ruleWhere.agent": "les instruccions de {agent}",
   "asks.ruleWhere.room": "les instruccions de la sala {room}",
   "asks.ruleWhere.member": "les instruccions de {member}",

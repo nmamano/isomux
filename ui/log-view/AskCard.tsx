@@ -316,9 +316,11 @@ function ReplyAskCard({
   const automateWords = automateDraft?.text ?? entry.automateText ?? "";
   // Focus follows the section: into its box when it opens (not on a touch
   // screen, where focus raises the keyboard), back to the opener when x
-  // closes it. The opener is disabled while the section is open.
+  // closes it: Change rule when the card offers a rule, else "... and
+  // automate", which is disabled while the section is open.
   const automateBoxRef = useRef<HTMLTextAreaElement>(null);
   const automateOpenerRef = useRef<HTMLButtonElement>(null);
+  const ruleChangeRef = useRef<HTMLButtonElement>(null);
   const pendingAutomateFocus = useRef<"box" | "opener" | null>(null);
   const [busy, setBusy] = useState(false);
   // One answer at a time: a second submit in the same frame still sees busy
@@ -556,7 +558,7 @@ function ReplyAskCard({
     pendingAutomateFocus.current = null;
     (target === "box"
       ? automateBoxRef.current
-      : automateOpenerRef.current
+      : (ruleChangeRef.current ?? automateOpenerRef.current)
     )?.focus();
   });
 
@@ -654,15 +656,16 @@ function ReplyAskCard({
   const automateOpen = automateShown && automateDraft?.open === true;
   // The agent's suggested rule (task 4898c572): one tap answers and saves
   // it, for a member who may write those instructions (the wire's savers).
-  // Not while the automate section is open, nor under Rewrite.
+  // Not under Rewrite. Its block hides while the automate section is open;
+  // Change rule opens that section, so the card draws no opener for it.
   const ruleOffer = entry.automateRule;
-  const ruleShown =
+  const ruleOffered =
     automateShown &&
-    !automateOpen &&
     tag !== "rewrite" &&
     ruleOffer !== undefined &&
     entry.automateText !== undefined &&
     ruleOffer.savers.some((name) => name.toLowerCase() === viewer);
+  const ruleShown = ruleOffered && !automateOpen;
 
   // Cite (task ad4b51ac): a selection inside the prompt shows the chat's
   // Cite pill (AskCitePill). It puts the selection into the agent's chat
@@ -1193,7 +1196,7 @@ function ReplyAskCard({
       >
         {tag === null ? t("asks.reply") : t(TAG_LABEL[tag])}
       </button>
-      {automateShown && (
+      {automateShown && !ruleOffered && (
         <button
           ref={automateOpenerRef}
           type="button"
@@ -1221,20 +1224,18 @@ function ReplyAskCard({
       />
     </div>
   );
-  // The agent's suggested rule (task 4898c572): what one tap sends, where the
-  // line goes and the line, then the tap and Change rule, which opens the
-  // automate section with the line in its box.
+  // The agent's suggested rule (task 4898c572): where the line goes and the
+  // line, then the tap that sends the answer and saves it, and Change rule,
+  // which opens the automate section with the line in its box.
   const ruleKind: Exclude<AskTag, "rewrite"> | "reply" =
     tag === null || tag === "rewrite" ? "reply" : tag;
-  // The answer and the owner of the instructions are plain bold text, not a
-  // Data chip: the chip's padding leaves a gap before "'s" (Nil, task
-  // f80adc3b).
-  const ruleValueStyle: React.CSSProperties = {
-    color: "var(--text-primary)",
-    overflowWrap: "anywhere",
-  };
+  // The owner of the instructions is plain bold text, not a Data chip: the
+  // chip's padding leaves a gap before "'s" (Nil, task f80adc3b).
   const ruleOwner = (name: string) => (
-    <b {...noTranslate()} style={ruleValueStyle}>
+    <b
+      {...noTranslate()}
+      style={{ color: "var(--text-primary)", overflowWrap: "anywhere" }}
+    >
       {name}
     </b>
   );
@@ -1263,7 +1264,6 @@ function ReplyAskCard({
       ),
     });
   })();
-  const ruleAnswer = reply.trim();
   const ruleBlock = ruleShown && ruleOffer && (
     <div
       data-ask-rule=""
@@ -1279,14 +1279,7 @@ function ReplyAskCard({
         lineHeight: 1.45,
       }}
     >
-      <span>
-        {ruleAnswer === ""
-          ? rich(`asks.ruleOffer.${ruleKind}Bare`, { where: ruleWhere })
-          : rich(`asks.ruleOffer.${ruleKind}`, {
-              answer: <b style={ruleValueStyle}>{ruleAnswer}</b>,
-              where: ruleWhere,
-            })}
-      </span>
+      <span>{rich("asks.ruleOffer", { where: ruleWhere })}</span>
       <div
         {...noTranslate()}
         style={{
@@ -1324,6 +1317,7 @@ function ReplyAskCard({
           {t(`asks.ruleSave.${ruleKind}`)}
         </button>
         <button
+          ref={ruleChangeRef}
           type="button"
           data-ask-rule-change=""
           disabled={busy}

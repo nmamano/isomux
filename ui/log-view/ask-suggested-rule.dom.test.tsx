@@ -1,15 +1,19 @@
 // The agent's suggested rule on the ask card (task 4898c572). When the wire
 // offers it (automateRule) and the viewer may save it (a saver), a block
-// under the answer buttons shows what one tap sends and the rule, with two
-// buttons. Its save button sends the card's answer with `rule` to the tag's
-// route (reply, dismiss, postpone); it is off when the card's send is off.
+// under the answer buttons names whose instructions the rule is for and shows
+// the rule, the same under every tag (task 794229bc), with two buttons. Its
+// save button sends the card's answer with `rule` to the tag's route (reply,
+// dismiss, postpone); it is off when the card's send is off.
 // Change rule opens the "... and automate" section with the line in its box
 // (the flow of task 33891b5b). Plain Reply, an option and a tag send no rule.
 // The block hides for a viewer who is no saver, under the Rewrite tag, and
-// while the automate section is open.
+// while the automate section is open. A card that offers the rule has no
+// "... and automate" button, with the section open too: Change rule opens the
+// same box, and × gives the focus back to it (task 794229bc).
 //
 // Hooks: [data-ask-rule] (the block), [data-ask-rule-save=<kind>] (its save
-// button; <kind> is reply, dismiss or postpone), [data-ask-rule-change].
+// button; <kind> is reply, dismiss or postpone), [data-ask-rule-change],
+// [data-ask-automate-open] (the "... and automate" button).
 import { afterAll, afterEach, beforeEach, expect, it, jest } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
 
@@ -117,6 +121,14 @@ const save = (root: HTMLElement, id: string) =>
   q<HTMLButtonElement>(root, id, "[data-ask-rule-save]");
 const change = (root: HTMLElement, id: string) =>
   q<HTMLButtonElement>(root, id, "[data-ask-rule-change]");
+const opener = (root: HTMLElement, id: string) =>
+  q<HTMLButtonElement>(root, id, "[data-ask-automate-open]");
+// The block's words without its buttons, whose labels follow the tag.
+const words = (root: HTMLElement, id: string) => {
+  const copy = block(root, id)!.cloneNode(true) as HTMLElement;
+  for (const b of copy.querySelectorAll("button")) b.remove();
+  return copy.textContent ?? "";
+};
 const box = (root: HTMLElement, id: string) =>
   q<HTMLTextAreaElement>(root, id, "[data-ask-automate-input]");
 const section = (root: HTMLElement, id: string) =>
@@ -135,14 +147,17 @@ const click = (el: HTMLElement) => act(async () => void fireEvent.click(el));
 const type = (el: HTMLTextAreaElement, value: string) =>
   act(async () => void fireEvent.change(el, { target: { value } }));
 
-it("shows the block to a saver, with the answer and the line, and its two buttons; the save button follows the tag", async () => {
+it("shows the block to a saver, with the line and its two buttons; the save button follows the tag, the words do not, and they leave out the answer", async () => {
   const id = "rule0001";
   const view = await stack(ask(id));
   const root = view.container;
   await type(input(root, id), "Ship now");
   expect(block(root, id) !== null).toBe(true);
   expect(block(root, id)!.textContent).toContain(LINE);
-  expect(block(root, id)!.textContent).toContain("Ship now");
+  const shown = words(root, id);
+  // The owner of the instructions (the fixture's agent is named by its id).
+  expect(shown).toContain(AGENT);
+  expect(shown).not.toContain("Ship now");
   expect([
     save(root, id)?.dataset.askRuleSave,
     change(root, id) !== null,
@@ -155,8 +170,10 @@ it("shows the block to a saver, with the answer and the line, and its two button
   ).toBe(true);
   await click(tagButton(root, id, "dismiss"));
   expect(save(root, id)?.dataset.askRuleSave).toBe("dismiss");
+  expect(words(root, id)).toBe(shown);
   await click(tagButton(root, id, "postpone"));
   expect(save(root, id)?.dataset.askRuleSave).toBe("postpone");
+  expect(words(root, id)).toBe(shown);
   // Rewrite asks for a new ask: nothing to save with it.
   await click(tagButton(root, id, "rewrite"));
   expect(block(root, id)).toBe(null);
@@ -179,6 +196,54 @@ it("hides the block for a viewer who is no saver, and where the wire offers no r
     card(root, "rule0103") !== null,
     block(root, "rule0103"),
   ]).toEqual([true, null, true, null]);
+});
+
+it("a card that offers the rule has no automate button, with the section open too; Rewrite, which offers none, brings it back", async () => {
+  const id = "rule0601";
+  const view = await stack(ask(id));
+  const root = view.container;
+  const seen: Record<string, [boolean, boolean]> = {};
+  const look = (name: string) => {
+    seen[name] = [block(root, id) !== null, opener(root, id) !== null];
+  };
+  look("reply");
+  for (const tag of ["dismiss", "postpone", "rewrite"]) {
+    await click(tagButton(root, id, tag));
+    look(tag);
+  }
+  await click(tagButton(root, id, "postpone"));
+  await click(change(root, id)!);
+  expect(section(root, id) !== null).toBe(true);
+  look("section open");
+  expect(seen).toEqual({
+    reply: [true, false],
+    dismiss: [true, false],
+    postpone: [true, false],
+    rewrite: [false, true],
+    "section open": [false, false],
+  });
+  expect(posts).toEqual([]);
+});
+
+it("a viewer who is no saver keeps the automate button, disabled while the section is open; × focuses it", async () => {
+  const id = "rule0701";
+  const view = await stack(
+    ask(id, {
+      automateRule: { scope: "member", targetId: "u9", savers: ["Jim"] },
+    }),
+  );
+  const root = view.container;
+  expect(opener(root, id)?.disabled).toBe(false);
+  await click(opener(root, id)!);
+  expect([section(root, id) !== null, opener(root, id)?.disabled]).toEqual([
+    true,
+    true,
+  ]);
+  await click(closeSection(root, id));
+  expect(opener(root, id)?.disabled).toBe(false);
+  expect(document.activeElement?.hasAttribute("data-ask-automate-open")).toBe(
+    true,
+  );
 });
 
 it("Reply and save rule sends the field's text with the rule to the tag's route; a tag's bare send needs no text", async () => {
@@ -241,7 +306,7 @@ it("plain Reply and an option send no rule", async () => {
   expect(posts.map((p) => p.rule)).toEqual([undefined]);
 });
 
-it("Change rule opens the automate section with the line in its box and hides the block; closing the section shows it again", async () => {
+it("Change rule opens the automate section with the line in its box and hides the block; closing the section shows it again and focuses Change rule", async () => {
   const id = "rule0501";
   const view = await stack(ask(id));
   const root = view.container;
@@ -252,6 +317,9 @@ it("Change rule opens the automate section with the line in its box and hides th
   expect(block(root, id)).toBe(null);
   await click(closeSection(root, id));
   expect(block(root, id) !== null).toBe(true);
+  expect(document.activeElement?.hasAttribute("data-ask-rule-change")).toBe(
+    true,
+  );
   expect(posts).toEqual([]);
 });
 

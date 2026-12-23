@@ -2577,14 +2577,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "asks.rule.declined": "Rule not saved",
   "asks.rule.declinedReason": "Rule not saved: {reason}",
   "asks.rule.saved": "Rule saved: {rule}",
-  "asks.ruleOffer.reply": "Reply {answer} and save this rule in {where}:",
-  "asks.ruleOffer.replyBare": "Reply and save this rule in {where}:",
-  "asks.ruleOffer.dismiss":
-    "Dismiss with {answer} and save this rule in {where}:",
-  "asks.ruleOffer.dismissBare": "Dismiss and save this rule in {where}:",
-  "asks.ruleOffer.postpone":
-    "Postpone with {answer} and save this rule in {where}:",
-  "asks.ruleOffer.postponeBare": "Postpone and save this rule in {where}:",
+  "asks.ruleOffer": "Suggested rule for {where}:",
   "asks.ruleWhere.agent": "{agent}'s instructions",
   "asks.ruleWhere.room": "the {room} room's instructions",
   "asks.ruleWhere.member": "{member}'s instructions",

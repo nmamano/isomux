@@ -2651,14 +2651,7 @@ Cosas que puedes hacer por él:
   "asks.rule.declined": "Regla no guardada",
   "asks.rule.declinedReason": "Regla no guardada: {reason}",
   "asks.rule.saved": "Regla guardada: {rule}",
-  "asks.ruleOffer.reply": "Responder {answer} y guardar esta regla en {where}:",
-  "asks.ruleOffer.replyBare": "Responder y guardar esta regla en {where}:",
-  "asks.ruleOffer.dismiss":
-    "Descartar con {answer} y guardar esta regla en {where}:",
-  "asks.ruleOffer.dismissBare": "Descartar y guardar esta regla en {where}:",
-  "asks.ruleOffer.postpone":
-    "Aplazar con {answer} y guardar esta regla en {where}:",
-  "asks.ruleOffer.postponeBare": "Aplazar y guardar esta regla en {where}:",
+  "asks.ruleOffer": "Regla sugerida para {where}:",
   "asks.ruleWhere.agent": "las instrucciones de {agent}",
   "asks.ruleWhere.room": "las instrucciones de la sala {room}",
   "asks.ruleWhere.member": "las instrucciones de {member}",
