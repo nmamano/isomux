@@ -763,6 +763,7 @@ export const zh: Catalog = {
   "accountUsage.loading": "正在读取账户…",
   "accountUsage.noLimit": "无套餐限额",
   "accountUsage.signedOut": "已退出登录",
+  "accountUsage.expired": "已过期",
   "accountUsage.failed": "无法读取用量。",
   "accountUsage.weekPassed": "本周已过 {percent}%",
   "accountUsage.pace": "<strong>{used}%</strong> · 本周已过 {passed}%",
@@ -1862,6 +1863,9 @@ export const zh: Catalog = {
   "settings.signIn.connected": "已连接",
   "settings.signIn.unavailable": "连接不可用",
   "settings.signIn.notConnected": "未连接",
+  "settings.signIn.expired": "已过期",
+  "settings.signIn.expiredWas": "<mark>已过期</mark>（原账户：{account}）",
+  "settings.signIn.mayEnd": "可能在{date}或之前到期，除非 Claude 已延长。",
   "settings.signIn.apiKey": "正在使用 API 密钥",
   "settings.signIn.apiKeyUse": "使用 API 密钥",
   "settings.signIn.apiKeyLabel": "API 密钥",
@@ -1934,6 +1938,7 @@ export const zh: Catalog = {
   "settings.signIn.cancelSignIn": "取消登录",
   "settings.signIn.signingIn": "正在登录…",
   "settings.signIn.signIn": "登录",
+  "settings.signIn.signInAgain": "重新登录",
   "settings.signIn.codexHint":
     "登录时会获得一个一次性验证码，需在 OpenAI 页面上输入。该页面会在新标签页中打开，也可以在其他设备上打开。",
   "settings.signIn.claudeHint":

@@ -926,6 +926,24 @@ describe("claudeAccountProbeResult", () => {
     ]).toEqual(["failed", "failed", null]);
     expect(claudeAccountProbeResult(raw, null).identity).toBeNull();
   });
+
+  // Task e37cfbbf: Claude says "no limit" for a folder with no sign-in too.
+  it("reads a first-party answer with no token as signed out, and leaves the cap's answer as it was", () => {
+    const usage = { rate_limits_available: false };
+    const kinds = (account: object) => {
+      const result = claudeAccountProbeResult(usage, account);
+      return [result.reading.kind, result.weekly.kind];
+    };
+    expect({
+      signedOut: kinds({ apiProvider: "firstParty", tokenSource: "none" }),
+      apiKey: kinds({ apiProvider: "firstParty", tokenSource: "apiKey" }),
+      cloud: kinds({ apiProvider: "bedrock", tokenSource: "none" }),
+    }).toEqual({
+      signedOut: ["signed_out", "no_limit"],
+      apiKey: ["no_limit", "no_limit"],
+      cloud: ["no_limit", "no_limit"],
+    });
+  });
 });
 
 describe("codexAccountProbeResult", () => {

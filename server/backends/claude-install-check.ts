@@ -10,12 +10,16 @@
 // an isomux runtime dep (see server/backends/codex/native-bin.ts), so its
 // availability is guaranteed by a successful `bun install`.
 
-import { accessSync, constants, existsSync } from "fs";
+import { accessSync, constants, readFileSync, statSync } from "fs";
 import { homedir } from "os";
 import { delimiter, join } from "path";
 import { CLAUDE_NATIVE_BIN } from "../engine-binaries.ts";
 import { officeAgentHost } from "../agent-host.ts";
 import { hostForEnv, isMemberEnv, refuseMemberEnv } from "../member-hosts.ts";
+import {
+  MAX_CLAUDE_CREDENTIALS_BYTES,
+  parseClaudeCredentials,
+} from "./claude/credentials-file.ts";
 import { claudeEngineEnv } from "./claude/engine-env.ts";
 import {
   FAMILY_TO_MODEL,
@@ -59,8 +63,10 @@ export function isClaudeCodeInstalled(env?: {
 //      supplied. The engine gets a model key only from the Model providers
 //      page or behind a base URL (engine-env.ts): a variable key alone is no
 //      login.
-//   2. `<CLAUDE_CONFIG_DIR>/.credentials.json` exists, falling back to
-//      `~/.claude/.credentials.json` when CLAUDE_CONFIG_DIR is blank.
+//   2. `<CLAUDE_CONFIG_DIR>/.credentials.json` holds a token, falling back
+//      to `~/.claude/.credentials.json` when CLAUDE_CONFIG_DIR is blank. Claude
+//      keeps the file, with empty tokens, after a sign-in ends. A file that
+//      cannot be read or parsed, or is over the bound, counts as a sign-in.
 //   3. Bedrock or Vertex selected in the effective environment.
 //
 // Symmetric with `isCodexAuthenticated` in codex/native-bin.ts. The CLI
@@ -77,10 +83,30 @@ export function isClaudeCodeAuthenticated(env?: {
   const configDir = configured?.trim()
     ? configured
     : join(homedir(), ".claude");
-  return existsSync(join(configDir, ".credentials.json"));
+  const file = join(configDir, ".credentials.json");
+  let stats;
+  try {
+    stats = statSync(file);
+  } catch {
+    return false;
+  }
+  // A read of a FIFO would block the server.
+  if (!stats.isFile() || stats.size > MAX_CLAUDE_CREDENTIALS_BYTES) return true;
+  try {
+    return holdsSignIn(readFileSync(file, "utf8"));
+  } catch {
+    return true;
+  }
 }
 
-function claudeEnvSignedIn(env: { [key: string]: string | undefined }) {
+function holdsSignIn(credentials: string): boolean {
+  const { kind } = parseClaudeCredentials(credentials);
+  return kind === "live" || kind === "unknown";
+}
+
+// Whether the env alone signs Claude in: the sign-in of its config folder is
+// not used.
+export function claudeEnvSignedIn(env: { [key: string]: string | undefined }) {
   const engine = claudeEngineEnv(env).engine;
   return Boolean(
     isClaudeCloudSelected(engine) ||
@@ -102,7 +128,15 @@ export async function isClaudeCodeAuthenticatedOnHost(env?: {
   const configDir = configured?.trim()
     ? configured
     : join(host.home(), ".claude");
-  return host.fs.exists(join(configDir, ".credentials.json"));
+  const file = join(configDir, ".credentials.json");
+  let text: string;
+  try {
+    const bytes = await host.fs.readBytes(file, MAX_CLAUDE_CREDENTIALS_BYTES);
+    text = bytes.toString("utf8");
+  } catch {
+    return host.fs.exists(file);
+  }
+  return holdsSignIn(text);
 }
 
 // Claude Code 2.1.257 (bundled SDK 0.3.257), checked 2026-09-10:
@@ -272,36 +306,49 @@ function authStatusKey(env: Env): string {
   );
 }
 
+export interface ClaudeAuthStatus {
+  state: ClaudeSignInState;
+  // loginExpiresAt, the recorded end of the sign-in, in epoch ms; null when
+  // the CLI gives none.
+  endsAt: number | null;
+}
+const NO_STATUS: ClaudeAuthStatus = { state: "unknown", endsAt: null };
+
 // `claude auth status` exits 0 with loggedIn true, or 1 with loggedIn false.
 // Any other combination, and a process killed by a signal, is "unknown".
 function authStatusFromCli(
   exit: { exitCode: number | null; signalCode: string | null },
   stdout: string,
-): ClaudeSignInState {
-  if (exit.signalCode !== null || exit.exitCode === null) return "unknown";
-  let status: unknown;
+): ClaudeAuthStatus {
+  if (exit.signalCode !== null || exit.exitCode === null) return NO_STATUS;
+  let status: { loggedIn?: unknown; loginExpiresAt?: unknown } | null;
   try {
-    status = JSON.parse(stdout);
+    status = JSON.parse(stdout) as typeof status;
   } catch {
-    return "unknown";
+    return NO_STATUS;
   }
-  const loggedIn =
-    status !== null && typeof status === "object"
-      ? (status as { loggedIn?: unknown }).loggedIn
-      : undefined;
-  if (exit.exitCode === 0 && loggedIn === true) return "signed_in";
-  if (exit.exitCode === 1 && loggedIn === false) return "signed_out";
-  return "unknown";
+  const loggedIn = status?.loggedIn;
+  if (exit.exitCode === 0 && loggedIn === true) {
+    const at = status?.loginExpiresAt;
+    const endsAt = typeof at === "string" ? Date.parse(at) : NaN;
+    return {
+      state: "signed_in",
+      endsAt: Number.isFinite(endsAt) ? endsAt : null,
+    };
+  }
+  if (exit.exitCode === 1 && loggedIn === false)
+    return { state: "signed_out", endsAt: null };
+  return NO_STATUS;
 }
 
 // Settles by timeoutMs. At the deadline the CLI is killed with SIGKILL (it
 // catches SIGTERM), and the output is not waited for: a child of the CLI can
 // hold it open.
-export async function runClaudeAuthStatus(
+export async function readClaudeAuthStatus(
   env: Env,
   executable = CLAUDE_NATIVE_BIN,
   timeoutMs = AUTH_STATUS_TIMEOUT_MS,
-): Promise<ClaudeSignInState> {
+): Promise<ClaudeAuthStatus> {
   const child = Bun.spawn([executable, "auth", "status"], {
     cwd: homedir(),
     env: Object.fromEntries(
@@ -335,7 +382,7 @@ export async function runClaudeAuthStatus(
     if (done === null) {
       child.kill("SIGKILL");
       reader.cancel().catch(() => {});
-      return "unknown";
+      return NO_STATUS;
     }
     return authStatusFromCli(
       {
@@ -347,6 +394,14 @@ export async function runClaudeAuthStatus(
   } finally {
     clearTimeout(timer);
   }
+}
+
+export async function runClaudeAuthStatus(
+  env: Env,
+  executable?: string,
+  timeoutMs?: number,
+): Promise<ClaudeSignInState> {
+  return (await readClaudeAuthStatus(env, executable, timeoutMs)).state;
 }
 
 // Never rejects: a probe that fails, times out or prints something unexpected

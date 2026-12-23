@@ -6,6 +6,11 @@
 import { companionBuild, companionBuilder } from "./companion-build";
 import { reconcileUnknownEmailCards } from "./mail/unknown-email.ts";
 import { BACKUPS_OFFICE } from "./backup-space-page.ts";
+import { CLAUDE_SIGN_IN_OFFICE } from "./claude-sign-in-end.ts";
+import {
+  createOfficeClaudeSignInEnds,
+  type OfficeClaudeSignInEnds,
+} from "./office-claude-sign-in-ends.ts";
 import { unknownEmailCardKeyOf } from "./unknown-email-key.ts";
 import { join } from "path";
 import {
@@ -322,6 +327,9 @@ export let uiBuildTracker: UiBuildTracker | undefined;
 // starts empty each time.
 export let turnEndWatch: ReturnType<typeof createTurnEndWatch> | undefined;
 export let providerAccountManager: ProviderAccountManager;
+// The Inbox cards for the end of a Claude sign-in (task e37cfbbf);
+// startServer starts its checks.
+export let claudeSignInEnds: OfficeClaudeSignInEnds;
 // The app supervisor is injectable for one specific reason: systemd is
 // MACHINE-GLOBAL. Every other collaborator a test injects is about determinism
 // or cost; this one is about a test run being unable to write a unit file, stop
@@ -945,6 +953,10 @@ export function createManagers(
     ),
     backups: officePager(asks, BACKUPS_OFFICE, { ring: false }),
   };
+  claudeSignInEnds = createOfficeClaudeSignInEnds(providerAccountManager, {
+    soon: officePager(asks, CLAUDE_SIGN_IN_OFFICE, { ring: false }),
+    ended: officePager(asks, CLAUDE_SIGN_IN_OFFICE),
+  });
   // What both delivery channels send: the paged asks. A page is one; the
   // old pager store's pages become paged asks at boot (startServer).
   const pageItems = createPageItemSource({

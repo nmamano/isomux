@@ -16,9 +16,11 @@ import {
   isClaudeCodeAuthenticated,
   limitedClaudeFamilies,
   claudeFamilyModels,
+  readClaudeAuthStatus,
   runClaudeAuthStatus,
   type ClaudeSignInState,
 } from "./claude-install-check.ts";
+import { CLAUDE_SIGNED_IN } from "../test-support/claude-credentials.ts";
 import { FAMILY_TO_MODEL } from "../../shared/types.ts";
 import { CLAUDE_PROVIDER_KEY_ENV } from "./claude/engine-env.ts";
 
@@ -196,10 +198,10 @@ describe("Claude sign-in state", () => {
     expect(p.calls).toHaveLength(0);
   });
 
-  it("does not ask the CLI when the credentials file exists", async () => {
+  it("does not ask the CLI when the credentials file has a sign-in", async () => {
     const p = probe(["signed_out"]);
     const dir = tempDir();
-    writeFileSync(join(dir, ".credentials.json"), "{}");
+    writeFileSync(join(dir, ".credentials.json"), CLAUDE_SIGNED_IN);
     expect(await claudeSignInState({ CLAUDE_CONFIG_DIR: dir }, p.deps)).toBe(
       "signed_in",
     );
@@ -293,6 +295,33 @@ describe("claude auth status result", () => {
     ];
     for (const [body, expected] of cases)
       expect(await runClaudeAuthStatus({}, fakeCli(body))).toBe(expected);
+  });
+
+  // Task e37cfbbf: the date of the quiet card on macOS.
+  it("gives the end date of the sign-in beside its state, and null for none", async () => {
+    const at = "2027-01-19T22:43:00.000Z";
+    const answer = (body: object, exit: number) =>
+      readClaudeAuthStatus(
+        {},
+        fakeCli(`echo '${JSON.stringify(body)}'; exit ${exit}`),
+      );
+    expect(await answer({ loggedIn: true, loginExpiresAt: at }, 0)).toEqual({
+      state: "signed_in",
+      endsAt: Date.parse(at),
+    });
+    for (const body of [
+      { loggedIn: true },
+      { loggedIn: true, loginExpiresAt: null },
+      { loggedIn: true, loginExpiresAt: "soon" },
+    ])
+      expect(await answer(body, 0)).toEqual({
+        state: "signed_in",
+        endsAt: null,
+      });
+    expect(await answer({ loggedIn: false, loginExpiresAt: null }, 1)).toEqual({
+      state: "signed_out",
+      endsAt: null,
+    });
   });
 
   // The probe must settle by its deadline whatever the CLI does, or every
@@ -482,5 +511,33 @@ describe("claudeProviderId", () => {
         ANTHROPIC_BASE_URL: "https://user:pw-canary@proxy.example:8443/x",
       }),
     ).toBe("proxy.example");
+  });
+});
+
+// Task e37cfbbf: after the end of a sign-in, or a refused renewal, Claude
+// keeps the file and empties its tokens.
+describe("isClaudeCodeAuthenticated by the credentials file", () => {
+  it("needs a token in the file; a file it cannot parse counts as a sign-in", () => {
+    const dir = tempDir();
+    const signedIn = (text: string) => {
+      writeFileSync(join(dir, ".credentials.json"), text);
+      return isClaudeCodeAuthenticated({ CLAUDE_CONFIG_DIR: dir });
+    };
+    const oauth = (claudeAiOauth: object) => JSON.stringify({ claudeAiOauth });
+    expect({
+      live: signedIn(oauth({ accessToken: "a", refreshToken: "r" })),
+      ended: signedIn(
+        oauth({ accessToken: "", refreshToken: "", loginEnded: "time_limit" }),
+      ),
+      refused: signedIn(oauth({ accessToken: "", refreshToken: "" })),
+      mcpOnly: signedIn(JSON.stringify({ mcpOAuth: { s: {} } })),
+      notJson: signedIn('{"claudeAiOauth":{"acc'),
+    }).toEqual({
+      live: true,
+      ended: false,
+      refused: false,
+      mcpOnly: false,
+      notJson: true,
+    });
   });
 });

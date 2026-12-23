@@ -1,5 +1,6 @@
 import { afterEach, expect, it } from "bun:test";
 import { startTestServer, type TestServer } from "./harness.ts";
+import { CLAUDE_SIGNED_IN } from "./claude-credentials.ts";
 import { FakeBackend } from "./fake-backend.ts";
 import { getUserByName } from "../users.ts";
 import type { ServerMessage } from "../../shared/types.ts";
@@ -59,7 +60,7 @@ it("pushes a full fresh snapshot before auth guidance without rereading Codex", 
   // gets the plain sign-in notice and no account recheck.
   const claudeDir = join(STATE_ROOT, `stored-claude-${crypto.randomUUID()}`);
   mkdirSync(claudeDir, { recursive: true });
-  writeFileSync(join(claudeDir, ".credentials.json"), "{}");
+  writeFileSync(join(claudeDir, ".credentials.json"), CLAUDE_SIGNED_IN);
   setTestManagedOfficeEnv({ CLAUDE_CONFIG_DIR: claudeDir });
   const owner = await server.seedOwner("Owner");
   const uid = getUserByName("Owner")!.id;

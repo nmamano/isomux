@@ -30,6 +30,7 @@ import {
 import { CodexAccountClient } from "./backends/codex/account.ts";
 import { ClaudeAccountClient } from "./backends/claude/account.ts";
 import {
+  claudeEnvSignedIn,
   cloudFlag,
   isClaudeCloudSelected,
 } from "./backends/claude-install-check.ts";
@@ -68,6 +69,12 @@ import { providerFallback } from "./provider-fallback.ts";
 import { memberUsageCap } from "./member-usage-cap.ts";
 import { clearClaudeConnectors } from "./claude-connectors.ts";
 import { officeAgentHost } from "./agent-host.ts";
+import type {
+  ClaudeSignIn,
+  ClaudeSignInEnd,
+  ClaudeSignInEnds,
+  ListedClaudeSignIn,
+} from "./claude-sign-in-end.ts";
 
 // Never an entry's credential, nor a parser's message.
 const INVALID_CLOUD_ENTRY =
@@ -83,6 +90,7 @@ const LOGIN_TIMEOUT_MS = 10 * 60_000;
 // Five isolated probes per provider on 2026-09-16 took 648-2,609 ms for Codex
 // and 1,007-1,295 ms for Claude. This is about 5.7x the slowest healthy probe.
 const ACCOUNT_STATUS_TIMEOUT_MS = 15_000;
+const ACCOUNT_BEFORE_TIMEOUT_MS = 1_000;
 
 type ScheduleAccountStatusTimeout = (onTimeout: () => void) => () => void;
 const PROBE_TIMED_OUT = Symbol("probeTimedOut");
@@ -164,6 +172,9 @@ type LoginState =
     };
 type Active = {
   userId: string;
+  // What the account was when the sign-in started, and still is until it
+  // completes: Claude keeps the old sign-in while a new one waits.
+  before: Pick<ProviderAccountWire, "accountStatus" | "accountLabel">;
   holderName: string;
   startedAt: number;
   target: Target;
@@ -191,6 +202,14 @@ export class ProviderAccountManager {
   // Told when a Claude API key of the Model providers page is saved or
   // removed (task 2abdc171): the office points it at envChanged.
   onApiKeyChanged: (change: SecretSetChange) => void = () => {};
+
+  // The end of the Claude sign-ins (server/claude-sign-in-end.ts); the office
+  // sets it. changed() is awaited after a completed sign-in and a sign-out,
+  // before the accounts are published.
+  signInEnds: Pick<ClaudeSignInEnds, "changed" | "endOf"> = {
+    changed: async () => {},
+    endOf: () => null,
+  };
 
   constructor(
     private readonly emit: (
@@ -313,6 +332,66 @@ export class ProviderAccountManager {
       scope: "personal",
       dir: effectiveDir,
     };
+  }
+
+  // The office's Claude sign-in and each member's own, for the end monitor.
+  claudeSignIns(): ListedClaudeSignIn[] {
+    const users = this.users();
+    // Any member resolves the office's.
+    const office = users[0]
+      ? [this.listedClaudeSignIn(users[0].id, "office")]
+      : [];
+    return [
+      ...office,
+      ...users.map((user) => this.listedClaudeSignIn(user.id, "personal")),
+    ];
+  }
+
+  private listedClaudeSignIn(
+    userId: string,
+    accountScope: ProviderAccountScope,
+  ): ListedClaudeSignIn {
+    const office = accountScope === "office";
+    const scope: ClaudeSignIn["scope"] = office
+      ? { kind: "office" }
+      : { kind: "member", userId };
+    try {
+      const target = this.target(userId, "claude", accountScope);
+      const owner = office ? { office: true as const } : { userId };
+      const on =
+        (office ||
+          !target.autoPersonal ||
+          this.personalActive(userId, "claude") ||
+          // A first own sign-in, before it turns the scope on.
+          this.active.has(target.key)) &&
+        !claudeEnvSignedIn(target.env) &&
+        readProviderApiKey("claude", owner) === null &&
+        this.cloudEntry(owner) === null;
+      return on
+        ? { state: "on", scope, dir: target.dir, env: target.env }
+        : { state: "off", scope };
+    } catch {
+      return { state: "unresolved", scope };
+    }
+  }
+
+  // The email of one of those sign-ins, from the status read of the cards.
+  // Null when it has none, the read fails or a sign-in runs on the folder.
+  async claudeSignInEmail({ scope }: ClaudeSignIn): Promise<string | null> {
+    const office = scope.kind === "office";
+    const userId = office ? this.users()[0]?.id : scope.userId;
+    if (userId === undefined) return null;
+    try {
+      const target = this.target(
+        userId,
+        "claude",
+        office ? "office" : "personal",
+      );
+      if (this.active.has(target.key)) return null;
+      return (await this.probe(target)).accountLabel ?? null;
+    } catch {
+      return null;
+    }
   }
 
   // The directory whose claude.ai connectors a scope's Claude sign-in carries,
@@ -586,8 +665,39 @@ export class ProviderAccountManager {
   ): Promise<ProviderAccountWire[]> {
     return this.withCloud(
       userId,
-      this.withEffective(userId, await this.withApiKeySource(userId, wires)),
+      this.withSignInEnd(
+        userId,
+        this.withEffective(userId, await this.withApiKeySource(userId, wires)),
+      ),
     );
+  }
+
+  // signInEnd on the Claude wires: may_end on a connected account; expired on
+  // one that is not, with the last email as its label.
+  private withSignInEnd(
+    userId: string,
+    wires: ProviderAccountWire[],
+  ): ProviderAccountWire[] {
+    return wires.map((wire) => {
+      if (wire.provider !== "claude") return wire;
+      let end: ClaudeSignInEnd | null;
+      try {
+        end = this.signInEnds.endOf(
+          this.target(userId, "claude", wire.scope).dir,
+        );
+      } catch {
+        return wire;
+      }
+      if (end?.state === "may_end" && wire.accountStatus === "connected")
+        return { ...wire, signInEnd: end };
+      if (end?.state === "expired" && wire.accountStatus === "not_connected")
+        return {
+          ...wire,
+          signInEnd: { state: "expired" },
+          ...(end.email !== null ? { accountLabel: end.email } : {}),
+        };
+      return wire;
+    });
   }
 
   // The Claude wires' cloud and cloudVariable (task e1aabe70): the scope's
@@ -793,13 +903,72 @@ export class ProviderAccountManager {
     };
   }
 
+  // The last status read of a directory, by any reader.
+  private lastRead(
+    target: Target,
+  ): { checkedAt: number; wire: ProviderAccountWire } | undefined {
+    const prefix = `${target.key}:${target.scope}:`;
+    let last: { checkedAt: number; wire: ProviderAccountWire } | undefined;
+    for (const [key, cached] of this.statusCache)
+      if (
+        key.startsWith(prefix) &&
+        (!last || cached.checkedAt > last.checkedAt)
+      )
+        last = cached;
+    return last;
+  }
+
+  // The account a starting Claude sign-in stands over, when the last read of
+  // it is old or missing; null when that read will do, or this one gives no
+  // answer. start() has asked the same already, so it answers at once: a
+  // client that does not must not hold the sign-in up.
+  private async accountBefore(
+    target: Target,
+    client: AccountClient,
+  ): Promise<Active["before"] | null> {
+    if (target.provider !== "claude") return null;
+    const last = this.lastRead(target);
+    if (last && Date.now() - last.checkedAt < ACCOUNT_STATUS_TTL_MS)
+      return null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const now = await Promise.race([
+        client.read(),
+        new Promise<null>((resolvePromise) => {
+          timer = setTimeout(resolvePromise, ACCOUNT_BEFORE_TIMEOUT_MS, null);
+        }),
+      ]);
+      return (
+        now && {
+          accountStatus: now.connected ? "connected" : "not_connected",
+          accountLabel: now.label,
+        }
+      );
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // The last status read, whatever its age.
+  private lastStatus(target: Target): Active["before"] {
+    const last = this.lastRead(target);
+    return last?.wire.accountStatus === "connected"
+      ? {
+          accountStatus: "connected",
+          accountLabel: last.wire.accountLabel,
+        }
+      : { accountStatus: "not_connected" };
+  }
+
   // The holder's wire of a running sign-in, built from its phase.
   private activeWire(active: Active): ProviderAccountWire {
     const { target, state } = active;
     const wire: ProviderAccountWire = {
       provider: target.provider,
       scope: target.scope,
-      accountStatus: "not_connected",
+      ...active.before,
       loginStatus: "waiting_external",
       shared: target.shared,
       canBrowserLogin: true,
@@ -1068,6 +1237,11 @@ export class ProviderAccountManager {
       holderName:
         this.users().find((user) => user.id === userId)?.name ?? userId,
       startedAt: Date.now(),
+      // Codex replaces its sign-in: no old one stands behind a new one.
+      before:
+        provider === "claude"
+          ? this.lastStatus(target)
+          : { accountStatus: "not_connected" },
       target,
       cacheKey: this.cacheKey(userId, target),
       state: {
@@ -1103,6 +1277,7 @@ export class ProviderAccountManager {
         await client.close();
         return cancelled();
       }
+      const accountNow = this.accountBefore(target, client);
       // Widened annotation: TS narrows `"loginId" in start` on the raw union
       // to `unknown` for the member that lacks the field; both starts are
       // assignable to this shape, so the reads below stay string | undefined.
@@ -1110,6 +1285,7 @@ export class ProviderAccountManager {
         target.provider === "codex"
           ? await (client as CodexAccountClient).login(method)
           : await (client as ClaudeAccountClient).login();
+      reservation.before = (await accountNow) ?? reservation.before;
       if (this.active.get(key) !== reservation) {
         await client.close();
         return cancelled();
@@ -1119,6 +1295,7 @@ export class ProviderAccountManager {
         userId: reservation.userId,
         holderName: reservation.holderName,
         startedAt: reservation.startedAt,
+        before: reservation.before,
         target,
         cacheKey: reservation.cacheKey,
         state: {
@@ -1233,11 +1410,15 @@ export class ProviderAccountManager {
           await verifier.close();
         }
       }
-      // A cancel or a removed member's sign-out during the verify.
-      if (this.active.get(key) !== active) return;
       const providerSucceeded =
         active.target.provider === "claude" ||
         Boolean((done as { success?: boolean }).success);
+      if (active.target.provider === "claude" && account.connected)
+        await this.signInEnds.changed(active.target.dir, {
+          email: account.label ?? null,
+        });
+      // A cancel or a removed member's sign-out during the verify.
+      if (this.active.get(key) !== active) return;
       active.state = {
         client,
         phase: "ended",
@@ -1554,6 +1735,9 @@ export class ProviderAccountManager {
     } finally {
       await client?.close();
     }
+
+    // Before the scope goes off: the monitor reads only one that is on.
+    if (provider === "claude") await this.signInEnds.changed(target.dir);
 
     // A personal API key or cloud entry keeps the scope on (tasks
     // 2abdc171, b34bf45c, e1aabe70): the activation goes back to theirs.

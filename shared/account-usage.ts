@@ -74,7 +74,7 @@ export function accountUsageOrder(
 // under the name: its state, its section and its email line set the card's
 // height.
 export type AccountUsageRowShape = {
-  state: "usage" | "no_limit" | "signed_out" | "failed";
+  state: "usage" | "no_limit" | "signed_out" | "expired" | "failed";
   office: boolean;
   email: boolean;
 };

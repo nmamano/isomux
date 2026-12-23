@@ -423,3 +423,37 @@ it("gives a weekly window with no reset time its used share only", async () => {
   }).toEqual({ percents: 1, tick: false, overPace: false });
   view.unmount();
 });
+
+// Task e37cfbbf: a Claude sign-in that reached its time limit.
+it("marks an ended sign-in as expired, beside its last email, and holds its row's shape", async () => {
+  requests.length = 0;
+  listAnswer = {
+    rows: [
+      row("over", "expired"),
+      row("out", "signed_out"),
+      row("a", "usage", 20),
+    ],
+  };
+  const view = render(
+    onLanguage(null, createElement(AccountUsageCard, { viewer: OWNER_VIEWER })),
+  );
+  await act(async () => {});
+  // No read of its own: the list's answer is final.
+  expect(requests).toEqual([`GET ${LIST}`]);
+  expect(rowsOf(view).map((r) => r.id)).toEqual(["a", "over", "out"]);
+  const marks = [...view.container.querySelectorAll("[data-account-expired]")];
+  expect(marks).toHaveLength(1);
+  const over = rowEl(view, "over");
+  expect(over.contains(marks[0])).toBe(true);
+  const style = (marks[0] as HTMLElement).style;
+  expect(style.color).toBe("var(--red-text)");
+  expect(Number(style.fontWeight)).toBeGreaterThanOrEqual(600);
+  expect(over.textContent).toContain("over@example.test");
+  // The state line, not a bar at 0%.
+  expect(over.textContent).not.toContain("%");
+  expect(over.getAttribute("role")).toBeNull();
+  expect(getAccountUsageLayout().map((shape) => shape.state)).toContain(
+    "expired",
+  );
+  view.unmount();
+});

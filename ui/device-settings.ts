@@ -557,6 +557,7 @@ const ACCOUNT_USAGE_STATES: readonly unknown[] = [
   "usage",
   "no_limit",
   "signed_out",
+  "expired",
   "failed",
 ];
 
@@ -1084,17 +1085,23 @@ export function setTelegramLayout(layout: TelegramLayout): void {
 }
 
 // Integrations → Model providers: the row each Codex and Claude sign-in
-// card drew under its status (a Sign out row, a Sign in row, or none), on
-// the office card and on the viewer's own.
+// card drew under its status (a Sign out row, that row with the end date of
+// the sign-in and Sign in again, a Sign in row, or none), on the office card
+// and on the viewer's own.
 const KEY_PROVIDER_LAYOUT = "isomux-provider-layout";
 
-export type ProviderRow = "signOut" | "signIn" | "none";
+export type ProviderRow = "signOut" | "renew" | "signIn" | "none";
 export type ProviderLayout = {
   office: { codex: ProviderRow; claude: ProviderRow };
   personal: { codex: ProviderRow; claude: ProviderRow };
 };
 
-const PROVIDER_ROWS: readonly unknown[] = ["signOut", "signIn", "none"];
+const PROVIDER_ROWS: readonly unknown[] = [
+  "signOut",
+  "renew",
+  "signIn",
+  "none",
+];
 
 const providerRows = (
   raw: unknown,
@@ -1113,7 +1120,8 @@ export function drawnProviderRow(
   account: ProviderAccountWire,
 ): ProviderRow | null {
   if (account.login || account.loginQueue) return null;
-  if (account.accountStatus === "connected") return "signOut";
+  if (account.accountStatus === "connected")
+    return account.signInEnd?.state === "may_end" ? "renew" : "signOut";
   return account.canBrowserLogin ? "signIn" : "none";
 }
 

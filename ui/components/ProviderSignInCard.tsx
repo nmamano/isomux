@@ -22,6 +22,7 @@ import { useI18n, type UiTranslator } from "../i18n.tsx";
 import { useDispatch } from "../store.tsx";
 import { useCan } from "../hooks/useCan.ts";
 import type { Translator } from "../../shared/i18n/translate.ts";
+import { formatDateTime } from "../../shared/i18n/time.ts";
 import { ProviderMark } from "./ProviderMark.tsx";
 import { Reserved } from "./Reserved.tsx";
 import { HelpTip } from "../integrations/kit.tsx";
@@ -33,6 +34,8 @@ import {
   setProviderLayout,
   type ProviderRow,
 } from "../device-settings.ts";
+
+const ANY_DATE = Date.UTC(2026, 11, 28);
 
 // Not a component (it labels a button inside one), so it takes the translator
 // rather than reaching for the hook.
@@ -240,7 +243,12 @@ function ProviderScopeConnection({
   // A second click in the same tick still sees the old state: the ref
   // holds a running test back.
   const testing = useRef(false);
-  const connected = account?.accountStatus === "connected";
+  // A sign-in over a connected account waits: the account still works, and
+  // the card draws the sign-in.
+  const connected =
+    account?.accountStatus === "connected" &&
+    account.loginStatus !== "waiting_external";
+  const end = account?.signInEnd;
   // The member's own sign-in in progress; another member's shows as a queue.
   const login = account?.loginQueue ? undefined : account?.login;
   const authUrl = login?.phase === "waiting" ? login.authUrl : null;
@@ -257,8 +265,10 @@ function ProviderScopeConnection({
   const actionFailure = failure && !signInFailure ? failure : null;
   // A sign-in that went through retires the failure of an earlier attempt,
   // or of a request that answered after the success: it must not come back
-  // after a later sign-out.
-  if (signInFailure && connected) setRequest(null);
+  // after a later sign-out. A Sign in again that could not start keeps its
+  // reason on the account that still works.
+  if (signInFailure && connected && account.loginStatus === "succeeded")
+    setRequest(null);
   const title = provider === "codex" ? "Codex" : "Claude";
   const queueMessage = account?.loginQueue
     ? sharedLoginQueueMessage(i18n, title, account.loginQueue)
@@ -431,6 +441,20 @@ function ProviderScopeConnection({
             (account.apiKey || (scope === "personal" && apiKeySource))
           ? "apiKey"
           : account.accountStatus;
+  const mark = (chunk: ReactNode) => (
+    <strong
+      data-sign-in-expired
+      style={{ color: "var(--red-text)", fontWeight: 700 }}
+    >
+      {chunk}
+    </strong>
+  );
+  const expiredStatus = account?.accountLabel
+    ? rich("settings.signIn.expiredWas", {
+        mark,
+        account: <Data>{account.accountLabel}</Data>,
+      })
+    : mark(t("settings.signIn.expired"));
   const status =
     statusState === "checking"
       ? t("settings.signIn.checking")
@@ -452,11 +476,15 @@ function ProviderScopeConnection({
                       ? "settings.signIn.cloudVertex"
                       : "settings.signIn.cloudBedrock",
                   )
-                : t("settings.signIn.notConnected");
+                : end?.state === "expired"
+                  ? expiredStatus
+                  : t("settings.signIn.notConnected");
   const statusTitle =
     statusState === "connected" && account?.accountLabel
       ? t("settings.signIn.connectedAs", { account: account.accountLabel })
-      : undefined;
+      : status === expiredStatus
+        ? account?.accountLabel
+        : undefined;
   const signOutWarningId = useId();
   const signOutWarning = account?.externalCli
     ? t("settings.signIn.externalWarning", { provider: title })
@@ -466,7 +494,8 @@ function ProviderScopeConnection({
 
   // `live` false: a held button, with nothing to act on. `locked`: the viewer
   // may not sign in here; the page draws it disabled, so it keeps its place.
-  const signInButton = (live: boolean, locked = false) => (
+  // `again`: on a connected account, beside Sign out.
+  const signInButton = (live: boolean, locked = false, again = false) => (
     <button
       data-start-provider-login={live && !locked ? "" : undefined}
       style={{ ...dialogSaveBtn, flexShrink: 0 }}
@@ -481,9 +510,21 @@ function ProviderScopeConnection({
         ? t("settings.signIn.signingIn")
         : running === "signOut"
           ? t("settings.signIn.signingOut")
-          : t("settings.signIn.signIn")}
+          : again
+            ? t("settings.signIn.signInAgain")
+            : t("settings.signIn.signIn")}
     </button>
   );
+  const mayEnd = connected && end?.state === "may_end";
+  const mayEndText = (at: number) =>
+    t("settings.signIn.mayEnd", {
+      date: formatDateTime(i18n.language, at, "monthDay"),
+    });
+  const mayEndLine = mayEnd ? (
+    <p data-sign-in-may-end style={{ ...hint, margin: "8px 0 0" }}>
+      {mayEndText(end.at)}
+    </p>
+  ) : null;
   const signInHint =
     provider === "codex"
       ? t("settings.signIn.codexHint")
@@ -624,7 +665,7 @@ function ProviderScopeConnection({
         </p>
       )}
       {/* A refused code's reason can also arrive on the account. */}
-      {signInFailure && !connected && signInFailure !== account?.error && (
+      {signInFailure && signInFailure !== account?.error && (
         <p role="alert" style={{ color: "var(--red-text)", fontSize: 12 }}>
           {signInFailure}
         </p>
@@ -749,7 +790,9 @@ function ProviderScopeConnection({
     const row: ProviderRow = checking
       ? heldRow
       : connected
-        ? "signOut"
+        ? mayEnd
+          ? "renew"
+          : "signOut"
         : account?.canBrowserLogin &&
             !login &&
             !account.loginQueue &&
@@ -759,8 +802,9 @@ function ProviderScopeConnection({
     const buttons = (live: boolean) => (
       <>
         {row === "signIn" && signInButton(live, !checking && !canAct)}
-        {row === "signOut" && signOutButton(live)}
-        {row === "signOut" && testButton(live)}
+        {row === "renew" && signInButton(live, !checking && !canAct, true)}
+        {(row === "signOut" || row === "renew") && signOutButton(live)}
+        {(row === "signOut" || row === "renew") && testButton(live)}
         {/* A cloud owns the route: no API key to set beside it. */}
         {!account?.cloud && apiKey.button(live)}
         {provider === "claude" && cloud.buttons(live)}
@@ -772,6 +816,13 @@ function ProviderScopeConnection({
     // keep their space, so nothing under them moves.
     const body = (
       <>
+        {/* A held row holds the line with any date, so it wraps the same. */}
+        {mayEndLine ??
+          (row === "renew" && (
+            <p style={{ ...hint, margin: "8px 0 0", visibility: "hidden" }}>
+              {mayEndText(ANY_DATE)}
+            </p>
+          ))}
         <div data-provider-actions="" style={actionsStyle}>
           <div
             inert={confirming}
@@ -869,6 +920,7 @@ function ProviderScopeConnection({
       >
         <strong>{t("settings.signIn.status")}</strong> {status}
       </p>
+      {mayEndLine}
       {notes}
 
       {!canAct
@@ -884,7 +936,7 @@ function ProviderScopeConnection({
           ? ownLogin
           : !account?.loginQueue &&
             account?.canBrowserLogin &&
-            account.accountStatus !== "connected" && (
+            !connected && (
               <div style={signInRowStyle}>
                 {signInButton(true)}
                 <p style={{ ...hint, margin: 0, flex: 1, minWidth: 180 }}>
@@ -895,6 +947,10 @@ function ProviderScopeConnection({
       {loginSteps}
       {connected && (
         <div style={connectedRowStyle}>
+          {canAct &&
+            !confirmingSignOut &&
+            mayEnd &&
+            signInButton(true, false, true)}
           {canAct &&
             (confirmingSignOut ? confirmSignOut() : signOutButton(true))}
         </div>

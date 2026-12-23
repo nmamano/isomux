@@ -36,13 +36,22 @@ export type EnvVariableSource =
 export type ClaudeEnvSource =
   EnvVariableSource | "member_provider_key" | "office_provider_key";
 
+// The end of a Claude sign-in (server/claude-sign-in-end.ts). may_end: the
+// date Claude recorded at the sign-in is near, and Isomux cannot see whether
+// it was extended since. expired: Claude said that it reached its time limit.
+export type ClaudeSignInEndWire =
+  { state: "may_end"; at: number } | { state: "expired" };
+
 export interface ProviderAccountWire {
   provider: ProviderAccountProvider;
   scope: ProviderAccountScope;
   accountStatus: ProviderAccountStatus;
   loginStatus: ProviderLoginStatus;
   login?: ProviderLoginWire;
+  // The account's email. With signInEnd "expired", the last one seen.
   accountLabel?: string;
+  // Claude only: may_end on a connected account, expired on one that is not.
+  signInEnd?: ClaudeSignInEndWire;
   // The viewer's Claude agents sign in with a model key from here:
   // ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN when it reaches the CLI
   // (behind a base URL). Absent: no key, or a sign-in wins.

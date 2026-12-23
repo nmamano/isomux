@@ -1324,7 +1324,10 @@ export type AccountUsageRowWire = {
   identity: string | null;
   // Usernames of the members whose agents run on it now.
   members: string[];
-  state: "loading" | "usage" | "no_limit" | "signed_out" | "failed";
+  // expired: a Claude sign-in that reached its time limit. accountLabel is
+  // the last email seen on it, and identity is null: the row never merges
+  // with a live one of the same account.
+  state: "loading" | "usage" | "no_limit" | "signed_out" | "expired" | "failed";
   plan: string | null;
   windows: SubscriptionWindowWire[];
   // Index into windows of the account-wide weekly window, or null.

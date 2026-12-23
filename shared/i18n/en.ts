@@ -837,6 +837,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "accountUsage.loading": "Reading accounts…",
   "accountUsage.noLimit": "No plan limit",
   "accountUsage.signedOut": "Signed out",
+  "accountUsage.expired": "Expired",
   "accountUsage.failed": "Usage could not be read.",
   "accountUsage.weekPassed": "{percent}% of the week passed",
   "accountUsage.pace": "<strong>{used}%</strong> · week {passed}%",
@@ -2038,6 +2039,9 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.signIn.connected": "Connected",
   "settings.signIn.unavailable": "Connection unavailable",
   "settings.signIn.notConnected": "Not connected",
+  "settings.signIn.expired": "Expired",
+  "settings.signIn.expiredWas": "<mark>Expired</mark> (was {account})",
+  "settings.signIn.mayEnd": "May end by {date}, unless Claude extended it.",
   "settings.signIn.apiKey": "Using an API key",
   "settings.signIn.apiKeyUse": "Use an API key",
   "settings.signIn.apiKeyLabel": "API key",
@@ -2112,6 +2116,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.signIn.cancelSignIn": "Cancel sign-in",
   "settings.signIn.signingIn": "Signing in…",
   "settings.signIn.signIn": "Sign in",
+  "settings.signIn.signInAgain": "Sign in again",
   "settings.signIn.codexHint":
     "Signing in gives you a one-time code to enter on OpenAI's page. The page opens in a new tab; you can also open it on any other device.",
   "settings.signIn.claudeHint":

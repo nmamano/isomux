@@ -146,7 +146,10 @@ function recordingFs(): AgentFs {
     },
     readBytes: (path, max) => {
       fsCalls.push({ op: "readBytes", path });
-      return localAgentFs.readBytes(path, max);
+      const text = served.get(path);
+      return text === undefined
+        ? localAgentFs.readBytes(path, max)
+        : Promise.resolve(Buffer.from(text));
     },
     enter: (path) => {
       fsCalls.push({ op: "enter", path });
@@ -356,12 +359,27 @@ describe("reads of the member's files", () => {
     const credentials = join(iso.home, ".claude", ".credentials.json");
     expect(await isClaudeCodeAuthenticatedOnHost(env)).toBe(false);
     expect(await claudeSignInState(env)).toBe("signed_out");
+    // The file with its tokens empty, as Claude leaves it at the end of a
+    // sign-in (task e37cfbbf), then with a sign-in. The office's fs has
+    // neither.
     present.add(credentials);
+    const file = (token: string) =>
+      JSON.stringify({
+        claudeAiOauth: { accessToken: token, refreshToken: token },
+      });
+    served.set(credentials, file(""));
+    expect(await isClaudeCodeAuthenticatedOnHost(env)).toBe(false);
+    expect(await claudeSignInState(env)).toBe("signed_out");
+    served.set(credentials, file("t"));
     expect(await isClaudeCodeAuthenticatedOnHost(env)).toBe(true);
     expect(await claudeSignInState(env)).toBe("signed_in");
+    // The size of the file is the member's to choose: a read with a bound.
+    expect(
+      fsCalls.filter((c) => c.path === credentials).map((c) => c.op),
+    ).not.toContain("readText");
 
     expect(fsCalls.filter((c) => c.op === "exists").map((c) => c.path)).toEqual(
-      expect.arrayContaining([transcript, auth, credentials]),
+      expect.arrayContaining([transcript, auth]),
     );
   });
 

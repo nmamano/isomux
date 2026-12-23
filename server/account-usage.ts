@@ -227,6 +227,10 @@ export interface AccountUsageServiceDeps {
   // Each live agent's usage key and manager, for "members on it now".
   liveAgents(): Array<{ key: string | null; userId: string | null }>;
   username(userId: string): string | null;
+  // The ended Claude sign-in this source's env signs in from, with its last
+  // email, or null: a source whose env carries its own token is none. It
+  // wins over an older answer in the reader's slot.
+  expired?: (source: AccountUsageSource) => { email: string | null } | null;
   newId?: () => string;
   now?: () => number;
 }
@@ -313,6 +317,13 @@ export function createAccountUsageService(
     return out;
   }
 
+  // The row says all it has to say with no reader process.
+  function needsNoRead(source: AccountUsageSource): boolean {
+    return (
+      noLimitFromEnv(source.provider, source.env) || !!deps.expired?.(source)
+    );
+  }
+
   function rowOf(
     source: AccountUsageSource,
     answer: AccountUsageAnswer | null,
@@ -330,6 +341,18 @@ export function createAccountUsageService(
         accountLabel: null,
         identity: null,
         state: "no_limit",
+        plan: null,
+        windows: [],
+        weeklyIndex: null,
+        observedAtMs: null,
+      };
+    const over = deps.expired?.(source);
+    if (over)
+      return {
+        ...base,
+        accountLabel: over.email,
+        identity: null,
+        state: "expired",
         plan: null,
         windows: [],
         weeklyIndex: null,
@@ -448,7 +471,7 @@ export function createAccountUsageService(
       // member's account, and keeps every slot above.
       const shown = sources.filter((source) => visible(source, viewer));
       for (const source of shown) {
-        if (noLimitFromEnv(source.provider, source.env)) continue;
+        if (needsNoRead(source)) continue;
         // The read lands in the reader's slot; the card asks for the row.
         void deps.reader
           .readAccount(targetOf(source), { refresh })
@@ -471,7 +494,7 @@ export function createAccountUsageService(
       const key = keyOfId.get(rowId);
       const source = key === undefined ? undefined : listed.get(key);
       if (!source || !visible(source, viewer)) return null;
-      const answer = noLimitFromEnv(source.provider, source.env)
+      const answer = needsNoRead(source)
         ? null
         : await deps.reader.readAccount(targetOf(source));
       // The account may have left the list during the read.

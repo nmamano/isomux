@@ -698,6 +698,7 @@ import {
   githubSync,
   uiBuildTracker,
   providerAccountManager,
+  claudeSignInEnds,
   appSupervisor,
   extensionService,
   extensionSessions,
@@ -6108,6 +6109,7 @@ function buildExecutorDeps(
       }),
     liveAgents: () => agentManager.agentUsageAccounts(),
     username: (userId) => getUserById(userId)?.name ?? null,
+    expired: (source) => claudeSignInEnds.expired(source),
   });
   register(accountUsageHandlers({ service: () => accountUsage }));
   register(
@@ -6932,6 +6934,7 @@ function runBackgroundBoot(
     pagerDelivery.start();
     webPushDelivery.start();
     githubSync.start();
+    claudeSignInEnds.start();
   }
 
   // OAuth MCP servers: a refresh pass now (the access tokens are in memory
@@ -7192,6 +7195,7 @@ async function stopServer(server: Server<WsData>): Promise<void> {
   officeExportJobs?.stop();
   if (mcpOAuthTimer) clearInterval(mcpOAuthTimer);
   mcpOAuthTimer = null;
+  claudeSignInEnds?.stop();
   officeLoginSync()?.close();
   await server.stop(true);
   // Editor file-watches are keyed by connectionId in editorWatchers; the WS

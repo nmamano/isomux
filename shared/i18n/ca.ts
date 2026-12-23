@@ -836,6 +836,7 @@ Coses que pots fer per ell:
   "accountUsage.loading": "Llegint els comptes…",
   "accountUsage.noLimit": "Sense límit de pla",
   "accountUsage.signedOut": "Sessió tancada",
+  "accountUsage.expired": "Caducada",
   "accountUsage.failed": "No s'ha pogut llegir l'ús.",
   "accountUsage.weekPassed": "Ha passat el {percent} % de la setmana",
   "accountUsage.pace": "<strong>{used} %</strong> · setmana {passed} %",
@@ -2105,6 +2106,10 @@ Coses que pots fer per ell:
   "settings.signIn.connected": "Connectat",
   "settings.signIn.unavailable": "Connexió no disponible",
   "settings.signIn.notConnected": "Sense connectar",
+  "settings.signIn.expired": "Caducada",
+  "settings.signIn.expiredWas": "<mark>Caducada</mark> (era {account})",
+  "settings.signIn.mayEnd":
+    "Pot caducar el {date} o abans, tret que Claude l'hagi ampliat.",
   "settings.signIn.apiKey": "S'utilitza una clau d'API",
   "settings.signIn.apiKeyUse": "Fer servir una clau d'API",
   "settings.signIn.apiKeyLabel": "Clau d'API",
@@ -2184,6 +2189,7 @@ Coses que pots fer per ell:
   "settings.signIn.cancelSignIn": "Cancel·la l'inici de sessió",
   "settings.signIn.signingIn": "Iniciant la sessió…",
   "settings.signIn.signIn": "Inicia la sessió",
+  "settings.signIn.signInAgain": "Torna a iniciar la sessió",
   "settings.signIn.codexHint":
     "En iniciar la sessió et donem un codi d'un sol ús per escriure'l a la pàgina d'OpenAI. La pàgina s'obre en una pestanya nova; també la pots obrir en qualsevol altre dispositiu.",
   "settings.signIn.claudeHint":

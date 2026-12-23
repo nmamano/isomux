@@ -381,13 +381,20 @@ function AccountRow({
   const overPace = !held && used !== null && passed !== null && used > passed;
   const text = (line: string) => (held || loading ? BLANK : line);
   const stateLine =
-    row.state === "no_limit"
-      ? t("accountUsage.noLimit")
-      : row.state === "signed_out"
-        ? t("accountUsage.signedOut")
-        : row.state === "failed"
-          ? t("accountUsage.failed")
-          : null;
+    row.state === "no_limit" ? (
+      t("accountUsage.noLimit")
+    ) : row.state === "expired" ? (
+      <strong
+        data-account-expired
+        style={{ color: "var(--red-text)", fontWeight: 700 }}
+      >
+        {t("accountUsage.expired")}
+      </strong>
+    ) : row.state === "signed_out" ? (
+      t("accountUsage.signedOut")
+    ) : row.state === "failed" ? (
+      t("accountUsage.failed")
+    ) : null;
   // A row with no reading has no details.
   const canOpen = !held && row.state === "usage";
   const toggle = () => {

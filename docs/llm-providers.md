@@ -10,6 +10,8 @@ The office owner can set up office-wide connections for each LLM provider; invit
 
 Sign in to a provider on the `Integrations` page, `Model providers` tab: under `Office-wide` for every agent in the office (owners only), or under `Personal` for the agents you spawn. Claude and Codex support browser sign-in in either scope. Isomux creates a separate personal provider home when needed.
 
+Claude records an end date for some sign-ins. From 3 days before that date, an Inbox card says that the sign-in may end. When it has ended, Isomux pages the office owners, or the member whose own sign-in it was (not on macOS when the sign-in is in the Keychain).
+
 For CLI sign-in, the personal provider directory takes precedence. A member's own Claude sign-in, API key or cloud wins over the office's. A Bedrock or Vertex route set in the environment Isomux starts with applies to every agent that has no cloud of its own, also over a personal sign-in.
 
 To run Claude or Codex agents on an API key, select `Use an API key` under the provider on the `Model providers` tab, `Personal` or `Office-wide`. A personal key applies to the agents you spawn; the office-wide key applies to agents of members who have no personal sign-in or key for that provider.

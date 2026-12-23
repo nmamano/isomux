@@ -225,6 +225,15 @@ function claudeIdentity(accountInfo: unknown): string | null {
     : null;
 }
 
+// Claude answers "no plan limit" for a folder with no sign-in too.
+function claudeSignedOut(accountInfo: unknown): boolean {
+  const value = (accountInfo ?? {}) as Record<string, unknown>;
+  return (
+    value.tokenSource === "none" &&
+    (!value.apiProvider || value.apiProvider === "firstParty")
+  );
+}
+
 // The Claude /usage answer and accountInfo answer -> the probe result.
 export function claudeAccountProbeResult(
   usage: unknown,
@@ -238,7 +247,13 @@ export function claudeAccountProbeResult(
     (usage as { rate_limits_available?: unknown }).rate_limits_available ===
       false
   )
-    return { weekly, reading: { kind: "no_limit" }, identity };
+    return {
+      weekly,
+      reading: {
+        kind: claudeSignedOut(accountInfo) ? "signed_out" : "no_limit",
+      },
+      identity,
+    };
   const normalized = normalizeClaudeSubscriptionUsage(usage);
   return {
     weekly,

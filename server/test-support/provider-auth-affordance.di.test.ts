@@ -1,5 +1,6 @@
 import { claudeProjectDir } from "../cwd-utils.ts";
 import { getSessionClaudeConfigDir } from "../persistence.ts";
+import { CLAUDE_SIGNED_IN } from "./claude-credentials.ts";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -52,7 +53,7 @@ afterEach(() => {
 function storeClaudeCredentials(): void {
   const dir = join(STATE_ROOT, `stored-claude-${crypto.randomUUID()}`);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, ".credentials.json"), "{}");
+  writeFileSync(join(dir, ".credentials.json"), CLAUDE_SIGNED_IN);
   setTestManagedOfficeEnv({ CLAUDE_CONFIG_DIR: dir });
 }
 
@@ -472,7 +473,7 @@ describe("provider auth affordances", () => {
   it("keeps an auth-flavored topic when Claude is signed in", async () => {
     const claudeDir = join(STATE_ROOT, "signed-in-claude");
     mkdirSync(claudeDir, { recursive: true });
-    writeFileSync(join(claudeDir, ".credentials.json"), "{}");
+    writeFileSync(join(claudeDir, ".credentials.json"), CLAUDE_SIGNED_IN);
     setTestManagedOfficeEnv({ CLAUDE_CONFIG_DIR: claudeDir });
     const label = "OAuth authentication flow design";
     const fake = new FakeBackend({
@@ -1635,7 +1636,7 @@ describe("Claude auth-error status checks", () => {
     it(`ignores credential-file presence and requests a fresh ${scope} Claude read once`, async () => {
       const dir = join(STATE_ROOT, `present-invalid-${scope}`);
       mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, ".credentials.json"), "{}");
+      writeFileSync(join(dir, ".credentials.json"), CLAUDE_SIGNED_IN);
       setTestManagedOfficeEnv({ CLAUDE_CONFIG_DIR: dir });
       let calls = 0;
       const { mgr, agentId } = await harness({
@@ -1901,7 +1902,7 @@ describe("Claude auth-error status checks", () => {
       activatePersonalProvider(userId, "claude");
       // A real sign-in leaves credentials in the personal home.
       mkdirSync(personalDir, { recursive: true });
-      writeFileSync(join(personalDir, ".credentials.json"), "{}");
+      writeFileSync(join(personalDir, ".credentials.json"), CLAUDE_SIGNED_IN);
       const pinned = english.t("systemEntries.claudeAuth.pinned");
       const guidanceEvent = events.waitFor(
         (event) => event.entry.content === pinned,

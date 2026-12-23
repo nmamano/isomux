@@ -840,6 +840,7 @@ Cosas que puedes hacer por él:
   "accountUsage.loading": "Leyendo las cuentas…",
   "accountUsage.noLimit": "Sin límite de plan",
   "accountUsage.signedOut": "Sesión cerrada",
+  "accountUsage.expired": "Caducada",
   "accountUsage.failed": "No se pudo leer el uso.",
   "accountUsage.weekPassed": "Ha pasado el {percent} % de la semana",
   "accountUsage.pace": "<strong>{used} %</strong> · semana {passed} %",
@@ -2098,6 +2099,10 @@ Cosas que puedes hacer por él:
   "settings.signIn.connected": "Conectado",
   "settings.signIn.unavailable": "Conexión no disponible",
   "settings.signIn.notConnected": "Sin conectar",
+  "settings.signIn.expired": "Caducada",
+  "settings.signIn.expiredWas": "<mark>Caducada</mark> (era {account})",
+  "settings.signIn.mayEnd":
+    "Puede caducar el {date} o antes, salvo que Claude la haya ampliado.",
   "settings.signIn.apiKey": "Se usa una clave de API",
   "settings.signIn.apiKeyUse": "Usar una clave de API",
   "settings.signIn.apiKeyLabel": "Clave de API",
@@ -2184,6 +2189,7 @@ Cosas que puedes hacer por él:
   "settings.signIn.cancelSignIn": "Cancelar el inicio de sesión",
   "settings.signIn.signingIn": "Iniciando sesión…",
   "settings.signIn.signIn": "Iniciar sesión",
+  "settings.signIn.signInAgain": "Volver a iniciar sesión",
   "settings.signIn.codexHint":
     "Al iniciar sesión te damos un código de un solo uso para escribirlo en la página de OpenAI. La página se abre en una pestaña nueva; también la puedes abrir en cualquier otro dispositivo.",
   "settings.signIn.claudeHint":

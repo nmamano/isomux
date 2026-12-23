@@ -19,6 +19,7 @@ import {
   spyOn,
 } from "bun:test";
 import { recordGoneSender } from "./gone-sender.ts";
+import { CLAUDE_SIGNED_IN } from "./claude-credentials.ts";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { STATE_ROOT } from "../config.ts";
@@ -1521,7 +1522,10 @@ describe("the office's own sign-in", () => {
       });
       mkdirSync(officeDir("claude"), { recursive: true });
       if (signedIn)
-        writeFileSync(join(officeDir("claude"), ".credentials.json"), "{}");
+        writeFileSync(
+          join(officeDir("claude"), ".credentials.json"),
+          CLAUDE_SIGNED_IN,
+        );
       const h = makeHarness(makeOffice(), [], { realOffice: true });
       const info = await spawn(h);
       const reset = h.office.clock.now() + HOUR;
@@ -1557,7 +1561,10 @@ describe("the office's own sign-in", () => {
       CLAUDE_CONFIG_DIR: officeDir("claude"),
     });
     mkdirSync(officeDir("claude"), { recursive: true });
-    writeFileSync(join(officeDir("claude"), ".credentials.json"), "{}");
+    writeFileSync(
+      join(officeDir("claude"), ".credentials.json"),
+      CLAUDE_SIGNED_IN,
+    );
     saveProviderApiKey(
       "claude",
       { office: true },
@@ -2867,7 +2874,7 @@ describe("the topic and summary one-shots", () => {
     join(dir, engine === "claude" ? ".credentials.json" : "auth.json");
   function signedIn(engine: Engine, dir: string) {
     mkdirSync(dir, { recursive: true });
-    writeFileSync(credentials(engine, dir), "{}");
+    writeFileSync(credentials(engine, dir), CLAUDE_SIGNED_IN);
   }
 
   // Both of Alice's accounts signed in, with no API key from the box's own

@@ -351,12 +351,14 @@ function service(
   reader: AccountUsageServiceDeps["reader"],
   sources: () => AccountUsageSource[],
   liveAgents: AccountUsageServiceDeps["liveAgents"] = () => [],
+  expired?: AccountUsageServiceDeps["expired"],
 ) {
   let n = 0;
   return createAccountUsageService({
     reader,
     sources,
     liveAgents,
+    expired,
     username: (userId) => names[userId] ?? null,
     newId: () => `row-${++n}`,
     now: () => NOW,
@@ -492,6 +494,45 @@ describe("createAccountUsageService", () => {
     expect(cyRow!.windows[cyRow!.weeklyIndex!]).toMatchObject({
       usedPercent: 12,
     });
+  });
+
+  // Task e37cfbbf: the office's sign-in ended, and a member's own sign-in to
+  // the same account still works.
+  it("shows an ended sign-in as expired with its last email, over an older answer and apart from a live row of the same account", async () => {
+    const email = "office@example.test";
+    const f = fakeReader(
+      new Map([
+        [K.office, claudeUsage(email)],
+        [K.ana, claudeUsage(email)],
+      ]),
+    );
+    const s = service(
+      f.reader,
+      sources,
+      () => [],
+      (source) =>
+        source.key === K.office || source.key === K.ben ? { email } : null,
+    );
+    const rows = byOwner(s.list({ refresh: false, viewer: OWNER }).rows);
+    expect(rows.office).toMatchObject({
+      state: "expired",
+      accountLabel: email,
+      identity: null,
+      plan: null,
+      windows: [],
+      weeklyIndex: null,
+    });
+    expect(rows.ana?.state).toBe("usage");
+    // An API key in the env: the folder's sign-in is not what it uses.
+    expect(rows.ben?.state).toBe("no_limit");
+    expect(await s.row(rows.office!.id, OWNER)).toEqual(rows.office!);
+
+    // A member reads the state and not the office's email.
+    const member = byOwner(s.list({ refresh: false, viewer: ANA }).rows);
+    expect([member.office?.state, member.office?.accountLabel]).toEqual([
+      "expired",
+      null,
+    ]);
   });
 
   it("reads again with refresh, and forgets the ids and slots of accounts no longer listed", async () => {
