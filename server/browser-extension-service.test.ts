@@ -1,6 +1,6 @@
 import { test, expect, setSystemTime, spyOn } from "bun:test";
 import type { ServerWebSocket } from "bun";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -9,6 +9,7 @@ import {
   type ExtensionWsData,
 } from "./browser-extension-service";
 import { BrowserExtensionStore } from "./browser-extension-store";
+import { officeAuditStore } from "./audit-store";
 import { fields, type Fields } from "../shared/browser-extension-protocol";
 
 const origin = "chrome-extension://" + "a".repeat(32);
@@ -17,6 +18,8 @@ function openSocket(service: BrowserExtensionService, from = origin) {
   const messages: Fields[] = [];
   let closed = false;
   let code: number | undefined;
+  // A real socket keeps the code of its first close.
+  const codes: (number | undefined)[] = [];
   const ws = {
     data: { kind: "extension", origin: from } as ExtensionWsData,
     send: (value: string) => {
@@ -25,12 +28,19 @@ function openSocket(service: BrowserExtensionService, from = origin) {
     close: (closeCode?: number) => {
       closed = true;
       code = closeCode;
+      codes.push(closeCode);
       service.close(typed);
     },
   };
   const typed = ws as unknown as ServerWebSocket<ExtensionWsData>;
   service.open(typed);
-  return { ws: typed, messages, closed: () => closed, code: () => code };
+  return {
+    ws: typed,
+    messages,
+    closed: () => closed,
+    code: () => code,
+    codes,
+  };
 }
 const hello = (fields: Fields) =>
   JSON.stringify({ kind: "hello", version: 4, ...fields });
@@ -636,16 +646,28 @@ async function twoTabs(service: BrowserExtensionService, code: string) {
   expect(socket.closed()).toBe(false);
   return { socket, connection, send, frames, commandFor, tabs };
 }
-function serviceFixture(prefix: string) {
+function serviceFixture(
+  prefix: string,
+  access: Partial<
+    ConstructorParameters<typeof BrowserExtensionService>[1]
+  > = {},
+) {
   const dir = mkdtempSync(join(tmpdir(), prefix));
   const store = new BrowserExtensionStore(join(dir, "connections.json"));
   const service = new BrowserExtensionService(store, {
     memberExists: () => true,
     mayUse: () => true,
+    ...access,
   });
   return {
     store,
     service,
+    // The store's next writes fail until the returned function runs.
+    failWrites: () => {
+      const blocker = join(dir, "connections.json.tmp");
+      mkdirSync(blocker);
+      return () => rmSync(blocker, { recursive: true });
+    },
     done: () => {
       service.stop();
       rmSync(dir, { recursive: true, force: true });
@@ -1254,6 +1276,175 @@ test("a hello for a live credential replaces its connection, and the old ON offe
     expect(f.service.bridge.forCredentialHash(hash)).toBe(replacement);
     expect(again.closed()).toBe(false);
   } finally {
+    f.done();
+  }
+});
+
+// Task 3f42f02e: a Chrome that pairs again sends the credential it held.
+test("a hello that pairs again renews its browser, and the old credential's open socket ends as a loss", async () => {
+  const f = serviceFixture("browser-pair-again-");
+  const pairs = () =>
+    officeAuditStore()
+      .list({ actorId: "m" })
+      .items.filter((e) => e.operation === "browserExtension.pair");
+  try {
+    const pair = (name: string, fields: Fields = {}) => {
+      const socket = openSocket(f.service);
+      f.service.message(
+        socket.ws,
+        hello({ code: f.store.pair("m", name).code, ...fields }),
+      );
+      return {
+        ...socket,
+        credential: socket.messages.find((m) => m.kind === "paired")!
+          .credential as string,
+      };
+    };
+    const old = pair("Laptop");
+    const desk = pair("Desk");
+    const [row] = f.service.status("m").browsers;
+    const audited = pairs().length;
+    let again!: ReturnType<typeof pair>;
+    const lines = await logged(() => {
+      again = pair("Laptop", { previous: old.credential });
+    });
+    expect(again.messages.map((m) => m.kind).slice(0, 2)).toEqual([
+      "paired",
+      "ready",
+    ]);
+    expect(
+      f.service.status("m").browsers.map((b) => [b.id, b.name, b.online]),
+    ).toEqual([
+      [row.id, "Laptop", true],
+      [f.store.browsers("m")[1].id, "Desk", true],
+    ]);
+    // A refusal here could make the extension block the new pairing.
+    expect(old.codes[0]).toBe(1000);
+    expect(old.messages.some((m) => m.kind === "refused")).toBe(false);
+    expect(lines.filter((l) => l.reason === "connection_ended")).toMatchObject([
+      { cause: "replaced" },
+    ]);
+    expect([again.closed(), desk.closed()]).toEqual([false, false]);
+    expect(pairs()).toHaveLength(audited + 1);
+    expect(pairs().filter((e) => e.targets.includes(row.id))).toHaveLength(2);
+    // The old credential is no longer paired.
+    const ghost = openSocket(f.service);
+    f.service.message(ghost.ws, hello({ credential: old.credential }));
+    expect(ghost.messages.map((m) => m.kind)).toEqual(["refused"]);
+  } finally {
+    f.done();
+  }
+});
+
+// Task 3f42f02e: refused and 4003 stop the extension until the member pairs
+// again, so a fault of the office itself must not send them.
+test("an office fault after a good code or credential ends the socket with a code the extension recovers from", async () => {
+  let fault: "paired" | "agents" | undefined;
+  const fail = (at: typeof fault) => {
+    if (fault === at) throw new Error("office fault");
+  };
+  const f = serviceFixture("browser-hello-fault-", {
+    paired: () => fail("paired"),
+    memberName: () => "Member",
+    agentName: () => "Agent",
+    agents: () => {
+      fail("agents");
+      return [];
+    },
+  });
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const faulted = (at: typeof fault, fields: Fields) => {
+      fault = at;
+      warn.mockClear();
+      const socket = openSocket(f.service);
+      f.service.message(socket.ws, hello(fields));
+      fault = undefined;
+      expect([at, socket.codes[0]]).toEqual([at, 1008]);
+      expect(socket.messages.some((m) => m.kind === "refused")).toBe(false);
+      const warned = warn.mock.calls.map((call) => call.join(" "));
+      expect(warned).toHaveLength(1);
+      expect(warned[0]).toContain("hello_error");
+      expect(warned[0]).toContain("office fault");
+      return socket;
+    };
+    // The credential reaches the extension before anything that can fail, so
+    // each of them can connect with it afterwards.
+    for (const at of ["paired", "agents"] as const) {
+      const credential = faulted(at, {
+        code: f.store.pair("m").code,
+      }).messages.find((m) => m.kind === "paired")?.credential as string;
+      expect(credential).toBeDefined();
+      faulted("agents", { credential });
+      const back = openSocket(f.service);
+      f.service.message(back.ws, hello({ credential }));
+      expect(back.ws.data.connection).toBeDefined();
+      expect(back.closed()).toBe(false);
+    }
+    // A good code whose pairing the office cannot save is no bad code.
+    const paired = f.store.browsers("m").length;
+    const { code } = f.store.pair("m");
+    const mend = f.failWrites();
+    warn.mockClear();
+    const unsaved = openSocket(f.service);
+    f.service.message(unsaved.ws, hello({ code }));
+    mend();
+    expect(unsaved.codes[0]).toBe(1008);
+    expect(unsaved.messages).toEqual([]);
+    expect(warn.mock.calls.join(" ")).toContain("hello_error");
+    expect(f.store.browsers("m")).toHaveLength(paired);
+  } finally {
+    warn.mockRestore();
+    f.done();
+  }
+});
+
+test("a refused hello is terminal and logs only which check failed, once a minute for each check", async () => {
+  let exists = true;
+  const f = serviceFixture("browser-refused-hello-", {
+    memberExists: () => exists,
+  });
+  const start = Date.now();
+  setSystemTime(new Date(start));
+  try {
+    const paired = openSocket(f.service);
+    f.service.message(paired.ws, hello({ code: f.store.pair("m").code }));
+    const credential = paired.messages.find((m) => m.kind === "paired")!
+      .credential as string;
+    f.service.close(paired.ws);
+    const wrong = "A".repeat(43);
+    const refusals: [string, Fields, string?][] = [
+      ["version", { version: 3, credential }],
+      ["origin", { credential }, "https://evil.test"],
+      ["package", { credential, package: "evil-text" }],
+      ["code", { code: wrong }],
+      ["credential", { credential: wrong }],
+      // The credential is still in the store, but its member is gone.
+      ["member", { credential }],
+    ];
+    const refuse = (list: typeof refusals) =>
+      logged(() => {
+        for (const [check, fields, from] of list) {
+          exists = check !== "member";
+          const socket = openSocket(f.service, from);
+          f.service.message(socket.ws, hello(fields));
+          expect([check, socket.code()]).toEqual([check, 4003]);
+          expect(socket.messages.map((m) => m.kind)).toEqual(["refused"]);
+        }
+      });
+    const checks = (lines: Fields[]) =>
+      lines.filter((l) => l.reason === "hello_refused").map((l) => l.check);
+    const all = refusals.map(([check]) => check);
+    const lines = await refuse(refusals);
+    expect(checks(lines)).toEqual(all);
+    for (const text of [credential, wrong, "evil"])
+      expect(JSON.stringify(lines)).not.toContain(text);
+    setSystemTime(new Date(start + 59_000));
+    expect(checks(await refuse(refusals))).toEqual([]);
+    setSystemTime(new Date(start + 61_000));
+    expect(checks(await refuse([...refusals, ...refusals]))).toEqual(all);
+  } finally {
+    setSystemTime();
     f.done();
   }
 });

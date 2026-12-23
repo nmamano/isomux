@@ -908,9 +908,27 @@ async function uiCommand(value: unknown): Promise<ExtensionUIState> {
     await chrome.storage.local.setAccessLevel({
       accessLevel: "TRUSTED_CONTEXTS",
     });
-    await chrome.storage.local.set({
-      [connectionKey(office)]: { url, code: msg.code.trim() },
-    });
+    await migrated;
+    // The connection ends first, so nothing it still gets changes the record
+    // between the read and the write.
+    retire(office);
+    const key = connectionKey(office);
+    try {
+      const held = fields((await chrome.storage.local.get(key))[key] ?? {});
+      // The credential this Chrome held, so the office renews its browser. A
+      // code that failed leaves it in `previous`.
+      const previous = held.credential ?? held.previous;
+      const code = msg.code.trim();
+      await chrome.storage.local.set({
+        [key]: { url, code, ...(previous ? { previous } : {}) },
+      });
+      // Chrome tells no change for an equal record.
+      if (held.url === url && held.code === code && !held.blocked)
+        void configure(office);
+    } catch (error) {
+      void configure(office);
+      throw error;
+    }
     await nameOffice(office);
     return uiState(office, msg.tabId);
   }
@@ -1641,19 +1659,25 @@ function openTab(c: Connection, id: string, params: Fields): Promise<Fields> {
 
 // The reconnect alarm of an office: its name is this prefix and the origin.
 const RECONNECT_ALARM = "reconnect:";
+// Ends the office's connection for good and voids a configure in flight.
+// Returns the serial of the next one.
+function retire(office: string): number {
+  const s = slot(office);
+  clearTimeout(s.reconnect);
+  void chrome.alarms.clear(RECONNECT_ALARM + office);
+  const current = connections.get(office);
+  if (current) {
+    current.terminal = true;
+    close(current);
+  }
+  return ++s.configuration;
+}
 // Opens the office's connection from its stored record, after closing the
 // one it has. Other offices are not touched.
 async function configure(office: string, reset = true): Promise<void> {
   const s = slot(office);
-  clearTimeout(s.reconnect);
-  void chrome.alarms.clear(RECONNECT_ALARM + office);
   if (reset) s.retry = 0;
-  const serial = ++s.configuration;
-  const previous = connections.get(office);
-  if (previous) {
-    previous.terminal = true;
-    close(previous);
-  }
+  const serial = retire(office);
   await chrome.storage.local.setAccessLevel({
     accessLevel: "TRUSTED_CONTEXTS",
   });
@@ -1663,7 +1687,7 @@ async function configure(office: string, reset = true): Promise<void> {
   refreshBadges();
   if (serial !== s.configuration || !record) return;
   try {
-    const config = fields(record);
+    let config = fields(record);
     if (config.blocked === true || config.disabled === true) return;
     if (
       typeof config.url !== "string" ||
@@ -1690,6 +1714,8 @@ async function configure(office: string, reset = true): Promise<void> {
     };
     connections.set(office, c);
     const refuse = () => {
+      // A late close of a connection that ended: the record is not its own.
+      if (connections.get(office) !== c) return;
       c.terminal = true;
       void clearResumable(office);
       void setAccess(office, null);
@@ -1708,7 +1734,12 @@ async function configure(office: string, reset = true): Promise<void> {
         ...(storeBuild ? { install: "store" } : {}),
         ...(typeof config.credential === "string"
           ? { credential: config.credential }
-          : { code: config.code }),
+          : {
+              code: config.code,
+              ...(typeof config.previous === "string"
+                ? { previous: config.previous }
+                : {}),
+            }),
       });
     ws.onclose = (event) => {
       if (event.code === 4003) {
@@ -1741,14 +1772,10 @@ async function configure(office: string, reset = true): Promise<void> {
           !c.generation
         ) {
           s.savedCredential = msg.credential;
-          void chrome.storage.local.set({
-            [connectionKey(office)]: {
-              url: config.url,
-              credential: msg.credential,
-            },
-          });
-          if (typeof config.code === "string")
-            void confirmPairedCode(config.code);
+          const { url, code } = config;
+          config = { url, credential: msg.credential };
+          void chrome.storage.local.set({ [connectionKey(office)]: config });
+          if (typeof code === "string") void confirmPairedCode(code);
           return;
         }
         if (

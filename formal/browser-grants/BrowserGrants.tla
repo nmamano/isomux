@@ -348,8 +348,11 @@ Init ==
 
 \* copies: browser-extension/background.ts#uiCommand
 \* The popup's pairing with a new code, redeemed by the office's hello
-\* (server/browser-extension-service.ts#message). It replaces the office's
-\* record, setting and resume list. Ends at the hello's await.
+\* (server/browser-extension-service.ts#takeHello). It replaces the office's
+\* record, setting and resume list. Ends at the hello's await. The office ends
+\* the old credential's connection, which is a loss step here. A pairing with
+\* no proof of the old credential, which leaves the old row paired, is not in
+\* the model.
 Pair(b) ==
     /\ budget > 0 /\ budget' = budget - 1
     /\ "pairing" \in Features
@@ -470,7 +473,7 @@ SetAccess(b, acc) ==
 \* copies: browser-extension/background.ts#configure
 \* The extension opens a socket for its stored record, after every earlier
 \* close's detaches (it awaits cleanup), and sends its hello. The office's
-\* hello handling (server/browser-extension-service.ts#message, then
+\* hello handling (server/browser-extension-service.ts#takeHello, then
 \* BrowserExtensionBridge#connect) is synchronous: it refuses a credential
 \* that is not paired; a hello for a credential that already has a live
 \* connection replaces that connection.

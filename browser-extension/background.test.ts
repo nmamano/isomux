@@ -154,6 +154,10 @@ async function harness(
     },
   });
   let changed!: (_changes: unknown, area: string) => void;
+  // The changes of chrome.storage.local that Chrome has not told yet, while a
+  // test holds them; and whether the next write of a connection fails.
+  let heldChanges: Array<() => void> | undefined;
+  let failConnectionWrite = false;
   let selected = {
     id: 7,
     url: "https://example.com/",
@@ -322,15 +326,26 @@ async function harness(
     storage: {
       local: {
         set: async (value: Record<string, unknown>) => {
+          if (
+            failConnectionWrite &&
+            Object.keys(value).some((key) => key.startsWith("connection:"))
+          ) {
+            failConnectionWrite = false;
+            throw new Error("storage write failed");
+          }
           const changes: Record<string, Fields> = {};
           for (const [key, item] of Object.entries(value)) {
+            // Chrome tells no change for an equal value.
+            if (Bun.deepEquals(local.get(key), item)) continue;
             changes[key] = {
               ...(local.has(key) ? { oldValue: local.get(key) } : {}),
               newValue: item,
             };
             local.set(key, item);
           }
-          changed(changes, "local");
+          if (!Object.keys(changes).length) return;
+          if (heldChanges) heldChanges.push(() => changed(changes, "local"));
+          else changed(changes, "local");
         },
         setAccessLevel: () => Promise.resolve(),
         // One key, several, or null for every key, as Chrome takes them.
@@ -905,6 +920,19 @@ async function harness(
         });
     },
     local,
+    // Chrome tells the worker about its writes only when the returned
+    // function runs.
+    holdChanges: () => {
+      const held: Array<() => void> = [];
+      heldChanges = held;
+      return () => {
+        heldChanges = undefined;
+        for (const tell of held) tell();
+      };
+    },
+    failConnectionWrite: () => {
+      failConnectionWrite = true;
+    },
     madeTabs,
     windows,
     tabUpdates,
@@ -5590,6 +5618,8 @@ test("a pairing to a new office adds it; a pairing to a paired office replaces o
   const ws = twoSockets(h)[0];
   ws.onopen?.();
   expect(ws.sent.at(-1)).toMatchObject({ kind: "hello", code });
+  // The credential of another office stays out of it.
+  expect(ws.sent.at(-1)).not.toHaveProperty("previous");
   ws.receive({ kind: "paired", version: 4, credential: "issued-two" });
   await settle();
   expect(h.local.get(TWO_CONNECTION)).toEqual({
@@ -5604,6 +5634,7 @@ test("a pairing to a new office adds it; a pairing to a paired office replaces o
   expect(h.config()).toEqual({
     url: "ws://127.0.0.1/browser-extension/ws",
     code: "c".repeat(43),
+    previous: "fixture",
   });
   expect(h.socket.readyState).toBe(3);
   expect(h.local.has(ACCESS)).toBe(false);
@@ -5611,6 +5642,129 @@ test("a pairing to a new office adds it; a pairing to a paired office replaces o
     1,
     { url: TWO_URL, credential: "issued-two" },
   ]);
+});
+
+// Task 3f42f02e: the office renews the browser's row when the extension
+// proves which one it was.
+const PAIR_URL = "ws://127.0.0.1/browser-extension/ws";
+// Pairs the fixture office with the code; the socket it opens says hello.
+async function pairAgain(h: Harness, code: string) {
+  const before = h.sockets.length;
+  await h.ui({ action: "pair", office: OFFICE, code });
+  for (let i = 0; i < 100 && h.sockets.length === before; i++) await settle();
+  if (h.sockets.length !== before + 1)
+    throw new Error("The pairing opened no socket");
+  const ws = h.sockets.at(-1)!;
+  ws.onopen?.();
+  return ws;
+}
+const [CODE_1, CODE_2, CODE_3] = ["b", "c", "d"].map((c) => c.repeat(43));
+
+test("a new pairing sends the office the credential it held, from a blocked, disabled or unknown record too, and through a refused code, until one is paired", async () => {
+  for (const flags of [
+    { blocked: true },
+    { disabled: true },
+    { disabled: true, unknown: true },
+  ]) {
+    const h = await harness();
+    h.local.set(CONNECTION, { ...h.config(), ...flags });
+    const first = await pairAgain(h, CODE_1);
+    expect(first.sent).toMatchObject([
+      { kind: "hello", code: CODE_1, previous: "fixture" },
+    ]);
+    expect(first.sent[0]).not.toHaveProperty("credential");
+    first.receive({ kind: "refused" });
+    await settle();
+    expect(h.config()?.blocked).toBe(true);
+    const second = await pairAgain(h, CODE_2);
+    expect(second.sent).toMatchObject([
+      { kind: "hello", code: CODE_2, previous: "fixture" },
+    ]);
+    second.receive({ kind: "paired", version: 4, credential: "issued" });
+    await settle();
+    expect(h.config()).toEqual({ url: PAIR_URL, credential: "issued" });
+    const third = await pairAgain(h, CODE_3);
+    expect(third.sent).toMatchObject([
+      { kind: "hello", code: CODE_3, previous: "issued" },
+    ]);
+  }
+});
+
+test("a refusal on the connection that paired keeps the credential it got", async () => {
+  const h = await harness();
+  const ws = await pairAgain(h, CODE_1);
+  ws.receive({ kind: "paired", version: 4, credential: "issued" });
+  await settle();
+  ws.receive({ kind: "refused" });
+  await settle();
+  expect(h.config()).toEqual({
+    url: PAIR_URL,
+    credential: "issued",
+    blocked: true,
+  });
+});
+
+test("a refusal of the connection before a new pairing does not write over the new code", async () => {
+  // While Chrome has not told the worker of the new record yet.
+  const h = await harness();
+  const record = (code: string) => ({
+    url: PAIR_URL,
+    code,
+    previous: "fixture",
+  });
+  const tell = h.holdChanges();
+  await h.ui({ action: "pair", office: OFFICE, code: CODE_1 });
+  h.socket.receive({ kind: "refused" });
+  h.socket.onclose?.({ code: 4003 });
+  await settle();
+  expect(h.config()).toEqual(record(CODE_1));
+  const before = h.sockets.length;
+  tell();
+  for (let i = 0; i < 100 && h.sockets.length === before; i++) await settle();
+  const ws = h.sockets.at(-1)!;
+  ws.onopen?.();
+  expect(ws.sent).toMatchObject([{ kind: "hello", code: CODE_1 }]);
+  // The refused frame came, and the close with 4003 only after the member
+  // paired again.
+  ws.receive({ kind: "refused" });
+  await settle();
+  expect(h.config()?.blocked).toBe(true);
+  const next = await pairAgain(h, CODE_2);
+  ws.onclose?.({ code: 4003 });
+  await settle();
+  expect(h.config()).toEqual(record(CODE_2));
+  expect(next.readyState).toBe(1);
+});
+
+test("the same code sent again while the office is away connects at once", async () => {
+  const h = await harness();
+  const first = await pairAgain(h, CODE_1);
+  first.close();
+  await settle();
+  const record = h.config();
+  const second = await pairAgain(h, CODE_1);
+  expect(h.config()).toEqual(record);
+  expect(second.sent).toMatchObject([
+    { kind: "hello", code: CODE_1, previous: "fixture" },
+  ]);
+});
+
+test("a pairing that cannot be stored leaves the office connected with its old record", async () => {
+  const h = await harness();
+  const record = h.config();
+  h.failConnectionWrite();
+  expect(
+    await h.ui({ action: "pair", office: OFFICE, code: CODE_1 }),
+  ).toHaveProperty("error");
+  for (let i = 0; i < 100 && h.sockets.at(-1)!.readyState !== 1; i++)
+    await settle();
+  expect(h.config()).toEqual(record);
+  const ws = h.sockets.at(-1)!;
+  expect(ws.readyState).toBe(1);
+  ws.onopen?.();
+  expect(ws.sent.find((m) => m.kind === "hello")).toMatchObject({
+    credential: "fixture",
+  });
 });
 
 test("a popup command with no office answers for the office that holds the popup's tab, else the last office named; one that names an unpaired office fails; Share goes to the named office", async () => {

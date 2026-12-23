@@ -27,7 +27,8 @@ only in memory. The authenticated response contains the code and expiry.
 Creating a code leaves live browsers alone. Redemption validates
 protocol version, code, current member existence and exact extension Origin,
 consumes the code, atomically adds a browser with the new credential hash and
-Origin, then sends the new credential. Other browsers stay connected. A failed send does not restore
+Origin (or renews the one that proves itself, see "Re-pairing the same Chrome"),
+then sends the new credential. Other browsers stay connected. A failed send does not restore
 the code. The member pairs again after a lost paired response.
 
 `browser-connections.json` holds a version-2 list of browsers per member (see "Several paired browsers"). Version-1 envelopes and legacy flat maps also load. Old headless choices become extension records; valid paired credentials remain usable. Missing or invalid state requires fresh pairing. Redemption preserves unreadable/corrupt source data under a unique `.unavailable-` filename before an atomic replacement, and restores it if the write fails. No raw credentials are saved server-side.
@@ -45,6 +46,8 @@ URL credentials, query strings and fragments are refused.
 
 The first frame, within five seconds and at most 4 KiB, is
 `{kind: "hello", version: 4, code}` or the same shape with `credential`.
+A hello with a code also carries `previous`, the credential the Chrome held for
+this office, when it has one (0.11.3 and later; an older office ignores it).
 Since 0.7.2 the hello also carries `maxVersion`, the newest protocol the
 extension speaks, and the extension takes `paired` and `ready` in any version
 from `EXTENSION_MIN_PROTOCOL` to `BROWSER_EXTENSION_PROTOCOL`. The store pushes
@@ -95,7 +98,12 @@ is a plain failure. The office trim stays for older extensions.
 A message that does not parse, or names no grant, ends the connection with a
 non-terminal code (1008 or 1000), so the extension reconnects and resends its
 offers. `refused` and 4003, which make the extension stop until the member
-pairs again, are only for the hello, the credential, membership and unpair. An
+pairs again, are only for a hello that fails a check, the credential, membership
+and unpair. A fault of the office during a good hello logs `hello_error` and
+closes with 1008. A refused hello logs `hello_refused` with the failed `check`
+(`hello` for a first frame that is not a hello or is too large, `version`,
+`origin`, `package`, `code`, `credential` or `member`), one line per check and
+minute, with no text from the client. An
 event of a grant that fails a check (an invalid popup or child target) ends that
 grant; a client that throws on an event retires; a command the socket did not
 take fails alone. Each command has a 30-second deadline. The server sends a
@@ -712,16 +720,24 @@ gets `Browser N`, the smallest unused N for that member. Duplicate names are
 allowed. The code carries the name; the browser exists only after redemption.
 There is no rename; Unpair and pair again.
 
-**Pairing and replace.** `POST /api/me/browser/pair` takes `{name?}` and always
-adds a browser. `browser_already_paired` (409) is gone. `replace` is retired:
+**Pairing and replace.** `POST /api/me/browser/pair` takes `{name?}`. Its code
+adds a browser, or renews the one that redeems it. `browser_already_paired` (409) is gone. `replace` is retired:
 a boolean `replace` is still accepted and ignored. This changes its meaning: an
 old client that sends `replace: true` adds a browser, and the former browser's
 credential stays valid until the member unpairs it. One pending code per member
 remains; a new code voids the previous code.
 
-**Re-pairing the same Chrome.** The protocol does not change. A Chrome that
-pairs again with a new code is a new browser; its old row shows Offline until
-the member unpairs it.
+**Re-pairing the same Chrome.** The extension keeps its old credential when it
+is refused, disconnected or unsure of an unpair, and sends it as `previous`
+with the new code. When that is a browser of the same member and Origin, the
+office renews the row in one write: same id and place, new credential hash and
+`pairedAt`, and the new name if the code has one. The old credential's open
+socket ends with cause `replaced` and a non-terminal code. Any other `previous`
+is ignored and the pairing adds a browser. With no proof (the extension was
+removed and added again, or a ZIP install moved to the store) the old row shows
+Offline until the member unpairs it: every store install has the same Origin and
+the names are defaults such as "Chrome on Windows", so a match on them could
+revoke another computer. A lost `paired` answer also leaves a row.
 
 **Integrations → Browser Use** (Settings until task f2d5cf9f). `GET /api/me/browser` keeps `paired` (any browser) and `online`
 (any connected) and adds `browsers: [{id, name, pairedAt, online}]`. The
@@ -784,7 +800,7 @@ becomes "...as {target,scope,browser,title,url}; ... Offers from all paired
 browsers count together: an individual offer takes precedence, otherwise a sole
 All offer is used."
 
-**Not included.** Re-pairing in place, rename, a per-member browser cap, showing the browser name in
+**Not included.** Rename, a per-member browser cap, showing the browser name in
 the extension popup.
 
 ## Clicks, select and dialogs (task 19b61d94, 2026-10-08)
@@ -1012,8 +1028,8 @@ browser of that member ("Several paired browsers"): no server or protocol
 change, and no office learns of another.
 
 **Storage.** `chrome.storage.local` keeps one record per office,
-`connection:<office origin>` (`{url, credential|code, disabled?, blocked?,
-unknown?}`), and its setting under `access:<office origin>`. One key per office,
+`connection:<office origin>` (`{url, credential|code, previous?, disabled?,
+blocked?, unknown?}`; `previous` only next to a code), and its setting under `access:<office origin>`. One key per office,
 so two offices that write at once (a paired credential, a refusal) do not race
 over one object. The worker start moves the 0.9.x keys once: `connection` to
 `connection:<origin>`, and `access` (or an older `agentTabs`) to that office's

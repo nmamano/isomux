@@ -28,7 +28,7 @@ export function browserExtensionHandlers(
       });
     },
     "browser.get": (ctx) => ok(service.status(ctx.identity.userId!)),
-    // Every code adds a browser. `replace` is retired: still accepted as a
+    // A code adds or renews a browser. `replace` is retired: still accepted as a
     // boolean for old clients, and ignored.
     "browser.pair": (ctx) => {
       const body = ctx.body ?? {};

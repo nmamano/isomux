@@ -210,6 +210,102 @@ test("legacy headless choices migrate to Chrome and preserve pairing and profile
   }
 });
 
+// Task 3f42f02e: a Chrome that pairs again sends the credential it held, and
+// the pairing renews that browser instead of adding one next to a dead row.
+test("a pairing with the credential of one of the member's browsers renews that browser in one write; any other earlier credential is ignored", () => {
+  const dir = mkdtempSync(join(tmpdir(), "browser-renew-"));
+  const path = join(dir, "connections.json");
+  const foreign = "chrome-extension://" + "b".repeat(32);
+  let now = 0;
+  try {
+    const store = new BrowserExtensionStore(path, () => now);
+    const add = (member: string, name: string, from = origin) =>
+      store.redeem(store.pair(member, name).code, from, () => true);
+    const owner = (credential: string) =>
+      store.memberForHash(browserCredentialHash(credential));
+    const rows = () => store.browsers("one").map((b) => [b.id, b.name]);
+    const laptop = add("one", "Laptop");
+    const desk = add("one", "Desk");
+    const other = add("two", "Laptop");
+    const elsewhere = add("one", "Store copy", foreign);
+    const before = rows();
+    expect(before).toHaveLength(3);
+
+    // A bad code changes nothing, whatever it proves.
+    expect(() =>
+      store.redeem("A".repeat(43), origin, () => true, laptop.credential),
+    ).toThrow();
+    // Nor does a write that fails: the old credential stays good.
+    const lost = store.pair("one").code;
+    mkdirSync(path + ".tmp");
+    expect(() =>
+      store.redeem(lost, origin, () => true, laptop.credential),
+    ).toThrow();
+    rmSync(path + ".tmp", { recursive: true });
+    expect([rows(), owner(laptop.credential)]).toEqual([before, "one"]);
+
+    // A code with no name keeps the browser's name; one with a name sets it.
+    now = 5;
+    const renewed = store.redeem(
+      store.pair("one").code,
+      origin,
+      () => true,
+      laptop.credential,
+    );
+    expect(renewed).toMatchObject({
+      member: "one",
+      browser: laptop.browser,
+      replaced: browserCredentialHash(laptop.credential),
+    });
+    expect(rows()).toEqual(before);
+    expect(store.browsers("one").map((b) => b.pairedAt)).toEqual([5, 0, 0]);
+    expect([
+      owner(laptop.credential),
+      owner(renewed.credential),
+      owner(desk.credential),
+    ]).toEqual([undefined, "one", "one"]);
+    const named = store.redeem(
+      store.pair("one", "Travel").code,
+      origin,
+      () => true,
+      renewed.credential,
+    );
+    expect(rows()).toEqual([[laptop.browser, "Travel"], ...before.slice(1)]);
+    expect(new BrowserExtensionStore(path).browsers("one")).toEqual(
+      store.browsers("one"),
+    );
+
+    // Not a credential, one the office does not know (the one replaced
+    // above), another member's, and one of another extension origin.
+    const ignored = [
+      7,
+      "",
+      laptop.credential,
+      other.credential,
+      elsewhere.credential,
+    ];
+    const kept = rows();
+    for (const [i, previous] of ignored.entries()) {
+      const added = store.redeem(
+        store.pair("one").code,
+        origin,
+        () => true,
+        previous,
+      );
+      expect(added.replaced).toBeUndefined();
+      kept.push([added.browser, `Browser ${i + 1}`]);
+      expect(rows()).toEqual(kept);
+    }
+    expect([
+      owner(named.credential),
+      owner(other.credential),
+      owner(elsewhere.credential),
+    ]).toEqual(["one", "two", "one"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("corrupt state requires pairing and preserves source on redemption, including failed writes", () => {
   const dir = mkdtempSync(join(tmpdir(), "browser-repair-"));
   const path = join(dir, "connections.json");

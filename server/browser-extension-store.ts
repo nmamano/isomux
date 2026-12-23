@@ -3,7 +3,11 @@ import { readFileSync, renameSync } from "node:fs";
 import { atomicWriteFileSync } from "./persistence";
 import { browserCredentialHash } from "./browser-extension-bridge";
 import { browserDisplay } from "./browser-extension-display";
-import { PairingCodes, deviceSecret } from "./device-pairing";
+import {
+  PairingCodes,
+  deviceSecret,
+  validDeviceSecret,
+} from "./device-pairing";
 
 // One paired Chrome (a computer or a Chrome profile). `id` is a non-secret
 // handle for settings; the credential itself is never saved.
@@ -15,6 +19,8 @@ type PairedBrowser = {
   pairedAt: number | null;
 };
 export const BROWSER_NAME_MAX = 40;
+// The message of redeem's error for a bad code or origin.
+export const PAIRING_REFUSED = "browser_pairing_refused";
 export const extensionOrigin = (value: string): boolean =>
   /^chrome-extension:\/\/[a-p]{32}$/.test(value);
 const secret = deviceSecret;
@@ -167,8 +173,9 @@ export class BrowserExtensionStore {
     this.preserveSource = false;
     this.records = next;
   }
-  // Every code adds a browser. One pending code per member: a new code voids
-  // the previous one. An empty name gets the smallest unused "Browser N".
+  // A code adds a browser, or renews the one that redeems it. One pending code
+  // per member: a new code voids the previous one. An empty name gets the
+  // renewed browser's name, else the smallest unused "Browser N".
   pair(member: string, name = ""): { code: string; expiresAt: number } {
     const clean = browserName(name);
     if (clean === undefined) throw new Error("browser_name_too_long");
@@ -180,25 +187,50 @@ export class BrowserExtensionStore {
     while (taken.has(`Browser ${n}`)) n++;
     return `Browser ${n}`;
   }
+  // `previous` is the credential this Chrome held before: when it is one of
+  // the same member's browsers at the same origin, the pairing renews that
+  // browser. The row keeps its id and place, and `replaced` is the credential
+  // hash it had. Any other `previous` is ignored.
   redeem(
     code: string,
     origin: string,
     memberExists: (member: string) => boolean,
-  ): { member: string; browser: string; credential: string } {
-    if (!extensionOrigin(origin)) throw new Error("browser_pairing_refused");
+    previous?: unknown,
+  ): {
+    member: string;
+    browser: string;
+    credential: string;
+    replaced?: string;
+  } {
+    if (!extensionOrigin(origin)) throw new Error(PAIRING_REFUSED);
     const redeemed = this.codes.redeem(code, memberExists);
-    if (!redeemed) throw new Error("browser_pairing_refused");
+    if (!redeemed) throw new Error(PAIRING_REFUSED);
     const pending = { member: redeemed.member, name: redeemed.meta.name };
     const credential = secret();
+    const browsers = this.browsers(pending.member);
+    const held = validDeviceSecret(previous)
+      ? browserCredentialHash(previous)
+      : undefined;
+    const old = browsers.find((b) => b.hash === held && b.origin === origin);
     const browser: PairedBrowser = {
-      id: browserId(),
-      name: pending.name || this.defaultName(pending.member),
+      id: old?.id ?? browserId(),
+      name: pending.name || old?.name || this.defaultName(pending.member),
       hash: browserCredentialHash(credential),
       origin,
       pairedAt: this.now(),
     };
-    this.write(pending.member, [...this.browsers(pending.member), browser]);
-    return { member: pending.member, browser: browser.id, credential };
+    this.write(
+      pending.member,
+      old
+        ? browsers.map((b) => (b === old ? browser : b))
+        : [...browsers, browser],
+    );
+    return {
+      member: pending.member,
+      browser: browser.id,
+      credential,
+      ...(old ? { replaced: old.hash } : {}),
+    };
   }
   browserForHash(
     hash: string,

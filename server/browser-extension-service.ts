@@ -18,6 +18,7 @@ import {
 } from "./browser-extension-bridge";
 import {
   BrowserExtensionStore,
+  PAIRING_REFUSED,
   extensionOrigin,
 } from "./browser-extension-store";
 import {
@@ -41,6 +42,10 @@ export interface ExtensionWsData extends DeviceSocketData {
   credentialHash?: string;
 }
 export const EXTENSION_SOCKET_PATH = "/browser-extension/ws";
+// The check a refused hello failed; "hello" is a first frame that is none.
+type HelloCheck =
+  "hello" | "version" | "origin" | "package" | "code" | "credential" | "member";
+const REFUSED_HELLO_LOG_MS = 60_000;
 export { EXTENSION_MAX_BYTES };
 
 // The host classifier runs first. This separate socket never uses office auth.
@@ -75,6 +80,8 @@ export class BrowserExtensionService {
   private packages = new Map<string, string | null>();
   // The credentials whose last hello in this server run said install store.
   private storeInstalls = new Set<string>();
+  // When a refused hello was last logged, by its failed check.
+  private refusedHellos = new Map<HelloCheck, number>();
   // A revalidate is queued for the next microtask (revalidateSoon).
   private revalidateQueued = false;
   private readonly storeUrl: string | null;
@@ -374,143 +381,197 @@ export class BrowserExtensionService {
   message(ws: ServerWebSocket<ExtensionWsData>, data: string | Buffer): void {
     const bytes = Buffer.byteLength(data);
     const live = ws.data.connection;
-    let msg: Fields | undefined;
-    if (live) {
-      ws.data.lastSeen = Date.now();
-      // After the hello, a message the service cannot take ends this
-      // connection with a code the extension reconnects after. Refused and
-      // 4003 make it stop until the member pairs again (task f63edd81).
+    if (!live) {
+      this.hello(ws, data, bytes);
+      return;
+    }
+    ws.data.lastSeen = Date.now();
+    // After the hello, a message the service cannot take ends this
+    // connection with a code the extension reconnects after. Refused and
+    // 4003 make it stop until the member pairs again (task f63edd81).
+    let msg: Fields;
+    try {
+      msg = fields(JSON.parse(String(data)));
+    } catch {
+      this.end(ws, "bad_message", 1008, { bytes });
+      return;
+    }
+    if (msg.kind === "pong") return;
+    if (msg.kind !== "unpair") {
       try {
-        msg = fields(JSON.parse(String(data)));
+        if (bytes > EXTENSION_MAX_BYTES) live.receiveOversized(msg, bytes);
+        else live.receive(msg, bytes);
       } catch {
-        this.end(ws, "bad_message", 1008, { bytes });
-        return;
+        this.end(ws, "receive_error", 1008, { bytes });
       }
-      if (msg.kind === "pong") return;
-      if (msg.kind !== "unpair") {
-        try {
-          if (bytes > EXTENSION_MAX_BYTES) live.receiveOversized(msg, bytes);
-          else live.receive(msg, bytes);
-        } catch {
-          this.end(ws, "receive_error", 1008, { bytes });
-        }
-        return;
-      }
+      return;
     }
     try {
-      if (!live && bytes > 4096) throw new Error();
-      msg ??= fields(JSON.parse(String(data)));
-      if (!ws.data.connection) {
-        if (
-          msg.version !== BROWSER_EXTENSION_PROTOCOL ||
-          msg.kind !== "hello" ||
-          !extensionOrigin(ws.data.origin) ||
-          (msg.package !== undefined && !validExtensionPackage(msg.package))
-        )
-          throw new Error();
-        let credential: string;
-        if (typeof msg.code === "string" && msg.credential === undefined) {
-          const paired = this.store.redeem(msg.code, ws.data.origin, (member) =>
-            this.access.memberExists(member),
-          );
-          recordAudit({
-            actor: {
-              kind: "member",
-              id: paired.member,
-              name: this.access.memberName?.(paired.member) ?? paired.member,
-            },
-            operation: "browserExtension.pair",
-            targets: [paired.browser],
-            fields: [],
-          });
-          this.access.paired?.(paired.member);
-          credential = paired.credential;
-          ws.send(
-            JSON.stringify({
-              kind: "paired",
-              version: BROWSER_EXTENSION_PROTOCOL,
-              credential,
-            }),
-          );
-        } else if (msg.code === undefined && validDeviceSecret(msg.credential))
-          credential = msg.credential;
-        else throw new Error();
-        if (
-          !this.store.memberForHash(
-            browserCredentialHash(credential),
-            ws.data.origin,
-          )
-        )
-          throw new Error();
-        ws.data.connection = this.bridge.connect(credential, {
-          send: (value) => {
-            ws.send(JSON.stringify(value));
-          },
-          close: () => ws.close(ws.data.closeCode),
-        });
-        console.info(
-          "[browser-extension] " +
-            JSON.stringify({
-              reason: "connection_opened",
-              generation: ws.data.connection.generation,
-              auth: typeof msg.code === "string" ? "code" : "credential",
-              ...(validExtensionPackage(msg.package)
-                ? { package: msg.package }
-                : {}),
-            }),
-        );
-        ws.data.credentialHash = browserCredentialHash(credential);
-        ws.data.connection.extensionPackage = validExtensionPackage(msg.package)
-          ? msg.package
-          : null;
-        ws.data.connection.storeInstall = msg.install === "store";
-        ws.data.connection.onAccess = () => this.access.accessChanged?.();
-        this.packages.set(
-          ws.data.credentialHash,
-          ws.data.connection.extensionPackage,
-        );
-        // Any other install value is ignored: it only picks the update copy.
-        if (msg.install === "store")
-          this.storeInstalls.add(ws.data.credentialHash);
-        else this.storeInstalls.delete(ws.data.credentialHash);
-        startHeartbeat(ws.data, () => this.heartbeat(ws));
-      } else if (msg.kind === "unpair") {
-        const connection = ws.data.connection;
-        if (
-          msg.generation !== connection.generation ||
-          this.bridge.forCredentialHash(ws.data.credentialHash!) !==
-            connection ||
-          !this.access.memberExists(connection.memberId) ||
-          this.store.memberForHash(ws.data.credentialHash!, ws.data.origin) !==
-            connection.memberId
-        )
-          throw new Error();
-        const browser = this.store.browserForHash(ws.data.credentialHash!)!;
-        this.store.revokeBrowser(connection.memberId, browser.browser.id);
-        recordAudit({
-          actor: {
-            kind: "member",
-            id: connection.memberId,
-            name:
-              this.access.memberName?.(connection.memberId) ??
-              connection.memberId,
-          },
-          operation: "browserExtension.unpair",
-          targets: [browser.browser.id],
-          fields: [],
-        });
-        ws.send(
-          JSON.stringify({
-            kind: "unpaired",
-            generation: connection.generation,
-          }),
-        );
-        connection.close("unpaired");
-      }
+      if (
+        msg.generation !== live.generation ||
+        this.bridge.forCredentialHash(ws.data.credentialHash!) !== live ||
+        !this.access.memberExists(live.memberId) ||
+        this.store.memberForHash(ws.data.credentialHash!, ws.data.origin) !==
+          live.memberId
+      )
+        throw new Error();
+      const browser = this.store.browserForHash(ws.data.credentialHash!)!;
+      this.store.revokeBrowser(live.memberId, browser.browser.id);
+      recordAudit({
+        actor: {
+          kind: "member",
+          id: live.memberId,
+          name: this.access.memberName?.(live.memberId) ?? live.memberId,
+        },
+        operation: "browserExtension.unpair",
+        targets: [browser.browser.id],
+        fields: [],
+      });
+      ws.send(
+        JSON.stringify({
+          kind: "unpaired",
+          generation: live.generation,
+        }),
+      );
+      live.close("unpaired");
     } catch {
       ws.send(JSON.stringify({ kind: "refused" }));
       this.end(ws, "refused", 4003);
     }
+  }
+  // The first frame. Refused and 4003 stop the extension until the member
+  // pairs again, so only a hello that fails a check gets them. A fault of the
+  // office ends the socket with a code the extension reconnects after.
+  private hello(
+    ws: ServerWebSocket<ExtensionWsData>,
+    data: string | Buffer,
+    bytes: number,
+  ): void {
+    try {
+      const check = this.takeHello(ws, data, bytes);
+      if (!check) return;
+      this.logRefusedHello(check);
+      ws.send(JSON.stringify({ kind: "refused" }));
+      this.end(ws, "refused", 4003);
+    } catch (err) {
+      console.warn(
+        `[browser-extension] hello_error: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      this.end(ws, "hello_error", 1008);
+    }
+  }
+  // Opens the connection of a hello, or returns the check it fails.
+  private takeHello(
+    ws: ServerWebSocket<ExtensionWsData>,
+    data: string | Buffer,
+    bytes: number,
+  ): HelloCheck | undefined {
+    if (bytes > 4096) return "hello";
+    let msg: Fields;
+    try {
+      msg = fields(JSON.parse(String(data)));
+    } catch {
+      return "hello";
+    }
+    if (msg.kind !== "hello") return "hello";
+    if (msg.version !== BROWSER_EXTENSION_PROTOCOL) return "version";
+    if (!extensionOrigin(ws.data.origin)) return "origin";
+    if (msg.package !== undefined && !validExtensionPackage(msg.package))
+      return "package";
+    let credential: string;
+    if (typeof msg.code === "string" && msg.credential === undefined) {
+      let paired: ReturnType<BrowserExtensionStore["redeem"]>;
+      try {
+        paired = this.store.redeem(
+          msg.code,
+          ws.data.origin,
+          (member) => this.access.memberExists(member),
+          msg.previous,
+        );
+      } catch (err) {
+        if (err instanceof Error && err.message === PAIRING_REFUSED)
+          return "code";
+        throw err;
+      }
+      credential = paired.credential;
+      // First: the credential the extension held is gone from the store, so
+      // nothing that can fail comes before the new one.
+      ws.send(
+        JSON.stringify({
+          kind: "paired",
+          version: BROWSER_EXTENSION_PROTOCOL,
+          credential,
+        }),
+      );
+      recordAudit({
+        actor: {
+          kind: "member",
+          id: paired.member,
+          name: this.access.memberName?.(paired.member) ?? paired.member,
+        },
+        operation: "browserExtension.pair",
+        targets: [paired.browser],
+        fields: [],
+      });
+      if (paired.replaced !== undefined) {
+        this.packages.delete(paired.replaced);
+        this.storeInstalls.delete(paired.replaced);
+        this.disconnect(paired.member, false, paired.replaced, "replaced");
+      }
+      this.access.paired?.(paired.member);
+    } else if (msg.code === undefined && validDeviceSecret(msg.credential))
+      credential = msg.credential;
+    else return "credential";
+    const hash = browserCredentialHash(credential);
+    const member = this.store.memberForHash(hash, ws.data.origin);
+    if (member === undefined) return "credential";
+    if (!this.access.memberExists(member)) return "member";
+    // connect closes the socket itself when it fails.
+    ws.data.closeCode = 1008;
+    const connection = this.bridge.connect(credential, {
+      send: (value) => {
+        ws.send(JSON.stringify(value));
+      },
+      close: () => ws.close(ws.data.closeCode),
+    });
+    ws.data.closeCode = undefined;
+    ws.data.connection = connection;
+    ws.data.credentialHash = hash;
+    console.info(
+      "[browser-extension] " +
+        JSON.stringify({
+          reason: "connection_opened",
+          generation: connection.generation,
+          auth: typeof msg.code === "string" ? "code" : "credential",
+          ...(validExtensionPackage(msg.package)
+            ? { package: msg.package }
+            : {}),
+        }),
+    );
+    connection.extensionPackage = validExtensionPackage(msg.package)
+      ? msg.package
+      : null;
+    connection.storeInstall = msg.install === "store";
+    connection.onAccess = () => this.access.accessChanged?.();
+    this.packages.set(hash, connection.extensionPackage);
+    // Any other install value is ignored: it only picks the update copy.
+    if (msg.install === "store") this.storeInstalls.add(hash);
+    else this.storeInstalls.delete(hash);
+    startHeartbeat(ws.data, () => this.heartbeat(ws));
+    return undefined;
+  }
+  // One line per check and minute, since any client can send a hello. No text
+  // of the client.
+  private logRefusedHello(check: HelloCheck): void {
+    const now = Date.now();
+    const last = this.refusedHellos.get(check);
+    if (last !== undefined && Math.abs(now - last) < REFUSED_HELLO_LOG_MS)
+      return;
+    this.refusedHellos.set(check, now);
+    console.info(
+      "[browser-extension] " +
+        JSON.stringify({ reason: "hello_refused", check }),
+    );
   }
   // Ends the socket's connection with a logged cause, and the socket with
   // code.
