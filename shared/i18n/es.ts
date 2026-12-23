@@ -3992,7 +3992,7 @@ Cosas que puedes hacer por él:
   "apps.memoryLimit.stopped":
     "Se detuvo por última vez al alcanzar su límite de memoria de {limit} MB. Su agente puede subir el límite.",
   "apps.memoryLimit.slow":
-    "Lenta: desde que arrancó, esperó {seconds} s por memoria en su límite de {limit} MB. Su agente puede subir el límite.",
+    "Ralentizada por su límite de memoria de {limit} MB. Su agente puede subir el límite.",
   "apps.commandIn": "en {cwd}",
   "apps.verbTitle.start": "Poner la app en marcha",
   "apps.verbTitle.restart": "Parar la app y volver a arrancarla",

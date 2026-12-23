@@ -3860,7 +3860,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "apps.memoryLimit.stopped":
     "Last stopped at its {limit} MB memory limit. Its agent can raise the limit.",
   "apps.memoryLimit.slow":
-    "Slow: since it started, it waited {seconds} s for memory at its {limit} MB limit. Its agent can raise the limit.",
+    "Slowed down by its {limit} MB memory limit. Its agent can raise the limit.",
   "apps.commandIn": "in {cwd}",
   "apps.verbTitle.start": "Run the app",
   "apps.verbTitle.restart": "Stop the app and start it again",

@@ -1322,7 +1322,6 @@ export function AppsView({
                   })
                 : t("apps.memoryLimit.slow", {
                     limit: app.memoryLimitHit.limitMb,
-                    seconds: app.memoryLimitHit.stalledSeconds,
                   })}
             </div>
           )}

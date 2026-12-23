@@ -3990,7 +3990,7 @@ Coses que pots fer per ell:
   "apps.memoryLimit.stopped":
     "S'ha aturat per última vegada en arribar al seu límit de memòria de {limit} MB. El seu agent pot apujar el límit.",
   "apps.memoryLimit.slow":
-    "Lenta: des que s'ha engegat, ha esperat {seconds} s per memòria al seu límit de {limit} MB. El seu agent pot apujar el límit.",
+    "Alentida pel seu límit de memòria de {limit} MB. El seu agent pot apujar el límit.",
   "apps.commandIn": "a {cwd}",
   "apps.verbTitle.start": "Posa l'app en marxa",
   "apps.verbTitle.restart": "Atura l'app i torna-la a engegar",
