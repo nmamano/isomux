@@ -3,31 +3,32 @@
 // outcome line says, and that no answer, ask, event or line carries the value.
 
 import { afterEach, describe, expect, it } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 import { SECRET_MIN_VALUE_LENGTH } from "../shared/secret-hosts.ts";
 import type { AskEntry } from "../shared/types.ts";
-import { createAskStore } from "./asks.ts";
 import { askVisibleTo } from "./ask-audience.ts";
-import {
-  createSecretRequests,
-  SECRET_REQUESTS_OPEN_MAX,
-} from "./secret-requests.ts";
+import { SECRET_REQUESTS_OPEN_MAX } from "./secret-requests.ts";
 import type { SecretScope } from "./secret-store.ts";
 import { msg } from "../shared/i18n/log-message.ts";
 import type { DiscordConnectResult } from "./discord/supervisor.ts";
 import {
+  APP_ASK,
   ASK,
   code,
+  DISCORD_ASK,
+  EXCHANGE_ASK,
   failure,
+  GAME,
   GONE,
+  MCP_ASK,
   opened,
   outcomes,
   removeSetupRoots,
   setup,
   VALUE,
+  VARIABLE_ASK,
   type App,
-  type Settled,
 } from "./test-support/secret-requests-fixture.ts";
 import { takePolicyEvents } from "./policy/policy-events.ts";
 import {
@@ -153,47 +154,15 @@ describe("the agent's ask", () => {
   });
 
   it("answers request_failed when the asks store is unavailable", async () => {
-    const { store } = setup();
-    const broken = createSecretRequests({
-      store,
-      // The file could not be read: the store refuses every call.
-      asks: createAskStore({
-        persistence: {
-          load: () => ({ kind: "unreadable" }),
-          save: () => {},
-          quarantine: () => false,
-        },
-      }),
-      audience: {
-        isOfficeOwner: () => false,
-        agentRoomId: () => "r1",
-        canSeeRoom: () => true,
-        roomHidden: () => false,
-        roomMemberIds: () => [],
-      },
-      agentUserId: () => "u-alice",
-      appFor: () => null,
-      memberByName: () => null,
-      memberName: () => null,
-      // The variable and MCP server writes (task c71cb60f): unused here.
-      writes: {
-        setVariable: () => {
-          throw new Error("unused");
-        },
-        createMcpServer: () => {
-          throw new Error("unused");
-        },
-      },
-      variableExists: () => false,
-      mcpServerExists: () => false,
-      connectDiscordBot: () => Promise.reject(new Error("not used")),
-      settled: () => {},
-    });
-    expect(code(broken.open("a1", ASK))).toBe("request_failed");
+    const t = setup();
+    // A file that cannot be read: the next boot's store refuses every call.
+    mkdirSync(t.asksPath);
+    const { requests } = t.boot();
+    expect(code(requests.open("a1", ASK))).toBe("request_failed");
     expect(
-      code(await broken.save("u-alice", "a1", "x", { value: VALUE })),
+      code(await requests.save("u-alice", "a1", "x", { value: VALUE })),
     ).toBe("request_failed");
-    expect(code(broken.decline("u-alice", "a1", "x"))).toBe("request_failed");
+    expect(code(requests.decline("u-alice", "a1", "x"))).toBe("request_failed");
   });
 });
 
@@ -383,21 +352,144 @@ describe("a store that cannot write", () => {
   });
 });
 
-describe("a restart", () => {
-  it("keeps an open request: the next boot's store answers the save, and settles it", async () => {
-    const t = setup();
-    const requestId = opened(t.requests.open("a1", ASK));
-    const next = t.boot();
-    const entries: AskEntry[] = next.asks.listAll();
-    expect(entries.map((e) => e.secret?.requestId)).toEqual([requestId]);
-    const saved = await next.requests.save("u-alice", "a1", requestId, {
-      value: VALUE,
-    });
-    expect(saved).toEqual({ ok: true, name: "GH_TOKEN" });
-    expect(outcomes(t)).toEqual([["a1", requestId, "saved", "u-alice"]]);
-    expect(next.asks.listAll()).toEqual([]);
-    expectNoValue({ ...t, asks: next.asks }, saved);
+// One rule for every kind of request: each row opens one, and says what its
+// answer writes, in the only place it writes to.
+describe("a request of each kind", () => {
+  const alice = { kind: "user", userId: "u-alice" } as const;
+  const carol = { kind: "user", userId: "u-carol" } as const;
+  const office = { kind: "office" } as const;
+  const BOT = {
+    id: "1100000000000000001",
+    name: "Helper Bot",
+    addedAt: 1,
+    status: { state: "connecting" },
+  } as const;
+  // Every place an answer can write to: secrets, variables, MCP servers and
+  // Discord bots.
+  const places = (t: ReturnType<typeof setup>) => ({
+    secrets: [alice, carol, office].flatMap((scope) =>
+      t.store
+        .list(scope)
+        .map((s) => [
+          scope.kind === "user" ? scope.userId : "office",
+          s.name,
+          s.apps ?? [],
+          t.store.readSecretValues(scope, s.name)?.value,
+        ]),
+    ),
+    variables: { office: t.env.office, ...t.env.users },
+    servers: [alice, office].flatMap((scope) =>
+      t.servers.list(scope).map((s) => [scope.kind, s.name, s.url, s.secret]),
+    ),
+    bots: t.discord.calls,
   });
+  const NOWHERE = {
+    secrets: [],
+    variables: { office: {} },
+    servers: [],
+    bots: [],
+  };
+  // Alice manages a1, and Carol a3 and the app.
+  const twoManagers = () => {
+    const t = setup(
+      { a1: "u-alice", a3: "u-carol" },
+      { "game-video": { ...GAME } },
+    );
+    t.discord.connect = async () => ({ ok: true, bot: BOT });
+    return t;
+  };
+
+  const saves: {
+    kind: string;
+    ask: object;
+    by?: string;
+    refused?: string;
+    body?: object;
+    writes: object;
+  }[] = [
+    {
+      kind: "secret",
+      ask: ASK,
+      writes: { secrets: [["u-alice", "GH_TOKEN", [], VALUE]] },
+    },
+    {
+      kind: "secret for an app, in its owner's secrets",
+      ask: { ...APP_ASK, member: "Nil" },
+      by: "u-owner",
+      writes: { secrets: [["u-carol", APP_ASK.name, ["game-video"], VALUE]] },
+    },
+    {
+      kind: "secret for an app, in the office's, for one named owner",
+      ask: { ...APP_ASK, scope: "office", member: "Nil" },
+      by: "u-owner",
+      refused: "u-owner2",
+      writes: { secrets: [["office", APP_ASK.name, ["game-video"], VALUE]] },
+    },
+    {
+      kind: "variable",
+      ask: VARIABLE_ASK,
+      writes: {
+        variables: { office: {}, "u-alice": { OPENAI_API_KEY: VALUE } },
+      },
+    },
+    {
+      kind: "MCP server",
+      ask: { ...MCP_ASK, url: undefined },
+      body: { url: MCP_ASK.url, secret: null },
+      writes: { servers: [["user", "docs", MCP_ASK.url, null]] },
+    },
+    {
+      kind: "Discord bot",
+      ask: DISCORD_ASK,
+      writes: { bots: [["u-alice", VALUE]] },
+    },
+  ];
+  for (const { kind, ask, by = "u-alice", refused, body, writes } of saves)
+    it(`stays open through a restart, and the next boot's save settles it once: ${kind}`, async () => {
+      const t = twoManagers();
+      const requestId = opened(t.requests.open("a1", ask));
+      const next = t.boot();
+      // Loaded, not set aside.
+      expect(next.asks.listAll().map((e) => e.secret?.requestId)).toEqual([
+        requestId,
+      ]);
+      const save = (userId: string) =>
+        next.requests.save(userId, "a1", requestId, body ?? { value: VALUE });
+      if (refused) expect(failure(await save(refused))).toBe("403 forbidden");
+      const saved = await save(by);
+      expect(failure(saved)).toBe("ok");
+      expect(places(t)).toEqual({ ...NOWHERE, ...writes });
+      expect(outcomes(t)).toEqual([["a1", requestId, "saved", by]]);
+      expect(next.asks.listAll()).toEqual([]);
+      expectNoValue({ ...t, asks: next.asks }, saved);
+    });
+
+  for (const [kind, agentId, userId, ask] of [
+    ["secret", "a1", "u-alice", ASK],
+    ["secret for an app", "a3", "u-carol", APP_ASK],
+    ["variable", "a1", "u-alice", VARIABLE_ASK],
+    ["MCP server", "a1", "u-alice", MCP_ASK],
+  ] as const)
+    it(`a decline names it to the agent, closes the ask and writes nothing: ${kind}`, () => {
+      const t = twoManagers();
+      const requestId = opened(t.requests.open(agentId, ask));
+      expect(t.requests.decline(userId, agentId, requestId)).toEqual({
+        ok: true,
+        name: ask.name,
+      });
+      expect(t.settled.map((s) => [s.requestId, s.outcome, s.line])).toEqual([
+        [
+          requestId,
+          "declined",
+          msg("systemEntries.secretRequest.declined", { name: ask.name }),
+        ],
+      ]);
+      expect([places(t), t.pushes, t.asks.listAll()]).toEqual([
+        NOWHERE,
+        [],
+        [],
+      ]);
+    });
 });
 
 // An app secret request (task 315a62c0): the value goes to an app's
@@ -406,12 +498,6 @@ describe("a restart", () => {
 // The answerer must be allowed to write the target secrets: that member, or
 // an office owner.
 describe("an app secret request", () => {
-  const GAME = { createdAt: 1000, userId: "u-carol" };
-  const APP_ASK = {
-    name: "YOUTUBE_CLIENT_SECRET",
-    app: "game-video",
-    reason: "The video app signs in to YouTube.",
-  };
   const carol = { kind: "user", userId: "u-carol" } as const;
   const entryOf = (t: ReturnType<typeof setup>, requestId: string) => {
     const entry = t.asks
@@ -700,127 +786,68 @@ describe("an app secret request", () => {
     expect(await saveAs(t, "u-owner", "a1", personal)).toBe("ok");
     expect(await saveAs(t, "u-owner", "a1", office)).toBe("ok");
   });
-
-  it("survives a restart: the next boot loads both kinds and saves them", async () => {
-    const t = setup({ a1: "u-alice" }, { "game-video": GAME });
-    const personal = opened(
-      t.requests.open("a1", { ...APP_ASK, member: "Nil" }),
-    );
-    const office = opened(
-      t.requests.open("a1", {
-        ...APP_ASK,
-        name: "OFFICE_ONE",
-        scope: "office",
-        member: "Nil",
-      }),
-    );
-    const next = t.boot();
-    // Loaded, not set aside: the store answers.
-    expect(next.asks.listAll().map((e) => e.secret?.requestId)).toEqual([
-      personal,
-      office,
-    ]);
-    expect(
-      failure(
-        await next.requests.save("u-owner2", "a1", office, { value: VALUE }),
-      ),
-    ).toBe("403 forbidden");
-    expect(
-      failure(
-        await next.requests.save("u-owner", "a1", personal, { value: VALUE }),
-      ),
-    ).toBe("ok");
-    expect(
-      failure(
-        await next.requests.save("u-owner", "a1", office, { value: VALUE }),
-      ),
-    ).toBe("ok");
-    expect(t.store.list(carol).map((s) => s.apps)).toEqual([["game-video"]]);
-    expect(t.store.list({ kind: "office" }).map((s) => s.apps)).toEqual([
-      ["game-video"],
-    ]);
-  });
 });
 
 // What the chat and the agent are told (task 9019f2f8): one line that says
 // what happened - the secret, and the app or the secrets it went to - and
 // nothing on how to use it.
 describe("the outcome line", () => {
-  const GAME = { createdAt: 1000, userId: "u-carol" };
-  const APP_ASK = {
-    name: "YOUTUBE_CLIENT_SECRET",
-    app: "game-video",
-    reason: "The video app signs in to YouTube.",
-  };
-  const lineOf = (t: { settled: Settled[] }, requestId: string) =>
-    t.settled.find((s) => s.requestId === requestId)?.line;
-  const save = async (
-    t: ReturnType<typeof setup>,
-    userId: string,
-    agentId: string,
-    requestId: string,
-  ) => {
-    const saved = await t.requests.save(userId, agentId, requestId, {
-      value: VALUE,
-    });
-    if (!saved.ok) throw new Error(`save refused: ${saved.code}`);
-  };
-
-  it("a personal save names the member whose secrets hold it, not the member who answered", async () => {
-    const t = setup({ a1: "u-alice" });
-    const own = opened(t.requests.open("a1", ASK));
-    const byNil = opened(
-      t.requests.open("a1", { ...ASK, name: "BY_NIL", member: "Nil" }),
-    );
-    await save(t, "u-alice", "a1", own);
-    await save(t, "u-owner", "a1", byNil);
-    expect(lineOf(t, own)).toEqual(
-      msg("systemEntries.secretRequest.savedPersonal", {
-        name: "GH_TOKEN",
-        member: "Alice",
-      }),
-    );
-    expect(lineOf(t, byNil)).toEqual(
-      msg("systemEntries.secretRequest.savedPersonal", {
-        name: "BY_NIL",
-        member: "Alice",
-      }),
-    );
-    expect(outcomes(t).map((o) => o[3])).toEqual(["u-alice", "u-owner"]);
-  });
-
-  it("an office save says the office secrets", async () => {
-    const t = setup({ a1: "u-alice" });
-    const office = opened(t.requests.open("a1", { ...ASK, scope: "office" }));
-    await save(t, "u-owner", "a1", office);
-    expect(lineOf(t, office)).toEqual(
-      msg("systemEntries.secretRequest.savedOffice", { name: "GH_TOKEN" }),
-    );
-  });
-
-  it("an app save names the app, whichever secrets hold it", async () => {
-    const t = setup({ a3: "u-carol" }, { "game-video": GAME });
-    const personal = opened(t.requests.open("a3", APP_ASK));
-    const office = opened(
-      t.requests.open("a3", {
-        ...APP_ASK,
-        name: "OFFICE_ONE",
-        scope: "office",
-      }),
-    );
-    await save(t, "u-carol", "a3", personal);
-    await save(t, "u-owner", "a3", office);
-    expect(lineOf(t, personal)).toEqual(
-      msg("systemEntries.secretRequest.savedForApp", {
-        name: "YOUTUBE_CLIENT_SECRET",
-        app: "game-video",
-      }),
-    );
-    expect(lineOf(t, office)).toEqual(
-      msg("systemEntries.secretRequest.savedForApp", {
-        name: "OFFICE_ONE",
-        app: "game-video",
-      }),
+  it("names the member whose secrets hold a saved value, not who answered; the office's secrets; or the app, whichever secrets hold it", async () => {
+    const t = setup({ a1: "u-alice", a3: "u-carol" }, { "game-video": GAME });
+    // [agent, request, who saves it, line]
+    const cases = [
+      [
+        "a1",
+        ASK,
+        "u-alice",
+        msg("systemEntries.secretRequest.savedPersonal", {
+          name: "GH_TOKEN",
+          member: "Alice",
+        }),
+      ],
+      [
+        "a1",
+        { ...ASK, name: "BY_NIL", member: "Nil" },
+        "u-owner",
+        msg("systemEntries.secretRequest.savedPersonal", {
+          name: "BY_NIL",
+          member: "Alice",
+        }),
+      ],
+      [
+        "a1",
+        { ...ASK, scope: "office" },
+        "u-owner",
+        msg("systemEntries.secretRequest.savedOffice", { name: "GH_TOKEN" }),
+      ],
+      [
+        "a3",
+        APP_ASK,
+        "u-carol",
+        msg("systemEntries.secretRequest.savedForApp", {
+          name: "YOUTUBE_CLIENT_SECRET",
+          app: "game-video",
+        }),
+      ],
+      [
+        "a3",
+        { ...APP_ASK, name: "OFFICE_ONE", scope: "office" },
+        "u-owner",
+        msg("systemEntries.secretRequest.savedForApp", {
+          name: "OFFICE_ONE",
+          app: "game-video",
+        }),
+      ],
+    ] as const;
+    for (const [agentId, ask, userId] of cases) {
+      const requestId = opened(t.requests.open(agentId, ask));
+      const saved = await t.requests.save(userId, agentId, requestId, {
+        value: VALUE,
+      });
+      expect([ask.name, failure(saved)]).toEqual([ask.name, "ok"]);
+    }
+    expect(t.settled.map((s) => [s.line, s.answeredBy])).toEqual(
+      cases.map(([, , userId, line]) => [line, userId]),
     );
   });
 
@@ -841,26 +868,6 @@ describe("the outcome line", () => {
       requestId,
     ]);
   });
-
-  it("a decline names the secret, for an agent's own request and an app's", () => {
-    const t = setup({ a3: "u-carol" }, { "game-video": GAME });
-    const own = opened(t.requests.open("a3", ASK));
-    const app = opened(t.requests.open("a3", APP_ASK));
-    expect(t.requests.decline("u-carol", "a3", own).ok).toBe(true);
-    expect(t.requests.decline("u-carol", "a3", app).ok).toBe(true);
-    expect(t.settled.map((s) => [s.outcome, s.line])).toEqual([
-      [
-        "declined",
-        msg("systemEntries.secretRequest.declined", { name: "GH_TOKEN" }),
-      ],
-      [
-        "declined",
-        msg("systemEntries.secretRequest.declined", {
-          name: "YOUTUBE_CLIENT_SECRET",
-        }),
-      ],
-    ]);
-  });
 });
 
 // A variable request (task c71cb60f): the member types the value of one
@@ -869,27 +876,22 @@ describe("the outcome line", () => {
 // secret request (AskEntry.secret, kind "variable"), so every rule that keeps
 // a value out of the chat applies to it.
 describe("a variable request", () => {
-  const VAR_ASK = {
-    kind: "variable",
-    name: "OPENAI_API_KEY",
-    reason: "OpenCode needs an OpenAI key.",
-  };
   const alice = { kind: "user", userId: "u-alice" } as const;
 
   it("opens an ask for the manager, model keys included; on disk it keeps what an older server's load check needs", () => {
     const t = setup({ a1: "u-alice", lone: null });
-    const requestId = opened(t.requests.open("a1", VAR_ASK));
+    const requestId = opened(t.requests.open("a1", VARIABLE_ASK));
     const [entry] = t.asks.listAll();
     expect(entry).toMatchObject({
       agentId: "a1",
       memberUserId: "u-alice",
-      prompt: VAR_ASK.reason,
+      prompt: VARIABLE_ASK.reason,
       secret: {
         requestId,
         kind: "variable",
         scope: "personal",
         name: "OPENAI_API_KEY",
-        reason: VAR_ASK.reason,
+        reason: VARIABLE_ASK.reason,
         ownerUserId: "u-alice",
       },
     });
@@ -902,7 +904,7 @@ describe("a variable request", () => {
       form: { kind: "authorization" },
     });
     // An office request has no member: every owner answers.
-    opened(t.requests.open("lone", { ...VAR_ASK, scope: "office" }));
+    opened(t.requests.open("lone", { ...VARIABLE_ASK, scope: "office" }));
     const office = t.asks.listAll().find((e) => e.agentId === "lone")!;
     expect(office.secret).toMatchObject({ kind: "variable", scope: "office" });
     expect("memberUserId" in office).toBe(false);
@@ -918,44 +920,49 @@ describe("a variable request", () => {
     const failureOf = (agentId: string, body: unknown) =>
       failure(t.requests.open(agentId, body));
     const refused: [string, unknown][] = [
-      ["not a variable name", { ...VAR_ASK, name: "not a name" }],
+      ["not a variable name", { ...VARIABLE_ASK, name: "not a name" }],
       [
         "a name shaped like a key",
-        { ...VAR_ASK, name: "AKIAIOSFODNN7EXAMPLE" },
+        { ...VARIABLE_ASK, name: "AKIAIOSFODNN7EXAMPLE" },
       ],
-      ["hosts", { ...VAR_ASK, hosts: ["api.openai.com"] }],
-      ["a form", { ...VAR_ASK, form: { kind: "authorization" } }],
-      ["an app", { ...VAR_ASK, app: "game-video" }],
-      ["a url", { ...VAR_ASK, url: "https://mcp.example.com/mcp" }],
-      ["a secret", { ...VAR_ASK, secret: "GH_TOKEN" }],
-      ["a value", { ...VAR_ASK, value: VALUE }],
-      ["an unknown kind", { ...VAR_ASK, kind: "token" }],
-      ["no reason", { ...VAR_ASK, reason: "" }],
-      ["a credential in the reason", { ...VAR_ASK, reason: `use ${VALUE}` }],
+      ["hosts", { ...VARIABLE_ASK, hosts: ["api.openai.com"] }],
+      ["a form", { ...VARIABLE_ASK, form: { kind: "authorization" } }],
+      ["an app", { ...VARIABLE_ASK, app: "game-video" }],
+      ["a url", { ...VARIABLE_ASK, url: "https://mcp.example.com/mcp" }],
+      ["a secret", { ...VARIABLE_ASK, secret: "GH_TOKEN" }],
+      ["a value", { ...VARIABLE_ASK, value: VALUE }],
+      ["an unknown kind", { ...VARIABLE_ASK, kind: "token" }],
+      ["no reason", { ...VARIABLE_ASK, reason: "" }],
+      [
+        "a credential in the reason",
+        { ...VARIABLE_ASK, reason: `use ${VALUE}` },
+      ],
     ];
     expect(
       refused.map(([what, body]) => [what, failureOf("a1", body)]),
     ).toEqual(refused.map(([what]) => [what, "400 invalid_request"]));
-    expect(failureOf("lone", VAR_ASK)).toBe("409 no_member");
+    expect(failureOf("lone", VARIABLE_ASK)).toBe("409 no_member");
     // Set in the target scope: the member edits it on the page instead.
     t.env.users["u-alice"] = { OPENAI_API_KEY: "set-before" };
-    expect(failureOf("a1", VAR_ASK)).toBe("409 variable_exists");
+    expect(failureOf("a1", VARIABLE_ASK)).toBe("409 variable_exists");
     // The office scope is another variable.
-    expect(failureOf("a1", { ...VAR_ASK, scope: "office" })).toBe("ok");
+    expect(failureOf("a1", { ...VARIABLE_ASK, scope: "office" })).toBe("ok");
     t.env.office = { TZ: "UTC" };
-    expect(failureOf("lone", { ...VAR_ASK, name: "TZ", scope: "office" })).toBe(
-      "409 variable_exists",
-    );
+    expect(
+      failureOf("lone", { ...VARIABLE_ASK, name: "TZ", scope: "office" }),
+    ).toBe("409 variable_exists");
     expect(t.asks.listAll()).toHaveLength(1);
     expect(t.env.users["u-alice"]).toEqual({ OPENAI_API_KEY: "set-before" });
   });
 
   it("one open request per variable; a secret of the same name is another request", () => {
     const t = setup();
-    opened(t.requests.open("a1", VAR_ASK));
-    expect(failure(t.requests.open("a1", VAR_ASK))).toBe("409 request_open");
+    opened(t.requests.open("a1", VARIABLE_ASK));
+    expect(failure(t.requests.open("a1", VARIABLE_ASK))).toBe(
+      "409 request_open",
+    );
     opened(t.requests.open("a1", { ...ASK, name: "DEPLOY_TOKEN" }));
-    opened(t.requests.open("a1", { ...VAR_ASK, name: "DEPLOY_TOKEN" }));
+    opened(t.requests.open("a1", { ...VARIABLE_ASK, name: "DEPLOY_TOKEN" }));
     expect(t.asks.listAll()).toHaveLength(3);
   });
 
@@ -963,14 +970,18 @@ describe("a variable request", () => {
     const t = setup();
     // Bob holds the value; it goes to Alice's variables (task 8956535e).
     opened(
-      t.requests.open("a1", { ...VAR_ASK, name: "BY_BOB", member: "Bob" }),
+      t.requests.open("a1", { ...VARIABLE_ASK, name: "BY_BOB", member: "Bob" }),
     );
     expect(
       failure(
-        t.requests.open("a1", { ...VAR_ASK, scope: "office", member: "Alice" }),
+        t.requests.open("a1", {
+          ...VARIABLE_ASK,
+          scope: "office",
+          member: "Alice",
+        }),
       ),
     ).toBe("403 member_not_allowed");
-    opened(t.requests.open("a1", { ...VAR_ASK, member: "Nil" }));
+    opened(t.requests.open("a1", { ...VARIABLE_ASK, member: "Nil" }));
     expect(
       t.asks
         .listAll()
@@ -983,7 +994,7 @@ describe("a variable request", () => {
 
   it("the manager saves the value into their variables; the OpenCode push follows the write; the value is nowhere else", async () => {
     const t = setup();
-    const requestId = opened(t.requests.open("a1", VAR_ASK));
+    const requestId = opened(t.requests.open("a1", VARIABLE_ASK));
     // Only the member the ask names answers it.
     expect(
       failure(
@@ -1014,7 +1025,7 @@ describe("a variable request", () => {
   it("an owner saves an office request into the office variables", async () => {
     const t = setup();
     const requestId = opened(
-      t.requests.open("a1", { ...VAR_ASK, scope: "office" }),
+      t.requests.open("a1", { ...VARIABLE_ASK, scope: "office" }),
     );
     expect(
       failure(
@@ -1040,7 +1051,7 @@ describe("a variable request", () => {
 
   it("a refused save keeps the request open, writes and pushes nothing, and says nothing of the value", async () => {
     const t = setup();
-    const requestId = opened(t.requests.open("a1", VAR_ASK));
+    const requestId = opened(t.requests.open("a1", VARIABLE_ASK));
     const save = (body: unknown) =>
       captureConsole(() => t.requests.save("u-alice", "a1", requestId, body));
     const refused: [unknown, string][] = [
@@ -1070,7 +1081,7 @@ describe("a variable request", () => {
 
   it("a variable set since the request is not replaced: variable_exists, and the request stays", async () => {
     const t = setup();
-    const requestId = opened(t.requests.open("a1", VAR_ASK));
+    const requestId = opened(t.requests.open("a1", VARIABLE_ASK));
     t.env.users["u-alice"] = { OPENAI_API_KEY: "set-on-the-page" };
     expect(
       failure(
@@ -1083,36 +1094,6 @@ describe("a variable request", () => {
     expect([t.pushes, t.settled]).toEqual([[], []]);
     expect(t.asks.listAll()).toHaveLength(1);
   });
-
-  it("a decline names the variable and writes nothing", () => {
-    const t = setup();
-    const requestId = opened(t.requests.open("a1", VAR_ASK));
-    expect(t.requests.decline("u-alice", "a1", requestId)).toEqual({
-      ok: true,
-      name: "OPENAI_API_KEY",
-    });
-    expect(t.settled.map((s) => [s.outcome, s.line])).toEqual([
-      [
-        "declined",
-        msg("systemEntries.secretRequest.declined", { name: "OPENAI_API_KEY" }),
-      ],
-    ]);
-    expect([t.env.users, t.pushes, t.asks.listAll()]).toEqual([{}, [], []]);
-  });
-
-  it("survives a restart as a variable request: the next boot saves a variable, not a secret", async () => {
-    const t = setup();
-    const requestId = opened(t.requests.open("a1", VAR_ASK));
-    const next = t.boot();
-    expect(next.asks.listAll().map((e) => e.secret?.kind)).toEqual([
-      "variable",
-    ]);
-    expect(
-      await next.requests.save("u-alice", "a1", requestId, { value: VALUE }),
-    ).toEqual({ ok: true, name: "OPENAI_API_KEY" });
-    expect(t.env.users["u-alice"]).toEqual({ OPENAI_API_KEY: VALUE });
-    expect(t.store.list(alice)).toEqual([]);
-  });
 });
 
 // An MCP server request (task c71cb60f): the agent proposes a name, and
@@ -1121,15 +1102,9 @@ describe("a variable request", () => {
 // the Integrations page creates it. The URL can carry a token, so no line,
 // answer or log holds it.
 describe("an MCP server request", () => {
-  const URL = "https://mcp.example.com/mcp";
+  const URL = MCP_ASK.url;
   // A URL with a key in its query, as some servers take it.
   const KEYED_URL = `https://mcp.example.com/mcp?key=${VALUE}`;
-  const MCP_ASK = {
-    kind: "mcp-server",
-    name: "docs",
-    reason: "To read the docs server.",
-    url: URL,
-  };
   const alice = { kind: "user", userId: "u-alice" } as const;
   // A secret for the server's host, and one for another host.
   function secrets(t: ReturnType<typeof setup>, scope: SecretScope = alice) {
@@ -1352,22 +1327,6 @@ describe("an MCP server request", () => {
     );
   });
 
-  it("a decline names the server and creates nothing", () => {
-    const t = setup();
-    const requestId = opened(t.requests.open("a1", MCP_ASK));
-    expect(t.requests.decline("u-alice", "a1", requestId)).toEqual({
-      ok: true,
-      name: "docs",
-    });
-    expect(t.settled.map((s) => [s.outcome, s.line])).toEqual([
-      [
-        "declined",
-        msg("systemEntries.secretRequest.declined", { name: "docs" }),
-      ],
-    ]);
-    expect([serversOf(t, alice), t.pushes]).toEqual([[], []]);
-  });
-
   // A server that signs in with OAuth (task acf443f4): the agent says so
   // instead of proposing a secret, and the save makes a server the member
   // signs in to.
@@ -1470,25 +1429,6 @@ describe("an MCP server request", () => {
       ["notes", "DOCS_TOKEN", false],
     ]);
   });
-
-  it("survives a restart as an MCP server request: the next boot creates the server", async () => {
-    const t = setup();
-    const requestId = opened(
-      t.requests.open("a1", { ...MCP_ASK, url: undefined }),
-    );
-    const next = t.boot();
-    expect(next.asks.listAll().map((e) => e.secret?.kind)).toEqual([
-      "mcp-server",
-    ]);
-    expect(
-      await next.requests.save("u-alice", "a1", requestId, {
-        url: URL,
-        secret: null,
-      }),
-    ).toEqual({ ok: true, name: "docs" });
-    expect(serversOf(t, alice)).toEqual([["docs", URL, null]]);
-    expect(t.store.list(alice)).toEqual([]);
-  });
 });
 
 // A request of a kind this server does not know, written by a later release
@@ -1570,7 +1510,7 @@ describe("a request for a secret that has no value", () => {
   }
   const scope = { kind: "user", userId: "u-alice" } as const;
 
-  it("opens, and the manager's save gives the secret its value", async () => {
+  it("opens, and the manager's save gives the secret its value; then a new request is refused", async () => {
     const t = restored();
     const requestId = opened(t.requests.open("a1", ASK));
     const { result, output } = await captureConsole(() =>
@@ -1582,12 +1522,7 @@ describe("a request for a secret that has no value", () => {
     expect(t.store.list(scope)[0]?.needsValue).toBeUndefined();
     expect(outcomes(t)).toEqual([["a1", requestId, "saved", "u-alice"]]);
     expect(output).not.toContain(VALUE);
-  });
-
-  it("once it has a value, a new request for it is refused as before", async () => {
-    const t = restored();
-    const requestId = opened(t.requests.open("a1", ASK));
-    await t.requests.save("u-alice", "a1", requestId, { value: VALUE });
+    // With a value, it exists as any other.
     expect(code(t.requests.open("a1", ASK))).toBe("secret_exists");
   });
 });
@@ -1597,10 +1532,6 @@ describe("a request for a secret that has no value", () => {
 // and the agent hears the bot's name. The token goes to the connect and
 // nowhere else; nothing lands in the secrets, variables or MCP servers.
 describe("a Discord bot request", () => {
-  const DISCORD_ASK = {
-    kind: "discord-bot",
-    reason: "To answer on your Discord server.",
-  };
   const BOT = {
     id: "1100000000000000001",
     name: "Helper Bot",
@@ -1638,8 +1569,8 @@ describe("a Discord bot request", () => {
     expect(t.discord.calls).toHaveLength(calls);
   }
 
-  it("opens an ask for the manager under a fixed name, with only a kind and a reason; on disk it keeps what an older server's load check needs", () => {
-    const t = setup({ a1: "u-alice", a2: "u-alice", b1: "u-bob", lone: null });
+  it("opens an ask for the manager under a fixed name; on disk it keeps what an older server's load check needs", () => {
+    const t = setup();
     const requestId = opened(t.requests.open("a1", DISCORD_ASK));
     expect(t.asks.listAll()).toEqual([
       expect.objectContaining({
@@ -1661,9 +1592,11 @@ describe("a Discord bot request", () => {
       hosts: [],
       form: { kind: "authorization" },
     });
+    expect(t.discord.calls).toEqual([]);
+  });
 
-    // The request names nothing but its reason: no name, scope, member,
-    // hosts, form, app, URL or value.
+  it("takes only a kind and a reason, and only from an agent with a manager", () => {
+    const t = setup({ a1: "u-alice", lone: null });
     for (const extra of [
       { name: "MY_BOT" },
       { scope: "personal" },
@@ -1677,26 +1610,33 @@ describe("a Discord bot request", () => {
     ])
       expect({
         extra,
-        result: failure(t.requests.open("a2", { ...DISCORD_ASK, ...extra })),
+        result: failure(t.requests.open("a1", { ...DISCORD_ASK, ...extra })),
       }).toEqual({ extra, result: "400 invalid_request" });
-    expect(failure(t.requests.open("a2", { kind: "discord-bot" }))).toBe(
+    expect(failure(t.requests.open("a1", { kind: "discord-bot" }))).toBe(
       "400 invalid_request",
     );
-    expect(failure(t.requests.open("a2", { ...DISCORD_ASK, reason: "" }))).toBe(
+    expect(failure(t.requests.open("a1", { ...DISCORD_ASK, reason: "" }))).toBe(
       "400 invalid_request",
     );
     // Personal to the manager: an agent with none cannot ask.
     expect(failure(t.requests.open("lone", DISCORD_ASK))).toBe(
       "409 no_manager",
     );
-    // One open request per member, whichever of their agents asks; another
-    // member's agent has its own.
+    expect(t.asks.listAll()).toEqual([]);
+    // Enabling: the bare request opens.
+    opened(t.requests.open("a1", DISCORD_ASK));
+  });
+
+  it("one open request per member, whichever of their agents asks", () => {
+    const t = setup({ a1: "u-alice", a2: "u-alice", b1: "u-bob" });
+    const requestId = opened(t.requests.open("a1", DISCORD_ASK));
     expect(failure(t.requests.open("a1", DISCORD_ASK))).toBe(
       "409 request_open",
     );
     expect(failure(t.requests.open("a2", DISCORD_ASK))).toBe(
       "409 request_open",
     );
+    // Another member's agent has its own.
     opened(t.requests.open("b1", DISCORD_ASK));
     expect(t.asks.listAll().map((e) => e.memberUserId)).toEqual([
       "u-alice",
@@ -1704,7 +1644,6 @@ describe("a Discord bot request", () => {
     ]);
     expect(t.requests.decline("u-alice", "a1", requestId).ok).toBe(true);
     opened(t.requests.open("a2", DISCORD_ASK));
-    expect(t.discord.calls).toEqual([]);
   });
 
   it("only the manager answers; the save connects the bot with the typed token, closes the ask and names the bot to the agent; the token is nowhere else", async () => {
@@ -1952,19 +1891,8 @@ describe("a Discord bot request", () => {
       }).toEqual({ applicationId, result: "400 invalid_request" });
     for (const [kind, body] of [
       ["secret", ASK],
-      [
-        "variable",
-        { kind: "variable", name: "OPENAI_API_KEY", reason: "For OpenCode." },
-      ],
-      [
-        "mcp-server",
-        {
-          kind: "mcp-server",
-          name: "docs",
-          url: "https://mcp.example.com/mcp",
-          reason: "To read the docs server.",
-        },
-      ],
+      ["variable", VARIABLE_ASK],
+      ["mcp-server", MCP_ASK],
     ] as const)
       expect({
         kind,
@@ -1984,20 +1912,6 @@ describe("a Discord bot request", () => {
       t.requests.open("b1", { ...DISCORD_ASK, applicationId: "1".repeat(20) }),
     );
   });
-
-  it("survives a restart: the next boot's save connects the bot", async () => {
-    const t = setup();
-    const requestId = opened(t.requests.open("a1", DISCORD_ASK));
-    const next = t.boot();
-    connects(t);
-    expect(
-      (await next.requests.save("u-alice", "a1", requestId, { value: VALUE }))
-        .ok,
-    ).toBe(true);
-    expect(t.discord.calls).toEqual([["u-alice", VALUE]]);
-    expect(outcomes(t)).toEqual([["a1", requestId, "saved", "u-alice"]]);
-    expect(written(t)).toEqual(nothing);
-  });
 });
 
 // The page where the member gets the value (task 0355f4b7): an https URL the
@@ -2008,18 +1922,9 @@ describe("a link to the page where the member gets the value", () => {
   const LINK = "https://GitHub.com/settings/tokens/new?scopes=repo";
   const BODIES = {
     secret: ASK,
-    variable: {
-      kind: "variable",
-      name: "OPENAI_API_KEY",
-      reason: "For OpenCode.",
-    },
-    "mcp-server": {
-      kind: "mcp-server",
-      name: "docs",
-      url: "https://mcp.example.com/mcp",
-      reason: "To read the docs server.",
-    },
-    "discord-bot": { kind: "discord-bot", reason: "To answer on Discord." },
+    variable: VARIABLE_ASK,
+    "mcp-server": MCP_ASK,
+    "discord-bot": DISCORD_ASK,
   };
 
   it("is kept in the request as sent, for every kind, never on the ask, and through a restart", () => {
@@ -2075,34 +1980,7 @@ describe("a link to the page where the member gets the value", () => {
 // Task 124eb47e: an agent may propose a token exchange, as it proposes
 // hosts. The member sees it in the form and saves it, or changes it there.
 describe("a request with a token exchange", () => {
-  const EXCHANGE = {
-    url: "https://qyapi.example.com/cgi-bin/gettoken",
-    body: { kind: "oauth", clientAuth: "body" },
-    id: "fake-corp-id",
-    params: {},
-    tokenField: "access_token",
-    expiryField: "expires_in",
-  } as const;
-  const EXCHANGE_ASK = {
-    name: "WECOM_APP",
-    hosts: ["qyapi.example.com"],
-    form: { kind: "query", param: "access_token" },
-    exchange: EXCHANGE,
-    reason: "To send the daily report.",
-  };
   const ALICE = { kind: "user", userId: "u-alice" } as const;
-
-  it("opens an ask that carries the proposed exchange and query form", () => {
-    const { requests, asks } = setup();
-    opened(requests.open("a1", EXCHANGE_ASK));
-    const [entry] = asks.listAll();
-    expect(entry.secret).toMatchObject({
-      name: "WECOM_APP",
-      hosts: ["qyapi.example.com"],
-      form: { kind: "query", param: "access_token" },
-      exchange: EXCHANGE,
-    });
-  });
 
   it("refuses at open an exchange the store would refuse", () => {
     const { requests } = setup();
@@ -2136,13 +2014,13 @@ describe("a request with a token exchange", () => {
       value: VALUE,
       hosts: ["qyapi.example.com"],
       form: { kind: "query", param: "access_token" },
-      exchange: EXCHANGE,
+      exchange: EXCHANGE_ASK.exchange,
     });
 
     const second = opened(
       t.requests.open("a1", { ...EXCHANGE_ASK, name: "WECOM_OTHER" }),
     );
-    const edited = { ...EXCHANGE, id: "fake-corp-id-2" };
+    const edited = { ...EXCHANGE_ASK.exchange, id: "fake-corp-id-2" };
     expect(
       await t.requests.save("u-alice", "a1", second, {
         value: VALUE,
@@ -2163,21 +2041,6 @@ describe("a request with a token exchange", () => {
 // tests do.
 describe("a manager change", () => {
   const GAME = { name: "game", createdAt: 1000 };
-  const EXCHANGE_ASK = {
-    name: "WECOM_APP",
-    hosts: ["qyapi.example.com"],
-    form: { kind: "query", param: "access_token" },
-    exchange: {
-      url: "https://qyapi.example.com/cgi-bin/gettoken",
-      body: { kind: "oauth", clientAuth: "body" },
-      id: "fake-corp-id",
-      params: {},
-      tokenField: "access_token",
-      expiryField: "expires_in",
-    },
-    reason: "To send the daily report.",
-    link: "https://work.example.com/apps",
-  };
   const bob = { kind: "user", userId: "u-bob" } as const;
   const office = { kind: "office" } as const;
   const reasonFor = (app: string, name: string) => `ask-again:${app}:${name}`;
@@ -2230,23 +2093,14 @@ describe("a manager change", () => {
         }),
       ),
       exchange: opened(
-        t.requests.open("a1", { ...EXCHANGE_ASK, member: "Nil" }),
-      ),
-      variable: opened(
         t.requests.open("a1", {
-          kind: "variable",
-          name: "OPENAI_API_KEY",
-          reason: "OpenCode needs an OpenAI key.",
+          ...EXCHANGE_ASK,
+          link: "https://work.example.com/apps",
+          member: "Nil",
         }),
       ),
-      mcp: opened(
-        t.requests.open("a1", {
-          kind: "mcp-server",
-          name: "docs",
-          url: "https://mcp.example.com/mcp",
-          reason: "To read the docs server.",
-        }),
-      ),
+      variable: opened(t.requests.open("a1", VARIABLE_ASK)),
+      mcp: opened(t.requests.open("a1", MCP_ASK)),
       // Stay: an app that did not move, an office request, another agent's.
       kept: opened(
         t.requests.open("a1", {
@@ -2264,12 +2118,7 @@ describe("a manager change", () => {
       ),
       other: opened(t.requests.open("a2", ASK)),
       // Only withdrawn.
-      bot: opened(
-        t.requests.open("a1", {
-          kind: "discord-bot",
-          reason: "To answer on your Discord server.",
-        }),
-      ),
+      bot: opened(t.requests.open("a1", DISCORD_ASK)),
     };
     const before = Object.fromEntries(
       Object.entries(ids).map(([key, id]) => [key, byRequest(t, id)!]),

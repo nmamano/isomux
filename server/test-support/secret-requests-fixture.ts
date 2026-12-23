@@ -28,6 +28,43 @@ export const ASK = {
   reason: "To open the pull request.",
 };
 
+// One request of each other kind, and an app for the app secret.
+export const GAME = { createdAt: 1000, userId: "u-carol" };
+export const APP_ASK = {
+  name: "YOUTUBE_CLIENT_SECRET",
+  app: "game-video",
+  reason: "The video app signs in to YouTube.",
+};
+export const VARIABLE_ASK = {
+  kind: "variable",
+  name: "OPENAI_API_KEY",
+  reason: "OpenCode needs an OpenAI key.",
+};
+export const MCP_ASK = {
+  kind: "mcp-server",
+  name: "docs",
+  reason: "To read the docs server.",
+  url: "https://mcp.example.com/mcp",
+};
+export const DISCORD_ASK = {
+  kind: "discord-bot",
+  reason: "To answer on your Discord server.",
+};
+export const EXCHANGE_ASK = {
+  name: "WECOM_APP",
+  hosts: ["qyapi.example.com"],
+  form: { kind: "query", param: "access_token" },
+  exchange: {
+    url: "https://qyapi.example.com/cgi-bin/gettoken",
+    body: { kind: "oauth", clientAuth: "body" },
+    id: "fake-corp-id",
+    params: {},
+    tokenField: "access_token",
+    expiryField: "expires_in",
+  },
+  reason: "To send the daily report.",
+} as const;
+
 const roots: string[] = [];
 // Each test file calls this in its afterEach: the temp folders setup made.
 export function removeSetupRoots(): void {

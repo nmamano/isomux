@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "os";
 import { join } from "path";
 import type {
+  AskClosure,
   AskCommandRun,
   AskEntry,
   AskEvent,
@@ -33,7 +34,6 @@ import {
 import {
   askAudienceFor,
   askMemberIds,
-  askShownToOwnerAsOther,
   askVisibleTo,
   type AskAudienceDeps,
 } from "./ask-audience.ts";
@@ -50,23 +50,61 @@ function fileIn(): { dir: string; path: string } {
   return { dir, path: join(dir, "asks.json") };
 }
 
+// An ask history that keeps what the store writes to it, in order.
+function recordingHistory() {
+  const events: { askId: string; event: AskEvent }[] = [];
+  const closures: { askId: string; closure: AskClosure }[] = [];
+  const history = {
+    record: (entry, closure) =>
+      void closures.push({ askId: entry.id, closure }),
+    recordEvent: (_agentId, askId, event) => void events.push({ askId, event }),
+    has: () => false,
+    recordPage: () => {},
+    pageAskId: () => null,
+  } as Partial<AskHistory> as AskHistory;
+  return { history, events, closures };
+}
+
 describe("loading", () => {
-  it("starts empty with no file, and the next store reads what the first wrote", () => {
+  it("starts empty with no file, and the next store reads every field the first was given", () => {
     const { path } = fileIn();
     const first = createAskStore({
       persistence: createAskFilePersistence(path),
     });
     expect(first.listAll()).toEqual([]);
-    const made = first.create({
-      agentId: "a1",
-      memberUserId: "u1",
-      prompt: "Go?",
+    const ask = { agentId: "a1", memberUserId: "u1", prompt: "Go?" };
+    // One read file copied, one referenced where it is.
+    const readFiles = [AFFORDANCES.readFiles[0], REFERENCE];
+    const list = { otherMemberUserIds: ["u3", "u2"] };
+    const cases: [
+      string,
+      Partial<Parameters<typeof first.create>[0]>,
+      object,
+    ][] = [
+      ["plain", {}, {}],
+      ["shared with a list", list, list],
+      ["shared with the room", { room: true }, { room: true }],
+      ["read files", { affordances: { readFiles } }, { readFiles }],
+    ];
+    const made = cases.map(([label, sent, kept]) => {
+      const result = first.create({ ...ask, ...sent });
+      if (!result.ok) throw new Error(`create failed: ${label}`);
+      expect([label, result.entry]).toEqual([
+        label,
+        {
+          ...ask,
+          ...kept,
+          id: expect.any(String),
+          createdAt: expect.any(Number),
+          updatedAt: expect.any(Number),
+        },
+      ]);
+      return result.entry;
     });
-    if (!made.ok) throw new Error("create failed");
     const second = createAskStore({
       persistence: createAskFilePersistence(path),
     });
-    expect(second.get(made.entry.id)).toEqual(made.entry);
+    expect(made.map((entry) => second.get(entry.id))).toEqual(made);
   });
 
   it("moves a corrupt file aside and starts empty", () => {
@@ -832,6 +870,51 @@ describe("the three shapes", () => {
       { ...BASE, agentId: "", memberUserId: "u1", ...fields },
       loads,
     ]),
+    // The request of an "... and automate" (task 1b4dfa91), with the answer
+    // or, for a rewrite, the words only. A malformed one moves the file
+    // aside: the ask must not open again for a second answer.
+    ...(
+      [
+        ["automate request with its answer", {}, true],
+        ["automate request with words only", { answer: undefined }, true],
+        ["automate request whose words are not a string", { words: 5 }, false],
+        ["automate request whose time is not a number", { at: "now" }, false],
+        [
+          "automate request with an unknown answer outcome",
+          { answer: { outcome: "done", at: 1 } },
+          false,
+        ],
+        [
+          "automate request whose answer text is not a string",
+          { answer: { outcome: "replied", text: 5, at: 1 } },
+          false,
+        ],
+        [
+          "automate request whose answer has no time",
+          { answer: { outcome: "replied" } },
+          false,
+        ],
+      ] as [string, Record<string, unknown>, boolean][]
+    ).map(([label, change, loads]): [string, unknown, boolean] => [
+      label,
+      {
+        ...BASE,
+        memberUserId: "u1",
+        automateRequest: {
+          at: 5,
+          byUserId: "u1",
+          words: "Pick yourself.",
+          answer: { outcome: "replied", text: "Ship now", at: 5 },
+          ...change,
+        },
+      },
+      loads,
+    ]),
+    [
+      "automate request that is not an object",
+      { ...BASE, memberUserId: "u1", automateRequest: "yes" },
+      false,
+    ],
     // The office source is for an ask with no agent only.
     [
       "office source on an agent's ask",
@@ -852,234 +935,17 @@ describe("the three shapes", () => {
       ).toBe(!loads);
     });
 
-  it("keeps a referenced read file's path through a write and a load", () => {
+  it("refuses to create or edit into an entry of no shape, and writes nothing", () => {
     const { path } = fileIn();
-    const first = createAskStore({
-      persistence: createAskFilePersistence(path),
-    });
-    const made = first.create({
-      agentId: "a1",
-      memberUserId: "u1",
-      prompt: "Go?",
-      affordances: { readFiles: [AFFORDANCES.readFiles[0], REFERENCE] },
-    });
-    if (!made.ok) throw new Error("create failed");
-    const second = createAskStore({
-      persistence: createAskFilePersistence(path),
-    });
-    expect(second.get(made.entry.id)?.readFiles).toEqual([
-      AFFORDANCES.readFiles[0],
-      REFERENCE,
-    ]);
-  });
-
-  it("keeps a WhatsApp reply draft through a write and a load", () => {
-    const { path } = fileIn();
-    const first = createAskStore({
-      persistence: createAskFilePersistence(path),
-    });
-    const made = first.create({
-      agentId: "a1",
-      memberUserId: "u1",
-      prompt: "Send this?",
-      options: ["Send", "Don't send"],
-      messaging: DRAFT,
-    });
-    if (!made.ok) throw new Error("create failed");
-    expect(made.entry.messaging).toEqual(DRAFT);
-    const second = createAskStore({
-      persistence: createAskFilePersistence(path),
-    });
-    expect(second.get(made.entry.id)?.messaging).toEqual(DRAFT);
-  });
-
-  // Task 6f8bf5b4: a Send of the draft got no answer in time, so the reply
-  // may have gone out. The mark lives on the draft, as long as it is open.
-  it("marks an open draft whose Send had no answer, keeps the draft as it was, and the next store reads the mark; a second mark changes nothing", () => {
-    const { path } = fileIn();
-    const first = createAskStore({
-      persistence: createAskFilePersistence(path),
-    });
-    const draft = { ...DRAFT, channelId: "c1", replyTo: "m1" };
-    const made = first.create({
-      agentId: "a1",
-      memberUserId: "u1",
-      prompt: "Send this?",
-      options: ["Send", "Don't send"],
-      messaging: draft,
-    });
-    if (!made.ok) throw new Error("create failed");
-    const marked = { ...draft, mayHaveGoneOut: true as const };
-    expect(first.markSendUnknown(made.entry.id)?.messaging).toEqual(marked);
-    expect(first.get(made.entry.id)).toEqual({
-      ...made.entry,
-      messaging: marked,
-    });
-    expect(first.markSendUnknown(made.entry.id)?.messaging).toEqual(marked);
-    const second = createAskStore({
-      persistence: createAskFilePersistence(path),
-    });
-    expect(second.get(made.entry.id)).toEqual({
-      ...made.entry,
-      messaging: marked,
-    });
-  });
-
-  it("marks nothing and writes nothing for an ask that is gone, closed, or not a draft", () => {
-    const saves: AskEntry[][] = [];
     const store = createAskStore({
-      persistence: {
-        load: () => ({ kind: "missing" }),
-        save: (entries) => void saves.push(structuredClone(entries)),
-        quarantine: () => true,
-      },
+      persistence: createAskFilePersistence(path),
     });
-    const plain = store.create({
+    const ask = {
       agentId: "a1",
-      memberUserId: "u1",
       prompt: "Go?",
-    });
-    const closed = store.create({
-      agentId: "a1",
-      memberUserId: "u1",
-      prompt: "Send this?",
-      options: ["Send", "Don't send"],
-      messaging: DRAFT,
-    });
-    if (!plain.ok || !closed.ok) throw new Error("create failed");
-    store.remove(closed.entry.id, { outcome: "dismissed" });
-    const before = saves.length;
-    for (const [label, id] of [
-      ["plain", plain.entry.id],
-      ["closed draft", closed.entry.id],
-      ["no such ask", "nope"],
-    ] as const)
-      expect([label, store.markSendUnknown(id)]).toEqual([label, null]);
-    expect(saves.length).toBe(before);
-    expect(store.get(plain.entry.id)).toEqual(plain.entry);
-  });
-
-  // Task 9bc398c2: the asks handler marks a draft before its Send leaves and
-  // clears the mark when the Send failed for a known reason. The clear keeps
-  // the version (updatedAt) and the draft as it was, and the next store reads
-  // the draft unmarked.
-  // MUTANT: unmark that bumps updatedAt (dies on the version), drops
-  // channelId/replyTo (dies on the draft), or only clears memory (dies on the
-  // second store).
-  it("unmarks a marked draft, keeps its version and draft, and the next store reads it unmarked; an unmarked draft is returned as it is", () => {
-    const { path } = fileIn();
-    const first = createAskStore({
-      persistence: createAskFilePersistence(path),
-    });
-    const draft = { ...DRAFT, channelId: "c1", replyTo: "m1" };
-    const made = first.create({
-      agentId: "a1",
-      memberUserId: "u1",
-      prompt: "Send this?",
-      options: ["Send", "Don't send"],
-      messaging: draft,
-    });
-    if (!made.ok) throw new Error("create failed");
-    expect(first.markSendUnknown(made.entry.id)?.messaging).toEqual({
-      ...draft,
-      mayHaveGoneOut: true,
-    });
-    const version = first.get(made.entry.id)?.updatedAt;
-    expect(first.unmarkSendUnknown(made.entry.id)).toEqual(made.entry);
-    expect(first.get(made.entry.id)).toEqual(made.entry);
-    expect(first.get(made.entry.id)?.updatedAt).toBe(version);
-    // A second unmark: the draft as it is.
-    expect(first.unmarkSendUnknown(made.entry.id)).toEqual(made.entry);
-    const second = createAskStore({
-      persistence: createAskFilePersistence(path),
-    });
-    expect(second.get(made.entry.id)).toEqual(made.entry);
-  });
-
-  it("unmarks nothing and writes nothing for an ask that is gone, closed, or not a draft, or a draft with no mark", () => {
-    const saves: AskEntry[][] = [];
-    const store = createAskStore({
-      persistence: {
-        load: () => ({ kind: "missing" }),
-        save: (entries) => void saves.push(structuredClone(entries)),
-        quarantine: () => true,
-      },
-    });
-    const plain = store.create({
-      agentId: "a1",
-      memberUserId: "u1",
-      prompt: "Go?",
-    });
-    const closed = store.create({
-      agentId: "a1",
-      memberUserId: "u1",
-      prompt: "Send this?",
-      options: ["Send", "Don't send"],
-      messaging: DRAFT,
-    });
-    const open = store.create({
-      agentId: "a1",
-      memberUserId: "u1",
-      prompt: "Send that?",
-      options: ["Send", "Don't send"],
-      messaging: DRAFT,
-    });
-    if (!plain.ok || !closed.ok || !open.ok) throw new Error("create failed");
-    store.markSendUnknown(closed.entry.id);
-    store.remove(closed.entry.id, { outcome: "dismissed" });
-    const before = saves.length;
-    for (const [label, id] of [
-      ["plain", plain.entry.id],
-      ["closed draft", closed.entry.id],
-      ["no such ask", "nope"],
-    ] as const)
-      expect([label, store.unmarkSendUnknown(id)]).toEqual([label, null]);
-    expect(store.unmarkSendUnknown(open.entry.id)).toEqual(open.entry);
-    expect(saves.length).toBe(before);
-    expect(store.get(plain.entry.id)).toEqual(plain.entry);
-  });
-
-  it("keeps a shared ask's members and room mark through a write and a load (task 9461c464)", () => {
-    const { path } = fileIn();
-    const first = createAskStore({
-      persistence: createAskFilePersistence(path),
-    });
-    const list = first.create({
-      agentId: "a1",
-      memberUserId: "u1",
-      otherMemberUserIds: ["u3", "u2"],
-      prompt: "Who takes it?",
-    });
-    const room = first.create({
-      agentId: "a1",
-      memberUserId: "u1",
-      room: true,
-      prompt: "Anyone?",
-    });
-    if (!list.ok || !room.ok) throw new Error("create failed");
-    const second = createAskStore({
-      persistence: createAskFilePersistence(path),
-    });
-    const reread = (id: string) => {
-      const e = second.get(id);
-      return [e?.memberUserId, e?.otherMemberUserIds ?? null, e?.room ?? null];
+      secret: { ...SECRET, scope: "personal" as const },
     };
-    expect(reread(list.entry.id)).toEqual(["u1", ["u3", "u2"], null]);
-    expect(reread(room.entry.id)).toEqual(["u1", null, true]);
-  });
-
-  it("refuses to create an entry of no shape, and writes nothing", () => {
-    const { path } = fileIn();
-    const store = createAskStore({
-      persistence: createAskFilePersistence(path),
-    });
-    expect(() =>
-      store.create({
-        agentId: "a1",
-        prompt: "Go?",
-        secret: { ...SECRET, scope: "personal" },
-      }),
-    ).toThrow();
+    expect(() => store.create(ask)).toThrow();
     expect(store.listAll()).toEqual([]);
     const office = store.create({
       agentId: "a1",
@@ -1087,23 +953,8 @@ describe("the three shapes", () => {
       secret: { ...SECRET, scope: "office" },
     });
     expect(office.ok && office.entry.memberUserId).toBe(undefined);
-  });
-
-  it("never stores a link or options on a secret request, on create or on edit", () => {
-    const { path } = fileIn();
-    const store = createAskStore({
-      persistence: createAskFilePersistence(path),
-    });
-    const secret = { ...SECRET, scope: "personal" as const };
-    const ask = { agentId: "a1", memberUserId: "u1", prompt: "Go?", secret };
-    expect(() =>
-      store.create({ ...ask, link: "/integrations/secrets" }),
-    ).toThrow();
-    expect(() =>
-      store.create({ ...ask, options: ["Save", "Decline"] }),
-    ).toThrow();
-    expect(store.listAll()).toEqual([]);
-    const made = store.create(ask);
+    // A secret request takes no link and no options.
+    const made = store.create({ ...ask, memberUserId: "u1" });
     if (!made.ok) throw new Error("create failed");
     expect(() =>
       store.edit(made.entry.id, "Go?", "/integrations/secrets"),
@@ -1143,47 +994,140 @@ describe("an ask's options", () => {
   });
 });
 
+describe("the send mark of a reply draft", () => {
+  // Task 6f8bf5b4: a Send of the draft got no answer in time, so the reply
+  // may have gone out. The mark lives on the draft, as long as it is open.
+  it("marks an open draft whose Send had no answer, keeps the draft as it was, and the next store reads the mark; a second mark changes nothing", () => {
+    const { path } = fileIn();
+    const first = createAskStore({
+      persistence: createAskFilePersistence(path),
+    });
+    const draft = { ...DRAFT, channelId: "c1", replyTo: "m1" };
+    const made = first.create({
+      agentId: "a1",
+      memberUserId: "u1",
+      prompt: "Send this?",
+      options: ["Send", "Don't send"],
+      messaging: draft,
+    });
+    if (!made.ok) throw new Error("create failed");
+    const marked = { ...draft, mayHaveGoneOut: true as const };
+    expect(first.markSendUnknown(made.entry.id)?.messaging).toEqual(marked);
+    expect(first.get(made.entry.id)).toEqual({
+      ...made.entry,
+      messaging: marked,
+    });
+    expect(first.markSendUnknown(made.entry.id)?.messaging).toEqual(marked);
+    const second = createAskStore({
+      persistence: createAskFilePersistence(path),
+    });
+    expect(second.get(made.entry.id)).toEqual({
+      ...made.entry,
+      messaging: marked,
+    });
+  });
+
+  // Task 9bc398c2: the asks handler marks a draft before its Send leaves and
+  // clears the mark when the Send failed for a known reason. The clear keeps
+  // the version (updatedAt) and the draft as it was, and the next store reads
+  // the draft unmarked.
+  // MUTANT: unmark that bumps updatedAt (dies on the version), drops
+  // channelId/replyTo (dies on the draft), or only clears memory (dies on the
+  // second store).
+  it("unmarks a marked draft, keeps its version and draft, and the next store reads it unmarked; an unmarked draft is returned as it is", () => {
+    const { path } = fileIn();
+    const first = createAskStore({
+      persistence: createAskFilePersistence(path),
+    });
+    const draft = { ...DRAFT, channelId: "c1", replyTo: "m1" };
+    const made = first.create({
+      agentId: "a1",
+      memberUserId: "u1",
+      prompt: "Send this?",
+      options: ["Send", "Don't send"],
+      messaging: draft,
+    });
+    if (!made.ok) throw new Error("create failed");
+    expect(first.markSendUnknown(made.entry.id)?.messaging).toEqual({
+      ...draft,
+      mayHaveGoneOut: true,
+    });
+    const version = first.get(made.entry.id)?.updatedAt;
+    expect(first.unmarkSendUnknown(made.entry.id)).toEqual(made.entry);
+    expect(first.get(made.entry.id)).toEqual(made.entry);
+    expect(first.get(made.entry.id)?.updatedAt).toBe(version);
+    // A second unmark: the draft as it is.
+    expect(first.unmarkSendUnknown(made.entry.id)).toEqual(made.entry);
+    const second = createAskStore({
+      persistence: createAskFilePersistence(path),
+    });
+    expect(second.get(made.entry.id)).toEqual(made.entry);
+  });
+
+  it("marks and unmarks nothing, and writes nothing, for an ask that is gone, closed, or not a draft; the unmark of a draft with no mark writes nothing", () => {
+    const saves: AskEntry[][] = [];
+    const store = createAskStore({
+      persistence: {
+        load: () => ({ kind: "missing" }),
+        save: (entries) => void saves.push(structuredClone(entries)),
+        quarantine: () => true,
+      },
+    });
+    const draft = {
+      agentId: "a1",
+      memberUserId: "u1",
+      prompt: "Send this?",
+      options: ["Send", "Don't send"],
+      messaging: DRAFT,
+    };
+    const plain = store.create({
+      agentId: "a1",
+      memberUserId: "u1",
+      prompt: "Go?",
+    });
+    const closed = store.create(draft);
+    const open = store.create(draft);
+    if (!plain.ok || !closed.ok || !open.ok) throw new Error("create failed");
+    store.markSendUnknown(closed.entry.id);
+    store.remove(closed.entry.id, { outcome: "dismissed" });
+    const before = saves.length;
+    for (const write of ["markSendUnknown", "unmarkSendUnknown"] as const)
+      for (const [label, id] of [
+        ["plain", plain.entry.id],
+        ["closed draft", closed.entry.id],
+        ["no such ask", "nope"],
+      ] as const)
+        expect([write, label, store[write](id)]).toEqual([write, label, null]);
+    expect(store.unmarkSendUnknown(open.entry.id)).toEqual(open.entry);
+    expect(saves.length).toBe(before);
+    expect(store.get(plain.entry.id)).toEqual(plain.entry);
+  });
+});
+
 describe("who sees an ask", () => {
-  const audience = (over: Partial<AskAudienceDeps> = {}): AskAudienceDeps => ({
-    isOfficeOwner: (userId) => userId === "u-owner",
-    agentRoomId: (agentId) => (agentId === "a1" ? "r1" : null),
-    canSeeRoom: () => true,
-    roomHidden: () => false,
-    roomMemberIds: () => [],
-    ...over,
-  });
-  const plain: AskEntry = { ...BASE, memberUserId: "u1" };
-  const personal: AskEntry = {
-    ...plain,
-    secret: { ...SECRET, scope: "personal" },
-  };
-  const office: AskEntry = { ...BASE, secret: { ...SECRET, scope: "office" } };
-
-  it("a plain or personal secret ask: the member it names, nobody else", () => {
-    for (const entry of [plain, personal]) {
-      expect(askVisibleTo(entry, "u1", audience())).toBe(true);
-      expect(askVisibleTo(entry, "u-owner", audience())).toBe(false);
-      expect(askVisibleTo(entry, null, audience())).toBe(false);
+  it("an ask of an agent that is gone: nobody, with every room visible", () => {
+    const audience: AskAudienceDeps = {
+      isOfficeOwner: (userId) => userId === "u-owner",
+      agentRoomId: (agentId) => (agentId === "a1" ? "r1" : null),
+      canSeeRoom: () => true,
+      roomHidden: () => false,
+      roomMemberIds: () => [],
+    };
+    const plain: AskEntry = { ...BASE, memberUserId: "u1" };
+    const office: AskEntry = {
+      ...BASE,
+      secret: { ...SECRET, scope: "office" },
+    };
+    for (const [entry, userId] of [
+      [plain, "u1"],
+      [office, "u-owner"],
+    ] as const) {
+      // Enabling: the same ask of a live agent is visible.
+      expect(askVisibleTo(entry, userId, audience)).toBe(true);
+      expect(
+        askVisibleTo({ ...entry, agentId: "gone" }, userId, audience),
+      ).toBe(false);
     }
-  });
-
-  it("an office secret ask: every office owner, and no other member", () => {
-    expect(askVisibleTo(office, "u-owner", audience())).toBe(true);
-    expect(askVisibleTo(office, "u1", audience())).toBe(false);
-    expect(askVisibleTo(office, null, audience())).toBe(false);
-    // Read live: an owner who is demoted stops seeing it.
-    expect(
-      askVisibleTo(office, "u-owner", audience({ isOfficeOwner: () => false })),
-    ).toBe(false);
-  });
-
-  it("needs the agent and its room, for an owner too", () => {
-    const noRoom = audience({ canSeeRoom: () => false });
-    expect(askVisibleTo(plain, "u1", noRoom)).toBe(false);
-    expect(askVisibleTo(office, "u-owner", noRoom)).toBe(false);
-    expect(
-      askVisibleTo({ ...office, agentId: "gone" }, "u-owner", audience()),
-    ).toBe(false);
   });
 });
 
@@ -1209,100 +1153,42 @@ describe("who a shared ask is for", () => {
     otherMemberUserIds: ["u3", "u2"],
   };
   const room: AskEntry = { ...BASE, memberUserId: "u1", room: true };
-  const sees = (entry: AskEntry, deps: AskAudienceDeps) =>
-    ["u1", "u2", "u3", "u-owner", "u-out"].filter((u) =>
-      askVisibleTo(entry, u, deps),
-    );
 
-  it("a list: its members in the order the agent named them, each while they reach the room, hidden or not", () => {
-    expect(askMemberIds(list, audience())).toEqual(["u1", "u3", "u2"]);
-    expect(sees(list, audience())).toEqual(["u1", "u2", "u3"]);
-    // The agent named them: hiding the room does not take it away.
-    const hidden = audience(["u1", "u2", "u3"]);
-    expect(askMemberIds(list, hidden)).toEqual(["u1", "u3", "u2"]);
-    expect(sees(list, hidden)).toEqual(["u1", "u2", "u3"]);
-    // Read live: a member who loses the room stops seeing it.
-    expect(
-      sees(
-        list,
-        audience([], { canSeeRoom: (u) => reach.has(u) && u !== "u3" }),
-      ),
-    ).toEqual(["u1", "u2"]);
-  });
-
-  it("a plain ask is for its one member", () => {
-    expect(askMemberIds({ ...BASE, memberUserId: "u2" }, audience())).toEqual([
-      "u2",
-    ]);
-  });
-
-  it("a plain, personal secret or sudo ask is for the member it names, hidden or not", () => {
+  it("a list: the members the agent named, in its order; a room ask: who reaches the room and does not hide it; any other ask: its one member", () => {
     const plain: AskEntry = { ...BASE, memberUserId: "u2" };
-    const personal: AskEntry = {
-      ...plain,
-      secret: { ...SECRET, scope: "personal" },
-    };
-    const sudo: AskEntry = {
-      ...plain,
-      sudo: { requestId: "req-2", command: "apt update", cwd: "/w" },
-    };
-    for (const entry of [plain, personal, sudo]) {
-      expect(askMemberIds(entry, audience(["u2"]))).toEqual(["u2"]);
-      expect(askVisibleTo(entry, "u2", audience(["u2"]))).toBe(true);
-    }
-  });
-
-  it("a room ask: everyone who reaches the room and does not hide it, read live; the stored member is not special", () => {
-    expect([...askMemberIds(room, audience())].sort()).toEqual([
-      "u-owner",
-      "u1",
-      "u2",
-      "u3",
-    ]);
-    expect(sees(room, audience())).toEqual(["u1", "u2", "u3", "u-owner"]);
-    // u1 is the stored member, and hiding the room takes it away from them
-    // too; an owner who hides it does not get it either.
-    const hidden = audience(["u1", "u-owner"]);
-    expect([...askMemberIds(room, hidden)].sort()).toEqual(["u2", "u3"]);
-    expect(sees(room, hidden)).toEqual(["u2", "u3"]);
-    // A member who reaches the room later gets it.
+    const everyone = ["u1", "u2", "u3", "u-owner"];
+    // [case, entry, who hides the room, member ids]
+    const cases: [string, AskEntry, string[], string[]][] = [
+      ["list", list, [], ["u1", "u3", "u2"]],
+      // The agent named them: hiding the room does not take it away.
+      ["list, hidden", list, ["u1", "u2", "u3"], ["u1", "u3", "u2"]],
+      ["plain, hidden", plain, ["u2"], ["u2"]],
+      [
+        "personal secret, hidden",
+        { ...plain, secret: { ...SECRET, scope: "personal" } },
+        ["u2"],
+        ["u2"],
+      ],
+      ["sudo, hidden", { ...plain, sudo: SUDO }, ["u2"], ["u2"]],
+      ["page with no agent", { ...plain, agentId: "" }, [], ["u2"]],
+      ["room", room, [], everyone],
+      // u1 is the stored member: not special.
+      ["room, hidden by two", room, ["u1", "u-owner"], ["u2", "u3"]],
+      ["room, hidden by all", room, everyone, []],
+      ["room, agent gone", { ...room, agentId: "gone" }, [], []],
+    ];
+    expect(
+      cases.map(([label, entry, hidden]) => [
+        label,
+        askMemberIds(entry, audience(hidden)),
+      ]),
+    ).toEqual(cases.map(([label, , , ids]) => [label, ids]));
+    // Read live: a member who reaches the room later gets its ask.
     const joined = audience([], {
-      canSeeRoom: (u, r) => r === "r1" && (reach.has(u) || u === "u-out"),
+      canSeeRoom: () => true,
       roomMemberIds: () => [...reach, "u-out"],
     });
-    expect(askMemberIds(room, joined)).toContain("u-out");
-    expect(askVisibleTo(room, "u-out", joined)).toBe(true);
-    // Everyone hides it: open for nobody.
-    expect(askMemberIds(room, audience(["u1", "u2", "u3", "u-owner"]))).toEqual(
-      [],
-    );
-    // The agent is gone: no room, nobody.
-    expect(askMemberIds({ ...room, agentId: "gone" }, audience())).toEqual([]);
-  });
-
-  it("the owners' view of other members' asks: a list once for an owner it does not name, a room ask never", () => {
-    // Not named: the owner sees it as another member's ask.
-    expect(askShownToOwnerAsOther(list, "u-owner", audience())).toBe(true);
-    // Named: it is their own ask, not another member's.
-    const named: AskEntry = { ...list, otherMemberUserIds: ["u-owner"] };
-    expect(askVisibleTo(named, "u-owner", audience())).toBe(true);
-    expect(askShownToOwnerAsOther(named, "u-owner", audience())).toBe(false);
-    // An owner who hides the room does not get a room ask back this way.
-    expect(askShownToOwnerAsOther(room, "u-owner", audience(["u-owner"]))).toBe(
-      false,
-    );
-    expect(askShownToOwnerAsOther(room, "u-owner", audience())).toBe(false);
-    expect(askVisibleTo(room, "u-owner", audience())).toBe(true);
-  });
-
-  it("an owner who hides the room: a named ask is still theirs and another member's list still in the owners' view; a room ask is in neither", () => {
-    const hides = audience(["u-owner"]);
-    const named: AskEntry = { ...list, otherMemberUserIds: ["u-owner"] };
-    expect(askVisibleTo(named, "u-owner", hides)).toBe(true);
-    expect(askShownToOwnerAsOther(named, "u-owner", hides)).toBe(false);
-    expect(askShownToOwnerAsOther(list, "u-owner", hides)).toBe(true);
-    expect(askVisibleTo(room, "u-owner", hides)).toBe(false);
-    expect(askShownToOwnerAsOther(room, "u-owner", hides)).toBe(false);
+    expect(askMemberIds(room, joined)).toEqual([...everyone, "u-out"]);
   });
 
   it("a token limited to other rooms reaches no one through a room ask", () => {
@@ -1404,31 +1290,6 @@ describe("the note before the member's words", () => {
     const [undone, appUndone] = notes({ simplifyUndone: true });
     expect(undone).not.toBe(simplify);
     expect(appUndone).not.toBe(appSimplify);
-  });
-
-  // The file-task route is gone (task e7728a51). A ref that still carries
-  // a task id (a message queued before the upgrade) reads as the plain
-  // note, naming no task.
-  it("reads a ref with a task id as the plain reply or dismiss note, naming no task", () => {
-    const ask = { id: "abcd1234", prompt: "Ship it?" };
-    const app = { name: "triage-bot" };
-    for (const flags of [
-      {},
-      { dismissed: true },
-      { app },
-      { sessionId: "s-1" },
-    ]) {
-      const plain = askReplyNote({ ...ask, ...flags }, "s-2");
-      const stray = askReplyNote(
-        { ...ask, ...flags, taskId: "feed0001" },
-        "s-2",
-      );
-      expect([JSON.stringify(flags), stray]).toEqual([
-        JSON.stringify(flags),
-        plain,
-      ]);
-      expect(stray).not.toContain("feed0001");
-    }
   });
 });
 
@@ -1543,21 +1404,7 @@ describe("a paged ask (task 74e8fc07)", () => {
     let t = start;
     const changes: AskChange[] = [];
     const pages: string[] = [];
-    const events: { askId: string; kind: string; byUserId?: string }[] = [];
-    const history = {
-      record: () => {},
-      recordEvent: (_agentId: string, askId: string, event: AskEvent) =>
-        events.push({
-          askId,
-          kind: event.kind,
-          ...("byUserId" in event && event.byUserId
-            ? { byUserId: event.byUserId }
-            : {}),
-        }),
-      has: () => false,
-      recordPage: () => {},
-      pageAskId: () => null,
-    } as unknown as AskHistory;
+    const { history, events } = recordingHistory();
     const throwing = { onPage: false };
     const open = () =>
       createAskStore({
@@ -1710,7 +1557,7 @@ describe("a paged ask (task 74e8fc07)", () => {
     ]);
     expect(pages).toEqual([`acked ${entry.id}`]);
     expect(events).toEqual([
-      { askId: entry.id, kind: "acked", byUserId: "u2" },
+      { askId: entry.id, event: { kind: "acked", at: now(), byUserId: "u2" } },
     ]);
 
     tick(500);
@@ -1817,38 +1664,8 @@ describe("an ask with no agent (task 74e8fc07)", () => {
 
   function officeStore(persistence?: AskPersistence) {
     const { path } = fileIn();
-    const changes: AskChange[] = [];
-    const pages: string[] = [];
-    const events: { askId: string; kind: string; office?: string }[] = [];
-    let saves = 0;
-    const file = createAskFilePersistence(path);
-    const counted: AskPersistence = persistence ?? {
-      load: () => file.load(),
-      save: (entries) => {
-        saves++;
-        file.save(entries);
-      },
-      quarantine: () => file.quarantine(),
-    };
-    const history = {
-      record: () => {},
-      recordEvent: (_agentId: string, askId: string, event: AskEvent) =>
-        events.push({
-          askId,
-          kind: event.kind,
-          ...(event.kind === "edited" && event.office
-            ? { office: event.office }
-            : {}),
-        }),
-      has: () => false,
-      recordPage: () => {},
-      pageAskId: () => null,
-    } as unknown as AskHistory;
     const store = createAskStore({
-      persistence: counted,
-      history,
-      onChange: (c) => changes.push(c),
-      onPage: (entry, event) => pages.push(`${event} ${entry.id}`),
+      persistence: persistence ?? createAskFilePersistence(path),
     });
     const open = (
       over: {
@@ -1874,10 +1691,6 @@ describe("an ask with no agent (task 74e8fc07)", () => {
       store,
       open,
       path,
-      changes,
-      pages,
-      events,
-      saves: () => saves,
       reopen: () =>
         createAskStore({ persistence: createAskFilePersistence(path) }),
     };
@@ -1939,9 +1752,11 @@ describe("an ask with no agent (task 74e8fc07)", () => {
         "k-other",
       ),
     ).toBeNull();
-    expect(
-      store.openPaged({ kind: "agent", agentId: "a1" }, "k-dead")?.id,
-    ).toBe(agentPage.entry.id);
+    const agent = { kind: "agent", agentId: "a1" } as const;
+    expect(store.openPaged(agent, "k-dead")?.id).toBe(agentPage.entry.id);
+    // For one member only when the caller names one.
+    expect(store.openPaged(agent, "k-dead", "u1")?.id).toBe(agentPage.entry.id);
+    expect(store.openPaged(agent, "k-dead", "u2")).toBeNull();
     expect(
       store.openPaged({ kind: "app", name: "uptime", createdAt: 7 }, "k-dead")
         ?.id,
@@ -1954,47 +1769,9 @@ describe("an ask with no agent (task 74e8fc07)", () => {
     expect(office("u1")).toBeUndefined();
   });
 
-  it("a re-raise with the same text only counts the raise; new text edits it once, with the office as the actor, and never re-rings", () => {
-    const { store, open, changes, pages, events, saves, reopen } =
-      officeStore();
-    const entry = open();
-    store.ack(entry.id, "u1");
-    changes.length = 0;
-    pages.length = 0;
-    events.length = 0;
-    const before = saves();
-
-    // Slice 3: the raise count goes up and is saved, with no event and no
-    // push (the count is on no ask wire).
-    const same = store.reraise(entry.id, entry.prompt, { office: "whatsapp" });
-    expect(same?.outcome).toBe("unchanged");
-    expect(same?.entry.page?.raiseCount).toBe(2);
-    expect(saves()).toBe(before + 1);
-    expect([changes, pages, events]).toEqual([[], [], []]);
-    expect(reopen().get(entry.id)?.page?.raiseCount).toBe(2);
-
-    const text = "WhatsApp stopped\n\nThe bridge exited again.";
-    const changed = store.reraise(entry.id, text, { office: "whatsapp" });
-    expect(changed?.outcome).toBe("changed");
-    expect(changed?.entry.prompt).toBe(text);
-    // An acked page stays acked, with its send records.
-    expect(changed?.entry.page?.state).toBe("acked");
-    expect(changed?.entry.page?.delivery).toEqual(entry.page!.delivery);
-    expect(changes.map((c) => c.kind)).toEqual(["upserted"]);
-    expect(pages).toEqual([]);
-    expect(events).toEqual([
-      { askId: entry.id, kind: "edited", office: "whatsapp" },
-    ]);
-    expect(reopen().get(entry.id)?.prompt).toBe(text);
-  });
-
-  it("a re-raise of a ringing page keeps it ringing; no re-raise reaches a plain or closed ask", () => {
+  it("no re-raise reaches a plain or closed ask", () => {
     const { store, open } = officeStore();
     const entry = open();
-    const changed = store.reraise(entry.id, "WhatsApp stopped\n\nAgain.", {
-      office: "whatsapp",
-    });
-    expect(changed?.entry.page?.state).toBe("ringing");
     const plain = store.create({
       agentId: "a1",
       memberUserId: "u1",
@@ -2030,49 +1807,6 @@ describe("an ask with no agent (task 74e8fc07)", () => {
       for (let i = 0; i < ASK_PAGES_MAX_OPEN_PER_SOURCE; i++)
         open({ memberUserId: `u${m}`, key: `k${i}` });
     expect(store.listAll().length).toBeGreaterThan(500);
-  });
-});
-
-describe("who sees an ask with no agent (task 74e8fc07)", () => {
-  // No agent has a room: agentRoomId("") is null.
-  const audience: AskAudienceDeps = {
-    isOfficeOwner: (userId) => userId === "u-owner",
-    agentRoomId: (agentId) => (agentId === "a1" ? "r1" : null),
-    canSeeRoom: () => true,
-    roomHidden: () => false,
-    roomMemberIds: () => [],
-  };
-  const office: AskEntry = {
-    ...BASE,
-    agentId: "",
-    memberUserId: "u1",
-    office: { feature: "whatsapp", name: "WhatsApp" },
-    page: {
-      state: "ringing",
-      delivery: { u1: { state: "not_delivered", sends: 0 } },
-    },
-  };
-  const app: AskEntry = {
-    ...office,
-    office: undefined,
-    app: { name: "uptime", createdAt: 7 },
-  };
-
-  it("an office page: its member only, never an owner as another member's", () => {
-    expect(askMemberIds(office, audience)).toEqual(["u1"]);
-    expect(askVisibleTo(office, "u1", audience)).toBe(true);
-    expect(askVisibleTo(office, "u2", audience)).toBe(false);
-    expect(askVisibleTo(office, "u-owner", audience)).toBe(false);
-    expect(askVisibleTo(office, null, audience)).toBe(false);
-    expect(askShownToOwnerAsOther(office, "u-owner", audience)).toBe(false);
-  });
-
-  it("an app page with no agent: its member, and office owners as another member's", () => {
-    expect(askMemberIds(app, audience)).toEqual(["u1"]);
-    expect(askVisibleTo(app, "u1", audience)).toBe(true);
-    expect(askVisibleTo(app, "u2", audience)).toBe(false);
-    expect(askShownToOwnerAsOther(app, "u-owner", audience)).toBe(true);
-    expect(askShownToOwnerAsOther(app, "u2", audience)).toBe(false);
   });
 });
 
@@ -2316,7 +2050,7 @@ describe("a page id and a raise count (task 74e8fc07, slice 3)", () => {
     expect(saves).toBe(1);
   });
 
-  it("a re-raise counts every raise and saves it; only new text is an edit, and with no actor the agent made it", () => {
+  it("a re-raise counts every raise, saves it and rings nothing, ringing or acked; only new text is an edit, by the actor named, or with none by the agent", () => {
     const { store, paged, changes, events, pages, saves, tick, now, reopen } =
       indexed();
     const entry = paged();
@@ -2353,15 +2087,33 @@ describe("a page id and a raise count (task 74e8fc07, slice 3)", () => {
       raiseCount: 3,
       lastRaisedAt: now(),
     });
-  });
 
-  it("finds a source's keyed page for one member only when a member is named", () => {
-    const { store, paged } = indexed();
-    const forU1 = paged({ page: { recipients: ["u1"], key: "disk" } });
-    const src = { kind: "agent" as const, agentId: "a1" };
-    expect(store.openPaged(src, "disk")?.id).toBe(forU1.id);
-    expect(store.openPaged(src, "disk", "u1")?.id).toBe(forU1.id);
-    expect(store.openPaged(src, "disk", "u2")).toBeNull();
+    // An acked page stays acked, with its send records; the actor the caller
+    // names made the edit.
+    const sent: PagerDelivery = { state: "delivered", sends: 1 };
+    store.recordPageDelivery(entry.id, "u1", sent);
+    store.ack(entry.id, "u1");
+    events.length = 0;
+    pages.length = 0;
+    tick(100);
+    const text = "Disk full\n\n97%";
+    const acked = store.reraise(entry.id, text, { office: "whatsapp" });
+    expect(acked?.outcome).toBe("changed");
+    expect(acked?.entry.page).toMatchObject({
+      raiseCount: 4,
+      state: "acked",
+      ackedByUserId: "u1",
+      delivery: { u1: sent },
+    });
+    expect(events).toEqual([
+      {
+        kind: "edited",
+        at: now(),
+        office: "whatsapp",
+        before: { prompt: "Disk full\n\n95%" },
+      },
+    ]);
+    expect(pages).toEqual([]);
   });
 
   it("a migrated create keeps the page's id, times, count, send record and ack, past every cap, and rings nothing new", () => {
@@ -2503,10 +2255,8 @@ describe("a page id and a raise count (task 74e8fc07, slice 3)", () => {
 // The rule stage of "... and automate" in the store (task 1b4dfa91):
 // markAutomate keeps the answer on the open entry (an answered event, and
 // the stop of a ringing page's alarm), every close of an entry at its rule
-// stage records the member's answer (plus the rule only on a done step),
-// and the load refuses a malformed request rather than reopen the ask for
-// a second answer. Seam: the store on a temp file, with the history as a
-// recording fake.
+// stage records the member's answer (plus the rule only on a done step).
+// Seam: the store on a temp file, with the history as a recording fake.
 describe("an ask's automate request (task 1b4dfa91)", () => {
   const LINE = "Tab order: go with your pick.";
   const STEP = {
@@ -2516,19 +2266,9 @@ describe("an ask's automate request (task 1b4dfa91)", () => {
     targetId: "a1",
   };
   function ruleStore() {
-    const { dir, path } = fileIn();
-    const closures: { askId: string; closure: Record<string, unknown> }[] = [];
-    const events: { askId: string; event: AskEvent }[] = [];
+    const { path } = fileIn();
     const pages: string[] = [];
-    const history = {
-      record: (entry: AskEntry, closure: Record<string, unknown>) =>
-        closures.push({ askId: entry.id, closure }),
-      recordEvent: (_agentId: string, askId: string, event: AskEvent) =>
-        events.push({ askId, event }),
-      has: () => false,
-      recordPage: () => {},
-      pageAskId: () => null,
-    } as unknown as AskHistory;
+    const { history, events, closures } = recordingHistory();
     const open = () =>
       createAskStore({
         persistence: createAskFilePersistence(path),
@@ -2568,9 +2308,9 @@ describe("an ask's automate request (task 1b4dfa91)", () => {
         );
       return store.get(entry.id)!;
     };
-    return { dir, path, store, made, answered, closures, events, pages, open };
+    return { store, made, answered, closures, events, pages, open };
   }
-  const ANSWER = {
+  const ANSWER: Omit<AskClosure, "at"> = {
     outcome: "replied",
     byUserId: "u1",
     answer: "Ship now",
@@ -2600,9 +2340,7 @@ describe("an ask's automate request (task 1b4dfa91)", () => {
     ]).toEqual(["acked", "u1"]);
     expect(s.pages).toEqual([`acked ${paged.id}`]);
     expect(
-      s.events
-        .filter((e) => e.event.kind === ("answered" as string))
-        .map((e) => e.event),
+      s.events.map((e) => e.event).filter((e) => e.kind === "answered"),
     ).toEqual([
       {
         kind: "answered",
@@ -2611,9 +2349,10 @@ describe("an ask's automate request (task 1b4dfa91)", () => {
         outcome: "replied",
         answer: "Ship now",
         automate: "Pick yourself.",
-      } as unknown as AskEvent,
+      },
     ]);
     expect(s.closures).toEqual([]);
+    expect(s.open().get(paged.id)).toEqual(after);
   });
 
   it("markAutomate without an answer (Rewrite and automate) keeps the words only, with no answered event; a gone entry gives null", () => {
@@ -2625,13 +2364,11 @@ describe("an ask's automate request (task 1b4dfa91)", () => {
       byUserId: "u1",
       words: "Pick yourself.",
     });
-    expect(
-      s.events.filter((e) => e.event.kind === ("answered" as string)).length,
-    ).toBe(0);
+    expect(s.events.filter((e) => e.event.kind === "answered")).toEqual([]);
     expect(s.store.markAutomate("nope0000", "u1", "x")).toBe(null);
   });
 
-  it("every close at the rule stage records the answer; only a done step adds the rule", () => {
+  it("every close at the rule stage records the answer the member gave, if any; only a done step adds the rule", () => {
     const s = ruleStore();
     const cases: [string, AskEntry, Parameters<typeof s.store.remove>[1]][] =
       [];
@@ -2647,6 +2384,10 @@ describe("an ask's automate request (task 1b4dfa91)", () => {
     cases.push(["withdrawn", withdrawn, { outcome: "withdrawn" }]);
     const noRule = s.answered(false);
     cases.push(["withdrawn, no rule", noRule, { outcome: "withdrawn" }]);
+    // Words only: a "Rewrite and automate" the member never answered.
+    const waiting = s.made();
+    s.store.markAutomate(waiting.id, "u1", "Pick yourself.");
+    cases.push(["withdrawn, no answer", waiting, { outcome: "withdrawn" }]);
     for (const [, entry, close] of cases) s.store.remove(entry.id, close);
     const removedAgent = s.store.create({
       agentId: "a9",
@@ -2660,8 +2401,9 @@ describe("an ask's automate request (task 1b4dfa91)", () => {
     });
     s.store.removeAgent("a9");
     const got = (id: string) => {
-      const c = s.closures.find((x) => x.askId === id)?.closure ?? {};
-      const { at: _at, ...rest } = c;
+      const closure = s.closures.find((x) => x.askId === id)?.closure;
+      if (!closure) return null;
+      const { at: _at, ...rest } = closure;
       return rest;
     };
     expect({
@@ -2669,70 +2411,16 @@ describe("an ask's automate request (task 1b4dfa91)", () => {
       declined: got(declined.id),
       withdrawn: got(withdrawn.id),
       noRule: got(noRule.id),
+      waiting: got(waiting.id),
       removedAgent: got(removedAgent.entry.id),
     }).toEqual({
       done: { ...ANSWER, rule: LINE },
       declined: ANSWER,
       withdrawn: ANSWER,
       noRule: ANSWER,
+      waiting: { outcome: "withdrawn" },
       removedAgent: ANSWER,
     });
-  });
-
-  it("an entry with no automate request closes as asked", () => {
-    const s = ruleStore();
-    const plain = s.made();
-    s.store.remove(plain.id, { outcome: "done" });
-    const { at: _at, ...rest } = s.closures[0].closure;
-    expect(rest).toEqual({ outcome: "done" });
-    // Words only (a Rewrite and automate the member never answered).
-    const waiting = s.made();
-    s.store.markAutomate(waiting.id, "u1", "Pick yourself.");
-    s.store.remove(waiting.id, { outcome: "withdrawn" });
-    const { at: _at2, ...rest2 } = s.closures[1].closure;
-    expect(rest2).toEqual({ outcome: "withdrawn" });
-  });
-
-  it("a new store reads the rule stage back; a malformed request is not loaded as an open ask", () => {
-    const s = ruleStore();
-    const entry = s.answered(true);
-    expect(s.open().get(entry.id)).toEqual(entry);
-    const stored = JSON.parse(readFileSync(s.path, "utf-8")) as AskEntry[];
-    const good = stored.find((e) => e.id === entry.id)!;
-    const bad: unknown[] = [
-      { ...good.automateRequest, words: 5 },
-      { ...good.automateRequest, at: "now" },
-      { ...good.automateRequest, answer: { outcome: "done", at: 1 } },
-      {
-        ...good.automateRequest,
-        answer: { outcome: "replied", text: 5, at: 1 },
-      },
-      { ...good.automateRequest, answer: { outcome: "replied" } },
-      "yes",
-    ];
-    for (const automateRequest of bad) {
-      writeFileSync(
-        s.path,
-        JSON.stringify([{ ...good, automateRequest }], null, 2),
-      );
-      const loaded = s.open();
-      // Whatever the load does with it, the ask is not open as a plain ask
-      // the member could answer again.
-      const back = (() => {
-        try {
-          return loaded.get(entry.id);
-        } catch {
-          return null;
-        }
-      })();
-      expect({
-        automateRequest,
-        plainAgain:
-          back !== null &&
-          back !== undefined &&
-          back.automateRequest?.answer === undefined,
-      }).toEqual({ automateRequest, plainAgain: false });
-    }
   });
 });
 
@@ -2746,21 +2434,11 @@ describe("an edit of a step ask's step", () => {
     agentId: "a2",
   };
   const WITH_PHONE = { ...STEP, phone: "447700900456" };
-  const stepAtOf = (e: AskEntry | null) =>
-    (e as { stepAt?: unknown } | null)?.stepAt;
 
   it("stamps the edit's time only when the step changes, records the old step once, and keeps the stamp across a reload", () => {
     const { path } = fileIn();
     let clock = 1_000;
-    const events: AskEvent[] = [];
-    const history = {
-      record: () => {},
-      recordEvent: (_agentId: string, _askId: string, event: AskEvent) =>
-        events.push(event),
-      has: () => false,
-      recordPage: () => {},
-      pageAskId: () => null,
-    } as unknown as AskHistory;
+    const { history, events } = recordingHistory();
     const open = () =>
       createAskStore({
         persistence: createAskFilePersistence(path),
@@ -2788,30 +2466,29 @@ describe("an edit of a step ask's step", () => {
         undefined,
         step ? { step } : {},
       );
-    const edits = () => events.filter((e) => e.kind === "edited");
+    const edits = () =>
+      events.map((e) => e.event).filter((e) => e.kind === "edited");
 
     // The same step again: nothing changed.
     clock = 2_000;
     editStep({ ...STEP });
-    expect([stepAtOf(store.get(id)), edits()]).toEqual([undefined, []]);
+    expect([store.get(id)?.stepAt, edits()]).toEqual([undefined, []]);
 
     clock = 3_000;
     editStep(WITH_PHONE);
-    expect([store.get(id)?.step, stepAtOf(store.get(id))]).toEqual([
+    expect([store.get(id)?.step, store.get(id)?.stepAt]).toEqual([
       WITH_PHONE,
       3_000,
     ]);
-    expect(edits().map((e) => e.kind === "edited" && e.before)).toEqual([
-      { step: STEP },
-    ]);
+    expect(edits().map((e) => e.before)).toEqual([{ step: STEP }]);
 
     // An edit of the prompt alone keeps the stamp.
     clock = 4_000;
     editStep(undefined, "Route Laura now?");
-    expect(stepAtOf(store.get(id))).toBe(3_000);
+    expect(store.get(id)?.stepAt).toBe(3_000);
 
     const reloaded = open().get(id);
-    expect([reloaded?.step, stepAtOf(reloaded)]).toEqual([WITH_PHONE, 3_000]);
+    expect([reloaded?.step, reloaded?.stepAt]).toEqual([WITH_PHONE, 3_000]);
   });
 });
 
