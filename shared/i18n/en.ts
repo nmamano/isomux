@@ -515,8 +515,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "common.apps": "Apps",
   "common.changeTheme": "Change theme",
 
-  "preferences.intro":
-    "Your language follows you to every device you sign in from.",
   "preferences.languageHint":
     "The language of the interface, of what your agents write, and of voice input and playback. Agents pick it up when they restart or start a new conversation.",
   "preferences.saveFailed": "Could not save",
@@ -554,9 +552,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.signOutHint": "End this device's session",
   "settings.you": "(you)",
   "settings.sidebar.office": "Office",
-  "settings.sidebar.general": "General",
   "settings.sidebar.access": "Access",
-  "settings.sidebar.invites": "Invites",
+  "settings.sidebar.address": "Address",
   "settings.sidebar.sessions": "Sessions",
   "settings.sidebar.usage": "Usage",
   "settings.sidebar.storage": "Storage",
@@ -569,12 +566,14 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.sidebar.move": "Move office",
   "settings.sidebar.enterprise": "Enterprise",
   "settings.part.signIn": "Sign-in",
+  "settings.part.agents": "Agents",
   "settings.part.general": "General",
+  "settings.part.looks": "Looks",
   "settings.part.unsaved": "Unsaved changes",
   "settings.sidebar.apiTokens": "API tokens",
   "settings.sidebar.signInLinks": "Sign-in links",
   "settings.sidebar.newDevice": "New device",
-  "settings.sidebar.deviceLabel": "Device label",
+  "settings.sidebar.thisDevice": "This device",
   "settings.sidebar.members": "Members",
   "settings.members.editHint":
     "Only the member and office owners can edit a member",
@@ -704,19 +703,17 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Member - can act in rooms an office owner allowed; can't invite or revoke",
 
   // The member editor (the Profile row and the roster rows).
-  "settings.profile.displayName": "Display Name",
   "settings.profile.accessHint":
     "Access: rooms this member can see and act in (office-owner managed).",
   "settings.profile.roomColumn": "Room",
   "settings.profile.accessColumn": "Access",
   "settings.profile.accessTo": "Access to {room}",
   "settings.profile.promptConflict":
-    "Special instructions changed elsewhere. Your draft is kept. Review the current text before you save again.",
-  "settings.profile.currentPrompt": "Current special instructions",
-  "settings.profile.profilePrompt": "Special instructions",
+    "The instructions changed elsewhere. Your draft is kept. Review the current text before you save again.",
+  "settings.profile.currentPrompt": "Current instructions",
   "settings.profile.profilePromptHint":
     "(auto-injected into the system prompt of agents you own; other members' agents can look it up if they need context on you)",
-  "settings.profile.profilePromptTitle": "{user} · Special instructions",
+  "settings.profile.profilePromptTitle": "{user} · Instructions",
   "settings.profile.profilePromptExpandedHint":
     "Auto-injected into the system prompt of agents this member owns; other members' agents can look it up if they need context on them.",
   "settings.profile.profilePromptPlaceholder":
@@ -725,7 +722,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "(durable member-scoped facts for this member; rewrites the file exactly as shown - one memory per line; {size} / {cap})",
   "settings.profile.memoryTitle": "{user} · Memory",
   "settings.profile.memoryPlaceholder": "Some memory relevant to this member",
-  "settings.profile.appearance": "Appearance",
   "settings.profile.avatarHint":
     "(your ghost in the office scene; other members see it next to the agent you're viewing)",
   "settings.profile.deleteHint": "Delete this member",
@@ -736,10 +732,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Could not confirm your room list; Displayed not saved.",
 
   "settings.office.title": "Office Settings",
-  "settings.office.intro": "Settings that apply to every room.",
   "settings.office.viewOnly":
     "View only. Only office owners can edit office-wide settings.",
-  "settings.office.name": "Office Name",
   "settings.office.processIsolation": "Isolate agent processes",
   "settings.office.processIsolationHint":
     "Each agent sees only its own processes, and a member's OpenCode agents share theirs. sudo and nested sandboxes do not work for agents. Applies to agent sessions that start after the change.",
@@ -858,7 +852,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "The vent on the wall, the s key and a double-click on the room tab open this page.",
   "settings.room.namePlaceholder": "Room name",
   "settings.room.cwdHint": "New agents in this room start here.",
-  "settings.room.prompt": "Instructions",
   "settings.room.promptHint": "(optional, added after the office instructions)",
   "settings.room.promptTitle": "{room} · Room Instructions",
   "settings.room.promptPlaceholder":
@@ -889,16 +882,14 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.room.pushTurnOn": "Turn on for this device",
   "settings.room.pushOn": "On for this device.",
 
-  "settings.theme.intro":
-    "Stored in this browser. You can also click the office window to walk through the themes without opening this page.",
+  "settings.theme.intro": "Follows you to every device. Changes at once.",
 
   "settings.device.intro":
     'Stored in this browser. Tells agents which device you are on (for example "Phone" against "Laptop") so they can adjust their replies.',
-  "settings.device.label": "Device Label",
+  "settings.device.label": "Device label",
   "settings.device.optional": "(optional)",
   "settings.device.placeholder": "Phone, Laptop, …",
 
-  "settings.devices.title": "Sign-in links",
   "settings.devices.outstandingLinks": "Unused sign-in links",
   "settings.devices.activeSessions": "My active sessions",
   "settings.devices.newDeviceHint":
@@ -1180,7 +1171,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "preAuth.invite.errorLanguage": "Choose a language.",
   "preAuth.invite.newMember": "New member",
   "settings.invites.selectUser": "Select a member…",
-  "settings.invites.outstanding": "Outstanding invites",
+  "settings.invites.outstanding": "Unused sign-in links",
   "settings.invites.columnFor": "For",
   "settings.invites.columnExpires": "Expires",
   "settings.invites.expired": "Expired",
@@ -1223,7 +1214,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.mail.lastError": "Last error, {when}: {message}",
   "settings.mail.loadFailed": "Could not load the mail settings.",
   "settings.mail.yourEmailHint":
-    "The test mail goes to your sign-in email, in <link>You → General</link>.",
+    "The test mail goes to your sign-in email, in <link>You → Sign-in</link>.",
   "settings.emailSignIn.title": "Email sign-in",
   "settings.emailSignIn.hint":
     "Members type their email on the sign-in page and get a sign-in link by mail.",
@@ -1232,9 +1223,9 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.emailSignIn.needsMail":
     "To turn it on, set up mail first (Settings → Office → Mail).",
   "settings.emailSignIn.needsPublicUrl":
-    "To turn it on, first turn on external access above, with a Public URL.",
+    "To turn it on, first turn on external access, with a Public URL (Settings → Office → Address).",
   "settings.emailSignIn.needsOwnEmail":
-    "To turn it on, confirm your own sign-in email first (Settings → You → General).",
+    "To turn it on, confirm your own sign-in email first (Settings → You → Sign-in).",
   "settings.emailSignIn.notLive":
     "On, but it sends no mail until mail and the Public URL are set up.",
   "settings.emailSignIn.loadFailed":
@@ -1261,7 +1252,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.linkKind.confirm": "Email confirmation",
 
   "settings.sessions.intro":
-    "Devices signed into this office, across all members. Revoking a session signs that device out. New people get an invite from the Invites section; existing members add devices themselves from <i>Sign-in links</i>.",
+    "Devices signed into this office, across all members. Revoking a session signs that device out. An owner gives new people a sign-in link in Office → Sign-in; members add their own devices with <i>New device</i>.",
   "settings.sessions.columnLastSeen": "Last seen",
   "settings.sessions.columnCreated": "Created",
   "settings.sessions.columnSource": "Signed in with",
@@ -1293,7 +1284,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.externalAccess.managed":
     "Hosted Isomux manages this office's address; it cannot be changed.",
   "settings.externalAccess.intro":
-    "Control whether this office is reachable from outside the host machine. Invite links and signed-in devices live in the Invites and Sessions sections.",
+    "Control whether this office is reachable from outside the host machine.",
   "settings.externalAccess.title": "External access",
   "settings.externalAccess.loopback":
     "Currently loopback-only. The office is reachable from this machine, or from other machines via an SSH tunnel.",
@@ -2288,7 +2279,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Templates fill the fields below. You can edit every suggestion.",
   "dialogs.agent.blank": "Blank",
   "dialogs.agent.blankHint": "Set up the agent yourself.",
-  "dialogs.agent.appearance": "Appearance",
   "dialogs.agent.randomize": "Randomize",
   "dialogs.agent.skin": "Skin",
   "dialogs.agent.shirt": "Shirt",
@@ -2411,7 +2401,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "(durable facts for this agent; raw lines; {size} / {cap})",
   "dialogs.agent.memoryTitle": "Agent Memory",
   "dialogs.agent.memoryPlaceholder": "Some memory relevant to this agent",
-  "dialogs.agent.customInstructions": "Custom Instructions",
   "dialogs.agent.group.template": "Template",
   "dialogs.agent.group.identity": "Identity",
   "common.instructionsAndMemory": "Instructions and memory",
@@ -2423,7 +2412,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "dialogs.agent.memoryStartsEmpty": "Memory starts empty.",
   "dialogs.agent.group.engine": "Model and behavior",
   "dialogs.agent.group.workspace": "Workspace",
-  "dialogs.agent.group.instructions": "Instructions",
   "dialogs.agent.group.access": "Access and location",
   "dialogs.agent.group.restore": "Restore",
   "dialogs.agent.optional": "(optional)",
@@ -2445,7 +2433,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "dialogs.agent.invalidDirectory": "Invalid directory",
   "dialogs.agent.chooseAnotherFolder": "Choose another working directory.",
   "dialogs.agent.staleInstructions":
-    "Custom instructions changed since you opened this - reopen the dialog to edit the latest.",
+    "The instructions changed since you opened this - reopen the dialog to edit the latest.",
   "dialogs.agent.spawn": "Spawn",
 
   // The spawn dialog's template cards, keyed by the template id in
@@ -2740,7 +2728,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Instructions of room {room}, for all its agents",
   "asks.action.instructionsMember":
     "Instructions of {member}, for all their agents",
-  "asks.action.languageNone": "Not set",
+  "asks.action.notSet": "Not set",
   "asks.action.alertsStop": "Its sound and push notifications stop too.",
   "asks.action.notifOn": "Its sound turns on too.",
   "asks.action.backupHolds":
@@ -2930,8 +2918,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "apiCall.providerAccounts.setCloud": "Set a Claude cloud provider",
   "apiCall.providerAccounts.removeCloud": "Remove a Claude cloud provider",
   "apiCall.providerAccounts.signInCode": "Submit provider sign-in code",
-  "apiCall.users.readMemberPrompt": "Read member special instructions",
-  "apiCall.users.updatePrompt": "Edit member special instructions",
+  "apiCall.users.readMemberPrompt": "Read member instructions",
+  "apiCall.users.updatePrompt": "Edit member instructions",
   "apiCall.office.readSettings": "Read office settings",
   "apiCall.office.readMemberUsageStatus": "Read member usage status",
   "apiCall.office.saveSettings": "Change office settings",
@@ -3991,7 +3979,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "officeMove.out.clipboardBlocked":
     "Clipboard blocked. The code above is selected: copy it manually.",
   "officeMove.out.loopback":
-    "This code names the address {origin}, which another machine cannot reach. Open this page at an address the new machine can reach, or set one in Settings → Office → Access, then get a new code.",
+    "This code names the address {origin}, which another machine cannot reach. Open this page at an address the new machine can reach, or set one in Settings → Office → Address, then get a new code.",
   "officeMove.out.waiting":
     "A move code waits for the new machine until {time}.",
   "officeMove.out.paired":
@@ -4183,7 +4171,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "officeMove.report.secrets.other":
     "{count} secrets to set again, in Integrations → Secrets.",
   "officeMove.report.leftBehind.signIn":
-    "Members sign in again: create a sign-in link for each of them in Settings → Invites.",
+    "Members sign in again: create a sign-in link for each of them in Settings → Office → Sign-in.",
   "officeMove.report.leftBehind.invites":
     "Invites and sign-in links made on the old office do not work here: create new ones.",
   "officeMove.report.leftBehind.extension":

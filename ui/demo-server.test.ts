@@ -1262,6 +1262,39 @@ it("stores a member's Pinned list on PUT /api/users/:username/pinned and sends t
   ).rejects.toMatchObject({ status: 422, code: "invalid_pinned" });
 });
 
+// Task 4cbcebd8: the demo visitor's theme is their preference. The record
+// starts with none, so the site's own light and dark toggle still decides,
+// and a pick must not be lost when another preference is saved.
+it("starts the visitor with no theme, and keeps a picked one through the next preference", async () => {
+  const seen: ServerMessage[] = [];
+  const listen = (data: string) => seen.push(JSON.parse(data));
+  addRawListener(listen);
+  const own = (name: string) =>
+    seen
+      .flatMap((m) =>
+        "users" in m && Array.isArray(m.users)
+          ? (m.users as { name: string }[])
+          : "user" in m && m.user
+            ? [m.user as { name: string }]
+            : [],
+      )
+      .filter((u) => u.name === name) as { theme?: string }[];
+  try {
+    sendInitialState();
+    const session = seen.find((m) => m.type === "session_context");
+    if (session?.type !== "session_context") throw new Error("no session");
+    const me = session.context!.username;
+    expect(own(me).length).toBeGreaterThan(0);
+    expect(own(me).every((u) => u.theme === undefined)).toBe(true);
+    seen.length = 0;
+    await demoApi("PATCH", "/api/me/preferences", { theme: "nord" });
+    await demoApi("PATCH", "/api/me/preferences", { voiceName: "cedar" });
+    expect(own(me).map((u) => u.theme)).toEqual(["nord", "nord"]);
+  } finally {
+    removeRawListener(listen);
+  }
+});
+
 // Task 6801e903: the loading check turns the demo elevator's floors on, so a
 // check of the elevator dialog holds its rows' name lookups and then shows
 // them. The shipped demo keeps none: a ride would send a visitor to a made-up

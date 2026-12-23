@@ -1410,34 +1410,35 @@ describe("settings page: panes and initialTarget routing", () => {
   });
 
   it("initialTarget mounts the named pane, not the default selection", () => {
-    // Every door into the page rides this one mechanism - the bar's Theme and
-    // Device buttons, the update pill, a room tab. If it stops resolving,
-    // every entry point lands on the wrong row at once.
+    // Every door into the page rides this one mechanism - the bar's Theme
+    // button, the update pill, a room tab. If it stops resolving, every entry
+    // point lands on the wrong row at once.
     const theme = renderToStaticMarkup(
       createElement(UserSettingsView, {
         ...pageProps,
-        initialTarget: { kind: "section", section: "theme" },
+        initialTarget: { kind: "self", part: "looks" },
       }),
     );
     const en = translatorFor("en");
-    expect(theme).toContain(en.t("settings.theme.intro"));
+    expect(theme).toContain("data-theme-block");
 
     const device = renderToStaticMarkup(
       createElement(UserSettingsView, {
         ...pageProps,
-        initialTarget: { kind: "section", section: "deviceLabel" },
+        initialTarget: { kind: "section", section: "device" },
       }),
     );
     expect(device).toContain(
       en.t("settings.device.intro").replaceAll('"', "&quot;"),
     );
-    expect(device).not.toContain(en.t("settings.theme.intro"));
+    expect(device).not.toContain("data-theme-block");
   });
 
   it("hides owner-only rows from a member but keeps Office and Usage", () => {
     // The member read-only path: Office settings has always been readable by
-    // members and Usage is deliberately ungated, while Access, Invites,
-    // Sessions and Storage are owner-only and match server-side gating.
+    // members and Usage is deliberately ungated, while Sign-in, Agents,
+    // Address, Sessions and Storage are owner-only and match server-side
+    // gating.
     const html = renderToStaticMarkup(
       createElement(
         StateCtx.Provider,
@@ -1455,22 +1456,17 @@ describe("settings page: panes and initialTarget routing", () => {
         createElement(UserSettingsView, { ...pageProps }),
       ),
     );
-    const en = translatorFor("en");
-    // The Office group opens on its General row (task f8c0bb03).
-    expect(html).toMatch(
-      new RegExp(
-        `>${en.t("settings.sidebar.office")}</div><button[^>]*>${en.t("settings.sidebar.general")}</button>`,
-      ),
-    );
-    expect(html).toContain(`>${en.t("settings.sidebar.usage")}</button>`);
+    for (const key of ["office:general", "office:instructions", "usage"])
+      expect(html).toContain(`data-sidebar-row="${key}"`);
     for (const key of [
-      "settings.sidebar.access",
-      "settings.sidebar.invites",
-      "settings.sidebar.sessions",
-      "settings.sidebar.storage",
-    ] as const) {
-      expect(html).not.toContain(`>${en.t(key)}</button>`);
-    }
+      "signIn",
+      "office:agents",
+      "address",
+      "mail",
+      "sessions",
+      "storage",
+    ])
+      expect(html).not.toContain(`data-sidebar-row="${key}"`);
   });
 
   it("renders the sidebar grouped by the owner of each setting", () => {
@@ -1505,7 +1501,6 @@ describe("settings page: panes and initialTarget routing", () => {
     for (const group of [
       en.t("settings.sidebar.office"),
       en.t("common.you"),
-      en.t("common.device"),
       en.t("settings.sidebar.housekeeping"),
     ]) {
       expect(html).toContain(`>${group}</div>`);
@@ -1519,8 +1514,6 @@ describe("settings page: panes and initialTarget routing", () => {
         ),
       );
     expect(html).not.toContain("Conference Room");
-    // The renamed rows, which the old labels would silently survive.
-    expect(html).toContain(en.t("settings.sidebar.signInLinks"));
   });
 });
 

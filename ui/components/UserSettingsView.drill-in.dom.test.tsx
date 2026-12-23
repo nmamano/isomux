@@ -27,13 +27,13 @@ const {
   discardPrompt,
   inputWith,
   item,
-  listRow,
   mount,
   openPart,
   parts,
   resetDrillIn,
   save,
   setRefuse,
+  sidebarRow,
   textarea,
   type,
   writes,
@@ -52,10 +52,18 @@ describe("a member, drilled in from Members", () => {
       bodies: bodies(view),
       back: backRow(view) !== null,
       // The full list is gone while the member shows.
-      officeRow: listRow(view, en["settings.sidebar.general"]) !== null,
+      officeRow: sidebarRow(view, "office:general") !== null,
     }).toEqual({
       item: "user:u2",
-      parts: ["general", "access", "rooms", "instructions", "osUser", "signIn"],
+      parts: [
+        "general",
+        "instructions",
+        "looks",
+        "access",
+        "signIn",
+        "rooms",
+        "osUser",
+      ],
       current: ["general"],
       bodies: ["general"],
       back: true,
@@ -65,7 +73,7 @@ describe("a member, drilled in from Members", () => {
     expect({
       item: item(view),
       parts: parts(view).length,
-      officeRow: listRow(view, en["settings.sidebar.general"]) !== null,
+      officeRow: sidebarRow(view, "office:general") !== null,
     }).toEqual({ item: null, parts: 0, officeRow: true });
     view.unmount();
   });
@@ -74,6 +82,14 @@ describe("a member, drilled in from Members", () => {
     const view = await mount({ initialUserId: STEPHEN.id });
     const seen: Record<string, boolean> = {};
     seen.nameInGeneral = inputWith(body(view, "general"), "Stephen") !== null;
+    seen.avatarInGeneral =
+      body(view, "general")?.querySelector("[data-avatar-picker]") !== null;
+    await openPart(view, "looks");
+    seen.avatarInLooks =
+      body(view, "looks")?.querySelector("[data-avatar-picker]") !== null;
+    // The theme is your own, never another member's.
+    seen.themeInLooks =
+      view.baseElement.querySelector("[data-theme-block]") !== null;
     await openPart(view, "access");
     seen.accessInAccess =
       body(view, "access")?.querySelector("[data-member-access]") !== null;
@@ -93,6 +109,9 @@ describe("a member, drilled in from Members", () => {
     seen.promptInInstructions = textarea(body(view, "instructions")) !== null;
     expect(seen).toEqual({
       nameInGeneral: true,
+      avatarInGeneral: false,
+      avatarInLooks: true,
+      themeInLooks: false,
       accessInAccess: true,
       osUserInOsUser: true,
       tokensInSignIn: true,
@@ -154,7 +173,7 @@ describe("a member, drilled in from Members", () => {
     await click(discardPrompt(view)!.querySelector("button"));
     expect({
       item: item(view),
-      officeRow: listRow(view, en["settings.sidebar.general"]) !== null,
+      officeRow: sidebarRow(view, "office:general") !== null,
     }).toEqual({ item: null, officeRow: true });
     view.unmount();
   });
@@ -211,7 +230,7 @@ describe("New member", () => {
     const view = await mount({ initialTarget: { kind: "newMember" } });
     expect({ item: item(view), parts: parts(view) }).toEqual({
       item: "newMember",
-      parts: ["general", "access", "rooms", "instructions"],
+      parts: ["general", "instructions", "looks", "access", "rooms"],
     });
     await type(
       body(view, "general")?.querySelector("input") ?? null,

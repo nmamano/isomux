@@ -122,7 +122,7 @@ function setHeld(event: BeforeInstallPromptEvent | null): void {
 // Starts holding beforeinstallprompt and listening for appinstalled. Called
 // once from ui/index.tsx, before render: the event can fire before React
 // mounts. On the office page the held event serves the office's own Install
-// as app (OfficeInstallNotice, the phone menu, Settings > Device label).
+// as app (OfficeInstallNotice, the phone menu, Settings > This device).
 export function captureInstallPrompt(target: Window = window): void {
   target.addEventListener("beforeinstallprompt", (event) => {
     // Without this, Chrome shows its own install bar.

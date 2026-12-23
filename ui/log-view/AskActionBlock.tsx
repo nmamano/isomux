@@ -72,6 +72,8 @@ import { GhostGraphic } from "../office/ghostVariants.tsx";
 import { formatNumber } from "../../shared/i18n/number.ts";
 import { accessSummary, roomsSummary } from "../components/ApiTokensPane.tsx";
 import { SUPPORTED_LANGUAGES } from "../../shared/languages.ts";
+import { isThemeId } from "../../shared/theme-ids.ts";
+import { getThemeById } from "../themes.ts";
 import { DEFAULT_VOICE_NAME } from "../../shared/voice.ts";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
 import { AREA_LABEL as PACK_AREA_LABEL } from "../components/AreaLevelsGrid.tsx";
@@ -179,7 +181,7 @@ const sameValue = (now: Value, asked: Value) =>
 // The labels of the settings an office-settings step sets, with the page's
 // hint for each switch that changes what agents or members get.
 const OFFICE_LABEL: Record<string, PlainMessageKey> = {
-  name: "settings.office.name",
+  name: "common.name",
   memberUsageCap: "settings.office.memberUsageCap",
   memberUsageShare: "settings.office.memberUsageShare",
   recordTerminals: "audit.recordTerminals",
@@ -198,6 +200,7 @@ const OFFICE_HINT: Record<string, PlainMessageKey> = {
 };
 const PREFERENCE_LABEL: Record<string, PlainMessageKey> = {
   language: "settings.sidebar.language",
+  theme: "common.theme",
   voiceInput: "integrations.voice.mic",
   voiceOutput: "integrations.voice.readAloud",
   voiceName: "integrations.voice.voiceName",
@@ -865,9 +868,13 @@ export function AskActionBlock({
     const label = (key: string, value: unknown): string => {
       if (key === "language")
         return value === null
-          ? t("asks.action.languageNone")
+          ? t("asks.action.notSet")
           : (SUPPORTED_LANGUAGES.find((l) => l.code === value)?.label ??
               (typeof value === "string" ? value : ""));
+      if (key === "theme")
+        return isThemeId(value)
+          ? t(getThemeById(value).displayNameKey)
+          : t("asks.action.notSet");
       if (key === "voiceInput" || key === "voiceOutput")
         return t(
           value === "openai"
@@ -879,10 +886,11 @@ export function AskActionBlock({
       return String(value);
     };
     // The values as they apply: a record with no voice value has the
-    // default.
+    // default, and no theme is none picked.
     const now: Record<string, unknown> | null = self
       ? {
           language: self.language ?? null,
+          theme: self.theme ?? null,
           voiceInput: self.voiceInput ?? "browser",
           voiceOutput: self.voiceOutput ?? "browser",
           voiceName: self.voiceName ?? DEFAULT_VOICE_NAME,

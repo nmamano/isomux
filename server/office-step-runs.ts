@@ -154,6 +154,7 @@ export function officeStepRuns(deps: {
         ? {
             pack: user.pack ?? null,
             language: user.language ?? null,
+            ...(user.theme ? { theme: user.theme } : {}),
             ...(user.voiceInput ? { voiceInput: user.voiceInput } : {}),
             ...(user.voiceOutput ? { voiceOutput: user.voiceOutput } : {}),
             ...(user.voiceName ? { voiceName: user.voiceName } : {}),

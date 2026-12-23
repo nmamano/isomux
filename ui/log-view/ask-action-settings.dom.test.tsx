@@ -63,10 +63,10 @@ const SETTINGS_ENTRIES: AskEntry[] = [
     userId: "u3",
     pack: { areas: { tasks: "read" }, agentCeiling: "office" },
   }),
-  // Morgan's own language and read-aloud voice.
+  // Morgan's own language, read-aloud voice and theme.
   memberAsk("set00002", {
     kind: "member-preferences",
-    set: { language: "es", voiceOutput: "openai" },
+    set: { language: "es", voiceOutput: "openai", theme: "nord" },
   }),
   // Morgan's room lists: hide Studio, tuck Garden, push Garden, stop
   // notifications for Studio, push Studio.
@@ -219,8 +219,34 @@ it("a member-preferences card has one row per key, with the value now (the defau
   expect(rows(block("set00002")!)).toEqual({
     language: { current: "en", requested: "es" },
     voiceOutput: { current: "browser", requested: "openai" },
+    // Morgan never picked one.
+    theme: { current: "null", requested: "nord" },
   });
   expect(apply("set00002")).not.toBe(null);
+  // Each row names the setting, then the theme by its name in the picker, not
+  // its id; "none" is words too. A pick made meanwhile shows on the card.
+  const themeRow = () =>
+    block("set00002")!.querySelector<HTMLElement>(
+      '[data-ask-action-key="theme"]',
+    )!;
+  const { getThemeById } = await import("../themes.ts");
+  expect(themeRow().textContent).toContain(
+    en[getThemeById("nord").displayNameKey],
+  );
+  expect(themeRow().textContent).not.toContain("null");
+  await act(async () => {
+    seeded({
+      type: "user_admin_updated",
+      user: { ...(MORGAN_NOTIFIED as object), theme: "solarized-dark" },
+    } as never);
+  });
+  expect(rows(block("set00002")!).theme).toEqual({
+    current: "solarized-dark",
+    requested: "nord",
+  });
+  expect(themeRow().textContent).toContain(
+    en[getThemeById("solarized-dark").displayNameKey],
+  );
   view.unmount();
 });
 

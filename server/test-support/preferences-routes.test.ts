@@ -14,12 +14,15 @@
 //     off the record it holds in its store, so persistence alone is not enough
 //     for the feature to work.
 
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, it, expect, afterEach } from "bun:test";
 import {
   startTestServer,
   type TestServer,
   type TestSocket,
 } from "./harness.ts";
+import { STATE_ROOT } from "../config.ts";
 import { getUserByName } from "../users.ts";
 import { mintApiToken } from "../api-tokens.ts";
 import { mintAgentToken } from "../identity/tokens.ts";
@@ -54,6 +57,7 @@ describe("prefs.update - persistence", () => {
       { language: "es" },
       { voiceInput: "openai" },
       { voiceOutput: "openai", voiceName: "cedar" },
+      { theme: "nord" },
     ])
       expect({ body, status: await putPrefs(server, session, body) }).toEqual({
         body,
@@ -68,7 +72,8 @@ describe("prefs.update - persistence", () => {
       reloaded.voiceInput,
       reloaded.voiceOutput,
       reloaded.voiceName,
-    ]).toEqual(["es", "openai", "openai", "cedar"]);
+      reloaded.theme,
+    ]).toEqual(["es", "openai", "openai", "cedar", "nord"]);
 
     expect(await putPrefs(server, session, { voiceInput: "browser" })).toBe(
       204,
@@ -82,7 +87,35 @@ describe("prefs.update - persistence", () => {
       rec.voiceInput,
       rec.voiceOutput,
       rec.voiceName,
-    ]).toEqual(["es", "browser", "browser", "cedar"]);
+      rec.theme,
+    ]).toEqual(["es", "browser", "browser", "cedar", "nord"]);
+  });
+
+  // The theme (task 4cbcebd8) is an optional field that the store copies by
+  // hand in more than one place, so a write of the record's other fields must
+  // carry it, in memory and on disk. A member who never picked has none.
+  it("keeps a member's theme when their record is edited, and has none before the first pick", async () => {
+    server = await startTestServer();
+    const owner = await server.seedOwner("Morgan");
+    const member = await server.seedMember("Mia");
+    expect("theme" in getUserByName(member.username)!).toBe(false);
+    expect(
+      await putPrefs(server, member.rawSessionId, { theme: "dracula" }),
+    ).toBe(204);
+    const edit = await server.http(`/api/users/${member.username}`, {
+      method: "PATCH",
+      rawSessionId: owner.rawSessionId,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ avatarColor: "#123456" }),
+    });
+    expect(edit.status).toBe(200);
+    const now = () => {
+      const rec = getUserByName(member.username)!;
+      return { color: rec.avatarColor.toLowerCase(), theme: rec.theme };
+    };
+    expect(now()).toEqual({ color: "#123456", theme: "dracula" });
+    server = await server.restart();
+    expect(now()).toEqual({ color: "#123456", theme: "dracula" });
   });
 
   // Recording mode (task 6e08239a): the word list follows the member to
@@ -244,6 +277,49 @@ describe("prefs.update - value validation", () => {
   });
 });
 
+describe("prefs.update - theme", () => {
+  it("refuses a theme it does not have with invalid_theme, and writes nothing", async () => {
+    server = await startTestServer();
+    const owner = await server.seedOwner("Morgan");
+    expect(await putPrefs(server, owner.rawSessionId, { theme: "nord" })).toBe(
+      204,
+    );
+    for (const theme of ["neon", "Nord", "", null, 1, ["dark"]]) {
+      const resp = await server.http("/api/me/preferences", {
+        method: "PATCH",
+        rawSessionId: owner.rawSessionId,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ theme }),
+      });
+      const body = (await resp.json()) as { error?: { code?: string } };
+      expect({ theme, status: resp.status, code: body.error?.code }).toEqual({
+        theme,
+        status: 422,
+        code: "invalid_theme",
+      });
+    }
+    expect(getUserByName("Morgan")!.theme).toBe("nord");
+  });
+
+  // A hand-edited file, or a theme that a later version dropped.
+  it("reads a stored theme it does not have as never picked", async () => {
+    server = await startTestServer();
+    const owner = await server.seedOwner("Morgan");
+    await putPrefs(server, owner.rawSessionId, { theme: "nord" });
+    const file = join(STATE_ROOT, "users.json");
+    const raw = JSON.parse(readFileSync(file, "utf8")) as Record<
+      string,
+      Record<string, unknown>
+    >;
+    const stored = Object.values(raw).find((u) => u.name === "Morgan")!;
+    expect(stored.theme).toBe("nord");
+    stored.theme = "neon";
+    writeFileSync(file, JSON.stringify(raw, null, 2));
+    server = await server.restart();
+    expect("theme" in getUserByName("Morgan")!).toBe(false);
+  });
+});
+
 describe("prefs.update - recording mode words", () => {
   async function putWords(
     srv: TestServer,
@@ -375,6 +451,7 @@ describe("prefs.update - live event contract", () => {
     for (const [field, value] of [
       ["language", "es"],
       ["voiceInput", "openai"],
+      ["theme", "nord"],
       ["recordingWords", [{ word: "Zyxquorp", standIn: "Client" }]],
       // Every device of the member drops a dismissed Inbox item at once.
       ["inboxDismissed", ["agent-1:1700000000000"]],

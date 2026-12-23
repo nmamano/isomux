@@ -510,8 +510,6 @@ Cosas que puedes hacer por él:
   "common.apps": "Apps",
   "common.changeTheme": "Cambiar el tema",
 
-  "preferences.intro":
-    "Tu idioma te sigue a todos los dispositivos desde los que inicias sesión.",
   "preferences.languageHint":
     "El idioma de la interfaz, de lo que escriben tus agentes y de la entrada de voz y la lectura en voz alta. Los agentes lo aplican cuando se reinician o empiezan una nueva conversación.",
   "preferences.saveFailed": "No se pudo guardar",
@@ -550,9 +548,8 @@ Cosas que puedes hacer por él:
   "settings.signOutHint": "Cierra la sesión de este dispositivo",
   "settings.you": "(tú)",
   "settings.sidebar.office": "Oficina",
-  "settings.sidebar.general": "General",
   "settings.sidebar.access": "Acceso",
-  "settings.sidebar.invites": "Invitaciones",
+  "settings.sidebar.address": "Dirección",
   "settings.sidebar.sessions": "Sesiones",
   "settings.sidebar.usage": "Uso",
   "settings.sidebar.storage": "Almacenamiento",
@@ -563,12 +560,14 @@ Cosas que puedes hacer por él:
   "settings.sidebar.move": "Trasladar la oficina",
   "settings.sidebar.enterprise": "Enterprise",
   "settings.part.signIn": "Inicio de sesión",
+  "settings.part.agents": "Agentes",
   "settings.part.general": "General",
+  "settings.part.looks": "Aspecto",
   "settings.part.unsaved": "Cambios sin guardar",
   "settings.sidebar.apiTokens": "Tokens de API",
   "settings.sidebar.signInLinks": "Enlaces de inicio de sesión",
   "settings.sidebar.newDevice": "Nuevo dispositivo",
-  "settings.sidebar.deviceLabel": "Etiqueta del dispositivo",
+  "settings.sidebar.thisDevice": "Este dispositivo",
   "settings.sidebar.members": "Miembros",
   "settings.members.editHint":
     "Solo el propio miembro y los propietarios de la oficina pueden editar un miembro",
@@ -702,19 +701,17 @@ Cosas que puedes hacer por él:
   "settings.role.memberHint":
     "Miembro - puede actuar en las salas que el propietario de la oficina le permitió; no puede invitar ni revocar",
 
-  "settings.profile.displayName": "Nombre visible",
   "settings.profile.accessHint":
     "Acceso: salas que este miembro puede ver y en las que puede actuar (lo gestiona el propietario de la oficina).",
   "settings.profile.roomColumn": "Sala",
   "settings.profile.accessColumn": "Acceso",
   "settings.profile.accessTo": "Acceso a {room}",
   "settings.profile.promptConflict":
-    "Las instrucciones especiales cambiaron en otro lugar. Tu borrador se conserva. Revisa el texto actual antes de volver a guardar.",
-  "settings.profile.currentPrompt": "Instrucciones especiales actuales",
-  "settings.profile.profilePrompt": "Instrucciones especiales",
+    "Las instrucciones cambiaron en otro lugar. Tu borrador se conserva. Revisa el texto actual antes de volver a guardar.",
+  "settings.profile.currentPrompt": "Instrucciones actuales",
   "settings.profile.profilePromptHint":
     "(se inyecta en el prompt de sistema de los agentes que posees; los agentes de otros miembros pueden consultarlo si necesitan contexto sobre ti)",
-  "settings.profile.profilePromptTitle": "{user} · Instrucciones especiales",
+  "settings.profile.profilePromptTitle": "{user} · Instrucciones",
   "settings.profile.profilePromptExpandedHint":
     "Se inyecta en el prompt de sistema de los agentes que posee este miembro; los agentes de otros miembros pueden consultarlo si necesitan contexto sobre él.",
   "settings.profile.profilePromptPlaceholder":
@@ -724,7 +721,6 @@ Cosas que puedes hacer por él:
   "settings.profile.memoryTitle": "{user} · Memoria",
   "settings.profile.memoryPlaceholder":
     "Alguna memoria relevante para este miembro",
-  "settings.profile.appearance": "Apariencia",
   "settings.profile.avatarHint":
     "(tu fantasma en la escena de la oficina; los demás miembros lo ven junto al agente que estás viendo)",
   "settings.profile.deleteHint": "Eliminar este miembro",
@@ -735,10 +731,8 @@ Cosas que puedes hacer por él:
     "No se pudo confirmar tu lista de salas; Mostradas no se guardó.",
 
   "settings.office.title": "Ajustes de la oficina",
-  "settings.office.intro": "Ajustes que se aplican a todas las salas.",
   "settings.office.viewOnly":
     "Solo lectura. Solo los propietarios de la oficina pueden editar los ajustes de toda la oficina.",
-  "settings.office.name": "Nombre de la oficina",
   "settings.office.processIsolation": "Aislar los procesos de los agentes",
   "settings.office.processIsolationHint":
     "Cada agente ve solo sus propios procesos, y los agentes de OpenCode de un miembro comparten los suyos. sudo y los sandboxes anidados no funcionan para los agentes. Se aplica a las sesiones de agentes que empiecen después del cambio.",
@@ -861,7 +855,6 @@ Cosas que puedes hacer por él:
     "La rejilla de la pared, la tecla s y un doble clic en la pestaña de la sala abren esta página.",
   "settings.room.namePlaceholder": "Nombre de la sala",
   "settings.room.cwdHint": "Los agentes nuevos de esta sala empiezan aquí.",
-  "settings.room.prompt": "Instrucciones",
   "settings.room.promptHint":
     "(opcional, se añade después de las instrucciones de la oficina)",
   "settings.room.promptTitle": "{room} · Instrucciones de la sala",
@@ -896,7 +889,7 @@ Cosas que puedes hacer por él:
   "settings.room.pushOn": "Activado en este dispositivo.",
 
   "settings.theme.intro":
-    "Se guarda en este navegador. También puedes hacer clic en la ventana de la oficina para recorrer los temas sin abrir esta página.",
+    "Te sigue a todos tus dispositivos. Cambia al instante.",
 
   "settings.device.intro":
     'Se guarda en este navegador. Dice a los agentes en qué dispositivo estás (por ejemplo "Móvil" frente a "Portátil") para que adapten sus respuestas.',
@@ -904,7 +897,6 @@ Cosas que puedes hacer por él:
   "settings.device.optional": "(opcional)",
   "settings.device.placeholder": "Móvil, Portátil, …",
 
-  "settings.devices.title": "Enlaces de inicio de sesión",
   "settings.devices.outstandingLinks": "Enlaces de inicio de sesión sin usar",
   "settings.devices.activeSessions": "Mis sesiones activas",
   "settings.devices.newDeviceHint":
@@ -1204,7 +1196,7 @@ Cosas que puedes hacer por él:
   "preAuth.invite.errorLanguage": "Elige un idioma.",
   "preAuth.invite.newMember": "Nuevo miembro",
   "settings.invites.selectUser": "Elige a alguien…",
-  "settings.invites.outstanding": "Invitaciones pendientes",
+  "settings.invites.outstanding": "Enlaces de inicio de sesión sin usar",
   "settings.invites.columnFor": "Para",
   "settings.invites.columnExpires": "Caduca",
   "settings.invites.expired": "Caducada",
@@ -1248,7 +1240,7 @@ Cosas que puedes hacer por él:
   "settings.mail.lastError": "Último error, {when}: {message}",
   "settings.mail.loadFailed": "No se pudo cargar la configuración del correo.",
   "settings.mail.yourEmailHint":
-    "El correo de prueba va a tu correo de inicio de sesión, en <link>Tú → General</link>.",
+    "El correo de prueba va a tu correo de inicio de sesión, en <link>Tú → Inicio de sesión</link>.",
   "settings.emailSignIn.title": "Inicio de sesión por correo",
   "settings.emailSignIn.hint":
     "Los miembros escriben su correo en la página de inicio de sesión y reciben un enlace por correo.",
@@ -1258,9 +1250,9 @@ Cosas que puedes hacer por él:
   "settings.emailSignIn.needsMail":
     "Para activarlo, primero configura el correo (Ajustes → Oficina → Correo).",
   "settings.emailSignIn.needsPublicUrl":
-    "Para activarlo, primero activa el acceso externo aquí arriba, con una URL pública.",
+    "Para activarlo, primero activa el acceso externo, con una URL pública (Ajustes → Oficina → Dirección).",
   "settings.emailSignIn.needsOwnEmail":
-    "Para activarlo, primero confirma tu correo de inicio de sesión (Ajustes → Tú → General).",
+    "Para activarlo, primero confirma tu correo de inicio de sesión (Ajustes → Tú → Inicio de sesión).",
   "settings.emailSignIn.notLive":
     "Activado, pero no envía correos hasta que se configuren el correo y la URL pública.",
   "settings.emailSignIn.loadFailed":
@@ -1289,7 +1281,7 @@ Cosas que puedes hacer por él:
   "settings.linkKind.confirm": "Confirmación del correo",
 
   "settings.sessions.intro":
-    "Dispositivos que han entrado en esta oficina, de todas las personas. Revocar una sesión saca a ese dispositivo. Quien es nuevo recibe una invitación desde la sección Invitaciones; quien ya tiene cuenta añade dispositivos desde <i>Enlaces de inicio de sesión</i>.",
+    "Dispositivos que han entrado en esta oficina, de todas las personas. Revocar una sesión saca a ese dispositivo. Un propietario da a quien es nuevo un enlace de inicio de sesión en Oficina → Inicio de sesión; cada miembro añade sus dispositivos con <i>Nuevo dispositivo</i>.",
   "settings.sessions.columnLastSeen": "Visto por última vez",
   "settings.sessions.columnCreated": "Creada",
   "settings.sessions.columnSource": "Entrada con",
@@ -1323,7 +1315,7 @@ Cosas que puedes hacer por él:
   "settings.externalAccess.managed":
     "Hosted Isomux gestiona la dirección de esta oficina; no se puede cambiar.",
   "settings.externalAccess.intro":
-    "Controla si se puede llegar a esta oficina desde fuera de esta máquina. Los enlaces de invitación y los dispositivos que han entrado están en las secciones Invitaciones y Sesiones.",
+    "Controla si se puede llegar a esta oficina desde fuera de esta máquina.",
   "settings.externalAccess.title": "Acceso externo",
   "settings.externalAccess.loopback":
     "Ahora mismo solo por loopback. Se llega a la oficina desde esta máquina, o desde otras a través de un túnel SSH.",
@@ -2354,7 +2346,6 @@ Cosas que puedes hacer por él:
     "Las plantillas rellenan los campos de abajo. Puedes editar todas las sugerencias.",
   "dialogs.agent.blank": "En blanco",
   "dialogs.agent.blankHint": "Configura el agente tú mismo.",
-  "dialogs.agent.appearance": "Aspecto",
   "dialogs.agent.randomize": "Elegir al azar",
   "dialogs.agent.skin": "Piel",
   "dialogs.agent.shirt": "Camiseta",
@@ -2484,7 +2475,6 @@ Cosas que puedes hacer por él:
   "dialogs.agent.memoryTitle": "Memoria del agente",
   "dialogs.agent.memoryPlaceholder":
     "Alguna memoria relevante para este agente",
-  "dialogs.agent.customInstructions": "Instrucciones personalizadas",
   "dialogs.agent.group.template": "Plantilla",
   "dialogs.agent.group.identity": "Identidad",
   "common.instructionsAndMemory": "Instrucciones y memoria",
@@ -2496,7 +2486,6 @@ Cosas que puedes hacer por él:
   "dialogs.agent.memoryStartsEmpty": "La memoria empieza vacía.",
   "dialogs.agent.group.engine": "Modelo y comportamiento",
   "dialogs.agent.group.workspace": "Espacio de trabajo",
-  "dialogs.agent.group.instructions": "Instrucciones",
   "dialogs.agent.group.access": "Acceso y ubicación",
   "dialogs.agent.group.restore": "Restaurar",
   "dialogs.agent.optional": "(opcional)",
@@ -2519,7 +2508,7 @@ Cosas que puedes hacer por él:
   "dialogs.agent.invalidDirectory": "Directorio no válido",
   "dialogs.agent.chooseAnotherFolder": "Elige otro directorio de trabajo.",
   "dialogs.agent.staleInstructions":
-    "Las instrucciones personalizadas han cambiado desde que abriste esto - vuelve a abrir el diálogo para editar la versión más reciente.",
+    "Las instrucciones han cambiado desde que abriste esto - vuelve a abrir el diálogo para editar la versión más reciente.",
   "dialogs.agent.spawn": "Crear",
 
   "templates.moneyPlanner.label": "Planificador de finanzas",
@@ -2817,7 +2806,7 @@ Cosas que puedes hacer por él:
     "Instrucciones de la sala {room}, para todos sus agentes",
   "asks.action.instructionsMember":
     "Instrucciones de {member}, para todos sus agentes",
-  "asks.action.languageNone": "Sin elegir",
+  "asks.action.notSet": "Sin elegir",
   "asks.action.alertsStop":
     "Su sonido y sus notificaciones push también se detienen.",
   "asks.action.notifOn": "Su sonido también se activa.",
@@ -3031,8 +3020,8 @@ Cosas que puedes hacer por él:
   "apiCall.providerAccounts.refresh": "Actualizar las cuentas de proveedor",
   "apiCall.providerAccounts.signInCode":
     "Enviar el código de inicio de sesión del proveedor",
-  "apiCall.users.readMemberPrompt": "Leer instrucciones especiales del miembro",
-  "apiCall.users.updatePrompt": "Editar instrucciones especiales del miembro",
+  "apiCall.users.readMemberPrompt": "Leer instrucciones del miembro",
+  "apiCall.users.updatePrompt": "Editar instrucciones del miembro",
   "apiCall.office.readSettings": "Leer la configuración de la oficina",
   "apiCall.office.readMemberUsageStatus":
     "Leer el estado del uso de los miembros",
@@ -4123,7 +4112,7 @@ Cosas que puedes hacer por él:
   "officeMove.out.clipboardBlocked":
     "Portapapeles bloqueado. El código de arriba está seleccionado: cópialo a mano.",
   "officeMove.out.loopback":
-    "Este código lleva la dirección {origin}, a la que otra máquina no puede llegar. Abre esta página en una dirección a la que llegue la nueva máquina, o configura una en Ajustes → Oficina → Acceso, y obtén un código nuevo.",
+    "Este código lleva la dirección {origin}, a la que otra máquina no puede llegar. Abre esta página en una dirección a la que llegue la nueva máquina, o configura una en Ajustes → Oficina → Dirección, y obtén un código nuevo.",
   "officeMove.out.waiting":
     "Un código de traslado espera a la nueva máquina hasta las {time}.",
   "officeMove.out.paired":
@@ -4320,7 +4309,7 @@ Cosas que puedes hacer por él:
   "officeMove.report.secrets.other":
     "{count} secretos para volver a configurar, en Integraciones → Secretos.",
   "officeMove.report.leftBehind.signIn":
-    "Los miembros vuelven a iniciar sesión: crea un enlace de inicio de sesión para cada uno en Ajustes → Invitaciones.",
+    "Los miembros vuelven a iniciar sesión: crea un enlace de inicio de sesión para cada uno en Ajustes → Oficina → Inicio de sesión.",
   "officeMove.report.leftBehind.invites":
     "Las invitaciones y los enlaces de inicio de sesión creados en la oficina antigua no funcionan aquí: crea otros nuevos.",
   "officeMove.report.leftBehind.extension":

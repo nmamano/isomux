@@ -1,6 +1,6 @@
 ## Sign in at the new address
 
-In the local office, open **Settings → Office → Access**. Enable **External
+In the local office, open **Settings → Office → Address**. Enable **External
 access**, paste the HTTPS office address into **Public URL**, and save.
 Copy the sign-in link that the pane gives you before restarting.
 

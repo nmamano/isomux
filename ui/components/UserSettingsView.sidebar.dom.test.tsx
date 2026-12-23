@@ -3,7 +3,8 @@
 // tokens left for Integrations; Rooms and Members start collapsed. A header
 // click opens or closes its group and is kept on the device; a selection
 // inside a closed group opens it for this visit only. The New member row
-// shows in both states, so selecting it opens nothing (task 65542daf).
+// shows in both states, so selecting it opens nothing (task 65542daf). The
+// fixed rows' order is in UserSettingsView.office-self.dom.test.tsx.
 
 import { afterAll, beforeEach, describe, expect, it } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
@@ -18,8 +19,6 @@ const { onLanguage, selfUserRecord } =
   await import("../test-support/language-fixture.tsx");
 const { setApiShim } = await import("../api.ts");
 const { translatorFor } = await import("../../shared/i18n/translate.ts");
-const { SHIPPED_LANGUAGE_CODES, translationsFor } =
-  await import("../test-support/i18n.ts");
 
 const { t } = translatorFor("en");
 
@@ -164,81 +163,38 @@ async function back(view: View) {
 const before = (a: Element, b: Element) =>
   (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 
+// A fixed row by its key (data-sidebar-row).
+const keyed = (view: View, key: string) =>
+  view.container.querySelector<HTMLElement>(
+    `button[data-sidebar-row="${key}"]`,
+  );
+
 describe("the groups", () => {
-  it("puts Sessions, Audit log, Usage, Storage and Move office in Housekeeping after Members, and keeps Pager and API tokens out", async () => {
+  it("puts Sessions, Audit log, Usage, Storage and Move office in Housekeeping after Members, and the office's and your own rows before", async () => {
     const view = await mount();
     const members = toggle(view, "members")!;
     expect(members).not.toBeNull();
     const housekeeping = view.getByText(t("settings.sidebar.housekeeping"));
     expect(before(members, housekeeping)).toBe(true);
-    for (const key of [
-      "settings.sidebar.sessions",
-      "audit.title",
-      "settings.sidebar.usage",
-      "settings.sidebar.storage",
-      "settings.sidebar.move",
-    ] as const) {
-      const r = row(view, t(key));
+    for (const key of ["sessions", "audit", "usage", "storage", "move"]) {
+      const r = keyed(view, key);
       expect(r, key).not.toBeNull();
       expect(before(housekeeping, r!), key).toBe(true);
     }
-    for (const key of [
-      "settings.sidebar.access",
-      "settings.sidebar.invites",
-      "settings.sidebar.updates",
-    ] as const) {
-      const r = row(view, t(key));
+    for (const key of ["signIn", "address", "updates", "device"]) {
+      const r = keyed(view, key);
       expect(r, key).not.toBeNull();
       expect(before(r!, members), key).toBe(true);
     }
-    // The Language row, and no Pager or API tokens row.
-    expect(row(view, t("settings.sidebar.language"))).not.toBeNull();
-    expect(row(view, t("settings.sidebar.pager"))).toBeNull();
-    expect(row(view, t("settings.sidebar.apiTokens"))).toBeNull();
-    // The You group still holds Sign-in links.
-    expect(row(view, t("settings.sidebar.signInLinks"))).not.toBeNull();
   });
 
   it("shows a member only Usage in Housekeeping", async () => {
     const view = await mount({}, "member");
-    const usage = row(view, t("settings.sidebar.usage"))!;
+    const usage = keyed(view, "usage")!;
     expect(usage).not.toBeNull();
     expect(before(toggle(view, "members")!, usage)).toBe(true);
-    for (const key of [
-      "settings.sidebar.sessions",
-      "audit.title",
-      "settings.sidebar.storage",
-      "settings.sidebar.move",
-    ] as const)
-      expect(row(view, t(key)), key).toBeNull();
-  });
-
-  // Task f8c0bb03: the Office group's first row is General, as the You
-  // group's is, not a second Office under the Office header.
-  it("starts the Office group with a General row that opens the office section, in every language", async () => {
-    const view = await mount({
-      initialTarget: { kind: "section", section: "office" },
-    });
-    const header = [...view.container.querySelectorAll("div")].find(
-      (el) => el.textContent?.trim() === t("settings.sidebar.office"),
-    );
-    expect(header).toBeDefined();
-    const first = header!.nextElementSibling;
-    expect({
-      tag: first?.tagName,
-      label: first?.textContent?.trim(),
-      current: first?.getAttribute("aria-current"),
-    }).toEqual({
-      tag: "BUTTON",
-      label: t("settings.sidebar.general"),
-      current: "true",
-    });
-    // No language repeats the group's name on the row.
-    const general = translationsFor("settings.sidebar.general");
-    const office = translationsFor("settings.sidebar.office");
-    for (const code of SHIPPED_LANGUAGE_CODES)
-      expect(general[code], code).not.toBe(office[code]);
-    view.unmount();
+    for (const key of ["sessions", "audit", "storage", "move"])
+      expect(keyed(view, key), key).toBeNull();
   });
 });
 

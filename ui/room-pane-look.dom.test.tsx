@@ -31,7 +31,7 @@ function mount(room: RoomWire) {
     onLanguage(
       null,
       createElement(RoomPaneHost, {
-        part: "general",
+        part: "looks",
         roomId: room.id,
         onDeleted() {},
       }),

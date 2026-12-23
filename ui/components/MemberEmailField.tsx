@@ -1,7 +1,7 @@
 // A member's sign-in email (task 3be8a01f), a field of the member form: the
 // form's one Save writes it and an emptied field removes it (task 2f39f146).
-// An office owner edits it, in another member's Sign-in part or in their own
-// General part; a member reads their own in General (task 3afe972e). For a
+// It is in the Sign-in part: an office owner edits any member's, a member
+// reads their own (task 3afe972e). For a
 // member who signed in before, a save mails a confirmation link to the
 // address. Server side: the memberEmail.* routes; the state lives in
 // useMemberEmail.
@@ -13,7 +13,6 @@ import {
   filledSecondaryBtn,
   dialogHint,
   dialogInput,
-  dialogLabel,
   settingsSectionTitle,
 } from "./dialog-styles.ts";
 
@@ -24,7 +23,6 @@ export function MemberEmailField({
   pendingSignIn,
   disabled,
   readOnly = false,
-  asField = false,
 }: {
   editor: MemberEmailEditor;
   // The member never signed in: a save mails nothing.
@@ -33,9 +31,6 @@ export function MemberEmailField({
   disabled: boolean;
   // A member on their own record: the address and its state, no input.
   readOnly?: boolean;
-  // A field among the form's fields (You > General): the label, hint and
-  // input width of Display name, not a section heading.
-  asField?: boolean;
 }) {
   const { t, rich } = useI18n();
   const { saved } = editor;
@@ -62,22 +57,11 @@ export function MemberEmailField({
   const canResend =
     !!saved?.email && !saved.confirmed && !editor.dirty && !editor.busy;
   return (
-    <div data-member-email="" style={asField ? undefined : { marginTop: 18 }}>
-      {asField ? (
-        <label style={{ ...dialogLabel, marginTop: 12 }}>
-          {t("settings.memberEmail.title")}{" "}
-          <span style={dialogHint}>{t("settings.memberEmail.hint")}</span>
-        </label>
-      ) : (
-        <>
-          <h5 style={settingsSectionTitle}>
-            {t("settings.memberEmail.title")}
-          </h5>
-          <p style={{ ...dialogHint, margin: "0 0 8px" }}>
-            {t("settings.memberEmail.hint")}
-          </p>
-        </>
-      )}
+    <div data-member-email="" style={{ marginTop: 18 }}>
+      <h5 style={settingsSectionTitle}>{t("settings.memberEmail.title")}</h5>
+      <p style={{ ...dialogHint, margin: "0 0 8px" }}>
+        {t("settings.memberEmail.hint")}
+      </p>
       {editor.loadFailed ? (
         <p style={{ ...dialogHint, margin: 0 }}>
           {t("settings.memberEmail.loadFailed")}
@@ -99,10 +83,7 @@ export function MemberEmailField({
               onChange={(e) => editor.setDraft(e.target.value)}
               placeholder={t("settings.memberEmail.placeholder")}
               disabled={disabled || editor.busy || loading}
-              style={{
-                ...dialogInput,
-                ...(asField && { maxWidth: 340 }),
-              }}
+              style={dialogInput}
             />
           </div>
           <p

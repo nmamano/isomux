@@ -42,6 +42,7 @@ import type {
   SubscriptionWindowWire,
 } from "./types.ts";
 import type { SupportedLanguageCode } from "./languages.ts";
+import type { ThemeId } from "./theme-ids.ts";
 import type { Floor } from "./floors.ts";
 import type { RecordingWord } from "./recording-redact.ts";
 import type { ApiTokenLimits } from "./api-token-limits.ts";
@@ -998,6 +999,7 @@ export const INBOX_SEEN_MAX = 500;
 // so a caller can clear or set the value; `language: null` is meaningful.
 export type PreferencesReq = Partial<{
   language: SupportedLanguageCode | null;
+  theme: ThemeId;
   voiceInput: VoiceInput;
   voiceOutput: VoiceOutput;
   voiceName: VoiceName;
@@ -1010,6 +1012,7 @@ export type PreferencesReq = Partial<{
 // second hand-maintained list drifting from the type above.
 export const PREFERENCE_KEYS = [
   "language",
+  "theme",
   "voiceInput",
   "voiceOutput",
   "voiceName",

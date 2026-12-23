@@ -6,7 +6,7 @@
 // page (task 59538509). The room menu is gone (drag reorders and tucks rooms),
 // so a right-click on a room header is the browser's own. Only rooms, agents,
 // members and the Office row have a settings button; the Office row's opens
-// Settings on the office section, for owners only (task 4bf1571c). This file
+// Settings on Office > General, for owners only (task 4bf1571c). This file
 // holds the room header and the Office row;
 // ui/App.chat-sidebar-settings-rows.dom.test.tsx the agent and member rows and
 // which rows have a button. The setup is in
@@ -59,11 +59,12 @@ function nextAction(button: Element | null): string | null {
 }
 const officeGear = (view: View) =>
   inSidebar(view, "button[data-sidebar-office-settings]");
-/** The rows Settings' own list marks as selected (not the sidebar's). */
+/** The keys of the rows Settings' own list marks as selected (not the
+ *  sidebar's). */
 const settingsSelection = (view: View) =>
   [...view.baseElement.querySelectorAll('button[aria-current="true"]')]
     .filter((el) => el.closest("nav[data-chat-sidebar]") === null)
-    .map((el) => el.textContent?.trim());
+    .map((el) => el.getAttribute("data-sidebar-row"));
 /** The Tasks page's discard prompt (ui/components/UnsavedChangesPrompt.tsx):
  *  its box, or null. Its first button discards. */
 const discardPrompt = (view: View) =>
@@ -116,7 +117,7 @@ it("a room header's settings button, before the plus, opens Settings on that roo
   }).toEqual({ item: "room:r2", part: "general" });
 });
 
-it("an owner's Office row has a settings button beside it, shown on a touch screen while the office is in view; it leaves an unsaved page only on discard and opens Settings on the office section", async () => {
+it("an owner's Office row has a settings button beside it, shown on a touch screen while the office is in view; it leaves an unsaved page only on discard and opens Settings on Office > General", async () => {
   setRole("owner");
   setSelfUser({ role: "owner" });
   const view = await boot();
@@ -159,14 +160,8 @@ it("an owner's Office row has a settings button beside it, shown on a touch scre
 
   await click(discardPrompt(view)!.querySelector("button"));
   expect(settingsOpen()).toBe(true);
-  // On the office section, not the default (the member's own entry, whose
-  // General row carries a part marker).
-  expect(settingsSelection(view)).toEqual([en["settings.sidebar.general"]]);
-  expect(
-    view.baseElement.querySelector(
-      'button[aria-current="true"][data-settings-part]',
-    ),
-  ).toBeNull();
+  // On the office, not the default (the member's own General).
+  expect(settingsSelection(view)).toEqual(["office:general"]);
 });
 
 it("a member who is not an owner has the Office row with no settings button", async () => {

@@ -68,23 +68,22 @@ async function mount(): Promise<View> {
   return view;
 }
 
-/** The sidebar row that reads `label`. */
-function row(view: View, label: string): HTMLElement {
-  const el = view
-    .getAllByText(label)
-    .map((e) => e.closest("button"))
-    .find((e): e is HTMLButtonElement => e !== null);
-  if (!el) throw new Error(`no sidebar row ${label}`);
+/** Another settings page, outside your form. */
+const OTHER = "recording";
+function row(view: View, key: string): HTMLElement {
+  const el = view.container.querySelector<HTMLElement>(
+    `button[data-sidebar-row="${key}"]`,
+  );
+  if (!el) throw new Error(`no sidebar row ${key}`);
   return el;
 }
-const current = (view: View, label: string) =>
-  row(view, label).getAttribute("aria-current") === "true";
+const current = (view: View, key: string) =>
+  row(view, key).getAttribute("aria-current") === "true";
 /** Your Instructions and memory row is the open one. */
 const onInstructions = (view: View) =>
   view.container
     .querySelector('button[data-settings-part="instructions"]')
     ?.getAttribute("aria-current") === "true";
-const LANGUAGE = t("settings.sidebar.language");
 
 const prompt = (view: View) =>
   view.queryByText(t("common.discardPrompt")) !== null;
@@ -104,7 +103,7 @@ async function save(view: View) {
 }
 async function leave(view: View) {
   await act(async () => {
-    fireEvent.click(row(view, LANGUAGE));
+    fireEvent.click(row(view, OTHER));
   });
 }
 
@@ -130,7 +129,7 @@ describe("the profile's discard prompt during a save", () => {
       );
       await settle();
       expect(prompt(view)).toBe(false);
-      expect(current(view, LANGUAGE)).toBe(true);
+      expect(current(view, OTHER)).toBe(true);
       view.unmount();
     });
 
@@ -148,7 +147,7 @@ describe("the profile's discard prompt during a save", () => {
       expect(view.queryByText("disk full")).not.toBeNull();
       expect(prompt(view)).toBe(true);
       expect(onInstructions(view)).toBe(true);
-      expect(current(view, LANGUAGE)).toBe(false);
+      expect(current(view, OTHER)).toBe(false);
 
       // The prompt still carries the member's exit.
       await act(async () => {
@@ -156,7 +155,7 @@ describe("the profile's discard prompt during a save", () => {
           view.getByRole("button", { name: t("common.discard") }),
         );
       });
-      expect(current(view, LANGUAGE)).toBe(true);
+      expect(current(view, OTHER)).toBe(true);
       view.unmount();
     });
   }

@@ -318,12 +318,13 @@ function parseAutoHandoffThousands(text: string): number | null {
 }
 
 // The sections of the Agent settings page (task 59538509), in sidebar order:
-// General, Access, Instructions and memory, then the agent's own part (Nil,
-// 2026-11-17).
+// the shared parts in the shared order (ui/settings-parts.ts), then the
+// agent's own part.
 export const AGENT_SETTINGS_SECTIONS = [
   "general",
-  "access",
   "instructions",
+  "looks",
+  "access",
   "engine",
 ] as const;
 export type AgentSettingsSection = (typeof AGENT_SETTINGS_SECTIONS)[number];
@@ -2066,13 +2067,13 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
       <div className="agent-settings-fields">
         <div>
           <label style={labelStyle}>
-            {t("dialogs.agent.customInstructions")}{" "}
+            {t("common.instructions")}{" "}
             <span style={{ fontWeight: 400, color: "var(--text-ghost)" }}>
               {t("dialogs.agent.optional")}
             </span>
           </label>
           <ExpandableTextarea
-            title={t("dialogs.agent.customInstructions")}
+            title={t("common.instructions")}
             hint={t("dialogs.agent.customInstructionsHint")}
             value={customInstructions}
             onChange={setCustomInstructions}
@@ -2322,17 +2323,9 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
       </div>
     </section>
   );
-  // The look: a group with its own title in the spawn dialog, a field with
-  // a label in the page's General part.
-  const appearanceSection = (asField: boolean) => (
+  const looksSection = (
     <section className="agent-settings-group agent-appearance-section">
-      {asField ? (
-        <label style={labelStyle}>{t("dialogs.agent.appearance")}</label>
-      ) : (
-        <h4 className="agent-settings-group-title">
-          {t("dialogs.agent.appearance")}
-        </h4>
-      )}
+      <h4 className="agent-settings-group-title">{t("settings.part.looks")}</h4>
       <div
         style={{
           display: "flex",
@@ -2393,9 +2386,7 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
         body: (
           <>
             {/* The fields of General have no group title of their own:
-                one title over name, room, folder and look. The look goes
-                last (Nil, 2026-11-17), so the folder does not sit below
-                the long picker. */}
+                one title over name, room and folder. */}
             <h4 className="agent-settings-group-title">
               {t("settings.part.general")}
             </h4>
@@ -2406,9 +2397,18 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
                 {directoryField}
               </div>
             </section>
-            {appearanceSection(true)}
           </>
         ),
+      },
+      {
+        id: "instructions",
+        label: t("common.instructionsAndMemory"),
+        body: instructionsSection,
+      },
+      {
+        id: "looks",
+        label: t("settings.part.looks"),
+        body: looksSection,
       },
       {
         id: "access",
@@ -2421,11 +2421,6 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
             <div className="agent-settings-fields">{accessFields}</div>
           </section>
         ),
-      },
-      {
-        id: "instructions",
-        label: t("common.instructionsAndMemory"),
-        body: instructionsSection,
       },
       {
         id: "engine",
@@ -2713,7 +2708,7 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
             {engineSection}
             {instructionsSection}
             {accessSection}
-            {appearanceSection(false)}
+            {looksSection}
           </div>
 
           {killedAgents.length > 0 && (

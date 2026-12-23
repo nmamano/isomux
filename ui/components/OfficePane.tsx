@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useRef } from "react";
+import { useState, useEffect, useId, useLayoutEffect, useRef } from "react";
 import { useAppState } from "../store.tsx";
 import { apiFetch, ApiError } from "../api.ts";
 import { useMemoryEditor } from "../hooks/useMemoryEditor.ts";
@@ -15,21 +15,38 @@ import { ProcessIsolationSwitch } from "./ProcessIsolationSwitch.tsx";
 import { useI18n } from "../i18n.tsx";
 import { caretToEnd } from "../textarea-caret.ts";
 import { useUnsavedChangesPrompt } from "./UnsavedChangesPrompt.tsx";
-import { SettingsFormLayout, SettingsSaveFooter } from "./SettingsItemPage.tsx";
+import {
+  SettingsSaveFooter,
+  type SettingsItemView,
+} from "./SettingsItemPage.tsx";
+import {
+  OFFICE_FIELD_PART,
+  dirtyParts,
+  officeParts,
+  type OfficeField,
+  type OfficePart,
+} from "../settings-parts.ts";
 
 type ValidationStatus = { kind: "idle" } | { kind: "error"; message: string };
 
-// Office name, instructions and memory. Storage and Usage used to hang off buttons
-// inside this dialog; they are sibling sidebar rows now, so they are gone from
-// here.
+// The office's own settings, as parts of one form (ui/settings-parts.ts): the
+// name, the instructions and memory, and the switches for its agents. Moving
+// between the parts keeps the form mounted, and the one Save writes every
+// part. Settings draws the parts as rows of the Office group.
 export function OfficePane({
+  part,
+  onPart,
   closeRef,
+  children,
 }: {
+  part: OfficePart;
+  onPart: (part: OfficePart) => void;
   closeRef?: React.MutableRefObject<((after?: () => void) => void) | null>;
+  children: (view: SettingsItemView<OfficePart>) => React.ReactNode;
 }) {
   const { office, sessionContext } = useAppState();
   const { t } = useI18n();
-  // Members can open this modal but can't edit it. Read-only state grays
+  // Members can open these parts but can't edit them. Read-only state grays
   // inputs and hides the Save button; the server also rejects the save from
   // non-owner sessions (office.setSettings is gated by the officeOwner guard).
   const isOwner = sessionContext?.role === "owner";
@@ -74,6 +91,7 @@ export function OfficePane({
   > | null>(null);
   const [baselinePrompt, setBaselinePrompt] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const nameId = useId();
   const settingsLoaded = settingsVersion != null && instructionsVersion != null;
 
   useEffect(() => {
@@ -113,6 +131,11 @@ export function OfficePane({
   const onSwitchConflict = () =>
     setStatus({ kind: "error", message: t("settings.office.conflict") });
 
+  const refuse = (message: string, field: OfficeField | null) => {
+    setStatus({ kind: "error", message });
+    if (field !== null) onPart(OFFICE_FIELD_PART[field]);
+  };
+
   async function handleSave() {
     // The name (settings PUT), the instructions (instructions PUT) and the
     // memory REPLACE are separate calls, each sent only when its field
@@ -127,6 +150,8 @@ export function OfficePane({
     // next Save would blame a phantom concurrent writer. Its own try/catch,
     // because a failed re-read is not a failed save.
     let wroteName = false;
+    // The field the write in flight carries: a refusal opens its part.
+    let writing: OfficeField | null = null;
     const refreshSettingsVersion = async () => {
       try {
         const next = await apiFetch<OfficeSettingsRes>(
@@ -150,6 +175,7 @@ export function OfficePane({
     };
     try {
       if (name !== baselineName) {
+        writing = "name";
         const body: OfficeSettingsReq = {
           name: name.trim() || null,
           version: settingsVersion,
@@ -159,6 +185,7 @@ export function OfficePane({
         setBaselineName(name);
       }
       if (text !== baselinePrompt) {
+        writing = "prompt";
         const body: InstructionsReq = {
           instructions: text.trim() ? text : null,
           version: instructionsVersion,
@@ -181,37 +208,35 @@ export function OfficePane({
       setSavedAt(Date.now());
       const m = await mem.save();
       if (!m.ok) {
-        setStatus({ kind: "error", message: m.message });
+        refuse(m.message, "memory");
         return;
       }
     } catch (e) {
       if (wroteName) await refreshSettingsVersion();
-      if (e instanceof ApiError && e.code === "version_conflict") {
-        setStatus({
-          kind: "error",
-          message: t("settings.office.conflict"),
-        });
-      } else {
-        setStatus({
-          kind: "error",
-          message: e instanceof ApiError ? e.message : t("common.saveFailed"),
-        });
-      }
+      refuse(
+        e instanceof ApiError && e.code === "version_conflict"
+          ? t("settings.office.conflict")
+          : e instanceof ApiError
+            ? e.message
+            : t("common.saveFailed"),
+        writing,
+      );
     } finally {
       setSaving(false);
     }
   }
 
-  // Place cursor at end of text on mount. Skip for read-only mode so we
-  // don't auto-focus an input the member can't edit.
+  // The instructions take the focus when their part opens, with the cursor at
+  // the end. Not in read-only mode: a member can't edit them.
+  const instructionsOpen = part === "instructions";
   useEffect(() => {
-    if (readOnly) return;
+    if (readOnly || !instructionsOpen) return;
     const ta = textareaRef.current;
     if (ta) {
       ta.focus();
       ta.setSelectionRange(ta.value.length, ta.value.length);
     }
-  }, [readOnly]);
+  }, [readOnly, instructionsOpen]);
 
   // The field takes the focus before its text loads. When the text arrives,
   // put the caret at its end and show it, once, and only if the member did
@@ -230,241 +255,204 @@ export function OfficePane({
   // UserEditPanel, DevicePane and RoomPane use. Name, prompt and memory are
   // all dirty-capable. A read-only member never loads, so dirty is false for
   // them and they are never asked about discarding anything.
-  const dirty =
-    (settingsLoaded && (name !== baselineName || text !== baselinePrompt)) ||
-    mem.dirty;
+  const dirtyFields: OfficeField[] = [];
+  if (settingsLoaded && name !== baselineName) dirtyFields.push("name");
+  if (settingsLoaded && text !== baselinePrompt) dirtyFields.push("prompt");
+  if (mem.dirty) dirtyFields.push("memory");
+  const dirty = dirtyFields.length > 0;
+  const revert = () => {
+    setName(baselineName);
+    setText(baselinePrompt);
+    mem.reset();
+    setStatus({ kind: "idle" });
+  };
   const discardPrompt = useUnsavedChangesPrompt(dirty, {
     closeRef,
-    onDiscard: () => {
-      setName(baselineName);
-      setText(baselinePrompt);
-      mem.reset();
-      setStatus({ kind: "idle" });
-    },
+    onDiscard: revert,
   });
 
-  return (
-    <SettingsFormLayout
-      footer={
-        // A member reads the office settings and saves nothing.
-        !readOnly && (
-          <SettingsSaveFooter
-            error={status.kind === "error" ? status.message : null}
-            prompt={discardPrompt}
-            dirty={dirty}
-            saving={saving}
-            saved={savedAt !== null}
-            canSave={settingsLoaded}
-            onCancel={() => {
-              setName(baselineName);
-              setText(baselinePrompt);
-              mem.reset();
-              setStatus({ kind: "idle" });
-            }}
-            onSave={() => void handleSave()}
-          />
-        )
-      }
-    >
-      <div style={{ marginTop: 24 }}>
-        <div>
-          <h3
-            style={{
-              fontSize: 17,
-              fontWeight: 700,
-              margin: 0,
-              color: "var(--text-primary)",
-            }}
-          >
-            {t("settings.office.title")}
-          </h3>
-          <p
-            style={{
-              fontSize: 11,
-              color: "var(--text-ghost)",
-              margin: "6px 0 0",
-              lineHeight: 1.4,
-            }}
-          >
-            {t("settings.office.intro")}
-          </p>
-          {readOnly && (
-            <p
-              style={{
-                fontSize: 11,
-                color: "var(--text-ghost)",
-                margin: "8px 0 0",
-                padding: "8px 10px",
-                background: "var(--bg-input)",
-                border: "1px solid var(--border-subtle)",
-                borderRadius: 6,
-                lineHeight: 1.4,
-              }}
-            >
-              {t("settings.office.viewOnly")}
-            </p>
-          )}
+  const ids = officeParts({ viewerIsOwner: isOwner });
+  const open = ids.includes(part) ? part : "general";
+  const labels: Record<OfficePart, string> = {
+    general: t("settings.part.general"),
+    instructions: t("common.instructionsAndMemory"),
+    agents: t("settings.part.agents"),
+  };
+  const dirtySet = dirtyParts(OFFICE_FIELD_PART, dirtyFields);
+  const heading = (
+    <>
+      <h4 className="agent-settings-group-title">{labels[open]}</h4>
+      {readOnly && <p style={viewOnlyStyle}>{t("settings.office.viewOnly")}</p>}
+    </>
+  );
 
-          <label
-            style={{
-              display: "block",
-              fontSize: 11,
-              fontWeight: 600,
-              color: "var(--text-muted)",
-              marginTop: 18,
-              marginBottom: 5,
-            }}
-          >
-            {t("settings.office.name")}{" "}
-            <span style={{ fontWeight: 400, color: "var(--text-ghost)" }}>
-              {t("settings.office.nameHint")}
-            </span>
-          </label>
-          <input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder={t("settings.office.namePlaceholder")}
-            maxLength={60}
-            readOnly={readOnly || !settingsLoaded}
-            style={
-              readOnly || !settingsLoaded ? readOnlyInputStyle : inputStyle
-            }
-          />
+  const bodies: Record<OfficePart, React.ReactNode> = {
+    general: (
+      <>
+        {heading}
+        <label htmlFor={nameId} style={fieldLabel}>
+          {t("common.name")}{" "}
+          <span style={fieldHint}>{t("settings.office.nameHint")}</span>
+        </label>
+        <input
+          id={nameId}
+          data-office-name=""
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder={t("settings.office.namePlaceholder")}
+          maxLength={60}
+          readOnly={readOnly || !settingsLoaded}
+          style={readOnly || !settingsLoaded ? readOnlyInputStyle : inputStyle}
+        />
+      </>
+    ),
+    instructions: (
+      <>
+        {heading}
+        <label style={fieldLabel}>
+          {t("common.instructions")}{" "}
+          <span style={fieldHint}>{t("settings.office.rulesHint")}</span>
+        </label>
+        <ExpandableTextarea
+          textareaRef={textareaRef}
+          title={t("settings.office.rulesTitle")}
+          hint={t("settings.office.rulesExpandedHint")}
+          value={text}
+          onChange={setText}
+          placeholder={t("settings.office.rulesPlaceholder")}
+          rows={8}
+          readOnly={readOnly || !settingsLoaded}
+          style={{
+            ...(readOnly || !settingsLoaded ? readOnlyInputStyle : inputStyle),
+            resize: "vertical",
+          }}
+          recordingPrivate="office:instructions"
+        />
+        <p style={noteStyle}>{t("common.restartOrNewConversation")}</p>
 
-          <h4 className="agent-settings-group-title" style={{ marginTop: 24 }}>
-            {t("common.instructionsAndMemory")}
-          </h4>
-
-          <label
-            style={{
-              display: "block",
-              fontSize: 11,
-              fontWeight: 600,
-              color: "var(--text-muted)",
-              marginTop: 14,
-              marginBottom: 5,
-            }}
-          >
-            {t("common.instructions")}{" "}
-            <span style={{ fontWeight: 400, color: "var(--text-ghost)" }}>
-              {t("settings.office.rulesHint")}
-            </span>
-          </label>
-          <ExpandableTextarea
-            textareaRef={textareaRef}
-            title={t("settings.office.rulesTitle")}
-            hint={t("settings.office.rulesExpandedHint")}
-            value={text}
-            onChange={setText}
-            placeholder={t("settings.office.rulesPlaceholder")}
-            rows={8}
-            readOnly={readOnly || !settingsLoaded}
-            style={{
-              ...(readOnly || !settingsLoaded
-                ? readOnlyInputStyle
-                : inputStyle),
-              resize: "vertical",
-            }}
-            recordingPrivate="office:instructions"
-          />
-          <p
-            style={{
-              fontSize: 10,
-              color: "var(--text-ghost)",
-              margin: "3px 0 0",
-            }}
-          >
-            {t("common.restartOrNewConversation")}
-          </p>
-
-          {!readOnly && (
-            <>
-              <label
-                style={{
-                  display: "block",
-                  fontSize: 11,
-                  fontWeight: 600,
-                  color: "var(--text-muted)",
-                  marginTop: 14,
-                  marginBottom: 5,
-                }}
-              >
-                {t("common.memory")}{" "}
-                <span style={{ fontWeight: 400, color: "var(--text-ghost)" }}>
-                  {t("settings.office.memoryHint", {
-                    size: mem.loaded ? mem.size : "…",
-                    cap: mem.cap ?? "…",
-                  })}
-                </span>
-              </label>
-              <ExpandableTextarea
-                title={t("settings.office.memoryTitle")}
-                hint={t("common.memoryEditorHint")}
-                status={t("common.memorySize", {
+        {!readOnly && (
+          <>
+            <label style={{ ...fieldLabel, marginTop: 14 }}>
+              {t("common.memory")}{" "}
+              <span style={fieldHint}>
+                {t("settings.office.memoryHint", {
                   size: mem.loaded ? mem.size : "…",
                   cap: mem.cap ?? "…",
                 })}
-                value={mem.memory}
-                onChange={mem.setMemory}
-                placeholder={
-                  mem.loaded
-                    ? t("settings.office.memoryPlaceholder")
-                    : t("common.loadingMemory")
-                }
-                recordingPrivate="office:memory"
-                rows={6}
-                readOnly={!mem.loaded}
-                style={{
-                  ...(mem.loaded ? inputStyle : readOnlyInputStyle),
-                  resize: "vertical",
-                }}
-              />
-              <p
-                style={{
-                  fontSize: 10,
-                  color: "var(--text-ghost)",
-                  margin: "3px 0 0",
-                }}
-              >
-                {t("common.memoryEditorHint")}
-              </p>
-            </>
-          )}
+              </span>
+            </label>
+            <ExpandableTextarea
+              title={t("settings.office.memoryTitle")}
+              hint={t("common.memoryEditorHint")}
+              status={t("common.memorySize", {
+                size: mem.loaded ? mem.size : "…",
+                cap: mem.cap ?? "…",
+              })}
+              value={mem.memory}
+              onChange={mem.setMemory}
+              placeholder={
+                mem.loaded
+                  ? t("settings.office.memoryPlaceholder")
+                  : t("common.loadingMemory")
+              }
+              recordingPrivate="office:memory"
+              rows={6}
+              readOnly={!mem.loaded}
+              style={{
+                ...(mem.loaded ? inputStyle : readOnlyInputStyle),
+                resize: "vertical",
+              }}
+            />
+            <p style={noteStyle}>{t("common.memoryEditorHint")}</p>
+          </>
+        )}
+      </>
+    ),
+    // Each switch saves at once.
+    agents: (
+      <>
+        {heading}
+        <ProcessIsolationSwitch
+          settings={switches}
+          version={settingsVersion}
+          onSaved={onSwitchSaved}
+          onConflict={onSwitchConflict}
+        />
+        <OfficeSettingSwitch
+          field="claudeIsomuxLabel"
+          checked={switches ? switches.claudeIsomuxLabel : null}
+          version={settingsVersion}
+          label={t("settings.office.claudeIsomuxLabel")}
+          hint={t("settings.office.claudeIsomuxLabelHint")}
+          onSaved={onSwitchSaved}
+          onConflict={onSwitchConflict}
+        />
+        <OfficeSettingSwitch
+          field="limitResume"
+          checked={switches ? switches.limitResume : null}
+          version={settingsVersion}
+          label={t("settings.office.limitResume")}
+          hint={t("settings.office.limitResumeHint")}
+          onSaved={onSwitchSaved}
+          onConflict={onSwitchConflict}
+        />
+      </>
+    ),
+  };
 
-          {!readOnly && (
-            <>
-              <ProcessIsolationSwitch
-                settings={switches}
-                version={settingsVersion}
-                onSaved={onSwitchSaved}
-                onConflict={onSwitchConflict}
-              />
-              <OfficeSettingSwitch
-                field="claudeIsomuxLabel"
-                checked={switches ? switches.claudeIsomuxLabel : null}
-                version={settingsVersion}
-                label={t("settings.office.claudeIsomuxLabel")}
-                hint={t("settings.office.claudeIsomuxLabelHint")}
-                onSaved={onSwitchSaved}
-                onConflict={onSwitchConflict}
-              />
-              <OfficeSettingSwitch
-                field="limitResume"
-                checked={switches ? switches.limitResume : null}
-                version={settingsVersion}
-                label={t("settings.office.limitResume")}
-                hint={t("settings.office.limitResumeHint")}
-                onSaved={onSwitchSaved}
-                onConflict={onSwitchConflict}
-              />
-            </>
-          )}
-        </div>
-      </div>
-    </SettingsFormLayout>
-  );
+  return children({
+    parts: ids.map((id) => ({
+      id,
+      label: labels[id],
+      dirty: dirtySet.has(id),
+    })),
+    part: open,
+    subtitle: null,
+    body: bodies[open],
+    // A member reads the office settings and saves nothing.
+    footer: !readOnly && (
+      <SettingsSaveFooter
+        error={status.kind === "error" ? status.message : null}
+        prompt={discardPrompt}
+        dirty={dirty}
+        saving={saving}
+        saved={savedAt !== null}
+        canSave={settingsLoaded}
+        onCancel={revert}
+        onSave={() => void handleSave()}
+      />
+    ),
+    prompt: discardPrompt,
+    busy: saving,
+  });
 }
 
+const fieldLabel: React.CSSProperties = {
+  display: "block",
+  fontSize: 11,
+  fontWeight: 600,
+  color: "var(--text-muted)",
+  marginBottom: 5,
+};
+const fieldHint: React.CSSProperties = {
+  fontWeight: 400,
+  color: "var(--text-ghost)",
+};
+const noteStyle: React.CSSProperties = {
+  fontSize: 10,
+  color: "var(--text-ghost)",
+  margin: "3px 0 0",
+};
+const viewOnlyStyle: React.CSSProperties = {
+  fontSize: 11,
+  color: "var(--text-ghost)",
+  margin: "0 0 14px",
+  padding: "8px 10px",
+  background: "var(--bg-input)",
+  border: "1px solid var(--border-subtle)",
+  borderRadius: 6,
+  lineHeight: 1.4,
+};
 const inputStyle: React.CSSProperties = dialogInput;
 // Visually-distinct read-only variant: the floor text colour matches the
 // "view only" framing for member sessions opening the office settings.

@@ -39,6 +39,7 @@ import type { LogMessage } from "../shared/i18n/log-message.ts";
 import type { GhostVariant } from "../shared/avatar.ts";
 import type { MemberPack } from "../shared/pack-fit.ts";
 import type { SupportedLanguageCode } from "../shared/languages.ts";
+import type { ThemeId } from "../shared/theme-ids.ts";
 import type { VoiceInput, VoiceName, VoiceOutput } from "../shared/voice.ts";
 import type { AskStore } from "./asks.ts";
 import type { SecretScope } from "./secret-store.ts";
@@ -299,6 +300,7 @@ export interface StepRunDeps {
 export interface MemberSettings {
   pack: MemberPack | null;
   language: SupportedLanguageCode | null;
+  theme?: ThemeId;
   voiceInput?: VoiceInput;
   voiceOutput?: VoiceOutput;
   voiceName?: VoiceName;

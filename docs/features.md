@@ -13,7 +13,7 @@ Isomux is a meta-harness: it sits one level above Claude Code, Codex, and OpenCo
 - **Choose Claude, Codex, or OpenCode** when spawning an agent, and switch an agent between them whenever you want. The `/resume` list mixes chats from all three engines.
 - **Claude Code, Codex and OpenCode ship bundled.** OpenCode offers Free, Pay-as-you-go and Subscription models.
 - **Account usage** - Integrations > Model providers shows the weekly, 5-hour and per-model usage of the office's Claude and Codex accounts and your own. Owners see every member's too.
-- **Isomux label for Claude agents:** an owner setting in Settings → Office → General that changes only the metadata Claude agents send to Anthropic: it says they run in Isomux, not in the Agent SDK. Nothing in Isomux changes. In Isomux's tests, SDK traffic used the 5-hour limit about twice as fast.
+- **Isomux label for Claude agents:** an owner setting in Settings → Office → Agents that changes only the metadata Claude agents send to Anthropic: it says they run in Isomux, not in the Agent SDK. Nothing in Isomux changes. In Isomux's tests, SDK traffic used the 5-hour limit about twice as fast.
 - **New offices start with three welcome agents**, one each for Claude, Codex, and OpenCode. The Free Welcome Agent runs on a free OpenCode model and answers immediately.
 
 ## Multi-agent
@@ -87,7 +87,7 @@ _The UI makes agent state spatial and glanceable, so you remember who is doing w
 - **A pet in every room** - a cat by default; click it to pick a cat, dog, rabbit or tortoise and a coat for it. The choice is stored with the room, so everyone sees the same animal.
 - **Room look** - customize each room in its settings (double-click its tab).
 - **Skeuomorphic touches**: click the moon through the window to toggle dark mode, click doors to switch rooms, etc.
-- **Color themes**: Dark, Light, Nord, Dracula, Solarized Dark/Light.
+- **Color themes**: Dark, Light, Nord, Dracula, Solarized Dark/Light. Your pick follows you to every device.
 
 ## Conversation
 
@@ -105,7 +105,7 @@ _The UI makes agent state spatial and glanceable, so you remember who is doing w
 - **Right-click context menu** - resume past sessions, agent settings, kill.
 - **File attachments** - agents understand images and PDFs. Upload via button, drag-and-drop, or paste.
 - **Media display** - agents can show images, video and audio inline in the conversation.
-- **Office language** - each person picks a language, like Spanish or Chinese, under Settings → You → Language and the whole office reads in it.
+- **Office language** - each person picks a language, like Spanish or Chinese, under Settings → You → General and the whole office reads in it.
 - **Voice-to-text** prompting via the browser's `SpeechRecognition` API (HTTPS or localhost), or via OpenAI. Saying "submit" sends the message. With the browser mic, "period" adds a '.', "question mark" adds a '?', and so on; OpenAI punctuates on its own. This works across languages.
 - **Text-to-speech** for agent replies via the browser's `SpeechSynthesis` API, or via OpenAI voices.
 - **Voice settings** in Integrations > Voice: each member picks the browser or OpenAI for the mic and for read aloud. OpenAI gives better accuracy and voices, and a mic in Firefox.
@@ -200,7 +200,7 @@ _The UI makes agent state spatial and glanceable, so you remember who is doing w
 - **Agents persist across server restarts**; auto-resume last conversation on restart.
 - **Per-agent session history** with `/resume` support.
 - **Kill** removes agent and frees desk.
-- **Office address** - self-hosted owners can set the public URL and external access in Settings → Office → Access. Hosted offices show the Isomux-managed address read-only.
+- **Office address** - self-hosted owners can set the public URL and external access in Settings → Office → Address. Hosted offices show the Isomux-managed address read-only.
 - **Survives a memory spike** - the office biases the out-of-memory kill toward the runaway agent or build, not itself. [One root command](hosting-reference.md#running-out-of-memory) adds box-wide protection and keeps SSH reachable. Linux only.
 - **Office audit log:** Filter logs by actor, target, operation, or time. The log keeps task history and snapshots of memory and instructions. Owners can restore deleted tasks from their audit rows.
 - **Terminal recording:** With **Record terminals** on in Settings → Housekeeping → Audit log, owners can replay each terminal session from its audit row: what the terminal showed and who typed when. Keystrokes are never saved. Off by default, and a recorded terminal tells everyone who opens it.

@@ -1256,7 +1256,7 @@ function registerBootHooks(): void {
   // hot-path expiry / orphan branches in validateByHash. Without this,
   // e.g. deleting a member silently leaves their row in the table until
   // the owner reloads. Per-WS pushers also keep the member's
-  // "My devices" sessions table consistent on the same events.
+  // You > Sign-in sessions table consistent on the same events.
   setOnSessionsChanged(() => {
     emitSessionsList();
     recheckOpenAppSockets();
@@ -6735,7 +6735,7 @@ function logBootBanners(): void {
     console.log("    2. Open the link above in that browser.");
     console.log("");
     console.log(
-      "  After you claim, Settings → Office → Access lets you enable",
+      "  After you claim, Settings → Office → Address lets you enable",
     );
     console.log(
       "  external access so everyday use doesn't need the SSH tunnel.",

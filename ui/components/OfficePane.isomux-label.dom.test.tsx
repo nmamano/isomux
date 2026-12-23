@@ -1,6 +1,6 @@
-// Task 11b5ef0c: the owner's "label Claude agents as Isomux" checkbox in the
-// Office pane. It saves at once with the pane's settings version, as the
-// process isolation switch does.
+// Task 11b5ef0c: the owner's "label Claude agents as Isomux" checkbox in
+// Office > Agents. It saves at once with the office form's settings version, as
+// the process isolation switch does, so the name on General still saves.
 import { afterAll, expect, it } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
 import { savedMarkKind, savedMarkOf } from "../test-support/saved-mark.ts";
@@ -9,11 +9,11 @@ setUpDomTestFile();
 
 const { act, fireEvent, render, waitFor } =
   await import("@testing-library/react");
-const { OfficePane } = await import("./OfficePane.tsx");
+const { openPart, settingsAt } =
+  await import("../test-support/settings-item.tsx");
 const { onLanguage, stateWithSelfUser } =
   await import("../test-support/language-fixture.tsx");
 const { setApiShim, ApiError } = await import("../api.ts");
-const { createElement } = await import("react");
 const { translatorFor } = await import("../../shared/i18n/translate.ts");
 
 const { t } = translatorFor("en");
@@ -76,7 +76,9 @@ const isolationBox = (view: ReturnType<typeof render>) =>
 it("saves the owner's click at once, with the pane's version, and a later Save goes through", async () => {
   const office = fakeOffice(false);
   const first = office.version();
-  const view = render(onLanguage(null, createElement(OfficePane)));
+  const view = render(
+    onLanguage(null, settingsAt({ kind: "office", part: "agents" })),
+  );
   await act(async () => {});
   const box = labelBox(view);
   expect(box?.checked).toBe(false);
@@ -93,8 +95,9 @@ it("saves the owner's click at once, with the pane's version, and a later Save g
 
   // The switch's own write moved the version: the pane took the new one, so
   // the name Save is not refused for it.
+  await openPart(view.container, "general");
   await act(async () => {
-    fireEvent.change(view.container.querySelector("input")!, {
+    fireEvent.change(view.container.querySelector("input[data-office-name]")!, {
       target: { value: "Acme" },
     });
   });
@@ -109,7 +112,9 @@ it("saves the owner's click at once, with the pane's version, and a later Save g
 
 it("reports a change by another writer as a conflict and saves nothing", async () => {
   const office = fakeOffice(false);
-  const view = render(onLanguage(null, createElement(OfficePane)));
+  const view = render(
+    onLanguage(null, settingsAt({ kind: "office", part: "agents" })),
+  );
   await act(async () => {});
   office.state.name = "Changed elsewhere";
   await act(async () => {
@@ -127,7 +132,9 @@ it("reports a change by another writer as a conflict and saves nothing", async (
 
 it("shows why a save failed beside the switch, and the next save replaces it", async () => {
   const office = fakeOffice(false);
-  const view = render(onLanguage(null, createElement(OfficePane)));
+  const view = render(
+    onLanguage(null, settingsAt({ kind: "office", part: "agents" })),
+  );
   await act(async () => {});
   failPut = new ApiError(500, "internal", "Disk full");
   await act(async () => {
@@ -149,7 +156,9 @@ it("shows why a save failed beside the switch, and the next save replaces it", a
 
 it("shows nothing for a server that does not know the setting", async () => {
   fakeOffice(undefined);
-  const view = render(onLanguage(null, createElement(OfficePane)));
+  const view = render(
+    onLanguage(null, settingsAt({ kind: "office", part: "agents" })),
+  );
   await act(async () => {});
   // The pane loaded: the isolation switch beside it is there.
   expect(isolationBox(view)).not.toBeNull();
@@ -161,13 +170,16 @@ it("is not offered to a member who is not an owner", async () => {
   fakeOffice(true);
   const own = stateWithSelfUser(null, {}).sessionContext!;
   const view = render(
-    onLanguage(null, createElement(OfficePane), {
+    onLanguage(null, settingsAt({ kind: "office", part: "agents" }), {
       sessionContext: { ...own, role: "member" },
     }),
   );
   await act(async () => {});
-  // The pane loaded (read-only).
-  expect(view.container.textContent).toContain(t("settings.office.viewOnly"));
+  // The office opened on what a member has of it, read-only.
+  expect(
+    view.container.querySelector<HTMLInputElement>("input[data-office-name]")
+      ?.readOnly,
+  ).toBe(true);
   expect(labelBox(view)).toBeNull();
   view.unmount();
 });

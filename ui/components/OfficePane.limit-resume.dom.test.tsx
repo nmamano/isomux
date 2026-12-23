@@ -1,5 +1,5 @@
-// Task 2b42971b: the owner's "resume after usage limit" checkbox in the Office
-// pane. It is the office's switch (OfficeSettingSwitch, whose save, conflict
+// Task 2b42971b: the owner's "resume after usage limit" checkbox in
+// Office > Agents. It is the office's switch (OfficeSettingSwitch, whose save, conflict
 // and older-server cases OfficePane.isomux-label.dom.test.tsx covers): this
 // file checks the pane reads it and writes its own field.
 import { afterAll, expect, it } from "bun:test";
@@ -9,10 +9,9 @@ setUpDomTestFile();
 
 const { act, fireEvent, render, waitFor } =
   await import("@testing-library/react");
-const { OfficePane } = await import("./OfficePane.tsx");
+const { settingsAt } = await import("../test-support/settings-item.tsx");
 const { onLanguage } = await import("../test-support/language-fixture.tsx");
 const { setApiShim } = await import("../api.ts");
-const { createElement } = await import("react");
 const { translatorFor } = await import("../../shared/i18n/translate.ts");
 
 const { t } = translatorFor("en");
@@ -60,7 +59,9 @@ const resumeBox = (view: ReturnType<typeof render>) =>
 it("shows the office's switch on, and the owner's click writes only it, off", async () => {
   const office = fakeOffice();
   const first = office.version();
-  const view = render(onLanguage(null, createElement(OfficePane)));
+  const view = render(
+    onLanguage(null, settingsAt({ kind: "office", part: "agents" })),
+  );
   await act(async () => {});
   expect(resumeBox(view)?.checked).toBe(true);
 

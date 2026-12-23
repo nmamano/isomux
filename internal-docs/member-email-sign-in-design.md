@@ -16,7 +16,7 @@ Self-hosted offices keep this state themselves (users.json, invites.json, sessio
 
 ## Preconditions for the office switch
 
-Settings -> Office -> Access -> "Email sign-in", off by default, stored in `~/.isomux/mail/sign-in.json` (in backups and office moves). An owner can turn it on only when all of these hold:
+Settings -> Office -> Sign-in -> "Email sign-in", off by default, stored in `~/.isomux/mail/sign-in.json` (in backups and office moves). An owner can turn it on only when all of these hold:
 
 - External access is on and the Public URL is the configured origin (buildPublicOrigin's source is not the localhost fallback). Otherwise the mails would carry http://localhost:4000/i/... links.
 - Mail is set up and the owner's own address is confirmed through it (see "Test mail").
@@ -62,14 +62,14 @@ So the design changes the invariant to "at most one live link per member PER KIN
 - StoredInvite gets `kind`: `owner` (owner-issued and admin-socket links), `self` (New device), `email` (from the wall), `confirm` (email confirmation, below). Rows on disk without `kind` load as `self` when their lifetime (expiresAt - createdAt) is SELF_INVITE_TTL_MS, else as `owner`. Today the lifetime is the only thing that tells the two apart; a wrong guess only means one extra live legacy link until it expires within 3 days.
 - A mint replaces the member's unused rows of the same kind only. An owner-issued mint replaces `owner` rows only.
 - revokeInvitesForUser (member deleted, admin revoke) still removes every kind.
-- Settings -> You -> Sign-in links and the owner's Invites list show the kind of each row; revoke works per row as now.
+- Settings -> You -> Sign-in and Settings -> Office -> Sign-in show the kind of each row; revoke works per row as now.
 - The `email` kind: 15 minutes, single use, server-fixed TTL, never creates a member, never changes a role.
 - Sessions get a new field `source` (`invite`, `device`, `email`, `admin`, `claim`), set at accept and shown in the session lists, so a member sees "Email code" on a session they do not recognize. Sessions on disk without it show no source.
 
 ## Which emails count
 
 - A member's email is stored in `~/.isomux/mail/member-emails.json` (0600), not on the member record: users.json and the user record reach agents. Each entry has the normalized address and when it was confirmed. Unique across members. Which emails the wall matches: see "What the confirmation link does".
-- An owner sets and changes any member's email in Settings -> Members -> the member, and their own in Settings -> You -> General (task 3afe972e). The owner UI shows the address back before it sends. A member sees their own email read-only. Reason: a stolen member session must not be able to plant an address it controls and keep access after the session is revoked. An owner can already mint sign-in links for anyone, so this gives an owner no new power.
+- An owner sets and changes any member's email in Settings -> Members -> the member, and their own in Settings -> You -> Sign-in. The owner UI shows the address back before it sends. A member sees their own email read-only. Reason: a stolen member session must not be able to plant an address it controls and keep access after the session is revoked. An owner can already mint sign-in links for anyone, so this gives an owner no new power.
 - For a member who has signed in before, setting or changing an email mails a confirmation link (kind `confirm`) to the NEW address. For a member who never signed in, the office mails nothing at that point (below).
 - Every row that can confirm an address (`confirm`, and `email` rows, which confirm for a never-signed-in member) stores a hash of the address it was sent to. Accept signs in and confirms only when users.json still holds that exact address. Changing or removing a member's email revokes the member's unused `confirm` and `email` rows. Case this stops: the owner types a wrong address for a new member, the stranger who owns it asks for a link, the owner fixes the address; the stranger's link is dead.
 - Changing a confirmed email mails a notice to the OLD address ("the sign-in email for <member> at <office> changed").
@@ -95,7 +95,7 @@ The visitor sees the same answer as for a member's email, and gets no mail. The 
 - Limits, so strangers cannot flood the owners: at most one card per address in 30 days, and at most 5 addresses carded in 24 hours per office (one address with a card to each owner counts once). The per-address and per-IP wall limits count first, then the 30-day check (a repeat address uses no day slot), then the day cap. An address dropped for the day cap stores nothing, so it can make a card on a later day. None while the office switch is off.
 - The card is made in the queued job after the wall's answer, like the mint, so the answer time does not change. The job checks that the server did not stop before it writes anything, then writes in this order: the seen hash and the day count, the side entry, the cards. If a card cannot be made, the reconcile removes the side entry. Every read-modify-write of the two files is synchronous, with temp + rename at 0600.
 - What is kept, in the mail dir (a credential store for the safety hooks): the side store above, in backups; `unknown-emails.json`, the seen keyed hashes (HMAC with an office secret, not a plain sha256, which is a reversible lookup for common addresses) and the day count, deleted after 30 days and 24 hours, in backups; `unknown-email-key`, the HMAC key, out of backups and office moves (a new key only means one more card per address). docs/data-retention.md lists them (addresses of non-members, typed by strangers). An address that is close to a member's email (a typo) is not called out: that would tell the owner nothing they cannot see, and it is not shown to the visitor.
-- A setting in Settings -> Office -> Access -> Email sign-in, "Tell owners about unknown emails", stored as `notifyUnknown` in `mail/sign-in.json` (absent = on). Off writes nothing to the seen file or the side store. Turning it off does not close the open cards.
+- A setting in Settings -> Office -> Sign-in -> Email sign-in, "Tell owners about unknown emails", stored as `notifyUnknown` in `mail/sign-in.json` (absent = on). Off writes nothing to the seen file or the side store. Turning it off does not close the open cards.
 
 ## Who may set emails and mail settings: humans only
 
@@ -117,7 +117,7 @@ The office does not run a mail server. It signs in to a mail account the owner a
 
 ### Self-hosted: SMTP
 
-An owner sets it in Settings -> Office -> Access -> Mail: host, port, TLS mode, user name, password, From address. SMTP covers every provider (Gmail with an app password, Fastmail, Resend, Postmark, SES). One integration, no per-provider code.
+An owner sets it in Settings -> Office -> Mail: host, port, TLS mode, user name, password, From address. SMTP covers every provider (Gmail with an app password, Fastmail, Resend, Postmark, SES). One integration, no per-provider code.
 
 - TLS: implicit TLS on 465 or STARTTLS required on 587, with the certificate verified and no opt-out. Plaintext is allowed only to a loopback host (a local relay on the same machine).
 - The password is stored in a server-only file under ~/.isomux, mode 0600, masked on every read, never in the env agents get, and on the safety hooks' sensitive list.

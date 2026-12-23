@@ -217,16 +217,16 @@ async function mount() {
 
 type View = Awaited<ReturnType<typeof mount>>;
 
-/** The sidebar row that reads `label`. */
-function sidebarRow(root: HTMLElement, label: string): HTMLButtonElement {
-  const row = [...root.querySelectorAll<HTMLButtonElement>("button")].find(
-    (b) => b.textContent === label && !b.closest("[data-settings-footer]"),
+/** The Settings list's row with the key `key`. */
+function sidebarRow(root: HTMLElement, key: string): HTMLButtonElement {
+  const row = root.querySelector<HTMLButtonElement>(
+    `button[data-sidebar-row="${key}"]`,
   );
-  if (!row) throw new Error(`no sidebar row ${label}`);
+  if (!row) throw new Error(`no sidebar row ${key}`);
   return row;
 }
 
-const leave = (v: View) => v.click(sidebarRow(v.root, t("common.theme")));
+const leave = (v: View) => v.click(sidebarRow(v.root, "self:looks"));
 const onStorage = (v: View) => v.field("backup-interval-hours") !== null;
 
 /** The buttons of the footer's prompt that read `label`. */

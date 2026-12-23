@@ -1,7 +1,7 @@
-// Settings > Device label in an iPhone in-app view (task 260686c9): the
+// Settings > You > This device in an iPhone in-app view (task 260686c9): the
 // member's own browser is not signed in yet, so "Install as app" opens
 // Settings > New device, which makes a sign-in link to open there. Going
-// there leaves the Device label pane the usual way: an unsaved label asks
+// there leaves the This device pane the usual way: an unsaved label asks
 // first. The entry's own cases: DevicePane.install.dom.test.tsx.
 
 import { afterAll, afterEach, beforeEach, expect, it } from "bun:test";
@@ -35,7 +35,7 @@ afterEach(() => {
 });
 afterAll(() => setApiShim(null));
 
-const props = { initialTarget: { kind: "section", section: "deviceLabel" } };
+const props = { initialTarget: { kind: "section", section: "device" } };
 const mints = () =>
   apiCalls().filter(
     (c) => c.method === "POST" && c.path === "/api/invites/self",
@@ -66,7 +66,7 @@ it("opens New device from Install as app, which makes one sign-in link to copy w
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
-  // The Device label pane is gone and New device made its link.
+  // The This device pane is gone and New device made its link.
   expect(labelField(view)).toBeNull();
   expect(signIn(view)).toBeNull();
   expect(mints()).toBe(1);
@@ -87,7 +87,7 @@ it("asks before it leaves an unsaved device label", async () => {
   expect(entryMode(view)).toBe("browser");
   await click(signIn(view));
   expect(discardPrompt(view)).not.toBeNull();
-  // Still on Device label, with the edit; no link yet.
+  // Still on This device, with the edit; no link yet.
   expect(labelField(view)?.value).toBe("Desk laptop");
   expect(mints()).toBe(0);
   view.unmount();

@@ -7,11 +7,9 @@ import { dialogLabel, dialogInput, dialogHint } from "./dialog-styles.ts";
 import { useUnsavedChangesPrompt } from "./UnsavedChangesPrompt.tsx";
 import { SettingsFormLayout, SettingsSaveFooter } from "./SettingsItemPage.tsx";
 
-// Device-scoped settings (one record per browser, stored in localStorage):
-// the device label and the room switch animation, plus Install as app.
-// User-level preferences (notifications, env, language) live on the server
-// and are edited under You, so they follow the person rather than the
-// browser.
+// Settings > You > This device: the settings of this browser alone, kept in
+// its localStorage (the device label), plus Install as app. Your other
+// settings live on the server and follow you.
 //
 // The label is dirty-capable, so this pane registers into the settings page's
 // closeRef. Without that a sidebar click would drop a typed-but-unsaved label
@@ -60,7 +58,7 @@ export function DevicePane({
       }
     >
       <div style={{ marginTop: 24 }}>
-        <h4 style={sectionHeader}>{t("settings.sidebar.deviceLabel")}</h4>
+        <h4 style={sectionHeader}>{t("settings.sidebar.thisDevice")}</h4>
         <p style={hintStyle}>{t("settings.device.intro")}</p>
 
         <label style={labelStyle}>

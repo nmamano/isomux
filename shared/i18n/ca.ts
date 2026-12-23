@@ -508,8 +508,6 @@ Coses que pots fer per ell:
   "common.apps": "Apps",
   "common.changeTheme": "Canvia el tema",
 
-  "preferences.intro":
-    "El teu idioma et segueix a tots els dispositius des dels quals inicies la sessió.",
   "preferences.languageHint":
     "L'idioma de la interfície, del que escriuen els teus agents i de l'entrada de veu i la lectura en veu alta. Els agents l'apliquen quan es reinicien o comencen una conversa nova.",
   "preferences.saveFailed": "No s'ha pogut desar",
@@ -548,9 +546,8 @@ Coses que pots fer per ell:
   "settings.signOutHint": "Tanca la sessió d'aquest dispositiu",
   "settings.you": "(tu)",
   "settings.sidebar.office": "Oficina",
-  "settings.sidebar.general": "General",
   "settings.sidebar.access": "Accés",
-  "settings.sidebar.invites": "Invitacions",
+  "settings.sidebar.address": "Adreça",
   "settings.sidebar.sessions": "Sessions",
   "settings.sidebar.usage": "Ús",
   "settings.sidebar.storage": "Emmagatzematge",
@@ -561,12 +558,14 @@ Coses que pots fer per ell:
   "settings.sidebar.move": "Traslladar l'oficina",
   "settings.sidebar.enterprise": "Enterprise",
   "settings.part.signIn": "Inici de sessió",
+  "settings.part.agents": "Agents",
   "settings.part.general": "General",
+  "settings.part.looks": "Aspecte",
   "settings.part.unsaved": "Canvis sense desar",
   "settings.sidebar.apiTokens": "Tokens d'API",
   "settings.sidebar.signInLinks": "Enllaços d'inici de sessió",
   "settings.sidebar.newDevice": "Dispositiu nou",
-  "settings.sidebar.deviceLabel": "Etiqueta del dispositiu",
+  "settings.sidebar.thisDevice": "Aquest dispositiu",
   "settings.sidebar.members": "Membres",
   "settings.members.editHint":
     "Només el mateix membre i els propietaris de l'oficina poden editar un membre",
@@ -700,19 +699,17 @@ Coses que pots fer per ell:
   "settings.role.memberHint":
     "Membre - pot actuar a les sales que el propietari de l'oficina li ha permès; no pot convidar ni revocar",
 
-  "settings.profile.displayName": "Nom visible",
   "settings.profile.accessHint":
     "Accés: sales que aquest membre pot veure i on pot actuar (ho gestiona el propietari de l'oficina).",
   "settings.profile.roomColumn": "Sala",
   "settings.profile.accessColumn": "Accés",
   "settings.profile.accessTo": "Accés a {room}",
   "settings.profile.promptConflict":
-    "Les instruccions especials han canviat en un altre lloc. Es conserva el teu esborrany. Revisa el text actual abans de tornar a desar.",
-  "settings.profile.currentPrompt": "Instruccions especials actuals",
-  "settings.profile.profilePrompt": "Instruccions especials",
+    "Les instruccions han canviat en un altre lloc. Es conserva el teu esborrany. Revisa el text actual abans de tornar a desar.",
+  "settings.profile.currentPrompt": "Instruccions actuals",
   "settings.profile.profilePromptHint":
     "(s'injecta al prompt de sistema dels agents que tens; els agents d'altres membres el poden consultar si necessiten context sobre tu)",
-  "settings.profile.profilePromptTitle": "{user} · Instruccions especials",
+  "settings.profile.profilePromptTitle": "{user} · Instruccions",
   "settings.profile.profilePromptExpandedHint":
     "S'injecta al prompt de sistema dels agents d'aquest membre; els agents d'altres membres el poden consultar si necessiten context sobre ell.",
   "settings.profile.profilePromptPlaceholder":
@@ -722,7 +719,6 @@ Coses que pots fer per ell:
   "settings.profile.memoryTitle": "{user} · Memòria",
   "settings.profile.memoryPlaceholder":
     "Alguna memòria rellevant per a aquest membre",
-  "settings.profile.appearance": "Aparença",
   "settings.profile.avatarHint":
     "(el teu fantasma a l'escena de l'oficina; els altres membres el veuen al costat de l'agent que estàs mirant)",
   "settings.profile.deleteHint": "Elimina aquest membre",
@@ -733,10 +729,8 @@ Coses que pots fer per ell:
     "No s'ha pogut confirmar la teva llista de sales; Mostrades no s'ha desat.",
 
   "settings.office.title": "Configuració de l'oficina",
-  "settings.office.intro": "Configuració que s'aplica a totes les sales.",
   "settings.office.viewOnly":
     "Només lectura. Només els propietaris de l'oficina poden editar la configuració de tota l'oficina.",
-  "settings.office.name": "Nom de l'oficina",
   "settings.office.processIsolation": "Aïlla els processos dels agents",
   "settings.office.processIsolationHint":
     "Cada agent només veu els seus propis processos, i els agents d'OpenCode d'un membre comparteixen els seus. sudo i els sandboxes niats no funcionen per als agents. S'aplica a les sessions d'agents que comencin després del canvi.",
@@ -857,7 +851,6 @@ Coses que pots fer per ell:
     "La reixeta de la paret, la tecla s i un doble clic a la pestanya de la sala obren aquesta pàgina.",
   "settings.room.namePlaceholder": "Nom de la sala",
   "settings.room.cwdHint": "Els agents nous d'aquesta sala comencen aquí.",
-  "settings.room.prompt": "Instruccions",
   "settings.room.promptHint":
     "(opcional, s'afegeix després de les instruccions de l'oficina)",
   "settings.room.promptTitle": "{room} · Instruccions de la sala",
@@ -893,7 +886,7 @@ Coses que pots fer per ell:
   "settings.room.pushOn": "Activat en aquest dispositiu.",
 
   "settings.theme.intro":
-    "Es desa en aquest navegador. També pots fer clic a la finestra de l'oficina per recórrer els temes sense obrir aquesta pàgina.",
+    "Et segueix a tots els teus dispositius. Canvia a l'instant.",
 
   "settings.device.intro":
     'Es desa en aquest navegador. Diu als agents en quin dispositiu ets (per exemple "Mòbil" davant de "Portàtil") perquè adaptin les respostes.',
@@ -901,7 +894,6 @@ Coses que pots fer per ell:
   "settings.device.optional": "(opcional)",
   "settings.device.placeholder": "Mòbil, Portàtil, …",
 
-  "settings.devices.title": "Enllaços d'inici de sessió",
   "settings.devices.outstandingLinks":
     "Enllaços d'inici de sessió sense fer servir",
   "settings.devices.activeSessions": "Les meves sessions actives",
@@ -1198,7 +1190,7 @@ Coses que pots fer per ell:
   "preAuth.invite.errorLanguage": "Tria un idioma.",
   "preAuth.invite.newMember": "Membre nou",
   "settings.invites.selectUser": "Tria algú…",
-  "settings.invites.outstanding": "Invitacions pendents",
+  "settings.invites.outstanding": "Enllaços d'inici de sessió sense fer servir",
   "settings.invites.columnFor": "Per a",
   "settings.invites.columnExpires": "Caduca",
   "settings.invites.expired": "Caducada",
@@ -1243,7 +1235,7 @@ Coses que pots fer per ell:
   "settings.mail.loadFailed":
     "No s'ha pogut carregar la configuració del correu.",
   "settings.mail.yourEmailHint":
-    "El correu de prova va al teu correu d'inici de sessió, a <link>Tu → General</link>.",
+    "El correu de prova va al teu correu d'inici de sessió, a <link>Tu → Inici de sessió</link>.",
   "settings.emailSignIn.title": "Inici de sessió per correu",
   "settings.emailSignIn.hint":
     "Els membres escriuen el seu correu a la pàgina d'inici de sessió i reben un enllaç per correu.",
@@ -1253,9 +1245,9 @@ Coses que pots fer per ell:
   "settings.emailSignIn.needsMail":
     "Per activar-lo, primer configura el correu (Configuració → Oficina → Correu).",
   "settings.emailSignIn.needsPublicUrl":
-    "Per activar-lo, primer activa l'accés extern aquí dalt, amb un URL públic.",
+    "Per activar-lo, primer activa l'accés extern, amb un URL públic (Configuració → Oficina → Adreça).",
   "settings.emailSignIn.needsOwnEmail":
-    "Per activar-lo, primer confirma el teu correu d'inici de sessió (Configuració → Tu → General).",
+    "Per activar-lo, primer confirma el teu correu d'inici de sessió (Configuració → Tu → Inici de sessió).",
   "settings.emailSignIn.notLive":
     "Activat, però no envia cap correu fins que es configurin el correu i l'URL públic.",
   "settings.emailSignIn.loadFailed":
@@ -1284,7 +1276,7 @@ Coses que pots fer per ell:
   "settings.linkKind.confirm": "Confirmació del correu",
 
   "settings.sessions.intro":
-    "Dispositius que han entrat en aquesta oficina, de tothom. Revocar una sessió en treu aquell dispositiu. Qui és nou rep una invitació des de la secció Invitacions; qui ja té compte afegeix dispositius des d'<i>Enllaços d'inici de sessió</i>.",
+    "Dispositius que han entrat en aquesta oficina, de tothom. Revocar una sessió en treu aquell dispositiu. Un propietari dona a qui és nou un enllaç d'inici de sessió a Oficina → Inici de sessió; cada membre afegeix els seus dispositius amb <i>Dispositiu nou</i>.",
   "settings.sessions.columnLastSeen": "Vist per última vegada",
   "settings.sessions.columnCreated": "Creada",
   "settings.sessions.columnSource": "Entrada amb",
@@ -1318,7 +1310,7 @@ Coses que pots fer per ell:
   "settings.externalAccess.managed":
     "Hosted Isomux gestiona l'adreça d'aquesta oficina; no es pot canviar.",
   "settings.externalAccess.intro":
-    "Controla si es pot arribar a aquesta oficina des de fora d'aquesta màquina. Els enllaços d'invitació i els dispositius que hi han entrat són a les seccions Invitacions i Sessions.",
+    "Controla si es pot arribar a aquesta oficina des de fora d'aquesta màquina.",
   "settings.externalAccess.title": "Accés extern",
   "settings.externalAccess.loopback":
     "Ara mateix només per loopback. S'arriba a l'oficina des d'aquesta màquina, o des d'altres a través d'un túnel SSH.",
@@ -2355,7 +2347,6 @@ Coses que pots fer per ell:
     "Les plantilles omplen els camps de sota. Pots editar totes les propostes.",
   "dialogs.agent.blank": "En blanc",
   "dialogs.agent.blankHint": "Configura l'agent tu mateix.",
-  "dialogs.agent.appearance": "Aspecte",
   "dialogs.agent.randomize": "Tria a l'atzar",
   "dialogs.agent.skin": "Pell",
   "dialogs.agent.shirt": "Samarreta",
@@ -2484,7 +2475,6 @@ Coses que pots fer per ell:
   "dialogs.agent.memoryTitle": "Memòria de l'agent",
   "dialogs.agent.memoryPlaceholder":
     "Alguna memòria rellevant per a aquest agent",
-  "dialogs.agent.customInstructions": "Instruccions personalitzades",
   "dialogs.agent.group.template": "Plantilla",
   "dialogs.agent.group.identity": "Identitat",
   "common.instructionsAndMemory": "Instruccions i memòria",
@@ -2496,7 +2486,6 @@ Coses que pots fer per ell:
   "dialogs.agent.memoryStartsEmpty": "La memòria comença buida.",
   "dialogs.agent.group.engine": "Model i comportament",
   "dialogs.agent.group.workspace": "Espai de treball",
-  "dialogs.agent.group.instructions": "Instruccions",
   "dialogs.agent.group.access": "Accés i ubicació",
   "dialogs.agent.group.restore": "Restaurar",
   "dialogs.agent.optional": "(opcional)",
@@ -2519,7 +2508,7 @@ Coses que pots fer per ell:
   "dialogs.agent.invalidDirectory": "Directori no vàlid",
   "dialogs.agent.chooseAnotherFolder": "Tria un altre directori de treball.",
   "dialogs.agent.staleInstructions":
-    "Les instruccions personalitzades han canviat des que vas obrir això - torna a obrir el diàleg per editar la versió més recent.",
+    "Les instruccions han canviat des que vas obrir això - torna a obrir el diàleg per editar la versió més recent.",
   "dialogs.agent.spawn": "Crea",
 
   "templates.moneyPlanner.label": "Planificador de finances",
@@ -2814,7 +2803,7 @@ Coses que pots fer per ell:
     "Instruccions de la sala {room}, per a tots els seus agents",
   "asks.action.instructionsMember":
     "Instruccions de {member}, per a tots els seus agents",
-  "asks.action.languageNone": "Sense triar",
+  "asks.action.notSet": "Sense triar",
   "asks.action.alertsStop":
     "El seu so i les seves notificacions push també s'aturen.",
   "asks.action.notifOn": "El seu so també s'activa.",
@@ -3028,9 +3017,8 @@ Coses que pots fer per ell:
   "apiCall.providerAccounts.refresh": "Actualitzar els comptes de proveïdor",
   "apiCall.providerAccounts.signInCode":
     "Enviar el codi d'inici de sessió del proveïdor",
-  "apiCall.users.readMemberPrompt":
-    "Llegeix les instruccions especials del membre",
-  "apiCall.users.updatePrompt": "Edita les instruccions especials del membre",
+  "apiCall.users.readMemberPrompt": "Llegeix les instruccions del membre",
+  "apiCall.users.updatePrompt": "Edita les instruccions del membre",
   "apiCall.office.readSettings": "Llegir la configuració de l'oficina",
   "apiCall.office.readMemberUsageStatus": "Llegir l'estat de l'ús dels membres",
   "apiCall.office.saveSettings": "Canviar la configuració de l'oficina",
@@ -4121,7 +4109,7 @@ Coses que pots fer per ell:
   "officeMove.out.clipboardBlocked":
     "Porta-retalls bloquejat. El codi de dalt està seleccionat: copia'l a mà.",
   "officeMove.out.loopback":
-    "Aquest codi porta l'adreça {origin}, on una altra màquina no pot arribar. Obre aquesta pàgina en una adreça on arribi la màquina nova, o configura'n una a Configuració → Oficina → Accés, i obtén un codi nou.",
+    "Aquest codi porta l'adreça {origin}, on una altra màquina no pot arribar. Obre aquesta pàgina en una adreça on arribi la màquina nova, o configura'n una a Configuració → Oficina → Adreça, i obtén un codi nou.",
   "officeMove.out.waiting":
     "Un codi de trasllat espera la màquina nova fins a les {time}.",
   "officeMove.out.paired":
@@ -4317,7 +4305,7 @@ Coses que pots fer per ell:
   "officeMove.report.secrets.other":
     "{count} secrets per tornar a configurar, a Integracions → Secrets.",
   "officeMove.report.leftBehind.signIn":
-    "Els membres tornen a iniciar sessió: crea un enllaç d'inici de sessió per a cadascun a Configuració → Invitacions.",
+    "Els membres tornen a iniciar sessió: crea un enllaç d'inici de sessió per a cadascun a Configuració → Oficina → Inici de sessió.",
   "officeMove.report.leftBehind.invites":
     "Les invitacions i els enllaços d'inici de sessió creats a l'oficina antiga no funcionen aquí: crea'n de nous.",
   "officeMove.report.leftBehind.extension":

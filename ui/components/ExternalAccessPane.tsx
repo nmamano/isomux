@@ -1,7 +1,5 @@
-// Owner-only "Access" section: where can people reach this office from?
-// Mounts on the Settings page (UserSettingsView) when the current
-// session's role is "owner". The other panes from the old all-in-one
-// "Access & invites" section are InvitesPane and SessionsPane.
+// Settings > Office > Address, owners only: where can people reach this
+// office from?
 //
 // Pre-claim or with external access disabled, isomux binds 127.0.0.1 only and
 // the office is reachable only from the host machine (or via an SSH tunnel).
@@ -37,11 +35,7 @@ const ORIGIN_PATTERN = "https://<host>";
 
 export function ExternalAccessPane({
   closeRef,
-  children,
 }: {
-  // More office access settings, drawn under the External access card
-  // (Settings passes the Email sign-in card).
-  children?: React.ReactNode;
   // Registered by the External access card (the one sub-form here with
   // unsaved state). The parent page calls `closeRef.current(after?)` before
   // navigating away; the card gates on its own "Discard unsaved changes?"
@@ -49,11 +43,7 @@ export function ExternalAccessPane({
   // UserSettingsView's UserEditPanel.
   closeRef?: React.MutableRefObject<((after?: () => void) => void) | null>;
 }) {
-  return (
-    <ExternalAccessSection closeRef={closeRef}>
-      {children}
-    </ExternalAccessSection>
-  );
+  return <ExternalAccessSection closeRef={closeRef} />;
 }
 
 // The section's heading over its card, laid out with its footer (none on
@@ -69,7 +59,7 @@ function AccessLayout({
   return (
     <SettingsFormLayout footer={footer}>
       <div style={{ marginTop: 24 }}>
-        <h4 style={sectionHeader}>{t("settings.sidebar.access")}</h4>
+        <h4 style={sectionHeader}>{t("settings.sidebar.address")}</h4>
         {children}
       </div>
     </SettingsFormLayout>
@@ -78,10 +68,8 @@ function AccessLayout({
 
 function ExternalAccessSection({
   closeRef,
-  children,
 }: {
   closeRef?: React.MutableRefObject<((after?: () => void) => void) | null>;
-  children?: React.ReactNode;
 }) {
   const { t, rich } = useI18n();
   const [loaded, setLoaded] = useState(false);
@@ -203,7 +191,6 @@ function ExternalAccessSection({
           </p>
           <p style={hint}>{t("settings.externalAccess.managed")}</p>
         </div>
-        {children}
       </AccessLayout>
     );
   }
@@ -292,7 +279,6 @@ function ExternalAccessSection({
           </div>
         )}
       </div>
-      {children}
     </AccessLayout>
   );
 }

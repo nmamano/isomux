@@ -8,7 +8,7 @@
 // The fields edit the one saved account and save through the page's save
 // footer, like every Settings part (task 3afe972e). Send test mail and Turn
 // off act at once on what is saved. Your own sign-in email, where the test
-// mail goes, is in You > General.
+// mail goes, is in You > Sign-in.
 
 import { useEffect, useRef, useState } from "react";
 import { apiFetch, ApiError } from "../api.ts";
@@ -67,7 +67,7 @@ export function MailSettingsPane({
   onOpenOwnEmail,
 }: {
   closeRef?: React.MutableRefObject<((after?: () => void) => void) | null>;
-  // Opens your own sign-in email (You > General).
+  // Opens your own sign-in email (You > Sign-in).
   onOpenOwnEmail: () => void;
 }) {
   const { t, rich } = useI18n();

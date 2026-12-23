@@ -1,6 +1,6 @@
 // Install the office as an app (ui/app-install.ts): a notice on a phone or
 // tablet browser that can install it, until the member closes it or installs
-// from it, and the entry in Settings > Device label.
+// from it, and the entry in Settings > This device.
 // Neither shows in an installed window. In another app's browser both say to
 // open the office in a browser, with Copy link; with sign-in on, the button
 // opens Settings > New device for a sign-in link (onOpenNewDevice).
@@ -171,7 +171,7 @@ export function OfficeInstallNotice({
   );
 }
 
-// The Settings > Device label section, on every viewport.
+// The Settings > This device section, on every viewport.
 export function OfficeInstallEntry({
   onOpenNewDevice,
 }: {

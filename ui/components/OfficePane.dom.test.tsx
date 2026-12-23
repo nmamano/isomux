@@ -5,10 +5,10 @@ setUpDomTestFile();
 
 const { act, fireEvent, render, waitFor } =
   await import("@testing-library/react");
-const { OfficePane } = await import("./OfficePane.tsx");
+const { openPart, settingsAt } =
+  await import("../test-support/settings-item.tsx");
 const { onLanguage } = await import("../test-support/language-fixture.tsx");
 const { setApiShim, ApiError } = await import("../api.ts");
-const { createElement } = await import("react");
 const { translatorFor } = await import("../../shared/i18n/translate.ts");
 const { layOutTextareas, scrolledToEnd } =
   await import("../test-support/textarea-layout.ts");
@@ -62,13 +62,24 @@ function fakeOffice() {
   return { state, writes };
 }
 
-// The pane's office-name field is its only input; the instructions are its
-// first textarea (the memory editor comes after).
+// Office > Instructions and memory: the instructions, then the memory. The
+// name is on Office > General (task 4cbcebd8).
+const office = (part: "general" | "instructions" = "instructions") =>
+  onLanguage(null, settingsAt({ kind: "office", part }));
+const body = (container: HTMLElement) =>
+  container.querySelector('[data-settings-part-body="instructions"]');
 function fields(container: HTMLElement) {
-  const name = container.querySelector("input");
-  const text = container.querySelector("textarea");
-  if (!name || !text) throw new Error("office pane fields not found");
-  return { name, text };
+  const [text, memory] = body(container)?.querySelectorAll("textarea") ?? [];
+  if (!text || !memory) throw new Error("office fields not found");
+  return { text, memory };
+}
+async function editName(view: ReturnType<typeof render>, value: string) {
+  await openPart(view.container, "general");
+  const name = view.container.querySelector("input[data-office-name]");
+  if (!name) throw new Error("no office name field");
+  await act(async () => {
+    fireEvent.change(name, { target: { value } });
+  });
 }
 
 async function save(view: ReturnType<typeof render>) {
@@ -79,34 +90,33 @@ async function save(view: ReturnType<typeof render>) {
 }
 
 it("saves a new name and new instructions together, each in its own request, with no conflict", async () => {
-  const office = fakeOffice();
-  const view = render(onLanguage(null, createElement(OfficePane)));
+  const fake = fakeOffice();
+  const view = render(office());
   await act(async () => {});
-  const f = fields(view.container);
   await act(async () => {
-    fireEvent.change(f.name, { target: { value: "Acme" } });
-    fireEvent.change(f.text, { target: { value: "Be brief." } });
+    fireEvent.change(fields(view.container).text, {
+      target: { value: "Be brief." },
+    });
   });
+  await editName(view, "Acme");
   await save(view);
   await waitFor(() =>
-    expect(office.state).toEqual({ prompt: "Be brief.", name: "Acme" }),
+    expect(fake.state).toEqual({ prompt: "Be brief.", name: "Acme" }),
   );
   // Each request went through on its first try: no 409 and no retry.
-  expect(office.writes.map((w) => w.path).sort()).toEqual([
+  expect(fake.writes.map((w) => w.path).sort()).toEqual([
     "/api/office/instructions",
     "/api/office/settings",
   ]);
   // The settings request carries no text and no retired field.
-  const settings = office.writes.find(
-    (w) => w.path === "/api/office/settings",
-  )!;
+  const settings = fake.writes.find((w) => w.path === "/api/office/settings")!;
   expect(Object.keys(settings.body).sort()).toEqual(["name", "version"]);
   view.unmount();
 });
 
 it("sends only the request whose fields changed", async () => {
-  const office = fakeOffice();
-  const view = render(onLanguage(null, createElement(OfficePane)));
+  const fake = fakeOffice();
+  const view = render(office());
   await act(async () => {});
   await act(async () => {
     fireEvent.change(fields(view.container).text, {
@@ -114,21 +124,15 @@ it("sends only the request whose fields changed", async () => {
     });
   });
   await save(view);
-  await waitFor(() => expect(office.state.prompt).toBe("Only text."));
-  expect(office.writes.map((w) => w.path)).toEqual([
-    "/api/office/instructions",
-  ]);
+  await waitFor(() => expect(fake.state.prompt).toBe("Only text."));
+  expect(fake.writes.map((w) => w.path)).toEqual(["/api/office/instructions"]);
 
-  office.writes.length = 0;
-  await act(async () => {
-    fireEvent.change(fields(view.container).name, {
-      target: { value: "Only name" },
-    });
-  });
+  fake.writes.length = 0;
+  await editName(view, "Only name");
   await save(view);
-  await waitFor(() => expect(office.state.name).toBe("Only name"));
-  expect(office.writes.map((w) => w.path)).toEqual(["/api/office/settings"]);
-  expect(office.state.prompt).toBe("Only text.");
+  await waitFor(() => expect(fake.state.name).toBe("Only name"));
+  expect(fake.writes.map((w) => w.path)).toEqual(["/api/office/settings"]);
+  expect(fake.state.prompt).toBe("Only text.");
   view.unmount();
 });
 
@@ -143,7 +147,7 @@ it("states the memory cap while the memory loads", async () => {
       return { instructions: null, version: "1" };
     throw new Error(`no shim for ${method} ${path}`);
   });
-  const view = render(onLanguage(null, createElement(OfficePane)));
+  const view = render(office());
   await act(async () => {});
   expect(view.container.textContent).toContain(
     t("settings.office.memoryHint", { size: "…", cap: MEMORY_CAPS.office }),
@@ -162,7 +166,7 @@ it("shows the memory size against its cap in the expanded editor, live", async (
       return { instructions: null, version: "1" };
     throw new Error(`no shim for ${method} ${path}`);
   });
-  const view = render(onLanguage(null, createElement(OfficePane)));
+  const view = render(office());
   await act(async () => {});
   const status = () =>
     document.body.querySelector("[data-expanded-status]")?.textContent;
@@ -224,12 +228,12 @@ const focused = (el: HTMLElement) => document.activeElement === el;
 it("a long text that arrives after the open shows its end in the focused field, with the caret there", async () => {
   const undoLayout = layOutTextareas();
   try {
-    const office = heldOffice();
-    const view = render(onLanguage(null, createElement(OfficePane)));
+    const held = heldOffice();
+    const view = render(office());
     const f = fields(view.container);
     expect(f.text.value).toBe("");
     expect(focused(f.text)).toBe(true);
-    await office.release();
+    await held.release();
     expect(f.text.value).toBe(LONG);
     expect(focused(f.text)).toBe(true);
     expect(f.text.selectionStart).toBe(LONG.length);
@@ -240,18 +244,18 @@ it("a long text that arrives after the open shows its end in the focused field, 
   }
 });
 
-it("a member who went to the name field before the text arrived keeps the focus there, and the text shows its top", async () => {
+it("a member who went to the memory field before the text arrived keeps the focus there, and the text shows its top", async () => {
   const undoLayout = layOutTextareas();
   try {
-    const office = heldOffice();
-    const view = render(onLanguage(null, createElement(OfficePane)));
+    const held = heldOffice();
+    const view = render(office());
     const f = fields(view.container);
     expect(focused(f.text)).toBe(true);
-    act(() => f.name.focus());
-    expect(focused(f.name)).toBe(true);
-    await office.release();
+    act(() => f.memory.focus());
+    expect(focused(f.memory)).toBe(true);
+    await held.release();
     expect(f.text.value).toBe(LONG);
-    expect(focused(f.name)).toBe(true);
+    expect(focused(f.memory)).toBe(true);
     expect(f.text.scrollHeight > f.text.clientHeight).toBe(true);
     expect(f.text.scrollTop).toBe(0);
     view.unmount();
@@ -265,10 +269,10 @@ it("a member who went to the name field before the text arrived keeps the focus 
 it("a save leaves the caret and the scroll where the member put them", async () => {
   const undoLayout = layOutTextareas();
   try {
-    const office = heldOffice();
-    const view = render(onLanguage(null, createElement(OfficePane)));
+    const held = heldOffice();
+    const view = render(office());
     const f = fields(view.container);
-    await office.release();
+    await held.release();
     const edited = `${LONG}\nrule 21`;
     await act(async () => {
       fireEvent.change(f.text, { target: { value: edited } });

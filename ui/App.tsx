@@ -10,6 +10,7 @@ import {
   useAppState,
   useDispatch,
   useFeatures,
+  useFollowMemberTheme,
   useRoomList,
 } from "./store.tsx";
 import { send } from "./ws.ts";
@@ -293,7 +294,7 @@ export function App({ routing = true }: { routing?: boolean }) {
   // the usual way.
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
   // Which settings row to open on. Every door that used to open its own
-  // dialog - the bar's Device, Theme and Room buttons, a room tab, the update
+  // dialog - the bar's Theme and Room buttons, a room tab, the update
   // pill - now names a row instead, and the page opens there.
   const [settingsTarget, setSettingsTarget] = useState<SettingsTarget | null>(
     null,
@@ -552,6 +553,7 @@ export function App({ routing = true }: { routing?: boolean }) {
   }, [persistEnabled, restored, persistUser, draftAttachments]);
 
   const selfUser = useSelfUser();
+  useFollowMemberTheme(selfUser);
   // One-shot language seed: the browser's language takes
   // effect without a first Save. A record that never chose a language gets the
   // detected browser language committed once (English is never seeded - a null
@@ -806,20 +808,15 @@ export function App({ routing = true }: { routing?: boolean }) {
     [openSettings],
   );
   // Add to member on an unknown-email card (task d65799fb): the member's
-  // sign-in email field opens with the address, unsaved. Your own field is
-  // in General, another member's in Sign-in.
+  // sign-in email field, in Sign-in, opens with the address, unsaved.
   const openMemberEmail = useCallback(
     (userId: string, email: string) => {
       const user = [...users.values()].find((u) => u.id === userId);
       if (!user) return;
       setMemberEmailNotice(user.name, { email });
-      openSettings({
-        kind: "user",
-        id: userId,
-        part: userId === sessionContext?.userId ? "general" : "signIn",
-      });
+      openSettings({ kind: "user", id: userId, part: "signIn" });
     },
-    [users, sessionContext?.userId, openSettings],
+    [users, openSettings],
   );
   // An agent's doors open Settings drilled into the agent (task 1f79f2e3),
   // on the section a door names. The doors that can leave a page with
@@ -1470,7 +1467,7 @@ export function App({ routing = true }: { routing?: boolean }) {
           openSettings(
             !lobbyOpen && currentRoomId
               ? { kind: "room", roomId: currentRoomId }
-              : { kind: "section", section: "office" },
+              : { kind: "office" },
           );
         else changePages(pageAction);
       }
@@ -1936,12 +1933,10 @@ export function App({ routing = true }: { routing?: boolean }) {
         onOpenSettings={() => openSettings(null)}
         onOpenUserSettingsForUser={openMemberSettings}
         onEditOfficePrompt={() =>
-          openSettings({ kind: "section", section: "office" })
+          openSettings({ kind: "office", part: "instructions" })
         }
         onEditRoomSettings={(roomId) => openSettings({ kind: "room", roomId })}
-        onOpenThemePicker={() =>
-          openSettings({ kind: "section", section: "theme" })
-        }
+        onOpenThemePicker={() => openSettings({ kind: "self", part: "looks" })}
         onOpenTasks={openTasks}
         onOpenCronjobs={() => changePages({ type: "open", page: "cronjobs" })}
         onOpenApps={() => changePages({ type: "open", page: "apps" })}
@@ -2021,9 +2016,7 @@ export function App({ routing = true }: { routing?: boolean }) {
       onRoomSettings={(roomId) =>
         then(() => openSettings({ kind: "room", roomId }))
       }
-      onOfficeSettings={() =>
-        then(() => openSettings({ kind: "section", section: "office" }))
-      }
+      onOfficeSettings={() => then(() => openSettings({ kind: "office" }))}
       openAgentId={focusedAgent?.id ?? null}
       cycleScope={listWalk ? "list" : "room"}
       page={page}

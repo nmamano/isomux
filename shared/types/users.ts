@@ -6,6 +6,7 @@ import type { SupportedLanguageCode } from "../languages.ts";
 import type { MemberPack } from "../pack-fit.ts";
 import type { PresencePage } from "../presence-pages.ts";
 import type { RecordingWord } from "../recording-redact.ts";
+import type { ThemeId } from "../theme-ids.ts";
 import type { VoiceInput, VoiceName, VoiceOutput } from "../voice.ts";
 import type { ClaudeFamilyModels } from "./models.ts";
 
@@ -90,6 +91,9 @@ export interface UserRecord {
   // agent system prompt plus the voice input/output locale. null means "no
   // clause" - agents behave exactly as they did before the setting existed.
   language: SupportedLanguageCode | null;
+  // `theme`: the member's theme on every device. Absent: never picked, and
+  // each browser keeps its own earlier pick, else the system's light or dark.
+  theme?: ThemeId;
   // `voiceInput`: what the composer mic uses (shared/voice.ts). Absent means
   // "browser", the default, so legacy records need no rewrite.
   voiceInput?: VoiceInput;

@@ -58,10 +58,11 @@ type S = FamilyStep<"members">;
 const VIEW_LISTS: readonly string[] = ["shown", "tucked", "notif", "push"];
 
 // The preferences as they apply: a record with no voice value has the
-// default, and no language is null.
+// default, and no language or theme is null.
 function effectivePreferences(m: MemberSettings): Record<string, unknown> {
   return {
     language: m.language ?? null,
+    theme: m.theme ?? null,
     voiceInput: m.voiceInput ?? "browser",
     voiceOutput: m.voiceOutput ?? "browser",
     voiceName: m.voiceName ?? DEFAULT_VOICE_NAME,

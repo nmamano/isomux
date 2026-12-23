@@ -1,6 +1,6 @@
 // Shared building blocks for the account panes on the Settings page
-// (ExternalAccessPane / InvitesPane / SessionsPane for owners, MyDevicesPane
-// for members): the invites + sessions tables, the minted-URL box with its
+// (ExternalAccessPane, InvitesPane and SessionsPane for owners, MyDevicesPane
+// for everyone): the invites + sessions tables, the minted-URL box with its
 // clipboard fallbacks, list-section rendering, relative-time formatting, and
 // the common styles. These came from the former all-in-one AccessPane.
 //
@@ -78,7 +78,9 @@ export function renderListSection<T>(
   loaded: boolean,
   renderTable: (rows: T[]) => React.ReactNode,
 ): React.ReactNode {
-  if (rows.length > 0) return renderTable(rows);
+  // A table wider than the pane scrolls on its own, not the page with it.
+  if (rows.length > 0)
+    return <div style={{ overflowX: "auto" }}>{renderTable(rows)}</div>;
   if (!loaded) return <p style={hint}>{i18n.t("common.loading")}</p>;
   return <p style={hint}>{i18n.t("settings.access.none")}</p>;
 }
@@ -246,7 +248,7 @@ export function MintedUrlBox({
   );
 }
 
-// `extend` (the owner's Sign-in links pane only, task 1492af52): an Extend
+// `extend` (Office > Sign-in only, task 1492af52): an Extend
 // button on each row the server marks extendable, and "Expired" for an
 // expired row.
 // What each link is for, and how each session was signed in (task 3be8a01f).

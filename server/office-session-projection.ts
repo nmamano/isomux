@@ -1437,6 +1437,7 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
     // Only fan out on a real change.
     if (
       r.user.language !== user.language ||
+      r.user.theme !== user.theme ||
       r.user.voiceInput !== user.voiceInput ||
       r.user.voiceOutput !== user.voiceOutput ||
       r.user.voiceName !== user.voiceName ||

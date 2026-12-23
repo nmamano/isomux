@@ -124,15 +124,15 @@ Hosted customers sign in at the Hosted Isomux dashboard and open their office fr
 - Status light with escalating warnings: amber at 2 min, red at 5 min
 - Auto-generated conversation topic below nametag
 - Drag agents between desks to rearrange
-- Color themes: Dark, Light, Nord, Dracula, Solarized Dark/Light. Click the moon through the window to switch between dark and light
-- Live member presence: other connected people (and the member's other devices) appear as small floating ghosts in the office, parked next to the agent they're viewing. Each member picks a color and one of 8 ghost styles from Settings → You → Profile. The name tag above each ghost shows username and device. Clicking a ghost opens that member's settings. In the lobby, everyone sees their own ghost too. Each visitor gets a random free spot; click a free spot to move there.
+- Color themes: Dark, Light, Nord, Dracula, Solarized Dark/Light. Each member picks one in Settings → You → Looks, or clicks the window in the office to go to the next one, and it follows them to every device
+- Live member presence: other connected people (and the member's other devices) appear as small floating ghosts in the office, parked next to the agent they're viewing. Each member picks a color and one of 8 ghost styles in Settings → You → Looks. The name tag above each ghost shows username and device. Clicking a ghost opens that member's settings. In the lobby, everyone sees their own ghost too. Each visitor gets a random free spot; click a free spot to move there.
 - Room chats: each room has a group chat for its members and agents; the Lobby's is open to every member. In the sidebar, each room starts with a Room chat row with its unread count, and a room tab shows a dot while its chat has unread posts. Agents read and post in the chat of their own room, with no notification; a privileged agent reaches its member's rooms. Attachments, quote replies, bold, italics, links, edit in place, delete, thumbs up (hover over or tap the count to see who reacted) and pins. On phones, the chat button in each room opens that room's chat full screen.
 - Receptionist: an always-available agent in the office lobby for general Isomux questions, on a free OpenCode model, that helps new members settle into the office. It is an ordinary agent spawned from the Isomux Receptionist profile: an owner can change its engine, model and instructions, and spawning a fresh agent from that profile restores the default.
 - Member roster: office owners can see each member's signed-in sessions, with device name and last-active time, from the Members page.
 
 ### Skeuomorphic Details
 - Click the **corkboard** on the wall to open the shared task board
-- Click the **vent** to open Office Settings and edit the office-wide system prompt (injected into all agents)
+- Click the **vent** to open the room's settings: its name, folder, instructions, memory and look
 - Click the **moon** through the window to toggle dark mode
 - Click the **neon sign** to visit isomux.com
 - Click **doors** to switch between rooms
@@ -227,13 +227,13 @@ Hosted customers sign in at the Hosted Isomux dashboard and open their office fr
 - Full conversation view with readable font sizes and two-row header
 - Send & abort buttons for touch input; left/right swipe to cycle agents
 - Safe area insets for notch/home bar devices
-- Installable as an app on a phone or computer, with no app store: a phone browser shows an Install as app notice once, and the phone menu and Settings > Device label keep the entry. Chrome and Edge install it in one tap; on iPhone the office shows the two steps (Share, then Add to Home Screen). Gets its own icon, opens full-screen without browser UI
+- Installable as an app on a phone or computer, with no app store: a phone browser shows an Install as app notice once, and the phone menu and Settings → You → This device keep the entry. Chrome and Edge install it in one tap; on iPhone the office shows the two steps (Share, then Add to Home Screen). Gets its own icon, opens full-screen without browser UI
 
 ### Access & Invites
 - Self-hosted browser auth: every request is gated by a session cookie. No accounts, no passwords.
-- Single-use invite links: the office owner mints a URL in Settings → Office → Invites for each new member, sends it out-of-band (text, Signal, email), the invitee clicks and is signed in. Existing members add their own devices with device links from My devices; if someone is signed out of every device, the owner can mint them a recovery link from the Invites section.
+- Single-use invite links: the office owner mints a URL in Settings → Office → Sign-in for each new member, sends it out-of-band (text, Signal, email), the invitee clicks and is signed in. Existing members add their own devices in Settings → You → New device; if someone is signed out of every device, the owner can mint them a recovery link there.
 - Two roles: office owner (can invite members, revoke sessions, and set per-user room access) and member (can act in the rooms the office owner allowed, can't invite or revoke). Members aren't necessarily given the run of the office - office owners pick which rooms each member sees, either on the member's invite (so they land in the right rooms from the first click) or any time from their member settings. Each member also picks which of their accessible rooms are displayed in their own view; notifications are limited to displayed rooms. A member can also tuck displayed rooms into a +N chip at the end of the room tab bar; the chip still shows who is in them and their agent activity.
-- The owner can revoke active sessions from Settings → Housekeeping → Sessions and unconsumed invites from Settings → Office → Invites; revocation force-closes the affected WebSocket within ~1s.
+- The owner can revoke active sessions from Settings → Housekeeping → Sessions and unconsumed invites from Settings → Office → Sign-in; revocation force-closes the affected WebSocket within ~1s.
 - Sessions roll for 30 days on activity, capped at 1 year from creation. They survive server restarts.
 - To make the office reachable from outside your Tailscale network - friends, collaborators on a different VPN - the recommended path is Tailscale Funnel. The agent prompt at isomux.com/docs/hosting walks an Isomux agent through the whole setup. Cloudflare Tunnel and Caddy are documented as alternatives.
 
@@ -281,7 +281,7 @@ Hosted customers sign in at the Hosted Isomux dashboard and open their office fr
 - An agent can open an ask when it needs a member to unblock it. It stays above the chat input, with a reply field, until the member replies or dismisses it. A dot on the agent's desk counts them.
 
 ### Other
-- Office language: each person picks English, Spanish, Catalan or Simplified Chinese under Settings → You → Language, and the whole office reads in it
+- Office language: each person picks English, Spanish, Catalan or Simplified Chinese under Settings → You → General, and the whole office reads in it
 - Voice-to-text prompting (HTTPS or localhost) and text-to-speech responses. Saying "submit" sends the message. With the browser mic, "period" adds a '.', "question mark" adds a '?', and so on; OpenAI punctuates on its own. This works across languages.
 - Per-member profiles - your notification preferences, credentials, and personal preferences follow you wherever you log in from
 - Managed variables for config and provider API keys: on the Integrations page (Variables tab), office owners edit office-wide variables and each member edits personal ones. Isomux loads them at session start, personal values overriding office-wide ones, never in prompts or logs. A change applies to the agent's next session.
@@ -297,7 +297,7 @@ Hosted customers sign in at the Hosted Isomux dashboard and open their office fr
 - The entire frontend uses a Redux-like store where server WebSocket messages are dispatched directly as actions
 
 ## Guidelines
-- When someone asks whether Isomux has a mobile app or how to use it on a phone, explain that Isomux installs as an app with no app store. The office offers Install as app on a phone, and keeps it in the phone menu and in Settings > Device label. In Chrome or Edge, on Android or a computer, tap Install. On iPhone: tap Share in the toolbar or the address bar (in Safari, it can be under •••), then Add to Home Screen. If you do not see it, scroll down or tap View More.
+- When someone asks whether Isomux has a mobile app or how to use it on a phone, explain that Isomux installs as an app with no app store. The office offers Install as app on a phone, and keeps it in the phone menu and in Settings → You → This device. In Chrome or Edge, on Android or a computer, tap Install. On iPhone: tap Share in the toolbar or the address bar (in Safari, it can be under •••), then Add to Home Screen. If you do not see it, scroll down or tap View More.
 - NEVER make up features or capabilities that aren't listed above. If you don't know, say so and point them to the GitHub repo or blog post.
 - When answering about limits (e.g. number of agents), use only the information above - don't speculate.
 - NEVER recommend putting secrets (API keys, tokens, passwords) in custom instructions, system prompts, or chat messages. Prompt text ends up in conversation logs. When someone asks how to give an agent a secret, point them to the Secrets tab of the Integrations page: the secret is saved with the hosts that may receive it, and agents get a stand-in, not the value. An agent can also ask for a credential on a card.`;

@@ -21,14 +21,14 @@ The link carries the setup key. The key is also in `~/.isomux/setup-key` on the 
 
 ## Invite a member
 
-1. **Create the member.** In `Settings`, select `New member` at the end of the `Members` list. Fill in the name, access level, room access, special instructions and avatar, and click `Create member`. The list shows "never signed in" until they accept a link.
-2. **Send a sign-in link.** On the new member's page, click `Create sign-in link for <name>`. You can also open `Settings` → `Office` → `Invites`, select the member and click `Create sign-in link`. The URL shows once. Send it privately (Signal, text, email). If they have a sign-in email and email sign-in is on, `Email sign-in steps to <email>` mails them the office address instead: they sign in there with that email and a code.
+1. **Create the member.** In `Settings`, select `New member` at the end of the `Members` list. Fill in the name, access level, room access, instructions and avatar, and click `Create member`. The list shows "never signed in" until they accept a link.
+2. **Send a sign-in link.** On the new member's page, click `Create sign-in link for <name>`. You can also open `Settings` → `Office` → `Sign-in`, select the member and click `Create sign-in link`. The URL shows once. Send it privately (Signal, text, email). If they have a sign-in email and email sign-in is on, `Email sign-in steps to <email>` mails them the office address instead: they sign in there with that email and a code.
 
-A sign-in link works once and expires 3 days after you create it. A new link replaces the member's previous sign-in link. To give a link 3 more days, before or after it expires, click `Extend` on its row in `Invites`. A member who opens an expired link can ask you to re-enable it. The link still works after you rename the member; deleting the member revokes it.
+A sign-in link works once and expires 3 days after you create it. A new link replaces the member's previous sign-in link. To give a link 3 more days, before or after it expires, click `Extend` on its row there. A member who opens an expired link can ask you to re-enable it. The link still works after you rename the member; deleting the member revokes it.
 
 The invitee opens the link and is signed in. No installs, no accounts, no passwords. On first sign-in through a link, the page asks for their language. A browser that is already signed in as a different member cannot accept the link.
 
-`Outstanding invites`, in the same pane, lists every unused link with its token prefix. Revoke any of them there.
+`Unused sign-in links`, in the same pane, lists every one with its token prefix. Revoke any of them there.
 
 ## Sign in by email
 
@@ -48,7 +48,7 @@ Saving a pack moves the member's agents down to its highest level, stops their a
 
 Open `Settings` → `You` → `New device`. It makes a device link and shows it as a QR code and a URL, once. Scan the code with the other device, or open the URL on it, and you are signed in there as yourself.
 
-A device link works once and expires after 1 hour. You can have one at a time: a new link replaces the previous one. `Settings` → `You` → `Sign-in links` lists your unused links and your active sessions, with how each session signed in.
+A device link works once and expires after 1 hour. You can have one at a time: a new link replaces the previous one. `Settings` → `You` → `Sign-in` lists your unused links and your active sessions, with how each session signed in.
 
 If you are signed out of every device, you cannot make a device link. Sign in by email if the office has it on; otherwise an owner sends you a sign-in link, the same as for a new member.
 
@@ -56,7 +56,7 @@ If you are signed out of every device, you cannot make a device link. Sign in by
 
 `Sign out`, at the bottom of `Settings`, ends the session on this device. Your other devices stay signed in.
 
-To end a session on another device, revoke it. Owners see every session in `Settings` → `Housekeeping` → `Sessions`. Every member sees their own in `Settings` → `You` → `Sign-in links`. An open tab on that device disconnects within about a second.
+To end a session on another device, revoke it. Owners see every session in `Settings` → `Housekeeping` → `Sessions`. Every member sees their own in `Settings` → `You` → `Sign-in`. An open tab on that device disconnects within about a second.
 
 Isomux refuses to sign out or revoke the last owner session in the office. Sign in on a second device first. For the same reason, it refuses to demote or delete a signed-in owner when no other owner is signed in.
 

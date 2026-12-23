@@ -8,8 +8,8 @@
 // Task d65799fb (Nil: "this is all existing user. i want to add it to
 // existing user not create"): the row also has Add to member, a picker of the
 // office's members. A pick writes nothing: it opens Settings on that member
-// with the address in their sign-in email field, unsaved (another member: the
-// Sign-in part; the owner themself: General). The owner's Save writes it
+// with the address in their sign-in email field, unsaved (their Sign-in part;
+// the owner's own is You > Sign-in). The owner's Save writes it
 // through the member-email route.
 // Markers: [data-ask], [data-unknown-email-address],
 // select[data-unknown-email-add], button[data-unknown-email-create],
@@ -402,13 +402,19 @@ it("picking another member writes nothing and opens their Sign-in part with the 
   expect(dirtyParts(view)).toEqual([]);
 });
 
-it("picking the owner themself opens their General part with the address in their own email field, unsaved", async () => {
+it("picking the owner themself opens You > Sign-in with the address in their own email field, unsaved", async () => {
   const { view, writes } = await openCard();
   await pick(view, "q1", "member");
   expect(writes).toEqual([]);
-  expect(currentPart(view)).toEqual(["general"]);
-  expect(emailField(view, "general")?.value).toBe(ADDRESS);
-  expect(dirtyParts(view)).toEqual(["general"]);
+  expect(currentPart(view)).toEqual(["signIn"]);
+  // Your own row of the list, not a drilled member.
+  expect(
+    view.baseElement
+      .querySelector('button[data-sidebar-row="self:signIn"]')
+      ?.getAttribute("aria-current"),
+  ).toBe("true");
+  expect(emailField(view, "signIn")?.value).toBe(ADDRESS);
+  expect(dirtyParts(view)).toEqual(["signIn"]);
 });
 
 it("after Cancel the address stays out of the field across part switches and a fresh mount of the panel; a second pick of the same member puts it back", async () => {

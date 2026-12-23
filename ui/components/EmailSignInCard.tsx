@@ -1,4 +1,4 @@
-// Settings -> Office -> Access -> Email sign-in (task 3be8a01f part 3): the
+// Settings -> Office -> Sign-in -> Email sign-in (task 3be8a01f part 3): the
 // office switch for the email field on the sign-in page. It turns on only
 // with mail set up, a configured Public URL and the owner's own confirmed
 // address; the server says which is missing. A second box (part 4) tells

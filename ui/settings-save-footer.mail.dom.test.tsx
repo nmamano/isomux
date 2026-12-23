@@ -6,7 +6,7 @@
 // account back, a save error shows in the footer, leaving with an edit asks
 // first, and "Send test mail" tests the saved account, so it waits while the
 // form holds an edit. Your own sign-in email is not in this pane; a link
-// opens it in You > General (UserSettingsView.own-email.dom.test.tsx).
+// opens it in You > Sign-in (UserSettingsView.own-email.dom.test.tsx).
 //
 // DOM contract: the mail fields are in [data-mail-form]; "Send test mail" is
 // [data-mail-test]; the link to your sign-in email is
@@ -18,17 +18,16 @@ import { setUpDomTestFile } from "./test-support/dom.ts";
 setUpDomTestFile();
 
 const { ApiError, setApiShim } = await import("./api.ts");
-const { en } = await import("../shared/i18n/en.ts");
 const {
   body,
   click,
   current,
   discardPrompt,
-  listRow,
   mount,
   resetDrillIn,
   setRefuse,
   setRoute,
+  sidebarRow,
   type,
   writes,
 } = await import("./test-support/drill-in-fixture.tsx");
@@ -176,7 +175,7 @@ it("a refused save shows its message once, in the footer, and keeps the edit", a
 it("leaving with an edit asks first", async () => {
   const view = await openMail();
   await type(host(view), "smtp1.example.com");
-  await click(listRow(view, en["settings.sidebar.usage"]));
+  await click(sidebarRow(view, "usage"));
   expect({
     prompt: discardPrompt(view) !== null,
     form: form(view) !== null,
@@ -184,7 +183,7 @@ it("leaving with an edit asks first", async () => {
   view.unmount();
 });
 
-it("has no sign-in email of its own; its link opens yours in You > General", async () => {
+it("has no sign-in email of its own; its link opens yours in You > Sign-in", async () => {
   const view = await openMail();
   expect(form(view)).not.toBeNull();
   const content = view.baseElement.querySelector(
@@ -197,7 +196,7 @@ it("has no sign-in email of its own; its link opens yours in You > General", asy
   await click(view.baseElement.querySelector("[data-mail-own-email-link]"));
   expect({
     current: current(view),
-    email: body(view, "general")?.querySelector("[data-member-email]") != null,
-  }).toEqual({ current: ["general"], email: true });
+    email: body(view, "signIn")?.querySelector("[data-member-email]") != null,
+  }).toEqual({ current: ["signIn"], email: true });
   view.unmount();
 });

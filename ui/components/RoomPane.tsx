@@ -8,11 +8,7 @@ import type {
   InstructionsReq,
   InstructionsRes,
 } from "../../shared/contract-shapes.ts";
-import {
-  dialogInput,
-  filledDangerBtn,
-  settingsSectionTitle,
-} from "./dialog-styles.ts";
+import { dialogInput, filledDangerBtn } from "./dialog-styles.ts";
 import { ExpandableTextarea } from "./ExpandableTextarea.tsx";
 import { useI18n } from "../i18n.tsx";
 import {
@@ -378,9 +374,10 @@ export function RoomPane({
   const labels: Record<RoomPart, string> = {
     general: t("settings.part.general"),
     instructions: t("common.instructionsAndMemory"),
+    looks: t("settings.part.looks"),
     view: t("settings.room.yourView"),
   };
-  const ids = roomParts({ hasView: !!view });
+  const ids = roomParts({ hasView: !!view, hasLook: room.type !== "lobby" });
   const open = resolvePart(part, ids, isMobile);
 
   const fieldLabel: React.CSSProperties = {
@@ -444,23 +441,6 @@ export function RoomPane({
           style={inputStyle}
         />
 
-        {/* The look: in General, not a part of its own, after the folder
-            (Nil, 2026-11-17: name, folder, look, then Delete), under the
-            same section heading as a member's Appearance. */}
-        {room.type !== "lobby" && (
-          <>
-            <h5 style={{ ...settingsSectionTitle, marginBottom: 10 }}>
-              {t("dialogs.agent.appearance")}
-            </h5>
-            <RoomDecorPicker
-              room={room}
-              rooms={rooms}
-              look={look}
-              onChange={setLook}
-            />
-          </>
-        )}
-
         {/* The item's destructive action, at the end of its first part. */}
         {canDeleteRoom && (
           <div style={{ marginTop: 24 }}>
@@ -496,7 +476,7 @@ export function RoomPane({
         </h4>
 
         <label style={fieldLabel}>
-          {t("settings.room.prompt")}{" "}
+          {t("common.instructions")}{" "}
           <span style={{ fontWeight: 400, color: "var(--text-ghost)" }}>
             {t("settings.room.promptHint")}
           </span>
@@ -547,6 +527,19 @@ export function RoomPane({
             <p style={note}>{t("common.memoryEditorHint")}</p>
           </>
         )}
+      </>
+    ),
+    looks: (
+      <>
+        <h4 className="agent-settings-group-title">
+          {t("settings.part.looks")}
+        </h4>
+        <RoomDecorPicker
+          room={room}
+          rooms={rooms}
+          look={look}
+          onChange={setLook}
+        />
       </>
     ),
     view: view && (

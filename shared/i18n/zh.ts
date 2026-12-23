@@ -482,7 +482,6 @@ export const zh: Catalog = {
   "common.automations": "自动化",
   "common.apps": "应用",
   "common.changeTheme": "更改主题",
-  "preferences.intro": "你的语言设置会同步到你登录的所有设备。",
   "preferences.languageHint":
     "界面、智能体所写内容以及语音输入和播放使用的语言。智能体会在重启或开始新对话时采用此设置。",
   "preferences.saveFailed": "无法保存",
@@ -514,9 +513,8 @@ export const zh: Catalog = {
   "settings.signOutHint": "结束此设备的会话",
   "settings.you": "（你）",
   "settings.sidebar.office": "办公室",
-  "settings.sidebar.general": "常规",
   "settings.sidebar.access": "访问权限",
-  "settings.sidebar.invites": "邀请",
+  "settings.sidebar.address": "地址",
   "settings.sidebar.sessions": "会话",
   "settings.sidebar.usage": "用量",
   "settings.sidebar.storage": "存储",
@@ -527,12 +525,14 @@ export const zh: Catalog = {
   "settings.sidebar.move": "迁移办公室",
   "settings.sidebar.enterprise": "企业",
   "settings.part.signIn": "登录",
+  "settings.part.agents": "智能体",
   "settings.part.general": "常规",
+  "settings.part.looks": "外观",
   "settings.part.unsaved": "未保存的更改",
   "settings.sidebar.apiTokens": "API 令牌",
   "settings.sidebar.signInLinks": "登录链接",
   "settings.sidebar.newDevice": "新设备",
-  "settings.sidebar.deviceLabel": "设备标签",
+  "settings.sidebar.thisDevice": "此设备",
   "settings.sidebar.members": "成员",
   "settings.members.editHint": "只有成员本人和办公室所有者可以编辑成员资料",
   "settings.members.onlineNow": "当前在线",
@@ -638,19 +638,17 @@ export const zh: Catalog = {
     "办公室所有者：可以邀请成员、撤销会话，以及设置各成员的房间访问权限",
   "settings.role.memberHint":
     "成员：可以在办公室所有者授权的房间中操作；不能邀请成员或撤销会话",
-  "settings.profile.displayName": "显示名称",
   "settings.profile.accessHint":
     "访问权限：此成员可以查看和操作的房间（由办公室所有者管理）。",
   "settings.profile.roomColumn": "房间",
   "settings.profile.accessColumn": "访问权限",
   "settings.profile.accessTo": "{room} 的访问权限",
   "settings.profile.promptConflict":
-    "特别指令已在其他位置更改。你的草稿已保留。请查看当前文本后再保存。",
-  "settings.profile.currentPrompt": "当前特别指令",
-  "settings.profile.profilePrompt": "特别指令",
+    "指令已在其他位置更改。你的草稿已保留。请查看当前文本后再保存。",
+  "settings.profile.currentPrompt": "当前指令",
   "settings.profile.profilePromptHint":
     "（自动加入所拥有智能体的系统提示词；其他成员的智能体在需要了解你的背景时可以查阅）",
-  "settings.profile.profilePromptTitle": "{user} · 特别指令",
+  "settings.profile.profilePromptTitle": "{user} · 指令",
   "settings.profile.profilePromptExpandedHint":
     "自动加入此成员所拥有智能体的系统提示词；其他成员的智能体在需要了解此成员的背景时可以查阅。",
   "settings.profile.profilePromptPlaceholder":
@@ -659,7 +657,6 @@ export const zh: Catalog = {
     "（此成员范围内的长期信息；按显示的内容重写文件，每行一条记忆；{size} / {cap}）",
   "settings.profile.memoryTitle": "{user} · 记忆",
   "settings.profile.memoryPlaceholder": "与此成员相关的记忆",
-  "settings.profile.appearance": "外观",
   "settings.profile.avatarHint":
     "（办公室场景中代表你的幽灵；其他成员会在你正在查看的智能体旁边看到它）",
   "settings.profile.deleteHint": "删除此成员",
@@ -668,10 +665,8 @@ export const zh: Catalog = {
     "对方会在“已移除的成员”中保留 30 天。其密钥的值和 Claude 与 Codex 登录现在就会删除；这不会在服务提供方处撤销任何内容。",
   "settings.profile.roomListFailed": "无法确认房间列表；未保存「显示」设置。",
   "settings.office.title": "办公室设置",
-  "settings.office.intro": "适用于所有房间的设置。",
   "settings.office.viewOnly":
     "仅供查看。只有办公室所有者可以编辑办公室通用设置。",
-  "settings.office.name": "办公室名称",
   "settings.office.processIsolation": "隔离智能体进程",
   "settings.office.processIsolationHint":
     "每个智能体只能看到自己的进程，同一成员的 OpenCode 智能体共享它们的进程。智能体无法使用 sudo 和嵌套沙箱。仅适用于更改后开始的智能体会话。",
@@ -781,7 +776,6 @@ export const zh: Catalog = {
   "settings.room.intro": "墙上的通风口、s 键和双击房间标签页都可打开此页面。",
   "settings.room.namePlaceholder": "房间名称",
   "settings.room.cwdHint": "此房间的新智能体从这里开始工作。",
-  "settings.room.prompt": "指令",
   "settings.room.promptHint": "（可选，附加在办公室指令之后）",
   "settings.room.promptTitle": "{room} · 房间指令",
   "settings.room.promptPlaceholder":
@@ -810,14 +804,12 @@ export const zh: Catalog = {
     "另外，房间中的智能体回复你时，向你的设备发送通知。",
   "settings.room.pushTurnOn": "在此设备上开启",
   "settings.room.pushOn": "已在此设备上开启。",
-  "settings.theme.intro":
-    "存储在此浏览器中。也可以点击办公室的窗户来切换主题，无需打开此页面。",
+  "settings.theme.intro": "会在你的所有设备上同步，立即生效。",
   "settings.device.intro":
     "存储在此浏览器中。向智能体说明所用的设备（例如「手机」或「笔记本电脑」），以便智能体调整回复。",
   "settings.device.label": "设备标签",
   "settings.device.optional": "（可选）",
   "settings.device.placeholder": "手机、笔记本电脑…",
-  "settings.devices.title": "登录链接",
   "settings.devices.outstandingLinks": "尚未使用的登录链接",
   "settings.devices.activeSessions": "我的活动会话",
   "settings.devices.newDeviceHint":
@@ -1066,7 +1058,7 @@ export const zh: Catalog = {
   "preAuth.invite.errorLanguage": "请选择一种语言。",
   "preAuth.invite.newMember": "新成员",
   "settings.invites.selectUser": "选择成员…",
-  "settings.invites.outstanding": "尚未接受的邀请",
+  "settings.invites.outstanding": "尚未使用的登录链接",
   "settings.invites.columnFor": "受邀者",
   "settings.invites.columnExpires": "过期时间",
   "settings.invites.expired": "已过期",
@@ -1108,7 +1100,7 @@ export const zh: Catalog = {
   "settings.mail.lastError": "上次错误，{when}：{message}",
   "settings.mail.loadFailed": "无法加载邮件设置。",
   "settings.mail.yourEmailHint":
-    "测试邮件会发送到你的登录邮箱，在<link>你 → 常规</link>中设置。",
+    "测试邮件会发送到你的登录邮箱，在<link>你 → 登录</link>中设置。",
   "settings.emailSignIn.title": "邮箱登录",
   "settings.emailSignIn.hint":
     "成员在登录页输入邮箱，就会收到一封带登录链接的邮件。",
@@ -1117,9 +1109,9 @@ export const zh: Catalog = {
   "settings.emailSignIn.needsMail":
     "要开启，请先设置邮件（设置 → 办公室 → 邮件）。",
   "settings.emailSignIn.needsPublicUrl":
-    "要开启，请先在上方开启外部访问并填写公开网址。",
+    "要开启，请先开启外部访问并填写公开网址（设置 → 办公室 → 地址）。",
   "settings.emailSignIn.needsOwnEmail":
-    "要开启，请先确认你自己的登录邮箱（设置 → 你 → 常规）。",
+    "要开启，请先确认你自己的登录邮箱（设置 → 你 → 登录）。",
   "settings.emailSignIn.notLive":
     "已开启，但在设置好邮件和公开网址之前不会发送邮件。",
   "settings.emailSignIn.loadFailed": "无法加载邮箱登录设置。",
@@ -1144,7 +1136,7 @@ export const zh: Catalog = {
   "settings.linkKind.email": "邮件验证码",
   "settings.linkKind.confirm": "邮箱确认",
   "settings.sessions.intro":
-    "所有成员已登录此办公室的设备。撤销会话会使该设备退出登录。新成员通过「邀请」部分获得邀请；已有成员可在<i>登录链接</i>中自行添加设备。",
+    "所有成员已登录此办公室的设备。撤销会话会使该设备退出登录。所有者在“办公室 → 登录”中为新成员创建登录链接；成员通过<i>新设备</i>自行添加设备。",
   "settings.sessions.columnLastSeen": "上次在线",
   "settings.sessions.columnCreated": "创建时间",
   "settings.sessions.columnSource": "登录方式",
@@ -1174,8 +1166,7 @@ export const zh: Catalog = {
   "settings.sessions.expiryLatest": "最晚过期时间",
   "settings.externalAccess.managed":
     "Isomux 托管服务管理此办公室的地址，无法更改。",
-  "settings.externalAccess.intro":
-    "控制是否允许从主机之外访问此办公室。邀请链接和已登录设备位于「邀请」和「会话」部分。",
+  "settings.externalAccess.intro": "控制是否允许从主机之外访问此办公室。",
   "settings.externalAccess.title": "外部访问",
   "settings.externalAccess.loopback":
     "当前仅监听回环地址。可以从本机访问办公室，也可以从其他机器通过 SSH 隧道访问。",
@@ -2080,7 +2071,6 @@ export const zh: Catalog = {
   "dialogs.agent.templateHint": "模板会填充下方字段。每项建议都可以编辑。",
   "dialogs.agent.blank": "空白",
   "dialogs.agent.blankHint": "自行设置智能体。",
-  "dialogs.agent.appearance": "外观",
   "dialogs.agent.randomize": "随机生成",
   "dialogs.agent.skin": "肤色",
   "dialogs.agent.shirt": "衬衫",
@@ -2192,7 +2182,6 @@ export const zh: Catalog = {
   "dialogs.agent.memoryHint": "（此智能体的长期信息；原始行；{size} / {cap}）",
   "dialogs.agent.memoryTitle": "智能体记忆",
   "dialogs.agent.memoryPlaceholder": "与此智能体相关的记忆",
-  "dialogs.agent.customInstructions": "自定义指令",
   "dialogs.agent.group.template": "模板",
   "dialogs.agent.group.identity": "身份",
   "common.instructionsAndMemory": "指令和记忆",
@@ -2204,7 +2193,6 @@ export const zh: Catalog = {
   "dialogs.agent.memoryStartsEmpty": "初始记忆为空。",
   "dialogs.agent.group.engine": "模型和行为",
   "dialogs.agent.group.workspace": "工作区",
-  "dialogs.agent.group.instructions": "指令",
   "dialogs.agent.group.access": "访问权限和位置",
   "dialogs.agent.group.restore": "恢复",
   "dialogs.agent.optional": "（可选）",
@@ -2225,7 +2213,7 @@ export const zh: Catalog = {
   "dialogs.agent.invalidDirectory": "目录无效",
   "dialogs.agent.chooseAnotherFolder": "请选择其他工作目录。",
   "dialogs.agent.staleInstructions":
-    "自定义指令在打开后发生了变化。请重新打开对话框以编辑最新版本。",
+    "指令在打开后发生了变化。请重新打开对话框以编辑最新版本。",
   "dialogs.agent.spawn": "创建",
   "templates.moneyPlanner.label": "财务规划师",
   "templates.moneyPlanner.description": "规划支出、储蓄、目标和财务决策。",
@@ -2498,7 +2486,7 @@ export const zh: Catalog = {
   "asks.action.instructionsAgent": "{agent} 的指令",
   "asks.action.instructionsRoom": "房间 {room} 的指令，适用于其中所有智能体",
   "asks.action.instructionsMember": "{member} 的指令，适用于其所有智能体",
-  "asks.action.languageNone": "未设置",
+  "asks.action.notSet": "未设置",
   "asks.action.alertsStop": "它的声音和推送通知也会停止。",
   "asks.action.notifOn": "它的声音也会打开。",
   "asks.action.backupHolds":
@@ -2681,8 +2669,8 @@ export const zh: Catalog = {
   "apiCall.providerAccounts.setCloud": "设置 Claude 云服务提供商",
   "apiCall.providerAccounts.removeCloud": "移除 Claude 云服务提供商",
   "apiCall.providerAccounts.signInCode": "提交提供方登录验证码",
-  "apiCall.users.readMemberPrompt": "读取成员特别指令",
-  "apiCall.users.updatePrompt": "编辑成员特别指令",
+  "apiCall.users.readMemberPrompt": "读取成员指令",
+  "apiCall.users.updatePrompt": "编辑成员指令",
   "apiCall.office.readSettings": "读取办公室设置",
   "apiCall.office.readMemberUsageStatus": "读取成员用量状态",
   "apiCall.office.saveSettings": "更改办公室设置",
@@ -3697,7 +3685,7 @@ export const zh: Catalog = {
   "officeMove.out.clipboardBlocked":
     "剪贴板被阻止。上方的代码已选中：请手动复制。",
   "officeMove.out.loopback":
-    "此代码包含地址 {origin}，其他机器无法访问。请通过新机器可以访问的地址打开此页面，或在“设置 → 办公室 → 访问权限”中设置一个地址，然后获取新代码。",
+    "此代码包含地址 {origin}，其他机器无法访问。请通过新机器可以访问的地址打开此页面，或在“设置 → 办公室 → 地址”中设置一个地址，然后获取新代码。",
   "officeMove.out.waiting": "迁移代码等待新机器，有效至 {time}。",
   "officeMove.out.paired":
     "已与新机器配对。你在新机器上同意后，它会锁定此办公室。",
@@ -3867,7 +3855,7 @@ export const zh: Catalog = {
   "officeMove.report.secrets.other":
     "{count} 个密钥需要重新设置，在“集成 → 密钥”中。",
   "officeMove.report.leftBehind.signIn":
-    "成员需重新登录：请在“设置 → 邀请”中为每人创建登录链接。",
+    "成员需重新登录：请在“设置 → 办公室 → 登录”中为每人创建登录链接。",
   "officeMove.report.leftBehind.invites":
     "在旧办公室创建的邀请和登录链接在这里无效：请创建新的。",
   "officeMove.report.leftBehind.extension":

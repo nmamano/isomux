@@ -395,9 +395,11 @@ it("no Pinned section on the owner's own page or in the New member form", async 
   // The condition: your own rows, in every part of them.
   expect(await inEachPart(own, "[data-member-pins]")).toEqual({
     general: false,
-    access: false,
-    rooms: false,
     instructions: false,
+    looks: false,
+    access: false,
+    signIn: false,
+    rooms: false,
     // Task 12c796b2: an owner's own OS user part.
     osUser: false,
   });
@@ -426,9 +428,10 @@ it("no Pinned section on the owner's own page or in the New member form", async 
   within(form).getByRole("button", { name: en["settings.members.create"] });
   expect(await inEachPart(fresh, "[data-member-pins]")).toEqual({
     general: false,
+    instructions: false,
+    looks: false,
     access: false,
     rooms: false,
-    instructions: false,
   });
   fresh.unmount();
 });

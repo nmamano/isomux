@@ -3,7 +3,7 @@
 // icon on a member doesn't move to that member's settings page"). The desktop
 // sidebar's member and room settings buttons stay clickable beside the open
 // page. Each click drills Settings into that member or room (task
-// 1f79f2e3), wherever the page stood (on You, on another member, on Theme);
+// 1f79f2e3), wherever the page stood (on You, on another member, on a section);
 // its back row shows the list with the group that holds it open. An
 // unsaved edit is asked about first: Cancel keeps the page and the edit,
 // Discard goes on to the member. The setup is in
@@ -62,9 +62,9 @@ const settingsPage = (view: View) =>
   view.baseElement.querySelector('[data-testid="settings-content"]');
 
 /** Where the Settings page stands: the item it is drilled into (task
- *  1f79f2e3) and its open part, the rows its own list marks as current (a
- *  member row by its name), and which of the Members and Rooms groups are
- *  open (none shows while an item is drilled in). */
+ *  1f79f2e3) and its open part, the key of each row its own list marks as
+ *  current, and which of the Members and Rooms groups are open (none shows
+ *  while an item is drilled in). */
 function where(view: View) {
   const current = [
     ...view.baseElement.querySelectorAll('[aria-current="true"]'),
@@ -74,13 +74,7 @@ function where(view: View) {
         el.closest("nav[data-chat-sidebar]") === null &&
         !el.hasAttribute("data-settings-part"),
     )
-    .map((el) =>
-      (
-        el.querySelector('[translate="no"]')?.textContent ??
-        el.textContent ??
-        ""
-      ).trim(),
-    );
+    .map((el) => el.getAttribute("data-sidebar-row"));
   const group = (id: string) =>
     view.baseElement
       .querySelector(`[data-sidebar-group-toggle="${id}"]`)
@@ -153,21 +147,16 @@ it("a member's settings button over Settings open on You, then on another member
   });
 });
 
-it("a room's settings button over Settings open on Theme shows that room, in the opened Rooms group", async () => {
+it("a room's settings button over Settings open on a section shows that room, in the opened Rooms group", async () => {
   const view = await bootOwner();
   await openSettingsOnYou(view);
-  const theme = [
-    ...view.baseElement.querySelectorAll<HTMLButtonElement>("button"),
-  ].find(
-    (el) =>
-      el.closest("nav[data-chat-sidebar]") === null &&
-      el.textContent?.trim() === en["common.theme"],
+  await click(
+    view.baseElement.querySelector('button[data-sidebar-row="recording"]'),
   );
-  await click(theme ?? null);
   expect(where(view)).toEqual({
     item: null,
     part: null,
-    current: [en["common.theme"]],
+    current: ["recording"],
     members: "false",
     rooms: "false",
   });

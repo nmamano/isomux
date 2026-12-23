@@ -239,7 +239,7 @@ that the server allows inbound ports 80 and 443. DNS changes can take time to ap
   **Use Amazon Bedrock** or **Use Google Vertex AI** on the Claude card.
 - Open an agent that uses that provider and send a short message. A reply confirms
   that the office can use your provider account.
-- To invite someone else, open **Settings → Office → Invites**.
+- To invite someone else, open **Settings → Office → Sign-in**.
 
 Your office is ready. Keep using the same office URL to return to it.
 
@@ -264,8 +264,8 @@ the update removes the previous image.
 
 ## Add devices and keep backups
 
-In **Settings → You → Sign-in links**, create a device link and open it on your
-other device. For another person, use **Settings → Office → Invites**. Only
+In **Settings → You → New device**, create a device link and open it on your
+other device. For another person, use **Settings → Office → Sign-in**. Only
 invite people you trust: members and their agents can run commands within the
 office's operating-system account.
 

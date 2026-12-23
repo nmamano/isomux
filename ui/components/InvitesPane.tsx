@@ -13,7 +13,6 @@ import {
   InvitesTable,
   MintedUrlBox,
   renderListSection,
-  sectionHeader,
   subsectionHeader,
   subLabel,
   hint,
@@ -21,6 +20,7 @@ import {
 } from "./access-shared.tsx";
 import { noTranslate } from "../no-translate.ts";
 
+// In Settings > Office > Sign-in.
 export function InvitesPane() {
   const { invitesList, invitesLoaded } = useAppState();
   const i18n = useI18n();
@@ -28,7 +28,7 @@ export function InvitesPane() {
 
   return (
     <div style={{ marginTop: 24 }}>
-      <h4 style={sectionHeader}>{t("settings.sidebar.invites")}</h4>
+      <h5 style={subsectionHeader}>{t("settings.sidebar.signInLinks")}</h5>
       <p style={hint}>
         {rich("settings.invites.intro", { i: (chunk) => <i>{chunk}</i> })}
       </p>

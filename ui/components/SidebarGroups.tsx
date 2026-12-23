@@ -79,21 +79,14 @@ export function SidebarGroupRows<T>({
   const dynamic = !!group.dynamic;
   return (
     <>
+      {!first && <SidebarGroupDivider />}
       {group.label !== undefined && (
         <SidebarGroupHeader
           groupId={group.id}
           label={group.label}
-          first={first}
           collapsed={collapsed}
           onToggle={onToggle}
-          icon={
-            group.icon && (
-              <GroupIcon
-                icon={group.icon}
-                active={group.rows.some((row) => row.selected)}
-              />
-            )
-          }
+          icon={group.icon && <GroupIcon icon={group.icon} />}
         />
       )}
       {group.rows
@@ -211,22 +204,19 @@ export function SidebarGroupRows<T>({
 export function SidebarGroupHeader({
   groupId,
   label,
-  first,
   collapsed = false,
   onToggle,
   icon,
 }: {
   groupId: string;
   label: string;
-  first: boolean;
   collapsed?: boolean;
   onToggle?: () => void;
   icon?: React.ReactNode;
 }) {
-  const style = { ...sidebarSectionLabel, marginTop: first ? 0 : 18 };
   if (!onToggle)
     return (
-      <div style={style}>
+      <div style={sidebarSectionLabel}>
         {icon}
         {label}
       </div>
@@ -238,10 +228,10 @@ export function SidebarGroupHeader({
       aria-expanded={!collapsed}
       data-sidebar-group-toggle={groupId}
       style={{
-        ...style,
+        ...sidebarSectionLabel,
         width: "100%",
         textAlign: "left",
-        // Not the font shorthand: it would reset the label's small size.
+        // Not the font shorthand: it would reset the label's size and weight.
         fontFamily: "inherit",
         lineHeight: "inherit",
         background: "none",
@@ -275,29 +265,31 @@ export function SidebarGroupHeader({
   );
 }
 
-// A group's header marker: the nav bar's icon, which draws itself at 15px
-// against an 11px label, brought down to the sidebar's 10px label. The icons
-// are elements rather than components, so the size arrives through
-// cloneElement; a smaller wrapper box would clip them instead. The group
-// holding the open row lifts to --text-primary, the same emphasis its row
-// carries.
-function GroupIcon({
-  icon,
-  active,
-}: {
-  icon: React.ReactElement<React.SVGProps<SVGSVGElement>>;
-  active: boolean;
-}) {
+// The line over every group but the first, across the whole list.
+export function SidebarGroupDivider() {
   return (
-    <span
+    <div
       aria-hidden="true"
       style={{
-        display: "flex",
         flexShrink: 0,
-        color: active ? "var(--text-primary)" : "var(--text-dim)",
+        borderTop: "1px solid var(--border-medium)",
+        margin: "12px 0 10px",
       }}
-    >
-      {cloneElement(icon, { width: 13, height: 13 })}
+    />
+  );
+}
+
+// A group's header marker: the nav bar's icon at the label's size. The icons
+// are elements rather than components, so the size arrives through
+// cloneElement; a smaller wrapper box would clip them instead.
+function GroupIcon({
+  icon,
+}: {
+  icon: React.ReactElement<React.SVGProps<SVGSVGElement>>;
+}) {
+  return (
+    <span aria-hidden="true" style={{ display: "flex", flexShrink: 0 }}>
+      {cloneElement(icon, { width: 17, height: 17 })}
     </span>
   );
 }
@@ -319,12 +311,10 @@ function RoomGlyph() {
 export const sidebarSectionLabel: React.CSSProperties = {
   display: "flex",
   alignItems: "center",
-  gap: 6,
-  fontSize: 10,
+  gap: 8,
+  fontSize: 15,
   fontWeight: 700,
-  textTransform: "uppercase",
-  letterSpacing: "0.08em",
-  color: "var(--text-ghost)",
-  padding: "0 14px",
+  color: "var(--text-primary)",
+  padding: "6px 14px",
   marginBottom: 6,
 };

@@ -99,7 +99,9 @@ for (const [who, viewer, id, role, rowName] of [
     const headings = [...view.container.querySelectorAll("h5")].map(
       (h) => h.textContent,
     );
-    expect(headings.length).toBeGreaterThan(0);
+    expect(
+      view.container.querySelector('[data-settings-part-body="general"]'),
+    ).not.toBeNull();
     expect(headings).not.toContain(t("common.integrations"));
     // Nor a sidebar row: the page's only door is the office bar.
     expect(

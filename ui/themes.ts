@@ -14,6 +14,7 @@
 // fade below it.
 
 import type { MessageKey } from "../shared/i18n/translate.ts";
+import type { ThemeId } from "../shared/theme-ids.ts";
 
 export type ThemeMode = "dark" | "light";
 
@@ -743,7 +744,7 @@ const SOLARIZED_LIGHT_VARS: ThemeVars = {
 };
 
 export interface Theme {
-  id: string;
+  id: ThemeId;
   /**
    * The name as a comment in the emitted stylesheet, which no reader sees and
    * no language changes. Kept beside the key because emitThemesCss runs with
@@ -753,7 +754,7 @@ export interface Theme {
   /**
    * The name a reader sees, as a KEY: a table of finished text would freeze the
    * language it was built in (internal-docs/i18n-loop.md, the S5 id-to-key
-   * pattern). ThemePane is the one caller that renders it. The palettes named
+   * pattern). The theme picker and the ask card render it. The palettes named
    * after their author's work - Nord, Dracula, Solarized - read the same in
    * every language (ruling 11); only Dark and Light are words.
    */
@@ -808,8 +809,8 @@ export const THEMES: readonly Theme[] = [
 ];
 
 // The dark default for a member with no stored pick (an OS light preference
-// still gets "light"; see ui/store.tsx). A stored pick always wins.
-export const DEFAULT_THEME_ID = "dark";
+// still gets "light"; see ui/theme-provider.tsx). A stored pick always wins.
+export const DEFAULT_THEME_ID: ThemeId = "dark";
 
 export function getThemeById(id: string): Theme {
   return (

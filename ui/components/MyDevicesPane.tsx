@@ -1,5 +1,5 @@
-// Settings > You > Sign-in links: the caller's own outstanding device links
-// and sessions. It mounts for EVERY role, so the lists are filtered to the
+// In Settings > You > Sign-in: the caller's own outstanding device links and
+// sessions, under their sign-in email. It mounts for EVERY role, so the lists are filtered to the
 // current user CLIENT-side too: the server scopes them for members, but an
 // owner's store holds the office-wide rows. List seeding happens in
 // UserSettingsView (useAccessListsSeed).
@@ -46,7 +46,7 @@ export function MyDevicesPane() {
   // server uses. For members both are no-ops (already server-scoped).
   const myKey = sessionContext ? lowercaseKey(sessionContext.username) : null;
   // An owner's list also holds expired links an owner can extend (task
-  // 1492af52): those belong on the Sign-in links pane, not here.
+  // 1492af52): those belong on Office > Sign-in, not here.
   const myInvites = invitesList.filter(
     (i) =>
       !i.expired &&
@@ -67,8 +67,6 @@ export function MyDevicesPane() {
 
   return (
     <div style={{ marginTop: 24 }}>
-      <h4 style={sectionHeader}>{t("settings.devices.title")}</h4>
-
       {blockedNote && (
         <BlockedNoteBanner
           note={blockedNote}

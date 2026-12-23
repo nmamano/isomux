@@ -184,18 +184,25 @@ describe("API tokens on a member's profile", () => {
     ]);
   });
 
-  it("asks for nothing on an owner's own profile or a member's own profile", async () => {
+  // Your own tokens are on Integrations, not in your Sign-in part.
+  it("asks for nothing on an owner's own Sign-in part or a member's", async () => {
     const owner = await openProfile(
       signedInAs("Ricky", "u1", "owner"),
       OWN_GENERAL_ROW,
     );
-    expect(owner.container.querySelectorAll("h5").length).toBeGreaterThan(0);
+    await openSignIn(owner);
+    expect(
+      owner.container.querySelector('[data-settings-part-body="signIn"]'),
+    ).not.toBeNull();
     owner.unmount();
     const member = await openProfile(
       signedInAs("Beth", "u2", "member"),
       "Beth",
     );
-    expect(member.container.querySelectorAll("h5").length).toBeGreaterThan(0);
+    await openSignIn(member);
+    expect(
+      member.container.querySelector('[data-settings-part-body="signIn"]'),
+    ).not.toBeNull();
     expect(adminRequests()).toEqual([]);
     expect(cardIds(member)).toEqual([]);
   });

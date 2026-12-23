@@ -446,7 +446,7 @@ export function OfficeView({
         ]
       : []),
     // The phone's permanent Install as app; on a computer, even in a narrow
-    // window, it sits only in Settings > Device label.
+    // window, it sits only in Settings > This device.
     ...(isMobile && install && readInstallEnv().handheld
       ? [
           {

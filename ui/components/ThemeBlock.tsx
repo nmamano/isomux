@@ -1,24 +1,25 @@
 import { StatusShape } from "./StatusShape.tsx";
+import { SAVE_FAILED } from "../theme-provider.tsx";
 import { useTheme } from "../store.tsx";
 import { THEMES, type Theme } from "../themes.ts";
-import { sectionHeader, hint } from "./access-shared.tsx";
+import { hint } from "./access-shared.tsx";
+import { settingsSectionTitle } from "./dialog-styles.ts";
 import { useI18n } from "../i18n.tsx";
 
-const HEADING_ID = "theme-pane-heading";
+const HEADING_ID = "theme-block-heading";
 
-// The theme lives in this browser's localStorage, so it is a Device setting,
-// not a member one: the same person on a laptop and a phone can run different
-// themes. Picking applies immediately - there is nothing to save and nothing
-// to cancel, so this pane has no footer.
-export function ThemePane() {
-  const { theme: currentId, setTheme } = useTheme();
+// The theme in You > Looks. It is a preference of the member, so it follows
+// them to every device (ui/theme-state.ts). A pick shows and saves at once,
+// outside the form it sits in, and needs no loaded record.
+export function ThemeBlock() {
+  const { theme: currentId, setTheme, saveError } = useTheme();
   const { t } = useI18n();
   return (
-    <div style={{ marginTop: 24 }}>
-      <h4 id={HEADING_ID} style={sectionHeader}>
+    <div data-theme-block="">
+      <h5 id={HEADING_ID} style={settingsSectionTitle}>
         {t("common.theme")}
-      </h4>
-      <p style={hint}>{t("settings.theme.intro")}</p>
+      </h5>
+      <p style={{ ...hint, margin: "8px 0 0" }}>{t("settings.theme.intro")}</p>
       <div
         role="radiogroup"
         aria-labelledby={HEADING_ID}
@@ -33,6 +34,16 @@ export function ThemePane() {
           />
         ))}
       </div>
+      {/* Last, so it moves nothing. */}
+      {saveError !== null && (
+        <p
+          data-theme-error=""
+          role="alert"
+          style={{ ...hint, color: "var(--red-text)", margin: "8px 0 0" }}
+        >
+          {saveError === SAVE_FAILED ? t("common.saveFailed") : saveError}
+        </p>
+      )}
     </div>
   );
 }

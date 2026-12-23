@@ -1,5 +1,5 @@
 // S3 of the office i18n loop (internal-docs/i18n-loop.md): the access panes -
-// Invites, Sessions, External access, the shared tables and empty states in
+// Office > Sign-in, Sessions, Address, the shared tables and empty states in
 // access-shared.tsx - render in the language the signed-in user is on. The
 // Integrations page, which took over the connections panes and API tokens, has
 // its own file (ui/integrations/IntegrationsView.i18n.dom.test.tsx).
@@ -108,13 +108,6 @@ const page = (language: "ca" | "es" | null) =>
     },
   );
 
-// Sidebar rows, per language.
-const SIDEBAR = {
-  invites: translationsFor("settings.sidebar.invites"),
-  sessions: translationsFor("settings.sidebar.sessions"),
-  access: translationsFor("settings.sidebar.access"),
-} as const;
-
 // One anchor per pane, each a string only that pane shows.
 const ANCHOR = {
   // InvitesPane's own subheading.
@@ -147,20 +140,19 @@ async function settle(): Promise<void> {
   });
 }
 
-/** The sidebar button carrying `label` (group headers are divs, not buttons). */
-function row(view: View, label: string): HTMLElement {
-  const button = view
-    .getAllByText(label)
-    .map((el) => el.closest("button"))
-    .find((el): el is HTMLButtonElement => el !== null);
-  if (!button) throw new Error(`no sidebar row reads ${label}`);
+/** The Settings list's row with the key `key`. */
+function row(view: View, key: string): HTMLElement {
+  const button = view.container.querySelector<HTMLElement>(
+    `button[data-sidebar-row="${key}"]`,
+  );
+  if (!button) throw new Error(`no sidebar row ${key}`);
   return button;
 }
 
 /** Click the row and prove the page moved to it. */
-function open(view: View, label: string): void {
-  fireEvent.click(row(view, label));
-  expect(row(view, label).getAttribute("aria-current"), label).toBe("true");
+function open(view: View, key: string): void {
+  fireEvent.click(row(view, key));
+  expect(row(view, key).getAttribute("aria-current"), key).toBe("true");
 }
 
 const shows = (view: View, text: string) =>
@@ -183,18 +175,19 @@ describe("the access and connections panes", () => {
   it("read Catalan on ca, then Spanish, then the English of a user who never chose", async () => {
     const view = render(page("ca"));
 
-    // Invites, and the shared invites table under it.
-    open(view, SIDEBAR.invites.ca);
+    // Office > Sign-in, with the shared invites table under it.
+    open(view, "signIn");
+    const signInLabels = [row(view, "signIn").textContent];
     shows(view, ANCHOR.outstanding.ca);
     shows(view, ANCHOR.columnFor.ca);
     shows(view, ANCHOR.expiresIn.ca);
 
     // Sessions: seeded empty, so this is access-shared's empty state.
-    open(view, SIDEBAR.sessions.ca);
+    open(view, "sessions");
     shows(view, ANCHOR.emptyList.ca);
     expect(view.queryByText(ANCHOR.emptyList.en)).toBeNull();
 
-    open(view, SIDEBAR.access.ca);
+    open(view, "address");
     await settle();
     shows(view, ANCHOR.externalAccess.ca);
     shows(view, ANCHOR.enableExternal.ca);
@@ -202,7 +195,8 @@ describe("the access and connections panes", () => {
     // Spanish: every fresh pane reads it.
     view.rerender(page("es"));
 
-    open(view, SIDEBAR.invites.es);
+    open(view, "signIn");
+    signInLabels.push(row(view, "signIn").textContent);
     shows(view, ANCHOR.outstanding.es);
     shows(view, ANCHOR.columnFor.es);
     shows(view, ANCHOR.expiresIn.es);
@@ -210,7 +204,10 @@ describe("the access and connections panes", () => {
 
     // English for one who never chose a language.
     view.rerender(page(null));
-    open(view, SIDEBAR.sessions.en);
+    open(view, "sessions");
+    signInLabels.push(row(view, "signIn").textContent);
+    // The row itself follows the language too.
+    expect(new Set(signInLabels).size).toBe(3);
     shows(view, ANCHOR.emptyList.en);
     await settle();
   });

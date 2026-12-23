@@ -1,8 +1,8 @@
 // One save footer for every Settings part that saves (task f0d50877): the
-// Office and Access sections. Office drew its own Save row at the end of its
-// fields, with Save enabled before anything changed; Access had a Save inside
-// its card. Both now use the footer every part uses, under the section's
-// padded box (ui/test-support/save-footer-contract.ts).
+// office's own form (its General part; the other parts and the dots are in
+// ui/components/UserSettingsView.office-self.dom.test.tsx) and Address. Both
+// use the footer every part uses, under the padded box
+// (ui/test-support/save-footer-contract.ts).
 
 import { afterAll, expect, it } from "bun:test";
 import { setUpDomTestFile } from "./test-support/dom.ts";
@@ -74,14 +74,12 @@ const formBody = (root: HTMLElement) => {
 it("Office: opens with nothing to save, and saves, edits and cancels like every part", async () => {
   const writes = shimOffice();
   const { view } = mountSettingsAt(
-    { kind: "section", section: "office" },
+    { kind: "office", part: "general" },
     { users: [OWNER], agents: [] },
   );
   await settle();
   const name = () =>
-    formBody(view.container).querySelector<HTMLInputElement>(
-      'input:not([type="checkbox"])',
-    )!;
+    view.container.querySelector<HTMLInputElement>("input[data-office-name]")!;
   expect(name().readOnly).toBe(false);
   expectFooterPlacement(view.container);
   await expectSaveCycle({
@@ -102,7 +100,7 @@ it("Office: opens with nothing to save, and saves, edits and cancels like every 
 it("Office for a member who cannot edit it: no footer", async () => {
   shimOffice();
   const { view } = mountSettingsAt(
-    { kind: "section", section: "office" },
+    { kind: "office", part: "general" },
     { users: [OWNER, MEMBER], agents: [] },
     { ...viewer([]), userId: MEMBER.id, username: MEMBER.name, role: "member" },
   );
@@ -111,8 +109,7 @@ it("Office for a member who cannot edit it: no footer", async () => {
   expect(
     view
       .getByTestId("settings-content")
-      .querySelector<HTMLInputElement>('input:not([type="checkbox"])')
-      ?.readOnly,
+      .querySelector<HTMLInputElement>("input[data-office-name]")?.readOnly,
   ).toBe(true);
   expect(
     view.container.querySelectorAll(
@@ -122,10 +119,10 @@ it("Office for a member who cannot edit it: no footer", async () => {
   view.unmount();
 });
 
-it("Access: opens with nothing to save, and saves, edits and cancels like every part", async () => {
+it("Address: opens with nothing to save, and saves, edits and cancels like every part", async () => {
   const writes = shimOffice();
   const { view } = mountSettingsAt(
-    { kind: "section", section: "access" },
+    { kind: "section", section: "address" },
     { users: [OWNER], agents: [] },
   );
   await settle();

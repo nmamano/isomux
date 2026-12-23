@@ -103,7 +103,7 @@ it("on a phone the page fills the screen with the section list first; Close retu
   }).toEqual({
     page: scout.id,
     chat: false,
-    sections: ["general", "access", "instructions", "engine"],
+    sections: ["general", "instructions", "looks", "access", "engine"],
     current: null,
   });
   await click(view.baseElement.querySelector("[data-page-close]"));
@@ -119,7 +119,7 @@ it("on a phone, opened from the agent's chat with a section open: Close names th
   await click(headerName(view));
   const sectionRows = () =>
     view.baseElement.querySelectorAll("button[data-settings-part]").length;
-  expect(sectionRows()).toBe(4);
+  expect(sectionRows()).toBe(5);
   await click(
     view.baseElement.querySelector('button[data-settings-part="general"]'),
   );
@@ -133,7 +133,7 @@ it("on a phone, opened from the agent's chat with a section open: Close names th
     page: pageAgent(view),
     chat: chatOpen(view),
     sections: sectionRows(),
-  }).toEqual({ page: scout.id, chat: false, sections: 4 });
+  }).toEqual({ page: scout.id, chat: false, sections: 5 });
 
   await click(
     view.baseElement.querySelector('button[data-settings-part="general"]'),

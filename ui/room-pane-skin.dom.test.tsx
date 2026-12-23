@@ -3,7 +3,8 @@ import { setUpDomTestFile } from "./test-support/dom.ts";
 
 setUpDomTestFile();
 const { act, fireEvent, render } = await import("@testing-library/react");
-const { RoomPaneHost } = await import("./test-support/settings-item.tsx");
+const { openPart, partRow, RoomPaneHost } =
+  await import("./test-support/settings-item.tsx");
 const { onLanguage } = await import("./test-support/language-fixture.tsx");
 const { setApiShim } = await import("./api.ts");
 const { createElement } = await import("react");
@@ -25,7 +26,7 @@ function mount(room: RoomWire) {
     onLanguage(
       null,
       createElement(RoomPaneHost, {
-        part: "general",
+        part: "looks",
         roomId: room.id,
         onDeleted() {},
       }),
@@ -101,8 +102,8 @@ it("draws every tile, sends nothing untouched, and saves a preset with the name"
   await save(view);
   expect(patches()).toHaveLength(0);
 
-  // The look is on General with the name (task 03ffafc1): its edit dots
-  // General, and nothing else.
+  // The look is on Looks (task 4cbcebd8): its edit dots Looks, and nothing
+  // else.
   const dirtyParts = () =>
     [
       ...view.container.querySelectorAll(
@@ -111,7 +112,12 @@ it("draws every tile, sends nothing untouched, and saves a preset with the name"
     ].map((el) => el.getAttribute("data-settings-part"));
   expect(dirtyParts()).toEqual([]);
   await pick(view, "preset", "office");
-  expect(dirtyParts()).toEqual(["general"]);
+  expect(dirtyParts()).toEqual(["looks"]);
+  // The staged preset draws its own values at once.
+  expect(tile(view, "wallArt", "neon").getAttribute("aria-pressed")).toBe(
+    "true",
+  );
+  await openPart(view.container, "general");
   await act(async () =>
     // The name input has no label association of its own (it predates this
     // pane's labelled controls), so it is queried as General's first input.
@@ -120,10 +126,7 @@ it("draws every tile, sends nothing untouched, and saves a preset with the name"
     }),
   );
   expect(cancelDisabled(view)).toBe(false);
-  // The staged preset draws its own values at once.
-  expect(tile(view, "wallArt", "neon").getAttribute("aria-pressed")).toBe(
-    "true",
-  );
+  expect(dirtyParts()).toEqual(["general", "looks"]);
   await act(async () =>
     fireEvent.click(view.getByRole("button", { name: /^Save/ })),
   );
@@ -137,7 +140,7 @@ it("draws every tile, sends nothing untouched, and saves a preset with the name"
 });
 
 // The lobby draws its own scene and takes no skin, so it has no control at all.
-it("offers no look for the lobby", async () => {
+it("offers no Looks part and no look for the lobby", async () => {
   calls.length = 0;
   const view = mount({
     id: "lobby",
@@ -147,6 +150,12 @@ it("offers no look for the lobby", async () => {
     canCloseWhenEmpty: false,
   });
   await act(async () => {});
-  expect(view.container.querySelector("[data-room-decor]")).toBeNull();
+  // The pane is up, asked for a part the lobby does not have.
+  expect(partRow(view.container, "general")).not.toBeNull();
+  expect(partRow(view.container, "looks")).toBeNull();
+  for (const part of ["general", "instructions"]) {
+    await openPart(view.container, part);
+    expect(view.container.querySelector("[data-room-decor]")).toBeNull();
+  }
   view.unmount();
 });

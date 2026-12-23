@@ -429,7 +429,7 @@ Section 3.2 applies first: a member with a terminal panel or an agent has shell 
 - **Integrations.** An owner manages the variables, secrets and MCP servers of every member, but never reads a member's value, and cannot add hosts to a member's secret. Members see the names of the office's integrations, never a value. Show returns a secret's value only to its owner, or an office secret's to an owner, never to an agent, and writes an audit row (not against a shell, section 3.2).
 - **Agent managers.** An owner can give an agent another manager. It then runs on that member's credentials, gets a new token, and its apps, schedules and webhooks move with it; each webhook gets a new secret. A resumed session from before the change still uses the old manager's Claude connection. Removing a member passes their agents, apps, schedules and webhooks to the oldest owner, with schedules and webhooks turned off.
 - **Permission packs.** A member with a pack is capped to its areas on every identity of theirs, and their agents sit at or below the pack's agent level. They get no terminal, and they message only agents that fit inside the pack. With logs read, they still see an agent's terminal screen. The pack is a boundary only for a member who never had an agent at Standard or Privileged (section 3.2).
-- **Shared devices.** A session lasts up to one year. Revoke it in Settings → You → Sign-in links, or an owner revokes it in Settings → Housekeeping → Sessions.
+- **Shared devices.** A session lasts up to one year. Revoke it in Settings → You → Sign-in, or an owner revokes it in Settings → Housekeeping → Sessions.
 
 ---
 

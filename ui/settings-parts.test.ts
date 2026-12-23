@@ -1,20 +1,25 @@
-// The part lists of Settings drill-in (task 1f79f2e3): which parts each
-// viewer gets for a member and a room, in order. A part with nothing for the
-// viewer is not listed. One rule for every type (Nil, 2026-11-17, task
-// 03ffafc1): General first, then Access, then Instructions and memory, then
-// the parts only that type has; a member's Rooms stays its own part after
-// Access. The DOM side (each listed part shows its fields) is in
-// ui/components/UserSettingsView.drill-in.dom.test.tsx.
+// The part lists of Settings (task 1f79f2e3): which parts each viewer gets
+// for the office, a member, a room and an agent, in order. A part with nothing
+// for the viewer is not listed. One rule for every type (Nil, 2026-12-22, task
+// 4cbcebd8: "if sections have the same categories, then they should appear in
+// the same order and relative positioning"): General, Instructions and memory,
+// Looks, Access, Sign-in, then the parts only that type has. The DOM side
+// (each listed part shows its fields) is in
+// ui/components/UserSettingsView.drill-in.dom.test.tsx and
+// ui/components/UserSettingsView.office-self.dom.test.tsx.
 
 import { describe, expect, it } from "bun:test";
 import {
   AGENT_FIELD_PART,
   MEMBER_FIELD_PART,
+  OFFICE_FIELD_PART,
   ROOM_FIELD_PART,
   memberParts,
+  officeParts,
   roomParts,
   type MemberPart,
 } from "./settings-parts.ts";
+import { AGENT_SETTINGS_SECTIONS } from "./components/EditAgentDialog.tsx";
 
 describe("memberParts", () => {
   const cases: {
@@ -30,7 +35,15 @@ describe("memberParts", () => {
         creating: false,
         targetIsOwner: false,
       },
-      parts: ["general", "access", "rooms", "instructions", "osUser", "signIn"],
+      parts: [
+        "general",
+        "instructions",
+        "looks",
+        "access",
+        "signIn",
+        "rooms",
+        "osUser",
+      ],
     },
     {
       // Task 12c796b2: an owner may have their own OS user too.
@@ -41,7 +54,15 @@ describe("memberParts", () => {
         creating: false,
         targetIsOwner: true,
       },
-      parts: ["general", "access", "rooms", "instructions", "osUser", "signIn"],
+      parts: [
+        "general",
+        "instructions",
+        "looks",
+        "access",
+        "signIn",
+        "rooms",
+        "osUser",
+      ],
     },
     {
       who: "an owner on themself",
@@ -51,7 +72,15 @@ describe("memberParts", () => {
         creating: false,
         targetIsOwner: true,
       },
-      parts: ["general", "access", "rooms", "instructions", "osUser"],
+      parts: [
+        "general",
+        "instructions",
+        "looks",
+        "access",
+        "signIn",
+        "rooms",
+        "osUser",
+      ],
     },
     {
       who: "an owner creating a member",
@@ -61,7 +90,7 @@ describe("memberParts", () => {
         creating: true,
         targetIsOwner: false,
       },
-      parts: ["general", "access", "rooms", "instructions"],
+      parts: ["general", "instructions", "looks", "access", "rooms"],
     },
     {
       // No rooms table (an owner reaches all) and no pins before the record.
@@ -72,7 +101,7 @@ describe("memberParts", () => {
         creating: true,
         targetIsOwner: true,
       },
-      parts: ["general", "access", "instructions"],
+      parts: ["general", "instructions", "looks", "access"],
     },
     {
       who: "a member on themself",
@@ -82,7 +111,7 @@ describe("memberParts", () => {
         creating: false,
         targetIsOwner: false,
       },
-      parts: ["general", "rooms", "instructions"],
+      parts: ["general", "instructions", "looks", "signIn", "rooms"],
     },
   ];
   for (const c of cases)
@@ -92,38 +121,83 @@ describe("memberParts", () => {
 });
 
 describe("roomParts", () => {
-  it("a room with the viewer's view row has all three; no view row, no Your view", () => {
+  it("lists Looks only for a room with a look, and Your view only with the viewer's view row", () => {
     expect({
-      room: roomParts({ hasView: true }),
-      noView: roomParts({ hasView: false }),
+      room: roomParts({ hasView: true, hasLook: true }),
+      noView: roomParts({ hasView: false, hasLook: true }),
+      lobby: roomParts({ hasView: false, hasLook: false }),
     }).toStrictEqual({
-      room: ["general", "instructions", "view"],
-      noView: ["general", "instructions"],
+      room: ["general", "instructions", "looks", "view"],
+      noView: ["general", "instructions", "looks"],
+      lobby: ["general", "instructions"],
     });
   });
 });
 
-// The fields that moved into General (task 03ffafc1): the part a refused save
-// opens and the part that shows the dot both read these tables.
-describe("the field tables", () => {
-  it("name and look and folder are General's for every type; an agent's manager and access level stay Access's", () => {
+describe("officeParts", () => {
+  it("an owner has the agent switches; a member reads General and Instructions", () => {
     expect({
-      member: [MEMBER_FIELD_PART.name, MEMBER_FIELD_PART.avatar],
-      room: [ROOM_FIELD_PART.name, ROOM_FIELD_PART.look, ROOM_FIELD_PART.cwd],
-      agent: [
+      owner: officeParts({ viewerIsOwner: true }),
+      member: officeParts({ viewerIsOwner: false }),
+    }).toStrictEqual({
+      owner: ["general", "instructions", "agents"],
+      member: ["general", "instructions"],
+    });
+  });
+});
+
+it("every type puts the parts it shares first and in one order, with none of its own between them", () => {
+  const SHARED = ["general", "instructions", "looks", "access", "signIn"];
+  const lists: Record<string, string[]> = {
+    member: memberParts({
+      viewerIsOwner: true,
+      isMe: false,
+      creating: false,
+      targetIsOwner: false,
+    }),
+    room: roomParts({ hasView: true, hasLook: true }),
+    agent: [...AGENT_SETTINGS_SECTIONS],
+    office: officeParts({ viewerIsOwner: true }),
+  };
+  for (const [type, parts] of Object.entries(lists)) {
+    const shared = SHARED.filter((p) => parts.includes(p));
+    expect({ type, lead: parts.slice(0, shared.length) }).toEqual({
+      type,
+      lead: shared,
+    });
+  }
+});
+
+// The part a refused save opens and the part that shows the dot both read
+// these tables.
+describe("the field tables", () => {
+  it("each type's visual field is on Looks and its name on General; a member's sign-in email is on Sign-in", () => {
+    expect({
+      names: [
+        OFFICE_FIELD_PART.name,
+        MEMBER_FIELD_PART.name,
+        ROOM_FIELD_PART.name,
         AGENT_FIELD_PART.name,
-        AGENT_FIELD_PART.outfit,
-        AGENT_FIELD_PART.cwd,
       ],
+      looks: [
+        MEMBER_FIELD_PART.avatar,
+        ROOM_FIELD_PART.look,
+        AGENT_FIELD_PART.outfit,
+      ],
+      language: MEMBER_FIELD_PART.language,
+      email: MEMBER_FIELD_PART.email,
+      folders: [ROOM_FIELD_PART.cwd, AGENT_FIELD_PART.cwd],
       agentAccess: [
         AGENT_FIELD_PART.manager,
         AGENT_FIELD_PART.access,
         AGENT_FIELD_PART.privileged,
       ],
     }).toStrictEqual({
-      member: ["general", "general"],
-      room: ["general", "general", "general"],
-      agent: ["general", "general", "general"],
+      names: ["general", "general", "general", "general"],
+      looks: ["looks", "looks", "looks"],
+      language: "general",
+      email: "signIn",
+      folders: ["general", "general"],
       agentAccess: ["access", "access", "access"],
     });
   });
@@ -138,13 +212,21 @@ describe("the field tables", () => {
           targetIsOwner: false,
         }),
       ),
-      room: new Set<string>(roomParts({ hasView: true })),
+      room: new Set<string>(roomParts({ hasView: true, hasLook: true })),
+      agent: new Set<string>(AGENT_SETTINGS_SECTIONS),
+      office: new Set<string>(officeParts({ viewerIsOwner: true })),
     };
     expect({
       member: Object.values(MEMBER_FIELD_PART).filter(
         (p) => !listed.member.has(p),
       ),
       room: Object.values(ROOM_FIELD_PART).filter((p) => !listed.room.has(p)),
-    }).toStrictEqual({ member: [], room: [] });
+      agent: Object.values(AGENT_FIELD_PART).filter(
+        (p) => !listed.agent.has(p),
+      ),
+      office: Object.values(OFFICE_FIELD_PART).filter(
+        (p) => !listed.office.has(p),
+      ),
+    }).toStrictEqual({ member: [], room: [], agent: [], office: [] });
   });
 });

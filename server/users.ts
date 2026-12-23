@@ -29,6 +29,7 @@ import {
   isSupportedLanguage,
   type SupportedLanguageCode,
 } from "../shared/languages.ts";
+import { isThemeId } from "../shared/theme-ids.ts";
 import {
   isRecordingWordList,
   recordingWordsProblem,
@@ -129,6 +130,12 @@ function normalizeMemberPrompt(value: unknown): string | null {
 // system-prompt clause can never be built from a language we don't know.
 function normalizeLanguage(value: unknown): SupportedLanguageCode | null {
   return isSupportedLanguage(value) ? value : null;
+}
+
+// The theme: absent means never picked, and a theme this version does not have
+// reads as that.
+function themeOf(value: unknown): Pick<UserRecord, "theme"> {
+  return isThemeId(value) ? { theme: value } : {};
 }
 
 // The voice preferences (task 4481e64b) are optional fields: absent means the
@@ -315,6 +322,7 @@ function load(): Record<string, UserRecord> {
         avatarColor: normalizeAvatarColor(value.avatarColor, id),
         avatarVariant: normalizeAvatarVariant(value.avatarVariant),
         language: normalizeLanguage(value.language),
+        ...themeOf(value.theme),
         ...voicePreferences(value),
         ...recordingWordsOf(value.recordingWords),
         ...inboxDismissedOf(value.inboxDismissed),
@@ -785,6 +793,7 @@ export function updateUserById(
       | "avatarColor"
       | "avatarVariant"
       | "language"
+      | "theme"
       | "voiceInput"
       | "voiceOutput"
       | "voiceName"
@@ -875,6 +884,7 @@ export function updateUserById(
       changes.language !== undefined
         ? normalizeLanguage(changes.language)
         : existing.language,
+    ...themeOf(changes.theme ?? existing.theme),
     ...voicePreferences({
       voiceInput: changes.voiceInput ?? existing.voiceInput,
       voiceOutput: changes.voiceOutput ?? existing.voiceOutput,

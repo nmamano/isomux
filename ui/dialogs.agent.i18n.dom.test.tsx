@@ -55,7 +55,7 @@ const ANCHOR = {
   effortXhigh: translationsFor("common.effort.xhigh"),
   expandInstructions: translationsFrom(({ t }) =>
     t("dialogs.textarea.expand", {
-      title: t("dialogs.agent.customInstructions"),
+      title: t("common.instructions"),
     }),
   ),
   costume: translationsFor("dialogs.agent.costume"),

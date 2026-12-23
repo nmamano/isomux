@@ -1,39 +1,35 @@
-// Preferences labels and save-state coverage split from i18n.dom.test.tsx.
-import { afterAll, afterEach, describe, expect, it } from "bun:test";
+// The language field of You > General (task 4cbcebd8; it was a page of its own)
+// in the member's language, split from i18n.dom.test.tsx. Its save cycle is in
+// ui/settings-save-footer.me.dom.test.tsx.
+import { afterAll, expect, it } from "bun:test";
 import { setUpDomTestFile } from "./test-support/dom.ts";
-import {
-  SHIPPED_LANGUAGE_CODES,
-  translationsFor,
-} from "./test-support/i18n.ts";
+import { translationsFor } from "./test-support/i18n.ts";
 import { SUPPORTED_LANGUAGES } from "../shared/languages.ts";
 
 setUpDomTestFile();
 
 const { act, fireEvent, render } = await import("@testing-library/react");
-const { PreferencesPane } = await import("./components/PreferencesPane.tsx");
+const { settingsAt } = await import("./test-support/settings-item.tsx");
 const { onLanguage } = await import("./test-support/language-fixture.tsx");
 const { setApiShim } = await import("./api.ts");
-const { createElement } = await import("react");
 
-const OK = async () => ({});
-setApiShim(OK);
-afterEach(() => setApiShim(OK));
+// The language PATCH waits until the test answers it.
+let finishSave: () => void = () => {};
+setApiShim(async (method, path) => {
+  if (path.startsWith("/api/memory"))
+    return { text: "", version: "0", size: 0, cap: 4000 };
+  if (path.endsWith("/instructions")) return { instructions: "", version: "0" };
+  if (method === "PATCH" && path === "/api/me/preferences")
+    return new Promise<void>((resolve) => {
+      finishSave = resolve;
+    });
+  return {};
+});
 afterAll(() => setApiShim(null));
 
 const SAVE = translationsFor("common.save");
-// The pane is named for its one control, and the name labels it (task
-// 7c3856ae).
-const TITLE = translationsFor("settings.sidebar.language");
-const INTRO = translationsFor("preferences.intro");
-const LANGUAGE_HINT = translationsFor("preferences.languageHint");
 const SAVING = translationsFor("common.saving");
 const SAVED = translationsFor("common.saved");
-const SAVE_FAILED = translationsFor("preferences.saveFailed");
-const pane = (language: "ca" | "es" | null) =>
-  onLanguage(language, createElement(PreferencesPane));
-
-const heading = (view: ReturnType<typeof render>) =>
-  view.container.querySelector("h4")?.textContent ?? null;
 
 async function settle(): Promise<void> {
   await act(async () => {
@@ -41,77 +37,61 @@ async function settle(): Promise<void> {
   });
 }
 
-describe("the preferences pane", () => {
-  it("resolves each anchor in every shipped language", () => {
-    for (const anchor of [SAVE]) {
-      expect(Object.keys(anchor).sort()).toEqual(
-        [...SHIPPED_LANGUAGE_CODES].sort(),
-      );
-      expect(new Set(Object.values(anchor)).size).toBe(
-        SHIPPED_LANGUAGE_CODES.length,
-      );
-    }
+it("names the field in the page's language, lists each language by its own name, and reports the save in the page's language", async () => {
+  const page = (language: "ca" | "es" | null) =>
+    onLanguage(language, settingsAt({ kind: "self", part: "general" }));
+  const view = render(page("ca"));
+  await settle();
+  const select = () =>
+    view.container.querySelector<HTMLSelectElement>(
+      "select[data-member-language]",
+    )!;
+  expect(select()).not.toBeNull();
+  // The name assistive tech reads, in each language.
+  const names = [labelOf(view.container, select())];
+  expect(select().value).toBe("ca");
+  expect(
+    Array.from(select().querySelectorAll("option"), (o) => o.textContent),
+  ).toEqual(SUPPORTED_LANGUAGES.map(({ label }) => label));
+
+  view.rerender(page("es"));
+  names.push(labelOf(view.container, select()));
+  view.rerender(page(null));
+  names.push(labelOf(view.container, select()));
+  const FIELD = translationsFor("settings.sidebar.language");
+  expect(names).toEqual([FIELD.ca, FIELD.es, FIELD.en]);
+
+  view.rerender(page("ca"));
+  await act(async () => {
+    fireEvent.change(select(), { target: { value: "es" } });
   });
-
-  it("reads Catalan for a user on ca, Spanish on es, and English for one who never chose", () => {
-    const view = render(pane("ca"));
-    expect(heading(view)).toBe(TITLE.ca);
-    // The word shows once, and it names the select. The pane holds no other
-    // control.
-    expect(view.queryAllByText(TITLE.ca).length).toBe(1);
-    expect(view.queryAllByRole("combobox", { name: TITLE.ca }).length).toBe(1);
-    expect(view.container.querySelectorAll("input").length).toBe(0);
-    expect(view.queryByText(INTRO.ca)).not.toBeNull();
-    expect(view.queryByText(LANGUAGE_HINT.ca)).not.toBeNull();
-    expect(view.queryByText(SAVE.ca)).not.toBeNull();
-    const select = view.container.querySelector("select")!;
-    expect(select.value).toBe("ca");
-    expect(
-      Array.from(select.querySelectorAll("option"), (o) => o.textContent),
-    ).toEqual(SUPPORTED_LANGUAGES.map(({ label }) => label));
-
-    view.rerender(pane("es"));
-    expect(heading(view)).toBe(TITLE.es);
-    expect(view.queryByText(SAVE.es)).not.toBeNull();
-    expect(view.queryByText(SAVE.ca)).toBeNull();
-
-    view.rerender(pane(null));
-    expect(heading(view)).toBe(TITLE.en);
-    expect(view.queryByText(SAVE.en)).not.toBeNull();
+  const save = () =>
+    view.container.querySelector<HTMLButtonElement>("[data-settings-save]")!;
+  expect(save().textContent).toBe(SAVE.ca);
+  await act(async () => {
+    fireEvent.click(save());
   });
-
-  it("reports saving and saved in Catalan", async () => {
-    let finishSave: () => void = () => {};
-    setApiShim(
-      () =>
-        new Promise<unknown>((resolve) => {
-          finishSave = () => resolve(undefined);
-        }),
-    );
-    const view = render(pane("ca"));
-    fireEvent.change(view.container.querySelector("select")!, {
-      target: { value: "es" },
-    });
-    fireEvent.click(view.getByText(SAVE.ca));
-    expect(view.queryByText(SAVING.ca)).not.toBeNull();
-
-    await act(async () => finishSave());
-    await settle();
-    // The footer's Save now reads Saved.
-    expect(view.queryByText(SAVED.ca)).not.toBeNull();
-    expect(view.queryByText(SAVE.ca)).toBeNull();
-  });
-
-  it("reports a failed save in Catalan", async () => {
-    setApiShim(async () => {
-      throw new Error("offline");
-    });
-    const view = render(pane("ca"));
-    fireEvent.change(view.container.querySelector("select")!, {
-      target: { value: "es" },
-    });
-    fireEvent.click(view.getByText(SAVE.ca));
-    await settle();
-    expect(view.queryByText(SAVE_FAILED.ca)).not.toBeNull();
-  });
+  expect(save().textContent).toBe(SAVING.ca);
+  await act(async () => finishSave());
+  await settle();
+  expect(save().textContent).toBe(SAVED.ca);
+  view.unmount();
 });
+
+/** The control's label text: aria-label, aria-labelledby or its <label>. */
+function labelOf(root: HTMLElement, el: HTMLSelectElement): string {
+  const by = el.getAttribute("aria-labelledby");
+  return (
+    el.getAttribute("aria-label") ??
+    (by
+      ? by
+          .split(" ")
+          .map((id) => root.ownerDocument.getElementById(id)?.textContent ?? "")
+          .join(" ")
+      : (
+          el.closest("label") ??
+          (el.id ? root.querySelector(`label[for="${el.id}"]`) : null)
+        )?.textContent) ??
+    ""
+  ).trim();
+}

@@ -6,14 +6,13 @@ import { ordinaryRooms } from "../../shared/types.ts";
 // App's main view switch, closed via the header back arrow, ESC, or the
 // browser back button (popstate).
 //
-// Layout: a sidebar (master) shows the Office, You and Device groups ABOVE
-// the Rooms and Members lists, which start collapsed so the fixed entries
-// stay reachable however long the roster grows, then the Housekeeping group,
-// with Sign out pinned at the bottom; the detail area shows the selected
-// user's editor,
-// organized into sections (Identity / Rooms / Agent context) with a sticky
-// save footer. On mobile exactly one of the two panes shows at a time - the
-// list first, then the detail with a back row.
+// Layout: a sidebar (master) shows the Office and You groups ABOVE the Rooms
+// and Members lists, which start collapsed so the fixed entries stay
+// reachable however long the roster grows, then the Housekeeping group, with
+// Sign out pinned at the bottom; the detail area shows the selected part with
+// a sticky save footer (the parts: ui/settings-parts.ts). On mobile exactly
+// one of the two panes shows at a time - the list first, then the detail with
+// a back row.
 //
 // The user rows double as a roster: a green dot on the
 // avatar for users with a live connection (store.onlineUserIds, an
@@ -21,7 +20,7 @@ import { ordinaryRooms } from "../../shared/types.ts";
 // session count / last-seen summary derived from the active-sessions list.
 // Non-owner viewers get only the dot and a bare "online".
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useAppState, useDispatch, useEveryRoom } from "../store.tsx";
 import { applyRoomOrder } from "../../shared/room-order.ts";
 import { apiFetch, ApiError } from "../api.ts";
@@ -44,24 +43,22 @@ import type {
   InstructionsReq,
   InstructionsRes,
   PinnedReq,
-  ApiTokenListRes,
-  ApiTokenWire,
 } from "../../shared/contract-shapes.ts";
 import { type UserView, isFullUserView } from "../user-merge.ts";
 import {
   GHOST_COLOR_PALETTE,
-  GHOST_VARIANTS,
   isHexColor,
   normalizeHexColor,
   type GhostVariant,
 } from "../../shared/avatar.ts";
 import { GhostGraphic } from "../office/ghostVariants.tsx";
-import { BuildingIcon, DeviceIcon, UserIcon } from "./NavIcons.tsx";
+import { BuildingIcon, UserIcon } from "./NavIcons.tsx";
 import {
   EnterprisePane,
   useEnterpriseAvailable,
 } from "./EnterpriseContractSection.tsx";
 import {
+  SidebarGroupDivider,
   SidebarGroupHeader,
   SidebarGroupRows,
   type SidebarGroup as SharedSidebarGroup,
@@ -83,29 +80,25 @@ import { UsagePane } from "./UsagePane.tsx";
 import { RoomPane } from "./RoomPane.tsx";
 import { createRoom } from "../office/create-room.ts";
 import { useCreatesRooms } from "../hooks/useCan.ts";
-import { ThemePane } from "./ThemePane.tsx";
+import { ThemeBlock } from "./ThemeBlock.tsx";
+import { AvatarPicker } from "./AvatarPicker.tsx";
+import { MemberApiTokens } from "./MemberApiTokens.tsx";
 import { RecordingPane } from "./RecordingPane.tsx";
 import { UpdatePane } from "./UpdatePane.tsx";
 import { ExternalAccessPane } from "./ExternalAccessPane.tsx";
-import { EmailSignInCard } from "./EmailSignInCard.tsx";
+import { OfficeSignInPane } from "./OfficeSignInPane.tsx";
 import { useUnsavedChangesPrompt } from "./UnsavedChangesPrompt.tsx";
 import { useLeaveGuard } from "../page-leave-guard.ts";
-import { InvitesPane, PendingMemberSignInLink } from "./InvitesPane.tsx";
+import { PendingMemberSignInLink } from "./InvitesPane.tsx";
 import { MailSettingsPane } from "./MailSettingsPane.tsx";
 import { MemberEmailField } from "./MemberEmailField.tsx";
 import { useMemberEmail } from "../hooks/useMemberEmail.ts";
 import { SessionsPane } from "./SessionsPane.tsx";
 import { MyDevicesPane, NewDevicePane } from "./MyDevicesPane.tsx";
-import { PreferencesPane } from "./PreferencesPane.tsx";
 import {
   RemovedMembersPane,
   useRemovedMembersSeed,
 } from "./RemovedMembersPane.tsx";
-import {
-  ApiTokenCards,
-  HeldApiTokenCards,
-  useMemberRooms,
-} from "./ApiTokensPane.tsx";
 import {
   ExpandableTextarea,
   isExpandedEditorOpen,
@@ -126,9 +119,7 @@ import {
 import { PushThisDevice } from "./PushDevicesBlock.tsx";
 import { forgetThisDevice } from "../push-subscription.ts";
 import {
-  getApiTokensHeldCount,
   getSettingsGroupsOpen,
-  setApiTokensHeldCount,
   setSettingsGroupOpen,
 } from "../device-settings.ts";
 import { MemberAccessControl } from "./MemberAccessControl.tsx";
@@ -145,8 +136,14 @@ import {
   resolvePart,
   type MemberField,
   type MemberPart,
+  type OfficePart,
   type RoomPart,
 } from "../settings-parts.ts";
+import {
+  resolvePreferenceForm,
+  type PreferenceEdits,
+} from "../preference-form.ts";
+import { SUPPORTED_LANGUAGES } from "../../shared/languages.ts";
 import {
   EditAgentDialog,
   type AgentSettingsSection,
@@ -160,34 +157,26 @@ import {
   type SettingsItemView,
 } from "./SettingsItemPage.tsx";
 
-// Sections that render INSIDE this page. The sidebar also carries rows that
-// still open a dialog (office, room, device label, theme, updates); those are
-// not sections because nothing of theirs mounts in the detail pane yet.
-//
-// "signInLinks" is the pane formerly labelled "My devices": it holds invite
-// links and sessions for signing in elsewhere, not devices, and the label now
-// says so. The connections panes moved to their own page, Integrations; the
-// office bar, the phone menu and the i key open it, never Settings (Nil,
-// 2026-10-14: two ways in read as two places). Pager and API tokens followed
-// them there (task db800fd8).
+// The rows that are not a part of the office's form or of yours: each is a
+// pane of its own. "signIn" and "address" are the office's; "device",
+// "recording" and "newDevice" are in the You group. The connections panes are
+// on their own page, Integrations; the office bar, the phone menu and the i
+// key open it, never Settings (Nil, 2026-10-14: two ways in read as two
+// places). Pager and API tokens followed them there (task db800fd8).
 export type SettingsSection =
-  | "audit"
-  | "office"
-  | "enterprise"
-  | "storage"
-  | "usage"
-  | "access"
-  | "invites"
+  | "signIn"
+  | "address"
   | "mail"
-  | "sessions"
-  | "prefs"
-  | "signInLinks"
-  | "newDevice"
+  | "enterprise"
   | "updates"
-  | "move"
-  | "deviceLabel"
-  | "theme"
-  | "recording";
+  | "device"
+  | "recording"
+  | "newDevice"
+  | "sessions"
+  | "audit"
+  | "usage"
+  | "storage"
+  | "move";
 
 // What a sidebar row does: open a selection, or create a room (the Rooms
 // group's New room row), which is an action and never a selection.
@@ -210,12 +199,36 @@ function sameItem(a: Selection, b: Selection): boolean {
   if (a.kind === "user" && b.kind === "user") return a.id === b.id;
   if (a.kind === "room" && b.kind === "room") return a.roomId === b.roomId;
   if (a.kind === "agent" && b.kind === "agent") return a.agentId === b.agentId;
-  return a.kind === "newMember" || a.kind === "removedMembers";
+  return (
+    a.kind === "office" ||
+    a.kind === "self" ||
+    a.kind === "newMember" ||
+    a.kind === "removedMembers"
+  );
 }
 
-// A listed item: its selection names a part.
+// Your own settings are one item, however a door names them: by your id
+// (your ghost, a card's pick, Members > yourself) or as "self". Two would
+// each get their own form, and the way between them would lose an edit.
+function ownAsSelf(selection: Selection, selfUserId: string | null): Selection;
+function ownAsSelf(
+  selection: Selection | null,
+  selfUserId: string | null,
+): Selection | null;
+function ownAsSelf(
+  selection: Selection | null,
+  selfUserId: string | null,
+): Selection | null {
+  return selection?.kind === "user" && selection.id === selfUserId
+    ? { kind: "self", part: selection.part ?? undefined }
+    : selection;
+}
+
+// An item with parts: its selection names one.
 function hasParts(selection: Selection): boolean {
   return (
+    selection.kind === "office" ||
+    selection.kind === "self" ||
     selection.kind === "user" ||
     selection.kind === "room" ||
     selection.kind === "agent" ||
@@ -231,7 +244,13 @@ function partOf(selection: Selection): string | null | undefined {
 // A listed item (a member, a room, an agent) also names its open part
 // (ui/settings-parts.ts). Absent: the first part on a desktop, the item's
 // part list on a phone; null: the part list.
+//
+// The office's parts and yours are rows of the Settings list itself, not a
+// drill-in, so one is always open: absent is General.
 export type Selection =
+  | { kind: "office"; part?: OfficePart }
+  // Your own settings. It opens before your record loads.
+  | { kind: "self"; part?: MemberPart }
   | { kind: "user"; id: string; part?: MemberPart | null }
   // forBrowser: New device opened from Install as app in another app's
   // browser (NewDevicePane forBrowser).
@@ -254,6 +273,8 @@ function memberPartLabel(t: UiTranslator["t"], part: MemberPart): string {
   switch (part) {
     case "general":
       return t("settings.part.general");
+    case "looks":
+      return t("settings.part.looks");
     case "access":
       return t("settings.memberAccess.title");
     case "osUser":
@@ -267,15 +288,18 @@ function memberPartLabel(t: UiTranslator["t"], part: MemberPart): string {
   }
 }
 
-// The data attributes of your own part rows in the You group while one of
-// them is open: they are then the open item's part rows. The group's other
-// rows get none.
-function selfRowAttrs(row: SidebarRow): Record<string, string> {
-  const part = row.target.kind === "user" ? row.target.part : null;
-  if (!part || !row.partOfOpenItem) return {};
+// A list row's data attributes: its key, and the part it opens while its item
+// (the office, you) is the open one. The other rows name no part.
+function rowAttrs(row: SidebarRow): Record<string, string> {
+  const { target } = row;
+  const part =
+    row.partOfOpenItem && (target.kind === "self" || target.kind === "office")
+      ? target.part
+      : undefined;
   return {
-    "data-settings-part": part,
-    ...(row.dirty ? { "data-settings-part-dirty": "" } : {}),
+    "data-sidebar-row": row.key,
+    ...(part ? { "data-settings-part": part } : {}),
+    ...(part && row.dirty ? { "data-settings-part-dirty": "" } : {}),
   };
 }
 
@@ -284,17 +308,16 @@ function selfRowAttrs(row: SidebarRow): Record<string, string> {
 const COLLAPSIBLE_GROUPS = new Set(["rooms", "members"]);
 
 // The collapsible group that holds a selection, if it is closed in `open`,
-// added to a copy of it. Your own profile is the You > General row, and the
-// New member row shows in a closed Members group, so they open nothing.
+// added to a copy of it. The New member row shows in a closed Members group,
+// so it opens nothing.
 function withGroupOf(
   open: Set<string>,
   selection: Selection | null,
-  session: { userId: string } | null | undefined,
 ): Set<string> {
   const group =
     selection?.kind === "room"
       ? "rooms"
-      : selection?.kind === "user" && selection.id !== session?.userId
+      : selection?.kind === "user"
         ? "members"
         : null;
   return group === null || open.has(group) ? open : new Set(open).add(group);
@@ -314,8 +337,8 @@ export function UserSettingsView({
   // is open mounts a fresh page that applies the new target.
   initialUserId?: string | null;
   // Which sidebar row to open on. Every door into this page carries its own
-  // target - the update pill lands on Updates, the bar's Theme button on
-  // Theme, a room tab on that room - so the page never has to guess where the
+  // target - the update pill lands on Updates, the bar's Theme button on your
+  // Looks, a room tab on that room - so the page never has to guess where the
   // reader meant to go. Read once on mount, like initialUserId.
   initialTarget?: Selection | null;
   onSwitchUser: (name: string | null) => void;
@@ -348,7 +371,7 @@ export function UserSettingsView({
   // Roster signals. Seed the invites + sessions lists here
   // (not just in the account panes): the owner sidebar's per-user session
   // count / last-seen needs sessions data even when no account pane is open.
-  // For members the seed only feeds the My devices pane - their roster rows
+  // For members the seed only feeds You > Sign-in - their roster rows
   // never render session stats (owner-only signal).
   useAccessListsSeed();
   const onlineSet = useMemo(() => new Set(onlineUserIds), [onlineUserIds]);
@@ -370,7 +393,8 @@ export function UserSettingsView({
     return stats;
   }, [activeSessions]);
 
-  const [selection, setSelection] = useState<Selection | null>(() => {
+  const selfUserId = sessionContext?.userId ?? null;
+  const [picked, setSelection] = useState<Selection | null>(() => {
     // An explicit target beats everything else: the caller named the row.
     if (initialTarget) return initialTarget;
     if (initialUserId) {
@@ -385,24 +409,21 @@ export function UserSettingsView({
     // desktop preselects the current user - editing your own settings is the
     // most common reason to open the page.
     if (isMobile) return null;
-    if (sessionContext) {
-      for (const u of users.values()) {
-        if (u.id === sessionContext.userId) return { kind: "user", id: u.id };
-      }
-    }
-    return null;
+    return sessionContext ? { kind: "self" } : null;
   });
+  // Every read of the open row goes through here (ownAsSelf).
+  const selection = ownAsSelf(picked, selfUserId);
 
   // Rooms and Members start collapsed (task db800fd8). A header click opens
   // or closes its group and is kept on the device; a selection that lands in
   // a closed group opens it for this visit only, so the open row is never
   // hidden and a header click always changes what shows.
   const [openGroups, setOpenGroups] = useState(() =>
-    withGroupOf(getSettingsGroupsOpen(), selection, sessionContext),
+    withGroupOf(getSettingsGroupsOpen(), selection),
   );
   function show(next: Selection | null) {
     setSelection(next);
-    setOpenGroups((open) => withGroupOf(open, next, sessionContext));
+    setOpenGroups((open) => withGroupOf(open, ownAsSelf(next, selfUserId)));
   }
   function toggleGroup(id: string) {
     const open = !openGroups.has(id);
@@ -446,7 +467,9 @@ export function UserSettingsView({
         const next: Selection = { kind: "user", id: u.id };
         // eslint-disable-next-line react-hooks/set-state-in-effect
         setSelection(next);
-        setOpenGroups((open) => withGroupOf(open, next, sessionContext));
+        setOpenGroups((open) =>
+          withGroupOf(open, ownAsSelf(next, sessionContext?.userId ?? null)),
+        );
         return;
       }
     }
@@ -473,7 +496,8 @@ export function UserSettingsView({
   // dirty check.
   useLeaveGuard((after) => leaveEdit(after));
 
-  function select(next: Selection) {
+  function select(door: Selection) {
+    const next = ownAsSelf(door, selfUserId);
     // Any explicit choice consumes the pending hydration default (above) so
     // a late-arriving roster can't override it.
     defaultAppliedRef.current = true;
@@ -601,16 +625,11 @@ export function UserSettingsView({
 
   const accountAvailable = isOwner || !!sessionContext;
 
-  // The sidebar is grouped by WHO owns the setting. Isomux has five owners -
-  // the office, a room, an agent, a member, this device - and every setting
-  // belongs to exactly one of them. Agents get no group on purpose: you reach
-  // an agent by clicking it in the scene, its form doubles as the spawn form,
-  // and the list would churn hourly. The office and the rooms have no other
-  // door, which is what earns them one.
-  //
-  // A row either selects a section that renders in the detail pane, or opens a
-  // dialog that still layers over this page. The dialog rows are permanent;
-  // only their onClick changes when their pane lands.
+  // The sidebar is grouped by WHO owns the setting: the office, you (this
+  // device too), a room, another member, an agent. Agents get no group on
+  // purpose: you reach an agent by clicking it in the scene, its form doubles
+  // as the spawn form, and the list would churn hourly. The office and the
+  // rooms have no other door, which is what earns them one.
   const sectionRow = (section: SettingsSection, label: string): SidebarRow => ({
     key: section,
     label,
@@ -618,7 +637,6 @@ export function UserSettingsView({
     target: { kind: "section", section },
   });
 
-  const selfUserId = sessionContext?.userId ?? null;
   const selfRecord =
     [...users.values()].find((u) => u.id === selfUserId) ?? null;
   // Your own record, when you may edit it (yourself, a full record).
@@ -626,42 +644,52 @@ export function UserSettingsView({
     selfRecord && isFullUserView(selfRecord) && canEdit(selfRecord)
       ? selfRecord
       : null;
-  const selfOpen =
-    selfEditable !== null &&
-    selection?.kind === "user" &&
-    selection.id === selfEditable.id;
-  // Your own form's parts with their dots, handed up by the form while one
-  // of your rows is open (SelfPartsReport).
-  const [selfReport, setSelfReport] = useState<SelfParts | null>(null);
-  // Your own member parts, as rows of the You group (task 1f79f2e3): from
-  // your open form (its dots), else from your saved record.
-  const selfRows = (): SidebarRow[] => {
-    if (!selfUserId) return [];
-    const reported = selfOpen ? selfReport : null;
-    const parts =
-      reported?.parts ??
-      (selfRecord && isFullUserView(selfRecord)
-        ? memberParts({
+  // The parts of the open form (the office's or yours) with their dots, handed
+  // up by the form (OwnPartsReport).
+  const [report, setReport] = useState<OwnParts | null>(null);
+  // The rows of an item whose parts are in this list: from its open form (its
+  // dots), else the parts the viewer gets.
+  const ownRows = <P extends MemberPart | OfficePart>(
+    kind: "office" | "self",
+    parts: { id: P; label: string }[],
+  ): SidebarRow[] => {
+    const isOpen = selection?.kind === kind;
+    const reported = isOpen && report?.kind === kind ? report : null;
+    const openPart = isOpen ? (selection.part ?? "general") : null;
+    return parts.map((p) => ({
+      key: `${kind}:${p.id}`,
+      label: p.label,
+      selected: openPart === p.id,
+      target: { kind, part: p.id } as Selection,
+      dirty: reported?.dirty.includes(p.id) ?? false,
+      partOfOpenItem: isOpen,
+    }));
+  };
+  // The list needs no loaded record, so no row comes in late.
+  const selfRows = (): SidebarRow[] =>
+    selfUserId
+      ? ownRows(
+          "self",
+          memberParts({
             viewerIsOwner: isOwner,
             isMe: true,
             creating: false,
-            targetIsOwner: selfRecord.role === "owner",
-          })
-        : (["general"] as MemberPart[])
-      ).map((id) => ({ id, label: memberPartLabel(t, id), dirty: false }));
-    return parts.map((p) => ({
-      key: `self:${p.id}`,
-      label: p.label,
-      selected:
-        selfOpen &&
-        (reported?.part ??
-          ((selection?.kind === "user" && selection.part) || "general")) ===
-          p.id,
-      target: { kind: "user" as const, id: selfUserId, part: p.id },
-      dirty: p.dirty,
-      partOfOpenItem: selfOpen,
-    }));
-  };
+            targetIsOwner: isOwner,
+          }).map((id) => ({ id, label: memberPartLabel(t, id) })),
+        )
+      : [];
+  const officeRow = (id: OfficePart): SidebarRow[] =>
+    ownRows("office", [
+      {
+        id,
+        label:
+          id === "general"
+            ? t("settings.part.general")
+            : id === "instructions"
+              ? t("common.instructionsAndMemory")
+              : t("settings.part.agents"),
+      },
+    ]);
   const buildGroups = (): SidebarGroup[] =>
     accountAvailable
       ? [
@@ -670,11 +698,13 @@ export function UserSettingsView({
             label: t("settings.sidebar.office"),
             icon: BuildingIcon,
             rows: [
-              sectionRow("office", t("settings.sidebar.general")),
+              ...officeRow("general"),
+              ...officeRow("instructions"),
               ...(isOwner
                 ? [
-                    sectionRow("access", t("settings.sidebar.access")),
-                    sectionRow("invites", t("settings.sidebar.invites")),
+                    sectionRow("signIn", t("settings.part.signIn")),
+                    ...officeRow("agents"),
+                    sectionRow("address", t("settings.sidebar.address")),
                     sectionRow("mail", t("settings.sidebar.mail")),
                   ]
                 : []),
@@ -693,22 +723,13 @@ export function UserSettingsView({
               // Your own member parts: the same editor as another member's,
               // as flat rows here, so one path leads to your own settings.
               ...selfRows(),
-              sectionRow("prefs", t("settings.sidebar.language")),
-              sectionRow("signInLinks", t("settings.sidebar.signInLinks")),
+              // This browser's own.
+              sectionRow("device", t("settings.sidebar.thisDevice")),
+              sectionRow("recording", t("settings.sidebar.recording")),
               {
                 ...sectionRow("newDevice", t("settings.sidebar.newDevice")),
                 add: true,
               },
-            ],
-          },
-          {
-            id: "device",
-            label: t("common.device"),
-            icon: DeviceIcon,
-            rows: [
-              sectionRow("deviceLabel", t("settings.sidebar.deviceLabel")),
-              sectionRow("theme", t("common.theme")),
-              sectionRow("recording", t("settings.sidebar.recording")),
             ],
           },
           {
@@ -824,15 +845,15 @@ export function UserSettingsView({
             group={group}
             first={i === 0}
             onSelect={(target) => pick(target)}
-            rowAttrs={selfRowAttrs}
+            rowAttrs={rowAttrs}
             {...collapsible(group.id)}
           />
         ))}
 
+        {groupsBeforeRoster.length > 0 && <SidebarGroupDivider />}
         <SidebarGroupHeader
           groupId="members"
           label={rosterGroup?.label ?? t("settings.sidebar.members")}
-          first={groupsBeforeRoster.length === 0}
           {...collapsible("members")}
         />
         {openGroups.has("members") && (
@@ -1051,7 +1072,7 @@ export function UserSettingsView({
             group={group}
             first={false}
             onSelect={(target) => pick(target)}
-            rowAttrs={selfRowAttrs}
+            rowAttrs={rowAttrs}
             {...collapsible(group.id)}
           />
         ))}
@@ -1257,11 +1278,7 @@ export function UserSettingsView({
     setSelection(null);
   };
 
-  if (
-    selectedUser &&
-    isFullUserView(selectedUser) &&
-    selectedUser.id !== selfUserId
-  ) {
+  if (selectedUser && isFullUserView(selectedUser)) {
     return (
       <UserEditPanel
         key={selectedUser.id}
@@ -1288,24 +1305,15 @@ export function UserSettingsView({
   // into detailCloseRef, so navigating away routes through its own discard
   // prompt.
   const formPane =
-    selection?.kind !== "section" ? null : selection.section === "access" &&
+    selection?.kind !== "section" ? null : selection.section === "address" &&
       isOwner ? (
-      <ExternalAccessPane closeRef={detailCloseRef}>
-        <EmailSignInCard />
-      </ExternalAccessPane>
-    ) : selection.section === "prefs" && sessionContext ? (
-      <PreferencesPane closeRef={detailCloseRef} />
-    ) : selection.section === "office" ? (
-      <OfficePane closeRef={detailCloseRef} />
+      <ExternalAccessPane closeRef={detailCloseRef} />
     ) : selection.section === "mail" && isOwner ? (
       <MailSettingsPane
         closeRef={detailCloseRef}
-        onOpenOwnEmail={() =>
-          selfUserId &&
-          select({ kind: "user", id: selfUserId, part: "general" })
-        }
+        onOpenOwnEmail={() => select({ kind: "self", part: "signIn" })}
       />
-    ) : selection.section === "deviceLabel" ? (
+    ) : selection.section === "device" ? (
       <DevicePane
         closeRef={detailCloseRef}
         onOpenNewDevice={() =>
@@ -1333,14 +1341,16 @@ export function UserSettingsView({
               isMobile && selection.section === "usage"
                 ? `max(16px, ${PHONE_TOP})`
                 : undefined,
+            // Its title is the item pages' one, so it gets their top space.
+            ...(selection.section === "signIn" && {
+              paddingTop: isMobile ? 14 : 20,
+            }),
           }}
         >
-          {selection.section === "invites" && isOwner ? (
-            <InvitesPane />
+          {selection.section === "signIn" && isOwner ? (
+            <OfficeSignInPane />
           ) : selection.section === "sessions" && isOwner ? (
             <SessionsPane />
-          ) : selection.section === "signInLinks" && sessionContext ? (
-            <MyDevicesPane />
           ) : selection.section === "newDevice" && sessionContext ? (
             <NewDevicePane forBrowser={selection.forBrowser === true} />
           ) : selection.section === "enterprise" && isOwner ? (
@@ -1353,8 +1363,6 @@ export function UserSettingsView({
             <OfficeMovePane />
           ) : selection.section === "updates" ? (
             <UpdatePane onClose={() => leaveEdit(() => onClose())} />
-          ) : selection.section === "theme" ? (
-            <ThemePane />
           ) : null}
         </div>
       ) : selection?.kind === "removedMembers" && isOwner ? (
@@ -1385,80 +1393,141 @@ export function UserSettingsView({
     </>
   );
 
+  // The office's form or yours in the pane, with its dots handed up to the
+  // list.
+  const ownPart = <P extends MemberPart | OfficePart>(
+    kind: "office" | "self",
+    view: SettingsItemView<P>,
+  ) => (
+    <>
+      <OwnPartsReport
+        kind={kind}
+        dirty={view.parts.filter((p) => p.dirty).map((p) => p.id)}
+        onReport={setReport}
+      />
+      {view.part !== null && (
+        <OwnPartLayout part={view.part} footer={view.footer}>
+          {view.body}
+        </OwnPartLayout>
+      )}
+    </>
+  );
+
   // The Settings list page is one element for every state that is not a
   // drill-in, so the list column never mounts again under an open pane.
-  // Your own member form lives in the pane while one of your rows is open,
-  // and hands its parts and their dots up to the list (SelfPartsReport).
   return listPage(
     renderList(),
-    selfEditable && selfOpen ? (
+    selection?.kind === "office" ? (
+      <OfficePane
+        part={selection.part ?? "general"}
+        onPart={selectPart}
+        closeRef={detailCloseRef}
+      >
+        {(view) => ownPart("office", view)}
+      </OfficePane>
+    ) : selection?.kind === "self" && selfEditable ? (
       <UserEditPanel
         key={selfEditable.id}
         user={selfEditable}
         isMobile={isMobile}
         // Your own rows always name a part: they are not a drill-in.
-        part={(selection?.kind === "user" && selection.part) || "general"}
+        part={selection.part ?? "general"}
         onPart={selectPart}
         closeRef={detailCloseRef}
         onClose={() => setSelection(null)}
         onRenamed={onRenamedFor(selfEditable)}
         onDeleted={onDeletedFor(selfEditable)}
       >
-        {(view) => (
-          <>
-            <SelfPartsReport
-              parts={view.parts}
-              part={view.part}
-              onReport={setSelfReport}
-            />
-            {view.part !== null && (
-              <>
-                <div
-                  style={{
-                    flex: 1,
-                    padding: isMobile ? "14px 16px 24px" : "20px 24px 24px",
-                    maxWidth: 720,
-                    width: "100%",
-                    boxSizing: "border-box",
-                  }}
-                >
-                  <SettingsPartBody part={view.part}>
-                    {view.body}
-                  </SettingsPartBody>
-                </div>
-                {view.footer}
-              </>
-            )}
-          </>
-        )}
+        {(view) => ownPart("self", view)}
       </UserEditPanel>
+    ) : selection?.kind === "self" ? (
+      // Your record has not loaded. The theme needs none; the rest waits.
+      <OwnPartLayout part={selection.part ?? "general"} footer={null}>
+        {selection.part === "looks" ? (
+          <LooksPart
+            own
+            color={GHOST_COLOR_PALETTE[0]}
+            variant="classic"
+            held
+            onColorChange={() => {}}
+            onVariantChange={() => {}}
+          />
+        ) : (
+          <p style={sectionHintStyle}>{t("common.loading")}</p>
+        )}
+      </OwnPartLayout>
     ) : (
       sectionDetail
     ),
   );
 }
 
-// Your own form's part rows: the parts, their labels and dots, and the open
-// one.
-type SelfParts = {
-  parts: { id: MemberPart; label: string; dirty: boolean }[];
-  part: MemberPart | null;
-};
-
-// Hands your own form's part rows up to the Settings list, which draws them
-// as rows of the You group: the list is the form's parent's, not the
-// form's. Reports only a change, and nothing once the form is gone.
-function SelfPartsReport({
-  parts,
+// The open part of the office or of yours, in the pane beside the list.
+function OwnPartLayout({
   part,
+  footer,
+  children,
+}: {
+  part: string;
+  footer: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  const { isMobile } = useAppState();
+  return (
+    <>
+      <div
+        style={{
+          flex: 1,
+          padding: isMobile ? "14px 16px 24px" : "20px 24px 24px",
+          maxWidth: 720,
+          width: "100%",
+          boxSizing: "border-box",
+        }}
+      >
+        <SettingsPartBody part={part}>{children}</SettingsPartBody>
+      </div>
+      {footer}
+    </>
+  );
+}
+
+// Which parts of the open form hold an unsaved edit.
+type OwnParts = { kind: "office" | "self"; dirty: string[] };
+
+// Hands the open form's dots up to the Settings list, which draws them on its
+// rows: the list is the form's parent's, not the form's. Reports only a
+// change, and nothing once the form is gone.
+function OwnPartsReport({
+  kind,
+  dirty,
   onReport,
-}: SelfParts & { onReport: (report: SelfParts | null) => void }) {
-  const signature = JSON.stringify({ parts, part });
+}: OwnParts & { onReport: (report: OwnParts | null) => void }) {
+  const signature = JSON.stringify({ kind, dirty });
   useEffect(() => {
-    onReport(JSON.parse(signature) as SelfParts);
+    onReport(JSON.parse(signature) as OwnParts);
   }, [signature, onReport]);
   useEffect(() => () => onReport(null), [onReport]);
   return null;
+}
+
+// A member's Looks: the avatar, which waits for Save, and for yourself the
+// theme, which does not.
+function LooksPart({
+  own,
+  ...avatar
+}: { own: boolean } & React.ComponentProps<typeof AvatarPicker>) {
+  const { t } = useI18n();
+  return (
+    <>
+      <h4 className="agent-settings-group-title">{t("settings.part.looks")}</h4>
+      <label style={subLabelStyle}>
+        {t("common.avatar")}{" "}
+        <span style={hintStyle}>{t("settings.profile.avatarHint")}</span>
+      </label>
+      <AvatarPicker {...avatar} />
+      {own && <ThemeBlock />}
+    </>
+  );
 }
 
 function newMemberRecord(): UserRecord {
@@ -1544,87 +1613,6 @@ function summarizeRoster(
   return t("settings.members.lastSeen", {
     when: formatSince(i18n, stats.lastSeenAt),
   });
-}
-
-// An office owner's view of one member's API tokens. Revoke has the effect of
-// the member's own revoke. Keyed on the username at the call site, like
-// MemberVariableNames.
-function MemberApiTokens({ username }: { username: string }) {
-  // The owner reaches every room, so their rooms name any token room.
-  const rooms = useMemberRooms();
-  const { t } = useI18n();
-  const [tokens, setTokens] = useState<ApiTokenWire[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const path = `/api/users/${encodeURIComponent(username)}/api-tokens`;
-  const [heldCount] = useState(() => getApiTokensHeldCount(username));
-
-  // The shape the next visit holds while the list loads.
-  useEffect(() => {
-    if (tokens) setApiTokensHeldCount(username, tokens.length);
-  }, [username, tokens]);
-
-  useEffect(() => {
-    let live = true;
-    apiFetch<ApiTokenListRes>("GET", path)
-      .then((res) => {
-        if (!live) return;
-        // A body without the array is a broken read, not an empty list.
-        if (Array.isArray(res.apiTokens)) setTokens(res.apiTokens);
-        else setError(t("settings.apiTokens.loadFailed"));
-      })
-      .catch(() => {
-        if (live) setError(t("settings.apiTokens.loadFailed"));
-      });
-    return () => {
-      live = false;
-    };
-    // The catalog only words the error; a language change is no reason to
-    // refetch.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path]);
-
-  function revoke(id: string) {
-    setError(null);
-    apiFetch<void>("DELETE", `${path}/${encodeURIComponent(id)}`)
-      .then(() =>
-        setTokens(
-          (current) => current?.filter((token) => token.id !== id) ?? null,
-        ),
-      )
-      .catch((err) =>
-        setError(
-          err instanceof ApiError
-            ? err.message
-            : t("settings.apiTokens.revokeFailed"),
-        ),
-      );
-  }
-
-  return (
-    <>
-      <h5 style={sectionTitleStyle}>{t("settings.memberApiTokens.title")}</h5>
-      <p style={sectionHintStyle}>{t("settings.memberApiTokens.hint")}</p>
-      {error && (
-        <p style={{ ...sectionHintStyle, color: "var(--red-text)" }}>{error}</p>
-      )}
-      {tokens === null ? (
-        !error &&
-        (heldCount === 0 ? (
-          <p style={sectionHintStyle}>{t("common.loading")}</p>
-        ) : (
-          <div style={{ marginTop: 10 }} aria-busy>
-            <HeldApiTokenCards count={heldCount} />
-          </div>
-        ))
-      ) : tokens.length === 0 ? (
-        <p style={sectionHintStyle}>{t("settings.apiTokens.empty")}</p>
-      ) : (
-        <div style={{ marginTop: 10 }}>
-          <ApiTokenCards tokens={tokens} onRevoke={revoke} rooms={rooms} />
-        </div>
-      )}
-    </>
-  );
 }
 
 type UserEditPanelProps = {
@@ -1850,10 +1838,19 @@ function UserEditPanel({
   // rename. Saved separately from the user PATCH.
   const mem = useMemoryEditor("member", user.id, !creating);
   // The member's sign-in email, saved by the form's Save against the name
-  // before a rename: an owner edits anyone's, their own in General; a member
-  // reads their own there.
+  // before a rename: an owner edits anyone's, a member reads their own.
   const email = useMemberEmail(user.name, !creating && (isOwner || isMe));
-  const emailField: MemberField = isMe ? "ownEmail" : "email";
+  // Your language, a preference that saves through its own route. The browser's
+  // language shows while the record has none, and Save can store it, but it is
+  // no edit of yours.
+  const [languageEdit, setLanguageEdit] =
+    useState<PreferenceEdits["language"]>(null);
+  const languageForm = resolvePreferenceForm(
+    user,
+    typeof navigator === "undefined" ? null : navigator.language,
+    { language: languageEdit },
+  );
+  const languageSaves = isMe && languageForm.canSave;
   // Live-avatars: visual identity for the user's ghost in the office
   // scene. Color is stored as #rrggbb (normalized at save time);
   // variant is one of GHOST_VARIANTS. Both default to the user record's
@@ -1863,6 +1860,7 @@ function UserEditPanel({
   const [avatarVariant, setAvatarVariant] = useState<GhostVariant>(
     user.avatarVariant,
   );
+  const languageId = useId();
   const [saving, setSaving] = useState(false);
   // A save succeeded since the page opened: the footer reads Saved while the
   // form equals what was saved.
@@ -1971,7 +1969,8 @@ function UserEditPanel({
     )
       fields.push("roomView");
     if (pinsChanged) fields.push("pins");
-    if (email.dirty) fields.push(emailField);
+    if (email.dirty) fields.push("email");
+    if (languageSaves && languageEdit !== null) fields.push("language");
     return fields;
   }
   function isDirty(): boolean {
@@ -1999,6 +1998,7 @@ function UserEditPanel({
     setPromptConflict(null);
     mem.reset();
     email.reset();
+    setLanguageEdit(null);
     setAvatarColor(user.avatarColor);
     setAvatarVariant(user.avatarVariant);
     setError(null);
@@ -2116,9 +2116,19 @@ function UserEditPanel({
       if (email.dirty) {
         const r = await email.save();
         if (!r.ok) {
-          refuse(r.message, emailField);
+          refuse(r.message, "email");
           return;
         }
+      }
+      // (1f) Your language.
+      if (languageSaves) {
+        writing = "language";
+        await apiFetch<void>(
+          "PATCH",
+          "/api/me/preferences",
+          languageForm.request,
+        );
+        setLanguageEdit(null);
       }
       // (2) Record fields (name/avatar), against the original name.
       if (recordChanged) {
@@ -2307,7 +2317,7 @@ function UserEditPanel({
         <h4 className="agent-settings-group-title">
           {t("settings.part.general")}
         </h4>
-        <label style={subLabelStyle}>{t("settings.profile.displayName")}</label>
+        <label style={subLabelStyle}>{t("common.name")}</label>
         <input
           value={name}
           onChange={(e) => setName(e.target.value.slice(0, 32))}
@@ -2346,31 +2356,32 @@ function UserEditPanel({
           </>
         )}
 
-        {/* Your own sign-in email: you edit it as an owner, read it as a
-            member. Another member's is in their Sign-in part. */}
         {isMe && (
-          <MemberEmailField
-            editor={email}
-            pendingSignIn={false}
-            disabled={saving}
-            readOnly={!isOwner}
-            asField
-          />
+          <>
+            <label htmlFor={languageId} style={subLabelStyle}>
+              {t("settings.sidebar.language")}
+            </label>
+            <select
+              id={languageId}
+              data-member-language=""
+              value={languageForm.language}
+              onChange={(e) =>
+                setLanguageEdit(e.target.value as PreferenceEdits["language"])
+              }
+              disabled={saving}
+              style={languageSelectStyle}
+            >
+              {SUPPORTED_LANGUAGES.map((l) => (
+                <option key={l.code} value={l.code}>
+                  {l.label}
+                </option>
+              ))}
+            </select>
+            <p style={{ ...hintStyle, margin: "6px 0 0" }}>
+              {t("preferences.languageHint")}
+            </p>
+          </>
         )}
-
-        {/* Aesthetics last: looks are secondary to the
-            settings that change behavior. */}
-        <h5 style={sectionTitleStyle}>{t("settings.profile.appearance")}</h5>
-        <label style={subLabelStyle}>
-          {t("common.avatar")}{" "}
-          <span style={hintStyle}>{t("settings.profile.avatarHint")}</span>
-        </label>
-        <AvatarPicker
-          color={avatarColor}
-          variant={avatarVariant}
-          onColorChange={setAvatarColor}
-          onVariantChange={setAvatarVariant}
-        />
 
         {/* The item's destructive action, at the end of its first part. */}
         {!creating && (
@@ -2429,6 +2440,15 @@ function UserEditPanel({
         )}
       </>
     ),
+    looks: (
+      <LooksPart
+        own={isMe}
+        color={avatarColor}
+        variant={avatarVariant}
+        onColorChange={setAvatarColor}
+        onVariantChange={setAvatarVariant}
+      />
+    ),
     access: (
       <>
         {isOwner && (
@@ -2461,19 +2481,24 @@ function UserEditPanel({
     ),
     signIn: (
       <>
+        <h4 className="agent-settings-group-title">
+          {t("settings.part.signIn")}
+        </h4>
         {isOwner && !creating && !isMe && (
           <PendingMemberSignInLink
             user={user}
             mailTo={email.dirty ? null : (email.saved?.email ?? null)}
           />
         )}
-        {isOwner && !creating && !isMe && (
+        {(isOwner || isMe) && !creating && (
           <MemberEmailField
             editor={email}
-            pendingSignIn={!!user.pendingSignIn}
+            pendingSignIn={!isMe && !!user.pendingSignIn}
             disabled={saving}
+            readOnly={!isOwner}
           />
         )}
+        {isMe && <MyDevicesPane />}
         {isOwner && !isMe && !creating && (
           <MemberApiTokens key={`tokens:${user.name}`} username={user.name} />
         )}
@@ -2661,7 +2686,7 @@ function UserEditPanel({
         <h5 style={sectionTitleStyle}>{t("common.instructionsAndMemory")}</h5>
 
         <label style={subLabelStyle}>
-          {t("settings.profile.profilePrompt")}{" "}
+          {t("common.instructions")}{" "}
           <span style={hintStyle}>
             {t("settings.profile.profilePromptHint")}
           </span>
@@ -2758,7 +2783,7 @@ function UserEditPanel({
       <SettingsSaveFooter
         error={error}
         prompt={discardPrompt}
-        dirty={dirty}
+        dirty={dirty || languageSaves}
         saving={saving}
         saved={savedHere}
         canSave={!!name.trim()}
@@ -2772,112 +2797,6 @@ function UserEditPanel({
     prompt: discardPrompt,
     busy: saving,
   });
-}
-
-// Live-avatars: picker for the user's ghost color + variant. 8 variant
-// thumbnails (clickable) over a row of palette swatches plus a hex
-// input for users who want a color outside the curated palette.
-function AvatarPicker({
-  color,
-  variant,
-  onColorChange,
-  onVariantChange,
-}: {
-  color: string;
-  variant: GhostVariant;
-  onColorChange: (next: string) => void;
-  onVariantChange: (next: GhostVariant) => void;
-}) {
-  return (
-    <div
-      style={{
-        border: "1px solid var(--border)",
-        borderRadius: 6,
-        padding: 10,
-        background: "var(--bg-base)",
-      }}
-    >
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(4, 1fr)",
-          gap: 6,
-          marginBottom: 10,
-        }}
-      >
-        {GHOST_VARIANTS.map((v) => {
-          const selected = v === variant;
-          return (
-            <button
-              key={v}
-              type="button"
-              onClick={() => onVariantChange(v)}
-              title={v}
-              style={{
-                background: selected ? "var(--bg-input)" : "transparent",
-                border: `1px solid ${
-                  selected ? "var(--accent)" : "var(--border)"
-                }`,
-                borderRadius: 6,
-                padding: 6,
-                cursor: "pointer",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <GhostGraphic variant={v} color={color} size={44} />
-            </button>
-          );
-        })}
-      </div>
-      <div
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          gap: 6,
-          alignItems: "center",
-        }}
-      >
-        {GHOST_COLOR_PALETTE.map((c) => {
-          const selected =
-            isHexColor(color) && normalizeHexColor(color) === c.toLowerCase();
-          return (
-            <button
-              key={c}
-              type="button"
-              onClick={() => onColorChange(c)}
-              title={c}
-              style={{
-                width: 22,
-                height: 22,
-                borderRadius: "50%",
-                border: selected
-                  ? "2px solid var(--accent)"
-                  : "1px solid var(--border)",
-                background: c,
-                cursor: "pointer",
-                padding: 0,
-              }}
-            />
-          );
-        })}
-        <input
-          value={color}
-          onChange={(e) => onColorChange(e.target.value)}
-          placeholder="#88d1f0"
-          spellCheck={false}
-          style={{
-            ...inputStyle,
-            width: 90,
-            marginLeft: 6,
-            fontFamily:
-              "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
-          }}
-        />
-      </div>
-    </div>
-  );
 }
 
 // Compact role indicator next to each user's display name. Intentionally
@@ -2936,3 +2855,8 @@ const sectionHintStyle: React.CSSProperties = {
 const subLabelStyle: React.CSSProperties = { ...dialogLabel, marginTop: 12 };
 const hintStyle: React.CSSProperties = dialogHint;
 const inputStyle: React.CSSProperties = dialogInput;
+const languageSelectStyle: React.CSSProperties = {
+  ...dialogInput,
+  maxWidth: 340,
+  cursor: "pointer",
+};

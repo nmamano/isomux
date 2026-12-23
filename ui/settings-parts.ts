@@ -1,7 +1,13 @@
-// The parts of a listed item's settings (task 1f79f2e3): a member, a room
-// and an agent each list their parts in the Settings list column, and the
-// pane shows one part. Pure and DOM-free, so the part lists and the
+// The parts of each thing that has settings (task 1f79f2e3): the office, you,
+// a member, a room and an agent list their parts in the Settings list column,
+// and the pane shows one part. Pure and DOM-free, so the part lists and the
 // field-to-part tables are unit-tested here.
+//
+// One rule for all of them (Nil, 2026-12-22, task 4cbcebd8): the parts that
+// more than one thing has carry the same name and come first, in one order:
+// General, Instructions and memory, Looks (anything visual), Access, Sign-in.
+// Then the parts only that thing has. A part with nothing in it is not
+// listed.
 //
 // One table per editor maps each form field to the part that shows it. The
 // part's unsaved-edits dot and the part a refused save opens both read that
@@ -12,8 +18,8 @@
 // email's "Send confirmation again" write at once through their own
 // requests, not through the item's Save. No form field maps to the OS user
 // part, so it never shows the dot; the footer stays under it and saves the
-// other parts. The Sign-in part's email is a form field (task 2f39f146);
-// your own email is a field of your General part (task 3afe972e).
+// other parts. The Sign-in part's email is a form field (task 2f39f146).
+// Your own Looks holds the theme, which saves at once too.
 // Every other part, the room's Your view included, goes through the item's
 // one Save.
 
@@ -21,7 +27,13 @@ import type { AgentSettingsSection } from "./components/EditAgentDialog.tsx";
 import type { AgentFormSnapshot } from "./components/EditAgentDialog.tsx";
 
 export type MemberPart =
-  "general" | "access" | "rooms" | "instructions" | "osUser" | "signIn";
+  | "general"
+  | "instructions"
+  | "looks"
+  | "access"
+  | "signIn"
+  | "rooms"
+  | "osUser";
 
 // The member form's fields, as the save writes them.
 export type MemberField =
@@ -36,15 +48,15 @@ export type MemberField =
   | "pins"
   | "prompt"
   | "memory"
-  // Another member's sign-in email (their Sign-in part).
   | "email"
-  // Your own sign-in email (your General part).
-  | "ownEmail";
+  // Your own only.
+  | "language";
 
 export const MEMBER_FIELD_PART: Record<MemberField, MemberPart> = {
   name: "general",
   newEmail: "general",
-  avatar: "general",
+  language: "general",
+  avatar: "looks",
   role: "access",
   pack: "access",
   allowedRooms: "rooms",
@@ -53,7 +65,6 @@ export const MEMBER_FIELD_PART: Record<MemberField, MemberPart> = {
   prompt: "instructions",
   memory: "instructions",
   email: "signIn",
-  ownEmail: "general",
 };
 
 // The parts a viewer gets for a member, in order. A part with nothing for
@@ -66,37 +77,59 @@ export function memberParts(v: {
   targetIsOwner: boolean;
 }): MemberPart[] {
   const { viewerIsOwner, isMe, creating, targetIsOwner } = v;
-  const parts: MemberPart[] = ["general"];
+  const parts: MemberPart[] = ["general", "instructions", "looks"];
   if (viewerIsOwner) parts.push("access");
+  if ((viewerIsOwner || isMe) && !creating) parts.push("signIn");
   // The rooms table (a member's access, or your own view) or another
   // member's Pinned list.
   const rooms = viewerIsOwner ? !targetIsOwner || isMe || !creating : isMe;
   if (rooms) parts.push("rooms");
-  parts.push("instructions");
   // Task 12c796b2: an owner may have their own OS user too.
   if (viewerIsOwner && !creating) parts.push("osUser");
-  if (viewerIsOwner && !isMe && !creating) parts.push("signIn");
   return parts;
 }
 
-export type RoomPart = "general" | "instructions" | "view";
+export type RoomPart = "general" | "instructions" | "looks" | "view";
 
 export type RoomField = "name" | "cwd" | "look" | "view" | "prompt" | "memory";
 
 export const ROOM_FIELD_PART: Record<RoomField, RoomPart> = {
   name: "general",
   cwd: "general",
-  look: "general",
+  look: "looks",
   prompt: "instructions",
   memory: "instructions",
   view: "view",
 };
 
 // The parts of a room: a viewer without a view row (no full record yet) has
-// no Your view. The lobby's General has no name and no look.
-export function roomParts(v: { hasView: boolean }): RoomPart[] {
+// no Your view. The lobby has no look, and its General no name.
+export function roomParts(v: {
+  hasView: boolean;
+  hasLook: boolean;
+}): RoomPart[] {
   const parts: RoomPart[] = ["general", "instructions"];
+  if (v.hasLook) parts.push("looks");
   if (v.hasView) parts.push("view");
+  return parts;
+}
+
+// The office's parts that one form holds (OfficePane). Its other rows (Sign-in,
+// Address, Mail, ...) are sections of their own.
+export type OfficePart = "general" | "instructions" | "agents";
+
+// The switches of the Agents part save at once, so no field maps to it.
+export type OfficeField = "name" | "prompt" | "memory";
+
+export const OFFICE_FIELD_PART: Record<OfficeField, OfficePart> = {
+  name: "general",
+  prompt: "instructions",
+  memory: "instructions",
+};
+
+export function officeParts(v: { viewerIsOwner: boolean }): OfficePart[] {
+  const parts: OfficePart[] = ["general", "instructions"];
+  if (v.viewerIsOwner) parts.push("agents");
   return parts;
 }
 
@@ -105,7 +138,7 @@ export type AgentField = keyof AgentFormSnapshot | "memory";
 
 export const AGENT_FIELD_PART: Record<AgentField, AgentSettingsSection> = {
   name: "general",
-  outfit: "general",
+  outfit: "looks",
   cwd: "general",
   targetEngine: "engine",
   modelFamily: "engine",

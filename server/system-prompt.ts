@@ -76,9 +76,9 @@ const KEEP_RUNNING = "To keep one running, see page `apps`.";
 // the owner's switch (task 8db21c8b).
 export function processIsolationPromptLine(form: IsolationForm | null): string {
   if (form === "session")
-    return `\n\nThis session runs in its own process namespace: ps shows only its processes, and sudo and nested sandboxes fail; an office owner can turn off Isolate agent processes in Office Settings. Every process you start stops with the session, also a detached one. ${KEEP_RUNNING}`;
+    return `\n\nThis session runs in its own process namespace: ps shows only its processes, and sudo and nested sandboxes fail; an office owner can turn off Isolate agent processes in Settings > Office. Every process you start stops with the session, also a detached one. ${KEEP_RUNNING}`;
   if (form === "shared_server")
-    return `\n\nYour OpenCode server runs in its own process namespace: ps shows only its processes, including the other OpenCode agents of your manager, and sudo and nested sandboxes fail; an office owner can turn off Isolate agent processes in Office Settings. Every process you start stops with that server, also a detached one. ${KEEP_RUNNING}`;
+    return `\n\nYour OpenCode server runs in its own process namespace: ps shows only its processes, including the other OpenCode agents of your manager, and sudo and nested sandboxes fail; an office owner can turn off Isolate agent processes in Settings > Office. Every process you start stops with that server, also a detached one. ${KEEP_RUNNING}`;
   return "";
 }
 

@@ -1,8 +1,7 @@
 // One save footer for every Settings part that saves (task f0d50877): the
 // sections of the member's own settings that saved through a Save of their
-// own - Language (blue Save, enabled on open for an English
-// browser), Recording mode (gray Save) and Device label (inline Cancel and
-// Save). Each now uses the footer every part uses
+// own - Language (a field of You > General since task 4cbcebd8), Recording
+// mode and This device's label. Each uses the footer every part uses
 // (ui/test-support/save-footer-contract.ts), and an exit with an unsaved edit
 // asks first.
 
@@ -46,6 +45,10 @@ beforeEach(() => {
   window.localStorage.clear();
   writes = [];
   setApiShim(async (method, path, body) => {
+    if (path.startsWith("/api/memory"))
+      return { text: "", version: "v1", size: 0, cap: 5000 };
+    if (method === "GET" && path.endsWith("/instructions"))
+      return { instructions: "", version: "0" };
     if (method === "GET") return {};
     writes.push({ method, path, body });
     return undefined;
@@ -59,6 +62,13 @@ function mountSection(section: Section, self: UserRecord = OWNER) {
   );
 }
 
+/** You > General, where the language is. */
+const mountGeneral = () =>
+  mountSettingsAt(
+    { kind: "self", part: "general" },
+    { users: [OWNER], agents: [] },
+  );
+
 const formBody = (root: HTMLElement) => {
   const all = root.querySelectorAll<HTMLElement>("[data-settings-form-body]");
   if (all.length !== 1)
@@ -66,19 +76,19 @@ const formBody = (root: HTMLElement) => {
   return all[0];
 };
 
-/** The sidebar row that reads `label`. */
-function sidebarRow(root: HTMLElement, label: string): HTMLButtonElement {
-  const row = [...root.querySelectorAll<HTMLButtonElement>("button")].find(
-    (b) => b.textContent === label && !b.closest("[data-settings-footer]"),
+/** The Settings list's row with the key `key`. */
+function sidebarRow(root: HTMLElement, key: string): HTMLButtonElement {
+  const row = root.querySelector<HTMLButtonElement>(
+    `button[data-sidebar-row="${key}"]`,
   );
-  if (!row) throw new Error(`no sidebar row ${label}`);
+  if (!row) throw new Error(`no sidebar row ${key}`);
   return row;
 }
 
 /** Leaving with an unsaved edit: the footer asks, the section stays. */
 async function expectLeaveAsks(root: HTMLElement, stays: () => unknown) {
   await act(async () => {
-    fireEvent.click(sidebarRow(root, t("settings.sidebar.deviceLabel")));
+    fireEvent.click(sidebarRow(root, "device"));
   });
   await settle();
   expect(stays() ?? null).not.toBeNull();
@@ -104,7 +114,7 @@ async function onBrowserLanguage(language: string, body: () => Promise<void>) {
 }
 
 const languageSelect = (root: ParentNode) =>
-  root.querySelector<HTMLSelectElement>("[data-settings-form-body] select");
+  root.querySelector<HTMLSelectElement>("select[data-member-language]");
 async function pickLanguage(root: ParentNode, code: string) {
   await act(async () => {
     fireEvent.change(languageSelect(root)!, { target: { value: code } });
@@ -114,7 +124,7 @@ async function pickLanguage(root: ParentNode, code: string) {
 // The cycle of expectSaveCycle, by hand: the saved language is the page's
 // own, so the footer reads Spanish from the save on.
 it("Language: opens with nothing to save, and saves, edits and cancels like every part", async () => {
-  const { view, update } = mountSection("prefs");
+  const { view, update } = mountGeneral();
   const root = view.container;
   await settle();
   const es = translatorFor("es").t;
@@ -158,8 +168,9 @@ it("Language: opens with nothing to save, and saves, edits and cancels like ever
 it("Language: a never-chosen language counts as unsaved only when the browser's is one to store", async () => {
   // An English browser: a record with no language already acts as English.
   await onBrowserLanguage("en-US", async () => {
-    const { view } = mountSection("prefs");
+    const { view } = mountGeneral();
     await settle();
+    expect(languageSelect(view.container)!.value).toBe("en");
     expect(footerState(view.container)).toEqual(OPENED);
     view.unmount();
   });
@@ -167,21 +178,40 @@ it("Language: a never-chosen language counts as unsaved only when the browser's 
   // hold yet, so Save can store it. The browser's language takes effect
   // before a save, so the page reads Spanish.
   await onBrowserLanguage("es-ES", async () => {
-    const { view } = mountSection("prefs");
+    const { view } = mountGeneral();
     await settle();
+    expect(languageSelect(view.container)!.value).toBe("es");
+    // It is not an edit of the member's: no dot on General, and leaving does
+    // not ask.
+    const general = sidebarRow(view.container, "self:general");
+    expect(general.getAttribute("aria-current")).toBe("true");
+    expect(general.hasAttribute("data-settings-part-dirty")).toBe(false);
     const { save, label } = footerState(view.container);
     expect([save, label]).toEqual([
       "enabled",
       translatorFor("es").t("common.save"),
     ]);
+    await act(async () => {
+      fireEvent.click(sidebarRow(view.container, "device"));
+    });
+    await settle();
+    expect(
+      sidebarRow(view.container, "device").getAttribute("aria-current"),
+    ).toBe("true");
+    expect(writes).toEqual([]);
     view.unmount();
   });
 });
 
 it("Language: leaving with an unsaved edit asks first", async () => {
-  const { view } = mountSection("prefs");
+  const { view } = mountGeneral();
   await settle();
   await pickLanguage(view.container, "es");
+  expect(
+    sidebarRow(view.container, "self:general").hasAttribute(
+      "data-settings-part-dirty",
+    ),
+  ).toBe(true);
   await expectLeaveAsks(view.container, () => languageSelect(view.container));
   view.unmount();
 });
@@ -242,8 +272,8 @@ it("Recording mode: a list Save refuses says why in the footer, and leaving with
   view.unmount();
 });
 
-it("Device label: opens with nothing to save, saves, edits and cancels like every part; Enter saves only an edit", async () => {
-  const { view } = mountSection("deviceLabel");
+it("This device: opens with nothing to save, saves, edits and cancels like every part; Enter saves only an edit", async () => {
+  const { view } = mountSection("device");
   await settle();
   const label = () =>
     formBody(view.container).querySelector<HTMLInputElement>("input")!;

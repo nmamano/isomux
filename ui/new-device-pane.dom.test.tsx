@@ -1,7 +1,7 @@
 // Settings > You > New device (task 5049bb26): the one click that adds a
 // device. Selecting the row mints a self sign-in link (POST /api/invites/self)
-// once and shows it as a QR code and a URL box; the Sign-in links pane keeps
-// only the lists and no longer mints.
+// once and shows it as a QR code and a URL box; Settings > You > Sign-in has
+// only the lists and mints nothing.
 //
 // The QR is checked by what it encodes: the test reads the module grid out of
 // the SVG and compares it with uqr's matrix for the minted URL at each error
@@ -84,29 +84,16 @@ const settings = (over: Record<string, unknown> = {}) =>
     { hasReceivedInitialState: true, ...LISTS, ...over },
   );
 
-/** The sidebar button whose text is exactly `label`, or null. */
-function row(view: View, label: string): HTMLButtonElement | null {
-  return (
-    view
-      .queryAllByText(label)
-      .map((el) => el.closest("button"))
-      .find((el): el is HTMLButtonElement => el !== null) ?? null
+/** The Settings list's row with the key `key`. */
+function row(view: View, key: string): HTMLButtonElement {
+  const found = view.container.querySelector<HTMLButtonElement>(
+    `button[data-sidebar-row="${key}"]`,
   );
+  if (!found) throw new Error(`no sidebar row ${key}`);
+  return found;
 }
-
-/** The New device row: the You group's button right after Sign-in links. */
-function newDeviceRow(view: View): HTMLButtonElement | null {
-  const signIn = row(view, t("settings.sidebar.signInLinks"));
-  if (!signIn) throw new Error("no Sign-in links row");
-  const next = signIn.nextElementSibling;
-  return next instanceof HTMLButtonElement ? next : null;
-}
-
-function requireNewDeviceRow(view: View): HTMLButtonElement {
-  const found = newDeviceRow(view);
-  expect(found, "a button row after Sign-in links").not.toBeNull();
-  return found!;
-}
+const newDeviceRow = (view: View) => row(view, "newDevice");
+const signInRow = (view: View) => row(view, "self:signIn");
 
 async function click(el: HTMLElement): Promise<void> {
   await act(async () => {
@@ -158,11 +145,11 @@ function encodes(img: HTMLImageElement, text: string): boolean {
 }
 
 describe("Settings > You > New device", () => {
-  it("is a row after Sign-in links that mints one link on select and shows it as a QR code and a URL", async () => {
+  it("is a row that mints one link on select and shows it as a QR code and a URL", async () => {
     answers = [URL_A];
     const view = render(settings());
     await settle();
-    const newDevice = requireNewDeviceRow(view);
+    const newDevice = newDeviceRow(view);
     expect(mints, "no mint before the row is selected").toBe(0);
     expect(qrImages(view).length, "no QR before the row is selected").toBe(0);
 
@@ -187,7 +174,7 @@ describe("Settings > You > New device", () => {
     expect(qrImages(view).length, "QR still shown").toBe(1);
 
     // Selecting the row it is already on changes nothing.
-    await click(requireNewDeviceRow(view));
+    await click(newDeviceRow(view));
     expect(mints, "no mint on a re-click of the selected row").toBe(1);
     view.unmount();
   });
@@ -196,11 +183,11 @@ describe("Settings > You > New device", () => {
     answers = [URL_A, URL_B];
     const view = render(settings());
     await settle();
-    await click(requireNewDeviceRow(view));
+    await click(newDeviceRow(view));
     expect(mints).toBe(1);
-    await click(row(view, t("settings.sidebar.signInLinks"))!);
-    expect(qrImages(view).length, "no QR on Sign-in links").toBe(0);
-    await click(requireNewDeviceRow(view));
+    await click(signInRow(view));
+    expect(qrImages(view).length, "no QR on Sign-in").toBe(0);
+    await click(newDeviceRow(view));
     expect(mints, "a second mint on coming back").toBe(2);
     const imgs = qrImages(view);
     expect(imgs.length).toBe(1);
@@ -249,11 +236,11 @@ describe("the New device pane", () => {
   });
 });
 
-describe("Settings > You > Sign-in links", () => {
+describe("Settings > You > Sign-in", () => {
   it("lists links and sessions but offers no way to mint", async () => {
     const view = render(settings());
     await settle();
-    await click(row(view, t("settings.sidebar.signInLinks"))!);
+    await click(signInRow(view));
     expect(
       view.queryAllByText(t("settings.devices.outstandingLinks")).length,
       "outstanding links list",
@@ -267,10 +254,10 @@ describe("Settings > You > Sign-in links", () => {
     const pane = view
       .getByText(t("settings.devices.outstandingLinks"))
       .closest("div");
-    if (!pane) throw new Error("no Sign-in links pane");
+    if (!pane) throw new Error("no list of links");
     for (const button of pane.querySelectorAll("button"))
       await click(button as HTMLElement);
-    expect(mints, "nothing on Sign-in links mints").toBe(0);
+    expect(mints, "nothing on Sign-in mints").toBe(0);
     expect(qrImages(view).length).toBe(0);
     view.unmount();
   });

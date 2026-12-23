@@ -5955,6 +5955,7 @@ export async function demoApi(
       const updated: UserRecord = {
         ...existing,
         language: b.language !== undefined ? b.language : existing.language,
+        ...(b.theme !== undefined ? { theme: b.theme } : {}),
         ...(b.voiceInput !== undefined ? { voiceInput: b.voiceInput } : {}),
         ...(b.voiceOutput !== undefined ? { voiceOutput: b.voiceOutput } : {}),
         ...(b.voiceName !== undefined ? { voiceName: b.voiceName } : {}),

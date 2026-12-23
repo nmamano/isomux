@@ -1,6 +1,8 @@
 // Settings drill-in (task 1f79f2e3), part two: your own member parts are flat
 // rows of the You group, and Members > yourself selects You > General; a room
 // drills in like a member; a phone goes Settings list > item parts > part.
+// The order of the whole list, the office's own parts and your Looks are in
+// UserSettingsView.office-self.dom.test.tsx.
 // Members are in UserSettingsView.drill-in.dom.test.tsx; the setup and the DOM
 // contract in ui/test-support/drill-in-fixture.tsx.
 
@@ -25,7 +27,6 @@ const {
   expectItemBackRow,
   inputWith,
   item,
-  listRow,
   mount,
   openPart,
   page,
@@ -36,6 +37,7 @@ const {
   save,
   settle,
   setRefuse,
+  sidebarRow,
   textarea,
   type,
 } = await import("../test-support/drill-in-fixture.tsx");
@@ -44,51 +46,56 @@ beforeEach(resetDrillIn);
 afterAll(() => setApiShim(null));
 
 describe("yourself", () => {
-  it("an owner: your parts are flat rows of the You group, before Language; selecting one is not a drill-in", async () => {
+  it("an owner: your parts are flat rows of the You group; selecting one is not a drill-in", async () => {
     const view = await mount({
       initialTarget: { kind: "user", id: "u1", part: "rooms" },
     });
-    const prefs = listRow(view, en["settings.sidebar.language"]);
-    const lastPart = partRow(view, "instructions");
     expect({
       item: item(view),
       parts: parts(view),
       current: current(view),
       bodies: bodies(view),
       back: backRow(view) !== null,
-      officeRow: listRow(view, en["settings.sidebar.general"]) !== null,
-      partsBeforePrefs:
-        prefs !== null &&
-        lastPart !== null &&
-        (lastPart.compareDocumentPosition(prefs) &
-          Node.DOCUMENT_POSITION_FOLLOWING) !==
-          0,
+      officeRow: sidebarRow(view, "office:general") !== null,
     }).toEqual({
       item: null,
       // Task 12c796b2: an owner may give themself an OS user.
-      parts: ["general", "access", "rooms", "instructions", "osUser"],
+      parts: [
+        "general",
+        "instructions",
+        "looks",
+        "access",
+        "signIn",
+        "rooms",
+        "osUser",
+      ],
       current: ["rooms"],
       bodies: ["rooms"],
       back: false,
       officeRow: true,
-      partsBeforePrefs: true,
     });
     view.unmount();
   });
 
-  it("a member gets Profile, Rooms, and Instructions and memory", async () => {
+  it("a member gets every part but Access and OS user", async () => {
     const view = await mount(
       { initialTarget: { kind: "user", id: "u1" } },
       {},
       "member",
     );
-    expect(parts(view)).toEqual(["general", "rooms", "instructions"]);
+    expect(parts(view)).toEqual([
+      "general",
+      "instructions",
+      "looks",
+      "signIn",
+      "rooms",
+    ]);
     view.unmount();
   });
 
   it("Members > yourself selects You > General", async () => {
     const view = await mount({
-      initialTarget: { kind: "section", section: "theme" },
+      initialTarget: { kind: "section", section: "recording" },
     });
     // Open the roster, then click your own row in it.
     await click(
@@ -108,7 +115,7 @@ describe("yourself", () => {
     view.unmount();
   });
 
-  it("an edit moves with you between your rows with its dot; Language asks first", async () => {
+  it("an edit moves with you between your rows with its dot; This device, which is no part of your form, asks first", async () => {
     const view = await mount({ initialTarget: { kind: "user", id: "u1" } });
     await type(inputWith(body(view, "general"), "Tester"), "Testy");
     await openPart(view, "instructions");
@@ -118,7 +125,7 @@ describe("yourself", () => {
     }).toEqual({ dirty: ["general"], prompt: false });
     await openPart(view, "general");
     expect(inputWith(body(view, "general"), "Testy")).not.toBeNull();
-    await click(listRow(view, en["settings.sidebar.language"]));
+    await click(sidebarRow(view, "device"));
     expect({
       prompt: discardPrompt(view) !== null,
       current: current(view),
@@ -129,7 +136,7 @@ describe("yourself", () => {
     // Your record changes under the page (a tab reordered on your phone)
     // while you edit another pane: the page must not start again.
     const props = {
-      initialTarget: { kind: "section", section: "deviceLabel" },
+      initialTarget: { kind: "section", section: "device" },
     };
     const view = await mount(props);
     const field = () =>
@@ -156,7 +163,7 @@ describe("yourself", () => {
 });
 
 describe("a room, drilled in from Rooms", () => {
-  it("lists General, Instructions and memory, Your view, each with its fields; General is name, folder, look, then Delete; the lobby has the same parts", async () => {
+  it("lists General, Instructions and memory, Looks and Your view, each with its fields; General is name, folder, then Delete; the lobby has no Looks", async () => {
     const view = await mount({
       initialTarget: { kind: "room", roomId: ROOM.id },
     });
@@ -183,11 +190,10 @@ describe("a room, drilled in from Rooms", () => {
       current: current(view),
       back: backRow(view) !== null,
       fields,
-      // Two headings: the part's title, and Appearance over the look
-      // (Nil, 2026-11-17: as on a member). The look comes after the
-      // folder, so no other field sits under that heading.
-      headings: general?.querySelectorAll("h4, h5").length,
     };
+    await openPart(view, "looks");
+    seen.lookInLooks =
+      body(view, "looks")?.querySelector("[data-room-decor]") !== null;
     await openPart(view, "instructions");
     seen.promptInInstructions = textarea(body(view, "instructions")) !== null;
     await openPart(view, "view");
@@ -197,11 +203,11 @@ describe("a room, drilled in from Rooms", () => {
       ) !== null;
     expect(seen).toEqual({
       item: "room:r1",
-      parts: ["general", "instructions", "view"],
+      parts: ["general", "instructions", "looks", "view"],
       current: ["general"],
       back: true,
-      fields: ["name", "folder", "look", "delete"],
-      headings: 2,
+      fields: ["name", "folder", "delete"],
+      lookInLooks: true,
       promptInInstructions: true,
       levelInView: true,
     });
@@ -248,7 +254,7 @@ describe("on a phone", () => {
       parts: parts(view).length,
       bodies: bodies(view),
       back: backRow(view) !== null,
-    }).toEqual({ item: "user:u2", parts: 6, bodies: [], back: true });
+    }).toEqual({ item: "user:u2", parts: 7, bodies: [], back: true });
     await click(partRow(view, "osUser"));
     expect({
       parts: parts(view).length,
@@ -257,13 +263,13 @@ describe("on a phone", () => {
     }).toEqual({ parts: 0, bodies: ["osUser"], phoneBack: true });
     await click(phoneBack(view));
     expect({ parts: parts(view).length, bodies: bodies(view) }).toEqual({
-      parts: 6,
+      parts: 7,
       bodies: [],
     });
     await click(backRow(view));
     expect({
       item: item(view),
-      officeRow: listRow(view, en["settings.sidebar.general"]) !== null,
+      officeRow: sidebarRow(view, "office:general") !== null,
     }).toEqual({ item: null, officeRow: true });
     view.unmount();
   });

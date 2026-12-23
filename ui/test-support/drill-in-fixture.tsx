@@ -8,8 +8,11 @@
 // data-settings-item="<kind>:<id>" (user, room, agent); a part row is
 // button[data-settings-part="<part>"], the open one aria-current="true", and
 // a row whose part holds an unsaved edit carries data-settings-part-dirty.
-// Your own rows in the You group are the same buttons. The open part's body
-// is [data-settings-part-body="<part>"]. The back row to the Settings list
+// Your own rows in the You group and the office's rows are the same buttons
+// while that item is open. Every row of the Settings list carries
+// data-sidebar-row="<key>" (task 4cbcebd8): office:<part>, self:<part>, or a
+// section's id. The open part's body is
+// [data-settings-part-body="<part>"]. The back row to the Settings list
 // is button[data-settings-back]; on a phone with a part open, the back row
 // to the parts list is [data-page-back-to-list], in the open part above its
 // body, and the header keeps the page's Close, [data-page-close]. Save is
@@ -270,15 +273,23 @@ export function expectItemBackRow(view: View, name: string): void {
 }
 export const saveButton = (view: View) =>
   view.baseElement.querySelector<HTMLButtonElement>("[data-settings-save]");
-/** A Settings list row by its catalog label (not a part row, and not the
- *  header's Close, which names the office under the page). */
-export const listRow = (view: View, label: string) =>
-  [...view.baseElement.querySelectorAll("button")].find(
-    (b) =>
-      !b.hasAttribute("data-settings-part") &&
-      !b.hasAttribute("data-page-close") &&
-      b.textContent?.trim() === label,
-  ) ?? null;
+/** A Settings list row by its key (data-sidebar-row), or null. */
+export const sidebarRow = (view: View, key: string) =>
+  view.baseElement.querySelector<HTMLButtonElement>(
+    `button[data-sidebar-row="${key}"]`,
+  );
+/** The keys of the Settings list's rows, in order. */
+export const sidebarRows = (view: View) =>
+  [...view.baseElement.querySelectorAll("button[data-sidebar-row]")].map((el) =>
+    el.getAttribute("data-sidebar-row")!,
+  );
+/** The keys of the Settings list's open rows. */
+export const currentRows = (view: View) =>
+  [
+    ...view.baseElement.querySelectorAll(
+      'button[data-sidebar-row][aria-current="true"]',
+    ),
+  ].map((el) => el.getAttribute("data-sidebar-row"));
 export const discardPrompt = (view: View) =>
   [...view.baseElement.querySelectorAll("span")].find(
     (span) => span.textContent === en["common.discardPrompt"],

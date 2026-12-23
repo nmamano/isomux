@@ -2,8 +2,8 @@
 // page would be the most standard"), drilled in under Settings since task
 // 1f79f2e3 (Nil, 2026-11-17: "Drill-in: a room, member or agent lists its
 // parts in the sidebar"): the header reads Settings with the agent beside it,
-// the agent's sections (General, Access, Instructions and memory, Model and
-// behavior; one rule for every type, Nil 2026-11-17, task 03ffafc1) are
+// the agent's sections (General, Instructions and memory, Looks, Access, Model
+// and behavior; one rule for every type, Nil 2026-12-22, task 4cbcebd8) are
 // part rows under a back row to the Settings list, the selected one on the
 // right. A part with an unsaved edit shows a dot. It works with no account. It is one form: an edit
 // stays when the member moves to another section, and the one Save writes
@@ -23,8 +23,8 @@
 // header close is [data-page-close]; on a phone with a section open, the
 // back row to the section list is [data-page-back-to-list], in the section;
 // the open part's body is [data-settings-part-body="<id>"]. A section's fields keep their classes:
-// .agent-identity-section, .agent-appearance-section, .agent-room-field and
-// .agent-directory-field (General), .agent-manager-field and
+// .agent-identity-section, .agent-room-field and .agent-directory-field
+// (General), .agent-appearance-section (Looks), .agent-manager-field and
 // .agent-access-field (Access), .agent-instructions-section,
 // .agent-engine-section.
 
@@ -43,15 +43,14 @@ const { room } = await import("../test-support/claude-limits-fixture.tsx");
 type AgentInfo = import("../../shared/types.ts").AgentInfo;
 type Section = import("./EditAgentDialog.tsx").AgentSettingsSection;
 
-// Each part's fields, in the order the part shows them: General is name,
-// room, folder, then the look (Nil, 2026-11-17).
+// Each part's fields, in the order the part shows them.
 const PART_FIELDS: Record<Section, string[]> = {
   general: [
     "agent-identity-section",
     "agent-room-field",
     "agent-directory-field",
-    "agent-appearance-section",
   ],
+  looks: ["agent-appearance-section"],
   access: ["agent-manager-field", "agent-access-field"],
   instructions: ["agent-instructions-section"],
   engine: ["agent-engine-section"],
@@ -185,7 +184,7 @@ async function save(view: View) {
 }
 
 describe("the agent settings page on a desktop", () => {
-  it("is Settings with the agent beside the title; lists the four sections in order under the back row, opens on Engine, and a row shows only its section's fields, in order, under the section's one heading", async () => {
+  it("is Settings with the agent beside the title; lists the five sections in order under the back row, opens on Engine, and a row shows only its section's fields, in order, under the section's one heading", async () => {
     shim();
     const view = renderPage();
     try {
@@ -204,7 +203,7 @@ describe("the agent settings page on a desktop", () => {
             ?.nextElementSibling?.textContent?.includes("Saved name") ?? false,
       }).toEqual({
         page: "agent:a1",
-        rows: ["general", "access", "instructions", "engine"],
+        rows: ["general", "instructions", "looks", "access", "engine"],
         current: ["engine"],
         shown: ["engine"],
         back: false,
@@ -217,6 +216,7 @@ describe("the agent settings page on a desktop", () => {
         "access",
         "engine",
         "instructions",
+        "looks",
         "general",
       ] as const) {
         await click(row(view, section));
@@ -226,9 +226,7 @@ describe("the agent settings page on a desktop", () => {
           headings: bodyHeadings(view),
         };
       }
-      // One heading per part, its title: in General the look is a field
-      // like the name and the folder, not a heading over the fields after
-      // it.
+      // One heading per part, its title.
       expect(seen).toEqual({
         access: {
           current: ["access"],
@@ -243,6 +241,11 @@ describe("the agent settings page on a desktop", () => {
         instructions: {
           current: ["instructions"],
           fields: PART_FIELDS.instructions,
+          headings: 1,
+        },
+        looks: {
+          current: ["looks"],
+          fields: PART_FIELDS.looks,
           headings: 1,
         },
         general: {
@@ -377,7 +380,7 @@ describe("the agent settings page on a desktop", () => {
         shown: shownSections(view),
       }).toEqual({
         page: "agent:a1",
-        rows: ["general", "access", "instructions", "engine"],
+        rows: ["general", "instructions", "looks", "access", "engine"],
         shown: ["engine"],
       });
     } finally {
@@ -460,7 +463,7 @@ describe("the agent settings page on a phone", () => {
         back: backRow(view) !== null,
       }).toEqual({
         page: true,
-        rows: ["general", "access", "instructions", "engine"],
+        rows: ["general", "instructions", "looks", "access", "engine"],
         current: [],
         shown: [],
         back: false,
@@ -477,7 +480,7 @@ describe("the agent settings page on a phone", () => {
         rows: rows(view).length,
         shown: shownSections(view),
         back: backRow(view) !== null,
-      }).toEqual({ rows: 4, shown: [], back: false });
+      }).toEqual({ rows: 5, shown: [], back: false });
       await click(row(view, "general"));
       expect(nameInput(view)?.value).toBe("Renamed");
       // The third level up: the sections list's back row to Settings, which
@@ -505,7 +508,7 @@ describe("the agent settings page on a phone", () => {
       await click(row(view, "general"));
       await typeName(view, "Renamed");
       await click(backRow(view));
-      expect(rows(view).length).toBe(4);
+      expect(rows(view).length).toBe(5);
       await click(view.container.querySelector("[data-page-close]"));
       expect({ closed, prompt: discardPrompt(view) !== null }).toEqual({
         closed: 0,

@@ -1,8 +1,8 @@
 // Personal-preference handlers (opIds prefs.update, memberVoice.get,
 // memberVoice.update, memberRecordingWords.get). The write path for the
 // settings that follow a member across devices: the reply language, the
-// voice settings (what the mic and read aloud use) and the recording mode
-// word list.
+// theme, the voice settings (what the mic and read aloud use) and the
+// recording mode word list.
 //
 // prefs.update is SELF-only by construction: the route table gates it with
 // user:self + authenticated and the handler acts on the CALLER's own userId,
@@ -50,6 +50,7 @@ import {
 } from "../../../shared/contract-shapes.ts";
 import type { UserRecord } from "../../../shared/types.ts";
 import { isSupportedLanguage } from "../../../shared/languages.ts";
+import { isThemeId, THEME_IDS } from "../../../shared/theme-ids.ts";
 import {
   DEFAULT_VOICE_NAME,
   isVoiceInput,
@@ -129,6 +130,15 @@ export function parsePreferenceChange(
       );
     }
     change.language = value;
+  }
+  if ("theme" in body) {
+    if (!isThemeId(body.theme)) {
+      return refuse(
+        "invalid_theme",
+        `theme must be one of ${THEME_IDS.join(", ")}`,
+      );
+    }
+    change.theme = body.theme;
   }
   if ("recordingWords" in body) {
     const words = body.recordingWords;

@@ -1453,6 +1453,7 @@ const prefsOf = (userId: string) => {
     voiceInput: u.voiceInput,
     voiceOutput: u.voiceOutput,
     voiceName: u.voiceName,
+    theme: u.theme,
   };
 };
 
@@ -1461,7 +1462,7 @@ describe("a member-preferences ask at create", () => {
     const o = await office();
     const asker = await spawn(o, "Asker");
     const before = prefsOf(o.morganId);
-    const set = { language: "es", voiceOutput: "openai" };
+    const set = { language: "es", voiceOutput: "openai", theme: "nord" };
     expect(before.language).not.toBe("es");
     const entry = await opened(o, asker.id, prefsStep(set));
     expect([entry.step as unknown, entry.link, entry.memberUserId]).toEqual([
@@ -1505,6 +1506,8 @@ describe("a member-preferences ask at create", () => {
       ["a language it does not know", prefsStep({ language: "xx" })],
       ["a voice input it does not know", prefsStep({ voiceInput: "loud" })],
       ["a voice it does not know", prefsStep({ voiceName: "nobody" })],
+      ["a theme it does not have", prefsStep({ theme: "neon" })],
+      ["no theme", prefsStep({ theme: null })],
       ["no set", { kind: "member-preferences" }],
       [
         "an extra key",
@@ -1581,6 +1584,23 @@ describe("a member-preferences ask at create", () => {
       asker.id,
       prefsStep({ voiceInput: "browser", voiceOutput: "openai" }),
     );
+  });
+
+  it("a theme opens while the member has another or none, and is step_done once it is theirs", async () => {
+    const o = await office();
+    const asker = await spawn(o, "Asker");
+    expect(prefsOf(o.morganId).theme).toBeUndefined();
+    const step = prefsStep({ theme: "nord" });
+    // None picked is not any theme, the default one included.
+    await opened(o, asker.id, prefsStep({ theme: "dark" }));
+    const entry = await opened(o, asker.id, step);
+    expect((await run(o, o.morgan, entry.id)).status).toBe(204);
+    expect(prefsOf(o.morganId).theme).toBe("nord");
+    await closesDone(o, asker.id, entry.id);
+    expect(outcome(await ask(o, asker.id, step))).toEqual({
+      status: 409,
+      code: "step_done",
+    });
   });
 });
 

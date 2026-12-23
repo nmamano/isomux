@@ -35,11 +35,15 @@ describe("restoring the settings page", () => {
   it("forgets which settings row was open when the page is restored", async () => {
     const view = render(createElement(App));
 
-    // The theme button is one of the doors that opens Settings ON a row.
+    // The theme button is one of the doors that opens Settings ON a row:
+    // your Looks, which hold the theme, here with nobody signed in yet.
     await act(async () => {
       view.getByTitle(en["common.changeTheme"]).click();
     });
     expect(window.location.pathname).toBe("/settings");
+    const theme = () =>
+      view.container.querySelector("[data-theme-block]") !== null;
+    expect(theme()).toBe(true);
     expect(view.queryByText(en["settings.selectHint"])).toBeNull();
 
     await go("back");
@@ -49,6 +53,7 @@ describe("restoring the settings page", () => {
     // nothing else. Restoring it lands on the generic page rather than
     // resurrecting the row from the visit before.
     expect(window.location.pathname).toBe("/settings");
+    expect(theme()).toBe(false);
     expect(view.queryByText(en["settings.selectHint"])).not.toBeNull();
   });
 });

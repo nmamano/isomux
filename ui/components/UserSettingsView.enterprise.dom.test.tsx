@@ -104,6 +104,12 @@ function row(view: View, label: string): HTMLElement | null {
   );
 }
 
+// A fixed row by its key (data-sidebar-row).
+const keyed = (view: View, key: string) =>
+  view.container.querySelector<HTMLElement>(
+    `button[data-sidebar-row="${key}"]`,
+  );
+
 const before = (a: Element, b: Element) =>
   (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 
@@ -125,8 +131,8 @@ describe("the Enterprise row", () => {
     const r = enterpriseRow(view);
     expect(r).not.toBeNull();
     // Between two Office rows, so no group header comes before it.
-    expect(before(row(view, t("settings.sidebar.invites"))!, r!)).toBe(true);
-    expect(before(r!, row(view, t("settings.sidebar.updates"))!)).toBe(true);
+    expect(before(keyed(view, "address")!, r!)).toBe(true);
+    expect(before(r!, keyed(view, "updates")!)).toBe(true);
     // The row is the only Enterprise text: no group header names it.
     const texts = enterpriseTexts(view);
     expect(texts).toHaveLength(1);
@@ -148,11 +154,11 @@ describe("the Enterprise row", () => {
   it("is gone from the Office pane", async () => {
     enterprise = { available: true };
     const view = await mount({
-      initialTarget: { kind: "section", section: "office" },
+      initialTarget: { kind: "office" },
     });
-    expect(
-      row(view, t("settings.sidebar.general"))!.getAttribute("aria-current"),
-    ).toBe("true");
+    expect(keyed(view, "office:general")!.getAttribute("aria-current")).toBe(
+      "true",
+    );
     expect(enterpriseBox(view)).toBeNull();
   });
 
@@ -165,13 +171,13 @@ describe("the Enterprise row", () => {
     enterprise = { available: false };
     const hosted = await mount();
     // The sidebar drew: the Office group is there.
-    expect(row(hosted, t("settings.sidebar.updates"))).not.toBeNull();
+    expect(keyed(hosted, "updates")).not.toBeNull();
     expect(enterpriseTexts(hosted)).toHaveLength(0);
     hosted.unmount();
 
     enterprise = { available: true };
     const member = await mount({}, "member");
-    expect(row(member, t("settings.sidebar.usage"))).not.toBeNull();
+    expect(keyed(member, "usage")).not.toBeNull();
     expect(enterpriseTexts(member)).toHaveLength(0);
   });
 });
@@ -184,7 +190,7 @@ describe("the Enterprise row before the setting answers", () => {
   it("shows on a device that never read the setting", async () => {
     enterprise = "pending";
     const view = await mount();
-    expect(row(view, t("settings.sidebar.updates"))).not.toBeNull();
+    expect(keyed(view, "updates")).not.toBeNull();
     expect(enterpriseRow(view)).not.toBeNull();
   });
 
@@ -196,7 +202,7 @@ describe("the Enterprise row before the setting answers", () => {
 
     enterprise = "pending";
     const again = await mount();
-    expect(row(again, t("settings.sidebar.updates"))).not.toBeNull();
+    expect(keyed(again, "updates")).not.toBeNull();
     expect(enterpriseRow(again)).toBeNull();
   });
 
@@ -212,7 +218,7 @@ describe("the Enterprise row before the setting answers", () => {
 
     enterprise = "pending";
     const again = await mount();
-    expect(row(again, t("settings.sidebar.updates"))).not.toBeNull();
+    expect(keyed(again, "updates")).not.toBeNull();
     expect(enterpriseRow(again)).toBeNull();
   });
 

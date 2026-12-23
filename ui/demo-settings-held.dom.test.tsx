@@ -17,9 +17,7 @@ import { blockShape } from "./test-support/held-shape.ts";
 setUpDomTestFile();
 
 const { act, cleanup, render } = await import("@testing-library/react");
-const { createElement } = await import("react");
-const { OfficePane } = await import("./components/OfficePane.tsx");
-const { StoragePane } = await import("./components/StoragePane.tsx");
+const { settingsAt } = await import("./test-support/settings-item.tsx");
 const { onLanguage } = await import("./test-support/language-fixture.tsx");
 const { setApiShim } = await import("./api.ts");
 const { demoApi } = await import("./demo-server.ts");
@@ -58,23 +56,37 @@ afterEach(() => {
 afterAll(() => setApiShim(null));
 
 describe("the demo's Settings panes while their answers load", () => {
-  for (const [name, pane] of [
-    ["Office", OfficePane],
-    ["Storage", StoragePane],
+  for (const [name, target] of [
+    ["Office > General", { kind: "office", part: "general" }],
+    ["Office > Instructions", { kind: "office", part: "instructions" }],
+    ["Office > Agents", { kind: "office", part: "agents" }],
+    ["Storage", { kind: "section", section: "storage" }],
   ] as const) {
     it(`${name} draws the layout of the demo's answers`, async () => {
       window.localStorage.clear();
       const gate = holdDemo();
-      const view = render(onLanguage(null, createElement(pane)));
+      const view = render(onLanguage(null, settingsAt(target)));
       await settle();
+      // The pane, without the Settings list around it.
+      const pane = () => view.getByTestId("settings-content");
+      // The page is on the target, not on an empty pane.
+      expect(
+        [
+          ...view.container.querySelectorAll(
+            'button[data-sidebar-row][aria-current="true"]',
+          ),
+        ].map((el) => el.getAttribute("data-sidebar-row")),
+      ).toEqual([
+        target.kind === "office" ? `office:${target.part}` : target.section,
+      ]);
       // Every read is out and none answered.
       expect(gate.asked()).toBeGreaterThan(0);
       expect(gate.answered()).toBe(0);
-      const held = blockShape(view.container);
+      const held = blockShape(pane());
       await act(async () => gate.release());
       await settle();
       expect(gate.answered()).toBe(gate.asked());
-      expect(blockShape(view.container)).toBe(held);
+      expect(blockShape(pane())).toBe(held);
     });
   }
 });
