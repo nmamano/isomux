@@ -339,7 +339,10 @@ export function OfficeOverview({
   // made at its end starts empty, and the building blinks. So the camera,
   // the walls and the plaques keep will-change, and each room has an opaque
   // background (without one, Chrome splits a room at its texts during the
-  // move, on a 1x screen).
+  // move, on a 1x screen). The camera's is opacity, not transform: under
+  // transform, Chrome does not draw the layers again at the new scale, and
+  // the rooms stay jagged at rest and blurry when zoomed in. Under opacity
+  // it keeps the old picture until the sharp one is drawn.
   const [camera, setCamera] = useState<Camera>({ kind: "opening" });
   const opened = () =>
     setCamera((c) => (c.kind === "opening" ? { kind: "idle" } : c));
@@ -847,7 +850,7 @@ export function OfficeOverview({
           position: "absolute",
           inset: 0,
           transformOrigin: "0 0",
-          willChange: "transform",
+          willChange: "opacity",
         }}
       >
         <div
