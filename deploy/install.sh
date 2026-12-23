@@ -7752,10 +7752,37 @@ container_install_packages() {
   container_check_docker_version
 }
 
+# A network fault during the image download is tried again for about as long as
+# a GitHub download. Any other failure stops at once: a missing version, a
+# refused sign-in, a full disk. The list holds the words of docker and of Go's
+# network code. deploy/install.sh and scripts/update.sh hold the same copy.
+IMAGE_PULL_TRIES=6
+IMAGE_PULL_DELAY_S=20
+IMAGE_PULL_NETWORK_FAULTS='connection (reset|refused)|timed out|broken pipe|EOF|i/o timeout|TLS handshake timeout|deadline exceeded|Client\.Timeout|request canceled|no such host|server misbehaving|Temporary failure in name resolution|network is unreachable|no route to host|stream error|client connection lost|GOAWAY|toomanyrequests|: (408|429|5[0-9][0-9]) [A-Z]'
+
+container_pull_image() {
+  local try rc err last
+  for ((try = 1; ; try++)); do
+    rc=0
+    # Docker's progress stays live on stdout; its errors are read, then shown.
+    { err=$(docker pull "$1" 2>&1 1>&3 3>&-) || rc=$?; } 3>&1
+    [[ -z $err ]] || printf '%s\n' "$err" >&2
+    ((rc != 0)) || return 0
+    last=${err##*$'\n'}
+    # "dial unix" is the docker daemon on this machine, not the network.
+    [[ $err =~ $IMAGE_PULL_NETWORK_FAULTS && $err != *"dial unix"* ]] ||
+      die "could not download $1: ${last:-docker gave no reason}"
+    ((try < IMAGE_PULL_TRIES)) ||
+      die "could not download $1 after $IMAGE_PULL_TRIES tries: $last. Try again in a few minutes."
+    log "the image download failed; trying again in $IMAGE_PULL_DELAY_S seconds (try $((try + 1)) of $IMAGE_PULL_TRIES)"
+    sleep "$IMAGE_PULL_DELAY_S"
+  done
+}
+
 container_select_image() {
   step container-image
   local digest revision
-  docker pull "$CONTAINER_IMAGE:$ISOMUX_REF"
+  container_pull_image "$CONTAINER_IMAGE:$ISOMUX_REF"
   digest=$(docker image inspect "$CONTAINER_IMAGE:$ISOMUX_REF" --format '{{json .RepoDigests}}' |
     jq -er '[.[] | select(startswith("ghcr.io/nmamano/isomux@sha256:"))] | if length == 1 then .[0] else error("ambiguous digest") end')
   [[ $digest =~ ^ghcr.io/nmamano/isomux@sha256:[a-f0-9]{64}$ ]] || die "Release image has no immutable digest"
@@ -7764,7 +7791,7 @@ container_select_image() {
   else
     CONTAINER_DIGEST=$digest
   fi
-  docker pull "$CONTAINER_DIGEST"
+  container_pull_image "$CONTAINER_DIGEST"
   revision=$(docker image inspect "$CONTAINER_DIGEST" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')
   [[ $revision == "$CONTAINER_REVISION" ]] || die "Image source revision does not match the selected release"
 }

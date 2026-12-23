@@ -41,7 +41,16 @@ case "$1 $2" in
   'inspect '*) cat "$FIXTURE/container.json" ;;
   'image inspect') if [[ "$*" == *org.opencontainers.image.revision* ]]; then cat "$FIXTURE/revision"; exit 0; fi; printf '["%s"]\\n' "$(cat "$FIXTURE/digest")" ;;
   'version --format') echo 29.1.3 ;;
-  'pull '*) [[ ! -e "$FIXTURE/fail-pull" ]] ;;
+  'pull '*)
+    [[ ! -e "$FIXTURE/fail-pull" ]] || exit 1
+    # pull-error is what docker prints, and <kind>-faults how many pulls of
+    # that reference fail before one works.
+    kind=tag; [[ $2 != *@* ]] || kind=digest
+    left=$(cat "$FIXTURE/$kind-faults" 2>/dev/null || echo 0)
+    ((left > 0)) || exit 0
+    echo $((left - 1)) > "$FIXTURE/$kind-faults"
+    cat "$FIXTURE/pull-error" >&2
+    exit 1 ;;
   *) exit 0 ;;
 esac
 `,
@@ -378,8 +387,8 @@ describe.concurrent("container installer", () => {
     INSTALL_CASE_TIMEOUT_MS,
   );
 
-  // Each row names its guard: the function whose die refused the run ("" for
-  // a failed command), and the last event before the refusal.
+  // Each row names its guard: the function whose die refused the run, and the
+  // last event before the refusal.
   for (const [condition, guard, reached] of [
     ["missing-mount", "container_mount_identity", "mountpoint"],
     ["read-only", "container_mount_identity", "findmnt OPTIONS"],
@@ -390,7 +399,11 @@ describe.concurrent("container installer", () => {
     ],
     ["custom-caddy", "container_check_caddy", "dpkg-query"],
     ["wrong-installer", "container_main", "curl raw.githubusercontent.com"],
-    ["pull-failure", "", "docker pull ghcr.io/nmamano/isomux:v2026.9.21"],
+    [
+      "pull-failure",
+      "container_pull_image",
+      "docker pull ghcr.io/nmamano/isomux:v2026.9.21",
+    ],
   ]) {
     it(
       `refuses ${condition} without replacing a proxy or starting an office`,
@@ -425,6 +438,198 @@ describe.concurrent("container installer", () => {
       INSTALL_CASE_TIMEOUT_MS,
     );
   }
+
+  // Runs the image step alone. A fake sleep records each wait.
+  const selectImage = async (
+    faults: { tag?: number; digest?: number },
+    error = "",
+  ) => {
+    const dir = fixture();
+    writeFileSync(join(dir, "pull-error"), error);
+    for (const [kind, count] of Object.entries(faults))
+      writeFileSync(join(dir, `${kind}-faults`), `${count}\n`);
+    const result = await run(
+      dir,
+      `
+sleep() { printf 'sleep %s\n' "$*" >> "$FIXTURE/events"; }
+CONTAINER_REVISION=$(cat "$FIXTURE/revision")
+container_select_image
+`,
+    );
+    const steps = events(dir).trimEnd().split("\n");
+    return {
+      code: result.code,
+      refusedBy: refusedBy(dir),
+      lines: (result.out + result.err).trimEnd().split("\n").length,
+      failures: result.out.split("INSTALL FAILED").length - 1,
+      // The pulls and the waits between them, in order.
+      pulls: steps.flatMap((step) =>
+        step.startsWith("docker pull ")
+          ? [step.includes("@") ? "digest" : "tag"]
+          : step.startsWith("sleep ")
+            ? ["wait"]
+            : [],
+      ),
+      waited: steps
+        .filter((step) => step.startsWith("sleep "))
+        .reduce((sum, step) => sum + Number(step.slice("sleep ".length)), 0),
+    };
+  };
+  const RESET =
+    "failed to copy: read tcp 192.0.2.1:50000->192.0.2.2:443: read: connection reset by peer\n";
+
+  it(
+    "retries each image download after a network fault and says so",
+    async () => {
+      const [clean, tag, digestPull] = await Promise.all([
+        selectImage({}),
+        selectImage({ tag: 2 }, RESET),
+        selectImage({ digest: 2 }, RESET),
+      ]);
+      expect(clean).toMatchObject({ code: 0, pulls: ["tag", "digest"] });
+      expect(tag).toMatchObject({
+        code: 0,
+        refusedBy: "",
+        failures: 0,
+        pulls: ["tag", "wait", "tag", "wait", "tag", "digest"],
+      });
+      expect(digestPull).toMatchObject({
+        code: 0,
+        refusedBy: "",
+        failures: 0,
+        pulls: ["tag", "digest", "wait", "digest", "wait", "digest"],
+      });
+      // Docker's line and one line on the retry, for each of the two faults.
+      expect(tag.lines - clean.lines).toBe(4);
+      expect(digestPull.lines - clean.lines).toBe(4);
+    },
+    INSTALL_CASE_TIMEOUT_MS,
+  );
+
+  it(
+    "stops after a few minutes when the network fails every image download",
+    async () => {
+      const result = await selectImage({ tag: 1000 }, RESET);
+      expect(result).toMatchObject({
+        code: 1,
+        refusedBy: "container_pull_image",
+        failures: 1,
+      });
+      expect(result.pulls).toEqual([
+        ...Array(5).fill(["tag", "wait"]).flat(),
+        "tag",
+      ]);
+      // About as patient as the GitHub downloads (GITHUB_RETRY).
+      expect(result.waited).toBeGreaterThanOrEqual(60);
+      expect(result.waited).toBeLessThanOrEqual(300);
+    },
+    INSTALL_CASE_TIMEOUT_MS,
+  );
+
+  // What docker prints on stderr. Most texts are from Docker 29.1.3 against a
+  // fake registry and ghcr.io; the last network rows are Go's own HTTP texts.
+  const ref = "ghcr.io/nmamano/isomux:v2026.9.21";
+  const resolve = `Error response from daemon: failed to resolve reference "${ref}": `;
+  const PULL_ERRORS: [string, "retried" | "final", string][] = [
+    [
+      "a reset request",
+      "retried",
+      `${resolve}failed to do request: Head "https://ghcr.io/v2/nmamano/isomux/manifests/v2026.9.21": read tcp 192.0.2.1:50000->192.0.2.2:443: read: connection reset by peer`,
+    ],
+    [
+      "a cut layer",
+      "retried",
+      "short read: expected 5000000 bytes but got 1000: unexpected EOF",
+    ],
+    [
+      "a layer answered 503",
+      "retried",
+      "unknown: failed to copy: httpReadSeeker: failed open: unexpected status from GET request to https://ghcr.io/v2/nmamano/isomux/blobs/sha256:0: 503 Service Unavailable",
+    ],
+    [
+      "a 429",
+      "retried",
+      `${resolve}unexpected status from HEAD request to https://ghcr.io/v2/: 429 Too Many Requests`,
+    ],
+    [
+      "a refused connection",
+      "retried",
+      `${resolve}failed to do request: Head "https://ghcr.io/v2/": dial tcp 192.0.2.2:443: connect: connection refused`,
+    ],
+    [
+      "a failed name lookup",
+      "retried",
+      `${resolve}failed to do request: Head "https://ghcr.io/v2/": dial tcp: lookup ghcr.io on 127.0.0.53:53: no such host`,
+    ],
+    [
+      "a slow TLS handshake",
+      "retried",
+      `${resolve}failed to do request: Head "https://ghcr.io/v2/": net/http: TLS handshake timeout`,
+    ],
+    [
+      "a timed-out connection",
+      "retried",
+      `${resolve}failed to do request: Head "https://ghcr.io/v2/": dial tcp 192.0.2.2:443: i/o timeout`,
+    ],
+    [
+      "a lost HTTP/2 connection",
+      "retried",
+      "failed to copy: http2: client connection lost",
+    ],
+    [
+      "an HTTP/2 connection the server closed",
+      "retried",
+      "failed to copy: http2: server sent GOAWAY and closed the connection; LastStreamID=1, ErrCode=NO_ERROR",
+    ],
+    ["a missing version", "final", `${resolve}${ref}: not found`],
+    [
+      "a refused sign-in",
+      "final",
+      "Error response from daemon: error from registry: denied\ndenied",
+    ],
+    [
+      "a 401",
+      "final",
+      `${resolve}unexpected status from HEAD request to https://ghcr.io/v2/: 401 Unauthorized`,
+    ],
+    [
+      "a 403",
+      "final",
+      `${resolve}unexpected status from HEAD request to https://ghcr.io/v2/: 403 Forbidden`,
+    ],
+    [
+      "a full disk",
+      "final",
+      "failed to extract layer sha256:0: write /var/lib/containerd/file: no space left on device",
+    ],
+    [
+      "no docker daemon",
+      "final",
+      "failed to connect to the docker API at unix:///var/run/docker.sock: dial unix /var/run/docker.sock: connect: connection refused",
+    ],
+  ];
+  for (const [name, outcome, text] of PULL_ERRORS)
+    it(
+      `an image download that fails with ${name} is ${outcome}`,
+      async () => {
+        const result = await selectImage({ tag: 1 }, `${text}\n`);
+        expect(result).toMatchObject(
+          outcome === "retried"
+            ? {
+                code: 0,
+                refusedBy: "",
+                pulls: ["tag", "wait", "tag", "digest"],
+              }
+            : {
+                code: 1,
+                refusedBy: "container_pull_image",
+                failures: 1,
+                pulls: ["tag"],
+              },
+        );
+      },
+      INSTALL_CASE_TIMEOUT_MS,
+    );
 
   it(
     "accepts the package default but refuses a modified managed Caddyfile",

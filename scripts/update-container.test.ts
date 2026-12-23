@@ -54,9 +54,15 @@ READY_TIMEOUT_S=1
       ? (JSON.parse(readFileSync(statusFile, "utf8")) as {
           phase: string;
           result: string;
+          message: string;
         })
       : null;
-    return { code, output: out + err, status };
+    // What a test's stand-ins recorded, one call per line.
+    const callsFile = join(dir, "calls");
+    const calls = existsSync(callsFile)
+      ? readFileSync(callsFile, "utf8").trimEnd().split("\n")
+      : [];
+    return { code, output: out + err, status, calls };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -83,6 +89,96 @@ container_prepare
     if (phase === "image") expect(result.status?.result).toBe("failed");
   },
 );
+
+// Runs the image phase with a docker whose first <faults> pulls of the tag or
+// of the digest fail with <error>. Calls hold each pull, and each wait between
+// them. The run ends in the assets phase when both pulls work.
+async function pullImage(
+  faults: { tag?: number; digest?: number },
+  error: string,
+) {
+  const result = await fixture(`
+trap on_error ERR
+echo ${faults.tag ?? 0} > "$FIXTURE/tag-faults"
+echo ${faults.digest ?? 0} > "$FIXTURE/digest-faults"
+sleep() { echo wait >> "$FIXTURE/calls"; }
+docker() {
+  if [[ $1 == pull ]]; then
+    local kind=tag left
+    [[ $2 != *@* ]] || kind=digest
+    echo "$kind" >> "$FIXTURE/calls"
+    left=$(cat "$FIXTURE/$kind-faults")
+    ((left > 0)) || return 0
+    echo $((left - 1)) > "$FIXTURE/$kind-faults"
+    printf '%s\\n' '${error}' >&2
+    return 1
+  fi
+  if [[ "$*" == *RepoDigests* ]]; then printf '["ghcr.io/nmamano/isomux@sha256:${"c".repeat(64)}"]'; else echo "$target_commit"; fi
+}
+container_prepare
+`);
+  expect(result.code).not.toBe(0);
+  return result;
+}
+const RESET =
+  "failed to copy: read tcp 192.0.2.1:50000->192.0.2.2:443: read: connection reset by peer";
+
+test.each([
+  ["tag", ["tag", "wait", "tag", "wait", "tag", "digest"]],
+  ["digest", ["tag", "digest", "wait", "digest", "wait", "digest"]],
+])(
+  "a container update retries the pull by %s after a network fault",
+  async (kind, calls) => {
+    const result = await pullImage({ [kind]: 2 }, RESET);
+    expect(result.calls).toEqual(calls);
+    expect(result.status?.phase).toBe("assets");
+  },
+);
+
+// The failed record is what the office shows, so it names the cause.
+test.each([
+  [
+    "a network that stays down",
+    RESET,
+    [...Array(5).fill(["tag", "wait"]).flat(), "tag"],
+    "ghcr.io/nmamano/isomux:v2099.1.2",
+  ],
+  [
+    "a missing version",
+    "failed to resolve reference: ghcr.io/nmamano/isomux:v2099.1.2: not found",
+    ["tag"],
+    "not found",
+  ],
+  [
+    "a refused sign-in",
+    "Error response from daemon: error from registry: denied",
+    ["tag"],
+    "denied",
+  ],
+])(
+  "a container update stops in the image phase on %s",
+  async (_, error, calls, cause) => {
+    const result = await pullImage({ tag: 1000 }, error);
+    expect(result.calls).toEqual(calls);
+    expect(result.status).toMatchObject({ phase: "image", result: "failed" });
+    expect(result.status?.message).toContain(cause);
+  },
+);
+
+// Each script runs alone, so each holds its own copy of the pull. The table of
+// docker's texts in deploy/install-container.test.ts runs the installer's.
+test("the updater and the installer pull an image by the same rule", () => {
+  const rule = (script: string) =>
+    script.match(
+      /^IMAGE_PULL_\w+=.*$|^container_pull_\w+\(\) \{\n[\s\S]*?^\}$/gm,
+    ) ?? [];
+  const installer = readFileSync(
+    new URL("../deploy/install.sh", import.meta.url),
+    "utf8",
+  );
+  expect(rule(source).join("\n")).toContain("container_pull_image() {");
+  expect(rule(source)).toEqual(rule(installer));
+});
 
 // HTTP readiness alone cannot accept an incorrect running image identity.
 test.each([

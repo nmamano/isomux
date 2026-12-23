@@ -20,8 +20,8 @@ account; the existing HTTP owner gate controls the office UI.
 resolution and lifecycle. Explicit Git and container operations cover validation,
 preparation, stop, state handling, start, readiness and finalization. Git operations
 retain the current build, repair and recovery behavior. Container operations pull
-the configured release image, pin its digest, check its revision against the
-trusted source tag, stage release assets from trusted source, stop the fixed
+the configured release image (a network fault is retried), pin its digest, check
+its revision against the trusted source tag, stage release assets from trusted source, stop the fixed
 Compose service, publish the staged assets/settings, and start that service with
 the existing data mount. Container state handling does not snapshot or restore.
 Readiness must also confirm the running commit and release, not just HTTP 200.
