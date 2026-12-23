@@ -252,6 +252,30 @@ function holders(roots: string[]): number[] {
   return found;
 }
 
+// Delete `root` and everything in it. A test killed before its own cleanup can
+// leave a folder without write permission, which stops the delete: then every
+// folder in `root` is opened up and the delete runs once more. Only folders: a
+// link's target and a hard-linked file can be outside `root`.
+function removeTree(root: string): void {
+  try {
+    rmSync(root, { recursive: true, force: true });
+  } catch {
+    unlockFolders(root);
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+function unlockFolders(dir: string): void {
+  try {
+    // Before the read, which a closed folder refuses.
+    chmodSync(dir, 0o700);
+    for (const entry of readdirSync(dir, { withFileTypes: true }))
+      if (entry.isDirectory()) unlockFolders(join(dir, entry.name));
+  } catch {
+    // The delete that follows reports what it cannot remove.
+  }
+}
+
 // Remove every run folder in `base` whose owner process is gone, after
 // stopping the processes that still hold a path inside it.
 export function sweepStaleTestTempRoots(base: string): SweepResult {
@@ -283,7 +307,7 @@ export function sweepStaleTestTempRoots(base: string): SweepResult {
   if (linux) result.killed = kill(holders(stale)).map((p) => p.pid);
   for (const root of stale) {
     try {
-      rmSync(root, { recursive: true, force: true });
+      removeTree(root);
       result.removed.push(root);
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code ?? String(err);
@@ -354,5 +378,5 @@ export function stopRunProcesses(base: string, root: string): StoppedProcess[] {
 // Remove this process's own run folder at the end of a run. Refuses anything
 // that is not a run folder directly in `base`.
 export function removeTestTempRoot(base: string, root: string): void {
-  rmSync(ownRunFolder(base, root, "delete"), { recursive: true, force: true });
+  removeTree(ownRunFolder(base, root, "delete"));
 }

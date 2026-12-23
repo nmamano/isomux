@@ -13,6 +13,7 @@ import { spawnSync } from "child_process";
 import {
   chmodSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -138,6 +139,28 @@ function freePort(): number {
   const { port, release } = heldPort();
   release();
   return port;
+}
+
+function modeOf(path: string): number {
+  return statSync(path).mode & 0o777;
+}
+
+// What a killed test can leave in its run folder: a read-only folder that
+// holds a file and a folder with no permissions at all. Returns the read-only
+// one, still writable: the caller adds to it, then calls lock().
+function lockedFolder(root: string): { dir: string; lock: () => void } {
+  const dir = join(root, "old", "home", "ro");
+  const closed = join(dir, "closed");
+  mkdirSync(closed, { recursive: true });
+  writeFileSync(join(dir, "f"), "x");
+  writeFileSync(join(closed, "f"), "x");
+  return {
+    dir,
+    lock: () => {
+      chmodSync(closed, 0o000);
+      chmodSync(dir, 0o500);
+    },
+  };
 }
 
 function namePid(root: string): number {
@@ -444,21 +467,62 @@ describe.skipIf(!linux)("sweepStaleTestTempRoots: which folders", () => {
     expect(readFileSync(join(outside, "precious"), "utf8")).toBe("x");
   });
 
-  it("goes on past a folder it cannot remove and names it", () => {
+  it("removes a dead run's folder that holds read-only and closed folders, and logs nothing", () => {
     const base = scratchDir();
-    const stuck = deadRoot(base);
-    mkdirSync(join(stuck, "locked"));
-    writeFileSync(join(stuck, "locked", "f"), "x");
-    chmodSync(join(stuck, "locked"), 0o500);
-    const other = deadRoot(base);
+    const dead = deadRoot(base);
+    lockedFolder(dead).lock();
+    chmodSync(dead, 0o500);
     const errors = spyOn(console, "error").mockImplementation(() => {});
     try {
       const result = sweepStaleTestTempRoots(base);
-      expect(result.removed).toEqual([other]);
-      expect(existsSync(stuck)).toBe(true);
-      expect(
-        errors.mock.calls.some((call) => call.join(" ").includes(stuck)),
-      ).toBe(true);
+      expect(errors.mock.calls).toEqual([]);
+      expect(result.removed).toEqual([dead]);
+      expect(existsSync(dead)).toBe(false);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  // The links sit in the read-only folder, so they are still there when the
+  // sweep changes permissions.
+  it("changes nothing outside the folder through a link in it", () => {
+    const base = scratchDir();
+    const outside = scratchDir();
+    const target = join(outside, "target");
+    mkdirSync(target);
+    const precious = join(target, "precious");
+    writeFileSync(precious, "x");
+    const dead = deadRoot(base);
+    const { dir, lock } = lockedFolder(dead);
+    symlinkSync(target, join(dir, "symlink"));
+    linkSync(precious, join(dir, "hardlink"));
+    chmodSync(precious, 0o400);
+    chmodSync(target, 0o500);
+    lock();
+    expect(sweepStaleTestTempRoots(base).removed).toEqual([dead]);
+    expect(modeOf(target)).toBe(0o500);
+    expect(modeOf(precious)).toBe(0o400);
+    expect(readFileSync(precious, "utf8")).toBe("x");
+  });
+
+  // Nothing can be removed from a read-only base, and the base is not the
+  // sweep's to change.
+  it("goes on past a folder it cannot remove and names it", () => {
+    const base = scratchDir();
+    const stuck = [deadRoot(base), deadRoot(base)];
+    chmodSync(base, 0o500);
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const result = sweepStaleTestTempRoots(base);
+      expect(result.removed).toEqual([]);
+      expect(modeOf(base)).toBe(0o500);
+      for (const root of stuck) {
+        expect(existsSync(root), root).toBe(true);
+        expect(
+          errors.mock.calls.filter((call) => call.join(" ").includes(root)),
+          root,
+        ).toHaveLength(1);
+      }
     } finally {
       errors.mockRestore();
     }
@@ -609,6 +673,14 @@ describe("removeTestTempRoot", () => {
     const root = createTestTempRoot(base, heldPort().port);
     mkdirSync(join(root, "home", "deep"), { recursive: true });
     writeFileSync(join(root, "home", "deep", "f"), "x");
+    removeTestTempRoot(base, root);
+    expect(existsSync(root)).toBe(false);
+  });
+
+  it("removes this run's folder when it holds read-only and closed folders", () => {
+    const base = scratchDir();
+    const root = createTestTempRoot(base, heldPort().port);
+    lockedFolder(root).lock();
     removeTestTempRoot(base, root);
     expect(existsSync(root)).toBe(false);
   });
