@@ -51,6 +51,8 @@ import {
   type CompleteInput,
   type FamilyStep,
   type StepFamily,
+  type StepHold,
+  type StepResult,
 } from "./step-asks-common.ts";
 
 type S = FamilyStep<"members">;
@@ -87,11 +89,37 @@ function onList(
   }
 }
 
+// The most of a command's result the agent's line carries.
+const OUTPUT_MAX = 500;
+function clipOutput(output: string): string {
+  return output.length <= OUTPUT_MAX
+    ? output
+    : `${output.slice(0, OUTPUT_MAX - 1).replace(/[\ud800-\udbff]$/, "")}…`;
+}
+
 // What the agent reads when the step is done. `target` names the agent or
 // member an action step changes.
-function doneLine(step: S, target: string): LogMessage {
+function doneLine(
+  step: S,
+  target: string,
+  result?: StepResult | null,
+): LogMessage {
   switch (step.kind) {
     case "member-os-user":
+      // Only an off is held for a failure (held).
+      if (result?.ended === "failed" && !result.output)
+        return msg("systemEntries.stepAsk.memberOsUserOffFailed", {
+          member: target,
+        });
+      if (result?.output)
+        return msg(
+          result.ended === "failed"
+            ? "systemEntries.stepAsk.memberOsUserOffFailedWith"
+            : step.on
+              ? "systemEntries.stepAsk.memberOsUserOnReported"
+              : "systemEntries.stepAsk.memberOsUserOffReported",
+          { member: target, output: clipOutput(result.output) },
+        );
       return step.on
         ? msg("systemEntries.stepAsk.memberOsUserOn", { member: target })
         : msg("systemEntries.stepAsk.memberOsUserOff", { member: target });
@@ -192,15 +220,83 @@ export function createMemberSteps(deps: StepAskDeps): StepFamily<S> {
     };
   }
 
+  // Whether the member's OS user is on (as the named user, when the step
+  // names one), or off, as the step asks. Not ready, moving and broken are
+  // never it.
+  function osUserReached(step: MemberOsUserStep): boolean {
+    const now = deps.runs?.memberOsUser(step.userId);
+    if (!now) return false;
+    if (!step.on) return now.state === "off";
+    return (
+      now.state === "on" &&
+      (step.osUser === undefined || now.osUser?.name === step.osUser)
+    );
+  }
+
+  // Why the ask of a done step stays open (task 34574d6e): a Run the office
+  // started goes on, or the step's own command, since the ask opened, ended
+  // with warnings, or failed after it turned the OS user off, and the owner
+  // has not seen it. Nothing after the change can fail an on: such a failure
+  // is from before the member's runner connected. What a command in a
+  // terminal leaves "running" holds nothing: the office does not see its end.
+  function held(step: S, since: number): StepHold | null {
+    const runs = deps.runs;
+    if (step.kind !== "member-os-user" || !runs) return null;
+    if (runs.osUserRunning(step.userId)) return { at: null };
+    const attempt = runs.memberOsUser(step.userId)?.attempt;
+    if (
+      !attempt ||
+      attempt.action !== (step.on ? "enable" : "disable") ||
+      attempt.at < since
+    )
+      return null;
+    let result: StepResult;
+    if (attempt.status === "warned")
+      result = {
+        ended: "warned",
+        output: (attempt.warnings ?? []).join("; "),
+      };
+    else if (attempt.status === "failed" && !step.on)
+      result = {
+        ended: "failed",
+        output: (attempt.message ?? "").split(/\s*\n\s*/).join("; "),
+      };
+    else return null;
+    return {
+      at: attempt.at,
+      // An agent of a member who is no owner can ask an owner too.
+      result: (agentId) => (runs.agentHasOwnerReach(agentId) ? result : null),
+    };
+  }
+
   // Why a member-os-user step cannot run on the member's OS user now, or
-  // null: what the root command refuses since the state changed, and a run
-  // or a move that goes on (the Run route knows only its own runs).
+  // null: a run or a move that goes on (the Run route knows only its own
+  // runs), a step that is done (another device ran it), and what the root
+  // command refuses since the state changed.
   function osUserRunRefusal(
     step: MemberOsUserStep,
     checkBusy = true,
   ): StepFailure | null {
     const now = deps.runs?.memberOsUser(step.userId);
     if (!now) return null;
+    if (
+      checkBusy &&
+      (now.attempt?.status === "running" || now.state === "moving")
+    )
+      return {
+        ok: false,
+        status: 409,
+        code: "run_in_progress",
+        message:
+          "the member's root command runs, or their files move: try again when it ends",
+      };
+    if (osUserReached(step))
+      return {
+        ok: false,
+        status: 409,
+        code: "step_done",
+        message: "this step is done",
+      };
     if (step.osUser !== undefined && now.state !== "off")
       return {
         ok: false,
@@ -216,17 +312,6 @@ export function createMemberSteps(deps: StepAskDeps): StepFamily<S> {
         code: "moved_in",
         message:
           "the member came with an office move, and turning their OS user off deletes the files it moved: the office owner runs the disable command from GET /api/users/:username/os-user (commands.disable) by hand",
-      };
-    if (
-      checkBusy &&
-      (now.attempt?.status === "running" || now.state === "moving")
-    )
-      return {
-        ok: false,
-        status: 409,
-        code: "run_in_progress",
-        message:
-          "the member's root command runs, or their files move: try again when it ends",
       };
     return null;
   }
@@ -279,17 +364,8 @@ export function createMemberSteps(deps: StepAskDeps): StepFamily<S> {
     _since: number | null,
   ): Promise<boolean> {
     switch (step.kind) {
-      // On (as the named user, when the step names one), or off. Not ready,
-      // moving and broken are never done.
-      case "member-os-user": {
-        const now = deps.runs?.memberOsUser(step.userId);
-        if (!now) return false;
-        if (!step.on) return now.state === "off";
-        return (
-          now.state === "on" &&
-          (step.osUser === undefined || now.osUser?.name === step.osUser)
-        );
-      }
+      case "member-os-user":
+        return osUserReached(step);
       // Each field the step names has its value.
       case "member-avatar": {
         const member = deps.runs?.member(step.userId);
@@ -914,6 +990,7 @@ export function createMemberSteps(deps: StepAskDeps): StepFamily<S> {
   return {
     doneLine,
     isDone,
+    held,
     complete,
     routeOf,
     actionRefusal,

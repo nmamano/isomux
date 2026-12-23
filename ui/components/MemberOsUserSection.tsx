@@ -824,7 +824,8 @@ export function FailureRow({
 // The warnings of a Run that succeeded. All of them in the open, not under
 // Details as a raw error is: the one that says that the member's processes
 // still run can be any of them, and folded it is hidden from the owner.
-function WarningRow({ warnings }: { warnings: string[] }) {
+// Also the member-os-user ask card's.
+export function WarningRow({ warnings }: { warnings: string[] }) {
   const { tn } = useI18n();
   return (
     <StatusRow

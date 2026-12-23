@@ -47,6 +47,9 @@ export interface ActionView {
   beforeApply?: ReactNode;
   // Why Apply cannot run now: drawn in the space of beforeApply and Apply.
   blocked?: string | null;
+  // The change is made and the ask waits for the member to see how it ended:
+  // Close in the place of Apply, for the result with this stamp.
+  closeAt?: number;
 }
 
 // The card's text sizes, and the muted and blocker line styles.

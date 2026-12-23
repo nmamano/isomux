@@ -60,6 +60,7 @@ import {
   FailureRow,
   OS_USER_POLL_CAP_MS,
   OS_USER_POLL_MS,
+  WarningRow,
   runErrorLine,
 } from "../components/MemberOsUserSection.tsx";
 import { nameValues } from "../components/Data.tsx";
@@ -442,15 +443,19 @@ export function AskActionBlock({
   const [osReadRun, setOsReadRun] = useState(0);
   // The reads stopped at OS_USER_POLL_CAP_MS: the card no longer knows.
   const [osCapped, setOsCapped] = useState(false);
+  // Whether the read came.
   const readOsUser = (path: string, live: () => boolean = () => true) => {
     const run = osRunRef.current;
-    return apiFetch<MemberOsUserWire>("GET", path)
-      .then((next) => {
-        if (!live()) return;
-        setOsView(next);
-        setOsReadRun(run);
-      })
-      .catch(() => {});
+    return apiFetch<MemberOsUserWire>("GET", path).then(
+      (next) => {
+        if (live()) {
+          setOsView(next);
+          setOsReadRun(run);
+        }
+        return true;
+      },
+      () => false,
+    );
   };
   useEffect(() => {
     if (!osUserPath) return;
@@ -481,20 +486,44 @@ export function AskActionBlock({
       clearInterval(timer);
     };
   }, [osPolling, osUserPath]);
-  // This card's run failed or stopped: the failure shows, and the password
-  // field and Apply come back.
+  // This card's run failed, stopped or warned: the result shows, and the
+  // password field and Apply come back, or Close where the change is made.
   const osAttempt = osView?.attempt;
   useEffect(() => {
     if (
       phase === "ran" &&
       step.kind === "member-os-user" &&
-      (osAttempt?.status === "failed" || osAttempt?.status === "stopped") &&
+      (osAttempt?.status === "failed" ||
+        osAttempt?.status === "stopped" ||
+        osAttempt?.status === "warned") &&
       osAttempt.at !== osAttemptAtApply.current
     ) {
       running.current = false;
       setPhase("idle");
     }
   }, [phase, step.kind, osAttempt?.status, osAttempt?.at]);
+  // The step's own command ended with warnings.
+  const osWarned =
+    step.kind === "member-os-user" &&
+    osAttempt?.status === "warned" &&
+    osAttempt.action === (step.on ? "enable" : "disable")
+      ? osAttempt
+      : null;
+  // The change is made, and the command warned, or failed after an off: the
+  // server keeps the ask open until the member closes it (task 34574d6e,
+  // held in server/step-asks-members.ts).
+  const osResult =
+    step.kind === "member-os-user" &&
+    osView?.state === (step.on ? "on" : "off") &&
+    (step.osUser === undefined || osView.osUser?.name === step.osUser)
+      ? (osWarned ??
+        (!step.on &&
+        osAttempt?.status === "failed" &&
+        osAttempt.action === "disable"
+          ? osAttempt
+          : null))
+      : null;
+  const [closing, setClosing] = useState(false);
   // The action runs while its POST is out. After the 2xx, most kinds are
   // done (the server closes the ask), but an OS user's run goes on until a
   // read after the 2xx shows it ended (a done one stays: the close comes),
@@ -553,6 +582,26 @@ export function AskActionBlock({
     }
   }
 
+  // The member saw the result `at`: the ask closes. Another result by now is
+  // read again and shown.
+  async function closeSeen(at: number) {
+    if (closing) return;
+    setClosing(true);
+    setError(null);
+    try {
+      await apiFetch("POST", `/api/asks/${askId}/action`, { seen: at });
+    } catch (err) {
+      const stale =
+        err instanceof ApiError &&
+        (err.code === "result_changed" || err.code === "not_runnable") &&
+        !!osUserPath &&
+        (await readOsUser(osUserPath));
+      if (!stale) setError(err instanceof ApiError ? err.message : String(err));
+    } finally {
+      setClosing(false);
+    }
+  }
+
   async function apply() {
     if (running.current) return;
     if (confirms && phase !== "confirming") return firstClick();
@@ -599,6 +648,17 @@ export function AskActionBlock({
       if (step.kind === "browser-access") {
         setStale(true);
         setReads((n) => n + 1);
+      }
+      // Another device made the change: the card shows how it ended.
+      if (
+        step.kind === "member-os-user" &&
+        err instanceof ApiError &&
+        err.code === "step_done" &&
+        osUserPath &&
+        (await readOsUser(osUserPath))
+      ) {
+        setOsPassword("");
+        return;
       }
       setError(
         step.kind === "member-os-user"
@@ -1656,9 +1716,9 @@ export function AskActionBlock({
 
   // A member's own OS user on or off (task 4088f164): the user now and the
   // one asked for, what the change does, the other members on that user,
-  // the last run's failure, and the box account's password where sudo asks
-  // for one. A run or a move that goes on, or a state the root command must
-  // refuse, is a blocker.
+  // the last run's failure or warnings, and the box account's password where
+  // sudo asks for one, or Close where the change is made. A run or a move
+  // that goes on, or a state the root command must refuse, is a blocker.
   function memberOsUserView(s: Step<"member-os-user">): ActionView {
     const member = memberById(s.userId);
     const now = osView;
@@ -1680,7 +1740,7 @@ export function AskActionBlock({
     const ownRun = phase === "ran";
     const gone = !member
       ? t("asks.action.memberGone")
-      : !now || ownRun
+      : !now || ownRun || osResult
         ? null
         : !now.support.ok || now.run === null
           ? t("asks.action.osUser.noRun")
@@ -1710,7 +1770,7 @@ export function AskActionBlock({
     // While the read is out, the field holds its place (most offices ask
     // for a password), so the card does not jump when it comes.
     const askPassword =
-      gone === null && !ownRun && (!now || now.run === "password");
+      gone === null && !ownRun && !osResult && (!now || now.run === "password");
     return {
       name,
       loading: !now,
@@ -1725,7 +1785,7 @@ export function AskActionBlock({
       lines: [
         // An existing user may be one that can become root: the line that
         // says their agents cannot read the office's files is for a new one.
-        !(s.on && s.existing) && (
+        !(s.on && s.existing) && !osResult && (
           <div key="hint" style={muted}>
             {s.on ? t("settings.osUser.hint") : t("asks.action.osUser.offHint")}
           </div>
@@ -1750,6 +1810,9 @@ export function AskActionBlock({
           </div>
         ),
         failed && <FailureRow key="failed" attempt={failed} />,
+        osWarned && !ownRun && (
+          <WarningRow key="warned" warnings={osWarned.warnings ?? []} />
+        ),
         ownRun && (
           <div key="running" role="status" style={{ fontSize: small }}>
             {t(
@@ -1783,6 +1846,7 @@ export function AskActionBlock({
       gone,
       noApply: ownRun,
       waiting: !now || (askPassword && osPassword === ""),
+      ...(osResult ? { closeAt: osResult.at } : {}),
     };
   }
 
@@ -2186,7 +2250,21 @@ export function AskActionBlock({
       ))}
       {view.lines}
       {!view.blocked && view.beforeApply}
-      {view.blocked ? (
+      {view.closeAt !== undefined && view.gone === null ? (
+        <button
+          type="button"
+          data-ask-action-seen=""
+          disabled={closing}
+          onClick={() => void closeSeen(view.closeAt!)}
+          style={{
+            ...applyStyle,
+            cursor: closing ? "default" : "pointer",
+            opacity: closing ? 0.6 : 1,
+          }}
+        >
+          {t("common.close")}
+        </button>
+      ) : view.blocked ? (
         // In the place of Apply and at its height, so the card keeps its
         // shape when the browser goes offline or comes back.
         <div style={{ display: "grid" }}>

@@ -10,6 +10,12 @@
 //   user (existing) or is taken (new) when the names were read in full
 //   (422); a name that could not be read is accepted;
 // - the step is done when the state reaches the asked one, and only then;
+// - a done step's ask is held open (task 34574d6e) while an office Run goes
+//   on, and while the member of the ask has a result to see: the warnings of
+//   the step's own action since the ask opened, or its failure for an off.
+//   What a command in a terminal leaves holds nothing;
+// - the line of the agent that asked says how the command ended;
+// - a held step still counts as done for the create, and Apply refuses it;
 // - the run is the Members page's Run route under the member's name now,
 //   with the target from the step only and the card's password only when it
 //   is a string; it refuses a run when the state has changed since the create
@@ -24,6 +30,8 @@ import { join } from "node:path";
 
 import type { AskEntry } from "../shared/types.ts";
 import type { MemberOsUserWire } from "../shared/contract-shapes.ts";
+import { localizeLogParts } from "../shared/i18n/log-message.ts";
+import { translatorFor } from "../shared/i18n/translate.ts";
 import { createAskFilePersistence, createAskStore } from "./asks.ts";
 import { createStepAsks } from "./step-asks.ts";
 
@@ -58,7 +66,8 @@ function view(over: Partial<MemberOsUserWire> = {}): MemberOsUserWire {
 const on = (name: string, over: Partial<MemberOsUserWire> = {}) =>
   view({ state: "on", osUser: { name, uid: 2001 }, ...over });
 
-type Settled = { askId: string };
+// `line` is what the agent that asked reads, in English.
+type Settled = { askId: string; line: string };
 
 function setup() {
   const root = mkdtempSync(join(tmpdir(), "isomux-step-asks-os-user-"));
@@ -77,6 +86,8 @@ function setup() {
       [BOB, "bob"],
     ]),
     view: view() as MemberOsUserWire | null,
+    // Whether a Run the office started goes on for Mia.
+    running: false,
     run: "password" as MemberOsUserWire["run"],
     names_: {
       existing: ["alice", "carol"] as string[] | null,
@@ -98,6 +109,8 @@ function setup() {
     },
     memberOsUser: (userId: string) =>
       box.memberName.has(userId) ? box.view : null,
+    osUserRunning: (userId: string) => userId === MIA && box.running,
+    agentHasOwnerReach: () => true,
     osUserRunMode: async () => box.run,
     // Task 7db754d2: the names depend on the member (a made user is a
     // candidate, and free, only for a member that ran on it).
@@ -116,7 +129,11 @@ function setup() {
     mcpServer: () => null,
     browserPaired: () => false,
     roomLinked: () => false,
-    settled: (_agentId, askId) => settled.push({ askId }),
+    settled: (_agentId, askId, line) =>
+      settled.push({
+        askId,
+        line: localizeLogParts(translatorFor("en"), [line]) ?? "",
+      }),
     runs,
   });
   const check = (step: unknown, memberUserId = OWNER) =>
@@ -379,6 +396,178 @@ describe("a member-os-user step's done predicate", () => {
 
   it("an off is done off, and only then", async () => {
     expect(await closesAt(step({ on: false }), on("mia"))).toEqual(["off"]);
+  });
+});
+
+// Task 34574d6e: the state is the asked one, but the owner has not seen how
+// the command ended.
+describe("a member-os-user ask whose step is done", () => {
+  type AttemptWire = NonNullable<MemberOsUserWire["attempt"]>;
+  // `at` is from when the ask opened.
+  const result = (
+    action: "enable" | "disable",
+    status: AttemptWire["status"],
+    at = 5,
+  ) => ({ action, status, at });
+
+  it("is held open by an office Run that goes on and by an unseen result of its own action, and closes otherwise", async () => {
+    const cases: [
+      string,
+      "on" | "off",
+      {
+        running?: boolean;
+        attempt?: {
+          action: "enable" | "disable";
+          status: AttemptWire["status"];
+          at: number;
+        };
+      },
+      "held" | "closed",
+    ][] = [
+      ["off, nothing left of the command", "off", {}, "closed"],
+      [
+        "off, the Run goes on",
+        "off",
+        { running: true, attempt: result("disable", "running") },
+        "held",
+      ],
+      ["off, warned", "off", { attempt: result("disable", "warned") }, "held"],
+      [
+        "off, warned in the ask's own millisecond",
+        "off",
+        { attempt: result("disable", "warned", 0) },
+        "held",
+      ],
+      [
+        "off, failed after the change",
+        "off",
+        { attempt: result("disable", "failed") },
+        "held",
+      ],
+      [
+        "off, warned before the ask",
+        "off",
+        { attempt: result("disable", "warned", -5) },
+        "closed",
+      ],
+      [
+        "off, the warnings of an on",
+        "off",
+        { attempt: result("enable", "warned") },
+        "closed",
+      ],
+      ["on, the Run goes on", "on", { running: true }, "held"],
+      ["on, warned", "on", { attempt: result("enable", "warned") }, "held"],
+      // No step after the change can fail an on: this failure is from
+      // before the member's runner connected.
+      ["on, failed", "on", { attempt: result("enable", "failed") }, "closed"],
+      // A terminal's prepare reads as running, or as stopped once it is old.
+      [
+        "on, a terminal command that did not end",
+        "on",
+        { attempt: result("enable", "running") },
+        "closed",
+      ],
+      [
+        "on, a terminal command that stopped",
+        "on",
+        { attempt: result("enable", "stopped") },
+        "closed",
+      ],
+    ];
+    const got: [string, string][] = [];
+    for (const [label, to, { running, attempt }] of cases) {
+      const s = setup();
+      s.box.view = to === "on" ? view() : on("mia");
+      const entry = await s.open(step({ on: to === "on" }));
+      const end = attempt && {
+        attempt: {
+          ...attempt,
+          at: entry.createdAt + attempt.at,
+          ...(attempt.status === "warned" ? { warnings: ["w"] } : {}),
+          ...(attempt.status === "failed" ? { message: "m" } : {}),
+        } as AttemptWire,
+      };
+      s.box.view = to === "on" ? on("mia", end) : view(end);
+      s.box.running = running ?? false;
+      await s.steps.reconcile();
+      got.push([label, s.openIds().includes(entry.id) ? "held" : "closed"]);
+      expect({ label, settled: s.settled.length }).toEqual({
+        label,
+        settled: got.at(-1)![1] === "closed" ? 1 : 0,
+      });
+    }
+    expect(got).toEqual(cases.map(([label, , , want]) => [label, want]));
+  });
+
+  it("is done for a create, and its Apply is refused: 409 run_in_progress while the Run goes on, then 409 step_done, also for a named on", async () => {
+    for (const [sent, from, to, action] of [
+      [step({ on: false }), on("mia"), view(), "disable"],
+      [step({ osUser: "mia3" }), view(), on("mia3"), "enable"],
+    ] as const) {
+      const s = setup();
+      s.box.view = from;
+      const entry = await s.open(sent);
+      const at = entry.createdAt + 5;
+      const run = () =>
+        answer(
+          s.steps.routeOf(entry.step!, OWNER, undefined, {
+            password: "pa55-word",
+          })!,
+        );
+      // The enabling condition: before the change, Apply runs.
+      expect({ action, run: run() }).toEqual({ action, run: "ok" });
+      s.box.view = { ...to, attempt: { action, status: "running", at } };
+      s.box.running = true;
+      expect({ action, run: run() }).toEqual({
+        action,
+        run: "409 run_in_progress",
+      });
+      s.box.view = {
+        ...to,
+        attempt: { action, status: "warned", at, warnings: ["w"] },
+      };
+      s.box.running = false;
+      expect({ action, run: run() }).toEqual({ action, run: "409 step_done" });
+      expect({ action, create: answer(await s.check(sent)) }).toEqual({
+        action,
+        create: "409 step_done",
+      });
+    }
+  });
+
+  it("closed by the owner, tells the agent that asked which end it was: warnings, a failure with its words or without, or neither", async () => {
+    const lines: string[] = [];
+    for (const end of [
+      null,
+      { status: "warned", warnings: ["its words"] },
+      { status: "failed", message: "its words" },
+      { status: "failed" },
+    ] as const) {
+      const s = setup();
+      s.box.view = on("mia");
+      const entry = await s.open(step({ on: false }));
+      const at = entry.createdAt + 5;
+      s.box.view = view(
+        end
+          ? { attempt: { action: "disable", at, ...end } as AttemptWire }
+          : {},
+      );
+      if (end)
+        expect(
+          await s.steps.closeSeen({ ...entry, step: entry.step! }, at),
+        ).toBeNull();
+      else await s.steps.reconcile();
+      expect(s.settled.map((x) => x.askId)).toEqual([entry.id]);
+      lines.push(s.settled[0]!.line);
+    }
+    expect(new Set(lines).size).toBe(4);
+    expect(lines.map((l) => l.includes("its words"))).toEqual([
+      false,
+      true,
+      true,
+      false,
+    ]);
   });
 });
 

@@ -4238,6 +4238,14 @@ export const zh: Catalog = {
   "systemEntries.stepAsk.memberRoleSet": "已为 {member} 设置角色。",
   "systemEntries.stepAsk.memberOsUserOn": "已为 {member} 开启系统用户。",
   "systemEntries.stepAsk.memberOsUserOff": "已为 {member} 关闭系统用户。",
+  "systemEntries.stepAsk.memberOsUserOnReported":
+    "已为 {member} 开启系统用户。命令报告：{output}",
+  "systemEntries.stepAsk.memberOsUserOffReported":
+    "已为 {member} 关闭系统用户。命令报告：{output}",
+  "systemEntries.stepAsk.memberOsUserOffFailedWith":
+    "已为 {member} 关闭系统用户。随后命令失败：{output}",
+  "systemEntries.stepAsk.memberOsUserOffFailed":
+    "已为 {member} 关闭系统用户。随后命令失败。",
   "systemEntries.stepAsk.signInLinkExtended": "已延长 {member} 的登录链接。",
   "systemEntries.stepAsk.memberEmailSet": "已设置 {member} 的登录邮箱。",
   "systemEntries.stepAsk.memberEmailRemoved": "已移除 {member} 的登录邮箱。",

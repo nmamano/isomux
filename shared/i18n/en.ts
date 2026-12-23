@@ -4632,6 +4632,14 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "systemEntries.stepAsk.memberRoleSet": "Role set for {member}.",
   "systemEntries.stepAsk.memberOsUserOn": "OS user turned on for {member}.",
   "systemEntries.stepAsk.memberOsUserOff": "OS user turned off for {member}.",
+  "systemEntries.stepAsk.memberOsUserOnReported":
+    "OS user turned on for {member}. The command reported: {output}",
+  "systemEntries.stepAsk.memberOsUserOffReported":
+    "OS user turned off for {member}. The command reported: {output}",
+  "systemEntries.stepAsk.memberOsUserOffFailedWith":
+    "OS user turned off for {member}. The command then failed: {output}",
+  "systemEntries.stepAsk.memberOsUserOffFailed":
+    "OS user turned off for {member}. The command then failed.",
   "systemEntries.stepAsk.signInLinkExtended":
     "Sign-in link of {member} extended.",
   "systemEntries.stepAsk.memberEmailSet": "Sign-in email of {member} set.",

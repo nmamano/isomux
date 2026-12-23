@@ -483,6 +483,10 @@ export function endMemberUserRun(userId: string): void {
   runs.delete(userId);
 }
 
+export function memberUserRunning(userId: string): boolean {
+  return runs.has(userId);
+}
+
 // A verb of the root command that did its part. The end of a command in a
 // terminal is not seen, so there its last verb ends the attempt.
 export function memberUserVerbDone(

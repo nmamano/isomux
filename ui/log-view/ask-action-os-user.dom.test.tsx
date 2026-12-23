@@ -21,7 +21,12 @@
 //   for a pending Rewrite) while the POST is out and while the run goes on,
 //   by a read made after the run's 2xx; it is live again when such a read
 //   shows the run ended with no close (failed, or a state the step does not
-//   ask for), and when the reads stop at OS_USER_POLL_CAP_MS.
+//   ask for), and when the reads stop at OS_USER_POLL_CAP_MS;
+// - a run that made the change and warned, or failed after an off (task
+//   34574d6e): the server holds the ask, so the card is live with the result
+//   and a Close, and no field or Apply. Close posts the stamp of the result
+//   it shows. A reload shows the same, also where a blocker would show; a
+//   refused Apply or Close reads the OS user again.
 import { afterAll, afterEach, beforeEach, expect, it, jest } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
 
@@ -573,5 +578,170 @@ it("a run that still goes on when the reads stop at OS_USER_POLL_CAP_MS leaves t
   await advance(OS_USER_POLL_MS * 2);
   expect(reads).toBe(capped);
   expect(freezeLook(c.card())).toEqual(liveLook());
+  c.view.unmount();
+});
+
+// Task 34574d6e: the change is made, and the owner has not seen how the
+// command ended.
+type Attempt = NonNullable<MemberOsUserWire["attempt"]>;
+const WARNINGS = ["stand-in warning one", "stand-in warning two"];
+const warnedAt = (
+  at: number,
+  action: Attempt["action"] = "disable",
+  warnings = WARNINGS,
+): { attempt: Attempt } => ({
+  attempt: { action, status: "warned", at, warnings },
+});
+
+type Mounted = Awaited<ReturnType<typeof mount>>;
+const closeOf = (c: Mounted) =>
+  c.block().querySelector<HTMLButtonElement>("[data-ask-action-seen]");
+const shownWarnings = (c: Mounted) =>
+  [...c.block().querySelectorAll('[data-testid="member-os-user-warning"]')].map(
+    (el) => el.textContent,
+  );
+// What the owner can do on the action block, and whether the card is live.
+const controls = (c: Mounted) => ({
+  close: closeOf(c) !== null && !closeOf(c)!.disabled,
+  apply: c.apply() !== null,
+  field: c.field() !== null,
+  blocker: c.blocker() !== null,
+  live: JSON.stringify(freezeLook(c.card())) === JSON.stringify(liveLook()),
+});
+const HELD = {
+  close: true,
+  apply: false,
+  field: false,
+  blocker: false,
+  live: true,
+};
+const pressClose = async (c: Mounted) => {
+  await act(async () => {
+    fireEvent.click(closeOf(c)!);
+  });
+  await settle();
+};
+
+it("a run that made the change and warned, or failed after it, makes the card live with the result and Close, which posts the result's stamp", async () => {
+  const failed = {
+    attempt: {
+      action: "disable",
+      status: "failed",
+      at: 7,
+      message: "usermod: the stand-in refused",
+    },
+  } as const;
+  for (const [label, end, text] of [
+    ["warned", warnedAt(7), WARNINGS],
+    ["failed", failed, ["usermod: the stand-in refused"]],
+  ] as const) {
+    posts = [];
+    views = [onAs("mia")];
+    const c = await mount({ on: false });
+    jest.useFakeTimers();
+    const running = { action: "disable", status: "running", at: 1 } as const;
+    views = [osView({ attempt: running }), osView(end)];
+    await c.type(PASSWORD);
+    await c.click();
+    // The state is the one asked, but the command goes on.
+    expect({ label, ...controls(c) }).toMatchObject({
+      label,
+      close: false,
+      live: false,
+    });
+    await advance(OS_USER_POLL_MS);
+    expect({ label, ...controls(c) }).toEqual({ label, ...HELD });
+    for (const line of text) expect(c.block().textContent).toContain(line);
+    posts = [];
+    await pressClose(c);
+    expect(posts).toEqual([
+      { path: "/api/asks/os000001/action", body: { seen: 7 } },
+    ]);
+    c.view.unmount();
+    jest.useRealTimers();
+  }
+});
+
+it("a card that opens on an unseen result shows it with Close, also for a named on that is reached and where the office can no longer run the command", async () => {
+  const cases: [string, Record<string, unknown>, MemberOsUserWire][] = [
+    ["off", { on: false }, osView(warnedAt(7))],
+    [
+      "named on",
+      { on: true, osUser: "alice", existing: true },
+      onAs("alice", { adopted: true, ...warnedAt(7, "enable") }),
+    ],
+    ["no run", { on: false }, osView({ run: null, ...warnedAt(7) })],
+  ];
+  for (const [label, step, now] of cases) {
+    views = [now];
+    const c = await mount(step);
+    expect({ label, ...controls(c) }).toEqual({ label, ...HELD });
+    expect({ label, warnings: shownWarnings(c) }).toEqual({
+      label,
+      warnings: WARNINGS,
+    });
+    c.view.unmount();
+  }
+});
+
+it("warnings of a run that did not reach the state show with the field and Apply, and those of the other action do not show", async () => {
+  views = [osView()];
+  const c = await mount({ on: true });
+  jest.useFakeTimers();
+  views = [
+    osView({
+      state: "not_ready",
+      osUser: { name: "isomux-mia7", uid: 2001 },
+      ...warnedAt(7, "enable"),
+    }),
+  ];
+  await c.type(PASSWORD);
+  await c.click();
+  await advance(OS_USER_POLL_MS);
+  expect(controls(c)).toEqual({
+    close: false,
+    apply: true,
+    field: true,
+    blocker: false,
+    live: true,
+  });
+  expect(shownWarnings(c)).toEqual(WARNINGS);
+  c.view.unmount();
+  jest.useRealTimers();
+
+  // The off before this ask warned.
+  views = [osView(warnedAt(7))];
+  const other = await mount({ on: true });
+  expect({
+    warnings: shownWarnings(other),
+    apply: other.apply() !== null,
+  }).toEqual({ warnings: [], apply: true });
+  other.view.unmount();
+});
+
+it("an Apply refused because another device made the change, and a Close of a result that changed, read again and show the result now", async () => {
+  // A card from before the other device's run: it did not read since.
+  views = [onAs("mia")];
+  const c = await mount({ on: false });
+  answer = async () => {
+    throw new ApiError(409, "step_done", "this step is done");
+  };
+  views = [osView(warnedAt(7))];
+  await c.type(PASSWORD);
+  await c.click();
+  expect(controls(c)).toEqual(HELD);
+  expect(shownWarnings(c)).toEqual(WARNINGS);
+
+  answer = async () => {
+    throw new ApiError(409, "result_changed", "the result changed");
+  };
+  views = [osView(warnedAt(9, "disable", ["a newer warning"]))];
+  await pressClose(c);
+  expect(controls(c)).toEqual(HELD);
+  expect(shownWarnings(c)).toEqual(["a newer warning"]);
+  answer = async () => undefined;
+  posts = [];
+  await pressClose(c);
+  expect(posts.map((p) => p.body)).toEqual([{ seen: 9 }]);
   c.view.unmount();
 });

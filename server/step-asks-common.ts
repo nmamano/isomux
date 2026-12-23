@@ -182,6 +182,20 @@ export interface CompleteInput {
   scope: unknown;
 }
 
+// A done step whose ask stays open (task 34574d6e): its command goes on
+// (`at` null), or it ended with a result the member has not seen, stamped
+// `at`, and what the line of the agent that asked says of it (null when that
+// agent may not have it).
+export type StepHold =
+  { at: null } | { at: number; result: (agentId: string) => StepResult | null };
+
+// How the command of a done step ended: it warned, or it failed after the
+// change. `output` is its own words, "" when it gave none.
+export interface StepResult {
+  ended: "warned" | "failed";
+  output: string;
+}
+
 // One family's part of each step-ask operation (server/step-asks.ts says
 // what each does). An operation a family leaves out answers as the core's
 // default: no route, no refusal, no target name, no times.
@@ -192,7 +206,10 @@ export interface StepFamily<S extends AskStep> {
     input: CompleteInput,
   ): { ok: true; step: AskStep } | StepFailure;
   isDone(step: S, memberUserId: string, since: number | null): Promise<boolean>;
-  doneLine(step: S, target: string): LogMessage;
+  // Why the ask of a done step stays open, or null. `since` as in isDone.
+  held?(step: S, since: number): StepHold | null;
+  // `result`: a hold's, once the member saw it.
+  doneLine(step: S, target: string, result?: StepResult | null): LogMessage;
   targetName?(step: S): string;
   routeOf?(
     step: S,

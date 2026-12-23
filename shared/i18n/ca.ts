@@ -4750,6 +4750,14 @@ Coses que pots fer per ell:
     "Usuari del sistema activat per a {member}.",
   "systemEntries.stepAsk.memberOsUserOff":
     "Usuari del sistema desactivat per a {member}.",
+  "systemEntries.stepAsk.memberOsUserOnReported":
+    "Usuari del sistema activat per a {member}. L'ordre ha informat: {output}",
+  "systemEntries.stepAsk.memberOsUserOffReported":
+    "Usuari del sistema desactivat per a {member}. L'ordre ha informat: {output}",
+  "systemEntries.stepAsk.memberOsUserOffFailedWith":
+    "Usuari del sistema desactivat per a {member}. Després, l'ordre ha fallat: {output}",
+  "systemEntries.stepAsk.memberOsUserOffFailed":
+    "Usuari del sistema desactivat per a {member}. Després, l'ordre ha fallat.",
   "systemEntries.stepAsk.signInLinkExtended":
     "Enllaç d'inici de sessió de {member} allargat.",
   "systemEntries.stepAsk.memberEmailSet":

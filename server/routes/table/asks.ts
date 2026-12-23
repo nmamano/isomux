@@ -358,13 +358,15 @@ export const ASK_ROUTES: readonly RouteDef[] = [
   // The member the ask is for runs its action step (task e3d1bc63) through
   // the step's own route, as the caller. The click is the authorization.
   // A whatsapp-route step takes the picked chat as the body, a
-  // member-os-user step the box account's password; the other kinds take
-  // none.
+  // member-os-user step the box account's password, or `seen` to close the
+  // ask with no run once the member saw how the command ended; the other
+  // kinds take none.
   defineRoute<WhatsAppRouteStepRun | MemberOsUserStepRun | void, unknown>({
     opId: "asks.runAction",
     audit: {
       owner: "none",
-      reason: "The dispatched route writes the audit row, with the ask id.",
+      reason:
+        "The dispatched route writes the audit row, with the ask id. A seen body dispatches nothing: it only closes the ask, which the ask history records.",
     },
     method: "POST",
     path: "/api/asks/:askId/action",

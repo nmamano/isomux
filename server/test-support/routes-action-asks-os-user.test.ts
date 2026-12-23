@@ -10,6 +10,12 @@
 // - the ask closes when the state reaches the asked one, at each place that
 //   can change it: the member's runner connects (an on), a verb of the root
 //   command ends (an off by hand), and the Run's command ends;
+// - a Run that made the change and then warned, or failed after an off,
+//   leaves the ask open (task 34574d6e) until the owner closes it with the
+//   stamp of the result the card shows; that runs nothing, and only the
+//   member the ask is for can do it. The agent's line then carries the
+//   result, at most 500 characters of it, when the agent has an office
+//   owner's reach;
 // - an agent below Standard opens one through /mcp with its target.
 // The stand-in sudo runs a script of this file in place of the root command,
 // so no case runs the host's installed command (/usr/local/sbin).
@@ -65,6 +71,9 @@ beforeAll(() => {
   setMemberUserAdminDeps({
     support: { ok: true, shape: "installer" },
     takenOsUserNames: async () => [],
+    // A terminal's prepare: a user of the box with a group of its own.
+    lookupUser: () => ({ uid: 70001, gid: 70001, groups: [70001] }),
+    prepare: async () => "stand-in-hash",
   });
 });
 afterEach(async () => {
@@ -117,12 +126,17 @@ async function office() {
     morganName: morgan.username,
     morganId: getUserByName(morgan.username)!.id,
     casey: casey.rawSessionId,
+    caseyId: getUserByName("Casey")!.id,
     miaId: getUserByName("Mia")!.id,
   };
 }
 type Office = Awaited<ReturnType<typeof office>>;
 
-async function spawn(o: Office, name: string): Promise<AgentInfo> {
+async function spawn(
+  o: Office,
+  name: string,
+  manager: "Morgan" | "Casey" = "Morgan",
+): Promise<AgentInfo> {
   const cwd = mkdtempSync(join(tmpdir(), "action-asks-os-user-"));
   folders.push(cwd);
   const agent = await o.srv.agentManager.spawn(
@@ -135,10 +149,10 @@ async function spawn(o: Office, name: string): Promise<AgentInfo> {
     undefined,
     undefined,
     undefined,
-    o.morganName,
+    manager === "Morgan" ? o.morganName : "Casey",
     "claude",
     undefined,
-    o.morganId,
+    manager === "Morgan" ? o.morganId : o.caseyId,
   );
   if (!agent) throw new Error(`spawn failed: ${name}`);
   return agent;
@@ -187,10 +201,13 @@ async function opened(
   o: Office,
   askerId: string,
   step: Record<string, unknown>,
+  // The member the ask is for; the agent's manager when absent.
+  member?: string,
 ): Promise<AskEntry> {
   const res = await asAgent(o, askerId, "POST", `/api/agents/${askerId}/asks`, {
     text: "Please turn this on.",
     step,
+    ...(member === undefined ? {} : { member }),
   });
   expect({ status: res.status, code: codeOf(res) }).toEqual({
     status: 201,
@@ -441,6 +458,222 @@ describe("a member-os-user ask closes", () => {
     expect(sudo.argv()).toContain(
       `${MEMBER_USER_COMMAND_PATH} disable ${o.miaId}`,
     );
+  });
+});
+
+// Task 34574d6e: the change is made, but the owner has not seen what the
+// command said at its end.
+describe("a member-os-user ask whose Run made the change and has more to say", () => {
+  const STILL_RUNS = "some processes of the stand-in are still running";
+  // The stand-in waits for GO, prints each line as the root command does,
+  // and exits.
+  const commandEnds = (lines: string[], code = 0) =>
+    sudo.setCommand(
+      [
+        `while [ ! -e '${GO}' ]; do sleep 0.05; done`,
+        ...lines.map((l) => `printf '%s\\n' 'isomux-member-user: ${l}' >&2`),
+        `exit ${code}`,
+      ].join("\n"),
+    );
+  const disableVerb = (o: Office) =>
+    handleMemberUserAdmin("/admin/member-user/disable", {
+      member: o.miaId,
+      keepFiles: true,
+    });
+
+  // An off ask, applied by Morgan: the command's disable verb made the
+  // change and the command has not ended.
+  async function offInRun(o: Office, asker: AgentInfo, member?: string) {
+    isolated = await isolateMember(o.miaId);
+    const entry = await opened(
+      o,
+      asker.id,
+      { kind: "member-os-user", username: "Mia", on: false },
+      member,
+    );
+    expect(
+      (await apply(o, o.morgan, entry.id, { password: PASSWORD })).status,
+    ).toBe(202);
+    expect((await disableVerb(o)).status).toBe(200);
+    expect((await osUser(o)).state).toBe("off");
+    return entry;
+  }
+  const seen = (o: Office, session: string, askId: string, at: unknown) =>
+    apply(o, session, askId, { seen: at, password: PASSWORD });
+  // The line of the agent's chat for this ask's close.
+  const doneLine = (o: Office, askerId: string, askId: string) =>
+    o.srv.agentManager
+      .getAgentLogs(askerId)
+      .filter(
+        (l) =>
+          (l.metadata as { stepAskDone?: string } | undefined)?.stepAskDone ===
+          askId,
+      )
+      .map((l) => l.content);
+
+  it("stays open through the command and after its warning, takes no other Apply or step, and closes on the stamp of the result only, with the warning in the agent's line", async () => {
+    const o = await office();
+    commandEnds([STILL_RUNS]);
+    const asker = await spawn(o, "Asker");
+    const entry = await offInRun(o, asker);
+    // The verb's own hook ran, and the command goes on.
+    await staysOpen(o, asker.id, entry.id);
+    expect(codeOf(await seen(o, o.morgan, entry.id, 1))).toBe("not_runnable");
+    writeFileSync(GO, "");
+    const attempt = await endedAttempt(o);
+    expect(attempt).toMatchObject({
+      action: "disable",
+      status: "warned",
+      warnings: [STILL_RUNS],
+    });
+    await staysOpen(o, asker.id, entry.id);
+
+    rmSync(join(sudo.dir, "argv"));
+    // A second device's card still has the password field.
+    expect(
+      codeOf(await apply(o, o.morgan, entry.id, { password: PASSWORD })),
+    ).toBe("step_done");
+    // The agent cannot put another step in place of the unseen result.
+    expect(
+      codeOf(
+        await asAgent(
+          o,
+          asker.id,
+          "PATCH",
+          `/api/agents/${asker.id}/asks/${entry.id}`,
+          { step: { kind: "member-os-user", username: "Mia", on: true } },
+        ),
+      ),
+    ).toBe("step_done");
+    expect(codeOf(await seen(o, o.morgan, entry.id, attempt.at - 1))).toBe(
+      "result_changed",
+    );
+    expect(codeOf(await seen(o, o.morgan, entry.id, "yes"))).toBe(
+      "invalid_request",
+    );
+    expect((await seen(o, o.casey, entry.id, attempt.at)).status).toBe(404);
+    const byAgent = await asAgent(
+      o,
+      asker.id,
+      "POST",
+      `/api/asks/${entry.id}/action`,
+      { seen: attempt.at },
+    );
+    expect(byAgent.status).toBeGreaterThanOrEqual(400);
+    expect(await askStatus(o, asker.id, entry.id)).toBe("open");
+    expect(doneLine(o, asker.id, entry.id)).toEqual([]);
+
+    expect((await seen(o, o.morgan, entry.id, attempt.at)).status).toBeLessThan(
+      300,
+    );
+    expect(await askStatus(o, asker.id, entry.id)).toBe("done");
+    const lines = doneLine(o, asker.id, entry.id);
+    expect(lines.length).toBe(1);
+    expect(lines[0]).toContain(STILL_RUNS);
+    // Nothing above started the command again.
+    expect(sudoRan()).toBe(false);
+  });
+
+  it("an off whose command failed after the change stays open the same way, and the agent's line carries the failure", async () => {
+    const o = await office();
+    commandEnds(["cannot lock the account of the stand-in"], 1);
+    const asker = await spawn(o, "Asker");
+    const entry = await offInRun(o, asker);
+    writeFileSync(GO, "");
+    const attempt = await endedAttempt(o);
+    expect(attempt.status).toBe("failed");
+    await staysOpen(o, asker.id, entry.id);
+    await seen(o, o.morgan, entry.id, attempt.at);
+    expect(await askStatus(o, asker.id, entry.id)).toBe("done");
+    expect(doneLine(o, asker.id, entry.id).join()).toContain(
+      "cannot lock the account of the stand-in",
+    );
+  });
+
+  it("an on stays open from the runner's connect to the owner's close", async () => {
+    const o = await office();
+    commandEnds([STILL_RUNS]);
+    const asker = await spawn(o, "Asker");
+    const entry = await opened(o, asker.id, {
+      kind: "member-os-user",
+      username: "Mia",
+      on: true,
+    });
+    await apply(o, o.morgan, entry.id, { password: PASSWORD });
+    isolated = await isolateMember(o.miaId);
+    expect((await osUser(o)).state).toBe("on");
+    await staysOpen(o, asker.id, entry.id);
+    writeFileSync(GO, "");
+    const attempt = await endedAttempt(o);
+    await staysOpen(o, asker.id, entry.id);
+    await seen(o, o.morgan, entry.id, attempt.at);
+    expect(await askStatus(o, asker.id, entry.id)).toBe("done");
+    expect(doneLine(o, asker.id, entry.id).join()).toContain(STILL_RUNS);
+  });
+
+  it("a command in a terminal that ended after prepare does not hold the ask when the runner connects", async () => {
+    const o = await office();
+    const asker = await spawn(o, "Asker");
+    const entry = await opened(o, asker.id, {
+      kind: "member-os-user",
+      username: "Mia",
+      on: true,
+    });
+    const res = await handleMemberUserAdmin("/admin/member-user/prepare", {
+      member: o.miaId,
+      osUser: NEW_USER,
+      uid: 70001,
+    });
+    // The enabling condition: the page reads it as a command that runs.
+    expect([res.status, (await osUser(o)).attempt?.status]).toEqual([
+      200,
+      "running",
+    ]);
+    isolated = await isolateMember(o.miaId);
+    await closedAsDone(o, asker.id, entry.id);
+  });
+
+  it("the agent's line has at most 500 characters of a long result", async () => {
+    const o = await office();
+    const long = Array.from({ length: 6 }, (_, i) => `${i}`.repeat(200));
+    commandEnds(long);
+    const asker = await spawn(o, "Asker");
+    const entry = await offInRun(o, asker);
+    writeFileSync(GO, "");
+    const attempt = await endedAttempt(o);
+    // The owner's card has them all.
+    expect(attempt.warnings).toEqual(long);
+    await seen(o, o.morgan, entry.id, attempt.at);
+    const line = doneLine(o, asker.id, entry.id).join();
+    expect(line).toContain(long[0]);
+    const digits = line.match(/[0-5]/g)?.length ?? 0;
+    expect(digits).toBeGreaterThan(400);
+    expect(digits).toBeLessThanOrEqual(500);
+  });
+
+  // The contrast is the first case: the same warning for Morgan's agent.
+  it("the line of an agent whose manager is no owner is the one of a command that said nothing", async () => {
+    const o = await office();
+    const asker = await spawn(o, "Asker", "Casey");
+    const lines: string[] = [];
+    for (const said of [[], [STILL_RUNS]]) {
+      commandEnds(said);
+      rmSync(GO, { force: true });
+      const entry = await offInRun(o, asker, o.morganName);
+      writeFileSync(GO, "");
+      if (said.length > 0)
+        await seen(o, o.morgan, entry.id, (await endedAttempt(o)).at);
+      else
+        await waitUntil(
+          async () => (await osUser(o)).attempt === undefined,
+          "the run ends",
+        );
+      await closedAsDone(o, asker.id, entry.id);
+      lines.push(...doneLine(o, asker.id, entry.id));
+      isolated?.dispose();
+    }
+    expect(lines.length).toBe(2);
+    expect(lines[1]).toBe(lines[0]);
   });
 });
 

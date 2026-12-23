@@ -21,7 +21,7 @@ import {
   wouldRemovingOwnerStrandOffice,
 } from "./auth.ts";
 import { listApiTokens, liveApiTokenOwner } from "./api-tokens.ts";
-import type { GuardDeps } from "./identity/guards.ts";
+import { hasOfficeOwnerReach, type GuardDeps } from "./identity/guards.ts";
 import { type Identity } from "./identity/index.ts";
 import { withMemberPack } from "./identity/member-pack.ts";
 import {
@@ -53,6 +53,7 @@ import { getUpdateStatus } from "./update-checker.ts";
 import { getMemberEmail } from "./mail/member-emails.ts";
 import type { StorageOps } from "./office-storage-routes.ts";
 import { identityFromSession } from "./identity/session.ts";
+import { getAgentTokenRaw, resolveToken } from "./identity/tokens.ts";
 
 // Runs one office route in process as `identity`, through the executor, so
 // the route's guards, preconditions, events and audit row apply.
@@ -108,6 +109,7 @@ export function officeStepRuns(deps: {
   // Task 4088f164: the member's OS user, the Run's mode and the names.
   memberOsUser: StepRunDeps["memberOsUser"];
   osUserRunMode: StepRunDeps["osUserRunMode"];
+  osUserRunning: StepRunDeps["osUserRunning"];
   osUserNames: StepRunDeps["osUserNames"];
   browser: StepRunDeps["browser"];
 }): StepRunDeps {
@@ -270,6 +272,18 @@ export function officeStepRuns(deps: {
     lastCompress: () => deps.storage.lastCompress(),
     memberOsUser: deps.memberOsUser,
     osUserRunMode: deps.osUserRunMode,
+    osUserRunning: deps.osUserRunning,
+    agentHasOwnerReach: (agentId) => {
+      const raw = getAgentTokenRaw(agentId);
+      const identity = raw ? resolveToken(raw) : null;
+      return (
+        !!identity &&
+        hasOfficeOwnerReach(
+          withMemberPack(identity, getUserById),
+          deps.guardDeps(),
+        )
+      );
+    },
     osUserNames: deps.osUserNames,
     browser: deps.browser,
     // A verdict at the create; the revoke checks again inside the auth mutex.

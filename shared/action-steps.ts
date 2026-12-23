@@ -204,9 +204,12 @@ export interface MemberOsUserStep {
 
 // The body of POST /api/asks/:askId/action for a member-os-user step: the
 // box account's password, where sudo asks for one. It goes only to the run
-// route; nothing keeps it.
+// route; nothing keeps it. `seen` instead (task 34574d6e) runs nothing: the
+// member closes an ask that waits for them to see how the command ended, with
+// the `at` of the attempt the card shows.
 export interface MemberOsUserStepRun {
   password?: string;
+  seen?: number;
 }
 
 export type InstructionsScope = "agent" | "room" | "member";

@@ -210,6 +210,9 @@ export interface AsksDeps {
       callerSessionIdHash?: string,
       pick?: unknown,
     ): StepRun | null;
+    // Closes the ask of a done step whose result the member saw (task
+    // 34574d6e), or why not. Absent in leaf tests: no ask is held.
+    closeSeen?: StepAsks["closeSeen"];
     dispatch(
       identity: Identity,
       route: StepRoute,
@@ -2243,7 +2246,9 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
 
   // The member the ask is for runs its action step (task e3d1bc63): the
   // step's own route, dispatched as the caller, answers. The run does not
-  // close the ask; the change does, through reconcile.
+  // close the ask; the change does, through reconcile. A body with `seen`
+  // runs nothing: it closes an ask that waits for the member to see how the
+  // command ended (task 34574d6e).
   const runAction: RouteHandler = async (ctx) => {
     const id = ctx.params.askId;
     const entry = store.get(id);
@@ -2257,6 +2262,16 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     if (!seen) return notFound();
     if (entry.computer) return computerPrompt();
     const runs = deps.stepRuns;
+    const pick = ctx.body as { seen?: unknown } | null | undefined;
+    if (typeof pick === "object" && pick !== null && "seen" in pick) {
+      const { step } = entry;
+      if (!step || !runs?.closeSeen)
+        return fail(409, "not_runnable", "This ask has no result to close.");
+      const refused = await runs.closeSeen({ ...entry, step }, pick.seen);
+      return refused
+        ? fail(refused.status, refused.code, refused.message)
+        : noContent();
+    }
     const run =
       entry.step && runs
         ? runs.routeOf(

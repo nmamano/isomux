@@ -668,6 +668,7 @@ import {
 } from "./member-user-admin.ts";
 import {
   memberOsUserView,
+  memberUserRunning,
   readMemberUserCandidateNames,
 } from "./member-os-user-view.ts";
 import {
@@ -3723,6 +3724,7 @@ function buildExecutorDeps(
           : null;
       },
       osUserRunMode: () => memberOsUserRun.mode(),
+      osUserRunning: memberUserRunning,
       osUserNames: async (memberId) => {
         const [existing, taken] = await Promise.all([
           readMemberUserCandidateNames(memberId),
@@ -3787,6 +3789,7 @@ function buildExecutorDeps(
       stepRuns: {
         routeOf: (step, memberUserId, callerSessionIdHash, pick) =>
           stepAsks!.routeOf(step, memberUserId, callerSessionIdHash, pick),
+        closeSeen: (entry, seen) => stepAsks!.closeSeen(entry, seen),
         dispatch: (identity, route, opts) =>
           dispatchInProcess(identity, route.method, route.path, route.body, {
             via: "ask",

@@ -4756,6 +4756,14 @@ Cosas que puedes hacer por él:
     "Usuario del sistema activado para {member}.",
   "systemEntries.stepAsk.memberOsUserOff":
     "Usuario del sistema desactivado para {member}.",
+  "systemEntries.stepAsk.memberOsUserOnReported":
+    "Usuario del sistema activado para {member}. El comando informó: {output}",
+  "systemEntries.stepAsk.memberOsUserOffReported":
+    "Usuario del sistema desactivado para {member}. El comando informó: {output}",
+  "systemEntries.stepAsk.memberOsUserOffFailedWith":
+    "Usuario del sistema desactivado para {member}. Después, el comando falló: {output}",
+  "systemEntries.stepAsk.memberOsUserOffFailed":
+    "Usuario del sistema desactivado para {member}. Después, el comando falló.",
   "systemEntries.stepAsk.signInLinkExtended":
     "Enlace de inicio de sesión de {member} ampliado.",
   "systemEntries.stepAsk.memberEmailSet":

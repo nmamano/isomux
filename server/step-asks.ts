@@ -14,7 +14,9 @@
 // One predicate per kind (isStepDone) reads the current state. The create
 // refuses a step that is done (409 step_done), and every hook that may have
 // done one calls reconcile, which closes each open step ask whose predicate
-// holds. A hook says only that something changed.
+// holds. A hook says only that something changed. A family can hold the ask
+// of a done step open (held, task 34574d6e) until the member closes it with
+// closeSeen.
 //
 // Each kind's checks are in its family's module (STEP_FAMILY in
 // server/step-asks-common.ts): step-asks-links.ts, step-asks-members.ts,
@@ -70,6 +72,8 @@ import {
   invalid,
   isObject,
   type StepFamily,
+  type StepHold,
+  type StepResult,
 } from "./step-asks-common.ts";
 import { createLinkSteps } from "./step-asks-links.ts";
 import { createMemberSteps } from "./step-asks-members.ts";
@@ -266,6 +270,13 @@ export interface StepRunDeps {
   // How the office can run the member's root command itself (the GET's run
   // field): null where it cannot.
   osUserRunMode(): Promise<MemberOsUserWire["run"]>;
+  // Whether a Run the office started (the page's or a card's) goes on for the
+  // member. A command in a terminal is not one.
+  osUserRunning(userId: string): boolean;
+  // Whether the agent has an office owner's reach, as the guard of
+  // GET /api/users/:username/os-user asks (memberOsUserOwner). Not the
+  // route's capability: a Standard agent of an owner has the reach.
+  agentHasOwnerReach(agentId: string): boolean;
   // The existing OS users an owner can give the member, and the names a new
   // user of the member cannot take. Each null when it could not be read in
   // full: the create then accepts the name, and the root command checks it
@@ -513,6 +524,13 @@ export function createStepAsks(deps: StepAskDeps) {
     });
   }
 
+  // When the ask opened, or when an edit last replaced its step.
+  const sinceOf = (entry: StepEntry) => entry.stepAt ?? entry.createdAt;
+
+  // Why the ask of a done step stays open, or null.
+  const holdOf = (entry: StepEntry): StepHold | null =>
+    familyOf(entry.step.kind)?.held?.(entry.step, sinceOf(entry)) ?? null;
+
   // Closes one ask whose step is done: the first close settles it, and an
   // ask that went meanwhile (an answer, the agent's delete, another
   // reconcile) is not settled again.
@@ -524,12 +542,20 @@ export function createStepAsks(deps: StepAskDeps) {
       console.error(`[step-asks] ask ${entry.id} could not be closed`);
       return;
     }
+    settle(entry, removed);
+  }
+
+  function settle(
+    entry: StepEntry,
+    removed: AskEntry | null,
+    result?: StepResult | null,
+  ): void {
     const fam = familyOf(entry.step.kind);
     if (!removed || !removed.memberUserId || !fam) return;
     deps.settled(
       entry.agentId,
       entry.id,
-      fam.doneLine(entry.step, targetName(entry.step)),
+      fam.doneLine(entry.step, targetName(entry.step), result),
       removed.memberUserId,
     );
   }
@@ -619,16 +645,45 @@ export function createStepAsks(deps: StepAskDeps) {
     // Whether the step of an open ask is done now.
     isStepDone(entry: StepEntry): Promise<boolean> {
       return entry.memberUserId
-        ? isDone(
-            entry.step,
-            entry.memberUserId,
-            entry.stepAt ?? entry.createdAt,
-          )
+        ? isDone(entry.step, entry.memberUserId, sinceOf(entry))
         : Promise.resolve(false);
     },
 
-    // Closes every open step ask whose step is done. Never throws: a
-    // predicate that fails leaves its ask open.
+    // The member saw the result that holds the ask of a done step open: the
+    // ask closes, or why not. `seen` is the stamp of the result their card
+    // shows. Throws when the store does.
+    async closeSeen(
+      entry: StepEntry,
+      seen: unknown,
+    ): Promise<StepFailure | null> {
+      if (typeof seen !== "number")
+        return invalid("seen is the at of the result the card shows");
+      const done =
+        !!entry.memberUserId &&
+        (await isDone(entry.step, entry.memberUserId, sinceOf(entry)));
+      const hold = done ? holdOf(entry) : null;
+      if (!hold || hold.at === null)
+        return {
+          ok: false,
+          status: 409,
+          code: "not_runnable",
+          message: "this ask has no result to close",
+        };
+      if (hold.at !== seen)
+        return {
+          ok: false,
+          status: 409,
+          code: "result_changed",
+          message: "the result changed: read it again",
+        };
+      // Before the remove: a read that throws leaves the ask open.
+      const result = hold.result(entry.agentId);
+      settle(entry, deps.asks.remove(entry.id, { outcome: "done" }), result);
+      return null;
+    },
+
+    // Closes every open step ask whose step is done and not held. Never
+    // throws: a predicate that fails leaves its ask open.
     async reconcile(): Promise<void> {
       let open: StepEntry[];
       try {
@@ -643,11 +698,8 @@ export function createStepAsks(deps: StepAskDeps) {
           try {
             if (!entry.memberUserId) return;
             if (
-              await isDone(
-                entry.step,
-                entry.memberUserId,
-                entry.stepAt ?? entry.createdAt,
-              )
+              (await isDone(entry.step, entry.memberUserId, sinceOf(entry))) &&
+              !holdOf(entry)
             )
               close(entry);
           } catch {
