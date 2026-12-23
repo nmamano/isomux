@@ -197,6 +197,8 @@ type EvaluationMemo = {
   calls?: WeakMap<ShellWord, string>;
   /** The names the line may define as functions (lineFunctions). */
   functions?: Set<string> | "any";
+  /** The whole command, as the check got it. */
+  command?: string;
 };
 export let memo: EvaluationMemo | null = null;
 

@@ -152,8 +152,10 @@ function checkBashOnce(
     },
   });
   try {
-    if (typeof commandValue === "string")
+    if (typeof commandValue === "string") {
+      memo!.command = commandValue;
       memo!.functions = lineFunctions(commandValue);
+    }
     return checkBashCommand(commandValue, cwd, codexHome, shell);
   } catch (error) {
     // Nested past NESTING_CAP, or past the payload budget: no check sees

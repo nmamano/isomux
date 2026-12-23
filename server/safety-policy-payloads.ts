@@ -48,6 +48,7 @@ import {
   rsyncPayloads,
 } from "./safety-policy-programs.ts";
 import { quotedThroughout } from "./safety-policy-quoting.ts";
+import { callTextNeverRuns, FUNCTION_LINE } from "./safety-policy-call-text.ts";
 import { type XargsOption, xargsRuns } from "./xargs-input.ts";
 import { readerRuns } from "./safety-policy-unlisted.ts";
 import {
@@ -527,10 +528,13 @@ function uncachedLinePayloads(line: string): LinePayloads {
   // lines are its payloads (commandPayloads); here they count only when
   // something else on the line may run them later in another folder: a
   // directory command, eval or source, or another name that expands
-  // (laterRunner). A name is read with the values the line gives it.
+  // (laterRunner). A name is read with the values the line gives it. A call
+  // of a function gives no line when the whole command runs no text it gets
+  // (callTextNeverRuns, task 9767e455).
   let lineValues: string | undefined;
   let setValues: Variables | undefined;
   let later: boolean | undefined;
+  let neverRuns: ReturnType<typeof callTextNeverRuns> | undefined;
   for (const words of withNamesExpanded(stripped, lists))
     for (const call of commandCandidates(words)) {
       const own = call.written !== undefined && lineFunction(call.written);
@@ -547,6 +551,12 @@ function uncachedLinePayloads(line: string): LinePayloads {
       // argument gives no line, and the arguments no joined one.
       const lines = argumentLines(given);
       if (!lines.length) continue;
+      if (
+        own &&
+        line === memo?.command &&
+        (neverRuns ??= callTextNeverRuns(line))(call)
+      )
+        continue;
       const prefix = (lineValues ??= valuePrefix(
         (setValues ??= callVariables(variables)),
       ));
@@ -1710,10 +1720,6 @@ export function commandLines(
     ...payloads.flatMap((p) => commandLines(p, depth + 1, budget)),
   ];
 }
-
-// An argument that holds shell syntax: as a line, it may run more than the
-// one word it is.
-const FUNCTION_LINE = /[\s;&|<>()$`'"\\]/;
 
 /**
  * The lines a command that may run its arguments reads from them (tasks

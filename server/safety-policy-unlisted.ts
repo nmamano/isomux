@@ -84,7 +84,7 @@ export function readOnlyCall(command: EffectiveCommand): boolean {
   return readerRuns(command.name, command.args).length === 0;
 }
 
-function systemFolder(folder: string): boolean {
+export function systemFolder(folder: string): boolean {
   const clean = folder.replace(/\/+$/, "") || "/";
   return SYSTEM_BIN_FOLDERS.includes(clean);
 }
