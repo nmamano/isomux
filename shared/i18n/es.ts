@@ -4925,6 +4925,12 @@ Cosas que puedes hacer por él:
   "systemEntries.usageCap.headsUp":
     "El uso de la oficina está cerca del límite de hoy para los miembros. Los turnos de los miembros se pausan cuando se alcanza.",
   "systemEntries.agentStopped": "El agente se detuvo: {status}.",
+  "systemEntries.processLimit.session":
+    "Isomux detuvo esta sesión porque ejecutaba demasiado a la vez: {processes} procesos con {threads} hilos. La conversación está guardada. Envía un mensaje para continuar.",
+  "systemEntries.processLimit.group":
+    "Isomux detuvo los comandos de esta conversación porque ejecutaban demasiado a la vez: {processes} procesos con {threads} hilos.",
+  "systemEntries.processLimit.server":
+    "Isomux detuvo el servidor de OpenCode que comparten tus agentes porque ejecutaba demasiado a la vez: {processes} procesos con {threads} hilos. La conversación está guardada. Envía un mensaje para continuar.",
   "systemEntries.backendFailure.stoppedDuringTurn":
     "El backend del agente se detuvo durante el turno. La conversación está guardada y se puede retomar.",
   "systemEntries.backendFailure.sigterm":

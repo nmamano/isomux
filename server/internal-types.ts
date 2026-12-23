@@ -324,6 +324,8 @@ export interface ManagedAgent {
   // can tell the arm it sent from a later one; consumed on the same
   // never-before-send rule, and dropped at a conversation boundary.
   stopNotice: StopNoticeArm | null;
+  // When the process guard last stopped this agent's session.
+  processesStoppedAt?: number;
   // Set while a settings restart waits to be explained on the next turn, else
   // null (server/settings-notice.ts). A later edit replaces it with a merged
   // object, so runAgentTurn can tell the arm it sent from a later one; consumed

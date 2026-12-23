@@ -32,7 +32,8 @@
 import type { OfficeAuth, OfficeCodexTokens } from "../../office-login-sync.ts";
 import { resolve } from "path";
 import { errMessage } from "../../../shared/errors.ts";
-import type { AgentChild } from "../../agent-host.ts";
+import { markedEnv, type AgentChild } from "../../agent-host.ts";
+import { isolatedSpawnOptions } from "../../process-isolation-state.ts";
 import { runAtServerStop, serverStopping } from "../../server-stop.ts";
 import { hostForEnv } from "../../member-hosts.ts";
 import { vendorReach } from "../vendor-reach.ts";
@@ -155,6 +156,8 @@ export const JSONRPC_INTERNAL_ERROR = -32603;
 
 export interface JsonRpcLiteClientOptions {
   cwd?: string;
+  // Whose chat hears of a stop by the process guard (agent-host.ts markedEnv).
+  owner?: string;
   env?: { [key: string]: string | undefined };
   // Override the spawn binary for tests. Defaults to spawning the bundled
   // @openai/codex launcher under process.execPath (Bun). Tests can point
@@ -387,9 +390,9 @@ export class JsonRpcLiteClient {
       // the stop hook above (stopAllCodexClients).
       child = this.child = host.spawnChild([bin, ...spawnArgs], {
         cwd: this.opts.cwd,
-        env: effectiveEnv,
+        env: markedEnv(effectiveEnv, this.opts.owner),
         stderr: "pipe",
-        ...(opts.isolate ? { isolate: true } : {}),
+        ...(opts.isolate ? isolatedSpawnOptions() : {}),
       });
       this.onRunner = host.kind === "runner";
       liveClients.add(this);

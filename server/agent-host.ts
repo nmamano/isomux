@@ -8,6 +8,7 @@ import type { SessionFilesPrepare } from "./engine-session-store.ts";
 import type { CostStateRead } from "./agent-runner/frames.ts";
 import type { ClaudeKeyStep } from "./backends/claude/engine-env.ts";
 import { spawn } from "child_process";
+import { createHash } from "crypto";
 import { EventEmitter } from "events";
 import { constants, existsSync } from "fs";
 import {
@@ -21,13 +22,14 @@ import {
   stat,
   writeFile,
 } from "fs/promises";
-import { homedir, userInfo } from "os";
+import { constants as osConstants, homedir, userInfo } from "os";
 import { Readable, Writable } from "stream";
 import { officeEnginePaths } from "./engine-binaries.ts";
 import { writeFileAtomic } from "./agent-runner/atomic-write.ts";
 import { AGENT_ROOT } from "./split/roots.ts";
+import { STATE_ROOT } from "./config.ts";
 import {
-  isolatedArgv,
+  isolatedSpawnArgv,
   ISOLATION_SETUP_FAILED,
   signalIsolated,
   readIsolationStatus,
@@ -38,6 +40,12 @@ import {
   type IsomuxDiffRequest,
   type IsomuxDiffRunResult,
 } from "./isomux-diff.ts";
+import {
+  withProcessMarker,
+  type ProcessMarker,
+  type ProcessStop,
+} from "./process-guard.ts";
+import { createGuardHost } from "./process-guard-host.ts";
 import { registerTestStateProbe } from "./test-state-probes.ts";
 
 // The env tag (internal-docs/member-os-user-design.md, slice 1a). An env
@@ -154,6 +162,10 @@ export interface SpawnChildOptions {
   // Run argv in its own PID namespace (server/process-isolation.ts). The
   // caller decides; the host only applies it.
   isolate?: boolean;
+  // With isolate: the kernel limit of the session's tasks (taskCap).
+  processCap?: number;
+  // The isolation probe: a failed setup starts no other probe.
+  probe?: boolean;
   // A runner host runs it (prepareResume, server/engine-session-store.ts)
   // as its user before it spawns argv. The local host never gets one: its
   // caller runs the step in process.
@@ -177,6 +189,10 @@ export interface RunOptions {
   env?: Record<string, string | undefined>;
   // "ignore" drops the output; stdout and stderr are then "".
   output?: "pipe" | "ignore";
+  // As SpawnChildOptions. For the isolation probe: a failed setup rejects, and
+  // tells no one else.
+  isolate?: boolean;
+  processCap?: number;
 }
 
 export interface RunResult {
@@ -262,6 +278,10 @@ export interface AgentHost {
   // Run argv to its end and collect its output.
   run(argv: string[], options?: RunOptions): Promise<RunResult>;
   readonly fs: AgentFs;
+  // Sessions of this host that its process guard stopped (process-guard.ts),
+  // until the returned function is called. A runner that predates the guard
+  // reports none.
+  watchProcessStops(listener: (stop: ProcessStop) => void): () => void;
   isomuxDiff(req: IsomuxDiffRequest): Promise<IsomuxDiffRunResult>;
   // A fixed entry (server/agent-runner/entries) as the agent user; its result
   // is agent-space data. Only the runner host has entries. `timeoutMs`
@@ -298,6 +318,77 @@ export interface AgentHost {
   openCodeHelperArgv(): string[];
 }
 
+// This office's part of a process marker (process-guard.ts): the same after a
+// restart, and another one for each other office of the same user.
+const OFFICE_MARKER = createHash("sha256")
+  .update(STATE_ROOT)
+  .digest("hex")
+  .slice(0, 16);
+
+// The environment of a child, with the marker that the process guard knows it
+// by. `owner`: the agent or the run whose chat a stop goes to.
+export function markedEnv<T extends Record<string, string | undefined>>(
+  env: T,
+  owner: string | null = null,
+  kind: ProcessMarker["kind"] = "session",
+): T {
+  return withProcessMarker(env, { office: OFFICE_MARKER, kind, owner });
+}
+
+// The guard of the children that this process starts. Boot starts it.
+const localGuard = createGuardHost();
+
+export function startLocalProcessGuard(
+  options: Pick<
+    NonNullable<Parameters<typeof localGuard.start>[0]>,
+    "onTable" | "beforeTick"
+  >,
+): () => void {
+  return localGuard.start({ ...options, office: OFFICE_MARKER });
+}
+
+// The exit status of a child as a shell gives it.
+export function exitStatus(code: number | null, signal: string | null): number {
+  if (code !== null) return code;
+  const number = signal
+    ? (osConstants.signals as Record<string, number>)[signal]
+    : undefined;
+  return number ? 128 + number : 1;
+}
+
+// A child's output and exit status, for `run`. A failed start rejects; one
+// that wrote to stderr first (bwrap) has that text in its message.
+export function collectRun(
+  child: AgentChild,
+  output: "pipe" | "ignore" = "pipe",
+): Promise<RunResult> {
+  const keep = output === "pipe";
+  const out: Buffer[] = [];
+  const err: Buffer[] = [];
+  child.stdout.on("data", (chunk: Buffer) => {
+    if (keep) out.push(chunk);
+  });
+  child.stderr?.on("data", (chunk: Buffer) => err.push(chunk));
+  const text = (chunks: Buffer[]) => Buffer.concat(chunks).toString("utf8");
+  return new Promise((resolve, reject) => {
+    let failed = false;
+    child.once("error", (error: Error) => {
+      failed = true;
+      const said = text(err).trim();
+      if (said) error.message = `${error.message}: ${said}`;
+      reject(error);
+    });
+    child.once("close", (code: number | null, signal: string | null) => {
+      if (failed || child.pid === undefined) return;
+      resolve({
+        exitCode: exitStatus(code, signal),
+        stdout: text(out),
+        stderr: text(err),
+      });
+    });
+  });
+}
+
 // A member's agent space, in their home (AgentHost.agentRoot).
 export const MEMBER_AGENT_DIR = ".isomux-agent";
 
@@ -307,15 +398,17 @@ function spawnLocalChild(
 ): AgentChild {
   const refusal = memberEnvRefusal(undefined, options.env);
   if (refusal) return failedAgentChild(refusal);
-  if (options.isolate) return spawnIsolatedLocalChild(argv, options);
+  const env = markedEnv(options.env ?? process.env);
+  if (options.isolate) return spawnIsolatedLocalChild(argv, options, env);
   // detached: the child leads its own process group, so signalGroup reaches
   // its descendants too.
   const child = spawn(argv[0], argv.slice(1), {
     cwd: options.cwd,
-    env: options.env ?? process.env,
+    env,
     stdio: ["pipe", "pipe", options.stderr ?? "pipe"],
     detached: true,
   });
+  localGuard.watch(child, env, { isolated: false });
   return Object.assign(child, {
     signalGroup(signal: NodeJS.Signals) {
       if (child.pid === undefined) return;
@@ -347,15 +440,20 @@ export function notifyIsolationSetupFailure(): void {
 function spawnIsolatedLocalChild(
   argv: string[],
   options: SpawnChildOptions,
+  env: Record<string, string | undefined>,
 ): AgentChild {
-  const env = options.env ?? process.env;
-  const wrapped = isolatedArgv(argv, { dieWithParent: true, statusFd: 3 });
+  const { processCap } = options;
+  const wrapped = isolatedSpawnArgv(argv, {
+    ...{ dieWithParent: true, statusFd: 3 },
+    ...{ env, processCap },
+  });
   const child = spawn(wrapped[0], wrapped.slice(1), {
     cwd: options.cwd,
     env,
     stdio: ["pipe", "pipe", options.stderr ?? "pipe", "pipe"],
     detached: true,
   });
+  localGuard.watch(child, env, { isolated: true, cap: processCap });
   const status = readIsolationStatus(child.stdio[3] as Readable | null);
   // "exit" waits for "close", and an exit with no signal also for the end of
   // the status.
@@ -377,7 +475,7 @@ function spawnIsolatedLocalChild(
       // outer bwrap, so the stream ends.
       void status.then((text) => {
         if (statusHasExitCode(text)) return finish(code, signal);
-        notifyIsolationSetupFailure();
+        if (!options.probe) notifyIsolationSetupFailure();
         emit(
           "error",
           Object.assign(
@@ -419,6 +517,14 @@ async function runLocal(
   const refusal = memberEnvRefusal(undefined, options.env);
   if (refusal) throw refusal;
   const output = options.output ?? "pipe";
+  if (options.isolate)
+    return collectRun(
+      spawnLocalChild(argv, {
+        ...{ cwd: options.cwd, env: options.env },
+        ...{ isolate: true, processCap: options.processCap, probe: true },
+      }),
+      output,
+    );
   const proc = Bun.spawn(argv, {
     cwd: options.cwd,
     env: options.env ?? process.env,
@@ -506,6 +612,7 @@ export const localAgentHost: AgentHost = {
   spawnChild: spawnLocalChild,
   run: runLocal,
   fs: localAgentFs,
+  watchProcessStops: (listener) => localGuard.listen(listener),
   runEntry: () =>
     Promise.reject(new Error("fixed entries run only in the agent runner")),
   isomuxDiff: async (req) => {

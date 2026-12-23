@@ -8,19 +8,23 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "fs";
+import { createServer, type Server } from "net";
 import { tmpdir } from "os";
 import { join } from "path";
 import {
   localAgentHost,
+  markedEnv,
   setIsolationSetupFailureListener,
   type AgentChild,
   type AgentHost,
 } from "./agent-host.ts";
 import { RunnerAgentHost } from "./agent-runner/client.ts";
 import { startRunner } from "./agent-runner/runner.ts";
+import { PROCESS_MARKER_ENV } from "./process-guard.ts";
 import {
   ISOLATION_SETUP_FAILED,
   isolatedArgv,
@@ -250,6 +254,83 @@ while [ ! -e ${dir}/own.ready ]; do sleep 0.01; done`,
       await done;
       expect(existsSync(ran)).toBe(false);
       expect(events).toContain(`error:${ISOLATION_SETUP_FAILED}`);
+    });
+
+    // The kernel limit (processCap) and the hidden systemd socket, as the
+    // command sees them. The user manager's folder is private to its user, so
+    // each host looks for the socket itself.
+    it("gives the command its task limit, hides the user manager's socket, and stays pid 2", async () => {
+      const listeners: Server[] = [];
+      const listen = async (path: string) => {
+        const server = createServer();
+        listeners.push(server);
+        await new Promise<void>((resolve) => server.listen(path, resolve));
+      };
+      mkdirSync(join(dir, "systemd"));
+      await listen(join(dir, "systemd", "private"));
+      await listen(join(dir, "bus"));
+      const look = [
+        "bash",
+        "-c",
+        'echo "$$ $(ulimit -Su) $(ulimit -Hu)"; for s in systemd/private bus; do [ -S "$XDG_RUNTIME_DIR/$s" ] && echo "$s"; done; true',
+      ];
+      const env = { ...process.env, XDG_RUNTIME_DIR: dir };
+      try {
+        // The control: outside, both are there.
+        expect((await host.run(look, { env })).stdout).toContain(
+          "systemd/private\nbus\n",
+        );
+        const capped = await stdoutOf(
+          host.spawnChild(look, { env, isolate: true, processCap: 2_048 }),
+        );
+        expect(capped).toBe("2 2048 2048\nbus\n");
+        // run takes the same options (the probe uses them).
+        const ran = await host.run(look, {
+          env,
+          isolate: true,
+          processCap: 3_072,
+        });
+        expect(ran.stdout).toBe("2 3072 3072\nbus\n");
+      } finally {
+        for (const server of listeners) server.close();
+      }
+    });
+
+    // The guard finds the sessions on a shared OpenCode server by it: their
+    // processes run in a namespace that no host spawned as a session's.
+    it("lets the office read the marker of a process in the namespace", async () => {
+      const env = markedEnv({ ...process.env }, "agent-a");
+      const child = host.spawnChild([slowCleanup("marked")], {
+        isolate: true,
+        env,
+      });
+      const { done } = record(child);
+      await ready(child);
+      const inside = `${marker}-marked-bg`;
+      expect(await waitFor(() => pidsWith(inside).length === 1)).toBe(true);
+      const environ = readFileSync(
+        `/proc/${pidsWith(inside)[0]}/environ`,
+        "utf8",
+      ).split("\0");
+      // A boolean: a failure must not print an environment.
+      expect(
+        environ.includes(`${PROCESS_MARKER_ENV}=${env[PROCESS_MARKER_ENV]}`),
+      ).toBe(true);
+      child.kill("SIGKILL");
+      await done;
+    });
+
+    it("starts a session whose hard limit is already below the cap", async () => {
+      const child = host.spawnChild(["bash", "-c", "ulimit -Hu"], {
+        isolate: true,
+        // Far above any machine's own hard limit.
+        processCap: 2 ** 31,
+      });
+      const { events, done } = record(child);
+      const out = await stdoutOf(child);
+      await done;
+      expect(events).toContain("exit:0:null");
+      expect(Number(out)).toBeLessThan(2 ** 31);
     });
 
     it("reports the command's own failing exit as an exit, not a setup error", async () => {

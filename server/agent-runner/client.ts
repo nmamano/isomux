@@ -4,7 +4,6 @@
 
 import { EventEmitter } from "events";
 import { Socket } from "net";
-import { constants as osConstants } from "os";
 import { Readable, Writable } from "stream";
 import type {
   AgentChild,
@@ -17,8 +16,11 @@ import type {
 } from "../agent-host.ts";
 import {
   checkedFileStat,
+  collectRun,
+  exitStatus,
   failedAgentChild,
   fileTooBig,
+  markedEnv,
   MEMBER_AGENT_DIR,
   memberEnvRefusal,
   tagMemberEnv,
@@ -33,6 +35,7 @@ import {
   memberRuntimePaths,
   type MemberRuntimePaths,
 } from "../member-runtime.ts";
+import { checkedProcessStop, type ProcessStop } from "../process-guard.ts";
 import { RUNTIME_HASH_PATTERN } from "../member-share-check.ts";
 import { AGENT_ROOT } from "../split/roots.ts";
 import { join } from "path";
@@ -60,14 +63,6 @@ const ENTRY_TIMEOUT_MS = 60_000;
 // The longest wait for one fs call. A 256 MiB readText over the local socket
 // takes seconds; a 20 MB readBytes well under one.
 export const FS_TIMEOUT_MS = 60_000;
-
-function exitStatus(code: number | null, signal: string | null): number {
-  if (code !== null) return code;
-  const number = signal
-    ? (osConstants.signals as Record<string, number>)[signal]
-    : undefined;
-  return number ? 128 + number : 1;
-}
 
 // Where a runner listens. A member's runner (server/member-hosts.ts) also
 // names the uid that must listen there: each connection reads it from our
@@ -369,7 +364,8 @@ export class RunnerChild extends EventEmitter implements AgentChild {
     socketPath: RunnerTarget,
     argv: string[],
     env: Record<string, string | undefined>,
-    options: SpawnChildOptions,
+    private readonly options: SpawnChildOptions,
+    onProcessStop: (stop: unknown) => void = () => {},
   ) {
     super();
     let stream: RunnerStream | undefined;
@@ -390,6 +386,7 @@ export class RunnerChild extends EventEmitter implements AgentChild {
         fullEnv: definedEnv(env),
         stderr: options.stderr ?? "pipe",
         ...(options.isolate ? { isolate: true } : {}),
+        ...(options.processCap ? { processCap: options.processCap } : {}),
         ...(options.prepare ? { prepare: options.prepare } : {}),
         ...(options.costState ? { costState: options.costState } : {}),
         ...(options.claudeKeys ? { claudeKeys: options.claudeKeys } : {}),
@@ -423,6 +420,8 @@ export class RunnerChild extends EventEmitter implements AgentChild {
             }
             this.emit("spawn");
           } else if (message.type === "exit") {
+            // Before "exit": who hears of the end knows why.
+            if (message.processStop) onProcessStop(message.processStop);
             this.exitCode = message.code;
             this.signalCode = message.signal as NodeJS.Signals | null;
           } else if (message.type === "error" && !stopped)
@@ -462,7 +461,7 @@ export class RunnerChild extends EventEmitter implements AgentChild {
     this.exited = true;
     this.stdout.push(null);
     this.stderr?.push(null);
-    if (startError?.code === ISOLATION_SETUP_FAILED)
+    if (startError?.code === ISOLATION_SETUP_FAILED && !this.options.probe)
       notifyIsolationSetupFailure();
     if (this.pid === undefined || startError !== null) {
       // The start failed (or the runner was unreachable, or an isolated
@@ -980,9 +979,98 @@ const DIFF_KINDS = new Set([
   "bad_dir",
 ]);
 
+// How long after its end the guard connection opens again: at first, and at
+// most while the runner does not answer.
+const GUARD_RETRY_MS = 1_000;
+const GUARD_RETRY_MAX_MS = 30_000;
+// A stop comes from the guard connection and from the exit frame, in any
+// order: the ids of the last ones that went out.
+const SEEN_STOPS = 200;
+
+// The stops of a runner's process guard, each once, to who watches.
+class RunnerProcessStops {
+  private readonly listeners = new Set<(stop: ProcessStop) => void>();
+  private readonly seen = new Set<string>();
+  private stream: RunnerStream | null = null;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private retryMs = GUARD_RETRY_MS;
+  // The runner predates the guard.
+  private unsupported = false;
+
+  constructor(private readonly target: RunnerTarget) {}
+
+  watch(listener: (stop: ProcessStop) => void): () => void {
+    this.listeners.add(listener);
+    if (!this.stream && !this.timer) this.open();
+    return () => {
+      this.listeners.delete(listener);
+      if (this.listeners.size > 0) return;
+      if (this.timer) clearTimeout(this.timer);
+      this.timer = null;
+      this.stream?.close();
+    };
+  }
+
+  // A runner's frame is member data: checked here.
+  deliver(value: unknown): void {
+    const stop = checkedProcessStop(value);
+    if (!stop || this.listeners.size === 0 || this.seen.has(stop.stopId))
+      return;
+    this.seen.add(stop.stopId);
+    if (this.seen.size > SEEN_STOPS)
+      this.seen.delete(this.seen.values().next().value!);
+    for (const listener of [...this.listeners]) {
+      try {
+        listener(stop);
+      } catch (error) {
+        console.error("[process-guard] a stop could not be told:", error);
+      }
+    }
+  }
+
+  private open(): void {
+    if (this.unsupported) return;
+    const openedAt = performance.now();
+    const stream = new RunnerStream(
+      this.target,
+      { op: "guard" },
+      {
+        control: (message) => {
+          if (message.type === "process-stop") this.deliver(message.stop);
+          else if (message.type === "error" && message.code === "bad_request")
+            this.unsupported = true;
+        },
+        stdout: () => {},
+        stderr: () => {},
+        close: () => {
+          this.stream = null;
+          if (this.unsupported)
+            console.warn(
+              "[process-guard] this agent runner has no process guard",
+            );
+          if (this.unsupported || this.listeners.size === 0) return;
+          // It answered for a while: the next one is a new start.
+          if (performance.now() - openedAt > GUARD_RETRY_MAX_MS)
+            this.retryMs = GUARD_RETRY_MS;
+          this.timer = setTimeout(() => {
+            this.timer = null;
+            this.open();
+          }, this.retryMs);
+          this.timer.unref?.();
+          this.retryMs = Math.min(2 * this.retryMs, GUARD_RETRY_MAX_MS);
+        },
+      },
+    );
+    // The office does not stay up for it.
+    stream.socket.unref();
+    this.stream = stream;
+  }
+}
+
 export class RunnerAgentHost implements AgentHost {
   readonly kind = "runner" as const;
   readonly fs: AgentFs;
+  private readonly processStops: RunnerProcessStops;
 
   readonly claudeBin: AgentHost["claudeBin"];
   readonly codexLauncher: AgentHost["codexLauncher"];
@@ -1002,6 +1090,7 @@ export class RunnerAgentHost implements AgentHost {
     runtime?: MemberRuntimePaths,
   ) {
     this.fs = runnerAgentFs(socketPath);
+    this.processStops = new RunnerProcessStops(socketPath);
     const engines = runtime
       ? {
           claudeBin: () => runtime.claudeBin,
@@ -1134,35 +1223,25 @@ export class RunnerAgentHost implements AgentHost {
     return new RunnerChild(
       this.socketPath,
       argv,
-      options.env ?? this.info.env,
+      markedEnv(options.env ?? this.info.env),
       options,
+      (stop) => this.processStops.deliver(stop),
     );
   }
 
   run(argv: string[], options: RunOptions = {}): Promise<RunResult> {
-    const keep = (options.output ?? "pipe") === "pipe";
-    const child = this.spawnChild(argv, {
-      cwd: options.cwd,
-      env: options.env,
-      stderr: keep ? "pipe" : "ignore",
-    });
-    const out: Buffer[] = [];
-    const err: Buffer[] = [];
-    child.stdout.on("data", (chunk: Buffer) => {
-      if (keep) out.push(chunk);
-    });
-    child.stderr?.on("data", (chunk: Buffer) => err.push(chunk));
-    return new Promise((resolve, reject) => {
-      child.once("error", reject);
-      child.once("close", (code: number | null, signal: string | null) => {
-        if (child.pid === undefined) return;
-        resolve({
-          exitCode: exitStatus(code, signal),
-          stdout: Buffer.concat(out).toString("utf8"),
-          stderr: Buffer.concat(err).toString("utf8"),
-        });
-      });
-    });
+    const { output = "pipe", isolate, processCap, cwd, env } = options;
+    return collectRun(
+      this.spawnChild(argv, {
+        ...{ cwd, env, stderr: output === "pipe" ? "pipe" : "ignore" },
+        ...(isolate ? { isolate, processCap, probe: true } : {}),
+      }),
+      output,
+    );
+  }
+
+  watchProcessStops(listener: (stop: ProcessStop) => void): () => void {
+    return this.processStops.watch(listener);
   }
 
   async isomuxDiff(req: IsomuxDiffRequest): Promise<IsomuxDiffRunResult> {

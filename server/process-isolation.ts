@@ -7,7 +7,7 @@
 // The probe runs through the host that spawns (the agent runner in split
 // mode), so it tests the same user and the same bwrap as the agents.
 
-import { readdirSync, readFileSync } from "fs";
+import { existsSync, readdirSync, readFileSync } from "fs";
 import type { Readable } from "stream";
 import type { RunOptions, RunResult } from "./agent-host.ts";
 import type { ProcessIsolationReason } from "../shared/types.ts";
@@ -17,7 +17,8 @@ export type { ProcessIsolationReason };
 // What the probe found on this host. turned_off is the owner's switch, never a
 // probe result.
 export type ProcessIsolationProbe =
-  | { available: true }
+  // taskLimit: a session can have its own kernel limit of tasks. Absent: no.
+  | { available: true; taskLimit?: boolean }
   | {
       available: false;
       reason: Exclude<ProcessIsolationReason, "turned_off">;
@@ -56,7 +57,8 @@ export const APPARMOR_CANARY = "/usr/local/lib/isomux/apparmor-canary";
 // profile's own transition, so there it would always keep the label. Any
 // failed step leaves isolation off, with bwrap's own message as the detail.
 const APPARMOR_LABEL = "/proc/self/attr/apparmor/current";
-const PROBE_SCRIPT = `echo "self=$$"; echo "pids=$(ls -d /proc/[0-9]* | wc -l)"; systemctl --user show --property=Version >/dev/null 2>&1; echo "systemctl=$?"; echo "apparmor=$(cat ${APPARMOR_LABEL} 2>/dev/null)"; echo "canary=$(${APPARMOR_CANARY} 2>/dev/null)"`;
+const USER_NAMESPACE = "readlink /proc/self/ns/user";
+const PROBE_SCRIPT = `echo "self=$$"; echo "pids=$(ls -d /proc/[0-9]* | wc -l)"; systemctl --user show --property=Version >/dev/null 2>&1; echo "systemctl=$?"; echo "apparmor=$(cat ${APPARMOR_LABEL} 2>/dev/null)"; echo "canary=$(${APPARMOR_CANARY} 2>/dev/null)"; echo "uid=$(id -u)"; echo "kernel=$(uname -r)"; echo "userns=$(${USER_NAMESPACE})"; prlimit --nproc=2048:2048 true 2>/dev/null; echo "prlimit=$?"`;
 // bwrap's init is pid 1 and the command pid 2; a few processes at most.
 const MAX_PROBE_PIDS = 5;
 
@@ -71,10 +73,10 @@ export async function probeProcessIsolation(
     };
   let result: RunResult;
   try {
-    result = await deps.run(
-      isolatedArgv(["sh", "-c", PROBE_SCRIPT], { dieWithParent: true }),
-      { env: deps.env },
-    );
+    result = await deps.run(["sh", "-c", PROBE_SCRIPT], {
+      env: deps.env,
+      isolate: true,
+    });
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "ENOENT")
@@ -83,7 +85,11 @@ export async function probeProcessIsolation(
         reason: "no_bwrap",
         detail: "bwrap is not installed",
       };
-    return { available: false, reason: "denied", detail: String(error) };
+    const { message } = error as Error;
+    return {
+      ...{ available: false, reason: "denied" },
+      detail: message || String(error),
+    };
   }
   const detail = (text: string) => ({
     available: false as const,
@@ -130,7 +136,34 @@ export async function probeProcessIsolation(
     return detail(
       "systemctl --user works outside the namespace but not inside it",
     );
-  return { available: true };
+  return (await countsTasksPerSession(result.stdout, deps))
+    ? { available: true, taskLimit: true }
+    : { available: true };
+}
+
+// Can a session have a task limit of its own? Linux counts a user's tasks per
+// user namespace from 5.14; before that, and where bwrap makes no user
+// namespace, one session at its limit would stop every other one. Root has no
+// limit.
+async function countsTasksPerSession(
+  output: string,
+  deps: ProcessIsolationProbeDeps,
+): Promise<boolean> {
+  const value = (key: string) =>
+    new RegExp(`^${key}=(.*)$`, "m").exec(output)?.[1].trim() ?? "";
+  const [major, minor] = value("kernel").split(".").map(Number);
+  if (!(major > 5 || (major === 5 && minor >= 14))) return false;
+  const inside = value("userns");
+  if (value("uid") === "0" || value("prlimit") !== "0" || !inside) return false;
+  try {
+    const outside = await deps.run(USER_NAMESPACE.split(" "), {
+      env: deps.env,
+    });
+    const own = outside.stdout.trim();
+    return outside.exitCode === 0 && own !== "" && own !== inside;
+  } catch {
+    return false;
+  }
 }
 
 // An AppArmor label that confines: not empty (no AppArmor), not unconfined,
@@ -187,19 +220,80 @@ export interface IsolatedArgvOptions {
   // The fd bwrap writes its JSON status to. An {"exit-code": n} line comes
   // only when the command ran and exited; a failed setup writes none.
   statusFd?: number;
+  // Hide this path inside (hiddenSystemdSocket).
+  hidePath?: string | null;
+  // The most tasks (threads count) of the namespace, or null for no limit.
+  // Linux counts them per user namespace, so only this session meets it.
+  taskCap?: number | null;
 }
 
-// The whole filesystem as it is and a new PID namespace with its own /proc;
-// nothing else changes.
+// The user manager's private socket, when the session bus is there too. In a
+// PID namespace the kernel gives systemctl no pid for the manager on that
+// socket, and systemctl stops with "No data available"; with the socket hidden
+// it uses the session bus. Asked by the side that spawns: the folder is
+// private to its user.
+export function hiddenSystemdSocket(
+  env: Record<string, string | undefined>,
+  exists: (path: string) => boolean,
+): string | null {
+  const folder = env.XDG_RUNTIME_DIR;
+  if (!folder) return null;
+  const socket = `${folder}/systemd/private`;
+  return exists(socket) && exists(`${folder}/bus`) ? socket : null;
+}
+
+// The cap to set, or null: none was asked, or the process has a lower hard
+// limit already, which the session inherits (prlimit could not raise it, and
+// the session would not start).
+export function effectiveTaskCap(
+  cap: number | null,
+  hardLimit: number | null,
+): number | null {
+  return cap !== null && hardLimit !== null && hardLimit < cap ? null : cap;
+}
+
+// This process's own hard limit of tasks, which its children inherit: null
+// for none, 0 when it cannot be read.
+function hardTaskLimit(): number | null {
+  try {
+    const limits = readFileSync("/proc/self/limits", "utf8");
+    const hard = /^Max processes\s+\S+\s+(\S+)/m.exec(limits)?.[1];
+    return hard === "unlimited" ? null : Number(hard) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+// isolatedArgv as this process, which spawns it, finds its host.
+export function isolatedSpawnArgv(
+  argv: string[],
+  options: Omit<IsolatedArgvOptions, "hidePath" | "taskCap"> & {
+    env: Record<string, string | undefined>;
+    processCap?: number;
+  },
+): string[] {
+  const { env, processCap, ...rest } = options;
+  return isolatedArgv(argv, {
+    ...rest,
+    hidePath: hiddenSystemdSocket(env, existsSync),
+    taskCap: effectiveTaskCap(processCap ?? null, hardTaskLimit()),
+  });
+}
+
+// The whole filesystem as it is, but for hidePath, and a new PID namespace
+// with its own /proc; nothing else changes. prlimit sets the cap inside, where
+// it counts for this namespace alone, and then becomes the command.
 export function isolatedArgv(
   argv: string[],
   options: IsolatedArgvOptions,
 ): string[] {
+  const { hidePath, taskCap } = options;
   return [
     "bwrap",
     "--dev-bind",
     "/",
     "/",
+    ...(hidePath ? ["--dev-bind", "/dev/null", hidePath] : []),
     "--unshare-pid",
     "--proc",
     "/proc",
@@ -208,6 +302,7 @@ export function isolatedArgv(
       ? []
       : ["--json-status-fd", String(options.statusFd)]),
     "--",
+    ...(taskCap ? ["prlimit", `--nproc=${taskCap}:${taskCap}`, "--"] : []),
     ...argv,
   ];
 }

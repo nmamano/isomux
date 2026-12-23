@@ -189,6 +189,10 @@ export function cronjobRunStreamId(runId: string): string {
   return `cronrun-${runId}`;
 }
 
+export function runIdOfStream(streamId: string): string | null {
+  return streamId.startsWith("cronrun-") ? streamId.slice(8) : null;
+}
+
 // A clock time names its zone when it has one (task 2f7ee072).
 export function humanizeSchedule(s: Schedule): string {
   const pad = (n: number) => n.toString().padStart(2, "0");

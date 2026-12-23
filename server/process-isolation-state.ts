@@ -9,7 +9,9 @@ import {
   CODEX_DEFAULT_SANDBOX,
   type AgentBackendType,
 } from "../shared/types.ts";
+import { availableParallelism } from "os";
 import { officeAgentHost } from "./agent-host.ts";
+import { sessionTaskCap, sharedTaskCap } from "./process-guard.ts";
 import {
   probeProcessIsolation,
   processIsolationStatus,
@@ -85,6 +87,21 @@ export function reportIsolationSetupFailure(): Promise<ProcessIsolationStatus> {
     reprobe = null;
   });
   return reprobe;
+}
+
+// The spawn options of a wrapped session: with the kernel's own limit of its
+// tasks, where the probe found that a session can have one. `shared`: a server
+// of several sessions.
+export function isolatedSpawnOptions(shared = false): {
+  isolate: true;
+  processCap?: number;
+} {
+  if (!probe?.available || !probe.taskLimit) return { isolate: true };
+  const cores = availableParallelism();
+  return {
+    isolate: true,
+    processCap: shared ? sharedTaskCap(cores) : sessionTaskCap(cores),
+  };
 }
 
 // The form a session starting now runs in, or null when it is not wrapped:

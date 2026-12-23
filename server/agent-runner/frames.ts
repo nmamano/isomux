@@ -5,6 +5,7 @@
 // frame is a JSON request.
 
 import type { SessionFilesPrepare } from "../engine-session-store.ts";
+import type { ProcessStop } from "../process-guard.ts";
 import type { ClaudeKeyStep } from "../backends/claude/engine-env.ts";
 
 export const FRAME_JSON = 1;
@@ -98,6 +99,8 @@ export type RunnerRequest =
       stderr?: "pipe" | "ignore";
       // Wrap argv in its own PID namespace (server/process-isolation.ts).
       isolate?: boolean;
+      // With isolate: the kernel limit of the session's tasks.
+      processCap?: number;
       // Run before argv starts (prepareResume, server/engine-session-store.ts).
       prepare?: SessionFilesPrepare;
       // A Claude resume: after the prepare, the runner reads the cost the CLI
@@ -112,6 +115,9 @@ export type RunnerRequest =
   | { op: "entry"; name: string; input: unknown; stream?: boolean }
   | ({ op: "fs" } & FsRequest)
   | { op: "info" }
+  // Stays open: a "process-stop" for each session the runner's guard stops
+  // (server/process-guard.ts), the ones it still holds first.
+  | { op: "guard" }
   // Close the listener and exit 0 (a member runner: its unit starts the new
   // bundle). Answered with "exiting" before the listener closes.
   | { op: "exit" };
@@ -164,7 +170,14 @@ export type RunnerControl =
   // restoredCostUSD: only when the spawn had costState; null when the
   // transcript could not be read.
   | { type: "spawned"; pid: number; restoredCostUSD?: number | null }
-  | { type: "exit"; code: number | null; signal: string | null }
+  // processStop: the guard ended it. The same stop also goes to "guard".
+  | {
+      type: "exit";
+      code: number | null;
+      signal: string | null;
+      processStop?: ProcessStop;
+    }
+  | { type: "process-stop"; stop: ProcessStop }
   // stat: the fields of AgentFileStat (server/agent-host.ts).
   | { type: "fs"; value?: boolean; stat?: unknown }
   // This many stdin bytes are in the child's pipe.

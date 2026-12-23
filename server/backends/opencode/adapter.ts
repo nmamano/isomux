@@ -50,6 +50,7 @@ import {
 import {
   OPENCODE_CRON_AGENT,
   OPENCODE_INTERACTIVE_BYPASS_AGENT,
+  openCodeSessionStarted,
   openCodeSupervisorForEnvironment,
   reloadOpenCodeServer,
   updateOpenCodeSupervisorSettings,
@@ -84,6 +85,7 @@ import { openCodeProfilePaths } from "./profile-paths.ts";
 import type { AgentMcpServer } from "../../mcp-servers.ts";
 import type { OpenCodeLimitedSession } from "./transport.ts";
 import { AGENT_ROOT } from "../../split/roots.ts";
+import { markedEnv } from "../../agent-host.ts";
 import { hostForEnv, isMemberEnv } from "../../member-hosts.ts";
 import { openCodeEmptyCwdRoot } from "../empty-folder.ts";
 
@@ -225,6 +227,7 @@ class OpenCodeServerSession implements BackendSession {
   private ended = false;
   private readonly transport: OpenCodeTransport;
   private readonly agentId: string;
+  private readonly leaveServer: () => void;
   private readonly delivery: AttachmentDelivery | undefined;
   private latestContextBreakdown: OpenCodeContextBreakdown | null = null;
 
@@ -244,6 +247,13 @@ class OpenCodeServerSession implements BackendSession {
     this.agentId = opts.agentId;
     this.delivery = setup.delivery;
     const startEnv = opts.env && { ...opts.env };
+    // One marker for the whole conversation, over the server's own
+    // (server/process-guard.ts).
+    const marker = markedEnv({}, opts.agentId);
+    this.leaveServer = openCodeSessionStarted(
+      supervisor.guardKey,
+      opts.agentId,
+    );
     this.transport = new OpenCodeTransport({
       cwd: setup.cwd,
       model,
@@ -263,7 +273,10 @@ class OpenCodeServerSession implements BackendSession {
       prepare: setup.prepare,
       // 1010dd4b: this conversation's shell commands get the member's env
       // as it was when the conversation started, as for Claude and Codex.
-      toolEnvironment: () => supervisor.toolEnvironment(startEnv),
+      toolEnvironment: async () => ({
+        ...(await supervisor.toolEnvironment(startEnv)),
+        ...marker,
+      }),
       contractShapeSink,
       safeErrorSink,
       streamSilenceSink: logOpenCodeStreamSilence,
@@ -393,6 +406,7 @@ class OpenCodeServerSession implements BackendSession {
   close(): void {
     if (this.ended) return;
     this.ended = true;
+    this.leaveServer();
     this.transport.close();
     const wake = this.wake;
     this.wake = null;

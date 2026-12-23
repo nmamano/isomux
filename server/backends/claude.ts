@@ -77,6 +77,8 @@ import {
 export interface SdkSessionOptions {
   // The CLI runs in its own PID namespace (withAgentSpawn).
   isolate?: boolean;
+  // The agent or run whose session it is (withAgentSpawn).
+  owner?: string;
   // A resume through a runner host: the step the runner runs before it
   // starts the CLI (withAgentSpawn, server/engine-session-store.ts).
   prepare?: SessionFilesPrepare;
@@ -425,6 +427,7 @@ export interface SdkClient {
 export function sessionOptsToV1(
   {
     isolate: _isolate,
+    owner: _owner,
     prepare: _prepare,
     costState: _costState,
     onRestoredCost: _onRestoredCost,
@@ -892,7 +895,10 @@ export const realV1SdkClient: SdkClient = {
       prompt: input.iterable,
       options: withAgentSpawn(
         { ...sessionOptsToV1(opts), abortController },
-        { isolate: opts.isolate, claudeKeys: opts.claudeKeys },
+        {
+          ...{ session: { owner: opts.owner }, isolate: opts.isolate },
+          claudeKeys: opts.claudeKeys,
+        },
       ),
     });
     return wrapV1Query(q, input, abortController, registerMcpServers(q, mcp));
@@ -905,7 +911,7 @@ export const realV1SdkClient: SdkClient = {
       options: withAgentSpawn(
         { ...sessionOptsToV1(opts, sessionId), abortController },
         {
-          isolate: opts.isolate,
+          ...{ session: { owner: opts.owner }, isolate: opts.isolate },
           prepare: opts.prepare,
           costState: opts.costState,
           onRestoredCost: opts.onRestoredCost,
@@ -918,7 +924,9 @@ export const realV1SdkClient: SdkClient = {
   async oneShotPrompt({ prompt, isolate, ...opts }) {
     const q = query({
       prompt,
-      options: withAgentSpawn(oneShotQueryOptions(opts), { isolate }),
+      options: withAgentSpawn(oneShotQueryOptions(opts), {
+        ...{ session: {}, isolate },
+      }),
     });
     let result: SDKResultMessage | null = null;
     for await (const msg of q) {
@@ -1695,6 +1703,7 @@ function buildSdkOpts(
     sdkOpts.additionalDirectories = [opts.skillFolder];
   }
   sdkOpts.env = claudeLaunchEnv(env, isomuxLabel);
+  sdkOpts.owner = opts.agentId;
   // The agent's commands get a variable key the engine leaves out back
   // through this file (engine-env.ts).
   sdkOpts.claudeKeys = claudeSessionKeyStep(

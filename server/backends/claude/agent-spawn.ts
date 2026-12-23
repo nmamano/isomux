@@ -1,15 +1,16 @@
 // Claude Code as the agent user (internal-docs/os-user-split-design.md,
 // section 2.1). In split mode every SDK query starts the CLI through the agent
 // host, with the agent host's environment when the caller gave none (the SDK
-// would copy the server's process.env). In single-user mode a query starts
-// the CLI through the host only when it runs in its own PID namespace
-// (server/process-isolation.ts); otherwise the SDK spawns the CLI itself.
+// would copy the server's process.env). In single-user mode a session starts
+// the CLI through the host on Linux, for its process guard, and wherever it
+// runs in its own PID namespace (server/process-isolation.ts); otherwise the
+// SDK spawns the CLI itself.
 import type {
   Options,
   SpawnedProcess,
   SpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { AgentHost } from "../../agent-host.ts";
+import { markedEnv, type AgentHost } from "../../agent-host.ts";
 import type { SessionFilesPrepare } from "../../engine-session-store.ts";
 import type { CostStateRead } from "../../agent-runner/frames.ts";
 import {
@@ -22,6 +23,7 @@ import {
 } from "./engine-env.ts";
 import { randomUUID } from "node:crypto";
 import { hostForEnv } from "../../member-hosts.ts";
+import { isolatedSpawnOptions } from "../../process-isolation-state.ts";
 
 export function spawnClaudeThroughHost(
   host: AgentHost,
@@ -45,7 +47,7 @@ export function spawnClaudeThroughHost(
     cwd,
     env,
     stderr: "ignore",
-    ...(isolate ? { isolate: true } : {}),
+    ...(isolate ? isolatedSpawnOptions() : {}),
     ...(prepare && host.kind === "runner" ? { prepare } : {}),
     ...(restoredCost && host.kind === "runner" ? restoredCost : {}),
     ...(claudeKeys && host.kind === "runner" ? { claudeKeys } : {}),
@@ -109,12 +111,17 @@ export function withAgentSpawn(
   options: Options,
   {
     isolate = false,
+    session,
     prepare,
     costState,
     onRestoredCost,
     claudeKeys = {},
   }: {
     isolate?: boolean;
+    // An agent session or a one-shot, not a helper: on Linux it starts
+    // through the host, isolated or not, where the process guard knows it
+    // (server/process-guard.ts). `owner`: whose chat hears of a stop.
+    session?: { owner?: string };
     prepare?: SessionFilesPrepare;
     costState?: CostStateRead;
     onRestoredCost?: (restoredCostUSD: number | null) => void;
@@ -137,7 +144,7 @@ export function withAgentSpawn(
     );
     return withOneShotKeyFile(
       withAgentSpawn(options, {
-        isolate,
+        ...{ isolate, session },
         prepare,
         costState,
         onRestoredCost,
@@ -159,8 +166,10 @@ export function withAgentSpawn(
   // The host's own env never carries a provider key: only the store sets
   // the private name (env-loader.ts).
   const given = options.env ?? withoutProviderKey(host.baseEnv());
-  const env = runner ? given : applyClaudeKeyMove(given, claudeKeys);
-  if (!runner && !isolate) return { ...options, env };
+  const moved = runner ? given : applyClaudeKeyMove(given, claudeKeys);
+  const guarded = session !== undefined && process.platform === "linux";
+  const env = guarded ? markedEnv(moved, session.owner) : moved;
+  if (!runner && !isolate && !guarded) return { ...options, env };
   return {
     ...options,
     // The host's own CLI: a member host runs the member runtime's copy.

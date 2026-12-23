@@ -16,6 +16,7 @@ import {
   openCodeModelUnavailableFailure,
 } from "./transport.ts";
 import { STATE_ROOT } from "../../config.ts";
+import { parseProcessMarker, PROCESS_MARKER_ENV } from "../../process-guard.ts";
 import { AGENT_ROOT } from "../../split/roots.ts";
 import {
   fakeOpenCode,
@@ -925,7 +926,25 @@ describe("OpenCode pinned transport", () => {
     // 1010dd4b: each conversation's shell commands get the tool environment
     // of the env it started with, from the supervisor.
     // MUTANT: one environment per server, or the member's env as it is.
-    expect(bySession("PUT", /\/environment$/)).toEqual([
+    // Each also names its own session to the process guard.
+    const environments = bySession("PUT", /\/environment$/).map(
+      ([session, body]) => {
+        const { [PROCESS_MARKER_ENV]: marker, ...variables } = (
+          body as { variables: Record<string, string> }
+        ).variables;
+        return { sent: [session, { variables }], marker };
+      },
+    );
+    const markers = environments.map(({ marker }) => marker);
+    expect(new Set(markers).size).toBe(4);
+    expect(markers.map((marker) => parseProcessMarker(marker))).toEqual(
+      markers.map(() => ({
+        office: expect.any(String),
+        kind: "session",
+        owner: opts.agentId,
+      })),
+    );
+    expect(environments.map((e) => e.sent)).toEqual([
       [
         "session-1",
         { variables: fakeToolEnvironment({ MEMBER_VARIABLE: "first" }) },

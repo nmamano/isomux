@@ -4788,6 +4788,12 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "systemEntries.usageCap.headsUp":
     "Office usage is close to today's member limit. Member turns pause when it is reached.",
   "systemEntries.agentStopped": "Agent stopped: {status}.",
+  "systemEntries.processLimit.session":
+    "Isomux stopped this session because it ran too much at once: {processes} processes with {threads} threads. The conversation is saved. Send a message to continue.",
+  "systemEntries.processLimit.group":
+    "Isomux stopped the commands of this conversation because they ran too much at once: {processes} processes with {threads} threads.",
+  "systemEntries.processLimit.server":
+    "Isomux stopped the OpenCode server that your agents share because it ran too much at once: {processes} processes with {threads} threads. The conversation is saved. Send a message to continue.",
   "systemEntries.backendFailure.stoppedDuringTurn":
     "The agent backend stopped during the turn. The conversation is saved and can be resumed.",
   "systemEntries.backendFailure.sigterm":

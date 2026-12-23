@@ -25,6 +25,10 @@ Everything below is one script, [`deploy/install.sh`](https://github.com/nmamano
 
 On Linux, each agent session runs in its own process namespace, so an agent sees only its own processes and cannot read the environment of other agents. A member's OpenCode agents share one namespace. Inside it, sudo, setuid programs and nested sandboxes (such as Chrome's own sandbox or rootless podman) do not work. To turn it off, an office owner clears **Isolate agent processes** in Office Settings. It is off on macOS, and where the host does not let bubblewrap make a namespace, such as Docker's default security profile. On Ubuntu with bubblewrap's AppArmor profile, that profile would block network access for browsers such as Chrome. The installer adds AppArmor rules that keep those browsers out of it. On your own hardware, run `sudo bash deploy/bwrap-apparmor.sh` once from your checkout; until then, it is off. Every process that a session starts stops when the session ends, also a detached one. To keep work running after an agent's session or a schedule run, start it as a transient service with `systemd-run --user --unit=<name> --same-dir --collect -E PATH <command>`: it runs outside the namespace and sees every process of the OS user, as without isolation. This is not a security boundary: an agent can still act as another agent. See the [isolation model](isolation-model.md).
 
+## Process limit
+
+On Linux, Isomux stops an agent session that runs 1,000 processes at once, or about 1,800 threads (more on a server with over 16 cores), so that a runaway command does not freeze the office. The agent's chat says so, and the other agents go on. Work outside the session (`systemd-run --user`, Docker, ssh), apps and terminals are not counted.
+
 ## Root access
 
 Agents run as the `isomux` account, so anything that account can do, an agent can do. If that account can log in as root, it can turn off every guardrail Isomux puts in front of it.

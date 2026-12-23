@@ -101,7 +101,12 @@ import { setProcessName } from "./process-name.ts";
 import { armStopReap } from "./stop-reap.ts";
 import { restartOfficeProcess, runAtServerStop } from "./server-stop.ts";
 import { normalizeBunRunPath } from "./bun-run-path.ts";
-import { startAgentOomStamping } from "./oom-stamp.ts";
+import { agentOomStampSweep } from "./oom-stamp.ts";
+import { watchProcessStops } from "./process-stop-watch.ts";
+import { processStopOwners } from "./process-stop-text.ts";
+import { dropOwnProcessMarker, type ProcessStop } from "./process-guard.ts";
+import { sessionsOnOpenCodeServer } from "./backends/opencode/supervisor.ts";
+import { runIdOfStream } from "../shared/types/cronjobs.ts";
 import {
   becomeCodexHookWriter,
   prepareCodexSafetyHookArtifact,
@@ -292,6 +297,7 @@ import {
   officeAgentHost,
   setOfficeAgentHost,
   setIsolationSetupFailureListener,
+  startLocalProcessGuard,
 } from "./agent-host.ts";
 import {
   processIsolationNow,
@@ -2740,6 +2746,20 @@ function migrateOwnersToRuleBasedAccess(): void {
 
 let stopMemberUnitsRestore: (() => void) | null = null;
 let stopMemberOsUserAsks: (() => void) | null = null;
+// A line in the chat of each agent or run whose processes the process guard
+// stopped (process-guard.ts, which logs every stop itself).
+function tellProcessStop(stop: ProcessStop, member: string | undefined): void {
+  for (const owner of processStopOwners(stop, sessionsOnOpenCodeServer)) {
+    const runId = runIdOfStream(owner);
+    const told = runId
+      ? cronjobManager.processesStopped(runId, stop, member)
+      : agentManager.processesStopped(owner, stop, member);
+    if (!told)
+      console.log(`[process-guard] no chat for the stop of ${stop.marker}`);
+  }
+}
+
+let stopProcessStopWatch: (() => void) | null = null;
 
 // sessionHasFullRoomAccess / roomAllowedForSession only read session.userId,
 // so a minimal { userId } stands in for the full SessionLookup. The cast is
@@ -7455,6 +7475,8 @@ export async function startServer(
     // of the root command, may be the change a member-os-user ask waits for.
     stopMemberOsUserAsks?.();
     stopMemberOsUserAsks = onMemberConnected(() => stepsChanged());
+    stopProcessStopWatch?.();
+    stopProcessStopWatch = watchProcessStops(tellProcessStop);
     setMemberUserVerbEnded(stepsChanged);
   });
   // A member renamed before renames reached the hooks (task 3278f29c): each
@@ -7575,6 +7597,7 @@ function lockExportBaseDir(): string | null {
 }
 
 export async function runOfficeMain(): Promise<void> {
+  dropOwnProcessMarker();
   // CLI sub-command fast-path. `bun run server/isomux-office.ts owner-login
   // --name X` dynamic-imports the CLI, which prints the root recovery command,
   // and exits before the heavy boot below. Inside this function rather than at
@@ -7669,7 +7692,15 @@ export async function runOfficeMain(): Promise<void> {
   // Here for the same reason as the sweeps below - main process only, never
   // inherited by the in-process test harness - and it stamps whatever is
   // already running, so it can start before the server does.
-  bootStep("startAgentOomStamping", startAgentOomStamping);
+  // The process guard reads the process table for both; it stops an agent
+  // session with far more processes than any normal work
+  // (server/process-guard.ts).
+  bootStep("startLocalProcessGuard", () =>
+    startLocalProcessGuard({
+      onTable: agentOomStampSweep(),
+      beforeTick: () => noteLoopActivity("timer", "process-guard"),
+    }),
+  );
   // Split mode (task 01f5038c): agents run as a second OS user through the
   // agent runner. A failed check stops the start; there is no fallback.
   const split = await bootStep("startSplitMode", () =>

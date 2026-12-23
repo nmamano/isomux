@@ -285,6 +285,7 @@ export function createNotReadyHost(userId: string, reason: string): AgentHost {
       message: notReadyError(reason).message,
     }),
     runEntry: reject,
+    watchProcessStops: () => () => {},
     claudeBin: () => NOT_READY_PATH,
     codexLauncher: () => NOT_READY_PATH,
     openCodeBin: () => NOT_READY_PATH,

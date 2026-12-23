@@ -6,11 +6,18 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "fs";
-import { tmpdir } from "os";
+import { release, tmpdir } from "os";
 import { basename, join } from "path";
-import { localAgentHost, type RunOptions } from "./agent-host.ts";
+import {
+  localAgentHost,
+  type RunOptions,
+  type RunResult,
+} from "./agent-host.ts";
 import {
   APPARMOR_CANARY,
+  effectiveTaskCap,
+  hiddenSystemdSocket,
+  ISOLATION_SETUP_FAILED,
   isolatedArgv,
   probeProcessIsolation,
   processIsolationStatus,
@@ -40,6 +47,30 @@ function script(name: string, body: string): string {
   return path;
 }
 
+// A run with isolate as the host does it: the argv in bwrap, and a rejection
+// when bwrap itself fails. `run` gets the wrapped argv.
+async function runWrapped(
+  argv: string[],
+  options: RunOptions | undefined,
+  run: (argv: string[], options?: RunOptions) => Promise<RunResult>,
+): Promise<RunResult> {
+  if (!options?.isolate) return run(argv, options);
+  const { isolate: _isolate, processCap, ...rest } = options;
+  const result = await run(
+    isolatedArgv(argv, {
+      dieWithParent: true,
+      hidePath: hiddenSystemdSocket(rest.env ?? process.env, existsSync),
+      taskCap: processCap ?? null,
+    }),
+    rest,
+  );
+  if (result.exitCode !== 0 && result.stderr.startsWith("bwrap:"))
+    throw Object.assign(new Error(result.stderr.trim()), {
+      code: ISOLATION_SETUP_FAILED,
+    });
+  return result;
+}
+
 // The local host's run, with every run of bwrap sent to `bwrap` instead (a
 // script, or a path that does not exist). Records the argv of each run.
 function hostWithBwrap(bwrap: string) {
@@ -49,12 +80,13 @@ function hostWithBwrap(bwrap: string) {
     deps: {
       platform: "linux" as NodeJS.Platform,
       env: process.env,
-      run(argv: string[], options?: RunOptions) {
-        runs.push(argv);
-        const swapped =
-          basename(argv[0]) === "bwrap" ? [bwrap, ...argv.slice(1)] : argv;
-        return localAgentHost.run(swapped, options);
-      },
+      run: (given: string[], givenOptions?: RunOptions) =>
+        runWrapped(given, givenOptions, (argv, options) => {
+          runs.push(argv);
+          const swapped =
+            basename(argv[0]) === "bwrap" ? [bwrap, ...argv.slice(1)] : argv;
+          return localAgentHost.run(swapped, options);
+        }),
     },
   };
 }
@@ -89,6 +121,64 @@ describe("process isolation probe", () => {
   it("does not take a bwrap that exits 0 and shows nothing as available", async () => {
     const { deps } = hostWithBwrap(script("bwrap", "exit 0"));
     expect((await probeProcessIsolation(deps)).available).toBe(false);
+  });
+
+  // Linux counts tasks per user namespace from 5.14, and only there can a
+  // session have a limit of its own.
+  it.skipIf(!pidNamespaces)(
+    "finds that a session can have its own task limit where the kernel counts per namespace",
+    async () => {
+      const probe = await probeProcessIsolation({
+        platform: "linux",
+        env: process.env,
+        run: (argv, options) => localAgentHost.run(argv, options),
+      });
+      if (!probe.available) {
+        expect(probe.reason).toBe("apparmor");
+        return;
+      }
+      const [major, minor] = release().split(".").map(Number);
+      expect(probe.taskLimit === true).toBe(
+        major > 5 || (major === 5 && minor >= 14),
+      );
+    },
+  );
+
+  // Isolation itself stays on: only the kernel limit is not a session's own.
+  it.each([
+    ["the first kernel that counts per user namespace", {}, true],
+    ["a later kernel", { kernel: "6.8.0-155-generic" }, true],
+    ["an older 5.x kernel", { kernel: "5.4.0-200-generic" }, false],
+    ["the last kernel before it", { kernel: "5.13.0" }, false],
+    ["an older major with a high minor", { kernel: "4.18.0-553.el8" }, false],
+    ["root, which has no limit", { uid: "0" }, false],
+    ["no prlimit", { prlimit: "127" }, false],
+    ["no user namespace", { userns: "user:[1]" }, false],
+    ["a namespace that cannot be read", { userns: "" }, false],
+    ["one outside that cannot be read", { outside: "" }, false],
+  ])("finds a task limit per session on %s: %p", async (_name, seen, limit) => {
+    const { outside, ...inside } = {
+      ...{ self: "2", pids: "3", systemctl: "0", apparmor: "", canary: "" },
+      ...{ uid: "1000", kernel: "5.14.0", userns: "user:[2]", prlimit: "0" },
+      outside: "user:[1]",
+      ...seen,
+    };
+    const probe = await probeProcessIsolation({
+      platform: "linux",
+      env: {},
+      run: async (_argv, options) => ({
+        exitCode: options?.isolate || outside ? 0 : 1,
+        stdout: options?.isolate
+          ? Object.entries(inside)
+              .map(([key, value]) => `${key}=${value}\n`)
+              .join("")
+          : `${outside}\n`,
+        stderr: "",
+      }),
+    });
+    expect(probe).toEqual(
+      limit ? { available: true, taskLimit: true } : { available: true },
+    );
   });
 
   // The same real bwrap with its PID namespace taken out: the command runs and
@@ -184,18 +274,19 @@ exit \${PIPESTATUS[0]}`,
       deps: {
         platform: "linux" as NodeJS.Platform,
         env: process.env,
-        run(argv: string[], options?: RunOptions) {
-          runs.push(argv);
-          const wrapped = basename(argv[0]) === "bwrap";
-          const label = wrapped ? insidePath : outsidePath;
-          const swapped = argv.map((arg) =>
-            arg
-              .replaceAll(LABEL_PATH, label)
-              .replaceAll(APPARMOR_CANARY, canaryPath),
-          );
-          if (wrapped) swapped[0] = bwrap;
-          return localAgentHost.run(swapped, options);
-        },
+        run: (given: string[], givenOptions?: RunOptions) =>
+          runWrapped(given, givenOptions, (argv, options) => {
+            runs.push(argv);
+            const wrapped = basename(argv[0]) === "bwrap";
+            const label = wrapped ? insidePath : outsidePath;
+            const swapped = argv.map((arg) =>
+              arg
+                .replaceAll(LABEL_PATH, label)
+                .replaceAll(APPARMOR_CANARY, canaryPath),
+            );
+            if (wrapped) swapped[0] = bwrap;
+            return localAgentHost.run(swapped, options);
+          }),
       },
     };
   }
@@ -379,5 +470,38 @@ describe.skipIf(!pidNamespaces)("isolated argv and the parent's death", () => {
   it("ends the inner tree with the outer bwrap only for a session", async () => {
     expect(await innerSurvivesOuterKill(true)).toBe(false);
     expect(await innerSurvivesOuterKill(false)).toBe(true);
+  });
+});
+
+describe("the user manager's socket to hide", () => {
+  const folder = "/run/user/7";
+  const socket = `${folder}/systemd/private`;
+  const bus = `${folder}/bus`;
+  it.each([
+    ["both sockets", folder, [socket, bus], socket],
+    ["no session bus to use instead", folder, [socket], null],
+    ["no user manager", folder, [bus], null],
+    ["no runtime folder in the environment", undefined, [socket, bus], null],
+    ["an empty runtime folder", "", ["/systemd/private", "/bus"], null],
+  ])("with %s", (_name, runtimeDir, there, hidden) => {
+    expect(
+      hiddenSystemdSocket({ XDG_RUNTIME_DIR: runtimeDir }, (path) =>
+        there.includes(path),
+      ),
+    ).toBe(hidden);
+  });
+});
+
+describe("the task cap of a session", () => {
+  it.each([
+    [2_048, 95_973, 2_048],
+    [2_048, 2_048, 2_048],
+    // No hard limit.
+    [2_048, null, 2_048],
+    // prlimit cannot raise a hard limit; the session keeps the lower one.
+    [2_048, 1_024, null],
+    [null, 95_973, null],
+  ])("cap %p at hard limit %p is %p", (cap, hardLimit, expected) => {
+    expect(effectiveTaskCap(cap, hardLimit)).toBe(expected);
   });
 });

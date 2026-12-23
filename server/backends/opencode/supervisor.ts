@@ -6,6 +6,7 @@ import {
   officeAgentHost,
   tagMemberEnv,
   type AgentHost,
+  markedEnv,
 } from "../../agent-host.ts";
 import { hostFor, hostForEnv } from "../../member-hosts.ts";
 import { ADMIN_SOCKET_PATH, STATE_ROOT } from "../../config.ts";
@@ -24,11 +25,16 @@ import {
   openCodeToolEnvironment,
   openCodeUserConfigDir,
 } from "./config-layers.ts";
-import { OPENCODE_ISOLATE_ENV, openCodeAuthHeader } from "./server-startup.ts";
+import {
+  OPENCODE_ISOLATE_ENV,
+  OPENCODE_TASK_CAP_ENV,
+  openCodeAuthHeader,
+} from "./server-startup.ts";
 import { ISOLATION_SETUP_FAILED } from "../../process-isolation.ts";
 import {
   processIsolationNow,
   reportIsolationSetupFailure,
+  isolatedSpawnOptions,
 } from "../../process-isolation-state.ts";
 import type { AgentAccess } from "../../../shared/agent-access.ts";
 import {
@@ -313,6 +319,30 @@ type ServerPhase =
       done: Promise<void>;
     };
 
+// The agents and runs with a session on each server, by the server's guardKey:
+// who hears when the process guard stops it.
+const sessionsOnServers = new Set<{ server: string; owner: string }>();
+
+// Returns the function that ends the entry.
+export function openCodeSessionStarted(
+  server: string,
+  owner: string,
+): () => void {
+  const entry = { server, owner };
+  sessionsOnServers.add(entry);
+  return () => sessionsOnServers.delete(entry);
+}
+
+export function sessionsOnOpenCodeServer(server: string): string[] {
+  return [
+    ...new Set(
+      [...sessionsOnServers]
+        .filter((entry) => entry.server === server)
+        .map((entry) => entry.owner),
+    ),
+  ];
+}
+
 export class OpenCodeSupervisor {
   private readonly use: ServerUse = { leases: 0, turns: 0, holds: 0 };
   private server: ServerPhase = { phase: "none" };
@@ -365,9 +395,16 @@ export class OpenCodeSupervisor {
     OpenCodeSupervisorOptions["ensureServerSink"]
   >;
 
+  // The server's name in its process marker.
+  readonly guardKey: string;
+
   constructor(options: OpenCodeSupervisorOptions = {}) {
     this.profileDir =
       options.profileDir ?? join(AGENT_ROOT, "opencode", "profiles", "default");
+    this.guardKey = createHash("sha256")
+      .update(this.profileDir)
+      .digest("hex")
+      .slice(0, 16);
     this.recordPath = join(this.profileDir, "server.lock");
     // Resolved on first use, not here: the default supervisor is built at
     // import time, and a host without OpenCode must still boot the office.
@@ -924,7 +961,13 @@ export class OpenCodeSupervisor {
     });
     await host.fs.chmod(configPath, 0o600);
     const password = randomBytes(32).toString("base64url");
-    const launchEnv = this.serverLaunchEnv(this.launchEnv);
+    // The server and what it starts carry a marker of their own; each
+    // session's shells carry their session's (adapter.ts).
+    const launchEnv = markedEnv(
+      this.serverLaunchEnv(this.launchEnv),
+      this.guardKey,
+      "server",
+    );
     const cwd = this.serverCwd;
     const { stdout, stderr, exitCode } = await host.run(this.helperCommand(), {
       cwd,
@@ -961,6 +1004,9 @@ export class OpenCodeSupervisor {
           isolate,
         ),
         [OPENCODE_ISOLATE_ENV]: isolate ? "1" : undefined,
+        [OPENCODE_TASK_CAP_ENV]: isolate
+          ? isolatedSpawnOptions(true).processCap?.toString()
+          : undefined,
         OPENCODE_CONFIG_REVISION: this.configRevision,
         OPENCODE_SERVER_UNRESPONSIVE_PID:
           replaceMarked && this.unresponsive

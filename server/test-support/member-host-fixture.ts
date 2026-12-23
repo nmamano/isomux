@@ -32,6 +32,7 @@ import {
   recordMemberOsUser,
   reloadMemberOsUsers,
 } from "../member-os-users.ts";
+import type { ProcessStop } from "../process-guard.ts";
 import { memberRuntimePaths, memberSharePath } from "../member-runtime.ts";
 
 // The runtime hash the recording member runner reports and the fixture's
@@ -61,6 +62,8 @@ export interface RecordingHost {
   calls: HostCall[];
   // Process calls only: spawnPipe, spawnChild, run, runEntry, isomuxDiff.
   processCalls(): HostCall[];
+  // Reports a stop of the process guard to who watches this host.
+  tellStop(stop: ProcessStop): void;
 }
 
 const PROCESS_OPS = new Set([
@@ -87,6 +90,7 @@ function recording(
     ? memberRuntimePaths(shape.runtimeDir)
     : null;
   const calls: HostCall[] = [];
+  const stopListeners = new Set<(stop: ProcessStop) => void>();
   const record = (
     op: string,
     argv: string[],
@@ -153,6 +157,10 @@ function recording(
       return { exitCode: 1, stdout: "", stderr: "recording host" };
     },
     fs: localAgentFs,
+    watchProcessStops: (listener: (stop: ProcessStop) => void) => {
+      stopListeners.add(listener);
+      return () => stopListeners.delete(listener);
+    },
     isomuxDiff: async (req: { agentCwd: string; dir?: string }) => {
       record("isomuxDiff", [req.dir ?? req.agentCwd]);
       return { kind: "clean", cwd: req.dir ?? req.agentCwd } as never;
@@ -166,6 +174,7 @@ function recording(
     host,
     calls,
     processCalls: () => calls.filter((c) => PROCESS_OPS.has(c.op)),
+    tellStop: (stop) => stopListeners.forEach((listener) => listener(stop)),
   };
 }
 

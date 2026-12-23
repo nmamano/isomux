@@ -12,6 +12,8 @@ import type { BackendSession } from "./backends/types.ts";
 
 // A session turn that holds its run (a first turn, a follow-up or an edit).
 export interface SessionRun {
+  // The process guard stopped the run's processes (process-guard.ts).
+  processesStopped?: { at: number; line: LogText };
   kind: "session";
   jobId: string;
   runId: string;

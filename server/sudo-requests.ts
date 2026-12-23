@@ -574,7 +574,7 @@ export function createSudoRequests(deps: SudoRequestDeps) {
           status: 409,
           code: "no_password_needed",
           message:
-            "sudo runs without a password here: run the command yourself",
+            "sudo runs without a password here: run the command yourself (in a session with its own process namespace: systemd-run --user --wait --pipe --same-dir sudo <command>)",
         };
       return guarded((): SudoRequestResult<{ requestId: string }> => {
         const tooMany: SudoRequestFailure = {

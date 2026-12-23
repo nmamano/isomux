@@ -23,7 +23,7 @@ import {
   readProcessStartTicks,
 } from "./process-identity.ts";
 import {
-  isolatedArgv,
+  isolatedSpawnArgv,
   ISOLATION_SETUP_FAILED,
   signalIsolated,
   statusHasExitCode,
@@ -44,6 +44,7 @@ import { buildOpenCodeSafetyPlugin } from "./safety-plugin-build.ts";
 import { openCodeSafetyPluginDir } from "./safety-plugin-tool.ts";
 import {
   OPENCODE_ISOLATE_ENV,
+  OPENCODE_TASK_CAP_ENV,
   OPENCODE_LOG_ROTATE_BYTES,
   openCodeAuthHeader,
   openCodePortTaken,
@@ -578,7 +579,11 @@ for (let attempt = 0; attempt < 40; attempt++) {
     "info",
   ];
   const argv = isolate
-    ? isolatedArgv(serve, { dieWithParent: false, statusFd: 3 })
+    ? isolatedSpawnArgv(serve, {
+        ...{ dieWithParent: false, statusFd: 3 },
+        env: process.env,
+        processCap: Number(process.env[OPENCODE_TASK_CAP_ENV]) || undefined,
+      })
     : serve;
   const userConfigDir = openCodeUserConfigDir(process.env);
   const child = spawn(argv[0], argv.slice(1), {

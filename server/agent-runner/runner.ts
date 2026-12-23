@@ -27,7 +27,7 @@ import { homedir, userInfo } from "os";
 import { isAbsolute, join } from "path";
 import type { Readable } from "stream";
 import {
-  isolatedArgv,
+  isolatedSpawnArgv,
   ISOLATION_SETUP_FAILED,
   signalIsolated,
   readIsolationStatus,
@@ -43,6 +43,8 @@ import {
 } from "../engine-session-store.ts";
 import { claudeTranscriptRestoredCostUSD } from "../claude-cost-state.ts";
 import { writeFileAtomic } from "./atomic-write.ts";
+import { createGuardHost, type GuardHost } from "../process-guard-host.ts";
+import { dropOwnProcessMarker } from "../process-guard.ts";
 import {
   applyClaudeKeyMove,
   type ClaudeKeyStep,
@@ -202,6 +204,8 @@ interface Connection {
   // The child is the outer bwrap of a PID namespace (process-isolation.ts).
   isolated: boolean;
   groupStopped: boolean;
+  // A "guard" connection: ends its reports.
+  unlisten: (() => void) | null;
   // The bytes of a writeText, until stdin-end.
   pendingWrite: {
     request: FsRequest & { call: "writeText" };
@@ -285,6 +289,8 @@ function startChild(
     // Keep stdin open after the input: the client's stdin frames follow.
     stream?: boolean;
     isolate?: boolean;
+    processCap?: number;
+    guard: GuardHost;
     // Extra fields of the "spawned" message.
     spawned?: { restoredCostUSD: number | null };
   },
@@ -292,7 +298,10 @@ function startChild(
   let child: ChildProcess;
   const isolate = options.isolate === true;
   const spawnArgv = isolate
-    ? isolatedArgv(argv, { dieWithParent: true, statusFd: 3 })
+    ? isolatedSpawnArgv(argv, {
+        ...{ dieWithParent: true, statusFd: 3 },
+        ...{ env: options.env, processCap: options.processCap },
+      })
     : argv;
   try {
     // detached: the child leads its own process group, so the runner can stop
@@ -309,6 +318,8 @@ function startChild(
     fail(socket, "spawn_failed", (error as Error).message);
     return;
   }
+  const { guard, processCap } = options;
+  guard.watch(child, options.env, { isolated: isolate, cap: processCap });
   socket.data.child = child;
   socket.data.group = child.pid ?? null;
   // Before any stdin frame can reach the pipe.
@@ -345,15 +356,19 @@ function startChild(
   forward(child.stderr, FRAME_STDERR);
   child.once("close", (code, signal) => {
     socket.data.child = null;
+    const stop = guard.stopOf(options.env);
+    const exit = {
+      ...{ type: "exit" as const, code, signal },
+      ...(stop ? { processStop: stop } : {}),
+    };
     if (!isolate || signal !== null) {
-      finish(socket, { type: "exit", code, signal });
+      finish(socket, exit);
       return;
     }
     // Only the bwrap processes hold the status fd, and they end with the
     // outer bwrap, so the stream ends.
     void status.then((text) => {
-      if (statusHasExitCode(text))
-        finish(socket, { type: "exit", code, signal });
+      if (statusHasExitCode(text)) finish(socket, exit);
       else
         fail(
           socket,
@@ -563,9 +578,17 @@ function handleFs(socket: RunnerSocket, request: FsRequest): void {
 function handleRequest(
   socket: RunnerSocket,
   request: RunnerRequest,
-  options: RunnerOptions,
+  options: RunnerOptions & { guard: GuardHost },
   exit: () => void,
 ): void {
+  const { guard } = options;
+  if (request.op === "guard") {
+    // Open until the office closes it (socket close).
+    socket.data.unlisten = guard.listen((stop) =>
+      send(socket, [encodeJson({ type: "process-stop", stop })]),
+    );
+    return;
+  }
   if (request.op === "exit") {
     send(socket, [encodeJson({ type: "exiting" })]);
     socket.data.ended = true;
@@ -599,6 +622,7 @@ function handleRequest(
       fullEnv,
       stderr,
       isolate,
+      processCap,
       prepare,
       costState,
       claudeKeys,
@@ -612,6 +636,8 @@ function handleRequest(
       (env !== undefined && !isStringRecord(env)) ||
       (fullEnv !== undefined && !isStringRecord(fullEnv)) ||
       (isolate !== undefined && typeof isolate !== "boolean") ||
+      (processCap !== undefined &&
+        !(Number.isSafeInteger(processCap) && processCap > 0)) ||
       (prepare !== undefined && !isSessionFilesPrepare(prepare)) ||
       (costState !== undefined && !isCostStateRead(costState)) ||
       (claudeKeys !== undefined && !isClaudeKeyStep(claudeKeys))
@@ -651,7 +677,7 @@ function handleRequest(
       cwd,
       env: childEnv,
       stderr: stderr === "pipe" ? "pipe" : "ignore",
-      isolate,
+      ...{ isolate, processCap, guard },
       spawned: restored,
     });
     return;
@@ -673,13 +699,13 @@ function handleRequest(
         : [process.execPath, join(ENTRY_DIR, `${request.name}.ts`)],
       request.stream === true
         ? {
-            env: process.env,
+            ...{ env: process.env, guard },
             stderr: "pipe",
             input: Buffer.from(`${JSON.stringify(request.input ?? null)}\n`),
             stream: true,
           }
         : {
-            env: process.env,
+            ...{ env: process.env, guard },
             stderr: "pipe",
             input: Buffer.from(JSON.stringify(request.input ?? null)),
           },
@@ -692,7 +718,7 @@ function handleRequest(
 function handleFrame(
   socket: RunnerSocket,
   frame: Frame,
-  options: RunnerOptions,
+  options: RunnerOptions & { guard: GuardHost },
   exit: () => void,
 ): void {
   const data = socket.data;
@@ -836,6 +862,9 @@ export function startRunner(options: RunnerOptions): { stop(): void } {
   const pollMs = options.groupPollMs ?? 50;
   readMax = options.readMax ?? RUNNER_READ_MAX;
   const open = new Set<RunnerSocket>();
+  // The guard of the sessions this runner starts (server/process-guard.ts).
+  const guard = createGuardHost();
+  const stopGuard = guard.start();
   // Every group this runner sent SIGTERM to (also through a connection that
   // closed before the exit), until a check sees it gone.
   const signalled = new Set<number>();
@@ -884,6 +913,7 @@ export function startRunner(options: RunnerOptions): { stop(): void } {
           group: null,
           isolated: false,
           groupStopped: false,
+          unlisten: null,
           pendingWrite: null,
         };
         open.add(socket);
@@ -907,18 +937,21 @@ export function startRunner(options: RunnerOptions): { stop(): void } {
           socket.terminate();
           return;
         }
-        for (const frame of frames) handleFrame(socket, frame, options, exit);
+        for (const frame of frames)
+          handleFrame(socket, frame, { ...options, guard }, exit);
       },
       drain(socket) {
         flush(socket);
       },
       close(socket) {
         open.delete(socket);
+        socket.data.unlisten?.();
         socket.data.ended = true;
         stopGroup(socket.data, graceMs, signalled);
       },
       error(socket) {
         open.delete(socket);
+        socket.data.unlisten?.();
         socket.data.ended = true;
         stopGroup(socket.data, graceMs, signalled);
       },
@@ -927,7 +960,12 @@ export function startRunner(options: RunnerOptions): { stop(): void } {
   // Group access lets the server user connect; the peer check refuses every
   // other uid in that group.
   chmodSync(options.socketPath, options.socketMode ?? 0o660);
-  return { stop: () => listener.stop(true) };
+  return {
+    stop() {
+      stopGuard();
+      listener.stop(true);
+    },
+  };
 }
 
 export function parseRunnerArgs(argv: string[]): RunnerOptions {
@@ -956,6 +994,7 @@ export function runnerMain(
   argv: string[],
   bundle?: { path: string; hash: string },
 ): void {
+  dropOwnProcessMarker();
   const options = { ...parseRunnerArgs(argv), bundle };
   if (options.serverUid === process.getuid?.()) {
     console.error(

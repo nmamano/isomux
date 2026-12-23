@@ -1,3 +1,5 @@
+import { PROCESS_STOP_DEATH_MS, processStopLine } from "./process-stop-text.ts";
+import type { ProcessStop } from "./process-guard.ts";
 import {
   claudeConfigRoot,
   claudeSessionRootIsPinnable,
@@ -1279,6 +1281,36 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     };
   }
 
+  // The line of the process guard while the death it caused is still news.
+  function stoppedByGuard(active: SessionRun): LogText | null {
+    const stop = active.processesStopped;
+    return stop && Date.now() - stop.at < PROCESS_STOP_DEATH_MS
+      ? stop.line
+      : null;
+  }
+
+  // The process guard stopped a run's processes. One line in the run's log,
+  // also when the run has ended. As the agent manager's processesStopped.
+  function processesStopped(
+    runId: string,
+    stop: ProcessStop,
+    member: string | undefined,
+  ): boolean {
+    const jobId = jobIdForRun(runId);
+    if (!jobId) return false;
+    const owner = cronjobs.find((job) => job.id === jobId)?.userId;
+    if (member !== undefined && owner !== member) return false;
+    const line = processStopLine(stop);
+    const active = slots.sessionOwners().find((run) => run.runId === runId);
+    if (!active) emitRunErrorEntry(jobId, runId, line);
+    else {
+      writeLog(active, "error", line);
+      if (stop.scope !== "group")
+        active.processesStopped = { at: Date.now(), line };
+    }
+    return true;
+  }
+
   function writeLog(
     active: SessionRun,
     kind: LogEntry["kind"],
@@ -1292,6 +1324,8 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     // false (run-message acceptance, task 44872c41). Otherwise it returns true.
     opts?: { mustPersist?: boolean },
   ): boolean {
+    // The guard's line says why already.
+    if (kind === "error" && stoppedByGuard(active)) return true;
     if (kind === "error" && active.failedEditText !== undefined)
       metadata = { [FAILED_EDIT_TEXT_KEY]: active.failedEditText, ...metadata };
     const entry = prepareLogEntry({
@@ -1445,6 +1479,8 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
   ): void {
     if (!slots.drop(owner)) return;
     if (owner.kind === "session") {
+      const reason = stoppedByGuard(owner);
+      if (reason && end.status === "failed") end = { ...end, reason };
       releaseSession(owner);
       restoredCostRolls.delete(owner.runId);
     }
@@ -3405,6 +3441,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
         })),
       ),
     onCronjobEvent,
+    processesStopped,
     listCronjobs,
     getCronjobsPrompt,
     setCronjobsPrompt,

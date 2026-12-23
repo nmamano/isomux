@@ -257,6 +257,12 @@ import { createSessionAccounts } from "./session-accounts.ts";
 import { createAgentSkills } from "./agent-skills.ts";
 import { measureStorageCached, type StorageRoots } from "./storage-usage.ts";
 import { productionStorageRoots } from "./storage-roots.ts";
+import {
+  PROCESS_STOP_DEATH_MS,
+  processStopLine,
+  processStopNote,
+} from "./process-stop-text.ts";
+import type { ProcessStop } from "./process-guard.ts";
 import { pushStopArm, settleStopArm } from "./stop-notice-arms.ts";
 import {
   AUTO_HANDOFF_FRESH_NOTICE,
@@ -1472,10 +1478,19 @@ export function createAgentManager(deps: ManagerDeps) {
     }
     // A stopped manager holds nothing: stop() cleared what it held.
     if (managerStopped) return;
+    // The process guard's line says it already (processesStopped).
+    const saidByGuard = () => {
+      const at = agents.get(agentId)?.processesStoppedAt;
+      return at !== undefined && Date.now() - at < PROCESS_STOP_DEATH_MS;
+    };
     const dropped = () =>
       console.log(
-        `Agent ${agentId}: the server stops, so the chat shows no line for: ${raw}`,
+        `Agent ${agentId}: ${isServerStopping() ? "the server stops" : "the process guard stopped it"}, so the chat shows no line for: ${raw}`,
       );
+    if (saidByGuard()) {
+      dropped();
+      return;
+    }
     if (isServerStopping()) {
       dropped();
       return;
@@ -1488,7 +1503,7 @@ export function createAgentManager(deps: ManagerDeps) {
     const writes = [write];
     const timer = deathClock.setTimeout(() => {
       heldDeathLines.delete(agentId);
-      if (isServerStopping()) dropped();
+      if (isServerStopping() || saidByGuard()) dropped();
       else if (agents.has(agentId))
         // A timer callback: a throw here would end the server.
         for (const w of writes)
@@ -1502,6 +1517,24 @@ export function createAgentManager(deps: ManagerDeps) {
           }
     }, RESTART_WAKE_CLEAR_DELAY_MS);
     heldDeathLines.set(agentId, { writes, timer });
+  }
+  // The process guard stopped this agent's processes (process-guard.ts). One
+  // line per stop, also for an idle agent, and a note for the agent itself.
+  // `member`: whose runner says so. False when the agent is not here, or not
+  // that member's.
+  function processesStopped(
+    agentId: string,
+    stop: ProcessStop,
+    member: string | undefined,
+  ): boolean {
+    const managed = agents.get(agentId);
+    if (!managed || managerStopped) return false;
+    if (member !== undefined && managed.info.userId !== member) return false;
+    // A shared server's other sessions go on, and so does this one's engine.
+    if (stop.scope !== "group") managed.processesStoppedAt = Date.now();
+    addLogEntry(agentId, "error", processStopLine(stop));
+    settleStopArm(managed, pushStopArm(managed, processStopNote(stop)), true);
+    return true;
   }
   function dropHeldDeathLines(agentId: string): void {
     const held = heldDeathLines.get(agentId);
@@ -11856,6 +11889,7 @@ export function createAgentManager(deps: ManagerDeps) {
     respondToChoiceInteraction,
     abort,
     abortByAgent,
+    processesStopped,
     kill,
     revive,
     newConversation,

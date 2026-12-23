@@ -1,0 +1,131 @@
+// The process guard (process-guard.ts) of one spawning process: the office
+// for its own children, an agent runner for its. A child is known by the
+// marker in its environment, which the office puts there.
+
+import type { ChildProcess } from "child_process";
+import { availableParallelism } from "os";
+import {
+  createProcessGuard,
+  GUARD_TICK_MS,
+  parseProcessMarker,
+  PROCESS_MARKER_ENV,
+  sessionTaskCap,
+  type ProcessGuard,
+  type ProcessStop,
+} from "./process-guard.ts";
+import type { ProcTable } from "./proc-table.ts";
+
+// Stops that no office listened to yet.
+const HELD_STOPS = 100;
+
+export interface GuardHost {
+  // Watch a child from its spawn to its end, and what it leaves behind after
+  // that. Nothing without a marker, or before start().
+  watch(
+    child: ChildProcess,
+    env: Record<string, string | undefined>,
+    options: { isolated: boolean; cap?: number },
+  ): void;
+  // The last stop of the session that `env` names.
+  stopOf(env: Record<string, string | undefined>): ProcessStop | null;
+  // Every stop from now on, the held ones first.
+  listen(listener: (stop: ProcessStop) => void): () => void;
+  // Returns a function that stops it. Linux only: elsewhere it does nothing.
+  start(options?: {
+    // Reads the table also with no child to watch, for this office.
+    office?: string;
+    onTable?: (table: ProcTable) => void;
+    beforeTick?: () => void;
+  }): () => void;
+}
+
+export function createGuardHost(): GuardHost {
+  // By the office part of the markers. More than one only when the office's
+  // state root moved while a runner went on.
+  const guards = new Map<string, ProcessGuard>();
+  const listeners = new Set<(stop: ProcessStop) => void>();
+  const held: ProcessStop[] = [];
+  let running = false;
+
+  const onStop = (stop: ProcessStop) => {
+    console.warn(
+      `[process-guard] stopped ${stop.scope} ${stop.marker}: ${stop.processes} processes, ${stop.threads} threads`,
+    );
+    if (listeners.size === 0) {
+      held.push(stop);
+      if (held.length > HELD_STOPS) held.shift();
+    }
+    for (const listener of [...listeners]) listener(stop);
+  };
+
+  function guardOf(
+    office: string,
+    onTable?: (table: ProcTable) => void,
+  ): ProcessGuard {
+    let guard = guards.get(office);
+    if (!guard) {
+      const cores = availableParallelism();
+      guard = createProcessGuard({ office, cores, onStop, onTable });
+      guards.set(office, guard);
+    }
+    return guard;
+  }
+
+  function markerOf(env: Record<string, string | undefined>) {
+    const text = env[PROCESS_MARKER_ENV];
+    const marker = text ? parseProcessMarker(text) : null;
+    return marker && text ? { text, office: marker.office } : null;
+  }
+
+  return {
+    watch(child, env, { isolated, cap }) {
+      const marker = markerOf(env);
+      if (!running || !marker || child.pid === undefined) return;
+      const guard = guardOf(marker.office);
+      const { pid: rootPid } = child;
+      guard.register({
+        marker: marker.text,
+        ...{ rootPid, isolated },
+        cap: cap ?? sessionTaskCap(availableParallelism()),
+      });
+      // A child whose setup failed has a "close" with no "exit".
+      const ended = () => guard.rootExited(marker.text, rootPid);
+      child.once("exit", ended);
+      child.once("close", ended);
+    },
+    stopOf(env) {
+      const marker = markerOf(env);
+      if (!marker) return null;
+      return guards.get(marker.office)?.stopOf(marker.text) ?? null;
+    },
+    listen(listener) {
+      listeners.add(listener);
+      for (const stop of held.splice(0)) listener(stop);
+      return () => listeners.delete(listener);
+    },
+    start({ office, onTable, beforeTick } = {}) {
+      if (process.platform !== "linux") return () => {};
+      running = true;
+      if (office !== undefined) guardOf(office, onTable);
+      const tick = () => {
+        if (guards.size === 0) return;
+        beforeTick?.();
+        for (const guard of guards.values()) {
+          try {
+            guard.tick();
+          } catch (error) {
+            console.error("[process-guard] a check failed:", error);
+          }
+        }
+      };
+      tick();
+      const timer = setInterval(tick, GUARD_TICK_MS);
+      timer.unref?.();
+      return () => {
+        running = false;
+        clearInterval(timer);
+        guards.clear();
+      };
+    },
+  };
+}

@@ -29,13 +29,24 @@
 // what actually needs the stamp is not the agent but whatever the agent starts
 // later, and nothing tells us about those at all.
 //
+// A process born just after a sweep goes up to ten seconds unmarked (the
+// process guard's GUARD_FULL_READ_MS). What makes that acceptable is
+// inheritance: only a process whose whole ancestry is newer than the last sweep
+// is unmarked at all, and an agent takes seconds to come up in the first place.
+//
 // Two properties keep the sweep cheap. A stamp is inherited, so a process born
 // after its parent was stamped already carries the value and the sweep does
 // nothing for it; and the sweep never lowers a value, so it converges and then
 // idles.
 
-import { noteLoopActivity } from "./event-loop-stall.ts";
-import { readdirSync, readFileSync, writeFileSync } from "fs";
+import { readFileSync, writeFileSync } from "fs";
+import {
+  childrenByParent,
+  readProcRow,
+  readProcTable,
+  type ProcRow,
+  type ProcTable,
+} from "./proc-table.ts";
 
 /**
  * What the office stamps onto the processes it starts.
@@ -55,26 +66,7 @@ import { readdirSync, readFileSync, writeFileSync } from "fs";
  */
 export const AGENT_OOM_SCORE_ADJ = 300;
 
-/**
- * How often to sweep.
- *
- * This is not spawn-time stamping and does not pretend to be: a process born
- * just after a sweep goes up to this long unmarked. What makes that acceptable
- * is inheritance. Only a process whose whole ancestry is newer than the last
- * sweep is unmarked at all - once an agent is stamped, the build it starts is
- * born stamped - and an agent takes seconds to come up in the first place. The
- * cost of being wrong for ten seconds is the pre-existing behaviour, not a new
- * failure.
- *
- * A sweep reads one small file per process on the box, a few milliseconds. It is
- * synchronous from end to end, so two sweeps can never overlap.
- */
-export const OOM_SWEEP_INTERVAL_MS = 10_000;
-
 const DEFAULT_PROC_ROOT = "/proc";
-
-/** The two fields of `stat` that identify a process and place it in the tree. */
-type ProcInfo = { ppid: number; starttime: string };
 
 export type StampOutcome = "stamped" | "already" | "skipped" | "refused";
 
@@ -87,31 +79,6 @@ export interface OomSweepResult {
   skipped: number;
   /** Alive, ours, and still not carrying the value we asked for. */
   refused: { pid: number; detail: string }[];
-}
-
-/**
- * Read a process's parent and start time from one `stat` read.
- *
- * The pair is what identifies a process: a pid on its own can be recycled, and
- * the start time is what tells the recycled one apart. Everything up to the last
- * `) ` is dropped first because field 2 is the process name, which may contain
- * both spaces and parentheses; after that, stat field N is at index N-3, so the
- * parent pid (field 4) is index 1 and the start time (field 22) is index 19.
- */
-function readProcInfo(procRoot: string, pid: number): ProcInfo | null {
-  let raw: string;
-  try {
-    raw = readFileSync(`${procRoot}/${pid}/stat`, "utf8");
-  } catch {
-    return null;
-  }
-  const close = raw.lastIndexOf(") ");
-  if (close < 0) return null;
-  const fields = raw.slice(close + 2).split(" ");
-  const ppid = Number(fields[1]);
-  const starttime = fields[19];
-  if (!Number.isInteger(ppid) || !starttime) return null;
-  return { ppid, starttime };
 }
 
 /**
@@ -149,30 +116,13 @@ function readAdj(procRoot: string, pid: number): number | null {
 export function descendantsOf(
   procRoot: string,
   rootPid: number,
-): Map<number, ProcInfo> {
-  const table = new Map<number, ProcInfo>();
-  let entries: string[];
-  try {
-    entries = readdirSync(procRoot);
-  } catch {
-    return new Map();
-  }
-  for (const entry of entries) {
-    if (!/^\d+$/.test(entry)) continue;
-    const pid = Number(entry);
-    const info = readProcInfo(procRoot, pid);
-    if (info) table.set(pid, info);
-  }
-  const children = new Map<number, number[]>();
-  for (const [pid, info] of table) {
-    const siblings = children.get(info.ppid);
-    if (siblings) siblings.push(pid);
-    else children.set(info.ppid, [pid]);
-  }
+  table: ProcTable = readProcTable(procRoot),
+): Map<number, ProcRow> {
+  const children = childrenByParent(table);
   // Breadth-first, so a parent is stamped before its own children are visited
   // and any child born in between inherits the value instead of needing it.
   // `seen` also stops a corrupt table from looping forever.
-  const found = new Map<number, ProcInfo>();
+  const found = new Map<number, ProcRow>();
   const seen = new Set<number>([rootPid]);
   const queue = [rootPid];
   while (queue.length > 0) {
@@ -192,7 +142,7 @@ export interface StampOptions {
   procRoot: string;
   pid: number;
   /** What the sweep saw when it decided this process was ours. */
-  expected: ProcInfo;
+  expected: Pick<ProcRow, "ppid" | "starttime">;
   /** Whether a parent pid is still inside our tree. */
   isOurs: (ppid: number) => boolean;
   target: number;
@@ -233,7 +183,7 @@ export function stampProcess(opts: StampOptions): StampOutcome {
   const current = readAdj(procRoot, pid);
   if (current === null) return "skipped";
   if (current >= target) return "already";
-  const before = readProcInfo(procRoot, pid);
+  const before = readProcRow(procRoot, pid);
   if (!before || before.starttime !== expected.starttime) return "skipped";
   if (!isOurs(before.ppid)) return "skipped";
   try {
@@ -241,11 +191,11 @@ export function stampProcess(opts: StampOptions): StampOutcome {
   } catch {
     // A process that exited mid-write is ordinary churn, not a problem to
     // report; anything else is a refusal we want named.
-    if (!readProcInfo(procRoot, pid)) return "skipped";
+    if (!readProcRow(procRoot, pid)) return "skipped";
     return "refused";
   }
   const actual = readAdj(procRoot, pid);
-  const after = readProcInfo(procRoot, pid);
+  const after = readProcRow(procRoot, pid);
   if (!after || after.starttime !== expected.starttime) return "skipped";
   // At or above, not equal: a process that raised itself past the target
   // between our write and our read satisfies what we were asking for, and
@@ -272,7 +222,7 @@ export interface OomStamperOptions {
  * part of the contract, not an oversight.
  */
 export function createAgentOomStamper(opts: OomStamperOptions = {}): {
-  sweep: () => OomSweepResult;
+  sweep: (table?: ProcTable) => OomSweepResult;
 } {
   const procRoot = opts.procRoot ?? DEFAULT_PROC_ROOT;
   const rootPid = opts.rootPid ?? process.pid;
@@ -283,14 +233,14 @@ export function createAgentOomStamper(opts: OomStamperOptions = {}): {
   let warned = false;
 
   return {
-    sweep(): OomSweepResult {
+    sweep(table): OomSweepResult {
       const result: OomSweepResult = {
         stamped: [],
         already: 0,
         skipped: 0,
         refused: [],
       };
-      const tree = descendantsOf(procRoot, rootPid);
+      const tree = descendantsOf(procRoot, rootPid, table);
       const isOurs = (ppid: number) => ppid === rootPid || tree.has(ppid);
       for (const [pid, expected] of tree) {
         const outcome = stampProcess({
@@ -329,28 +279,24 @@ export function createAgentOomStamper(opts: OomStamperOptions = {}): {
 }
 
 /**
- * Start sweeping. Returns a function that stops it.
+ * The sweep of each full read of the process table, for the process guard's
+ * onTable (server/process-guard-host.ts), which reads it at boot and then at
+ * least each GUARD_FULL_READ_MS. One read serves both.
  *
- * A no-op off Linux: a self-hosted office on a Mac has no `/proc` and no
- * `oom_score_adj`, and the office runs exactly as well without this - it is
- * protection metadata, not part of serving the office (same stance as
- * server/process-name.ts).
+ * Only on Linux: a self-hosted office on a Mac has no `/proc` and no
+ * `oom_score_adj`, the guard never starts there, and the office runs exactly
+ * as well without this - it is protection metadata, not part of serving the
+ * office (same stance as server/process-name.ts).
  */
-export function startAgentOomStamping(
+export function agentOomStampSweep(
   opts: OomStamperOptions = {},
-): () => void {
-  if (process.platform !== "linux") return () => {};
+): (table: ProcTable) => void {
   const stamper = createAgentOomStamper(opts);
-  const sweep = () => {
-    noteLoopActivity("timer", "oom-sweep");
+  return (table) => {
     try {
-      stamper.sweep();
+      stamper.sweep(table);
     } catch (err) {
       console.error("[oom] stamp sweep failed:", err);
     }
   };
-  sweep();
-  const timer = setInterval(sweep, OOM_SWEEP_INTERVAL_MS);
-  timer.unref?.();
-  return () => clearInterval(timer);
 }

@@ -447,6 +447,7 @@ export class CodexSession implements BackendSession {
             }),
           }
         : opts.env,
+      owner: opts.agentId,
       ...(opts.officeAuth ? { officeAuth: opts.officeAuth } : {}),
       ...(this.belowStandard ? codexBelowStandardLaunch(opts.env) : {}),
     };

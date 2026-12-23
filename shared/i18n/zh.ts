@@ -4383,6 +4383,12 @@ export const zh: Catalog = {
   "systemEntries.usageCap.headsUp":
     "办公室用量已接近成员今天的上限。达到上限后，成员轮次将暂停。",
   "systemEntries.agentStopped": "智能体已停止：{status}。",
+  "systemEntries.processLimit.session":
+    "Isomux 已停止此会话，因为它同时运行的内容过多：{processes} 个进程，{threads} 个线程。对话已保存。发送一条消息即可继续。",
+  "systemEntries.processLimit.group":
+    "Isomux 已停止此对话的命令，因为它们同时运行的内容过多：{processes} 个进程，{threads} 个线程。",
+  "systemEntries.processLimit.server":
+    "Isomux 已停止你的智能体共用的 OpenCode 服务器，因为它同时运行的内容过多：{processes} 个进程，{threads} 个线程。对话已保存。发送一条消息即可继续。",
   "systemEntries.backendFailure.stoppedDuringTurn":
     "智能体后端在本轮运行中停止。对话已保存，可以继续。",
   "systemEntries.backendFailure.sigterm":

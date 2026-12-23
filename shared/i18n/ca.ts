@@ -4925,6 +4925,12 @@ Coses que pots fer per ell:
   "systemEntries.usageCap.headsUp":
     "L'ús de l'oficina és a prop del límit d'avui per als membres. Els torns dels membres es posen en pausa quan s'hi arriba.",
   "systemEntries.agentStopped": "L'agent s'ha aturat: {status}.",
+  "systemEntries.processLimit.session":
+    "Isomux ha aturat aquesta sessió perquè executava massa coses alhora: {processes} processos amb {threads} fils. La conversa està desada. Envia un missatge per continuar.",
+  "systemEntries.processLimit.group":
+    "Isomux ha aturat les ordres d'aquesta conversa perquè executaven massa coses alhora: {processes} processos amb {threads} fils.",
+  "systemEntries.processLimit.server":
+    "Isomux ha aturat el servidor d'OpenCode que comparteixen els teus agents perquè executava massa coses alhora: {processes} processos amb {threads} fils. La conversa està desada. Envia un missatge per continuar.",
   "systemEntries.backendFailure.stoppedDuringTurn":
     "El backend de l'agent s'ha aturat durant el torn. La conversa està desada i es pot reprendre.",
   "systemEntries.backendFailure.sigterm":

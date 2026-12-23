@@ -14,6 +14,8 @@ export const OPENCODE_LOG_ROTATE_BYTES = 10 * 1024 * 1024;
 // The helper's environment variable that wraps the server in its own PID
 // namespace ("1"; server/process-isolation.ts).
 export const OPENCODE_ISOLATE_ENV = "OPENCODE_ISOLATE";
+// With it: the kernel limit of the server's tasks, all sessions together.
+export const OPENCODE_TASK_CAP_ENV = "OPENCODE_TASK_CAP";
 
 export function openCodeAuthHeader(password: string): string {
   return `Basic ${btoa(`${OPENCODE_SERVER_USERNAME}:${password}`)}`;

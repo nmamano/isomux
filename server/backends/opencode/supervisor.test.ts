@@ -20,6 +20,7 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { homedir } from "node:os";
 import { STATE_ROOT } from "../../config.ts";
+import { parseProcessMarker, PROCESS_MARKER_ENV } from "../../process-guard.ts";
 import {
   OpenCodeSupervisor,
   openCodeAgentRules,
@@ -304,9 +305,18 @@ describe("OpenCode shared server supervisor", () => {
       "TMPDIR",
       "OPENCODE_DB",
     ];
+    // The server's own name for the process guard; a session's shells get
+    // their session's (adapter.test.ts).
+    expect(parseProcessMarker(child.get(PROCESS_MARKER_ENV)!)).toMatchObject({
+      kind: "server",
+      owner: supervisor.guardKey,
+    });
     const expected = new Map(
       [...child].filter(
-        ([name]) => !secret.includes(name) && !shellVariables.includes(name),
+        ([name]) =>
+          name !== PROCESS_MARKER_ENV &&
+          !secret.includes(name) &&
+          !shellVariables.includes(name),
       ),
     );
     for (const [name, value] of Object.entries(userFolders))
