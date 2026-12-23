@@ -451,7 +451,10 @@ export function askBusyRefusal(reader: AnswerOnItsWayReader): HandlerResult {
   );
 }
 
-export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
+// What the ask routes share, made once per askHandlers call: the reads of an
+// ask as each caller may see it, its wire rows, the refusals, and the two sets
+// that hold what is in flight (`delivering`, `running`).
+function askHandlerContext(deps: AsksDeps) {
   const { store } = deps;
   // Answers in flight, so a second click (or a second browser) cannot send
   // the message twice. The store keeps the set: the pager's raise and
@@ -461,8 +464,6 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     add: (id: string) => void store.beginAnswer(id),
     delete: (id: string) => store.endAnswer(id),
   };
-  // Asks with a command run in flight (task c3b91695): one at a time.
-  const commandRunning = new Set<string>();
 
   const wire = (entry: AskEntry): AskAgentWire =>
     askAgentWire(entry, (userId) => deps.memberName(userId), audience);
@@ -610,23 +611,10 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     );
   };
 
-  // The member's automate words, for the message and the record, when sent.
-  const automateOf = (automate: string | undefined) =>
-    automate !== undefined ? { automate } : {};
-  // The saved suggested rule, for the message (task 4898c572).
-  const ruleSavedOf = (rule: AskRuleSave | undefined) =>
-    rule ? { ruleSaved: { scope: rule.scope, line: rule.line } } : {};
-
   // "... and automate" in the same ask (task 1b4dfa91). At the rule stage
   // the member has answered and only the rule is open.
   const atRuleStage = (entry: AskEntry) =>
     entry.automateRequest?.answer !== undefined;
-  const answered = () =>
-    fail(409, "answered", "This ask is answered; only its rule is open.");
-  // The words an answer goes with: sent now, or kept from a "Rewrite and
-  // automate" that waited for this answer.
-  const automateFor = (entry: AskEntry, sent: string | undefined) =>
-    sent ?? entry.automateRequest?.words;
   // After the agent has the answer: the ask stays open for its rule. A
   // failed write is logged, as in close: a retry would send it twice.
   // Who answered and their words, for the closed ask's record. A bare
@@ -635,6 +623,132 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     ...(identity.userId ? { byUserId: identity.userId } : {}),
     ...(text !== undefined ? { answer: text } : {}),
   });
+
+  const notFound = () => fail(404, "not_found", "No such open ask.");
+  // An answer to an ask that is gone: a member it was for, whom another
+  // member's answer beat, hears who answered (409 ask_closed); anyone else,
+  // and the member who closed it, gets the 404 of an unknown id.
+  const closedOrNotFound = (identity: Identity, askId: string) => {
+    const userId = identity.userId;
+    if (!userId) return notFound();
+    let closure: AskClosure | null = null;
+    try {
+      const record = deps.history.getById(askId);
+      if (record && deps.history.members(askId).includes(userId))
+        closure = record.closure;
+    } catch (err) {
+      console.error(`[asks] ${askId}: could not read the history:`, err);
+    }
+    if (!closure?.byUserId || closure.byUserId === userId) return notFound();
+    const by = byName(closure.byUserId);
+    return by === null
+      ? notFound()
+      : fail(409, "ask_closed", `${by} answered this ask first.`, { by });
+  };
+  const invalidPriority = () =>
+    fail(422, "invalid_priority", "priority must be one of P0, P1, P2, P3, P4");
+  const secretRequest = (message: string) =>
+    fail(409, "secret_request", message);
+  const sudoRequest = (message: string) => fail(409, "sudo_request", message);
+  // A computer prompt card (task 1557fc23): only its own answer route
+  // answers it, and only the office changes or closes it.
+  const computerPrompt = () =>
+    fail(
+      409,
+      "computer_prompt",
+      "This ask is a computer prompt card: only its member answers it, with its own buttons.",
+    );
+  const AUTOMATE_SCOPES: readonly string[] = ["agent", "room", "member"];
+  // A refused step route, answered as its own route answered.
+  const dispatchFailure = (res: { status: number; body: unknown }) => {
+    const error =
+      (res.body as { error?: Record<string, unknown> } | null)?.error ?? {};
+    const { code, message, ...detail } = error;
+    return fail(
+      res.status as HandlerErrorStatus,
+      typeof code === "string" ? code : "action_failed",
+      typeof message === "string" ? message : undefined,
+      Object.keys(detail).length > 0 ? detail : undefined,
+    );
+  };
+
+  // An edit or delete while a member's answer is being sent (task
+  // 41d23a98): the answer reaches the agent, and closes the ask.
+  const answerOnItsWay = (reader: AnswerOnItsWayReader = "agent") =>
+    askBusyRefusal(reader);
+
+  const messagingDraft = (message = "Answer Send or Don't send.") =>
+    fail(409, "messaging_draft", message);
+
+  // Action steps in flight, so a second Apply (or a second browser) cannot
+  // run the change twice, and an edit cannot replace the step under a run.
+  const running = new Set<string>();
+
+  return {
+    delivering,
+    wire,
+    closedWire,
+    logWire,
+    audience,
+    audienceFor,
+    own,
+    read,
+    readableBy,
+    unchecked,
+    serveReference,
+    atRuleStage,
+    answeredBy,
+    notFound,
+    closedOrNotFound,
+    invalidPriority,
+    secretRequest,
+    sudoRequest,
+    computerPrompt,
+    AUTOMATE_SCOPES,
+    dispatchFailure,
+    answerOnItsWay,
+    messagingDraft,
+    running,
+  };
+}
+
+type AskHandlerContext = ReturnType<typeof askHandlerContext>;
+
+// What a member does with an ask: a reply, a dismiss, a postpone, a rewrite, an
+// ack and a priority, and the one way an answer reaches the agent (sendAnswer).
+function askAnswers(deps: AsksDeps, context: AskHandlerContext) {
+  const { store } = deps;
+  const {
+    delivering,
+    audience,
+    audienceFor,
+    readableBy,
+    unchecked,
+    atRuleStage,
+    answeredBy,
+    notFound,
+    closedOrNotFound,
+    invalidPriority,
+    secretRequest,
+    sudoRequest,
+    computerPrompt,
+    AUTOMATE_SCOPES,
+    dispatchFailure,
+    messagingDraft,
+  } = context;
+
+  // The member's automate words, for the message and the record, when sent.
+  const automateOf = (automate: string | undefined) =>
+    automate !== undefined ? { automate } : {};
+  // The saved suggested rule, for the message (task 4898c572).
+  const ruleSavedOf = (rule: AskRuleSave | undefined) =>
+    rule ? { ruleSaved: { scope: rule.scope, line: rule.line } } : {};
+  const answered = () =>
+    fail(409, "answered", "This ask is answered; only its rule is open.");
+  // The words an answer goes with: sent now, or kept from a "Rewrite and
+  // automate" that waited for this answer.
+  const automateFor = (entry: AskEntry, sent: string | undefined) =>
+    sent ?? entry.automateRequest?.words;
   const byUser = (identity: Identity) =>
     identity.userId ? { byUserId: identity.userId } : {};
 
@@ -663,337 +777,6 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
             ...(rule !== undefined ? { rule } : {}),
           },
         };
-
-  const notFound = () => fail(404, "not_found", "No such open ask.");
-  const invalidLink = () =>
-    fail(
-      422,
-      "invalid_link",
-      `link must be one of: ${OFFICE_LINK_PATHS.join(", ")}, ${ASK_LINK_PREFIX}<askId> for one ask, ${AGENT_LINK_PREFIX}<agentId> for an agent the member can reach, or an https URL of a page outside the office`,
-    );
-  // An office page or agent, or an outside https page (task 0355f4b7).
-  const linkValid = (link: unknown) =>
-    askLinkFor(link) !== null || outsideLinkFor(link) !== null;
-  // A link to an agent's chat names an agent every member of the ask can
-  // reach; a page link needs no check past its form.
-  const linkReachable = (link: unknown, memberUserIds: readonly string[]) => {
-    const parsed = askLinkFor(link);
-    if (!parsed || !("agentId" in parsed)) return true;
-    const target = deps.agent(parsed.agentId);
-    return (
-      !!target &&
-      memberUserIds.length > 0 &&
-      memberUserIds.every((userId) =>
-        deps.memberCanSeeRoom(userId, target.roomId),
-      )
-    );
-  };
-  const invalidMembers = (message: string) =>
-    fail(422, "invalid_members", message);
-  // An answer to an ask that is gone: a member it was for, whom another
-  // member's answer beat, hears who answered (409 ask_closed); anyone else,
-  // and the member who closed it, gets the 404 of an unknown id.
-  const closedOrNotFound = (identity: Identity, askId: string) => {
-    const userId = identity.userId;
-    if (!userId) return notFound();
-    let closure: AskClosure | null = null;
-    try {
-      const record = deps.history.getById(askId);
-      if (record && deps.history.members(askId).includes(userId))
-        closure = record.closure;
-    } catch (err) {
-      console.error(`[asks] ${askId}: could not read the history:`, err);
-    }
-    if (!closure?.byUserId || closure.byUserId === userId) return notFound();
-    const by = byName(closure.byUserId);
-    return by === null
-      ? notFound()
-      : fail(409, "ask_closed", `${by} answered this ask first.`, { by });
-  };
-  const invalidOptions = (message: string) =>
-    fail(422, "invalid_options", message);
-  const invalidPriority = () =>
-    fail(422, "invalid_priority", "priority must be one of P0, P1, P2, P3, P4");
-  const secretRequest = (message: string) =>
-    fail(409, "secret_request", message);
-  const sudoRequest = (message: string) => fail(409, "sudo_request", message);
-  // A computer prompt card (task 1557fc23): only its own answer route
-  // answers it, and only the office changes or closes it.
-  const computerPrompt = () =>
-    fail(
-      409,
-      "computer_prompt",
-      "This ask is a computer prompt card: only its member answers it, with its own buttons.",
-    );
-  const tooManyPages = () =>
-    fail(
-      429,
-      "too_many_pages",
-      `At most ${ASK_PAGES_MAX_OPEN_PER_SOURCE} open paged asks per agent or app. Delete one first.`,
-    );
-  const tooManyAsks = () =>
-    fail(
-      429,
-      "too_many_asks",
-      `At most ${ASK_MAX_OPEN_PER_AGENT} open asks per agent. Delete one first.`,
-    );
-
-  const invalidAffordances = (message: string) =>
-    fail(422, "invalid_affordances", message);
-
-  // The lists a create or edit sends, before any path is looked at: each a
-  // list of strings, an empty list only on an edit (it removes the list), and
-  // at most ASK_AFFORDANCES_MAX in total with the lists an edit keeps.
-  function affordanceLists(
-    body: Record<string, unknown>,
-    prev: AskEntry | null,
-  ):
-    | { ok: true; lists: { [K in keyof AskAffordances]?: string[] } }
-    | { ok: false; result: HandlerResult } {
-    const lists: { [K in keyof AskAffordances]?: string[] } = {};
-    let total = 0;
-    for (const key of ASK_AFFORDANCE_KEYS) {
-      const value = body[key];
-      if (value === undefined) {
-        total += prev?.[key]?.length ?? 0;
-        continue;
-      }
-      if (!Array.isArray(value) || !value.every((v) => typeof v === "string"))
-        return {
-          ok: false,
-          result: invalidAffordances(`${key} must be a list of strings`),
-        };
-      if (value.length === 0 && !prev)
-        return {
-          ok: false,
-          result: invalidAffordances(`${key} must not be empty`),
-        };
-      lists[key] = value;
-      total += value.length;
-    }
-    if (total > ASK_AFFORDANCES_MAX)
-      return {
-        ok: false,
-        result: invalidAffordances(
-          `an ask takes at most ${ASK_AFFORDANCES_MAX} commands and files in total`,
-        ),
-      };
-    return { ok: true, lists };
-  }
-
-  // The chat's checks on every sent item, then the copies of the read
-  // files and the references: a refusal before the copies leaves the files
-  // dir as it was. A sent empty list becomes null (remove).
-  async function resolveAffordances(
-    agentId: string,
-    lists: { [K in keyof AskAffordances]?: string[] },
-  ): Promise<
-    | { ok: true; affordances: AskAffordanceEdit }
-    | { ok: false; result: HandlerResult }
-  > {
-    const gone = {
-      ok: false as const,
-      result: fail(404, "not_found", "No such agent."),
-    };
-    const out: AskAffordanceEdit = {};
-    const commands: string[] = [];
-    for (const raw of lists.commands ?? []) {
-      const checked = deps.affordances.checkCommand(raw);
-      if (!checked.ok)
-        return {
-          ok: false,
-          result: fail(422, "invalid_command", COMMAND_REFUSALS[checked.kind]),
-        };
-      commands.push(checked.command);
-    }
-    const editFiles = [];
-    for (const raw of lists.editFiles ?? []) {
-      const probe = await deps.affordances.probeEditFile(agentId, raw);
-      if (!probe) return gone;
-      if (!probe.ok)
-        return { ok: false, result: pathRefused(probe, "invalid_edit_file") };
-      editFiles.push(probe.file);
-    }
-    const readPaths: { path: string; size: number }[] = [];
-    for (const raw of lists.readFiles ?? []) {
-      const probe = await deps.affordances.probeReadFile(agentId, raw, {
-        capped: false,
-      });
-      if (!probe) return gone;
-      if (!probe.ok)
-        return { ok: false, result: pathRefused(probe, "invalid_read_file") };
-      if (!referencedInPlace(probe.path) && probe.size > MAX_READ_FILE_BYTES)
-        return {
-          ok: false,
-          result: pathRefused(
-            { kind: "too_large", path: probe.path, size: probe.size },
-            "invalid_read_file",
-          ),
-        };
-      readPaths.push(probe);
-    }
-    const readFiles: AskReadFile[] = [];
-    for (const { path, size } of readPaths) {
-      if (referencedInPlace(path)) {
-        const originalName = basename(path);
-        readFiles.push({
-          // A fresh name: an edit that sends the file again gets a new URL.
-          filename: `${randomUUID()}${extname(path)}`,
-          originalName,
-          mediaType: mimeTypeForFilename(originalName),
-          size,
-          path,
-        });
-        continue;
-      }
-      const copied = await deps.affordances.copyReadFile(agentId, path);
-      if (!copied) return gone;
-      if (!copied.ok)
-        return {
-          ok: false,
-          result:
-            copied.kind === "save_failed"
-              ? fail(
-                  422,
-                  "invalid_read_file",
-                  `could not save a copy of ${path}`,
-                )
-              : pathRefused(copied, "invalid_read_file"),
-        };
-      readFiles.push(copied.attachment);
-    }
-    if (lists.commands) out.commands = commands.length > 0 ? commands : null;
-    if (lists.editFiles)
-      out.editFiles = editFiles.length > 0 ? editFiles : null;
-    if (lists.readFiles)
-      out.readFiles = readFiles.length > 0 ? readFiles : null;
-    return { ok: true, affordances: out };
-  }
-
-  // The tag the agent recommends and its text (task 1466ea8b), as sent. On
-  // a create, absent is none; on an edit, absent keeps and "" removes (the
-  // tag's "" removes its text too). The text needs a tag; on an edit the
-  // caller checks the kept one.
-  const tagWithOption =
-    "recommendedTag and recommended are two picks; send one";
-  const textWithoutTag = "recommendedText goes with a recommendedTag";
-  const tagRefused = "this ask takes no recommendedTag";
-  const checkTagFields = (
-    body: Record<string, unknown>,
-    mode: "create" | "edit",
-  ):
-    | {
-        ok: true;
-        recommendedTag?: string | null;
-        recommendedText?: string | null;
-      }
-    | { ok: false; message: string } => {
-    const { recommendedTag: tag, recommendedText: text } = body;
-    let recommendedTag: string | null | undefined;
-    if (tag !== undefined) {
-      if (mode === "edit" && tag === "") recommendedTag = null;
-      else if (
-        typeof tag !== "string" ||
-        !(ASK_TAGS as readonly string[]).includes(tag)
-      )
-        return {
-          ok: false,
-          message: `recommendedTag must be one of: ${ASK_TAGS.join(", ")}`,
-        };
-      else recommendedTag = tag;
-    }
-    let recommendedText: string | null | undefined;
-    if (text !== undefined) {
-      if (typeof text !== "string")
-        return { ok: false, message: "recommendedText must be a string" };
-      if (text.length > ASK_PROMPT_MAX)
-        return {
-          ok: false,
-          message: `recommendedText must be at most ${ASK_PROMPT_MAX} characters`,
-        };
-      recommendedText = mode === "edit" && text === "" ? null : text;
-      if (mode === "create" && recommendedTag === undefined)
-        return { ok: false, message: textWithoutTag };
-    }
-    return { ok: true, recommendedTag, recommendedText };
-  };
-
-  // The agent's suggested rule (task 33891b5b; task 4898c572): automateText,
-  // the instructions line as it would be saved, and automateScope, where.
-  // Absent keeps (none on a create), automateText "" removes both on an
-  // edit. A scope needs the line, sent or kept; member scope needs the
-  // agent's manager. Only on an ask the agent could decide alone next time
-  // (automateOffered). Every refusal is 422 invalid_automate, as the tag's
-  // are 422.
-  const invalidAutomate = (message: string) =>
-    fail(422, "invalid_automate", message);
-  const AUTOMATE_SCOPES: readonly string[] = ["agent", "room", "member"];
-  const checkAutomateText = (
-    body: Record<string, unknown>,
-    mode: "create" | "edit",
-    offered: boolean,
-    agentId: string,
-    prev: AskEntry | null = null,
-  ):
-    | {
-        ok: true;
-        automateText?: string | null;
-        automateScope?: InstructionsScope;
-      }
-    | { ok: false; result: HandlerResult } => {
-    const refuse = (message: string) => ({
-      ok: false as const,
-      result: invalidAutomate(message),
-    });
-    const text = body.automateText;
-    const scope = body.automateScope;
-    if (text === undefined && scope === undefined) return { ok: true };
-    if (text !== undefined && typeof text !== "string")
-      return refuse("automateText must be a string");
-    if (scope !== undefined && !AUTOMATE_SCOPES.includes(scope as string))
-      return refuse("automateScope is one of agent, room, member");
-    if (typeof text === "string" && text !== "")
-      switch (instructionsLineFault(text)) {
-        case "blank":
-          return refuse("automateText is the line to save, or empty");
-        case "lines":
-          return refuse("automateText is one line");
-        case "long":
-          return refuse(
-            `automateText must be at most ${ASK_RULE_LINE_MAX} characters`,
-          );
-        case "hidden":
-          return refuse("automateText has characters that do not show");
-        default:
-          break;
-      }
-    const removed = mode === "edit" && text === "";
-    // The line the ask holds after this create or edit.
-    const line =
-      typeof text === "string" && text !== ""
-        ? text
-        : removed || mode === "create"
-          ? undefined
-          : prev?.automateText;
-    if (scope !== undefined && line === undefined)
-      return refuse("automateScope needs automateText");
-    if (removed && scope === undefined) return { ok: true, automateText: null };
-    if (!offered)
-      return refuse(
-        "this ask takes no automateText: the agent cannot decide asks like it alone",
-      );
-    if (scope === "member" && !audience.agentManagerId?.(agentId))
-      return refuse("automateScope member needs an agent with a manager");
-    return {
-      ok: true,
-      ...(typeof text === "string" && text !== ""
-        ? { automateText: text }
-        : {}),
-      ...(scope !== undefined
-        ? { automateScope: scope as InstructionsScope }
-        : {}),
-    };
-  };
 
   // The checks every answer shares: the body's device and text, the open
   // ask the caller may answer, not a secret request, not already being
@@ -1257,18 +1040,6 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     }
     return null;
   };
-  // A refused step route, answered as its own route answered.
-  const dispatchFailure = (res: { status: number; body: unknown }) => {
-    const error =
-      (res.body as { error?: Record<string, unknown> } | null)?.error ?? {};
-    const { code, message, ...detail } = error;
-    return fail(
-      res.status as HandlerErrorStatus,
-      typeof code === "string" ? code : "action_failed",
-      typeof message === "string" ? message : undefined,
-      Object.keys(detail).length > 0 ? detail : undefined,
-    );
-  };
   // Whether the caller answers a messaging draft: the row's member, signed
   // in.
   const draftAnswerer = (identity: Identity, entry: AskEntry) =>
@@ -1369,14 +1140,6 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     settle(result.ok);
     return result;
   };
-
-  // An edit or delete while a member's answer is being sent (task
-  // 41d23a98): the answer reaches the agent, and closes the ask.
-  const answerOnItsWay = (reader: AnswerOnItsWayReader = "agent") =>
-    askBusyRefusal(reader);
-
-  const messagingDraft = (message = "Answer Send or Don't send.") =>
-    fail(409, "messaging_draft", message);
 
   // A Send whose reply went out, but whose agent could not be told (task
   // 8f46c893): the member hears that the reply went out. The ask as it is
@@ -1757,6 +1520,334 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     }
   };
 
+  return {
+    sendAnswer,
+    answer,
+    ackPage,
+    setPriority,
+    simplify,
+    rewrite,
+    postpone,
+    simplifyUndo,
+  };
+}
+
+// An agent's or an app's create and edit of an ask, and the checks of its
+// fields.
+function askWrites(deps: AsksDeps, context: AskHandlerContext) {
+  const { store } = deps;
+  const {
+    delivering,
+    wire,
+    audience,
+    atRuleStage,
+    notFound,
+    invalidPriority,
+    secretRequest,
+    sudoRequest,
+    computerPrompt,
+    AUTOMATE_SCOPES,
+    answerOnItsWay,
+    messagingDraft,
+    running,
+  } = context;
+
+  const invalidLink = () =>
+    fail(
+      422,
+      "invalid_link",
+      `link must be one of: ${OFFICE_LINK_PATHS.join(", ")}, ${ASK_LINK_PREFIX}<askId> for one ask, ${AGENT_LINK_PREFIX}<agentId> for an agent the member can reach, or an https URL of a page outside the office`,
+    );
+  // An office page or agent, or an outside https page (task 0355f4b7).
+  const linkValid = (link: unknown) =>
+    askLinkFor(link) !== null || outsideLinkFor(link) !== null;
+  // A link to an agent's chat names an agent every member of the ask can
+  // reach; a page link needs no check past its form.
+  const linkReachable = (link: unknown, memberUserIds: readonly string[]) => {
+    const parsed = askLinkFor(link);
+    if (!parsed || !("agentId" in parsed)) return true;
+    const target = deps.agent(parsed.agentId);
+    return (
+      !!target &&
+      memberUserIds.length > 0 &&
+      memberUserIds.every((userId) =>
+        deps.memberCanSeeRoom(userId, target.roomId),
+      )
+    );
+  };
+  const invalidMembers = (message: string) =>
+    fail(422, "invalid_members", message);
+  const invalidOptions = (message: string) =>
+    fail(422, "invalid_options", message);
+  const tooManyPages = () =>
+    fail(
+      429,
+      "too_many_pages",
+      `At most ${ASK_PAGES_MAX_OPEN_PER_SOURCE} open paged asks per agent or app. Delete one first.`,
+    );
+  const tooManyAsks = () =>
+    fail(
+      429,
+      "too_many_asks",
+      `At most ${ASK_MAX_OPEN_PER_AGENT} open asks per agent. Delete one first.`,
+    );
+
+  const invalidAffordances = (message: string) =>
+    fail(422, "invalid_affordances", message);
+
+  // The lists a create or edit sends, before any path is looked at: each a
+  // list of strings, an empty list only on an edit (it removes the list), and
+  // at most ASK_AFFORDANCES_MAX in total with the lists an edit keeps.
+  function affordanceLists(
+    body: Record<string, unknown>,
+    prev: AskEntry | null,
+  ):
+    | { ok: true; lists: { [K in keyof AskAffordances]?: string[] } }
+    | { ok: false; result: HandlerResult } {
+    const lists: { [K in keyof AskAffordances]?: string[] } = {};
+    let total = 0;
+    for (const key of ASK_AFFORDANCE_KEYS) {
+      const value = body[key];
+      if (value === undefined) {
+        total += prev?.[key]?.length ?? 0;
+        continue;
+      }
+      if (!Array.isArray(value) || !value.every((v) => typeof v === "string"))
+        return {
+          ok: false,
+          result: invalidAffordances(`${key} must be a list of strings`),
+        };
+      if (value.length === 0 && !prev)
+        return {
+          ok: false,
+          result: invalidAffordances(`${key} must not be empty`),
+        };
+      lists[key] = value;
+      total += value.length;
+    }
+    if (total > ASK_AFFORDANCES_MAX)
+      return {
+        ok: false,
+        result: invalidAffordances(
+          `an ask takes at most ${ASK_AFFORDANCES_MAX} commands and files in total`,
+        ),
+      };
+    return { ok: true, lists };
+  }
+
+  // The chat's checks on every sent item, then the copies of the read
+  // files and the references: a refusal before the copies leaves the files
+  // dir as it was. A sent empty list becomes null (remove).
+  async function resolveAffordances(
+    agentId: string,
+    lists: { [K in keyof AskAffordances]?: string[] },
+  ): Promise<
+    | { ok: true; affordances: AskAffordanceEdit }
+    | { ok: false; result: HandlerResult }
+  > {
+    const gone = {
+      ok: false as const,
+      result: fail(404, "not_found", "No such agent."),
+    };
+    const out: AskAffordanceEdit = {};
+    const commands: string[] = [];
+    for (const raw of lists.commands ?? []) {
+      const checked = deps.affordances.checkCommand(raw);
+      if (!checked.ok)
+        return {
+          ok: false,
+          result: fail(422, "invalid_command", COMMAND_REFUSALS[checked.kind]),
+        };
+      commands.push(checked.command);
+    }
+    const editFiles = [];
+    for (const raw of lists.editFiles ?? []) {
+      const probe = await deps.affordances.probeEditFile(agentId, raw);
+      if (!probe) return gone;
+      if (!probe.ok)
+        return { ok: false, result: pathRefused(probe, "invalid_edit_file") };
+      editFiles.push(probe.file);
+    }
+    const readPaths: { path: string; size: number }[] = [];
+    for (const raw of lists.readFiles ?? []) {
+      const probe = await deps.affordances.probeReadFile(agentId, raw, {
+        capped: false,
+      });
+      if (!probe) return gone;
+      if (!probe.ok)
+        return { ok: false, result: pathRefused(probe, "invalid_read_file") };
+      if (!referencedInPlace(probe.path) && probe.size > MAX_READ_FILE_BYTES)
+        return {
+          ok: false,
+          result: pathRefused(
+            { kind: "too_large", path: probe.path, size: probe.size },
+            "invalid_read_file",
+          ),
+        };
+      readPaths.push(probe);
+    }
+    const readFiles: AskReadFile[] = [];
+    for (const { path, size } of readPaths) {
+      if (referencedInPlace(path)) {
+        const originalName = basename(path);
+        readFiles.push({
+          // A fresh name: an edit that sends the file again gets a new URL.
+          filename: `${randomUUID()}${extname(path)}`,
+          originalName,
+          mediaType: mimeTypeForFilename(originalName),
+          size,
+          path,
+        });
+        continue;
+      }
+      const copied = await deps.affordances.copyReadFile(agentId, path);
+      if (!copied) return gone;
+      if (!copied.ok)
+        return {
+          ok: false,
+          result:
+            copied.kind === "save_failed"
+              ? fail(
+                  422,
+                  "invalid_read_file",
+                  `could not save a copy of ${path}`,
+                )
+              : pathRefused(copied, "invalid_read_file"),
+        };
+      readFiles.push(copied.attachment);
+    }
+    if (lists.commands) out.commands = commands.length > 0 ? commands : null;
+    if (lists.editFiles)
+      out.editFiles = editFiles.length > 0 ? editFiles : null;
+    if (lists.readFiles)
+      out.readFiles = readFiles.length > 0 ? readFiles : null;
+    return { ok: true, affordances: out };
+  }
+
+  // The tag the agent recommends and its text (task 1466ea8b), as sent. On
+  // a create, absent is none; on an edit, absent keeps and "" removes (the
+  // tag's "" removes its text too). The text needs a tag; on an edit the
+  // caller checks the kept one.
+  const tagWithOption =
+    "recommendedTag and recommended are two picks; send one";
+  const textWithoutTag = "recommendedText goes with a recommendedTag";
+  const tagRefused = "this ask takes no recommendedTag";
+  const checkTagFields = (
+    body: Record<string, unknown>,
+    mode: "create" | "edit",
+  ):
+    | {
+        ok: true;
+        recommendedTag?: string | null;
+        recommendedText?: string | null;
+      }
+    | { ok: false; message: string } => {
+    const { recommendedTag: tag, recommendedText: text } = body;
+    let recommendedTag: string | null | undefined;
+    if (tag !== undefined) {
+      if (mode === "edit" && tag === "") recommendedTag = null;
+      else if (
+        typeof tag !== "string" ||
+        !(ASK_TAGS as readonly string[]).includes(tag)
+      )
+        return {
+          ok: false,
+          message: `recommendedTag must be one of: ${ASK_TAGS.join(", ")}`,
+        };
+      else recommendedTag = tag;
+    }
+    let recommendedText: string | null | undefined;
+    if (text !== undefined) {
+      if (typeof text !== "string")
+        return { ok: false, message: "recommendedText must be a string" };
+      if (text.length > ASK_PROMPT_MAX)
+        return {
+          ok: false,
+          message: `recommendedText must be at most ${ASK_PROMPT_MAX} characters`,
+        };
+      recommendedText = mode === "edit" && text === "" ? null : text;
+      if (mode === "create" && recommendedTag === undefined)
+        return { ok: false, message: textWithoutTag };
+    }
+    return { ok: true, recommendedTag, recommendedText };
+  };
+
+  // The agent's suggested rule (task 33891b5b; task 4898c572): automateText,
+  // the instructions line as it would be saved, and automateScope, where.
+  // Absent keeps (none on a create), automateText "" removes both on an
+  // edit. A scope needs the line, sent or kept; member scope needs the
+  // agent's manager. Only on an ask the agent could decide alone next time
+  // (automateOffered). Every refusal is 422 invalid_automate, as the tag's
+  // are 422.
+  const invalidAutomate = (message: string) =>
+    fail(422, "invalid_automate", message);
+  const checkAutomateText = (
+    body: Record<string, unknown>,
+    mode: "create" | "edit",
+    offered: boolean,
+    agentId: string,
+    prev: AskEntry | null = null,
+  ):
+    | {
+        ok: true;
+        automateText?: string | null;
+        automateScope?: InstructionsScope;
+      }
+    | { ok: false; result: HandlerResult } => {
+    const refuse = (message: string) => ({
+      ok: false as const,
+      result: invalidAutomate(message),
+    });
+    const text = body.automateText;
+    const scope = body.automateScope;
+    if (text === undefined && scope === undefined) return { ok: true };
+    if (text !== undefined && typeof text !== "string")
+      return refuse("automateText must be a string");
+    if (scope !== undefined && !AUTOMATE_SCOPES.includes(scope as string))
+      return refuse("automateScope is one of agent, room, member");
+    if (typeof text === "string" && text !== "")
+      switch (instructionsLineFault(text)) {
+        case "blank":
+          return refuse("automateText is the line to save, or empty");
+        case "lines":
+          return refuse("automateText is one line");
+        case "long":
+          return refuse(
+            `automateText must be at most ${ASK_RULE_LINE_MAX} characters`,
+          );
+        case "hidden":
+          return refuse("automateText has characters that do not show");
+        default:
+          break;
+      }
+    const removed = mode === "edit" && text === "";
+    // The line the ask holds after this create or edit.
+    const line =
+      typeof text === "string" && text !== ""
+        ? text
+        : removed || mode === "create"
+          ? undefined
+          : prev?.automateText;
+    if (scope !== undefined && line === undefined)
+      return refuse("automateScope needs automateText");
+    if (removed && scope === undefined) return { ok: true, automateText: null };
+    if (!offered)
+      return refuse(
+        "this ask takes no automateText: the agent cannot decide asks like it alone",
+      );
+    if (scope === "member" && !audience.agentManagerId?.(agentId))
+      return refuse("automateScope member needs an agent with a manager");
+    return {
+      ok: true,
+      ...(typeof text === "string" && text !== ""
+        ? { automateText: text }
+        : {}),
+      ...(scope !== undefined
+        ? { automateScope: scope as InstructionsScope }
+        : {}),
+    };
+  };
+
   type Asker =
     | {
         ok: true;
@@ -1974,10 +2065,6 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
       deps.recordMemberHeardFrom?.(userId, agentId);
     return created(wire(result.entry));
   };
-
-  // Action steps in flight, so a second Apply (or a second browser) cannot
-  // run the change twice, and an edit cannot replace the step under a run.
-  const running = new Set<string>();
 
   // An edit, from an agent or an app: find gives the caller's own entry.
   const edit = async (
@@ -2199,30 +2286,31 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     return entry ? ok(wire(entry)) : notFound();
   };
 
-  // The calling app as it is now, or null when it is gone (the token outlived
-  // the record by a moment).
-  const callerApp = (identity: Identity) => {
-    const appName = identity.appName;
-    if (identity.scope !== "app" || !appName) return null;
-    const app = deps.app(appName);
-    return app ? { appName, ...app } : null;
-  };
-  const appGone = () =>
-    fail(404, "not_found", "this app is no longer registered");
-  // The name AND the registration: a later app with a reused name never
-  // reaches an earlier one's asks, which stay open on their agent.
-  const openedBy = (
-    entry: AskEntry,
-    app: { appName: string; createdAt: number },
-  ): boolean =>
-    entry.app?.name === app.appName && entry.app.createdAt === app.createdAt;
-  const appOwn = (
-    app: { appName: string; createdAt: number },
-    id: string,
-  ): AskEntry | null => {
-    const entry = store.get(id);
-    return entry && openedBy(entry, app) ? entry : null;
-  };
+  return { create, edit };
+}
+
+// The runs a member starts from an ask's card: its action step, its commands and
+// the answer to a computer prompt.
+function askRuns(
+  deps: AsksDeps,
+  context: AskHandlerContext,
+  { sendAnswer }: Pick<ReturnType<typeof askAnswers>, "sendAnswer">,
+) {
+  const { store } = deps;
+  const {
+    delivering,
+    audienceFor,
+    readableBy,
+    unchecked,
+    answeredBy,
+    notFound,
+    computerPrompt,
+    dispatchFailure,
+    running,
+  } = context;
+
+  // Asks with a command run in flight (task c3b91695): one at a time.
+  const commandRunning = new Set<string>();
 
   // POST /api/asks/:askId/computer-answer: the route admits a member's
   // browser session only; computer-prompts.ts checks the card and the member.
@@ -2465,6 +2553,69 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     } finally {
       delivering.delete(askId);
     }
+  };
+
+  return { computerAnswer, runAction, runCommand };
+}
+
+export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
+  const { store } = deps;
+  const context = askHandlerContext(deps);
+  const {
+    delivering,
+    wire,
+    closedWire,
+    logWire,
+    audienceFor,
+    own,
+    read,
+    readableBy,
+    unchecked,
+    serveReference,
+    notFound,
+    computerPrompt,
+    answerOnItsWay,
+  } = context;
+  const answers = askAnswers(deps, context);
+  const {
+    answer,
+    ackPage,
+    setPriority,
+    simplify,
+    rewrite,
+    postpone,
+    simplifyUndo,
+  } = answers;
+  const { create, edit } = askWrites(deps, context);
+  const { computerAnswer, runAction, runCommand } = askRuns(
+    deps,
+    context,
+    answers,
+  );
+
+  // The calling app as it is now, or null when it is gone (the token outlived
+  // the record by a moment).
+  const callerApp = (identity: Identity) => {
+    const appName = identity.appName;
+    if (identity.scope !== "app" || !appName) return null;
+    const app = deps.app(appName);
+    return app ? { appName, ...app } : null;
+  };
+  const appGone = () =>
+    fail(404, "not_found", "this app is no longer registered");
+  // The name AND the registration: a later app with a reused name never
+  // reaches an earlier one's asks, which stay open on their agent.
+  const openedBy = (
+    entry: AskEntry,
+    app: { appName: string; createdAt: number },
+  ): boolean =>
+    entry.app?.name === app.appName && entry.app.createdAt === app.createdAt;
+  const appOwn = (
+    app: { appName: string; createdAt: number },
+    id: string,
+  ): AskEntry | null => {
+    const entry = store.get(id);
+    return entry && openedBy(entry, app) ? entry : null;
   };
 
   return {
