@@ -1,5 +1,6 @@
 // One office call -> checks -> at most one Cua Driver input call (a scroll
-// and a drag also read the window before and after, for their check). Every check
+// and a drag also read the window before and after, for their check, and an
+// input at a place on a web page reads it before). Every check
 // lives here: field validation (only the fixed fields of the action), the
 // window's own app (resolved by the companion, never taken from the office),
 // the grant decision and prompt, and the driver args.
@@ -35,6 +36,13 @@ import {
   type ScrollDirection,
   type ScrollRow,
 } from "./scroll-check";
+import {
+  cutTree,
+  pagesMoved,
+  webPages,
+  withoutBehind,
+  type ShownPage,
+} from "./web-pages";
 
 export type PromptAnswer = ComputerPromptAnswer;
 
@@ -64,6 +72,21 @@ const CHECK_READ_MS = 5_000;
 // another session leaves the agent's element ids and the frame of its pixel
 // clicks as they are (Cua Driver snapshot_store.rs, per-session snapshots).
 export const CHECK_SESSION = "isomux-scroll-check";
+
+// The driver stops a read at 250 elements and 1000 ms by default, and the
+// pages behind come first. These limits reach the shown page; the time is
+// below CHECK_READ_MS.
+const PAST_PAGES = { max_elements: 5000, timeout_ms: 4000 };
+// The agent still gets a read of the driver's normal size.
+const TREE_ROWS = 250;
+
+const pagesDetail = (count: number) =>
+  count === 1
+    ? "1 web page in a tab behind the shown one is left out."
+    : `${count} web pages in tabs behind the shown one are left out.`;
+const ROWS_DETAIL = `The tree stops at ${TREE_ROWS} rows. For the rest, take a screenshot.`;
+const NO_PAGE_DETAIL =
+  "The shown web page could not be read. Take a screenshot and use x and y.";
 
 const DRAG_DETAIL = {
   changed:
@@ -229,6 +252,8 @@ type Snapshot = {
   // Each row's role and place in screen points, from the structured
   // elements: a select finds its dropdown again by them.
   kinds?: Map<number, { role: string; at?: { x: number; y: number } }>;
+  // Windows, a Chromium window: the web pages it showed.
+  shown?: ShownPage[];
 };
 
 // The roles Cua Driver gives a dropdown: a Mac popup button (a web <select>
@@ -244,8 +269,11 @@ const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
 const SELECT_UNCHECKED =
   "The option was sent, but the dropdown could not be read back. Read the window to check it.";
 
+// The web pages a check read found, and whether it read the whole window.
+type PagesNow = { shown: ShownPage[]; complete: boolean };
+
 // A read of the window for the drag check: its rows and its screenshot.
-type View = { rows: ScrollRow[]; png?: string };
+type View = { rows: ScrollRow[]; png?: string; pages?: PagesNow };
 
 // The same rows and the same screenshot bytes (or no screenshot in both).
 const sameView = (a: View, b: View) =>
@@ -378,6 +406,9 @@ class Refusal extends Error {
 const refuse = (code: string, message: string): never => {
   throw new Refusal(code, message);
 };
+
+// The window a driver call is for.
+type Base = { pid: number; window_id: number };
 
 // Several driver reasons in one detail of at most DRIVER_TEXT_MAX
 // characters (the office's limit), each cut to its share so none is lost.
@@ -831,45 +862,28 @@ export function createCore(given: CoreDeps): Core {
     return { kind: "result", id: "", ok: true, detail };
   }
 
-  // A read of the window for the scroll check: tree only, in its own driver
-  // session. Undefined when it cannot be compared.
-  async function checkRead(base: {
-    pid: number;
-    window_id: number;
-  }): Promise<ScrollRow[] | undefined> {
-    try {
-      return scrollRows(
-        await deps.driver.call(
-          "get_window_state",
-          {
-            ...base,
-            tree_format: "elements",
-            include_screenshot: false,
-            session: CHECK_SESSION,
-          },
-          CHECK_READ_MS,
-        ),
-      );
-    } catch {
-      return undefined;
-    }
-  }
+  // The web pages the window showed at its last read.
+  const shownPages = (window: number) =>
+    snapshots.get(lastRead.get(window) ?? "")?.shown;
 
-  // A read of the window for the drag check: tree and screenshot, in the
-  // check session. A read with no rows (a canvas) is a good read: its
-  // screenshot decides. Undefined when the read failed or is degraded.
-  async function viewRead(base: {
-    pid: number;
-    window_id: number;
-  }): Promise<View | undefined> {
+  // A read of the window for a check, in its own driver session: the rows
+  // with a place, the screenshot when asked, and in a Chromium window on
+  // Windows the pages it shows, with no row of a page behind. Undefined when
+  // the read failed or is degraded.
+  async function checkState(
+    base: Base,
+    screenshot: boolean,
+  ): Promise<View | undefined> {
+    const web = shownPages(base.window_id) !== undefined;
     try {
-      const result = await deps.driver.call(
+      let result = await deps.driver.call(
         "get_window_state",
         {
           ...base,
           tree_format: "elements",
-          include_screenshot: true,
+          include_screenshot: screenshot,
           session: CHECK_SESSION,
+          ...(web ? PAST_PAGES : {}),
         },
         CHECK_READ_MS,
       );
@@ -879,11 +893,103 @@ export function createCore(given: CoreDeps): Core {
         result.structured.degraded === true
       )
         return undefined;
+      const pages = web ? webPages(result, true) : undefined;
+      if (pages) result = withoutBehind(result, pages);
       const png = result.images.find((i) => i.mimeType === "image/png")?.data;
-      return { rows: scrollRows(result) ?? [], ...(png ? { png } : {}) };
+      return {
+        rows: scrollRows(result) ?? [],
+        ...(png ? { png } : {}),
+        ...(pages
+          ? {
+              pages: {
+                shown: pages.shown,
+                complete: result.structured?.truncated !== true,
+              },
+            }
+          : {}),
+      };
     } catch {
       return undefined;
     }
+  }
+
+  // A read of the window for the scroll check: tree only. Undefined when it
+  // cannot be compared.
+  async function checkRead(base: Base): Promise<ScrollRow[] | undefined> {
+    const rows = (await checkState(base, false))?.rows;
+    return rows?.length ? rows : undefined;
+  }
+
+  // A read of the window for the drag check: tree and screenshot. A read
+  // with no rows (a canvas) is a good read: its screenshot decides.
+  const viewRead = (base: Base) => checkState(base, true);
+
+  // An input at a place on the screen lands on whatever is there now. Refused
+  // when a web page of the read the place comes from has moved, or another
+  // one is shown there. A check read that failed does not stop the agent.
+  function refuseMoved(from: ShownPage[] | undefined, now?: PagesNow) {
+    if (from && now && pagesMoved(from, now))
+      refuse(
+        "page_moved",
+        "The web page moved or changed since you read this window. Read the window again.",
+      );
+  }
+
+  // The same with its own check read: before a click and a type at a point.
+  // snapshot: the read the place comes from, by default the window's last.
+  async function placeHolds(base: Base, snapshot?: string): Promise<void> {
+    const from = snapshot
+      ? snapshots.get(snapshot)?.shown
+      : shownPages(base.window_id);
+    if (from?.length) refuseMoved(from, (await checkState(base, false))?.pages);
+  }
+
+  // The agent's read. On Windows a web page behind the shown one is left
+  // out, and a read that such a page used up is done again with more room.
+  // details: what the agent is told about it.
+  async function stateRead(
+    base: Base,
+  ): Promise<{ result: ToolResult; shown?: ShownPage[]; details: string[] }> {
+    // "both" adds each element's frame to the markdown tree.
+    const args = { ...base, tree_format: "both" };
+    const first = await deps.driver.call("get_window_state", args);
+    const pages =
+      first.isError || (deps.platform ?? "win32") !== "win32"
+        ? undefined
+        : webPages(first);
+    if (!pages?.behind.length)
+      return { result: first, shown: pages?.shown, details: [] };
+    let read = first;
+    let found = pages;
+    if (first.structured?.truncation_reason === "node_budget") {
+      const second = await deps.driver
+        .call("get_window_state", { ...args, ...PAST_PAGES })
+        .catch(() => undefined);
+      if (!second || second.isError)
+        // The first read has only a part of the pages behind. Its picture is
+        // still good.
+        return {
+          result: {
+            ...first,
+            text: "",
+            structured: { ...first.structured, elements: [] },
+          },
+          shown: [],
+          details: [NO_PAGE_DETAIL],
+        };
+      read = second;
+      found = webPages(second, true)!;
+    }
+    const { result, more } = cutTree(read, found, TREE_ROWS);
+    return {
+      result,
+      shown: found.shown,
+      details: [
+        ...(found.shown.length ? [] : [NO_PAGE_DETAIL]),
+        ...(found.behind.length ? [pagesDetail(found.behind.length)] : []),
+        ...(more ? [ROWS_DETAIL] : []),
+      ],
+    };
   }
 
   // Reads the window after an input until two reads agree (at most
@@ -908,7 +1014,7 @@ export function createCore(given: CoreDeps): Core {
 
   // Compares the settled read after a scroll with the read before.
   async function scrollCheck(
-    base: { pid: number; window_id: number },
+    base: Base,
     before: ScrollRow[],
     direction: ScrollDirection,
   ): Promise<ReturnType<typeof scrollEffect>> {
@@ -920,7 +1026,7 @@ export function createCore(given: CoreDeps): Core {
   // session, and the one row with the dropdown's role at its place.
   // Undefined when that cannot be told.
   async function selectCheck(
-    base: { pid: number; window_id: number },
+    base: Base,
     kind: { role: string; at?: { x: number; y: number } },
   ): Promise<string | undefined> {
     const at = kind.at;
@@ -1167,11 +1273,8 @@ export function createCore(given: CoreDeps): Core {
         deps.log(`${agent.name} reads ${name}`);
         // The driver always captures: its pixel clicks are placed on the
         // last screenshot it took. The image goes to the office only when
-        // asked. "both" adds each element's frame to the markdown tree.
-        const result = await deps.driver.call("get_window_state", {
-          ...base,
-          tree_format: "both",
-        });
+        // asked.
+        const { result, shown, details } = await stateRead(base);
         if (result.isError) return driverAnswer(result);
         const snapshot = snapshotId(result);
         const captured = result.images.find(
@@ -1184,6 +1287,7 @@ export function createCore(given: CoreDeps): Core {
             rows,
             screenshot: captured !== undefined,
             kinds: parseKinds(result),
+            ...(shown ? { shown } : {}),
           });
           keepRead(t.window, snapshot, captured);
         }
@@ -1195,7 +1299,7 @@ export function createCore(given: CoreDeps): Core {
         // window's tree while the screen is locked): its reason tells the
         // agent why the tree is empty. A screenshot asked for and not taken
         // (Screen Recording off): its reason tells the agent why.
-        const reasons: string[] = [];
+        const reasons: string[] = [...details];
         const degraded = result.structured?.degraded_reason;
         if (
           result.structured?.degraded === true &&
@@ -1251,6 +1355,10 @@ export function createCore(given: CoreDeps): Core {
           args.element !== undefined
             ? { element_token: element(t.window, args.element) }
             : p!;
+        await placeHolds(
+          base,
+          p ? undefined : (args.element as string).split(":")[0],
+        );
         deps.log(`${agent.name} clicks in ${name}`);
         return input("click", {
           ...base,
@@ -1277,6 +1385,7 @@ export function createCore(given: CoreDeps): Core {
           args.element !== undefined
             ? { element_token: element(t.window, args.element) }
             : p!;
+        if (p) await placeHolds(base);
         deps.log(`${agent.name} types in ${name}`);
         return input("type_text", {
           ...base,
@@ -1352,8 +1461,9 @@ export function createCore(given: CoreDeps): Core {
       case "drag": {
         const from = dragEnd(t.window, args.element, args.x, args.y);
         const to = dragEnd(t.window, args.toElement, args.toX, args.toY);
-        deps.log(`${agent.name} drags in ${name}`);
         const before = await viewRead(base);
+        refuseMoved(shownPages(t.window), before?.pages);
+        deps.log(`${agent.name} drags in ${name}`);
         // A straight line at the driver's own speed.
         const result = await input("drag", {
           ...base,
