@@ -4,7 +4,7 @@ description: Let agents use apps on your own Windows computer or Mac. Install an
 
 # Computer use
 
-Agents can use apps on your own Windows computer or Mac: they read a window, click, drag, type, choose from dropdowns and press keys. Input goes to the window in the background, so your pointer and keyboard stay yours. An agent can also bring a window to the front for you; on a Mac, your keyboard then types into that window.
+Agents can use apps on your own Windows computer or Mac: they read a window, click, drag, type, choose from dropdowns and press keys. Input goes to the window in the background, so your pointer and keyboard stay yours. An agent can also bring a window to the front for you; your keyboard then types into that window.
 
 ## Install and pair
 

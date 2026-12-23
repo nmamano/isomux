@@ -232,14 +232,20 @@ function windowsResolver(
   };
   // The driver's name for a window. A window newer than the cached list
   // (one `open` just started) lists again once.
-  const nameOf = async (windowId: number) => {
+  // The driver lists no popup: it has the name of its process.
+  const nameOf = async (windowId: number, pid: number) => {
     const find = (records: WindowRecord[]) =>
       records.find((r) => r.window_id === windowId)?.app_name;
     const before = cached;
     const records = list(false);
     const name = find(await records);
     const reused = before !== null && before.list === records;
-    return name === undefined && reused ? find(await list(true)) : name;
+    const latest = reused && name === undefined ? await list(true) : undefined;
+    return (
+      name ??
+      find(latest ?? []) ??
+      (latest ?? (await records)).find((r) => r.pid === pid)?.app_name
+    );
   };
   return {
     raiseWindow: (windowId) => Promise.resolve(win.raise(windowId)),
@@ -249,7 +255,7 @@ function windowsResolver(
       const name =
         resolved.packaged && resolved.aumid
           ? await packagedName(resolved.aumid)
-          : await nameOf(windowId);
+          : await nameOf(windowId, resolved.pid);
       const exeName = baseName(resolved.exePath).toLowerCase();
       return {
         pid: resolved.pid,

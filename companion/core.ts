@@ -43,6 +43,17 @@ import {
   withoutBehind,
   type ShownPage,
 } from "./web-pages";
+import {
+  inRect,
+  isPopup,
+  POPUP_TITLE,
+  popupsOver,
+  sameRect,
+  sightOf,
+  type DesktopCalls,
+  type ScreenRect,
+  type TopWindow,
+} from "./windows-desktop";
 
 export type PromptAnswer = ComputerPromptAnswer;
 
@@ -103,6 +114,12 @@ const SCROLL_DETAIL = {
     "The view did not move: it is at the end in that direction, or that place does not scroll.",
 };
 
+// Windows. Chrome ignores a click on a popup that is younger than this.
+export const POPUP_READY_MS = 500;
+// How long raise looks for its effect.
+export const RAISE_POLL_MS = 100;
+const RAISE_LOOK_MS = 20;
+
 export interface CoreDeps {
   // The computer's platform: key rules and how an app starts differ on the
   // Mac. Defaults to win32.
@@ -146,9 +163,17 @@ export interface CoreDeps {
   // the tray shows who uses which app now.
   used?(agent: ComputerCall["agent"], app: string): void;
   // Windows: brings the window to the front of the normal windows without
-  // activating it (no keys, no clicks, the keyboard focus stays). False when
-  // Windows refused. Not given on other platforms.
+  // activating it (no keys, no clicks, the keyboard focus stays: `desktop`
+  // moves it). False when Windows refused. Not given on other platforms.
   raiseWindow?(windowId: number): Promise<boolean>;
+  // Windows: the open windows and the keyboard focus. With it, the untitled
+  // popups of allowed apps (Chrome's saved-login list) can be listed, read
+  // and clicked, and raise gives the window the focus.
+  desktop?: DesktopCalls;
+  // Tests only: POPUP_READY_MS.
+  popupReadyMs?: number;
+  // Tests only: RAISE_POLL_MS.
+  raisePollMs?: number;
   // Tests only: PROMPT_WAIT_MS.
   promptWaitMs?: number;
   // Tests only: PROMPT_REMOTE_MS.
@@ -250,10 +275,25 @@ type Snapshot = {
   rows: Map<number, PixelRect | undefined>;
   screenshot: boolean;
   // Each row's role and place in screen points, from the structured
-  // elements: a select finds its dropdown again by them.
-  kinds?: Map<number, { role: string; at?: { x: number; y: number } }>;
+  // elements: a select finds its dropdown again by them. centre: of its
+  // frame, also in screen points.
+  kinds?: Map<
+    number,
+    {
+      role: string;
+      at?: { x: number; y: number };
+      centre?: { x: number; y: number };
+    }
+  >;
   // Windows, a Chromium window: the web pages it showed.
   shown?: ShownPage[];
+  // Windows. The size of that read's screenshot.
+  size?: { width: number; height: number };
+  // Windows, a popup: its place at that read.
+  popup?: ScreenRect;
+  // Windows: the rows that lay in an open popup of the app at that read
+  // (Chrome has the rows of its login list in the main window's tree too).
+  inPopup?: Set<number>;
 };
 
 // The roles Cua Driver gives a dropdown: a Mac popup button (a web <select>
@@ -310,6 +350,9 @@ function parseKinds(result: ToolResult): NonNullable<Snapshot["kinds"]> {
     kinds.set(index, {
       role: e.role,
       ...(f && n(f.x) && n(f.y) ? { at: { x: f.x, y: f.y } } : {}),
+      ...(f && n(f.x) && n(f.y) && n(f.w) && n(f.h)
+        ? { centre: { x: f.x + f.w / 2, y: f.y + f.h / 2 } }
+        : {}),
     });
   }
   return kinds;
@@ -455,6 +498,10 @@ export function createCore(given: CoreDeps): Core {
   // and the prompts whose card is open, by card id.
   const prompts = new Map<string, OpenPrompt>();
   const cards = new Map<string, OpenPrompt>();
+  const desktop =
+    (deps.platform ?? "win32") === "win32" ? deps.desktop : undefined;
+  // When the companion first saw each open popup.
+  const popupSeen = new Map<number, number>();
   // The member hears once per run why screenshots do not work.
   let screenshotFailureLogged = false;
 
@@ -820,9 +867,11 @@ export function createCore(given: CoreDeps): Core {
         error:
           "That is a web dropdown: choose its option with select (window, element, option).",
       };
-    // Windows refuses a background input at a point another window covers
-    // (the grant prompt included), and its text says to retry in the
-    // foreground, which agents cannot ask for. Raise uncovers the point.
+    // Windows refuses an input injected at a screen point that another window
+    // covers (the grant prompt included), and its text says to retry in the
+    // foreground, which agents cannot ask for. Raise uncovers the point. A
+    // posted click (a left click in Chrome, for example) goes to the target
+    // window by its handle and is not refused.
     if (result.isError && result.structured?.code === "background_occluded")
       return {
         kind: "result",
@@ -862,6 +911,178 @@ export function createCore(given: CoreDeps): Core {
     return { kind: "result", id: "", ok: true, detail };
   }
 
+  // Windows: the open windows, front to back. Each look notes the popups
+  // that are new and forgets those that closed.
+  function openWindows(): TopWindow[] {
+    const windows = desktop?.topWindows() ?? [];
+    const open = new Set(windows.filter(isPopup).map((w) => w.window));
+    for (const known of popupSeen.keys())
+      if (!open.has(known)) popupSeen.delete(known);
+    for (const window of open)
+      if (!popupSeen.has(window)) popupSeen.set(window, performance.now());
+    return windows;
+  }
+  const popupOf = (windows: TopWindow[], window: number) =>
+    windows.find((w) => w.window === window && isPopup(w));
+
+  // Every read of a window. The driver reads a popup only while it has a
+  // title.
+  async function readWindow(
+    args: Base & Record<string, unknown>,
+    timeoutMs?: number,
+  ): Promise<ToolResult> {
+    const popup = popupOf(openWindows(), args.window_id);
+    if (popup) desktop!.setTitle(popup.window, POPUP_TITLE);
+    try {
+      return await deps.driver.call("get_window_state", args, timeoutMs);
+    } finally {
+      if (popup) desktop!.setTitle(popup.window, "");
+    }
+  }
+
+  // A pixel of the window's last screenshot, in screen points.
+  function screenPoint(
+    windows: TopWindow[],
+    window: number,
+    p: { x: number; y: number },
+  ): { x: number; y: number } | undefined {
+    const r = windows.find((w) => w.window === window)?.rect;
+    if (!r) return undefined;
+    const size = snapshots.get(lastRead.get(window) ?? "")?.size;
+    return {
+      x: r.left + (size ? (p.x * (r.right - r.left)) / size.width : p.x),
+      y: r.top + (size ? (p.y * (r.bottom - r.top)) / size.height : p.y),
+    };
+  }
+
+  // Windows: the driver posts a click to the window it is told, also where a
+  // popup of the app covers it, and the page under the popup gets it. Refused
+  // here. places: element ids, or pixels of the window's last screenshot.
+  function refuseCovered(
+    window: number,
+    places: (string | { x: number; y: number })[],
+  ) {
+    if (!desktop) return;
+    const windows = openWindows();
+    const popups = popupsOver(windows, window);
+    for (const place of places) {
+      const [snapshot, row] = typeof place === "string" ? place.split(":") : [];
+      const read = snapshot ? snapshots.get(snapshot) : undefined;
+      const at =
+        typeof place === "string"
+          ? read?.kinds?.get(Number(row))?.centre
+          : screenPoint(windows, window, place);
+      const popup = at && popups.find((w) => inRect(w.rect, at));
+      if (popup)
+        refuse(
+          "popup_covers",
+          `A popup or menu of this app covers that point. It is window ${popup.window}: read it with state, then click in it. To close it, click a free point of this window.`,
+        );
+      if (read?.inPopup?.has(Number(row)))
+        refuse(
+          "element_unknown",
+          "That element was in or under a popup that is closed now. Read the window again.",
+        );
+    }
+  }
+
+  // Windows, before a click in a popup: waits until the popup is old enough
+  // to take it, and refuses when the place is not where the agent read it.
+  // Gives the popup; undefined for any other window.
+  async function popupHolds(
+    window: number,
+    element?: string,
+  ): Promise<TopWindow | undefined> {
+    if (!desktop) return undefined;
+    const [snapshot, row] = element?.split(":") ?? [lastRead.get(window) ?? ""];
+    const read = snapshots.get(snapshot);
+    const closed = () =>
+      refuse("window_unavailable", "That popup is closed. Open it again.");
+    if (!popupOf(openWindows(), window)) {
+      // An app can hide the popup's window and keep it.
+      if (read?.popup) closed();
+      return undefined;
+    }
+    const age = performance.now() - popupSeen.get(window)!;
+    const wait = (deps.popupReadyMs ?? POPUP_READY_MS) - age;
+    if (wait > 0) await sleep(wait);
+    const popup = popupOf(openWindows(), window);
+    if (!popup) closed();
+    const centre = read?.kinds?.get(Number(row))?.centre;
+    if (
+      !read?.popup ||
+      !sameRect(read.popup, popup!.rect) ||
+      (element && !(centre && inRect(popup!.rect, centre)))
+    )
+      refuse(
+        "popup_moved",
+        "The popup moved, or that place is not in view in it. Read the popup's window again.",
+      );
+    return popup;
+  }
+
+  // Windows: the window in front of the others, then the keyboard focus. The
+  // answer says what Windows did: it can refuse the focus, and it can leave
+  // the window where nobody sees it.
+  async function raiseWithFocus(t: {
+    window: number;
+    pid: number;
+  }): Promise<ComputerResult> {
+    // The member's next key would go to the raised window, not to the prompt.
+    const refusePrompt = () => {
+      if (prompts.size)
+        refuse(
+          "prompt_open",
+          "The member must first answer the open prompt for an app, on this computer or in their Inbox.",
+        );
+    };
+    refusePrompt();
+    const windows = openWindows();
+    let window = t.window;
+    if (popupOf(windows, window)) {
+      const owner = desktop!.rootOwner(window);
+      if (
+        owner === window ||
+        windows.find((w) => w.window === owner)?.pid !== t.pid
+      )
+        refuse(
+          "raise_failed",
+          "That is a popup or menu: raise the app's own window.",
+        );
+      window = owner;
+    }
+    if (!(await deps.raiseWindow?.(window)))
+      refuse("raise_failed", "The window could not be brought to the front.");
+    refusePrompt();
+    desktop!.setForeground(window);
+    desktop!.announce(window);
+    const until = performance.now() + (deps.raisePollMs ?? RAISE_POLL_MS);
+    let sight = sightOf(openWindows(), window);
+    let focus = desktop!.foreground() === window;
+    while ((sight !== "in front" || !focus) && performance.now() < until) {
+      await sleep(RAISE_LOOK_MS);
+      sight = sightOf(openWindows(), window);
+      focus = desktop!.foreground() === window;
+    }
+    if (sight === "hidden")
+      refuse(
+        "raise_failed",
+        "Windows does not show the window. Ask the member to bring it to the front.",
+      );
+    return {
+      kind: "result",
+      id: "",
+      ok: true,
+      detail:
+        (sight === "covered"
+          ? "Another window still covers the window: ask the member to bring it to the front if they must see it. "
+          : "The window is in front. ") +
+        (focus
+          ? "It has the keyboard focus: what the member types now goes to it."
+          : "The keyboard focus did not move. You can click in the window without it."),
+    };
+  }
+
   // The web pages the window showed at its last read.
   const shownPages = (window: number) =>
     snapshots.get(lastRead.get(window) ?? "")?.shown;
@@ -876,8 +1097,7 @@ export function createCore(given: CoreDeps): Core {
   ): Promise<View | undefined> {
     const web = shownPages(base.window_id) !== undefined;
     try {
-      let result = await deps.driver.call(
-        "get_window_state",
+      let result = await readWindow(
         {
           ...base,
           tree_format: "elements",
@@ -952,7 +1172,7 @@ export function createCore(given: CoreDeps): Core {
   ): Promise<{ result: ToolResult; shown?: ShownPage[]; details: string[] }> {
     // "both" adds each element's frame to the markdown tree.
     const args = { ...base, tree_format: "both" };
-    const first = await deps.driver.call("get_window_state", args);
+    const first = await readWindow(args);
     const pages =
       first.isError || (deps.platform ?? "win32") !== "win32"
         ? undefined
@@ -962,9 +1182,9 @@ export function createCore(given: CoreDeps): Core {
     let read = first;
     let found = pages;
     if (first.structured?.truncation_reason === "node_budget") {
-      const second = await deps.driver
-        .call("get_window_state", { ...args, ...PAST_PAGES })
-        .catch(() => undefined);
+      const second = await readWindow({ ...args, ...PAST_PAGES }).catch(
+        () => undefined,
+      );
       if (!second || second.isError)
         // The first read has only a part of the pages behind. Its picture is
         // still good.
@@ -1091,6 +1311,22 @@ export function createCore(given: CoreDeps): Core {
     }
   }
 
+  // Windows: the driver lists no untitled window. A popup counts for its own
+  // app, which must be allowed too: apps can share a process.
+  async function addWindowsPopups(
+    pids: Map<number, ComputerApp>,
+    allowed: (identity: AppIdentity) => ComputerApp | undefined,
+  ): Promise<void> {
+    for (const popup of openWindows()) {
+      if (!pids.has(popup.pid) || !isPopup(popup)) continue;
+      const resolved = await deps.resolveWindow(popup.window).catch(() => null);
+      if (!resolved || deps.ownProcess(resolved.pid)) continue;
+      const app = allowed(resolved.identity);
+      if (app?.windows?.every((w) => w.window !== popup.window))
+        app.windows.push({ window: popup.window, title: "" });
+    }
+  }
+
   async function apps(): Promise<ComputerApp[]> {
     const grants = deps.grants.grants();
     const byKey = new Map<string, ComputerApp>();
@@ -1133,6 +1369,13 @@ export function createCore(given: CoreDeps): Core {
       }
     }
     if (deps.platform === "darwin") await addPopups(allowedPids);
+    if (desktop)
+      await addWindowsPopups(allowedPids, (identity) =>
+        neverGrantable(identity, never) ||
+        decide(identity, grants, never) !== "allowed"
+          ? undefined
+          : byKey.get(appKey(identity)),
+      );
     // Installed apps that are not running, when the driver lists them.
     try {
       const installed = await deps.driver.call("list_apps", {});
@@ -1274,20 +1517,34 @@ export function createCore(given: CoreDeps): Core {
         // The driver always captures: its pixel clicks are placed on the
         // last screenshot it took. The image goes to the office only when
         // asked.
+        const before = openWindows();
         const { result, shown, details } = await stateRead(base);
         if (result.isError) return driverAnswer(result);
+        const popup = popupOf(before, t.window);
+        // A popup that opened or closed during the read counts too.
+        const over = [before, openWindows()].flatMap((windows) =>
+          popupsOver(windows, t.window),
+        );
         const snapshot = snapshotId(result);
         const captured = result.images.find(
           (i) => i.mimeType === "image/png",
         )?.data;
         const rows = parseRows(result);
+        const kinds = parseKinds(result);
+        const inPopup = [...kinds].flatMap(([row, { centre }]) =>
+          centre && over.some((w) => inRect(w.rect, centre)) ? [row] : [],
+        );
+        const size = captured && desktop ? pngSize(captured) : undefined;
         if (snapshot) {
           remember(snapshot, {
             window: t.window,
             rows,
             screenshot: captured !== undefined,
-            kinds: parseKinds(result),
+            kinds,
             ...(shown ? { shown } : {}),
+            ...(size ? { size } : {}),
+            ...(popup ? { popup: popup.rect } : {}),
+            ...(inPopup.length ? { inPopup: new Set(inPopup) } : {}),
           });
           keepRead(t.window, snapshot, captured);
         }
@@ -1359,8 +1616,16 @@ export function createCore(given: CoreDeps): Core {
           base,
           p ? undefined : (args.element as string).split(":")[0],
         );
+        const popup = await popupHolds(
+          t.window,
+          p ? undefined : (args.element as string),
+        );
+        refuseCovered(t.window, [p ?? (args.element as string)]);
         deps.log(`${agent.name} clicks in ${name}`);
-        return input("click", {
+        // Chrome ignores a click on a login that the pointer rests on, and
+        // answers ok.
+        const pointer = popup && desktop!.cursor();
+        const result = await input("click", {
           ...base,
           ...target,
           ...(args.button && args.button !== "left"
@@ -1368,6 +1633,15 @@ export function createCore(given: CoreDeps): Core {
             : {}),
           ...(args.double ? { count: 2 } : {}),
         });
+        if (!result.ok || !pointer || !inRect(popup.rect, pointer))
+          return result;
+        return {
+          ...result,
+          detail: joinReasons([
+            result.detail ?? "",
+            "The member's mouse pointer is over this popup, so the app may ignore the click. Read the window again to check.",
+          ]),
+        };
       }
       case "type": {
         if (typeof args.text !== "string" || args.text.length > TEXT_MAX)
@@ -1385,7 +1659,10 @@ export function createCore(given: CoreDeps): Core {
           args.element !== undefined
             ? { element_token: element(t.window, args.element) }
             : p!;
-        if (p) await placeHolds(base);
+        if (p) {
+          await placeHolds(base);
+          refuseCovered(t.window, [p]);
+        }
         deps.log(`${agent.name} types in ${name}`);
         return input("type_text", {
           ...base,
@@ -1435,6 +1712,9 @@ export function createCore(given: CoreDeps): Core {
             : (p ?? {});
         deps.log(`${agent.name} scrolls in ${name}`);
         const before = await checkRead(base);
+        if (args.element !== undefined)
+          refuseCovered(t.window, [args.element as string]);
+        else if (p) refuseCovered(t.window, [p]);
         const result = await input("scroll", {
           ...base,
           ...where,
@@ -1463,6 +1743,10 @@ export function createCore(given: CoreDeps): Core {
         const to = dragEnd(t.window, args.toElement, args.toX, args.toY);
         const before = await viewRead(base);
         refuseMoved(shownPages(t.window), before?.pages);
+        refuseCovered(t.window, [
+          (args.element as string | undefined) ?? from,
+          (args.toElement as string | undefined) ?? to,
+        ]);
         deps.log(`${agent.name} drags in ${name}`);
         // A straight line at the driver's own speed.
         const result = await input("drag", {
@@ -1562,6 +1846,7 @@ export function createCore(given: CoreDeps): Core {
               "The window is in front and has the keyboard focus: what the member types now goes to it.",
           };
         }
+        if (desktop) return raiseWithFocus(t);
         if (!deps.raiseWindow || !(await deps.raiseWindow(t.window)))
           refuse(
             "raise_failed",

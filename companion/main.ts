@@ -79,6 +79,7 @@ import {
 import { createUiRunner, showLog, showMessage } from "./ui-runner";
 import { CHECK_EVERY_MS, createUpdater, siblingPath } from "./update";
 import type { CompanionTarget } from "../shared/computer-protocol";
+import { loadDesktop } from "./windows-desktop";
 
 // The office's builder defines it (server/companion-build.ts); a run from
 // source is "dev", which never updates and is never named out of date.
@@ -561,6 +562,7 @@ async function main(): Promise<void> {
     ...(resolver.raiseWindow
       ? { raiseWindow: (id: number) => resolver.raiseWindow!(id) }
       : {}),
+    ...(process.platform === "win32" ? { desktop: loadDesktop() } : {}),
     resolveApp,
     prompt: (() => {
       const ask = createPrompt({ platform: process.platform, runner });

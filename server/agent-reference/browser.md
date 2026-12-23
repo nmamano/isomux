@@ -20,7 +20,7 @@ A result with `challenge` (`cloudflare`, `hcaptcha` or `recaptcha`) means the pa
 
 An offered tab acts as the member who offered it on every site where their Chrome is signed in. A tab you opened acts as the member whose browser it is. A tab they offered on an Isomux office lets you use that office as them; a tab you opened refuses every office page. Browser control refuses any other Isomux office page (`office_page_refused`). Isomux apps are not office pages: open one by its direct `url`, not its `shortUrl`, which is an office page.
 
-Chrome fills some saved logins when the page loads. If it did not, ask the member to pick the login in Chrome's list: agents cannot.
+Chrome fills some saved logins when the page loads: look at a screenshot, a read can show the field empty. If it did not, pick the login through the paired computer on Windows (`computer` page), or ask the member to pick it: browser control cannot.
 
 Only HTTP(S) URLs without URL credentials are accepted. Desktop localhost is the member's computer; use `preview-url` for a server-local page. A connection loss or `action_timeout` can leave side effects unknown, so inspect before retrying. On an offered tab that is not your own, `close` ends the offer for every agent. An offer lasts until the member turns it off. On `browser_not_paired` or `browser_offline`, ask the member to pair or reconnect. When an action fails or times out, a click or `check` returns `action_failed`, an office page is refused, or a tab or browser goes away, fetch the `browser-failures` page.
 
