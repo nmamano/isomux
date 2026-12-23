@@ -3526,6 +3526,10 @@ Coses que pots fer per ell:
   "logView.voice.talkHint": "Fes clic per parlar (Ctrl+Espai per mantenir)",
   "logView.voice.blocked":
     "L'entrada de veu està bloquejada. Revisa el permís del micròfon per a aquest lloc al teu navegador.",
+  "logView.voice.refused":
+    "No s'ha permès el micròfon. Prem el micròfon perquè es torni a demanar, o permet-lo a la configuració d'aquest lloc al teu navegador.",
+  "logView.voice.blockedInTab":
+    "L'entrada de veu està bloquejada. Selecciona la icona a l'esquerra de l'adreça i permet el micròfon.",
   "logView.voice.noMicrophone": "No s'ha trobat cap micròfon.",
   "logView.voice.network":
     "L'entrada de veu no ha pogut connectar amb el servei de veu.",

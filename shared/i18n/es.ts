@@ -3532,6 +3532,10 @@ Cosas que puedes hacer por él:
   "logView.voice.talkHint": "Haz clic para hablar (Ctrl+Espacio para mantener)",
   "logView.voice.blocked":
     "La entrada de voz está bloqueada. Revisa el permiso del micrófono para este sitio en tu navegador.",
+  "logView.voice.refused":
+    "No se ha permitido el micrófono. Pulsa el micrófono para que se vuelva a pedir, o permítelo en los ajustes de este sitio en tu navegador.",
+  "logView.voice.blockedInTab":
+    "La entrada de voz está bloqueada. Selecciona el icono a la izquierda de la dirección y permite el micrófono.",
   "logView.voice.noMicrophone": "No se ha encontrado ningún micrófono.",
   "logView.voice.network":
     "La entrada de voz no ha podido conectar con el servicio de voz.",

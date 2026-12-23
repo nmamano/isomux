@@ -14,16 +14,14 @@ describe("voice input errors", () => {
 
   it("maps recognized failures instead of collapsing them to the fallback", () => {
     const fallback = voiceInputErrorMessage(EN, "not-a-real-speech-error");
-    const permission = voiceInputErrorMessage(EN, "not-allowed");
     const servicePermission = voiceInputErrorMessage(EN, "service-not-allowed");
     const capture = voiceInputErrorMessage(EN, "audio-capture");
     const network = voiceInputErrorMessage(EN, "network");
 
-    for (const message of [permission, servicePermission, capture, network]) {
+    for (const message of [servicePermission, capture, network]) {
       expect(message).not.toBeNull();
       expect(message).not.toBe(fallback);
     }
-    expect(permission).toBe(servicePermission);
     expect(capture).not.toBe(network);
   });
 

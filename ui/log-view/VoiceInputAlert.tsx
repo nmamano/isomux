@@ -10,6 +10,7 @@ import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
 import { VOICE_KEY_NAMES, VOICE_MAX_RECORDING_MS } from "../../shared/voice.ts";
 import { VOICE_ENGINE_LABEL } from "../voice-engines.ts";
 import type { RecordedDictation } from "../hooks/useRecordedDictation.ts";
+import { micProblemMessage } from "../mic-permission.ts";
 import { VoiceVariablesLink } from "../components/VoiceVariablesLink.tsx";
 import { useCan } from "../hooks/useCan.ts";
 import { useConfirmStep } from "../hooks/useConfirmStep.ts";
@@ -23,7 +24,12 @@ import { Data } from "../components/Data.tsx";
 const MESSAGE: Record<
   Exclude<
     NonNullable<RecordedDictation["error"]>["kind"],
-    "limitReached" | "keySecret" | "keyMissing" | "keyRejected" | "rejected"
+    | "limitReached"
+    | "keySecret"
+    | "keyMissing"
+    | "keyRejected"
+    | "rejected"
+    | "mic"
   >,
   PlainMessageKey
 > = {
@@ -31,7 +37,6 @@ const MESSAGE: Record<
   quotaReached: "voice.googleQuotaReached",
   tooLarge: "voice.mic.tooLarge",
   failed: "voice.mic.failed",
-  micDenied: "logView.voice.blocked",
 };
 
 // Retry and Discard look like the outbox's Resend and Discard.
@@ -168,7 +173,9 @@ function ErrorLine({
                 ? i18n.t("voice.keyRejected", { engine })
                 : kind === "rejected"
                   ? i18n.t("voice.mic.rejected", { engine })
-                  : i18n.t(MESSAGE[kind])}
+                  : kind === "mic"
+                    ? i18n.t(micProblemMessage(error.problem))
+                    : i18n.t(MESSAGE[kind])}
         {failedUpload && hasClip ? ` ${i18n.t("voice.mic.kept")}` : ""}
       </span>
       {keyProblem && <VoiceVariablesLink />}

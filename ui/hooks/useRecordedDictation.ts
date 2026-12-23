@@ -31,6 +31,7 @@ import {
   type VoiceStatusRes,
 } from "../../shared/voice.ts";
 import { apiFetch } from "../api.ts";
+import { micProblemOf, type MicProblem } from "../mic-permission.ts";
 import { audioExtensionFor, pickRecorderMimeType } from "../voice-input.ts";
 import { voiceFailureOf, type VoiceFailureKind } from "../voice-errors.ts";
 
@@ -43,7 +44,7 @@ export type RecordedDictationState =
 export type RecordedDictationError =
   | { kind: VoiceFailureKind; provider: VoiceProvider }
   | { kind: "keySecret"; provider: VoiceProvider; name: VoiceKeyName }
-  | { kind: "micDenied" }
+  | { kind: "mic"; problem: MicProblem }
   | { kind: "limitReached" };
 
 export interface RecordedDictation {
@@ -251,11 +252,20 @@ export function useRecordedDictation(opts: {
         }, VOICE_MAX_RECORDING_MS);
         if (stopSoonRef.current) recorder.stop();
       })
-      .catch(() => {
+      .catch(async (err: unknown) => {
         startingRef.current = false;
-        // A missing key wins: a mic grant cannot help without one.
-        if (mountedRef.current && blockedRef.current !== attempt)
-          setError({ kind: "micDenied" });
+        // The recorder can throw after the grant: the mic must not stay open.
+        recorderRef.current = null;
+        releaseMic();
+        const problem = await micProblemOf((err as Error).name);
+        // A missing key wins: a mic grant cannot help without one. A newer
+        // press has its own line.
+        if (
+          mountedRef.current &&
+          blockedRef.current !== attempt &&
+          attemptRef.current === attempt
+        )
+          setError({ kind: "mic", problem });
       });
   }, [checkKey, move, releaseMic, upload]);
 

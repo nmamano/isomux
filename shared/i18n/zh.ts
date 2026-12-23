@@ -3137,6 +3137,10 @@ export const zh: Catalog = {
   "logView.voice.talkHint": "点击说话（按住 Ctrl+Space）",
   "logView.voice.blocked":
     "语音输入被阻止。请在浏览器中检查此网站的麦克风权限。",
+  "logView.voice.refused":
+    "麦克风未获允许。请再次按麦克风按钮重新请求，或在浏览器的此网站设置中允许麦克风。",
+  "logView.voice.blockedInTab":
+    "语音输入被阻止。请选择地址左侧的图标，然后允许使用麦克风。",
   "logView.voice.noMicrophone": "未找到麦克风。",
   "logView.voice.network": "语音输入无法连接语音服务。",
   "logView.voice.failed": "语音输入失败。",
