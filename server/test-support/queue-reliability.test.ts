@@ -29,6 +29,7 @@ import {
   it,
   expect,
   afterEach,
+  setDefaultTimeout,
   setSystemTime,
   spyOn,
 } from "bun:test";
@@ -55,6 +56,10 @@ import { formatAgentSenderPrefix } from "../../shared/identity.ts";
 import { translatorForLanguage } from "../i18n.ts";
 import type { AgentInfo, LogEntry } from "../../shared/types.ts";
 
+// Above a pause of the whole machine, which Bun's 5 s case limit counts too.
+// A hang still ends sooner, at the limit of its own wait.
+setDefaultTimeout(20_000);
+
 let server: TestServer | null = null;
 const realClaudeConfigDir = process.env.CLAUDE_CONFIG_DIR;
 
@@ -67,16 +72,20 @@ afterEach(async () => {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+// The limit counts polls, not clock time. A test machine can stop as a whole
+// for seconds, and a clock limit then ends before the code under test ran.
+// Here such a pause costs one poll. On a slow machine the limit takes longer
+// than timeoutMs, so it cannot prove that something came before a server timer.
+const POLL_MS = 10;
 async function waitUntil(
   pred: () => boolean,
   timeoutMs = 3000,
   label = "condition",
 ): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
+  for (let waited = 0; ; waited += POLL_MS) {
     if (pred()) return;
-    if (Date.now() > deadline) throw new Error(`waitUntil timed out: ${label}`);
-    await sleep(10);
+    if (waited >= timeoutMs) throw new Error(`waitUntil timed out: ${label}`);
+    await sleep(POLL_MS);
   }
 }
 
@@ -224,6 +233,12 @@ function stubClaudeSession(srv: TestServer, sessionId: string): void {
   srv.fakeBackend.setStoredSessionState(sessionId, "durable");
 }
 
+const hotAbortTimedOut = translatorForLanguage("en").t(
+  "systemEntries.codexInterruptFallback",
+);
+const freshSession = translatorForLanguage("en").t(
+  "systemEntries.sessionNotResumable",
+);
 const deliveryStalled = translatorForLanguage("en").t(
   "systemEntries.deliveryStalled",
 );
@@ -439,8 +454,7 @@ describe("queue reliability: pendingTurn attach + stream-end backstop (da065287 
     // The parked send now throws (backend died taking the interrupt).
     s1.failSends(new Error("send failed during interrupt"));
 
-    // Prompt delivery - well under the 7s hot-abort timeout that was the only
-    // (partial) rescuer pre-fix, and with no permanent wedge.
+    // Delivery with no permanent wedge.
     await waitUntil(
       () => deliveryCount(server!, recv.id, "queued-2") === 1,
       4000,
@@ -455,6 +469,17 @@ describe("queue reliability: pendingTurn attach + stream-end backstop (da065287 
       3000,
       "drained",
     );
+    // The send throw woke the abort, not the 7 s hot-abort timeout, the only
+    // (partial) rescuer pre-fix. The limit of the delivery wait cannot show
+    // this, because slow polls can outlast 7 s. The timeout's own entry comes
+    // before the fresh session's, and the socket keeps both conversations.
+    const entries = () => logEntriesFor(sock, recv.id).map((e) => e.content);
+    await waitUntil(
+      () => entries().includes(freshSession),
+      3000,
+      "fresh session entry",
+    );
+    expect(entries()).not.toContain(hotAbortTimedOut);
   });
 });
 
