@@ -256,6 +256,11 @@ const OWN_PID_VARIABLE =
 // Any other expansion stands for one unknown path segment.
 const OTHER_EXPANSION =
   /\$\{[^}]*\}|\$\(\)|``|\$(?:[A-Za-z_][A-Za-z0-9_]*|[0-9@*#?!-])/g;
+// Its mark in the text: a * beside it is not a **.
+const UNKNOWN = "\0";
+// Only a whole ** stands for any number of segments; the expansions beside it
+// can be empty. (**.json and $a$b are one segment.)
+const ANY_DEPTH = /^\0*\*{2,}\0*$/;
 export const ENVIRON_REASON =
   `Another process's environment can hold other agents' office tokens ` +
   `and secrets. Read your own at /proc/self/environ.`;
@@ -317,7 +322,7 @@ function reachesForeignEnviron(segments: string[]): boolean {
   let states = new Set<EnvironState>(["start"]);
   for (const segment of segments) {
     const next = new Set<EnvironState>();
-    if (segment.includes("**")) {
+    if (ANY_DEPTH.test(segment)) {
       // Any number of segments, none included.
       const queue = [...states];
       for (const state of queue) {
@@ -328,7 +333,8 @@ function reachesForeignEnviron(segments: string[]): boolean {
     } else {
       for (const state of states)
         for (const edge of ENVIRON_EDGES[state])
-          if (segmentTakes(segment, edge.on)) next.add(edge.to);
+          if (segmentTakes(segment.replaceAll(UNKNOWN, "*"), edge.on))
+            next.add(edge.to);
     }
     states = next;
     if (states.size === 0) return false;
@@ -340,8 +346,11 @@ function reachesForeignEnviron(segments: string[]): boolean {
 export function namesForeignEnviron(word: string, cwd: unknown): boolean {
   const text = word
     .replace(OWN_PID_VARIABLE, "self")
-    .replace(OTHER_EXPANSION, "*");
-  const words = expandBraces(text) ?? [text.replace(/\{.*\}/s, "**")];
+    .replace(OTHER_EXPANSION, UNKNOWN);
+  // Too many words to list: the braces can hold part of one segment, or a /.
+  const words =
+    expandBraces(text) ??
+    ["*", "*/**/*"].map((any) => text.replace(/\{.*\}/s, any));
   return words.some((candidate) => {
     const path = resolvePath(candidate, cwd);
     return (

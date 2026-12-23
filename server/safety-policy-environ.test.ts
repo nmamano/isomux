@@ -111,6 +111,58 @@ describe("a shell read of another process's environment", () => {
     );
   });
 
+  it("reads parts side by side as one folder name, and only a whole ** as any depth", () => {
+    expectAll(
+      [
+        "cat /proc/$p*/environ",
+        "cat /proc/$a$b/environ",
+        "cat /proc/1/$a$b",
+        "cat /$a/$b/$c",
+        "cat /**",
+        // The variable can be empty, which leaves a whole **.
+        "cat /$a**/environ",
+        "cat /**$a/environ",
+      ],
+      "deny",
+    );
+    expectAll(
+      [
+        "ls /$v*.json",
+        "ls /**.json",
+        "ls /x**",
+        "ls /$a$b",
+        "ls /$a$b.json",
+        // The cd can fail, so $I also reads as empty: /$v*.json.
+        `date -u; cd /srv/project && I=/srv/data/items; ls $I | head -3; for v in v-1 v-2; do f=$(ls $I/$v*.json | head -1); python3 - "$f" "$v" <<'EOF'
+import json,sys
+d=json.load(open(sys.argv[1]))
+print(sys.argv[2], d.get("state"))
+EOF
+done
+cat tools/narration.py | head -60; ls ~/project/speech | wc -l`,
+      ],
+      "allow",
+    );
+  });
+
+  it("reads braces with too many words to list as part of a name or as folders", () => {
+    const many = Array.from({ length: 300 }, (_, i) => `w${i}`).join(",");
+    expectAll(
+      [
+        `cat /proc/{1,${many}}/environ`,
+        `cat /proc/1/e{nviron,${many}}`,
+        `cat /pr{oc/1,${many}}/environ`,
+        `cat /{proc/1/environ,${many}}`,
+        `cat /{**,${many}}/environ`,
+      ],
+      "deny",
+    );
+    expectAll(
+      [`ls /{${many}}.json`, `ls /tmp/probe-project/{${many}}`],
+      "allow",
+    );
+  });
+
   it("is refused however the path is spelled", () => {
     expectAll(
       [
