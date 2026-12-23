@@ -7,7 +7,7 @@
 import { useState } from "react";
 import { useI18n } from "../i18n.tsx";
 import { noTranslate } from "../no-translate.ts";
-import { ChoiceInteractionCard } from "../log-view/LogView.tsx";
+import { ChoiceInteractionCard } from "../log-view/ChoiceInteractionCard.tsx";
 import { filledSecondaryBtn } from "./dialog-styles.ts";
 import { logEntryText } from "../../shared/i18n/log-message.ts";
 import type { AgentInfo } from "../../shared/types.ts";

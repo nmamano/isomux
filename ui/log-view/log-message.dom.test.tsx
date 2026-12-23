@@ -14,7 +14,7 @@ setUpDomTestFile();
 
 const { render, fireEvent, act } = await import("@testing-library/react");
 const { LogEntryCard } = await import("./LogEntryCard.tsx");
-const { ChoiceInteractionCard } = await import("./LogView.tsx");
+const { ChoiceInteractionCard } = await import("./ChoiceInteractionCard.tsx");
 const { onLanguage } = await import("../test-support/language-fixture.tsx");
 const { translatorFor } = await import("../../shared/i18n/translate.ts");
 const { msg } = await import("../../shared/i18n/log-message.ts");

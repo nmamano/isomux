@@ -15,7 +15,7 @@ import { reducer, initialState, StateCtx, type AppState } from "./store.tsx";
 import { EMPTY_ROOM_CHAT } from "./room-chats-reducer.ts";
 import { LOBBY_ROOM_ID } from "../shared/types.ts";
 import type { DraftAttachment } from "./log-view/draft-attachments.ts";
-import { ChoiceInteractionCard } from "./log-view/LogView.tsx";
+import { ChoiceInteractionCard } from "./log-view/ChoiceInteractionCard.tsx";
 import {
   ProviderSignInCard,
   signOutButtonLabel,

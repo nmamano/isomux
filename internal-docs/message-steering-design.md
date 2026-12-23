@@ -261,7 +261,7 @@ Recommendation: **ship the pattern (with steps 3 and 4 solved), defer the featur
 ### 2.5 Scheduled-message visibility
 
 The data is already there; only the surface is missing. Proposal: a second chip section under the existing
-`QueueChips` block (`ui/log-view/LogView.tsx:357`), visually muted, each row showing the text preview and a
+`QueueChips` block (`ui/log-view/QueueChips.tsx`), visually muted, each row showing the text preview and a
 relative delivery time ("in 3h 12m"), with a cancel affordance. Pushed with a `scheduled` field on `agent_updated`
 alongside `queue`, and included in `full_state`, so no polling.
 

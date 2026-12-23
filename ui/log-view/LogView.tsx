@@ -6,11 +6,7 @@ import { HeaderBackgroundPill } from "../components/BackgroundWork.tsx";
 import { BackRoomStrip } from "./BackRoomStrip.tsx";
 import { CHAT_BAR_TWINS } from "../chat-sidebar.ts";
 import { useTwinFade } from "../hooks/useTwinFade.ts";
-import {
-  STATE_LABEL_KEYS,
-  escalationColor,
-  formatElapsed,
-} from "./ActivityIndicator.tsx";
+import { STATE_LABEL_KEYS } from "./ActivityIndicator.tsx";
 import { StatusShape } from "../components/StatusShape.tsx";
 import { coalesceCodexDiagnostics } from "../../shared/codex-diagnostics.ts";
 import { chatVisibleEntries, chatVisibleQueue } from "./chat-entries.ts";
@@ -26,11 +22,7 @@ import {
 } from "react";
 import type {
   AgentInfo,
-  AgentChoiceInteraction,
-  AgentState,
-  PendingPromptKind,
   LogEntry,
-  QueuedMessage,
   ProviderAccountProvider,
   SessionInfo,
 } from "../../shared/types.ts";
@@ -42,7 +34,6 @@ import { ghostBodyBottomOffset } from "../office/Ghost.tsx";
 import { MiniGhostCluster } from "../office/MiniGhostCluster.tsx";
 import { useComposerVoice } from "../hooks/useComposerVoice.ts";
 import { MicIcon } from "../components/MicIcon.tsx";
-import { useConfirmStep } from "../hooks/useConfirmStep.ts";
 import { VoiceInputAlert } from "./VoiceInputAlert.tsx";
 import { apiFetch, ApiError } from "../api.ts";
 import { sendFailureText } from "../send-failure.ts";
@@ -55,10 +46,8 @@ import {
 } from "../../shared/session-label.ts";
 import { useAppState, useDispatch, useFeatures } from "../store.tsx";
 import {
-  SenderDevice,
   chatCopyEntries,
   chatCopyText,
-  messagingSenderLabel,
   type ChatCopyScope,
 } from "./LogEntryCard.tsx";
 import {
@@ -102,7 +91,6 @@ import {
   EndConversationIcon,
   SidebarIcon,
 } from "../components/NavIcons.tsx";
-import { lazyComponent } from "../lazy-component.tsx";
 import { PanelResizer } from "./PanelResizer.tsx";
 import { useSwipeLeftRight } from "../hooks/useSwipeLeftRight.ts";
 import {
@@ -120,19 +108,34 @@ import {
   JUMP_SIZE,
 } from "./chat-cite-box.ts";
 import { citeModeHere } from "./cite-mode.ts";
+import { sendAbortDebounced } from "./abort.ts";
+import {
+  GoneModelMark,
+  HeaderTimer,
+  PendingPromptLabel,
+  showAgentSubscriptionUsageIndicator,
+} from "./chat-header-parts.tsx";
+import { ChoiceInteractionCard } from "./ChoiceInteractionCard.tsx";
+import { SessionSwapIndicator } from "./composer-parts.tsx";
+import { QueueChips } from "./QueueChips.tsx";
+import {
+  CHAT_COLUMN_FLOOR,
+  EditorPanel,
+  PANEL_MAX,
+  PANEL_MIN,
+  readPanelWidth,
+  TerminalPanel,
+  writePanelWidth,
+} from "./side-panels.tsx";
+import { AskOfficeOwnerLine, PickModelButton } from "./turn-follow-ups.tsx";
 import { SkillsPopover, type CommandEntry } from "./SkillsPopover.tsx";
 import type { TaskMap } from "./task-links.tsx";
-import { AskLink, askAnswerText } from "./ask-link.tsx";
-import { fillTakenBackAnswer, givesAnswerBack } from "./ask-take-back.ts";
 import { shortenCwd } from "../cwd-display.ts";
-import { PENDING_PROMPT_LABEL } from "../pending-prompt.ts";
 import { ChatSignInCard } from "./ChatSignInCard.tsx";
 import { useI18n } from "../i18n.tsx";
 import { COMMAND_DESCRIPTION_KEYS } from "../../shared/i18n/command-keys.ts";
 import { keyFrom } from "../../shared/i18n/translate.ts";
-import { choiceCardText } from "../../shared/i18n/log-message.ts";
 import { noTranslate } from "../no-translate.ts";
-import { QueueChipText } from "./QueueChipText.tsx";
 import { useInboxNavAction } from "../inbox.ts";
 import {
   COMPOSER_MOBILE_FONT_SIZE,
@@ -141,7 +144,6 @@ import {
   placeComposerCaret,
 } from "../composer-height.ts";
 import {
-  armedConfirmLook,
   composerToolBtn,
   ownDisabledLook,
   secondaryBorder,
@@ -165,636 +167,8 @@ import {
   PreviousConversationLink,
 } from "./previous-conversation-link.tsx";
 
-// The terminal and editor libraries load when a panel first opens, not with
-// the office.
-const TerminalPanel = lazyComponent(() =>
-  import("./TerminalPanel.tsx").then((m) => m.TerminalPanel),
-);
-const EditorPanel = lazyComponent(() =>
-  import("./EditorPanel.tsx").then((m) => m.EditorPanel),
-);
-
-// Header label for an agent parked on a two-step prompt. It
-// sits where the activity indicator would be if a turn were running - which is
-// blank for a parked agent, since `waiting_for_response` has no STATE_LABEL_KEYS
-// entry, so a parked agent rendered identically to one that had simply finished
-// its turn. Static, with no elapsed timer: the wait ends when a human or agent
-// answers, and counting up would imply the agent is working on something.
-function PendingPromptLabel({ kind }: { kind: PendingPromptKind }) {
-  const { t } = useI18n();
-  return (
-    <span
-      style={{
-        fontSize: 11,
-        fontWeight: 600,
-        color: "var(--orange-text)",
-        whiteSpace: "nowrap",
-      }}
-    >
-      {t(PENDING_PROMPT_LABEL[kind])}
-    </span>
-  );
-}
-
-// Under the OpenCode free usage limit notice, for anyone but the agent's
-// owner, who gets the sign-in cards.
-function AskOfficeOwnerLine() {
-  const { t } = useI18n();
-  return (
-    <p
-      style={{
-        fontSize: 12,
-        color: "var(--text-muted)",
-        margin: "4px 0 0",
-      }}
-    >
-      {t("settings.signIn.askOfficeOwner")}
-    </p>
-  );
-}
-
-// The agent's model is gone from its engine's list (AgentInfo.goneModel). An
-// SVG, not a glyph: iOS draws glyphs through the emoji font.
-function GoneModelMark({
-  model,
-  onClick,
-}: {
-  model: string;
-  onClick: () => void;
-}) {
-  const { t } = useI18n();
-  return (
-    <button
-      type="button"
-      data-gone-model
-      onClick={onClick}
-      title={t("logView.goneModelTitle", { model })}
-      style={{
-        display: "inline-flex",
-        alignItems: "center",
-        padding: 0,
-        border: "none",
-        background: "none",
-        color: "var(--orange-text)",
-        cursor: "pointer",
-        lineHeight: 1,
-        flexShrink: 0,
-      }}
-    >
-      <svg
-        width="13"
-        height="13"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" />
-        <line x1="12" y1="9" x2="12" y2="13" />
-        <line x1="12" y1="17" x2="12.01" y2="17" />
-      </svg>
-    </button>
-  );
-}
-
-// Under a failed turn that another model fixes: opens the agent settings,
-// as the header name does.
-function PickModelButton({ onClick }: { onClick: () => void }) {
-  const { t } = useI18n();
-  return (
-    <button
-      type="button"
-      data-pick-model
-      data-chat-export="omit"
-      onClick={onClick}
-      style={{
-        margin: "4px 0 8px",
-        padding: "4px 10px",
-        borderRadius: 6,
-        border: "1px solid var(--border-medium)",
-        background: "var(--btn-surface)",
-        color: "var(--text-secondary)",
-        fontSize: 12,
-        cursor: "pointer",
-      }}
-    >
-      {t("logView.pickModel")}
-    </button>
-  );
-}
-
 // The composer's list when the draft has no attachments.
 const NO_ATTACHMENTS: DraftAttachment[] = [];
-
-// Side panel size constraints. Mins below differ between terminal and editor
-// because the editor's tab strip + line numbers need more horizontal room
-// before content starts wrapping uselessly.
-const PANEL_MIN = { terminal: 300, editor: 380 } as const;
-const PANEL_MAX = { terminal: 1000, editor: 1200 } as const;
-// The chat column always keeps at least this many pixels regardless of how
-// far the member drags the panel. Window-resize clamping shrinks the panel
-// rather than letting the chat dip below this floor.
-const CHAT_COLUMN_FLOOR = 300;
-
-function readPanelWidth(kind: "terminal" | "editor", fallback: number): number {
-  if (typeof localStorage === "undefined") return fallback;
-  try {
-    const raw = localStorage.getItem(`isomux:panel-width:${kind}`);
-    if (raw === null) return fallback;
-    const n = parseInt(raw, 10);
-    if (!Number.isFinite(n) || n <= 0) return fallback;
-    return Math.max(PANEL_MIN[kind], Math.min(PANEL_MAX[kind], n));
-  } catch {
-    return fallback;
-  }
-}
-
-function writePanelWidth(kind: "terminal" | "editor", width: number): void {
-  if (typeof localStorage === "undefined") return;
-  try {
-    localStorage.setItem(
-      `isomux:panel-width:${kind}`,
-      String(Math.round(width)),
-    );
-  } catch {}
-}
-
-// Debounce abort sends across all sites (textarea Ctrl+C, ActivityIndicator
-// button, mobile Stop). Users tap Ctrl+C twice when the first tap doesn't
-// visibly do anything, and the second frame races with the in-flight abort -
-// see task 154e2c14, still open, for the full investigation.
-const lastAbortAtPerAgent = new Map<string, number>();
-function sendAbortDebounced(agentId: string) {
-  const now = performance.now();
-  const last = lastAbortAtPerAgent.get(agentId) ?? 0;
-  if (now - last < 2000) return;
-  lastAbortAtPerAgent.set(agentId, now);
-  apiFetch("POST", `/api/agents/${agentId}/abort`).catch(() => {});
-}
-
-function SessionSwapIndicator({ swapping }: { swapping: boolean }) {
-  const i18n = useI18n();
-  if (!swapping) return null;
-  return (
-    <div
-      style={{
-        display: "flex",
-        alignItems: "center",
-        gap: 8,
-        marginBottom: 8,
-        color: "var(--text-muted)",
-        fontSize: 12,
-        animation: "fadeIn 0.2s ease-out",
-      }}
-    >
-      <span style={{ display: "inline-flex", gap: 3 }}>
-        <span
-          style={{
-            width: 4,
-            height: 4,
-            borderRadius: "50%",
-            background: "var(--text-muted)",
-            animation: "dotBounce 1.4s ease-in-out infinite",
-            animationDelay: "0s",
-          }}
-        />
-        <span
-          style={{
-            width: 4,
-            height: 4,
-            borderRadius: "50%",
-            background: "var(--text-muted)",
-            animation: "dotBounce 1.4s ease-in-out infinite",
-            animationDelay: "0.2s",
-          }}
-        />
-        <span
-          style={{
-            width: 4,
-            height: 4,
-            borderRadius: "50%",
-            background: "var(--text-muted)",
-            animation: "dotBounce 1.4s ease-in-out infinite",
-            animationDelay: "0.4s",
-          }}
-        />
-      </span>
-      <span>{i18n.t("logView.restartingSession")}</span>
-    </div>
-  );
-}
-
-function QueueChips({
-  queue,
-  agentId,
-  isMobile,
-}: {
-  queue: QueuedMessage[];
-  agentId: string;
-  isMobile?: boolean;
-}) {
-  const i18n = useI18n();
-  const dispatch = useDispatch();
-  // A removed message's text is lost: the x asks first, except on an answer
-  // to an ask, which it gives back. Before the early return, so the hooks
-  // keep their order.
-  const removeStep = useConfirmStep();
-  if (queue.length === 0) return null;
-  return (
-    <div
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        gap: 6,
-        marginBottom: 8,
-      }}
-    >
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 8,
-        }}
-      >
-        <span
-          style={{
-            fontSize: isMobile ? 11 : 10,
-            fontWeight: 600,
-            color: "var(--text-muted)",
-            textTransform: "uppercase",
-            letterSpacing: "0.05em",
-          }}
-        >
-          {i18n.t("logView.queue.count", { count: queue.length })}
-        </span>
-        <button
-          onClick={() => sendQueueNow(agentId)}
-          style={{
-            padding: "2px 10px",
-            borderRadius: 4,
-            border: "1px solid var(--green)",
-            background: "var(--green-text)",
-            color: "var(--bg-base)",
-            fontSize: 11,
-            fontWeight: 600,
-            cursor: "pointer",
-          }}
-          title={i18n.t("logView.queue.flushHint")}
-        >
-          {i18n.t("logView.queue.flushNow")}
-        </button>
-      </div>
-      <div
-        style={{
-          display: "flex",
-          flexDirection: "column",
-          gap: 6,
-          // Keep the textarea reachable when many messages are queued. The cap
-          // is 50 server-side so this can grow tall; constrain and scroll.
-          maxHeight: isMobile ? 200 : 240,
-          overflowY: "auto",
-        }}
-      >
-        {queue.map((msg) => {
-          // Not-from-a-human, which is what the styling below distinguishes: an
-          // agent or one of this agent's own apps.
-          const isAgent = msg.sender.kind !== "user";
-          // The same four sender shapes a delivered message shows, so they
-          // read from the same common.sender.* keys the card uses.
-          const label =
-            msg.sender.kind === "agent"
-              ? i18n.t("common.sender.agentInRoom", {
-                  name: msg.sender.agentName,
-                  room: msg.sender.roomName,
-                })
-              : msg.sender.kind === "cronjob"
-                ? i18n.t("common.sender.cronjob", {
-                    name: msg.sender.cronjobName,
-                  })
-                : msg.sender.kind === "app"
-                  ? i18n.t("common.sender.app", { name: msg.sender.appName })
-                  : msg.sender.kind === "webhook"
-                    ? i18n.t("common.sender.webhook", {
-                        name: msg.sender.webhookName,
-                      })
-                    : msg.sender.kind === "messaging"
-                      ? messagingSenderLabel(
-                          i18n,
-                          msg.sender.routeName,
-                          msg.sender.app,
-                        )
-                      : msg.sender.username || i18n.t("common.you");
-          // A member's device keeps its own case after the shouted name; a
-          // device without a name shows nothing (task 0a911d08).
-          const device =
-            msg.sender.kind === "user" && msg.sender.username
-              ? msg.sender.device
-              : undefined;
-          const attachmentCount = msg.attachments?.length ?? 0;
-          const givesBack = givesAnswerBack(msg);
-          return (
-            <div
-              key={msg.id}
-              style={{
-                display: "flex",
-                alignItems: "flex-start",
-                gap: 8,
-                padding: "6px 10px",
-                borderRadius: 8,
-                background: isAgent ? "var(--bg-base)" : "var(--bg-hover)",
-                border: `1px ${isAgent ? "dashed" : "solid"} var(--border-medium)`,
-                fontSize: isMobile ? 13 : 12,
-                fontFamily: "var(--font-ui)",
-                color: "var(--text-secondary)",
-              }}
-            >
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div
-                  {...noTranslate()}
-                  style={{
-                    fontSize: isMobile ? 11 : 10,
-                    fontWeight: 600,
-                    color: isAgent ? "var(--text-muted)" : "var(--accent-text)",
-                    marginBottom: 2,
-                    textTransform: "uppercase",
-                    letterSpacing: "0.05em",
-                    fontStyle: isAgent ? "italic" : "normal",
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {i18n.rich("logView.queue.chip", {
-                    label: (
-                      <>
-                        {label}
-                        <SenderDevice device={device} />
-                      </>
-                    ),
-                  })}
-                </div>
-                {/* An answer to an ask says so, as the sent message will. */}
-                {msg.ask && <AskLink ask={msg.ask} isMobile={isMobile} />}
-                {msg.text && (
-                  <QueueChipText
-                    text={askAnswerText(i18n.t, msg.ask, msg.text)}
-                    isMobile={isMobile}
-                  />
-                )}
-                {attachmentCount > 0 && (
-                  <div
-                    style={{
-                      fontSize: isMobile ? 11 : 10,
-                      color: "var(--text-muted)",
-                      marginTop: msg.text ? 4 : 0,
-                      fontStyle: "italic",
-                    }}
-                  >
-                    📎 {i18n.tn("logView.queue.attachments", attachmentCount)}
-                  </div>
-                )}
-              </div>
-              <button
-                {...(givesBack ? {} : removeStep.bind(msg.id))}
-                onClick={() => {
-                  const remove = () => {
-                    apiFetch("DELETE", `/api/agents/${agentId}/queue/${msg.id}`)
-                      .then(() => {
-                        if (givesBack) fillTakenBackAnswer(msg, dispatch);
-                      })
-                      .catch(() => {});
-                  };
-                  if (givesBack) remove();
-                  else removeStep.confirm(msg.id, remove);
-                }}
-                style={{
-                  background: secondaryFill,
-                  border: secondaryBorder,
-                  borderRadius: 4,
-                  color: "var(--text-dim)",
-                  cursor: "pointer",
-                  padding: "1px 6px",
-                  fontSize: 16,
-                  lineHeight: 1,
-                  flexShrink: 0,
-                  // Armed, it widens to the left: the row's right edge, and
-                  // the pointer on the x, stay where they were.
-                  ...(removeStep.armed === msg.id
-                    ? {
-                        ...armedConfirmLook,
-                        padding: "2px 8px",
-                        borderRadius: 4,
-                        fontSize: 11,
-                        fontWeight: 600,
-                        whiteSpace: "nowrap",
-                      }
-                    : {}),
-                }}
-                title={i18n.t("logView.queue.cancel")}
-              >
-                {removeStep.armed === msg.id
-                  ? i18n.t("common.confirmQuestion")
-                  : "×"}
-              </button>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-function HeaderTimer({
-  state,
-  stateChangedAt,
-  phone = false,
-}: {
-  state: AgentState;
-  stateChangedAt?: number;
-  /** Only the time: the status light says the state, and the agent's name
-   * needs the width. */
-  phone?: boolean;
-}) {
-  const { t } = useI18n();
-  const labelKey = STATE_LABEL_KEYS[state];
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 100);
-    return () => clearInterval(id);
-  }, []);
-  const elapsedMs = stateChangedAt ? now - stateChangedAt : 0;
-  const baseColor =
-    state === "waiting_for_response"
-      ? "var(--purple-text)"
-      : "var(--green-text)";
-  const color = escalationColor(elapsedMs, baseColor);
-  return (
-    <>
-      {!phone && <span style={{ color: "var(--text-ghost)" }}>&middot;</span>}
-      <span
-        style={{
-          color,
-          fontSize: 12,
-          display: "inline-flex",
-          whiteSpace: "nowrap",
-          flexShrink: 0,
-        }}
-      >
-        {!phone && labelKey && t(labelKey)}
-        <span
-          {...noTranslate()}
-          style={{
-            width: phone ? undefined : "5ch",
-            marginLeft: phone ? undefined : "0.35em",
-            textAlign: "right",
-            fontVariantNumeric: "tabular-nums",
-          }}
-        >
-          {formatElapsed(elapsedMs)}
-        </span>
-      </span>
-    </>
-  );
-}
-
-export function ChoiceInteractionCard({
-  interaction,
-}: {
-  interaction: AgentChoiceInteraction;
-}) {
-  const i18n = useI18n();
-  const [submitting, setSubmitting] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const text = choiceCardText(i18n, interaction);
-
-  async function choose(value: string) {
-    if (submitting) return;
-    setSubmitting(value);
-    setError(null);
-    try {
-      await apiFetch(
-        "POST",
-        `/api/agents/${interaction.agentId}/interactions/${interaction.id}/respond`,
-        { value },
-      );
-    } catch {
-      setSubmitting(null);
-      setError(i18n.t("logView.interaction.failed"));
-    }
-  }
-
-  return (
-    <section
-      aria-label={text.title}
-      style={{
-        margin: "12px 0 16px",
-        padding: 16,
-        border: "1px solid var(--border-strong)",
-        borderRadius: 12,
-        background: "var(--bg-surface)",
-        boxShadow: "0 8px 24px rgba(0, 0, 0, 0.12)",
-      }}
-    >
-      <div
-        style={{
-          color: "var(--text-primary)",
-          fontSize: 14,
-          fontWeight: 650,
-          marginBottom: 10,
-        }}
-      >
-        {text.title}
-      </div>
-      <div style={{ display: "grid", gap: 8 }}>
-        {interaction.choices.map((choice, index) => (
-          <button
-            key={choice.value}
-            type="button"
-            disabled={submitting !== null}
-            aria-current={choice.current ? "true" : undefined}
-            onClick={() => void choose(choice.value)}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 12,
-              width: "100%",
-              minHeight: 42,
-              padding: "9px 12px",
-              border: choice.current
-                ? "1px solid var(--accent)"
-                : "1px solid var(--border)",
-              borderRadius: 9,
-              color:
-                submitting && submitting !== choice.value
-                  ? "var(--text-hint)"
-                  : "var(--text-primary)",
-              background: choice.current ? "var(--bg-hover)" : "var(--bg-code)",
-              cursor: submitting ? "wait" : "pointer",
-              textAlign: "left",
-            }}
-          >
-            <span>
-              <span style={{ display: "block", fontWeight: 600 }}>
-                {index + 1}. {text.choices[index]?.label}
-              </span>
-              {text.choices[index]?.description && (
-                <span
-                  style={{
-                    display: "block",
-                    color: "var(--text-secondary)",
-                    fontSize: 12,
-                    marginTop: 2,
-                  }}
-                >
-                  {text.choices[index]?.description}
-                </span>
-              )}
-            </span>
-            {choice.current && (
-              <span
-                style={{
-                  color: "var(--accent-text)",
-                  fontSize: 11,
-                  flexShrink: 0,
-                }}
-              >
-                {i18n.t("logView.interaction.current")}
-              </span>
-            )}
-          </button>
-        ))}
-      </div>
-      <div
-        style={{
-          color: "var(--text-secondary)",
-          fontSize: 12,
-          marginTop: 10,
-        }}
-      >
-        {text.instruction}
-      </div>
-      {error && (
-        <div
-          role="alert"
-          style={{ color: "var(--red-text)", fontSize: 12, marginTop: 8 }}
-        >
-          {error}
-        </div>
-      )}
-    </section>
-  );
-}
-
-function showAgentSubscriptionUsageIndicator(
-  agentType: AgentInfo["agentType"],
-): boolean {
-  return agentType !== "opencode";
-}
 
 // True when the member has a text selection inside el.
 function selectionInside(el: HTMLElement): boolean {
