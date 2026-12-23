@@ -1167,15 +1167,18 @@ export function AskActionBlock({
         {t("asks.action.browserOthers")}
       </div>
     );
-    const blocked =
-      browser && !browser.online ? t("asks.action.browserOffline") : null;
     const gone = !!fetched && !browser;
+    const notRunnable = gone
+      ? t("asks.action.browserGone")
+      : browser && !browser.online
+        ? t("asks.action.browserOffline")
+        : null;
     return {
       name: browser?.name ?? t("browser.title"),
       rows,
-      loading: !now && blocked === null && !gone,
+      loading: !now && notRunnable === null,
       waiting: !now || stale,
-      blocked: gone ? t("asks.action.browserGone") : blocked,
+      blocked: notRunnable,
       lines: [
         (s.set.agents === "office" || s.set.agents === "members") &&
           othersLine(true),
@@ -1191,7 +1194,11 @@ export function AskActionBlock({
           <div style={muted}>
             {rich("asks.action.browserAgentsNow", {
               agents: !to ? (
-                <LoadingDots />
+                notRunnable ? (
+                  "—"
+                ) : (
+                  <LoadingDots />
+                )
               ) : to.agents === "members" && to.members.length ? (
                 rich("browser.myAgentsAnd", {
                   members: nameValues(to.members.map(nameOf), language),
@@ -2142,6 +2149,49 @@ export function AskActionBlock({
     fontWeight: 600,
   };
 
+  const canApply =
+    (phase === "idle" || phase === "confirming") &&
+    !view.waiting &&
+    !view.blocked;
+  const applyControl = (
+    <button
+      type="button"
+      ref={applyButton}
+      data-ask-action-apply=""
+      {...(phase === "confirming" ? { "data-ask-action-confirm": "" } : {})}
+      disabled={!canApply}
+      // The confirm ends when the button loses focus, as on the pages: a
+      // click after the member moved on asks again (a prune previews
+      // again).
+      onBlur={() => {
+        if (phase !== "confirming") return;
+        setPhase("idle");
+        setPreview(null);
+      }}
+      // Keep the focus on the armed button: Safari clears the focus on a
+      // mousedown on a button, and that blur would end the confirm before
+      // the second click lands.
+      onMouseDown={(e) => {
+        if (phase === "confirming") e.preventDefault();
+      }}
+      onClick={() => void apply()}
+      style={{
+        ...applyStyle,
+        cursor: canApply ? "pointer" : "default",
+        opacity: canApply ? 1 : 0.6,
+      }}
+    >
+      {phase !== "confirming"
+        ? t(actionButtonKey(step))
+        : preview && step.kind === "storage-prune"
+          ? t("settings.storage.deleteCount", {
+              count: formatNumber(language, preview.candidates.length),
+              target: categoryLabel(t, step.target).toLowerCase(),
+            })
+          : t("common.confirmQuestion")}
+    </button>
+  );
+
   return (
     <div
       data-ask-action=""
@@ -2249,7 +2299,7 @@ export function AskActionBlock({
         </div>
       ))}
       {view.lines}
-      {!view.blocked && view.beforeApply}
+      {view.beforeApply}
       {view.closeAt !== undefined && view.gone === null ? (
         <button
           type="button"
@@ -2264,25 +2314,19 @@ export function AskActionBlock({
         >
           {t("common.close")}
         </button>
-      ) : view.blocked ? (
-        // In the place of Apply and at its height, so the card keeps its
-        // shape when the browser goes offline or comes back.
-        <div style={{ display: "grid" }}>
-          <div
-            aria-hidden="true"
-            style={{ gridArea: "1 / 1", visibility: "hidden" }}
-          >
-            {view.beforeApply}
-            <button type="button" disabled style={applyStyle}>
-              {t(actionButtonKey(step))}
-            </button>
-          </div>
-          <div
-            data-ask-action-blocker=""
-            style={{ ...blocker, gridArea: "1 / 1" }}
-          >
-            {view.blocked}
-          </div>
+      ) : view.blocked !== undefined ? (
+        // The line goes beside the dimmed Apply, so the card keeps its shape
+        // when the browser goes offline or comes back.
+        <div style={{ display: "flex", alignItems: "center", columnGap: 10 }}>
+          {applyControl}
+          {view.blocked && (
+            <div
+              data-ask-action-blocker=""
+              style={{ ...blocker, marginTop: 6, minWidth: 0 }}
+            >
+              {view.blocked}
+            </div>
+          )}
         </div>
       ) : view.gone !== null ? (
         view.goneDone ? (
@@ -2294,50 +2338,7 @@ export function AskActionBlock({
         )
       ) : view.noApply ||
         (step.kind === "office-update" && phase === "ran") ? null : (
-        <button
-          type="button"
-          ref={applyButton}
-          data-ask-action-apply=""
-          {...(phase === "confirming" ? { "data-ask-action-confirm": "" } : {})}
-          disabled={
-            (phase !== "idle" && phase !== "confirming") || !!view.waiting
-          }
-          // The confirm ends when the button loses focus, as on the pages: a
-          // click after the member moved on asks again (a prune previews
-          // again).
-          onBlur={() => {
-            if (phase !== "confirming") return;
-            setPhase("idle");
-            setPreview(null);
-          }}
-          // Keep the focus on the armed button: Safari clears the focus on a
-          // mousedown on a button, and that blur would end the confirm before
-          // the second click lands.
-          onMouseDown={(e) => {
-            if (phase === "confirming") e.preventDefault();
-          }}
-          onClick={() => void apply()}
-          style={{
-            ...applyStyle,
-            cursor:
-              (phase === "idle" || phase === "confirming") && !view.waiting
-                ? "pointer"
-                : "default",
-            opacity:
-              (phase === "idle" || phase === "confirming") && !view.waiting
-                ? 1
-                : 0.6,
-          }}
-        >
-          {phase !== "confirming"
-            ? t(actionButtonKey(step))
-            : preview && step.kind === "storage-prune"
-              ? t("settings.storage.deleteCount", {
-                  count: formatNumber(language, preview.candidates.length),
-                  target: categoryLabel(t, step.target).toLowerCase(),
-                })
-              : t("common.confirmQuestion")}
-        </button>
+        applyControl
       )}
       {error && (
         <div

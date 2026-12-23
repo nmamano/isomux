@@ -45,7 +45,7 @@ export interface ActionView {
   waiting?: boolean;
   // A line right above Apply.
   beforeApply?: ReactNode;
-  // Why Apply cannot run now: drawn in the space of beforeApply and Apply.
+  // Why Apply cannot run now, beside a dimmed Apply; null while it can.
   blocked?: string | null;
   // The change is made and the ask waits for the member to see how it ended:
   // Close in the place of Apply, for the result with this stamp.
