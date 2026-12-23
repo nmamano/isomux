@@ -22,7 +22,7 @@ import {
   utimes,
   writeFile,
 } from "node:fs/promises";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { Database } from "bun:sqlite";
 import { basename, dirname, join, relative, resolve } from "node:path";
@@ -70,6 +70,7 @@ import type { NormalizedEvent } from "../types.ts";
 import type { OpenCodeServerHealth } from "./server-health.ts";
 import { expectRejection } from "../../test-support/expect-rejection.ts";
 import {
+  processDescendants,
   readLinuxProcessStartTicks,
   readProcessStartTicks,
 } from "./process-identity.ts";
@@ -85,6 +86,7 @@ import {
   childEnvironment,
   expectChildEnvironment,
   manualIdleScheduler,
+  writeStopPreload,
 } from "../../test-support/opencode-server-process.ts";
 
 // Opt-in live tier (bun run test:opencode), same switch as adapter.test.ts.
@@ -4138,21 +4140,19 @@ describe("OpenCode 2 migration and the server record", () => {
   // M3: 2.1.4 starts each shell tool as the leader of its own process group
   // (core/src/shell.ts:315). A server that does not exit on SIGTERM is
   // killed with every process it started, wherever its group, and the stop
-  // returns only when they are all gone. A killed process with a large heap
-  // takes some ms to end after the small server: here dd, which holds its
-  // block while it waits on a pipe nobody reads (task 4ee5ccba).
-  // Quarantined (task 5a48526e): the watch on the record can miss the moment it
-  // is cleared in CI.
-  it.skip("kills a server that ignores SIGTERM and its children in their own groups, then waits for them", async () => {
+  // returns only when they are all gone, before the record is cleared
+  // (writeStopPreload reads the tools at that moment).
+  it("kills a server that ignores SIGTERM and its children in their own groups, then waits for them", async () => {
     const path = await root();
     const children = join(path, "children");
-    const blockMb = 512;
+    const clears = join(path, "clears");
+    const preload = join(path, "stop-preload.ts");
     const { binary } = await makeHealthOnlyBinary(
       path,
       0,
       `process.on("SIGTERM", () => {});
 const { spawn } = await import("node:child_process");
-const tool = spawn("sh", ["-c", "dd if=/dev/zero bs=${blockMb}M count=2 status=none | sleep 30"], { stdio: "ignore", detached: true });
+const tool = spawn("sh", ["-c", "sleep 30 | sleep 30"], { stdio: "ignore", detached: true });
 appendFileSync(${JSON.stringify(children)}, tool.pid + "\\n");`,
     );
     const supervisor = makeSupervisor(
@@ -4166,53 +4166,39 @@ appendFileSync(${JSON.stringify(children)}, tool.pid + "\\n");`,
     const lease = await supervisor.acquire();
     const [shell] = (await launches(children)).map(Number);
     strays.push(shell);
-    const residentKb = (pid: number) =>
-      Number(
-        /VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${pid}/status`, "utf8"))?.[1],
-      );
-    const ddChild = () =>
-      readdirSync("/proc").find((name) => {
-        try {
-          const stat = readFileSync(`/proc/${name}/stat`, "utf8");
-          return (
-            stat.includes(" (dd) ") &&
-            Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]) ===
-              shell
-          );
-        } catch {
-          return false;
-        }
-      });
-    let toolPid = 0;
+    let tools = [shell];
     const deadline = Date.now() + 5_000;
-    while (Date.now() < deadline) {
-      toolPid = Number(ddChild() ?? 0);
-      if (toolPid > 0 && residentKb(toolPid) > blockMb * 1024) break;
+    while (tools.length < 3 && Date.now() < deadline) {
       await Bun.sleep(25);
+      tools = [shell, ...processDescendants(shell).map((hop) => hop.pid)];
     }
-    expect(toolPid, "the shell tool's dd").toBeGreaterThan(0);
-    strays.push(toolPid);
-    expect(residentKb(toolPid), "dd's block is resident").toBeGreaterThan(
-      blockMb * 1024,
-    );
+    strays.push(...tools.slice(1));
+    expect(tools, "the shell tool and its two sleeps").toHaveLength(3);
+    expect(tools.every(alive), "the tool before the stop").toBe(true);
+    await writeStopPreload(preload, { server: lease.pid, tools, clears });
     lease.release();
-    // The helper clears the record as soon as its stop returns; shutdown()
-    // resolves some 70 ms later, after the helper exits.
-    let toolAtClear = null as boolean | null;
-    const watch = setInterval(() => {
-      if (toolAtClear === null && statSync(supervisor.recordPath).size === 0)
-        toolAtClear = alive(toolPid);
-    }, 1);
+    setOfficeAgentHost({
+      ...localAgentHost,
+      openCodeHelperArgv: () => [
+        process.execPath,
+        "--preload",
+        preload,
+        "run",
+        join(import.meta.dir, "start-server.ts"),
+      ],
+    });
     try {
       await supervisor.shutdown();
     } finally {
-      clearInterval(watch);
+      setOfficeAgentHost(localAgentHost);
     }
     expect(alive(lease.pid), "the server, once stop returns").toBe(false);
-    expect(toolAtClear, "the shell tool when the record is cleared").toBe(
-      false,
-    );
-    expect(alive(toolPid), "the shell tool in its own group").toBe(false);
+    expect(existsSync(clears), "the preload saw a clear").toBe(true);
+    expect(
+      (await launches(clears)).map((line) => JSON.parse(line)),
+      "the tools alive at each clear of the record",
+    ).toEqual([[]]);
+    expect(tools.filter(alive), "the tools, once stop returns").toEqual([]);
   }, 20_000);
 
   // Between the read of the server's processes and their kill, a live server

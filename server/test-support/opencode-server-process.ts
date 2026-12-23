@@ -2,7 +2,7 @@
 // idle timer they drive by hand.
 import { expect } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 
 export async function childEnvironment(
   pid: number,
@@ -66,4 +66,49 @@ export function alive(pid: number): boolean {
   } catch {
     return false;
   }
+}
+
+// A --preload for the stop helper (start-server.ts) that proves what is alive
+// when the helper clears the server record, with no timer in the test process.
+// The helper itself appends the tools still alive to clears at each clear, one
+// JSON array per line. A SIGKILL to anything but the server lands 300 ms late,
+// as for a process that takes time to end, so a stop that does not wait for
+// the tools always clears the record while they live.
+// The preload patches node:fs/promises before the helper imports it, so it
+// must import nothing that does.
+export async function writeStopPreload(
+  file: string,
+  watch: { server: number; tools: number[]; clears: string },
+): Promise<void> {
+  await writeFile(
+    file,
+    `const fs = require("node:fs");
+const fsp = require("node:fs/promises");
+const { server, tools, clears } = ${JSON.stringify(watch)};
+const running = (pid) => {
+  try {
+    const stat = fs.readFileSync("/proc/" + pid + "/stat", "utf8");
+    return !/^[ZX]/.test(stat.slice(stat.lastIndexOf(")") + 2));
+  } catch {
+    return false;
+  }
+};
+const kill = process.kill.bind(process);
+process.kill = (pid, signal) => {
+  if (signal !== "SIGKILL" || Math.abs(pid) === server) return kill(pid, signal);
+  setTimeout(() => {
+    try {
+      kill(pid, signal);
+    } catch {}
+  }, 300);
+  return true;
+};
+const write = fsp.writeFile;
+fsp.writeFile = (path, data, ...rest) => {
+  if (path === process.env.OPENCODE_SERVER_RECORD && data === "")
+    fs.appendFileSync(clears, JSON.stringify(tools.filter(running)) + "\\n");
+  return write(path, data, ...rest);
+};
+`,
+  );
 }
