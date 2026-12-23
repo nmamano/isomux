@@ -670,3 +670,32 @@ describe("a word inside a substitution", () => {
     expect(advice(command)).toBe(gitName);
   });
 });
+
+describe("a command the line may define as a function", () => {
+  // A word the fix adds or moves reaches the body as a parameter, so it
+  // changes what the function does (task 0c9ee4d8). With another name
+  // defined, the same command gets the fix.
+  it.each([
+    ["b", "read v; b $v; ", '(){ grep "$1" x.ts; }'],
+    ["b", "read v; a(){ b $v; }; a; ", '(){ grep "$1" x.ts; }'],
+    ["b", "read v; b --o $v; ", "(){ :; }"],
+  ])("shows no fixed line for %s in %s", (name, line, body) => {
+    expect(fixOf(`${line}other${body}`)).toBeDefined();
+    const command = `${line}${name}${body}`;
+    expect(fixOf(command)).toBeUndefined();
+    // Nor does the advice tell the agent to add the end of options.
+    expect(advice(command)).not.toMatch(/(^|[\s`])--(?=[\s`]|$)/);
+  });
+
+  it.each([
+    'a(){ b "$1"; }; a ab; b(){ grep "$1" x.ts; }',
+    'read v; "b" $v; b(){ :; }',
+    "read v; \\b $v; b(){ :; }",
+  ])("shows no fixed line for %s", (command) => {
+    expect(fixOf(command)).toBeUndefined();
+  });
+
+  it("still shows the quoted word, which stays the same call", () => {
+    expect(fixOf("read v; b a'x'$v; b(){ :; }")).toBeDefined();
+  });
+});

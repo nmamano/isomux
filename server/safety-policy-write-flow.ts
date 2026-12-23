@@ -59,6 +59,7 @@ import {
   ASSIGNMENT,
   type EffectiveCommand,
   type FindBudget,
+  lineFunction,
   memo,
   type ShellSyntax,
   type ShellWord,
@@ -330,7 +331,7 @@ function shellWriteFlow(
   const stripped = stripHeredocBodies(command);
   parseCommands(stripped, true, true, syntax);
   const inputs = takeInputs(syntax);
-  if (memo?.calls) lineCalls(syntax, memo.calls);
+  if (memo?.calls) lineCalls(stripped, syntax, memo.calls);
   const { rewrite, outerFix, moveRewrite } = lineRewrites(
     command,
     stripped,
@@ -1840,7 +1841,11 @@ function shellWriteFlow(
         (lists === null
           ? activeCandidates(words).find(writesFromWords)
           : lists.map(mayWrite).find(Boolean));
-      const fix = advice.get(unknown[0]);
+      // A function of the line gets each word a fix adds or moves as a
+      // parameter: only a quoted word stays the same call (task 0c9ee4d8).
+      const own = writer?.written !== undefined && lineFunction(writer.written);
+      const written = advice.get(unknown[0]);
+      const fix = own && written?.kind !== "quote" ? undefined : written;
       if (writer)
         decision =
           fix?.kind === "quote" || fix?.kind === "dash"

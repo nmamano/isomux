@@ -12,7 +12,7 @@ import {
   type ShellSyntax,
   type ShellWord,
 } from "./safety-policy-words.ts";
-import { parseCommands } from "./safety-policy-shell.ts";
+import { lineFunctions, parseCommands } from "./safety-policy-shell.ts";
 import { commandCandidates } from "./safety-policy-wrappers.ts";
 import { COMMAND_KEYWORDS } from "./shell-wrappers.ts";
 import { READ_ONLY_PROGRAMS } from "./safety-policy-read-only.ts";
@@ -22,6 +22,7 @@ import {
   type PolicyDecision,
   STATE_PATH_VARIABLES,
 } from "./safety-policy-core.ts";
+import { DECLARATION_BUILTINS } from "./safety-policy-expansion.ts";
 import { GIT_OPTIONS } from "./safety-policy-git-options.ts";
 import { tmuxOptionValues } from "./safety-policy-runners.ts";
 import { basename } from "path";
@@ -1292,14 +1293,17 @@ const literalText = (word: ShellWord | undefined) =>
     : null;
 
 /** The first word of a node that names a command: after redirects,
- *  assignments and reserved words. */
+ *  assignments, reserved words and `function NAME`. */
 function nameWord(node: WordsNode): ShellWord | undefined {
-  return node.words.find(
-    (word) =>
-      !word.redirect &&
-      !ASSIGNMENT.test(word.raw ?? word.text) &&
-      !COMMAND_KEYWORDS.includes(literalText(word) ?? ""),
-  );
+  const from = literalText(node.words[0]) === "function" ? 2 : 0;
+  return node.words
+    .slice(from)
+    .find(
+      (word) =>
+        !word.redirect &&
+        !ASSIGNMENT.test(word.raw ?? word.text) &&
+        !COMMAND_KEYWORDS.includes(literalText(word) ?? ""),
+    );
 }
 
 // The operator of nodes[k], or null.
@@ -1321,19 +1325,135 @@ function wordsNodes(list: ShellSyntax[]): WordsNode[] {
   );
 }
 
+/** The function bash calls with a missing command's words. */
+export const NOT_FOUND_HANDLER = "command_not_found_handle";
+
+// A declaration with -f names functions.
+const FUNCTION_FLAG = /^[-+][A-Za-z]*f/;
+
+/** Whether a command is a set or shopt that may turn allexport on or off:
+ *  bash then exports each function the line defines after it. */
+function setsAllExport(command: EffectiveCommand): boolean {
+  return command.args.some(
+    (word) =>
+      word.text === "allexport" ||
+      (command.name === "set" && /^[-+][A-Za-z]*a/.test(word.text)),
+  );
+}
+
+/** Whether a command may export a function of the line to a child shell:
+ *  a declaration with -f (-x exports), or allexport. */
+export function mayExportFunctions(command: EffectiveCommand): boolean {
+  if (["set", "shopt"].includes(command.name)) return setsAllExport(command);
+  return (
+    DECLARATION_BUILTINS.includes(command.name) &&
+    command.args.some((word) => FUNCTION_FLAG.test(word.text))
+  );
+}
+
+/** The functions a line may export: those it names, those it defines after
+ *  node allFrom (allexport), and any one when unknown. */
+type FunctionExports = {
+  names: Set<string>;
+  allFrom: number;
+  unknown: boolean;
+};
+
+/** The functions a line may export, or null when it exports none. */
+function functionExports(nodes: ShellSyntax[]): FunctionExports | null {
+  const names = new Set<string>();
+  let allFrom = Infinity;
+  let unknown = false;
+  nodes.forEach((top, k) => {
+    for (const node of wordsNodes([top]))
+      for (const command of commandCandidates(node.words)) {
+        const args = command.args.filter((word) => !word.redirect);
+        if (DECLARATION_BUILTINS.includes(command.name)) {
+          const flags = args.filter((word) => /^[-+]/.test(word.text));
+          const has = (letter: string) =>
+            flags.some((word) => word.text.includes(letter));
+          if (!has("f") || (command.name !== "export" && !has("x"))) continue;
+          // -n and + take the export away.
+          if (args.some(expands) || flags.some((w) => /^\+|n/.test(w.text)))
+            unknown = true;
+          for (const word of args)
+            if (!flags.includes(word)) names.add(word.text);
+        } else if (mayExportFunctions(command)) allFrom = Math.min(allFrom, k);
+      }
+  });
+  return names.size || unknown || allFrom < Infinity
+    ? { names, allFrom, unknown }
+    : null;
+}
+
+/**
+ * The functions that bash may run before it reaches node k: a node before
+ * k outside the bodies of `defined` mentions the name, in any text (`a`,
+ * $(a), PS4='$(a)'), or the body of such a function does. bash calls
+ * NOT_FOUND_HANDLER with no mention. "any": a brace or a glob makes the
+ * name of a command there.
+ */
+function runBefore(
+  nodes: ShellSyntax[],
+  defined: LineDefinition[],
+  k: number,
+): Set<string> | "any" {
+  const before = defined.filter((one) => one.at < k);
+  const names = new Set(before.map((one) => one.name));
+  const reached = new Set<string>();
+  let any = false;
+  const read = (list: ShellSyntax[]) => {
+    const parts: string[] = [];
+    for (const node of wordsNodes(list)) {
+      any ||= commandCandidates(node.words).some(
+        ({ name, call }) =>
+          !call && !["{", "[", "[["].includes(name) && /[{*?[]/.test(name),
+      );
+      parts.push(...(node.arithmetic ?? []));
+      for (const word of node.words) parts.push(word.text, word.raw ?? "");
+    }
+    const written = parts.join("\n");
+    // The text as a later parse of it reads a name: 'a""a' names aa.
+    const text = `${written}\n${written.replace(/\\\n|["'\\]/g, "")}`;
+    for (const name of names) {
+      if (reached.has(name) || !text.includes(name)) continue;
+      const literal = name.replace(/[^\w\s]/g, "\\$&");
+      if (new RegExp(`(?<!\\w)${literal}(?!\\w)`).test(text)) reached.add(name);
+    }
+  };
+  read(
+    nodes
+      .slice(0, k)
+      .filter((_, j) => !before.some((one) => one.at <= j && j <= one.end)),
+  );
+  if (names.has(NOT_FOUND_HANDLER)) reached.add(NOT_FOUND_HANDLER);
+  // A Set also visits the names added on the way.
+  for (const name of reached)
+    for (const one of before)
+      if (one.name === name) read(nodes.slice(one.at, one.end + 1));
+  return any ? "any" : reached;
+}
+
 /**
  * The calls of a line's own functions, and its array elements (task
  * 024ad5ad): each maps the words after the name to the name. A program
  * named in one runs no program of its own. A function counts when its
- * definition (`NAME() BODY`, `function NAME BODY`) runs for certain: it
- * starts the line or follows a ; or a newline, outside any group, and its
- * body is followed by the end, ;, a newline or &&. A call is a later
- * command whose name is NAME, not through a runner (sudo, command, env,
- * xargs, a child shell). A line with any unset, eval, source, . or trap,
- * or a command named by an expansion, has no calls.
+ * definition (`NAME() BODY`, `function NAME BODY`) runs for certain
+ * (lineDefinitions). A call is a command whose name is NAME, not through a
+ * runner (sudo, command, env, xargs, a child shell), where bash has the
+ * definition by then (task 0c9ee4d8):
+ * - after the definition, in the same list of an if or a loop;
+ * - in the function's own body;
+ * - in the body of another function of the line that nothing before the
+ *   definition may run (runBefore).
+ * A child shell has only the exported functions, so a call in the body of
+ * one is a call only of a function the line exports too. A line with any
+ * unset, eval, source, . or trap, or a command named by an expansion, has
+ * no calls.
  * The parse reads an array (`A=(x y)`) as a command in parentheses.
  */
 export function lineCalls(
+  line: string,
   nodes: ShellSyntax[],
   into: WeakMap<ShellWord, string>,
 ): void {
@@ -1359,20 +1479,83 @@ export function lineCalls(
     }
   });
   const defined = lineDefinitions(nodes);
+  if (!defined?.length) return;
+  const exported = functionExports(nodes);
+  if (exported) {
+    // An exported function may have a body the check does not find.
+    const named = lineFunctions(line);
+    if (
+      named === "any" ||
+      [...named].some((name) => !defined.some((one) => one.name === name))
+    )
+      return;
+  }
+  const childRuns = (one: LineDefinition) =>
+    exported !== null &&
+    (exported.unknown ||
+      exported.names.has(one.name) ||
+      one.at > exported.allFrom);
+  const childHas = (one: LineDefinition) =>
+    exported !== null && !exported.unknown && exported.names.has(one.name);
+  const early = new Map<LineDefinition, Set<string> | "any">();
+  const runsEarly = (outer: LineDefinition, one: LineDefinition) => {
+    let found = early.get(one);
+    if (!found) early.set(one, (found = runBefore(nodes, defined, one.at)));
+    return found === "any" || found.has(outer.name);
+  };
+  // Whether bash has the definition when it runs a command of node k.
+  const hasAt = (one: LineDefinition, k: number): boolean => {
+    const outer = defined.find((other) => other.at <= k && k <= other.end);
+    if (outer === one) return true;
+    if (outer && childRuns(outer) && !childHas(one)) return false;
+    if (k > one.end) return k < one.until;
+    return (
+      outer !== undefined &&
+      exported === null &&
+      one.until === Infinity &&
+      !runsEarly(outer, one)
+    );
+  };
   // A substitution's shell has the line's functions too.
-  for (const found of defined ?? [])
-    for (const call of wordsNodes(nodes.slice(found.end + 1)))
-      if (literalText(nameWord(call)) === found.name) mark(call, found.name);
+  nodes.forEach((top, k) => {
+    for (const call of wordsNodes([top])) {
+      const name = literalText(nameWord(call));
+      if (name === null) continue;
+      if (defined.some((one) => one.name === name && hasAt(one, k)))
+        mark(call, name);
+    }
+  });
 }
 
 /** A definition of a line function (lineDefinitions): its name, the index
- *  of the node that starts it and of its body's last token. */
-export type LineDefinition = { name: string; at: number; end: number };
+ *  of the node that starts it and of its body's last token. until: the
+ *  index of the node that ends its list in an if or a loop, which may not
+ *  run; Infinity outside them. */
+export type LineDefinition = {
+  name: string;
+  at: number;
+  end: number;
+  until: number;
+};
+
+// The words that open an if or a loop, and those that end a list in one.
+const LOOPS = ["for", "select", "while", "until"];
+const BLOCK_STARTS = ["if", ...LOOPS];
+const LIST_ENDS: Record<string, string[]> = {
+  then: ["if"],
+  elif: ["if"],
+  else: ["if"],
+  fi: ["if"],
+  do: LOOPS,
+  done: LOOPS,
+};
 
 /**
- * The definitions of a line's own functions that run for certain, as
- * lineCalls reads them, or null when the line may remove or redefine a
- * function in a way the check does not follow.
+ * The definitions of a line's own functions that run for certain once bash
+ * runs their list, as lineCalls reads them, or null when the line may
+ * remove or redefine a function in a way the check does not follow. Such a
+ * definition starts the line or follows a ; or a newline, outside any group
+ * and case, and its body is followed by the end, ;, a newline or &&.
  */
 export function lineDefinitions(nodes: ShellSyntax[]): LineDefinition[] | null {
   const defined: LineDefinition[] = [];
@@ -1458,6 +1641,28 @@ export function lineDefinitions(nodes: ShellSyntax[]): LineDefinition[] | null {
   // The open case commands: a case pattern ends with a ) of its own, so no
   // ( or ) counts inside one, and no definition there runs for certain.
   let cases = 0;
+  // The open ifs and loops, each with the index in `defined` of the first
+  // definition in it.
+  const blocks: { word: string; from: number }[] = [];
+  const endList = (from: number, k: number) => {
+    for (const one of defined.slice(from)) one.until = Math.min(one.until, k);
+  };
+  const blockWord = (text: string, k: number) => {
+    if (BLOCK_STARTS.includes(text)) {
+      blocks.push({ word: text, from: defined.length });
+      return;
+    }
+    if (!Object.hasOwn(LIST_ENDS, text)) return;
+    const block = blocks.at(-1);
+    if (!block || !LIST_ENDS[text].includes(block.word)) {
+      // It closes a block the walk did not see (coproc NAME for …), and any
+      // definition may be in it.
+      endList(0, k);
+      return;
+    }
+    endList(block.from, k);
+    if (text === "fi" || text === "done") blocks.pop();
+  };
   let before: string | null = null;
   for (let k = 0; k < nodes.length; k++) {
     const op = operatorAt(nodes, k);
@@ -1465,19 +1670,28 @@ export function lineDefinitions(nodes: ShellSyntax[]): LineDefinition[] | null {
       if (cases > 0 && (op === "(" || op === ")")) continue;
       if (op === "(") parens++;
       else if (op === ")" && --parens < 0) return null;
-      else if (parens === 0 && braces === 0) before = op;
+      else if (parens === 0 && braces === 0) {
+        // A newline right after && or | does not end the list.
+        const joined =
+          op === "\n" &&
+          operatorAt(nodes, k - 1) !== null &&
+          ["&&", "||", "|", "|&"].includes(before ?? "");
+        if (!joined) before = op;
+      }
       continue;
     }
-    for (const word of wordsAt(nodes, k)!.words) {
+    const written = wordsAt(nodes, k)!.words;
+    const from = literalText(written[0]) === "function" ? 2 : 0;
+    const outside = blocks.length;
+    for (const word of written.slice(from)) {
       const text = literalText(word) ?? "";
-      if (
-        !COMMAND_KEYWORDS.includes(text) &&
-        !BLOCK_ENDS.includes(text) &&
-        !["case", "for", "select"].includes(text)
-      )
-        break;
+      // These may stand before a block.
+      if (["time", "-p", "coproc"].includes(text)) continue;
+      // The blocks inside a case close there.
+      if (cases === 0) blockWord(text, k);
       if (text === "case") cases++;
       else if (text === "esac" && --cases < 0) return null;
+      if (!COMMAND_KEYWORDS.includes(text) && !BLOCK_ENDS.includes(text)) break;
     }
     const atTop =
       parens === 0 &&
@@ -1493,7 +1707,9 @@ export function lineDefinitions(nodes: ShellSyntax[]): LineDefinition[] | null {
       !(after === ";" || after === "\n" || after === "&&")
     )
       continue;
-    defined.push({ name: found.name, at: k, end: found.end });
+    defined.push({ name: found.name, at: k, end: found.end, until: Infinity });
+    // A block that the first node of a body opens is in the body.
+    for (const block of blocks.slice(outside)) block.from = defined.length;
   }
   return defined;
 }

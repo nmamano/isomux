@@ -8,10 +8,7 @@
  * the parameters stay unknown.
  */
 
-import {
-  DECLARATION_BUILTINS,
-  VARIABLE_VALUE_CAP,
-} from "./safety-policy-expansion.ts";
+import { VARIABLE_VALUE_CAP } from "./safety-policy-expansion.ts";
 import { literalTilde } from "./safety-policy-quoting.ts";
 import {
   CHECKED_SHELLS,
@@ -34,6 +31,8 @@ import { commandCandidates } from "./safety-policy-wrappers.ts";
 import {
   lineDefinitions,
   type LineDefinition,
+  mayExportFunctions,
+  NOT_FOUND_HANDLER,
 } from "./safety-policy-unlisted.ts";
 import { COMMAND_KEYWORDS } from "./shell-wrappers.ts";
 
@@ -59,9 +58,6 @@ const UNFOLLOWED = [
   "coproc",
   "enable",
 ];
-
-// The function bash calls with a missing command's words.
-const NOT_FOUND_HANDLER = "command_not_found_handle";
 
 // Each word that closes a block, and the words that open one it closes.
 const BLOCK_CLOSERS: Record<string, string[]> = {
@@ -143,16 +139,6 @@ function certainSet(node: WordsNode): boolean {
 }
 
 /**
- * True when a set may make every function and name it defines exported
- * (-a, -o allexport): a child shell can then call a function.
- */
-function setExports(args: ShellWord[]): boolean {
-  return args.some(
-    (word) => /^[-+][A-Za-z]*a/.test(word.text) || word.text === "allexport",
-  );
-}
-
-/**
  * The lists the positional parameters may hold at a use on a line level
  * (Variables.positional), or undefined when a use may see a value the check
  * does not know. inherited: the list a -c line's data words give it.
@@ -209,14 +195,8 @@ export function linePositional(
         const list = setList(candidate.args);
         if (list === null) return undefined;
         if (list) add(list);
-        if (setExports(candidate.args)) exports = true;
       }
-      if (
-        // A declaration may export a function to a child shell (-f with -x).
-        DECLARATION_BUILTINS.includes(candidate.name) &&
-        candidate.args.some((word) => /^[-+][A-Za-z]*f/.test(word.text))
-      )
-        exports = true;
+      if (mayExportFunctions(candidate)) exports = true;
     }
   const payloads = linePayloads(text);
   if (payloads.unknown || payloads.texts.length) return undefined;

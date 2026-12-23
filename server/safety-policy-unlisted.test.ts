@@ -423,6 +423,189 @@ describe("a function the line defines", () => {
   });
 });
 
+describe("a function the line defines after the call's text", () => {
+  // bash runs a body only at the call, so a body may call a function that
+  // is defined after it, and itself (task 0c9ee4d8).
+  it.each([
+    `a(){ b "$1" "$2"; }; b(){ grep "$1" "$2"; }; a 'ab' '*.ts'`,
+    `a(){ b "$1"; }; b(){ c "$1"; }; c(){ grep "$1" x.ts; }; a ab`,
+    `function a { b "$1"; }; echo hi; function b { grep "$1" x.ts; }; a ab`,
+    'walk(){ for f in "$1"/*; do walk "$f"; done; }; walk src',
+    'a(){ b "$1"; }; b(){ a "$1"; }; a ab',
+    [
+      "set -euo pipefail",
+      "# main runs each step",
+      "main() {",
+      '  step "$1"',
+      "}",
+      "# step is called by main",
+      "step() {",
+      '  grep -n "$1" x.ts',
+      "}",
+      'main "$@"',
+    ].join("\n"),
+    "a(){ b ~/.isomux/x; }; b(){ :; }; for i in 1 2; do a; done",
+    "function a { b ~/.isomux/x; }; b(){ :; }; a",
+    "a(){ b ~/.isomux/x; }; echo start; b(){ :; }; a",
+    // An assignment is no option of export, so it exports no function.
+    "export A=$x; a(){ b ~/.isomux/x; }; b(){ :; }; a",
+  ])("allows %s", (command) => {
+    expect(decide(command).decision).toBe("allow");
+  });
+
+  // The function a may run before b is defined, so its b may be a program.
+  // With b defined first the same line is allowed: only the order refuses.
+  const early = "a(){ b ~/.isomux/x; }";
+  it.each([
+    `${early}; a; b(){ :; }`,
+    "function a { b ~/.isomux/x; }; a; b(){ :; }",
+    `${early}; "a"; b(){ :; }`,
+    `${early}; \\a; b(){ :; }`,
+    `${early}; $'\\x61'; b(){ :; }`,
+    `${early}; a & b(){ :; }`,
+    `${early}; a & wait; b(){ :; }`,
+    `${early}; a | cat; b(){ :; }`,
+    `${early}; { a; }; b(){ :; }`,
+    `${early}; for i in 1; do a; done; b(){ :; }`,
+    `${early}; y=$(a); b(){ :; }`,
+    `${early}; y=\`a\`; b(){ :; }`,
+    `${early}; cat <<E\n$(a)\nE\nb(){ :; }`,
+    `${early}; cat <<<"$(a)"; b(){ :; }`,
+    `${early}; cat < <(a); b(){ :; }`,
+    `${early}; echo $(( $(a) )); b(){ :; }`,
+    `${early}; (( $(a) )); b(){ :; }`,
+    `${early}; h(){ a; }; h; b(){ :; }`,
+    `${early}; h(){ g; }; g(){ a; }; h; b(){ :; }`,
+    // bash calls this function for an unknown command.
+    `${early}; command_not_found_handle(){ a; }; zzz; b(){ :; }`,
+    "command_not_found_handle(){ b ~/.isomux/x; }; zzz; b(){ :; }",
+    // Text that bash runs as a command later.
+    `${early}; PS4='$(a)'; set -x; :; b(){ :; }`,
+    `aa(){ b ~/.isomux/x; }; PS4='$(a""a)'; set -x; :; b(){ :; }`,
+    `${early}; n=a; z='$('"$n"')'; echo "\${z@P}"; b(){ :; }`,
+    // Names that are no plain identifier, or that braces make.
+    "my-a(){ b ~/.isomux/x; }; my-a; b(){ :; }",
+    "aa(){ b ~/.isomux/x; }; a{a,}; b(){ :; }",
+    // The definition of b may not run, or runs in a child shell.
+    `${early}; false && b(){ :; }; a`,
+    `${early}; (b(){ :; }); a`,
+    `${early}; b(){ :; } & wait; a`,
+    `${early}; if false; then\nb(){ :; }\nfi; a`,
+    `${early}; for i in 1 2; do a; b(){ :; }; done`,
+  ])("refuses %s", (command) => {
+    expect(decide(command).decision).toBe("deny");
+    expect(decide(`b(){ :; }; ${command}`).decision).toBe("allow");
+  });
+
+  it.each([
+    // The outer call stands before the definition of b.
+    `a(){ b "$1" "$2"; }; a 'ab' '*.ts'; b(){ grep "$1" "$2"; }`,
+    // The line removes b before the call.
+    `${early}; b(){ :; }; unset -f b; a`,
+    `${early}; b(){ :; }; eval 'unset -f b'; a`,
+    // The body of b is checked with the values the call gives.
+    'a(){ b "$1"; }; b(){ rm "$1"; }; a ~/.isomux/x',
+    'a(){ b "$1"; }; b(){ prog "$1"; }; a ~/.isomux/x',
+    // The call goes through a program that runs programs.
+    'a(){ command b "$1"; }; b(){ :; }; a ~/.isomux/x; command b ~/.isomux/x',
+  ])("refuses %s", (command) => {
+    expect(decide(command).decision).toBe("deny");
+  });
+});
+
+describe("a function whose definition may not run", () => {
+  // The list of an if, a loop or an else may not run.
+  it.each([
+    "if false; then\nb(){ :; }\nfi; b ~/.isomux/x",
+    "if true; then :\nelse\nb(){ :; }\nfi; b ~/.isomux/x",
+    "if false; then\nb(){ :; }\nelse b ~/.isomux/x; fi",
+    "if false; then\nb(){ :; }\nelif b ~/.isomux/x; then :; fi",
+    "while false; do :; b(){ :; }; done; b ~/.isomux/x",
+    "until true; do :; b(){ :; }; done; b ~/.isomux/x",
+    "for i in; do :; b(){ :; }; done; b ~/.isomux/x",
+    "select i in; do :; b(){ :; }; done; b ~/.isomux/x",
+    "if true; then\nif false; then\nb(){ :; }\nfi; b ~/.isomux/x\nfi",
+    "time if false; then\nb(){ :; }\nfi; b ~/.isomux/x",
+    "time -p while false; do :; b(){ :; }; done; b ~/.isomux/x",
+    // A block inside another one, or that coproc or a brace body hides.
+    "if false; then time if false; then :; fi; b(){ :; }; fi; b ~/.isomux/x",
+    "coproc while false; do :; b(){ :; }; done; b ~/.isomux/x",
+    "if false; then\nfor i in 1; { :; }\nb(){ :; }\nfi; b ~/.isomux/x",
+    // A newline after &&, || or | does not end the list.
+    "false &&\nb(){ :; }\nb ~/.isomux/x",
+    "true ||\n\nb(){ :; }\nb ~/.isomux/x",
+    "echo hi |\nb(){ :; }\nb ~/.isomux/x",
+  ])("refuses a call after the list: %s", (command) => {
+    expect(decide(command).decision).toBe("deny");
+  });
+
+  it.each([
+    "if true; then\nb(){ :; }\nb ~/.isomux/x\nfi",
+    "for i in 1; do :; b(){ :; }; if true; then b ~/.isomux/x; fi; done",
+    "if true; then :; fi; b(){ :; }; b ~/.isomux/x",
+    // Lists that end before the definition.
+    "cd src && (make)\nb(){ :; }\nb ~/.isomux/x",
+    "echo hi | cat\nb(){ :; }\nb ~/.isomux/x",
+    "case $1 in a) if true; then :; fi;; esac; b(){ :; }; b ~/.isomux/x",
+    "case $1 in a) :;; if) :;; esac; b(){ :; }; b ~/.isomux/x",
+    "for i do echo; done; b(){ :; }; b ~/.isomux/x",
+    "for i in 1; { :; }; b(){ :; }; b ~/.isomux/x",
+    "time for i in 1; do :; done; b(){ :; }; b ~/.isomux/x",
+    "coproc for i in 1; do :; done; b(){ :; }; b ~/.isomux/x",
+    "function a { if true; then :; fi; }; a ~/.isomux/x",
+    // Blocks after the definition do not end its list.
+    "b(){ :; }; time for i in 1 2; do b ~/.isomux/x; done",
+    "b(){ :; }; time -p if true; then b ~/.isomux/x; fi",
+    "b(){ :; }; coproc while true; do b ~/.isomux/x; done",
+    "b(){ :; }; if true; then for i in 1; do :; done; fi; b ~/.isomux/x",
+    "b(){ :; }; case $1 in a) :;; fi) :;; esac; b ~/.isomux/x",
+    "function a { if true; then :; fi; }; b(){ :; }; a; b ~/.isomux/x",
+  ])("allows a call in the same list: %s", (command) => {
+    expect(decide(command).decision).toBe("allow");
+  });
+});
+
+describe("a function a child shell gets", () => {
+  // The child has only the exported functions: there b is a program.
+  const both = "b(){ :; }; a(){ b ~/.isomux/x; }";
+  it.each([
+    `${both}; export -f a; bash -c a`,
+    `${both}; declare -fx a; bash -c a`,
+    `${both}; typeset -x -f a; bash -c a`,
+    `${both}; l=a; export -f $l; bash -c a`,
+    `${both}; export -f a b; export -nf b; bash -c a`,
+    `${both}; x=n; export -f a b; export -f$x b; bash -c a`,
+    `${both}; x=' a'; export -f$x; bash -c a`,
+    // Only a function defined after set -a is exported.
+    "b(){ :; }; set -a; a(){ b ~/.isomux/x; }; bash -c a",
+    "b(){ :; }; set -o allexport; a(){ b ~/.isomux/x; }; bash -c a",
+    "b(){ :; }; shopt -so allexport; a(){ b ~/.isomux/x; }; bash -c a",
+    "a(){ b ~/.isomux/x; }; export -f a; bash -c a; b(){ :; }",
+    "set -a; a(){ b ~/.isomux/x; }; bash -c a; b(){ :; }",
+    // A script may call step, which no word before the definition of b names.
+    "set -a; step(){ b ~/.isomux/x; }; ./run.sh; b(){ :; }; export -f b",
+    // The exported body is where the check finds no definition.
+    "b(){ :; }; { a(){ b ~/.isomux/x; }; }; export -f a; bash -c a",
+    "b(){ :; }; set -a; { a(){ b ~/.isomux/x; }; }; bash -c a",
+    "b(){ :; }; set -a; if true; then a(){ b ~/.isomux/x; }; fi; bash -c a",
+  ])("refuses %s", (command) => {
+    expect(decide(command).decision).toBe("deny");
+  });
+
+  it.each([
+    `${both}; a`,
+    `${both}; export -f a b; bash -c a`,
+    `${both}; export -f b; a`,
+    `${both}; set -a; X=1; set +a; a`,
+    `${both}; declare -f a; a`,
+    // The line does not define the exported function.
+    "b(){ :; }; export -f log; b ~/.isomux/x",
+    'walk(){ for f in "$1"/*; do walk "$f"; done; }; export -f walk; walk src',
+  ])("allows %s", (command) => {
+    expect(decide(command).decision).toBe("allow");
+  });
+});
+
 describe("a script's data words", () => {
   // Each interpreter's call: the words after it are the script's data.
   const calls = [
