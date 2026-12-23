@@ -15,7 +15,7 @@ import {
   askVisibleTo,
   askVisibleToChecked,
   type AskAudienceDeps,
-} from "../asks.ts";
+} from "../ask-audience.ts";
 import {
   frozenAskShownToOwnerAsOther,
   frozenAskVisibleTo,

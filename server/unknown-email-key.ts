@@ -1,5 +1,5 @@
 // The office source and page key of an unknown-email card (task 3be8a01f
-// part 4). A leaf: server/asks.ts reads it for the member wire.
+// part 4). A leaf: server/ask-wire.ts reads it for the member wire.
 //
 // The key is random (server/mail/unknown-email.ts makes it), never derived
 // from the address: ask_history keeps the key forever, and agents read asks.

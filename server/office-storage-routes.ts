@@ -4,7 +4,7 @@
 import { join } from "path";
 import { officeAgentHost } from "./agent-host.ts";
 import { engineSessionsRoot } from "./engine-session-store.ts";
-import { AsksUnavailableError } from "./asks.ts";
+import { AsksUnavailableError } from "./ask-persistence.ts";
 import { STATE_ROOT } from "./config.ts";
 import { agentManager, askStore, storageRoots } from "./office-managers.ts";
 import { readSessionsMap, peekMessageQueuesRaw } from "./persistence.ts";

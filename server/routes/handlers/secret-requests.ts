@@ -12,7 +12,7 @@ import type {
   SecretRequests,
 } from "../../secret-requests.ts";
 import { identityHasCapability, type Identity } from "../../identity/index.ts";
-import type { AskAudienceDeps } from "../../asks.ts";
+import type { AskAudienceDeps } from "../../ask-audience.ts";
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);

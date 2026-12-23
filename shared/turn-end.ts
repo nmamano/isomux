@@ -1,5 +1,5 @@
 // When an agent's turn ends and whom it notifies, for the Unread badge and
-// turn-end sound (ui/store.tsx) and the turn-end push
+// turn-end sound (ui/store-reducer.ts, ui/store.tsx) and the turn-end push
 // (server/web-push-delivery.ts).
 
 import type { AgentState } from "./types.ts";

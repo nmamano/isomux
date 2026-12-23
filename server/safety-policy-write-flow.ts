@@ -74,32 +74,36 @@ import {
 } from "./safety-policy-unlisted.ts";
 import { lineRewrites } from "./safety-policy-line-fixes.ts";
 import {
-  attributeSelector,
-  childVariables,
-  collectVariables,
   DIRECTORY_COMMANDS,
   expandTilde,
   expandVariables,
   expandWord,
+  ifsCandidates,
+  leadingGlob,
+  lineMayMove,
+  lineMove,
+  pwdIsBashs,
+  seededVariables,
+  splitFields,
+  VARIABLE_VALUE_CAP,
+} from "./safety-policy-expansion.ts";
+import {
+  childVariables,
+  collectVariables,
+  LOOP_KEYWORDS,
+  withVariable,
+} from "./safety-policy-variables.ts";
+import {
+  attributeSelector,
   expandWordBraces,
   globMayHoldStateRoot,
   globMayReachStateRoot,
   hasGlob,
   holdsStateRoot,
-  ifsCandidates,
-  leadingGlob,
-  lineMayMove,
-  lineMove,
-  LOOP_KEYWORDS,
   mayBeDotSegment,
   mayNameIsomuxSegment,
   namesIsomuxSegment,
-  pwdIsBashs,
-  seededVariables,
-  splitFields,
-  VARIABLE_VALUE_CAP,
-  withVariable,
-} from "./safety-policy-expansion.ts";
+} from "./safety-policy-state-glob.ts";
 import {
   linePositional,
   positionalFields,

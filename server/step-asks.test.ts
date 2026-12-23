@@ -11,7 +11,8 @@ import { join } from "node:path";
 
 import type { AskEntry, StepAskRequest } from "../shared/types.ts";
 import { msg, type LogMessage } from "../shared/i18n/log-message.ts";
-import { createAskFilePersistence, createAskStore } from "./asks.ts";
+import { createAskStore } from "./asks.ts";
+import { createAskFilePersistence } from "./ask-persistence.ts";
 import { createStepAsks } from "./step-asks.ts";
 import type { SecretScope } from "./secret-store.ts";
 
@@ -526,7 +527,7 @@ describe("the reconcile", () => {
     expect(openIds(next)).toEqual([]);
   });
 
-  // The store loads any kind (server/asks.ts); "constructor" is a key every
+  // The store loads any kind (server/ask-persistence.ts); "constructor" is a key every
   // object inherits, so a lookup by kind that is not an own-key one finds it.
   it.each(["later-step", "constructor"])(
     "a step of a later kind (%s) loads with the other asks, has no route to run and never closes itself",

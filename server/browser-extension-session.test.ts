@@ -12,10 +12,8 @@ import {
   BrowserExtensionService,
   type ExtensionWsData,
 } from "./browser-extension-service";
-import {
-  ExtensionBrowserSessions,
-  NOT_SENT_ERROR,
-} from "./browser-extension-session";
+import { ExtensionBrowserSessions } from "./browser-extension-session";
+import { NOT_SENT_ERROR } from "./browser-extension-failures";
 import {
   SETTLEMENT_GRACE_MS,
   origin,

@@ -17,11 +17,8 @@ import { join } from "path";
 import type { Database } from "bun:sqlite";
 import { openOfficeDatabase } from "./audit-store.ts";
 import { createAskHistory, type AskHistory } from "./ask-history.ts";
-import {
-  ASK_PAGES_MAX_OPEN_PER_SOURCE,
-  createAskStore,
-  type AskPersistence,
-} from "./asks.ts";
+import { ASK_PAGES_MAX_OPEN_PER_SOURCE, createAskStore } from "./asks.ts";
+import { type AskPersistence } from "./ask-persistence.ts";
 import type { AskEntry, PagerEntry } from "../shared/types.ts";
 import {
   migratePagerAtBoot,

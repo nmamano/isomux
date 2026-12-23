@@ -2,7 +2,7 @@
   "sources": [
     {
       "path": "server/sudo-requests.ts",
-      "file": "5c84188137e89b1b8c0261ae1c4c67ff756af19fd41ea2222e6f55867cf17b26"
+      "file": "5040cf04b93155f012749173eaa1800152096ce7a717cca34cd00969c7407578"
     },
     {
       "path": "server/sudo-runner.ts",
@@ -11,7 +11,7 @@
       }
     },
     {
-      "path": "server/asks.ts",
+      "path": "server/ask-audience.ts",
       "symbols": {
         "askMemberIds": "b3bb220a17a7cea55ad9c943fd47d03855fd37d61988c0a633cbf888cdd81498",
         "askVisibleTo": "ddc35bfb5c1c2ef5b527d26f2579fb881332f906c80a4a0ee92f175ecbd40d67",

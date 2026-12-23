@@ -123,7 +123,7 @@ Task 3d7c839e fixed gap 5 (`noDurableMark`): a server stop between the delivery 
 ## Left out
 
 - Messaging reply drafts: their answer path is the messaging routes model's (task e7548a11).
-- Step asks that close by their reconcile (`store.remove`), and the reply a command run sends (a reply with its mark, as a member's).
+- Step asks that close by their reconcile, or by the member's Close of a result they saw (`closeSeen`), both through `store.remove`, and the reply a command run sends (a reply with its mark, as a member's).
 - The box password of the os-user step (`asks.runAction`), pass-on cards, app secret requests, variable and MCP server requests, and the Discord bot request: its connect is the one await in a save, and it marks the request busy (`request_busy`); it is personal to the manager and gives no value to another target.
 - The save of a suggested rule with the answer (`saveRule`): the line goes into the instructions as the member's own edit, before the answer. The answer may then be refused (the audience lost, the agent gone, the delivery refused) with the rule saved; a retry does not write it twice (`isStepDone`).
 - `simplify/undo` and the member's change of an ask's priority (`asks.setPriority`): they close nothing and carry no value, and a priority change keeps the ask's text and version.

@@ -7,7 +7,7 @@
 import { fail, ok, type RouteHandler } from "../executor.ts";
 import type { SudoRequestFailure, SudoRequests } from "../../sudo-requests.ts";
 import type { Identity } from "../../identity/index.ts";
-import type { AskAudienceDeps } from "../../asks.ts";
+import type { AskAudienceDeps } from "../../ask-audience.ts";
 
 function failed(result: SudoRequestFailure) {
   return fail(result.status, result.code, result.message, result.detail);

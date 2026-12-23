@@ -28,12 +28,9 @@ import {
   type LogMessage,
 } from "../shared/i18n/log-message.ts";
 import { english } from "./i18n.ts";
-import {
-  askVisibleToChecked,
-  AsksUnavailableError,
-  type AskAudienceDeps,
-  type AskStore,
-} from "./asks.ts";
+import { type AskStore } from "./asks.ts";
+import { AsksUnavailableError } from "./ask-persistence.ts";
+import { askVisibleToChecked, type AskAudienceDeps } from "./ask-audience.ts";
 import {
   checkSudoCommand,
   SUDO_COMMAND_MAX,

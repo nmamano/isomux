@@ -35,13 +35,13 @@ import {
   type SecretAskRequest,
 } from "../shared/types.ts";
 import { msg, type LogMessage } from "../shared/i18n/log-message.ts";
+import { type AskStore } from "./asks.ts";
+import { AsksUnavailableError } from "./ask-persistence.ts";
 import {
   askVisibleTo,
   askVisibleToChecked,
-  AsksUnavailableError,
   type AskAudienceDeps,
-  type AskStore,
-} from "./asks.ts";
+} from "./ask-audience.ts";
 import { askAnswer, askName } from "./policy/asks.ts";
 import type { PolicyFailure } from "./policy/core.ts";
 import { isPolicyFailure } from "./policy/schedules.ts";

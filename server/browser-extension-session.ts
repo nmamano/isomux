@@ -9,6 +9,7 @@ import {
   openBrowserUpload,
   type BrowserUpload,
   type UploadedFile,
+  BROWSER_UPLOAD_CHUNK_BYTES,
 } from "./browser-upload";
 import {
   BrowserDownloadError,
@@ -24,7 +25,6 @@ import {
   type PageDownload,
   type PreparedDownload,
 } from "./browser-download";
-import { BROWSER_UPLOAD_CHUNK_BYTES } from "./browser-upload";
 import type {
   Browser,
   Dialog,
@@ -33,7 +33,6 @@ import type {
   Locator,
   Page,
   Request,
-  Response,
 } from "playwright-core";
 import {
   readBrowserFrames,
@@ -61,7 +60,6 @@ import {
   CHECK_REASON,
   CLICK_REASON,
   EMULATED_VIEWPORT,
-  PAGE_UNANSWERED_ADVICE,
   SELECT_REASON,
   checkHitTarget,
   checkNotPerformedReason,
@@ -76,12 +74,7 @@ import { browserExtensionTransport } from "./browser-extension-transport";
 import {
   FENCE_CEILING_MS,
   type ExtensionConnection,
-  type OfflineOffer,
 } from "./browser-extension-bridge";
-import {
-  commitsErrorPage,
-  errorPageWaitMs,
-} from "./browser-extension-bridge-helpers";
 import {
   chromeStorePage,
   httpOrigin,
@@ -91,11 +84,7 @@ import {
   EXTENSION_MUTE_PACKAGE,
   extensionOutdated,
 } from "../shared/browser-extension-protocol";
-import {
-  EXTENSION_MAX_BYTES,
-  type BrowserExtensionService,
-} from "./browser-extension-service";
-import { storeOutdated } from "./browser-extension-display";
+import type { BrowserExtensionService } from "./browser-extension-service";
 import type { BrowserExtensionStore } from "./browser-extension-store";
 import {
   BROWSER_ACTION_DEADLINE_MS,
@@ -106,6 +95,60 @@ import {
   type BrowserDialog,
   type BrowserResult,
 } from "./browser-actions";
+import {
+  PAGE_ANSWER_MS,
+  heldOffline,
+  failure,
+  ended,
+  offline,
+  NOT_OFFERED,
+  officeRefused,
+  STORE_REFUSED,
+  withOpenElsewhere,
+  offlineError,
+  agentTabsOutdated,
+  AGENT_TABS_OFF,
+  NO_TAB_OPEN_OWN,
+  OFFER_A_TAB,
+  outdatedNote,
+  notSentResult,
+  muteOutdated,
+  timedOutResult,
+  PageUnansweredError,
+  errorClass,
+  notPerformed,
+  PASSWORD_UNCHECKED_REASON,
+  PASSWORD_UNKNOWN_REASON,
+  PASSWORD_SHOWN_REASON,
+  notChecked,
+  fillTooLong,
+  fillChanged,
+  UPLOAD_INCOMPLETE_ERROR,
+  DOWNLOAD_INCOMPLETE_ERROR,
+  SCREENSHOT_UNCHECKED_ERROR,
+  ANSWER_TOO_LARGE_ERROR,
+  stillSettlingResult,
+  PAGE_UNANSWERED_ERROR,
+  MISSING_SELECTOR_ERROR,
+  UNANSWERED_SELECTOR_ERROR,
+  NavigationReplacedError,
+  NAVIGATION_REPLACED_ERROR,
+} from "./browser-extension-failures.ts";
+import {
+  PLAYWRIGHT_CLOSED_TARGET,
+  inPageGoto,
+  afterErrorPage,
+  gotoPastInterrupt,
+  gotoInPage,
+  PAGE_NOT_LOADED,
+  netError,
+} from "./browser-extension-goto.ts";
+import {
+  fieldValue,
+  fillFacts,
+  keyedText,
+  keyedField,
+} from "./browser-extension-fill.ts";
 
 // The dialog policy of the action that runs now. A dialog that opens while no
 // action runs stays open for the member.
@@ -138,52 +181,6 @@ type Session = {
   // keeps the same handler. The retire stays as a guard.
   heldDialog?: boolean;
 };
-const failure = (
-  code:
-    | "browser_target_required"
-    | "browser_not_paired"
-    | "browser_offline"
-    | "browser_control_ended"
-    | "action_failed"
-    | "action_timeout",
-  error: string,
-): BrowserResult => ({ ok: false, status: 500, code, error });
-const OFFICE_REFUSED =
-  'Browser control refuses an Isomux office page that the member who offered this tab did not offer. Go to another page, or ask that member to offer a tab that shows this page. If that tab already shows as offered, they must turn Use this tab off and on again for it. The new offer has a new target: use action "tabs" to find it.';
-const STORE_REFUSED =
-  "Chrome does not let extensions act on Chrome Web Store pages. Do this step in Chrome on your manager's paired computer (page `computer`); when you cannot, ask the member.";
-// The page data of a refused office page never reaches the agent: no url,
-// title, text, snapshot, screenshot or dialog.
-const officeRefused = (): BrowserResult => ({
-  ok: false,
-  status: 403,
-  code: "office_page_refused",
-  error: OFFICE_REFUSED,
-});
-const ended = () =>
-  failure(
-    "browser_control_ended",
-    "Browser control ended; pending outcomes may be unknown",
-  );
-// This action's own timeout. respond() sends every one through
-// settleTimeout, which picks the copy after the drain grace.
-export const TIMED_OUT_ERROR =
-  "The browser action timed out; its outcome may be unknown. Control remains on. Inspect the page before retrying.";
-const timedOutResult = () => failure("action_timeout", TIMED_OUT_ERROR);
-// This action's own timeout, while its commands still run.
-export const STILL_SETTLING_ERROR =
-  "The browser action timed out and is still settling; its outcome may be unknown. Control remains on. Wait until it settles, and then inspect the page before retrying.";
-const stillSettlingResult = () =>
-  failure("action_timeout", STILL_SETTLING_ERROR);
-// A fence before this action dispatched anything: only an earlier action's
-// outcome is unknown.
-export const NOT_SENT_ERROR =
-  "This browser action was not sent: the previous action is still settling, and only its outcome is unknown. Control remains on. Inspect the page after it settles before retrying.";
-const notSentResult = () => failure("action_timeout", NOT_SENT_ERROR);
-// How long a read, or a goto that loaded, waits for the page's title with no
-// command in flight. Then the page gave Playwright no script context, which
-// a longer wait does not change (task 6950c897).
-export const PAGE_ANSWER_MS = 5000;
 // A page load older than this can no longer make a goto wait (the gap is at
 // most a few seconds), so its record goes.
 const LOAD_RECORD_MS = 60_000;
@@ -196,106 +193,6 @@ const KEY_CHUNK = 5;
 // How long fill lets a page script act on the input before it reads the
 // field back.
 const FILL_SETTLE_MS = 300;
-// An in-page goto that starts no navigation in this time goes through
-// Page.navigate instead: Chrome held the script, or the page cancelled the
-// navigation.
-const IN_PAGE_START_MS = 1000;
-const PAGE_UNANSWERED_ERROR = `The page did not answer within ${PAGE_ANSWER_MS / 1000} s. ${PAGE_UNANSWERED_ADVICE}.`;
-class PageUnansweredError extends Error {}
-// A goto that navigations in the tab replaced on its tries (task 05f10c78).
-const NAVIGATION_REPLACED_ERROR =
-  "The goto did not finish: another navigation in the tab replaced it. No input was sent. Read the tab before you try again.";
-class NavigationReplacedError extends Error {
-  // False when no time was left for the second try.
-  constructor(readonly retried: boolean) {
-    super();
-  }
-}
-// A scoped read whose selector matches no element (task f63edd81).
-// The page's bytes did not match the size it reported.
-const DOWNLOAD_INCOMPLETE_ERROR =
-  "The page's bytes did not match the size it reported; no file was saved.";
-// The upload's chunks did not make the whole file in the page.
-const UPLOAD_INCOMPLETE_ERROR =
-  "The file did not arrive whole in the browser. The input did not change.";
-export const MISSING_SELECTOR_ERROR = `The page was not read: ${CLICK_REASON.missing}.`;
-const UNANSWERED_SELECTOR_ERROR = `The page was not read: ${CLICK_REASON.unanswered}.`;
-// A command whose answer from Chrome was over EXTENSION_MAX_BYTES.
-export const ANSWER_TOO_LARGE_ERROR = `The page's answer was over ${EXTENSION_MAX_BYTES / 1024 / 1024} MiB, too large to send. Control remains on. Read a smaller part of the page.`;
-// The first line of an error, sorted into a class for the log. The message
-// itself can carry page data and never reaches a log.
-const ERROR_CLASSES: [RegExp, string][] = [
-  [/strict mode violation/, "strict"],
-  [/\bnet::ERR_/, "net"],
-  [/interrupted by another navigation/, "navigation_interrupted"],
-  [/[Ff]rame (?:was|has been) detached/, "frame_detached"],
-  [/has been closed|Target closed/, "closed"],
-  [/Offer a tab with Allow agent control/, "not_assigned"],
-  [/Protocol error/, "protocol"],
-];
-const errorClass = (error: unknown): string => {
-  const first =
-    error instanceof Error ? error.message.split("\n", 1)[0] : String(error);
-  return ERROR_CLASSES.find(([pattern]) => pattern.test(first))?.[1] ?? "other";
-};
-// An out-of-date extension may not offer its tabs again after a restart, so
-// this replaces the promise that offers come back.
-type OutdatedBrowser = { name: string; store: boolean };
-// Chrome updates a store install by itself; an unpacked one needs the
-// manager. The unpacked line goes last.
-const outdatedNote = (browsers: OutdatedBrowser[]) => {
-  const names = (store: boolean) =>
-    browsers
-      .filter((b) => b.store === store)
-      .map((b) => b.name)
-      .join(", ");
-  return [
-    names(true) && storeOutdated(names(true)),
-    names(false) &&
-      `The extension in ${names(false)} is out of date: ask your manager to update it in Integrations → Browser Use.`,
-  ]
-    .filter(Boolean)
-    .join(" ");
-};
-const offlineError = (outdated: OutdatedBrowser[]) =>
-  "No paired Chrome browser is online. " +
-  (outdated.length
-    ? outdatedNote(outdated)
-    : "If the office just restarted, try again in a minute: offers come back with the same targets.");
-const offline = (outdated: OutdatedBrowser[]) =>
-  failure("browser_offline", offlineError(outdated));
-// Where an agent with no tab of its own can still open one.
-const OPEN_ELSEWHERE =
-  'Another member\'s browser lets you open a tab: pass its id as "browser" (see agentTabBrowsers in action "tabs").';
-const withOpenElsewhere = (error: string, elsewhere: boolean) =>
-  elsewhere ? `${error} ${OPEN_ELSEWHERE}` : error;
-// Tabs that a connection loss took: their browser offers them again with the
-// same targets when it reconnects (task 79c264b7).
-const heldOffline = (offers: OfflineOffer[], whose: "This" | "Your") => {
-  const names = [...new Set(offers.map((o) => `${o.browser} (${o.member})`))];
-  const browsers =
-    names.length === 1
-      ? names[0]
-      : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
-  const one = offers.length === 1;
-  const oneBrowser = names.length === 1;
-  return failure(
-    "browser_offline",
-    `${whose} ${one ? "tab is" : "tabs are"} in the ${oneBrowser ? "browser" : "browsers"} ${browsers}, which ${oneBrowser ? "is" : "are"} offline. When ${oneBrowser ? "it reconnects" : "they reconnect"}, ${one ? "the tab comes back with the same target" : "the tabs come back with the same targets"}: try again in a minute.`,
-  );
-};
-const NOT_OFFERED =
-  'This target is no longer offered. Use action "tabs" to find the current targets; a tab offered again has a new target.';
-const NO_TAB_OPEN_OWN =
-  'You have no tab. Open your own: {"action":"open","url":"https://..."}.';
-const OFFER_A_TAB =
-  "Open the Chrome extension popup on an HTTP(S) tab, choose Agents that include this agent, and turn on Use this tab.";
-const AGENT_TABS_OFF =
-  'Your manager\'s browser does not let agents open tabs. Use Chrome on their paired computer (page `computer`). When you cannot, give your manager the choice: a `browser-access` ask that turns on "Open their own tabs" (page `action-asks`), offer you a tab, or do the steps themselves.';
-const agentTabsOutdated = (browsers: OutdatedBrowser[]) =>
-  `${outdatedNote(browsers)} An updated extension can let agents open tabs.`;
-const muteOutdated = (browsers: OutdatedBrowser[]) =>
-  `${outdatedNote(browsers)} An updated extension can mute tabs.`;
 // playwright-core takes most of a second to load, so the office loads it at
 // the first browser session, not at boot.
 let playwright: Promise<typeof import("playwright-core")> | undefined;
@@ -333,340 +230,6 @@ const INPUT_ACTIONS = new Set([
 // How long a check waits for a control to take the state after its click.
 const CHECK_SETTLE_MS = 3000;
 const CHECK_POLL_MS = 100;
-const PLAYWRIGHT_CLOSED_TARGET =
-  "Target page, context or browser has been closed";
-// Pace and input of a person (task 806eadc5).
-const PAGE_NOT_LOADED = "The page did not load.";
-const withoutHash = (href: string): string => {
-  const parsed = new URL(href);
-  parsed.hash = "";
-  return parsed.href;
-};
-// A goto to another page of the current origin runs in the page, so that the
-// site sees the headers of a link click (Sec-Fetch-Site same-origin and a
-// Referer). An opaque origin never does, and a hash change on the same
-// document stays with page.goto.
-const inPageGoto = (current: string, url: string): boolean => {
-  const from = httpOrigin(current);
-  if (from === undefined || from !== httpOrigin(url)) return false;
-  return withoutHash(current) !== withoutHash(url) || new URL(url).hash === "";
-};
-// Worded as Playwright words it, so that errorClass reads
-// navigation_interrupted and the goto gets its second try.
-const pageNavigationInterrupted = (url: string) =>
-  new Error(
-    `Navigation to "${url}" is interrupted by another navigation in the page`,
-  );
-// Navigates the page with location.assign and waits for its load. A failed
-// load rejects as page.goto does. A navigation that the page cancels goes
-// through page.goto. False when the page ends on Chrome's error page.
-async function gotoInPage(
-  page: Page,
-  url: string,
-  timeout: number,
-): Promise<boolean> {
-  const main = page.mainFrame();
-  const navigated = main.waitForNavigation({ waitUntil: "load", timeout });
-  navigated.catch(() => {});
-  let started!: () => void;
-  const start = new Promise<void>((resolve) => {
-    started = resolve;
-  });
-  // The goto's own requests: one for its URL (a request has no fragment),
-  // and each server redirect of one.
-  const own = new Set<Request>();
-  const ownUrls = new Set<string>();
-  let lastOwn: Request | undefined;
-  // The last one has an answer or failed: its own outcome ends the goto.
-  let ownSettled = false;
-  const target = withoutHash(url);
-  const onRequest = (request: Request) => {
-    if (!request.isNavigationRequest() || request.frame() !== main) return;
-    const from = request.redirectedFrom();
-    if (from ? own.has(from) : withoutHash(request.url()) === target) {
-      own.add(request);
-      ownUrls.add(withoutHash(request.url()));
-      lastOwn = request;
-      ownSettled = false;
-    }
-    started();
-  };
-  const onFailed = (request: Request) => {
-    if (request === lastOwn) ownSettled = true;
-  };
-  // A load that finishes with no new document (a 204 or 205) ends the goto
-  // as Chrome ends page.goto: aborted.
-  let committed = false;
-  let abort!: (error: Error) => void;
-  const noCommit = new Promise<never>((_, reject) => {
-    abort = reject;
-  });
-  noCommit.catch(() => {});
-  // The URL of the first main-frame navigation, the one that ends the wait.
-  // The page can change its URL later (history API), so it is read here.
-  let endedAt: string | undefined;
-  const onNavigated = (frame: Frame) => {
-    if (frame !== main) return;
-    endedAt ??= frame.url();
-    committed = true;
-    started();
-  };
-  const onFinished = (request: Request) => {
-    if (request === lastOwn) ownSettled = true;
-    if (
-      !committed &&
-      request.isNavigationRequest() &&
-      request.frame() === main &&
-      (status === 204 || status === 205)
-    )
-      abort(new Error("net::ERR_ABORTED"));
-  };
-  // The status of the last main-frame response: an aborted load after a 2xx
-  // with content is a download, which page.goto reports as no page load.
-  let status: number | undefined;
-  const onResponse = (response: Response) => {
-    const request = response.request();
-    if (request.isNavigationRequest() && request.frame() === main)
-      status = response.status();
-    if (request === lastOwn) ownSettled = true;
-  };
-  page.on("request", onRequest);
-  page.on("framenavigated", onNavigated);
-  page.on("response", onResponse);
-  page.on("requestfinished", onFinished);
-  page.on("requestfailed", onFailed);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    // Chrome can hold the script while another navigation is on its way;
-    // then, and when the page cancels the navigation, page.goto runs. A held
-    // script runs in the old document only.
-    let failed: { error: unknown } | undefined;
-    void page
-      .evaluate((href) => window.location.assign(href), url)
-      .catch((error: unknown) => {
-        // The new document can replace the page before evaluate answers.
-        if (
-          !(error instanceof Error) ||
-          !error.message.includes("Execution context was destroyed")
-        )
-          failed = { error };
-      });
-    const cancelled = await Promise.race([
-      start.then(() => false),
-      navigated.then(
-        () => false,
-        () => false,
-      ),
-      new Promise<boolean>((resolve) => {
-        timer = setTimeout(() => resolve(true), IN_PAGE_START_MS);
-      }),
-    ]);
-    if (cancelled && failed) throw failed.error;
-    if (cancelled) await page.goto(url, { waitUntil: "load", timeout });
-    else {
-      await Promise.race([
-        noCommit,
-        navigated.catch((error: unknown) => {
-          if (
-            error instanceof Error &&
-            error.message.includes("net::ERR_ABORTED") &&
-            status !== undefined &&
-            status >= 200 &&
-            status < 300 &&
-            status !== 204 &&
-            status !== 205
-          )
-            throw new Error("Download is starting");
-          // The abort of a page navigation that the goto's own replaced,
-          // while the goto's own still loads.
-          if (
-            error instanceof Error &&
-            error.message.includes("net::ERR_ABORTED") &&
-            lastOwn &&
-            !ownSettled
-          )
-            throw pageNavigationInterrupted(url);
-          throw error;
-        }),
-      ]);
-      // The wait ended on a navigation that the page started. A page that
-      // routes the goto's URL itself sends no request.
-      const at = endedAt ?? page.url();
-      if (
-        !at.startsWith("chrome-error:") &&
-        withoutHash(at) !== target &&
-        !ownUrls.has(withoutHash(at))
-      )
-        throw pageNavigationInterrupted(url);
-    }
-  } finally {
-    page.off("requestfinished", onFinished);
-    page.off("requestfailed", onFailed);
-    clearTimeout(timer);
-    page.off("request", onRequest);
-    page.off("framenavigated", onNavigated);
-    page.off("response", onResponse);
-  }
-  return !page.url().startsWith("chrome-error:");
-}
-// Runs a goto, and once more in the time left when a navigation that the
-// page started replaced it: a goto sends no input, so its second load is the
-// same request (task 05f10c78). A second such failure ends the goto.
-async function gotoPastInterrupt<T>(
-  deadline: number,
-  first: () => Promise<T>,
-  again: (timeout: number) => Promise<T>,
-  retried: () => void,
-): Promise<T> {
-  try {
-    return await first();
-  } catch (error) {
-    if (errorClass(error) !== "navigation_interrupted") throw error;
-  }
-  const left = deadline - performance.now();
-  if (left <= 0) throw new NavigationReplacedError(false);
-  try {
-    const result = await again(left);
-    retried();
-    return result;
-  } catch (error) {
-    if (errorClass(error) === "navigation_interrupted")
-      throw new NavigationReplacedError(true);
-    throw error;
-  }
-}
-// The network error code on an error's first line.
-const netError = (error: unknown): string | undefined =>
-  error instanceof Error
-    ? /\bnet::ERR_[A-Z0-9_]+/.exec(error.message.split("\n", 1)[0])?.[0]
-    : undefined;
-// Runs a goto. One that fails with a network error returns once Chrome has
-// committed its error page, or at a bound, so that the commit cannot
-// interrupt the next goto.
-async function afterErrorPage<T>(
-  page: Page,
-  deadline: number,
-  goto: () => Promise<T>,
-): Promise<T> {
-  const main = page.mainFrame();
-  const committed = Promise.withResolvers<void>();
-  const onNavigated = (frame: Frame) => {
-    if (frame === main && frame.url().startsWith("chrome-error:"))
-      committed.resolve();
-  };
-  page.on("framenavigated", onNavigated);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await goto();
-  } catch (error) {
-    const code = netError(error);
-    if (code !== undefined && commitsErrorPage(code))
-      await Promise.race([
-        committed.promise,
-        new Promise((resolve) => {
-          timer = setTimeout(resolve, errorPageWaitMs(deadline));
-        }),
-      ]);
-    throw error;
-  } finally {
-    clearTimeout(timer);
-    page.off("framenavigated", onNavigated);
-  }
-}
-// Text that fill may type key by key: printable ASCII. Its length is
-// bounded by the time the action has left.
-const keyedText = (text: string): boolean =>
-  text.length > 0 && /^[\x20-\x7e]*$/.test(text);
-// Runs in the page: a plain text field with the focus, typed key by key. An
-// autocomplete box would send a request per key.
-function keyedField(element: Element): boolean {
-  if (!element.matches(":focus")) return false;
-  const auto = element.getAttribute("aria-autocomplete");
-  if (
-    element.getAttribute("role") === "combobox" ||
-    (auto !== null && auto !== "none")
-  )
-    return false;
-  if (element instanceof HTMLTextAreaElement) return !element.readOnly;
-  return (
-    element instanceof HTMLInputElement &&
-    !element.readOnly &&
-    !element.hasAttribute("list") &&
-    ["text", "email", "url", "tel", "password"].includes(element.type)
-  );
-}
-// Runs in the page: the value the field takes for the text, and the length
-// limit the browser applies to typed and inserted text. A one-line input
-// takes a line break as a space and sanitizes the rest by its type (an email
-// field drops the spaces at the ends). Other elements are not read back.
-type FieldFacts = { expected: string | null; maxLength: number | null };
-function fillFacts(element: Element, text: string): FieldFacts {
-  const doc = element.ownerDocument;
-  if (element instanceof HTMLTextAreaElement) {
-    const probe = doc.createElement("textarea");
-    probe.value = text;
-    return {
-      expected: probe.value,
-      maxLength: element.maxLength >= 0 ? element.maxLength : null,
-    };
-  }
-  if (element instanceof HTMLInputElement) {
-    const probe = doc.createElement("input");
-    probe.type = element.type;
-    probe.value = text.replace(/\r\n|\r|\n/g, " ");
-    const limited = ["text", "search", "url", "tel", "email", "password"];
-    return {
-      expected: probe.value,
-      maxLength:
-        limited.includes(element.type) && element.maxLength >= 0
-          ? element.maxLength
-          : null,
-    };
-  }
-  return { expected: null, maxLength: null };
-}
-// Runs in the page: the value of the field, or null when it left the page.
-function fieldValue(elements: Element[]): string | null {
-  const element = elements[0];
-  return element instanceof HTMLInputElement ||
-    element instanceof HTMLTextAreaElement
-    ? element.value
-    : null;
-}
-const NOT_PERFORMED = {
-  click: "The click was not performed",
-  select: "The option was not selected",
-  fill: "The text was not filled",
-  press: "The key was not pressed",
-} as const;
-const notPerformed = (action: keyof typeof NOT_PERFORMED, reason: string) =>
-  failure("action_failed", `${NOT_PERFORMED[action]}: ${reason}.`);
-// A key that can copy, cut or paste, while a page shows a password.
-const PASSWORD_SHOWN_REASON = "a password shows on the page. Hide it first";
-const PASSWORD_UNCHECKED_REASON =
-  "the page's password fields could not be checked. Try again";
-const PASSWORD_UNKNOWN_REASON =
-  "a text field on the page can hold a password. To use this key, goto another page, then this one";
-const SCREENSHOT_UNCHECKED_ERROR =
-  "The screenshot was not taken: the page's password fields could not be checked. Try again.";
-const fillTooLong = (maxLength: number) =>
-  notPerformed("fill", `the field takes at most ${maxLength} characters`);
-// A field that does not hold the text after the fill. The value is not
-// echoed: it can be a password.
-const fillChanged = (value: string, expected: string) =>
-  failure(
-    "action_failed",
-    value.length > 0 &&
-      value.length < expected.length &&
-      expected.startsWith(value)
-      ? `The field holds only the first ${value.length} of ${expected.length} characters.`
-      : "The page changed the text in the field. Read the field before you go on.",
-  );
-const notChecked = (wanted: boolean, reason: string) =>
-  failure(
-    "action_failed",
-    `The control was not ${wanted ? "checked" : "unchecked"}: ${reason}.`,
-  );
 // A dialog that opens while an action runs is answered at once. One that
 // opens between actions stays open for the member: the listener only keeps
 // Playwright from closing it, which it does without catching a failed answer,

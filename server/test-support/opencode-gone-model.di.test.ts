@@ -89,7 +89,7 @@ async function harness(opts: { roomId?: string; userId?: string | null }) {
   const agentId = info!.id;
   expect(mgr.getAgent(agentId)?.roomId).toBe(opts.roomId ?? LOBBY_ROOM_ID);
   // The agent as a browser holds it: the spawn's record, then every
-  // agent_updated change after a JSON round trip, merged as ui/store.tsx does.
+  // agent_updated change after a JSON round trip, merged as ui/store-reducer.ts does.
   const asBrowserSees = (): AgentInfo => {
     let agent = JSON.parse(JSON.stringify(info)) as AgentInfo;
     for (const event of events) {

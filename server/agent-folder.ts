@@ -60,7 +60,8 @@
 //     and isomux-office.ts skill catalog home, discoverPluginSkills and
 //     discoverUserSkills at a member's spawn and restore, resolveSkillPrompt's
 //     user roots, the homedir() fallbacks of safety-policy-core.ts and
-//     safety-policy-expansion.ts, and the OpenCode safety roots
+//     safety-policy-expansion.ts and safety-policy-state-glob.ts, and the
+//     OpenCode safety roots
 //     (backends/opencode/supervisor.ts, config-layers.ts).
 //   - 2c (reach): isomux-office.ts sudo home and sudo-runner.ts.
 import { homedir } from "os";

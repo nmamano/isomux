@@ -78,7 +78,7 @@ import {
   knownModelFamiliesFor,
   LOBBY_ROOM_ID,
 } from "../shared/types.ts";
-import { askReplyNote } from "./asks.ts";
+import { askReplyNote } from "./ask-wire.ts";
 import {
   formatPrefix,
   defuseFileMentions,

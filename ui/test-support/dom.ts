@@ -20,7 +20,7 @@
 // every module under test with `await import(...)`. bun evaluates a file's
 // static imports before its body, so a static import evaluates DOM-sensitive
 // code too early. That is not always a crash, which is what makes it worth a
-// rule: ui/store.tsx reads window.innerWidth at module scope behind a `typeof
+// rule: ui/store-state.ts reads window.innerWidth at module scope behind a `typeof
 // window` guard, so without a DOM it silently records the wrong viewport
 // instead of failing.
 //

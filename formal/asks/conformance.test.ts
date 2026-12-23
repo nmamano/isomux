@@ -29,11 +29,11 @@ import { join } from "node:path";
 
 import type { AgentAccess } from "../../shared/agent-access.ts";
 import type { AskEntry, SecretAskRequest } from "../../shared/types.ts";
+import { createAskStore } from "../../server/asks.ts";
 import {
   askAudienceFor,
-  createAskStore,
   type AskAudienceDeps,
-} from "../../server/asks.ts";
+} from "../../server/ask-audience.ts";
 import { createComputerPrompts } from "../../server/computer-prompts.ts";
 import { buildProductionGuardDeps } from "../../server/identity/guard-deps.ts";
 import type { GuardDeps } from "../../server/identity/guards.ts";

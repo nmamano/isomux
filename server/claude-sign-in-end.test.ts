@@ -6,13 +6,10 @@
 // updates it, and rings nobody.
 
 import { describe, expect, it } from "bun:test";
-import {
-  askMemberWire,
-  createAskStore,
-  ringsNobody,
-  type AskAudienceDeps,
-  type AskPersistence,
-} from "./asks.ts";
+import { createAskStore, ringsNobody } from "./asks.ts";
+import { type AskPersistence } from "./ask-persistence.ts";
+import { type AskAudienceDeps } from "./ask-audience.ts";
+import { askMemberWire } from "./ask-wire.ts";
 import type { ClaudeSignInReading } from "./backends/claude/credentials-file.ts";
 import {
   CLAUDE_SIGN_IN_OFFICE,

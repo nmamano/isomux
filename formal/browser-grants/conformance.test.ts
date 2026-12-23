@@ -114,7 +114,7 @@ function functionNamed(path: string, name: string): ts.FunctionLikeDeclaration {
 
 const BRIDGE = "server/browser-extension-bridge.ts";
 const PROTOCOL = "shared/browser-extension-protocol.ts";
-const BACKGROUND = "browser-extension/background.ts";
+const OFFICES = "browser-extension/offices.ts";
 
 // A string array literal, or the name of a const that holds one.
 function kindList(node: ts.Expression): string[] {
@@ -192,7 +192,7 @@ function scopeKinds(): string[] {
 }
 
 function ownedTabPhases(): string[] {
-  const alias = typeAlias(BACKGROUND, "OwnedTab");
+  const alias = typeAlias(OFFICES, "OwnedTab");
   if (!ts.isTypeLiteralNode(alias.type)) fail(alias, "not an object type");
   const phase = alias.type.members.find(
     (m): m is ts.PropertySignature =>

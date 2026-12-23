@@ -8,7 +8,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 
-import { askVisibleTo, type AskAudienceDeps } from "./asks.ts";
+import { askVisibleTo, type AskAudienceDeps } from "./ask-audience.ts";
 import {
   ASK,
   failure,

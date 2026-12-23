@@ -14,7 +14,8 @@
 import type { AskEntry, PagerDelivery, PagerEntry } from "../shared/types.ts";
 import { stripColorMarkup } from "../shared/color-markup.ts";
 import { askSubjectLine } from "../ui/members-chat/one-line-text.ts";
-import { askVisibleTo, type AskAudienceDeps, type AskStore } from "./asks.ts";
+import { type AskStore } from "./asks.ts";
+import { askVisibleTo, type AskAudienceDeps } from "./ask-audience.ts";
 import { PAGER_BODY_MAX, PAGER_TITLE_MAX } from "./pager-compat.ts";
 import { pagerLink } from "./pager-delivery.ts";
 

@@ -40,14 +40,14 @@ import {
 import { expandBraces, stripHeredocBodies } from "./safety-policy-scan.ts";
 import { parseCommands } from "./safety-policy-shell.ts";
 import { commandCandidates } from "./safety-policy-wrappers.ts";
-import { hasGlob, segmentMayBe } from "./safety-policy-expansion.ts";
+import { hasGlob, segmentMayBe } from "./safety-policy-state-glob.ts";
 import { withoutBrackets } from "./safety-policy-glob.ts";
 import {
   commandReads,
   COPY_VALUE_FLAGS,
   copyOperands,
-  curlValues,
 } from "./safety-policy-programs.ts";
+import { curlValues } from "./safety-policy-curl.ts";
 import {
   collectCommands,
   commandLines,

@@ -11,15 +11,15 @@ import {
   type Variables,
 } from "./safety-policy-words.ts";
 import {
-  BLOCK_PARTS,
   DIRECTORY_COMMANDS,
   expandVariables,
   expandWord,
   ifsCandidates,
   leadingGlob,
-  startsWithGlob,
   unreadName,
 } from "./safety-policy-expansion.ts";
+import { BLOCK_PARTS } from "./safety-policy-variables.ts";
+import { startsWithGlob } from "./safety-policy-state-glob.ts";
 import { isWrapperName } from "./safety-policy-rules.ts";
 import {
   type Advice,

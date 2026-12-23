@@ -1,7 +1,7 @@
 // Who answers an ask (row 18 of internal-docs/policy-core-design.md, task
 // 00d83732 slice 18):
 //
-// - ask.see: who sees and answers an ask (askVisibleTo in server/asks.ts);
+// - ask.see: who sees and answers an ask (askVisibleTo in server/ask-audience.ts);
 //   use "sudo" adds the owner role (sudo-requests.ts answerable).
 // - ask.ownerView: an office owner who sees and answers another member's
 //   ask (askShownToOwnerAsOther). Its caller asks it only when ask.see
@@ -13,7 +13,7 @@
 // - ask.answer: the pass-on card (use "passOn") and a copy of the member's
 //   own value (use "copyFrom").
 //
-// server/asks.ts, sudo-requests.ts and secret-requests.ts make the lookups
+// server/ask-audience.ts, sudo-requests.ts and secret-requests.ts make the lookups
 // and pass them here. Cedar decides the composition (rules/ask.cedar); the
 // TS rules it replaced are frozen in server/test-support/asks-frozen.ts.
 

@@ -113,7 +113,11 @@ import { getBackend } from "./backends/index.ts";
 import type { Backend } from "./backends/types.ts";
 import { registerProductionCronjobManagerForModuleReads } from "./cronjob-manager.ts";
 import type { CronjobManager } from "./cronjob-manager.ts";
-import { askAudienceFor, askMemberIds, type AskAudienceDeps } from "./asks.ts";
+import {
+  askAudienceFor,
+  askMemberIds,
+  type AskAudienceDeps,
+} from "./ask-audience.ts";
 import {
   saveRecentCwd,
   getFilePath,

@@ -3,7 +3,7 @@
 // eotm-plaque (task fbf4bad6), where it was per room and the office walls
 // had no space for it.
 
-/** Whoever acted last. `stateChangedAt` is the timestamp store.tsx stamps on
+/** Whoever acted last. `stateChangedAt` is the timestamp store-reducer.ts stamps on
  *  every agent_updated that carries a state. Agents never seen changing state
  *  count as 0, and ties go to the lowest desk in the lowest room index so the
  *  result is a function of the state, not of arrival order. */

@@ -179,7 +179,7 @@ export interface ComputerAskPrompt {
 }
 
 // Whether this release knows the request's kind. A kind from a later release
-// loads (server/asks.ts), but can only be declined here.
+// loads (server/ask-persistence.ts), but can only be declined here.
 export function knownValueRequest(request: SecretAskRequest): boolean {
   return [
     undefined,
@@ -213,7 +213,7 @@ export interface AskEntry {
   agentId: string;
   // The member the prompt is for: the agent's manager unless the agent named
   // another member with access to its room. Absent only on an office secret
-  // request, which is for every office owner (askVisibleTo in server/asks.ts).
+  // request, which is for every office owner (askVisibleTo in server/ask-audience.ts).
   memberUserId?: string;
   // A shared plain ask (task 9461c464, askMemberIds): the other named
   // members, or every member who shows the agent's room, read live.
@@ -292,7 +292,7 @@ export interface AskEntry {
   automateText?: string;
   // Where automateText would be saved (task 4898c572): the agent's, its
   // room's or its manager's instructions; absent = the agent's. The target
-  // is resolved live (askAutomateRule in server/asks.ts). Only with
+  // is resolved live (askAutomateRule in server/ask-audience.ts). Only with
   // automateText.
   automateScope?: InstructionsScope;
   // "... and automate" (task 1b4dfa91): the member asked the agent to

@@ -1,5 +1,5 @@
 // Finds turn ends in the agent event stream for the turn-end push: the same
-// rule as the browser's Unread badge and turn-end sound (ui/store.tsx,
+// rule as the browser's Unread badge and turn-end sound (ui/store-reducer.ts,
 // shared/turn-end.ts). A state change from working to an attention state
 // notifies the members who started the turn.
 //

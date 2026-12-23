@@ -13,7 +13,8 @@ import {
   type AskHistory,
   type AskLogRecord,
 } from "./ask-history.ts";
-import { createAskStore, type AskChange, type AskPersistence } from "./asks.ts";
+import { createAskStore, type AskChange } from "./asks.ts";
+import { type AskPersistence } from "./ask-persistence.ts";
 import type { AskEntry, AskEvent, AskRef } from "../shared/types.ts";
 
 const dirs: string[] = [];

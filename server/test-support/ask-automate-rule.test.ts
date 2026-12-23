@@ -22,7 +22,7 @@ import { startTestServer, type TestServer } from "./harness.ts";
 import { FakeBackend } from "./fake-backend.ts";
 import { getAgentTokenRaw } from "../identity/tokens.ts";
 import { getUserByName } from "../users.ts";
-import { askReplyNote } from "../asks.ts";
+import { askReplyNote } from "../ask-wire.ts";
 import type { AskEntry, AskRef } from "../../shared/types.ts";
 import type {
   AskAgentWire,

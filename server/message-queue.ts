@@ -27,7 +27,7 @@ import {
   type AgentSenderTrust,
 } from "../shared/identity.ts";
 import type { ManagerDeps } from "./agent-manager.ts";
-import { askReplyNote } from "./asks.ts";
+import { askReplyNote } from "./ask-wire.ts";
 import {
   formatAttachmentLines,
   resolveAttachmentNotices,

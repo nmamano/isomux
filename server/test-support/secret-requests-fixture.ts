@@ -6,13 +6,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { createAskStore, type AskChange } from "../asks.ts";
 import {
   createAskFilePersistence,
-  createAskStore,
-  type AskAudienceDeps,
-  type AskChange,
   type AskPersistence,
-} from "../asks.ts";
+} from "../ask-persistence.ts";
+import { type AskAudienceDeps } from "../ask-audience.ts";
 import { createSecretRequests } from "../secret-requests.ts";
 import type { SecretScope } from "../secret-store.ts";
 import type { LogMessage } from "../../shared/i18n/log-message.ts";

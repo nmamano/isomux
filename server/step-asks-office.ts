@@ -10,7 +10,8 @@ import type {
   InstructionsScope,
 } from "../shared/types.ts";
 import { msg, type LogMessage } from "../shared/i18n/log-message.ts";
-import { ASK_RULE_LINE_MAX, instructionsLineFault } from "./asks.ts";
+import { ASK_RULE_LINE_MAX } from "./asks.ts";
+import { instructionsLineFault } from "./ask-audience.ts";
 import { backupSettingsShapeError } from "./backup.ts";
 import { hostedAccessRule } from "./install-kind.ts";
 import { normalizePublicOrigin } from "../shared/public-origin.ts";

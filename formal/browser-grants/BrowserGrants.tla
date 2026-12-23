@@ -36,7 +36,7 @@ GRANT_TRANSITIONS == {
 }
 \* The kinds of BrowserGrantScope (shared/browser-extension-protocol.ts).
 GRANT_SCOPES == {"agent", "all", "office", "shared", "opened"}
-\* OwnedTab.phase (browser-extension/background.ts).
+\* OwnedTab.phase (browser-extension/offices.ts).
 EXT_TAB_PHASES == {"offering", "on", "revoking"}
 \* ReleaseCause (server/browser-extension-bridge.ts).
 RELEASE_CAUSES == {

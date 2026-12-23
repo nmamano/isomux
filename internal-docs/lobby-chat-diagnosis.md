@@ -8,7 +8,7 @@ Tasks: 33e17110 (unread signals stay on) and 4580172b (lighter chat layout).
   On mobile, the dot moves to the Members chat entry when the lobby opens.
   `ui/members-chat/LobbyChat.tsx` renders that entry. Both use the same
   `state.membersChat.unread` through `MembersChatUnread.tsx`; zero removes it.
-- The client office state keeps `membersChat.unread`. `ui/store.tsx` replaces
+- The client office state keeps `membersChat.unread`. `ui/store-reducer.ts` replaces
   it on REST page hydration and on `members_chat_read`, and increments its
   local estimate on another author's new message. `full_state` carries no
   members-chat count (`shared/types.ts`); it invalidates the loaded flag so

@@ -3,7 +3,7 @@
 
 import { afterEach, describe, expect, it } from "bun:test";
 
-import { askVisibleTo } from "./asks.ts";
+import { askVisibleTo } from "./ask-audience.ts";
 import type { SecretScope } from "./secret-store.ts";
 import {
   code,

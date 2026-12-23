@@ -16,12 +16,12 @@ import {
   createComputerPrompts,
   type ComputerPrompts,
 } from "./computer-prompts";
+import { createAskStore } from "./asks";
 import {
   askShownToOwnerAsOther,
   askViewFor,
-  createAskStore,
   type AskAudienceDeps,
-} from "./asks";
+} from "./ask-audience";
 import type { AskHistory } from "./ask-history";
 import { COMPUTER_PROTOCOL } from "../shared/computer-protocol";
 import type { AskClosure, AskEntry } from "../shared/types";

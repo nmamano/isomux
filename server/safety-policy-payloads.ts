@@ -34,14 +34,13 @@ import { parseCommands, pipedText } from "./safety-policy-shell.ts";
 import { READER_GRAMMAR, readerPathOperands } from "./safety-policy-readers.ts";
 import { commandCandidates, wrapperParse } from "./safety-policy-wrappers.ts";
 import {
-  childVariables,
-  collectVariables,
   DECLARATION_BUILTINS,
   expandVariables,
   spendPayload,
   unreadName,
   VARIABLE_VALUE_CAP,
 } from "./safety-policy-expansion.ts";
+import { childVariables, collectVariables } from "./safety-policy-variables.ts";
 import {
   awkPayloads,
   findExpression,

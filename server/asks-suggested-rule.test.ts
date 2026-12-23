@@ -8,15 +8,9 @@
 // and server/test-support/ask-suggested-rule.test.ts (the real server).
 
 import { describe, expect, it } from "bun:test";
-import {
-  askAutomateRule,
-  askMemberWire,
-  askReplyNote,
-  createAskStore,
-  ASK_RULE_LINE_MAX,
-  type AskAudienceDeps,
-  type AskChange,
-} from "./asks.ts";
+import { createAskStore, ASK_RULE_LINE_MAX, type AskChange } from "./asks.ts";
+import { askAutomateRule, type AskAudienceDeps } from "./ask-audience.ts";
+import { askMemberWire, askReplyNote } from "./ask-wire.ts";
 import type { AskEntry, AskRef } from "../shared/types.ts";
 
 const LINE = "Tab order and copy changes: go with your pick, tell me after.";

@@ -120,7 +120,7 @@ function marks(row: HTMLButtonElement | null) {
 }
 
 // A turn the member started ends while the member is not on the agent: its
-// row gets the blue unread dot (ui/store.tsx agent_updated).
+// row gets the blue unread dot (ui/store-reducer.ts agent_updated).
 const myTurn = (a: AgentInfo): AgentInfo =>
   ({ ...a, state: "thinking", turnMemberIds: ["u1"] }) as unknown as AgentInfo;
 async function endTurn(agentId: string) {

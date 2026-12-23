@@ -13,12 +13,12 @@ import {
 } from "playwright-core";
 import { BrowserExtensionStore } from "./browser-extension-store";
 import { BrowserExtensionService } from "./browser-extension-service";
+import { ExtensionBrowserSessions } from "./browser-extension-session";
 import {
-  ExtensionBrowserSessions,
   NOT_SENT_ERROR,
   STILL_SETTLING_ERROR,
   TIMED_OUT_ERROR,
-} from "./browser-extension-session";
+} from "./browser-extension-failures";
 import { noPasswordFacts } from "./test-support/password-frame-fixture";
 import {
   SETTLEMENT_GRACE_MS,

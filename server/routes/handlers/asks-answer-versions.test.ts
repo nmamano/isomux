@@ -4,7 +4,8 @@
 
 import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
 import { askHandlers, type AsksDeps } from "./asks.ts";
-import { createAskStore, type AskPersistence } from "../../asks.ts";
+import { createAskStore } from "../../asks.ts";
+import { type AskPersistence } from "../../ask-persistence.ts";
 import type { AskHistory } from "../../ask-history.ts";
 import type { RouteHandler } from "../executor.ts";
 import { type Identity } from "../../identity/index.ts";

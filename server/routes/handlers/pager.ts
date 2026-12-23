@@ -36,15 +36,17 @@ import {
 } from "../../../shared/types.ts";
 import {
   askAgentId,
-  askAudienceFor,
-  askShownToOwnerAsOther,
-  askViewFor,
-  AsksUnavailableError,
   ASK_PAGES_MAX_OPEN_PER_SOURCE,
-  type AskAudienceDeps,
   type AskStore,
   ringsNobody,
 } from "../../asks.ts";
+import { AsksUnavailableError } from "../../ask-persistence.ts";
+import {
+  askAudienceFor,
+  askShownToOwnerAsOther,
+  askViewFor,
+  type AskAudienceDeps,
+} from "../../ask-audience.ts";
 import type { AskHistory, AskHistoryRecord } from "../../ask-history.ts";
 import { askBusyRefusal } from "./asks.ts";
 import {

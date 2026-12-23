@@ -16,7 +16,9 @@ The policy's one entry point is `server/safety-policy.ts` (`evaluateProposedActi
 - `safety-policy-wrappers.ts`: how each wrapper's words parse, and the commands a word list may run.
 - `safety-policy-quoting.ts`: how a word is quoted as written, and the same word in double quotes as a fix.
 - `safety-policy-glob.ts`: whether a glob segment can match a name, as bash reads it.
-- `safety-policy-expansion.ts`: the values a line gives its names, and their expansion.
+- `safety-policy-state-glob.ts`: whether a glob or a path segment may name the state folder.
+- `safety-policy-expansion.ts`: how a word expands with the values of its names: arithmetic, parameters, tilde, word splitting.
+- `safety-policy-variables.ts`: the names a line sets, and the values it gives them.
 - `safety-policy-options.ts`: the option tables of sort, shuf and wget, the getopt layout of a command's words, and the shape of a program grammar.
 - `safety-policy-archivers.ts`: the grammars of tar (GNU and bsdtar), unzip, the gzip family and the other compressors, split, csplit, uniq, iconv and xxd.
 - `safety-policy-packers.ts`: the grammars of zip and its tools, 7-Zip, cpio, pax, ar, ranlib, gpg, ssh-keygen, uudecode, age, mktemp, dpkg-deb, sdiff, ditto, bsdunzip, unshar, and the programs that write their operands (sponge, shred, chgrp, unlink, link, mkfifo, mknod, fallocate, mkfile).
@@ -28,7 +30,9 @@ The policy's one entry point is `server/safety-policy.ts` (`evaluateProposedActi
 - `safety-policy-scripted.ts`: the grammars of sqlite3, patch and git apply, which write what their text names.
 - `safety-policy-writers.ts`: the one registry of those grammars, by program name, that every check reads.
 - `safety-policy-readers.ts`: the programs that print the files they name, and which of their words are those files.
-- `safety-policy-programs.ts`: what each program reads and writes, by its options.
+- `safety-policy-curl.ts`: what a curl call reads, writes and sends.
+- `safety-policy-openssl.ts`: what an openssl call writes.
+- `safety-policy-programs.ts`: what each other program reads and writes, by its options.
 - `safety-policy-git.ts`: the command lines git runs from a config value, a variable or an argument (`core.pager`, `GIT_PAGER`, `rebase -x`, a value `git config` writes), and the variables other programs run (`LESSOPEN`, `MANPAGER`).
 - `safety-policy-payloads.ts`: code a line runs from text (`eval`, `trap`, `source`, `-c`, aliases, `find -exec`).
 - `safety-policy-positional.ts`: the values a line's positional parameters (`$1`, `"$@"`) may hold.

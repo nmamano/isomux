@@ -8,14 +8,13 @@ import { join } from "path";
 import type { AskAnswerStep, AskEntry } from "../shared/types.ts";
 import { createAskHistory } from "./ask-history.ts";
 import { openOfficeDatabase } from "./audit-store.ts";
+import { createAskStore } from "./asks.ts";
 import {
-  askAgentWire,
-  askMemberWire,
   createAskFilePersistence,
-  createAskStore,
-  type AskAudienceDeps,
   type AskPersistence,
-} from "./asks.ts";
+} from "./ask-persistence.ts";
+import { type AskAudienceDeps } from "./ask-audience.ts";
+import { askAgentWire, askMemberWire } from "./ask-wire.ts";
 
 const dirs: string[] = [];
 afterEach(() => {

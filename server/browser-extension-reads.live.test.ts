@@ -3,7 +3,7 @@
 
 import { test, expect, spyOn } from "bun:test";
 import { ExtensionConnection } from "./browser-extension-bridge";
-import { ANSWER_TOO_LARGE_ERROR } from "./browser-extension-session";
+import { ANSWER_TOO_LARGE_ERROR } from "./browser-extension-failures";
 import { BROWSER_ACTION_DEADLINE_MS } from "./browser-actions";
 import { SCOPED_READ_ATTACH_MS } from "./browser-frames";
 import { CLICK_REASON } from "./browser-input";

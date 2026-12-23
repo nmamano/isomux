@@ -13,7 +13,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { createAskFilePersistence, createAskStore } from "./asks.ts";
+import { createAskStore } from "./asks.ts";
+import { createAskFilePersistence } from "./ask-persistence.ts";
 import {
   loadCedarPolicies,
   restoreShippedCedarPolicies,

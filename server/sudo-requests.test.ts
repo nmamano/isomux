@@ -17,13 +17,9 @@ import { join } from "node:path";
 import type { AskClosure, AskEntry } from "../shared/types.ts";
 import type { AskHistory } from "./ask-history.ts";
 import type { LogMessage } from "../shared/i18n/log-message.ts";
-import {
-  askShownToOwnerAsOther,
-  askVisibleTo,
-  createAskFilePersistence,
-  createAskStore,
-  type AskChange,
-} from "./asks.ts";
+import { createAskStore, type AskChange } from "./asks.ts";
+import { createAskFilePersistence } from "./ask-persistence.ts";
+import { askShownToOwnerAsOther, askVisibleTo } from "./ask-audience.ts";
 import {
   createSudoRequests,
   sudoCwdState,

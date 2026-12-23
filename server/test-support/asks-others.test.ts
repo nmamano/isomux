@@ -12,7 +12,7 @@ import { startTestServer, type TestServer } from "./harness.ts";
 import { FakeBackend } from "./fake-backend.ts";
 import { getAgentTokenRaw } from "../identity/tokens.ts";
 import { getUserByName, setUserRoleById, updateUserById } from "../users.ts";
-import { askReplyNote } from "../asks.ts";
+import { askReplyNote } from "../ask-wire.ts";
 import {
   ASK_DISMISSED_TEXT,
   ASK_SIMPLIFY_TEXT,

@@ -7,7 +7,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 
 import { SECRET_MIN_VALUE_LENGTH } from "../shared/secret-hosts.ts";
 import type { AskEntry } from "../shared/types.ts";
-import { askVisibleTo, createAskStore } from "./asks.ts";
+import { createAskStore } from "./asks.ts";
+import { askVisibleTo } from "./ask-audience.ts";
 import {
   createSecretRequests,
   SECRET_REQUESTS_OPEN_MAX,

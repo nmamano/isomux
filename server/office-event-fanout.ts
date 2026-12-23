@@ -551,7 +551,7 @@ export function createEventFanout(deps: EventFanoutDeps) {
         // COMPATIBILITY BRIDGE: cron-run transcript entries stream as `log_entry`
         // with a synthetic cronrun-<runId> agentId. The TARGET registry event is
         // `cron_run_log_entry`, but the UI/demo still key cron transcripts on
-        // `log_entry` (ui/store.tsx), and the target `log_entry` registry entry
+        // `log_entry` (ui/store-reducer.ts), and the target `log_entry` registry entry
         // is room-ACL (it would fail-closed on the non-existent synthetic agent).
         // So these keep the `log_entry` wire shape, sent only to the sockets
         // that may see the job. Do NOT

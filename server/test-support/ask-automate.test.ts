@@ -19,7 +19,8 @@ import { startTestServer, type TestServer } from "./harness.ts";
 import { FakeBackend } from "./fake-backend.ts";
 import { getAgentTokenRaw } from "../identity/tokens.ts";
 import { getUserByName } from "../users.ts";
-import { askReplyNote, ASK_PROMPT_MAX } from "../asks.ts";
+import { ASK_PROMPT_MAX } from "../asks.ts";
+import { askReplyNote } from "../ask-wire.ts";
 import type {
   AskClosure,
   AskEntry,

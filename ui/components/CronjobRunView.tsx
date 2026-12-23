@@ -129,7 +129,7 @@ export function CronjobRunView({
   //
   // cronjobsStateSeq joins the deps for the same reason: a cronjob delete or
   // re-projection drops cached run transcripts it cannot tie to a readable job
-  // (store.tsx dropCronjobRuns), and a view still open is one its parent still
+  // (store-reducer.ts dropCronjobRuns), and a view still open is one its parent still
   // allows, so it fetches its transcript again.
   const runKey = `${jobId}\u0000${runId}`;
   // The run as the server returned it, kept only as a header fallback for when

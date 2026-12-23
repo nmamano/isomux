@@ -1,5 +1,5 @@
 // The office source and page key of a sign-in link renewal page (task
-// 1492af52). A leaf: server/asks.ts reads it for the member wire.
+// 1492af52). A leaf: server/ask-wire.ts reads it for the member wire.
 import type { AskEntry } from "../shared/types.ts";
 
 export const SIGN_IN_LINKS_OFFICE = {

@@ -6,7 +6,7 @@ import { describe, it, expect, afterEach } from "bun:test";
 import { readFileSync } from "fs";
 import { join } from "path";
 import { getUserByName, updateUserById } from "../users.ts";
-import { askReplyNote } from "../asks.ts";
+import { askReplyNote } from "../ask-wire.ts";
 import {
   ASK_DISMISSED_TEXT,
   ASK_SIMPLIFY_TEXT,

@@ -147,7 +147,7 @@ const { App } = await import("./App.tsx");
    `await import(...)`. bun evaluates a file's static imports before its body,
    so a static import evaluates DOM-sensitive code before the DOM exists. It
    does not always crash, which is why this is a convention rather than
-   something the next failure will teach you: `ui/store.tsx` reads
+   something the next failure will teach you: `ui/store-state.ts` reads
    `window.innerWidth` at module scope behind a `typeof window` guard, so
    without a DOM it silently records the wrong viewport. A `beforeAll` is not a
    substitute - every static import in the file has already run by the time any

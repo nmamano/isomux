@@ -17,11 +17,9 @@ import { tmpdir } from "os";
 import { join } from "path";
 import type { AskEntry, PagerDelivery } from "../shared/types.ts";
 import { translatorFor } from "../shared/i18n/translate.ts";
-import {
-  createAskStore,
-  type AskAudienceDeps,
-  type AskPersistence,
-} from "./asks.ts";
+import { createAskStore } from "./asks.ts";
+import { type AskPersistence } from "./ask-persistence.ts";
+import { type AskAudienceDeps } from "./ask-audience.ts";
 import {
   createPageItemSource,
   type PageItem,

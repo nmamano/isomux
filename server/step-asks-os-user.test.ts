@@ -32,7 +32,8 @@ import type { AskEntry } from "../shared/types.ts";
 import type { MemberOsUserWire } from "../shared/contract-shapes.ts";
 import { localizeLogParts } from "../shared/i18n/log-message.ts";
 import { translatorFor } from "../shared/i18n/translate.ts";
-import { createAskFilePersistence, createAskStore } from "./asks.ts";
+import { createAskStore } from "./asks.ts";
+import { createAskFilePersistence } from "./ask-persistence.ts";
 import { createStepAsks } from "./step-asks.ts";
 
 const roots: string[] = [];

@@ -22,6 +22,9 @@ describe("app short URL eligibility", () => {
       "app-auth.ts",
       "tls-ask.ts",
       "browser-extension-session.ts",
+      "browser-extension-failures.ts",
+      "browser-extension-goto.ts",
+      "browser-extension-fill.ts",
       "../ui/routes.ts",
       // The office page list: a page name missing from the reserved set would
       // be a not-found page for every member (task 38f33af3).

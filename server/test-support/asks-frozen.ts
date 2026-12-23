@@ -4,7 +4,8 @@
 // frozenAskShownToOwnerAsOther). The grids compare the live answers with
 // these. Test support only.
 
-import { askAgentId, askMemberIds, type AskAudienceDeps } from "../asks.ts";
+import { askAgentId } from "../asks.ts";
+import { askMemberIds, type AskAudienceDeps } from "../ask-audience.ts";
 import type { AskEntry } from "../../shared/types.ts";
 
 // Whether a member sees an ask and may answer it, decided live: the member
