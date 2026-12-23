@@ -89,6 +89,9 @@ export interface IdempotencyCache {
       bodyFingerprint: string;
     },
     handler: () => Promise<R>,
+    // False for a result that can be used once only, such as a stream: a retry
+    // runs the handler again, also one that waited on the first call.
+    replayable?: (response: R) => boolean,
   ): Promise<IdempotencyOutcome<R>>;
   // Clears the cache (resetServerModuleState).
   _reset(): void;
@@ -128,6 +131,7 @@ export function createIdempotencyCache(
       bodyFingerprint: string;
     },
     handler: () => Promise<R>,
+    replayable: (response: R) => boolean = () => true,
   ): Promise<IdempotencyOutcome<R>> {
     // No key ⇒ retry protection opted out; just run.
     if (args.idempotencyKey === null || args.idempotencyKey === "") {
@@ -152,6 +156,7 @@ export function createIdempotencyCache(
       if (existing.state === "pending") {
         // In-flight collapse: await the first call rather than double-running.
         const response = (await existing.promise) as R;
+        if (!replayable(response)) return run(args, handler, replayable);
         return { kind: "replayed", response };
       }
       return { kind: "replayed", response: existing.response as R };
@@ -162,6 +167,10 @@ export function createIdempotencyCache(
     store.set(cacheKey, { state: "pending", bodyHash, promise });
     try {
       const response = await promise;
+      if (!replayable(response)) {
+        store.delete(cacheKey);
+        return { kind: "ran", response };
+      }
       // Cache only on success; a TTL'd entry now replays identical retries.
       store.set(cacheKey, {
         state: "done",

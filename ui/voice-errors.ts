@@ -1,12 +1,20 @@
 // The voice routes' failures as the mic and read aloud show them (task
 // 4481e64b). keyMissing and keyRejected send the member to Variables;
-// rejected is a request Retry cannot fix; failed is one it may.
+// quotaReached is a key out of requests or credit; rejected is a request
+// Retry cannot fix; failed is one it may.
 
 export type VoiceFailureKind =
-  "keyMissing" | "keyRejected" | "tooLarge" | "rejected" | "failed";
+  | "keyMissing"
+  | "keyRejected"
+  | "quotaReached"
+  | "tooLarge"
+  | "rejected"
+  | "failed";
 
 export async function voiceFailureOf(res: Response): Promise<VoiceFailureKind> {
-  let error: { code?: unknown; keyRejected?: unknown } | undefined;
+  let error:
+    | { code?: unknown; keyRejected?: unknown; quotaReached?: unknown }
+    | undefined;
   try {
     error = ((await res.json()) as { error?: typeof error }).error;
   } catch {
@@ -18,7 +26,8 @@ export async function voiceFailureOf(res: Response): Promise<VoiceFailureKind> {
     case "audio_too_large":
       return "tooLarge";
     case "voice_provider_failed":
-      return error.keyRejected === true ? "keyRejected" : "failed";
+      if (error.keyRejected === true) return "keyRejected";
+      return error.quotaReached === true ? "quotaReached" : "failed";
     case "voice_provider_rejected":
     case "unsupported_audio_format":
     case "invalid_request":

@@ -18,6 +18,7 @@ const {
   ok,
   page,
   heldStatus,
+  openAIKey,
   setUpOpenAIVoice,
   status,
   settle,
@@ -46,7 +47,7 @@ it("with no key, says so at the press, records nothing and keeps no clip", async
     voice.uploads = [];
     FakeRecorder.instances = [];
     const view = render(page("openai"));
-    const answer = heldStatus({ keySource: null, keyName: null });
+    const answer = heldStatus(openAIKey(null));
     voice.statusReplies.push(answer.reply);
     voice.holdMic = order === "answer first";
     fireEvent.click(micButton(view.container)!);
@@ -82,7 +83,7 @@ it("with no key, says so at the press, records nothing and keeps no clip", async
 it("asks again at each press: once the key is added, the next press records", async () => {
   installBrowser({ speechRecognition: false });
   const view = render(page("openai"));
-  voice.statusReplies.push(status({ keySource: null, keyName: null }));
+  voice.statusReplies.push(status(openAIKey(null)));
   fireEvent.click(micButton(view.container)!);
   await settle();
   expect(variablesLink(view.getByRole("alert"))).not.toBeNull();
@@ -111,7 +112,7 @@ it("a key saved as a secret is reported at the press with its name", async () =>
     voice.uploads = [];
     FakeRecorder.instances = [];
     const view = render(page("openai"));
-    voice.statusReplies.push(status({ keySource, keyName: "OPENAI_API_KEY" }));
+    voice.statusReplies.push(status(openAIKey(keySource, "OPENAI_API_KEY")));
     fireEvent.click(micButton(view.container)!);
     await settle();
     const alert = view.getByRole("alert");
@@ -140,9 +141,7 @@ it("a usable key from the office or the server records as before", async () => {
     voice.uploads = [];
     FakeRecorder.instances = [];
     const view = render(page("openai"));
-    voice.statusReplies.push(
-      status({ keySource, keyName: "OPENAI_VOICE_API_KEY" }),
-    );
+    voice.statusReplies.push(status(openAIKey(keySource)));
     voice.replies.push(ok(`from ${keySource}`));
     fireEvent.click(micButton(view.container)!);
     await settle();
@@ -203,8 +202,8 @@ it("ignores a late answer: after stop, and during the next press's recording", a
     fireEvent.click(micButton(view.container)!);
     await settle();
   };
-  const stale = heldStatus({ keySource: null, keyName: null });
-  const afterStop = heldStatus({ keySource: null, keyName: null });
+  const stale = heldStatus(openAIKey(null));
+  const afterStop = heldStatus(openAIKey(null));
   voice.statusReplies.push(stale.reply, afterStop.reply);
   await record("one");
   await record("two");
@@ -244,7 +243,7 @@ it("with no key and a denied mic, the line is about the key, in either order", a
   for (const order of ["denied first", "answer first"] as const) {
     voice.micDenied = true;
     voice.holdMic = order === "answer first";
-    const answer = heldStatus({ keySource: null, keyName: null });
+    const answer = heldStatus(openAIKey(null));
     voice.statusReplies.push(answer.reply);
     const view = render(page("openai"));
     fireEvent.click(micButton(view.container)!);
@@ -309,7 +308,7 @@ it("the key line links to Variables with environment read, and names an owner wi
   const lineFor = async (environment?: "read" | "write" | "none") => {
     FakeRecorder.instances = [];
     const view = render(page("openai", "", asMember(environment)));
-    voice.statusReplies.push(status({ keySource: null, keyName: null }));
+    voice.statusReplies.push(status(openAIKey(null)));
     fireEvent.click(micButton(view.container)!);
     await settle();
     const alert = view.getByRole("alert");

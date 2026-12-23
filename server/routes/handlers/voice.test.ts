@@ -1,7 +1,8 @@
-// voice.* handlers (task 4481e64b): the transcribe route sends the clip to
-// OpenAI with the caller's user's key, refuses before any OpenAI call when it
-// cannot succeed, and never lets the key or OpenAI's error body reach a
-// response or a log line. OpenAI is the injected fetch.
+// voice.* handlers (tasks 4481e64b, 29f0c0b1): the transcribe route sends the
+// clip to OpenAI and the speak route sends the text to Google, each with the
+// caller's user's key for that provider. Both refuse before any call when it
+// cannot succeed, and neither lets the key or the provider's error body reach
+// a response or a log line. The providers are the injected fetch.
 
 import { afterEach, describe, expect, it } from "bun:test";
 import { voiceHandlers, type VoiceDeps } from "./voice.ts";
@@ -10,10 +11,12 @@ import { type Identity } from "../../identity/index.ts";
 import type { VoiceKey } from "../../voice-key.ts";
 import {
   DEFAULT_VOICE_NAME,
-  MAX_SPEAK_CHARS,
+  MAX_SPEAK_WEIGHT,
   MAX_VOICE_AUDIO_BYTES,
-  VOICE_SPEAK_MODEL,
+  SPEECH_CONTENT_TYPE,
   VOICE_TRANSCRIBE_MODEL,
+  type VoiceProvider,
+  type VoiceStatusRes,
 } from "../../../shared/voice.ts";
 import {
   userCapabilities,
@@ -70,13 +73,19 @@ interface Call {
 
 function setup(opts: {
   key?: VoiceKey | null;
-  reply?: () => Promise<Response>;
+  reply?: (init: RequestInit) => Promise<Response>;
+  status?: VoiceStatusRes;
 }) {
   const calls: Call[] = [];
-  const keyCalls: (string | null)[] = [];
+  const keyCalls: [string | null, VoiceProvider][] = [];
+  const statusCalls: (string | null)[] = [];
   const deps: VoiceDeps = {
-    keyFor: (userId) => {
-      keyCalls.push(userId);
+    keyStatus: (userId) => {
+      statusCalls.push(userId);
+      return opts.status ?? { keys: { openai: null, google: null } };
+    },
+    keyFor: (userId, provider) => {
+      keyCalls.push([userId, provider]);
       return opts.key === undefined
         ? { name: "OPENAI_VOICE_API_KEY", source: "member_variable", key: KEY }
         : opts.key;
@@ -84,11 +93,11 @@ function setup(opts: {
     fetch: (url, init) => {
       calls.push({ url, init });
       return opts.reply
-        ? opts.reply()
+        ? opts.reply(init)
         : Promise.resolve(Response.json({ text: "Hello there." }));
     },
   };
-  return { handlers: voiceHandlers(deps), calls, keyCalls };
+  return { handlers: voiceHandlers(deps), calls, keyCalls, statusCalls };
 }
 
 let restoreConsole: (() => void) | null = null;
@@ -210,7 +219,7 @@ describe("voice.transcribe: the OpenAI call", () => {
       ),
     );
     expect(res).toMatchObject({ kind: "json", body: { text: "Hello there." } });
-    expect(keyCalls).toEqual(["u-member"]);
+    expect(keyCalls).toEqual([["u-member", "openai"]]);
     expect(calls).toHaveLength(1);
     const [call] = calls;
     expect(call.url).toBe(OPENAI_URL);
@@ -281,165 +290,18 @@ describe("voice.transcribe: the OpenAI call", () => {
       ctx(agent, transcribeReq({ audio: clip() })),
     );
     expect(res).toMatchObject({ kind: "json" });
-    expect(keyCalls).toEqual(["u-manager"]);
+    expect(keyCalls).toEqual([["u-manager", "openai"]]);
     expect(calls).toHaveLength(1);
   });
 });
 
-// Both routes share one OpenAI failure mapping: voice.speak below owns its
-// table; this case proves the mic answers through it.
 describe("voice.transcribe: OpenAI failures", () => {
   // OpenAI's 401 message quotes part of the key it refused.
-  const echo = `Incorrect API key provided: ${KEY}. You can find your API key at https://platform.openai.com/account/api-keys.`;
-  const openAiError = (status: number) => () =>
-    Promise.resolve(
-      Response.json(
-        { error: { message: echo, type: "invalid_request_error" } },
-        { status },
-      ),
-    );
-
-  it("a refused key is 502 voice_provider_failed with keyRejected, and neither key nor body leaks", async () => {
-    const lines = captureConsole();
-    const { handlers } = setup({ reply: openAiError(401) });
-    const res = await handlers["voice.transcribe"](
-      ctx(member, transcribeReq({ audio: clip() })),
-    );
-    expect(res).toMatchObject({
-      kind: "error",
-      status: 502,
-      code: "voice_provider_failed",
-      detail: { status: 401, keyRejected: true },
-    });
-    const everything = JSON.stringify(res) + "\n" + lines.join("\n");
-    expect(everything).not.toContain(KEY);
-    expect(everything).not.toContain("Incorrect API key");
-  });
-});
-
-describe("voice.status", () => {
-  it("names where the caller's key comes from, never a value", async () => {
-    for (const [key, keySource, keyName] of [
-      [
-        { name: "OPENAI_VOICE_API_KEY", source: "member_variable", key: KEY },
-        "member_variable",
-        "OPENAI_VOICE_API_KEY",
-      ],
-      [
-        { name: "OPENAI_API_KEY", source: "server", key: KEY },
-        "server",
-        "OPENAI_API_KEY",
-      ],
-      [
-        { name: "OPENAI_VOICE_API_KEY", source: "member_secret", key: null },
-        "member_secret",
-        "OPENAI_VOICE_API_KEY",
-      ],
-      [null, null, null],
-    ] as const) {
-      const { handlers, calls, keyCalls } = setup({ key });
-      const res = await handlers["voice.status"](
-        ctx(member, new Request("http://localhost/api/voice")),
-      );
-      expect(res).toEqual({ kind: "json", body: { keySource, keyName } });
-      expect(JSON.stringify(res)).not.toContain(KEY);
-      expect(keyCalls).toEqual(["u-member"]);
-      expect(calls).toHaveLength(0);
-    }
-  });
-});
-
-// Read aloud (voice.speak): text in, OpenAI's mp3 out, with the same key rules
-// and the same failure mapping as the mic. After OpenAI retires the speech
-// model its 4xx lands on voice_provider_rejected, which the UI answers with
-// the browser voices.
-describe("voice.speak", () => {
-  const SPEAK_URL = "https://api.openai.com/v1/audio/speech";
-  const mp3 = new Uint8Array([0x49, 0x44, 0x33, 4, 5, 6]);
-  const speakReq = () =>
-    new Request("http://localhost/api/voice/speak", { method: "POST" });
-  const speak = (
-    handlers: ReturnType<typeof voiceHandlers>,
-    body: unknown,
-    identity: Identity = member,
-  ) => handlers["voice.speak"](ctx(identity, speakReq(), body));
-  const audioReply = () =>
-    Promise.resolve(
-      new Response(mp3, { headers: { "Content-Type": "audio/mpeg" } }),
-    );
-
-  it("sends the text, voice and model with the caller's key, and returns the audio bytes", async () => {
-    const { handlers, calls, keyCalls } = setup({ reply: audioReply });
-    const res = await speak(handlers, { text: "Read this.", voice: "cedar" });
-    expect(res).toMatchObject({ kind: "bytes", contentType: "audio/mpeg" });
-    expect([...(res as { body: Uint8Array }).body]).toEqual([...mp3]);
-    expect(keyCalls).toEqual(["u-member"]);
-    expect(calls).toHaveLength(1);
-    const [call] = calls;
-    expect(call.url).toBe(SPEAK_URL);
-    expect(call.init.method).toBe("POST");
-    const headers = new Headers(call.init.headers);
-    expect(headers.get("authorization")).toBe(`Bearer ${KEY}`);
-    expect(headers.get("content-type")).toContain("application/json");
-    expect(JSON.parse(call.init.body as string)).toEqual({
-      model: VOICE_SPEAK_MODEL,
-      input: "Read this.",
-      voice: "cedar",
-      response_format: "mp3",
-    });
-  });
-
-  it("uses the default voice when none is given, and takes text exactly at the limit", async () => {
-    const { handlers, calls } = setup({ reply: audioReply });
-    const text = "a".repeat(MAX_SPEAK_CHARS);
-    const res = await speak(handlers, { text });
-    expect(res).toMatchObject({ kind: "bytes" });
-    const sent = JSON.parse(calls[0].init.body as string) as {
-      voice: string;
-      input: string;
-    };
-    expect(sent.voice).toBe(DEFAULT_VOICE_NAME);
-    expect(sent.input).toBe(text);
-  });
-
-  it("refuses empty, blank, over-long or non-string text, and an unknown voice, before OpenAI", async () => {
-    for (const [body, code] of [
-      [{ text: "" }, "invalid_request"],
-      [{ text: "   " }, "invalid_request"],
-      [{ text: "a".repeat(MAX_SPEAK_CHARS + 1) }, "invalid_request"],
-      [{ text: 7 }, "invalid_request"],
-      [{}, "invalid_request"],
-      [{ text: "Hi.", voice: "robot" }, "invalid_voice"],
-    ] as const) {
-      const { handlers, calls } = setup({ reply: audioReply });
-      const res = await speak(handlers, body);
-      expect({ body, res }).toMatchObject({
-        body,
-        res: { kind: "error", status: 422, code },
-      });
-      expect(calls).toHaveLength(0);
-    }
-  });
-
-  it("answers 409 voice_key_missing with no key or a secret source, before OpenAI", async () => {
-    for (const key of [
-      null,
-      { name: "OPENAI_VOICE_API_KEY", source: "office_secret", key: null },
-    ] as const) {
-      const { handlers, calls } = setup({ key, reply: audioReply });
-      const res = await speak(handlers, { text: "Hi." });
-      expect({ key, res }).toMatchObject({
-        key,
-        res: { kind: "error", status: 409, code: "voice_key_missing" },
-      });
-      expect(calls).toHaveLength(0);
-    }
-  });
+  const echo = `Incorrect API key provided: ${KEY}.`;
 
   // Retry cannot fix a 4xx other than 401 and 429, so the UI must be able to
   // tell it from an outage.
-  it("maps each OpenAI failure class, and leaks neither key nor body", async () => {
-    const echo = `Incorrect API key provided: ${KEY}.`;
+  it("maps each failure class, and leaks neither key nor body", async () => {
     for (const [status, code, keyRejected] of [
       [401, "voice_provider_failed", true],
       [429, "voice_provider_failed", undefined],
@@ -454,7 +316,9 @@ describe("voice.speak", () => {
             Response.json({ error: { message: echo } }, { status }),
           ),
       });
-      const res = await speak(handlers, { text: "Hi." });
+      const res = await handlers["voice.transcribe"](
+        ctx(member, transcribeReq({ audio: clip() })),
+      );
       expect({ status, res }).toMatchObject({
         status,
         res: { kind: "error", status: 502, code, detail: { status } },
@@ -477,12 +341,217 @@ describe("voice.speak", () => {
     const { handlers } = setup({
       reply: () => Promise.reject(new Error(`socket hang up ${KEY}`)),
     });
-    const res = await speak(handlers, { text: "Hi." });
+    const res = await handlers["voice.transcribe"](
+      ctx(member, transcribeReq({ audio: clip() })),
+    );
     expect(res).toMatchObject({
       kind: "error",
       status: 502,
       code: "voice_provider_failed",
     });
     expect(JSON.stringify(res) + lines.join("\n")).not.toContain(KEY);
+  });
+});
+
+describe("voice.status", () => {
+  it("answers the caller's own key status", async () => {
+    const status: VoiceStatusRes = {
+      keys: {
+        openai: null,
+        google: { name: "GEMINI_API_KEY", source: "office_variable" },
+      },
+    };
+    const { handlers, calls, statusCalls } = setup({ status });
+    expect(
+      await handlers["voice.status"](
+        ctx(member, new Request("http://localhost/api/voice")),
+      ),
+    ).toEqual({ kind: "json", body: status });
+    expect(statusCalls).toEqual(["u-member"]);
+    expect(calls).toHaveLength(0);
+  });
+});
+
+// Read aloud (voice.speak): text in, Google's PCM out as it comes. The stream
+// itself and every Google failure are server/voice-google.test.ts; here, what
+// the route adds: its refusals, whose key, and the wire shape of a failure.
+describe("voice.speak", () => {
+  const sse = (...events: object[]) =>
+    events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join("");
+  const audio = (...bytes: number[]) => ({
+    event_type: "step.delta",
+    delta: { type: "audio", data: Buffer.from(bytes).toString("base64") },
+  });
+  const completed = {
+    event_type: "interaction.completed",
+    interaction: { status: "completed" },
+  };
+  const reading = () =>
+    Promise.resolve(new Response(sse(audio(1, 2), audio(3, 4), completed)));
+  const googleKey: VoiceKey = {
+    name: "GEMINI_VOICE_API_KEY",
+    source: "member_variable",
+    key: KEY,
+  };
+  const speak = (
+    handlers: ReturnType<typeof voiceHandlers>,
+    body: unknown,
+    signal?: AbortSignal,
+  ) =>
+    handlers["voice.speak"](
+      ctx(
+        member,
+        new Request("http://localhost/api/voice/speak", {
+          method: "POST",
+          signal,
+        }),
+        body,
+      ),
+    );
+  const responseOf = (res: Awaited<ReturnType<typeof speak>>): Response => {
+    if (res.kind !== "response") throw new Error(`not a stream: ${res.kind}`);
+    return res.response;
+  };
+  const sentVoice = (call: Call) =>
+    (
+      JSON.parse(call.init.body as string) as {
+        generation_config: { speech_config: { voice: string }[] };
+      }
+    ).generation_config.speech_config[0].voice;
+
+  it("streams the reading with the caller's Google key, in the voice asked for or the default one", async () => {
+    for (const [voice, sent] of [
+      ["Puck", "Puck"],
+      [undefined, DEFAULT_VOICE_NAME],
+    ]) {
+      const { handlers, calls, keyCalls } = setup({
+        key: googleKey,
+        reply: reading,
+      });
+      const res = responseOf(await speak(handlers, { text: "Hi.", voice }));
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-type")).toBe(SPEECH_CONTENT_TYPE);
+      expect([...new Uint8Array(await res.arrayBuffer())]).toEqual([
+        1, 2, 3, 4,
+      ]);
+      expect(keyCalls).toEqual([["u-member", "google"]]);
+      expect(calls).toHaveLength(1);
+      expect(new Headers(calls[0].init.headers).get("x-goog-api-key")).toBe(
+        KEY,
+      );
+      expect(sentVoice(calls[0])).toBe(sent!);
+    }
+  });
+
+  // The limit is a weight: a Chinese or Japanese character is twice the audio.
+  it("takes text up to the limit and refuses the rest, an unknown voice and an OpenAI one, before Google", async () => {
+    for (const text of [
+      "a".repeat(MAX_SPEAK_WEIGHT),
+      "读".repeat(MAX_SPEAK_WEIGHT / 2),
+    ]) {
+      const { handlers, calls } = setup({ key: googleKey, reply: reading });
+      expect((await speak(handlers, { text })).kind).toBe("response");
+      expect(calls).toHaveLength(1);
+    }
+    for (const [name, body, code] of [
+      ["empty", { text: "" }, "invalid_request"],
+      ["blank", { text: "   " }, "invalid_request"],
+      ["long", { text: "a".repeat(MAX_SPEAK_WEIGHT + 1) }, "invalid_request"],
+      [
+        "long in Chinese",
+        { text: "读".repeat(MAX_SPEAK_WEIGHT / 2 + 1) },
+        "invalid_request",
+      ],
+      ["not a string", { text: 7 }, "invalid_request"],
+      ["no text", {}, "invalid_request"],
+      ["no such voice", { text: "Hi.", voice: "robot" }, "invalid_voice"],
+      ["an OpenAI voice", { text: "Hi.", voice: "marin" }, "invalid_voice"],
+    ] as const) {
+      const { handlers, calls } = setup({ key: googleKey, reply: reading });
+      expect({ name, res: await speak(handlers, body) }).toMatchObject({
+        name,
+        res: { kind: "error", status: 422, code },
+      });
+      expect(calls).toHaveLength(0);
+    }
+  });
+
+  // An agent reads the message, so it names the variable to set.
+  it("answers 409 voice_key_missing with no key or a secret source, before Google", async () => {
+    for (const key of [
+      null,
+      { ...googleKey, source: "office_secret", key: null },
+    ] as const) {
+      const { handlers, calls } = setup({ key, reply: reading });
+      const res = await speak(handlers, { text: "Hi." });
+      expect({ key, res }).toMatchObject({
+        key,
+        res: { kind: "error", status: 409, code: "voice_key_missing" },
+      });
+      expect((res as { message: string }).message).toContain(
+        "GEMINI_VOICE_API_KEY",
+      );
+      expect(calls).toHaveLength(0);
+    }
+  });
+
+  it("answers a failure before the first audio as a JSON error with its kind", async () => {
+    for (const [status, code, flags] of [
+      [403, "voice_provider_failed", { keyRejected: true }],
+      [429, "voice_provider_failed", { quotaReached: true }],
+      [503, "voice_provider_failed", {}],
+      [404, "voice_provider_rejected", {}],
+    ] as const) {
+      captureConsole();
+      const { handlers } = setup({
+        key: googleKey,
+        reply: () =>
+          Promise.resolve(
+            Response.json({ error: { message: "x" } }, { status }),
+          ),
+      });
+      const res = await speak(handlers, { text: "Hi." });
+      restoreConsole?.();
+      expect({ status, res }).toMatchObject({
+        status,
+        res: { kind: "error", status: 502, code },
+      });
+      expect((res as { detail?: unknown }).detail).toEqual({
+        status,
+        ...flags,
+      });
+    }
+  });
+
+  // The caller's connection closes: the request's signal aborts, and Bun
+  // cancels the body.
+  it("a caller that leaves ends the call to Google", async () => {
+    for (const how of ["signal", "body"] as const) {
+      const leave = new AbortController();
+      let bodyCancelled = false;
+      const { handlers, calls } = setup({
+        key: googleKey,
+        reply: () =>
+          Promise.resolve(
+            new Response(
+              new ReadableStream({
+                start: (c) =>
+                  c.enqueue(new TextEncoder().encode(sse(audio(1, 2)))),
+                cancel: () => void (bodyCancelled = true),
+              }),
+            ),
+          ),
+      });
+      const res = responseOf(
+        await speak(handlers, { text: "Hi." }, leave.signal),
+      );
+      const over = () =>
+        bodyCancelled || calls[0].init.signal?.aborted === true;
+      expect({ how, over: over() }).toEqual({ how, over: false });
+      if (how === "signal") leave.abort();
+      else await res.body!.cancel();
+      await Bun.sleep(5);
+      expect({ how, over: over() }).toEqual({ how, over: true });
+    }
   });
 });

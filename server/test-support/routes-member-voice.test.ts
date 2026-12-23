@@ -12,11 +12,11 @@
 //
 // Seam: startTestServer(). Zero LLM.
 
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mintApiToken } from "../api-tokens.ts";
 import { mintAgentToken } from "../identity/tokens.ts";
 import { getUserByName } from "../users.ts";
-import { DEFAULT_VOICE_NAME } from "../../shared/voice.ts";
+import { DEFAULT_VOICE_NAME, VOICE_KEY_NAMES } from "../../shared/voice.ts";
 import {
   startTestServer,
   type TestServer,
@@ -25,8 +25,18 @@ import {
 
 const KEY_VALUE = "sk-member-voice-key-FAKE-7a3b";
 
+// The server's own env is a key source too, and the shell that runs the tests
+// may hold a key.
+const KEY_NAMES = [...VOICE_KEY_NAMES.openai, ...VOICE_KEY_NAMES.google];
+const priorEnv = KEY_NAMES.map((name) => [name, process.env[name]] as const);
+
 let server: TestServer | null = null;
+beforeEach(() => {
+  for (const name of KEY_NAMES) delete process.env[name];
+});
 afterEach(async () => {
+  for (const [name, value] of priorEnv)
+    if (value !== undefined) process.env[name] = value;
   await server?.stop();
   server = null;
 });
@@ -104,14 +114,18 @@ describe("member voice: who sets it", () => {
     const o = await office();
     const writes: [string, Auth, Record<string, string>][] = [
       ["cookie", { session: o.owner.rawSessionId }, { voiceInput: "openai" }],
-      ["api token", { bearer: o.ownerApi }, { voiceOutput: "openai" }],
-      ["privileged agent", { bearer: o.privilegedAgent }, { voiceName: "ash" }],
+      ["api token", { bearer: o.ownerApi }, { voiceOutput: "google" }],
+      [
+        "privileged agent",
+        { bearer: o.privilegedAgent },
+        { voiceName: "Puck" },
+      ],
     ];
     for (const [who, auth, body] of writes) {
       const r = await call(o.srv, "PATCH", o.path, { ...auth, body });
       expect({ who, status: r.status }).toEqual({ who, status: 204 });
     }
-    expect(voiceOf(o.member.username)).toEqual(["openai", "openai", "ash"]);
+    expect(voiceOf(o.member.username)).toEqual(["openai", "google", "Puck"]);
     // The caller's own record is not the subject.
     expect(voiceOf(o.owner.username)).toEqual([
       undefined,
@@ -123,8 +137,8 @@ describe("member voice: who sets it", () => {
       expect({ who, status: r.status }).toEqual({ who, status: 200 });
       expect(r.body).toMatchObject({
         voiceInput: "openai",
-        voiceOutput: "openai",
-        voiceName: "ash",
+        voiceOutput: "google",
+        voiceName: "Puck",
       });
     }
   });
@@ -133,13 +147,13 @@ describe("member voice: who sets it", () => {
     const o = await office();
     for (const [who, auth, body] of [
       ["cookie", { session: o.member.rawSessionId }, { voiceInput: "openai" }],
-      ["api token", { bearer: o.memberApi }, { voiceOutput: "openai" }],
-      ["own agent", { bearer: o.memberAgent }, { voiceName: "cedar" }],
+      ["api token", { bearer: o.memberApi }, { voiceOutput: "google" }],
+      ["own agent", { bearer: o.memberAgent }, { voiceName: "Leda" }],
     ] as const) {
       const r = await call(o.srv, "PATCH", o.path, { ...auth, body });
       expect({ who, status: r.status }).toEqual({ who, status: 204 });
     }
-    expect(voiceOf(o.member.username)).toEqual(["openai", "openai", "cedar"]);
+    expect(voiceOf(o.member.username)).toEqual(["openai", "google", "Leda"]);
   });
 
   it("refuses an ordinary agent, another member and their proxies, and changes nothing", async () => {
@@ -235,22 +249,23 @@ describe("member voice: what the owner reads", () => {
       voiceInput: "browser",
       voiceOutput: "browser",
       voiceName: DEFAULT_VOICE_NAME,
-      keySource: null,
-      keyName: null,
+      keys: { openai: null, google: null },
     });
   });
 
-  // The key line names where the SUBJECT's key comes from: here the member
-  // has one and the owner has none.
-  it("names the member's key source, never its value", async () => {
+  // The key lines name where the SUBJECT's keys come from: here the member has
+  // both and the owner has none.
+  it("names the member's key sources, never a value", async () => {
     const o = await office();
-    const set = await call(
-      o.srv,
-      "PUT",
-      `/api/users/${o.member.username}/env/OPENAI_VOICE_API_KEY`,
-      { session: o.owner.rawSessionId, body: { value: KEY_VALUE } },
-    );
-    expect(set.status).toBe(204);
+    for (const name of ["OPENAI_VOICE_API_KEY", "GEMINI_VOICE_API_KEY"]) {
+      const set = await call(
+        o.srv,
+        "PUT",
+        `/api/users/${o.member.username}/env/${name}`,
+        { session: o.owner.rawSessionId, body: { value: KEY_VALUE } },
+      );
+      expect({ name, status: set.status }).toEqual({ name, status: 204 });
+    }
     for (const auth of [
       { session: o.owner.rawSessionId },
       { bearer: o.privilegedAgent },
@@ -258,8 +273,10 @@ describe("member voice: what the owner reads", () => {
       const r = await call(o.srv, "GET", o.path, auth);
       expect(r.status).toBe(200);
       expect(r.body).toMatchObject({
-        keySource: "member_variable",
-        keyName: "OPENAI_VOICE_API_KEY",
+        keys: {
+          openai: { source: "member_variable", name: "OPENAI_VOICE_API_KEY" },
+          google: { source: "member_variable", name: "GEMINI_VOICE_API_KEY" },
+        },
       });
       expect(r.text).not.toContain(KEY_VALUE);
     }
@@ -269,7 +286,7 @@ describe("member voice: what the owner reads", () => {
       `/api/users/${o.owner.username}/voice`,
       { session: o.owner.rawSessionId },
     );
-    expect(own.body).toMatchObject({ keySource: null, keyName: null });
+    expect(own.body).toMatchObject({ keys: { openai: null, google: null } });
   });
 });
 
@@ -281,10 +298,11 @@ describe("member voice: a bad body", () => {
     for (const body of [
       { voiceInput: "google" },
       { voiceInput: null },
-      { voiceOutput: "OpenAI" },
+      { voiceOutput: "openai" },
+      { voiceOutput: "Google" },
       { voiceName: "robot" },
-      { voiceOutput: "openai", voiceName: "robot" },
-      { voiceNmae: "ash" },
+      { voiceOutput: "google", voiceName: "robot" },
+      { voiceNmae: "Puck" },
       {},
       7,
       ["voiceInput"],
@@ -353,7 +371,7 @@ describe("member voice: the member's open tabs", () => {
     const ownerPublic = since(ownerSock, "user_updated");
     const r = await call(o.srv, "PATCH", o.path, {
       session: o.owner.rawSessionId,
-      body: { voiceInput: "openai", voiceName: "cedar" },
+      body: { voiceInput: "openai", voiceName: "Leda" },
     });
     expect(r.status).toBe(204);
     await fence(memberSock);
@@ -363,7 +381,7 @@ describe("member voice: the member's open tabs", () => {
     expect(selfEvents[0].user).toMatchObject({
       name: "Mia",
       voiceInput: "openai",
-      voiceName: "cedar",
+      voiceName: "Leda",
     });
     // The owner's socket is not the subject's.
     expect(ownerSelf()).toHaveLength(0);

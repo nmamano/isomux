@@ -1,16 +1,16 @@
-// splitSpeechChunks (task 4481e64b): a reply longer than one OpenAI speech
-// request goes in pieces. Every piece fits, nothing is lost or reordered, and
-// a cut falls where a listener would pause.
+// splitSpeechChunks (tasks 4481e64b, 29f0c0b1): a reply longer than one speech
+// request goes in pieces. Every piece fits by weight, nothing is lost or
+// reordered, and a cut falls where a listener would pause.
 import { describe, expect, it } from "bun:test";
 import { splitSpeechChunks } from "./voice-output.ts";
-import { MAX_SPEAK_CHARS } from "../shared/voice.ts";
+import { MAX_SPEAK_WEIGHT, speechWeight } from "../shared/voice.ts";
 
 const collapse = (text: string) => text.replace(/\s+/g, " ").trim();
 
 function expectLossless(text: string, chunks: string[], max: number) {
   for (const chunk of chunks) {
     expect(chunk.trim().length).toBeGreaterThan(0);
-    expect(chunk.length).toBeLessThanOrEqual(max);
+    expect(speechWeight(chunk)).toBeLessThanOrEqual(max);
   }
   expect(chunks.join(" ")).toBe(collapse(text));
 }
@@ -61,10 +61,57 @@ describe("splitSpeechChunks", () => {
     const sentence = "This sentence is part of a long reply. ";
     const text = sentence.repeat(300);
     const chunks = splitSpeechChunks(text);
-    expectLossless(text, chunks, MAX_SPEAK_CHARS);
+    expectLossless(text, chunks, MAX_SPEAK_WEIGHT);
     // Pieces are filled, not one per sentence: each cost is a request.
     expect(chunks.length).toBe(
-      Math.ceil(collapse(text).length / MAX_SPEAK_CHARS),
+      Math.ceil(collapse(text).length / MAX_SPEAK_WEIGHT),
     );
+  });
+
+  // Chinese has no space between sentences, and one character is about three
+  // times the audio of an English one.
+  it("cuts Chinese at its own sentence marks, by weight, and adds no space", () => {
+    const text = "今天天气很好。我们去公园吧！你想来吗？好的。";
+    const chunks = splitSpeechChunks(text, 20);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks.join("")).toBe(text);
+    for (const chunk of chunks) {
+      expect(speechWeight(chunk)).toBeLessThanOrEqual(20);
+      expect(/[。！？]$/.test(chunk)).toBe(true);
+    }
+  });
+
+  it("hard-cuts a Chinese sentence longer than a piece, and loses nothing", () => {
+    const text = "读".repeat(25) + "。";
+    const chunks = splitSpeechChunks(text, 20);
+    expect(chunks.join("")).toBe(text);
+    for (const chunk of chunks)
+      expect(speechWeight(chunk)).toBeLessThanOrEqual(20);
+  });
+
+  it("keeps the space of a mixed text where the text has one", () => {
+    const text = "Read this first. 然后读这个。 Then this one. 最后一句。";
+    for (const max of [MAX_SPEAK_WEIGHT, 24]) {
+      const chunks = splitSpeechChunks(text, max);
+      expect({ max, text: chunks.join(" ").replace(/\s+/g, " ") }).toEqual({
+        max,
+        text,
+      });
+    }
+  });
+});
+
+describe("speechWeight", () => {
+  it("counts a Chinese, Japanese or Korean character twice and every other once", () => {
+    for (const [text, weight] of [
+      ["", 0],
+      ["Hello, world.", 13],
+      ["Això és català.", 15],
+      ["今天", 4],
+      ["ひらカナ", 8],
+      ["안녕하세요", 10],
+      ["Isomux 很好", 11],
+    ] as const)
+      expect({ text, weight: speechWeight(text) }).toEqual({ text, weight });
   });
 });

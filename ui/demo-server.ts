@@ -6596,8 +6596,7 @@ export async function demoApi(
       voiceInput: existing.voiceInput ?? "browser",
       voiceOutput: existing.voiceOutput ?? "browser",
       voiceName: existing.voiceName ?? DEFAULT_VOICE_NAME,
-      keySource: null,
-      keyName: null,
+      keys: { openai: null, google: null },
     };
     return res;
   }

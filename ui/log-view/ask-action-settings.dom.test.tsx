@@ -66,7 +66,7 @@ const SETTINGS_ENTRIES: AskEntry[] = [
   // Morgan's own language, read-aloud voice and theme.
   memberAsk("set00002", {
     kind: "member-preferences",
-    set: { language: "es", voiceOutput: "openai", theme: "nord" },
+    set: { language: "es", voiceOutput: "google", theme: "nord" },
   }),
   // Morgan's room lists: hide Studio, tuck Garden, push Garden, stop
   // notifications for Studio, push Studio.
@@ -218,7 +218,7 @@ it("a member-preferences card has one row per key, with the value now (the defau
   const { view, block, apply } = await mountSettings();
   expect(rows(block("set00002")!)).toEqual({
     language: { current: "en", requested: "es" },
-    voiceOutput: { current: "browser", requested: "openai" },
+    voiceOutput: { current: "browser", requested: "google" },
     // Morgan never picked one.
     theme: { current: "null", requested: "nord" },
   });
@@ -234,6 +234,11 @@ it("a member-preferences card has one row per key, with the value now (the defau
     en[getThemeById("nord").displayNameKey],
   );
   expect(themeRow().textContent).not.toContain("null");
+  // An engine is named, not shown as the browser.
+  expect(
+    block("set00002")!.querySelector('[data-ask-action-key="voiceOutput"]')!
+      .textContent,
+  ).toContain(en["integrations.voice.google"]);
   await act(async () => {
     seeded({
       type: "user_admin_updated",

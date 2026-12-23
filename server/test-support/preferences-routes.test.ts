@@ -56,7 +56,7 @@ describe("prefs.update - persistence", () => {
     for (const body of [
       { language: "es" },
       { voiceInput: "openai" },
-      { voiceOutput: "openai", voiceName: "cedar" },
+      { voiceOutput: "google", voiceName: "Puck" },
       { theme: "nord" },
     ])
       expect({ body, status: await putPrefs(server, session, body) }).toEqual({
@@ -73,7 +73,7 @@ describe("prefs.update - persistence", () => {
       reloaded.voiceOutput,
       reloaded.voiceName,
       reloaded.theme,
-    ]).toEqual(["es", "openai", "openai", "cedar", "nord"]);
+    ]).toEqual(["es", "openai", "google", "Puck", "nord"]);
 
     expect(await putPrefs(server, session, { voiceInput: "browser" })).toBe(
       204,
@@ -88,7 +88,7 @@ describe("prefs.update - persistence", () => {
       rec.voiceOutput,
       rec.voiceName,
       rec.theme,
-    ]).toEqual(["es", "browser", "browser", "cedar", "nord"]);
+    ]).toEqual(["es", "browser", "browser", "Puck", "nord"]);
   });
 
   // The theme (task 4cbcebd8) is an optional field that the store copies by
@@ -255,14 +255,17 @@ describe("prefs.update - value validation", () => {
       { voiceInput: "OpenAI" },
       { voiceInput: null },
       { voiceInput: 1 },
-      { voiceOutput: "google" },
+      // A stored value only: OpenAI's voices are gone (task 29f0c0b1).
+      { voiceOutput: "openai" },
+      { voiceOutput: "Google" },
       { voiceOutput: null },
       { voiceName: "robot" },
-      { voiceName: "Cedar" },
+      { voiceName: "puck" },
+      { voiceName: "cedar" },
       { voiceName: null },
       // A bad field refuses the whole write.
       { language: "es", voiceInput: "google" },
-      { voiceOutput: "openai", voiceName: "robot" },
+      { voiceOutput: "google", voiceName: "robot" },
     ]) {
       expect({
         body,
@@ -274,6 +277,48 @@ describe("prefs.update - value validation", () => {
     expect(rec.voiceInput ?? "browser").toBe("browser");
     expect(rec.voiceOutput ?? "browser").toBe("browser");
     expect(rec.voiceName).toBeUndefined();
+  });
+});
+
+// Read aloud on OpenAI is gone (task 29f0c0b1). A member who picked it keeps
+// the value, so that the Speak button can say so, until they pick another.
+describe("prefs.update - a stored voiceOutput openai", () => {
+  it("survives a restart and a write of other fields, and goes with the member's next choice", async () => {
+    server = await startTestServer();
+    const owner = await server.seedOwner("Morgan");
+    const session = owner.rawSessionId;
+    const file = join(STATE_ROOT, "users.json");
+    const storedMorgan = () => {
+      const raw = JSON.parse(readFileSync(file, "utf8")) as Record<
+        string,
+        Record<string, unknown>
+      >;
+      return {
+        raw,
+        morgan: Object.values(raw).find((u) => u.name === "Morgan")!,
+      };
+    };
+    const { raw, morgan } = storedMorgan();
+    morgan.voiceOutput = "openai";
+    morgan.voiceName = "marin";
+    writeFileSync(file, JSON.stringify(raw, null, 2));
+    server = await server.restart();
+    expect(getUserByName("Morgan")!.voiceOutput).toBe("openai");
+    // An OpenAI voice is none of Google's, so the default applies.
+    expect(getUserByName("Morgan")!.voiceName).toBeUndefined();
+
+    for (const body of [{ voiceInput: "openai" }, { language: "es" }])
+      expect(await putPrefs(server, session, body)).toBe(204);
+    expect(storedMorgan().morgan).toMatchObject({
+      voiceInput: "openai",
+      language: "es",
+      voiceOutput: "openai",
+    });
+
+    expect(await putPrefs(server, session, { voiceOutput: "google" })).toBe(
+      204,
+    );
+    expect(storedMorgan().morgan.voiceOutput).toBe("google");
   });
 });
 

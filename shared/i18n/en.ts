@@ -1771,23 +1771,27 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.voice.voiceName": "Voice",
   "integrations.voice.browser": "Browser",
   "integrations.voice.openai": "OpenAI",
+  "integrations.voice.google": "Google",
+  "integrations.voice.free": "free",
+  "integrations.voice.price": "{cents}¢ a minute",
+  "integrations.voice.googleNote":
+    "A new paid key reads about 100 replies a day. With a free key, Google may read and use the text.",
   "integrations.voice.where":
-    "With OpenAI, the office server sends your recordings and the replies you read aloud to OpenAI.",
+    "If you pick them, the office server sends your recordings to OpenAI and the replies you read aloud to Google.",
   "integrations.voice.whereTheirs":
-    "With OpenAI, the office server sends {member}'s recordings and the replies they read aloud to OpenAI.",
-  "integrations.voice.key.member": "OpenAI uses {name} from your variables.",
+    "If they are picked, the office server sends {member}'s recordings to OpenAI and the replies they read aloud to Google.",
+  "integrations.voice.key.member": "{engine} uses {name} from your variables.",
   "integrations.voice.key.office":
-    "OpenAI uses {name} from the office variables.",
+    "{engine} uses {name} from the office variables.",
   "integrations.voice.key.server":
-    "OpenAI uses {name} from the server's environment.",
+    "{engine} uses {name} from the server's environment.",
   "integrations.voice.key.secret":
-    "{name} is saved as a secret. OpenAI needs it as a variable.",
-  "integrations.voice.key.none":
-    "Add <code>OPENAI_VOICE_API_KEY</code> to use OpenAI.",
+    "{name} is saved as a secret. {engine} needs it as a variable.",
+  "integrations.voice.key.none": "Add {name} to use {engine}.",
   "integrations.voice.key.theirs":
-    "OpenAI uses {name} from {member}'s variables.",
+    "{engine} uses {name} from {member}'s variables.",
   "integrations.voice.key.noneTheirs":
-    "Add <code>OPENAI_VOICE_API_KEY</code> to {member}'s variables to use OpenAI.",
+    "Add {name} to {member}'s variables to use {engine}.",
   "integrations.voice.saveFailed": "The change was not saved.",
   "integrations.changes.signedOut": "{by} signed you out of {provider}",
   "integrations.changes.signedOutUnknown":
@@ -3405,8 +3409,9 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "voice.keyRejected": "OpenAI refused the key.",
   "voice.retry": "Retry",
   "voice.useBrowser": "Use browser voices",
+  "voice.useGoogle": "Use Google voices",
   "voice.keyMissing.askOwner":
-    "Ask an office owner to add <code>OPENAI_VOICE_API_KEY</code> to use OpenAI.",
+    "Ask an office owner to add {name} to use {engine}.",
   "voice.mic.keyMissing":
     "Add <code>OPENAI_VOICE_API_KEY</code> to use the OpenAI mic.",
   "voice.mic.tooLarge": "The recording is over 25 MB.",
@@ -3417,10 +3422,13 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "voice.mic.transcribing": "Transcribing",
   "voice.mic.talk": "Click to talk",
   "voice.mic.recording": "Recording",
-  "voice.speak.keyMissing":
-    "Add <code>OPENAI_VOICE_API_KEY</code> to read aloud with OpenAI.",
-  "voice.speak.rejected": "OpenAI could not read this reply.",
+  "voice.speak.keyMissing": "Add {name} to read aloud with Google.",
+  "voice.speak.rejected": "Google could not read this reply.",
   "voice.speak.failed": "Read aloud failed.",
+  "voice.speak.keyRejected": "Google refused the key.",
+  "voice.speak.quotaReached":
+    "This Google key has reached its limit or has no credit left.",
+  "voice.speak.openaiEnded": "OpenAI voices are no longer available.",
   "panels.resizer.label": "Resize side panel",
   "panels.terminal.ready": "Ready",
   "panels.terminal.busy": "Busy: {process}",

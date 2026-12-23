@@ -25,7 +25,7 @@ MCP servers:
 
 Voice and pager:
 
-- `GET /api/users/:username/voice` returns `{voiceInput,voiceOutput,voiceName,keySource,keyName}`: what the member's mic and read aloud use, and where their OpenAI key comes from. `PATCH /api/users/:username/voice` with any of `{voiceInput,voiceOutput,voiceName}` changes them; the engines are `browser` or `openai`.
+- `GET /api/users/:username/voice` returns `{voiceInput,voiceOutput,voiceName,keys}`: what the member's mic and read aloud use, and where their key for each provider comes from (`keys.openai` and `keys.google`, each `{source,name}` or null). `PATCH /api/users/:username/voice` with any of `{voiceInput,voiceOutput,voiceName}` changes them: `voiceInput` is `browser` or `openai`, `voiceOutput` is `browser` or `google`, `voiceName` is a Google voice. A `voiceOutput` of `openai` is an old choice that no longer reads aloud.
 - `GET /api/users/:username/pager-settings` returns where the member's pages go, with the webhook URL masked. `PATCH /api/users/:username/pager-settings` with `{webhookUrl?,discordUserId?,repeatMinutes?}` changes it; `POST /api/users/:username/pager-settings/test` sends a test page.
 
 You never read a value. Variable values and a secret's Show stay with members. An MCP server comes back with its `host` in place of its URL. A member signs in to an MCP server that uses OAuth on the Integrations page.

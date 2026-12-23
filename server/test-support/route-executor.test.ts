@@ -587,6 +587,56 @@ describe("executor: idempotency", () => {
     expect(calls).toBe(2);
   });
 
+  // A `response` result holds a body that can be sent once (voice.speak streams
+  // one, task 29f0c0b1), so there is nothing to replay: each call runs.
+  it("runs the handler again for a `response` result, in sequence and in flight", async () => {
+    let calls = 0;
+    const r = route("t.stream", "POST", "/api/s", capAuth("task:write"));
+    const deps = makeDeps({
+      "t.stream": async () => {
+        const n = ++calls;
+        await Bun.sleep(5);
+        return {
+          kind: "response",
+          response: new Response(
+            new ReadableStream({
+              start(c) {
+                c.enqueue(new TextEncoder().encode(`stream ${n}`));
+                c.close();
+              },
+            }),
+          ),
+        };
+      },
+    });
+    const run = async () => {
+      const res = await executeRoute(
+        match(r),
+        req("POST", "/api/s", { x: 1 }, { "Idempotency-Key": "k1" }),
+        userIdentity("member"),
+        deps,
+        { resolveAgain: () => userIdentity("member") },
+      );
+      return {
+        status: res.status,
+        replayed: res.headers.get("Idempotency-Replayed"),
+        text: await res.text(),
+      };
+    };
+    const answer = (n: number) => ({
+      status: 200,
+      replayed: null,
+      text: `stream ${n}`,
+    });
+    expect(await run()).toEqual(answer(1));
+    expect(await run()).toEqual(answer(2));
+    const both = await Promise.all([run(), run()]);
+    expect(both.sort((a, b) => a.text.localeCompare(b.text))).toEqual([
+      answer(3),
+      answer(4),
+    ]);
+  });
+
   it("does NOT cache a failure (error result re-runs on retry)", async () => {
     let calls = 0;
     const r = route("t.create", "POST", "/api/c", capAuth("task:write"));

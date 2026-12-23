@@ -97,8 +97,9 @@ export interface UserRecord {
   // `voiceInput`: what the composer mic uses (shared/voice.ts). Absent means
   // "browser", the default, so legacy records need no rewrite.
   voiceInput?: VoiceInput;
-  // `voiceOutput`: what read aloud uses; absent means "browser".
-  // `voiceName`: the OpenAI voice; absent means DEFAULT_VOICE_NAME.
+  // `voiceOutput`: what read aloud uses; absent means "browser". "openai" is
+  // an old choice that no write takes any more.
+  // `voiceName`: the Google voice; absent means DEFAULT_VOICE_NAME.
   voiceOutput?: VoiceOutput;
   voiceName?: VoiceName;
   // `recordingWords`: the member's words and their stand-ins for recording

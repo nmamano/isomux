@@ -1,6 +1,7 @@
-// The Integrations Voice tab (task 4481e64b): what the mic and read aloud use,
-// saved per member on each change, and where OPENAI_API_KEY comes from. It
-// names the source only, never a value.
+// The Integrations Voice tab (tasks 4481e64b, 29f0c0b1): what the mic and read
+// aloud use, saved per member on each change, what each engine costs, and where
+// the key of each engine in use comes from. It names the source only, never a
+// value.
 import { beforeEach, afterAll, expect, it } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
 import { dataChips } from "../test-support/data-values.ts";
@@ -14,25 +15,41 @@ const { asMember, onLanguage, selfUserRecord } =
   await import("../test-support/language-fixture.tsx");
 const { setApiShim, ApiError } = await import("../api.ts");
 const { createElement } = await import("react");
-const { DEFAULT_VOICE_NAME } = await import("../../shared/voice.ts");
+const { DEFAULT_VOICE_NAME, VOICE_CENTS_PER_MINUTE } =
+  await import("../../shared/voice.ts");
+const { formatNumber } = await import("../../shared/i18n/number.ts");
 
 type UserRecord = import("../../shared/types.ts").UserRecord;
 
-let keySource: string | null = null;
-let keyName: string | null = null;
+type Engine = "openai" | "google";
+type Key = { source: string; name: string } | null;
+const VOICE_KEY = {
+  openai: "OPENAI_VOICE_API_KEY",
+  google: "GEMINI_VOICE_API_KEY",
+};
+const GENERAL_KEY = { openai: "OPENAI_API_KEY", google: "GEMINI_API_KEY" };
+// The row that puts an engine in use.
+const ON = {
+  openai: { voiceInput: "openai" },
+  google: { voiceOutput: "google" },
+} as const;
+
+let keys: Record<Engine, Key> = { openai: null, google: null };
+// When set, GET /api/voice answers with it.
+let statusRead: Promise<unknown> | null = null;
 let patches: unknown[] = [];
 // When set, each PATCH waits for its own answer: settle it with null (saved)
 // or an Error (failed).
 let held: ((failure: Error | null) => void)[] | null = null;
 
 beforeEach(() => {
-  keySource = null;
-  keyName = null;
+  keys = { openai: null, google: null };
   patches = [];
+  statusRead = null;
   held = null;
   setApiShim(async (method, path, body) => {
     if (method === "GET" && path === "/api/voice")
-      return { keySource, keyName };
+      return statusRead ?? { keys };
     if (method === "PATCH" && path === "/api/me/preferences") {
       patches.push(body);
       if (held) {
@@ -53,9 +70,10 @@ afterAll(() => setApiShim(null));
 function page(
   over: Partial<UserRecord> = {},
   state: Partial<import("../store.tsx").AppState> = {},
+  language: "es" | "ca" | null = null,
 ) {
-  const self = { ...selfUserRecord(null), ...over };
-  return onLanguage(null, createElement(VoiceSection), {
+  const self = { ...selfUserRecord(language), ...over };
+  return onLanguage(language, createElement(VoiceSection), {
     users: new Map([[self.name.toLowerCase(), self]]),
     ...state,
   });
@@ -74,50 +92,173 @@ const radio = (c: HTMLElement, name: string, value: string) => {
   return el;
 };
 
+const keyLine = (c: HTMLElement, engine: Engine) =>
+  c.querySelector(`[data-key-engine="${engine}"]`);
+
 // The member's three states read differently: set, saved as a secret (the
-// mic cannot use it), not set. Each says where to set the key.
+// server cannot use it), not set. Each says where to set the key.
 it("words a usable key, a secret and no key differently, each with a Variables link", async () => {
-  const textFor = async (source: string | null) => {
-    keySource = source;
-    keyName = source ? "OPENAI_VOICE_API_KEY" : null;
-    const view = render(page());
-    await settle();
-    const line = view.container.querySelector("[data-key-source]")!;
-    expect(
-      line.querySelector('a[href="/integrations/variables"]'),
-      String(source),
-    ).not.toBeNull();
-    const text = line.textContent;
-    view.unmount();
-    return text;
-  };
-  const usable = await textFor("member_variable");
-  const secret = await textFor("member_secret");
-  const none = await textFor(null);
-  expect(new Set([usable, secret, none]).size).toBe(3);
+  for (const engine of ["openai", "google"] as const) {
+    const textFor = async (source: string | null) => {
+      keys[engine] = source ? { source, name: VOICE_KEY[engine] } : null;
+      const view = render(page(ON[engine]));
+      await settle();
+      const line = keyLine(view.container, engine)!;
+      expect(line.getAttribute("data-key-source")).toBe(source ?? "none");
+      expect(
+        line.querySelector('a[href="/integrations/variables"]'),
+        String(source),
+      ).not.toBeNull();
+      const text = line.textContent;
+      view.unmount();
+      return text;
+    };
+    const usable = await textFor("member_variable");
+    const secret = await textFor("member_secret");
+    const none = await textFor(null);
+    expect(new Set([usable, secret, none]).size).toBe(3);
+  }
 });
 
 // An env var name is a protocol value, so it is matched literally. With no
 // key the tab points at the voice key only: OPENAI_API_KEY changes how Codex
 // signs in.
 it("names the variable it found, and only the voice key when none is set", async () => {
-  const lineFor = async (source: string | null, name: string | null) => {
-    keySource = source;
-    keyName = name;
-    const view = render(page());
+  for (const engine of ["openai", "google"] as const) {
+    const lineFor = async (key: Key) => {
+      keys[engine] = key;
+      const view = render(page(ON[engine]));
+      await settle();
+      const text = keyLine(view.container, engine)!.textContent;
+      view.unmount();
+      return text;
+    };
+    const [voice, general] = [VOICE_KEY[engine], GENERAL_KEY[engine]];
+    expect(await lineFor({ source: "member_variable", name: voice })).toContain(
+      voice,
+    );
+    const fallback = await lineFor({
+      source: "office_variable",
+      name: general,
+    });
+    expect(fallback).toContain(general);
+    expect(fallback).not.toContain(voice);
+    const none = await lineFor(null);
+    expect(none).toContain(voice);
+    expect(none).not.toContain(general);
+  }
+});
+
+it("shows a key line for each engine in use, and none on the browser", async () => {
+  for (const [prefs, engines] of [
+    [{}, []],
+    [ON.openai, ["openai"]],
+    [ON.google, ["google"]],
+    [{ ...ON.openai, ...ON.google }, ["google", "openai"]],
+    // Its voices are gone, so its key is of no use to read aloud.
+    [{ voiceOutput: "openai" }, []],
+  ] as const) {
+    const view = render(page(prefs));
     await settle();
-    const text = view.container.querySelector("[data-key-source]")!.textContent;
+    const shown = [...view.container.querySelectorAll("[data-key-engine]")].map(
+      (el) => el.getAttribute("data-key-engine"),
+    );
+    expect({ prefs, shown: shown.sort() }).toEqual({
+      prefs,
+      shown: [...engines],
+    });
     view.unmount();
-    return text ?? "";
+  }
+});
+
+// Nil, 2026-12-22: "Include price comparison in the integration menu". The
+// price is beside the choice, before the member picks.
+it("shows what each engine costs beside its radio", async () => {
+  const view = render(page());
+  await settle();
+  const price = (name: string, value: string) =>
+    radio(view.container, name, value)
+      .closest("label")!
+      .querySelector(`[data-voice-price="${value}"]`)!.textContent;
+  expect(price("voiceOutput", "google")).toContain(
+    String(VOICE_CENTS_PER_MINUTE.readAloud.google),
+  );
+  expect(price("voiceInput", "openai")).toContain(
+    String(VOICE_CENTS_PER_MINUTE.mic.openai),
+  );
+  for (const name of ["voiceInput", "voiceOutput"])
+    expect(price(name, "browser")).not.toMatch(/[1-9]/);
+  view.unmount();
+});
+
+it("writes a price with the decimal mark of the reader's language", async () => {
+  for (const language of ["es", "ca"] as const) {
+    const view = render(page({}, {}, language));
+    await settle();
+    const price = view.container.querySelector('[data-voice-price="google"]')!;
+    const cents = formatNumber(
+      language,
+      VOICE_CENTS_PER_MINUTE.readAloud.google,
+    );
+    expect(cents).toContain(",");
+    expect(price.textContent).toContain(cents);
+    view.unmount();
+  }
+});
+
+// A page build reaches the browser before the server restarts, so the answer
+// can still have the shape of the older server.
+it("claims nothing about a key while the status is unknown: loading, a failed read, an older server", async () => {
+  const unknown = {
+    loading: () => new Promise(() => {}),
+    failed: () => Promise.reject(new ApiError(503, "x", "down")),
+    older: () => Promise.resolve({ keySource: null, keyName: null }),
   };
-  const voice = await lineFor("member_variable", "OPENAI_VOICE_API_KEY");
-  expect(voice).toContain("OPENAI_VOICE_API_KEY");
-  const fallback = await lineFor("office_variable", "OPENAI_API_KEY");
-  expect(fallback).toContain("OPENAI_API_KEY");
-  expect(fallback).not.toContain("OPENAI_VOICE_API_KEY");
-  const none = await lineFor(null, null);
-  expect(none).toContain("OPENAI_VOICE_API_KEY");
-  expect(none).not.toContain("OPENAI_API_KEY");
+  for (const [name, read] of Object.entries(unknown)) {
+    statusRead = read();
+    const view = render(page({ ...ON.openai, ...ON.google }));
+    await settle();
+    for (const engine of ["openai", "google"] as const) {
+      const line = keyLine(view.container, engine);
+      expect({ name, link: !!line?.querySelector("a") }).toEqual({
+        name,
+        link: true,
+      });
+      expect({ name, text: line!.textContent }).not.toMatchObject({
+        text: expect.stringContaining(VOICE_KEY[engine]),
+      });
+      // The dots end with the read, also when it fails.
+      expect({
+        name,
+        dots: !!line!.querySelector("[data-loading-dots]"),
+      }).toEqual({ name, dots: name === "loading" });
+    }
+    view.unmount();
+  }
+});
+
+// OpenAI's voices are gone: nothing is picked for the member, and the tab says
+// why no choice is marked.
+it("a stored openai read aloud marks no choice and says why, until the member picks", async () => {
+  const view = render(page({ voiceOutput: "openai" }));
+  await settle();
+  const outputs = () => [
+    ...view.container.querySelectorAll<HTMLInputElement>(
+      'input[name="voiceOutput"]',
+    ),
+  ];
+  expect(outputs().map((r) => [r.value, r.checked])).toEqual([
+    ["browser", false],
+    ["google", false],
+  ]);
+  const notice = () => view.container.querySelector("[data-voice-ended]");
+  expect(notice()?.textContent.trim()).toBeTruthy();
+  fireEvent.click(radio(view.container, "voiceOutput", "google"));
+  await settle();
+  expect(patches).toEqual([{ voiceOutput: "google" }]);
+  expect(radio(view.container, "voiceOutput", "google").checked).toBe(true);
+  expect(notice()).toBeNull();
+  view.unmount();
 });
 
 it("shows the saved choices, Browser when none is saved", async () => {
@@ -128,10 +269,10 @@ it("shows the saved choices, Browser when none is saved", async () => {
   expect(fresh.container.querySelector('select[name="voiceName"]')).toBeNull();
   fresh.unmount();
 
-  const picked = render(page({ voiceInput: "openai", voiceOutput: "openai" }));
+  const picked = render(page({ voiceInput: "openai", voiceOutput: "google" }));
   await settle();
   expect(radio(picked.container, "voiceInput", "openai").checked).toBe(true);
-  expect(radio(picked.container, "voiceOutput", "openai").checked).toBe(true);
+  expect(radio(picked.container, "voiceOutput", "google").checked).toBe(true);
   const select = picked.container.querySelector('select[name="voiceName"]');
   expect(select instanceof HTMLSelectElement).toBe(true);
   expect((select as HTMLSelectElement).value).toBe(DEFAULT_VOICE_NAME);
@@ -139,7 +280,7 @@ it("shows the saved choices, Browser when none is saved", async () => {
 });
 
 it("saves each change at once", async () => {
-  const view = render(page({ voiceOutput: "openai", voiceName: "cedar" }));
+  const view = render(page({ voiceOutput: "google", voiceName: "Puck" }));
   await settle();
   expect(
     (
@@ -147,19 +288,19 @@ it("saves each change at once", async () => {
         'select[name="voiceName"]',
       ) as HTMLSelectElement
     ).value,
-  ).toBe("cedar");
+  ).toBe("Puck");
 
   fireEvent.click(radio(view.container, "voiceInput", "openai"));
   await settle();
   fireEvent.change(view.container.querySelector('select[name="voiceName"]')!, {
-    target: { value: "ash" },
+    target: { value: "Leda" },
   });
   await settle();
   fireEvent.click(radio(view.container, "voiceOutput", "browser"));
   await settle();
   expect(patches).toEqual([
     { voiceInput: "openai" },
-    { voiceName: "ash" },
+    { voiceName: "Leda" },
     { voiceOutput: "browser" },
   ]);
   view.unmount();
@@ -170,7 +311,7 @@ it("marks the row that saved", async () => {
   const view = render(page());
   await settle();
   const mic = () => radio(view.container, "voiceInput", "openai");
-  const readAloud = () => radio(view.container, "voiceOutput", "openai");
+  const readAloud = () => radio(view.container, "voiceOutput", "google");
   expect([savedMarkKind(mic()), savedMarkKind(readAloud())]).toEqual([
     "idle",
     "idle",
@@ -190,7 +331,7 @@ it("shows a failure in the row that failed, and the choice goes back", async () 
   const view = render(page());
   await settle();
   const mic = () => radio(view.container, "voiceInput", "browser");
-  const readAloud = () => radio(view.container, "voiceOutput", "openai");
+  const readAloud = () => radio(view.container, "voiceOutput", "google");
   fireEvent.click(readAloud());
   await settle();
   expect(held.length).toBe(1);
@@ -209,17 +350,17 @@ it("shows a failure in the row that failed, and the choice goes back", async () 
 
 it("keeps a row's mark and choice on its latest write when an earlier write fails after it", async () => {
   held = [];
-  const view = render(page({ voiceOutput: "openai", voiceName: "cedar" }));
+  const view = render(page({ voiceOutput: "google", voiceName: "Puck" }));
   await settle();
   const select = () =>
     view.container.querySelector(
       'select[name="voiceName"]',
     ) as HTMLSelectElement;
-  fireEvent.change(select(), { target: { value: "ash" } });
+  fireEvent.change(select(), { target: { value: "Leda" } });
   await settle();
-  fireEvent.change(select(), { target: { value: "coral" } });
+  fireEvent.change(select(), { target: { value: "Zephyr" } });
   await settle();
-  expect(patches).toEqual([{ voiceName: "ash" }, { voiceName: "coral" }]);
+  expect(patches).toEqual([{ voiceName: "Leda" }, { voiceName: "Zephyr" }]);
   expect(held.length).toBe(2);
   // The later write lands first, then the earlier one fails.
   await act(async () => held![1](null));
@@ -229,21 +370,21 @@ it("keeps a row's mark and choice on its latest write when an earlier write fail
   await settle();
   expect(savedMarkKind(select())).toBe("saved");
   // Nor does the stale failure take back the newer choice.
-  expect(select().value).toBe("coral");
+  expect(select().value).toBe("Zephyr");
   view.unmount();
 });
 
 it("keeps a newer failure in the row's mark when an earlier write lands after it", async () => {
   held = [];
-  const view = render(page({ voiceOutput: "openai", voiceName: "cedar" }));
+  const view = render(page({ voiceOutput: "google", voiceName: "Puck" }));
   await settle();
   const select = () =>
     view.container.querySelector(
       'select[name="voiceName"]',
     ) as HTMLSelectElement;
-  fireEvent.change(select(), { target: { value: "ash" } });
+  fireEvent.change(select(), { target: { value: "Leda" } });
   await settle();
-  fireEvent.change(select(), { target: { value: "coral" } });
+  fireEvent.change(select(), { target: { value: "Zephyr" } });
   await settle();
   expect(held.length).toBe(2);
   // The later write fails first, then the earlier one lands.
@@ -265,12 +406,11 @@ it("links to Variables with environment read, and sends a member without environ
     source: string | null,
     environment?: "read" | "write" | "none",
   ) => {
-    keySource = source;
-    keyName = source ? "OPENAI_VOICE_API_KEY" : null;
+    keys.google = source ? { source, name: VOICE_KEY.google } : null;
     const member = asMember(environment);
-    const view = render(page(member.record, member.state));
+    const view = render(page({ ...member.record, ...ON.google }, member.state));
     await settle();
-    const line = view.container.querySelector("[data-key-source]")!;
+    const line = keyLine(view.container, "google")!;
     // The text without the link's own.
     const bare = line.cloneNode(true) as HTMLElement;
     for (const a of bare.querySelectorAll("a")) a.remove();
@@ -292,7 +432,7 @@ it("links to Variables with environment read, and sends a member without environ
   expect(writer).toEqual({ ...full, environment: "write" });
   expect(reader.link).toBe(true);
   expect(reader.text).not.toBe(full.text);
-  expect(reader.text).toContain("OPENAI_VOICE_API_KEY");
+  expect(reader.text).toContain(VOICE_KEY.google);
   expect(without).toEqual({ ...reader, environment: "none", link: false });
 
   // A key found: the line stays, only the link goes.
@@ -318,8 +458,7 @@ it("shows the variable and the member named in the key and where lines as data",
     source: string | null,
     options: { member?: boolean; environment?: "read" } = {},
   ) => {
-    keySource = source;
-    keyName = source ? "OPENAI_VOICE_API_KEY" : null;
+    keys.google = source ? { source, name: VOICE_KEY.google } : null;
     const target = options.member
       ? ({ kind: "member", username: "Stephen" } as const)
       : undefined;
@@ -328,17 +467,16 @@ it("shows the variable and the member named in the key and where lines as data",
         if (method === "GET" && path === "/api/users/Stephen/voice")
           return {
             voiceInput: "browser",
-            voiceOutput: "browser",
+            voiceOutput: "google",
             voiceName: DEFAULT_VOICE_NAME,
-            keySource,
-            keyName,
+            keys,
           };
         return {};
       });
     const member = options.environment
       ? asMember(options.environment)
       : { record: {}, state: {} };
-    const self = { ...selfUserRecord(null), ...member.record };
+    const self = { ...selfUserRecord(null), ...member.record, ...ON.google };
     const view = render(
       onLanguage(null, createElement(VoiceSection, { target } as never), {
         users: new Map([[self.name.toLowerCase(), self]]),
@@ -347,14 +485,14 @@ it("shows the variable and the member named in the key and where lines as data",
     );
     await settle();
     const section = view.container.querySelector("[data-integrations-card]")!;
-    const key = section.querySelector("[data-key-source]")!;
+    const key = keyLine(view.container, "google")!;
     // The card's other lines (the "where" line): its Data outside the key line.
     const rest = dataChips(section, { except: "[data-key-source]" }).sort();
     const row = { source: source ?? "none", key: dataIn(key), rest };
     view.unmount();
     return row;
   };
-  const KEY = "OPENAI_VOICE_API_KEY";
+  const KEY = VOICE_KEY.google;
   // The member's own card.
   for (const source of [
     "member_variable",

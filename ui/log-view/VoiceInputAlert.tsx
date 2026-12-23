@@ -6,7 +6,7 @@
 
 import { useI18n } from "../i18n.tsx";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
-import { VOICE_MAX_RECORDING_MS } from "../../shared/voice.ts";
+import { VOICE_KEY_NAME, VOICE_MAX_RECORDING_MS } from "../../shared/voice.ts";
 import type { RecordedDictation } from "../hooks/useRecordedDictation.ts";
 import { VoiceVariablesLink } from "../components/VoiceVariablesLink.tsx";
 import { useCan } from "../hooks/useCan.ts";
@@ -26,6 +26,7 @@ const MESSAGE: Record<
   PlainMessageKey
 > = {
   keyRejected: "voice.keyRejected",
+  quotaReached: "voice.mic.failed",
   tooLarge: "voice.mic.tooLarge",
   rejected: "voice.mic.rejected",
   failed: "voice.mic.failed",
@@ -147,14 +148,17 @@ function ErrorLine({
           : kind === "keySecret"
             ? i18n.rich("integrations.voice.key.secret", {
                 name: <Data>{error.name}</Data>,
+                engine: "OpenAI",
               })
             : kind === "keyMissing"
-              ? i18n.rich(
-                  canAddKey
-                    ? "voice.mic.keyMissing"
-                    : "voice.keyMissing.askOwner",
-                  { code: (chunk) => <Data>{chunk}</Data> },
-                )
+              ? canAddKey
+                ? i18n.rich("voice.mic.keyMissing", {
+                    code: (chunk) => <Data>{chunk}</Data>,
+                  })
+                : i18n.rich("voice.keyMissing.askOwner", {
+                    name: <Data>{VOICE_KEY_NAME}</Data>,
+                    engine: "OpenAI",
+                  })
               : i18n.t(MESSAGE[kind])}
         {failedUpload && hasClip ? ` ${i18n.t("voice.mic.kept")}` : ""}
       </span>

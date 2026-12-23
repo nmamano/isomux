@@ -1288,7 +1288,7 @@ it("starts the visitor with no theme, and keeps a picked one through the next pr
     expect(own(me).every((u) => u.theme === undefined)).toBe(true);
     seen.length = 0;
     await demoApi("PATCH", "/api/me/preferences", { theme: "nord" });
-    await demoApi("PATCH", "/api/me/preferences", { voiceName: "cedar" });
+    await demoApi("PATCH", "/api/me/preferences", { voiceName: "Puck" });
     expect(own(me).map((u) => u.theme)).toEqual(["nord", "nord"]);
   } finally {
     removeRawListener(listen);

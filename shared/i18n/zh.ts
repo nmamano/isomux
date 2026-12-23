@@ -1614,21 +1614,25 @@ export const zh: Catalog = {
   "integrations.voice.voiceName": "声音",
   "integrations.voice.browser": "浏览器",
   "integrations.voice.openai": "OpenAI",
+  "integrations.voice.google": "Google",
+  "integrations.voice.free": "免费",
+  "integrations.voice.price": "每分钟 {cents} 美分",
+  "integrations.voice.googleNote":
+    "新的付费密钥每天大约可以朗读 100 条回复。使用免费密钥时，Google 可能会读取并使用这些文本。",
   "integrations.voice.where":
-    "选择 OpenAI 时，办公室服务器会把你的录音和你朗读的回复发送给 OpenAI。",
+    "如果选择了它们，办公室服务器会把你的录音发送给 OpenAI，把你朗读的回复发送给 Google。",
   "integrations.voice.whereTheirs":
-    "选择 OpenAI 时，办公室服务器会把 {member} 的录音和 {member} 朗读的回复发送给 OpenAI。",
-  "integrations.voice.key.member": "OpenAI 使用你的变量中的 {name}。",
-  "integrations.voice.key.office": "OpenAI 使用办公室变量中的 {name}。",
-  "integrations.voice.key.server": "OpenAI 使用服务器环境中的 {name}。",
+    "如果选择了它们，办公室服务器会把 {member} 的录音发送给 OpenAI，把 {member} 朗读的回复发送给 Google。",
+  "integrations.voice.key.member": "{engine} 使用你的变量中的 {name}。",
+  "integrations.voice.key.office": "{engine} 使用办公室变量中的 {name}。",
+  "integrations.voice.key.server": "{engine} 使用服务器环境中的 {name}。",
   "integrations.voice.key.secret":
-    "{name} 保存为密钥。OpenAI 需要将它设为变量。",
-  "integrations.voice.key.none":
-    "添加 <code>OPENAI_VOICE_API_KEY</code> 后才能使用 OpenAI。",
+    "{name} 保存为密钥。{engine} 需要将它设为变量。",
+  "integrations.voice.key.none": "添加 {name} 后才能使用 {engine}。",
   "integrations.voice.saveFailed": "更改未保存。",
-  "integrations.voice.key.theirs": "OpenAI 使用 {member} 的变量中的 {name}。",
+  "integrations.voice.key.theirs": "{engine} 使用 {member} 的变量中的 {name}。",
   "integrations.voice.key.noneTheirs":
-    "在 {member} 的变量中添加 <code>OPENAI_VOICE_API_KEY</code> 后才能使用 OpenAI。",
+    "在 {member} 的变量中添加 {name} 后才能使用 {engine}。",
   "integrations.changes.signedOut": "{by} 让你退出了 {provider}",
   "integrations.changes.signedOutUnknown":
     "一位已离开的成员让你退出了 {provider}",
@@ -3135,8 +3139,9 @@ export const zh: Catalog = {
   "voice.keyRejected": "OpenAI 拒绝了该密钥。",
   "voice.retry": "重试",
   "voice.useBrowser": "使用浏览器语音",
+  "voice.useGoogle": "使用 Google 语音",
   "voice.keyMissing.askOwner":
-    "请让办公室所有者添加 <code>OPENAI_VOICE_API_KEY</code>，以便使用 OpenAI。",
+    "请让办公室所有者添加 {name}，以便使用 {engine}。",
   "voice.mic.keyMissing":
     "添加 <code>OPENAI_VOICE_API_KEY</code> 后才能使用 OpenAI 麦克风。",
   "voice.mic.tooLarge": "录音超过 25 MB。",
@@ -3147,10 +3152,12 @@ export const zh: Catalog = {
   "voice.mic.transcribing": "正在转写",
   "voice.mic.talk": "点击说话",
   "voice.mic.recording": "正在录音",
-  "voice.speak.keyMissing":
-    "添加 <code>OPENAI_VOICE_API_KEY</code> 后才能用 OpenAI 朗读。",
-  "voice.speak.rejected": "OpenAI 无法朗读这条回复。",
+  "voice.speak.keyMissing": "添加 {name} 后才能用 Google 朗读。",
+  "voice.speak.rejected": "Google 无法朗读这条回复。",
   "voice.speak.failed": "朗读失败。",
+  "voice.speak.keyRejected": "Google 拒绝了该密钥。",
+  "voice.speak.quotaReached": "这个 Google 密钥已达到限额或余额已用完。",
+  "voice.speak.openaiEnded": "OpenAI 语音已不再提供。",
   "panels.resizer.label": "调整侧面板大小",
   "panels.terminal.ready": "就绪",
   "panels.terminal.busy": "忙碌：{process}",

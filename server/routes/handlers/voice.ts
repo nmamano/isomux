@@ -1,25 +1,30 @@
-// Voice handlers (opIds voice.status, voice.transcribe, voice.speak), task
-// 4481e64b. voice.transcribe sends a recorded clip to OpenAI with the caller's
-// OpenAI key (server/voice-key.ts) and returns the text; voice.speak sends
-// reply text and returns OpenAI's mp3. The key never leaves the server, and no
-// response or log line carries OpenAI's error body (its 401 message quotes the
-// key it refused).
+// Voice handlers (opIds voice.status, voice.transcribe, voice.speak), tasks
+// 4481e64b and 29f0c0b1. voice.transcribe sends a recorded clip to OpenAI and
+// returns the text; voice.speak sends reply text to Google and streams its
+// audio (server/voice-google.ts). Each spends the caller's key for that
+// provider (server/voice-key.ts). The key never leaves the server, and no
+// response or log line carries a provider's error body (it can quote the key).
 //
 // The caller's user is whose key is spent: a member's own, an agent's
 // manager's (identity.userId). Every refusal that a call cannot get past comes
-// before OpenAI is reached.
+// before a provider is reached.
 
-import { bytes, fail, ok, type RouteHandler } from "../executor.ts";
+import { fail, ok, type RouteHandler } from "../executor.ts";
 import type { VoiceKey } from "../../voice-key.ts";
+import { speakGoogle, type SpeakGoogleResult } from "../../voice-google.ts";
 import {
   DEFAULT_VOICE_NAME,
+  GOOGLE_VOICE_KEY_NAME,
   isVoiceName,
-  MAX_SPEAK_CHARS,
+  MAX_SPEAK_WEIGHT,
   MAX_VOICE_AUDIO_BYTES,
   VOICE_AUDIO_EXTENSIONS,
-  VOICE_SPEAK_MODEL,
   VOICE_TRANSCRIBE_MODEL,
+  SPEECH_CONTENT_TYPE,
+  speechWeight,
   VOICE_KEY_NAME,
+  type VoiceKeyName,
+  type VoiceProvider,
   type VoiceStatusRes,
   type VoiceTranscribeRes,
 } from "../../../shared/voice.ts";
@@ -31,23 +36,64 @@ const MAX_KEYWORDS = 50;
 const MAX_KEYWORD_CHARS = 100;
 
 export interface VoiceDeps {
-  keyFor(userId: string | null): VoiceKey | null;
-  // OpenAI is reached only through this, so tests stub it.
+  keyFor(userId: string | null, provider: VoiceProvider): VoiceKey | null;
+  keyStatus(userId: string | null): VoiceStatusRes;
+  // The providers are reached only through this, so tests stub it.
   fetch(url: string, init: RequestInit): Promise<Response>;
 }
 
 type Ctx = Parameters<RouteHandler>[0];
 
-function usableKey(deps: VoiceDeps, ctx: Ctx): string | null {
-  return deps.keyFor(ctx.identity.userId)?.key ?? null;
+function usableKey(
+  deps: VoiceDeps,
+  ctx: Ctx,
+  provider: VoiceProvider,
+): string | null {
+  return deps.keyFor(ctx.identity.userId, provider)?.key ?? null;
 }
 
-const keyMissing = () =>
+const keyMissing = (name: VoiceKeyName) =>
   fail(
     409,
     "voice_key_missing",
-    `Set ${VOICE_KEY_NAME} as a variable in Integrations > Variables.`,
+    `Set ${name} as a variable in Integrations > Variables.`,
   );
+
+// Google's failure on the wire, in the shape of callOpenAI's.
+function speechFailed({
+  failure,
+  status,
+}: Extract<SpeakGoogleResult, { ok: false }>) {
+  const detail = status === undefined ? {} : { status };
+  switch (failure) {
+    case "keyRejected":
+      return fail(502, "voice_provider_failed", "Google refused the key.", {
+        ...detail,
+        keyRejected: true,
+      });
+    case "quotaReached":
+      return fail(
+        502,
+        "voice_provider_failed",
+        "The Google key reached its limit.",
+        { ...detail, quotaReached: true },
+      );
+    case "rejected":
+      return fail(
+        502,
+        "voice_provider_rejected",
+        "Google refused the request.",
+        detail,
+      );
+    case "failed":
+      return fail(
+        502,
+        "voice_provider_failed",
+        "Google did not answer.",
+        detail,
+      );
+  }
+}
 
 // OpenAI's answer, or the error result for it. Only the HTTP status crosses:
 // a 401 is a refused key, which the member fixes in Variables; another 4xx is
@@ -111,13 +157,7 @@ function keywordsOf(form: FormData): string[] {
 
 export function voiceHandlers(deps: VoiceDeps): Record<string, RouteHandler> {
   return {
-    "voice.status": (ctx) => {
-      const found = deps.keyFor(ctx.identity.userId);
-      return ok({
-        keySource: found?.source ?? null,
-        keyName: found?.name ?? null,
-      } satisfies VoiceStatusRes);
-    },
+    "voice.status": (ctx) => ok(deps.keyStatus(ctx.identity.userId)),
 
     "voice.transcribe": async (ctx) => {
       let form: FormData;
@@ -141,8 +181,8 @@ export function voiceHandlers(deps: VoiceDeps): Record<string, RouteHandler> {
           `audio must be one of: ${VOICE_AUDIO_EXTENSIONS.join(", ")}`,
         );
       }
-      const key = usableKey(deps, ctx);
-      if (!key) return keyMissing();
+      const key = usableKey(deps, ctx, "openai");
+      if (!key) return keyMissing(VOICE_KEY_NAME);
 
       const outbound = new FormData();
       outbound.append("model", VOICE_TRANSCRIBE_MODEL);
@@ -178,39 +218,35 @@ export function voiceHandlers(deps: VoiceDeps): Record<string, RouteHandler> {
       if (
         typeof text !== "string" ||
         !text.trim() ||
-        text.length > MAX_SPEAK_CHARS
+        speechWeight(text) > MAX_SPEAK_WEIGHT
       ) {
         return fail(
           422,
           "invalid_request",
-          `text must be 1 to ${MAX_SPEAK_CHARS} characters`,
+          `text must be 1 to ${MAX_SPEAK_WEIGHT} characters, a Chinese, Japanese or Korean one counted twice`,
         );
       }
       const voice = body?.voice ?? DEFAULT_VOICE_NAME;
       if (!isVoiceName(voice)) {
-        return fail(422, "invalid_voice", "voice is not an OpenAI voice");
+        return fail(422, "invalid_voice", "voice is not a Google voice");
       }
-      const key = usableKey(deps, ctx);
-      if (!key) return keyMissing();
+      const key = usableKey(deps, ctx, "google");
+      if (!key) return keyMissing(GOOGLE_VOICE_KEY_NAME);
 
-      const res = await callOpenAI(deps, "/audio/speech", key, {
-        contentType: "application/json",
-        body: JSON.stringify({
-          model: VOICE_SPEAK_MODEL,
-          input: text,
-          voice,
-          response_format: "mp3",
+      const reading = await speakGoogle(
+        { key, text, voice, signal: ctx.req.signal },
+        deps,
+      );
+      if (!reading.ok) return speechFailed(reading);
+      return {
+        kind: "response",
+        response: new Response(reading.audio, {
+          headers: {
+            "Content-Type": SPEECH_CONTENT_TYPE,
+            "Cache-Control": "no-store",
+          },
         }),
-      });
-      if (!(res instanceof Response)) return res;
-      let audio: Uint8Array<ArrayBuffer>;
-      try {
-        audio = new Uint8Array(await res.arrayBuffer());
-      } catch {
-        console.error("[voice] OpenAI speech could not be read");
-        return fail(502, "voice_provider_failed", "OpenAI sent no audio.");
-      }
-      return bytes(audio, "audio/mpeg");
+      };
     },
   };
 }

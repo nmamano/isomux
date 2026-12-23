@@ -75,7 +75,8 @@ import { accessSummary, roomsSummary } from "../components/ApiTokensPane.tsx";
 import { SUPPORTED_LANGUAGES } from "../../shared/languages.ts";
 import { isThemeId } from "../../shared/theme-ids.ts";
 import { getThemeById } from "../themes.ts";
-import { DEFAULT_VOICE_NAME } from "../../shared/voice.ts";
+import { DEFAULT_VOICE_NAME, isVoiceOutput } from "../../shared/voice.ts";
+import { VOICE_ENGINE_LABEL } from "../voice-engines.ts";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
 import { AREA_LABEL as PACK_AREA_LABEL } from "../components/AreaLevelsGrid.tsx";
 import {
@@ -936,11 +937,7 @@ export function AskActionBlock({
           ? t(getThemeById(value).displayNameKey)
           : t("asks.action.notSet");
       if (key === "voiceInput" || key === "voiceOutput")
-        return t(
-          value === "openai"
-            ? "integrations.voice.openai"
-            : "integrations.voice.browser",
-        );
+        return t(VOICE_ENGINE_LABEL[isVoiceOutput(value) ? value : "browser"]);
       if (typeof value === "boolean")
         return t(value ? "asks.action.on" : "asks.action.off");
       return String(value);

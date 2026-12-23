@@ -161,7 +161,7 @@ export type Capability =
   // capability to reach this route would drag every other office:read surface
   // along with it. Its own capability is what keeps the widening surgical.
   | "log:read"
-  // Voice through OpenAI (voice.status, voice.transcribe, voice.speak): each
+  // Voice through a provider (voice.status, voice.transcribe, voice.speak): each
   // call spends the caller's user's voice key (server/voice-key.ts). Held by
   // USER, API and the AGENT baseline (so the PRIVILEGED set too). An app with
   // a live owner agent inherits it (appCapabilities); that guards nothing the

@@ -1817,25 +1817,29 @@ Coses que pots fer per ell:
   "integrations.voice.voiceName": "Veu",
   "integrations.voice.browser": "Navegador",
   "integrations.voice.openai": "OpenAI",
+  "integrations.voice.google": "Google",
+  "integrations.voice.free": "gratis",
+  "integrations.voice.price": "{cents} ¢ per minut",
+  "integrations.voice.googleNote":
+    "Una clau de pagament nova llegeix unes 100 respostes al dia. Amb una clau gratuïta, Google pot llegir i fer servir el text.",
   "integrations.voice.where":
-    "Amb OpenAI, el servidor de l'oficina envia a OpenAI les teves gravacions i les respostes que llegeixes en veu alta.",
+    "Si els tries, el servidor de l'oficina envia les teves gravacions a OpenAI i les respostes que llegeixes en veu alta a Google.",
   "integrations.voice.whereTheirs":
-    "Amb OpenAI, el servidor de l'oficina envia a OpenAI les gravacions de {member} i les respostes que llegeix en veu alta.",
+    "Si estan triats, el servidor de l'oficina envia les gravacions de {member} a OpenAI i les respostes que llegeix en veu alta a Google.",
   "integrations.voice.key.member":
-    "OpenAI fa servir {name} de les teves variables.",
+    "{engine} fa servir {name} de les teves variables.",
   "integrations.voice.key.office":
-    "OpenAI fa servir {name} de les variables de l'oficina.",
+    "{engine} fa servir {name} de les variables de l'oficina.",
   "integrations.voice.key.server":
-    "OpenAI fa servir {name} de l'entorn del servidor.",
+    "{engine} fa servir {name} de l'entorn del servidor.",
   "integrations.voice.key.secret":
-    "{name} està desada com a secret. OpenAI la necessita com a variable.",
-  "integrations.voice.key.none":
-    "Afegeix <code>OPENAI_VOICE_API_KEY</code> per fer servir OpenAI.",
+    "{name} està desada com a secret. {engine} la necessita com a variable.",
+  "integrations.voice.key.none": "Afegeix {name} per fer servir {engine}.",
   "integrations.voice.saveFailed": "El canvi no s'ha desat.",
   "integrations.voice.key.theirs":
-    "OpenAI fa servir {name} de les variables de {member}.",
+    "{engine} fa servir {name} de les variables de {member}.",
   "integrations.voice.key.noneTheirs":
-    "Afegeix <code>OPENAI_VOICE_API_KEY</code> a les variables de {member} per fer servir OpenAI.",
+    "Afegeix {name} a les variables de {member} per fer servir {engine}.",
   "integrations.changes.signedOut":
     "{by} ha tancat la teva sessió de {provider}",
   "integrations.changes.signedOutUnknown":
@@ -3523,8 +3527,9 @@ Coses que pots fer per ell:
   "voice.keyRejected": "OpenAI ha rebutjat la clau.",
   "voice.retry": "Torna-ho a provar",
   "voice.useBrowser": "Fes servir les veus del navegador",
+  "voice.useGoogle": "Fes servir les veus de Google",
   "voice.keyMissing.askOwner":
-    "Demana a un propietari de l'oficina que afegeixi <code>OPENAI_VOICE_API_KEY</code> per fer servir OpenAI.",
+    "Demana a un propietari de l'oficina que afegeixi {name} per fer servir {engine}.",
   "voice.mic.keyMissing":
     "Afegeix <code>OPENAI_VOICE_API_KEY</code> per fer servir el micròfon d'OpenAI.",
   "voice.mic.tooLarge": "La gravació supera els 25 MB.",
@@ -3535,10 +3540,13 @@ Coses que pots fer per ell:
   "voice.mic.transcribing": "S'està transcrivint",
   "voice.mic.talk": "Fes clic per parlar",
   "voice.mic.recording": "S'està gravant",
-  "voice.speak.keyMissing":
-    "Afegeix <code>OPENAI_VOICE_API_KEY</code> per llegir en veu alta amb OpenAI.",
-  "voice.speak.rejected": "OpenAI no ha pogut llegir aquesta resposta.",
+  "voice.speak.keyMissing": "Afegeix {name} per llegir en veu alta amb Google.",
+  "voice.speak.rejected": "Google no ha pogut llegir aquesta resposta.",
   "voice.speak.failed": "La lectura en veu alta ha fallat.",
+  "voice.speak.keyRejected": "Google ha rebutjat la clau.",
+  "voice.speak.quotaReached":
+    "Aquesta clau de Google ha arribat al límit o s'ha quedat sense saldo.",
+  "voice.speak.openaiEnded": "Les veus d'OpenAI ja no estan disponibles.",
   "panels.resizer.label": "Canvia l'amplada del plafó lateral",
   "panels.terminal.ready": "Llesta",
   "panels.terminal.busy": "Ocupada: {process}",

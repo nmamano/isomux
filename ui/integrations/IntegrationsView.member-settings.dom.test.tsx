@@ -59,10 +59,12 @@ describe("Voice and Pager for a member", () => {
 
   it("Voice reads and saves the picked member's choices, not the owner's", async () => {
     fake.voices.set("stephen", {
-      voiceOutput: "openai",
-      voiceName: "cedar",
-      keySource: "member_variable",
-      keyName: "OPENAI_VOICE_API_KEY",
+      voiceOutput: "google",
+      voiceName: "Puck",
+      keys: {
+        openai: null,
+        google: { source: "member_variable", name: "GEMINI_VOICE_API_KEY" },
+      },
     });
     const view = await open();
     await tab(view, "voice");
@@ -71,15 +73,15 @@ describe("Voice and Pager for a member", () => {
     expect(theirs.getAttribute("data-integrations-member")).toBe("Stephen");
     expect(fake.requests("GET", "/api/users/Stephen/voice")).toHaveLength(1);
     // Stephen's saved choices, while the owner's own record has none.
-    expect(radio(theirs, "voiceOutput", "openai").checked).toBe(true);
+    expect(radio(theirs, "voiceOutput", "google").checked).toBe(true);
     expect(radio(theirs, "voiceInput", "browser").checked).toBe(true);
     expect(
       theirs.querySelector<HTMLSelectElement>('select[name="voiceName"]')!
         .value,
-    ).toBe("cedar");
+    ).toBe("Puck");
     expect(
       theirs
-        .querySelector("[data-key-source]")!
+        .querySelector('[data-key-engine="google"]')!
         .getAttribute("data-key-source"),
     ).toBe("member_variable");
 
@@ -88,18 +90,19 @@ describe("Voice and Pager for a member", () => {
     });
     await act(async () => {
       fireEvent.change(theirs.querySelector('select[name="voiceName"]')!, {
-        target: { value: "ash" },
+        target: { value: "Leda" },
       });
     });
     expect(
       fake.requests("PATCH", "/api/users/Stephen/voice").map((c) => c.body),
-    ).toEqual([{ voiceInput: "openai" }, { voiceName: "ash" }]);
+    ).toEqual([{ voiceInput: "openai" }, { voiceName: "Leda" }]);
     expect(fake.requests("PATCH", "/api/me/preferences")).toHaveLength(0);
     expect(fake.requests("PATCH", "/api/users/Ricky/voice")).toHaveLength(0);
     expect(radio(personal(view), "voiceInput", "openai").checked).toBe(true);
   });
 
   it("Voice's Variables link opens the same member's Variables", async () => {
+    fake.voices.set("stephen", { voiceOutput: "google" });
     const view = await open();
     await tab(view, "voice");
     await pick(view, "Stephen");

@@ -18,7 +18,6 @@ import {
   useState,
 } from "react";
 import {
-  VOICE_KEY_NAME,
   VOICE_MAX_RECORDING_MS,
   voiceKeySourceUsable,
   type VoiceKeyName,
@@ -149,7 +148,9 @@ export function useRecordedDictation(opts: {
         return;
       }
       // A page that is not JSON (a sign-in proxy) gives no status: fail open.
-      if (!status || voiceKeySourceUsable(status.keySource)) return;
+      if (!status?.keys) return;
+      const key = status.keys.openai;
+      if (voiceKeySourceUsable(key?.source ?? null)) return;
       if (!mountedRef.current || liveAttemptRef.current !== attempt) return;
       liveAttemptRef.current = null;
       blockedRef.current = attempt;
@@ -159,9 +160,7 @@ export function useRecordedDictation(opts: {
       recorder?.stop();
       releaseMic();
       setError(
-        status.keySource
-          ? { kind: "keySecret", name: status.keyName ?? VOICE_KEY_NAME }
-          : { kind: "keyMissing" },
+        key ? { kind: "keySecret", name: key.name } : { kind: "keyMissing" },
       );
       move("idle");
     },

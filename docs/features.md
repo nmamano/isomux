@@ -107,8 +107,8 @@ _The UI makes agent state spatial and glanceable, so you remember who is doing w
 - **Media display** - agents can show images, video and audio inline in the conversation.
 - **Office language** - each person picks a language, like Spanish or Chinese, under Settings → You → General and the whole office reads in it.
 - **Voice-to-text** prompting via the browser's `SpeechRecognition` API (HTTPS or localhost), or via OpenAI. Saying "submit" sends the message. With the browser mic, "period" adds a '.', "question mark" adds a '?', and so on; OpenAI punctuates on its own. This works across languages.
-- **Text-to-speech** for agent replies via the browser's `SpeechSynthesis` API, or via OpenAI voices.
-- **Voice settings** in Integrations > Voice: each member picks the browser or OpenAI for the mic and for read aloud. OpenAI gives better accuracy and voices, and a mic in Firefox.
+- **Text-to-speech** for agent replies via the browser's `SpeechSynthesis` API, or via Google voices.
+- **Voice settings** in Integrations > Voice: each member picks the browser or OpenAI for the mic, and the browser or Google for read aloud. OpenAI gives better accuracy, and a mic in Firefox.
 - **Context check** - agents and humans (`/context`) can see how full a context window is, and a battery meter in the header drains as it fills.
 - **Automatic handoff** - when an agent's context gets full, it writes a brief and continues in a fresh session. On by default; turn it off in Agent settings.
 - **Plan usage at a glance** - for subscriptions, two bars next to the context meter show how much of the 5-hour and the weekly plan allowance the agent's account has burned. Hovering (or tapping) it lists every limit that can gate the agent, with when each resets and how old the reading is.

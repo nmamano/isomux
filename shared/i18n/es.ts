@@ -1816,24 +1816,28 @@ Cosas que puedes hacer por él:
   "integrations.voice.voiceName": "Voz",
   "integrations.voice.browser": "Navegador",
   "integrations.voice.openai": "OpenAI",
+  "integrations.voice.google": "Google",
+  "integrations.voice.free": "gratis",
+  "integrations.voice.price": "{cents} ¢ por minuto",
+  "integrations.voice.googleNote":
+    "Una clave de pago nueva lee unas 100 respuestas al día. Con una clave gratuita, Google puede leer y usar el texto.",
   "integrations.voice.where":
-    "Con OpenAI, el servidor de la oficina envía a OpenAI tus grabaciones y las respuestas que lees en voz alta.",
+    "Si los eliges, el servidor de la oficina envía tus grabaciones a OpenAI y las respuestas que lees en voz alta a Google.",
   "integrations.voice.whereTheirs":
-    "Con OpenAI, el servidor de la oficina envía a OpenAI las grabaciones de {member} y las respuestas que lee en voz alta.",
-  "integrations.voice.key.member": "OpenAI usa {name} de tus variables.",
+    "Si están elegidos, el servidor de la oficina envía las grabaciones de {member} a OpenAI y las respuestas que lee en voz alta a Google.",
+  "integrations.voice.key.member": "{engine} usa {name} de tus variables.",
   "integrations.voice.key.office":
-    "OpenAI usa {name} de las variables de la oficina.",
+    "{engine} usa {name} de las variables de la oficina.",
   "integrations.voice.key.server":
-    "OpenAI usa {name} del entorno del servidor.",
+    "{engine} usa {name} del entorno del servidor.",
   "integrations.voice.key.secret":
-    "{name} está guardada como secreto. OpenAI la necesita como variable.",
-  "integrations.voice.key.none":
-    "Añade <code>OPENAI_VOICE_API_KEY</code> para usar OpenAI.",
+    "{name} está guardada como secreto. {engine} la necesita como variable.",
+  "integrations.voice.key.none": "Añade {name} para usar {engine}.",
   "integrations.voice.saveFailed": "El cambio no se guardó.",
   "integrations.voice.key.theirs":
-    "OpenAI usa {name} de las variables de {member}.",
+    "{engine} usa {name} de las variables de {member}.",
   "integrations.voice.key.noneTheirs":
-    "Añade <code>OPENAI_VOICE_API_KEY</code> a las variables de {member} para usar OpenAI.",
+    "Añade {name} a las variables de {member} para usar {engine}.",
   "integrations.changes.signedOut": "{by} cerró tu sesión de {provider}",
   "integrations.changes.signedOutUnknown":
     "Un antiguo miembro cerró tu sesión de {provider}",
@@ -3529,8 +3533,9 @@ Cosas que puedes hacer por él:
   "voice.keyRejected": "OpenAI rechazó la clave.",
   "voice.retry": "Reintentar",
   "voice.useBrowser": "Usar las voces del navegador",
+  "voice.useGoogle": "Usar las voces de Google",
   "voice.keyMissing.askOwner":
-    "Pide a un propietario de la oficina que añada <code>OPENAI_VOICE_API_KEY</code> para usar OpenAI.",
+    "Pide a un propietario de la oficina que añada {name} para usar {engine}.",
   "voice.mic.keyMissing":
     "Añade <code>OPENAI_VOICE_API_KEY</code> para usar el micrófono de OpenAI.",
   "voice.mic.tooLarge": "La grabación supera los 25 MB.",
@@ -3541,10 +3546,13 @@ Cosas que puedes hacer por él:
   "voice.mic.transcribing": "Transcribiendo",
   "voice.mic.talk": "Haz clic para hablar",
   "voice.mic.recording": "Grabando",
-  "voice.speak.keyMissing":
-    "Añade <code>OPENAI_VOICE_API_KEY</code> para leer en voz alta con OpenAI.",
-  "voice.speak.rejected": "OpenAI no pudo leer esta respuesta.",
+  "voice.speak.keyMissing": "Añade {name} para leer en voz alta con Google.",
+  "voice.speak.rejected": "Google no pudo leer esta respuesta.",
   "voice.speak.failed": "La lectura en voz alta falló.",
+  "voice.speak.keyRejected": "Google rechazó la clave.",
+  "voice.speak.quotaReached":
+    "Esta clave de Google ha llegado a su límite o se ha quedado sin saldo.",
+  "voice.speak.openaiEnded": "Las voces de OpenAI ya no están disponibles.",
   "panels.resizer.label": "Cambiar el ancho del panel lateral",
   "panels.terminal.ready": "Lista",
   "panels.terminal.busy": "Ocupada: {process}",

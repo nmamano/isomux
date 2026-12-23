@@ -152,10 +152,14 @@ function freshVoice() {
 
 export const voice = freshVoice();
 
-export const usableKey = {
-  keySource: "member_variable",
-  keyName: "OPENAI_VOICE_API_KEY",
-};
+// GET /api/voice with this OpenAI key (null: none), and no Google key.
+export const openAIKey = (
+  source: string | null,
+  name = "OPENAI_VOICE_API_KEY",
+) => ({
+  keys: { openai: source && { source, name }, google: null },
+});
+export const usableKey = openAIKey("member_variable");
 export const status = (body: object) => () =>
   Promise.resolve(Response.json(body));
 export function heldStatus(body: object) {

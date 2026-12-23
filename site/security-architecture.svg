@@ -72,7 +72,7 @@
 <rect x="800" y="436" width="236" height="76" rx="10" fill="#effaf3" stroke="#2f855a" stroke-width="1.5"/>
 <text x="918" y="462" font-size="14" font-weight="700" fill="#2f855a" text-anchor="middle">Model provider</text>
 <text x="918" y="482" font-size="12" font-weight="500" fill="#2d3748" text-anchor="middle">Bedrock, Vertex, Anthropic, OpenAI,</text>
-<text x="918" y="500" font-size="12" font-weight="500" fill="#2d3748" text-anchor="middle">OpenCode providers; speech (OpenAI)</text>
+<text x="918" y="500" font-size="12" font-weight="500" fill="#2d3748" text-anchor="middle">OpenCode; speech (OpenAI, Google)</text>
 <rect x="800" y="524" width="236" height="76" rx="10" fill="#effaf3" stroke="#2f855a" stroke-width="1.5"/>
 <text x="918" y="550" font-size="14" font-weight="700" fill="#2f855a" text-anchor="middle">The web</text>
 <text x="918" y="570" font-size="12" font-weight="500" fill="#2d3748" text-anchor="middle">agents' shells and web tools;</text>

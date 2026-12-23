@@ -27,6 +27,7 @@ const {
   resetOpenAIVoice,
   voice,
   realSetTimeout,
+  usableKey,
 } = await import("../test-support/openai-voice-fixture.tsx");
 
 type AppState = import("../store.tsx").AppState;
@@ -91,8 +92,7 @@ beforeEach(() => {
   Recognition.instances = [];
   resetOpenAIVoice();
   setApiShim(async (method, path, body) => {
-    if (method === "GET" && path === "/api/voice")
-      return { keySource: "member_variable", keyName: "OPENAI_VOICE_API_KEY" };
+    if (method === "GET" && path === "/api/voice") return usableKey;
     if (method === "POST") posts.push({ path, body });
     return {};
   });

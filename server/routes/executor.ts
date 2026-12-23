@@ -57,10 +57,12 @@ import type { DecisionAnswer } from "../policy/core.ts";
 
 // A typed union so resource handlers do not construct a Response; the executor
 // renders it (status, envelope, idempotency storage). `file` is for byte/stream
-// responses (agents.getFile); `response` is the one exception, for the browser
-// handshake of apps.mintSignIn only, whose plain-text bodies, 302 and
+// responses (agents.getFile); `response` is the exception, for a Response the
+// handler must build itself: a live stream (voice.speak), and the browser
+// handshake of apps.mintSignIn, whose plain-text bodies, 302 and
 // Referrer-Policy come from server/app-host-responses.ts, shared with the app
-// hosts. Everything else is JSON / no-content / an error envelope.
+// hosts. Its body can be read once, so an Idempotency-Key never replays it.
+// Everything else is JSON / no-content / an error envelope.
 export type HandlerErrorStatus =
   | 400
   | 401
@@ -712,6 +714,7 @@ export async function executeRoute(
         };
         return !isGet ? withAuditContext(actor!, route.opId, run) : run();
       },
+      (result) => result.kind !== "response",
     );
     if (outcome.kind === "conflict") {
       return render(

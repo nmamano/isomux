@@ -350,7 +350,7 @@ import {
 } from "./routes/handlers/telegram.ts";
 import { discordHandlers } from "./routes/handlers/discord.ts";
 import { messagingHandlers } from "./routes/handlers/messaging.ts";
-import { voiceKeyForUserId } from "./voice-key.ts";
+import { voiceKeyForUserId, voiceKeyStatus } from "./voice-key.ts";
 import { pushDevicesHandlers } from "./routes/handlers/push-devices.ts";
 import { agentReferenceHandlers } from "./routes/handlers/agent-reference.ts";
 import { appsHandlers } from "./routes/handlers/apps.ts";
@@ -3900,7 +3900,8 @@ function buildExecutorDeps(
 
   register(
     voiceHandlers({
-      keyFor: (userId) => voiceKeyForUserId(userId),
+      keyFor: voiceKeyForUserId,
+      keyStatus: voiceKeyStatus,
       fetch: (input, init) => fetch(input, init),
     }),
   );
@@ -6023,13 +6024,7 @@ function buildExecutorDeps(
         buildLiveGuardDeps().userIdForUsername(username),
       userById: (userId) => getUserById(userId) ?? null,
       officeName: () => agentManager.getOfficeSettings().name,
-      keyStatus: (userId) => {
-        const found = voiceKeyForUserId(userId);
-        return {
-          keySource: found?.source ?? null,
-          keyName: found?.name ?? null,
-        };
-      },
+      keyStatus: voiceKeyStatus,
     }),
   );
   const providerAccountsDeps: ProviderAccountsDeps = {

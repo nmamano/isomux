@@ -55,7 +55,7 @@ import {
   DEFAULT_VOICE_NAME,
   isVoiceInput,
   isVoiceName,
-  isVoiceOutput,
+  isVoiceOutputChoice,
   type VoiceStatusRes,
 } from "../../../shared/voice.ts";
 import {
@@ -80,7 +80,7 @@ export interface PreferencesDeps {
   > | null;
   // The office name, for the default recording mode word list.
   officeName(): string | null;
-  // Where the member's OpenAI voice key comes from (server/voice-key.ts).
+  // Where the member's voice keys come from (server/voice-key.ts).
   keyStatus(userId: string): VoiceStatusRes;
 }
 
@@ -184,17 +184,17 @@ export function parsePreferenceChange(
     change.voiceInput = body.voiceInput;
   }
   if ("voiceOutput" in body) {
-    if (!isVoiceOutput(body.voiceOutput)) {
+    if (!isVoiceOutputChoice(body.voiceOutput)) {
       return refuse(
         "invalid_voice_output",
-        "voiceOutput must be browser or openai",
+        "voiceOutput must be browser or google",
       );
     }
     change.voiceOutput = body.voiceOutput;
   }
   if ("voiceName" in body) {
     if (!isVoiceName(body.voiceName)) {
-      return refuse("invalid_voice_name", "voiceName must be an OpenAI voice");
+      return refuse("invalid_voice_name", "voiceName must be a Google voice");
     }
     change.voiceName = body.voiceName;
   }

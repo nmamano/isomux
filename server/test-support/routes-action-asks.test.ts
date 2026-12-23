@@ -34,6 +34,7 @@ import {
 } from "../storage-retention.ts";
 import { FOLDER_NOT_ALLOWED } from "../../shared/agent-access.ts";
 import type { AgentInfo, AskEntry } from "../../shared/types.ts";
+import { DEFAULT_VOICE_NAME } from "../../shared/voice.ts";
 
 let server: TestServer | null = null;
 const folders: string[] = [];
@@ -1462,7 +1463,7 @@ describe("a member-preferences ask at create", () => {
     const o = await office();
     const asker = await spawn(o, "Asker");
     const before = prefsOf(o.morganId);
-    const set = { language: "es", voiceOutput: "openai", theme: "nord" };
+    const set = { language: "es", voiceOutput: "google", theme: "nord" };
     expect(before.language).not.toBe("es");
     const entry = await opened(o, asker.id, prefsStep(set));
     expect([entry.step as unknown, entry.link, entry.memberUserId]).toEqual([
@@ -1506,6 +1507,8 @@ describe("a member-preferences ask at create", () => {
       ["a language it does not know", prefsStep({ language: "xx" })],
       ["a voice input it does not know", prefsStep({ voiceInput: "loud" })],
       ["a voice it does not know", prefsStep({ voiceName: "nobody" })],
+      // Stored records only (task 29f0c0b1).
+      ["read aloud on OpenAI", prefsStep({ voiceOutput: "openai" })],
       ["a theme it does not have", prefsStep({ theme: "neon" })],
       ["no theme", prefsStep({ theme: null })],
       ["no set", { kind: "member-preferences" }],
@@ -1573,7 +1576,11 @@ describe("a member-preferences ask at create", () => {
     ]);
     for (const set of [
       { language: now.language },
-      { voiceInput: "browser", voiceOutput: "browser", voiceName: "marin" },
+      {
+        voiceInput: "browser",
+        voiceOutput: "browser",
+        voiceName: DEFAULT_VOICE_NAME,
+      },
     ])
       expect({
         set,
@@ -1582,7 +1589,7 @@ describe("a member-preferences ask at create", () => {
     await opened(
       o,
       asker.id,
-      prefsStep({ voiceInput: "browser", voiceOutput: "openai" }),
+      prefsStep({ voiceInput: "browser", voiceOutput: "google" }),
     );
   });
 
@@ -1611,13 +1618,13 @@ describe("a member-preferences ask run from the card", () => {
     const entry = await opened(
       o,
       asker.id,
-      prefsStep({ language: "es", voiceOutput: "openai" }),
+      prefsStep({ language: "es", voiceOutput: "google" }),
     );
     const res = await run(o, o.morgan, entry.id);
     expect(res.status).toBe(204);
     expect(prefsOf(o.morganId)).toMatchObject({
       language: "es",
-      voiceOutput: "openai",
+      voiceOutput: "google",
     });
     await closesDone(o, asker.id, entry.id);
     expect(stepLines(o, asker.id)).toHaveLength(1);
@@ -1630,14 +1637,14 @@ describe("a member-preferences ask run from the card", () => {
     const entry = await opened(
       o,
       asker.id,
-      prefsStep({ language: "es", voiceOutput: "openai" }),
+      prefsStep({ language: "es", voiceOutput: "google" }),
     );
     const patch = (body: unknown) =>
       asSession(o, o.morgan, "PATCH", "/api/me/preferences", body);
     expect((await patch({ language: "es" })).status).toBe(204);
     await Bun.sleep(50);
     expect(await askStatus(o, asker.id, entry.id)).toBe("open");
-    expect((await patch({ voiceOutput: "openai" })).status).toBe(204);
+    expect((await patch({ voiceOutput: "google" })).status).toBe(204);
     await closesDone(o, asker.id, entry.id);
   });
 });

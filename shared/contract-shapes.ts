@@ -20,6 +20,7 @@ import type {
   VoiceInput,
   VoiceName,
   VoiceOutput,
+  VoiceOutputChoice,
   VoiceStatusRes,
 } from "./voice.ts";
 import type {
@@ -1003,7 +1004,7 @@ export type PreferencesReq = Partial<{
   language: SupportedLanguageCode | null;
   theme: ThemeId;
   voiceInput: VoiceInput;
-  voiceOutput: VoiceOutput;
+  voiceOutput: VoiceOutputChoice;
   voiceName: VoiceName;
   recordingWords: RecordingWord[];
   inboxDismissed: string[];
@@ -1060,7 +1061,7 @@ export type MemberVoiceReq = Pick<
 >;
 
 // memberVoice.get: the member's saved choices with the defaults filled, and
-// where THAT member's OpenAI key comes from (never a value).
+// where THAT member's keys come from (never a value).
 export interface MemberVoiceRes extends VoiceStatusRes {
   voiceInput: VoiceInput;
   voiceOutput: VoiceOutput;

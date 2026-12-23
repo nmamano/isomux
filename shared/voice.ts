@@ -40,10 +40,23 @@ export const VOICE_TRANSCRIBE_MODEL = "gpt-transcribe";
 // 2026-10-21), so the Voice tab asks for the voice key only.
 export const VOICE_KEY_NAME = "OPENAI_VOICE_API_KEY";
 export const FALLBACK_VOICE_KEY_NAME = "OPENAI_API_KEY";
-export type VoiceKeyName =
-  typeof VOICE_KEY_NAME | typeof FALLBACK_VOICE_KEY_NAME;
 
-// Whether a key from this source can reach OpenAI: a secret's value stays
+// Google's key for read aloud (task 29f0c0b1), in the same way: a member who
+// sets GEMINI_API_KEY for an agent needs no second key.
+export const GOOGLE_VOICE_KEY_NAME = "GEMINI_VOICE_API_KEY";
+export const FALLBACK_GOOGLE_VOICE_KEY_NAME = "GEMINI_API_KEY";
+
+export const VOICE_PROVIDERS = ["openai", "google"] as const;
+export type VoiceProvider = (typeof VOICE_PROVIDERS)[number];
+
+// The names each provider's key is read from, in order.
+export const VOICE_KEY_NAMES = {
+  openai: [VOICE_KEY_NAME, FALLBACK_VOICE_KEY_NAME],
+  google: [GOOGLE_VOICE_KEY_NAME, FALLBACK_GOOGLE_VOICE_KEY_NAME],
+} as const satisfies Record<VoiceProvider, readonly [string, string]>;
+export type VoiceKeyName = (typeof VOICE_KEY_NAMES)[VoiceProvider][number];
+
+// Whether a key from this source can reach the provider: a secret's value stays
 // with the secret proxy, so the voice routes cannot send it.
 export function voiceKeySourceUsable(
   source: EnvVariableSource | null,
@@ -53,12 +66,15 @@ export function voiceKeySourceUsable(
   );
 }
 
-// GET /api/voice (voice.status). Which variable holds the caller's key and
-// where it comes from, both null when none is set. A secret source is
-// reported as such: the voice routes cannot use a secret's value.
+// GET /api/voice (voice.status). For each provider, which variable holds the
+// caller's key and where it comes from; null when none is set. A secret source
+// is reported as such: the voice routes cannot use a secret's value.
+export interface VoiceKeyStatus {
+  source: EnvVariableSource;
+  name: VoiceKeyName;
+}
 export interface VoiceStatusRes {
-  keySource: EnvVariableSource | null;
-  keyName: VoiceKeyName | null;
+  keys: Record<VoiceProvider, VoiceKeyStatus | null>;
 }
 
 // POST /api/voice/transcribe (voice.transcribe).
@@ -66,32 +82,58 @@ export interface VoiceTranscribeRes {
   text: string;
 }
 
-// Read aloud through OpenAI. OpenAI shuts the speech API down on 2027-01-06
-// (its deprecations page, 2026-10-21); after that every call fails and the
-// read-aloud error offers the browser voices.
-export const VOICE_OUTPUTS = ["browser", "openai"] as const;
+// Read aloud: the browser's own voices, or Google's through the office server
+// (task 29f0c0b1). "openai" is a stored value only: OpenAI's voices are no
+// longer available, so nothing is sent for it, and no write takes it. The
+// record keeps it until the member picks another.
+export const VOICE_OUTPUTS = ["browser", "google", "openai"] as const;
 export type VoiceOutput = (typeof VOICE_OUTPUTS)[number];
+export const VOICE_OUTPUT_CHOICES = ["browser", "google"] as const;
+export type VoiceOutputChoice = (typeof VOICE_OUTPUT_CHOICES)[number];
 
 export function isVoiceOutput(value: unknown): value is VoiceOutput {
   return (VOICE_OUTPUTS as readonly unknown[]).includes(value);
 }
 
-// OpenAI's built-in voices (text-to-speech guide, 2026-10-21). The UI shows
-// the names as they are.
+export function isVoiceOutputChoice(
+  value: unknown,
+): value is VoiceOutputChoice {
+  return (VOICE_OUTPUT_CHOICES as readonly unknown[]).includes(value);
+}
+
+// Google's prebuilt voices (its speech generation guide, 2026-12-22). The UI
+// shows the names as they are.
 export const VOICE_NAMES = [
-  "alloy",
-  "ash",
-  "ballad",
-  "coral",
-  "echo",
-  "fable",
-  "nova",
-  "onyx",
-  "sage",
-  "shimmer",
-  "verse",
-  "marin",
-  "cedar",
+  "Achernar",
+  "Achird",
+  "Algenib",
+  "Algieba",
+  "Alnilam",
+  "Aoede",
+  "Autonoe",
+  "Callirrhoe",
+  "Charon",
+  "Despina",
+  "Enceladus",
+  "Erinome",
+  "Fenrir",
+  "Gacrux",
+  "Iapetus",
+  "Kore",
+  "Laomedeia",
+  "Leda",
+  "Orus",
+  "Puck",
+  "Pulcherrima",
+  "Rasalgethi",
+  "Sadachbia",
+  "Sadaltager",
+  "Schedar",
+  "Sulafat",
+  "Umbriel",
+  "Vindemiatrix",
+  "Zephyr",
+  "Zubenelgenubi",
 ] as const;
 export type VoiceName = (typeof VOICE_NAMES)[number];
 
@@ -99,15 +141,40 @@ export function isVoiceName(value: unknown): value is VoiceName {
   return (VOICE_NAMES as readonly unknown[]).includes(value);
 }
 
-// The guide recommends marin or cedar.
-export const DEFAULT_VOICE_NAME: VoiceName = "marin";
+export const DEFAULT_VOICE_NAME: VoiceName = "Kore";
 
-export const VOICE_SPEAK_MODEL = "gpt-4o-mini-tts";
+export const VOICE_SPEAK_MODEL = "gemini-3.8-flash-lite-tts";
 
-// OpenAI's input limit per speech request.
-export const MAX_SPEAK_CHARS = 4096;
+// Cents (US) for a minute of speech, shown beside each engine on
+// Integrations > Voice. Google: $12 for a million audio tokens at 25 a second,
+// from 2027-01-01 (half until then); OpenAI: gpt-transcribe. Both from the
+// providers' pricing pages, read 2026-12-22.
+export const VOICE_CENTS_PER_MINUTE = {
+  readAloud: { google: 1.8 },
+  mic: { openai: 0.45 },
+} as const;
 
-// POST /api/voice/speak (voice.speak); the answer is audio/mpeg bytes.
+// The most one speech request may weigh (speechWeight). Google stops a request
+// at 16,384 audio tokens, about 11 minutes: English fills about 1.6 tokens a
+// character, Chinese about 5.
+export const MAX_SPEAK_WEIGHT = 4096;
+
+const DOUBLE_WEIGHT =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+
+// How much of a request a text takes: 1 for each character, 2 for a Chinese,
+// Japanese or Korean one, which is about a syllable.
+export function speechWeight(text: string): number {
+  let weight = 0;
+  for (const char of text) weight += DOUBLE_WEIGHT.test(char) ? 2 : 1;
+  return weight;
+}
+
+// What voice.speak streams: 16-bit little-endian mono PCM at 24 kHz, no header.
+export const SPEECH_SAMPLE_RATE = 24_000;
+export const SPEECH_CONTENT_TYPE = `audio/pcm;rate=${SPEECH_SAMPLE_RATE};channels=1`;
+
+// POST /api/voice/speak (voice.speak); the answer streams SPEECH_CONTENT_TYPE.
 export interface VoiceSpeakReq {
   text: string;
   voice?: VoiceName;

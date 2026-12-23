@@ -1,12 +1,13 @@
-// The Voice tab of Integrations (task 4481e64b): what the member's mic and
-// read aloud use, saved on each change, and which variable holds the OpenAI
-// key. The status names the variable and its source, never a value. On
-// another member's card (an owner, task 7a3b4114) it reads and saves that
-// member's choices on their route.
+// The Voice tab of Integrations (tasks 4481e64b, 29f0c0b1): what the member's
+// mic and read aloud use, saved on each change, what each engine costs, and
+// which variable holds the key of each engine in use. The status names the
+// variable and its source, never a value. On another member's card (an owner,
+// task 7a3b4114) it reads and saves that member's choices on their route.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { apiFetch } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
+import { useAppState } from "../store.tsx";
 import { useSelfUser } from "../hooks/useSelfUser.ts";
 import { canUse } from "../hooks/useCan.ts";
 import type {
@@ -17,14 +18,22 @@ import type {
 import type { EnvVariableSource } from "../../shared/types.ts";
 import {
   DEFAULT_VOICE_NAME,
-  VOICE_KEY_NAME,
+  VOICE_CENTS_PER_MINUTE,
+  VOICE_INPUTS,
+  VOICE_KEY_NAMES,
   VOICE_NAMES,
+  VOICE_OUTPUT_CHOICES,
+  VOICE_PROVIDERS,
   type VoiceInput,
   type VoiceName,
   type VoiceOutput,
+  type VoiceProvider,
   type VoiceStatusRes,
 } from "../../shared/voice.ts";
+import { formatNumber } from "../../shared/i18n/number.ts";
 import { Data } from "../components/Data.tsx";
+import { LoadingDots } from "../components/LoadingDots.tsx";
+import { VOICE_ENGINE_LABEL } from "../voice-engines.ts";
 import {
   SavedMark,
   useSavedMark,
@@ -64,6 +73,7 @@ export function VoiceSection({
   onGone?: () => void;
 } = {}) {
   const { t, rich } = useI18n();
+  const { isMobile } = useAppState();
   const self = useSelfUser();
   const member = target?.kind === "member" ? target : null;
   const path = member ? `${basePath(member)}/voice` : null;
@@ -102,7 +112,11 @@ export function VoiceSection({
       return next;
     });
   }
-  const [status, setStatus] = useState<VoiceStatusRes | null>(null);
+  // "unknown" after a failed read, and for the answer of an older server,
+  // which has no `keys`: then the tab says nothing about a key.
+  const [status, setStatus] = useState<VoiceStatusRes | "loading" | "unknown">(
+    "loading",
+  );
 
   useEffect(() => {
     let live = true;
@@ -111,7 +125,7 @@ export function VoiceSection({
         .then((res) => {
           if (!live) return;
           setTheirs(res);
-          setStatus({ keySource: res.keySource, keyName: res.keyName });
+          setStatus(res.keys ? { keys: res.keys } : "unknown");
         })
         .catch((caught) => {
           if (live && member && isGone(caught, member)) onGone?.();
@@ -119,9 +133,11 @@ export function VoiceSection({
     } else {
       apiFetch<VoiceStatusRes>("GET", "/api/voice")
         .then((res) => {
-          if (live) setStatus(res);
+          if (live) setStatus(res.keys ? res : "unknown");
         })
-        .catch(() => {});
+        .catch(() => {
+          if (live) setStatus("unknown");
+        });
     }
     return () => {
       live = false;
@@ -130,7 +146,7 @@ export function VoiceSection({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path]);
 
-  function save(change: Partial<Prefs>) {
+  function save(change: MemberVoiceReq) {
     const row = "voiceInput" in change ? "mic" : "readAloud";
     const mark = row === "mic" ? micMark : readAloudMark;
     const keys = Object.keys(change) as (keyof Prefs)[];
@@ -169,33 +185,46 @@ export function VoiceSection({
     );
   }
 
-  const source = status?.keySource ?? null;
-  const name = status?.keyName ?? VOICE_KEY_NAME;
-  const usable = source ? USABLE[source] : undefined;
-  const code = (chunk: ReactNode) => <Data>{chunk}</Data>;
-  const keyName = <Data>{name}</Data>;
   const memberName = member ? <Data>{member.username}</Data> : null;
-  const keyLine =
-    member && source === "member_variable"
-      ? rich("integrations.voice.key.theirs", {
-          name: keyName,
-          member: memberName,
-        })
-      : usable
-        ? rich(usable, { name: keyName })
-        : source
-          ? rich("integrations.voice.key.secret", { name: keyName })
-          : member
-            ? rich("integrations.voice.key.noneTheirs", {
-                member: memberName,
-                code,
-              })
-            : canUse(self, "environment", "write")
-              ? rich("integrations.voice.key.none", { code })
-              : rich("voice.keyMissing.askOwner", { code });
+  // The keys of the engines in use. A stored read-aloud "openai" uses none.
+  const engines = VOICE_PROVIDERS.filter((provider) =>
+    provider === "openai"
+      ? prefs.voiceInput === "openai"
+      : prefs.voiceOutput === "google",
+  );
+  const keyLine = (provider: VoiceProvider) => {
+    if (status === "unknown") return null;
+    if (status === "loading") return <LoadingDots />;
+    const found = status.keys[provider];
+    const source = found?.source ?? null;
+    const usable = source ? USABLE[source] : undefined;
+    const engine = t(VOICE_ENGINE_LABEL[provider]);
+    const name = <Data>{found?.name ?? VOICE_KEY_NAMES[provider][0]}</Data>;
+    if (member && source === "member_variable")
+      return rich("integrations.voice.key.theirs", {
+        name,
+        engine,
+        member: memberName,
+      });
+    if (usable) return rich(usable, { name, engine });
+    if (source) return rich("integrations.voice.key.secret", { name, engine });
+    if (member)
+      return rich("integrations.voice.key.noneTheirs", {
+        name,
+        engine,
+        member: memberName,
+      });
+    return rich(
+      canUse(self, "environment", "write")
+        ? "integrations.voice.key.none"
+        : "voice.keyMissing.askOwner",
+      { name, engine },
+    );
+  };
   // A member whose permission pack hides the Variables tab gets no link to it
   // (task 93191798). An owner on another member's card has no pack.
   const variablesShown = canUse(self, "environment", "read");
+  const keyLines = status === "unknown" && !variablesShown ? [] : engines;
   // Another member's choices show once read, so nothing is set on a guess.
   const loading = !!member && !theirs;
 
@@ -204,6 +233,8 @@ export function VoiceSection({
       <Row label={t("integrations.voice.mic")} mark={micMark.state}>
         <Radios
           name="voiceInput"
+          options={VOICE_INPUTS}
+          cents={VOICE_CENTS_PER_MINUTE.mic}
           value={prefs.voiceInput}
           onChange={(voiceInput) => save({ voiceInput })}
         />
@@ -211,10 +242,12 @@ export function VoiceSection({
       <Row label={t("integrations.voice.readAloud")} mark={readAloudMark.state}>
         <Radios
           name="voiceOutput"
+          options={VOICE_OUTPUT_CHOICES}
+          cents={VOICE_CENTS_PER_MINUTE.readAloud}
           value={prefs.voiceOutput}
           onChange={(voiceOutput) => save({ voiceOutput })}
         />
-        {prefs.voiceOutput === "openai" && (
+        {prefs.voiceOutput === "google" && (
           <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <span style={hintText}>{t("integrations.voice.voiceName")}</span>
             <select
@@ -232,29 +265,53 @@ export function VoiceSection({
           </label>
         )}
       </Row>
-      <p
-        data-key-source={source ?? "none"}
-        style={{ ...hintText, margin: "14px 0 0" }}
-      >
-        {keyLine}
-        {variablesShown && (
-          <>
-            {" "}
-            <a
-              href="/integrations/variables"
-              onClick={(e) => {
-                if (!onVariables) return;
-                e.preventDefault();
-                onVariables();
-              }}
-              style={{ color: "var(--accent-text)" }}
-            >
-              {t("voice.openVariables")}
-            </a>
-          </>
-        )}
-      </p>
-      <p style={{ ...hintText, margin: "6px 0 0" }}>
+      {prefs.voiceOutput === "openai" && (
+        <p data-voice-ended style={{ ...hintText, margin: "6px 0 0" }}>
+          {t("voice.speak.openaiEnded")}
+        </p>
+      )}
+      {keyLines.map((provider) => (
+        <p
+          key={provider}
+          data-key-engine={provider}
+          data-key-source={
+            typeof status === "string"
+              ? undefined
+              : (status.keys[provider]?.source ?? "none")
+          }
+          // At phone width the line takes two rows once the status is there:
+          // their height is kept from the start, so nothing under it moves.
+          style={{
+            ...hintText,
+            margin: "14px 0 0",
+            minHeight: isMobile ? "2.9em" : undefined,
+          }}
+        >
+          {keyLine(provider)}
+          {variablesShown && (
+            <>
+              {" "}
+              <a
+                href="/integrations/variables"
+                onClick={(e) => {
+                  if (!onVariables) return;
+                  e.preventDefault();
+                  onVariables();
+                }}
+                style={{ color: "var(--accent-text)" }}
+              >
+                {t("voice.openVariables")}
+              </a>
+            </>
+          )}
+        </p>
+      ))}
+      {engines.includes("google") && (
+        <p style={{ ...hintText, margin: "6px 0 0" }}>
+          {t("integrations.voice.googleNote")}
+        </p>
+      )}
+      <p style={{ ...hintText, margin: "14px 0 0" }}>
         {member
           ? rich("integrations.voice.whereTheirs", { member: memberName })
           : t("integrations.voice.where")}
@@ -293,23 +350,32 @@ function Row({
   );
 }
 
-function Radios<T extends VoiceInput>({
+function Radios<T extends VoiceOutput>({
   name,
+  options,
+  cents,
   value,
   onChange,
 }: {
   name: string;
-  value: T;
+  options: readonly T[];
+  // What a minute costs; an engine not named here is free.
+  cents: Partial<Record<VoiceOutput, number>>;
+  // No radio is checked for a stored value that is no longer a choice.
+  value: VoiceOutput;
   onChange: (value: T) => void;
 }) {
-  const { t } = useI18n();
-  const options = [
-    ["browser", t("integrations.voice.browser")],
-    ["openai", t("integrations.voice.openai")],
-  ] as const;
+  const { t, language } = useI18n();
+  const priceOf = (engine: VoiceOutput) => {
+    const price = cents[engine];
+    return price === undefined
+      ? t("integrations.voice.free")
+      : t("integrations.voice.price", { cents: formatNumber(language, price) });
+  };
+  const labelOf = (engine: VoiceOutput) => t(VOICE_ENGINE_LABEL[engine]);
   return (
-    <span style={{ display: "inline-flex", gap: 14 }}>
-      {options.map(([option, label]) => (
+    <span style={{ display: "inline-flex", flexWrap: "wrap", gap: "4px 14px" }}>
+      {options.map((option) => (
         <label
           key={option}
           style={{
@@ -325,9 +391,12 @@ function Radios<T extends VoiceInput>({
             name={name}
             value={option}
             checked={value === option}
-            onChange={() => onChange(option as T)}
+            onChange={() => onChange(option)}
           />
-          {label}
+          {labelOf(option)}
+          <span data-voice-price={option} style={hintText}>
+            {priceOf(option)}
+          </span>
         </label>
       ))}
     </span>

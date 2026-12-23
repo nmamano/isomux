@@ -214,6 +214,9 @@ export class IntegrationsFake {
     if (path === "/api/me/connections") return this.connections;
     if (path === "/api/office/settings") return this.officeSettings;
     if (path === "/api/apps" && method === "GET") return this.apps;
+    // The Voice tab's status: no key for either engine.
+    if (path === "/api/voice" && method === "GET")
+      return { keys: { openai: null, google: null } };
     // The Browser Use tab's status: the viewer's own Chrome, none paired.
     if (path === "/api/me/browser" && method === "GET")
       return {
@@ -258,8 +261,7 @@ export class IntegrationsFake {
               voiceInput: "browser",
               voiceOutput: "browser",
               voiceName: DEFAULT_VOICE_NAME,
-              keySource: null,
-              keyName: null,
+              keys: { openai: null, google: null },
             }
           : { webhookUrlMasked: null, discordUserId: null, repeatMinutes: 5 }),
         ...store.get(who),
