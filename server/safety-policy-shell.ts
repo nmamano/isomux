@@ -129,6 +129,11 @@ export function parseCommands(
 }
 let parseDepth = 0;
 
+/** A reserved word after which a command starts. */
+const opensCommand = (word: ShellWord) =>
+  !word.quoted &&
+  (COMMAND_KEYWORDS.includes(word.text) || word.text === "time");
+
 function parseUncached(
   cmd: string,
   keepInputTargets: boolean,
@@ -172,6 +177,10 @@ function parseUncached(
     groups.at(-1)?.push(...pieces);
     closedGroup = pieces;
   };
+  // Inside [[ ]], and at the operand of its =~: there ( ) and | are part
+  // of the regex word, so a # after one starts no comment.
+  let test = false;
+  let regex = false;
   let wordStart = -1;
   let i = 0;
   const mark = () => {
@@ -185,6 +194,17 @@ function parseUncached(
     // An explicit empty word (`''`, `""`) is still an argument: `git -C ''`
     // gives -C its value rather than the next word.
     if (!cur && !curQuoted) return;
+    const plain = !curQuoted && raw === cur && !dropWord;
+    const before = words.at(-1);
+    if (
+      plain &&
+      cur === "[[" &&
+      !redirected &&
+      (!before || opensCommand(before))
+    )
+      test = true;
+    else if (plain && cur === "]]") test = false;
+    regex = test && plain && cur === "=~";
     const expansion = {
       ...(curRefs.length ? { refs: curRefs } : {}),
       ...(curQuotedAt.length ? { quotedAt: curQuotedAt } : {}),
@@ -330,14 +350,15 @@ function parseUncached(
 
   while (i < cmd.length) {
     const ch = cmd[i];
+    // A # where a word would start is a comment to the end of the line; in
+    // a word, or after an empty quote (a#b, ""#), it is a character.
+    if (ch === "#" && wordStart < 0) {
+      while (i < cmd.length && cmd[i] !== "\n") i++;
+      continue;
+    }
     // A line continuation before a word is not part of it.
     const continuation = ch === "\\" && cmd[i + 1] === "\n";
-    if (
-      !" \t;|&\n()<>".includes(ch) &&
-      !(syntax && ch === "#" && !cur) &&
-      !continuation
-    )
-      mark();
+    if (!" \t;|&\n()<>".includes(ch) && !continuation) mark();
 
     // $(( )) and $[ ] give a number: only the substitutions in them run.
     const expansion = arithmeticExpansion(cmd, i);
@@ -515,6 +536,12 @@ function parseUncached(
               : false;
       continue;
     }
+    if (ch === "|" && regex) {
+      mark();
+      cur += ch;
+      i++;
+      continue;
+    }
     if (ch === ";" || ch === "|" || ch === "&" || ch === "\n") {
       // &> and &>> redirect both descriptors; their ampersand is not a job.
       if (ch === "&" && cmd[i + 1] === ">") {
@@ -561,11 +588,12 @@ function parseUncached(
     }
     const groupEnd =
       ch === "(" &&
-      /[@!+*?]$/.test(cur) &&
-      (cur !== "!" || (named && !curQuoted))
+      (regex ||
+        (/[@!+*?]$/.test(cur) && (cur !== "!" || (named && !curQuoted))))
         ? matchClose(cmd, i, "word")
         : cmd.length;
     if (groupEnd < cmd.length) {
+      mark();
       const end = groupEnd;
       parseSpan(cmd.slice(i + 1, end), false);
       curDynamic = true;
@@ -581,11 +609,7 @@ function parseUncached(
       !curQuoted &&
       !dropWord &&
       words.every(
-        (word) =>
-          !word.quoted &&
-          (COMMAND_KEYWORDS.includes(word.text) ||
-            word.text === "for" ||
-            word.text === "time"),
+        (word) => opensCommand(word) || (!word.quoted && word.text === "for"),
       )
     ) {
       const end = arithmeticEnd(cmd, i);
@@ -606,10 +630,6 @@ function parseUncached(
     if (ch === " " || ch === "\t") {
       endWord();
       i++;
-      continue;
-    }
-    if (syntax && ch === "#" && !cur) {
-      while (i < cmd.length && cmd[i] !== "\n") i++;
       continue;
     }
     if (ch === "$") {

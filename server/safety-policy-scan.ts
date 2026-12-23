@@ -567,6 +567,8 @@ class CaseScan {
   private named = false;
   private target = false;
   private test = false;
+  // The next word is the regex after =~ in [[ ]].
+  private regex = false;
 
   /** A word: its text when it is plain (no quote, escape or expansion). */
   word(text: string | null): void {
@@ -577,6 +579,7 @@ class CaseScan {
     }
     if (this.test) {
       if (text === "]]") this.test = false;
+      this.regex = text === "=~";
       return;
     }
     const top = this.cases.at(-1);
@@ -653,6 +656,12 @@ class CaseScan {
     this.named = false;
     this.start = false;
     this.target = true;
+  }
+
+  /** Whether the word at this point is the regex of a =~ in [[ ]]: its ( )
+   *  and | are part of the word. */
+  inRegex(): boolean {
+    return this.test && this.regex;
   }
 
   /** A ( that is the optional paren before a case pattern. */
@@ -794,7 +803,10 @@ function scanCommandClose(cmd: string, open: number): number {
       scan.operator("\n");
       for (const doc of heredocs) i = heredocBodyEnd(cmd, i, doc);
       heredocs = [];
-    } else if (c === ";" || c === "&" || c === "|") {
+    } else if (scan.inRegex() && c === "(")
+      i = part(matchClose(cmd, i, "word"));
+    else if (scan.inRegex() && c === "|") words.char(c);
+    else if (c === ";" || c === "&" || c === "|") {
       words.end();
       // &> and &>> redirect.
       if (c === "&" && cmd[i + 1] === ">") continue;

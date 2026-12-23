@@ -428,6 +428,9 @@ type TmuxWord = { text: string; at: number | null };
 function withFormats(text: string): string {
   let out = "";
   for (let k = 0; k < text.length; k++) {
+    // tmux replaces an alias such as #S, #(...), #, and #}, so sh sees no
+    // comment there.
+    if (/^#[DFHIPSTWh(,}]/.test(text.slice(k, k + 2))) out += "\\";
     if (text.startsWith("#{", k)) {
       let depth = 0;
       let j = k;

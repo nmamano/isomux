@@ -958,9 +958,8 @@ function killTargets(args: ShellWord[]): KillTarget[] {
   let signalled = false;
   let ended = false;
   for (let i = 0; i < args.length; i++) {
-    const { text, raw, redirect } = args[i];
+    const { text, redirect } = args[i];
     if (redirect) continue;
-    if ((raw ?? text).startsWith("#")) break; // a comment
     if (ended || !text.startsWith("-")) {
       targets.push({ text, ended });
       continue;
