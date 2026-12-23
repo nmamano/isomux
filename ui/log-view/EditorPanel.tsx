@@ -1773,7 +1773,7 @@ export function EditorPanel({
       {/* Footer status. Mobile drops the path (low value at 320px and already
           available in the tab-dropdown tooltip) and the Ctrl+S hint (no Ctrl
           key on touch). The bottom safe-area inset is handled by the outer
-          overlay container in LogView, so the footer keeps a flat 4px pad. */}
+          overlay (PhoneSidePanels), so the footer keeps a flat 4px pad. */}
       {activeTab && (
         <div
           style={{

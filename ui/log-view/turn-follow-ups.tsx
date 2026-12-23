@@ -1,9 +1,19 @@
 // What shows under a finished turn in the chat.
+import type {
+  AgentInfo,
+  LogEntry,
+  ProviderAccountProvider,
+  ProviderAccountWire,
+} from "../../shared/types.ts";
+import { apiFetch } from "../api.ts";
+import type { AgentSettingsSection } from "../components/EditAgentDialog.tsx";
 import { useI18n } from "../i18n.tsx";
+import type { AppState } from "../store.tsx";
+import { ChatSignInCard } from "./ChatSignInCard.tsx";
 
 // Under the OpenCode free usage limit notice, for anyone but the agent's
 // owner, who gets the sign-in cards.
-export function AskOfficeOwnerLine() {
+function AskOfficeOwnerLine() {
   const { t } = useI18n();
   return (
     <p
@@ -20,7 +30,7 @@ export function AskOfficeOwnerLine() {
 
 // Under a failed turn that another model fixes: opens the agent settings,
 // as the header name does.
-export function PickModelButton({ onClick }: { onClick: () => void }) {
+function PickModelButton({ onClick }: { onClick: () => void }) {
   const { t } = useI18n();
   return (
     <button
@@ -41,5 +51,70 @@ export function PickModelButton({ onClick }: { onClick: () => void }) {
     >
       {t("logView.pickModel")}
     </button>
+  );
+}
+
+export function TurnFollowUps({
+  entry,
+  agent,
+  sessionContext,
+  providerAccounts,
+  onEditAgent,
+}: {
+  entry: LogEntry;
+  agent: AgentInfo;
+  sessionContext: AppState["sessionContext"];
+  providerAccounts: ProviderAccountWire[];
+  onEditAgent: (section?: AgentSettingsSection) => void;
+}) {
+  const isOwner =
+    agent.userId !== null && sessionContext?.userId === agent.userId;
+  const providerLogin = entry.metadata?.providerLogin;
+  const ownEngine = providerLogin === "codex" || providerLogin === "claude";
+  // The OpenCode free usage limit notice, or a failed turn, on
+  // an office free model: a row per engine to switch the agent
+  // to, with no new conversation, which would stay on the same
+  // free model.
+  const providers: readonly ProviderAccountProvider[] = ownEngine
+    ? [providerLogin]
+    : (entry.metadata?.providerLogins ?? []);
+  const canChangeOffice = sessionContext?.role === "owner";
+  return (
+    <>
+      {entry.metadata?.pickModel === true && (
+        <PickModelButton onClick={() => onEditAgent("engine")} />
+      )}
+      {providers.length > 0 &&
+        (isOwner ? (
+          // Sign-in controls: not in the chat's HTML file.
+          <div data-chat-export="omit">
+            {ownEngine ? (
+              <ChatSignInCard
+                kind="ownEngine"
+                agentId={agent.id}
+                provider={providerLogin}
+                accounts={providerAccounts}
+                canChangeOffice={canChangeOffice}
+                onStartNewConversation={async () => {
+                  await apiFetch(
+                    "POST",
+                    `/api/agents/${agent.id}/new-conversation`,
+                  );
+                }}
+              />
+            ) : (
+              <ChatSignInCard
+                kind="freeLimit"
+                agentId={agent.id}
+                providers={providers}
+                accounts={providerAccounts}
+                canChangeOffice={canChangeOffice}
+              />
+            )}
+          </div>
+        ) : (
+          !ownEngine && <AskOfficeOwnerLine />
+        ))}
+    </>
   );
 }

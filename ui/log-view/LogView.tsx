@@ -1,12 +1,7 @@
 import type { PageCloseLabel } from "../page-close.tsx";
-import { SidebarUnreadDot } from "../members-chat/SidebarUnreadDot.tsx";
 import { useAgentLog } from "../agent-log.ts";
 import { useLoadRest } from "./load-rest.ts";
-import { HeaderBackgroundPill } from "../components/BackgroundWork.tsx";
 import { BackRoomStrip } from "./BackRoomStrip.tsx";
-import { CHAT_BAR_TWINS } from "../chat-sidebar.ts";
-import { useTwinFade } from "../hooks/useTwinFade.ts";
-import { STATE_LABEL_KEYS } from "./ActivityIndicator.tsx";
 import { StatusShape } from "../components/StatusShape.tsx";
 import { coalesceCodexDiagnostics } from "../../shared/codex-diagnostics.ts";
 import { chatVisibleEntries, chatVisibleQueue } from "./chat-entries.ts";
@@ -20,51 +15,18 @@ import {
   useCallback,
   type RefCallback,
 } from "react";
-import type {
-  AgentInfo,
-  LogEntry,
-  ProviderAccountProvider,
-  SessionInfo,
-} from "../../shared/types.ts";
-import { familyDisplayLabel, showEngineCue } from "../../shared/types.ts";
+import type { AgentInfo, LogEntry, SessionInfo } from "../../shared/types.ts";
 import { styleForModel } from "../model-styles.ts";
-import { StatusLight } from "../office/StatusLight.tsx";
 import { LiveCharacter } from "../office/LiveCharacter.tsx";
 import { ghostBodyBottomOffset } from "../office/Ghost.tsx";
 import { MiniGhostCluster } from "../office/MiniGhostCluster.tsx";
 import { useComposerVoice } from "../hooks/useComposerVoice.ts";
-import { MicIcon } from "../components/MicIcon.tsx";
-import { VoiceInputAlert } from "./VoiceInputAlert.tsx";
 import { apiFetch, ApiError } from "../api.ts";
 import { sendFailureText } from "../send-failure.ts";
-import { sendFailureNode } from "../send-failure-node.tsx";
-import type { TopicReq } from "../../shared/contract-shapes.ts";
 import type { AgentSettingsSection } from "../components/EditAgentDialog.tsx";
-import {
-  isTopicSource,
-  sessionResumeLabel,
-} from "../../shared/session-label.ts";
+import { sessionResumeLabel } from "../../shared/session-label.ts";
 import { useAppState, useDispatch, useFeatures } from "../store.tsx";
-import {
-  chatCopyEntries,
-  chatCopyText,
-  type ChatCopyScope,
-} from "./LogEntryCard.tsx";
-import {
-  buildChatHtml,
-  chatExportFileName,
-  collectExportCss,
-  downloadHtml,
-  fetchImageAsDataUrl,
-  snapshotChatEntries,
-} from "./chat-export.ts";
-import type { ChatCopyFormat } from "./plain-copy.ts";
-import {
-  PINNED_BAR_HEIGHT,
-  pinnedHumanMessageId,
-  pinnedMessageSenderLabel,
-  pinnedViewport,
-} from "./pinned-message.ts";
+import { PINNED_BAR_HEIGHT } from "./pinned-message.ts";
 import { ChatTranscript, useChatTranscript } from "./ChatTranscript.tsx";
 import { citationBlock, insertCite } from "./cite.ts";
 import { appendBlockToDraft } from "./draft-append.ts";
@@ -78,27 +40,8 @@ import { sendAttempt, takeAttempt } from "./outbox.ts";
 import { OutboxRows } from "./OutboxRows.tsx";
 import { AsksStack, MOBILE_VISIBLE_SHARE } from "./AsksStack.tsx";
 import { errMessage } from "../../shared/errors.ts";
-import { NavActions, type NavAction } from "../components/NavActions.tsx";
-import { ContextBattery } from "./ContextBattery.tsx";
-import { SubscriptionPill } from "./SubscriptionPill.tsx";
-import {
-  TasksIcon,
-  AgentIcon,
-  TerminalIcon,
-  EditorIcon,
-  CopyIcon,
-  CheckIcon,
-  EndConversationIcon,
-  SidebarIcon,
-} from "../components/NavIcons.tsx";
-import { PanelResizer } from "./PanelResizer.tsx";
 import { useSwipeLeftRight } from "../hooks/useSwipeLeftRight.ts";
-import {
-  getChatCopyFormat,
-  getDevice,
-  getUsername,
-  setChatCopyFormat,
-} from "../device-settings.ts";
+import { getDevice } from "../device-settings.ts";
 import { useSelectionCite } from "./useSelectionCite.ts";
 import { CiteSelectionButton } from "./CiteSelectionButton.tsx";
 import {
@@ -109,33 +52,32 @@ import {
 } from "./chat-cite-box.ts";
 import { citeModeHere } from "./cite-mode.ts";
 import { sendAbortDebounced } from "./abort.ts";
-import {
-  GoneModelMark,
-  HeaderTimer,
-  PendingPromptLabel,
-  showAgentSubscriptionUsageIndicator,
-} from "./chat-header-parts.tsx";
 import { ChoiceInteractionCard } from "./ChoiceInteractionCard.tsx";
-import { SessionSwapIndicator } from "./composer-parts.tsx";
 import { QueueChips } from "./QueueChips.tsx";
 import {
-  CHAT_COLUMN_FLOOR,
-  EditorPanel,
-  PANEL_MAX,
-  PANEL_MIN,
-  readPanelWidth,
-  TerminalPanel,
-  writePanelWidth,
+  DesktopChatHeader,
+  PhoneChatHeader,
+  useTopicEditor,
+} from "./ChatHeader.tsx";
+import {
+  DesktopSidePanels,
+  PhoneSidePanels,
+  useSidePanels,
 } from "./side-panels.tsx";
-import { AskOfficeOwnerLine, PickModelButton } from "./turn-follow-ups.tsx";
+import { useChatCopy, useChatNavActions } from "./chat-nav-actions.tsx";
+import { PinnedMessageBar, usePinnedMessage } from "./pinned-bar.tsx";
+import {
+  ComposerMic,
+  ComposerNotices,
+  SessionSwapIndicator,
+  StagedAttachments,
+} from "./composer-parts.tsx";
+import { TurnFollowUps } from "./turn-follow-ups.tsx";
 import { SkillsPopover, type CommandEntry } from "./SkillsPopover.tsx";
 import type { TaskMap } from "./task-links.tsx";
-import { shortenCwd } from "../cwd-display.ts";
-import { ChatSignInCard } from "./ChatSignInCard.tsx";
 import { useI18n } from "../i18n.tsx";
 import { COMMAND_DESCRIPTION_KEYS } from "../../shared/i18n/command-keys.ts";
 import { keyFrom } from "../../shared/i18n/translate.ts";
-import { noTranslate } from "../no-translate.ts";
 import { useInboxNavAction } from "../inbox.ts";
 import {
   COMPOSER_MOBILE_FONT_SIZE,
@@ -143,16 +85,9 @@ import {
   fitComposer,
   placeComposerCaret,
 } from "../composer-height.ts";
-import {
-  composerToolBtn,
-  ownDisabledLook,
-  secondaryBorder,
-  secondaryFill,
-  tintedFill,
-} from "../components/dialog-styles.ts";
+import { composerToolBtn, tintedFill } from "../components/dialog-styles.ts";
 import { useCan, useHasPack } from "../hooks/useCan.ts";
 import { isTouchPrimary } from "../touch-primary.ts";
-import { PHONE_TOP } from "../safe-area.ts";
 import { useVisibleArea } from "../visible-area.ts";
 import {
   closeSessionRead,
@@ -244,11 +179,6 @@ export function LogView({
     stateChangedAt,
     isMobile,
     connected,
-    sidePanels,
-    pendingEditorPaths,
-    pendingTerminalCommands,
-    quietTerminalCommands,
-    autoOpen,
     pendingComposerFocus,
     presences,
     sessionContext,
@@ -304,136 +234,9 @@ export function LogView({
   }, []);
   const [skillsOpen, setSkillsOpen] = useState(false);
   const [slashMenuDismissed, setSlashMenuDismissed] = useState(false);
-  const [editingTopic, setEditingTopic] = useState(false);
-  const [topicDraft, setTopicDraft] = useState("");
-  const topicInputRef = useRef<HTMLInputElement>(null);
-  const topicSavedRef = useRef(false);
-  // The header has one topic slot once the chat has a kept user message (the only
-  // input the topic generator reads): the label, or a "No topic" placeholder
-  // that says why when the last generation failed,
-  // then the ↻ button, which spins while a generation runs. The label stays
-  // during a generation; with no label the spinner stands alone. A blank chat
-  // shows nothing.
-  const hasTopicableHistory = useMemo(() => logs.some(isTopicSource), [logs]);
-  const topicGenerating = agent.topicState === "generating";
-  const showTopicRefresh = hasTopicableHistory && agent.capabilities.topicGen;
-  const showTopicPlaceholder = hasTopicableHistory && !topicGenerating;
-  // Side panel state (terminal vs editor vs none) lives in the store keyed
-  // by agent id so it survives LogView remount on agent switch. Toggling a
-  // panel dispatches set_side_panel; opening one closes the other.
-  const sidePanel = sidePanels.get(agent.id) ?? null;
-  const terminalOpen = sidePanel === "terminal";
-  const editorOpen = sidePanel === "editor";
-  const [terminalWidth, setTerminalWidth] = useState<number>(() =>
-    readPanelWidth("terminal", 500),
-  );
-  const [editorWidth, setEditorWidth] = useState<number>(() =>
-    readPanelWidth("editor", 600),
-  );
-  const terminalContainerRef = useRef<HTMLDivElement>(null);
-  const editorContainerRef = useRef<HTMLDivElement>(null);
-  const commitTerminalWidth = useCallback((w: number) => {
-    setTerminalWidth(w);
-    writePanelWidth("terminal", w);
-  }, []);
-  const commitEditorWidth = useCallback((w: number) => {
-    setEditorWidth(w);
-    writePanelWidth("editor", w);
-  }, []);
-  // The chat's own width, not the window's: the desktop chat sidebar takes a
-  // column beside it (ui/components/ChatSidebar.tsx).
-  const shellRef = useRef<HTMLDivElement>(null);
-  const shellWidth = useCallback(
-    () => shellRef.current?.clientWidth || window.innerWidth,
-    [],
-  );
-  // Live max: reading the width at call time so a resize mid-drag is
-  // reflected immediately (vs a value captured at mousedown).
-  const getTerminalMax = useCallback(() => {
-    return Math.max(
-      PANEL_MIN.terminal,
-      Math.min(PANEL_MAX.terminal, shellWidth() - CHAT_COLUMN_FLOOR),
-    );
-  }, [shellWidth]);
-  const getEditorMax = useCallback(() => {
-    return Math.max(
-      PANEL_MIN.editor,
-      Math.min(PANEL_MAX.editor, shellWidth() - CHAT_COLUMN_FLOOR),
-    );
-  }, [shellWidth]);
-  // Resize clamp: when the window shrinks, or the sidebar opens, so far that
-  // the panel + min chat column would overflow, shrink the panel.
-  useEffect(() => {
-    function clamp() {
-      const maxAllowed = Math.max(
-        PANEL_MIN.terminal,
-        shellWidth() - CHAT_COLUMN_FLOOR,
-      );
-      setTerminalWidth((w) => (w > maxAllowed ? maxAllowed : w));
-      const maxAllowedEditor = Math.max(
-        PANEL_MIN.editor,
-        shellWidth() - CHAT_COLUMN_FLOOR,
-      );
-      setEditorWidth((w) => (w > maxAllowedEditor ? maxAllowedEditor : w));
-    }
-    window.addEventListener("resize", clamp);
-    const observer =
-      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(clamp);
-    if (shellRef.current) observer?.observe(shellRef.current);
-    clamp();
-    return () => {
-      window.removeEventListener("resize", clamp);
-      observer?.disconnect();
-    };
-  }, [shellWidth]);
-  // First-render flag so we can tell "user just toggled the terminal open"
-  // from "agent-switch restored a previously-open terminal" - only the
-  // former should grab keyboard focus from the chat textarea.
-  const isFirstRenderRef = useRef(true);
-  useEffect(() => {
-    isFirstRenderRef.current = false;
-  }, []);
-  const terminalAutoFocus = !isFirstRenderRef.current;
-  const setTerminalOpen = useCallback(
-    (value: boolean | ((prev: boolean) => boolean)) => {
-      const prev = sidePanels.get(agent.id) === "terminal";
-      const next = typeof value === "function" ? value(prev) : value;
-      dispatch({
-        type: "set_side_panel",
-        agentId: agent.id,
-        panel: next ? "terminal" : null,
-      });
-    },
-    [dispatch, agent.id, sidePanels],
-  );
-  const setEditorOpen = useCallback(
-    (value: boolean | ((prev: boolean) => boolean)) => {
-      const prev = sidePanels.get(agent.id) === "editor";
-      const next = typeof value === "function" ? value(prev) : value;
-      dispatch({
-        type: "set_side_panel",
-        agentId: agent.id,
-        panel: next ? "editor" : null,
-      });
-    },
-    [dispatch, agent.id, sidePanels],
-  );
-  // Path to focus when the editor is opened or re-targeted, and the command
-  // the terminal panel sends after it receives the first owner event. Both
-  // live in the store per agent, so an ask card on the Inbox can set them
-  // before this chat mounts; the panel clears each once it has used it.
-  const editorInitialPath = pendingEditorPaths.get(agent.id) ?? null;
-  const pendingTerminalCommand = pendingTerminalCommands.get(agent.id) ?? null;
-  const openInEditor = useCallback(
-    (path: string) =>
-      dispatch({ type: "open_in_editor", agentId: agent.id, path }),
-    [dispatch, agent.id],
-  );
-  const copyToTerminal = useCallback(
-    (command: string) =>
-      dispatch({ type: "copy_to_terminal", agentId: agent.id, command }),
-    [dispatch, agent.id],
-  );
+  const topic = useTopicEditor(agent, logs);
+  const panels = useSidePanels(agent.id, features);
+  const { openInEditor, copyToTerminal } = panels;
   // The refused card's Run (task 0faacc4e); its end comes as a chat entry.
   const runDeniedCommand = useCallback(
     async (toolUseId: string, command: string) => {
@@ -443,54 +246,6 @@ export function LogView({
       });
     },
     [agent.id],
-  );
-  const terminalQuiet = quietTerminalCommands.has(agent.id);
-  // An agent's card sent with `open: true` (task 043bf145) does what its
-  // button does, once, while this chat is on screen. A request from before
-  // this view mounted is never acted on. It leaves the card alone when the
-  // member is typing where the open would land: in a side panel (one per
-  // agent, so either open replaces it), or, on a phone, in any text field,
-  // which the full-screen panel would cover.
-  const autoOpenSeenRef = useRef(autoOpen?.seq ?? 0);
-  useEffect(() => {
-    if (!autoOpen || autoOpen.seq === autoOpenSeenRef.current) return;
-    autoOpenSeenRef.current = autoOpen.seq;
-    if (autoOpen.agentId !== agent.id) return;
-    const focused = document.activeElement as HTMLElement | null;
-    const typing = isMobile
-      ? !!focused &&
-        (focused.tagName === "INPUT" ||
-          focused.tagName === "TEXTAREA" ||
-          focused.isContentEditable)
-      : !!focused?.closest("[data-side-panel]");
-    if (typing) return;
-    const { target } = autoOpen;
-    if (target.kind === "editor") {
-      if (features.editor) openInEditor(target.path);
-    } else if (features.terminal) {
-      dispatch({
-        type: "copy_to_terminal",
-        agentId: agent.id,
-        command: target.command,
-        quiet: true,
-      });
-    }
-  }, [
-    autoOpen,
-    agent.id,
-    isMobile,
-    features.editor,
-    features.terminal,
-    openInEditor,
-    dispatch,
-  ]);
-  const handleTerminalCommandHandled = useCallback(
-    () => dispatch({ type: "terminal_command_handled", agentId: agent.id }),
-    [dispatch, agent.id],
-  );
-  const handleEditorPathOpened = useCallback(
-    () => dispatch({ type: "editor_path_opened", agentId: agent.id }),
-    [dispatch, agent.id],
   );
   const [showAvatar, setShowAvatar] = useState(
     () => localStorage.getItem("isomux-show-avatar") !== "false",
@@ -502,9 +257,6 @@ export function LogView({
       localStorage.setItem("isomux-show-avatar", String(next));
       return next;
     });
-  const [copied, setCopied] = useState(false);
-  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [showMicHint, setShowMicHint] = useState(false);
   const handleSendRef = useRef<
     (opts?: {
       sendNow?: boolean;
@@ -694,43 +446,6 @@ export function LogView({
     placeComposerCaret(ta, composerFocusCaret, isMobile);
   }, [composerFocusCaret, agent.id, dispatch, isMobile]);
 
-  // Ctrl+` to toggle terminal panel
-  useEffect(() => {
-    function handleTerminalShortcut(e: KeyboardEvent) {
-      if (isMobile || !features.terminal) return;
-      if (e.key === "`" && (e.ctrlKey || e.metaKey)) {
-        e.preventDefault();
-        setTerminalOpen((prev) => !prev);
-      }
-    }
-    window.addEventListener("keydown", handleTerminalShortcut);
-    return () => window.removeEventListener("keydown", handleTerminalShortcut);
-  }, [isMobile, features.terminal, setTerminalOpen]);
-
-  // Ctrl+E to toggle editor panel. Sharing the side slot with the terminal -
-  // opening one closes the other for v1 (40% width × two panels would crush
-  // the chat).
-  useEffect(() => {
-    function handleEditorShortcut(e: KeyboardEvent) {
-      if (isMobile || !features.editor) return;
-      if (
-        e.key === "e" &&
-        (e.ctrlKey || e.metaKey) &&
-        !e.shiftKey &&
-        !e.altKey
-      ) {
-        // Only intercept when no editor input is focused - Ctrl+E is also
-        // "go to end of line" in the textarea on some platforms.
-        const tag = (document.activeElement?.tagName ?? "").toLowerCase();
-        if (tag === "textarea" || tag === "input") return;
-        e.preventDefault();
-        setEditorOpen((prev) => !prev);
-      }
-    }
-    window.addEventListener("keydown", handleEditorShortcut);
-    return () => window.removeEventListener("keydown", handleEditorShortcut);
-  }, [isMobile, features.editor, setEditorOpen]);
-
   // Cite-from-selection: when the member highlights text in the chat log, show
   // a floating "Cite" pill that inserts the selection into the draft as a
   // triple-quoted block. citeMode says where the pill goes on this device:
@@ -853,69 +568,13 @@ export function LogView({
   const liveHasCarried = logs.some(
     (e) => e.kind === "system" && e.metadata?.carriedReply === true,
   );
-  const lastExchangeReady =
-    chatWhole || logs.some((entry) => entry.kind === "user_message");
 
-  // Pin a user message to the top of the chat when none are visible in the
-  // viewport, so the user always has context for what they asked. The pinned
-  // one is the most-recent user_message that's scrolled above the viewport.
-  // We measure positions from the DOM (rather than relying on IntersectionObserver
-  // history) because IO only fires on isIntersecting flips - when the auto-scroll
-  // jumps from top to bottom on initial mount, middle messages go below→above
-  // without ever being visible, and IO never fires for them.
-  const userMsgNodesRef = useRef<Map<string, HTMLElement>>(new Map());
-  // Stable per-id ref callbacks: returning the same function for the same id
-  // across renders keeps React from triggering cleanup+setup on every render.
-  const userMsgRefCbsRef = useRef<
-    Map<string, (node: HTMLDivElement | null) => void>
-  >(new Map());
-  const getUserMsgRefCb = useCallback((id: string) => {
-    let cb = userMsgRefCbsRef.current.get(id);
-    if (!cb) {
-      cb = (node: HTMLDivElement | null) => {
-        if (node) userMsgNodesRef.current.set(id, node);
-        else {
-          userMsgNodesRef.current.delete(id);
-          userMsgRefCbsRef.current.delete(id);
-        }
-      };
-      userMsgRefCbsRef.current.set(id, cb);
-    }
-    return cb;
-  }, []);
-  const [pinnedMessageId, setPinnedMessageId] = useState<string | null>(null);
-  const recomputePinned = useCallback(() => {
-    const root = scrollRef.current;
-    if (!root) return;
-    const rootRect = root.getBoundingClientRect();
-    setPinnedMessageId(
-      pinnedHumanMessageId(
-        logs,
-        (id) => userMsgNodesRef.current.get(id)?.getBoundingClientRect(),
-        pinnedViewport(rootRect),
-      ),
-    );
-  }, [logs]);
-  // Recompute after every render that could affect positions, on the next
-  // frame so layout has settled (including auto-scroll's double-rAF).
-  useEffect(() => {
-    const id = requestAnimationFrame(() =>
-      requestAnimationFrame(recomputePinned),
-    );
-    return () => cancelAnimationFrame(id);
-  }, [recomputePinned, agent.state]);
-  const pinnedMessage = useMemo(
-    () =>
-      pinnedMessageId
-        ? (logs.find((e) => e.id === pinnedMessageId) ?? null)
-        : null,
-    [logs, pinnedMessageId],
-  );
-  function scrollToPinnedMessage() {
-    if (!pinnedMessage) return;
-    const target = userMsgNodesRef.current.get(pinnedMessage.id);
-    target?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }
+  const {
+    pinnedMessage,
+    recomputePinned,
+    getUserMsgRefCb,
+    scrollToPinnedMessage,
+  } = usePinnedMessage(logs, scrollRef, agent.state);
 
   const handleCancelEdit = useCallback(() => setEditingLogEntryId(null), []);
   const handleSubmitEdit = useCallback(
@@ -941,73 +600,11 @@ export function LogView({
     [agent.id, device, i18n.t],
   );
 
-  // Markdown, Plain text or HTML file, remembered per browser.
-  const [copyFormat, setCopyFormat] = useState(getChatCopyFormat);
-  const pickCopyFormat = useCallback((format: ChatCopyFormat) => {
-    setCopyFormat(format);
-    setChatCopyFormat(format);
-  }, []);
-
-  const handleCopy = useCallback(
-    async (scope: ChatCopyScope) => {
-      if (copyFormat === "html") {
-        const root = scrollRef.current;
-        if (!root) return;
-        const self = sessionContext?.username ?? getUsername();
-        const ids = new Set(
-          chatCopyEntries(logs, scope, self).map((entry) => entry.id),
-        );
-        // Before any await: the snapshot renders the export view and back
-        // in this task.
-        const entries = snapshotChatEntries(
-          root,
-          ids,
-          transcript.setExportView,
-        );
-        const at = Date.now();
-        const html = await buildChatHtml({
-          entries,
-          title: agent.name,
-          exportedAt: at,
-          language: i18n.language,
-          theme: document.documentElement.getAttribute("data-theme") ?? "",
-          themeMode:
-            document.documentElement.getAttribute("data-theme-mode") ?? "",
-          css: collectExportCss(document),
-          fetchImage: fetchImageAsDataUrl,
-        });
-        downloadHtml(chatExportFileName(agent.name, at), html);
-        return;
-      }
-      const text = chatCopyText(i18n, logs, scope, {
-        self: sessionContext?.username ?? getUsername(),
-        agentName: agent.name,
-        format: copyFormat,
-      });
-      try {
-        await navigator.clipboard.writeText(text);
-      } catch {
-        const ta = document.createElement("textarea");
-        ta.value = text;
-        ta.style.position = "fixed";
-        ta.style.opacity = "0";
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand("copy");
-        document.body.removeChild(ta);
-      }
-      setCopied(true);
-      if (copyTimer.current) clearTimeout(copyTimer.current);
-      copyTimer.current = setTimeout(() => setCopied(false), 1500);
-    },
-    [
-      i18n,
-      logs,
-      sessionContext?.username,
-      agent.name,
-      copyFormat,
-      transcript.setExportView,
-    ],
+  const copy = useChatCopy(
+    agent.name,
+    logs,
+    scrollRef,
+    transcript.setExportView,
   );
 
   // Returns whether the command was handed to the outbox, so a caller that
@@ -1032,186 +629,21 @@ export function LogView({
     [agent.id, connected, device, setAutoScroll],
   );
 
-  const baseAgentActions: NavAction[] = [
-    ...(onOpenTasks && canTasks
-      ? [
-          {
-            id: "tasks",
-            icon: TasksIcon,
-            label: i18n.t("common.tasks"),
-            title: i18n.t("nav.tasksShortcut"),
-            onClick: onOpenTasks,
-          },
-        ]
-      : []),
-    ...(inboxAction ? [inboxAction] : []),
-    ...(logs.length > 0
-      ? [
-          {
-            id: "copy",
-            icon: copied ? CheckIcon : CopyIcon,
-            label: i18n.t(copied ? "common.copied" : "common.copy"),
-            title: i18n.t("logView.nav.copyTitle"),
-            onMenuOpen: rest.loadRest,
-            menuNote: chatWhole ? undefined : (
-              <div
-                data-chat-rest-note
-                style={{
-                  padding: "6px 10px",
-                  fontSize: 12,
-                  color: "var(--text-faint)",
-                }}
-              >
-                {i18n.t("logView.rest.copyWaits")}
-              </div>
-            ),
-            menu: [
-              {
-                id: "messages",
-                label: i18n.t("logView.nav.copyMessages"),
-                disabled: !chatWhole,
-                onClick: () => void handleCopy("messages"),
-              },
-              {
-                id: "myMessages",
-                label: i18n.t("logView.nav.copyMyMessages"),
-                disabled: !chatWhole,
-                onClick: () => void handleCopy("myMessages"),
-              },
-              {
-                id: "everything",
-                label: i18n.t("logView.nav.copyEverything"),
-                disabled: !chatWhole,
-                onClick: () => void handleCopy("everything"),
-              },
-              {
-                id: "lastExchange",
-                label: i18n.t("logView.nav.copyLastExchange"),
-                disabled: !lastExchangeReady,
-                onClick: () => void handleCopy("lastExchange"),
-              },
-              {
-                id: "markdown",
-                label: i18n.t("logView.nav.copyMarkdown"),
-                checked: copyFormat === "markdown",
-                onClick: () => pickCopyFormat("markdown"),
-              },
-              {
-                id: "plain",
-                label: i18n.t("logView.nav.copyPlainText"),
-                checked: copyFormat === "plain",
-                onClick: () => pickCopyFormat("plain"),
-              },
-              {
-                id: "html",
-                label: i18n.t("logView.nav.copyHtml"),
-                checked: copyFormat === "html",
-                onClick: () => pickCopyFormat("html"),
-              },
-            ],
-            active: copied,
-          },
-        ]
-      : []),
-    // Always in the bar, inert with no conversation (Nil, 2026-09-16): a
-    // control that appears and disappears reads as a broken layout.
-    {
-      id: "endConversation",
-      icon: EndConversationIcon,
-      label: i18n.t("logView.nav.endConversation"),
-      title: i18n.t("logView.nav.endConversationTitle"),
-      // The click focused End, which turns inert once the log empties: give
-      // the focus back to the composer so the member types the next
-      // conversation at once. Not on a touch screen, where focus opens the
-      // keyboard.
-      onClick: () => {
-        if (runSlashCommand("/clear") && !touchPrimary)
-          textareaRef.current?.focus({ preventScroll: true });
-      },
-      disabled: logs.length === 0,
-    },
-    // Agent settings open from a click on the shown avatar (Nil, 2026-11-11).
-    {
-      id: "viewAvatar",
-      icon: AgentIcon,
-      label: i18n.t("common.avatar"),
-      onClick: toggleAvatar,
-      active: showAvatar,
-      title: i18n.t("logView.nav.avatarTitle"),
-    },
-  ];
-
-  const desktopAgentActions: NavAction[] = (() => {
-    let acts = baseAgentActions;
-    if (features.editor) {
-      acts = [
-        ...acts,
-        {
-          id: "editor",
-          icon: EditorIcon,
-          label: i18n.t("logView.nav.editor"),
-          onClick: () => setEditorOpen((v) => !v),
-          active: editorOpen,
-          title: i18n.t("logView.nav.editorTitle"),
-        },
-      ];
-    }
-    if (features.terminal) {
-      acts = [
-        ...acts,
-        {
-          id: "terminal",
-          icon: TerminalIcon,
-          label: i18n.t("common.terminal"),
-          onClick: () => setTerminalOpen((v) => !v),
-          active: terminalOpen,
-          title: i18n.t("logView.nav.terminalTitle"),
-        },
-      ];
-    }
-    return acts;
-  })();
-  const chatBarActions = useTwinFade(
+  const navActions = useChatNavActions({
+    onOpenTasks: canTasks ? onOpenTasks : undefined,
+    inboxAction,
+    logs,
+    rest,
+    chatWhole,
+    copy,
+    runSlashCommand,
+    focusComposer: () => textareaRef.current?.focus({ preventScroll: true }),
+    showAvatar,
+    toggleAvatar,
+    features,
+    panels,
     sidebarOpen,
-    desktopAgentActions,
-    CHAT_BAR_TWINS,
-  );
-
-  // Mobile overflow menu - adds Editor and Terminal entries when their
-  // features are enabled. The flow mirrors desktop (full-screen overlay
-  // instead of a side panel - see the {isMobile && ... overlay blocks below).
-  const mobileAgentActions: NavAction[] = (() => {
-    let acts = baseAgentActions;
-    if (features.editor) {
-      acts = [
-        ...acts,
-        {
-          id: "editor",
-          icon: EditorIcon,
-          label: i18n.t(
-            editorOpen ? "panels.editor.close" : "logView.nav.editor",
-          ),
-          onClick: () => setEditorOpen((v) => !v),
-          active: editorOpen,
-        },
-      ];
-    }
-    if (features.terminal) {
-      acts = [
-        ...acts,
-        {
-          id: "terminal",
-          icon: TerminalIcon,
-          label: i18n.t(
-            terminalOpen ? "panels.terminal.close" : "common.terminal",
-          ),
-          onClick: () => setTerminalOpen((v) => !v),
-          active: terminalOpen,
-        },
-      ];
-    }
-    return acts;
-  })();
+  });
 
   function autoResize(el: HTMLTextAreaElement) {
     fitComposer(el, isMobile);
@@ -1234,7 +666,6 @@ export function LogView({
     // Nothing is said into a read of a past conversation.
     pushToTalk: !reading,
   });
-  const { voiceInput, recorded, listening, micShown, micNeedsHttps } = voice;
   // Opening a read stops the mic; its words stay on the draft.
   const voiceStopRef = useRef(voice.stop);
   useLayoutEffect(() => {
@@ -1522,7 +953,7 @@ export function LogView({
 
   return (
     <div
-      ref={shellRef}
+      ref={panels.shellRef}
       className="log-view-shell"
       style={{
         ...(isMobile
@@ -1547,356 +978,18 @@ export function LogView({
       }}
     >
       {!isMobile && (
-        <div
-          style={{
-            display: "flex",
-            alignItems: "stretch",
-            justifyContent: "space-between",
-            padding: "0 16px 0 0",
-            height: 48,
-            background: "var(--bg-surface)",
-            borderBottom: "1px solid var(--border-strong)",
-            flexShrink: 0,
-          }}
-        >
-          {onShowSidebar && (
-            <button
-              type="button"
-              data-show-sidebar=""
-              className="nav-action-fade-in"
-              onClick={onShowSidebar}
-              title={i18n.t("sidebar.show")}
-              aria-label={i18n.t("sidebar.show")}
-              style={{
-                position: "relative",
-                display: "flex",
-                alignItems: "center",
-                padding: "0 12px",
-                border: "none",
-                borderRight: "1px solid var(--border-medium)",
-                background: "var(--btn-surface)",
-                color: "var(--text-dim)",
-                cursor: "pointer",
-                flexShrink: 0,
-              }}
-            >
-              {SidebarIcon}
-              <SidebarUnreadDot />
-            </button>
-          )}
-          {!sidebarOpen && (
-            <button
-              data-log-back=""
-              onClick={onBack}
-              title={i18n.t("logView.backToTitle", {
-                target: backName.text,
-              })}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-                padding: "0 16px",
-                border: "none",
-                borderRight: "1px solid var(--border-medium)",
-                background: "var(--btn-surface)",
-                color: "var(--text-dim)",
-                fontSize: 13,
-                cursor: "pointer",
-                flexShrink: 0,
-              }}
-            >
-              <span aria-hidden="true">←</span>
-              <span {...(backName.noTranslate ? noTranslate() : {})}>
-                {backName.text}
-              </span>
-            </button>
-          )}
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 8,
-              fontSize: 13,
-              flex: 1,
-              minWidth: 0,
-              marginLeft: 12,
-            }}
-          >
-            <span style={{ flexShrink: 0 }}>
-              <StatusLight state={agent.state} size={8} />
-            </span>
-            <div
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                justifyContent: "center",
-                gap: 1,
-                flexShrink: 0,
-                minWidth: 0,
-              }}
-            >
-              <span
-                {...noTranslate()}
-                onClick={() => onEditAgent()}
-                style={{
-                  fontWeight: 600,
-                  color: "var(--text-primary)",
-                  cursor: "pointer",
-                  whiteSpace: "nowrap",
-                  lineHeight: 1.2,
-                }}
-                title={i18n.t("logView.editAgent")}
-              >
-                {agent.name}
-              </span>
-              <span
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 4,
-                  lineHeight: 1,
-                }}
-              >
-                <span
-                  {...noTranslate()}
-                  style={{
-                    fontFamily: "var(--font-ui)",
-                    color: "var(--text-ghost)",
-                    fontSize: 11,
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {familyDisplayLabel(
-                    agent.modelFamily,
-                    agent.claudeFamilyModels,
-                  )}
-                </span>
-                {agent.goneModel && (
-                  <GoneModelMark
-                    model={agent.goneModel}
-                    onClick={() => onEditAgent("engine")}
-                  />
-                )}
-                {/* The shared predicate keeps the engine cue consistent with
-                    the listing while preserving the Codex header rule. */}
-                {showEngineCue(
-                  agent.agentType,
-                  agent.modelFamily,
-                  "header",
-                ) && (
-                  <>
-                    <span style={{ color: "var(--text-ghost)" }}>&middot;</span>
-                    <span
-                      style={{
-                        fontFamily: "var(--font-ui)",
-                        fontSize: 10,
-                        fontWeight: 600,
-                        letterSpacing: 0.5,
-                        textTransform: "uppercase",
-                        color: "var(--accent-text)",
-                        whiteSpace: "nowrap",
-                      }}
-                      title={i18n.t("logView.backendTitle", {
-                        backend: agent.agentType,
-                      })}
-                    >
-                      {agent.agentType}
-                    </span>
-                  </>
-                )}
-              </span>
-            </div>
-            {STATE_LABEL_KEYS[agent.state] && (
-              <HeaderTimer
-                state={agent.state}
-                stateChangedAt={stateChangedAt.get(agent.id)}
-              />
-            )}
-            {agent.pendingPrompt && !interaction && (
-              <PendingPromptLabel kind={agent.pendingPrompt} />
-            )}
-            <HeaderBackgroundPill tasks={agent.backgroundTasks ?? []} />
-            {/* Topic (conversation summary) stacked over cwd. */}
-            <div
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                justifyContent: "center",
-                gap: 1,
-                minWidth: 0,
-                flexShrink: 1,
-              }}
-            >
-              <span
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 4,
-                  minWidth: 0,
-                  lineHeight: 1.2,
-                }}
-              >
-                {!editingTopic && (agent.topic || showTopicPlaceholder) && (
-                  <span
-                    {...noTranslate()}
-                    data-topic-text={agent.topic ? "label" : "placeholder"}
-                    onClick={() => {
-                      setEditingTopic(true);
-                      setTopicDraft(agent.topic ?? "");
-                      setTimeout(() => topicInputRef.current?.focus(), 0);
-                    }}
-                    style={{
-                      color: agent.topic
-                        ? "var(--text-secondary)"
-                        : "var(--text-ghost)",
-                      fontStyle: agent.topic ? undefined : "italic",
-                      fontSize: 13,
-                      cursor: "text",
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                      minWidth: 0,
-                    }}
-                    title={agent.topic ?? i18n.t("logView.editTopic")}
-                  >
-                    {agent.topic ??
-                      i18n.t(
-                        agent.topicState === "usage_limit"
-                          ? "logView.noTopicUsageLimit"
-                          : agent.topicState === "failed"
-                            ? "logView.noTopicFailed"
-                            : "logView.noTopic",
-                      )}
-                  </span>
-                )}
-                {!editingTopic && showTopicRefresh && (
-                  <button
-                    data-topic-refresh
-                    onClick={() => {
-                      apiFetch("DELETE", `/api/agents/${agent.id}/topic`).catch(
-                        () => {},
-                      );
-                    }}
-                    disabled={topicGenerating}
-                    // It spins while the topic is generated.
-                    {...ownDisabledLook}
-                    title={i18n.t("logView.regenerateTopic")}
-                    style={{
-                      background: secondaryFill,
-                      border: "none",
-                      borderRadius: 5,
-                      cursor: topicGenerating ? "default" : "pointer",
-                      color: "var(--text-secondary)",
-                      fontSize: 15,
-                      width: 20,
-                      height: 20,
-                      padding: 0,
-                      lineHeight: 1,
-                      display: "inline-flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      flexShrink: 0,
-                    }}
-                  >
-                    {/* The glyph spins, not its box. */}
-                    <span
-                      style={{
-                        display: "inline-block",
-                        animation: topicGenerating
-                          ? "topicSpin 1s linear infinite"
-                          : undefined,
-                      }}
-                    >
-                      ↻
-                    </span>
-                  </button>
-                )}
-                {editingTopic && (
-                  <input
-                    {...noTranslate()}
-                    ref={topicInputRef}
-                    value={topicDraft}
-                    onChange={(e) => setTopicDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        const trimmed = topicDraft.trim();
-                        if (trimmed !== (agent.topic ?? "")) {
-                          apiFetch("PUT", `/api/agents/${agent.id}/topic`, {
-                            topic: trimmed,
-                          } satisfies TopicReq).catch(() => {});
-                        }
-                        topicSavedRef.current = true;
-                        setEditingTopic(false);
-                      }
-                      if (e.key === "Escape") {
-                        topicSavedRef.current = true;
-                        setEditingTopic(false);
-                      }
-                    }}
-                    onBlur={() => {
-                      if (topicSavedRef.current) {
-                        topicSavedRef.current = false;
-                        setEditingTopic(false);
-                        return;
-                      }
-                      const trimmed = topicDraft.trim();
-                      if (trimmed !== (agent.topic ?? "")) {
-                        apiFetch("PUT", `/api/agents/${agent.id}/topic`, {
-                          topic: trimmed,
-                        } satisfies TopicReq).catch(() => {});
-                      }
-                      setEditingTopic(false);
-                    }}
-                    style={{
-                      background: "transparent",
-                      border: "1px solid var(--border-medium)",
-                      borderRadius: 4,
-                      color: "var(--text-muted)",
-                      fontSize: 12,
-                      padding: "1px 6px",
-                      outline: "none",
-                      width: 200,
-                    }}
-                  />
-                )}
-              </span>
-              <span
-                {...noTranslate()}
-                title={agent.cwd}
-                style={{
-                  fontFamily: "'JetBrains Mono',monospace",
-                  color: "var(--text-muted)",
-                  fontSize: 11,
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                  whiteSpace: "nowrap",
-                  minWidth: 0,
-                }}
-              >
-                {shortenCwd(agent.cwd)}
-              </span>
-            </div>
-          </div>
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              flexShrink: 0,
-              marginLeft: 12,
-              gap: "var(--log-header-controls-gap)",
-            }}
-          >
-            {showAgentSubscriptionUsageIndicator(agent.agentType) && (
-              <SubscriptionPill
-                usage={agent.subscriptionUsage}
-                signIn={agent.signIn}
-                auth={agent.auth}
-              />
-            )}
-            <ContextBattery usage={agent.contextUsage} />
-            <NavActions actions={chatBarActions} viewport="desktop" />
-          </div>
-        </div>
+        <DesktopChatHeader
+          agent={agent}
+          interaction={interaction}
+          stateChangedAt={stateChangedAt}
+          onEditAgent={onEditAgent}
+          onShowSidebar={onShowSidebar}
+          actions={navActions.desktop}
+          topic={topic}
+          sidebarOpen={sidebarOpen}
+          onBack={onBack}
+          backName={backName}
+        />
       )}
       <div
         style={{
@@ -1924,147 +1017,16 @@ export function LogView({
         >
           {/* Header */}
           {isMobile && (
-            <div
-              style={{
-                display: "flex",
-                flexDirection: "row",
-                alignItems: "stretch",
-                padding: "0 12px 0 0",
-                paddingTop: PHONE_TOP,
-                background: "var(--bg-surface)",
-                borderBottom: "1px solid var(--border-strong)",
-                flexShrink: 0,
-              }}
-            >
-              <button
-                onClick={sessionRead ? closeRead : onBack}
-                title={backTitle}
-                aria-label={backTitle}
-                style={{
-                  padding: "12px 14px",
-                  border: "none",
-                  borderRight: "1px solid var(--border-medium)",
-                  background: "var(--btn-surface)",
-                  color: "var(--text-dim)",
-                  fontSize: 20,
-                  cursor: "pointer",
-                  lineHeight: 1,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  flexShrink: 0,
-                }}
-              >
-                ←
-              </button>
-              {onShowSidebar && (
-                <button
-                  type="button"
-                  data-show-sidebar=""
-                  onClick={onShowSidebar}
-                  title={i18n.t("sidebar.show")}
-                  aria-label={i18n.t("sidebar.show")}
-                  style={{
-                    position: "relative",
-                    display: "flex",
-                    alignItems: "center",
-                    padding: "0 12px",
-                    border: "none",
-                    borderRight: "1px solid var(--border-medium)",
-                    background: "var(--btn-surface)",
-                    color: "var(--text-dim)",
-                    cursor: "pointer",
-                    flexShrink: 0,
-                  }}
-                >
-                  {SidebarIcon}
-                  <SidebarUnreadDot />
-                </button>
-              )}
-              <div
-                style={{
-                  display: "flex",
-                  flexDirection: "column",
-                  flex: 1,
-                  overflow: "hidden",
-                  padding: "8px 10px",
-                  gap: 2,
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <StatusLight state={agent.state} size={8} />
-                  <span
-                    {...noTranslate()}
-                    onClick={() => onEditAgent()}
-                    style={{
-                      fontWeight: 600,
-                      color: "var(--text-primary)",
-                      fontSize: 15,
-                      cursor: "pointer",
-                      flex: 1,
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {agent.name}
-                  </span>
-                  {agent.goneModel && (
-                    <GoneModelMark
-                      model={agent.goneModel}
-                      onClick={() => onEditAgent("engine")}
-                    />
-                  )}
-                  {STATE_LABEL_KEYS[agent.state] && (
-                    <HeaderTimer
-                      state={agent.state}
-                      stateChangedAt={stateChangedAt.get(agent.id)}
-                      phone
-                    />
-                  )}
-                  {agent.pendingPrompt && !interaction && (
-                    <PendingPromptLabel kind={agent.pendingPrompt} />
-                  )}
-                  <HeaderBackgroundPill
-                    tasks={agent.backgroundTasks ?? []}
-                    phone
-                  />
-                  {showAgentSubscriptionUsageIndicator(agent.agentType) && (
-                    <SubscriptionPill
-                      usage={agent.subscriptionUsage}
-                      signIn={agent.signIn}
-                      auth={agent.auth}
-                      isMobile
-                    />
-                  )}
-                  <ContextBattery usage={agent.contextUsage} isMobile />
-                  <NavActions actions={mobileAgentActions} viewport="mobile" />
-                </div>
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 6,
-                    paddingLeft: 16,
-                  }}
-                >
-                  <span
-                    {...noTranslate()}
-                    style={{
-                      fontFamily: "'JetBrains Mono',monospace",
-                      color: "var(--text-muted)",
-                      fontSize: 12,
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                      flex: 1,
-                    }}
-                  >
-                    {shortenCwd(agent.cwd)}
-                  </span>
-                </div>
-              </div>
-            </div>
+            <PhoneChatHeader
+              agent={agent}
+              interaction={interaction}
+              stateChangedAt={stateChangedAt}
+              onEditAgent={onEditAgent}
+              onShowSidebar={onShowSidebar}
+              actions={navActions.phone}
+              onBack={sessionRead ? closeRead : onBack}
+              backTitle={backTitle}
+            />
           )}
           {!sidebarOpen && (
             <BackRoomStrip
@@ -2142,73 +1104,12 @@ export function LogView({
                 </div>
               </div>
             )}
-            {/* Pinned user message - overlays the top band of the messages
-            when no user_message is visible below that band. Click scrolls the
-            conversation back to that message. It takes no layout space: in
-            the flow, showing it shrank the scroller, which could reveal the
-            message and hide it again in a loop. */}
             {pinnedMessage && (
-              <div
+              <PinnedMessageBar
+                message={pinnedMessage}
                 onClick={scrollToPinnedMessage}
-                title={pinnedMessage.content}
-                style={{
-                  position: "absolute",
-                  top: 0,
-                  left: 0,
-                  right: 0,
-                  height: PINNED_BAR_HEIGHT,
-                  boxSizing: "border-box",
-                  zIndex: 5,
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 8,
-                  padding: isMobile ? "0 12px" : "0 24px",
-                  // Opaque, since messages scroll under it.
-                  background:
-                    "linear-gradient(var(--bg-subtle), var(--bg-subtle)), var(--bg-base)",
-                  borderBottom: "1px solid var(--border)",
-                  cursor: "pointer",
-                  color: "var(--text-muted)",
-                  fontSize: 12,
-                }}
-              >
-                <span
-                  style={{
-                    color: "var(--text-ghost)",
-                    flexShrink: 0,
-                    fontWeight: 600,
-                  }}
-                >
-                  {i18n.t("logView.lastMessageFrom", {
-                    name: pinnedMessageSenderLabel(
-                      i18n,
-                      pinnedMessage.metadata,
-                      sessionContext?.username ?? getUsername(),
-                    ),
-                  })}
-                </span>
-                <span
-                  style={{
-                    flex: 1,
-                    whiteSpace: "nowrap",
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    minWidth: 0,
-                  }}
-                >
-                  {pinnedMessage.content}
-                </span>
-                <span
-                  style={{
-                    color: "var(--text-ghost)",
-                    flexShrink: 0,
-                    fontSize: 11,
-                    lineHeight: 1,
-                  }}
-                >
-                  ↑
-                </span>
-              </div>
+                isMobile={isMobile}
+              />
             )}
 
             {/* Messages */}
@@ -2316,63 +1217,15 @@ export function LogView({
                     stateChangedAt: stateChangedAt.get(agent.id),
                     onAbort: () => sendAbortDebounced(agent.id),
                   }}
-                  afterEntry={(entry) => {
-                    const isOwner =
-                      agent.userId !== null &&
-                      sessionContext?.userId === agent.userId;
-                    const providerLogin = entry.metadata?.providerLogin;
-                    const ownEngine =
-                      providerLogin === "codex" || providerLogin === "claude";
-                    // The OpenCode free usage limit notice, or a failed turn, on
-                    // an office free model: a row per engine to switch the agent
-                    // to, with no new conversation, which would stay on the same
-                    // free model.
-                    const providers: readonly ProviderAccountProvider[] =
-                      ownEngine
-                        ? [providerLogin]
-                        : (entry.metadata?.providerLogins ?? []);
-                    const canChangeOffice = sessionContext?.role === "owner";
-                    return (
-                      <>
-                        {entry.metadata?.pickModel === true && (
-                          <PickModelButton
-                            onClick={() => onEditAgent("engine")}
-                          />
-                        )}
-                        {providers.length > 0 &&
-                          (isOwner ? (
-                            // Sign-in controls: not in the chat's HTML file.
-                            <div data-chat-export="omit">
-                              {ownEngine ? (
-                                <ChatSignInCard
-                                  kind="ownEngine"
-                                  agentId={agent.id}
-                                  provider={providerLogin}
-                                  accounts={providerAccounts}
-                                  canChangeOffice={canChangeOffice}
-                                  onStartNewConversation={async () => {
-                                    await apiFetch(
-                                      "POST",
-                                      `/api/agents/${agent.id}/new-conversation`,
-                                    );
-                                  }}
-                                />
-                              ) : (
-                                <ChatSignInCard
-                                  kind="freeLimit"
-                                  agentId={agent.id}
-                                  providers={providers}
-                                  accounts={providerAccounts}
-                                  canChangeOffice={canChangeOffice}
-                                />
-                              )}
-                            </div>
-                          ) : (
-                            !ownEngine && <AskOfficeOwnerLine />
-                          ))}
-                      </>
-                    );
-                  }}
+                  afterEntry={(entry) => (
+                    <TurnFollowUps
+                      entry={entry}
+                      agent={agent}
+                      sessionContext={sessionContext}
+                      providerAccounts={providerAccounts}
+                      onEditAgent={onEditAgent}
+                    />
+                  )}
                 />
               </PreviousConversationContext.Provider>
             </div>
@@ -2488,88 +1341,13 @@ export function LogView({
                 }
               />
               <SessionSwapIndicator swapping={agent.sessionSwapping ?? false} />
-              {editError !== null && (
-                <div
-                  role="alert"
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 6,
-                    marginBottom: 8,
-                    padding: "6px 10px",
-                    borderRadius: 6,
-                    background: "var(--red-bg, rgba(192,57,43,0.12))",
-                    border: "1px solid var(--red, #c0392b)",
-                    color: "var(--red-text)",
-                    fontSize: isMobile ? 12 : 11,
-                    fontWeight: 600,
-                  }}
-                >
-                  <span>⚠</span>
-                  <span>
-                    {i18n.rich("logView.editFailedBanner", {
-                      error: sendFailureNode(editError),
-                    })}
-                  </span>
-                </div>
-              )}
-              {showSendError && (
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 6,
-                    marginBottom: 8,
-                    padding: "6px 10px",
-                    borderRadius: 6,
-                    background: "var(--red-bg, rgba(192,57,43,0.12))",
-                    border: "1px solid var(--red, #c0392b)",
-                    color: "var(--red-text)",
-                    fontSize: isMobile ? 12 : 11,
-                    fontWeight: 600,
-                  }}
-                >
-                  <span>⚠</span>
-                  <span>{i18n.t("logView.sendFailedBanner")}</span>
-                </div>
-              )}
-              {saveError && (
-                <div
-                  role="alert"
-                  data-outbox-save-failed
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 6,
-                    marginBottom: 8,
-                    padding: "6px 10px",
-                    borderRadius: 6,
-                    background: "var(--red-bg, rgba(192,57,43,0.12))",
-                    border: "1px solid var(--red, #c0392b)",
-                    color: "var(--red-text)",
-                    fontSize: isMobile ? 12 : 11,
-                    fontWeight: 600,
-                  }}
-                >
-                  <span>⚠</span>
-                  <span>{i18n.t("logView.outbox.saveFailed")}</span>
-                </div>
-              )}
-              {voiceInput === "openai" && (
-                <VoiceInputAlert dictation={recorded} isMobile={isMobile} />
-              )}
-              {voiceInput !== "openai" && voice.error && (
-                <div
-                  role="alert"
-                  style={{
-                    marginBottom: 8,
-                    color: "var(--red-text)",
-                    fontSize: isMobile ? 12 : 11,
-                  }}
-                >
-                  {voice.error}
-                </div>
-              )}
+              <ComposerNotices
+                editError={editError}
+                showSendError={showSendError}
+                saveError={saveError}
+                voice={voice}
+                isMobile={isMobile}
+              />
               <QueueChips
                 queue={chatVisibleQueue(agent.queue)}
                 agentId={agent.id}
@@ -2580,88 +1358,11 @@ export function LogView({
                 isMobile={isMobile}
                 onEdit={editFailedAttempt}
               />
-              {stagedAttachments.length > 0 && (
-                <div
-                  style={{
-                    display: "flex",
-                    flexWrap: "wrap",
-                    gap: 6,
-                    marginBottom: 8,
-                  }}
-                >
-                  {stagedAttachments.map((att) => (
-                    <div
-                      key={att.id}
-                      style={{
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: 6,
-                        padding: "4px 8px",
-                        borderRadius: 6,
-                        background: att.error
-                          ? "var(--red-bg)"
-                          : "var(--bg-hover)",
-                        border: `1px solid ${att.error ? "var(--red)" : "var(--border)"}`,
-                        fontSize: isMobile ? 13 : 11,
-                        fontFamily: "var(--font-ui)",
-                        color: att.error
-                          ? "var(--red-text)"
-                          : "var(--text-secondary)",
-                        maxWidth: "100%",
-                      }}
-                    >
-                      {att.mediaType.startsWith("image/")
-                        ? "🖼️"
-                        : att.mediaType === "application/pdf"
-                          ? "📄"
-                          : "📎"}
-                      <span
-                        style={{
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          whiteSpace: "nowrap",
-                          maxWidth: 150,
-                        }}
-                      >
-                        {att.originalName}
-                      </span>
-                      {att.uploading && (
-                        <span style={{ color: "var(--text-ghost)" }}>
-                          {i18n.t("logView.attachUploading")}
-                        </span>
-                      )}
-                      {att.error && (
-                        <span style={{ fontSize: isMobile ? 11 : 10 }}>
-                          {att.error.kind === "key"
-                            ? i18n.t(att.error.key)
-                            : att.error.kind === "status"
-                              ? i18n.t("logView.uploadFailed", {
-                                  status: att.error.status,
-                                })
-                              : att.error.text}
-                        </span>
-                      )}
-                      <button
-                        onClick={() => removeStaged(att.id)}
-                        style={{
-                          background: "none",
-                          border: "none",
-                          color: att.error
-                            ? "var(--red-text)"
-                            : "var(--text-ghost)",
-                          cursor: "pointer",
-                          padding: "0 2px",
-                          fontSize: 14,
-                          lineHeight: 1,
-                          flexShrink: 0,
-                        }}
-                      >
-                        ×
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
+              <StagedAttachments
+                attachments={stagedAttachments}
+                onRemove={removeStaged}
+                isMobile={isMobile}
+              />
               {(skillsOpen || showSlashMenu) && (
                 <SkillsPopover
                   skills={agentCmds?.skills ?? []}
@@ -2835,184 +1536,7 @@ export function LogView({
                     }}
                   />
                 </div>
-                {micShown ? (
-                  <button
-                    // Toggle: click to start dictation, click again to stop.
-                    onClick={voice.toggle}
-                    aria-busy={recorded.state === "transcribing" || undefined}
-                    style={{
-                      flexShrink: 0,
-                      // Pin to the row's bottom edge (viewport-stable) so the
-                      // button doesn't ride up as dictation fills the textarea.
-                      // marginTop -9 keeps the single-line position unchanged.
-                      alignSelf: "flex-end",
-                      width: 36,
-                      height: 36,
-                      marginTop: -9,
-                      touchAction: "none",
-                      borderRadius: 6,
-                      border: listening
-                        ? "1px solid var(--red)"
-                        : secondaryBorder,
-                      background: listening
-                        ? "rgba(255,50,50,0.15)"
-                        : secondaryFill,
-                      color: listening
-                        ? "var(--red-text)"
-                        : "var(--text-muted)",
-                      cursor:
-                        recorded.state === "transcribing"
-                          ? "progress"
-                          : "pointer",
-                      opacity: recorded.state === "transcribing" ? 0.6 : 1,
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      padding: 0,
-                      transition: "all 0.15s",
-                      animation: listening
-                        ? "mic-pulse 1.5s ease-in-out infinite"
-                        : "none",
-                      userSelect: "none",
-                      WebkitUserSelect: "none",
-                    }}
-                    title={i18n.t(
-                      recorded.state === "transcribing"
-                        ? "voice.mic.transcribing"
-                        : "logView.voice.talkHint",
-                    )}
-                  >
-                    <MicIcon />
-                  </button>
-                ) : micNeedsHttps ? (
-                  <div
-                    style={{
-                      position: "relative",
-                      flexShrink: 0,
-                      alignSelf: "flex-end",
-                    }}
-                  >
-                    <button
-                      onClick={() => setShowMicHint((v) => !v)}
-                      style={{
-                        width: 36,
-                        height: 36,
-                        marginTop: -9,
-                        borderRadius: 6,
-                        border: secondaryBorder,
-                        background: secondaryFill,
-                        color: "var(--text-muted)",
-                        cursor: "pointer",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        padding: 0,
-                        opacity: 0.4,
-                      }}
-                      title={i18n.t("logView.voice.httpsTitle")}
-                    >
-                      <MicIcon />
-                    </button>
-                    {showMicHint && (
-                      <div
-                        style={{
-                          position: "absolute",
-                          bottom: "calc(100% + 8px)",
-                          right: 0,
-                          width: 320,
-                          background: "var(--bg-surface)",
-                          border: "1px solid var(--border-medium)",
-                          borderRadius: 8,
-                          padding: "12px 14px",
-                          fontSize: 12,
-                          color: "var(--text-secondary)",
-                          boxShadow: "0 4px 16px rgba(0,0,0,0.4)",
-                          zIndex: 20,
-                          animation: "fadeIn 0.1s ease-out",
-                        }}
-                      >
-                        <div
-                          style={{
-                            fontWeight: 600,
-                            marginBottom: 8,
-                            color: "var(--text-primary)",
-                          }}
-                        >
-                          {i18n.t("logView.voice.httpsTitle")}
-                        </div>
-                        <div style={{ marginBottom: 8, lineHeight: 1.5 }}>
-                          {i18n.rich("logView.voice.httpsStep1", {
-                            console: (chunk) => (
-                              <span style={{ color: "var(--text-primary)" }}>
-                                {chunk}
-                              </span>
-                            ),
-                          })}
-                        </div>
-                        <code
-                          style={{
-                            display: "block",
-                            background: "var(--bg-base)",
-                            border: "1px solid var(--border)",
-                            borderRadius: 4,
-                            padding: "8px 10px",
-                            fontSize: 11,
-                            fontFamily: "'JetBrains Mono',monospace",
-                            color: "var(--text-secondary)",
-                            whiteSpace: "pre-wrap",
-                            wordBreak: "break-all",
-                            lineHeight: 1.6,
-                          }}
-                        >
-                          {`sudo tailscale set --operator=$USER\ntailscale serve --bg http://localhost:${window.location.port || "4000"}`}
-                        </code>
-                        <div
-                          style={{
-                            marginTop: 8,
-                            lineHeight: 1.5,
-                            color: "var(--text-muted)",
-                          }}
-                        >
-                          {/* The example URL is code and carries angle
-                            brackets, so it is passed in rather than written
-                            into the catalog (ruling 19). */}
-                          {i18n.rich("logView.voice.httpsStep2", {
-                            example: "https://my-mac-mini.<tailnet>.ts.net",
-                            url: (chunk) => (
-                              <code
-                                style={{
-                                  background: "var(--bg-base)",
-                                  padding: "1px 5px",
-                                  borderRadius: 3,
-                                  fontFamily: "'JetBrains Mono',monospace",
-                                  fontSize: 11,
-                                }}
-                              >
-                                {chunk}
-                              </code>
-                            ),
-                          })}
-                        </div>
-                        <button
-                          onClick={() => setShowMicHint(false)}
-                          style={{
-                            position: "absolute",
-                            top: 8,
-                            right: 10,
-                            background: "none",
-                            border: "none",
-                            color: "var(--text-ghost)",
-                            cursor: "pointer",
-                            fontSize: 14,
-                            padding: 0,
-                          }}
-                        >
-                          &times;
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ) : null}
+                <ComposerMic voice={voice} />
                 {isMobile &&
                   (isBusy &&
                   chatVisibleQueue(agent.queue).length === 0 &&
@@ -3093,134 +1617,21 @@ export function LogView({
             </div>
           </div>
         </div>
-        {features.terminal && !isMobile && terminalOpen && (
-          <div
-            ref={terminalContainerRef}
-            data-side-panel=""
-            style={{
-              width: terminalWidth,
-              flexShrink: 0,
-              position: "relative",
-            }}
-          >
-            <PanelResizer
-              panelRef={terminalContainerRef}
-              min={PANEL_MIN.terminal}
-              getMax={getTerminalMax}
-              onCommit={commitTerminalWidth}
-            />
-            <TerminalPanel
-              agentId={agent.id}
-              onClose={() => setTerminalOpen(false)}
-              autoFocus={terminalAutoFocus && !terminalQuiet}
-              quiet={terminalQuiet}
-              onSendToChat={handleTerminalSendToChat}
-              pendingCommand={pendingTerminalCommand}
-              onCommandHandled={handleTerminalCommandHandled}
-            />
-          </div>
-        )}
-        {features.editor && !isMobile && editorOpen && (
-          <div
-            ref={editorContainerRef}
-            data-side-panel=""
-            style={{ width: editorWidth, flexShrink: 0, position: "relative" }}
-          >
-            <PanelResizer
-              panelRef={editorContainerRef}
-              min={PANEL_MIN.editor}
-              getMax={getEditorMax}
-              onCommit={commitEditorWidth}
-            />
-            <EditorPanel
-              agentId={agent.id}
-              initialPath={editorInitialPath}
-              onClose={() => setEditorOpen(false)}
-              onPathOpened={handleEditorPathOpened}
-              onCite={insertBlockIntoDraft}
-            />
-          </div>
-        )}
+        <DesktopSidePanels
+          agentId={agent.id}
+          features={features}
+          panels={panels}
+          onSendToChat={handleTerminalSendToChat}
+          onCite={insertBlockIntoDraft}
+        />
       </div>
-      {/* Mobile side panel: full-screen overlay above the chat column. The
-        outer LogView is position:fixed and fills the visible area on
-        mobile, so this absolute child inherits it via height: 100% - when
-        the soft keyboard opens the shell shrinks and we shrink with it.
-        paddingTop honors the safe-area inset so the panel header
-        clears the camera notch / Dynamic Island on iOS. */}
-      {isMobile && features.terminal && terminalOpen && (
-        <div
-          data-side-panel=""
-          style={{
-            position: "absolute",
-            top: 0,
-            left: 0,
-            right: 0,
-            height: "100%",
-            paddingTop: PHONE_TOP,
-            boxSizing: "border-box",
-            background: "var(--bg-base)",
-            zIndex: 30,
-            display: "flex",
-            flexDirection: "column",
-          }}
-        >
-          <TerminalPanel
-            agentId={agent.id}
-            onClose={() => setTerminalOpen(false)}
-            autoFocus={terminalAutoFocus && !terminalQuiet}
-            quiet={terminalQuiet}
-            mobile
-            pendingCommand={pendingTerminalCommand}
-            onCommandHandled={handleTerminalCommandHandled}
-            // On mobile the terminal is a full-screen overlay covering the
-            // composer, so also close it - otherwise the insert would be
-            // invisible and the tap would appear to do nothing.
-            onSendToChat={(text) => {
-              handleTerminalSendToChat(text);
-              setTerminalOpen(false);
-            }}
-          />
-        </div>
-      )}
-      {isMobile && features.editor && editorOpen && (
-        <div
-          data-side-panel=""
-          style={{
-            position: "absolute",
-            top: 0,
-            left: 0,
-            right: 0,
-            height: "100%",
-            // Symmetric notch + home-indicator insets so the editor chrome
-            // never sits under the camera island or the home bar. The editor
-            // has no soft-key bar (CodeMirror 6 handles touch input natively),
-            // so we don't need the keyboard-aware bottom-pad gymnastics that
-            // TerminalPanel does.
-            paddingTop: PHONE_TOP,
-            paddingBottom: "env(safe-area-inset-bottom, 0px)",
-            boxSizing: "border-box",
-            background: "var(--bg-base)",
-            zIndex: 30,
-            display: "flex",
-            flexDirection: "column",
-          }}
-        >
-          <EditorPanel
-            agentId={agent.id}
-            initialPath={editorInitialPath}
-            onClose={() => setEditorOpen(false)}
-            onPathOpened={handleEditorPathOpened}
-            // Full-screen overlay over the composer: close it, as the
-            // terminal does, so the inserted cite is visible.
-            onCite={(block) => {
-              insertBlockIntoDraft(block);
-              setEditorOpen(false);
-            }}
-            mobile
-          />
-        </div>
-      )}
+      <PhoneSidePanels
+        agentId={agent.id}
+        features={features}
+        panels={panels}
+        onSendToChat={handleTerminalSendToChat}
+        onCite={insertBlockIntoDraft}
+      />
       {cite && scrollRef.current && (
         <CiteSelectionButton
           cite={cite}

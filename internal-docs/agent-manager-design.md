@@ -23,7 +23,7 @@ The code reads the manager for these behaviors:
   `CODEX_HOME` (`server/env-loader.ts`; `server/provider-homes.ts`).
 - **Provider-account guidance.** Sign-in checks and sign-in-required cards read
   the manager's provider accounts. The provider card is shown only to the
-  manager (`ui/log-view/LogView.tsx`).
+  manager (`ui/log-view/turn-follow-ups.tsx`).
 - **Agent bearer identity and authority.** The token stores the manager
   `userId`; a privileged token gets the privileged capability set
   (`server/identity/tokens.ts`). Room guards resolve an agent's access through
