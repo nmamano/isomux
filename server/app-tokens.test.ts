@@ -294,7 +294,7 @@ describe("app-tokens: boot reconciliation", () => {
   });
 
   it("rotates a plaintext the store has no hash for", () => {
-    // The hash-without-file half is routes-apps-rest's same-box restore test.
+    // The hash-without-file half is routes-apps-tokens' same-box restore test.
     const s = store();
     expect(s.names()).toEqual([]);
     const f = files({ tokens: new Map([["hello", "orphan-plaintext"]]) });

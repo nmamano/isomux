@@ -1,7 +1,7 @@
 // Task e871e36f: the new-agent dialog starts in the room's working folder, or
 // in "~" where the room has none, from both ways in (an empty desk and the
 // back room's new agent button), and a folder changed live reaches the next
-// dialog. The server default for an API spawn: routes-agents-rest.test.ts.
+// dialog. The server default for an API spawn: routes-agents-spawn.test.ts.
 
 import { afterAll, expect, it } from "bun:test";
 import { setUpDomTestFile } from "./test-support/dom.ts";

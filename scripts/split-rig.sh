@@ -390,7 +390,10 @@ for await (const chunk of Bun.stdin.stream()) {
       const response =
         msg.request?.subtype === "initialize"
           ? { commands: [], agents: [], output_style: "default", available_output_styles: ["default"], models: [], account: {}, pid: process.pid }
-          : {};
+          : msg.request?.subtype === "get_context_usage"
+            ? // Far from the automatic handoff, which an empty answer starts.
+              { categories: [], totalTokens: 2, maxTokens: 200000, rawMaxTokens: 200000, percentage: 0, gridRows: [], model: "claude-rig-stub", memoryFiles: [], mcpTools: [], agents: [] }
+            : {};
       out({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response } });
     } else if (msg.type === "user") answer(msg.message?.content);
   }

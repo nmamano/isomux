@@ -340,7 +340,7 @@ describe("rooms.getSettings REST", () => {
 
 // The folder new agents in a room start in (task e871e36f). A set value is an
 // absolute or "~"-rooted path to an existing directory, stored as typed after a
-// trim; "" and null clear it. The spawn side: routes-agents-rest.test.ts.
+// trim; "" and null clear it. The spawn side: routes-agents-spawn.test.ts.
 describe("rooms.rename REST: the working folder", () => {
   const folderOf = async (srv: TestServer, rawSessionId: string, id: string) =>
     (

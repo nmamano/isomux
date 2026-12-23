@@ -2134,7 +2134,7 @@ export function createAgentManager(deps: ManagerDeps) {
     // start propagating and this branch half-applies - the new name lands, the
     // engine does not - and then it needs the snapshot/revert treatment the
     // normal path gets. Pinned by "a failing session-topic write does NOT
-    // strand an engine switch half-applied" (routes-agents-rest.test.ts).
+    // strand an engine switch half-applied" (routes-agents-update.test.ts).
     if (
       (changes.agentType === "claude" ||
         changes.agentType === "codex" ||

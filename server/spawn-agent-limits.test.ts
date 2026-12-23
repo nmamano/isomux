@@ -1,8 +1,8 @@
 // The spawn rate window (task 471410a2): a sliding window per spawn tree, with
 // a slot taken at the check and given back by its own handle. The route
 // contract (429 spawn_limit, retryAfterSec, a refused spawn spends nothing)
-// is in test-support/routes-agents-rest.test.ts; this file holds what the
-// route cannot show cheaply: the exact wait, and the handle's release.
+// is in test-support/routes-agents-spawn-ordinary.test.ts; this file holds what
+// the route cannot show cheaply: the exact wait, and the handle's release.
 //
 // Pure: an injected clock, no server.
 

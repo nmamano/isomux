@@ -2059,7 +2059,7 @@ describe("routes/tasks REST: the assignee's agent id", () => {
     await claim(t.id, "Worker");
     // A session-bearing Claude agent moves its .jsonl on a cwd change and
     // resumes in the new folder; that resume is refused, so the edit fails
-    // and rolls back (the fault seam of routes-agents-rest.test.ts, "failed
+    // and rolls back (the fault seam of routes-agents-update.test.ts, "failed
     // cwd+instructions edit rolls back ...").
     const enq = srv.agentManager.enqueueMessage(worker.id, {
       sender: { kind: "user", username: "tester" },

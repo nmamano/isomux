@@ -2,8 +2,8 @@
 // its models list ask spawn.limit through the routes, in the order of the
 // design ("reach", then "mode", then "folder"), and each of the three sites
 // answers a failure of the policy core with 500 and spawns nothing. The
-// answers themselves are the matrices of routes-agents-rest.test.ts and
-// routes-backends-rest.test.ts; the grids are server/policy/spawns.test.ts.
+// answers themselves are the matrices of routes-agents-spawn-ordinary.test.ts
+// and routes-backends-rest.test.ts; the grids are server/policy/spawns.test.ts.
 
 import {
   afterAll,

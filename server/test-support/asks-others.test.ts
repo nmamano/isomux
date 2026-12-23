@@ -3,7 +3,7 @@
 // others_ask_* events keep them live, and the owner answers them on the
 // addressee's routes, as themself (task d555a32e). A member who is not an
 // owner still gets 404 there ("is only for the member it names" in
-// asks.test.ts). FakeBackend only, on the real server.
+// asks-answer.test.ts). FakeBackend only, on the real server.
 
 import { describe, it, expect, afterEach } from "bun:test";
 import { writeFileSync } from "fs";
