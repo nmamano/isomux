@@ -24,7 +24,7 @@
 // one Save.
 
 import type { AgentSettingsSection } from "./components/EditAgentDialog.tsx";
-import type { AgentFormSnapshot } from "./components/EditAgentDialog.tsx";
+import type { AgentFormSnapshot } from "./agent-form.ts";
 
 export type MemberPart =
   | "general"

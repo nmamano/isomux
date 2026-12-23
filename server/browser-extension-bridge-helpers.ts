@@ -1,4 +1,4 @@
-// Pure helpers of the extension bridge (browser-extension-bridge.ts).
+// Pure helpers of the extension bridge: its connection, grant and goto files.
 import {
   BROWSER_DETACH_CAUSES,
   type Fields,

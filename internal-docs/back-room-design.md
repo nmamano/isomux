@@ -148,7 +148,7 @@ Approved by the Lead, 2026-10-15.
   agent is not in.
 - No room shows an agent count: the room tab (RoomTabBar.tsx:598), the
   tucked-room list (TuckedRoomsChip.tsx:282) and the "Move to room" buttons
-  (EditAgentDialog.tsx:1426). The tucked-rooms chip keeps its count of
+  (MoveToRoom.tsx). The tucked-rooms chip keeps its count of
   rooms.
 - The office header counts what the screen draws: front agents on the front,
   back agents on the back screen.

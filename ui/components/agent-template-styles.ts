@@ -1,6 +1,5 @@
-// The styles of the spawn dialog's template picker: the cards, the desktop
-// popover and the phone sheet. Moved out of EditAgentDialog.tsx to keep it
-// under the line limit.
+// The styles of the spawn dialog's template picker (TemplatePicker.tsx): the
+// cards, the desktop popover and the phone sheet.
 
 import type React from "react";
 import type { AgentTemplate } from "../agent-templates.ts";

@@ -16,10 +16,7 @@ import {
   MODEL_FAMILIES,
   effortLevelsFor,
 } from "../shared/types.ts";
-import {
-  agentFormDirty,
-  type AgentFormSnapshot,
-} from "./components/EditAgentDialog.tsx";
+import { agentFormDirty, type AgentFormSnapshot } from "./agent-form.ts";
 import {
   AGENT_TEMPLATES,
   FIRST_TURN_CLAUSE,

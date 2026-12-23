@@ -3,18 +3,18 @@
 // who retyped a name and clicked the backdrop should get the same prompt as
 // someone who rewrote the agent's memory. Also the pure rules the dialog seeds
 // its permission and template values with. The dialog's rendered behavior is
-// in the EditAgentDialog.*.dom.test.tsx files.
+// in the components/EditAgentDialog.*.dom.test.tsx files.
 import { describe, it, expect } from "bun:test";
 import {
   agentFormDirty,
   initialPermissionModeFor,
   templateValuesAfterEngineSwitch,
   type AgentFormSnapshot,
-} from "./EditAgentDialog.tsx";
-import { AGENT_TEMPLATES } from "../agent-templates.ts";
-import { RECEPTIONIST_PROFILE_KEY } from "../../shared/receptionist-profile.ts";
-import { MODEL_FAMILIES } from "../../shared/types.ts";
-import type { AgentInfo, BackendModelWire } from "../../shared/types.ts";
+} from "./agent-form.ts";
+import { AGENT_TEMPLATES } from "./agent-templates.ts";
+import { RECEPTIONIST_PROFILE_KEY } from "../shared/receptionist-profile.ts";
+import { MODEL_FAMILIES } from "../shared/types.ts";
+import type { AgentInfo, BackendModelWire } from "../shared/types.ts";
 
 const BASE: AgentFormSnapshot = {
   name: "Dwight",
