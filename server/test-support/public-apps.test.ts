@@ -45,6 +45,7 @@ import {
 import { mintApiToken } from "../api-tokens.ts";
 import { appRegistrationKey } from "../app-lifecycle.ts";
 import { appRegistry } from "../app-registry.ts";
+import { forgetMemberOsUser, recordMemberOsUser } from "../member-os-users.ts";
 import {
   STRANGER_REQUESTS_PER_SECOND,
   _testResetStrangerLimits,
@@ -394,6 +395,44 @@ describe("the routes", () => {
       ...owner,
     });
     expect(missing.status).toBe(404);
+  });
+
+  // Task 33527ee8: the Apps page reads it before it shows the warning.
+  it("an office owner sees which apps have an owner with their own OS user, and a viewer does not", async () => {
+    const o = await office();
+    const morgan = getUserByName("Morgan")!.id;
+    const add = (name: string, userId: string | null) =>
+      appRegistry.register({
+        name,
+        command: "bun run serve.ts",
+        cwd: o.srv.workDir,
+        userId,
+        username: null,
+        createdBy: "x",
+      });
+    add("theirs", getUserByName(o.member.username)!.id);
+    add("nobodys", null);
+    const owner = (await secondOwner()).rawSessionId;
+    const rows = async (rawSessionId: string) =>
+      Object.fromEntries(
+        (
+          (await api(o.srv, "/api/apps", { rawSessionId }))
+            .body as AppListWire[]
+        ).map((row) => [
+          row.name,
+          "ownerHasOsUser" in row ? row.ownerHasOsUser : "absent",
+        ]),
+      );
+    const none = { [APP]: "absent", theirs: "absent", nobodys: "absent" };
+    expect(await rows(owner)).toEqual(none);
+    recordMemberOsUser(morgan, { name: "morgan-os", uid: 4242 });
+    try {
+      expect(await rows(owner)).toEqual({ ...none, [APP]: true });
+      expect((await rows(o.member.rawSessionId))[APP]).toBe("absent");
+    } finally {
+      forgetMemberOsUser(morgan);
+    }
+    expect(await rows(owner)).toEqual(none);
   });
 
   it("no other route sets it", async () => {

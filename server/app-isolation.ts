@@ -106,7 +106,7 @@ export function isolationPrecheck(
   if (host.inContainer)
     return "this office runs in a container, where an app cannot have a sandbox of its own";
   if (host.ownerHasOsUser(app.userId))
-    return "the app's owner has their own OS user on this server, and their apps cannot run in a sandbox yet";
+    return "the app's owner has their own OS user on this server, so the app cannot be public";
   for (const name of SANDBOX_PROGRAMS)
     if (host.program(name) === null) {
       const needed = PACKAGES[name];

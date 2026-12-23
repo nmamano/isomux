@@ -194,6 +194,28 @@ it("shows the whole warning first, then moves the app once and shows it public",
   view.unmount();
 });
 
+// Task 33527ee8: such an app cannot be public, so there is nothing to confirm.
+it("says at once that the app of an owner with their own OS user stays private, and sends nothing", async () => {
+  list = [app("theirs", { ownerHasOsUser: true }), app("habits")];
+  const { view, choose, dialog } = await mount();
+  const parts = () =>
+    ["stays-private", "public-warning", "public-confirm"].filter((part) =>
+      dialog()!.querySelector(`[data-app-${part}]`),
+    );
+  await choose("theirs", "publish");
+  expect(dialog()!.textContent).toContain("theirs");
+  expect(parts()).toEqual(["stays-private"]);
+  const buttons = dialog()!.querySelectorAll("button");
+  expect(buttons).toHaveLength(1);
+  await act(async () => fireEvent.click(buttons[0]!));
+  expect(dialog()).toBeNull();
+  expect(calls).toEqual([]);
+  // The next app is judged on its own.
+  await choose("habits", "publish");
+  expect(parts()).toEqual(["public-warning", "public-confirm"]);
+  view.unmount();
+});
+
 it("keeps the dialog and the reason when the sandbox refuses the app", async () => {
   list = [app("habits")];
   const reason = "fixture: slirp4netns is not installed";

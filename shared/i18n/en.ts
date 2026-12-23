@@ -3989,6 +3989,9 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "apps.actionFailed.copyPublicLink": "Could not copy the link.",
   "apps.public.mark": "Public",
   "apps.public.title": "Make {name} public?",
+  "apps.public.staysPrivate.title": "{name} stays private",
+  "apps.public.staysPrivate.body":
+    "The app's owner has their own OS user, so the app cannot be public.",
   "apps.public.anyone": "Anyone on the internet can use it without signing in.",
   "apps.public.warning":
     "Do NOT turn this on unless you have checked the security of all its code. You do this at your own risk. One mistake in the code can let a stranger:",

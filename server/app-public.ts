@@ -7,6 +7,7 @@
 
 import { isIsolated, type SetIsolatedResult } from "./app-isolation.ts";
 import { AppRegistryError, type AppRegistry } from "./app-registry.ts";
+import { hasMemberOsUser } from "./member-os-users.ts";
 import { errMessage } from "../shared/errors.ts";
 import type { AppErrorCode } from "../shared/contract-shapes.ts";
 import type { AppRecord } from "../shared/types.ts";
@@ -232,6 +233,7 @@ export function shownRecord(record: AppRecord): Omit<
 > & {
   public?: true;
   sandboxed?: true;
+  ownerHasOsUser?: true;
 } {
   const {
     shouldRun: _intent,
@@ -243,5 +245,8 @@ export function shownRecord(record: AppRecord): Omit<
     ...shown,
     ...(record.public === true ? { public: true as const } : {}),
     ...(isIsolated(record) ? { sandboxed: true as const } : {}),
+    ...(hasMemberOsUser(record.userId)
+      ? { ownerHasOsUser: true as const }
+      : {}),
   };
 }

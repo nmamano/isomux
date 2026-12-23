@@ -4125,6 +4125,9 @@ Cosas que puedes hacer por él:
   "apps.actionFailed.copyPublicLink": "No se pudo copiar el enlace.",
   "apps.public.mark": "Pública",
   "apps.public.title": "¿Hacer pública {name}?",
+  "apps.public.staysPrivate.title": "{name} sigue siendo privada",
+  "apps.public.staysPrivate.body":
+    "El propietario de la app tiene su propio usuario del sistema, así que la app no puede ser pública.",
   "apps.public.anyone":
     "Cualquier persona de internet podrá usarla sin iniciar sesión.",
   "apps.public.warning":

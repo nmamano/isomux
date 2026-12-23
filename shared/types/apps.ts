@@ -133,6 +133,9 @@ export interface AppWire extends AppRecord {
   // The app runs in its sandbox. With no `public`: a private app that could
   // not leave it, and unpublish tries again.
   sandboxed?: true;
+  // The app's owner has their own OS user, so the app cannot be public. Derived
+  // at read time, never stored.
+  ownerHasOsUser?: true;
   // The app's address for members: an office path that shows the app with its
   // shared chat. Absent without an app domain or for reserved names.
   shortUrl?: string;

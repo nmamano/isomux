@@ -3697,6 +3697,9 @@ export const zh: Catalog = {
   "apps.actionFailed.copyPublicLink": "无法复制链接。",
   "apps.public.mark": "公开",
   "apps.public.title": "要公开 {name} 吗？",
+  "apps.public.staysPrivate.title": "{name} 保持私有",
+  "apps.public.staysPrivate.body":
+    "应用的所有者有自己的系统用户，因此该应用不能公开。",
   "apps.public.anyone": "互联网上的任何人都可以使用它，无需登录。",
   "apps.public.warning":
     "除非您已检查其全部代码的安全性，否则请勿开启。风险由您自行承担。代码中的一个错误就可能让陌生人：",

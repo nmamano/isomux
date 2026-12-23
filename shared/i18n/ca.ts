@@ -4123,6 +4123,9 @@ Coses que pots fer per ell:
   "apps.actionFailed.copyPublicLink": "No s'ha pogut copiar l'enllaç.",
   "apps.public.mark": "Pública",
   "apps.public.title": "Vols fer pública {name}?",
+  "apps.public.staysPrivate.title": "{name} continua privada",
+  "apps.public.staysPrivate.body":
+    "El propietari de l'app té el seu propi usuari del sistema, així que l'app no pot ser pública.",
   "apps.public.anyone":
     "Qualsevol persona d'internet la podrà fer servir sense iniciar sessió.",
   "apps.public.warning":

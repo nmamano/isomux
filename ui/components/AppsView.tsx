@@ -1119,6 +1119,8 @@ export function AppsView({
   // The move takes many seconds; the dialog stays until the answer.
   const publishing =
     confirmPublic !== null && busy === `${confirmPublic.name}:publish`;
+  // Such an app cannot be public: the dialog says so and offers no switch.
+  const staysPrivate = confirmPublic?.ownerHasOsUser === true;
   useEffect(() => {
     function handleKey(e: KeyboardEvent) {
       if (e.key !== "Escape") return;
@@ -1877,11 +1879,20 @@ export function AppsView({
               id="app-public-title"
               style={{ fontSize: 15, fontWeight: 700 }}
             >
-              {rich("apps.public.title", {
-                name: <Data>{confirmPublic.name}</Data>,
-              })}
+              {rich(
+                staysPrivate
+                  ? "apps.public.staysPrivate.title"
+                  : "apps.public.title",
+                { name: <Data>{confirmPublic.name}</Data> },
+              )}
             </div>
-            <AppPublicWarning />
+            {staysPrivate ? (
+              <div data-app-stays-private="" style={{ marginTop: 6 }}>
+                {t("apps.public.staysPrivate.body")}
+              </div>
+            ) : (
+              <AppPublicWarning />
+            )}
             {publicError && (
               <div
                 role="alert"
@@ -1913,17 +1924,19 @@ export function AppsView({
                 onClick={() => setConfirmPublic(null)}
                 style={{ ...filledSecondaryBtn, fontFamily: "inherit" }}
               >
-                {t("common.cancel")}
+                {t(staysPrivate ? "common.close" : "common.cancel")}
               </button>
-              <button
-                type="button"
-                data-app-public-confirm=""
-                disabled={busy !== null}
-                onClick={() => void doPublish(confirmPublic)}
-                style={{ ...filledDangerBtn, fontFamily: "inherit" }}
-              >
-                {t("apps.public.confirm")}
-              </button>
+              {!staysPrivate && (
+                <button
+                  type="button"
+                  data-app-public-confirm=""
+                  disabled={busy !== null}
+                  onClick={() => void doPublish(confirmPublic)}
+                  style={{ ...filledDangerBtn, fontFamily: "inherit" }}
+                >
+                  {t("apps.public.confirm")}
+                </button>
+              )}
             </div>
           </div>
         </div>

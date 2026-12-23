@@ -352,7 +352,7 @@ The network's owner is asked of the kernel (`NS_GET_USERNS`): bubblewrap makes t
 
 **Fail closed.** Any stored `isolated` value but absent and `false` counts. No supervisor writes a plain unit for an isolated app, or starts one; `reconcileAppIsolation` runs first at boot. The order of a switch is in `setAppIsolated`. The token is revoked, and `appIdentityFromToken` refuses one that is left.
 
-**Refused:** a container office, an owner with their own OS user, a missing program, bubblewrap before 0.8, a folder that is not strictly below home or that holds another app's or agent's folder, and a server where the live probe (`run.ts --probe`) gets through.
+**Refused:** a container office, an app whose owner has their own OS user (`ownerHasOsUser` on the wire; the Apps page says it before the warning), a missing program, bubblewrap before 0.8, a folder that is not strictly below home or that holds another app's or agent's folder, and a server where the live probe (`run.ts --probe`) gets through.
 
 **What an isolated app cannot do:** write to its own folder, message its agent, page or open asks, reach a private network or another app's port, use programs from the home folder (nvm's node) or packages from a parent folder, read `.git`, open a terminal device, or run a browser's own sandbox.
 

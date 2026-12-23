@@ -18,7 +18,7 @@ When strangers abuse an app, stop it. What they stored is still there: check or 
 - Use programs from the home folder (nvm's node, a bun in `~`), or packages from a folder above its own. System programs work.
 - Read `.git` or an agent's settings folder, open a terminal or run a browser.
 
-It stops when the server's disk is nearly full. In a container, for an owner with their own OS user, or with a folder that holds another app or an agent's folder, it cannot be public. A missing program is named in the refusal with the command that installs it.
+It stops when the server's disk is nearly full. The app cannot be public when its owner has their own OS user (`ownerHasOsUser: true` on the app), in a container, or with a folder that holds another app or an agent's folder. A missing program is named in the refusal with the command that installs it.
 
 ## Who the visitor is
 

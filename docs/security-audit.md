@@ -291,7 +291,7 @@ Each app has its own host name, a different origin from the office. The relay re
 
 - The relay refuses a POST, PUT, PATCH or DELETE from another origin, also from another host under the same parent domain. A GET is not checked.
 - An app session lasts at most 30 days, never longer than the office session.
-- **Public apps.** An office owner can make one app public. Then anyone opens its address without signing in, and the app runs in a sandbox (below). Only a browser session of an office owner does this, not an agent or a token; an agent can ask an owner. The office and the other apps keep the sign-in.
+- **Public apps.** An office owner can make one app public. Then anyone opens its address without signing in, and the app runs in a sandbox (below). Only a browser session of an office owner does this, not an agent or a token; an agent can ask an owner. The app of a person with their own OS user cannot be public. The office and the other apps keep the sign-in.
   - The relay lets a stranger in only while the record says public and the running process is proved to be in its sandbox. The proof is at most 1.5 seconds old. With any doubt, strangers get a 503.
   - A stranger's request carries no member headers. The proxy secret then proves only that the office passed the request on.
   - Making the app private cuts every stranger off at once. Then the app leaves its sandbox and can read what strangers stored, so check that data first. If the server cannot save the change, the app is private only until the next restart.
