@@ -2,7 +2,7 @@
 // to the server path the agent names. This file owns the request contract
 // (parse) and the server file write on an office host; the runner host is in
 // test-support/member-host-files.test.ts, the session flow in
-// browser-extension-session.test.ts, the browser side in
+// browser-extension-session-files.test.ts, the browser side in
 // browser-extension-download.live.test.ts.
 import { test, expect } from "bun:test";
 import {

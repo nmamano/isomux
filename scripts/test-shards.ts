@@ -129,7 +129,9 @@ export const SHARED_PROCESS_ENV = "ISOMUX_TEST_SHARED_PROCESS";
  * behind it.
  */
 export const SHARED_EXCLUDED: Record<string, string> = {
-  "server/browser-extension-session.test.ts": "slow: 14 s (2026-12-22)",
+  "server/browser-extension-session-navigation.test.ts":
+    "slow: 6 s (2026-12-22)",
+  "server/browser-extension-session-timeouts.test.ts": "slow: 5 s (2026-12-22)",
   "server/container-app-supervisor.test.ts": "slow: 20 s (2026-12-22)",
   "server/office-move-in.test.ts": "slow: 7 s (2026-12-22)",
   "server/backends/codex/client-stop.test.ts": "slow: 5 s (2026-12-22)",

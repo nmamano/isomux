@@ -426,7 +426,7 @@ printf '\\0\\0\\0\\0IEND\\256B\\140\\202' >> "$out"
 
 describe("routes/agent-affordances REST: browser (task 9b174a6a)", () => {
   // The route, its gate, and its validation. These stop before a real Chrome;
-  // browser-actions.test.ts and browser-extension-session.test.ts cover the
+  // browser-actions.test.ts and browser-extension-session*.test.ts cover the
   // action engine.
 
   it("rejects a missing or unknown action -> 400", async () => {

@@ -24,7 +24,7 @@ import {
 
 // Task 5a6b5acb. The real-Chrome cases (the field list, a shown field, the
 // session's refusals) are in browser-frames.live.test.ts and
-// browser-extension-interactions.live.test.ts.
+// browser-extension-fill.live.test.ts.
 
 test("a press that can copy, cut or paste is refused while a password shows; plain keys are not", () => {
   const refused = [
