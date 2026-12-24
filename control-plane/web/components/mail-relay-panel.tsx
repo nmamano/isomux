@@ -2,7 +2,8 @@
 
 // The office page's mail relay key (task 3be8a01f part 6): the account owner
 // makes a key, shown once, and pastes it in the office under Settings ->
-// Office -> Mail. A new key stops the one before. Server side: POST
+// Office -> Mail. A new key stops the one before, so the panel asks first, as
+// the Enterprise page does before a new secret. Server side: POST
 // /api/mail-relay-key.
 
 import { useState } from "react";
@@ -18,6 +19,7 @@ export function MailRelayPanel({
   const [key, setKey] = useState<string | null>(null);
   const [shown, setShown] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -38,6 +40,7 @@ export function MailRelayPanel({
         setKey(data.key);
         setShown(false);
         setCopied(false);
+        setAsking(false);
       } else setProblem(i18n.t("office.mailRelay.failed"));
     } catch {
       setProblem(i18n.t("office.mailRelay.failed"));
@@ -85,16 +88,44 @@ export function MailRelayPanel({
           </p>
         </>
       )}
-      <p className="action">
-        <button
-          type="button"
-          data-mail-relay-make=""
-          disabled={busy}
-          onClick={() => void make()}
+      {!asking && (
+        <p className="action">
+          <button
+            type="button"
+            data-mail-relay-make=""
+            onClick={() => setAsking(true)}
+          >
+            {i18n.t("office.mailRelay.make")}
+          </button>
+        </p>
+      )}
+      {asking && (
+        <div
+          className="callout callout-danger"
+          data-testid="mail-relay-confirm"
         >
-          {i18n.t("office.mailRelay.make")}
-        </button>
-      </p>
+          <p>{i18n.t("office.mailRelay.confirmWarning")}</p>
+          <button
+            type="button"
+            data-mail-relay-confirm=""
+            disabled={busy}
+            onClick={() => void make()}
+          >
+            {i18n.t("office.mailRelay.confirm")}
+          </button>{" "}
+          <button
+            type="button"
+            data-mail-relay-cancel=""
+            disabled={busy}
+            onClick={() => {
+              setAsking(false);
+              setProblem(null);
+            }}
+          >
+            {i18n.t("enterprise.seats.cancel")}
+          </button>
+        </div>
+      )}
       {problem && (
         <p className="callout callout-danger" role="alert">
           {problem}

@@ -333,6 +333,9 @@ export const es: Catalog = {
   "office.mailRelay.lead":
     "Las oficinas nuevas ya tienen clave: crea una solo para oficinas antiguas o para cambiarla. Una nueva detiene el correo de inicio de sesión hasta pegarla en tu oficina: Ajustes → Oficina → Correo.",
   "office.mailRelay.make": "Crear una clave",
+  "office.mailRelay.confirmWarning":
+    "¿Crear una clave nueva? Si tu oficina ya tiene una, deja de funcionar al momento.",
+  "office.mailRelay.confirm": "Crear la clave",
   "office.mailRelay.once": "Cópiala ahora: solo se muestra una vez.",
   "office.mailRelay.failed": "No se pudo crear la clave. Inténtalo de nuevo.",
   "office.action.failed":

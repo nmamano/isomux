@@ -335,6 +335,9 @@ export const en = {
   "office.mailRelay.lead":
     "New offices have a key: make one only for older offices or to replace it. A new key stops sign-in mail until you paste it in your office: Settings → Office → Mail.",
   "office.mailRelay.make": "Make a key",
+  "office.mailRelay.confirmWarning":
+    "Make a new key? If your office already has one, it stops working at once.",
+  "office.mailRelay.confirm": "Make the key",
   "office.mailRelay.once": "Copy it now: it is shown only once.",
   "office.mailRelay.failed": "Could not make a key. Try again.",
   "office.action.failed":

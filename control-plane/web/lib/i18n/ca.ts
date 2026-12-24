@@ -333,6 +333,9 @@ export const ca: Catalog = {
   "office.mailRelay.lead":
     "Les oficines noves ja tenen clau: crea'n una només per a oficines antigues o per canviar-la. Una de nova atura el correu d'inici de sessió fins que l'enganxis a l'oficina: Configuració → Oficina → Correu.",
   "office.mailRelay.make": "Crea una clau",
+  "office.mailRelay.confirmWarning":
+    "Vols crear una clau nova? Si la teva oficina ja en té una, deixa de funcionar a l'instant.",
+  "office.mailRelay.confirm": "Crea la clau",
   "office.mailRelay.once": "Copia-la ara: només es mostra una vegada.",
   "office.mailRelay.failed": "No s'ha pogut crear la clau. Torna-ho a provar.",
   "office.action.failed":

@@ -260,6 +260,9 @@ export const zh: Catalog = {
   "office.mailRelay.lead":
     "新办公室已有密钥，仅较早的办公室或更换密钥时才需生成。生成新密钥后，登录邮件会停发，直到你在办公室的 设置 → 办公室 → 邮件 中粘贴它。",
   "office.mailRelay.make": "生成密钥",
+  "office.mailRelay.confirmWarning":
+    "要生成新密钥吗？如果办公室已有密钥，该密钥会立即失效。",
+  "office.mailRelay.confirm": "生成密钥",
   "office.mailRelay.once": "请立即复制：它只显示一次。",
   "office.mailRelay.failed": "无法生成密钥，请重试。",
   "office.action.failed": "暂时无法{action}。请稍后重试。",
