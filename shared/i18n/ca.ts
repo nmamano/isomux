@@ -5178,7 +5178,7 @@ Coses que pots fer per ell:
   "systemEntries.loginInstructions.codexSignedIn":
     "Codex té la sessió iniciada. Escriu `/clear` per renovar la sessió d'aquest agent i aplicar la nova autenticació.",
   "systemEntries.loginInstructions.codexKeyRejected":
-    "Codex ha rebutjat la clau d'API que hi ha a sota de Codex. Corregeix-la o elimina-la a Integracions → Proveïdors de models i després fes servir `/clear`.",
+    "Codex ha rebutjat la clau d'API. Corregeix-la o elimina-la a sota de Codex a Integracions → Proveïdors de models i després fes servir `/clear`.",
   "systemEntries.loginInstructions.openCode":
     "Afegeix `OPENCODE_API_KEY` a la pàgina Integracions (pestanya Variables) i després fes servir `/clear`, o fes servir un agent amb el motor Claude o Codex.",
   "systemEntries.codexTokenRefresh":

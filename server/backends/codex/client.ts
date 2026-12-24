@@ -501,7 +501,7 @@ export class JsonRpcLiteClient {
       );
       if (refusal !== null)
         throw new Error(
-          `Codex refused to sign in with the API key under Codex: ${refusal}`,
+          `Codex refused to sign in with the API key set under Codex in Integrations → Model providers: ${refusal}`,
         );
       return response;
     }

@@ -5033,7 +5033,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "systemEntries.loginInstructions.codexSignedIn":
     "Codex is signed in. Type `/clear` to refresh this agent's session and pick up the new auth.",
   "systemEntries.loginInstructions.codexKeyRejected":
-    "Codex rejected the API key under Codex. Fix or remove it in Integrations → Model providers, then `/clear`.",
+    "Codex rejected the API key. Fix or remove it under Codex in Integrations → Model providers, then `/clear`.",
   "systemEntries.loginInstructions.openCode":
     "Add `OPENCODE_API_KEY` on the Integrations page (Variables tab), then `/clear`, or use an agent with the Claude or Codex backend.",
   "systemEntries.codexTokenRefresh":

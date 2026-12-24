@@ -4595,7 +4595,7 @@ export const zh: Catalog = {
   "systemEntries.loginInstructions.codexSignedIn":
     "Codex 已登录。输入 `/clear` 刷新此智能体的会话，以使用新的身份验证。",
   "systemEntries.loginInstructions.codexKeyRejected":
-    "Codex 拒绝了 Codex 下方的 API 密钥。请在「集成 → 模型提供商」中修正或删除它，然后输入 `/clear`。",
+    "Codex 拒绝了 API 密钥。请在「集成 → 模型提供商」中的 Codex 下方修正或删除它，然后输入 `/clear`。",
   "systemEntries.loginInstructions.openCode":
     "请在「集成」页面（「变量」标签页）添加 `OPENCODE_API_KEY`，然后输入 `/clear`，或改用 Claude 或 Codex 引擎的智能体。",
   "systemEntries.codexTokenRefresh":
