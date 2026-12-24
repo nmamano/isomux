@@ -3458,7 +3458,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "voice.speak.keyMissing": "Add {name} to read aloud with Google.",
   "voice.speak.rejected": "Google could not read this reply.",
   "voice.speak.failed": "Read aloud failed.",
-  "voice.speak.openaiEnded": "OpenAI voices are no longer available.",
+  "voice.speak.openaiEnded":
+    "OpenAI is ending its read-aloud voices. Pick another voice. The OpenAI mic keeps working.",
   "panels.resizer.label": "Resize side panel",
   "panels.terminal.ready": "Ready",
   "panels.terminal.busy": "Busy: {process}",

@@ -3186,7 +3186,8 @@ export const zh: Catalog = {
   "voice.speak.keyMissing": "添加 {name} 后才能用 Google 朗读。",
   "voice.speak.rejected": "Google 无法朗读这条回复。",
   "voice.speak.failed": "朗读失败。",
-  "voice.speak.openaiEnded": "OpenAI 语音已不再提供。",
+  "voice.speak.openaiEnded":
+    "OpenAI 即将停用其朗读语音。请选择其他语音。OpenAI 麦克风仍可使用。",
   "panels.resizer.label": "调整侧面板大小",
   "panels.terminal.ready": "就绪",
   "panels.terminal.busy": "忙碌：{process}",

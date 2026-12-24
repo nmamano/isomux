@@ -3581,7 +3581,8 @@ Coses que pots fer per ell:
   "voice.speak.keyMissing": "Afegeix {name} per llegir en veu alta amb Google.",
   "voice.speak.rejected": "Google no ha pogut llegir aquesta resposta.",
   "voice.speak.failed": "La lectura en veu alta ha fallat.",
-  "voice.speak.openaiEnded": "Les veus d'OpenAI ja no estan disponibles.",
+  "voice.speak.openaiEnded":
+    "OpenAI retirarà les seves veus de lectura en veu alta. Tria una altra veu. El micròfon amb OpenAI continua funcionant.",
   "panels.resizer.label": "Canvia l'amplada del plafó lateral",
   "panels.terminal.ready": "Llesta",
   "panels.terminal.busy": "Ocupada: {process}",

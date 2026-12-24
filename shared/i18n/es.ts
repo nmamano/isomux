@@ -3586,7 +3586,8 @@ Cosas que puedes hacer por él:
   "voice.speak.keyMissing": "Añade {name} para leer en voz alta con Google.",
   "voice.speak.rejected": "Google no pudo leer esta respuesta.",
   "voice.speak.failed": "La lectura en voz alta falló.",
-  "voice.speak.openaiEnded": "Las voces de OpenAI ya no están disponibles.",
+  "voice.speak.openaiEnded":
+    "OpenAI va a retirar sus voces de lectura en voz alta. Elige otra voz. El micrófono con OpenAI sigue funcionando.",
   "panels.resizer.label": "Cambiar el ancho del panel lateral",
   "panels.terminal.ready": "Lista",
   "panels.terminal.busy": "Ocupada: {process}",

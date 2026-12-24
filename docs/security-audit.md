@@ -487,7 +487,7 @@ An agent reads the notes of its own and the office's connections, never a value 
 
 ### 8.9 Speech
 
-Voice input and read aloud use the browser's speech services by default, which can send audio and text to the browser vendor (Chrome sends them to Google). A member can pick Google or OpenAI for the mic, and Google for read aloud: then the office server sends the audio or the text there, and keeps none of it. The names of the agents that the member sees go with each recording, so that they are spelled right. Google keeps what it gets and what it answers for 55 days to detect abuse, and with a key from an unpaid Google project it may also use them to improve its products and people may read them. No office setting turns these features off.
+Voice input and read aloud use the browser's speech services by default, which can send audio and text to the browser vendor (Chrome sends them to Google). A member can pick Google or OpenAI for the mic, and Google for read aloud: then the office server sends the audio or the text there, and keeps none of it. The names of the agents that the member sees go with each recording, so that they are spelled right. No office setting turns these features off.
 
 ### 8.10 Terminal recordings
 
