@@ -79,7 +79,7 @@ PG_VERSION=18.4.0-beta.17
 # The policy proofs stage (scripts/policy-proofs.ts, task 00d83732): the Cedar
 # CLI with its analysis, built from crates.io with the remote's cargo (cargo
 # checks each crate against the registry's checksum), and cvc5.
-CEDAR_VERSION=4.15.0
+CEDAR_VERSION=4.16.0
 CVC5_VERSION=1.4.2
 CVC5_SHA256=7eb18f8c814c36a46c5a7d003983e9cfbc4b0a9828d6dd596239291bd4cc61d8
 # The control-plane suite's Postgres port, a constant in control-plane/testing/pg.ts.

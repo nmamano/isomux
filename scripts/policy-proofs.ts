@@ -1,6 +1,6 @@
 // Proves the policy core's properties (server/policy/proofs.ts) with
 // `cedar symcc` and cvc5. CI's "policy proofs" stage. The Cedar CLI is
-// cedar-policy-cli 4.15.0 built with --features analyze; CEDAR and CVC5 name
+// cedar-policy-cli 4.16.0 built with --features analyze; CEDAR and CVC5 name
 // the binaries, else PATH. POLICY_PROOFS_REQUIRED=1 (ci:remote): missing
 // tools fail the stage instead of skipping it.
 //
