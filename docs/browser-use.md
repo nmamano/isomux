@@ -30,7 +30,7 @@ In the extension popup, choose an agent under **Send this page to an agent** and
 
 ## Unpair a browser
 
-The popup can disconnect or unpair. To revoke a browser that is offline, unpair it in Integrations → Browser Use. When you pair the same Chrome again, its entry stays the same. If you removed the extension first, it gets a new entry: unpair the old one there.
+The popup can disconnect or unpair. To revoke a browser that is offline, unpair it in Integrations → Browser Use. If you remove the extension and pair again, unpair its old entry there.
 
 ## Update
 
