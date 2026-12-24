@@ -1,5 +1,7 @@
 # Run Isomux on this computer
 
+> Point your agent to this page and ask it to set up Isomux for you.
+
 Use this guide for a local office on Linux or macOS. You need an internet
 connection and access to an AI provider. The office runs while its terminal is
 open and the computer is awake. On macOS, you can

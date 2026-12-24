@@ -1,22 +1,25 @@
-// Gives each script and style a page links to a new URL when its content
-// changes: src="/x.js" becomes src="/x.js?v=<assetVersion>" in every .html of
-// the site. The image workflow runs it after the site build; the site host
-// caches a matching ?v= as immutable. Only the image gets it: it rewrites the
-// tracked pages in place, so a local build serves the plain names.
+// Gives each script, style, picture and clip a page names a new URL when its
+// content changes: src="/x.js" becomes src="/x.js?v=<assetVersion>" in every
+// .html of the site, so a browser never shows an old picture in a new page.
+// The image workflow runs it after the site build; the site host caches a
+// matching ?v= as immutable. Only the image gets it: it rewrites the tracked
+// pages in place, so a local build serves the plain names.
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { assetVersion } from "./server.ts";
 
-// A script's src or a stylesheet's href that names a path of the site, with no
-// query or fragment of its own (a versioned reference has one).
+// A script's src, a stylesheet's href, or a picture or clip in double quotes
+// anywhere but in an href (src, srcset, a data- attribute, an inline script),
+// that names a path of the site, with no query or fragment of its own (a
+// versioned reference has one). An address that a script puts together from
+// parts is not found: write it in full.
 const REFERENCE =
-  /(?<=\s)(?:src="(\/(?!\/)[^"?#]+\.js)"|href="(\/(?!\/)[^"?#]+\.css)")/g;
+  /(?<=\s)(?:src="(\/(?!\/)[^"?#]+\.js)"|href="(\/(?!\/)[^"?#]+\.css)")|(?<!href=)"(\/(?!\/)[^"?#\s]+\.(?:webp|png|jpe?g|gif|svg|mp4))"/g;
 
-/**
- * Rewrites the script and style references of every .html file under siteDir.
- * Returns the count of references it rewrote.
- */
-export async function versionAssets(siteDir: string): Promise<number> {
+/** Adds the versions of siteDir's files to a page; returns it and their count. */
+export function pageVersioner(
+  siteDir: string,
+): (html: string) => Promise<{ html: string; count: number }> {
   const root = resolve(siteDir);
   const versions = new Map<string, string | null>();
   async function version(path: string): Promise<string | null> {
@@ -32,15 +35,12 @@ export async function versionAssets(siteDir: string): Promise<number> {
     return versions.get(path)!;
   }
 
-  let count = 0;
-  const entries = await readdir(root, { recursive: true });
-  for (const entry of entries.filter((name) => name.endsWith(".html"))) {
-    const page = join(root, entry);
-    const html = await readFile(page, "utf8");
+  return async (html) => {
+    let count = 0;
     const parts: string[] = [];
     let last = 0;
     for (const match of html.matchAll(REFERENCE)) {
-      const path = match[1] ?? match[2];
+      const path = match[1] ?? match[2] ?? match[3];
       const v = await version(path);
       if (v === null) continue;
       // The closing quote is the match's last character.
@@ -49,9 +49,26 @@ export async function versionAssets(siteDir: string): Promise<number> {
       last = end;
       count++;
     }
-    if (last > 0) await writeFile(page, parts.join("") + html.slice(last));
+    return { html: parts.join("") + html.slice(last), count };
+  };
+}
+
+/**
+ * Rewrites the references of every .html file under siteDir. Returns the count
+ * of references it rewrote.
+ */
+export async function versionAssets(siteDir: string): Promise<number> {
+  const root = resolve(siteDir);
+  const versioned = pageVersioner(root);
+  let total = 0;
+  const entries = await readdir(root, { recursive: true });
+  for (const entry of entries.filter((name) => name.endsWith(".html"))) {
+    const page = join(root, entry);
+    const { html, count } = await versioned(await readFile(page, "utf8"));
+    if (count > 0) await writeFile(page, html);
+    total += count;
   }
-  return count;
+  return total;
 }
 
 // `bun site-host/version-assets.ts <siteDir>`. The site always links scripts
@@ -64,7 +81,7 @@ if (import.meta.main) {
   }
   const count = await versionAssets(dir);
   if (count === 0) {
-    console.error(`version-assets: no script or style reference in ${dir}`);
+    console.error(`version-assets: no reference in ${dir}`);
     process.exit(1);
   }
   console.log(`version-assets: ${count} references versioned in ${dir}`);

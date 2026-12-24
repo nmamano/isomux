@@ -894,10 +894,12 @@ export function App({ routing = true }: { routing?: boolean }) {
   // tried once: an agent that appears later in the session does not take the
   // view.
   // A load at /overview opens the office overview over the saved room (task
-  // 6edb6b07). Like the agent address, it waits for the saved-spot restore,
+  // 6edb6b07); the demo opens there at any address. Like the agent address, it waits for the saved-spot restore,
   // whose room switch would close it, and is tried once.
   const [bootOverview, setBootOverview] = useState(
-    () => routing && isOverviewPath(window.location.pathname),
+    () =>
+      features.overviewFirst === true ||
+      (routing && isOverviewPath(window.location.pathname)),
   );
   // That overview shows with no pull-back from the room, until it closes.
   const [overviewAtBoot, setOverviewAtBoot] = useState(false);
@@ -2059,7 +2061,7 @@ export function App({ routing = true }: { routing?: boolean }) {
                 <ConnectionBanner />
                 <UpdateOverlay />
                 <UiBuildNotice />
-                <PhoneTopBar isMobile={isMobile} />
+                <PhoneTopBar isMobile={isMobile && !features.embed} />
                 {sidebarView ? (
                   <div
                     data-chat-shell=""

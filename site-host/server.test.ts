@@ -65,7 +65,7 @@ const PAGE = "public, max-age=0, s-maxage=86400, stale-while-revalidate=604800";
 const DEMO_PAGE = "public, max-age=0, s-maxage=86400";
 // Every other file of site/, asked for without its version.
 const FILE = "public, max-age=3600, s-maxage=86400";
-// A script or style asked for with ?v=<its version>.
+// A file asked for with ?v=<its version>.
 const IMMUTABLE = "public, max-age=31536000, immutable";
 const ANALYTICS_CSP = " https://va.vercel-scripts.com";
 // site-routes.json changed after the recording: the main rule (not /demo, which
@@ -714,6 +714,43 @@ describe("versioned scripts and styles", () => {
       expect(sha256(body)).toBe(
         sha256(readFileSync(join(served, url.split("?")[0]))),
       );
+    }
+  });
+
+  // Reads more forms than the rewrite does, in markup, styles and inline
+  // scripts, so an address that a script puts together from parts
+  // ("-dark.mp4") is found too. A link to a picture, an absolute address, and
+  // the Markdown text that a docs page holds stay as written.
+  it("every page names each picture and clip of site/ in full with its version, which is served as immutable", async () => {
+    const NAME =
+      /(\bhref=)?(?:["'`=,]|(?<!\])\()\s*([^"'`\s<>(),]*\.(?:webp|png|jpe?g|gif|svg|mp4))(\?[^"'`\s<>(),]*)?(?=["'`\s<>(),])/gi;
+    const urls = new Set<string>();
+    const wrong: string[] = [];
+    const read = (file: string, inPage: boolean) => {
+      const text = readFileSync(join(served, file), "utf8");
+      for (const [, href, path, query = ""] of text.matchAll(NAME)) {
+        if (href || /^https?:/.test(path)) continue;
+        const own =
+          inPage && path.startsWith("/") && existsSync(join(served, path));
+        if (own && query === `?v=${version(path)}`) urls.add(path + query);
+        else wrong.push(`${file}: ${path}${query}`);
+      }
+    };
+    const files = readdirSync(served, { recursive: true, encoding: "utf8" });
+    for (const file of files) {
+      if (file.endsWith(".html")) read(file, true);
+      // The rewrite reads pages only, so a script's own file names no picture.
+      else if (/^[^/]+\.js$/.test(file)) read(file, false);
+    }
+    expect(wrong).toEqual([]);
+    expect(urls.size).toBeGreaterThan(20);
+    for (const url of urls) {
+      const res = await get(url, { method: "HEAD" });
+      expect({
+        url,
+        status: res.status,
+        cache: res.headers.get("cache-control"),
+      }).toEqual({ url, status: 200, cache: IMMUTABLE });
     }
   });
 

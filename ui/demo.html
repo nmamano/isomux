@@ -40,6 +40,7 @@
 
     <link rel="stylesheet" href="/demo/assets/fonts/fonts.css" />
     <link rel="stylesheet" href="/demo/xterm.css" />
+    <link rel="stylesheet" href="/chatbot.css" />
     <link rel="icon" href="/favicon.png" sizes="192x192" type="image/png" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <!-- Pre-paint theme resolution so the demo iframe doesn't flash the
@@ -70,10 +71,64 @@
       [data-theme-mode="light"] body {
         background: #f0f2f6;
       }
+      /* The site chat, in the office's colors. */
+      #chat-widget {
+        --bg: var(--bg-base);
+        --bg-surface: var(--bg-surface-solid);
+        --bg-card: var(--bg-surface-solid);
+        --text: var(--text-primary);
+      }
+      /* Left of the zoom controls. */
+      #chat-widget .chat-btn {
+        right: 76px;
+      }
+      #chat-widget .chat-btn-aside {
+        transform: none;
+      }
+      @media (max-width: 600px) {
+        #chat-widget .chat-btn {
+          right: 62px;
+        }
+      }
+      /* The panel stays below the banner. The office's layer holds the chat
+         (ui/demo-entry.tsx), so 100% is the height under the banner. */
+      #chat-widget .chat-panel {
+        max-height: calc(100% - 102px);
+      }
+      @media (max-height: 500px) {
+        #chat-widget .chat-panel {
+          max-height: calc(100% - 16px);
+        }
+      }
+      /* Only over the office: other views have their own controls there. */
+      body:not(:has([data-overview-plaque], [data-zoom-controls]))
+        #chat-widget
+        .chat-btn {
+        display: none;
+      }
     </style>
   </head>
   <body>
     <div id="root"></div>
+    <div id="chat-widget"></div>
+    <script>
+      // The page around an embedded demo has the chat.
+      if (new URLSearchParams(location.search).has("embed"))
+        document.getElementById("chat-widget").remove();
+      // The chat reads the page's language once, before the office sets it:
+      // the address's, else the browser's, as the office picks it.
+      (function () {
+        function code(tag) {
+          var own = (tag || "").split("-")[0].toLowerCase();
+          return ["en", "es", "ca", "zh"].indexOf(own) >= 0 ? own : "";
+        }
+        document.documentElement.lang =
+          code(new URLSearchParams(location.search).get("lang")) ||
+          code(navigator.language) ||
+          "en";
+      })();
+    </script>
+    <script defer src="/chatbot.js"></script>
     <script defer src="/analytics.js"></script>
     <script type="module" src="/demo/demo-entry.js"></script>
   </body>

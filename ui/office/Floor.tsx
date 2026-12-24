@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useRef } from "react";
+import { useState, useLayoutEffect, useRef } from "react";
 import {
   SCENE_W,
   SCENE_H,
@@ -45,6 +45,7 @@ import { noTranslate } from "../no-translate.ts";
 import { useI18n } from "../i18n.tsx";
 import { landingUrl } from "../../shared/i18n/site-url.ts";
 import { TextBar } from "./lobby/placeholder.tsx";
+import { useSceneClock } from "./scene-clock.ts";
 
 const NEON_COLORS = [
   "#ff6ec7", // hot pink (original)
@@ -1059,11 +1060,7 @@ export function Walls({
   const { sill, wallArt } = useCurrentRoomDecor();
   const homeLook = useCurrentHomeLook();
   const neon = NEON_COLORS[roomPaletteIndex(roomIndex, NEON_COLORS.length)];
-  const [now, setNow] = useState(new Date());
-  useEffect(() => {
-    const id = setInterval(() => setNow(new Date()), 30_000);
-    return () => clearInterval(id);
-  }, []);
+  const now = useSceneClock();
 
   const hours = now.getHours() % 12;
   const minutes = now.getMinutes();

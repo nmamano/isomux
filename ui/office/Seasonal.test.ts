@@ -1,8 +1,17 @@
-import { test, expect } from "bun:test";
+import { setSystemTime, test, expect } from "bun:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import {
+  DEMO_FEATURES,
+  PRODUCTION_FEATURES,
+  type Features,
+} from "../../shared/features.ts";
+import { FeaturesProvider } from "../store.tsx";
 import {
   ALL_SEASONAL_ITEMS,
   seasonalItems,
   seasonalItemsFor,
+  useSeasonalItems,
 } from "./Seasonal.tsx";
 
 const on = (iso: string) => {
@@ -57,4 +66,32 @@ test("a missing or malformed override falls back to the real date", () => {
     "pumpkin",
   ]);
   expect(seasonalItemsFor("?embed", halloween)).toEqual(["pumpkin"]);
+});
+
+// Nil, 2026-12-21: the public demo shows no season, whatever the date.
+test("a season dresses an office, and never the public demo", () => {
+  const Probe = () => useSeasonalItems().join();
+  const drawn = (features: Features) =>
+    renderToStaticMarkup(
+      createElement(FeaturesProvider, {
+        features,
+        children: createElement(Probe),
+      }),
+    );
+  try {
+    for (const [date, item] of [
+      ["2026-12-25", "lights"],
+      ["2026-10-31", "pumpkin"],
+      ["2026-02-14", "valentine"],
+    ]) {
+      setSystemTime(on(date));
+      expect([date, drawn(PRODUCTION_FEATURES), drawn(DEMO_FEATURES)]).toEqual([
+        date,
+        item,
+        "",
+      ]);
+    }
+  } finally {
+    setSystemTime();
+  }
 });

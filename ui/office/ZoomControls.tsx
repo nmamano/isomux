@@ -93,6 +93,7 @@ export function ZoomControls({
   const { t } = useI18n();
   return (
     <div
+      data-zoom-controls
       data-no-pan
       data-floor-chrome
       style={{

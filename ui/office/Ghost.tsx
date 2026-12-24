@@ -368,6 +368,7 @@ export function GhostBody({
       }}
       onClick={makeClickHandler(userId, onClick)}
       data-no-pan
+      data-ghost-body=""
       title={tagText(username, device)}
     >
       <style>{TRAIL_CSS}</style>

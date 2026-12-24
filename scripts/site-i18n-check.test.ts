@@ -300,8 +300,15 @@ function servedFile(pathname: string): string | null {
   return null;
 }
 
+// build:demo copies the office's fonts (ui/fonts) here; a page may load them.
+const DEMO_FONTS = "/demo/assets/fonts/";
+
 /** Whether the deployed site answers `pathname` with a FILE. */
 function servesAFile(pathname: string): boolean {
+  if (pathname.startsWith(DEMO_FONTS))
+    return existsSync(
+      join(ROOT, "ui/fonts", pathname.slice(DEMO_FONTS.length)),
+    );
   return BUILT_PATHS.has(pathname) || servedFile(pathname) !== null;
 }
 
@@ -439,6 +446,10 @@ describe("public site in four languages", () => {
             candidate.lang === "en" && candidate.family === row.family,
         );
         if (!english) throw new Error(`missing English ${row.family} page`);
+        // A copy that misses a script loses what the script does, with no error.
+        const scripts = (page: Row) =>
+          tags(read(page), "script").flatMap((s) => (s.src ? [s.src] : []));
+        expect(scripts(row)).toEqual(scripts(english));
         const translatedSections = sectionText(read(row));
         const englishSections = sectionText(read(english));
         expect(translatedSections.length).toBeGreaterThan(0);

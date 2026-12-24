@@ -17,9 +17,9 @@ Keep these consistent across all surfaces below.
 - **File:** `README.md`
 - **Audience:** Developers landing on the GitHub repo.
 - **Structure:**
-  - Headline tagline (the bold line under the H1): Isomux's one-line category pitch. **Must stay in lockstep with the landing's `<title>`, social meta tags, and hero (section 2), and the org profile tagline (section 11).**
+  - Headline tagline (the bold line under the H1): Isomux's one-line category pitch. **Must stay in lockstep with the landing's `<title>` and social meta tags (section 2), and the org profile tagline (section 11).**
   - The line under it: the three ways to run Isomux (self-hosted, Hosted, Enterprise) and the subscriptions line. **Must stay in lockstep with the landing's `.ways` cards (section 2).**
-  - `## Feature Highlights` - two subsections, `### Coworkers...` and `### An office made for humans and agents`. **Must stay in lockstep with the landing page's `<ul class="coworker-list">` and `<ul class="office-list">` (see section 2)** - same bullets, same order, same wording. Any edit here needs a matching edit there, and vice versa. Ends with a one-liner linking to `docs/features.md`.
+  - `## Feature Highlights` - two subsections, `### Coworkers...` and `### An office made for humans and agents`. Ends with a one-liner linking to `docs/features.md`. The landing shows its headline features as clips (section 2): a feature named there is also in these lists.
   - `## Get Started` - install & first-run instructions (basic local only). Ends with links to `docs/self-hosted.md` and the hosted page (section 2b).
   - `## How it works` - one-line link to `docs/how-it-works.md`. Technical overview content lives in the docs.
 - **Update when:** any member-visible feature is added, removed, or meaningfully changed.
@@ -30,10 +30,14 @@ Keep these consistent across all surfaces below.
 - **File:** `site/index.html`, with full Spanish, Catalan and Simplified Chinese copies at `site/es/index.html`, `site/ca/index.html` and `site/zh/index.html`.
 - **Audience:** Visitors to isomux.com.
 - **Structure:**
-  - `<title>`, social meta tags (og/twitter title + description), and the hero `<p class="tagline">`: Isomux's category pitch. **Must stay in lockstep with the README headline (section 1)** and the org profile tagline (section 11). The `<title>` and social titles use the short form; the description and hero use the full line.
-  - At the top of `<section id="features">`, the `.ways` cards (Self-hosted, Hosted, Enterprise), the Star on GitHub and Discord buttons, and the subscriptions badge, in that order. **Must stay in lockstep with the line under the README headline (section 1).** The hero has no buttons. The Self-hosted card links to the local setup guide (`/docs/hosting-local`, from `docs/hosting/local.md`); the landing has no setup steps of its own (Nil, 2026-11-10).
-  - `<section id="features">` with `<ul class="coworker-list">`, and `<section id="office">` with `<ul class="office-list">` - **must stay in lockstep with the README's `## Feature Highlights` (section 1)**: same bullets, same order, same wording (modulo HTML markup, inline links, and code-style spans). Any edit here needs a matching edit there, and vice versa. Followed by a one-liner linking to `/docs/features`.
-  - `<section id="how-it-works">` - one-line link to `/docs/how-it-works`. The actual technical overview lives in the docs.
+  - `<title>` and social meta tags (og/twitter title + description): Isomux's category pitch. **Must stay in lockstep with the README headline (section 1)** and the org profile tagline (section 11). The `<title>` and social titles use the short form; the description uses the full line.
+  - Hero: the office behind the headline, six rooms on a wide screen and the whole building up to 700 px. A still picture shows first, then the live demo takes its place (`ui/demo-hero.tsx`). The "Step up." link opens `/demo`.
+  - `.quotes` - what users say, word for word and with their permission.
+  - `<section id="features">` - a silent clip per headline feature (`site/features/`), a link to `/docs`.
+  - `<section id="whole-office">` - the building, live on a wide screen, a picture of four rooms up to 700 px.
+  - `<section id="get-started">` - the `.ways` cards (Self-hosted, Hosted, Enterprise), the Star on GitHub and Discord buttons. **Must stay in lockstep with the line under the README headline (section 1).** The Self-hosted card links to the local setup guide (`/docs/hosting-local`, from `docs/hosting/local.md`); the landing has no setup steps of its own (Nil, 2026-11-10).
+  - The pictures in `site/hero/` are screenshots of the demo: when the demo's rooms or the hero change, take them again with `scripts/landing-stills.mjs`.
+  - Write the address of a picture or clip in full, also in a script or a `data-` attribute: `site-host/version-assets.ts` puts the version in it.
 - **Update when:** headline features change. Always update this file, the README and the two translated copies in the same commit so they don't drift.
 - **Languages:** the English file is the source. Every edit to it is repeated in the Spanish, Catalan and Simplified Chinese copies in the same commit; a copy that keeps an English sentence is a bug, not a fallback. All four carry the same five `rel=alternate hreflang` links and the same language menu in the footer (a `<details>` that names the page's language and links the others). `scripts/site-i18n-check.test.ts` holds the eight pages to that.
 - **Footer:** one layout on the landing, hosted, about, compare, enterprise, AI instructions, contact and legal pages: three columns (Product, Company, Legal), styled by the shared `site/footer.css`. Each page repeats the markup; a link change goes in every page that has it (`api/_site-agent-readiness.test.ts` finds them). The pages other than the landing and hosted pages are English only and carry no language menu.
@@ -256,7 +260,7 @@ These aren't user-facing docs, but they do describe features and can fall out of
 ## Quick checklist when adding a member-visible feature
 
 1. `README.md` `## Feature Highlights` - only if the feature is headline-level.
-2. `site/index.html` `<ul class="coworker-list">` / `<ul class="office-list">` - keep in lockstep with the README.
+2. `site/index.html` - only when it is a headline feature: a clip in `<section id="features">`.
 3. `docs/features.md` - only when a member gains, loses or sees a different feature: one line, no steps or mechanics (section 4).
 4. `docs/<other>.md` - touch the relevant page if the feature affects setup, access, backup, etc. Steps and mechanics go here, not in `features.md`.
 5. `api/chat.ts` `SYSTEM_PROMPT` - the feature-list section and any relevant guideline.

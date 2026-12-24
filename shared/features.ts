@@ -8,6 +8,13 @@ export type Features = {
   // true inside the office overview's small rooms (task 6edb6b07): frozen
   // animations, no name tags, no in-room flights.
   miniature?: boolean;
+  // true in the public demo: the office opens on the overview of all rooms,
+  // which says that a room can be opened.
+  overviewFirst?: boolean;
+  // false in the public demo: no seasonal decorations, whatever the date.
+  seasons?: boolean;
+  // The fixed time on the wall clocks of the landing's hero.
+  clockAt?: Date;
 };
 
 export const PRODUCTION_FEATURES: Features = {
@@ -26,4 +33,5 @@ export const DEMO_FEATURES: Features = {
   llmConnected: false,
   liveAppPreviews: false,
   embed: false,
+  seasons: false,
 };

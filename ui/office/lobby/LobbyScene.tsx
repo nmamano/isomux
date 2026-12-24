@@ -2,19 +2,14 @@ import { SceneDecorationContext } from "../scene-decoration.tsx";
 import { LOBBY_ROOM_ID, type PresenceInfo } from "../../../shared/types.ts";
 import { LobbyGhosts, lobbyGhostPlacements } from "./LobbyGhosts.tsx";
 import { useI18n } from "../../i18n.tsx";
-import {
-  useEffect,
-  useMemo,
-  useState,
-  useContext,
-  type ReactNode,
-} from "react";
+import { useMemo, useContext, type ReactNode } from "react";
 import {
   useGhostTransitions,
   LEFT_DOOR_COORD,
   RIGHT_DOOR_COORD,
 } from "../useGhostTransitions.ts";
 import { SCENE_W, SCENE_H } from "../grid.ts";
+import { useSceneClock } from "../scene-clock.ts";
 import { Cloud, SunRays, WallDoors, AppsWallScreen } from "../Floor.tsx";
 import type { ThemeMode } from "../../themes.ts";
 import {
@@ -443,15 +438,6 @@ const STAR_UV: Array<[number, number, number]> = [
   [0.1, 0.65, 0.5],
 ];
 
-function useClock() {
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const id = setInterval(() => setNow(new Date()), 30_000);
-    return () => clearInterval(id);
-  }, []);
-  return now;
-}
-
 function LobbyWalls({
   c,
   onToggleTheme,
@@ -469,7 +455,7 @@ function LobbyWalls({
   const A = WALL_APEX;
   const B = FLOOR_BACK;
   const BB = 9;
-  const now = useClock();
+  const now = useSceneClock();
   const hours = now.getHours() % 12;
   const minutes = now.getMinutes();
   const hourAngle = (hours + minutes / 60) * 30;

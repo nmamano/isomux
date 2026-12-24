@@ -213,7 +213,7 @@ export function OfficeView({
   }, [currentRoomId, lobbyOpen]);
   useEffect(() => cancelRoomTurn, []);
   const { mode } = useTheme();
-  const { embed } = useFeatures();
+  const { embed, overviewFirst } = useFeatures();
   // A room's Inbox tray holds a letter per open ask and opens the Inbox as
   // the bar entry does. In embed the bar is hidden, so the tray does not
   // open the Inbox.
@@ -269,7 +269,7 @@ export function OfficeView({
     currentHasBackRoom;
   // The office overview shows over the room view, which stays mounted and
   // hidden under it: the camera measures where it drew the room.
-  const overviewShows = overviewOpen && !embed;
+  const overviewShows = overviewOpen && (!embed || overviewFirst === true);
   // Until the office state arrives, the room scene draws what does not
   // depend on it, and placeholders of the desks this device last drew
   // (task ea29a8e2); nothing in it acts. Written back on a page hide.
